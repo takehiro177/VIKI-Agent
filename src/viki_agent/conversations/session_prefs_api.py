@@ -5,6 +5,11 @@ inherits. It writes nothing. PATCH stores a model, an effort or both for a new c
 with an open actor, a transcript or a profile binding answers `session_exists`. It merges into
 the row an earlier PATCH wrote, and a `mode` key is refused. Neither starts a process.
 
+PATCH may also carry `claude_account`, "default" or the id of one of this launch's Claude
+accounts (`accounts.ClaudeAccounts`): the chat runs on it once its session.open creates it
+(`SessionManager.choose_account`); it is held in memory only, and the answer does not echo it.
+Any other value answers `invalid_input` with `fields.claude_account` = `unknown_account`.
+
 Both sit behind the Bearer token and the Origin check, and a PATCH must name its Origin; four
 requests run at a time. A refusal never echoes the body, and the route logs nothing.
 """
@@ -23,6 +28,7 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.routing import Route
 
+from viki_agent.accounts import ClaudeAccounts
 from viki_agent.api_json import failure, json_response, unique_object
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
@@ -30,7 +36,7 @@ from viki_agent.storage import StateError
 MAX_PREFS_REQUESTS = 4
 MAX_BODY_BYTES = 4096
 INTAKE_TIMEOUT_S = 5
-FIELDS = frozenset({"model", "effort"})  # a `mode` key is refused
+FIELDS = frozenset({"model", "effort", "claude_account"})  # a `mode` key is refused
 INVALID = "The chat preferences request is invalid."
 EXISTS = "This chat already exists."
 
@@ -58,6 +64,8 @@ def session_prefs_routes(
     authorized: Callable[[Request], bool],
     origins: frozenset[str],
     workers: set[asyncio.Task[Any]],
+    accounts: ClaudeAccounts | None = None,
+    choose_account: Callable[[str, str], None] | None = None,
 ) -> list[Route]:
     slots = anyio.CapacityLimiter(MAX_PREFS_REQUESTS)
 
@@ -88,6 +96,20 @@ def session_prefs_routes(
             or not all(isinstance(value, str) for value in changes.values())
         ):
             return failure("invalid_input", INVALID, 400)
+        account = changes.pop("claude_account", None)
+        if account is not None and (
+            accounts is None or choose_account is None or accounts.home_for(account) is None
+        ):
+            return json_response(
+                {
+                    "error": {
+                        "code": "invalid_input",
+                        "message": INVALID,
+                        "fields": {"claude_account": "unknown_account"},
+                    }
+                },
+                400,
+            )
 
         def taken() -> bool:
             return exists(session_id) or state.store.session_origin(session_id) == "profile"
@@ -99,6 +121,10 @@ def session_prefs_routes(
         # this commit and its register() merges into the row the start then reads.
         if sessions.get(session_id) is not None:
             return failure("session_exists", EXISTS, 409)
+        if account is not None and choose_account is not None:
+            choose_account(session_id, account)
+        if not changes:
+            return _answer(await run_sync(state.prefs, session_id))
         return _answer(state.remember(session_id, new_session=True, **changes))
 
     async def perform(request: Request, session_id: str) -> Response:

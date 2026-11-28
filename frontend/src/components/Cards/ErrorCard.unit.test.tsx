@@ -133,3 +133,12 @@ test("the billing refusal names the Settings switch that lets the session run", 
     "A setting listed there also blocks chats on a model connection.",
   );
 });
+
+test("a chat whose Claude account is gone shows the server's sentence, with no button", () => {
+  const message =
+    "This chat's Claude account is no longer set up. Choose another in Settings › Chat.";
+  const card = showError("bad_request", false, vi.fn(), message);
+  expect(card.textContent).toContain("Reply failed");
+  expect(card.textContent).toContain(message);
+  expect(card.querySelector("button")).toBeNull();
+});

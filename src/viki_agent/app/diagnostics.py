@@ -51,7 +51,7 @@ class _ProviderConfig(Protocol):
     @property
     def cli_problem(self) -> ProviderProblem | None: ...
     @property
-    def claude_config_dir_set(self) -> bool: ...
+    def claude_config_dir_invalid(self) -> bool: ...
     @property
     def browser_kind(self) -> str: ...
     @property
@@ -169,7 +169,7 @@ class Readiness:
         self._last_checked_at = checked_at or _now()
 
     def _cli_state(self) -> Literal["ready", "missing", "unusable", "config_dir_override"]:
-        if self._config.claude_config_dir_set:
+        if self._config.claude_config_dir_invalid:
             return "config_dir_override"
         # A shim is recorded as cli=None too (config.load keeps no path to a .cmd wrapper), so
         # the problem code is judged before the missing path or a real shim reads "missing".
@@ -189,7 +189,7 @@ class Readiness:
 
     def _problems(self) -> tuple[ProviderProblem, ...]:
         found: list[ProviderProblem] = []
-        if self._config.claude_config_dir_set:
+        if self._config.claude_config_dir_invalid:
             found.append("config_dir_override")
         elif self._config.cli_problem in ("not_found", "batch_shim"):
             found.append(self._config.cli_problem)
@@ -539,7 +539,7 @@ class CheckBusy(Exception):
 
 class ProviderChecks:
     """The two non-spawning checks the shell may run one at a time: `provider_cli` (gated on
-    `Readiness.may_spawn()`, so it never starts claude.exe while CLAUDE_CONFIG_DIR is set or
+    `Readiness.may_spawn()`, so it never starts claude.exe while CLAUDE_CONFIG_DIR is unusable or
     the CLI is missing/unusable) and `git` (never spawns claude.exe at all). Every probe is
     bounded by `timeout_s` and never lets an exception escape as a 500: a timeout or a raised
     exception both come back as `status: "failed"`, an empty version, and `_busy` cleared; a

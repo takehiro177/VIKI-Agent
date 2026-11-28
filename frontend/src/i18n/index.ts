@@ -12,6 +12,7 @@
  * `ReferenceError`. `i18n.unit.test.ts` guards against that.
  */
 
+import { catalog as accounts } from "./accounts";
 import { catalog as appearance } from "./appearance";
 import { catalog as botHues } from "./botHues";
 import { catalog as bots } from "./bots";
@@ -44,6 +45,7 @@ import { catalog as worktrees } from "./worktrees";
 export { defineCatalog } from "./defineCatalog";
 
 export const en = {
+  ...accounts.en,
   ...bots.en,
   ...botUsage.en,
   ...botHues.en,
@@ -81,6 +83,7 @@ export type Key = keyof typeof en;
  * was silently overwritten by a later spread (a duplicate across modules is otherwise invisible:
  * `{...a, ...b}` with the same key in both just keeps `b`'s value). Not for component use. */
 export const modules = {
+  accounts,
   bots,
   botUsage,
   botHues,

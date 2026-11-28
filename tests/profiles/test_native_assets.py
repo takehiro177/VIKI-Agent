@@ -919,12 +919,12 @@ def test_claude_user_root_reads_only_when_the_cli_would_read_it(tmp_path: Path) 
     home = tmp_path / "home"
     home.mkdir()
 
-    resolved = claude_user_root(home, config_dir_set=False)
+    resolved = claude_user_root(home, config_dir_invalid=False)
 
     assert resolved is not None
     assert resolved.display == str(home.resolve())
-    assert claude_user_root(home, config_dir_set=True) is None
-    assert claude_user_root(tmp_path / "missing", config_dir_set=False) is None
+    assert claude_user_root(home, config_dir_invalid=True) is None
+    assert claude_user_root(tmp_path / "missing", config_dir_invalid=False) is None
     file_path = tmp_path / "not-a-folder"
     file_path.write_text("x", encoding="utf-8")
-    assert claude_user_root(file_path, config_dir_set=False) is None
+    assert claude_user_root(file_path, config_dir_invalid=False) is None

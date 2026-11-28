@@ -32,6 +32,8 @@ function fakeApi(): {
   return { api: { get, save }, get, save };
 }
 
+const ACCOUNT = "11111111-1111-4111-8111-111111111111";
+
 const MODELS: ModelOption[] = [
   { value: "sonnet", label: "Sonnet", description: "Efficient for routine tasks" },
   { value: "opus", label: "Opus", description: "Most capable" },
@@ -257,6 +259,45 @@ test("commit holding both fields saves both", async () => {
     await result.current.commit("k1");
   });
   expect(save).toHaveBeenCalledExactlyOnceWith("k1", { model: "opus", effort: "max" });
+});
+
+test("a held Claude account goes with the held model in the one save", async () => {
+  const { api, get, save } = fakeApi();
+  get.mockResolvedValue({ model: "sonnet", effort: "high" });
+  save.mockResolvedValue({ model: "opus", effort: "high" });
+  const models = vi.fn(async () => MODELS);
+  const { result } = renderHook(() =>
+    usePrestartChip({ api, models, chatKey: "k1", enabled: true, refreshKey: null }),
+  );
+  await flush();
+  act(() => result.current.hold("account", ACCOUNT));
+  act(() => result.current.hold("model", "opus"));
+  expect(result.current.account).toBe(ACCOUNT);
+  expect(result.current.holds("k1")).toBe(true);
+  await act(async () => {
+    await result.current.commit("k1");
+  });
+  expect(save).toHaveBeenCalledExactlyOnceWith("k1", { model: "opus", claude_account: ACCOUNT });
+  expect(result.current.account).toBe("");
+});
+
+test("an account is held before any read lands, and letting go of it holds nothing", async () => {
+  const { api, get, save } = fakeApi();
+  get.mockReturnValue(new Promise(() => {}));
+  const { result } = renderHook(() =>
+    usePrestartChip({ api, models: undefined, chatKey: "k1", enabled: true, refreshKey: null }),
+  );
+  act(() => result.current.hold("account", "default"));
+  expect(result.current.account).toBe("default");
+  act(() => result.current.hold("account", ""));
+  expect(result.current.account).toBe("");
+  expect(result.current.holds("k1")).toBe(false);
+  let outcome: boolean | undefined;
+  await act(async () => {
+    outcome = await result.current.commit("k1");
+  });
+  expect(outcome).toBe(true);
+  expect(save).not.toHaveBeenCalled();
 });
 
 test("a commit failure drops the pick, reports false, and reads again", async () => {

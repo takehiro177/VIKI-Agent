@@ -32,6 +32,8 @@ import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import { LineDiff } from "../Diff/LineDiff";
 import { Field } from "../Field/Field";
 import { Loading } from "../Loading/Loading";
+import type { AccountPicking } from "../Settings/claudeAccounts";
+import { BotClaudeAccount } from "./BotClaudeAccount";
 import { BotCodeFolder } from "./BotCodeFolder";
 import { BotHueField } from "./BotHueField";
 import { BotLookField } from "./BotLookField";
@@ -250,6 +252,7 @@ export function ProfilesView({
   botSettings = false,
   title = "Profiles",
   defaultModel,
+  accountPicking,
 }: {
   api: ProfileApi;
   title?: string;
@@ -260,6 +263,8 @@ export function ProfilesView({
   bots?: BotsApi;
   botSettings?: boolean;
   defaultModel?: string | null;
+  /** Bot settings' Claude account select; absent while no extra account runs this launch. */
+  accountPicking?: AccountPicking | null;
   onOpenBot?(botId: string): void;
   /** The prepared session and the identity it is bound to, from the prepare answer itself. */
   onPrepared?(sessionId: string, identity: ProfileSessionIdentity | null): void;
@@ -1138,6 +1143,14 @@ export function ProfilesView({
                   workspaceId={workspaceId}
                   folders={workspaces ?? []}
                   disabled={mutating}
+                />
+              ) : null}
+              {botSettings && bots && workspaceId && accountPicking && definition && !newId ? (
+                <BotClaudeAccount
+                  api={bots}
+                  profileId={profileId}
+                  workspaceId={workspaceId}
+                  picking={accountPicking}
                 />
               ) : null}
               <form

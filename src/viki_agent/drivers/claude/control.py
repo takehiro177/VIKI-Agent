@@ -71,6 +71,9 @@ class Launch:
     need Bot memory settings. Kept out of repr and comparison.
     `agent_cli` asks for a VIKI Agent CLI key in this process's environment, which
     `SessionManager._claude_driver` issues; `build_argv` does not read it.
+    `claude_config_dir` is the Claude home of the account this spawn runs on, when it is not the
+    app's default home: it reaches the process only as `CLAUDE_CONFIG_DIR` in its environment
+    (`ClaudeDriver`), and `build_argv` does not read it. None leaves the environment as it is.
     Bot bindings, grants and filesystem admission are the caller's responsibility.
     """
 
@@ -88,6 +91,7 @@ class Launch:
         default=None, repr=False, compare=False
     )
     agent_cli: bool = False
+    claude_config_dir: str | None = None
 
 
 def build_argv(

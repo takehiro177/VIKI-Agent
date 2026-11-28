@@ -49,7 +49,7 @@ class _FakeConfig:
 
     cli: Path | None
     cli_problem: ProviderProblem | None = None
-    claude_config_dir_set: bool = False
+    claude_config_dir_invalid: bool = False
     browser_kind: str = ""
     cli_source: str = ""
 
@@ -151,9 +151,9 @@ def test_readiness_matrix_reports_each_fact_independently() -> None:
     assert readiness._cli_state() == "unusable"
     assert readiness.may_spawn() is False
 
-    # CLAUDE_CONFIG_DIR override wins even over a resolved exe
+    # an unusable CLAUDE_CONFIG_DIR wins even over a resolved exe
     readiness = Readiness(
-        config=_FakeConfig(cli=Path("claude.exe"), claude_config_dir_set=True),
+        config=_FakeConfig(cli=Path("claude.exe"), claude_config_dir_invalid=True),
         launch_id="l3",
         git_available=lambda: True,
     )
@@ -328,7 +328,7 @@ async def test_provider_cli_check_is_unsupported_and_spawns_nothing_under_config
     None
 ):
     readiness = Readiness(
-        config=_FakeConfig(cli=Path("claude.exe"), claude_config_dir_set=True),
+        config=_FakeConfig(cli=Path("claude.exe"), claude_config_dir_invalid=True),
         launch_id="l",
         git_available=lambda: True,
     )
