@@ -13,7 +13,7 @@ from typing import cast
 
 import pytest
 
-from viki_agent import compiled, config
+from viki_agent import compiled, config, winproc
 
 _SHIPPED_MANAGED_DIRS = config._MANAGED_DIRS
 # Only stops the test if the fix regresses and the read blocks on the FIFO again; a fixed read
@@ -773,3 +773,13 @@ def test_billing_preflight_skips_a_case_variant_spelling_of_credentials(tmp_path
     found = config.billing_problems(cfg, env={"ANTHROPIC_CONFIG_DIR": str(anthropic)})
 
     assert found == []
+
+
+def test_a_spawned_claude_inherits_claude_config_dir(tmp_path: Path) -> None:
+    """With one app-wide Claude home, every chat runs on it because claude inherits the variable;
+    the leak scrub drops CLAUDE_CODE_* markers but never the home itself."""
+    home = str(tmp_path / "claude-work")
+    env = winproc.child_env("viki-agent", {"CLAUDE_CONFIG_DIR": home, "CLAUDE_CODE_X": "1"})
+
+    assert env["CLAUDE_CONFIG_DIR"] == home
+    assert "CLAUDE_CODE_X" not in env
