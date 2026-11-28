@@ -26,7 +26,7 @@ const BASE_RULES = [
 ];
 
 const SPECIALIST_RULES = [
-  '- Card work: one card at a time, oldest todo first. Restate its outcome in one line first; add a handoff line when you stop. No card waiting: reply "No card" and stop.',
+  '- Card work: one card at a time: the card this chat names, else the oldest todo. Restate its outcome in one line first; add a handoff line when you stop. No card waiting: reply "No card" and stop.',
   "- No proof, no done: show evidence for each Done when item first. On a card, paste the checker subagent's verdict under ## Check when installed. In a shared Bot thread, hand finished work to Checker with paths it can open. If no independent check ran, say so.",
   "- Stop and ask me for one decision when an item is unclear, two attempts failed or the next step cannot be undone (send, publish, delete, pay, push). On a card, block it with that question under Needs you.",
   ...BASE_RULES,

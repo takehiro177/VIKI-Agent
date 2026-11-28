@@ -1,6 +1,6 @@
-"""What holds a Bot run VIKI starts on its own, over the real routine store: a routine run
-already going, so a scheduled slot always finds a free slot, and the user's Stop of the seat's
-last run."""
+"""What holds a Bot run VIKI starts on its own, over the real routine store: its share of the
+slots already taken, so a scheduled slot always finds a free one, and the user's Stop of the
+seat's last run."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.automation.test_routines import PROFILE_ID, WORKSPACE_ID
+from tests.automation.test_routines import PROFILE_ID, WORKSPACE_ID, _ident
 from tests.automation.test_scheduler import (
     NINE,
     FakeClock,
@@ -25,7 +25,7 @@ from tests.automation.test_seat_host import DAY, NOW, SEAT, Rig, _at
 from viki_agent.automation.kanban import Card, KanbanRead
 from viki_agent.automation.routines import RoutineError, stamp
 from viki_agent.automation.seat_host import _bounds
-from viki_agent.automation.tasks import Attempt, TaskStore
+from viki_agent.automation.tasks import MAX_ACTIVE, VIKI_SHARE, Attempt, TaskStore
 from viki_agent.decision_loop import seats
 from viki_agent.decision_loop.contracts import DecisionSettings
 from viki_agent.state import AppState, Prefs
@@ -48,34 +48,38 @@ def _tested(tasks: TaskStore, routine_id: str) -> None:
 
 
 def _start(tasks: TaskStore, routine_id: str, now: str, cards: str | None = CARDS) -> Attempt:
-    return tasks.claim_decision(
-        routine_id, 1, newest=None, request_hash=cards, limit=4, day=DAY_BOUNDS, now=now
+    # A day's limit no test here reaches, so only the slots refuse.
+    (attempt,) = tasks.claim_decision(
+        routine_id, 1, newest=None, request_hash=cards, limit=MAX_ACTIVE, day=DAY_BOUNDS, now=now
     )
+    return attempt
 
 
 async def test_a_bot_run_viki_starts_leaves_the_scheduled_slot_free(store: SessionStore) -> None:
     clock = FakeClock(NINE - timedelta(minutes=30))
     scheduler, runner = _scheduler(store, clock)
-    seat, other, owners = (_create(scheduler, ["23:00"]) for _ in range(3))
+    *vikis, other, owners = (_create(scheduler, ["23:00"]) for _ in range(VIKI_SHARE + 2))
     daily = _create(scheduler, ["09:00"])
-    for routine_id in (seat, other, owners, daily):
+    for routine_id in (*vikis, other, owners, daily):
         _enable(scheduler, routine_id)
-    for routine_id in (seat, other, owners):
+    for routine_id in (*vikis, other, owners):
         _tested(runner.store, routine_id)
     early = stamp(clock.wall())
 
-    running = _start(runner.store, seat, early)
+    running = [_start(runner.store, routine_id, early) for routine_id in vikis]
     with pytest.raises(RoutineError, match="^busy$"):
-        _start(runner.store, other, early)  # a second Bot run VIKI starts while one is going
+        _start(runner.store, other, early)  # one more Bot run VIKI starts while its share is going
     _move(clock, NINE + timedelta(seconds=1))
     await _pass(scheduler)
     assert _occurrences(store, daily) == [(stamp(NINE), "claimed", "", 1)]
     assert sorted(attempt.routine_id for attempt in runner.started) == [daily]
-    # The user's own Start keeps the shared cap: refused while both slots are taken, then taken
-    # beside another run once one ends, which VIKI's own start never is.
+    # The user's own Start keeps the shared cap: refused while every slot is taken, here by
+    # VIKI's runs, the scheduled one and manual runs, then taken once one of them ends.
+    for routine_id in (_create(scheduler, ["23:00"]) for _ in range(MAX_ACTIVE - VIKI_SHARE - 1)):
+        runner.store.claim_manual(routine_id, _ident(), 1, stamp(clock.wall()))
     with pytest.raises(RoutineError, match="^busy$"):
         _start(runner.store, owners, stamp(clock.wall()), cards=None)
-    assert runner.store.finish(running.attempt_id, "succeeded", "", stamp(clock.wall()))
+    assert runner.store.finish(running[0].attempt_id, "succeeded", "", stamp(clock.wall()))
     assert _start(runner.store, owners, stamp(clock.wall()), cards=None).kind == "decision"
 
 
@@ -91,7 +95,7 @@ def _stopped_seat(rig: Rig, reason: str) -> tuple[str, Attempt]:
         _at(-60),
         routine_id,
     )
-    run = rig.tasks.claim_decision(
+    (run,) = rig.tasks.claim_decision(
         routine_id, 1, newest=None, request_hash=CARDS, limit=4, day=_bounds(DAY), now=_at(0)
     )
     assert rig.tasks.mark_dispatching(run.attempt_id, PROFILE_ID, 1)

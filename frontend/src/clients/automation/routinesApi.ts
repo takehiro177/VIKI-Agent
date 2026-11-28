@@ -73,6 +73,9 @@ export interface RoutineItem {
   /** The newest run with an attempt: a newer skip (an overlap, a pause) can hide it from `last_run`. */
   last_attempt: RoutineRun | null;
   active_run: ActiveRun | null;
+  /** Every open run, newest first; absent on an older server, which sends only `active_run`.
+   * Read with `openRuns`, never directly. */
+  active_runs?: ActiveRun[];
 }
 export interface NextSlot {
   at: string | null;
@@ -217,6 +220,14 @@ function parseRun(value: unknown): RoutineRun {
   parseAttempt(run.attempt ?? null);
   return { ...run, attempt: run.attempt ?? null } as unknown as RoutineRun;
 }
+function parseActiveRun(value: unknown): ActiveRun {
+  return object(value, {
+    attempt_id: isString,
+    session_id: isString,
+    state: isString,
+    stop_by: maybeString,
+  }) as unknown as ActiveRun;
+}
 function parseItem(value: unknown): RoutineItem {
   const item = object(value, {
     routine_id: isString,
@@ -232,20 +243,27 @@ function parseItem(value: unknown): RoutineItem {
   const lastAttempt = item.last_attempt ?? null;
   if (lastAttempt !== null) parseRun(lastAttempt);
   const active = item.active_run ?? null;
-  if (active !== null)
-    object(active, {
-      attempt_id: isString,
-      session_id: isString,
-      state: isString,
-      stop_by: maybeString,
-    });
+  if (active !== null) parseActiveRun(active);
+  // Older servers omit `active_runs`, sending only `active_run`; `openRuns` falls back for them.
+  const activeRuns = item.active_runs;
+  if (activeRuns !== undefined) {
+    if (!Array.isArray(activeRuns)) return invalid();
+    for (const run of activeRuns) parseActiveRun(run);
+  }
   return {
     ...item,
     schedule,
     last_run: item.last_run ?? null,
     last_attempt: lastAttempt,
     active_run: active,
+    active_runs: activeRuns,
   } as RoutineItem;
+}
+
+/** The item's open runs, newest first: the server's `active_runs` when it sends one, else
+ * `active_run` alone, else none. */
+export function openRuns(item: RoutineItem): ActiveRun[] {
+  return item.active_runs ?? (item.active_run ? [item.active_run] : []);
 }
 function parseNextFive(value: unknown): NextSlot[] {
   if (!Array.isArray(value)) return invalid();

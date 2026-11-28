@@ -24,7 +24,7 @@ import {
   type ShellApi,
   ShellApiError,
 } from "./clients/app/shellApi";
-import type { RoutineItem, RoutinesApi } from "./clients/automation/routinesApi";
+import { openRuns, type RoutineItem, type RoutinesApi } from "./clients/automation/routinesApi";
 import type { ChecksApi } from "./clients/code/checksApi";
 import { type CodeApi, CodeApiError } from "./clients/code/codeApi";
 import type { PreviewsApi } from "./clients/code/previewsApi";
@@ -86,6 +86,7 @@ import { BotChatActivity, botErrorText } from "./components/Bots/BotChatActivity
 import { BotChatBar } from "./components/Bots/BotChatBar";
 import type { BotRoutinesProps } from "./components/Bots/BotRoutines";
 import { BotsView } from "./components/Bots/BotsView";
+import { BotTaskSplit } from "./components/Bots/BotTaskSplit";
 import { BotThreadWorkspace } from "./components/Bots/BotThreadWorkspace";
 import {
   assigningHues,
@@ -100,7 +101,7 @@ import {
 } from "./components/Bots/botHues";
 import type { TeamLive } from "./components/Bots/botStatus";
 import { fillStarterTeam } from "./components/Bots/seatBots";
-import { type SeatId, teamRoster } from "./components/Bots/team";
+import { botName, type SeatId, teamRoster } from "./components/Bots/team";
 import { useTeamReadiness } from "./components/Bots/teamReadiness";
 import { BotUsage } from "./components/Bots/usage/BotUsage";
 import { CapabilitiesView } from "./components/Capabilities/CapabilitiesView";
@@ -283,6 +284,7 @@ import { t, tf } from "./i18n/t";
 import { isMac, platformKind } from "./platform";
 import type { SessionHandoff } from "./sessionHandoff";
 import { type AnswerOutcome, createApprovalStore } from "./state/approvals";
+import { startTaskThreads } from "./state/botTasks";
 import { createBotThreadStore, displayThreadTurn } from "./state/botThreads";
 import { listingNote } from "./state/catalog";
 import { getBuffer, useCodeBuffers } from "./state/codeBuffers";
@@ -361,6 +363,7 @@ import { codeFolderOf, folderLabel, noteRoot, refreshRoots, useRoots } from "./s
 import { createShellStore, vaultSurfaces } from "./state/shell";
 import type { SkillProposalsApi } from "./state/skillProposalsApi";
 import { chatDigest } from "./state/sources";
+import { remainingTasks, taskRoom } from "./state/taskSplit";
 import { unsavedWork } from "./state/unload";
 import { hasUnsavedWork, useHasUnsavedWork } from "./state/unsavedWork";
 import { LAYOUT_SETTING, usePanes } from "./state/usePanes";
@@ -2230,6 +2233,9 @@ export function App({
   const [skillsVisit, setSkillsVisit] = useState(0);
   const attemptedForks = useRef(new Set<string>());
   const sendingKeys = useRef(new Set<string>());
+  // Editor keys whose task split (BotTaskSplit) is still starting its threads: that composer
+  // holds Send, as while it submits, until the chain ends, whatever the window shows meanwhile.
+  const [splitting, setSplitting] = useState<ReadonlySet<string>>(new Set());
   // Set on a refused 4th session; cleared by the toast's own dismiss control or by a later
   // "New session" that succeeds because a slot is free again — never by a row's own Close, which
   // can still be refused and so proves nothing on its own about the count.
@@ -3874,14 +3880,13 @@ export function App({
     }),
     [assistantNameValue, assistantAvatarValue, userAvatarValue, avatarUrls, avatars],
   );
-  // The routines' own active-run sessions: a routine's run notices come from useRoutineNotifications
-  // above, so this hook stays quiet about the same session (see state/runNotifications.ts's doc).
+  // The sessions of the routines' own open runs (`openRuns`, every one, not only the newest): a
+  // routine's run notices come from useRoutineNotifications above, so this hook stays quiet about
+  // the same session (see state/runNotifications.ts's doc).
   const routineRunSessions = useMemo(
     () =>
       new Set(
-        routinesSnapshot.items.flatMap((item) =>
-          item.active_run ? [item.active_run.session_id] : [],
-        ),
+        routinesSnapshot.items.flatMap((item) => openRuns(item).map((run) => run.session_id)),
       ),
     [routinesSnapshot.items],
   );
@@ -6277,13 +6282,50 @@ export function App({
     );
   }
 
+  /** `wakeBot`'s busy branch (P15b): answers `failed` for a Bot outside the active workspace, read
+   * live from the shell store, since `useCardAnswer` may call this from the last render of a
+   * Kanban view a workspace switch unmounted. With no thread text, or while `botTaskRoom` cannot
+   * read `bots.max_tasks`, answers `busy` exactly as before task threads existed. With room,
+   * starts one task thread carrying `threadText` (`startTaskThreads`) and answers `thread` once
+   * it is sent, else `failed`; with no room, answers `full`. Never selects or shows the thread. */
+  async function wakeBusy(bot: BotRow, threadText: string | null): Promise<WakeResult> {
+    if (bot.workspace_id !== shellStore.getSnapshot().workspaces?.active_id) return "failed";
+    if (threadText === null) return "busy";
+    const room = botTaskRoom(bot);
+    if (room === null) return "busy";
+    if (room === 0) return "full";
+    if (!profileLaunchApi) return "failed";
+    const result = await startTaskThreads(
+      {
+        launch: profileLaunchApi,
+        actions: viki.actions,
+        editors,
+        onPrepared: (preview) => {
+          handleProfileSession(preview.session_id, preview.identity ?? null);
+          markBotSession(preview.session_id, preview.profile_id);
+        },
+      },
+      bot,
+      [threadText],
+      new AbortController().signal,
+    );
+    return result.started.length > 0 ? "thread" : "failed";
+  }
+
   /** Kanban's wake (SN §E): one `turn.send` into the seat Bot's own chat, as if the owner typed
-   * it. In a vault Kanban saves to, this is the fixed wake, sent once `useCardAnswer`'s undo
-   * window runs out and never for Approve; in any other vault, it is the answer message the
-   * owner read in full and chose **Send message** for, Approve included. Never selects or shows
-   * that chat. Never steers a running reply: idle is checked before and after `prepareTarget`,
-   * and the server also refuses a send mid-turn (SessionActor.send's turn_running). */
-  async function wakeBot(bot: BotRow, text: string): Promise<WakeResult> {
+   * it, while that chat is idle. In a vault Kanban saves to, this is the fixed wake, sent once
+   * `useCardAnswer`'s undo window runs out and never for Approve; in any other vault, it is the
+   * answer message the owner read in full and chose **Send message** for, Approve included. A
+   * busy chat falls to `wakeBusy` instead (P15b), which may open a fresh task thread there; a
+   * send that fails while the chat turned busy answers `busy` and starts no thread, since the
+   * wake may have reached the chat anyway. Never selects or shows that chat or thread. Never
+   * steers a running reply: idle is checked before and after `prepareTarget`, and the server
+   * also refuses a send mid-turn (SessionActor.send's turn_running). */
+  async function wakeBot(
+    bot: BotRow,
+    text: string,
+    threadText: string | null,
+  ): Promise<WakeResult> {
     if (viki.store.getSnapshot().status !== "open" || bot.chat.archived || !botsApi)
       return "failed";
     const id = bot.chat_session_id;
@@ -6291,7 +6333,7 @@ export function App({
       const view = viki.store.getSnapshot().sessions[id];
       return !view || presence(view) === "idle";
     };
-    if (!idle()) return "busy";
+    if (!idle()) return wakeBusy(bot, threadText);
     const tracked = Boolean(viki.store.getSnapshot().sessions[id]);
     if (!tracked && (sessionsBlocked || liveIds.size >= maxLiveSessions)) return "failed";
     let answer: Awaited<ReturnType<BotsApi["chat"]>>;
@@ -6313,7 +6355,7 @@ export function App({
     markBotSession(id, bot.profile_id);
     if (!tracked) viki.actions.openExistingSession(id);
     if ((await viki.actions.prepareTarget(id)) === null) return "failed";
-    if (!idle()) return "busy";
+    if (!idle()) return wakeBusy(bot, threadText);
     if (await viki.actions.send(id, text)) return "sent";
     return idle() ? "failed" : "busy";
   }
@@ -7842,7 +7884,7 @@ export function App({
       item.routine_id,
       item.current_revision,
       item.state_revision,
-      item.active_run,
+      openRuns(item),
       item.last_attempt,
     ]),
   );
@@ -8470,6 +8512,24 @@ export function App({
       onActivate: () => activatePane(group.id),
     };
   }
+  /** How many more task threads `bot` can start right now: null while `bots.max_tasks` is
+   * unreadable, else its room (`taskRoom`) less the Bot's own running sessions and its routines'
+   * open runs. Used by the task-split offer in `renderComposer` below; P15b reuses it too. */
+  function botTaskRoom(bot: BotRow): number | null {
+    const max = effectiveSettings?.["bots.max_tasks"];
+    if (typeof max !== "number") return null;
+    const running = [...botSessions]
+      .filter(
+        ([sessionId, profileId]) =>
+          profileId === bot.profile_id &&
+          appSnapshot.sessions[sessionId]?.turns.at(-1)?.status === "running",
+      )
+      .map(([sessionId]) => sessionId);
+    const runs = routinesSnapshot.items
+      .filter((item) => bot.routine_ids.includes(item.routine_id))
+      .flatMap((item) => openRuns(item).map((run) => run.session_id));
+    return taskRoom(max, running, runs);
+  }
   function renderComposer(
     id: string | null,
     key: string,
@@ -8529,6 +8589,23 @@ export function App({
           handsFree.toggle();
       },
     };
+    // The task-split offer only ever targets the pane actually showing this Bot's bound chat
+    // (its own sessionId, not whichever chat is globally selected), and only while its profile is
+    // still around to launch threads from. Bundling the Bot and the launch API together here,
+    // rather than reading `botHere`/`profileLaunchApi` again inside the onStart closure below,
+    // keeps both narrowed past their own nullability without a cast.
+    const maxTasksSetting = effectiveSettings?.["bots.max_tasks"];
+    const botMaxTasks = typeof maxTasksSetting === "number" ? maxTasksSetting : null;
+    const botTaskTarget =
+      focused &&
+      profileLaunchApi &&
+      botHere &&
+      botHere.sessionId === id &&
+      botHere.bot.profile &&
+      !botHere.bot.profile.archived
+        ? { bot: botHere.bot, launch: profileLaunchApi }
+        : null;
+    const splitRunning = splitting.has(editorKey);
     return (
       <IdentityContext.Provider value={focused ? chatIdentity : id ? identityFor(id) : identity}>
         {hasHistoryTurn ? <HistoryNote resumed={resumedHere} /> : null}
@@ -8581,6 +8658,56 @@ export function App({
         )}
         {focused ? <HandsFreeNotice key="voice-notice" handsFree={paneHandsFree} /> : null}
         {focused ? <HandsFreeStrip key="voice-strip" handsFree={paneHandsFree} /> : null}
+        {botTaskTarget ? (
+          <BotTaskSplit
+            text={editor?.text ?? ""}
+            name={botName(botTaskTarget.bot)}
+            max={botMaxTasks}
+            room={botTaskRoom(botTaskTarget.bot) ?? 0}
+            disabled={Boolean(
+              splitRunning ||
+                editor?.submitting ||
+                editor?.pendingCommand ||
+                editor?.attachments.length ||
+                excerptParts.length,
+            )}
+            onStart={async (messages, signal) => {
+              // The draft this split was read from. Only that text changes once the chain ends,
+              // so text typed meanwhile stays (editors.ts `submit`'s rule for programmatic sends).
+              const text = editor?.text ?? "";
+              setSplitting((keys) => new Set(keys).add(editorKey));
+              const result = await startTaskThreads(
+                {
+                  launch: botTaskTarget.launch,
+                  actions: viki.actions,
+                  editors,
+                  onPrepared: (preview) => {
+                    handleProfileSession(preview.session_id, preview.identity ?? null);
+                    markBotSession(preview.session_id, preview.profile_id);
+                  },
+                },
+                botTaskTarget.bot,
+                messages,
+                signal,
+              );
+              if (editors.getSnapshot().editors[editorKey]?.text === text) {
+                if (result.failed === null) editors.edit(editorKey, "");
+                else if (result.started.length > 0) {
+                  // Only the items not started stay: a second Send cannot start a thread twice.
+                  const rest = remainingTasks(text, result.started.length);
+                  if (rest !== null) editors.edit(editorKey, rest);
+                }
+              }
+              setSplitting((keys) => {
+                const next = new Set(keys);
+                next.delete(editorKey);
+                return next;
+              });
+              return result;
+            }}
+            onOpen={(sessionId) => openSession(sessionId, true)}
+          />
+        ) : null}
         <SessionMediaComposer
           sessionId={selectedId}
           sessionView={selectedView}
@@ -8615,7 +8742,7 @@ export function App({
               ? `Claude${selectedView?.info?.model ? ` · ${modelLabel(selectedView.info.model, null, connections, t("profiles.model.connected"))}` : ""} · "${headerTitle}"`
               : "Claude · New conversation"
           }
-          blockedReason={composerBlockedReason(editor)}
+          blockedReason={composerBlockedReason(editor) ?? (splitRunning ? "Sending…" : undefined)}
           key={editorKey}
           running={runningComposer}
           steer={Boolean(selectedId) && !forkArmed}
@@ -8627,6 +8754,7 @@ export function App({
           onSelection={(start, end) => editors.setSelection(editorKey, start, end)}
           submitDisabled={Boolean(
             modelReviewRequired ||
+              splitRunning ||
               editor?.submitting ||
               editor?.pendingCommand ||
               editor?.conflictRevision != null,

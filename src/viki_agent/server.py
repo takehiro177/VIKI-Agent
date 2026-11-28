@@ -76,7 +76,7 @@ from viki_agent.app.settings import SettingsError, SettingsService
 from viki_agent.app.settings_api import settings_routes
 from viki_agent.app.workspace_api import workspace_routes
 from viki_agent.automation.folder_changes import notes_changed
-from viki_agent.automation.kanban import card_waiting
+from viki_agent.automation.kanban import waiting_cards
 from viki_agent.automation.routines import RoutineService, stamp
 from viki_agent.automation.routines_api import routine_routes
 from viki_agent.automation.scheduler import Clock, Scheduler, SystemClock
@@ -1137,7 +1137,7 @@ def create_app(
         clock,
         attended,
         admission_lock=admission_lock,
-        card_waiting=functools.partial(card_waiting, VaultService(workspaces))
+        waiting_cards=functools.partial(waiting_cards, VaultService(workspaces))
         if workspaces is not None
         else None,
         notes_changed=functools.partial(notes_changed, VaultService(workspaces))

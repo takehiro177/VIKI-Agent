@@ -63,6 +63,7 @@ const PAGE_OF_KEY: Readonly<Record<string, SettingsPage>> = {
   "chat.default_model": "chat",
   "chat.other_sign_in": "chat",
   "chat.max_live_sessions": "chat",
+  "bots.max_tasks": "chat",
   "voice.read_aloud_rate": "chat",
   "voice.read_aloud_voices": "chat",
   "voice.speech_engine": "chat",

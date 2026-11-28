@@ -106,7 +106,7 @@ export const catalog = defineCatalog({
     "routines.not_ready": "To enable it, resolve the following:",
 
     "routines.error.run_active": "This routine is already running.",
-    "routines.error.busy": "Only 2 routines can run at the same time.",
+    "routines.error.busy": "Only 10 routine runs can go at the same time.",
     "routines.error.unavailable":
       "It cannot run right now (the scheduler is not running, or the records are unavailable).",
     "routines.error.conflict": "It was changed elsewhere. Reload and try again.",

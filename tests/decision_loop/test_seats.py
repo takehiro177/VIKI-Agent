@@ -97,11 +97,13 @@ def facts(
     free: int = 2,
     today: int = 0,
     paused: bool = False,
+    places: int = 1,
 ) -> SeatFacts:
+    # As `TaskStore.newest` orders runs: latest start first, then the highest attempt id.
+    ordered = sorted(runs, key=lambda one: (one.started, one.attempt_id), reverse=True)
     newest: dict[str, SeatRun] = {}
-    for one in runs:
-        if one.routine_id not in newest or one.started > newest[one.routine_id].started:
-            newest[one.routine_id] = one
+    for one in ordered:
+        newest.setdefault(one.routine_id, one)
     return SeatFacts(
         routines=routines,
         runs=tuple(sorted(runs, key=lambda one: one.started, reverse=True)),
@@ -110,6 +112,16 @@ def facts(
         today=today,
         paused=paused,
         complete=complete,
+        places=places,
+        current={
+            routine_id: tuple(
+                one
+                for one in ordered
+                if one.routine_id == routine_id
+                and (one.finished is None or one.finished >= first.started)
+            )
+            for routine_id, first in newest.items()
+        },
     )
 
 
@@ -146,8 +158,8 @@ def test_a_card_written_outside_every_run_is_the_owners() -> None:
 
 
 def test_progress_takes_a_first_run_a_moved_card_or_a_later_counted_change() -> None:
-    newest = run(10, 20)
-    assert progress(None, (), ())
+    newest = (run(10, 20),)  # the current runs: the newest alone
+    assert progress((), (), ())
     for status in MOVED:
         assert progress(newest, (card("kanban/a.md", status, 15),), ())
     # A moved card outside the window, or a todo card inside it, moved nothing.
@@ -157,17 +169,50 @@ def test_progress_takes_a_first_run_a_moved_card_or_a_later_counted_change() -> 
     assert progress(newest, (), (card("kanban/a.md", "todo", 21),))
     assert not progress(newest, (), (card("kanban/a.md", "todo", 20),))
     # An open run has not finished, so no counted change follows it.
-    assert not progress(run(10, None), (), (card("kanban/a.md", "todo", 30),))
+    assert not progress((run(10, None),), (), (card("kanban/a.md", "todo", 30),))
 
 
 def test_an_undispatched_newest_run_is_no_progress() -> None:
-    blocked = run(10, 20, dispatched=False, outcome="blocked")
+    blocked = (run(10, 20, dispatched=False, outcome="blocked"),)
     moved = (card("kanban/a.md", "done", 15),)
 
-    assert progress(run(10, 20), moved, ())
+    assert progress((run(10, 20),), moved, ())
     assert not progress(blocked, moved, ())
     # Only the user's change after it starts the seat again.
     assert progress(blocked, moved, (card("kanban/b.md", "todo", 30),))
+
+
+# A batch of three runs started at minute 10: the one `TaskStore.newest` names, the highest
+# attempt id, ended first.
+BATCH = (run(10, 15, attempt_id="b3"), run(10, 30, attempt_id="b2"), run(10, 20, attempt_id="b1"))
+
+
+def test_a_card_only_another_run_of_the_batch_moved_is_progress() -> None:
+    moved = card("kanban/a.md", "review", 25, RESEARCH)  # inside b2's window only
+    waiting = card("kanban/b.md", "todo", 0, RESEARCH)  # the user's, untouched since
+    seen = facts(*BATCH, routines=TEAM)
+    assert (seen.newest[RID], seen.current[RID]) == (BATCH[0], BATCH)
+
+    assert planned((moved, waiting), seen).starts == (
+        SeatStart(RID, 2, "b3", cards_hash(waiting), refs=(waiting.ref,)),
+    )
+    assert progress(BATCH, (moved,), ()) and not progress(BATCH[:1], (moved,), ())
+
+
+def test_a_batch_the_owner_stopped_holds_vikis_own_start_until_a_change_after_it() -> None:
+    """The user stopped one run of the batch: what the batch moved starts nothing on VIKI's own,
+    nor does a counted card changed before the last of its runs finished; one changed after
+    does."""
+    stopped = replace(BATCH[2], outcome="cancelled", reason="stopped")
+    seen = facts(BATCH[0], BATCH[1], stopped, routines=TEAM)
+    moved = card("kanban/a.md", "working", 12, RESEARCH)  # inside every window
+    early = card("kanban/b.md", "todo", 25, RESEARCH)  # after b3 and the stopped b1 ended
+
+    assert planned((moved, early), seen, team_handoffs=True).starts == ()
+    late = replace(early, changed=at(35))
+    assert planned((moved, late), seen, team_handoffs=True).starts == (
+        SeatStart(RID, 2, "b3", cards_hash(late), refs=(late.ref,)),
+    )
 
 
 @pytest.mark.parametrize(
@@ -272,7 +317,13 @@ def test_the_grant_decides_start_offer_or_nothing() -> None:
 
     allowed = planned((OWNER_CARD,), seen)
     assert allowed.starts == (
-        SeatStart(RID, 2, "a1", sha256_hex('[["kanban/a.md","2026-11-01T09:30:00+00:00"]]')),
+        SeatStart(
+            RID,
+            2,
+            "a1",
+            sha256_hex('[["kanban/a.md","2026-11-01T09:30:00+00:00"]]'),
+            refs=(OWNER_CARD.ref,),
+        ),
     )
     assert allowed.offers == () and allowed.holds == ()
     assert allowed.working == (SeatWorking(OTHER, "writing", "a2", "s-a2"),)
@@ -287,7 +338,7 @@ def test_the_grant_decides_start_offer_or_nothing() -> None:
     assert planned((OWNER_CARD,), seen, grant_team="off") == SeatPlan()
     # A never-run routine starts with no newest attempt.
     assert planned((OWNER_CARD,), facts(routines=TEAM)).starts == (
-        SeatStart(RID, 2, None, cards_hash(OWNER_CARD)),
+        SeatStart(RID, 2, None, cards_hash(OWNER_CARD), refs=(OWNER_CARD.ref,)),
     )
 
 
@@ -320,6 +371,27 @@ def test_waiting_runs_ask_and_open_decision_runs_work() -> None:
     # Only a seat routine's decision run reports.
     failed = facts(run(10, 20, routine_id=THIRD, outcome="failed"), routines=(plain,))
     assert planned((), failed).reports == ()
+
+
+def test_two_open_runs_of_one_routine_work_only_as_the_newer() -> None:
+    """Stop on a working item (`SeatHost.stop`) ends every open decision run of its routine, so
+    only the newest of them becomes the working item."""
+    older = run(10, None, attempt_id="b1")
+    newer = run(10, None, attempt_id="b2")
+    seen = facts(newer, older, routines=TEAM)
+
+    assert planned((), seen).working == (SeatWorking(RID, "research", "b2", "s-b2"),)
+
+
+def test_a_waiting_newest_run_leaves_the_older_open_run_working() -> None:
+    older = run(10, None, attempt_id="b1")
+    newer = run(10, None, attempt_id="b2")
+    seen = facts(newer, older, routines=TEAM)
+    waiting = (SeatWaiting(RID, "b2", "s-b2", False),)
+
+    assert planned((), seen, waiting=waiting).working == (
+        SeatWorking(RID, "research", "b1", "s-b1"),
+    )
 
 
 @pytest.mark.parametrize(
@@ -408,7 +480,10 @@ def test_handoffs_decide_between_start_and_offer() -> None:
     seen = facts(run(10, 20), routines=TEAM)
 
     on = planned((handed,), seen, team_handoffs=True)
-    assert on.starts == (SeatStart(OTHER, 2, None, cards_hash(handed)),) and on.offers == ()
+    assert (
+        on.starts == (SeatStart(OTHER, 2, None, cards_hash(handed), refs=(handed.ref,)),)
+        and on.offers == ()
+    )
     off = planned((handed,), seen)
     assert off.starts == () and off.offers == (
         SeatOffer(OTHER, "writing", True, cards_hash(handed)),
@@ -457,7 +532,7 @@ def test_nothing_starts_or_is_offered_outside_an_ordinary_vault(
 def test_quiet_hours_start_only_a_stop_at_draft_routine() -> None:
     drafting = facts(routines=(routine(stop_at_draft=True),))
     assert planned((OWNER_CARD,), drafting, quiet=True).starts == (
-        SeatStart(RID, 2, None, cards_hash(OWNER_CARD)),
+        SeatStart(RID, 2, None, cards_hash(OWNER_CARD), refs=(OWNER_CARD.ref,)),
     )
     held = planned((OWNER_CARD,), facts(routines=(routine(),)), quiet=True)
     assert held.starts == () and held.holds == (SeatHold(RID, "research", "quiet"),)
@@ -491,6 +566,30 @@ def test_starts_stop_at_free_slots_and_the_limit() -> None:
     assert last_run.holds == tuple(
         SeatHold(rid, n, "limit") for rid, n in zip(ids[1:], names[1:], strict=True)
     )
+
+
+def test_a_start_binds_one_card_per_run_up_to_its_room() -> None:
+    """A start binds the room's share of its counted cards, oldest change first; two seats
+    split one cycle's shared room, and `places` caps a single run's own share of it."""
+    c0 = card("kanban/c0.md", "todo", 0, RESEARCH)
+    c1 = card("kanban/c1.md", "todo", 1, RESEARCH)
+    c2 = card("kanban/c2.md", "todo", 2, RESEARCH)
+
+    full = planned((c2, c0, c1), facts(routines=TEAM, free=5, places=5))
+    assert full.starts == (
+        SeatStart(RID, 2, None, cards_hash(c0, c1, c2), refs=(c0.ref, c1.ref, c2.ref)),
+    )
+
+    w0 = card("kanban/w0.md", "todo", 0, WRITING)
+    w1 = card("kanban/w1.md", "todo", 1, WRITING)
+    shared = planned((c0, c1, w0, w1), facts(routines=TEAM, free=3, places=5))
+    assert shared.starts == (
+        SeatStart(RID, 2, None, cards_hash(c0, c1), refs=(c0.ref, c1.ref)),
+        SeatStart(OTHER, 2, None, cards_hash(w0, w1), refs=(w0.ref,)),
+    )
+
+    capped = planned((c0, c1, c2), facts(routines=TEAM, free=5, places=1))
+    assert capped.starts == (SeatStart(RID, 2, None, cards_hash(c0, c1, c2), refs=(c0.ref,)),)
 
 
 def test_incomplete_facts_start_and_offer_nothing() -> None:
@@ -542,13 +641,13 @@ def test_a_run_the_owner_stopped_is_no_progress_for_vikis_own_start() -> None:
     assert asked.offers == (SeatOffer(RID, "research", False, cards_hash(waiting)),)
     changed = replace(waiting, changed=at(25))
     assert planned((moved, changed), stopped).starts == (
-        SeatStart(RID, 2, "a1", cards_hash(changed)),
+        SeatStart(RID, 2, "a1", cards_hash(changed), refs=(changed.ref,)),
     )
     # A run an app close or a closed chat cut off was not stopped by the user.
     for reason in ("app_closed", "session_closed"):
         closed = facts(run(10, 20, outcome="cancelled", reason=reason), routines=TEAM)
         assert planned((moved, waiting), closed).starts == (
-            SeatStart(RID, 2, "a1", cards_hash(waiting)),
+            SeatStart(RID, 2, "a1", cards_hash(waiting), refs=(waiting.ref,)),
         )
 
 
@@ -571,7 +670,11 @@ def test_a_card_changed_after_the_read_counts_for_nothing_until_its_time() -> No
     assert cards_since(KanbanRead((ahead,), (), True, at(100))) is None
     assert cards_since(KanbanRead((ahead, behind), (), True, at(100))) == at(50)
     # A Kanban no read made has no read time and trusts every change time, as before.
-    assert step(None, failed).starts == (SeatStart(RID, 2, "a1", cards_hash(ahead)),)
-    assert step(1001, failed).starts == (SeatStart(RID, 2, "a1", cards_hash(ahead)),)
+    assert step(None, failed).starts == (
+        SeatStart(RID, 2, "a1", cards_hash(ahead), refs=(ahead.ref,)),
+    )
+    assert step(1001, failed).starts == (
+        SeatStart(RID, 2, "a1", cards_hash(ahead), refs=(ahead.ref,)),
+    )
     again = run(1001, 1010, attempt_id="a2", outcome="failed")
     assert step(1100, failed, again).starts == ()

@@ -20,7 +20,7 @@ import pytest
 
 import viki_agent
 from tests.automation.test_brief import WID, service, write
-from viki_agent.automation.kanban import card_waiting
+from viki_agent.automation.kanban import waiting_cards
 from viki_agent.decision_loop import rules, seats
 from viki_agent.vaults import starter
 
@@ -364,11 +364,11 @@ def test_a_card_made_from_the_template_waits_for_its_seat(
         "titled": made.replace("type: card\n", f"type: card\ntitle: {title}\n", 1),
         "listed": made.replace("tags: [owner/research]\n", "tags:\n- owner/research\n", 1),
     }
-    answers: dict[str, bool | None] = {}
+    answers: dict[str, tuple[str, ...] | None] = {}
     for name, text in variants.items():
         write(tmp_path / name / "kanban" / "card.md", text)
-        answers[name] = card_waiting(service(tmp_path / name), WID, "research")
-    assert answers == {"made": True, "titled": None, "listed": None}
+        answers[name] = waiting_cards(service(tmp_path / name), WID, "research")
+    assert answers == {"made": ("kanban/card.md",), "titled": None, "listed": None}
     flat = re.sub(r"\s+", " ", rendered[".claude/skills/kanban/SKILL.md"])
     assert "Keep `tags:` on that one line" in flat and "add no `title:` line" in flat
 
@@ -423,6 +423,7 @@ def test_the_kanban_skill_holds_the_card_format_and_every_seats_rules(
         # the checker loop
         "in place of any earlier one",
         "A card made without `## Summary` gets one now.",
+        "If your prompt names your card for this run, take that card",
     ):
         assert token in flat, token
     assert "prime directive" not in flat
@@ -440,7 +441,7 @@ def test_a_cancelled_card_is_not_waiting_stale_or_moved_work(
         .replace("<Outcome in plain words, about 60 characters>", "Ship the thing")
     )
     write(tmp_path / "kanban" / "card.md", card)
-    assert card_waiting(service(tmp_path), WID, "research") is False
+    assert waiting_cards(service(tmp_path), WID, "research") == ()
     assert rules.present("card_needs_you", {"status": "cancelled"}) is False
     assert rules.present("card_stale", {"status": "cancelled"}) is False
     assert "cancelled" not in seats.MOVED

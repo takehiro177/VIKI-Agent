@@ -73,6 +73,17 @@ const finished = (id: string, outcome: string): RoutineItem => {
 const running = (id: string): RoutineItem =>
   item({ active_run: { attempt_id: id, session_id: "s1", state: "running", stop_by: null } });
 
+/** Several open runs at once, newest first, each on its own session `s-<id>`. */
+const openItem = (...ids: string[]): RoutineItem => {
+  const runs = ids.map((id) => ({
+    attempt_id: id,
+    session_id: `s-${id}`,
+    state: "running",
+    stop_by: null,
+  }));
+  return item({ active_run: runs[0] ?? null, active_runs: runs });
+};
+
 const WITH_CARD = { s1: { cards: [{}] } } as never;
 const NO_CARD = { s1: { cards: [] } } as never;
 
@@ -145,6 +156,18 @@ describe("noticesFor", () => {
     expect(noticesFor(signalsOf([waiting], WITH_CARD), signalsOf([expired], NO_CARD))).toEqual([
       { kind: "not_done", routineId: "r1", tag: "viki-routine-a1-done" },
     ]);
+  });
+
+  test("a newer run starting while an older one waits raises no new notice", () => {
+    const cardOn = (id: string) => ({ [`s-${id}`]: { cards: [{}] } }) as never;
+    const before = signalsOf([openItem("a2", "a1")], NO_CARD);
+    const olderWaiting = signalsOf([openItem("a2", "a1")], cardOn("a1"));
+    expect(noticesFor(before, olderWaiting)).toEqual([
+      { kind: "waiting", routineId: "r1", tag: "viki-routine-a1-waiting" },
+    ]);
+    // a3 starts while a1 still holds the only card; a1, not a3, stays the waiting attempt.
+    const thirdStarted = signalsOf([openItem("a3", "a2", "a1")], cardOn("a1"));
+    expect(noticesFor(olderWaiting, thirdStarted)).toEqual([]);
   });
 });
 

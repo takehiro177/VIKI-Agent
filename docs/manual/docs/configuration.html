@@ -79,6 +79,13 @@ nothing that is running; new sessions can start once enough have closed. Each ru
 its own Claude Code process and uses memory. The setting is stored as <code>chat.max_live_sessions</code> in
 the app settings document. An older VIKI Agent keeps the key but ignores it and runs at its own
 limit of 8.</p>
+<h3 id="tasks-at-once-per-bot">Tasks at once per Bot</h3>
+<p><strong>Tasks at once per Bot</strong> in <strong>Settings › Chat</strong> controls how many sessions one Bot may run at
+once across its main chat, its task threads and its routines&#x27; runs together, 5 by default, any
+whole number from 1 to 10. It also caps how many of a seat&#x27;s waiting cards one scheduled or
+Decision-started run may start together. Across every Bot, at most 10 routine runs run across the
+app at once. The setting is stored as <code>bots.max_tasks</code> in the app settings document. An older VIKI
+Agent keeps the key but ignores it.</p>
 <h3 id="where-viki-agent-looks-for-claude-code">Where VIKI Agent looks for Claude Code</h3>
 <p>VIKI Agent does not install or modify Claude Code; it only looks for it. Without
 <code>VIKI_CLAUDE_CLI</code> set, a source checkout uses the CLI bundled with the installed SDK when it is

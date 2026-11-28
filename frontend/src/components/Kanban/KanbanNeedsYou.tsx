@@ -92,10 +92,18 @@ function noticeText(notice: KanbanNotice): string {
       return tf("kanban.notice.woke", { bot: botName(notice.bot) });
     case "busy":
       return tf("kanban.notice.busy", { bot: botName(notice.bot) });
+    case "thread":
+      return tf("kanban.notice.thread", { bot: botName(notice.bot) });
+    case "full":
+      return tf("kanban.notice.full", { bot: botName(notice.bot) });
     case "wake_failed":
       return tf("kanban.notice.wake_failed", { bot: botName(notice.bot) });
     case "message_busy":
       return tf("kanban.notice.message_busy", { bot: botName(notice.bot) });
+    case "message_thread":
+      return tf("kanban.notice.message_thread", { bot: botName(notice.bot) });
+    case "message_full":
+      return tf("kanban.notice.message_full", { bot: botName(notice.bot) });
     case "message_failed":
       return tf("kanban.notice.message_failed", { bot: botName(notice.bot) });
     case "no_bot":

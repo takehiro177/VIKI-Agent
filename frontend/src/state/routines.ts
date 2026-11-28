@@ -18,6 +18,7 @@
  */
 
 import {
+  openRuns,
   type RoutineDocument,
   type RoutineItem,
   type RoutineRun,
@@ -147,7 +148,7 @@ export function createRoutinesStore(
 }
 
 export type Attention =
-  | { kind: "waiting"; stopBy: string | null }
+  | { kind: "waiting"; stopBy: string | null; sessionId: string }
   | { kind: "blocked"; reason: string | null }
   | { kind: "expired" };
 
@@ -155,12 +156,12 @@ export type Attention =
 type SessionCards = Readonly<Record<string, Pick<SessionView, "cards"> | undefined>>;
 
 /** First match wins. A paused or archived routine's last run needs nobody: the user has
- * already put the routine aside, so only a live waiting card still counts. The outcome is the
+ * already put the routine aside, so only a live waiting card still counts. Checks every open
+ * run (`openRuns`, newest first) for a waiting card, not just the newest. The outcome is the
  * last attempt's, since a newer skip can stand in `last_run` while that run ends. */
 export function routineAttention(item: RoutineItem, sessions: SessionCards): Attention | null {
-  const active = item.active_run;
-  if (active && (sessions[active.session_id]?.cards.length ?? 0) > 0)
-    return { kind: "waiting", stopBy: active.stop_by };
+  const waiting = openRuns(item).find((run) => (sessions[run.session_id]?.cards.length ?? 0) > 0);
+  if (waiting) return { kind: "waiting", stopBy: waiting.stop_by, sessionId: waiting.session_id };
   if (item.state === "paused" || item.state === "archived") return null;
   const attempt = item.last_attempt?.attempt;
   if (attempt?.outcome === "blocked") return { kind: "blocked", reason: attempt.reason };

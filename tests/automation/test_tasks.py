@@ -27,7 +27,9 @@ from viki_agent import storage
 from viki_agent.app.data_api import ResetService
 from viki_agent.automation.routines import MAX_RECEIPTS, RoutineError, RoutineService, stamp
 from viki_agent.automation.tasks import (
+    MAX_ACTIVE,
     MAX_OCCURRENCES,
+    VIKI_SHARE,
     Attempt,
     Observation,
     TaskRunner,
@@ -386,7 +388,7 @@ def test_task_store_keeps_its_arguments(tasks: TaskStore, service: RoutineServic
 def test_occupancy_is_none_then_run_active_then_busy(
     tasks: TaskStore, service: RoutineService
 ) -> None:
-    first, second, third = (_routine(service) for _ in range(3))
+    first, *others, last = (_routine(service) for _ in range(MAX_ACTIVE + 1))
     with tasks.store._connection(write=True) as connection:
         assert tasks.occupancy(connection, first) is None
         tasks.insert_claim(
@@ -399,12 +401,18 @@ def test_occupancy_is_none_then_run_active_then_busy(
             request_hash="0" * 64,
         )
         assert tasks.occupancy(connection, first) == "run_active"
-        assert tasks.occupancy(connection, second) is None
-        tasks.insert_claim(
-            connection, routine_id=second, kind="schedule", revision=1, now=T0, scheduled_for=T0
-        )
-        assert tasks.occupancy(connection, third) == "busy"
-        assert tasks.occupancy(connection, second) == "run_active"
+        for routine_id in others:
+            assert tasks.occupancy(connection, routine_id) is None
+            tasks.insert_claim(
+                connection,
+                routine_id=routine_id,
+                kind="schedule",
+                revision=1,
+                now=T0,
+                scheduled_for=T0,
+            )
+        assert tasks.occupancy(connection, last) == "busy"
+        assert tasks.occupancy(connection, others[-1]) == "run_active"
 
 
 def test_a_done_attempt_no_longer_occupies(tasks: TaskStore, service: RoutineService) -> None:
@@ -628,12 +636,13 @@ def test_claim_manual_refusals(tasks: TaskStore, service: RoutineService) -> Non
 
 
 def test_manual_runs_refuse_run_active_then_busy(tasks: TaskStore, service: RoutineService) -> None:
-    first, second, third = (_routine(service) for _ in range(3))
+    first, *others, last = (_routine(service) for _ in range(MAX_ACTIVE + 1))
     tasks.claim_manual(first, _ident(), 1, T0)
     assert _code(lambda: tasks.claim_manual(first, _ident(), 1, T0)) == "run_active"
-    tasks.claim_manual(second, _ident(), 1, T0)
-    assert _code(lambda: tasks.claim_manual(third, _ident(), 1, T0)) == "busy"
-    assert len(_rows(tasks, "SELECT * FROM task_attempts")) == 2
+    for routine_id in others:
+        tasks.claim_manual(routine_id, _ident(), 1, T0)
+    assert _code(lambda: tasks.claim_manual(last, _ident(), 1, T0)) == "busy"
+    assert len(_rows(tasks, "SELECT * FROM task_attempts")) == MAX_ACTIVE
 
 
 def test_attempt_transitions_move_forward_once(tasks: TaskStore, service: RoutineService) -> None:
@@ -858,9 +867,10 @@ def _decide(
     limit: int = 4,
     now: str = T0,
 ) -> Attempt:
-    return tasks.claim_decision(
+    (attempt,) = tasks.claim_decision(
         routine_id, revision, newest=newest, request_hash=CARDS, limit=limit, day=DAY, now=now
     )
+    return attempt
 
 
 def _stored(tasks: TaskStore) -> list[list[dict[str, Any]]]:
@@ -884,13 +894,14 @@ def test_claim_decision_writes_a_decision_occurrence_and_attempt(
             "kind": "decision",
             "scheduled_for": None,
             "trigger_id": None,
-            "request_hash": CARDS,
+            "request_hash": None,  # VIKI's cards hash is not stored: this run binds no card
             "revision": 1,
             "state": "claimed",
             "reason": "",
             "recorded_at": T0,
         }
     ]
+    assert attempt.card is None
     row = _attempt(tasks, attempt.attempt_id)
     assert (row["origin_id"], row["session_id"], row["owner"], row["state"]) == (
         attempt.occurrence_id,
@@ -899,8 +910,8 @@ def test_claim_decision_writes_a_decision_occurrence_and_attempt(
         "claimed",
     )
     assert (row["created_at"], row["dispatched_at"]) == (T0, None)
-    # The user's Start stores no cards hash; neither claim leaves a command receipt.
-    started = tasks.claim_decision(
+    # The user's Start stores no hash either; neither claim leaves a command receipt.
+    (started,) = tasks.claim_decision(
         owners, 1, newest=None, request_hash=None, limit=4, day=DAY, now=T0
     )
     assert _rows(
@@ -923,12 +934,15 @@ def test_claim_decision_refusals_store_nothing(tasks: TaskStore, service: Routin
         )
     # A revision keeps the routine enabled and its tested revision at 1.
     assert service.revise(revised, _ident(), 1, _document_raw())[0]["revision"] == 2
-    ready, third, other = (_ready(tasks, service) for _ in range(3))
+    ready, other, *owners = (_ready(tasks, service) for _ in range(VIKI_SHARE + 1))
     running = _decide(tasks, ready)
-    # The user's Start takes the second slot; VIKI's own start could not.
-    started = tasks.claim_decision(
-        third, 1, newest=None, request_hash=None, limit=4, day=DAY, now=T0
-    )
+    # The user's Starts fill the slots up to VIKI's share, which VIKI's own start then finds full.
+    started = [
+        tasks.claim_decision(
+            routine_id, 1, newest=None, request_hash=None, limit=MAX_ACTIVE, day=DAY, now=T0
+        )[0]
+        for routine_id in owners
+    ]
     before = _stored(tasks)
     # Each case also breaks every later check it can, so only the first in order answers.
     assert _code(lambda: _decide(tasks, _ident())) == "not_found"
@@ -944,7 +958,8 @@ def test_claim_decision_refusals_store_nothing(tasks: TaskStore, service: Routin
     )
     assert _code(lambda: _decide(tasks, other, limit=0)) == "busy"
     assert _stored(tasks) == before
-    assert tasks.finish(started.attempt_id, "blocked", "profile_blocked", _at(1))
+    for attempt in started:
+        assert tasks.finish(attempt.attempt_id, "blocked", "profile_blocked", _at(1))
     # With no run going, only the day's count is left to refuse: the sent run counts in it.
     assert tasks.mark_dispatching(running.attempt_id, PROFILE_ID, 1)
     assert tasks.mark_running(running.attempt_id, _at(1))
@@ -954,31 +969,36 @@ def test_claim_decision_refusals_store_nothing(tasks: TaskStore, service: Routin
     assert _stored(tasks) == before
 
 
-def test_vikis_own_claim_is_busy_while_any_routine_run_is_going(
+def test_vikis_own_claim_fills_at_most_half_the_places(
     tasks: TaskStore, service: RoutineService
 ) -> None:
-    """VIKI's own start (a cards hash) takes a slot only while no routine run is going, so a
-    scheduled slot always finds the other one free; the user's Start (no hash) takes either."""
-    first, second, third = (_ready(tasks, service) for _ in range(3))
+    """VIKI's own start (a cards hash) takes a slot only while fewer than `VIKI_SHARE` routine
+    runs are going, so a scheduled slot finds room; the user's Start (no hash) takes any of the
+    `MAX_ACTIVE`."""
+    assert VIKI_SHARE == MAX_ACTIVE // 2 == 5
+    *vikis, late = (_ready(tasks, service) for _ in range(VIKI_SHARE + 1))
+    *owned, last = (_ready(tasks, service) for _ in range(MAX_ACTIVE - VIKI_SHARE + 1))
+    limit = MAX_ACTIVE + 1  # a day's limit above the cap, so only the share or the cap refuses
 
     def owners(routine_id: str) -> Attempt:
-        return tasks.claim_decision(
-            routine_id, 1, newest=None, request_hash=None, limit=4, day=DAY, now=T0
+        (attempt,) = tasks.claim_decision(
+            routine_id, 1, newest=None, request_hash=None, limit=limit, day=DAY, now=T0
         )
+        return attempt
 
-    running = _decide(tasks, first)
+    running = [_decide(tasks, routine_id, limit=limit) for routine_id in vikis]
     before = _stored(tasks)
-    assert _code(lambda: _decide(tasks, second)) == "busy"
+    assert _code(lambda: _decide(tasks, late, limit=limit)) == "busy"
     assert _stored(tasks) == before
-    started = owners(second)
-    assert _code(lambda: owners(third)) == "busy"  # both slots are taken
-    for attempt in (running, started):
+    started = [owners(routine_id) for routine_id in owned]
+    assert _code(lambda: owners(last)) == "busy"  # all MAX_ACTIVE slots are taken
+    for attempt in (*running, *started):
         assert tasks.finish(attempt.attempt_id, "blocked", "profile_blocked", _at(1))
-    # Any routine run holds it, whoever started it.
-    manual, _ = tasks.claim_manual(third, _ident(), 1, _at(2))
-    assert _code(lambda: _decide(tasks, second, newest=started.attempt_id)) == "busy"
-    assert tasks.finish(manual.attempt_id, "succeeded", "", _at(3))
-    assert _decide(tasks, second, newest=started.attempt_id).kind == "decision"
+    # Runs of any kind fill the share, whoever started them.
+    manuals = [tasks.claim_manual(routine_id, _ident(), 1, _at(2))[0] for routine_id in owned]
+    assert _code(lambda: _decide(tasks, late, limit=limit)) == "busy"
+    assert tasks.finish(manuals[0].attempt_id, "succeeded", "", _at(3))
+    assert _decide(tasks, late, limit=limit).kind == "decision"
 
 
 def test_the_daily_count_takes_only_dispatched_or_open_decision_attempts(
@@ -1301,19 +1321,27 @@ def test_summaries_give_each_routines_last_and_active_run(
     runs = tasks.runs(routine_id, 50, None)
     # Two newer skips lead `last_run`; the newest run with an attempt is the open manual one.
     assert runs[0]["attempt"] is None and runs[2]["kind"] == "manual"
+    active_run = {
+        "attempt_id": active["attempt_id"],
+        "session_id": active["session_id"],
+        "state": "claimed",
+        "created_at": active["created_at"],
+        "revision": 1,
+    }
     assert summaries[routine_id] == {
         "last_run": runs[0],
         "last_attempt": runs[2],
-        "active_run": {
-            "attempt_id": active["attempt_id"],
-            "session_id": active["session_id"],
-            "state": "claimed",
-            "created_at": active["created_at"],
-            "revision": 1,
-        },
+        "active_runs": [active_run],
+        "active_run": active_run,
     }
+    assert summaries[routine_id]["active_run"] is summaries[routine_id]["active_runs"][0]
     [last] = tasks.runs(finished, 1, None)
-    assert summaries[finished] == {"last_run": last, "last_attempt": last, "active_run": None}
+    assert summaries[finished] == {
+        "last_run": last,
+        "last_attempt": last,
+        "active_runs": [],
+        "active_run": None,
+    }
     assert summaries[finished]["last_run"]["attempt"]["outcome"] == "failed"
     assert idle not in summaries
     assert len(summaries) == 3
@@ -3111,7 +3139,7 @@ def _enabled(runner: TaskRunner, routine_id: str) -> None:
         )
 
 
-async def _run_decision(runner: TaskRunner, routine_id: str, **options: Any) -> Attempt:
+async def _run_decision(runner: TaskRunner, routine_id: str, **options: Any) -> tuple[Attempt, ...]:
     return await runner.run_decision(
         routine_id, 1, newest=None, request_hash=CARDS, limit=4, day=DAY, **options
     )
@@ -3162,7 +3190,7 @@ async def test_run_decision_claims_under_the_admission_lock_and_starts_the_run(
         for _ in range(5):
             await asyncio.sleep(0)
         assert not claim.done() and locked == []
-    attempt = await asyncio.wait_for(claim, HANG_GUARD_S)
+    (attempt,) = await asyncio.wait_for(claim, HANG_GUARD_S)
     assert locked == [True]
     assert (attempt.routine_id, attempt.revision, attempt.kind) == (routine_id, 1, "decision")
     assert list(runner._attempts.values()) == [attempt]
@@ -4277,13 +4305,14 @@ def test_occupancy_does_not_revisit_completed_history(
                 "(SELECT occurrence_id FROM routine_occurrences WHERE routine_id=?)",
                 (T0, retained),
             )
-            # Count only admission work: both targets share the unchanged active set.
+            # Count only admission work: both targets share the unchanged active set. Two
+            # slots, so its two runs, when made, take them all.
             measured = []
             for routine_id, result in expected:
                 steps = 0
                 connection.set_progress_handler(progressed, 1)
                 try:
-                    assert tasks.occupancy(connection, routine_id) == result
+                    assert tasks.occupancy(connection, routine_id, slots=2) == result
                 finally:
                     connection.set_progress_handler(None, 0)
                 measured.append(steps)
@@ -4298,9 +4327,11 @@ def test_occupancy_does_not_revisit_completed_history(
 def test_occupancy_counts_unmatched_active_origins_and_prioritizes_own_run(
     tasks: TaskStore, service: RoutineService, state: str
 ) -> None:
-    own, other, empty = (_routine(service) for _ in range(3))
+    own, other, empty, *rest = (_routine(service) for _ in range(MAX_ACTIVE + 1))
     owned = _open(tasks, own, 0, state)
     unmatched = _open(tasks, other, 1, state)
+    for minute, routine_id in enumerate(rest, 2):  # with these, every slot is taken
+        _open(tasks, routine_id, minute, state)
     with tasks.store._connection(write=True) as connection:
         connection.execute(
             "UPDATE task_attempts SET origin_id=? WHERE attempt_id=?",

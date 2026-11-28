@@ -50,6 +50,7 @@ Open a Bot's **Open conversation** for its main chat, or **New task thread** for
 The Bot's **Task threads** list includes other interactive chats with the same profile in the same vault, up to 50, newest by creation time. Routine runs are separate.
 A new Bot chat or task thread opens with the Bot's icon in place of the VIKI AGENT mark. Its header shows the Bot's name, its seat's role, **Main Bot chat** or **Task thread** with the revision the chat was prepared with, and **Chats & routines**, which returns to that Bot.
 In a Bot chat the right panel shows **Needs you** first, then **Bot activity**: **Refresh activity**, **This Bot's routines** with **Run now**, and the latest run with **Open latest run chat**. The **Bots** strip rings the Bot whose chat is open, and its **All Bots** opens the roster.
+In a Bot's chat or task thread, a message that is one list of two or more items offers to send it as task threads: each item, after any text above the list, starts its own task thread at once, up to **Tasks at once per Bot** less the Bot's chats with a reply running and its routine runs. A longer list starts nothing and says how many places are free.
 
 ## Code folder for a Bot
 In **Bots → Bot settings**, **Code folder** gives a Bot one trusted code folder; the default is **None**. The Bot's main chat and each task thread then work in their own copy of it, made when you send the first message, and the Bots of a Bot thread share one copy. Routine runs get none.

@@ -15,7 +15,7 @@ import { SEND_ARM_MS } from "./KanbanNeedsYou";
 import { KanbanView, type KanbanViewProps } from "./KanbanView";
 import type { CardAnswer } from "./kanbanBody";
 import { KANBAN_BODY_CAP } from "./kanbanCards";
-import { cardMessage } from "./kanbanMessage";
+import { cardMessage, wakeThreadMessage } from "./kanbanMessage";
 import type { KanbanWrite, WakeResult } from "./useCardAnswer";
 
 afterEach(() => {
@@ -416,7 +416,7 @@ describe("KanbanView", () => {
     const engineer = botNamed("Engineer", seatProfileId("engineer"));
     const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(saveOutcome());
     const onWake = vi
-      .fn<(bot: BotRow, text: string) => Promise<WakeResult>>()
+      .fn<(bot: BotRow, text: string, threadText: string | null) => Promise<WakeResult>>()
       .mockResolvedValue("sent");
     const api: Api = {
       entries: async () => listingOf(["kanban/b.md"]),
@@ -437,7 +437,12 @@ describe("KanbanView", () => {
     await screen.findByRole("button", { name: t("kanban.notice.undo") });
     view.unmount();
     await waitFor(() => expect(onWake).toHaveBeenCalledTimes(1));
-    expect(onWake).toHaveBeenCalledWith(engineer, t("kanban.wake.message"));
+    // P15b: the main chat still gets only the fixed text; the ref reaches only the thread text.
+    expect(onWake).toHaveBeenCalledWith(
+      engineer,
+      t("kanban.wake.message"),
+      wakeThreadMessage("kanban/b.md"),
+    );
   });
 
   // F11: a ref is a Bot-writable file name, up to 512 code points, and the wake message is sent
@@ -447,7 +452,7 @@ describe("KanbanView", () => {
     const engineer = botNamed("Engineer", seatProfileId("engineer"));
     const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(saveOutcome());
     const onWake = vi
-      .fn<(bot: BotRow, text: string) => Promise<WakeResult>>()
+      .fn<(bot: BotRow, text: string, threadText: string | null) => Promise<WakeResult>>()
       .mockResolvedValue("sent");
     const api: Api = {
       entries: async () => listingOf([hostileRef]),
@@ -464,7 +469,11 @@ describe("KanbanView", () => {
     await screen.findByRole("button", { name: t("kanban.notice.undo") });
     view.unmount();
     await waitFor(() => expect(onWake).toHaveBeenCalledTimes(1));
-    expect(onWake).toHaveBeenCalledWith(engineer, t("kanban.wake.message"));
+    expect(onWake).toHaveBeenCalledWith(
+      engineer,
+      t("kanban.wake.message"),
+      wakeThreadMessage(hostileRef),
+    );
     expect(onWake.mock.calls[0]?.[1]).not.toContain(hostileRef);
   });
 
@@ -715,7 +724,7 @@ describe("KanbanView composing and sending an answer (message mode, no write)", 
   it("previews a decide tile's exact text, sends it once, and keeps the sent line through a refresh", async () => {
     const engineer = botNamed("Engineer", seatProfileId("engineer"));
     const onWake = vi
-      .fn<(bot: BotRow, text: string) => Promise<WakeResult>>()
+      .fn<(bot: BotRow, text: string, threadText: string | null) => Promise<WakeResult>>()
       .mockResolvedValue("sent");
     setup(blockedApi("kanban/b.md"), {
       botsApi: botsOf([engineer]),
@@ -743,7 +752,8 @@ describe("KanbanView composing and sending an answer (message mode, no write)", 
     expect(document.querySelector(".kanban-needs-preview pre")?.textContent).toBe(expected);
     fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.preview_send") }));
     await waitFor(() => expect(onWake).toHaveBeenCalledTimes(1));
-    expect(onWake).toHaveBeenCalledWith(engineer, expected);
+    // P15b: message mode's threadText is the very same read text, never the ref alone.
+    expect(onWake).toHaveBeenCalledWith(engineer, expected, expected);
     expect(await screen.findByText(tf("kanban.notice.woke", { bot: "Engineer" }))).toBeTruthy();
     expect(await screen.findByText(tf("kanban.needs.sent", { bot: "Engineer" }))).toBeTruthy();
     expect(screen.queryByRole("button", { name: /A · Ship/ })).toBeNull();
@@ -807,6 +817,67 @@ describe("KanbanView composing and sending an answer (message mode, no write)", 
     await waitFor(() => expect(onWake).toHaveBeenCalledTimes(1));
     expect(
       await screen.findByText(tf("kanban.notice.message_busy", { bot: "Engineer" })),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.preview_send") }));
+    await waitFor(() => expect(onWake).toHaveBeenCalledTimes(2));
+  });
+
+  // P15b: a busy Bot's chat opens a fresh task thread instead, carrying the exact read text; a
+  // full room behaves like busy.
+  it("counts the card as sent and shows the thread notice when a busy Bot's chat gets a task thread instead", async () => {
+    const engineer = botNamed("Engineer", seatProfileId("engineer"));
+    const onWake = vi
+      .fn<(bot: BotRow, text: string, threadText: string | null) => Promise<WakeResult>>()
+      .mockResolvedValue("thread");
+    setup(blockedApi("kanban/b.md"), {
+      botsApi: botsOf([engineer]),
+      onWake,
+      nowMs,
+    });
+    await waitFor(() => expect(screen.getAllByText("Engineer").length).toBeGreaterThan(0));
+    const tile = await screen.findByRole("button", { name: /A · Ship/ });
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+    });
+    fireEvent.click(tile);
+    await armPreview();
+    const decide: CardAnswer = {
+      kind: "decide",
+      option: { letter: "A", label: "Ship", recommended: true, effect: "go live" },
+    };
+    const expected = cardMessage("kanban/b.md", decide, DATE);
+    fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.preview_send") }));
+    await waitFor(() => expect(onWake).toHaveBeenCalledTimes(1));
+    // The busy Bot's new task thread gets the very same read text, never the ref alone.
+    expect(onWake).toHaveBeenCalledWith(engineer, expected, expected);
+    expect(
+      await screen.findByText(tf("kanban.notice.message_thread", { bot: "Engineer" })),
+    ).toBeTruthy();
+    expect(await screen.findByText(tf("kanban.needs.sent", { bot: "Engineer" }))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /A · Ship/ })).toBeNull();
+  });
+
+  it("keeps the preview open on a full result, like busy", async () => {
+    const engineer = botNamed("Engineer", seatProfileId("engineer"));
+    const onWake = vi
+      .fn<(bot: BotRow, text: string, threadText: string | null) => Promise<WakeResult>>()
+      .mockResolvedValue("full");
+    setup(blockedApi("kanban/b.md"), {
+      botsApi: botsOf([engineer]),
+      onWake,
+      nowMs,
+    });
+    await waitFor(() => expect(screen.getAllByText("Engineer").length).toBeGreaterThan(0));
+    const tile = await screen.findByRole("button", { name: /A · Ship/ });
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+    });
+    fireEvent.click(tile);
+    await armPreview();
+    fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.preview_send") }));
+    await waitFor(() => expect(onWake).toHaveBeenCalledTimes(1));
+    expect(
+      await screen.findByText(tf("kanban.notice.message_full", { bot: "Engineer" })),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.preview_send") }));
     await waitFor(() => expect(onWake).toHaveBeenCalledTimes(2));

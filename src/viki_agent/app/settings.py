@@ -400,6 +400,8 @@ KEYS: Mapping[str, SettingSpec] = {
     # Bot learning runs VIKI starts on its own (bot_reflect.AutoLearning): off until turned on.
     "bots.auto_reflect": _spec("bots.auto_reflect", "bool", None, False, "now", False),
     "bots.auto_dream": _spec("bots.auto_dream", "bool", None, False, "now", False),
+    # Read by RoutineService.max_tasks and the Bot chat's list split (App).
+    "bots.max_tasks": _spec("bots.max_tasks", "number", None, 5, "now", False, bounds=(1, 10)),
 }
 
 # Keys an earlier version stored and this one no longer has: `locale.language` chose the UI
@@ -842,6 +844,13 @@ def _max_live_default() -> int:
     return default if isinstance(default, int) else 30
 
 
+def _max_tasks_default() -> int:
+    """`bots.max_tasks`'s registered default, narrowed from `SettingSpec.default`'s `object`
+    type."""
+    default = KEYS["bots.max_tasks"].default
+    return default if isinstance(default, int) else 5
+
+
 class SettingsService:
     def __init__(
         self,
@@ -959,6 +968,22 @@ class SettingsService:
         self._last_max_live = stored if isinstance(stored, int) else _max_live_default()
         self._max_live_cached_at = _monotonic()
         return self._last_max_live
+
+    def max_tasks(self) -> int:
+        """`bots.max_tasks`'s stored value while the document is writable, else its registered
+        default (5) when unset; 1 when the document is read-only or the read fails -- the floor
+        a Bot's room should fall back to rather than run unbounded. Like `flag`, it never calls
+        `provider_defaults`; unlike `max_live_sessions`, it is cheap enough to need no cache."""
+        try:
+            with self._access():
+                row = self._store.get_settings()
+        except SettingsError:
+            return 1
+        values, read_only, _reason = _parse_row(row)
+        if read_only:
+            return 1
+        stored = _override(values, "bots.max_tasks")
+        return stored if isinstance(stored, int) else _max_tasks_default()
 
     def patch(
         self, command_id: str, expected_revision: int, changes: Mapping[str, object]

@@ -49,8 +49,10 @@ import {
 } from "../../components/Bots/botHues";
 import { READINESS_TEXT } from "../../components/Bots/teamReadiness";
 import { SEND_ARM_MS } from "../../components/Kanban/KanbanNeedsYou";
+import { wakeThreadMessage } from "../../components/Kanban/kanbanMessage";
 import { UNDO_MS } from "../../components/Kanban/useCardAnswer";
 import { t, tf } from "../../i18n/t";
+import { startTaskThreads } from "../../state/botTasks";
 import type { VaultApi } from "../../state/vaultApi";
 import { fakeDurable } from "../../testDurable";
 import {
@@ -61,6 +63,12 @@ import {
   settingsFixture,
   workspaceFixture,
 } from "../../testShell";
+
+// The real chain unless a test queues a stand-in (`chainStandIn`, the FX1 tests near the end).
+vi.mock("../../state/botTasks", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../state/botTasks")>();
+  return { ...real, startTaskThreads: vi.fn(real.startTaskThreads) };
+});
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -181,7 +189,10 @@ function botUsageApiFixture(): BotUsageApi {
 }
 type Hook = { memoizedState: unknown; next: Hook | null };
 type Fiber = { memoizedState: Hook | null; child: Fiber | null; sibling: Fiber | null };
-type RefreshableShellStore = { refreshCapabilities(): Promise<void> };
+type RefreshableShellStore = {
+  refreshCapabilities(): Promise<void>;
+  refreshWorkspaces(): Promise<void>;
+};
 function mountedShellStore(container: HTMLElement): RefreshableShellStore {
   const seen = new Set<Fiber>();
   function find(fiber: Fiber | null): RefreshableShellStore | null {
@@ -2037,10 +2048,11 @@ test("a Kanban card opens its note in the vault view", async () => {
  * `canStart: false` reports the provider as refusing a new session (`state/shell.ts`'s
  * `canStart`), which `commands.ts` turns into `sessionsBlocked` without touching storage or
  * `bots.open`, so Kanban itself still renders. */
-function writableKanbanShell(canStart = true) {
+function writableKanbanShell(canStart = true, extraEffective: Record<string, unknown> = {}) {
   const workspace = workspaceFixture({ policy: "ordinary", root_physical_id: "12:34" });
+  const settings = settingsFixture({ "onboarding.completed": true });
   return fakeShellApi({
-    settings: settingsFixture({ "onboarding.completed": true }),
+    settings: { ...settings, effective: { ...settings.effective, ...extraEffective } },
     capabilities: capabilitiesFixture({
       workspace: {
         active: {
@@ -2540,6 +2552,189 @@ test("wakeBot catches a turn that starts while the preview is being fetched, and
   await settled();
   expect(app.socket.sent.some((message) => message.type === "turn.send")).toBe(false);
   expect(screen.getByText("Research is busy; the answer waits on the card.")).toBeTruthy();
+});
+
+// P15b: a busy main chat with task-thread room opens a fresh thread instead of just answering
+// busy; no room answers full; an idle main chat is unaffected by room either way.
+
+/** Marks the seat Bot's own chat (SESSION) live and mid-reply, the same technique as "a decided
+ * card's wake skips a Bot chat that is still running" above, so wakeBot's idle check fails. */
+async function markMainChatBusy(app: ReturnType<typeof setup>) {
+  for (const seq of [1, 2]) {
+    await act(async () =>
+      app.socket.receive({
+        v: 2,
+        type: "vault.sessions",
+        session_id: "",
+        generation: "",
+        request_id: "",
+        seq,
+        data: { live: [SESSION], others: [] },
+      }),
+    );
+  }
+  await act(async () => {
+    app.socket.receive({
+      v: 2,
+      type: "user.message",
+      session_id: SESSION,
+      generation: GENERATION,
+      request_id: "",
+      seq: 1,
+      data: { text: "Reviewing", command: "", at: STAMP },
+    });
+  });
+}
+
+test("a busy main chat with task-thread room starts a fresh thread and sends the card's ref there", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  const { vaultApi, saveNote } = decideKanbanVault();
+  const durable = fakeDurable();
+  const app = setup(
+    { vaultApi, shell: writableKanbanShell(true, { "bots.max_tasks": 5 }), durable },
+    (bots) => {
+      bots.list = researchBotsList();
+    },
+  );
+  app.launch.prepare = vi.fn(async (_profile, _command, sessionId) => ({
+    ...prepared,
+    session_id: sessionId,
+    draft: { ...prepared.draft, key: sessionId },
+  }));
+  await settled();
+  await markMainChatBusy(app);
+  await openKanbanDecideOption();
+  expect(saveNote).toHaveBeenCalledExactlyOnceWith(
+    FAKE_WORKSPACE_ID,
+    1,
+    "12:34",
+    DECIDE_REF,
+    expect.any(String),
+    DECIDE_READ_SHA,
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+  });
+  await settled();
+  expect(app.bots.chat).not.toHaveBeenCalled();
+  expect(app.launch.prepare).toHaveBeenCalledTimes(1);
+  const [command] = [...durable.commands.values()];
+  expect(command?.session_id).not.toBe(SESSION);
+  expect(command?.text).toBe(wakeThreadMessage(DECIDE_REF));
+  expect(command?.text.split("\n").at(-1)).toBe(JSON.stringify(DECIDE_REF));
+  expect(app.socket.sent.some((message) => message.type === "turn.send")).toBe(false);
+  expect(screen.getByText(tf("kanban.notice.thread", { bot: "Research" }))).toBeTruthy();
+});
+
+test("a busy main chat with no task-thread room shows the full notice and starts nothing", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  const { vaultApi, saveNote } = decideKanbanVault();
+  const app = setup(
+    { vaultApi, shell: writableKanbanShell(true, { "bots.max_tasks": 1 }) },
+    (bots) => {
+      bots.list = researchBotsList();
+    },
+  );
+  await settled();
+  await markMainChatBusy(app);
+  await openKanbanDecideOption();
+  expect(saveNote).toHaveBeenCalledExactlyOnceWith(
+    FAKE_WORKSPACE_ID,
+    1,
+    "12:34",
+    DECIDE_REF,
+    expect.any(String),
+    DECIDE_READ_SHA,
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+  });
+  await settled();
+  expect(app.bots.chat).not.toHaveBeenCalled();
+  expect(app.launch.prepare).not.toHaveBeenCalled();
+  expect(app.socket.sent.some((message) => message.type === "turn.send")).toBe(false);
+  expect(screen.getByText(tf("kanban.notice.full", { bot: "Research" }))).toBeTruthy();
+});
+
+test("an idle main chat still gets the fixed wake text, even with task-thread room to spare", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  const { vaultApi, saveNote } = decideKanbanVault();
+  const app = setup(
+    { vaultApi, shell: writableKanbanShell(true, { "bots.max_tasks": 5 }) },
+    (bots) => {
+      bots.list = researchBotsList();
+    },
+  );
+  await decideThenRunUndoWindowOut(app, saveNote);
+  expect(app.launch.prepare).not.toHaveBeenCalled();
+  const sent = app.socket.sent.filter((message) => message.type === "turn.send");
+  expect(sent).toEqual([
+    expect.objectContaining({ session_id: SESSION, text: t("kanban.wake.message") }),
+  ]);
+});
+
+/** A task thread's prepare answering launchable for whatever session it was asked for. */
+function launchableThreads(app: ReturnType<typeof setup>) {
+  app.launch.prepare = vi.fn(async (_profile, _command, sessionId) => ({
+    ...prepared,
+    session_id: sessionId,
+    draft: { ...prepared.draft, key: sessionId },
+  }));
+}
+
+test("a wake send that gets no receipt while the chat turned busy answers busy and starts no thread", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  const { vaultApi, saveNote } = decideKanbanVault();
+  const durable = fakeDurable();
+  const app = setup(
+    { vaultApi, shell: writableKanbanShell(true, { "bots.max_tasks": 5 }), durable },
+    (bots) => {
+      bots.list = researchBotsList();
+    },
+  );
+  launchableThreads(app);
+  // The wake's turn starts in the main chat, but its receipt never arrives.
+  vi.spyOn(app.viki.actions, "send").mockImplementation(async (sessionId) => {
+    app.socket.receive({
+      v: 2,
+      type: "user.message",
+      session_id: sessionId,
+      generation: GENERATION,
+      request_id: "",
+      seq: 1,
+      data: { text: t("kanban.wake.message"), command: "", at: STAMP },
+    });
+    return false;
+  });
+  await decideThenRunUndoWindowOut(app, saveNote);
+  expect(app.viki.actions.send).toHaveBeenCalledExactlyOnceWith(SESSION, t("kanban.wake.message"));
+  expect(app.launch.prepare).not.toHaveBeenCalled();
+  expect([...durable.commands.values()]).toEqual([]);
+  expect(screen.getByText("Research is busy; the answer waits on the card.")).toBeTruthy();
+});
+
+test("a wake that runs after a workspace switch starts no thread for the Bot left behind", async () => {
+  const { vaultApi, saveNote } = decideKanbanVault();
+  const durable = fakeDurable();
+  const shell = writableKanbanShell(true, { "bots.max_tasks": 5 });
+  const app = setup({ vaultApi, shell, durable }, (bots) => {
+    bots.list = researchBotsList();
+  });
+  launchableThreads(app);
+  const shellStore = mountedShellStore(app.container);
+  await settled();
+  await markMainChatBusy(app);
+  await openKanbanDecideOption();
+  expect(saveNote).toHaveBeenCalledTimes(1);
+  // Another vault turns active inside the undo window: Kanban unmounts and wakes at once, from
+  // its last render, which still saw this Bot's vault as the active one.
+  shell.data.workspaces = { ...shell.data.workspaces, active_id: OTHER_WORKSPACE_ID };
+  await act(async () => shellStore.refreshWorkspaces());
+  await settled();
+  expect(screen.getByText(t("kanban.no_vault"))).toBeTruthy();
+  expect(app.bots.chat).not.toHaveBeenCalled();
+  expect(app.launch.prepare).not.toHaveBeenCalled();
+  expect([...durable.commands.values()]).toEqual([]);
 });
 
 test("a store that is not ready cannot open or read Bots", async () => {
@@ -4379,4 +4574,123 @@ test("asking a protected vault's Bot to change memory appends its absolute folde
     APP_FOLDER,
   );
   expect(socket.sent.some((message) => message.type === "turn.send")).toBe(false);
+});
+
+// FX1: a started list split runs to its end whatever the window shows, changes only the draft it
+// was read from, and holds that chat's own Send until it ends. The chain is a stand-in
+// (`chainStandIn`): each real task thread costs App renders these tests do not need.
+const TASK_LIST = "- one\n- two\n- three";
+const messageBox = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+/** Opens the Bot's main chat from the team strip, one click. */
+async function openStripBotChat() {
+  await settled();
+  await act(async () => fireEvent.click(strip().getByRole("button", { name: "Planner" })));
+  await settled();
+}
+
+/** The Bot's main chat with room for 5 task threads and `text` typed in its box. */
+async function openSplitDraft(text: string, over: Partial<AppProps> = {}) {
+  const durable = fakeDurable();
+  const app = setup({
+    shell: writableKanbanShell(true, { "bots.max_tasks": 5 }),
+    durable,
+    ...over,
+  });
+  await openStripBotChat();
+  fireEvent.change(messageBox(), { target: { value: text } });
+  await settled();
+  return { ...app, durable };
+}
+
+/** The next `startTaskThreads` call, reading its signal the way the real chain does: checked
+ * before each message, which then starts (recorded in `started`) unless it is message `failAt`;
+ * message `holdAt` waits for `release` first, as one still preparing. Both count from 0. */
+function chainStandIn({ holdAt, failAt }: { holdAt?: number; failAt?: number } = {}) {
+  const started: string[] = [];
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  vi.mocked(startTaskThreads).mockImplementationOnce(async (_deps, _bot, messages, signal) => {
+    const ids: string[] = [];
+    for (const [index, message] of messages.entries()) {
+      if (signal.aborted) return { started: ids, failed: "cancelled" };
+      if (index === holdAt) await held;
+      if (index === failAt) return { started: ids, failed: "unavailable" };
+      started.push(message);
+      ids.push(`thread-${index}`);
+    }
+    return { started: ids, failed: null };
+  });
+  return { started, release: () => release() };
+}
+
+test("a list split that starts every thread clears the draft it was read from", async () => {
+  await openSplitDraft(TASK_LIST);
+  const chain = chainStandIn();
+  await click("Send as 3 task threads");
+  expect(await screen.findByText("Started 3 task threads.")).toBeTruthy();
+  expect(chain.started).toEqual(["one", "two", "three"]);
+  expect(messageBox().value).toBe("");
+});
+
+test("a list split that stops partway leaves only the items not started in the draft", async () => {
+  await openSplitDraft(TASK_LIST);
+  chainStandIn({ failAt: 1 });
+  await click("Send as 3 task threads");
+  expect(
+    await screen.findByText("Started 1 of 3 task threads; the rest did not start."),
+  ).toBeTruthy();
+  expect(messageBox().value).toBe("- two\n- three");
+  expect(screen.getByRole("button", { name: "Send as 2 task threads" })).toBeTruthy();
+});
+
+test("text typed while a list split runs stays in the draft once it ends", async () => {
+  await openSplitDraft(TASK_LIST);
+  const chain = chainStandIn({ holdAt: 1 });
+  await click("Send as 3 task threads");
+  const typed = `${TASK_LIST}\n\nAnd one note of my own.`;
+  fireEvent.change(messageBox(), { target: { value: typed } });
+  await act(async () => chain.release());
+  expect(await screen.findByText("Started 3 task threads.")).toBeTruthy();
+  expect(messageBox().value).toBe(typed);
+});
+
+test("selecting another chat while a list split runs neither cuts nor repeats it", async () => {
+  await openSplitDraft(TASK_LIST, {
+    rest: fakeRest({
+      sessions: [sessionRow({ session_id: ORDINARY, title: "Previous conversation" })],
+    }),
+  });
+  const chain = chainStandIn({ holdAt: 1 });
+  await click("Send as 3 task threads");
+  // The owner looks at another chat (the offer unmounts), then comes back while it still runs.
+  await act(async () =>
+    fireEvent.click(sidebar().getByRole("button", { name: /^Previous conversation/ })),
+  );
+  await settled();
+  expect(screen.queryByRole("button", { name: "Send as 3 task threads" })).toBeNull();
+  await openStripBotChat();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Send as 3 task threads" }).disabled,
+  ).toBe(true);
+  await act(async () => chain.release());
+  await settled();
+  expect(chain.started).toEqual(["one", "two", "three"]);
+  expect(messageBox().value).toBe("");
+  expect(screen.queryByRole("button", { name: /^Send as/ })).toBeNull();
+});
+
+test("the chat's own Send does nothing while its list split runs", async () => {
+  const app = await openSplitDraft(TASK_LIST);
+  const chain = chainStandIn({ holdAt: 1 });
+  await click("Send as 3 task threads");
+  await act(async () => fireEvent.keyDown(messageBox(), { key: "Enter" }));
+  await settled();
+  expect(app.container.querySelector<HTMLButtonElement>(".composer-submit")?.disabled).toBe(true);
+  expect(app.container.querySelector(".composer-blocked")?.textContent).toBe("Sending…");
+  await act(async () => chain.release());
+  await settled();
+  expect(chain.started).toEqual(["one", "two", "three"]);
+  expect(app.durable.submissions).toEqual([]);
+  expect(app.socket.sent.some((message) => message.type === "turn.send")).toBe(false);
 });

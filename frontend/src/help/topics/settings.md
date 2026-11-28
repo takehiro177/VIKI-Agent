@@ -43,6 +43,8 @@ On the **Chat** page, **Default mode**, **Default effort** and **Default model**
 
 **Sessions running at once**: how many sessions can run Claude Code at the same time, 30 by default, any whole number from 1 to 999. Chats, routines and Bots all count. It applies to the next chat you start, with no restart. A lower number stops nothing that is running; new sessions can start once enough have closed. Each running session is its own Claude Code process and uses memory.
 
+**Tasks at once per Bot**: how many tasks one Bot works on at the same time, 5 by default, from 1 to 10: runs of a routine set to **Only when a card is waiting**, one per card, and task threads sent from a list in its chat.
+
 ## Connecting your own model
 
 On **Providers**, **Chat models** offers your **Claude Code sign-in** and models or routing

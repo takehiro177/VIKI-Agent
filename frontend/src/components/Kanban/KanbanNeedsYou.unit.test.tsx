@@ -270,6 +270,20 @@ describe("KanbanNeedsYou", () => {
     expect(screen.getByText(tf("kanban.notice.undone", { title: "A card" }))).toBeTruthy();
   });
 
+  it("shows the thread and full notice text", () => {
+    const BOT = bot("Engineer");
+    const thread = setup({ notice: { kind: "thread", title: "A card", bot: BOT } });
+    expect(screen.getByRole("status").textContent).toBe(
+      tf("kanban.notice.thread", { bot: "Engineer" }),
+    );
+    thread.unmount();
+
+    setup({ notice: { kind: "full", title: "A card", bot: BOT } });
+    expect(screen.getByRole("status").textContent).toBe(
+      tf("kanban.notice.full", { bot: "Engineer" }),
+    );
+  });
+
   it("disables controls while saving and for the locked ref, leaving other items free", () => {
     const locked = item({
       card: card({ ref: "kanban/locked.md" }),
@@ -614,6 +628,20 @@ describe("KanbanNeedsYou message mode", () => {
     setup({ notice: { kind: "message_unread", title: "A card" } });
     expect(screen.getByRole("status").textContent).toBe(
       "Couldn't read A card again, so your answer wasn't sent. Kanban is reading it again.",
+    );
+  });
+
+  it("shows the message_thread and message_full notice text", () => {
+    const BOT = bot("Engineer");
+    const thread = setup({ notice: { kind: "message_thread", title: "A card", bot: BOT } });
+    expect(screen.getByRole("status").textContent).toBe(
+      tf("kanban.notice.message_thread", { bot: "Engineer" }),
+    );
+    thread.unmount();
+
+    setup({ notice: { kind: "message_full", title: "A card", bot: BOT } });
+    expect(screen.getByRole("status").textContent).toBe(
+      tf("kanban.notice.message_full", { bot: "Engineer" }),
     );
   });
 });

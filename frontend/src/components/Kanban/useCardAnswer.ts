@@ -22,7 +22,7 @@ import type { KanbanCard, KanbanNotice, WakeTarget } from "./kanbanCards";
 /** How long a save can still be undone before its Bot (if any) is woken. */
 export const UNDO_MS = 10_000;
 
-export type WakeResult = "sent" | "busy" | "failed";
+export type WakeResult = "sent" | "thread" | "busy" | "full" | "failed";
 
 export interface KanbanWrite {
   api: Pick<VaultApi, "saveNote">;
@@ -147,8 +147,12 @@ export function useCardAnswer({
     }
     if (result === "sent") {
       settle({ kind: "woke", title: open.title, bot });
+    } else if (result === "thread") {
+      settle({ kind: "thread", title: open.title, bot });
     } else if (result === "busy") {
       settle({ kind: "busy", title: open.title, bot });
+    } else if (result === "full") {
+      settle({ kind: "full", title: open.title, bot });
     } else {
       settle({ kind: "wake_failed", title: open.title, bot });
     }

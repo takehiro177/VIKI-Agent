@@ -6,6 +6,7 @@
  */
 import { type ReactElement, useEffect, useRef, useState } from "react";
 import {
+  openRuns,
   type RoutineDetailData,
   type RoutineStateAction,
   type RoutinesApi,
@@ -142,7 +143,7 @@ export function RoutineDetail({
   if (loadError && !detail) return readFailure;
   if (!detail) return <Loading>{t("routines.loading")}</Loading>;
 
-  const active = detail.active_run;
+  const runs = openRuns(detail);
   return (
     <section className="routine-detail">
       {loadError && readFailure}
@@ -185,29 +186,35 @@ export function RoutineDetail({
         </div>
       ) : null}
       {failed && "text" in failed ? <p role="alert">{failed.text}</p> : null}
-      {active ? (
+      {runs.length > 0 ? (
         <section className="routine-detail-run" aria-label={t("routines.outcome.running")}>
           <h3>{t("routines.outcome.running")}</h3>
-          {active.stop_by ? (
-            <p>{tf("routines.run.stop_by", { time: whenLabel(active.stop_by, nowMs) })}</p>
-          ) : null}
-          {attention?.kind === "waiting" ? (
-            <p>
-              {attention.stopBy
-                ? tf("routines.attention.waiting", { time: whenLabel(attention.stopBy, nowMs) })
-                : t("routines.attention.waiting_untimed")}
-            </p>
-          ) : null}
-          <button
-            type="button"
-            className="btn alt"
-            onClick={() => onOpenSession(active.session_id)}
-          >
-            {t("routines.action.open_session")}
-          </button>
-          <button type="button" className="btn alt" onClick={() => onStop(active.session_id)}>
-            {t("routines.action.stop")}
-          </button>
+          {runs.map((run) => (
+            <div key={run.attempt_id} className="routine-detail-run-item">
+              {run.stop_by ? (
+                <p>{tf("routines.run.stop_by", { time: whenLabel(run.stop_by, nowMs) })}</p>
+              ) : null}
+              {attention?.kind === "waiting" && attention.sessionId === run.session_id ? (
+                <p>
+                  {attention.stopBy
+                    ? tf("routines.attention.waiting", {
+                        time: whenLabel(attention.stopBy, nowMs),
+                      })
+                    : t("routines.attention.waiting_untimed")}
+                </p>
+              ) : null}
+              <button
+                type="button"
+                className="btn alt"
+                onClick={() => onOpenSession(run.session_id)}
+              >
+                {t("routines.action.open_session")}
+              </button>
+              <button type="button" className="btn alt" onClick={() => onStop(run.session_id)}>
+                {t("routines.action.stop")}
+              </button>
+            </div>
+          ))}
         </section>
       ) : null}
       {attention?.kind === "blocked" ? (

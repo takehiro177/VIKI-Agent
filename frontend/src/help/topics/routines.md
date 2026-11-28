@@ -31,7 +31,7 @@ does not create, test or enable a routine.
 
 ## Your routine list
 Routines are grouped as **Needs you**, **Scheduled** or **Not scheduled**.
-At most two routines run at once. Starting a third shows **Only 2 routines can run at the same time.** Try it again once one of them finishes.
+At most 10 routine runs go at once across the app. Starting another shows **Only 10 routine runs can go at the same time.** A routine set to **Only when a card is waiting** can have up to **Tasks at once per Bot** runs going, one per waiting card; any other routine runs one at a time.
 
 ## Runs only while open
 Routines run only while VIKI Agent is open. Each run uses your Claude Code sign-in and its usage limits or billing, like a chat you start. Closing the last window denies any waiting confirmation at once.

@@ -1847,7 +1847,9 @@ def seat_host(
     team: SeatTeam | None = None,
     refuse: str | None = None,
 ) -> FakeSeatHost:
-    facts = SeatFacts(routines, (), newest or {}, 2, 0, False, complete)
+    newest = newest or {}
+    current = {routine_id: (run,) for routine_id, run in newest.items()}  # the newest alone
+    facts = SeatFacts(routines, (), newest, 2, 0, False, complete, current=current)
     return FakeSeatHost(facts, team, refuse=refuse)
 
 

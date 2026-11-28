@@ -13,6 +13,7 @@ import logging
 import sqlite3
 import time as time_module
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as clock_time
 from functools import partial
@@ -20,9 +21,11 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from zoneinfo import ZoneInfo
 
 from viki_agent import protection
+from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import (
     RevisionPlan,
     RoutineService,
+    card_nameable,
     parse_schedule,
     parse_stamp,
     stamp,
@@ -42,8 +45,21 @@ JUMP_S = 2.0
 SCAN_DAYS = 400
 
 _Decision = Literal["claim", "missed", "paused"]
-# A routine condition's answer that nothing waits: the governing revision and its skip reason.
-_Gate = tuple[int, Literal["no_card", "no_change"]]
+
+
+@dataclass(frozen=True)
+class _Cards:
+    """The todo cards waiting for a card routine's seat, oldest first, and how many of the
+    routine's runs may be open at once (`RoutineService.max_tasks`)."""
+
+    workspace_id: str
+    refs: tuple[str, ...]
+    places: int
+
+
+# A routine condition's answer at the governing revision: the skip reason when nothing waits, or
+# the cards that wait.
+_Gate = tuple[int, Literal["no_card", "no_change"] | _Cards]
 
 
 class Clock(Protocol):
@@ -243,14 +259,14 @@ class Scheduler:
         attended: Callable[[], bool],
         *,
         admission_lock: asyncio.Lock | None = None,
-        card_waiting: Callable[[str, str], bool | None] | None = None,
+        waiting_cards: Callable[[str, str], tuple[str, ...] | None] | None = None,
         notes_changed: Callable[[str, str, datetime], bool | None] | None = None,
     ) -> None:
         self.routines = routines
         self.runner = runner
         self.clock = clock
         self.attended = attended
-        self.card_waiting = card_waiting
+        self.waiting_cards = waiting_cards
         self.notes_changed = notes_changed
         self._admission_lock = admission_lock if admission_lock is not None else asyncio.Lock()
         self.state: Literal["running", "stopped", "unavailable"] = "unavailable"
@@ -361,7 +377,7 @@ class Scheduler:
             gate = (
                 await asyncio.to_thread(self._gate, routine_id, instant)
                 if decision == "claim"
-                and (self.card_waiting is not None or self.notes_changed is not None)
+                and (self.waiting_cards is not None or self.notes_changed is not None)
                 and not self._closing
                 else None
             )
@@ -391,11 +407,7 @@ class Scheduler:
                         fallback_routines.add(routine_id)
                     outcome = await storage_call(
                         partial(self._decide, routine_id, instant, decision == "paused", gate),
-                        lambda result: (
-                            self.runner.start(result)
-                            if result is not None and result != "future"
-                            else None
-                        ),
+                        self._start_claims,
                     )
                     if outcome == "future":
                         # The joined decision left this slot unwatermarked, even if time crossed
@@ -408,6 +420,12 @@ class Scheduler:
                 due.append(stamp(now + timedelta(seconds=MAX_TICK_S)))
                 blocked_routine = routine_id
         return parse_stamp(min(due)) if due else None
+
+    def _start_claims(self, claimed: tuple[Attempt, ...] | Literal["future"] | None) -> None:
+        """Hand every attempt one decision claimed to the runner, in claim order."""
+        if isinstance(claimed, tuple):
+            for attempt in claimed:
+                self.runner.start(attempt)
 
     def _decide_missed(
         self, routine_id: str, instants: list[datetime], reason: Literal["missed", "paused"]
@@ -473,11 +491,13 @@ class Scheduler:
         return governing[0][1] if len(governing) == 1 else None
 
     def _gate(self, routine_id: str, instant: datetime) -> _Gate | None:
-        """The governing revision and its skip reason when the routine's condition answered that
-        nothing waits: no todo card for its seat (`no_card`), or no note changed under its folder
-        since its latest completed run at that revision was claimed (`no_change`). Else None, so an
+        """The governing revision and the routine condition's answer: the todo cards waiting for
+        its seat (`_Cards`, `card_nameable` refs only, in order), or its skip reason when nothing
+        waits: no todo card for its seat (`no_card`), or no note changed under its folder since
+        its latest completed run at that revision was claimed (`no_change`). Else None, so an
         ungated routine, an unreadable revision or stamp, a folder routine with no completed run
-        at that revision, an undecided vault or a failed check claims."""
+        at that revision, an undecided vault, cards found but none nameable, or a failed check
+        claims one run bound to no card."""
         try:
             with self.runner.store.store._connection() as connection:
                 revision = self._revision(connection, routine_id, instant, stamp(instant))
@@ -490,14 +510,24 @@ class Scheduler:
         if condition is None:
             return None
         if condition["kind"] == "card":
-            if self.card_waiting is None:
+            if self.waiting_cards is None:
                 return None
             try:
-                waiting = self.card_waiting(document["workspace_id"], condition["seat"])
+                refs = self.waiting_cards(document["workspace_id"], condition["seat"])
             except Exception:
                 logger.warning("routine Kanban check failed")
                 return None
-            return (revision, "no_card") if waiting is False else None
+            if refs is None:
+                return None
+            if not refs:
+                return (revision, "no_card")
+            nameable = tuple(ref for ref in refs if card_nameable(ref))
+            if not nameable:
+                return None  # found but none nameable: one unbound run, as for an unread Kanban
+            return (
+                revision,
+                _Cards(document["workspace_id"], nameable, self.routines.max_tasks()),
+            )
         if self.notes_changed is None:
             return None
         try:
@@ -588,12 +618,17 @@ class Scheduler:
         instant: datetime,
         paused: bool = False,
         gate: _Gate | None = None,
-    ) -> Attempt | Literal["future"] | None:
-        """One write transaction: record the instant as skipped, or claim it with its attempt.
+    ) -> tuple[Attempt, ...] | Literal["future"] | None:
+        """One write transaction: record the instant as skipped and answer `()`, or claim it and
+        answer its attempts; None when it records nothing. Both move the watermark to the
+        instant, once.
 
-        While paused, an instant is recorded skipped as "paused", whether due or old. An instant
-        it would otherwise claim is skipped with `gate`'s reason ("no_card" or "no_change") when
-        `gate` names its governing revision (`_gate`'s answer)."""
+        While paused, an instant is recorded skipped as "paused", whether due or old. A due
+        instant whose `gate` (`_gate`'s answer) names its governing revision and lists waiting
+        cards claims one run per card the room takes (`TaskStore.card_room`), or is skipped with
+        the room's refusal. Any other due instant claims one run bound to no card, unless the
+        routine has an open run or the app no free slot (`TaskStore.occupancy`), or `gate` names
+        that revision with a skip reason ("no_card" or "no_change")."""
         tasks = self.runner.store
         slot = stamp(instant)
         try:
@@ -610,24 +645,38 @@ class Scheduler:
                 if now < instant:
                     return "future"
                 recorded = stamp(now)
-                skip = (
-                    "paused"
-                    if paused
-                    else "missed"
-                    if now - instant > ON_TIME
-                    else tasks.occupancy(connection, routine_id)
-                )
-                if skip is None and gate is not None and gate[0] == revision:
-                    skip = gate[1]
-                attempt = None
+                answer = gate[1] if gate is not None and gate[0] == revision else None
+                # The (key, ref) of each run to claim: one bound to no card, unless cards wait.
+                runs: list[tuple[str | None, str | None]] = [(None, None)]
+                if paused:
+                    skip = "paused"
+                elif now - instant > ON_TIME:
+                    skip = "missed"
+                elif isinstance(answer, _Cards):
+                    keys = [card_key(answer.workspace_id, ref) for ref in answer.refs]
+                    taken, skip = tasks.card_room(
+                        connection, routine_id, keys, places=answer.places
+                    )
+                    runs = [(keys[index], answer.refs[index]) for index in taken]
+                else:
+                    skip = tasks.occupancy(connection, routine_id) or answer
+                attempts: tuple[Attempt, ...] = ()
                 if skip is None:
-                    attempt = tasks.insert_claim(
-                        connection,
-                        routine_id=routine_id,
-                        kind="schedule",
-                        revision=revision,
-                        now=recorded,
-                        scheduled_for=slot,
+                    # ponytail: run i of a slot is stamped i ms after it, so the occurrences keep
+                    # UNIQUE (routine_id, scheduled_for) unchanged; the MAX_ACTIVE cap keeps them
+                    # inside the slot's minute. Key occurrences by slot and card to lift it.
+                    attempts = tuple(
+                        tasks.insert_claim(
+                            connection,
+                            routine_id=routine_id,
+                            kind="schedule",
+                            revision=revision,
+                            now=recorded,
+                            scheduled_for=stamp(instant + timedelta(milliseconds=offset)),
+                            request_hash=key,
+                            card=ref,
+                        )
+                        for offset, (key, ref) in enumerate(runs)
                     )
                 else:
                     tasks.insert_skip(
@@ -648,4 +697,4 @@ class Scheduler:
             if err.code != "invalid_input":
                 raise
             return None
-        return attempt
+        return attempts

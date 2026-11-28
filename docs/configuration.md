@@ -104,6 +104,15 @@ its own Claude Code process and uses memory. The setting is stored as `chat.max_
 the app settings document. An older VIKI Agent keeps the key but ignores it and runs at its own
 limit of 8.
 
+### Tasks at once per Bot
+
+**Tasks at once per Bot** in **Settings › Chat** controls how many sessions one Bot may run at
+once across its main chat, its task threads and its routines' runs together, 5 by default, any
+whole number from 1 to 10. It also caps how many of a seat's waiting cards one scheduled or
+Decision-started run may start together. Across every Bot, at most 10 routine runs run across the
+app at once. The setting is stored as `bots.max_tasks` in the app settings document. An older VIKI
+Agent keeps the key but ignores it.
+
 ### Where VIKI Agent looks for Claude Code
 
 VIKI Agent does not install or modify Claude Code; it only looks for it. Without

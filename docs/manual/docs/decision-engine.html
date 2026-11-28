@@ -630,8 +630,9 @@ of these hold:</p>
 <li>that seat has exactly one enabled routine set to <strong>Only when a card is waiting</strong>, tested at its
 current version.</li>
 </ul>
-<p>Then <strong>Allowed</strong> starts that routine at VIKI&#x27;s next check, and <strong>Ask first</strong> offers <strong>Start</strong> in the
-launcher.</p>
+<p>Then <strong>Allowed</strong> starts one run per counted card, the oldest change first, up to <strong>Tasks at once
+per Bot</strong> and the day&#x27;s limit; <strong>Ask first</strong>&#x27;s <strong>Start</strong> starts one run per waiting <code>todo</code> card of
+the seat.</p>
 <ul class="label-list">
 <li><strong class="label-term">Your cards</strong><div class="label-body">a card counts as yours when it last changed outside every routine run and every
 chat VIKI started. A card written during one gets <strong>Start</strong> instead, unless
@@ -644,12 +645,13 @@ offering <strong>Start</strong>.</div></li>
 <li><strong class="label-term">Future file times</strong><div class="label-body">a <code>todo</code> card whose file time is ahead of this computer&#x27;s clock counts only
 once that time comes.</div></li>
 </ul>
-<p><strong>Daily limit: Bot runs VIKI starts</strong>, 4 by default and from 0 to 10, counts across workspaces. It
-includes the runs you start with <strong>Start</strong> and leaves out a run that could not start.</p>
+<p><strong>Daily limit: Bot runs VIKI starts</strong>, 4 by default and from 0 to 10, counts across workspaces and
+counts each run a batch starts separately. It includes the runs you start with <strong>Start</strong> and
+leaves out a run that could not start.</p>
 <ul class="label-list">
-<li><strong class="label-term">Running beside other runs</strong><div class="label-body">VIKI starts a Bot on its own only while no routine run is going,
-so a scheduled routine finds a free place. Your own <strong>Start</strong> can run beside one other run.</div></li>
-<li><strong class="label-term">Nothing starts</strong><div class="label-body">while two routine runs are going, while <strong>Pause all</strong> holds your routines, or
+<li><strong class="label-term">Running beside other runs</strong><div class="label-body">VIKI&#x27;s own starts fill at most 5 of the 10 routine-run places, so
+a scheduled routine finds a free place. Your own <strong>Start</strong> can use all 10.</div></li>
+<li><strong class="label-term">Nothing starts</strong><div class="label-body">while 10 routine runs are going, while <strong>Pause all</strong> holds your routines, or
 outside a vault whose policy is <strong>Ordinary</strong>.</div></li>
 <li><strong class="label-term">Holds</strong><div class="label-body"><strong>Pause automatic starts at Claude plan usage</strong> holds these starts too. In your quiet
 hours VIKI starts only routines set to <strong>Stop at a draft</strong>; a question in such a run still waits

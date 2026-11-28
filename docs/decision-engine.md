@@ -332,7 +332,8 @@ your OK to continue.", with **Open session**. It closes once you answer.
 
 While **Start Bots' work** is not **Off**, VIKI shows:
 
-- **For your information:** a run VIKI started, with **Open session** and **Stop**.
+- **For your information:** a seat VIKI started, with **Open session** for its newest run still
+  going and **Stop** for all of its runs.
 - **Suggestion:** a seat VIKI could start, with **Start**.
 - **Report:** when a run VIKI started stopped, reached its time limit, could not start or moved none
   of its cards. A **Report** also says why VIKI held a start back: today's limit, the
@@ -725,33 +726,38 @@ of these hold:
 - that seat has exactly one enabled routine set to **Only when a card is waiting**, tested at its
   current version.
 
-Then **Allowed** starts that routine at VIKI's next check, and **Ask first** offers **Start** in the
-launcher.
+Then **Allowed** starts one run per counted card, the oldest change first, up to **Tasks at once
+per Bot** and the day's limit; **Ask first**'s **Start** starts one run per waiting `todo` card of
+the seat, up to the same two limits.
 
 - **Your cards:** a card counts as yours when it last changed outside every routine run and every
   chat VIKI started. A card written during one gets **Start** instead, unless
   **Let seats hand work to each other** is on (off by default).
-- **After a run:** VIKI starts the seat again only when one of its cards that is not `todo` changed
-  during that run, or when you add or change one of its `todo` cards.
+- **After a run:** VIKI starts the seat again once every run it started together has ended, and only
+  when one of its cards that is not `todo` changed during those runs, or when you add or change one
+  of its `todo` cards.
 - **After Stop or Stop all:** after you **Stop** such a run, or press **Stop all**, **Allowed**
   starts that seat again only once you add or change one of its `todo` cards. **Ask first** keeps
   offering **Start**.
 - **Future file times:** a `todo` card whose file time is ahead of this computer's clock counts only
   once that time comes.
 
-**Daily limit: Bot runs VIKI starts**, 4 by default and from 0 to 10, counts across workspaces. It
-includes the runs you start with **Start** and leaves out a run that could not start.
+**Daily limit: Bot runs VIKI starts**, 4 by default and from 0 to 10, counts across workspaces and
+counts each run a batch starts separately. It includes the runs you start with **Start** and
+leaves out a run that could not start.
 
-- **Running beside other runs:** VIKI starts a Bot on its own only while no routine run is going,
-  so a scheduled routine finds a free place. Your own **Start** can run beside one other run.
-- **Nothing starts:** while two routine runs are going, while **Pause all** holds your routines, or
+- **Running beside other runs:** VIKI's own starts fill at most 5 of the 10 routine-run places, so
+  a scheduled routine finds a free place. Your own **Start** can use any free place of the 10, up
+  to **Tasks at once per Bot**.
+- **Nothing starts:** while 10 routine runs are going, while **Pause all** holds your routines, or
   outside a vault whose policy is **Ordinary**.
 - **Holds:** **Pause automatic starts at Claude plan usage** holds these starts too. In your quiet
   hours VIKI starts only routines set to **Stop at a draft**; a question in such a run still waits
   until its time limit. Neither holds your own **Start**.
 - **A run VIKI starts:** keeps its routine's prompt, time limit, confirmation setting and Bot
   notice, and passes the checks a scheduled run passes. It reads **Started by VIKI** in its run
-  history and your session list. **Stop** on its item or **Stop all** here stops it.
+  history and your session list. **Stop** on its seat's item stops it with that seat's other runs,
+  and **Stop all** here stops every run VIKI started. **Routines** has a **Stop** for each run.
 
 [Bots](bots.md#a-team-using-kanban) explains how to set up seats and cards.
 

@@ -1,4 +1,4 @@
-"""`card_waiting` over a synthetic vault in `tmp_path`, read through the real bounded
+"""`waiting_cards` over a synthetic vault in `tmp_path`, read through the real bounded
 `VaultService` (the `test_brief` fixtures), so the Kanban contract is checked against the same
 metadata reader the app builds.
 """
@@ -6,6 +6,8 @@ metadata reader the app builds.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -13,7 +15,7 @@ import pytest
 
 from tests.automation.test_brief import WID, service, spy_reads, write
 from viki_agent.automation import kanban
-from viki_agent.automation.kanban import MAX_KANBAN_NOTES, card_waiting, read_kanban
+from viki_agent.automation.kanban import MAX_KANBAN_NOTES, card_key, read_kanban, waiting_cards
 from viki_agent.vaults.vault import MetadataBatch, ScanResult, VaultError, VaultService
 
 SEAT = "research"
@@ -23,8 +25,8 @@ def card(status: str = "todo", tags: str = "[owner/research]") -> str:
     return f"---\nstatus: {status}\ntags: {tags}\n---\n\n# A card\n"
 
 
-def waiting(tmp_path: Path) -> bool | None:
-    return card_waiting(service(tmp_path), WID, SEAT)
+def waiting(tmp_path: Path) -> tuple[str, ...] | None:
+    return waiting_cards(service(tmp_path), WID, SEAT)
 
 
 def spy_metadata(reader: VaultService, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
@@ -56,26 +58,43 @@ def test_the_budgets_are_the_values_the_plan_names() -> None:
 def test_only_a_note_directly_in_kanban_is_a_card(tmp_path: Path, ref: str, is_card: bool) -> None:
     write(tmp_path / ref, card())
     reader = service(tmp_path)
-    assert card_waiting(reader, WID, SEAT) is is_card
+    assert waiting_cards(reader, WID, SEAT) == ((ref,) if is_card else ())
     cards = read_kanban(reader, WID, reader.scan(WID)).cards
     assert [one.ref for one in cards] == ([ref] if is_card else [])
 
 
 def test_a_todo_card_for_the_seat_is_waiting(tmp_path: Path) -> None:
     write(tmp_path / "kanban" / "a.md", card())
-    assert waiting(tmp_path) is True
+    assert waiting(tmp_path) == ("kanban/a.md",)
 
 
 def test_block_list_tags_count(tmp_path: Path) -> None:
     text = "---\nstatus: todo\ntags:\n  - other\n  - owner/research\n---\n"
     write(tmp_path / "kanban" / "a.md", text)
-    assert waiting(tmp_path) is True
+    assert waiting(tmp_path) == ("kanban/a.md",)
 
 
 def test_a_match_after_other_notes_is_found(tmp_path: Path) -> None:
     write(tmp_path / "kanban" / "a.md", card("working"))
     write(tmp_path / "kanban" / "b.md", card())
-    assert waiting(tmp_path) is True
+    assert waiting(tmp_path) == ("kanban/b.md",)
+
+
+def test_every_waiting_card_comes_oldest_file_time_first_then_by_ref(tmp_path: Path) -> None:
+    """A tie goes by the ref itself, not the scan's casefolded order (`B` before `a`)."""
+    base = datetime(2026, 9, 27, 9, 0, tzinfo=UTC)
+    for name, minutes in (("a", 2), ("B", 2), ("c", 1), ("d", 0), ("e", 3)):
+        path = tmp_path / "kanban" / f"{name}.md"
+        write(path, card("working" if name == "e" else "todo"))
+        at = (base + timedelta(minutes=minutes)).timestamp()
+        os.utime(path, (at, at))
+    assert waiting(tmp_path) == ("kanban/d.md", "kanban/c.md", "kanban/B.md", "kanban/a.md")
+
+
+def test_a_cards_key_is_the_sha256_of_its_workspace_and_ref() -> None:
+    key = card_key(WID, "kanban/a.md")
+    assert key == hashlib.sha256(f"{WID}\0kanban/a.md".encode()).hexdigest()
+    assert len({key, card_key("ws-2", "kanban/a.md"), card_key(WID, "kanban/b.md")}) == 3
 
 
 @pytest.mark.parametrize(
@@ -99,12 +118,12 @@ def test_a_note_that_is_not_the_seats_todo_card_is_not_waiting(
     tmp_path: Path, folder: str, text: str
 ) -> None:
     write(tmp_path / folder / "x.md", text)
-    assert waiting(tmp_path) is False
+    assert waiting(tmp_path) == ()
 
 
 def test_no_kanban_folder_is_not_waiting(tmp_path: Path) -> None:
     write(tmp_path / "notes" / "a.md", "# A\n")
-    assert waiting(tmp_path) is False
+    assert waiting(tmp_path) == ()
 
 
 def test_an_unreadable_frontmatter_leaves_it_unknown(tmp_path: Path) -> None:
@@ -118,7 +137,7 @@ def test_an_unreadable_frontmatter_leaves_it_unknown(tmp_path: Path) -> None:
 def test_a_match_beside_an_unreadable_note_is_waiting(tmp_path: Path) -> None:
     write(tmp_path / "kanban" / "a.md", "---\nstatus: todo\nstatus: todo\n---\n")
     write(tmp_path / "kanban" / "b.md", card())
-    assert waiting(tmp_path) is True
+    assert waiting(tmp_path) == ("kanban/b.md",)
 
 
 def test_a_partial_scan_is_unknown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -128,7 +147,7 @@ def test_a_partial_scan_is_unknown(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(
         reader, "scan", lambda wid: dataclasses.replace(original(wid), partial=True)
     )
-    assert card_waiting(reader, WID, SEAT) is None
+    assert waiting_cards(reader, WID, SEAT) is None
 
 
 def test_a_scan_error_is_unknown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -138,7 +157,7 @@ def test_a_scan_error_is_unknown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         raise VaultError("root_unavailable")
 
     monkeypatch.setattr(reader, "scan", failing)
-    assert card_waiting(reader, WID, SEAT) is None
+    assert waiting_cards(reader, WID, SEAT) is None
 
 
 def test_a_metadata_error_is_unknown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -149,7 +168,30 @@ def test_a_metadata_error_is_unknown(tmp_path: Path, monkeypatch: pytest.MonkeyP
         raise VaultError("root_changed")
 
     monkeypatch.setattr(reader, "metadata", failing)
-    assert card_waiting(reader, WID, SEAT) is None
+    assert waiting_cards(reader, WID, SEAT) is None
+
+
+def test_the_matches_stand_beside_a_later_failed_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at = datetime(2026, 9, 27, 9, 0, tzinfo=UTC).timestamp()
+    for number in range(40):
+        path = tmp_path / "kanban" / f"n{number:03}.md"
+        write(path, card())
+        os.utime(path, (at, at))  # one file time, so the refs order the matches
+    reader = service(tmp_path)
+    original = reader.metadata
+    calls: list[int] = []
+
+    def second_fails(workspace_id: str, refs: list[str]) -> MetadataBatch:
+        calls.append(len(refs))
+        if len(calls) == 2:
+            raise VaultError("root_changed")
+        return original(workspace_id, refs)
+
+    monkeypatch.setattr(reader, "metadata", second_fails)
+    assert waiting_cards(reader, WID, SEAT) == tuple(f"kanban/n{n:03}.md" for n in range(32))
+    assert calls == [32, 8]
 
 
 def test_more_than_the_cap_is_unknown_after_four_bounded_calls(
@@ -160,9 +202,17 @@ def test_more_than_the_cap_is_unknown_after_four_bounded_calls(
     reader = service(tmp_path)
     metadata_calls = spy_metadata(reader, monkeypatch)
     reads = spy_reads(reader, monkeypatch)
-    assert card_waiting(reader, WID, SEAT) is None
+    assert waiting_cards(reader, WID, SEAT) is None
     assert [len(refs) for refs in metadata_calls] == [32, 32, 32, 32]
     assert reads == []
+
+
+def test_a_match_within_the_cap_stands_beside_the_notes_past_it(tmp_path: Path) -> None:
+    write(tmp_path / "kanban" / "n000.md", card())
+    for number in range(1, MAX_KANBAN_NOTES + 2):
+        write(tmp_path / "kanban" / f"n{number:03}.md", card("working"))
+    write(tmp_path / "kanban" / f"n{MAX_KANBAN_NOTES + 2:03}.md", card())  # never read
+    assert waiting(tmp_path) == ("kanban/n000.md",)
 
 
 def test_a_small_kanban_is_one_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -171,7 +221,7 @@ def test_a_small_kanban_is_one_call(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     reader = service(tmp_path)
     metadata_calls = spy_metadata(reader, monkeypatch)
     reads = spy_reads(reader, monkeypatch)
-    assert card_waiting(reader, WID, SEAT) is False
+    assert waiting_cards(reader, WID, SEAT) == ()
     assert [len(refs) for refs in metadata_calls] == [31]
     assert reads == []
 
@@ -283,13 +333,18 @@ def test_read_kanban_an_unholdable_change_time_is_unread(tmp_path: Path) -> None
     assert result.unread == ("kanban/a.md",)
 
 
-def test_a_first_batch_match_still_makes_one_metadata_call(
+def test_a_first_batch_match_still_reads_every_batch_for_the_rest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    write(tmp_path / "kanban" / "n000.md", card())
-    for number in range(1, 64):
-        write(tmp_path / "kanban" / f"n{number:03}.md", card("working"))
+    for number in range(64):
+        status = "todo" if number in (0, 40) else "working"
+        write(tmp_path / "kanban" / f"n{number:03}.md", card(status))
+    at = datetime(2026, 9, 27, 9, 0, tzinfo=UTC).timestamp()
+    os.utime(tmp_path / "kanban" / "n000.md", (at + 60, at + 60))
+    os.utime(tmp_path / "kanban" / "n040.md", (at, at))
     reader = service(tmp_path)
     metadata_calls = spy_metadata(reader, monkeypatch)
-    assert card_waiting(reader, WID, SEAT) is True
-    assert [len(refs) for refs in metadata_calls] == [32]
+    reads = spy_reads(reader, monkeypatch)
+    assert waiting_cards(reader, WID, SEAT) == ("kanban/n040.md", "kanban/n000.md")
+    assert [len(refs) for refs in metadata_calls] == [32, 32]
+    assert reads == []

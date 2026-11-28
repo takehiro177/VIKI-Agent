@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { tf } from "../../i18n/t";
 import { type CardAnswer, type CardOption, ownerLineText } from "./kanbanBody";
-import { CARD_TEXT_CAP, cardMessage } from "./kanbanMessage";
+import { CARD_TEXT_CAP, cardMessage, wakeThreadMessage } from "./kanbanMessage";
 
 const DATE = "2026-11-19";
 
@@ -127,6 +127,39 @@ describe("cardMessage", () => {
     ];
     for (const answer of answers) {
       expect(cardMessage(ref, answer, DATE)?.startsWith("Kanban:")).toBe(true);
+    }
+  });
+});
+
+describe("wakeThreadMessage", () => {
+  it("builds the thread-wake message for kanban/b.md as the one literal text, two lines", () => {
+    const expected = `Kanban: I answered one of your cards. Load /kanban, then continue the card named on the next line, a JSON string; its newest Handoff line is mine.
+"kanban/b.md"`;
+    const text = wakeThreadMessage("kanban/b.md");
+    expect(text).toBe(expected);
+    expect((text ?? "").split("\n")).toHaveLength(2);
+  });
+
+  it("keeps a ref holding quotes and control characters alone on the last line", () => {
+    const ref = 'kanban/a "b".md';
+    const text = wakeThreadMessage(ref);
+    expect(text).not.toBeNull();
+    const lines = (text ?? "").split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toBe(JSON.stringify(ref));
+  });
+
+  it("caps the ref at 200 code points, counted as code points not UTF-16 units", () => {
+    const refOk = `kanban/${"\u{1F600}".repeat(190)}.md`; // 7 + 190 + 3 = 200 code points
+    const refOver = `kanban/${"\u{1F600}".repeat(191)}.md`; // 201 code points
+    expect(wakeThreadMessage(refOk)).not.toBeNull();
+    expect(wakeThreadMessage(refOver)).toBeNull();
+  });
+
+  it("refuses a hidden character in the ref", () => {
+    const hidden = ["\u{202E}", "\u{200B}", "\u{E0041}", "\u{2028}"];
+    for (const ch of hidden) {
+      expect(wakeThreadMessage(`kanban/b${ch}.md`)).toBeNull();
     }
   });
 });

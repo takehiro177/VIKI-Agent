@@ -1,8 +1,8 @@
-"""Whether a seat has a todo card waiting on Kanban: notes directly in `kanban/` whose
-frontmatter reads `status: todo` and a tag `owner/<seat>`, spelled exactly as the Kanban view
-reads them. Model-free and read-only through `reader` (a `VaultService`): one zero-content scan
-and at most `MAX_KANBAN_NOTES / _BATCH` bounded metadata-prefix calls, never a full note read.
-Nothing here opens a file, logs, or raises for a vault problem; a `VaultError`, a partial
+"""Which todo cards wait for a seat on Kanban: notes directly in `kanban/` whose frontmatter
+reads `status: todo` and a tag `owner/<seat>`, spelled exactly as the Kanban view reads them.
+Model-free and read-only through `reader` (a `VaultService`): one zero-content scan and at most
+`MAX_KANBAN_NOTES / _BATCH` bounded metadata-prefix calls, never a full note read. Nothing here
+opens a file, logs, or raises for a vault problem; with no card found, a `VaultError`, a partial
 listing, a frontmatter the display parser could not read, or more notes than the cap leaves the
 answer unknown (`None`), so the caller runs the slot rather than skip a card.
 
@@ -14,6 +14,7 @@ moment it read them.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -74,10 +75,12 @@ def batches(
         yield reader.metadata(workspace_id, capped[start : start + _BATCH]).items
 
 
-def card_waiting(reader: VaultService, workspace_id: str, seat: str) -> bool | None:
-    """True at the first `kanban/` note that is a todo card for `seat`; False only when the
-    listing is complete, every Kanban note's frontmatter was read (`ready` or `absent`), none
-    matched, and Kanban holds at most `MAX_KANBAN_NOTES` notes; None otherwise."""
+def waiting_cards(reader: VaultService, workspace_id: str, seat: str) -> tuple[str, ...] | None:
+    """The ref of every todo card for `seat` among the first `MAX_KANBAN_NOTES` `kanban/` notes,
+    oldest file time first, then by ref, whenever one matched, even beside a note or a later
+    batch it could not read. `()` only when the listing is complete, every Kanban note's
+    frontmatter was read (`ready` or `absent`), none matched, and Kanban holds at most
+    `MAX_KANBAN_NOTES` notes; None otherwise."""
     try:
         scan = reader.scan(workspace_id)
     except VaultError:
@@ -86,6 +89,7 @@ def card_waiting(reader: VaultService, workspace_id: str, seat: str) -> bool | N
         return None
     kanban = kanban_notes(scan)
     owner_tag = f"owner/{seat}"
+    matched: set[str] = set()
     undecided = False
     try:
         for items in batches(reader, workspace_id, [entry.ref for entry in kanban]):
@@ -99,10 +103,19 @@ def card_waiting(reader: VaultService, workspace_id: str, seat: str) -> bool | N
                     and display.tags is not None
                     and owner_tag in display.tags
                 ):
-                    return True
+                    matched.add(item.ref)
     except VaultError:
-        return None
-    return None if undecided or len(kanban) > MAX_KANBAN_NOTES else False
+        undecided = True
+    if matched:
+        oldest = sorted(kanban, key=lambda entry: (entry.modified, entry.ref))
+        return tuple(entry.ref for entry in oldest if entry.ref in matched)
+    return None if undecided or len(kanban) > MAX_KANBAN_NOTES else ()
+
+
+def card_key(workspace_id: str, ref: str) -> str:
+    """The key a run bound to the card at `ref` stores as its `request_hash` in place of the ref:
+    the SHA-256 hex of the workspace id and the ref, joined by a NUL."""
+    return hashlib.sha256(f"{workspace_id}\0{ref}".encode()).hexdigest()
 
 
 def read_kanban(reader: VaultService, workspace_id: str, scan: ScanResult) -> KanbanRead:

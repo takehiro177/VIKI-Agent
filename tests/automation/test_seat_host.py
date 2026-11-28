@@ -5,21 +5,23 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, NoReturn, cast
 
 import pytest
 
 from tests.automation.test_routines import PROFILE_ID, WORKSPACE_ID, _document_raw
 from viki_agent import protection
 from viki_agent.automation import kanban, seat_host
-from viki_agent.automation.routines import RoutineError, RoutineService, stamp
+from viki_agent.automation.routines import CARD_REF_CAP, RoutineError, RoutineService, stamp
 from viki_agent.automation.scheduler import Scheduler
 from viki_agent.automation.seat_host import MAX_SESSIONS, MAX_WINDOWS, SeatHost
-from viki_agent.automation.tasks import Attempt, TaskRunner, TaskStore, Waiting
+from viki_agent.automation.tasks import VIKI_SHARE, Attempt, TaskRunner, TaskStore, Waiting
 from viki_agent.decision_loop import contracts, seats
 from viki_agent.decision_loop.contracts import DecisionLoopError, SeatWaiting
 from viki_agent.profiles.service import ProfileService
@@ -47,17 +49,20 @@ def _at(minutes: int) -> str:
 class _Runner:
     """The things `SeatHost` reads of, and asks of, a `TaskRunner`."""
 
-    def __init__(self, store: TaskStore) -> None:
+    def __init__(self, store: TaskStore, routines: RoutineService) -> None:
         self.store = store
+        self.routines = routines
         self.cards: tuple[Waiting, ...] = ()
         self.claims: list[dict[str, Any]] = []
         self.refusal: BaseException | None = None
 
-    async def run_decision(self, routine_id: str, revision: int, **claim: Any) -> Attempt:
+    async def run_decision(
+        self, routine_id: str, revision: int, **claim: Any
+    ) -> tuple[Attempt, ...]:
         self.claims.append({"routine_id": routine_id, "revision": revision, **claim})
         if self.refusal is not None:
             raise self.refusal
-        return Attempt(_ident(), _ident(), routine_id, revision, "decision", "session-new")
+        return (Attempt(_ident(), _ident(), routine_id, revision, "decision", "session-new"),)
 
     def waiting(self) -> tuple[Waiting, ...]:
         return self.cards
@@ -68,6 +73,7 @@ class _Scheduler:
         self.paused = False
         self.state = "running"
         self.wakes = 0
+        self.waiting_cards: Callable[[str, str], tuple[str, ...] | None] | None = None
 
     def _paused(self) -> bool:
         return self.paused
@@ -101,7 +107,7 @@ class Rig:
         store = AppState(tmp_path / "state.json", Prefs()).store
         self.service = RoutineService(store, ProfileService(store), None, None, now=lambda: NOW)
         self.tasks = TaskStore(store, SCOPE, OWNER)
-        self.runner = _Runner(self.tasks)
+        self.runner = _Runner(self.tasks, self.service)
         self.scheduler = _Scheduler()
         self.manager = _Manager()
         self.host = SeatHost(
@@ -242,6 +248,103 @@ def test_facts_name_the_newest_run_of_each_vault_routine_as_the_claim_does(rig: 
     with rig.tasks.store._connection() as connection:
         assert rig.tasks.newest(connection, ran) == latest.attempt_id
     assert facts.newest[ran].attempt_id == latest.attempt_id
+
+
+BATCH_REFS = ("kanban/c0.md", "kanban/c1.md", "kanban/c2.md")
+TEAM_HANDOFFS = contracts.DecisionSettings(grant_team="allowed", team_handoffs=True)
+
+
+def _batch(rig: Rig) -> tuple[str, list[str]]:
+    """A tested seat routine and the batch of three decision runs one start of it claimed at
+    minute 0, one per card of `BATCH_REFS`, all running: their ids in `TaskStore.newest`'s
+    order. They share their claim time, so the newest is the highest attempt id."""
+    routine = rig.routine(run_only_if=SEAT)
+    rig.update(
+        "UPDATE routines SET state='enabled',tested_revision=1,enabled_since=? WHERE routine_id=?",
+        _at(-60),
+        routine,
+    )
+    attempts = rig.tasks.claim_decision(
+        routine,
+        1,
+        newest=None,
+        request_hash="c" * 64,
+        limit=10,
+        day=seat_host._bounds(DAY),
+        now=_at(0),
+        cards=tuple((ref, kanban.card_key(WORKSPACE_ID, ref)) for ref in BATCH_REFS),
+        places=5,
+    )
+    for attempt in attempts:
+        assert rig.tasks.mark_dispatching(attempt.attempt_id, PROFILE_ID, 1)
+        assert rig.tasks.mark_running(attempt.attempt_id, _at(0))
+    ids = sorted((attempt.attempt_id for attempt in attempts), reverse=True)
+    with rig.tasks.store._connection() as connection:
+        assert len(ids) == 3 and rig.tasks.newest(connection, routine) == ids[0]
+    return routine, ids
+
+
+def _seat_card(ref: str, status: str, minute: int) -> kanban.Card:
+    return kanban.Card(ref, "x", status, ("owner/research",), NOW + timedelta(minutes=minute))
+
+
+def test_facts_hold_a_whole_batch_and_the_plan_reads_every_run_of_it(rig: Rig) -> None:
+    """`current` holds the whole batch, newest first. When the newest ends first, failed, the
+    other two still work, the failure reports and their open runs hold the seat's next start,
+    though another `todo` card waits."""
+    routine, ids = _batch(rig)
+    since = NOW - timedelta(hours=1)
+    facts = rig.host.facts(WORKSPACE_ID, since, DAY)
+    assert [run.attempt_id for run in facts.current[routine]] == ids
+    assert facts.current[routine][0] == facts.newest[routine]
+
+    assert rig.tasks.finish(ids[0], "failed", "internal", _at(5))
+    facts = rig.host.facts(WORKSPACE_ID, since, DAY)
+    assert [run.attempt_id for run in facts.current[routine]] == ids and facts.complete
+    moved = tuple(_seat_card(ref, "working", 1) for ref in BATCH_REFS)
+    read = kanban.KanbanRead((*moved, _seat_card("kanban/new.md", "todo", 30)), (), True)
+    plan = seats.plan(read, facts, (), TEAM_HANDOFFS, policy="ordinary", hold=None, quiet=False)
+    # Only the newer of the two open runs is the working item: its Stop would end both.
+    assert [run.attempt_id for run in plan.working] == [ids[1]]
+    assert [(report.attempt_id, report.reason) for report in plan.reports] == [(ids[0], "failed")]
+    assert (plan.starts, plan.offers, plan.holds) == ((), (), ())
+
+
+def test_every_failed_run_of_a_batch_reports_though_the_newest_succeeds_last(rig: Rig) -> None:
+    """The newest succeeds last and moved its card; the other two failed, one with a finish that
+    reads before the batch's claim (a clock set back), and each still reports."""
+    routine, ids = _batch(rig)
+    assert rig.tasks.finish(ids[1], "failed", "internal", _at(5))
+    assert rig.tasks.finish(ids[2], "failed", "internal", _at(-1))
+    assert rig.tasks.finish(ids[0], "succeeded", "", _at(9))
+    facts = rig.host.facts(WORKSPACE_ID, NOW - timedelta(hours=1), DAY)
+    assert [run.attempt_id for run in facts.current[routine]] == ids and facts.complete
+    read = kanban.KanbanRead(tuple(_seat_card(ref, "review", 7) for ref in BATCH_REFS), (), True)
+    plan = seats.plan(read, facts, (), TEAM_HANDOFFS, policy="ordinary", hold=None, quiet=False)
+    assert [(report.attempt_id, report.reason) for report in plan.reports] == [
+        (ids[1], "failed"),
+        (ids[2], "failed"),
+    ]
+
+
+def test_facts_fail_closed_on_current_runs_they_cannot_read(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More current runs than twice `MAX_ACTIVE`, or one with a bad stamp, leave the facts
+    incomplete; the runs read stay current."""
+    routine, ids = _batch(rig)
+    assert rig.host.facts(WORKSPACE_ID, None, DAY).complete
+    monkeypatch.setattr(seat_host, "MAX_ACTIVE", 1)
+    facts = rig.host.facts(WORKSPACE_ID, None, DAY)
+    assert [run.attempt_id for run in facts.current[routine]] == ids[:2] and not facts.complete
+    monkeypatch.undo()
+    assert rig.tasks.finish(ids[2], "failed", "internal", _at(5))
+    rig.update(
+        "UPDATE task_attempts SET finished_at=substr(finished_at,1,23)||'X' WHERE attempt_id=?",
+        ids[2],
+    )
+    facts = rig.host.facts(WORKSPACE_ID, None, DAY)
+    assert [run.attempt_id for run in facts.current[routine]] == ids[:2] and not facts.complete
 
 
 def test_facts_past_the_cap_stand_one_window_for_the_runs_left_out(
@@ -420,17 +523,27 @@ def test_facts_mark_incomplete_a_run_with_a_bad_stamp(rig: Rig) -> None:
     assert not facts.complete
 
 
-def test_free_is_one_slot_only_while_no_routine_run_is_going(rig: Rig) -> None:
-    """VIKI's own start takes a slot only while no routine run is going, as its claim checks,
-    so a scheduled slot always finds the other one."""
+def test_free_is_vikis_share_less_the_open_runs(rig: Rig) -> None:
+    """VIKI's own starts fill at most `VIKI_SHARE` open runs, as its claim checks, so a
+    scheduled slot finds room: `free` is that share less the runs open, any routine's in any
+    vault, and not below 0."""
     routine = rig.routine()
-    assert rig.host.facts(WORKSPACE_ID, None, DAY).free == 1
+    assert rig.host.facts(WORKSPACE_ID, None, DAY).free == VIKI_SHARE
     claim = rig.attempt(routine, 0)
-    assert rig.host.facts(WORKSPACE_ID, None, DAY).free == 0
+    assert rig.host.facts(WORKSPACE_ID, None, DAY).free == VIKI_SHARE - 1
     assert rig.tasks.finish(claim.attempt_id, "succeeded", "", _at(1))
-    assert rig.host.facts(WORKSPACE_ID, None, DAY).free == 1
-    rig.attempt(rig.routine(OTHER_VAULT), 1, kind="manual")  # any routine's, any vault's
+    assert rig.host.facts(WORKSPACE_ID, None, DAY).free == VIKI_SHARE
+    for minute in range(VIKI_SHARE + 1):  # any routine's, any vault's, past the share
+        rig.attempt(rig.routine(OTHER_VAULT), minute, kind="manual")
     assert rig.host.facts(WORKSPACE_ID, None, DAY).free == 0
+
+
+def test_places_are_the_runs_one_routine_may_have_open(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert rig.host.facts(WORKSPACE_ID, None, DAY).places == 1  # no settings: one
+    monkeypatch.setattr(rig.service, "max_tasks", lambda: 3)
+    assert rig.host.facts(WORKSPACE_ID, None, DAY).places == 3
 
 
 def test_today_counts_the_local_days_sent_or_open_decision_attempts(rig: Rig) -> None:
@@ -511,22 +624,32 @@ def test_the_host_satisfies_the_seat_port(rig: Rig) -> None:
     assert port is rig.host
 
 
-async def _start(rig: Rig, **overrides: Any) -> str:
+async def _start(rig: Rig, routine_id: str, **overrides: Any) -> str:
     kwargs: dict[str, Any] = {"newest": "n", "cards": "c" * 64, "limit": 4, "day": DAY}
-    return await rig.host.start("routine-1", 3, **{**kwargs, **overrides})
+    return await rig.host.start(routine_id, 1, **{**kwargs, **overrides})
+
+
+def _raises(error: Exception) -> Callable[..., NoReturn]:
+    def raiser(*_args: object) -> NoReturn:
+        raise error
+
+    return raiser
 
 
 async def test_start_claims_through_the_runner_and_maps_refusals(rig: Rig) -> None:
-    assert await _start(rig) == "session-new"
+    routine = rig.routine(run_only_if=SEAT)
+    assert await _start(rig, routine) == "session-new"
     (claim,) = rig.runner.claims
     ready = claim.pop("ready")
     assert claim == {
-        "routine_id": "routine-1",
-        "revision": 3,
+        "routine_id": routine,
+        "revision": 1,
         "newest": "n",
         "request_hash": "c" * 64,
         "limit": 4,
         "day": seat_host._bounds(DAY),
+        "cards": (),  # no refs: one run bound to no card
+        "places": 1,  # no settings: one
     }
     assert rig.scheduler.wakes == 1
     # The runner reads Pause all and a running scheduler under its lock, just before the claim.
@@ -536,8 +659,9 @@ async def test_start_claims_through_the_runner_and_maps_refusals(rig: Rig) -> No
     rig.scheduler.paused = False
     rig.scheduler.state = "stopped"
     assert not ready()
-    assert await _start(rig, cards=None, newest=None) == "session-new"
-    assert rig.runner.claims[-1]["request_hash"] is None
+    # The user's Start with no Kanban reader: one run bound to no card.
+    assert await _start(rig, routine, cards=None, newest=None) == "session-new"
+    assert (rig.runner.claims[-1]["request_hash"], rig.runner.claims[-1]["cards"]) == (None, ())
 
     expected = {
         "limit": "limit",
@@ -553,12 +677,12 @@ async def test_start_claims_through_the_runner_and_maps_refusals(rig: Rig) -> No
     for refusal, code in expected.items():
         rig.runner.refusal = RoutineError(refusal)
         with pytest.raises(DecisionLoopError) as err:
-            await _start(rig)
+            await _start(rig, routine)
         assert err.value.code == code, refusal
     for failure in (StateError("incompatible"), protection.ProtectionError()):
         rig.runner.refusal = failure
         with pytest.raises(DecisionLoopError) as err:
-            await _start(rig)
+            await _start(rig, routine)
         assert err.value.code == "unavailable"
     # A refused claim wakes nobody.
     assert rig.scheduler.wakes == wakes
@@ -566,9 +690,108 @@ async def test_start_claims_through_the_runner_and_maps_refusals(rig: Rig) -> No
 
 async def test_start_refuses_a_bad_day_before_the_claim(rig: Rig) -> None:
     with pytest.raises(DecisionLoopError) as err:
-        await _start(rig, day="tomorrow")
+        await _start(rig, rig.routine(), day="tomorrow")
     assert err.value.code == "invalid_request"
     assert rig.runner.claims == []
+
+
+async def test_start_refuses_before_the_claim_when_its_reads_fail(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A revision the store does not give is `not_applicable`; a store or Kanban read that fails
+    is `unavailable`. Either stores and wakes nothing."""
+    routine, broken = rig.routine(run_only_if=SEAT), rig.routine()
+    rig.update(
+        "UPDATE routine_revisions SET body=? WHERE routine_id=?", b"not a sealed body", broken
+    )
+    for routine_id, revision in ((routine, 2), (_ident(), 1), ("routine-1", 1), (broken, 1)):
+        with pytest.raises(DecisionLoopError) as err:
+            await rig.host.start(routine_id, revision, newest=None, cards=None, limit=4, day=DAY)
+        assert err.value.code == "not_applicable", (routine_id, revision)
+    rig.scheduler.waiting_cards = _raises(StateError("busy"))
+    with pytest.raises(DecisionLoopError) as err:
+        await _start(rig, routine, cards=None)
+    assert err.value.code == "unavailable"
+    for failure in (StateError("busy"), protection.ProtectionError()):
+        monkeypatch.setattr(rig.service, "frozen", _raises(failure))
+        with pytest.raises(DecisionLoopError) as err:
+            await _start(rig, routine)
+        assert err.value.code == "unavailable"
+    assert rig.runner.claims == [] and rig.scheduler.wakes == 0
+
+
+async def test_the_owners_start_binds_the_seats_waiting_cards(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The user's Start reads the todo cards waiting for the seat at the click, off the event
+    loop, and binds a run to each one a first message may name, in order, with its card's key
+    and the routine's places."""
+    routine = rig.routine(run_only_if=SEAT)
+    monkeypatch.setattr(rig.service, "max_tasks", lambda: 3)
+    asked: list[tuple[str, str, bool]] = []
+
+    def waiting_cards(workspace_id: str, seat: str) -> tuple[str, ...] | None:
+        asked.append((workspace_id, seat, threading.current_thread() is threading.main_thread()))
+        return ("kanban/b.md", "kanban/\u202ea.md", "kanban/a.md")
+
+    rig.scheduler.waiting_cards = waiting_cards
+    assert await _start(rig, routine, cards=None, newest=None) == "session-new"
+    assert asked == [(WORKSPACE_ID, "research", False)]
+    (claim,) = rig.runner.claims
+    assert (claim["request_hash"], claim["places"]) == (None, 3)
+    assert claim["cards"] == tuple(
+        (ref, kanban.card_key(WORKSPACE_ID, ref)) for ref in ("kanban/b.md", "kanban/a.md")
+    )
+    assert rig.scheduler.wakes == 1
+
+
+async def test_the_owners_start_with_no_card_waiting_is_not_applicable(rig: Rig) -> None:
+    routine = rig.routine(run_only_if=SEAT)
+    rig.scheduler.waiting_cards = lambda _workspace_id, _seat: ()
+    with pytest.raises(DecisionLoopError) as err:
+        await _start(rig, routine, cards=None)
+    assert err.value.code == "not_applicable"
+    assert rig.runner.claims == [] and rig.scheduler.wakes == 0
+
+
+@pytest.mark.parametrize(
+    ("document", "found"),
+    [
+        ({"run_only_if": SEAT}, None),
+        ({"run_only_if": SEAT}, ("kanban/\u202ea.md", "kanban/" + "a" * CARD_REF_CAP + ".md")),
+        ({}, ("kanban/a.md",)),
+    ],
+    ids=["kanban-unread", "none-nameable", "no-seat"],
+)
+async def test_the_owners_start_binds_no_card_when_it_can_name_none(
+    rig: Rig, document: dict[str, Any], found: tuple[str, ...] | None
+) -> None:
+    """An unread Kanban, cards of which none a first message may name, or a revision that claims
+    no seat start one run bound to no card, as a scheduled slot does."""
+    routine = rig.routine(**document)
+    rig.scheduler.waiting_cards = lambda _workspace_id, _seat: found
+    assert await _start(rig, routine, cards=None) == "session-new"
+    assert rig.runner.claims[-1]["cards"] == ()
+
+
+async def test_vikis_own_start_binds_the_nameable_refs_it_is_given(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """VIKI's own start binds the refs it is given that a first message may name, in order,
+    keyed in the routine's vault, and reads no Kanban; with none to name, one run bound to no
+    card."""
+    routine = rig.routine(OTHER_VAULT, run_only_if=SEAT)
+    monkeypatch.setattr(rig.service, "max_tasks", lambda: 2)
+    rig.scheduler.waiting_cards = _raises(AssertionError("VIKI's own start reads no Kanban"))
+    refs = ("kanban/b.md", "kanban/\u200bc.md", "kanban/a.md")
+    assert await _start(rig, routine, refs=refs) == "session-new"
+    (claim,) = rig.runner.claims
+    assert (claim["request_hash"], claim["places"]) == ("c" * 64, 2)
+    assert claim["cards"] == tuple(
+        (ref, kanban.card_key(OTHER_VAULT, ref)) for ref in ("kanban/b.md", "kanban/a.md")
+    )
+    assert await _start(rig, routine, refs=("kanban/\u200bc.md",)) == "session-new"
+    assert rig.runner.claims[-1]["cards"] == ()
 
 
 def _sessions(rig: Rig, routine: str, *, open_run: bool = True) -> _Session:

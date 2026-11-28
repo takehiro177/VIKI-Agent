@@ -124,6 +124,9 @@ export const catalog = defineCatalog({
     "settings.key.chat_max_live_sessions.label": "Sessions running at once",
     "settings.key.chat_max_live_sessions.desc":
       "How many sessions can run Claude Code at the same time, from 1 to 999. Each running session is its own Claude Code process and uses memory. Chats, routines and Bots all count. A lower number stops nothing that is running; new sessions can start once enough have closed.",
+    "settings.key.bots_max_tasks.label": "Tasks at once per Bot",
+    "settings.key.bots_max_tasks.desc":
+      "How many tasks one Bot works on at the same time, from 1 to 10: runs of a routine set to Only when a card is waiting, one per card, and task threads sent from a list in its chat. At most 10 routine runs go at once across the app.",
     "settings.number.range": "Enter a whole number from {min} to {max}.",
 
     "settings.value.chat_default_mode.acceptEdits": "Accept edits",

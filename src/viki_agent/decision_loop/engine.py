@@ -1739,6 +1739,7 @@ class DecisionLoopEngine:
                     cards=start.cards,
                     limit=gate.settings.limit_team,
                     day=day,
+                    refs=start.refs,
                 )
             except DecisionLoopError:  # it stores nothing: the next cycle plans on fresh facts
                 continue

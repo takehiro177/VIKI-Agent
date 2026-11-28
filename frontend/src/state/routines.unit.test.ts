@@ -135,15 +135,31 @@ describe("routineAttention", () => {
     ).toBe(kind);
   });
 
-  test("carries the stop time and the blocked reason", () => {
+  test("carries the stop time, the session id, and the blocked reason", () => {
     expect(routineAttention(item({ active_run: active }), WITH_CARD)).toEqual({
       kind: "waiting",
       stopBy: "T",
+      sessionId: "s1",
     });
     expect(routineAttention(item({ last_attempt: blocked }), {})).toEqual({
       kind: "blocked",
       reason: "quota",
     });
+  });
+
+  test("waiting checks every open run, newest first, and carries that run's session id", () => {
+    const newer = { attempt_id: "a2", session_id: "s2", state: "running", stop_by: "T2" };
+    const older = { attempt_id: "a1", session_id: "s1", state: "running", stop_by: "T1" };
+    const sessions = { s1: { cards: [{}] }, s2: { cards: [] } } as never;
+    expect(
+      routineAttention(item({ active_run: newer, active_runs: [newer, older] }), sessions),
+    ).toEqual({ kind: "waiting", stopBy: "T1", sessionId: "s1" });
+    expect(
+      routineAttention(item({ active_run: newer, active_runs: [newer, older] }), {
+        s1: { cards: [] },
+        s2: { cards: [] },
+      } as never),
+    ).toBeNull();
   });
 
   test("a run that expires behind a newer overlap skip still needs the user", () => {

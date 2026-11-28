@@ -81,7 +81,7 @@ choose **Only when a card is waiting**. Then choose how it starts:
 | Start path | What happens |
 |---|---|
 | **Test run** or **Run now** | You start an attempt; these controls do not check for a waiting card. |
-| Its **Daily** or **Weekly** schedule | The scheduler checks Kanban at that time and skips it when no matching card is waiting. This path is independent of Decision. |
+| Its **Daily** or **Weekly** schedule | The scheduler checks Kanban at that time and starts one run per waiting card, up to **Tasks at once per Bot**; it skips the time when none is waiting. This path is independent of Decision. |
 | **Decision → What VIKI may do → Start Bots' work** | With proactivity on, **Ask first** offers **Start** in the launcher; **Allowed** can start an eligible routine at the next check, between scheduled times. |
 
 For the proactive path, the seat needs:
@@ -536,6 +536,16 @@ A task thread is a fresh chat with a Bot's current profile, for a separate topic
    **Open conversation**.
 2. Type the task and send when ready. Opening a thread sends no message.
 
+Writing a message that is one plain list of two or more items, in a Bot's main chat or a task
+thread, offers **Send as N task threads**: one fresh task thread per item, with the text above the
+list repeated on every task.
+
+More items than the Bot has free places under **Tasks at once per Bot** (its limit less its chats
+with a reply running and its open routine runs) starts nothing, and the offer says how many places
+are free. Otherwise the threads start in order. When one fails to start, the rest do not start,
+and the message box keeps only the items that did not start; a full start empties the box, and
+text you typed in it meanwhile stays. A split keeps running when you open another chat.
+
 Other chats are not copied into it; it recalls the same approved memory records as the main chat.
 
 **Task threads** lists up to 50 other interactive chats with the same profile in the same vault,
@@ -900,10 +910,13 @@ the vault the [Kanban](#kanban) shows.
 
 - **A matching note:** a note counts when its frontmatter reads `status: todo` and its tags
   include `owner/<seat>`.
+- **Several matching notes:** the scheduler starts one run per matching note, the ones changed
+  longest ago first, up to **Tasks at once per Bot** open runs of the routine and 10 routine runs
+  across the app. A note an open run already holds is skipped.
 - **None waiting:** the time is recorded as **Skipped** (No card was waiting on Kanban) and no
   chat starts.
 - **The time runs as usual:** when VIKI Agent cannot list the whole vault or read a Kanban
-  note's frontmatter, or the folder holds more than 128 notes.
+  note's frontmatter, or the folder holds more than 128 notes — one run starts with no card named.
 
 **Start Bots' work** in Decision's **What VIKI may do** can also start a routine set to
 **Only when a card is waiting**. It does so between its scheduled times, when one of your `todo`
@@ -911,7 +924,7 @@ cards waits for its seat; see [What VIKI may do](decision-engine.md#what-viki-ma
 
 - Such a run reads **Started by VIKI** in the run history.
 - It passes the checks a scheduled run passes, and does not mark the routine tested.
-- VIKI starts one only while no other routine run is going, so a scheduled time finds a free
+- VIKI's own starts take at most 5 of the 10 routine-run places, so a scheduled time finds a free
   place.
 
 #### When a note changed
@@ -959,7 +972,8 @@ prompt. For a profile that has a Bot in the routine's workspace, the instruction
 memory rule and Bot rules are the chat's system prompt and its first message is the prompt alone,
 and the chat skips the vault's own instruction files; otherwise the
 first message is the instructions, a blank line, then the prompt. Its result does not add a turn
-to the Bot's regular conversation.
+to the Bot's regular conversation. A run started for a waiting Kanban card ends its first message
+with a line naming that card, alone on its own line as a JSON string.
 
 If you edit a routine to use another profile or workspace, it leaves the former Bot's list on
 refresh and remains available in **Routines**.
@@ -1057,8 +1071,9 @@ and the top of **Handoff**; every other byte stays. It then offers **Undo** for 
 writes the previous text back and wakes nobody. Once the 10 seconds pass, or you leave Kanban or
 switch workspace first, Kanban tries to send the card's seat Bot one message asking it to load
 `/kanban`, then continue the card whose newest Handoff line is yours — except after **Approve**,
-which wakes no one. A busy Bot, a seat with no Bot yet, a Bot Kanban can't reach right now, or a
-card naming no owner each leave the answer on the card and say so, instead of sending.
+which wakes no one. A seat with no Bot yet, a Bot Kanban can't reach right now, or a card naming
+no owner each leave the answer on the card and say so, instead of sending. A busy Bot follows the
+task thread below instead.
 
 In a vault VIKI Agent doesn't save to, such as a protected or read-only vault or one opened rather
 than created, the section says so in its own line, and the same choices send the card's Bot one
@@ -1073,7 +1088,17 @@ message** turns on a moment after the message appears, so the click that opened 
 send it, and a double click never does. Just before it sends, Kanban reads the card again: if the
 card changed since Kanban showed the message, or can't be read, nothing is sent and Kanban reads the
 cards again. A message whose card now belongs to another Bot closes, and the card's actions come
-back. A busy Bot, or one Kanban can't reach, gets nothing, and the message stays open to send again.
+back. A Bot Kanban can't reach gets nothing, and the message stays open to send again; a busy Bot
+follows the task thread below too.
+
+When the card's Bot is busy in its own main chat, the answer goes to a new task thread of that Bot
+instead, if it has room under **Tasks at once per Bot** (its limit less its chats with a reply
+running and its open routine runs). A saved answer's thread gets the fixed wake text plus the
+card's path, alone on its own line; in message mode, the thread gets the exact message you read.
+With no room, Kanban says the Bot is full and the answer waits on the card — in message mode, the
+message is not sent, and you can send it again later. Nothing is queued. An idle main chat gets the
+answer as before.
+
 After a send, the card says so and offers no actions until its text changes or you leave Kanban.
 Kanban doesn't build the message when the card's name or the chosen option is over 200 characters,
 or when the message would hold a character it can't show, such as a bidi control or a zero-width
