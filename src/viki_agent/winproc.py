@@ -1994,16 +1994,21 @@ def _linux_terminal(env: Mapping[str, str]) -> list[str]:
 
 
 def _command_file(
-    argv: Sequence[str], cwd: str | os.PathLike[str], directory: str | None = None
+    argv: Sequence[str],
+    cwd: str | os.PathLike[str],
+    directory: str | None = None,
+    exports: Mapping[str, str] | None = None,
 ) -> Path:
     """A new 0700 `.command` script for Terminal, in `directory` (default: the user's temp
-    folder): it removes itself, enters `cwd`, runs `argv` (each element shell-quoted), then
-    the user's login shell, so the window stays open. An empty `argv` opens just that shell;
-    a failed directory change exits before any command. A failed write removes the file."""
+    folder): it removes itself, enters `cwd`, exports each of `exports` (each value
+    shell-quoted), runs `argv` (each element shell-quoted), then the user's login shell, so the
+    window stays open. An empty `argv` opens just that shell; a failed directory change exits
+    before any command. A failed write removes the file."""
     lines = [
         "#!/bin/sh",
         'rm -f -- "$0"',
         f"cd -- {shlex.quote(str(cwd))} || exit",
+        *(f"export {name}={shlex.quote(value)}" for name, value in (exports or {}).items()),
         " ".join(shlex.quote(arg) for arg in argv),
         'exec "${SHELL:-/bin/sh}" -l',
     ]
@@ -2020,9 +2025,13 @@ def _command_file(
 
 
 def _mac_terminal(
-    argv: Sequence[str], *, cwd: str | os.PathLike[str], env: Mapping[str, str]
+    argv: Sequence[str],
+    *,
+    cwd: str | os.PathLike[str],
+    env: Mapping[str, str],
+    exports: Mapping[str, str] | None = None,
 ) -> None:
-    script = _command_file(argv, cwd)
+    script = _command_file(argv, cwd, exports=exports)
     try:
         _detached(
             ["/usr/bin/open", "-a", "Terminal", str(script)],
@@ -2037,7 +2046,11 @@ def _mac_terminal(
 
 
 def open_console(
-    argv: Sequence[str], *, cwd: str | os.PathLike[str], env: Mapping[str, str]
+    argv: Sequence[str],
+    *,
+    cwd: str | os.PathLike[str],
+    env: Mapping[str, str],
+    exports: Mapping[str, str] | None = None,
 ) -> None:
     """Run `argv` in a terminal window of its own that stays open after it ends: the user's
     own window, which takes what the user types and outlives VIKI, so it starts outside any
@@ -2055,9 +2068,21 @@ def open_console(
     ValueError before anything starts: it is refused, not escaped. On Windows so does an
     element holding one of PowerShell's single quotes, a wildcard character (`[`, `]`, `*` or
     `?`, which `&` would match against other paths) or two or more consecutive backticks
-    (which `&`'s command lookup unescapes into fewer, letting a different file run)."""
+    (which `&`'s command lookup unescapes into fewer, letting a different file run).
+
+    `exports` are variables the command itself runs with (a sign-in's `CLAUDE_CONFIG_DIR`): added
+    to `env` on Windows and Linux, and exported by the `.command` file on macOS, where `env`
+    does not reach Terminal. A name that is not an upper-case identifier, or a value holding a
+    character below U+0020, raises ValueError before anything starts."""
     if not argv or any(ord(c) < 0x20 for arg in argv for c in arg):
         raise ValueError("an empty argv, or one holding a control character")
+    exports = dict(exports or {})
+    if any(
+        not re.fullmatch(r"[A-Z_][A-Z0-9_]*", name) or any(ord(c) < 0x20 for c in value)
+        for name, value in exports.items()
+    ):
+        raise ValueError("an exported variable that cannot be passed as it is")
+    env = {**env, **exports}
     if sys.platform == "win32":
         command = _powershell_command(argv)
         _detached(
@@ -2067,7 +2092,7 @@ def open_console(
             creationflags=CREATE_NEW_CONSOLE,
         )
     elif sys.platform == "darwin":
-        _mac_terminal(argv, cwd=cwd, env=env)
+        _mac_terminal(argv, cwd=cwd, env=env, exports=exports)
     else:
         _detached(
             [*_linux_terminal(env), "/bin/sh", "-c", _KEEP_OPEN, *argv],

@@ -114,6 +114,7 @@ from viki_agent.vaults.vault_excerpts import check_block_budget, joined_text, re
 log = logging.getLogger(__name__)
 
 MAX_LIVE = 30  # the built-in default only; SessionManager.max_live() is the real admission limit
+MAX_CHOSEN_ACCOUNTS = 32  # new chats' account choices held until their session.open
 DENY_POLL_S = 1.0  # while the browser is gone, new cards are denied within this
 CLOSE_TIMEOUT_S = 15.0  # a session stuck in its start handshake must not keep the app alive
 # How long a close lets waiting steers settle: the driver config's default for an early stop.
@@ -187,6 +188,10 @@ RootContextResolver = Callable[[str], Awaitable[str | None]]
 FolderResolver = Callable[[str], Awaitable[tuple[Path, ...]]]
 # A Bot's private code copy, admitted after its generated memory settings for this spawn.
 BotCodeResolver = Callable[[str, str], Awaitable[CodeCopy | None]]
+# The CLAUDE_CONFIG_DIR of this spawn's Claude account, or None for the default home, from the
+# session id, its launch and the account it was created with (None: none chosen). Asked per spawn;
+# raises StartError for an account that is no longer set up.
+AccountResolver = Callable[[str, Launch, str | None], Awaitable[str | None]]
 
 
 def now_iso() -> str:
@@ -196,9 +201,10 @@ def now_iso() -> str:
 # --- the ~/.claude/sessions registry (read-only) --------------------------------------------------
 
 
-def _registry(claude_home: Path) -> list[dict[str, Any]]:
+def _registry(*claude_homes: Path) -> list[dict[str, Any]]:
+    """Each Claude home's `sessions` entries with a usable pid, in home order."""
     entries = []
-    for path in (claude_home / "sessions").glob("*.json"):
+    for path in (p for home in claude_homes for p in (home / "sessions").glob("*.json")):
         try:
             # utf-8-sig, not utf-8: a BOM makes json.loads raise, and a dropped entry here reads
             # as "nobody else has this session open" — the one answer this registry must not
@@ -279,19 +285,28 @@ def _other(entry: dict[str, Any]) -> OtherSession:
     )
 
 
-def find_holder(claude_home: Path, session_id: str, own_pids: set[int]) -> OtherSession | None:
-    """Another live process that has `session_id` open, if any."""
-    matching = [entry for entry in _registry(claude_home) if entry.get("sessionId") == session_id]
+def find_holder(
+    claude_home: Path, session_id: str, own_pids: set[int], extra_homes: tuple[Path, ...] = ()
+) -> OtherSession | None:
+    """Another live process that has `session_id` open, if any, in any of the Claude homes."""
+    matching = [
+        entry
+        for entry in _registry(claude_home, *extra_homes)
+        if entry.get("sessionId") == session_id
+    ]
     live = _live(matching, own_pids, sys.platform)
     return _other(live[0]) if live else None
 
 
-def vault_sessions(claude_home: Path, vault: Path, own_pids: set[int]) -> list[OtherSession]:
-    """Live claude sessions, not ours, whose working directory is the vault."""
+def vault_sessions(
+    claude_home: Path, vault: Path, own_pids: set[int], extra_homes: tuple[Path, ...] = ()
+) -> list[OtherSession]:
+    """Live claude sessions, not ours, whose working directory is the vault, in any of the Claude
+    homes."""
     here = _cwd_key(str(vault), sys.platform)
     matching = [
         entry
-        for entry in _registry(claude_home)
+        for entry in _registry(claude_home, *extra_homes)
         if _cwd_key(str(entry.get("cwd", "")), sys.platform) == here
     ]
     return [_other(entry) for entry in _live(matching, own_pids, sys.platform)]
@@ -396,8 +411,15 @@ class SessionActor:
         folder_resolver: FolderResolver | None = None,
         copy_uses: dict[AgentDriver, str] | None = None,
         agent_cli: bool = False,
+        account: str | None = None,
+        account_resolver: AccountResolver | None = None,
     ) -> None:
         self.session_id = session_id
+        # The Claude account this chat was created with ("default" or an account id), or None;
+        # kept here, not in the launch, like `_agent_cli`. Only a new launch reads it: a resume
+        # or fork runs on the home holding its transcript (`_account_resolver`).
+        self._account = account
+        self._account_resolver = account_resolver
         # Whether every spawn, resume included, asks for a VIKI Agent CLI key (Launch.agent_cli).
         # Kept here, not in the launch: _drop_driver rebuilds that one without it.
         self._agent_cli = agent_cli
@@ -723,6 +745,20 @@ class SessionActor:
             except StateError as exc:
                 self.report_state_error(exc)
                 return False
+        config_dir: str | None = None
+        if self._account_resolver is not None:
+            # Asked again for every spawn, like the cwd: a pick naming a removed account refuses
+            # here, before anything is spawned, and never falls back to another account.
+            try:
+                config_dir = await self._account_resolver(
+                    self.session_id, self._launch, self._account
+                )
+            except StateError as exc:
+                self.report_state_error(exc)
+                return False
+            except StartError as exc:
+                self._start_refused(exc)
+                return False
         if self._interrupt_revision != interrupt_revision:
             return False
         if self._profile:
@@ -830,6 +866,7 @@ class SessionActor:
                 append_system_prompt=bot_prompt,
                 hooks=None if fence is None else fence.hooks(),
                 agent_cli=self._agent_cli,
+                claude_config_dir=config_dir,
             )
             driver = self._make_driver(launch, prefs, lambda e: self._emit_from(token, e))
             if code_copy is not None:
@@ -1811,6 +1848,11 @@ class SessionManager:
         self._config = config
         self._state = state
         self._claude_home = claude_home
+        # The extra Claude accounts' homes and the per-spawn account resolver (bind_accounts).
+        self._extra_homes: tuple[Path, ...] = ()
+        self._account_resolver: AccountResolver | None = None
+        # New chats' chosen accounts (choose_account), oldest first, until create() takes them.
+        self._chosen_accounts: dict[str, str] = {}
         self._readiness = readiness
         self._make_driver = make_driver or self._claude_driver
         self._max_live: Callable[[], int] = lambda: MAX_LIVE
@@ -1984,6 +2026,26 @@ class SessionManager:
         self._llm_connections, self._llm_gateway = connections, gateway
         self._state.bind_default_model_guard(connections.settings.chat_defaults_available)
 
+    def bind_accounts(self, extra_homes: tuple[Path, ...], resolver: AccountResolver) -> None:
+        """Install the extra Claude homes the registry reads besides the default one, and the
+        resolver every later spawn asks for its account's CLAUDE_CONFIG_DIR."""
+        self._extra_homes, self._account_resolver = extra_homes, resolver
+
+    def choose_account(self, session_id: str, account: str) -> None:
+        """Hold the Claude account ("default" or an account id) a chat not yet created runs on,
+        until create() makes it; at most MAX_CHOSEN_ACCOUNTS, the oldest dropped first."""
+        self._chosen_accounts.pop(session_id, None)
+        self._chosen_accounts[session_id] = account
+        while len(self._chosen_accounts) > MAX_CHOSEN_ACCOUNTS:
+            self._chosen_accounts.pop(next(iter(self._chosen_accounts)))
+
+    async def _resolve_account(
+        self, session_id: str, launch: Launch, account: str | None
+    ) -> str | None:
+        if self._account_resolver is None:
+            return None
+        return await self._account_resolver(session_id, launch, account)
+
     def bind_agent_cli(self, grants: AgentGrants) -> None:
         """Install the registry that gives each later spawn of a chat made with `agent_cli` its
         own CLI key. Until it is installed, no chat gets one."""
@@ -2107,18 +2169,22 @@ class SessionManager:
         agent_cli: bool = False,
     ) -> SessionActor:
         """A brand-new session with an id the client generated. Only the inbox suggestion run
-        passes `read_only_tools` (`Launch.read_only_tools`)."""
+        passes `read_only_tools` (`Launch.read_only_tools`). It runs on the Claude account
+        choose_account holds for it, if any, checked again at each new spawn."""
         actor = self._actors[session_id] = self._actor(
             session_id,
             Launch(session_id, read_only_tools=read_only_tools),
             registration_pending=True,
             root_resolver=root_resolver,
             agent_cli=agent_cli,
+            account=self._chosen_accounts.get(session_id),
         )
         if expected_model is MODEL_UNSPECIFIED:
             self._register_new(actor)
         else:
             self._register_new(actor, expected_model=expected_model)
+        # Kept through a failed registration, so a retried open still runs on the chosen account.
+        self._chosen_accounts.pop(session_id, None)
         return actor
 
     def _register_new(
@@ -2228,7 +2294,9 @@ class SessionManager:
         return {pid for a in (*self._actors.values(), *self._closing) for pid in a.pids}
 
     def others_in_vault(self) -> list[OtherSession]:
-        return vault_sessions(self._claude_home, self._config.vault, self.own_pids())
+        return vault_sessions(
+            self._claude_home, self._config.vault, self.own_pids(), self._extra_homes
+        )
 
     def retaining(self) -> bool:
         """A live chat is retained (bind_retain): the last window's hold keeps the app for it."""
@@ -2308,6 +2376,7 @@ class SessionManager:
         profile: bool = False,
         root_resolver: RootResolver | None = None,
         agent_cli: bool = False,
+        account: str | None = None,
     ) -> SessionActor:
         actor = SessionActor(
             session_id,
@@ -2344,6 +2413,8 @@ class SessionManager:
             agent_cli=(
                 agent_cli and root_resolver is None and not profile and not launch.read_only_tools
             ),
+            account=account,
+            account_resolver=self._resolve_account,
         )
         actor._observer = self._observer
         return actor
@@ -2352,4 +2423,6 @@ class SessionManager:
         """The registry read runs in a thread (on macOS it runs ps); own_pids() stays on the
         loop, the only place the actor tables change."""
         own = self.own_pids()
-        return await asyncio.to_thread(find_holder, self._claude_home, session_id, own)
+        return await asyncio.to_thread(
+            find_holder, self._claude_home, session_id, own, self._extra_homes
+        )

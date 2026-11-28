@@ -179,11 +179,11 @@ def received_messages(raw: bytes) -> list[Received]:
     return out
 
 
-def _socket_map(claude_home: Path) -> dict[str, str]:
-    """`{messagingSocketPath: sessionId}` for every registry entry with both as strings — the
-    registry a `uds:` sender address is checked against."""
+def _socket_map(*claude_homes: Path) -> dict[str, str]:
+    """`{messagingSocketPath: sessionId}` for every registry entry, in every Claude home, with
+    both as strings — the registry a `uds:` sender address is checked against."""
     socket_map: dict[str, str] = {}
-    for entry in _registry(claude_home):
+    for entry in _registry(*claude_homes):
         socket, session_id = entry.get("messagingSocketPath"), entry.get("sessionId")
         if isinstance(socket, str) and isinstance(session_id, str):
             socket_map[socket] = session_id
@@ -219,7 +219,7 @@ def between_chats(catalog: Catalog) -> dict[str, object]:
         row for row in listing.sessions if not row.other and _UUID_RE.fullmatch(row.session_id)
     ]
     listed_ids = {row.session_id for row in non_other}
-    socket_map = _socket_map(catalog.claude_home)
+    socket_map = _socket_map(*catalog.homes)
 
     partial = listing.state != "ready"
     messages: list[_Message] = []

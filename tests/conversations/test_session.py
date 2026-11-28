@@ -751,7 +751,9 @@ async def test_the_live_elsewhere_check_reads_the_registry_off_the_event_loop(
     calls: list[tuple[str, int, Path, str, set[int]]] = []
     holder = OtherSession(session_id=SID, entrypoint="cli", pid=4242)
 
-    def fake_find_holder(claude_home: Path, session_id: str, own: set[int]) -> OtherSession:
+    def fake_find_holder(
+        claude_home: Path, session_id: str, own: set[int], extra_homes: object = ()
+    ) -> OtherSession:
         calls.append(("find_holder", threading.get_ident(), claude_home, session_id, own))
         return holder
 
@@ -786,7 +788,9 @@ async def test_an_effort_picked_during_the_live_elsewhere_check_is_the_one_spawn
     loop = asyncio.get_running_loop()
     entered, release = asyncio.Event(), threading.Event()
 
-    def parked_find_holder(claude_home: Path, session_id: str, own: set[int]) -> None:
+    def parked_find_holder(
+        claude_home: Path, session_id: str, own: set[int], extra_homes: object = ()
+    ) -> None:
         loop.call_soon_threadsafe(entered.set)
         release.wait(HANG_GUARD_S)
 
@@ -829,7 +833,9 @@ async def test_a_state_error_on_the_prefs_re_read_refuses_the_spawn(
     loop = asyncio.get_running_loop()
     entered, release = asyncio.Event(), threading.Event()
 
-    def parked_find_holder(claude_home: Path, session_id: str, own: set[int]) -> None:
+    def parked_find_holder(
+        claude_home: Path, session_id: str, own: set[int], extra_homes: object = ()
+    ) -> None:
         loop.call_soon_threadsafe(entered.set)
         release.wait(HANG_GUARD_S)
 

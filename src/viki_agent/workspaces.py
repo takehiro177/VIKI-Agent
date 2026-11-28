@@ -505,9 +505,16 @@ def _identified(
 
 
 def denied_roots(
-    env: Mapping[str, str], *, data_dir: Path, home: Path, install: Path
+    env: Mapping[str, str],
+    *,
+    data_dir: Path,
+    home: Path,
+    install: Path,
+    claude_homes: Sequence[Path] = (),
 ) -> tuple[CanonicalRoot, ...]:
     """The deny set, derived only from `env` and these parameters — never `os.environ`.
+    `claude_homes` are the extra Claude accounts' homes (`accounts.ClaudeAccounts`), each a
+    provider home like `~/.claude`.
 
     `%TEMP%` lies beneath `%LOCALAPPDATA%` on a standard profile, so a set read from the
     real environment would deny every `tmp_path` root and the e2e harness's scratch home.
@@ -555,6 +562,7 @@ def denied_roots(
     )
     if config_dir and os.path.isabs(config_dir):
         entries.append(entry(config_dir, "claude_home"))
+    entries += [entry(path, "claude_home") for path in claude_homes if path.is_absolute()]
     if sys.platform != "win32":
         entries.append(entry("/", "drive_root", prefix=False))  # the one POSIX drive root
         if env.get("TMPDIR"):
@@ -894,8 +902,11 @@ class WorkspaceService:
         install_dir: Path,
         git_available: Callable[[], bool],
         hide_previews: Callable[[], bool],
+        claude_homes: Sequence[Path] = (),
     ) -> None:
         self._store = store
+        # The extra Claude accounts' homes, denied as provider homes.
+        self._claude_homes = tuple(claude_homes)
         self._env = dict(env)
         self._data_dir = data_dir
         self._home = home
@@ -920,7 +931,11 @@ class WorkspaceService:
 
     def deny(self) -> tuple[CanonicalRoot, ...]:
         return denied_roots(
-            self._env, data_dir=self._data_dir, home=self._home, install=self._install_dir
+            self._env,
+            data_dir=self._data_dir,
+            home=self._home,
+            install=self._install_dir,
+            claude_homes=self._claude_homes,
         )
 
     def canonicalise(self, raw: str) -> CanonicalRoot:

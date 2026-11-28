@@ -106,6 +106,41 @@ its own Claude Code process and uses memory. The setting is stored as `chat.max_
 the app settings document. An older VIKI Agent keeps the key but ignores it and runs at its own
 limit of 8.
 
+### Several Claude accounts
+
+Besides the default Claude Code home (the `CLAUDE_CONFIG_DIR` folder above, else `~/.claude`),
+the app settings document can list up to 8 more as `chat.claude_accounts`: a JSON array of
+`{"id", "label", "folder"}`, each a UUID, a label of 1 to 40 characters and an absolute folder
+path of at most 512 characters. The list applies on the next launch. A folder that is relative,
+a file, the default home or another account's folder is skipped then, and the log says how many
+were skipped, without their paths.
+
+`chat.claude_account_picks` maps `workspace:<workspace id>` and `bot:<Bot id>` to an account id
+or `default`, at most 128 entries. A change applies to the next chat that starts.
+
+Which account a chat runs on:
+
+- **A reopened chat or a fork:** the account whose home holds its transcript (a fork's source
+  transcript), checked in list order with the default home first; with none, the default.
+- **A new chat:** the account chosen for it before its first open (`claude_account`, `default`
+  or an account id, in `PATCH /api/v2/sessions/{session_id}/prefs`), else its Bot's pick, else
+  its folder's pick, else the default. The folder is the chat's recorded code folder when it has
+  one, else the active workspace. A choice that names no account of this launch answers 400 with
+  `fields.claude_account` = `unknown_account`.
+- **A removed account:** a choice or pick naming an account that is not in this launch's list
+  refuses the start with "This chat's Claude account is no longer set up." and starts no process.
+
+Claude Code gets the account only as `CLAUDE_CONFIG_DIR` in that process's environment, with the
+same command line; the default account leaves the environment as it is. The chat list,
+transcript lookup, search, the running-session registry and links between chats read every
+account's home. Each account folder is a protected location: a vault or code folder inside one is
+refused, exports, backups and restores do not write into one, and exports show it as
+`<claude-2>`, `<claude-3>` and so on. A Sign in request can name an account
+(`POST /api/v2/provider/login?account=<id>`); its console then gets that account's folder as
+`CLAUDE_CONFIG_DIR`. `/api/v2/capabilities` lists the accounts, the default first, as
+`provider.claude.accounts`: each `{"id", "label", "folder_exists"}`, with no path. Settings imports
+skip both keys.
+
 ### Where VIKI Agent looks for Claude Code
 
 VIKI Agent does not install or modify Claude Code; it only looks for it. Without

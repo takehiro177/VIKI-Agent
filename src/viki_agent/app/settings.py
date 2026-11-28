@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import os
 import re
 import time
 import unicodedata
@@ -29,6 +30,10 @@ from viki_agent.voice.voicebox_http import DEFAULT_URL, MODEL_SIZES, loopback
 
 MAX_DOCUMENT_BYTES = 65536  # matches storage._SETTINGS_SCHEMA's `document` CHECK upper bound
 MAX_CHAT_WORKSPACES = 7  # chat.workspace_ids: ADR-050's cap on ticked workspaces per chat
+MAX_CLAUDE_ACCOUNTS = 8  # chat.claude_accounts: the Claude homes the user adds besides the default
+MAX_ACCOUNT_PICKS = 128  # chat.claude_account_picks: folder and Bot picks kept at once
+MAX_ACCOUNT_LABEL = 40
+MAX_ACCOUNT_FOLDER = 512
 # chat.max_live_sessions is read at every admission: SettingsService.max_live_sessions() caches
 # its result for this long so that hot path skips the store. A module-level name so tests can
 # monkeypatch the clock.
@@ -54,7 +59,7 @@ _NONEMPTY_STRING_KEYS = frozenset(
 _UUID_KEYS = frozenset({"identity.user_avatar_id", "identity.assistant_avatar_id"})
 # Opaque strings only the frontend parses: kept exactly as sent (no NFC normalisation) so the
 # ids and refs inside them round-trip byte-for-byte; checked in `_validate_change`.
-_KEEP_AS_SENT = frozenset({"voice.read_aloud_voices", "layout.panes"})
+_KEEP_AS_SENT = frozenset({"voice.read_aloud_voices", "layout.panes", "chat.claude_accounts"})
 _CHAT_FIELDS = {
     "chat.default_mode": "mode",
     "chat.default_effort": "effort",
@@ -187,6 +192,19 @@ KEYS: Mapping[str, SettingSpec] = {
     # Read at every admission (`SessionManager.bind_max_live`).
     "chat.max_live_sessions": _spec(
         "chat.max_live_sessions", "number", None, 30, "now", False, bounds=(1, 999)
+    ),
+    # Read once at launch (`accounts.ClaudeAccounts`): the extra Claude homes, a JSON array of
+    # `{"id", "label", "folder"}` (`_claude_accounts`). 8 entries of at most 1172 canonical
+    # characters each (a 512-backslash folder and a 40-quote label, both escaped), 7 commas and
+    # 2 brackets: 9385, the exact worst case.
+    "chat.claude_accounts": _spec(
+        "chat.claude_accounts", "string", None, "[]", "next_launch", True, max_len=9385
+    ),
+    # Read at every new chat's spawn: `workspace:<id>` or `bot:<id>` -> an account id or
+    # "default" (`_claude_account_picks`). 128 entries of at most 88 characters (a workspace key
+    # and a UUID value, quoted, a colon and a comma), less one comma, plus 2 braces: 11265.
+    "chat.claude_account_picks": _spec(
+        "chat.claude_account_picks", "string", None, "{}", "now", True, max_len=11265
     ),
     "onboarding.completed": _spec("onboarding.completed", "bool", None, False, "now", False),
     "routines.paused": _spec("routines.paused", "bool", None, False, "now", False),
@@ -578,6 +596,68 @@ def _workspace_id_list(text: str) -> str:
     return json.dumps(sorted(parsed), separators=(",", ":"))
 
 
+def _canonical_id(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        return str(uuid.UUID(value)) == value
+    except ValueError:
+        return False
+
+
+def _claude_accounts(text: str) -> str:
+    """The canonical JSON of a `chat.claude_accounts` value: a JSON array of at most
+    MAX_CLAUDE_ACCOUNTS objects with exactly `id` (a canonical UUID, unique), `label` (1 to
+    MAX_ACCOUNT_LABEL characters) and `folder` (an absolute path of at most MAX_ACCOUNT_FOLDER
+    characters), neither holding a control character. Order is kept. Raises `_FieldError`."""
+    try:
+        parsed = json.loads(
+            text, parse_constant=_refuse_constant, object_pairs_hook=_no_repeated_key
+        )
+    except ValueError, RecursionError:
+        raise _FieldError("not_allowed") from None
+    if not isinstance(parsed, list) or len(parsed) > MAX_CLAUDE_ACCOUNTS:
+        raise _FieldError("not_allowed")
+    seen: set[str] = set()
+    for account in parsed:
+        if not isinstance(account, dict) or set(account) != {"id", "label", "folder"}:
+            raise _FieldError("not_allowed")
+        account_id, label, folder = account["id"], account["label"], account["folder"]
+        if not _canonical_id(account_id) or account_id in seen:
+            raise _FieldError("not_allowed")
+        seen.add(account_id)
+        if not isinstance(label, str) or not isinstance(folder, str):
+            raise _FieldError("invalid_type")
+        if any(unicodedata.category(ch) == "Cc" for ch in label + folder):
+            raise _FieldError("control_characters")
+        if not 1 <= len(label) <= MAX_ACCOUNT_LABEL or len(folder) > MAX_ACCOUNT_FOLDER:
+            raise _FieldError("too_long")
+        if not os.path.isabs(folder):
+            raise _FieldError("not_allowed")
+    return json.dumps(parsed, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _claude_account_picks(text: str) -> str:
+    """The canonical JSON of a `chat.claude_account_picks` value: a JSON object of at most
+    MAX_ACCOUNT_PICKS entries from `workspace:<id>` or `bot:<id>` (canonical UUIDs) to an account
+    id or "default". Raises `_FieldError` otherwise."""
+    try:
+        parsed = json.loads(
+            text, parse_constant=_refuse_constant, object_pairs_hook=_no_repeated_key
+        )
+    except ValueError, RecursionError:
+        raise _FieldError("not_allowed") from None
+    if not isinstance(parsed, dict) or len(parsed) > MAX_ACCOUNT_PICKS:
+        raise _FieldError("not_allowed")
+    for key, account in parsed.items():
+        kind, _, target = key.partition(":")
+        if kind not in ("workspace", "bot") or not _canonical_id(target):
+            raise _FieldError("not_allowed")
+        if account != "default" and not _canonical_id(account):
+            raise _FieldError("not_allowed")
+    return json.dumps(parsed, sort_keys=True, separators=(",", ":"))
+
+
 def _valid_instant(value: str) -> bool:
     """Whether `value` is an exact 24-character `YYYY-MM-DDTHH:MM:SS.mmmZ` UTC stamp (`_now`'s
     own format; the same check as `decision_loop.contracts._instant`, kept local here)."""
@@ -784,6 +864,10 @@ def _validate_change(key: str, value: object) -> object | None:
             return json.dumps(parsed, sort_keys=True, separators=(",", ":"))
         if key == "chat.workspace_ids":
             return _workspace_id_list(normalized)
+        if key == "chat.claude_accounts":
+            return _claude_accounts(normalized)
+        if key == "chat.claude_account_picks":
+            return _claude_account_picks(normalized)
         if key == "decision.never_send":
             return _never_send_list(normalized)
         return normalized
@@ -935,6 +1019,17 @@ class SettingsService:
             return ()
         stored = _override(values, "chat.workspace_ids")
         return tuple(json.loads(stored)) if isinstance(stored, str) else ()
+
+    def claude_account_picks(self) -> dict[str, str]:
+        """The stored `chat.claude_account_picks` map, read live at each new chat's spawn; {}
+        when unset, invalid, read-only, or the store fails. Like `flag`, it never calls
+        `provider_defaults`."""
+        try:
+            with self._access():
+                row = self._store.get_settings()
+        except SettingsError:
+            return {}
+        return _stored_picks(row)
 
     def max_live_sessions(self) -> int:
         """`chat.max_live_sessions`'s stored value when the document is writable, else its
@@ -1151,6 +1246,25 @@ class SettingsService:
             return model
         provider = self._provider_defaults().model
         return None if provider and provider.startswith("viki-llm/") else provider
+
+
+def _stored_picks(row: SettingsRow | None) -> dict[str, str]:
+    values, read_only, _reason = _parse_row(row)
+    stored = None if read_only else _override(values, "chat.claude_account_picks")
+    return json.loads(stored) if isinstance(stored, str) else {}
+
+
+def stored_claude_accounts(store: SessionStore) -> list[dict[str, str]]:
+    """The stored `chat.claude_accounts` entries, read once at launch before the settings service
+    exists (the workspace deny set needs them first); [] when unset, invalid, read-only, or the
+    store fails."""
+    try:
+        row = store.get_settings()
+    except StateError:
+        return []
+    values, read_only, _reason = _parse_row(row)
+    stored = None if read_only else _override(values, "chat.claude_accounts")
+    return json.loads(stored) if isinstance(stored, str) else []
 
 
 def to_view(effective: EffectiveSettings) -> dict[str, object]:
