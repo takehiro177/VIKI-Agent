@@ -9,7 +9,14 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { DictationSettingsPanel, useDictationStatus, voiceOptions } from "./DictationSettingsPanel";
-import { type DictationApi, MICROPHONE_KEY, type VoiceStatus } from "./dictationTypes";
+import {
+  type DictationApi,
+  type DictationSetup,
+  type DictationSetupApi,
+  type DictationSetupModel,
+  MICROPHONE_KEY,
+  type VoiceStatus,
+} from "./dictationTypes";
 
 beforeEach(() => {
   localStorage.clear();
@@ -17,6 +24,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  vi.useRealTimers();
 });
 
 const READY: VoiceStatus = {
@@ -49,13 +57,45 @@ function fakeApi(status: VoiceStatus = READY): DictationApi {
   };
 }
 
-function panel(status: VoiceStatus | null, extra: { error?: boolean; retry?: () => void } = {}) {
-  render(
+function setupModel(
+  overrides: Partial<DictationSetupModel> & Pick<DictationSetupModel, "model" | "state">,
+): DictationSetupModel {
+  return { error: null, progress: null, downloadBytes: 0, ...overrides };
+}
+
+/** A `setup` facade whose `status` always answers `models`; `install`/`cancel` default to
+ * echoing the same rows back, and can be overridden to simulate a transition. */
+function fakeSetup(
+  models: readonly DictationSetupModel[],
+  overrides: Partial<DictationSetupApi> = {},
+): DictationSetupApi {
+  const data: DictationSetup = { models, freeBytes: null };
+  return {
+    status: vi.fn(async () => data),
+    install: vi.fn(async () => data),
+    cancel: vi.fn(async () => data),
+    ...overrides,
+  };
+}
+
+function panel(
+  status: VoiceStatus | null,
+  extra: {
+    error?: boolean;
+    retry?: () => void;
+    api?: DictationApi;
+    onRefresh?: () => void;
+    onChooseModel?: (id: string) => void;
+  } = {},
+) {
+  return render(
     <DictationSettingsPanel
-      api={fakeApi()}
+      api={extra.api ?? fakeApi()}
       status={status}
       error={extra.error ?? false}
       onRetryGpu={extra.retry ?? (() => {})}
+      onRefresh={extra.onRefresh ?? (() => {})}
+      {...(extra.onChooseModel === undefined ? {} : { onChooseModel: extra.onChooseModel })}
     />,
   );
 }
@@ -87,6 +127,238 @@ test("setup needed shows the command; an engine problem says so", () => {
   expect(screen.getByText(/Speech recognition is not available/)).toBeTruthy();
 });
 
+test("setup_needed with api.setup offers a sized Install per row and drops the script line", async () => {
+  const setup = fakeSetup([
+    setupModel({ model: "small-q8_0", state: "not_installed", downloadBytes: 265_000_000 }),
+    setupModel({
+      model: "large-v3-turbo-q8_0",
+      state: "not_installed",
+      downloadBytes: 875_000_000,
+    }),
+  ]);
+  const api = { ...fakeApi({ ...READY, state: "setup_needed" }), setup };
+  panel({ ...READY, state: "setup_needed" }, { api });
+  expect(await screen.findByText("Speech files are not installed.")).toBeTruthy();
+  expect(screen.queryByText("uv run python scripts/voice_setup.py")).toBeNull();
+  expect(screen.getByRole("button", { name: "Install dictation (265 MB)" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Install dictation (875 MB)" })).toBeTruthy();
+  expect(screen.getByText("for Japanese and 13 more languages, slow without a GPU")).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Install dictation (265 MB)" }));
+  });
+  expect(setup.install).toHaveBeenCalledWith("small-q8_0");
+});
+
+test("without api.setup, setup_needed keeps the script line and offers no Install button", async () => {
+  panel({ ...READY, state: "setup_needed" });
+  expect(await screen.findByText("Speech files are not installed. Run:")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Install dictation/ })).toBeNull();
+});
+
+test("a row still not installed keeps offering Install once the voice state is otherwise ready", async () => {
+  const setup = fakeSetup([
+    setupModel({ model: "small-q8_0", state: "installed", downloadBytes: 265_000_000 }),
+    setupModel({
+      model: "large-v3-turbo-q8_0",
+      state: "not_installed",
+      downloadBytes: 875_000_000,
+    }),
+  ]);
+  const api = { ...fakeApi(READY), setup };
+  panel(READY, { api });
+  expect(await screen.findByRole("button", { name: "Install dictation (875 MB)" })).toBeTruthy();
+  expect(screen.queryByText("Speech files are not installed.")).toBeNull();
+  expect(screen.getByText("Ready: large-v3-turbo-q8_0, cuda, RTX")).toBeTruthy();
+});
+
+test("a rejecting first setup read shows the unread line and the script line; Try again recovers", async () => {
+  const rows = [
+    setupModel({ model: "small-q8_0", state: "not_installed", downloadBytes: 265_000_000 }),
+  ];
+  const statusFn = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("down"))
+    .mockResolvedValue({ models: rows, freeBytes: null });
+  const setup = fakeSetup(rows, { status: statusFn });
+  const api = { ...fakeApi({ ...READY, state: "setup_needed" }), setup };
+  panel({ ...READY, state: "setup_needed" }, { api });
+  expect(await screen.findByText("The dictation install state could not be read.")).toBeTruthy();
+  expect(screen.getByText("uv run python scripts/voice_setup.py")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Install dictation (265 MB)" })).toBeNull();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  });
+  expect(await screen.findByRole("button", { name: "Install dictation (265 MB)" })).toBeTruthy();
+  expect(screen.queryByText("The dictation install state could not be read.")).toBeNull();
+});
+
+test("a poll rejection mid-install keeps the last rows and the next tick retries", async () => {
+  vi.useFakeTimers();
+  const statusFn = vi
+    .fn()
+    .mockResolvedValueOnce({
+      models: [
+        setupModel({
+          model: "small-q8_0",
+          state: "installing",
+          progress: { done: 1_000_000, total: 265_000_000 },
+        }),
+      ],
+      freeBytes: null,
+    })
+    .mockRejectedValueOnce(new Error("down"))
+    .mockResolvedValue({
+      models: [
+        setupModel({
+          model: "small-q8_0",
+          state: "installing",
+          progress: { done: 2_000_000, total: 265_000_000 },
+        }),
+      ],
+      freeBytes: null,
+    });
+  const api = { ...fakeApi(READY), setup: fakeSetup([], { status: statusFn }) };
+  panel(READY, { api });
+  await act(async () => {});
+  expect(screen.getByText("Downloading… 1 of 265 MB")).toBeTruthy();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(statusFn).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Downloading… 1 of 265 MB")).toBeTruthy();
+  expect(screen.queryByText(/could not be read/)).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(statusFn).toHaveBeenCalledTimes(3);
+  expect(screen.getByText("Downloading… 2 of 265 MB")).toBeTruthy();
+});
+
+test("installing shows a progress bar and Cancel, polling every second until unmount", async () => {
+  vi.useFakeTimers();
+  const statusFn = vi.fn(async () => ({
+    models: [
+      setupModel({
+        model: "small-q8_0",
+        state: "installing",
+        progress: { done: 1_000_000, total: 265_000_000 },
+      }),
+    ],
+    freeBytes: null,
+  }));
+  const api = { ...fakeApi(READY), setup: fakeSetup([], { status: statusFn }) };
+  const { unmount } = panel(READY, { api });
+  await act(async () => {});
+  expect(statusFn).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Downloading… 1 of 265 MB")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(statusFn).toHaveBeenCalledTimes(2);
+  unmount();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(statusFn).toHaveBeenCalledTimes(2);
+});
+
+test("Cancel sends setup.cancel, and a cancelled download shows Resume", async () => {
+  const cancel = vi.fn(async () => ({
+    models: [setupModel({ model: "small-q8_0", state: "install_failed", error: "cancelled" })],
+    freeBytes: null,
+  }));
+  const setup = fakeSetup(
+    [
+      setupModel({
+        model: "small-q8_0",
+        state: "installing",
+        progress: { done: 1, total: 2 },
+      }),
+    ],
+    { cancel },
+  );
+  const api = { ...fakeApi(READY), setup };
+  panel(READY, { api });
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await act(async () => {});
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("The download is paused. It continues where it stopped.")).toBeTruthy();
+  const resume = screen.getByRole("button", { name: "Resume" });
+  await act(async () => {
+    fireEvent.click(resume);
+  });
+  expect(setup.install).toHaveBeenCalledWith("small-q8_0");
+});
+
+test("an install_failed row with another code shows the failed sentence and Try again", async () => {
+  const setup = fakeSetup([
+    setupModel({ model: "small-q8_0", state: "install_failed", error: "disk_full" }),
+  ]);
+  const api = { ...fakeApi(READY), setup };
+  panel(READY, { api });
+  expect(await screen.findByText("The download failed (disk_full).")).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  });
+  expect(setup.install).toHaveBeenCalledWith("small-q8_0");
+});
+
+test("a row that turns installed calls onRefresh, and a non-small model also calls onChooseModel", async () => {
+  vi.useFakeTimers();
+  const onRefresh = vi.fn();
+  const onChooseModel = vi.fn();
+  const statusFn = vi
+    .fn()
+    .mockResolvedValueOnce({
+      models: [
+        setupModel({
+          model: "large-v3-turbo-q8_0",
+          state: "installing",
+          progress: { done: 1, total: 2 },
+        }),
+      ],
+      freeBytes: null,
+    })
+    .mockResolvedValue({
+      models: [setupModel({ model: "large-v3-turbo-q8_0", state: "installed" })],
+      freeBytes: null,
+    });
+  const api = { ...fakeApi(READY), setup: fakeSetup([], { status: statusFn }) };
+  panel(READY, { api, onRefresh, onChooseModel });
+  await act(async () => {});
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+  expect(onChooseModel).toHaveBeenCalledWith("large-v3-turbo-q8_0");
+});
+
+test("a small-q8_0 row that turns installed calls onRefresh only", async () => {
+  vi.useFakeTimers();
+  const onRefresh = vi.fn();
+  const onChooseModel = vi.fn();
+  const statusFn = vi
+    .fn()
+    .mockResolvedValueOnce({
+      models: [
+        setupModel({ model: "small-q8_0", state: "installing", progress: { done: 1, total: 2 } }),
+      ],
+      freeBytes: null,
+    })
+    .mockResolvedValue({
+      models: [setupModel({ model: "small-q8_0", state: "installed" })],
+      freeBytes: null,
+    });
+  const api = { ...fakeApi(READY), setup: fakeSetup([], { status: statusFn }) };
+  panel(READY, { api, onRefresh, onChooseModel });
+  await act(async () => {});
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+  expect(onChooseModel).not.toHaveBeenCalled();
+});
+
 test("a fallback names its code and Try GPU again calls onRetryGpu", () => {
   const retry = vi.fn();
   panel(
@@ -110,7 +382,10 @@ test("the CPU-model hint shows off the CPU when none is installed", () => {
 
 test("the slow-on-CPU line and the unavailable-language note", () => {
   panel({ ...READY, slow_on_cpu: true, language_unavailable: true, language: "auto" });
-  expect(screen.getByText(/about 15 seconds per update/)).toBeTruthy();
+  expect(
+    screen.getByText(/takes about 10 seconds on the CPU to turn a short sentence into text/),
+  ).toBeTruthy();
+  expect(screen.getByText(/shows no words until you stop speaking/)).toBeTruthy();
   expect(screen.getByText(/saved language is not available/)).toBeTruthy();
   expect(screen.queryByText(/Dictation language:/)).toBeNull();
 });

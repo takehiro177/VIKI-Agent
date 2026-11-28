@@ -1,11 +1,15 @@
 """The voice pack's setup child process.
 
 Fetches, verifies and unpacks the pinned Voicebox server and its Qwen3-TTS and Kokoro models
-under ``<data>/voice/pack``, then records both installed model revisions. Run as::
+under ``<data>/voice/pack``, then records both installed model revisions. The ``dictation``
+action instead fetches one in-app dictation model's weights and VAD file into
+``<data>/voice/models/<id>/``, for a model in ``voice_models.IN_APP_MODELS``. Run as::
 
     python -I -B voice_pack_setup.py install --data <dir> [--repair]
+    python -I -B voice_pack_setup.py dictation --data <dir> --model <id>
 
-Compiled, that is instead ``<app> --viki-worker voice-pack-setup install --data <dir> [--repair]``.
+Compiled, that is instead ``<app> --viki-worker voice-pack-setup install --data <dir> [--repair]``
+or ``... dictation --data <dir> --model <id>``.
 
 ``-I`` keeps this script's own folder off ``sys.path``, so sibling modules are reached through
 the installed package (``from viki_agent import ...``), never a bare same-folder import.
@@ -32,16 +36,17 @@ from pathlib import Path
 from typing import TextIO
 
 from viki_agent import protection
-from viki_agent.voice import voice_pack, voice_pack_fetch, voice_pack_unpack
+from viki_agent.voice import voice_models, voice_pack, voice_pack_fetch, voice_pack_unpack
 
 _GIB = 1024**3
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="voice_pack_setup.py", description=__doc__)
-    parser.add_argument("action", choices=["install"])
+    parser.add_argument("action", choices=["install", "dictation"])
     parser.add_argument("--data", required=True, type=Path)
     parser.add_argument("--repair", action="store_true")
+    parser.add_argument("--model", choices=voice_models.IN_APP_MODELS)
     return parser
 
 
@@ -203,6 +208,46 @@ def _install_models(
     return None
 
 
+def _install_dictation(
+    data_dir: Path,
+    model_id: str,
+    *,
+    opener: Callable[[str, int], voice_pack_fetch.Response],
+    files: tuple[voice_pack.PinnedFile, ...],
+    disk_free: Callable[[Path], int | None],
+    emit: Callable[[dict[str, object]], None],
+) -> str | None:
+    """Fetch one in-app dictation model's weights and VAD file into
+    ``<data>/voice/models/<model_id>/``, creating or requiring its private folders first."""
+    directory = voice_models.model_dir(data_dir, model_id)
+    try:
+        for folder in (directory.parent.parent, directory.parent, directory):
+            if not protection.create_private_directory(folder):
+                protection.require_private_directory(folder)
+    except protection.ProtectionError, OSError:
+        return "private_folder"
+
+    need = sum(pin.size for pin in files)
+    present = sum(
+        _present_bytes(directory / pin.name) + _present_bytes(directory / (pin.name + ".part"))
+        for pin in files
+    )
+    free = disk_free(data_dir)
+    if free is not None and free < need - present:
+        return "disk_full"
+
+    progress = _throttled(emit, "model", need)
+    done = 0
+    for pin in files:
+        code = voice_pack_fetch.fetch(
+            pin, directory, opener=opener, progress=_offset(progress, done)
+        )
+        if code is not None:
+            return code
+        done += pin.size
+    return None
+
+
 def _install(
     data_dir: Path,
     *,
@@ -256,25 +301,43 @@ def main(
     kokoro: tuple[voice_pack.PinnedFile, ...] = voice_pack.KOKORO_FILES,
     unpacked: int = voice_pack.UNPACKED_BYTES,
     disk_free: Callable[[Path], int | None] = voice_pack.free_bytes,
+    dictation_files: Callable[[str], tuple[voice_pack.PinnedFile, ...]] = voice_models.model_files,
 ) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
 
     def emit(obj: dict[str, object]) -> None:
         out.write(json.dumps(obj, separators=(",", ":")) + "\n")
         out.flush()
 
     try:
-        code = _install(
-            args.data,
-            repair=args.repair,
-            opener=opener,
-            archives=archives,
-            files=files,
-            kokoro=kokoro,
-            unpacked=unpacked,
-            disk_free=disk_free,
-            emit=emit,
-        )
+        if args.action == "dictation":
+            if args.model is None:
+                parser.error("dictation requires --model")
+            if args.repair:
+                parser.error("dictation does not accept --repair")
+            code = _install_dictation(
+                args.data,
+                args.model,
+                opener=opener,
+                files=dictation_files(args.model),
+                disk_free=disk_free,
+                emit=emit,
+            )
+        else:
+            if args.model is not None:
+                parser.error("install does not accept --model")
+            code = _install(
+                args.data,
+                repair=args.repair,
+                opener=opener,
+                archives=archives,
+                files=files,
+                kokoro=kokoro,
+                unpacked=unpacked,
+                disk_free=disk_free,
+                emit=emit,
+            )
     except Exception:
         code = "write_failed"
     if code is not None:

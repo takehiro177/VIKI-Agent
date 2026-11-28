@@ -320,6 +320,8 @@ export function DocumentPage({
         status={voice.status}
         error={voice.error}
         onRetryGpu={voice.retryGpu}
+        onRefresh={voice.refresh}
+        onChooseModel={(id) => enqueue("voice.model", id)}
       />
     ) : null;
 

@@ -51,9 +51,19 @@ afterEach(() => {
 });
 
 const ZIRA = { name: "Zira", voiceURI: "Zira", lang: "en-US", localService: true, default: false };
+const HARUKA = {
+  name: "Haruka",
+  voiceURI: "Haruka",
+  lang: "ja-JP",
+  localService: true,
+  default: false,
+};
 const TEXT = "The weather is fine today and you are here.";
 const CARD = { kind: "permission" } as unknown as Card;
 const READY = { status: async () => ({ state: "ready" }) } as unknown as DictationApi;
+/** `READY` with the dictation server's own `language` set, as `DictationApi.status` reports it. */
+const readyLanguage = (language: string): DictationApi =>
+  ({ status: async () => ({ state: "ready", language }) }) as unknown as DictationApi;
 
 const settled = () =>
   act(async () => {
@@ -409,6 +419,24 @@ describe("what is spoken", () => {
     expect(t.hook.result.current.bridge.message?.("buy milk")).toBe(
       withSpokenAnswerRequest("buy milk"),
     );
+  });
+
+  test("openSettings opens Settings through the read-aloud openVoiceSettings", () => {
+    const openVoiceSettings = vi.fn();
+    const voice = speech();
+    const t = setup({
+      readAloud: {
+        controller: voice.controller,
+        rate: 1,
+        voices: {},
+        noticeSeen: true,
+        voicebox: null,
+        acknowledge: () => {},
+        openVoiceSettings,
+      },
+    });
+    t.hook.result.current.openSettings?.();
+    expect(openVoiceSettings).toHaveBeenCalledTimes(1);
   });
 
   test("a reply still being prepared when the mode ends is never spoken", async () => {
@@ -1062,6 +1090,32 @@ describe("with a Voicebox voice", () => {
     await t.answer(0);
     expect(t.played).toEqual([short]);
     expect(t.phase()).toBe("speaking");
+  });
+});
+
+describe("entry's own voice gate: the dictation language", () => {
+  test("enters with only a Japanese voice installed under a ja dictation language", async () => {
+    const t = setup({ dictationApi: readyLanguage("ja") }, true, speech([HARUKA]));
+    await t.enter();
+    expect(t.phase()).toBe("listening");
+  });
+
+  test("enters with only a Japanese voice installed under Auto (no language reported)", async () => {
+    const t = setup({}, true, speech([HARUKA]));
+    await t.enter();
+    expect(t.phase()).toBe("listening");
+  });
+
+  test("refuses no_voice under a ja dictation language with only an English voice installed", async () => {
+    const t = setup({ dictationApi: readyLanguage("ja") });
+    await t.enter();
+    expect(t.hook.result.current.state).toEqual({ ...HANDS_FREE_OFF, notice: "no_voice" });
+  });
+
+  test("under an en dictation language still needs an English voice, as today", async () => {
+    const t = setup({ dictationApi: readyLanguage("en") }, true, speech([HARUKA]));
+    await t.enter();
+    expect(t.hook.result.current.state).toEqual({ ...HANDS_FREE_OFF, notice: "no_voice" });
   });
 });
 

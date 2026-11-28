@@ -6,9 +6,12 @@
  * once, "Approval needed on screen" when a card opens (owned `handsfree:card`, a fixed line with
  * no turn of its own). Its bridge's `message` adds the spoken-answer request to the automatic Send.
  *
- * English only for now: Enter needs a local voice for
- * `HANDS_FREE_LANGUAGE` unless a Voicebox voice is chosen, and the card line is spoken in that local
- * voice when one is installed. A turn's spoken answer is prepared the way its own Read prepares the
+ * Enter needs a system voice before it starts: for a dictation language `readAloudText` knows
+ * (`DictationApi.status`'s own `language`, "auto" when it reports none), that is a voice for that
+ * language specifically; any other language, Auto included, accepts any installed voice instead.
+ * A Voicebox voice up bypasses the whole gate. The card line itself stays English only — it is
+ * always spoken in `HANDS_FREE_LANGUAGE`'s local voice, when one is installed, whatever the
+ * dictation language is. A turn's spoken answer is prepared the way its own Read prepares the
  * whole reply (`prepareReadAloud`, with `spokenAnswer` picking what is read): in the voice for the
  * language detected in it, and an answer with no installed voice for that language is silent, so
  * the mic re-arms. With a Voicebox voice, an answer in a language Voicebox speaks goes to Voicebox
@@ -40,7 +43,7 @@ import type { MarkdownParser } from "../components/Conversation/markdownParser";
 import type { ReadAloudSettings } from "../components/Conversation/ReadAloud";
 import { en } from "../i18n/index";
 import type { SessionView, TextBlock, Turn } from "../state/view";
-import type { DictationApi, HandsFreeReportEvent } from "./dictationTypes";
+import type { DictationApi, HandsFreeReportEvent, VoiceStatus } from "./dictationTypes";
 import {
   HANDS_FREE_OFF,
   type HandsFreeBridge,
@@ -59,6 +62,7 @@ import {
   prepareReadAloud,
   readAloudParse,
 } from "./readAloudPrepare";
+import { READ_ALOUD_LANGUAGES } from "./readAloudText";
 import { spokenAnswer, withSpokenAnswerRequest } from "./spokenAnswer";
 import { useEarlySpeech } from "./useEarlySpeech";
 import type { VoiceboxSettings } from "./voiceboxApi";
@@ -90,22 +94,32 @@ const AWAITING_TURN: readonly HandsFreePhase[] = ["sending", "thinking", "waitin
  * one of these off; every other phase leaves quietly. */
 const ANSWER_PENDING: readonly HandsFreePhase[] = ["sending", "thinking", "waiting", "speaking"];
 
-async function dictationReady(api: DictationApi | null): Promise<boolean> {
-  if (!api) return false;
+/** Languages `readAloudText` can detect and pick a voice for. Any other dictation language,
+ * "auto" included, accepts any installed voice instead of one for that language specifically. */
+const KNOWN_LANGUAGES: readonly string[] = READ_ALOUD_LANGUAGES;
+
+/** The dictation server's own status, or null when it is down, unreachable, or not yet set up. */
+async function dictationReady(api: DictationApi | null): Promise<VoiceStatus | null> {
+  if (!api) return null;
   try {
-    return (await api.status()).state === "ready";
+    const status = await api.status();
+    return status.state === "ready" ? status : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
+/** Whether a system voice for `language` is installed: one for that language specifically when
+ * `readAloudText` knows it, else any installed voice ("auto", or a language it does not know). */
 async function hasLocalVoice(
   controller: ReadAloud,
   chosen: Readonly<Record<string, string>>,
+  language: string,
 ): Promise<boolean> {
   if (!controller.supported) return false;
   const voices = await controller.loadVoices();
-  return pickVoice(HANDS_FREE_LANGUAGE, voices, chosen) !== null;
+  if (KNOWN_LANGUAGES.includes(language)) return pickVoice(language, voices, chosen) !== null;
+  return voices.length > 0;
 }
 
 /** States in which the pack's own server is up enough to speak through, even "stopped" (not yet
@@ -183,6 +197,9 @@ export interface UseHandsFree {
    * moves straight to listening, matching a physical mic press; while the loop thinks and the
    * answer's voice is being fetched, that answer is dropped and the mic re-arms. */
   interrupt(): void;
+  /** The strip's "Set up dictation…" button (shown under `dictation_unavailable`): opens Settings
+   * › Chat through the read-aloud `openVoiceSettings`, if the window wired one up. */
+  openSettings?(): void;
 }
 
 function isText(block: Turn["blocks"][number]): block is TextBlock {
@@ -642,15 +659,16 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
     }
     const { dictationApi, readAloud, sessionKey } = optionsRef.current;
     const voicebox = readAloud.voicebox ?? null;
-    const [ready, up] = await Promise.all([
+    const [status, up] = await Promise.all([
       dictationReady(dictationApi),
       voicebox ? voiceboxUp(voicebox, packServices) : Promise.resolve(false),
     ]);
     if (intent !== entryIntent.current) return;
+    const language = status?.language ?? "auto";
     // Up, a Voicebox voice speaks English answers too: Enter then needs no system voice. Down, the
     // session runs on system voices, like one without Voicebox.
     const voice =
-      voicebox && up ? true : await hasLocalVoice(readAloud.controller, readAloud.voices);
+      voicebox && up ? true : await hasLocalVoice(readAloud.controller, readAloud.voices, language);
     // The window hid, the chat left the screen or a second click entered while those were read.
     const now = optionsRef.current;
     if (
@@ -664,7 +682,7 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
     markEngineDown(voicebox !== null && !up);
     dispatch({
       type: "enter",
-      dictationReady: ready,
+      dictationReady: status !== null,
       localVoice: voice,
       noticeSeen: optionsRef.current.readAloud.noticeSeen,
     });
@@ -717,6 +735,10 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
     composerEvent({ type: "micPressed" });
   }
 
+  function openSettings(): void {
+    optionsRef.current.readAloud.openVoiceSettings?.();
+  }
+
   // Retained children see this render before the session-exit effect clears the prior mode.
   const ownsSession = sessionKeyRef.current === options.sessionKey && options.chatShown;
   const bridge: HandsFreeBridge = {
@@ -736,5 +758,6 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
     cancelNotice,
     dismissNotice,
     interrupt,
+    openSettings,
   };
 }

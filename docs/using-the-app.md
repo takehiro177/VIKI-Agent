@@ -270,11 +270,46 @@ to a system voice:
 A note explains why, such as natural voices not installed yet or Voicebox not running. It can offer
 **Install natural voices…** or **Open Windows voice settings**.
 
+### Dictation
+
+Press the microphone beside the message box to dictate. It puts your recognized words into the
+message box for you to review, and never sends them on its own.
+
+If no speech model is installed, **Settings › Chat** offers **Install dictation**, on Windows,
+macOS and Linux, with no GPU needed. The card shows the download's progress:
+
+- **Cancel:** pauses the download.
+- **Resume:** continues a paused download where it stopped.
+- **Try again:** restarts a download that failed.
+
+Two models can be installed this way:
+
+- **A small model, about 265 MB:** for English, Spanish, French, Portuguese, Russian, German and
+  Italian.
+- **A larger model, about 875 MB:** for Japanese and 13 more languages. When it finishes
+  installing while **Settings › Chat** is open, **Dictation model** switches to it; if you left
+  Settings during the download, choose it there. With only the larger model installed, Auto
+  uses it.
+
+Without a GPU, the larger model shows no words while you speak: the recognized text appears once
+you stop, and on the laptop used to measure it, a short sentence took about 10 seconds. With the
+NVIDIA (CUDA) dictation files, which install only from a source checkout (see
+[Getting started](getting-started.md)), words show as you speak; on Apple silicon this is
+untested.
+
+**Dictation language**, **Dictation model** and **Dictation runs on**, in **Settings › Chat**,
+show or change what VIKI uses.
+
 ### Hands-free voice conversation
 
 With the message box empty, the round **Hands-free** button takes **Send**'s place. Its tooltip
 reads **Start voice conversation**, plus what it will talk to: your system voice, a natural voice,
 or a named Voicebox voice.
+
+Hands-free starts once dictation is ready and a system voice for your dictation language is
+installed; with the dictation language set to Auto, any installed voice will do. Each reply is
+read by a system voice in that reply's own language, so a reply in a language with no installed
+voice is not read aloud.
 
 - **Once you start typing:** the button moves beside **Send** or **Stop**.
 - **While a conversation runs:** its tooltip reads **End voice conversation (Esc)** instead.
@@ -300,6 +335,10 @@ Dictation and voice status:
   Pressing the microphone there listens again.
 - **Whenever an answer is not read aloud, or the system voice reads it instead:** the strip says
   why in one line.
+- **When no system voice fits:** the strip explains how to add one for your operating system,
+  with an **Open Windows voice settings** button on Windows.
+- **When dictation is not set up:** the strip offers **Set up dictation…**, which opens
+  **Settings › Chat**.
 
 If you edit the message box while voice input is finishing, the edited draft stays unsent. Review
 it and send it yourself.

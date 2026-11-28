@@ -2,30 +2,46 @@
  * Settings → Chat's dictation section: what the engine would do now, read from
  * `GET /api/v2/voice`, plus the microphone picker. The three `voice.*` keys are ordinary
  * `SettingRow`s; `voiceOptions` gives those rows the options that are installed.
+ *
+ * When `DictationApi.setup` exists, the panel also offers to install whichever `IN_APP_MODELS`
+ * row is not yet installed: a sized Install button (replacing the `setup_needed` script line),
+ * a progress bar and Cancel while one downloads, and Resume or Try again on a paused or failed
+ * download — the same shape as the natural-voices pack card (`VoiceEngineField.tsx`). A row that
+ * finishes installing calls `onRefresh` so the caller re-reads `GET /api/v2/voice`, and a non-
+ * `small-q8_0` model also calls `onChooseModel` so dictation switches to the model just installed.
+ * Without `api.setup`, every line keeps today's script-command wording.
  */
 
-import { type ReactElement, useCallback, useEffect, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useId, useRef, useState } from "react";
+import { DictationApiError } from "./dictationApi";
 import {
   type DictationApi,
+  type DictationSetup,
+  type DictationSetupModel,
+  type DictationSetupState,
   MICROPHONE_KEY,
   type Microphone,
   type VoiceStatus,
 } from "./dictationTypes";
+import "../components/Settings/VoiceEngineField.css";
 
 const SETUP = "uv run python scripts/voice_setup.py";
 const CPU_SETUP = `${SETUP} --model small-q8_0 --backend cpu`;
+const SMALL_MODEL = "small-q8_0";
 
 const WORDS = {
   title: "Dictation",
   unread: "The dictation state could not be read.",
+  setupUnread: "The dictation install state could not be read.",
   ready: "Ready",
   setup: "Speech files are not installed. Run:",
+  setupInstall: "Speech files are not installed.",
   backend: "The files for the selected CPU or GPU are missing. Run:",
   engine: "Speech recognition is not available on this computer.",
   fallback: "Running on the CPU because the GPU failed:",
   retry: "Try GPU again",
   cpuModel: "No small model is installed for the CPU. To add one, run:",
-  slow: "On the laptop used for measurement, this model takes about 15 seconds per update on the CPU.",
+  slow: "On the laptop used for measurement, this model takes about 10 seconds on the CPU to turn a short sentence into text, and shows no words until you stop speaking.",
   unavailableLanguage: "The saved language is not available for this model, so Auto is used.",
   language: "Dictation language:",
   auto: "Auto",
@@ -33,6 +49,12 @@ const WORDS = {
   microphone: "Microphone",
   systemDefault: "System default",
   microphoneN: "Microphone",
+  turboHint: "for Japanese and 13 more languages, slow without a GPU",
+  paused: "The download is paused. It continues where it stopped.",
+  resume: "Resume",
+  tryAgain: "Try again",
+  cancel: "Cancel",
+  installing: "Installing…",
 };
 
 /** The status of `GET /api/v2/voice` while `enabled`, refetched by `refresh`, replaced by a
@@ -90,7 +112,7 @@ export function voiceOptions(
   return undefined;
 }
 
-function stateLine(status: VoiceStatus): ReactElement {
+function stateLine(status: VoiceStatus, scriptFallback: boolean): ReactElement {
   if (status.state === "ready")
     return (
       <>
@@ -98,6 +120,7 @@ function stateLine(status: VoiceStatus): ReactElement {
       </>
     );
   if (status.state === "engine_unavailable") return <>{WORDS.engine}</>;
+  if (status.state === "setup_needed" && !scriptFallback) return <>{WORDS.setupInstall}</>;
   return (
     <>
       {status.state === "setup_needed" ? WORDS.setup : WORDS.backend} <code>{SETUP}</code>
@@ -110,6 +133,24 @@ function languageName(code: string): string {
   return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
 }
 
+/** "Install dictation (265 MB)"; decimal MB, as the existing `_mb`-style figures. */
+function installLabel(downloadBytes: number): string {
+  return `Install dictation (${Math.round(downloadBytes / 1_000_000)} MB)`;
+}
+
+function downloadingLabel(done: number, total: number): string {
+  const mb = (bytes: number) => Math.round(bytes / 1_000_000);
+  return `Downloading… ${mb(done)} of ${mb(total)} MB`;
+}
+
+function downloadFailedSentence(code: string): string {
+  return `The download failed (${code}).`;
+}
+
+function setupActionErrorSentence(code: string): string {
+  return `That didn't work (${code}). Try again.`;
+}
+
 const UNSET = "";
 
 export function DictationSettingsPanel({
@@ -117,14 +158,49 @@ export function DictationSettingsPanel({
   status,
   error,
   onRetryGpu,
+  onRefresh,
+  onChooseModel,
 }: {
   api: DictationApi;
   status: VoiceStatus | null;
   error: boolean;
   onRetryGpu(): void;
+  onRefresh(): void;
+  onChooseModel?(id: string): void;
 }): ReactElement {
   const [mics, setMics] = useState<readonly Microphone[]>([]);
   const [chosen, setChosen] = useState(() => localStorage.getItem(MICROPHONE_KEY) ?? UNSET);
+  const [setup, setSetup] = useState<DictationSetup | null>(null);
+  const [setupError, setSetupError] = useState<string | null>(null);
+  const [setupReadError, setSetupReadError] = useState(false);
+  const base = useId();
+
+  // The install callbacks read through refs so applySetup (called from the mount effect, the poll
+  // effect and install/cancel) keeps a stable identity and never re-triggers either effect merely
+  // because the caller passed a freshly created closure this render.
+  const onRefreshRef = useRef(onRefresh);
+  onRefreshRef.current = onRefresh;
+  const onChooseModelRef = useRef(onChooseModel);
+  onChooseModelRef.current = onChooseModel;
+
+  // Each model's state as of the last setup read, so a fresh one can tell which rows just turned
+  // "installed" (never on the very first read: nothing "turned" anything before it).
+  const modelStates = useRef(new Map<string, DictationSetupState>());
+
+  const applySetup = useCallback((next: DictationSetup) => {
+    setSetupReadError(false);
+    const prev = modelStates.current;
+    for (const row of next.models) {
+      const was = prev.get(row.model);
+      if (row.state === "installed" && was !== undefined && was !== "installed") {
+        onRefreshRef.current();
+        if (row.model !== SMALL_MODEL) onChooseModelRef.current?.(row.model);
+      }
+    }
+    modelStates.current = new Map(next.models.map((row) => [row.model, row.state]));
+    setSetup(next);
+  }, []);
+
   useEffect(() => {
     let live = true;
     api.microphones().then(
@@ -137,11 +213,133 @@ export function DictationSettingsPanel({
       live = false;
     };
   }, [api]);
+
+  // Read the install status once; with no `setup` (no provider override) nothing is fetched.
+  useEffect(() => {
+    if (!api.setup) return;
+    let live = true;
+    api.setup.status().then(
+      (next) => {
+        if (live) applySetup(next);
+      },
+      () => {
+        if (live) setSetupReadError(true);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, applySetup]);
+
+  // While any row is installing, re-read every second; a fresh read with nothing installing lets
+  // this stop on its own (the effect's own condition fails on the next run).
+  useEffect(() => {
+    if (!api.setup || setup === null || !setup.models.some((row) => row.state === "installing"))
+      return;
+    let live = true;
+    const id = setInterval(() => {
+      api.setup?.status().then(
+        (next) => {
+          if (live) applySetup(next);
+        },
+        () => {},
+      );
+    }, 1000);
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, [api, setup, applySetup]);
+
+  function retrySetupRead(): void {
+    if (!api.setup) return;
+    api.setup.status().then(applySetup, () => setSetupReadError(true));
+  }
+
+  function installModel(model: string): void {
+    if (!api.setup) return;
+    setSetupError(null);
+    api.setup.install(model).then(applySetup, (err) => {
+      setSetupError(err instanceof DictationApiError ? err.code : "unavailable");
+    });
+  }
+
+  function cancelInstall(): void {
+    if (!api.setup) return;
+    setSetupError(null);
+    api.setup.cancel().then(applySetup, (err) => {
+      setSetupError(err instanceof DictationApiError ? err.code : "unavailable");
+    });
+  }
+
   function choose(id: string): void {
     if (id === UNSET) localStorage.removeItem(MICROPHONE_KEY);
     else localStorage.setItem(MICROPHONE_KEY, id);
     setChosen(id);
   }
+
+  function setupRow(row: DictationSetupModel): ReactElement {
+    const turbo = row.model !== SMALL_MODEL;
+    if (row.state === "not_installed")
+      return (
+        <div key={row.model}>
+          {turbo && <p className="voice-pack-sub">{WORDS.turboHint}</p>}
+          <div className="voice-pack-actions">
+            <button type="button" className="btn go sm" onClick={() => installModel(row.model)}>
+              {installLabel(row.downloadBytes)}
+            </button>
+          </div>
+        </div>
+      );
+    if (row.state === "installing") {
+      const progress = row.progress;
+      const textId = `${base}-setup-${row.model}-text`;
+      return (
+        <div key={row.model}>
+          <p role="status" id={textId} className="voice-pack-status">
+            {progress === null ? WORDS.installing : downloadingLabel(progress.done, progress.total)}
+          </p>
+          {progress !== null ? (
+            <progress
+              className="voice-pack-progress"
+              value={progress.done}
+              max={progress.total}
+              aria-labelledby={textId}
+            />
+          ) : (
+            <div
+              className="voice-pack-progress-indet"
+              role="progressbar"
+              aria-labelledby={textId}
+            />
+          )}
+          <div className="voice-pack-actions">
+            <button type="button" className="btn alt sm" onClick={cancelInstall}>
+              {WORDS.cancel}
+            </button>
+          </div>
+        </div>
+      );
+    }
+    // install_failed
+    const paused = row.error === "cancelled";
+    return (
+      <div key={row.model}>
+        <p role="status" className="voice-pack-status">
+          {paused ? WORDS.paused : downloadFailedSentence(row.error ?? "unavailable")}
+        </p>
+        <div className="voice-pack-actions">
+          <button type="button" className="btn go sm" onClick={() => installModel(row.model)}>
+            {paused ? WORDS.resume : WORDS.tryAgain}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const installableRows =
+    setup === null ? [] : setup.models.filter((row) => row.state !== "installed");
+
   return (
     <div className="settings-row" data-setting-key="voice.status">
       <div className="settings-row-label">
@@ -152,7 +350,25 @@ export function DictationSettingsPanel({
           error && <p className="settings-error">{WORDS.unread}</p>
         ) : (
           <>
-            <p>{stateLine(status)}</p>
+            <p>{stateLine(status, api.setup === undefined || setupReadError)}</p>
+            {setupReadError && (
+              <p className="settings-error">
+                {WORDS.setupUnread}{" "}
+                <button type="button" className="btn go sm" onClick={retrySetupRead}>
+                  {WORDS.tryAgain}
+                </button>
+              </p>
+            )}
+            {installableRows.length > 0 && (
+              <div className="voice-pack-card">
+                {setupError !== null && (
+                  <p className="settings-error" role="alert">
+                    {setupActionErrorSentence(setupError)}
+                  </p>
+                )}
+                {installableRows.map((row) => setupRow(row))}
+              </div>
+            )}
             {status.fallback !== null && (
               <p>
                 {WORDS.fallback} {status.fallback.code}{" "}

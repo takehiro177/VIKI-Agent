@@ -95,7 +95,7 @@ Set up models and connections in **Settings › Providers › Chat models**.
 ## The viki-agent command in chats
 
 A chat you opened in the VIKI Agent window can run its own `viki-agent` command to read and
-change settings, routines and Bots.
+change settings, routines and Bots, and to read, start or cancel the dictation install.
 
 - **Who gets a key:** VIKI Agent issues a new credential to each ordinary chat's Claude process,
   including on resume, and revokes it when that process closes. A profile chat, a Bot's chat or
@@ -114,7 +114,9 @@ change settings, routines and Bots.
   whether an update is available and how many files each kind of change touches, never their
   contents.
 - **Apply:** changing how the window looks, its layout, the code editor, a Bot's color or icon,
-  or read-aloud speed and voice takes effect at once. Every other setting, and turning on a
+  or read-aloud speed and voice takes effect at once, and so does starting or cancelling a
+  dictation install (`viki-agent dictation install` downloads the same pinned files as
+  **Install dictation**). Every other setting, and turning on a
   routine, waits for your **Apply** in the window; that Apply route accepts only the window's own
   token, never a chat's. **Reject**, or leaving it, changes nothing.
 - **What Apply shows:** the whole change — a setting's current and new value (for a reset, the
@@ -813,6 +815,20 @@ needs a natural voice or you preview one in Settings.
 > Voicebox 0.5.0 also checks neither a caller's identity nor its Host header. So a web page open
 > in a browser here could reach it too, through DNS rebinding or a plain cross-site form post. A
 > browser's own local-network protections may block that.
+
+## Dictation files
+
+Dictation runs on this computer using pinned speech models. See [Using VIKI Agent](using-the-app.md) for
+setup.
+
+- **Installing:** the files are installed only when you select **Install dictation** in
+  **Settings › Chat**, or when a chat you opened in the window runs `viki-agent dictation
+  install`. No GPU is needed.
+- **Downloads:** VIKI downloads the pinned model weights and the VAD file from Hugging Face at
+  pinned revisions.
+- **Checks:** each file is checked against a pinned size and SHA-256 before use. Downloads go
+  over https, with redirects followed only to https.
+- **Storage:** VIKI stores the installed files in a private folder in VIKI's own app storage.
 
 ## Bots and routine results
 

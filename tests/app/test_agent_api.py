@@ -1,7 +1,7 @@
 """The agent surface over real settings, routine and Bot services on a synthetic `AppState`, with a
-stub task runner and scheduler: its admission, its levels, its credential filter and its journal.
-The window's Apply is `AgentChanges.routes` in the same app behind a stand-in window token;
-server.py's wiring of both is not exercised here."""
+stub task runner and scheduler and a fake dictation setup: its admission, its levels, its
+credential filter and its journal. The window's Apply is `AgentChanges.routes` in the same app
+behind a stand-in window token; server.py's wiring of both is not exercised here."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from tests.automation.test_routines import _document_raw
 from tests.persistence.test_storage import _workspace
 from tests.profiles.test_profile_document import document
 from tests.vaults.test_vault_storage import RESOURCES
+from tests.voice.test_dictation_setup_api import FakeSetup
 from viki_agent.app import agent_api
 from viki_agent.app.agent_api import (
     CHANGE_SETTINGS,
@@ -46,6 +47,8 @@ from viki_agent.profiles.service import ProfileService
 from viki_agent.state import AppState, Prefs
 from viki_agent.vault_storage import VaultBootstrap
 from viki_agent.vaults import starter
+from viki_agent.voice.dictation_setup import DictationSetup
+from viki_agent.voice.voice_pack_install import PackRefused
 from viki_agent.workspaces import WorkspaceService, root_key
 
 BASE = "http://127.0.0.1:8765"
@@ -107,9 +110,12 @@ class StubScheduler:
 class Rig:
     """Real services on one synthetic store with an active ordinary vault, one profile and one
     live grant for SESSION; `bots=False` stands for an app without Bots, `bootstrap=False` for
-    one wired to no `VaultBootstrap` (so `status` never looks up a vault's starter state)."""
+    one wired to no `VaultBootstrap` (so `status` never looks up a vault's starter state), and
+    `dictation=False` for one wired to no `DictationSetup`."""
 
-    def __init__(self, tmp_path: Path, *, bots: bool = True, bootstrap: bool = True) -> None:
+    def __init__(
+        self, tmp_path: Path, *, bots: bool = True, bootstrap: bool = True, dictation: bool = True
+    ) -> None:
         self.state = AppState(tmp_path / "data" / "state.json", Prefs())
         store = self.state.store
         self.settings = SettingsService(
@@ -155,6 +161,7 @@ class Rig:
         )
         self.runner = StubRunner()
         self.scheduler = StubScheduler()
+        self.dictation = FakeSetup() if dictation else None
         self.grants = AgentGrants(tmp_path / "viki-agent")
         self.changes = AgentChanges(self.grants.live)
         grant = self.grants.issue(SESSION)
@@ -174,6 +181,7 @@ class Rig:
             app_version=VERSION,
             workers=set(),
             bootstrap=self.bootstrap,
+            dictation=cast(DictationSetup, self.dictation) if self.dictation is not None else None,
         )
         routes += self.changes.routes(
             authorized=lambda request: (
@@ -241,6 +249,9 @@ def test_ops_and_their_levels_are_the_pinned_table() -> None:
         ("POST", "bots"): "change",
         ("GET", "usage/{days}"): "read",
         ("GET", "usage/sessions/{id}"): "read",
+        ("GET", "dictation"): "read",
+        ("POST", "dictation/install"): "change",
+        ("POST", "dictation/cancel"): "change",
     }
     assert set(COVERS) == set(OPS)
     # The Apply card's list, D-1's additions, then every other `decision.*` key.
@@ -738,6 +749,79 @@ def test_without_bots_creating_one_gets_503(tmp_path: Path) -> None:
     with rig.client:
         assert code(rig.send("POST", "bots", body)) == (503, "unavailable")
         assert rig.send("GET", "status").json()["bots"] == []
+    assert rig.journal() == []
+
+
+def test_dictation_reads_the_in_app_install_and_changes_nothing(rig: Rig) -> None:
+    assert rig.dictation is not None
+    response = rig.send("GET", "dictation")
+    assert (response.status_code, response.json()) == (200, {"setup": rig.dictation.status_view})
+    assert response.headers["cache-control"] == "no-store"
+    assert (rig.dictation.installed, rig.dictation.cancelled) == ([], 0)
+    assert rig.journal() == []
+
+
+def test_a_dictation_install_takes_only_an_in_app_model_id(rig: Rig) -> None:
+    """`large-v3-turbo-q5_0` is a real catalog model (`voice_models.MODELS`) the app does not
+    install; a value that is not a string never reaches the setup either."""
+    assert rig.dictation is not None
+    for body in (
+        {"model": "large-v3-turbo-q5_0"},
+        {"model": "SMALL-Q8_0"},
+        {"model": ""},
+        {"model": 1},
+        {"model": None},
+        {"model": ["small-q8_0"]},
+        {"model": "small-q8_0", "extra": 1},
+        {},
+    ):
+        assert code(rig.send("POST", "dictation/install", body)) == (400, "invalid_input"), body
+    assert rig.dictation.installed == []
+    assert rig.journal() == []
+
+
+def test_a_dictation_install_while_one_runs_gets_409_and_journals_nothing(rig: Rig) -> None:
+    assert rig.dictation is not None
+    rig.dictation.refusal = PackRefused("dictation_busy")
+    refused = rig.send("POST", "dictation/install", {"model": "small-q8_0"})
+    assert code(refused) == (409, "dictation_busy")
+    assert refused.json()["error"]["message"] == (
+        "Dictation files are being installed. Check `viki-agent dictation status --json` and try "
+        "again when it finishes."
+    )
+    assert rig.journal() == []
+
+
+def test_a_dictation_install_and_cancel_apply_at_once_and_are_journaled(rig: Rig) -> None:
+    assert rig.dictation is not None
+    view = {"setup": rig.dictation.status_view}
+    installed = rig.send("POST", "dictation/install", {"model": "large-v3-turbo-q8_0"})
+    assert (installed.status_code, installed.json()) == (200, view)
+    assert rig.dictation.installed == ["large-v3-turbo-q8_0"]
+    assert [(entry["operation"], entry["target"], entry["state"]) for entry in rig.journal()] == [
+        ("dictation.install", "large-v3-turbo-q8_0", "applied")
+    ]
+    cancelled = rig.send("POST", "dictation/cancel")
+    assert (cancelled.status_code, cancelled.json()) == (200, view)
+    assert rig.dictation.cancelled == 1
+    assert [(entry["operation"], entry["target"]) for entry in rig.journal()] == [
+        ("dictation.cancel", ""),
+        ("dictation.install", "large-v3-turbo-q8_0"),
+    ]
+    assert rig.held() == []
+
+
+def test_without_dictation_setup_every_dictation_operation_gets_503(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, dictation=False)
+    with rig.client:
+        for method, operation, body in (
+            ("GET", "dictation", None),
+            ("POST", "dictation/install", {"model": "small-q8_0"}),
+            ("POST", "dictation/cancel", None),
+        ):
+            response = rig.send(method, operation, body)
+            assert code(response) == (503, "unavailable")
+            assert response.json()["error"]["message"] == "Dictation setup isn't available."
     assert rig.journal() == []
 
 

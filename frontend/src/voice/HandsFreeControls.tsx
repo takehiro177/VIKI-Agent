@@ -8,6 +8,7 @@
  */
 import { type ReactElement, useContext, useEffect, useId, useRef, useState } from "react";
 import { t } from "../i18n/t";
+import { type PlatformKind, platformKind } from "../platform";
 import type { HandsFreePhase, HandsFreeNotice as NoticeReason } from "./handsFree";
 import type { HandsFreeNote, UseHandsFree } from "./useHandsFree";
 import { VoiceMenu } from "./VoiceMenu";
@@ -17,6 +18,7 @@ import {
   type SpeechEngine,
   speechEngine,
   VoicePackContext,
+  type VoicePackServices,
   type VoicePackStatus,
 } from "./voicePackApi";
 import "./HandsFree.css";
@@ -48,6 +50,36 @@ const NOTE_KEY: Record<HandsFreeNote, Parameters<typeof t>[0]> = {
   nothing_read: "handsfree.note.nothing_read",
   no_voice_for: "handsfree.note.no_voice_for",
 };
+
+/** The OS steps for installing a voice (`ReadAloud.tsx`'s own `STEPS`, not exported: this is the
+ * same three rows). Shown beside `no_voice` (Enter refused) and the `no_voice_for` note (an
+ * answer's language had none installed). */
+const STEPS_KEY: Record<PlatformKind, Parameters<typeof t>[0]> = {
+  windows: "readaloud.how.windows",
+  mac: "readaloud.how.mac",
+  linux: "readaloud.how.linux",
+};
+
+/** The OS steps plus, on Windows with a `VoicePackContext` wired up, the same "Open Windows voice
+ * settings" route `ReadAloud.tsx`'s own no-voice note offers. */
+function NoVoiceHelp({ pack }: { pack: VoicePackServices | null }): ReactElement {
+  return (
+    <>
+      <span>{t(STEPS_KEY[platformKind()])}</span>
+      {pack !== null && platformKind() === "windows" ? (
+        <button
+          type="button"
+          className="hands-free-end"
+          onClick={() => {
+            void pack.api.openSpeechSettings().catch(() => undefined);
+          }}
+        >
+          {t("handsfree.notice.voice_settings")}
+        </button>
+      ) : null}
+    </>
+  );
+}
 
 export function HandsFreeToggle({
   handsFree,
@@ -230,6 +262,7 @@ export function HandsFreeNotice({ handsFree }: { handsFree: UseHandsFree }): Rea
 
 export function HandsFreeStrip({ handsFree }: { handsFree: UseHandsFree }): ReactElement | null {
   const { state } = handsFree;
+  const pack = useContext(VoicePackContext);
   if (state.phase === "off") {
     // Enter refused (dictation_unavailable, no_voice) or an exit mid-loop (every other
     // reason) left nothing on screen — the toggle looked dead. Shown where the strip would be.
@@ -237,6 +270,16 @@ export function HandsFreeStrip({ handsFree }: { handsFree: UseHandsFree }): Reac
     return (
       <div className="hands-free-strip" role="status">
         <span>{t(NOTICE_KEY[state.notice])}</span>
+        {state.notice === "no_voice" ? <NoVoiceHelp pack={pack} /> : null}
+        {state.notice === "dictation_unavailable" ? (
+          <button
+            type="button"
+            className="hands-free-end"
+            onClick={() => handsFree.openSettings?.()}
+          >
+            {t("handsfree.notice.setup")}
+          </button>
+        ) : null}
         <button type="button" className="hands-free-end" onClick={handsFree.dismissNotice}>
           {t("handsfree.notice.dismiss")}
         </button>
@@ -249,7 +292,10 @@ export function HandsFreeStrip({ handsFree }: { handsFree: UseHandsFree }): Reac
       <span>{t(preparingVoice ? "handsfree.phase.preparing" : PHASE_KEY[state.phase])}</span>
       <span className="chip dim">AI voice</span>
       {handsFree.note ? (
-        <span className="hands-free-note">{t(NOTE_KEY[handsFree.note])}</span>
+        <>
+          <span className="hands-free-note">{t(NOTE_KEY[handsFree.note])}</span>
+          {handsFree.note === "no_voice_for" ? <NoVoiceHelp pack={pack} /> : null}
+        </>
       ) : null}
       {state.phase === "speaking" || preparingVoice ? (
         <button type="button" className="hands-free-interrupt" onClick={handsFree.interrupt}>

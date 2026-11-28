@@ -4,7 +4,8 @@
  * mid-loop (without it the toggle looked dead with nothing on screen explaining why).
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import * as platformModule from "../platform";
 import { HandsFreeNotice, HandsFreeStrip, HandsFreeToggle } from "./HandsFreeControls";
 import type {
   HandsFreeComposerEvent,
@@ -12,12 +13,32 @@ import type {
   HandsFreeNotice as NoticeReason,
 } from "./handsFree";
 import type { UseHandsFree } from "./useHandsFree";
+import type { VoicePackApi, VoicePackServices } from "./voicePackApi";
+import { VoicePackContext } from "./voicePackApi";
+
+vi.mock("../platform", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../platform")>();
+  return { ...actual, platformKind: vi.fn(actual.platformKind) };
+});
 
 afterEach(() => {
   cleanup();
 });
+beforeEach(() => {
+  vi.mocked(platformModule.platformKind).mockReturnValue("windows");
+});
 
 const OFF: HandsFreeState = { phase: "off", noticeOpen: false, notice: null, turnId: null };
+
+function pack(overrides: Partial<VoicePackApi> = {}): VoicePackServices {
+  const api: VoicePackApi = {
+    status: vi.fn(),
+    act: vi.fn(),
+    openSpeechSettings: vi.fn().mockResolvedValue(undefined),
+    ...overrides,
+  };
+  return { api, openUrl: vi.fn() };
+}
 
 function hf(
   state: HandsFreeState,
@@ -31,6 +52,7 @@ function hf(
       | "interrupt"
       | "note"
       | "preparing"
+      | "openSettings"
     >
   > = {},
 ): UseHandsFree {
@@ -191,6 +213,28 @@ test("the strip shows the note while on", () => {
   );
 });
 
+test("a no_voice_for note while on shows the OS steps too, but no other note skips them", () => {
+  const { rerender } = render(
+    <HandsFreeStrip handsFree={hf({ ...OFF, phase: "listening" }, { note: "no_voice_for" })} />,
+  );
+  expect(screen.getByRole("status").textContent).toContain("To add one, open Windows Settings");
+  rerender(
+    <HandsFreeStrip handsFree={hf({ ...OFF, phase: "listening" }, { note: "voice_fallback" })} />,
+  );
+  expect(screen.getByRole("status").textContent).not.toContain("To add one, open Windows Settings");
+});
+
+test("a no_voice_for note on Windows with a pack context also offers Windows voice settings", () => {
+  const services = pack();
+  render(
+    <VoicePackContext.Provider value={services}>
+      <HandsFreeStrip handsFree={hf({ ...OFF, phase: "listening" }, { note: "no_voice_for" })} />
+    </VoicePackContext.Provider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Open Windows voice settings" }));
+  expect(services.api.openSpeechSettings).toHaveBeenCalledTimes(1);
+});
+
 test('the strip shows "AI voice" in listening and speaking, but not off with a notice', () => {
   const { container, rerender } = render(
     <HandsFreeStrip handsFree={hf({ ...OFF, phase: "listening" })} />,
@@ -211,7 +255,8 @@ test("off with no notice renders nothing", () => {
 
 const NOTICE_TEXT: Record<NoticeReason, string> = {
   dictation_unavailable: "Dictation is not ready, so hands-free did not start.",
-  no_voice: "No local English voice is installed, so hands-free did not start.",
+  no_voice:
+    "No system voice for your dictation language is installed, so hands-free did not start.",
   nothing_heard: "Hands-free heard nothing, so it stopped.",
   send_blocked: "The message could not be sent, so hands-free stopped.",
   turn_failed: "The reply failed, so hands-free stopped.",
@@ -231,3 +276,55 @@ test.each(Object.entries(NOTICE_TEXT) as [NoticeReason, string][])(
     expect(dismissNotice).toHaveBeenCalledTimes(1);
   },
 );
+
+test("a no_voice notice shows the OS steps, with no Windows button without a pack context", () => {
+  render(<HandsFreeStrip handsFree={hf({ ...OFF, notice: "no_voice" })} />);
+  expect(screen.getByRole("status").textContent).toContain("To add one, open Windows Settings");
+  expect(screen.queryByRole("button", { name: "Open Windows voice settings" })).toBeNull();
+});
+
+test("a no_voice notice on Windows with a pack context offers Windows voice settings", () => {
+  const services = pack();
+  render(
+    <VoicePackContext.Provider value={services}>
+      <HandsFreeStrip handsFree={hf({ ...OFF, notice: "no_voice" })} />
+    </VoicePackContext.Provider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Open Windows voice settings" }));
+  expect(services.api.openSpeechSettings).toHaveBeenCalledTimes(1);
+});
+
+test("a no_voice notice on mac shows its own OS steps and offers no Windows button, pack context or not", () => {
+  vi.mocked(platformModule.platformKind).mockReturnValue("mac");
+  render(
+    <VoicePackContext.Provider value={pack()}>
+      <HandsFreeStrip handsFree={hf({ ...OFF, notice: "no_voice" })} />
+    </VoicePackContext.Provider>,
+  );
+  expect(screen.getByRole("status").textContent).toContain("System Settings");
+  expect(screen.queryByRole("button", { name: "Open Windows voice settings" })).toBeNull();
+});
+
+test("a dictation_unavailable notice offers Set up dictation…, calling openSettings", () => {
+  const openSettings = vi.fn();
+  render(
+    <HandsFreeStrip
+      handsFree={hf({ ...OFF, notice: "dictation_unavailable" }, { openSettings })}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Set up dictation…" }));
+  expect(openSettings).toHaveBeenCalledTimes(1);
+});
+
+test("a dictation_unavailable notice's Set up dictation… is safe with no openSettings handler", () => {
+  render(<HandsFreeStrip handsFree={hf({ ...OFF, notice: "dictation_unavailable" })} />);
+  expect(() =>
+    fireEvent.click(screen.getByRole("button", { name: "Set up dictation…" })),
+  ).not.toThrow();
+});
+
+test("no other off notice offers Set up dictation… or the OS steps", () => {
+  render(<HandsFreeStrip handsFree={hf({ ...OFF, notice: "nothing_heard" })} />);
+  expect(screen.queryByRole("button", { name: "Set up dictation…" })).toBeNull();
+  expect(screen.getByRole("status").textContent).not.toContain("To add one, open Windows Settings");
+});

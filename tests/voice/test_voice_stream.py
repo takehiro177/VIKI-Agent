@@ -343,6 +343,25 @@ def test_partials_count_up_then_one_final() -> None:
     assert results[5:] == [{"type": "done", "capture": CAPTURE}]
 
 
+def test_partials_false_emits_no_partial_but_the_same_final() -> None:
+    """partials=False changes only partial emission; segments, finals and caps are unchanged."""
+    audio_in = tone(3.0) + silence(END_PAUSE_S)
+    with_partials, _, with_results = opened(lambda n: "hello")
+    feed(with_partials, audio_in)
+    with_partials.end()
+
+    results: list[dict[str, object]] = []
+    session = Session(FakeRecognizer(lambda n: "hello"), results.append, LANGUAGES, partials=False)
+    session.begin(CAPTURE, "en")
+    feed(session, audio_in)
+    session.end()
+
+    assert kinds(with_results, "partial") != []
+    assert kinds(results, "partial") == []
+    assert kinds(results, "final") == kinds(with_results, "final")
+    assert kinds(results, "done") == kinds(with_results, "done")
+
+
 def test_end_mid_speech_finals_then_done() -> None:
     session, recognizer, results = opened()
     feed(session, tone(1.5))

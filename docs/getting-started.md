@@ -151,14 +151,18 @@ or tmpfs on Linux. On another drive, such as a network drive, the vault stays re
 
 ### Voice
 
-Voice is optional. To inspect available offline speech models and backends, run:
+Voice is optional. Dictation's CPU model installs from **Settings › Chat** with **Install
+dictation**, on Windows, macOS and Linux, needing no GPU and no checkout; see
+[Dictation](using-the-app.md#dictation). This checkout's `scripts/voice_setup.py` remains the way
+to install the GPU (CUDA) backend's files, and to list or check what is installed. To inspect
+available offline speech models and backends, run:
 
 ```sh
 uv run python scripts/voice_setup.py --list
 ```
 
 - **Install:** run `uv run python scripts/voice_setup.py` to install the recommended model and
-  backend.
+  backend for this machine, GPU included.
 - **Check:** then run `uv run python scripts/voice_setup.py --check` to check existing
   installation folders for missing, resized or irregular files.
 
@@ -211,8 +215,9 @@ The result is the folder `dist/compiled/viki-agent.dist/`. Start `viki-agent` (`
 on Windows) in that folder. It runs without Python, uv or Node, and uses the Claude Code you
 install.
 
-Dictation setup (`scripts/voice_setup.py` above) needs a checkout. The compiled app's own folder
-is not one, and VIKI Agent refuses it as a vault or code folder.
+The GPU (CUDA) backend's files, and `--check` (`scripts/voice_setup.py` above), still need a
+checkout; CPU dictation installs from **Settings › Chat** instead. The compiled app's own folder
+is not a checkout, and VIKI Agent refuses it as a vault or code folder.
 
 ## Optional installers
 

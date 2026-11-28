@@ -68,6 +68,23 @@ export interface CaptureOptions {
   onEnded(): void;
 }
 export type CaptureFactory = (options: CaptureOptions) => Promise<CaptureHandle>; // rejects with getUserMedia's DOMException
+export type DictationSetupState = "not_installed" | "installing" | "install_failed" | "installed";
+export interface DictationSetupModel {
+  model: string;
+  state: DictationSetupState;
+  error: string | null;
+  progress: { done: number; total: number } | null;
+  downloadBytes: number;
+}
+export interface DictationSetup {
+  models: readonly DictationSetupModel[];
+  freeBytes: number | null;
+}
+export interface DictationSetupApi {
+  status(signal?: AbortSignal): Promise<DictationSetup>;
+  install(model: string): Promise<DictationSetup>;
+  cancel(): Promise<DictationSetup>;
+}
 export interface DictationApi {
   status(signal?: AbortSignal): Promise<VoiceStatus>;
   clearFallback(signal?: AbortSignal): Promise<VoiceStatus>;
@@ -76,6 +93,7 @@ export interface DictationApi {
   microphones(): Promise<Microphone[]>;
   readonly workletUrl: string;
   report?(event: HandsFreeReportEvent, code: string): void;
+  setup?: DictationSetupApi;
 }
 export type DictationPhase =
   | "unavailable"

@@ -382,7 +382,15 @@ def test_timeout_after_the_request_was_sent_exits_4_with_its_own_message(
 
 
 def test_commands_and_exit_constants_match_the_design() -> None:
-    assert {"status", "settings", "routines", "bots", "-h", "--help"} == agent_cli.COMMANDS
+    assert {
+        "status",
+        "settings",
+        "routines",
+        "bots",
+        "dictation",
+        "-h",
+        "--help",
+    } == agent_cli.COMMANDS
     assert (
         agent_cli.EXIT_OK,
         agent_cli.EXIT_REFUSED,

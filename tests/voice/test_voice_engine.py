@@ -368,6 +368,21 @@ def test_auto_on_apple_silicon_with_only_the_cpu_pair_is_ready(
     assert engine.status() == "ready"
 
 
+def test_auto_on_cpu_only_with_only_the_larger_model_is_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # fake-ok stands for the CPU ranking's small model, fake-stderr for the larger in-app model;
+    # only the larger model's files are present, the CPU-only case F7 fixes.
+    monkeypatch.setattr(vm, "RANKING", {"cpu": ("fake-ok",)})
+    monkeypatch.setattr(vm, "IN_APP_MODELS", ("fake-ok", "fake-stderr"))
+    monkeypatch.setattr(voice_engine, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(voice_engine, "platform", SimpleNamespace(machine=lambda: "x86_64"))
+    install_model(tmp_path, "fake-stderr")
+    engine = VoiceEngine(tmp_path)
+    assert engine.resolve() == ("cpu", "fake-stderr")
+    assert engine.status() == "ready"
+
+
 @pytest.mark.parametrize("code", ["setup_needed", "model_mismatch", "engine_unavailable"])
 async def test_start_checks_refuse_without_a_spawn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str

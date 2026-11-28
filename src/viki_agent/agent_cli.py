@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from typing import Any, TextIO
 
-COMMANDS = {"status", "settings", "routines", "bots", "-h", "--help"}
+COMMANDS = {"status", "settings", "routines", "bots", "dictation", "-h", "--help"}
 
 EXIT_OK = 0
 EXIT_REFUSED = 1
@@ -100,8 +100,8 @@ class _NoReply(OSError):
     or failed connection is a plain OSError instead: nothing was sent then."""
 
 
-def _leaf(sub: Any, name: str) -> argparse.ArgumentParser:
-    leaf = sub.add_parser(name)
+def _leaf(sub: Any, name: str, *, help: str | None = None) -> argparse.ArgumentParser:
+    leaf = sub.add_parser(name, help=help)
     leaf.add_argument("--json", action="store_true")
     return leaf
 
@@ -168,6 +168,25 @@ def parser() -> argparse.ArgumentParser:
     bots_trace = _leaf(bots_sub, "trace")
     bots_trace.add_argument("id")
     bots_trace.set_defaults(handler=_cmd_bots_trace)
+
+    dictation_parser = sub.add_parser(
+        "dictation", help="Show, start or cancel the in-app dictation install."
+    )
+    dictation_sub = dictation_parser.add_subparsers(dest="dictation_command", required=True)
+
+    dictation_status = _leaf(
+        dictation_sub, "status", help="Show the in-app dictation install's state."
+    )
+    dictation_status.set_defaults(handler=_cmd_dictation_status)
+
+    dictation_install = _leaf(
+        dictation_sub, "install", help="Start installing an in-app dictation model."
+    )
+    dictation_install.add_argument("model")
+    dictation_install.set_defaults(handler=_cmd_dictation_install)
+
+    dictation_cancel = _leaf(dictation_sub, "cancel", help="Cancel the running dictation install.")
+    dictation_cancel.set_defaults(handler=_cmd_dictation_cancel)
 
     return top
 
@@ -677,4 +696,35 @@ def _cmd_bots_trace(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
     status, body = call("GET", f"usage/sessions/{args.id}")
+    return _respond(body, status, as_json, out, err)
+
+
+def _cmd_dictation_status(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", "dictation")
+    return _respond(body, status, as_json, out, err)
+
+
+def _cmd_dictation_install(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("POST", "dictation/install", {"model": args.model})
+
+    def fix_for(code: str) -> str | None:
+        if code == "dictation_busy":
+            return (
+                "Another dictation download is running; check `viki-agent dictation status --json`."
+            )
+        if code == "invalid_input":
+            return "Use small-q8_0, or large-v3-turbo-q8_0 for Japanese."
+        return None
+
+    return _respond(body, status, as_json, out, err, fix_for=fix_for)
+
+
+def _cmd_dictation_cancel(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("POST", "dictation/cancel")
     return _respond(body, status, as_json, out, err)
