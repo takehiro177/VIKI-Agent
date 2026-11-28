@@ -16,8 +16,12 @@ opens the OS terminal in a folder, outside any Job. `open_console()` runs one co
 in a terminal window of its own, outside any Job, and keeps it open: on Windows such a console,
 each argument a PowerShell literal; on macOS Terminal, through a self-removing `.command` file,
 so Terminal's own environment applies; on Linux the first of `xdg-terminal-exec` and
-`x-terminal-emulator` on the given PATH. For a preview's port
-ownership, `tcp_listeners()` gives the owning pids of a port's TCP listeners and
+`x-terminal-emulator` on the given PATH. `terminal_argv()` is the argv of an in-app terminal:
+Windows PowerShell, or /bin/sh running a program with job control before the user's login
+shell. `start_pty()` starts an argv inside a Job on a new pseudo-terminal, and its `Pty` reads,
+writes, resizes and ends it: on Windows a pseudoconsole (ConPTY) whose program is created
+suspended and adopted before it runs, on POSIX the program's controlling terminal. For a
+preview's port ownership, `tcp_listeners()` gives the owning pids of a port's TCP listeners and
 `Job.holds()` tells whether a pid is inside a Job. `single_instance()` and
 `Signal` are the named mutex and event behind the one-running-app rule: a second launch
 takes neither the lock nor the port, it just sets the signal and the running app opens another
@@ -172,9 +176,20 @@ def find_on_path(name: str, path: str | None) -> Path | None:
     return None
 
 
+def _check_size(cols: int, rows: int) -> None:
+    """Refuse a terminal size outside 2 to 500 columns and 1 to 200 rows with ValueError."""
+    if (
+        type(cols) is not int
+        or type(rows) is not int
+        or not (2 <= cols <= 500 and 1 <= rows <= 200)
+    ):
+        raise ValueError("a terminal size out of bounds")
+
+
 if sys.platform == "win32":
     # --- Win32 via ctypes ---------------------------------------------------------------------
     import ctypes
+    import msvcrt
     from ctypes import wintypes
 
     _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -444,6 +459,350 @@ if sys.platform == "win32":
                 handle, self._handle = self._handle, None
                 _CloseHandle(handle)
 
+    # --- the in-app terminal: a pseudoconsole (ConPTY) -------------------------------------------
+
+    _PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016
+    _EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+    _CREATE_UNICODE_ENVIRONMENT = 0x00000400
+    _STARTF_USESTDHANDLES = 0x00000100
+    _INFINITE = 0xFFFFFFFF
+
+    class _StartupInfo(ctypes.Structure):  # STARTUPINFOW
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("lpReserved", wintypes.LPWSTR),
+            ("lpDesktop", wintypes.LPWSTR),
+            ("lpTitle", wintypes.LPWSTR),
+            ("dwX", wintypes.DWORD),
+            ("dwY", wintypes.DWORD),
+            ("dwXSize", wintypes.DWORD),
+            ("dwYSize", wintypes.DWORD),
+            ("dwXCountChars", wintypes.DWORD),
+            ("dwYCountChars", wintypes.DWORD),
+            ("dwFillAttribute", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+            ("wShowWindow", wintypes.WORD),
+            ("cbReserved2", wintypes.WORD),
+            ("lpReserved2", wintypes.LPVOID),
+            ("hStdInput", wintypes.HANDLE),
+            ("hStdOutput", wintypes.HANDLE),
+            ("hStdError", wintypes.HANDLE),
+        ]
+
+    class _StartupInfoEx(ctypes.Structure):  # STARTUPINFOEXW
+        _fields_ = [("StartupInfo", _StartupInfo), ("lpAttributeList", wintypes.LPVOID)]
+
+    class _ProcessInformation(ctypes.Structure):  # PROCESS_INFORMATION
+        _fields_ = [
+            ("hProcess", wintypes.HANDLE),
+            ("hThread", wintypes.HANDLE),
+            ("dwProcessId", wintypes.DWORD),
+            ("dwThreadId", wintypes.DWORD),
+        ]
+
+    _CreatePipe = _fn(
+        "CreatePipe",
+        wintypes.BOOL,
+        wintypes.PHANDLE,
+        wintypes.PHANDLE,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    )
+    # An HRESULT result type raises OSError on failure by itself.
+    _CreatePseudoConsole = _fn(
+        "CreatePseudoConsole",
+        ctypes.HRESULT,
+        wintypes._COORD,
+        wintypes.HANDLE,
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.PHANDLE,
+    )
+    _ResizePseudoConsole = _fn(
+        "ResizePseudoConsole", ctypes.HRESULT, wintypes.HANDLE, wintypes._COORD
+    )
+    _ClosePseudoConsole = _fn("ClosePseudoConsole", None, wintypes.HANDLE)
+    _InitializeProcThreadAttributeList = _fn(
+        "InitializeProcThreadAttributeList",
+        wintypes.BOOL,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(ctypes.c_size_t),
+    )
+    _UpdateProcThreadAttribute = _fn(
+        "UpdateProcThreadAttribute",
+        wintypes.BOOL,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        ctypes.c_size_t,
+        wintypes.LPVOID,
+        ctypes.c_size_t,
+        wintypes.LPVOID,
+        wintypes.LPVOID,
+    )
+    _DeleteProcThreadAttributeList = _fn("DeleteProcThreadAttributeList", None, wintypes.LPVOID)
+    _CreateProcessW = _fn(
+        "CreateProcessW",
+        wintypes.BOOL,
+        wintypes.LPCWSTR,
+        wintypes.LPWSTR,
+        wintypes.LPVOID,
+        wintypes.LPVOID,
+        wintypes.BOOL,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.LPCWSTR,
+        ctypes.POINTER(_StartupInfoEx),
+        ctypes.POINTER(_ProcessInformation),
+    )
+    _GetExitCodeProcess = _fn(
+        "GetExitCodeProcess", wintypes.BOOL, wintypes.HANDLE, wintypes.LPDWORD
+    )
+    _TerminateProcess = _fn("TerminateProcess", wintypes.BOOL, wintypes.HANDLE, wintypes.UINT)
+
+    def _coord(cols: int, rows: int) -> wintypes._COORD:
+        """A console size of `cols` x `rows`, within `_check_size`'s bounds or ValueError."""
+        _check_size(cols, rows)
+        return wintypes._COORD(cols, rows)
+
+    class Pty:
+        """A program that `start_pty` started on a pseudoconsole inside a Job, reached through
+        the console's input and output pipes. A program's exit leaves the pseudoconsole and its
+        output open; `terminate` closes them."""
+
+        def __init__(
+            self,
+            job: Job,
+            pid: int,
+            process: int,
+            console: int,
+            stdin: int,
+            stdout: int,
+            size: tuple[int, int],
+        ) -> None:
+            self.job = job
+            self.pid = pid
+            self._process: int | None = process
+            self._console: int | None = console
+            self._stdin: int | None = stdin
+            self._stdout: int | None = stdout
+            self._size = size
+            self._lock = threading.Lock()  # the pseudoconsole and its size
+            # Each is held across its blocking call; `release` takes it before it closes what
+            # that call uses.
+            self._read_lock = threading.Lock()
+            self._write_lock = threading.Lock()
+            self._wait_lock = threading.Lock()
+
+        def _open(self) -> int:
+            """The pseudoconsole, or OSError(EBADF) once it is closed. Call under the lock."""
+            if self._console is None:
+                raise OSError(errno.EBADF, "the terminal is closed")
+            return self._console
+
+        def read(self, size: int = 65536) -> bytes:
+            """The next chunk of output, at most `size` bytes; b"" once the pseudoconsole is
+            closed (its output pipe breaks) or the terminal is released."""
+            with self._read_lock:
+                if self._stdout is None:
+                    return b""
+                return os.read(self._stdout, size)
+
+        def write(self, data: bytes) -> None:
+            """Send all of `data` as the console's input, waiting while that input is full;
+            OSError(EBADF) once the pseudoconsole is closed."""
+            view = memoryview(data)
+            with self._write_lock:
+                if self._console is None or self._stdin is None:
+                    raise OSError(errno.EBADF, "the terminal is closed")
+                while view:
+                    view = view[os.write(self._stdin, view) :]
+
+        def resize(self, cols: int, rows: int) -> None:
+            """Set the console's size, within `start_pty`'s bounds or ValueError; OSError(EBADF)
+            once the pseudoconsole is closed."""
+            size = _coord(cols, rows)
+            with self._lock:
+                _ResizePseudoConsole(self._open(), size)
+                self._size = (cols, rows)
+
+        def nudge(self) -> None:
+            """Resize the console by one row and back, so a full-screen program redraws at the
+            same size. Errors, a closed pseudoconsole included, are ignored."""
+            with self._lock, contextlib.suppress(OSError):
+                console = self._open()
+                cols, rows = self._size
+                _ResizePseudoConsole(console, _coord(cols, rows - 1 if rows > 1 else rows + 1))
+                _ResizePseudoConsole(console, _coord(cols, rows))
+
+        def foreground_is_shell(self) -> bool:
+            """Whether the shell is alone in the Job, so no program it started is running;
+            False once the pseudoconsole is closed."""
+            with self._lock, contextlib.suppress(OSError):
+                return self._console is not None and self.job.active_processes() <= 1
+            return False
+
+        def wait(self, timeout: float | None) -> int | None:
+            """The exit code, or None when `timeout` passes first; OSError(EBADF) once
+            released."""
+            limit = -1 if timeout is None else min(max(timeout, 0.0), threading.TIMEOUT_MAX)
+            if not self._wait_lock.acquire(timeout=limit):
+                return None  # another wait holds the process past this one's timeout
+            try:
+                if self._process is None:
+                    raise OSError(errno.EBADF, "the terminal is released")
+                ms = _INFINITE if timeout is None else min(int(limit * 1000), _INFINITE - 1)
+                done = _WaitForSingleObject(self._process, ms)
+                if done == _WAIT_TIMEOUT:
+                    return None
+                if done != _WAIT_OBJECT_0:
+                    raise ctypes.WinError(ctypes.get_last_error(), "WaitForSingleObject")
+                code = wintypes.DWORD()
+                ok = _GetExitCodeProcess(self._process, ctypes.byref(code))
+                _check(ok, "GetExitCodeProcess")
+                return code.value
+            finally:
+                self._wait_lock.release()
+
+        def terminate(self) -> None:
+            """End every process in the Job, then close the pseudoconsole, which breaks its
+            output pipe, so a waiting `read` returns b"". Idempotent."""
+            with self._lock:
+                console, self._console = self._console, None
+            if console is None:
+                return
+            self.job.terminate()
+            # Not on the reader thread: the close can wait for the output to be drained, and
+            # before build 26100 it waits for the console's programs to exit, so the Job goes
+            # first.
+            _ClosePseudoConsole(console)
+
+        def release(self) -> None:
+            """`terminate`, then close both pipes, the process handle and the Job. Idempotent."""
+            self.terminate()
+            with self._write_lock:
+                if self._stdin is not None:
+                    os.close(self._stdin)
+                    self._stdin = None
+            with self._read_lock:
+                if self._stdout is not None:
+                    os.close(self._stdout)
+                    self._stdout = None
+            with self._wait_lock:
+                if self._process is not None:
+                    _CloseHandle(self._process)
+                    self._process = None
+            self.job.close()
+
+    def start_pty(
+        argv: Sequence[str],
+        *,
+        cwd: str | os.PathLike[str],
+        env: Mapping[str, str],
+        cols: int,
+        rows: int,
+    ) -> Pty:
+        """Start `argv` on a new pseudoconsole of `cols` x `rows`, created suspended and let run
+        only once it is inside a fresh Job. Its standard handles are the console's own, even
+        while this process's are redirected. An empty argv, a size out of bounds, a NUL in
+        argv, cwd or env, or an env name that is empty or holds `=` after its first character
+        raises ValueError before anything starts; a later failure releases what was made and
+        raises OSError."""
+        if not argv:
+            raise ValueError("an empty argv")
+        size = _coord(cols, rows)
+        folder = os.fspath(cwd)
+        if any("\0" in text for text in (*argv, folder, *env, *env.values())) or any(
+            not name or "=" in name[1:] for name in env
+        ):
+            raise ValueError("a NUL in argv, cwd or env, or an invalid env name")
+        command = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
+        # NAME=value strings sorted by upper-cased name, each ending in NUL, then one more NUL
+        # (and the buffer's own), so an empty block still ends in two.
+        block = ctypes.create_unicode_buffer(
+            "".join(f"{name}={env[name]}\0" for name in sorted(env, key=str.upper)) + "\0"
+        )
+        job = Job()
+        console = wintypes.HANDLE()
+        in_read, in_write, out_read, out_write = (wintypes.HANDLE() for _ in range(4))
+        info = _ProcessInformation()
+        stdin: int | None = None
+        try:
+            for read_end, write_end in ((in_read, in_write), (out_read, out_write)):
+                ok = _CreatePipe(ctypes.byref(read_end), ctypes.byref(write_end), None, 0)
+                _check(ok, "CreatePipe")
+            _CreatePseudoConsole(size, in_read, out_write, 0, ctypes.byref(console))
+            for end in (in_read, out_write):  # the pseudoconsole holds its own copies
+                _CloseHandle(end)
+                end.value = None
+            startup = _StartupInfoEx()
+            startup.StartupInfo.cb = ctypes.sizeof(startup)
+            # With null handles the program takes the pseudoconsole's, not this process's.
+            startup.StartupInfo.dwFlags = _STARTF_USESTDHANDLES
+            needed = ctypes.c_size_t()
+            _InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(needed))  # the size
+            attributes = ctypes.create_string_buffer(needed.value)
+            ok = _InitializeProcThreadAttributeList(attributes, 1, 0, ctypes.byref(needed))
+            _check(ok, "InitializeProcThreadAttributeList")
+            try:
+                ok = _UpdateProcThreadAttribute(
+                    attributes,
+                    0,
+                    _PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+                    console,
+                    ctypes.sizeof(console),
+                    None,
+                    None,
+                )
+                _check(ok, "UpdateProcThreadAttribute")
+                startup.lpAttributeList = ctypes.addressof(attributes)
+                ok = _CreateProcessW(
+                    None,
+                    command,
+                    None,
+                    None,
+                    False,
+                    _EXTENDED_STARTUPINFO_PRESENT | _CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+                    block,
+                    folder,
+                    ctypes.byref(startup),
+                    ctypes.byref(info),
+                )
+                _check(ok, "CreateProcessW")
+            finally:
+                _DeleteProcThreadAttributeList(attributes)
+            _CloseHandle(info.hThread)
+            job.adopt(info.dwProcessId)
+            stdin = msvcrt.open_osfhandle(cast(int, in_write.value), os.O_WRONLY)
+            in_write.value = None  # the descriptor owns it now
+            stdout = msvcrt.open_osfhandle(cast(int, out_read.value), os.O_RDONLY)
+            out_read.value = None
+        except BaseException:
+            if info.hProcess:
+                _TerminateProcess(info.hProcess, 1)  # maybe still suspended, outside the Job
+                _CloseHandle(info.hProcess)
+            if stdin is not None:
+                os.close(stdin)
+            # The pipes close first: with no reader left, the console's writes fail rather than
+            # wait on a full pipe, so its close does not wait for a drain.
+            for end in (in_read, in_write, out_read, out_write):
+                if end:
+                    _CloseHandle(end)
+            if console:
+                _ClosePseudoConsole(console)
+            job.close()
+            raise
+        return Pty(
+            job,
+            info.dwProcessId,
+            info.hProcess,
+            cast(int, console.value),
+            stdin,
+            stdout,
+            (cols, rows),
+        )
+
     def process_start_time(pid: int) -> int | str | None:
         """Creation time of a running process as FILETIME ticks, or None if it isn't running.
 
@@ -560,6 +919,14 @@ else:
     # The runtime-directory fallback's base, when TMPDIR/XDG_RUNTIME_DIR is unusable. A constant
     # (not tempfile.gettempdir(), read again) so tests can point it at tmp_path.
     _TMP_BASE = Path("/tmp")
+    # How long `Pty.terminate` waits for the session leader after the hang-up before SIGKILL.
+    HANGUP_GRACE_S = 1.0
+    # `start_pty` runs its argv through this `/bin/sh -c` script. The child's new session has no
+    # controlling terminal, as an inherited slave does not become one, so the session leader
+    # reopens the slave by path ($1) without O_NOCTTY, which makes it the controlling terminal.
+    # `os.posix_spawn` could open the slave after its own setsid, but the shipped Python raises
+    # NotImplementedError for that setsid.
+    _PTY_TRAMPOLINE = 'exec 0<>"$1" 1>&0 2>&0 || exit 126; shift; exec "$@"'
 
     class Job:
         """The process group of a child started with `start_new_session=True`: it holds
@@ -636,6 +1003,174 @@ else:
             """Kill any survivors, then forget the group. Idempotent."""
             self.terminate()
             self._pgid = None
+
+    def _winsize(cols: int, rows: int) -> bytes:
+        """A `struct winsize` of `cols` x `rows`, within `_check_size`'s bounds or ValueError."""
+        _check_size(cols, rows)
+        return struct.pack("HHHH", rows, cols, 0, 0)
+
+    class Pty:
+        """A program that `start_pty` started as a session leader on a pseudo-terminal, reached
+        through the master end. The Job is the leader's own process group: a program the leader
+        runs with job control is in a group of its own, and `terminate` also kills the group in
+        the foreground."""
+
+        def __init__(self, process: subprocess.Popen[bytes], job: Job, master: int) -> None:
+            self.process = process
+            self.job = job
+            self._master: int | None = master
+            self._lock = threading.Lock()
+
+        @property
+        def pid(self) -> int:
+            return self.process.pid
+
+        def _open(self) -> int:
+            """The master, or OSError(EBADF) once it is closed. Call under the lock."""
+            if self._master is None:
+                raise OSError(errno.EBADF, "the terminal is closed")
+            return self._master
+
+        def read(self, size: int = 65536) -> bytes:
+            """The next chunk of output, at most `size` bytes; b"" once no slave end is open
+            (EIO) or the master is closed."""
+            poller = select.poll()
+            with self._lock:
+                if self._master is None:
+                    return b""
+                poller.register(self._master, select.POLLIN)
+            while True:
+                with self._lock:
+                    if self._master is None:
+                        return b""
+                    try:
+                        return os.read(self._master, size)
+                    except BlockingIOError:
+                        pass
+                    except OSError as exc:
+                        if exc.errno != errno.EIO:
+                            raise
+                        return b""
+                poller.poll(50)
+
+        def write(self, data: bytes) -> None:
+            """Send all of `data` as the terminal's input, waiting while that input is full;
+            OSError(EBADF) once the master is closed."""
+            view = memoryview(data)
+            poller = select.poll()
+            with self._lock:
+                poller.register(self._open(), select.POLLOUT)
+            while view:
+                poller.poll(50)
+                with self._lock, contextlib.suppress(BlockingIOError):
+                    view = view[os.write(self._open(), view) :]
+
+        def resize(self, cols: int, rows: int) -> None:
+            """Set the terminal's size, within `start_pty`'s bounds or ValueError; the kernel
+            sends SIGWINCH to the foreground group when it changes. OSError(EBADF) once the
+            master is closed."""
+            size = _winsize(cols, rows)
+            with self._lock:
+                fcntl.ioctl(self._open(), termios.TIOCSWINSZ, size)
+
+        def nudge(self) -> None:
+            """Send SIGWINCH to the terminal's foreground group, so a full-screen program
+            redraws at the same size. Errors, a closed master included, are ignored."""
+            with self._lock, contextlib.suppress(OSError):
+                group = os.tcgetpgrp(self._open())
+                if group > 0:  # 0 is no group, and killpg(0) would signal this app's own
+                    os.killpg(group, signal.SIGWINCH)
+
+        def foreground_is_shell(self) -> bool:
+            """Whether the session leader's own group is the terminal's foreground, so no
+            program it runs with job control holds the terminal; False once closed."""
+            with self._lock, contextlib.suppress(OSError):
+                return os.tcgetpgrp(self._open()) == self.pid
+            return False
+
+        def wait(self, timeout: float | None) -> int | None:
+            """The exit code, or None when `timeout` passes first. Right after the leader is
+            reaped the Job probes its group, so a group the leader was alone in reads gone and
+            no later SIGKILL reaches a new group that takes the freed id."""
+            try:
+                code = self.process.wait(timeout)
+            except subprocess.TimeoutExpired:
+                return None
+            self.job.active_processes()
+            return code
+
+        def _hang_up(self) -> int | None:
+            """Close the master, which hangs the terminal up, and return the foreground group
+            seen just before (0 for none); None when the master was already closed."""
+            with self._lock:
+                if self._master is None:
+                    return None
+                master, self._master = self._master, None
+                try:
+                    foreground = os.tcgetpgrp(master)
+                except OSError:
+                    foreground = 0
+                os.close(master)
+                return foreground
+
+        def terminate(self) -> None:
+            """Hang the terminal up (the session leader gets SIGHUP), wait up to HANGUP_GRACE_S
+            for the leader, SIGKILL the Job and the foreground group seen before the hang-up,
+            then wait up to HANGUP_GRACE_S again to reap the leader. Blocks up to about
+            2 x HANGUP_GRACE_S, so callers run it off the event loop. Idempotent."""
+            foreground = self._hang_up()
+            if foreground is None:
+                return
+            self.wait(HANGUP_GRACE_S)
+            self.job.terminate()
+            if foreground > 0:  # killpg(0) would signal this app's own group
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(foreground, signal.SIGKILL)
+            self.wait(HANGUP_GRACE_S)
+
+        def release(self) -> None:
+            """`terminate`, then close the Job, which kills what is left in the leader's group.
+            Blocks up to about 2 x HANGUP_GRACE_S, as `terminate` does. Idempotent."""
+            self.terminate()
+            self.job.close()
+
+    def start_pty(
+        argv: Sequence[str],
+        *,
+        cwd: str | os.PathLike[str],
+        env: Mapping[str, str],
+        cols: int,
+        rows: int,
+    ) -> Pty:
+        """Start `argv` inside a fresh Job as the leader of a new session whose controlling
+        terminal is a new pseudo-terminal of `cols` x `rows`, through `_PTY_TRAMPOLINE`. An empty
+        argv or a size out of bounds raises ValueError before anything starts; a failed start
+        closes both ends of the pseudo-terminal before its error propagates."""
+        if not argv:
+            raise ValueError("an empty argv")
+        size = _winsize(cols, rows)
+        master, slave = os.openpty()
+        try:
+            fcntl.ioctl(master, termios.TIOCSWINSZ, size)
+            os.set_blocking(master, False)
+            process = subprocess.Popen(
+                ["/bin/sh", "-c", _PTY_TRAMPOLINE, "viki-pty", os.ttyname(slave), *argv],
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                cwd=cwd,
+                env=dict(env),
+                start_new_session=True,
+                close_fds=True,
+            )
+        except BaseException:
+            os.close(master)
+            raise
+        finally:
+            os.close(slave)  # the child holds its own copies
+        job = Job()
+        job.adopt(process.pid)
+        return Pty(process, job, master)
 
     if sys.platform == "darwin":
 
@@ -1397,6 +1932,57 @@ _LINUX_TERMINALS = (("xdg-terminal-exec", ()), ("x-terminal-emulator", ("-e",)))
 # `/bin/sh -c` script that runs the argv ($0 and "$@"), then the user's shell, so the window
 # stays open after the command ends.
 _KEEP_OPEN = '"$0" "$@"; exec "${SHELL:-/bin/sh}"'
+# The job-control shell of `_TERMINAL_SCRIPT`. `set -m` runs the program, its argument if any,
+# in a foreground process group of its own, so Ctrl+C reaches the program alone, and
+# `trap : INT` keeps dash running when it raises that SIGINT on itself after the program dies of
+# it. A program stopped by SIGTSTP (Ctrl+Z, or suspending itself) is resumed in the foreground at
+# once, each time, since no shell job could resume it later; a stop by any other signal, or an
+# `fg` that fails, ends the resuming, so a failed hand-over (the program then stops on SIGTTIN or
+# SIGTTOU) does not spin. `resume` recurses rather than loops because bash breaks out of a loop
+# whose job stops on SIGTSTP. It holds no single quote, as `_TERMINAL_SCRIPT` quotes it whole.
+# ponytail: one call frame per stop; count the stops and give up past a cap if a program ever
+# suspends itself thousands of times.
+_TERMINAL_JOB = (
+    "set -m; trap : INT; "
+    'resume() { [ "$(kill -l "$?" 2>/dev/null)" = TSTP ] && jobs %% >/dev/null 2>&1 '
+    "&& { fg >/dev/null; resume; }; }; "
+    '"$@"; resume'
+)
+# `/bin/sh -c` script of `terminal_argv`, run with $0 naming that shell: the session leader runs
+# the program through `_TERMINAL_JOB` in a second shell of the same kind, then the user's login
+# shell replaces it on the terminal. The job control lives in the second shell because bash
+# (measured: 5.2, plain, with --posix and in sh mode) gives up the rest of its script once a
+# job-control job dies of SIGINT, trap or not, as a Python CLI that quits on Ctrl+C does: only
+# the second shell gives up, and the leader, which has no job control, still starts the login
+# shell.
+_TERMINAL_SCRIPT = f'"$0" -c \'{_TERMINAL_JOB}\' "$0" "$@"; exec "${{SHELL:-/bin/sh}}" -l'
+
+
+def _powershell_command(argv: Sequence[str]) -> str:
+    """`argv` as one PowerShell command, `& 'a' 'b'`: each element a single-quoted literal. An
+    element holding a character below U+0020, one in `_POWERSHELL_REFUSED` or two or more
+    consecutive backticks raises ValueError: it is refused, not escaped."""
+    if any(ord(c) < 0x20 for arg in argv for c in arg):
+        raise ValueError("an argv holding a control character")
+    if any("``" in arg or any(c in _POWERSHELL_REFUSED for c in arg) for arg in argv):
+        raise ValueError("an argv PowerShell cannot take as literals")
+    return "& " + " ".join(f"'{arg}'" for arg in argv)
+
+
+def terminal_argv(program: Path | None) -> list[str]:
+    """The argv of an in-app terminal: the user's shell, which runs `program` first when one is
+    given. On Windows that is Windows PowerShell, with `program` as `_powershell_command` quotes
+    or refuses it; on POSIX, /bin/sh running `_TERMINAL_SCRIPT`, with /bin/sh again as $0 and
+    `program` as its argument: `program` runs in a foreground process group of its own, is
+    resumed in the foreground each time SIGTSTP stops it, and the user's login shell starts once
+    it has ended."""
+    if sys.platform == "win32":
+        if program is None:
+            return powershell_argv()
+        command = _powershell_command([str(program)])
+        return [*powershell_argv(), "-NoExit", "-Command", command]
+    named = [] if program is None else [str(program)]
+    return ["/bin/sh", "-c", _TERMINAL_SCRIPT, "/bin/sh", *named]
 
 
 def _linux_terminal(env: Mapping[str, str]) -> list[str]:
@@ -1473,9 +2059,7 @@ def open_console(
     if not argv or any(ord(c) < 0x20 for arg in argv for c in arg):
         raise ValueError("an empty argv, or one holding a control character")
     if sys.platform == "win32":
-        if any("``" in arg or any(c in _POWERSHELL_REFUSED for c in arg) for arg in argv):
-            raise ValueError("an argv PowerShell cannot take as literals")
-        command = "& " + " ".join(f"'{arg}'" for arg in argv)
+        command = _powershell_command(argv)
         _detached(
             [*powershell_argv(), "-NoExit", "-Command", command],
             cwd=cwd,

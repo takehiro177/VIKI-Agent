@@ -52,6 +52,8 @@ import { readSessionHandoff } from "./sessionHandoff";
 import { createDecisionsApi } from "./state/decisionsApi";
 import { createExcerptApi } from "./state/excerptApi";
 import { createSkillProposalsApi } from "./state/skillProposalsApi";
+import { createTerminalStreams } from "./state/terminalStreams";
+import { createTerminals } from "./state/terminals";
 import { createVaultApi } from "./state/vaultApi";
 import { createVaultKnowledgeApi } from "./state/vaultKnowledgeApi";
 import { createVaultOpsApi } from "./state/vaultOpsApi";
@@ -73,6 +75,9 @@ const token = readToken(window.location, window.sessionStorage, window.history) 
 const scheme = window.location.protocol === "https:" ? "wss" : "ws";
 const viki = createViki({ url: `${scheme}://${window.location.host}/ws`, token });
 viki.client.connect();
+// Terminals ride this same authenticated socket, not a REST client.
+const terminals = createTerminals(viki.client);
+const terminalStreams = createTerminalStreams(viki.client);
 const rest = createRest(token);
 const durable = createDurableApi(token);
 const assets = createAssetsApi(token);
@@ -175,6 +180,8 @@ createRoot(root).render(
                   skillProposals={skillProposals}
                   excerpts={excerpts}
                   routinesApi={routinesApi}
+                  terminals={terminals}
+                  terminalStreams={terminalStreams}
                   codeApi={codeApi}
                   rootsApi={rootsApi}
                   reviewApi={reviewApi}

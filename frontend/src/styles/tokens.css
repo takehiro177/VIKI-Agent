@@ -259,6 +259,55 @@
   --code-selection: #d2d2d2;
 }
 
+/* Terminal palette (components/Terminals, read through terminalTheme.ts): the 16 ANSI colours are
+   VS Code's own terminal theme; selection reuses the code editor's selection fill. Both themes
+   define the full set so a theme switch never falls back to xterm's own defaults. */
+.terminal-screen {
+  --term-bg: var(--s0);
+  --term-fg: var(--t0);
+  --term-cursor: var(--or);
+  --term-selection: #2a2a2a;
+  --term-black: #000000;
+  --term-red: #cd3131;
+  --term-green: #0dbc79;
+  --term-yellow: #e5e510;
+  --term-blue: #2472c8;
+  --term-magenta: #bc3fbc;
+  --term-cyan: #11a8cd;
+  --term-white: #e5e5e5;
+  --term-bright-black: #666666;
+  --term-bright-red: #f14c4c;
+  --term-bright-green: #23d18b;
+  --term-bright-yellow: #f5f543;
+  --term-bright-blue: #3b8eea;
+  --term-bright-magenta: #d670d6;
+  --term-bright-cyan: #29b8db;
+  --term-bright-white: #e5e5e5;
+}
+
+[data-theme="light"] .terminal-screen {
+  --term-bg: var(--s0);
+  --term-fg: var(--t0);
+  --term-cursor: var(--or);
+  --term-selection: #d2d2d2;
+  --term-black: #000000;
+  --term-red: #cd3131;
+  --term-green: #00bc00;
+  --term-yellow: #949800;
+  --term-blue: #0451a5;
+  --term-magenta: #bc05bc;
+  --term-cyan: #0598bc;
+  --term-white: #555555;
+  --term-bright-black: #666666;
+  --term-bright-red: #cd3131;
+  --term-bright-green: #14ce14;
+  --term-bright-yellow: #b5ba00;
+  --term-bright-blue: #0451a5;
+  --term-bright-magenta: #bc05bc;
+  --term-bright-cyan: #0598bc;
+  --term-bright-white: #a5a5a5;
+}
+
 .messaging-provider-logo--mattermost {
   --brand-logo-backdrop: #ffffff;
 }

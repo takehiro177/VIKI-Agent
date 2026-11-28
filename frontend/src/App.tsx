@@ -232,6 +232,7 @@ import { PolicyPanel } from "./components/Settings/PolicyPanel";
 import { ProvidersPage } from "./components/Settings/ProvidersPage";
 import { ReviewPanel } from "./components/Settings/ReviewPanel";
 import { SettingsView } from "./components/Settings/SettingsView";
+import { tickable } from "./components/Settings/WorkspaceList";
 import { WorkspacesPage } from "./components/Settings/WorkspacesPage";
 import { AgentChanges } from "./components/Shell/AgentChanges";
 import { ChatOnlyBanner } from "./components/Shell/ChatOnlyBanner";
@@ -248,6 +249,8 @@ import { GitChip } from "./components/StatusBar/GitChip";
 import { notReadyNotice } from "./components/StatusBar/notReady";
 import { PlanLimitMeter } from "./components/StatusBar/PlanLimitMeter";
 import { StatusBar } from "./components/StatusBar/StatusBar";
+import { TerminalScreens } from "./components/Terminals/TerminalScreens";
+import { folderCaption, TerminalsView } from "./components/Terminals/TerminalsView";
 import { type LiveSessionSummary, SessionLimitToast } from "./components/Toast/SessionLimitToast";
 import { AppMenu } from "./components/TopBar/AppMenu";
 import { HelpMenu } from "./components/TopBar/HelpMenu";
@@ -361,6 +364,10 @@ import { codeFolderOf, folderLabel, noteRoot, refreshRoots, useRoots } from "./s
 import { createShellStore, vaultSurfaces } from "./state/shell";
 import type { SkillProposalsApi } from "./state/skillProposalsApi";
 import { chatDigest } from "./state/sources";
+import { useTerminalNotices } from "./state/terminalNotices";
+import type { TerminalRow } from "./state/terminalProtocol";
+import type { TerminalStreams } from "./state/terminalStreams";
+import type { Terminals, TerminalsSnapshot } from "./state/terminals";
 import { unsavedWork } from "./state/unload";
 import { hasUnsavedWork, useHasUnsavedWork } from "./state/unsavedWork";
 import { LAYOUT_SETTING, usePanes } from "./state/usePanes";
@@ -441,6 +448,15 @@ const DATA_PANELS = ["locations", "export", "import", "reset"];
 /** What App reads in place of the routines store when it has no routines client. */
 const NO_ROUTINES: RoutinesSnapshot = { status: "idle", items: [], scheduler: null, error: null };
 const noRoutinesStore = { subscribe: () => () => {}, getSnapshot: () => NO_ROUTINES };
+
+/** What App reads in place of the terminals client when it has none. */
+const NO_TERMINALS: TerminalsSnapshot = {
+  ready: false,
+  supported: false,
+  windowsBuild: null,
+  rows: [],
+};
+const noTerminalsStore = { subscribe: () => () => {}, getSnapshot: () => NO_TERMINALS };
 
 /** The remembered navigation, field by field. A stored `recovery` or `onboarding` reads as the
  * chat: recovery is decided by this launch's capabilities and never by a previous tab, and the
@@ -587,6 +603,13 @@ export interface AppProps {
   /** Routines: the live tab, its view and the rail section. Without it the rail keeps the
    * `/api/rails` rows the frozen suites render. */
   routinesApi?: RoutinesApi;
+  /** The window's terminals (its own shell, or a listed CLI agent, in a trusted code folder):
+   * the live list behind the Terminals rail destination and its view. Without both this and
+   * `terminalStreams` the destination never lists and the view never renders. */
+  terminals?: Terminals;
+  /** Terminals' output streaming and its input/resize, over the same socket `terminals`
+   * subscribes on. */
+  terminalStreams?: TerminalStreams;
   /** The Code view over code folders: the tab, the view and quoting a line into the draft.
    * Without it the Code tab is inert. */
   codeApi?: CodeApi;
@@ -1392,6 +1415,8 @@ export function App({
   skillProposals,
   excerpts,
   routinesApi,
+  terminals,
+  terminalStreams,
   codeApi,
   rootsApi,
   reviewApi,
@@ -2061,6 +2086,7 @@ export function App({
           ...(profileApi ? (["agents"] as const) : []),
 
           ...(routinesApi ? (["routines"] as const) : []),
+          ...(terminals && terminalStreams ? (["terminals"] as const) : []),
           ...(codeApi ? (["code"] as const) : []),
           ...(contextApi ? (["context"] as const) : []),
           ...(capabilitiesAvailable ? (["capabilities"] as const) : []),
@@ -4329,6 +4355,65 @@ export function App({
     if (view !== "bots") setSeatRequest(null);
     if (view !== "agents") setProfileFocus(null);
   }, [view]);
+  // Terminals: `terminals`' own `terminal.list` subscription, and the one TerminalScreens per
+  // App (never disposed with the view), made once the first reply is in — that reply is also
+  // where `windowsBuild` comes from. Without the client this stays idle.
+  const terminalsSnapshot = useSnapshot(terminals ?? noTerminalsStore);
+  // The same 11-20 whole-number rule codeFontPx (further below) applies to the code preview.
+  const terminalFontPx =
+    typeof codeFontSize === "number" &&
+    Number.isInteger(codeFontSize) &&
+    codeFontSize >= 11 &&
+    codeFontSize <= 20
+      ? codeFontSize
+      : 13;
+  const terminalScreensRef = useRef<TerminalScreens | null>(null);
+  if (!terminalScreensRef.current && terminals && terminalStreams && terminalsSnapshot.ready) {
+    terminalScreensRef.current = new TerminalScreens(terminalStreams, {
+      fontSize: terminalFontPx,
+      ...(terminalsSnapshot.windowsBuild !== null
+        ? { windowsBuild: terminalsSnapshot.windowsBuild }
+        : {}),
+      openUrl: viki.actions.openUrl,
+    });
+  }
+  useEffect(() => {
+    terminalScreensRef.current?.setFontSize(terminalFontPx);
+  }, [terminalFontPx]);
+  // Which open terminal this window shows; window-local, unlike the view itself (restorable).
+  const [selectedTerminalId, setSelectedTerminalId] = useState<string | null>(null);
+  // This window's trusted, present, persistent code folders: the only ones a terminal can start
+  // or show in (P16's filter). TerminalLaunch does not re-check it.
+  const terminalFolders = (shellSnapshot.workspaces?.workspaces ?? []).filter(tickable);
+  /** A notice's `{where}` placeholder: the caption the terminal's own tab shows. */
+  function terminalWhere(row: TerminalRow): string {
+    return folderCaption(row, terminalFolders, roots.worktrees);
+  }
+  const terminalNotices = useTerminalNotices({
+    snapshot: terminalsSnapshot,
+    enabled: routineControls.notificationsEnabled,
+    quietStart: routineControls.quietStart,
+    quietEnd: routineControls.quietEnd,
+    notifier,
+    onScreen: (id) =>
+      view === "terminals" &&
+      selectedTerminalId === id &&
+      document.visibilityState === "visible" &&
+      document.hasFocus(),
+    where: terminalWhere,
+    onOpen: (id) => {
+      if (navigate({ view: "terminals" })) setSelectedTerminalId(id);
+    },
+  });
+  // Whatever terminal this window is now showing is read, however its selection got there (a tab
+  // click or a notice's onOpen above).
+  useEffect(() => {
+    if (view === "terminals" && selectedTerminalId !== null)
+      terminalNotices.seen(selectedTerminalId);
+  }, [view, selectedTerminalId, terminalNotices.seen]);
+  const terminalsAttention = terminalsSnapshot.rows.filter(
+    (row) => row.activity === "waiting",
+  ).length;
   // The selected chat's own code folder (codeFolderOf), the one folder its git chip reports on and
   // its file rows open in; null without a code client or outside the chat view's selected chat.
   const chatCodeFolder =
@@ -6905,6 +6990,20 @@ export function App({
           {...(workbenchPreviews ? { previews: workbenchPreviews } : {})}
         />
       );
+    if (view === "terminals" && terminals && terminalStreams)
+      return terminalScreensRef.current ? (
+        <TerminalsView
+          terminals={terminals}
+          screens={terminalScreensRef.current}
+          folders={terminalFolders}
+          selectedId={selectedTerminalId}
+          onSelect={setSelectedTerminalId}
+          unread={terminalNotices.unread}
+          renderBack={renderBack}
+          onBack={goBack}
+          onOpenUrl={viki.actions.openUrl}
+        />
+      ) : null;
     if (view === "vault" && vaultApi) {
       const active = shellSnapshot.workspaces;
       return active && !active.chat_only && !codeActive ? (
@@ -7647,6 +7746,12 @@ export function App({
               ...(profileApi && !botsInRail ? ["agents" as const] : []),
 
               ...(routinesApi ? ["routines" as const] : []),
+              ...(terminals &&
+              terminalStreams &&
+              terminalsSnapshot.ready &&
+              terminalsSnapshot.supported
+                ? ["terminals" as const]
+                : []),
             ] satisfies RailDestination[],
             ...(botsInRail && !botsAvailable
               ? { waiting: ["bots" as const, "kanban" as const, "bot_threads" as const] }
@@ -7668,6 +7773,7 @@ export function App({
               ...(sessionsBlocked && view === "chat" ? { describedBy: "readiness-reason" } : {}),
             },
             routinesAttention: attentionCount(routinesSnapshot.items, appSnapshot.sessions),
+            terminalsAttention,
             workspace: {
               label: shellSnapshot.capabilities?.workspace.active?.name ?? "Workspace",
               ...(shellSnapshot.capabilities?.workspace.active

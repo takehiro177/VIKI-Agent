@@ -102,6 +102,20 @@ These rows cover saving and Git in code folders, managing folders and previews, 
 | A worktree not made by VIKI Agent | Cleanup sweeps, archives and offers **Restore** only for the worktrees VIKI made in its own area. |
 | A worktree recorded from before VIKI Agent's data folder last moved | Restoring it from the **Worktrees** tab is refused, since its folder no longer sits in the current data area. Restore it with Git by hand. |
 
+## Terminals
+
+These rows cover the coding agents you can run in a terminal and the status dot that tracks them.
+
+| Situation | What to expect |
+|---|---|
+| Ctrl+Z in a terminal tab running a coding agent (macOS or Linux) | VIKI Agent's launch script resumes the agent in the foreground at once, so Ctrl+Z does not suspend it. A Shell tab, and a tab once its agent has ended, keep your shell's own job control, where Ctrl+Z suspends a program as usual. |
+| A coding agent that reports no status of its own (no title and no status report) | The status dot is a guess from output arriving shortly after you type, so it can read **Working** again once the agent prints more with no new input from you, and a second **Finished** notice can follow. As of 2026-11, this showed up with OpenCode; Hermes Agent reported no status at all. |
+| Claude Code's status dot on Windows | It comes from Claude Code's own window title rather than a status report: Windows' console host does not pass VIKI Agent's reply to Claude Code's own status check back to it. |
+| Terminals on macOS | This repository's automated checks run on Windows and, in Docker, on Linux; macOS is untested. |
+| An agent only your shell's startup files add to PATH, such as one from a version manager (macOS or Linux), with VIKI Agent opened from Finder, the Dock or a desktop menu | It shows under **More agents** as not installed: VIKI Agent does not run your shell, so that folder is missing from the PATH it searches. Start **Shell** instead and type the agent's command there, where your login shell's own PATH applies. |
+| The same terminal open in two windows at once | Each window runs its own full terminal display over that terminal's complete output, so a status or position query the running program sends can get answered twice. |
+| Typing or pasting a large amount of text into a terminal whose program has stopped reading its input | Input beyond 1 MiB queued and not yet delivered is dropped, with no warning, rather than queued indefinitely or sent in part. |
+
 ## VIKI's launcher and Decision
 
 These rows cover the chats, runs, drafts and items VIKI starts or offers on its own. The

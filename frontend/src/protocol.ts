@@ -4,6 +4,7 @@
  * Keep one `interface XxxData { ... }` per event with flat field lines, no nested braces.
  */
 
+import type { TerminalClientMessage } from "./state/terminalProtocol";
 import type { Attachment, UnavailableAttachment } from "./turnInput";
 
 export const PROTOCOL_VERSION = 2;
@@ -579,4 +580,5 @@ export type ClientMessage =
   | { type: "open.vault"; path: string }
   | { type: "open.code"; workspace_id: string; path: string; line?: number }
   | { type: "open.bot_memory"; workspace_id: string; path: string }
-  | { type: "open.transcript"; session_id: string };
+  | { type: "open.transcript"; session_id: string }
+  | TerminalClientMessage;
