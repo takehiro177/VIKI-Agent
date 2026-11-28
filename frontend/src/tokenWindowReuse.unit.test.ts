@@ -69,7 +69,10 @@ test("a new document consumes the launch fragment for WS and REST and strips it"
   const { rest } = await loadDocument();
   expect(window.location.hash).toBe("");
   expect(sessionStorage.getItem("viki.token")).toBe("fixture-current-launch");
-  expect(sockets[0]?.sent).toEqual([{ type: "auth", token: "fixture-current-launch", v: 2 }]);
+  expect(sockets[0]?.sent).toEqual([
+    { type: "auth", token: "fixture-current-launch", v: 2 },
+    { type: "terminal.list", request_id: expect.any(String) },
+  ]);
   await rest.sessions();
   expect(fetch).toHaveBeenCalledWith(
     "/api/sessions",
@@ -87,7 +90,10 @@ test("hash-only delivery to a reused document leaves its existing clients on the
   expect(sockets).toHaveLength(1);
   expect(window.location.hash).toBe("#token=fixture-current-launch");
   expect(sessionStorage.getItem("viki.token")).toBe("fixture-old-launch");
-  expect(sockets[0]?.sent).toEqual([{ type: "auth", token: "fixture-old-launch", v: 2 }]);
+  expect(sockets[0]?.sent).toEqual([
+    { type: "auth", token: "fixture-old-launch", v: 2 },
+    { type: "terminal.list", request_id: expect.any(String) },
+  ]);
   await rest.sessions();
   expect(fetch).toHaveBeenCalledWith(
     "/api/sessions",

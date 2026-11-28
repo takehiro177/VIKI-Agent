@@ -160,7 +160,8 @@ export const catalog = defineCatalog({
 
     "workspaces.setup.login":
       "If Claude Code asks you to sign in, choose Sign in in the chat, or run `claude auth login` in a terminal.",
-    "workspaces.setup.config_dir": "Unset CLAUDE_CONFIG_DIR and restart VIKI Agent.",
+    "workspaces.setup.config_dir":
+      "Set CLAUDE_CONFIG_DIR to an absolute folder path, or unset it, and restart VIKI Agent.",
     "workspaces.setup.missing":
       "Install Claude Code with Anthropic's installer, then restart VIKI Agent.",
     "workspaces.setup.unusable": "The configured path is a batch shim; point VIKI at claude.exe.",
@@ -171,7 +172,7 @@ export const catalog = defineCatalog({
     "providers.problem.not_found": "Claude Code was not found on this machine.",
     "providers.problem.batch_shim": "The configured path is a batch wrapper, not claude.exe.",
     "providers.problem.config_dir_override":
-      "CLAUDE_CONFIG_DIR is set; VIKI will not start sessions while it is.",
+      "CLAUDE_CONFIG_DIR isn't an absolute folder path; VIKI will not start sessions until it is.",
     "providers.problem.api_key_helper":
       "An apiKeyHelper is configured; the subscription login would not be used.",
     "providers.problem.billing_env_key":

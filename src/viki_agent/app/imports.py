@@ -40,6 +40,10 @@ _EXECUTABLE_NAMES = {"routines", "profiles", "hooks"}
 _MAX_EXECUTABLE_DEPTH = 50
 
 
+# Keys only this machine's own Settings pages set (`_normalised`).
+_LOCAL_ONLY = frozenset({"chat.other_sign_in", "chat.claude_accounts", "chat.claude_account_picks"})
+
+
 class ImportServiceError(RuntimeError):
     def __init__(self, code: str, message: str) -> None:
         self.code = code
@@ -144,6 +148,8 @@ def _normalised(key: str, value: object) -> object:
 
     Imports exclude resets and connection references, which name local sealed rows, and
     `chat.other_sign_in`, which decides what account sessions bill: only the Chat page sets it.
+    The Claude accounts and their picks name this machine's folders and decide which account
+    a chat bills too, so they are excluded as well.
     """
     try:
         normalised = _validate_change(key, value)
@@ -151,7 +157,7 @@ def _normalised(key: str, value: object) -> object:
         raise _Invalid from None
     if (
         normalised is None
-        or key == "chat.other_sign_in"
+        or key in _LOCAL_ONLY
         or (
             key == "chat.default_model"
             and isinstance(normalised, str)

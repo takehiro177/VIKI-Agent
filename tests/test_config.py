@@ -13,7 +13,7 @@ from typing import cast
 
 import pytest
 
-from viki_agent import compiled, config
+from viki_agent import compiled, config, winproc
 
 _SHIPPED_MANAGED_DIRS = config._MANAGED_DIRS
 # Only stops the test if the fix regresses and the read blocks on the FIFO again; a fixed read
@@ -91,15 +91,39 @@ def test_repo_is_the_compiled_install_dir() -> None:
 
 
 def test_load_never_refuses_a_launch_and_records_what_is_wrong(tmp_path: Path) -> None:
-    """The app opens without a vault, without a CLI and with CLAUDE_CONFIG_DIR set.
+    """The app opens without a vault, without a CLI and with an unusable CLAUDE_CONFIG_DIR.
     Each of those used to be a ConfigError that returned 2 with a message box and no window."""
-    env = _env(tmp_path, CLAUDE_CONFIG_DIR=str(tmp_path))
+    env = _env(tmp_path, CLAUDE_CONFIG_DIR="relative-home")
     env["VIKI_VAULT"] = str(tmp_path / "no-such-folder")
 
     cfg = config.load(env)
 
-    assert cfg.claude_config_dir_set is True
+    assert (cfg.claude_config_dir_set, cfg.claude_config_dir_invalid) == (True, True)
+    assert cfg.claude_home == Path.home() / ".claude"
     assert (cfg.vault, cfg.vault_problem) == (None, "not_found")
+
+
+def test_claude_config_dir_names_the_claude_home_when_it_is_an_absolute_folder(
+    tmp_path: Path,
+) -> None:
+    """Two subscriptions side by side keep one home each; the app runs on the one it is given.
+    A folder that does not exist yet is accepted, since Claude Code creates it at sign-in."""
+    (tmp_path / "claude-work").mkdir()
+    env = _env(tmp_path)
+    for home in (tmp_path / "claude-work", tmp_path / "not-yet"):
+        cfg = config.load({**env, "CLAUDE_CONFIG_DIR": str(home)})
+        assert cfg.claude_home == home
+        assert (cfg.claude_config_dir_set, cfg.claude_config_dir_invalid) == (True, False)
+
+
+def test_claude_config_dir_naming_a_file_is_unusable(tmp_path: Path) -> None:
+    file_path = tmp_path / "home-file"
+    file_path.write_text("x", encoding="utf-8")
+
+    cfg = config.load(_env(tmp_path, CLAUDE_CONFIG_DIR=str(file_path)))
+
+    assert cfg.claude_config_dir_invalid is True
+    assert cfg.claude_home == Path.home() / ".claude"
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="batch shims are a Windows refusal")
@@ -293,6 +317,11 @@ def test_data_dir_is_refused_inside_every_protected_location(
         with pytest.raises(config.ConfigError, match="inside"):
             config.data_dir({**env, "VIKI_DATA_DIR": str(inside)})
     assert config.data_dir(env) == _data_dir(tmp_path)
+    # A Claude home CLAUDE_CONFIG_DIR names is guarded too, and ~/.claude still is.
+    work = {**env, "CLAUDE_CONFIG_DIR": str(tmp_path / "claude-work")}
+    for inside in (tmp_path / "claude-work" / "viki", tmp_path / "home" / ".claude" / "viki"):
+        with pytest.raises(config.ConfigError, match="inside"):
+            config.data_dir({**work, "VIKI_DATA_DIR": str(inside)})
 
 
 def test_the_default_data_dir_follows_each_os_convention() -> None:
@@ -749,3 +778,13 @@ def test_billing_preflight_skips_a_case_variant_spelling_of_credentials(tmp_path
     found = config.billing_problems(cfg, env={"ANTHROPIC_CONFIG_DIR": str(anthropic)})
 
     assert found == []
+
+
+def test_a_spawned_claude_inherits_claude_config_dir(tmp_path: Path) -> None:
+    """With one app-wide Claude home, every chat runs on it because claude inherits the variable;
+    the leak scrub drops CLAUDE_CODE_* markers but never the home itself."""
+    home = str(tmp_path / "claude-work")
+    env = winproc.child_env("viki-agent", {"CLAUDE_CONFIG_DIR": home, "CLAUDE_CODE_X": "1"})
+
+    assert env["CLAUDE_CONFIG_DIR"] == home
+    assert "CLAUDE_CODE_X" not in env

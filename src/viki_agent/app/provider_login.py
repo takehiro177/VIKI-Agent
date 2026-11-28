@@ -11,6 +11,12 @@ On macOS Terminal's own environment applies instead. Refusals come first, in a f
 none starts anything; the start then runs in a shielded task of its own, so a client that leaves
 does not cancel it midway. Every answer carries `Cache-Control: no-store` and a fixed message,
 and the request body is not read.
+
+The one query a sign-in takes is `account=<id>`, one of the extra Claude accounts
+(`accounts.ClaudeAccounts`) or "default": an extra account's console gets that account's folder
+as `CLAUDE_CONFIG_DIR` (on macOS the `.command` file exports it), so the CLI signs in there; no
+argv element changes. The accounts themselves are listed, with no path, in
+`/api/v2/capabilities` (`provider.claude.accounts`).
 """
 
 from __future__ import annotations
@@ -31,6 +37,7 @@ from starlette.responses import Response
 from starlette.routing import Route
 
 from viki_agent import config, winproc
+from viki_agent.accounts import DEFAULT, ClaudeAccounts
 from viki_agent.api_json import failure, json_response
 from viki_agent.drivers.claude import control
 
@@ -43,6 +50,7 @@ _REFUSALS = {
     "unauthorized": (401, "Can't authenticate. Open VIKI Agent again."),
     "forbidden_origin": (403, "This window can't do that."),
     "invalid_query": (400, "Check what was sent."),
+    "unknown_account": (400, "This Claude account is no longer set up. Check Settings › Chat."),
     "unsupported_platform": (409, "Signing in from VIKI Agent works on Windows, macOS and Linux."),
     "provider_unavailable": (409, "VIKI Agent can't start Claude Code right now."),
     "overloaded": (429, "Busy right now. Wait a moment, then try again."),
@@ -61,12 +69,25 @@ def provider_login_routes(
     authorized: Callable[[Request], bool],
     origins: frozenset[str],
     workers: set[asyncio.Task[Any]],
+    accounts: ClaudeAccounts | None = None,
 ) -> list[Route]:
     """`cli` answers the executable the console may start, or None while readiness says no
-    claude may start."""
+    claude may start. Without `accounts` a sign-in takes no query."""
     capacity = anyio.CapacityLimiter(MAX_LOGIN_REQUESTS)
 
-    async def open_sign_in(exe: Path) -> Response:
+    def account_home(request: Request) -> Path | None | str:
+        """The extra account's home a sign-in targets, None for the default, or the refusal."""
+        pairs = request.query_params.multi_items()
+        if not pairs:
+            return None
+        if accounts is None or len(pairs) != 1 or pairs[0][0] != "account":
+            return "invalid_query"
+        home = accounts.home_for(pairs[0][1])
+        if home is None:
+            return "unknown_account"
+        return None if pairs[0][1] == DEFAULT else home
+
+    async def open_sign_in(exe: Path, home: Path | None) -> Response:
         # Not child_env: its SDK markers are for SDK sessions only. Only the SDK's copy is
         # pinned against auto-update; the user's own install keeps its own setting.
         env = winproc.scrub_env(os.environ)
@@ -79,6 +100,7 @@ def provider_login_routes(
             control.login_argv((str(exe.absolute()),)),
             cwd=Path.home(),
             env=env,
+            **({} if home is None else {"exports": {"CLAUDE_CONFIG_DIR": str(home)}}),
         )
         try:
             await run_sync(start)
@@ -91,8 +113,9 @@ def provider_login_routes(
             return _refusal("forbidden_origin")
         if not LOGIN_SUPPORTED:
             return _refusal("unsupported_platform")
-        if request.scope.get("query_string"):
-            return _refusal("invalid_query")
+        home = account_home(request)
+        if isinstance(home, str):
+            return _refusal(home)
         exe = cli()
         if exe is None:
             return _refusal("provider_unavailable")
@@ -101,7 +124,7 @@ def provider_login_routes(
             capacity.acquire_on_behalf_of_nowait(permit)
         except anyio.WouldBlock:
             return _refusal("overloaded")
-        worker = asyncio.create_task(open_sign_in(exe))
+        worker = asyncio.create_task(open_sign_in(exe, home))
         workers.add(worker)
 
         def done(task: asyncio.Task[Response]) -> None:

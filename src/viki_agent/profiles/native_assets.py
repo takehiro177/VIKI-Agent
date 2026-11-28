@@ -788,14 +788,15 @@ class NativeAssetInspector:
             budget.reason("oversized", omitted=0)
 
 
-def claude_user_root(claude_home: Path, *, config_dir_set: bool) -> CanonicalRoot | None:
-    """The read-only `claude:user` source's root: the CLI's home `.claude` folder.
+def claude_user_root(claude_home: Path, *, config_dir_invalid: bool) -> CanonicalRoot | None:
+    """The read-only `claude:user` source's root: the Claude home the CLI reads, `~/.claude` or
+    the folder `CLAUDE_CONFIG_DIR` names.
 
-    None when `CLAUDE_CONFIG_DIR` is set, since the CLI then reads another folder instead. The
+    None while `CLAUDE_CONFIG_DIR` is unusable, since no session can start then. The
     deny set passed to `canonical_root` is empty on purpose: that set exists to guard this
     folder against being chosen as a writable root, and the inspector here only ever reads it.
     """
-    if config_dir_set:
+    if config_dir_invalid:
         return None
     try:
         return canonical_root(str(claude_home), deny=())

@@ -87,7 +87,7 @@ def test_open_terminal_opens_a_macos_command_file(
     script = tmp_path / "terminal.command"
     scripts: list[tuple[object, object]] = []
 
-    def command_file(argv: object, cwd: object) -> Path:
+    def command_file(argv: object, cwd: object, exports: object = None) -> Path:
         scripts.append((argv, cwd))
         return script
 
@@ -122,7 +122,7 @@ def test_a_macos_launcher_failure_removes_its_private_script(
     monkeypatch.setattr(winproc, "sys", SimpleNamespace(platform="darwin"))
     script = tmp_path / "terminal.command"
     script.write_text("#!/bin/sh\n", encoding="utf-8")
-    monkeypatch.setattr(winproc, "_command_file", lambda _argv, _cwd: script)
+    monkeypatch.setattr(winproc, "_command_file", lambda _argv, _cwd, exports=None: script)
 
     def fail(*_args: object, **_kwargs: object) -> None:
         raise OSError("launcher failed")

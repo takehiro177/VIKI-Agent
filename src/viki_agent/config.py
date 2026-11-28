@@ -109,9 +109,14 @@ CliSource = Literal["override", "bundled", "installed", ""]
 
 @dataclass(frozen=True)
 class Config:
-    """Launch facts. A missing vault, a missing CLI and CLAUDE_CONFIG_DIR are recorded here
-    rather than raised: the shell opens and reports them, and exactly one predicate —
-    `diagnostics.Readiness.may_spawn()` — decides whether claude.exe may be started."""
+    """Launch facts. A missing vault, a missing CLI and an unusable CLAUDE_CONFIG_DIR are
+    recorded here rather than raised: the shell opens and reports them, and exactly one
+    predicate — `diagnostics.Readiness.may_spawn()` — decides whether claude.exe may be started.
+
+    `claude_home` is the Claude Code home the CLI reads: CLAUDE_CONFIG_DIR when it names an
+    absolute path that is not a file, else `~/.claude`. `claude_config_dir_set` records that the
+    variable is set at all (the capture scripts refuse it); `claude_config_dir_invalid` that it
+    is set to a relative path or a file, which refuses every spawn."""
 
     vault: Path | None  # load(): the validated VIKI_VAULT override, else None. The launcher
     # replaces it with the active workspace's working directory before create_app runs.
@@ -122,6 +127,7 @@ class Config:
     cli_problem: ProviderProblem | None = None  # "not_found" | "batch_shim"
     vault_problem: str | None = None  # the canonical_root code that refused VIKI_VAULT
     claude_config_dir_set: bool = False
+    claude_config_dir_invalid: bool = False
     browser_kind: str = ""  # "edge" | "chrome" | "chromium" | "override" | "" (none found)
     cli_source: CliSource = ""  # "override" | "bundled" | "installed" | "" (not found)
 
@@ -182,7 +188,8 @@ def data_dir(env: Mapping[str, str]) -> Path:
 def admit_data_dir(own: Path, env: Mapping[str, str]) -> Path:
     """Admit a chosen state path before either ordinary or fallback logging can write there."""
     home = Path.home()
-    guards = (home / ".claude", home / ".codex", vault_path(env))
+    configured, invalid = _claude_home(env)
+    guards = (home / ".claude", None if invalid else configured, home / ".codex", vault_path(env))
     for protected in guards:
         if protected is None:
             continue
@@ -207,8 +214,8 @@ def load(env: Mapping[str, str] | None = None) -> Config:
     """Resolve paths from the environment. Overrides: VIKI_VAULT, VIKI_CLAUDE_CLI, VIKI_EDGE,
     VIKI_DATA_DIR.
 
-    A missing vault, a missing or unusable CLI and a set CLAUDE_CONFIG_DIR are recorded, never
-    raised: the app opens without any of them and says so in the shell. The one
+    A missing vault, a missing or unusable CLI and an unusable CLAUDE_CONFIG_DIR are recorded,
+    never raised: the app opens without any of them and says so in the shell. The one
     refusal left is a data directory inside a protected location, which decides where this
     process may write at all. The launcher's own call to data_dir() makes that check before
     the log file exists; load() repeats the same check, by which point logging is already
@@ -224,18 +231,36 @@ def load(env: Mapping[str, str] | None = None) -> Config:
     vault, vault_problem = _vault_override(env, own)
     cli, cli_problem, cli_source = _cli(env)
     edge, browser_kind = _browser_for(sys.platform, env)
+    claude_home, config_dir_invalid = _claude_home(env)
     return Config(
         vault=vault,
-        claude_home=Path.home() / ".claude",
+        claude_home=claude_home,
         cli=cli,
         edge=edge,
         data_dir=own,
         cli_problem=cli_problem,
         vault_problem=vault_problem,
         claude_config_dir_set=bool(env.get("CLAUDE_CONFIG_DIR")),
+        claude_config_dir_invalid=config_dir_invalid,
         browser_kind=browser_kind,
         cli_source=cli_source,
     )
+
+
+def _claude_home(env: Mapping[str, str]) -> tuple[Path, bool]:
+    """(the Claude Code home, whether CLAUDE_CONFIG_DIR is set but unusable).
+
+    A set variable is the home when it is an absolute path that is not an existing file; Claude
+    Code creates a missing folder at sign-in. A relative path would depend on the folder each
+    process starts in, so it is refused rather than guessed, as is a file."""
+    value = env.get("CLAUDE_CONFIG_DIR")
+    default = Path.home() / ".claude"
+    if not value:
+        return default, False
+    path = Path(value)
+    if not path.is_absolute() or (path.exists() and not path.is_dir()):
+        return default, True
+    return path, False
 
 
 def _browser_for(platform: str, env: Mapping[str, str]) -> tuple[Path | None, str]:

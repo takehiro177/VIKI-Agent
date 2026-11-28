@@ -61,6 +61,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from viki_agent import events, protection, rails, winproc
+from viki_agent.accounts import ClaudeAccounts
 from viki_agent.api_json import unique_object
 from viki_agent.app import folder_dialog
 from viki_agent.app.agent_api import agent_routes
@@ -102,6 +103,8 @@ from viki_agent.code.previews_api import preview_routes
 from viki_agent.code.roots_api import root_routes
 from viki_agent.code.session_roots import RootError, SessionRoots
 from viki_agent.code.terminal_launch import terminal_launch_routes
+from viki_agent.code.terminal_socket import TerminalSocket
+from viki_agent.code.terminals import TerminalService
 from viki_agent.code.worktrees import SWEEP_INTERVAL_S, WorktreeService, worktree_area
 from viki_agent.config import Config
 from viki_agent.conversations.approval_api import approval_routes
@@ -161,7 +164,7 @@ from viki_agent.decision_loop.store import DecisionLoopStore
 from viki_agent.decision_loop.vault_look import VaultLookReader
 from viki_agent.domain import Capabilities, StorageReadiness, Workspace
 from viki_agent.drivers.base import StartError, StartFacts
-from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES
+from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES, Launch
 from viki_agent.events import OtherSession, SessionStarted, VaultSessions
 from viki_agent.llm.api import connection_routes
 from viki_agent.llm.connections import Connections
@@ -789,6 +792,7 @@ def create_app(
     decision_clock: Clock | None = None,
     window_host: WindowHost | None = None,
     update_check_s: tuple[float, float] = (UPDATE_FIRST_S, UPDATE_EVERY_S),
+    accounts: ClaudeAccounts | None = None,
 ) -> Starlette:
     """The app. The services for settings, workspaces and bootstrap, readiness, checks,
     diagnostics and data are optional and keyword-only, and each registers its route list only
@@ -803,7 +807,10 @@ def create_app(
     scheduler waits on. The agent surface and the window's Apply routes register together with
     `agent_cli` and `settings` (ADR-086); every ordinary chat's spawn then carries a grant into
     that surface (`manager.bind_agent_cli`). With `window_host` and `settings`, the lifespan
-    runs `run_update_checks` on `update_check_s` (first, every) seconds."""
+    runs `run_update_checks` on `update_check_s` (first, every) seconds. With `accounts`, every
+    spawn runs on the Claude account `accounts.ClaudeAccounts` resolves
+    (`manager.bind_accounts`), a new chat's prefs route takes its account, a sign-in can name
+    one, and the capabilities list them."""
     if config.vault is None:
         # The launcher replaces `vault` with the active workspace's working directory before it
         # gets here, and every scope, transcript folder and rails read is derived from it. No
@@ -867,6 +874,7 @@ def create_app(
     session_roots: SessionRoots | None = None
     worktree_service: WorktreeService | None = None
     check_runner: CheckRunner | None = None
+    terminals: TerminalService | None = None
     preview_windows: PreviewWindows | None = None
     previews: PreviewService | None = None
     lifecycle: VaultLifecycleService | None = None
@@ -1023,10 +1031,14 @@ def create_app(
             storage_readiness(manager.app_state.store, config.data_dir),
             root_available=available,
         )
-        if window_host is None:
-            return caps
-        # The desktop app checks for updates, so only a hosted window offers the check.
-        return dataclasses.replace(caps, features={**caps.features, "updates": True})
+        if window_host is not None:
+            # The desktop app checks for updates, so only a hosted window offers the check.
+            caps = dataclasses.replace(caps, features={**caps.features, "updates": True})
+        if accounts is not None:
+            # The accounts chats can run on, with no path: one stat per account folder.
+            claude = dataclasses.replace(caps.provider["claude"], accounts=tuple(accounts.views()))
+            caps = dataclasses.replace(caps, provider={**caps.provider, "claude": claude})
+        return caps
 
     if settings is not None and workspaces is not None and readiness is not None:
         assert model_connections is not None
@@ -1434,13 +1446,44 @@ def create_app(
 
         manager.bind_mcp(resolve_profile_mcp)
 
+    # Registers with the manager: every spawn asks which Claude account it runs on. A resume or a
+    # fork runs on the home holding its (source) transcript; a new chat on its chosen account,
+    # its Bot's pick, its folder's pick or the default, refusing an account that is gone.
+    if accounts is not None:
+        claude_accounts = accounts
+        active_workspace_id = (
+            None if workspaces is None else workspaces.resolve_active().workspace.workspace_id
+        )
+
+        def account_home(session_id: str, launch: Launch, account: str | None) -> Path:
+            source = launch.fork_of or (session_id if launch.resume else None)
+            if source is not None:
+                return catalog.transcript_home(source) or claude_accounts.default_home
+            bot_id = None if profile_launch is None else profile_launch.session_bot(session_id)
+            root = manager.app_state.store.get_session_root(session_id)
+            workspace_id = active_workspace_id if root is None else root["workspace_id"]
+            return claude_accounts.for_new(account, bot_id, workspace_id)
+
+        async def resolve_account(
+            session_id: str, launch: Launch, account: str | None
+        ) -> str | None:
+            try:
+                home = await asyncio.to_thread(account_home, session_id, launch, account)
+            except ProfileError, ProtectionError, OSError:
+                raise StartError("internal", "Profile storage is unavailable.") from None
+            # The default home leaves the spawn's environment as it is.
+            return None if home == claude_accounts.default_home else str(home)
+
+        manager.bind_accounts(claude_accounts.extra_homes, resolve_account)
+
     # Registers with `workspaces`: the read-only native inspector. Its `claude:user` root is
-    # resolved once, before serving, and is None when CLAUDE_CONFIG_DIR sends the CLI elsewhere.
+    # resolved once, before serving, from the Claude home the CLI reads (CLAUDE_CONFIG_DIR when
+    # set), and is None while that variable is unusable.
     native_inspector: NativeAssetInspector | None = None
     native_home = None
     if workspaces is not None:
         native_home = claude_user_root(
-            config.claude_home, config_dir_set=config.claude_config_dir_set
+            config.claude_home, config_dir_invalid=config.claude_config_dir_invalid
         )
         native_inspector = NativeAssetInspector(workspaces, claude_home=native_home)
 
@@ -1725,6 +1768,7 @@ def create_app(
 
         enqueue(hub.snapshot())
         unsub_vault = hub.subscribe(enqueue)
+        terminal_socket = TerminalSocket(terminals, enqueue) if terminals is not None else None
 
         def receipt(
             msg: dict[str, Any], status: str, reason: str = "", target: SessionActor | None = None
@@ -2114,6 +2158,8 @@ def create_app(
                 except ValueError, RecursionError:
                     _log_dropped(None)
                     continue
+                if terminal_socket is not None and terminal_socket.handle(raw):
+                    continue
                 parsed = _validate(raw)
                 if parsed is None or parsed[0] == "auth":
                     _log_dropped(raw)
@@ -2169,6 +2215,8 @@ def create_app(
             closed = True
             space_available.set()
             unsub_vault()
+            if terminal_socket is not None:
+                terminal_socket.close()
             for unsub in subs.values():
                 unsub()
             writer_task.cancel()
@@ -2371,6 +2419,8 @@ def create_app(
                     await asyncio.gather(*window_workers, return_exceptions=True)
                 await voice.close()
                 await pack.close()
+                if terminals is not None:
+                    await terminals.shutdown()
                 if check_runner is not None:
                     await check_runner.close()
                 if previews is not None:
@@ -2566,6 +2616,8 @@ def create_app(
             authorized=authorized,
             origins=origins,
             workers=profile_workers,
+            accounts=accounts,
+            choose_account=manager.choose_account,
         )
     )
     # Registers with `workspaces`: the native agent and skill sources and their catalogs.
@@ -2797,6 +2849,9 @@ def create_app(
         )
         catalog.bind_roots(session_roots)
         check_runner = CheckRunner(manager.app_state.store, workspaces, code_git, session_roots)
+        terminals = TerminalService(
+            manager.app_state.store, workspaces, session_roots, app_version=app_version
+        )
         # Decision starts saved checks through the routes' own runner, so the root gate and the
         # run limit are the Checks tab's.
         check_host = SavedCheckHost(manager.app_state.store, workspaces, code_git, check_runner)
@@ -2847,6 +2902,7 @@ def create_app(
                     or previews.in_worktree(worktree_id)
                     or worktree_id in pending_terminal_launches
                     or manager.code_copy_in_use(worktree_id)
+                    or terminals.in_worktree(worktree_id)
                 ),
                 enabled=lambda: (
                     settings is not None and settings.flag("workbench.worktree_cleanup") is True
@@ -3185,6 +3241,7 @@ def create_app(
                 authorized=authorized,
                 origins=origins,
                 workers=diagnostics_workers,
+                accounts=accounts,
             )
         )
     if data is not None:

@@ -19,6 +19,7 @@ import type { Rest } from "./api";
 import type { AgentChangesApi } from "./clients/app/agentChangesApi";
 import type { ProviderLoginApi } from "./clients/app/providerLoginApi";
 import {
+  type ClaudeAccountView,
   type CreateVaultResult,
   type SettingsView as SettingsDocument,
   type ShellApi,
@@ -124,6 +125,7 @@ import { withExcerpt } from "./components/Composer/ExcerptChips";
 import { McpServersButton } from "./components/Composer/McpServers";
 import { MediaComposer, type MediaComposerProps } from "./components/Composer/MediaComposer";
 import { useModelChoice } from "./components/Composer/modelChoice";
+import { NewChatAccount } from "./components/Composer/NewChatAccount";
 import { type PrestartChip, usePrestartChip } from "./components/Composer/prestartChip";
 import { ContextMeter } from "./components/Context/ContextMeter";
 import { ContextView } from "./components/Context/ContextView";
@@ -226,12 +228,14 @@ import {
   applyAppearance,
   usePrefersLight,
 } from "./components/Settings/appearance";
+import { accountPicking, extraAccounts } from "./components/Settings/claudeAccounts";
 import { DiagnosticsPage } from "./components/Settings/DiagnosticsPage";
 import { PersonaPage } from "./components/Settings/PersonaPage";
 import { PolicyPanel } from "./components/Settings/PolicyPanel";
 import { ProvidersPage } from "./components/Settings/ProvidersPage";
 import { ReviewPanel } from "./components/Settings/ReviewPanel";
 import { SettingsView } from "./components/Settings/SettingsView";
+import { tickable } from "./components/Settings/WorkspaceList";
 import { WorkspacesPage } from "./components/Settings/WorkspacesPage";
 import { AgentChanges } from "./components/Shell/AgentChanges";
 import { ChatOnlyBanner } from "./components/Shell/ChatOnlyBanner";
@@ -248,6 +252,8 @@ import { GitChip } from "./components/StatusBar/GitChip";
 import { notReadyNotice } from "./components/StatusBar/notReady";
 import { PlanLimitMeter } from "./components/StatusBar/PlanLimitMeter";
 import { StatusBar } from "./components/StatusBar/StatusBar";
+import { TerminalScreens } from "./components/Terminals/TerminalScreens";
+import { folderCaption, TerminalsView } from "./components/Terminals/TerminalsView";
 import { type LiveSessionSummary, SessionLimitToast } from "./components/Toast/SessionLimitToast";
 import { AppMenu } from "./components/TopBar/AppMenu";
 import { HelpMenu } from "./components/TopBar/HelpMenu";
@@ -361,6 +367,10 @@ import { codeFolderOf, folderLabel, noteRoot, refreshRoots, useRoots } from "./s
 import { createShellStore, vaultSurfaces } from "./state/shell";
 import type { SkillProposalsApi } from "./state/skillProposalsApi";
 import { chatDigest } from "./state/sources";
+import { useTerminalNotices } from "./state/terminalNotices";
+import type { TerminalRow } from "./state/terminalProtocol";
+import type { TerminalStreams } from "./state/terminalStreams";
+import type { Terminals, TerminalsSnapshot } from "./state/terminals";
 import { unsavedWork } from "./state/unload";
 import { hasUnsavedWork, useHasUnsavedWork } from "./state/unsavedWork";
 import { LAYOUT_SETTING, usePanes } from "./state/usePanes";
@@ -441,6 +451,15 @@ const DATA_PANELS = ["locations", "export", "import", "reset"];
 /** What App reads in place of the routines store when it has no routines client. */
 const NO_ROUTINES: RoutinesSnapshot = { status: "idle", items: [], scheduler: null, error: null };
 const noRoutinesStore = { subscribe: () => () => {}, getSnapshot: () => NO_ROUTINES };
+
+/** What App reads in place of the terminals client when it has none. */
+const NO_TERMINALS: TerminalsSnapshot = {
+  ready: false,
+  supported: false,
+  windowsBuild: null,
+  rows: [],
+};
+const noTerminalsStore = { subscribe: () => () => {}, getSnapshot: () => NO_TERMINALS };
 
 /** The remembered navigation, field by field. A stored `recovery` or `onboarding` reads as the
  * chat: recovery is decided by this launch's capabilities and never by a previous tab, and the
@@ -587,6 +606,13 @@ export interface AppProps {
   /** Routines: the live tab, its view and the rail section. Without it the rail keeps the
    * `/api/rails` rows the frozen suites render. */
   routinesApi?: RoutinesApi;
+  /** The window's terminals (its own shell, or a listed CLI agent, in a trusted code folder):
+   * the live list behind the Terminals rail destination and its view. Without both this and
+   * `terminalStreams` the destination never lists and the view never renders. */
+  terminals?: Terminals;
+  /** Terminals' output streaming and its input/resize, over the same socket `terminals`
+   * subscribes on. */
+  terminalStreams?: TerminalStreams;
   /** The Code view over code folders: the tab, the view and quoting a line into the draft.
    * Without it the Code tab is inert. */
   codeApi?: CodeApi;
@@ -1284,6 +1310,7 @@ function SessionMediaComposer({
   actions,
   prestarts,
   destinationLabel,
+  accounts,
   ...props
 }: Omit<MediaComposerProps, "destinationLabel"> & {
   destinationLabel: (connections: readonly ConnectionLabel[]) => string;
@@ -1297,6 +1324,8 @@ function SessionMediaComposer({
   refreshKey: unknown;
   actions: Viki["actions"];
   prestarts: RefObject<Map<string, PrestartChip>>;
+  /** The extra Claude accounts this launch runs; a new chat offers them only when there is one. */
+  accounts: readonly ClaudeAccountView[];
 }): ReactElement {
   const info = sessionView?.info ?? null;
   const connections = useConnectionLabels(Boolean(info?.model.startsWith("viki-llm/")), refreshKey);
@@ -1331,9 +1360,28 @@ function SessionMediaComposer({
   const chip = info ?? prestart.chip;
   const modelReviewRequired = sessionView?.openRefused === "model_review_required";
   const profile = binding !== undefined && binding !== "unbound";
+  // Only a chat that has not started can choose: the server refuses an account for one that has.
+  const choosesAccount =
+    accounts.length > 0 &&
+    prefsApi !== undefined &&
+    sessionId === null &&
+    newChat &&
+    info === null &&
+    binding === "unbound";
   return (
     <MediaComposer
       {...props}
+      {...(choosesAccount
+        ? {
+            accountControl: (
+              <NewChatAccount
+                accounts={accounts}
+                value={prestart.account}
+                onChange={(value) => prestart.hold("account", value)}
+              />
+            ),
+          }
+        : {})}
       destinationLabel={destinationLabel(connections.labels)}
       {...(chip
         ? {
@@ -1392,6 +1440,8 @@ export function App({
   skillProposals,
   excerpts,
   routinesApi,
+  terminals,
+  terminalStreams,
   codeApi,
   rootsApi,
   reviewApi,
@@ -2061,6 +2111,7 @@ export function App({
           ...(profileApi ? (["agents"] as const) : []),
 
           ...(routinesApi ? (["routines"] as const) : []),
+          ...(terminals && terminalStreams ? (["terminals"] as const) : []),
           ...(codeApi ? (["code"] as const) : []),
           ...(contextApi ? (["context"] as const) : []),
           ...(capabilitiesAvailable ? (["capabilities"] as const) : []),
@@ -4332,6 +4383,71 @@ export function App({
     if (view !== "bots") setSeatRequest(null);
     if (view !== "agents") setProfileFocus(null);
   }, [view]);
+  // Terminals: `terminals`' own `terminal.list` subscription, and the one TerminalScreens per
+  // App (never disposed with the view), made once the first reply is in — that reply is also
+  // where `windowsBuild` comes from. Without the client this stays idle.
+  const terminalsSnapshot = useSnapshot(terminals ?? noTerminalsStore);
+  // The same 11-20 whole-number rule codeFontPx (further below) applies to the code preview.
+  const terminalFontPx =
+    typeof codeFontSize === "number" &&
+    Number.isInteger(codeFontSize) &&
+    codeFontSize >= 11 &&
+    codeFontSize <= 20
+      ? codeFontSize
+      : 13;
+  const terminalScreensRef = useRef<TerminalScreens | null>(null);
+  if (!terminalScreensRef.current && terminals && terminalStreams && terminalsSnapshot.ready) {
+    terminalScreensRef.current = new TerminalScreens(terminalStreams, {
+      fontSize: terminalFontPx,
+      ...(terminalsSnapshot.windowsBuild !== null
+        ? { windowsBuild: terminalsSnapshot.windowsBuild }
+        : {}),
+      openUrl: viki.actions.openUrl,
+    });
+  }
+  useEffect(() => {
+    terminalScreensRef.current?.setFontSize(terminalFontPx);
+  }, [terminalFontPx]);
+  // A row leaves the server's list only once that terminal is closed, here or in another window:
+  // dispose its screen, whose detach (`terminal.detach`) lets the server release it. A disconnect
+  // keeps the last list, and the screens exist only once the first list is in.
+  useEffect(() => {
+    terminalScreensRef.current?.retain(terminalsSnapshot.rows.map((row) => row.terminal_id));
+  }, [terminalsSnapshot.rows]);
+  // Which open terminal this window shows; window-local, unlike the view itself (restorable).
+  const [selectedTerminalId, setSelectedTerminalId] = useState<string | null>(null);
+  // This window's trusted, present, persistent code folders: the only ones a terminal can start
+  // or show in (P16's filter). TerminalLaunch does not re-check it.
+  const terminalFolders = (shellSnapshot.workspaces?.workspaces ?? []).filter(tickable);
+  /** A notice's `{where}` placeholder: the caption the terminal's own tab shows. */
+  function terminalWhere(row: TerminalRow): string {
+    return folderCaption(row, terminalFolders, roots.worktrees);
+  }
+  const terminalNotices = useTerminalNotices({
+    snapshot: terminalsSnapshot,
+    enabled: routineControls.notificationsEnabled,
+    quietStart: routineControls.quietStart,
+    quietEnd: routineControls.quietEnd,
+    notifier,
+    onScreen: (id) =>
+      view === "terminals" &&
+      selectedTerminalId === id &&
+      document.visibilityState === "visible" &&
+      document.hasFocus(),
+    where: terminalWhere,
+    onOpen: (id) => {
+      if (navigate({ view: "terminals" })) setSelectedTerminalId(id);
+    },
+  });
+  // Whatever terminal this window is now showing is read, however its selection got there (a tab
+  // click or a notice's onOpen above).
+  useEffect(() => {
+    if (view === "terminals" && selectedTerminalId !== null)
+      terminalNotices.seen(selectedTerminalId);
+  }, [view, selectedTerminalId, terminalNotices.seen]);
+  const terminalsAttention = terminalsSnapshot.rows.filter(
+    (row) => row.activity === "waiting",
+  ).length;
   // The selected chat's own code folder (codeFolderOf), the one folder its git chip reports on and
   // its file rows open in; null without a code client or outside the chat view's selected chat.
   const chatCodeFolder =
@@ -6231,6 +6347,7 @@ export function App({
         title={view === "bots" ? t("bots.config") : "Profiles"}
         api={profileApi}
         botSettings={view === "bots"}
+        accountPicking={accountPicking(shellStore, shellSnapshot)}
         defaultModel={
           typeof shellSnapshot.settings?.effective["chat.default_model"] === "string"
             ? shellSnapshot.settings.effective["chat.default_model"]
@@ -6920,6 +7037,20 @@ export function App({
           {...(workbenchPreviews ? { previews: workbenchPreviews } : {})}
         />
       );
+    if (view === "terminals" && terminals && terminalStreams)
+      return terminalScreensRef.current ? (
+        <TerminalsView
+          terminals={terminals}
+          screens={terminalScreensRef.current}
+          folders={terminalFolders}
+          selectedId={selectedTerminalId}
+          onSelect={setSelectedTerminalId}
+          unread={terminalNotices.unread}
+          renderBack={renderBack}
+          onBack={goBack}
+          onOpenUrl={viki.actions.openUrl}
+        />
+      ) : null;
     if (view === "vault" && vaultApi) {
       const active = shellSnapshot.workspaces;
       return active && !active.chat_only && !codeActive ? (
@@ -7047,6 +7178,7 @@ export function App({
           // Stale once `nav` has moved past the navigation that set it — see limitFocusNav.
           focusKey={nav === limitFocusNav.current ? limitFocusKey : null}
           onFocusKeyUsed={() => setLimitFocusKey(null)}
+          signIn={signIn}
         >
           {settingsPage()}
         </SettingsView>
@@ -7662,6 +7794,12 @@ export function App({
               ...(profileApi && !botsInRail ? ["agents" as const] : []),
 
               ...(routinesApi ? ["routines" as const] : []),
+              ...(terminals &&
+              terminalStreams &&
+              terminalsSnapshot.ready &&
+              terminalsSnapshot.supported
+                ? ["terminals" as const]
+                : []),
             ] satisfies RailDestination[],
             ...(botsInRail && !botsAvailable
               ? { waiting: ["bots" as const, "kanban" as const, "bot_threads" as const] }
@@ -7683,6 +7821,7 @@ export function App({
               ...(sessionsBlocked && view === "chat" ? { describedBy: "readiness-reason" } : {}),
             },
             routinesAttention: attentionCount(routinesSnapshot.items, appSnapshot.sessions),
+            terminalsAttention,
             workspace: {
               label: shellSnapshot.capabilities?.workspace.active?.name ?? "Workspace",
               ...(shellSnapshot.capabilities?.workspace.active
@@ -8595,6 +8734,7 @@ export function App({
           refreshKey={shellSnapshot.settings?.revision ?? null}
           actions={viki.actions}
           prestarts={prestarts}
+          accounts={extraAccounts(shellSnapshot.capabilities)}
           api={assets}
           focused={captureFocused}
           dictationAllowed={!archivingNow.current.has(editorKey) && !launcherPanelOpen}
