@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { tf } from "../../i18n/t";
 import { isMac } from "../../platform";
 import { Icon, type IconName } from "../Icon/Icon";
 import "./LeftRail.css";
@@ -13,6 +14,7 @@ export type RailDestination =
   | "vault"
   | "agents"
   | "routines"
+  | "terminals"
   | "code"
   | "decision";
 
@@ -26,6 +28,7 @@ const DESTINATIONS: Record<RailDestination, { label: string; icon: IconName }> =
   vault: { label: "Vault", icon: "folder" },
   agents: { label: "Agents", icon: "agents" },
   routines: { label: "Routines", icon: "routines" },
+  terminals: { label: "Terminals", icon: "terminal" },
   code: { label: "Code", icon: "code" },
   decision: { label: "Decision", icon: "decision" },
 };
@@ -41,6 +44,7 @@ export interface LeftRailProps {
   waiting?: readonly RailDestination[];
   currentView?: string;
   routinesAttention?: number;
+  terminalsAttention?: number;
   workspace?: { label: string; detail?: string };
   onWorkspace?: (modalOrigin?: HTMLElement) => void;
   /** The existing session list and its controls. */
@@ -57,6 +61,7 @@ export function LeftRail({
   waiting = [],
   currentView,
   routinesAttention = 0,
+  terminalsAttention = 0,
   workspace,
   onWorkspace,
   children,
@@ -84,34 +89,45 @@ export function LeftRail({
             </button>
           ) : null}
           {onNavigate
-            ? destinations.map((destination) => (
-                <button
-                  type="button"
-                  key={destination}
-                  className="rail-nav-button"
-                  disabled={waiting.includes(destination)}
-                  aria-label={
-                    destination === "routines" && routinesAttention > 0
-                      ? `Routines, ${routinesAttention} need you`
-                      : undefined
-                  }
-                  aria-current={currentView === destination ? "page" : undefined}
-                  onClick={(event) =>
-                    onNavigate(
-                      destination,
-                      event.currentTarget.closest<HTMLElement>('[aria-modal="true"]') ?? undefined,
-                    )
-                  }
-                >
-                  <Icon name={DESTINATIONS[destination].icon} />
-                  <span>{DESTINATIONS[destination].label}</span>
-                  {destination === "routines" && routinesAttention > 0 ? (
-                    <span className="decisions-count rail-count" aria-hidden="true">
-                      {routinesAttention}
-                    </span>
-                  ) : null}
-                </button>
-              ))
+            ? destinations.map((destination) => {
+                const attention =
+                  destination === "routines"
+                    ? routinesAttention
+                    : destination === "terminals"
+                      ? terminalsAttention
+                      : 0;
+                return (
+                  <button
+                    type="button"
+                    key={destination}
+                    className="rail-nav-button"
+                    disabled={waiting.includes(destination)}
+                    aria-label={
+                      attention <= 0
+                        ? undefined
+                        : destination === "routines"
+                          ? `Routines, ${attention} need you`
+                          : tf("terminals.rail_attention", { count: attention })
+                    }
+                    aria-current={currentView === destination ? "page" : undefined}
+                    onClick={(event) =>
+                      onNavigate(
+                        destination,
+                        event.currentTarget.closest<HTMLElement>('[aria-modal="true"]') ??
+                          undefined,
+                      )
+                    }
+                  >
+                    <Icon name={DESTINATIONS[destination].icon} />
+                    <span>{DESTINATIONS[destination].label}</span>
+                    {attention > 0 ? (
+                      <span className="decisions-count rail-count" aria-hidden="true">
+                        {attention}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })
             : null}
         </div>
       ) : null}
