@@ -808,6 +808,38 @@ describe("shellApi", () => {
     expect(capabilities.provider.claude.tested).toEqual(["2.1.281", "2.1.282"]);
   });
 
+  it("capabilities without provider accounts list just the default account", async () => {
+    const { api } = recorder(() => answer(capabilitiesFixture(), 200));
+    const capabilities = await api.capabilities();
+    expect(capabilities.provider.claude.accounts).toEqual([
+      { id: "default", label: null, folder_exists: true },
+    ]);
+  });
+
+  it("capabilities read provider accounts tolerantly, the default first", async () => {
+    const work = "11111111-1111-4111-8111-111111111111";
+    const { api } = recorder(() =>
+      answer(
+        capabilitiesFixture({
+          provider: {
+            accounts: [
+              { id: work, label: "Work", folder_exists: false },
+              { id: "default", label: null, folder_exists: false },
+              { id: "broken", label: 7, folder_exists: true },
+              "not an account",
+            ] as never,
+          },
+        }),
+        200,
+      ),
+    );
+    const capabilities = await api.capabilities();
+    expect(capabilities.provider.claude.accounts).toEqual([
+      { id: "default", label: null, folder_exists: false },
+      { id: work, label: "Work", folder_exists: false },
+    ]);
+  });
+
   it("provider readiness rejects unknown version_status", async () => {
     const { api } = recorder(() =>
       answer(

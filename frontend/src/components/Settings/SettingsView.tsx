@@ -16,6 +16,7 @@
  */
 
 import { type ReactElement, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import type { ProviderLoginApi } from "../../clients/app/providerLoginApi";
 import { ShellApiError } from "../../clients/app/shellApi";
 import type { Navigation, SettingsPage } from "../../commands";
 import { errorText, t } from "../../i18n/t";
@@ -51,6 +52,8 @@ export interface SettingsViewProps {
   focusKey?: string | null;
   /** Called once, the moment `focusKey` is used, so the caller can clear it. */
   onFocusKeyUsed?: () => void;
+  /** Sign in for a Claude account, offered on Chat's accounts list. */
+  signIn?: ProviderLoginApi | undefined;
 }
 
 interface Conflict {
@@ -67,6 +70,7 @@ export function SettingsView({
   children,
   focusKey,
   onFocusKeyUsed,
+  signIn,
 }: SettingsViewProps): ReactElement {
   const snapshot = useSnapshot(store);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -129,6 +133,8 @@ export function SettingsView({
         readOnlyNoticeId={readOnlyNoticeId}
         patch={store.patch}
         onConflict={(error, changes) => setConflict({ error, changes })}
+        accounts={snapshot.capabilities?.provider.claude.accounts}
+        signIn={signIn}
       />
     );
   }

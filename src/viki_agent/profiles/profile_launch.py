@@ -794,6 +794,16 @@ class ProfileLaunchService:
             raise ProfileError("corrupt")
         return binding, document, Prefs(session["mode"], session["effort"], session["model"])
 
+    def session_bot(self, session_id: str) -> str | None:
+        """The Bot a session is bound to (its Bot memory binding, as `_binding` reads it), or
+        None; a session of any origin may ask."""
+        require_private_store(self.store)
+        with self.store._connection() as connection:
+            owner = connection.execute(
+                "SELECT bot_id FROM session_bot_memory WHERE session_id=?", (_id(session_id),)
+            ).fetchone()
+        return owner[0] if owner else None
+
     def bot_memory_settings_path(self, session_id: str) -> str | None:
         binding, _document, _prefs = self._binding(session_id)
         if binding["bot_id"] is None:

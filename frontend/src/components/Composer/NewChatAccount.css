@@ -1,0 +1,21 @@
+/* The new chat's Claude account select (NewChatAccount.tsx), sized to sit beside the model chip
+   in `.composer-actions`. */
+
+.new-chat-account {
+  min-width: 0;
+  max-width: min(200px, 36vw);
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--b1);
+  border-radius: 5px;
+  background: var(--s0);
+  color: var(--t2);
+  font: inherit;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+}
+
+.new-chat-account:focus-visible {
+  outline: 1px solid var(--or);
+  outline-offset: 2px;
+}

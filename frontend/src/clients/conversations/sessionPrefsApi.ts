@@ -13,9 +13,17 @@ export interface ChatPrefs {
   effort: string;
 }
 
+/** `claude_account` ("default" or an account id) is for a new chat only, before its first
+ * `session.open`; the answer does not echo it. */
+export interface PrefsChanges {
+  model?: string;
+  effort?: string;
+  claude_account?: string;
+}
+
 export interface SessionPrefsApi {
   get(sessionId: string, signal?: AbortSignal): Promise<ChatPrefs>;
-  save(sessionId: string, changes: { model?: string; effort?: string }): Promise<ChatPrefs>;
+  save(sessionId: string, changes: PrefsChanges): Promise<ChatPrefs>;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

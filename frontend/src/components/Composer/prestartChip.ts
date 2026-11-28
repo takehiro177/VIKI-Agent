@@ -15,17 +15,26 @@
  *   list as "none", which is what turns on the `NO_CATALOG_NOTE` fallback row below.
  * - `hold`/`commit` track at most one in-progress pick, independent of the read: `hold` only
  *   moves the chip's own label (no request), `commit` is the one call that writes it.
+ * - A Claude account held for a new chat ("default" or an account id; "" lets go of it) needs no
+ *   landed read: no read reports one. `commit` sends it as `claude_account` with any held model
+ *   or effort, in the one PATCH that goes before the chat's first `session.open`.
  */
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ModelConnectionsContext } from "../../clients/app/modelConnectionsApi";
-import type { ChatPrefs, SessionPrefsApi } from "../../clients/conversations/sessionPrefsApi";
+import type {
+  ChatPrefs,
+  PrefsChanges,
+  SessionPrefsApi,
+} from "../../clients/conversations/sessionPrefsApi";
 import type { ModelOption } from "../../protocol";
 
 export const NO_CATALOG_NOTE = "More models appear after a chat starts";
 
 export interface PrestartChip {
   chip: { models: readonly ModelOption[]; model: string; effort: string } | null;
-  hold(kind: "model" | "effort", value: string): void;
+  hold(kind: "model" | "effort" | "account", value: string): void;
+  /** The Claude account held for the current chat key, or "" when none is. */
+  account: string;
   holds(key: string): boolean;
   commit(key: string): Promise<boolean>;
   refresh(): void;
@@ -55,6 +64,11 @@ interface Held {
   key: string;
   model?: string;
   effort?: string;
+  account?: string;
+}
+
+function holdsSomething(held: Held): boolean {
+  return held.model !== undefined || held.effort !== undefined || held.account !== undefined;
 }
 
 export function usePrestartChip({
@@ -136,16 +150,15 @@ export function usePrestartChip({
   const commit = useCallback(
     async (key: string): Promise<boolean> => {
       const held = heldRef.current;
-      if (!held || held.key !== key || (held.model === undefined && held.effort === undefined)) {
-        return true;
-      }
+      if (!held || held.key !== key || !holdsSomething(held)) return true;
       if (!api) {
         heldRef.current = null;
         return true;
       }
-      const changes: { model?: string; effort?: string } = {};
+      const changes: PrefsChanges = {};
       if (held.model !== undefined) changes.model = held.model;
       if (held.effort !== undefined) changes.effort = held.effort;
+      if (held.account !== undefined) changes.claude_account = held.account;
       try {
         const prefs = await api.save(key, changes);
         heldRef.current = null;
@@ -163,15 +176,24 @@ export function usePrestartChip({
   // biome-ignore lint/correctness/useExhaustiveDependencies: api isn't read here either; same identity reason as refresh above.
   const holds = useCallback((key: string): boolean => heldRef.current?.key === key, [api]);
 
-  function hold(kind: "model" | "effort", value: string): void {
+  function hold(kind: "model" | "effort" | "account", value: string): void {
     if (chatKey === null) return;
+    const prior = heldRef.current?.key === chatKey ? heldRef.current : null;
+    if (kind === "account") {
+      const next: Held = { ...prior, key: chatKey };
+      if (value === "") delete next.account;
+      else next.account = value;
+      heldRef.current = holdsSomething(next) ? next : null;
+      bumpHeld((n) => n + 1);
+      return;
+    }
     if (!readSlot || readSlot.key !== chatKey || readSlot.prefs === null) return; // no landed read
     const read = readSlot.prefs;
-    const prior = heldRef.current?.key === chatKey ? heldRef.current : null;
     const priorModel = prior?.model;
     const priorEffort = prior?.effort;
     if (kind === "model" && priorModel === value) return;
     const next: Held = { key: chatKey };
+    if (prior?.account !== undefined) next.account = prior.account;
     if (kind === "model") {
       if (priorEffort !== undefined) next.effort = priorEffort;
       if (
@@ -185,7 +207,7 @@ export function usePrestartChip({
       if (priorModel !== undefined) next.model = priorModel;
       if (value !== read.effort) next.effort = value;
     }
-    heldRef.current = next.model !== undefined || next.effort !== undefined ? next : null;
+    heldRef.current = holdsSomething(next) ? next : null;
     bumpHeld((n) => n + 1); // heldRef is a plain ref: force the re-render that reads it
   }
 
@@ -218,5 +240,7 @@ export function usePrestartChip({
     return { model };
   }
 
-  return { chip: currentChip(), hold, holds, commit, refresh, preview };
+  const account =
+    (chatKey !== null && heldRef.current?.key === chatKey && heldRef.current.account) || "";
+  return { chip: currentChip(), hold, account, holds, commit, refresh, preview };
 }

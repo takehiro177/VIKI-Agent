@@ -912,6 +912,66 @@ You can add or remove excerpts while a refresh is running; the refresh keeps you
 - **The total below the excerpts:** shows the app-added content against the 12,000-character
   limit.
 
+## Terminals
+
+Select **Terminals** in the left rail to run your shell, or a coding agent, inside VIKI Agent's
+own window. It is separate from the terminal button in the Code workbench, which opens your
+system's own terminal in a window of its own, outside VIKI Agent.
+
+### Start a terminal
+
+Select **New terminal**, then choose:
+
+- **Folder:** a trusted code folder you added in **Settings → Workspaces and Vault**. With none
+  added, add one there first.
+- **Run in:** that folder itself, or one of its ready worktrees.
+- **Program:** **Shell** for your own shell alone, or one of the coding agents from VIKI Agent's
+  fixed list of 19 that it found installed on this computer. **More agents** lists the rest of
+  that list, each with a link to get it; install it, then start it here.
+
+Select **Start**. A terminal keeps running while VIKI Agent is open, up to 16 at once; close one
+to start another. Reloading the window keeps your terminals; quitting VIKI Agent ends them.
+
+On Windows, an agent runs in Windows PowerShell, which stays open once the agent ends. On macOS
+and Linux, an agent starts through `/bin/sh` with VIKI Agent's own environment, and your login
+shell, the same shell a **Shell** tab runs, starts once the agent ends. So there the agent does
+not get what your shell's startup files set, such as `PATH` additions or exported keys; to use
+those, start **Shell** and type the agent's name.
+
+The program runs with no added flags, and VIKI Agent changes none of its settings and installs
+nothing. Its environment also leaves out VIKI Agent's own session variables and Claude Code's
+`ANTHROPIC_*` and `CLAUDE_CODE_*` variables, the same as the terminal button in the Code
+workbench. An agent that expects its API key from one of those, such as `ANTHROPIC_API_KEY`,
+will not find it there.
+
+### The terminal list
+
+Each open terminal is a tab, with a status dot, its title and a close button.
+
+- **Working:** the program is doing something.
+- **Needs input:** the program is waiting on you.
+- **Finished:** the program looks done.
+- **Ended:** the shell itself has ended. Starting an agent leaves the shell open once that agent
+  ends, so a tab can read **Finished** long before it reads **Ended**.
+
+The dot comes from the terminal's own output: a status some coding agents report, Claude Code's
+and Gemini CLI's own title, or, lacking either, a guess from output arriving shortly after you
+type. See [Known issues](known-issues.md#terminals) for where that guess can mislead.
+
+A tab shows **New activity** when, off screen, its program needs input, finishes, fails or ends;
+with desktop notices on, it also sends a notice then. Closing a tab
+ends that terminal; an ended one offers **Start again**, with the same folder, worktree and
+program, or **Close**.
+
+A link in a terminal's output opens, on click, for an http or https address.
+
+Press `Shift`+`Enter` in a terminal for a line break without sending it: it sends Alt+Enter, the
+chord many coding agents read as a soft newline rather than Enter's submit. `Ctrl`+`J` works the
+same way in many agents too, as their own shortcut for a literal newline.
+
+See [Security](security.md#terminals) for what a terminal can do and what VIKI Agent logs from
+one.
+
 ## Bots
 
 **Bots** lists your team first: Chief, Ops, Research, Writer, Engineer, Desk and Checker.

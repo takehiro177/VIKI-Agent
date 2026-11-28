@@ -15,7 +15,9 @@ capability-authenticated loopback gateway (`llm/gateway.py`) to the user's confi
 The gateway supports Chat Completions, Responses API and Anthropic Messages; Claude Code still
 executes tools and handles permissions. The app never writes a protected vault. Apart from
 bootstrap of a new or empty vault folder and backup restore into a new folder, it writes notes
-only in an admitted ordinary vault through the journalled publication service (hard rule 1).
+only in an admitted ordinary vault through the journalled publication service (hard rule 1). It also
+runs terminals in its window (Terminals): the user's shell in a pseudoterminal in a trusted code
+folder or one of its ready worktrees, alone or running a CLI agent from a fixed list (Scope).
 
 ## Roles
 
@@ -99,6 +101,22 @@ implemented one.
 - Claude Code is the user's own installation (`config._cli`: `VIKI_CLAUDE_CLI`, then in a source
   checkout the Agent SDK's copy, then `config.installed_cli`), the app does not install or modify
   it, and only the SDK's copy runs with `DISABLE_AUTOUPDATER=1` (`winproc.child_env`).
+- **Terminals:** `code/terminals.py` starts a terminal only on a window's `terminal.start`, through
+  `winproc.start_pty`, in a trusted (`ordinary`), persistent code folder at its registered root or
+  one of its ready worktrees (`code_checks.trusted_root`); a vault is refused. The terminal runs
+  Windows PowerShell on Windows and the user's `$SHELL`, through `/bin/sh`, on macOS and Linux. A
+  start names `shell` or an id from the static list `code/terminal_roster.py` `AGENTS`; that agent's
+  program, found on VIKI Agent's own PATH (`.com`, `.exe`, `.bat` or `.cmd` on Windows, not `.ps1`),
+  runs in the shell with no arguments, and the shell stays open after it ends. The app adds no flag,
+  writes nothing into an agent's settings or home, installs nothing and resumes nothing; an agent
+  asks for permission in its own terminal. Terminals live in the server process, at most 16, each
+  keeping its last 1 MiB of output in memory only: a reloaded window reattaches, quitting VIKI Agent
+  ends them, and nothing starts a terminal again by itself. Status (working, needs input, finished)
+  is read from the output: OSC 7501 reports (the app answers their probe), Claude Code's and Gemini
+  CLI's title glyphs, OSC 133 marks, BEL and a quiet-period fallback. Hard rules 4 to 6 govern
+  VIKI's chat sessions, not a terminal's agent; what runs in a terminal acts with the user's own
+  permissions, as in any terminal, and the app's own writes still follow hard rule 1. The app writes
+  into a terminal only what its windows send and the OSC 7501 probe answer.
 
 Preserve unrelated changes already in the tree; do not get a clean tree by deleting or reverting
 them.
@@ -204,10 +222,13 @@ route or control only once it is implemented and tested. The read and wire contr
    provider-home read is open-read-close, and a text read names its `encoding=`.
    An MCP server switch the user flips asks claude.exe (`mcp_toggle`) to save that server's
    on/off for the chat's folder in its own `~/.claude.json`; the app itself writes nothing there.
-2. **Every process starts in `winproc`** (`spawn`, `run`, `git`, `open_external`). ruff TID251
-   bans `subprocess`, `asyncio.create_subprocess_*`, `os.system`, `os.popen` and `os.startfile`
-   everywhere else in VIKI runtime code. The bundled Magpie executable owns its internal
-   program launches under the Magpie scope above.
+2. **Every process starts in `winproc`** (`spawn`, `run`, `git`, `open_external`, `start_pty`). ruff
+   TID251 bans `subprocess`, `asyncio.create_subprocess_*`, `os.system`, `os.popen` and
+   `os.startfile` everywhere else in VIKI runtime code. `start_pty` starts a terminal's shell in a
+   pseudoterminal inside a `Job`: on Windows a ConPTY whose process is created suspended and adopted
+   before it runs; on macOS and Linux a new session that reopens the pty through `/bin/sh` so it
+   becomes the controlling terminal, with no `preexec_fn`. The bundled Magpie executable owns its
+   internal program launches under the Magpie scope above.
 3. **git** only through `winproc.git()` (`--no-optional-locks -c core.quotepath=off`).
 4. **claude argv** only from `drivers/claude/control.build_argv`. Never add a flag. The first
    exception: a single `--mcp-config=<absolute path>` element, in equals form,
@@ -315,22 +336,26 @@ route or control only once it is implemented and tested. The read and wire contr
    `127.0.0.1:8765`/`localhost:8765`;
    Origin checked before `accept()`; strict CSP. Markdown renders without raw HTML; links only
    http/https/mailto, opened through `open.url`; tool output, hook text, reasons, snippets and
-   titles are always text nodes. With `--window-host=<pid>` (`__main__._window_host_pid`) the
-   server instead writes each window's URL, its fragment included, only to its stdout pipe to
-   that app (`window_host.WindowHost`), so on every OS no argv holds the token; that app's
-   windows run with context isolation, the renderer sandbox and no Node.js, load only
-   `http://127.0.0.1:8765` (`desktop/policy.mjs` `APP_ORIGIN`), open no other window, and grant
+   titles are always text nodes. Terminal messages (`terminal.*`, `code/terminal_socket.py`) ride
+   only the authenticated window WebSocket and add no `/api/` route, so a chat's `viki-agent`
+   command has no terminal operation; a start carries a workspace id and `shell` or a list id, not a
+   path or an argument. Terminal links open only http/https, on click, through `open.url`; OSC 52
+   clipboard sequences are ignored; a terminal title is a text node. With `--window-host=<pid>`
+   (`__main__._window_host_pid`) the server instead writes each window's URL, its fragment included,
+   only to its stdout pipe to that app (`window_host.WindowHost`), so on every OS no argv holds the
+   token; that app's windows run with context isolation, the renderer sandbox and no Node.js, load
+   only `http://127.0.0.1:8765` (`desktop/policy.mjs` `APP_ORIGIN`), open no other window, and grant
    only microphone audio, notifications and clipboard writes, to that origin only. The desktop
-   window refuses to start at all, checked before the single-instance lock, when Chromium's
-   sandbox is off (`sandboxOff`, `desktop/policy.mjs`): an error dialog shows instead of any
-   window, telling a Linux user to install VIKI Agent's `.deb` package instead (ADR-055).
-   The bundled Magpie dashboard is the separate-origin exception: its `WebContentsView` uses
-   its own nonpersistent session, sandbox and context isolation, no preload or Node, and no
-   access to VIKI's origin or launch token. Its trusted return header is separate from Magpie.
+   window refuses to start at all, checked before the single-instance lock, when Chromium's sandbox
+   is off (`sandboxOff`, `desktop/policy.mjs`): an error dialog shows instead of any window, telling
+   a Linux user to install VIKI Agent's `.deb` package instead (ADR-055). The bundled Magpie
+   dashboard is the separate-origin exception: its `WebContentsView` uses its own nonpersistent
+   session, sandbox and context isolation, no preload or Node, and no access to VIKI's origin or
+   launch token. Its trusted return header is separate from Magpie.
 8. **Logging.** WARNING and above, to `<data>/logs`: `%LOCALAPPDATA%\viki-agent\logs` on
    Windows, `~/Library/Application Support/viki-agent/logs` on macOS, and
    `$XDG_DATA_HOME/viki-agent/logs` (`~/.local/share/viki-agent/logs` by default) on Linux.
-   Never the token, prompt text or frame bodies.
+   Never the token, prompt text, frame bodies or terminal content (output, input or titles).
    These logging restrictions govern VIKI-owned logs; Magpie owns its stock logs and usage
    records under the bundled Magpie scope.
 9. **Fixtures** are scripted sessions or synthetic, scrubbed with
@@ -367,7 +392,10 @@ route or control only once it is implemented and tested. The read and wire contr
   advisory open against minimatch 7 to 11.0.0. `electron-updater` 6.8.10, pinned exactly in
   `desktop/package.json`, imported only by `desktop/updates.mjs`, which checks for a newer
   release with `autoDownload` off and never downloads or installs one; `build.publish` names
-  the public GitHub release.
+  the public GitHub release. `@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0 and
+  `@xterm/addon-unicode11` 0.9.0, pinned exactly in `frontend/package.json`, locked in
+  `frontend/package-lock.json` and imported only under `frontend/src/components/Terminals/`, for
+  the Terminals view.
 - **CLI flags:** only those in `build_argv`, plus `login_argv`. No `--append-system-prompt`,
   `--allowedTools`, `--disallowedTools`, `--strict-mcp-config`, `--max-turns`, `--bare`,
   `--setting-sources`, `--system-prompt`, `--agent`, `--agents`, and no permission-bypass
@@ -384,10 +412,11 @@ route or control only once it is implemented and tested. The read and wire contr
   (ADR-053); its installers are built only as `desktop/`'s electron-builder targets, and an update
   check runs only through `desktop/updates.mjs`, asked by the server while `updates.check` is on
   or on **Check now**, which shows a notice and opens the releases page; self-install waits for
-  signed builds per OS (ADR-055). No automatic respawn of `claude` and no automatic turn retries (the
-  browser WebSocket's reconnect backoff is the one exception). No driver registry or plugin
-  loader. A control that is not implemented must not claim a completed operation. Voice is
-  optional.
+  signed builds per OS (ADR-055). No automatic respawn of `claude` or of a terminal and no
+  automatic turn retries (the browser WebSocket's reconnect backoff is the one exception). No
+  driver registry or plugin loader; the terminal agent list (`code/terminal_roster.py` `AGENTS`)
+  is static data in the source, not read from disk or settings. A control that is not
+  implemented must not claim a completed operation. Voice is optional.
 
 ## Repository rules
 

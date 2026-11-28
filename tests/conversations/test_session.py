@@ -751,7 +751,9 @@ async def test_the_live_elsewhere_check_reads_the_registry_off_the_event_loop(
     calls: list[tuple[str, int, Path, str, set[int]]] = []
     holder = OtherSession(session_id=SID, entrypoint="cli", pid=4242)
 
-    def fake_find_holder(claude_home: Path, session_id: str, own: set[int]) -> OtherSession:
+    def fake_find_holder(
+        claude_home: Path, session_id: str, own: set[int], extra_homes: object = ()
+    ) -> OtherSession:
         calls.append(("find_holder", threading.get_ident(), claude_home, session_id, own))
         return holder
 
@@ -786,7 +788,9 @@ async def test_an_effort_picked_during_the_live_elsewhere_check_is_the_one_spawn
     loop = asyncio.get_running_loop()
     entered, release = asyncio.Event(), threading.Event()
 
-    def parked_find_holder(claude_home: Path, session_id: str, own: set[int]) -> None:
+    def parked_find_holder(
+        claude_home: Path, session_id: str, own: set[int], extra_homes: object = ()
+    ) -> None:
         loop.call_soon_threadsafe(entered.set)
         release.wait(HANG_GUARD_S)
 
@@ -829,7 +833,9 @@ async def test_a_state_error_on_the_prefs_re_read_refuses_the_spawn(
     loop = asyncio.get_running_loop()
     entered, release = asyncio.Event(), threading.Event()
 
-    def parked_find_holder(claude_home: Path, session_id: str, own: set[int]) -> None:
+    def parked_find_holder(
+        claude_home: Path, session_id: str, own: set[int], extra_homes: object = ()
+    ) -> None:
         loop.call_soon_threadsafe(entered.set)
         release.wait(HANG_GUARD_S)
 
@@ -1568,7 +1574,7 @@ def _gate_manager(tmp_path: Path, *, cli: tuple[str, ...], readiness: Readiness)
 
 def _readiness(**fields: Any) -> Readiness:
     config = SimpleNamespace(
-        cli=Path("claude.exe"), cli_problem=None, claude_config_dir_set=False, cli_source=""
+        cli=Path("claude.exe"), cli_problem=None, claude_config_dir_invalid=False, cli_source=""
     )
     for name, value in fields.items():
         setattr(config, name, value)
@@ -1582,7 +1588,7 @@ def _readiness(**fields: Any) -> Readiness:
         ((), {"cli": Path("claude.cmd"), "cli_problem": "batch_shim"}, MSG_CLI_SHIM),
         # config.load() records a shim as cli=None; the problem code decides the message.
         ((), {"cli": None, "cli_problem": "batch_shim"}, MSG_CLI_SHIM),
-        ((), {"claude_config_dir_set": True}, MSG_CLI_CONFIG_DIR),
+        ((), {"claude_config_dir_invalid": True}, MSG_CLI_CONFIG_DIR),
     ],
 )
 async def test_a_start_with_nothing_to_spawn_is_refused_before_any_process(

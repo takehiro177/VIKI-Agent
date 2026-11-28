@@ -341,7 +341,7 @@ def test_bot_reopen_uses_route_readiness_after_runtime_billing_failure(
     if blocked == "cli":
         config.cli = None
     elif blocked == "override":
-        config.claude_config_dir_set = True
+        config.claude_config_dir_invalid = True
     elif blocked == "preflight":
         readiness.observe_billing(["billing_env_key"])
     storage = StorageReadiness(

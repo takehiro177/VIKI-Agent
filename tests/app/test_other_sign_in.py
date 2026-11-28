@@ -48,7 +48,7 @@ BEDROCK = {"apiProvider": "bedrock", "subscriptionType": ""}
 
 def _readiness(*, other: bool, preflight: bool, refused: bool) -> Readiness:
     config = SimpleNamespace(
-        cli=Path("claude.exe"), cli_problem=None, claude_config_dir_set=False, cli_source=""
+        cli=Path("claude.exe"), cli_problem=None, claude_config_dir_invalid=False, cli_source=""
     )
     readiness = Readiness(config=cast(Any, config), launch_id="launch", git_available=lambda: False)
     readiness.observe_billing(PREFLIGHT if preflight else [])
@@ -225,7 +225,7 @@ def test_readiness_lifts_only_the_native_block_while_the_switch_is_on(
 
 def test_an_unchecked_billing_state_stays_unknown_with_the_switch_on() -> None:
     config = SimpleNamespace(
-        cli=Path("claude.exe"), cli_problem=None, claude_config_dir_set=False, cli_source=""
+        cli=Path("claude.exe"), cli_problem=None, claude_config_dir_invalid=False, cli_source=""
     )
     readiness = Readiness(config=cast(Any, config), launch_id="launch", git_available=lambda: False)
     assert readiness.other_sign_in is False

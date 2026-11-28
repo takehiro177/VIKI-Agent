@@ -54,6 +54,7 @@ def _capabilities_json(caps: Capabilities) -> Mapping[str, object]:
             "source": p.source,
             "version_status": p.version_status,
             "tested": [CLI_TESTED_MIN, CLI_TESTED_MAX],
+            "accounts": [dict(account) for account in p.accounts],
         }
         for name, p in caps.provider.items()
     }

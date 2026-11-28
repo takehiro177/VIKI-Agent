@@ -1,0 +1,173 @@
+.terminals-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  overflow-y: auto;
+  color: var(--t0);
+  /* Scoped aliases, the same indirection tokens.css's own `.kanban`/`.dloop-data` blocks use: a
+     literal `background: var(--label-blue)` reads as the literal colour word "blue" to
+     tokens.unit.test.ts's scanner, which flags it outside tokens.css. */
+  --term-working: var(--label-blue);
+  --term-waiting: var(--label-orange);
+  --term-idle: var(--label-green);
+}
+
+.terminals-view > .btn {
+  align-self: flex-start;
+}
+
+.terminals-body {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.terminals-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.terminals-list > .btn {
+  align-self: flex-start;
+}
+
+.terminals-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.terminals-tab-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.terminals-tab {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  appearance: none;
+  border: 1px solid var(--b1);
+  border-radius: 6px;
+  background: var(--s0);
+  color: var(--t0);
+  font: inherit;
+  text-align: left;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.terminals-tab[aria-selected="true"] {
+  border-color: var(--b-strong);
+  background: var(--fill-hi);
+}
+
+.terminals-tab-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.terminals-tab-caption {
+  font-size: 12px;
+  color: var(--t2);
+  overflow-wrap: anywhere;
+}
+
+.terminals-tab-unread {
+  font-size: 11px;
+  color: var(--or);
+}
+
+.term-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--t3);
+}
+
+.term-dot[data-activity="working"] {
+  background: var(--term-working);
+}
+
+.term-dot[data-activity="waiting"] {
+  background: var(--term-waiting);
+}
+
+.term-dot[data-activity="idle"] {
+  background: var(--term-idle);
+}
+
+.term-dot[data-activity="ended"] {
+  background: var(--t3);
+}
+
+.terminals-tab-close {
+  flex: none;
+  align-self: flex-start;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--t2);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.terminals-tab-close:hover,
+.terminals-tab-close:focus-visible {
+  background: var(--fill-hi);
+  color: var(--t0);
+}
+
+.terminals-pane {
+  min-width: 0;
+}
+
+.terminals-screen-host {
+  position: relative;
+  width: 100%;
+  height: min(70vh, 640px);
+  border: 1px solid var(--b1);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+/* FitAddon sizes the rows from the box xterm opens into, so that box takes the host's height. */
+.terminals-screen-host > .terminal-screen {
+  height: 100%;
+}
+
+.terminals-ended {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px;
+  border: 1px solid var(--b1);
+  border-radius: 6px;
+  background: var(--s0);
+}
+
+.terminals-ended p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+@media not all and (min-width: 800px) {
+  .terminals-body {
+    grid-template-columns: 1fr;
+  }
+}

@@ -32,6 +32,7 @@ const PREFS_NOT_SAVED =
   "Couldn't save this chat's model and effort. Check the chip, then send again.";
 const DEFAULTS: ChatPrefs = { model: null, effort: "high" };
 const ROW = "33333333-3333-4333-8333-333333333333";
+const WORK = "55555555-5555-4555-8555-555555555555";
 
 /** The provider's last observed list, as `GET /api/v2/providers/claude/models` answers it. */
 const CATALOG: ProviderModelView = {
@@ -129,12 +130,15 @@ function renderApp({
   customDefault = false,
   billingBlocked = false,
   manual = false,
+  accounts = false,
 }: {
   inspect?: ProfileLaunchApi["inspect"];
   sessions?: string[];
   customDefault?: boolean;
   billingBlocked?: boolean;
   manual?: boolean;
+  /** This launch runs one extra Claude account, "Work". */
+  accounts?: boolean;
 } = {}) {
   const ref = "viki-llm/11111111-1111-4111-8111-111111111111/example/model";
   const get = vi.fn<SessionPrefsApi["get"]>(async () =>
@@ -188,6 +192,21 @@ function renderApp({
           sessions: sessions.map((session_id) => sessionRow({ session_id, title: session_id })),
         })}
         durable={durable}
+        {...(accounts
+          ? {
+              shell: fakeShellApi({
+                settings: settingsFixture({ "onboarding.completed": true }),
+                capabilities: capabilitiesFixture({
+                  provider: {
+                    accounts: [
+                      { id: "default", label: null, folder_exists: true },
+                      { id: WORK, label: "Work", folder_exists: true },
+                    ],
+                  },
+                }),
+              }),
+            }
+          : {})}
         {...(billingBlocked
           ? {
               shell: fakeShellApi({
@@ -763,5 +782,59 @@ test("a delayed first send preserves a freshly restored new draft", async () => 
     expect(durable.submissions).toHaveLength(0);
   } finally {
     viki.client.close();
+  }
+});
+
+function accountSelect(): HTMLSelectElement {
+  return screen.getByRole("combobox", {
+    name: "Claude account for this chat",
+  }) as HTMLSelectElement;
+}
+
+test("a new chat's chosen Claude account is saved before its first session.open", async () => {
+  const { container, viki, socket, get, save } = renderApp({ accounts: true, manual: true });
+  try {
+    await act(async () => Promise.resolve());
+    await waitFor(() => expect(accountSelect()).toBeTruthy(), { timeout: 50 });
+    const key = get.mock.calls[0]?.[0] as string;
+    expect(accountSelect().value).toBe("");
+    const written = deferred<ChatPrefs>();
+    save.mockReturnValue(written.promise);
+    fireEvent.change(accountSelect(), { target: { value: WORK } });
+    typeAndSend(container, "first prompt");
+    await act(async () => Promise.resolve());
+    expect(save).toHaveBeenCalledExactlyOnceWith(key, { claude_account: WORK });
+    expect(opens(socket)).toEqual([]);
+    await act(async () => written.resolve(DEFAULTS));
+    expect(opens(socket, key)).toHaveLength(1);
+  } finally {
+    await act(async () => viki.client.close());
+  }
+});
+
+test("the folder's or Bot's choice sends no account and opens at once", async () => {
+  const { container, viki, socket, get, save } = renderApp({ accounts: true, manual: true });
+  try {
+    await act(async () => Promise.resolve());
+    await waitFor(() => expect(accountSelect()).toBeTruthy(), { timeout: 50 });
+    const key = get.mock.calls[0]?.[0] as string;
+    fireEvent.change(accountSelect(), { target: { value: WORK } });
+    fireEvent.change(accountSelect(), { target: { value: "" } });
+    typeAndSend(container, "first prompt");
+    expect(save).not.toHaveBeenCalled();
+    expect(opens(socket, key)).toHaveLength(1);
+  } finally {
+    await act(async () => viki.client.close());
+  }
+});
+
+test("without an extra account this launch, a new chat offers no account select", async () => {
+  const { viki, container } = renderApp({ manual: true });
+  try {
+    await act(async () => Promise.resolve());
+    await waitFor(() => expect(chipText(container)).not.toBeNull(), { timeout: 50 });
+    expect(screen.queryByRole("combobox", { name: "Claude account for this chat" })).toBeNull();
+  } finally {
+    await act(async () => viki.client.close());
   }
 });

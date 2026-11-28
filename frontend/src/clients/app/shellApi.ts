@@ -63,7 +63,26 @@ export interface ProviderReadiness {
   source: "installed" | "bundled" | "override" | "";
   version_status: "unknown" | "tested" | "older" | "newer";
   tested: [string, string];
+  /** The Claude accounts chats can run on this launch, the default first; the parser always
+   * sets it (just the default when the server sends none). Optional only for fixtures. */
+  accounts?: readonly ClaudeAccountView[];
 }
+
+/** One `provider.claude.accounts` entry: no path, only whether its folder exists now. */
+export interface ClaudeAccountView {
+  /** "default" or the account's UUID. */
+  id: string;
+  /** null for the default account. */
+  label: string | null;
+  folder_exists: boolean;
+}
+
+/** The default account alone: what a launch without any extra account lists. */
+export const DEFAULT_ACCOUNT: ClaudeAccountView = {
+  id: "default",
+  label: null,
+  folder_exists: true,
+};
 
 export interface ActiveSummary {
   id: string;
@@ -620,8 +639,28 @@ const STARTER_PLAN_KEYS = [
 const STARTER_AGENTS_KEYS = ["proposal", "sha256"] as const;
 const STARTER_SHA = /^[0-9a-f]{64}$/;
 
+/** `provider.claude.accounts`, read tolerantly: a malformed entry is dropped rather than failing
+ * the whole capabilities read, and the default account is always first. */
+function parseAccounts(value: unknown): ClaudeAccountView[] {
+  const extra = (Array.isArray(value) ? value : []).flatMap((item): ClaudeAccountView[] =>
+    isPlain(item) &&
+    text(item.id) &&
+    item.id !== "default" &&
+    text(item.label) &&
+    flag(item.folder_exists)
+      ? [{ id: item.id, label: item.label, folder_exists: item.folder_exists }]
+      : [],
+  );
+  const listed = Array.isArray(value)
+    ? value.find((item) => isPlain(item) && item.id === "default")
+    : undefined;
+  const fallback = isPlain(listed) && flag(listed.folder_exists) ? listed.folder_exists : true;
+  return [{ ...DEFAULT_ACCOUNT, folder_exists: fallback }, ...extra];
+}
+
 function parseProvider(value: unknown): void {
   const row = object(value);
+  row.accounts = parseAccounts(row.accounts);
   if (
     !oneOf(row.cli, CLI_STATES) ||
     !text(row.version) ||
