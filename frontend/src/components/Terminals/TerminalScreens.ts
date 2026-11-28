@@ -12,6 +12,7 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { type ITerminalOptions, Terminal } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
 import { isMac } from "../../platform";
 import type { TerminalStreams } from "../../state/terminalStreams";
 import { readTerminalTheme } from "./terminalTheme";
@@ -125,6 +126,12 @@ export class TerminalScreens {
     screen.holder.remove();
   }
 
+  /** Disposes every screen whose id is not in `ids`. */
+  retain(ids: readonly string[]): void {
+    const keep = new Set(ids);
+    for (const id of [...this.screens.keys()]) if (!keep.has(id)) this.dispose(id);
+  }
+
   setFontSize(px: number): void {
     this.fontSize = px;
     for (const screen of this.screens.values()) screen.term.options.fontSize = px;
@@ -234,6 +241,10 @@ export class TerminalScreens {
     });
 
     term.open(holder);
+    // Fitted before the attach, so the pty starts at the shown size rather than at xterm's 80x24
+    // and a resize after it. `open` has measured the cells; `resize` ignores a NaN proposal.
+    const fitted = fit.proposeDimensions();
+    if (fitted) term.resize(fitted.cols, fitted.rows);
     const detach = this.streams.attach(
       id,
       {

@@ -212,6 +212,29 @@ describe("TerminalsView", () => {
     expect(screensFake.mount).not.toHaveBeenCalled();
   });
 
+  test("a running terminal selected as the view opens (a notice's click) ends with keyboard focus; otherwise the heading has it", () => {
+    const a = row();
+    const screensFake = fakeScreens();
+    // What the real screens do: `focus` focuses the xterm input that `mount` put in the host.
+    const input = document.createElement("textarea");
+    screensFake.mount.mockImplementation((_id: string, host: HTMLElement) =>
+      host.appendChild(input),
+    );
+    screensFake.focus.mockImplementation(() => input.focus());
+    show({
+      terminals: fakeTerminals({ rows: [a] }),
+      screens: screensFake,
+      selectedId: a.terminal_id,
+    });
+    expect(document.activeElement).toBe(input);
+    cleanup();
+
+    show({ terminals: fakeTerminals({ rows: [a] }) });
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: t("terminals.title") }),
+    );
+  });
+
   test("unmounting the view unmounts its screen", () => {
     const a = row();
     const { screensFake, unmount } = show({

@@ -433,6 +433,40 @@ test("Cmd+C with a selection on macOS is treated the same as Ctrl+C", () => {
   expect(onKey(new KeyboardEvent("keydown", { key: "c", metaKey: true }))).toBe(false);
 });
 
+test("the first attach carries the size fitted after open, not xterm's 80x24 default", () => {
+  const host = document.createElement("div");
+  stubComputedStyle("mono", {});
+  const propose = vi
+    .spyOn(FitAddon.prototype, "proposeDimensions")
+    .mockReturnValue({ cols: 132, rows: 40 });
+  const { mountFake, sinkCalls, resize: streamsResize } = setup();
+  const fake = mountFake("t1", host);
+
+  expect(defined(sinkCalls[0], "an attach").size).toEqual({ cols: 132, rows: 40 });
+  expect(fake.resize).toHaveBeenCalledWith(132, 40);
+  expect(streamsResize).not.toHaveBeenCalled();
+  // The real addon measures the opened terminal: before `open` it proposes nothing.
+  expect(defined(fake.open.mock.invocationCallOrder[0], "an open")).toBeLessThan(
+    defined(propose.mock.invocationCallOrder[0], "a proposal"),
+  );
+});
+
+test("retain disposes and detaches every screen whose id it is not given", () => {
+  stubComputedStyle("mono", {});
+  const { screens, mountFake, detach } = setup();
+  const kept = mountFake("kept", document.createElement("div"));
+  const gone = mountFake("gone", document.createElement("div"));
+  const parked = mountFake("parked", document.createElement("div"));
+  screens.unmount("parked");
+
+  screens.retain(["kept"]);
+
+  expect(detach).toHaveBeenCalledTimes(2);
+  expect(gone.dispose).toHaveBeenCalledTimes(1);
+  expect(parked.dispose).toHaveBeenCalledTimes(1);
+  expect(kept.dispose).not.toHaveBeenCalled();
+});
+
 test("mount creates once; unmount parks the holder under a hidden element; mount again reuses it", () => {
   const hostA = document.createElement("div");
   const hostB = document.createElement("div");
@@ -582,6 +616,13 @@ test("a documentElement data-theme change re-reads every screen's holder theme",
   await Promise.resolve();
 
   expect(fake.options.theme).toEqual({ background: "#ffffff" });
+});
+
+test("TerminalScreens.ts imports xterm's own stylesheet", () => {
+  // Without it the helper textarea and the measure text show, and the rows draw below them.
+  const here = import.meta.url;
+  const source = readFileSync(fileURLToPath(new URL("./TerminalScreens.ts", here)), "utf-8");
+  expect(source as string).toMatch(/^import "@xterm\/xterm\/css\/xterm\.css";$/m);
 });
 
 test("no file outside components/Terminals/ imports @xterm/", () => {

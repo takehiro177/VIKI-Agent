@@ -224,9 +224,11 @@ has no terminal operation: a chat cannot start a terminal or type into one. A st
 Agent&#x27;s own PATH, started with no added arguments. VIKI Agent installs nothing, writes nothing
 into that agent&#x27;s settings or home folder, and does not sign it in.</div></li>
 <li><strong class="label-term">What a terminal sends</strong><div class="label-body">whatever the program you run sends on its own, the same as if you
-had opened that terminal yourself. VIKI Agent writes into a terminal only what you type and,
-when a coding agent asks, this computer&#x27;s own answer to that status check; it does not act on a
-request from a terminal&#x27;s output to set the system clipboard.</div></li>
+had opened that terminal yourself. VIKI Agent writes into a terminal only what you type, the
+replies its terminal display sends to the program&#x27;s own terminal queries (cursor position,
+colours and the like, as any terminal does), and this computer&#x27;s fixed answer when a program
+asks for the status check; it does not act on a request from a terminal&#x27;s output to set the
+system clipboard.</div></li>
 <li><strong class="label-term">Titles and links</strong><div class="label-body">a terminal&#x27;s title, shown on its tab, renders as plain text, not as
 markup. A link its output makes clickable opens, on click, only for an http or https address,
 through this computer&#x27;s own browser.</div></li>

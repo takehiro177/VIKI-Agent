@@ -145,6 +145,11 @@
   overflow: hidden;
 }
 
+/* FitAddon sizes the rows from the box xterm opens into, so that box takes the host's height. */
+.terminals-screen-host > .terminal-screen {
+  height: 100%;
+}
+
 .terminals-ended {
   display: flex;
   flex-wrap: wrap;

@@ -893,8 +893,11 @@ Select **New terminal**, then choose:
 Select **Start**. A terminal keeps running while VIKI Agent is open, up to 16 at once; close one
 to start another. Reloading the window keeps your terminals; quitting VIKI Agent ends them.
 
-On Windows, an agent runs in Windows PowerShell; on macOS and Linux, in your login shell — the
-same shell a **Shell** tab runs on its own. Either way, that shell stays open once the agent ends.
+On Windows, an agent runs in Windows PowerShell, which stays open once the agent ends. On macOS
+and Linux, an agent starts through `/bin/sh` with VIKI Agent's own environment, and your login
+shell, the same shell a **Shell** tab runs, starts once the agent ends. So there the agent does
+not get what your shell's startup files set, such as `PATH` additions or exported keys; to use
+those, start **Shell** and type the agent's name.
 
 The program runs with no added flags, and VIKI Agent changes none of its settings and installs
 nothing. Its environment also leaves out VIKI Agent's own session variables and Claude Code's
@@ -916,8 +919,8 @@ The dot comes from the terminal's own output: a status some coding agents report
 and Gemini CLI's own title, or, lacking either, a guess from output arriving shortly after you
 type. See [Known issues](known-issues.md#terminals) for where that guess can mislead.
 
-A tab with output you have not seen shows **New activity**. With desktop notices on, an
-off-screen tab also sends one when its agent needs input, finishes, fails or ends. Closing a tab
+A tab shows **New activity** when, off screen, its program needs input, finishes, fails or ends;
+with desktop notices on, it also sends a notice then. Closing a tab
 ends that terminal; an ended one offers **Start again**, with the same folder, worktree and
 program, or **Close**.
 

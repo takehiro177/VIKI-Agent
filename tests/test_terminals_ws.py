@@ -1,8 +1,8 @@
 """The in-window terminals wired through `create_app`, over the window socket and a real
 pseudoterminal: a window gets no terminal frame it did not ask for; it lists, starts, attaches to,
 types into, acknowledges and closes a shell; a start in an untrusted folder is refused before any
-shell starts; a terminal in a ready worktree blocks that worktree's removal; and leaving the app's
-lifespan ends a shell still running."""
+shell starts; a terminal in a ready worktree blocks that worktree's removal; a window that leaves
+closes its terminal socket; and leaving the app's lifespan ends a shell still running."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from tests.workspace_code.test_roots_server import (
 )
 from tests.workspace_code.test_terminal_launch import _code, _untrusted
 from viki_agent import winproc
+from viki_agent.code.terminal_socket import TerminalSocket
 
 HANG_GUARD_S = 10.0  # a guard on a real shell's start, output and end
 MARKER = b"viki-e2e-41"
@@ -208,6 +209,39 @@ def test_a_terminal_in_a_ready_worktree_blocks_its_removal(tmp_path: Path) -> No
         assert Path(worktree["path"]).is_dir()
         row = built.state.store.get_worktree(worktree_id)
         assert row is not None and row["state"] == "ready"
+
+
+def test_a_window_that_leaves_closes_its_terminal_socket(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Else the closed window's socket stays subscribed and attached to the terminal."""
+    closed: list[TerminalSocket] = []
+
+    class Recording(TerminalSocket):
+        def close(self) -> None:
+            closed.append(self)
+            super().close()
+
+    # The window socket looks the class up in `viki_agent.server` as it connects.
+    monkeypatch.setattr("viki_agent.server.TerminalSocket", Recording)
+    folders = _folders(tmp_path)
+    with running(_build(folders)) as client:
+        with authed(client) as ws:
+            asked = _request(ws, "terminal.list")
+            assert _next_terminal_frame(ws)["request_id"] == asked
+            answer = _start(ws, folders.code_id)
+            assert answer["type"] == "terminal.started", answer
+            terminal_id = answer["data"]["terminal_id"]
+            attach_id = _request(ws, "terminal.attach", terminal_id=terminal_id, cols=80, rows=24)
+            _until(
+                ws,
+                lambda frame: (
+                    frame["type"] == "terminal.output" and frame["request_id"] == attach_id
+                ),
+            )
+            assert closed == []
+        # Leaving `authed` waits for the socket's handler, whose `finally` closes it.
+        assert len(closed) == 1
 
 
 def test_leaving_the_app_ends_a_shell_still_running(tmp_path: Path, started: list[int]) -> None:

@@ -13,7 +13,7 @@ import { App } from "../../App";
 import { fakeRest, fakeViki } from "../../accept/m3b/fakes";
 import type { TerminalNoticeOptions } from "../../state/terminalNotices";
 import type { TerminalRow } from "../../state/terminalProtocol";
-import type { TerminalStreams } from "../../state/terminalStreams";
+import { createTerminalStreams, type TerminalStreams } from "../../state/terminalStreams";
 import type { Terminals, TerminalsSnapshot } from "../../state/terminals";
 import { fakeDurable } from "../../testDurable";
 
@@ -87,6 +87,25 @@ async function settled(): Promise<void> {
 test("without terminals and terminalStreams the rail shows no Terminals button", async () => {
   const { viki, socket } = fakeViki();
   render(<App viki={viki} rest={fakeRest()} durable={fakeDurable()} />);
+  act(() => socket.open());
+  await settled();
+  expect(screen.queryByRole("button", { name: /Terminals/ })).toBeNull();
+});
+
+test.each<[string, TerminalsSnapshot]>([
+  ["not ready", { ready: false, supported: true, windowsBuild: null, rows: [] }],
+  ["not supported", { ready: true, supported: false, windowsBuild: null, rows: [] }],
+])("with the client, a list that is %s shows no Terminals button", async (_case, snapshot) => {
+  const { viki, socket } = fakeViki();
+  render(
+    <App
+      viki={viki}
+      rest={fakeRest()}
+      durable={fakeDurable()}
+      terminals={fakeTerminals(snapshot)}
+      terminalStreams={terminalStreams}
+    />,
+  );
   act(() => socket.open());
   await settled();
   expect(screen.queryByRole("button", { name: /Terminals/ })).toBeNull();
@@ -205,4 +224,79 @@ test("a reload restores the Terminals view", async () => {
   await settled();
 
   expect(screen.getByRole("heading", { name: "Terminals" })).toBeTruthy();
+});
+
+const ALPHA = "33333333-3333-4333-8333-333333333333";
+const BETA = "44444444-4444-4444-8444-444444444444";
+
+/** A client whose list moves on as the server's `terminal.list` pushes do: `publish` is another
+ * window's close, and `close` answers as the server does, by pushing the list without it. */
+function liveTerminals(rows: readonly TerminalRow[]) {
+  let snapshot: TerminalsSnapshot = { ready: true, supported: true, windowsBuild: null, rows };
+  const listeners = new Set<() => void>();
+  function publish(next: readonly TerminalRow[]): void {
+    snapshot = { ...snapshot, rows: next };
+    for (const listener of [...listeners]) listener();
+  }
+  const terminals: Terminals = {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    agents: async () => null,
+    start: async () => ({ code: "unavailable" }),
+    close(terminalId) {
+      queueMicrotask(() => publish(snapshot.rows.filter((one) => one.terminal_id !== terminalId)));
+      return true;
+    },
+  };
+  return { terminals, publish };
+}
+
+/** App on the Terminals view with Alpha and Beta, each shown once so each has a screen (Alpha
+ * parked, Beta on screen): the real TerminalScreens (xterm runs in jsdom, unpainted) and the real
+ * streams, whose messages land in the fake socket's `sent`. */
+async function showAlphaAndBeta() {
+  const { viki, socket } = fakeViki();
+  const live = liveTerminals([
+    row({ terminal_id: ALPHA, title: "Alpha" }),
+    row({ terminal_id: BETA, title: "Beta" }),
+  ]);
+  render(
+    <App
+      viki={viki}
+      rest={fakeRest()}
+      durable={fakeDurable()}
+      terminals={live.terminals}
+      terminalStreams={createTerminalStreams(viki.client)}
+    />,
+  );
+  act(() => socket.open());
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Terminals" }));
+  await settled();
+  for (const title of ["Alpha", "Beta"]) {
+    fireEvent.click(screen.getByRole("tab", { name: new RegExp(title) }));
+    await settled();
+  }
+  const sent = (type: string) =>
+    socket.sent.filter((message) => message.type === type).map((message) => message.terminal_id);
+  expect(sent("terminal.attach")).toEqual([ALPHA, BETA]);
+  expect(sent("terminal.detach")).toEqual([]);
+  return { publish: live.publish, detached: () => sent("terminal.detach") };
+}
+
+test("closing a terminal's tab disposes its screen, so terminal.detach goes out", async () => {
+  const { detached } = await showAlphaAndBeta();
+  fireEvent.click(screen.getByRole("button", { name: "Close Beta" }));
+  await settled();
+  expect(detached()).toEqual([BETA]);
+});
+
+test("a terminal another window closed is disposed here too", async () => {
+  const { publish, detached } = await showAlphaAndBeta();
+  act(() => publish([row({ terminal_id: BETA, title: "Beta" })]));
+  await settled();
+  expect(detached()).toEqual([ALPHA]);
 });

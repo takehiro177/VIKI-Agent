@@ -243,9 +243,11 @@ workbench; a vault is refused. It is not a sandbox.
   Agent's own PATH, started with no added arguments. VIKI Agent installs nothing, writes nothing
   into that agent's settings or home folder, and does not sign it in.
 - **What a terminal sends:** whatever the program you run sends on its own, the same as if you
-  had opened that terminal yourself. VIKI Agent writes into a terminal only what you type and,
-  when a coding agent asks, this computer's own answer to that status check; it does not act on a
-  request from a terminal's output to set the system clipboard.
+  had opened that terminal yourself. VIKI Agent writes into a terminal only what you type, the
+  replies its terminal display sends to the program's own terminal queries (cursor position,
+  colours and the like, as any terminal does), and this computer's fixed answer when a program
+  asks for the status check; it does not act on a request from a terminal's output to set the
+  system clipboard.
 - **Titles and links:** a terminal's title, shown on its tab, renders as plain text, not as
   markup. A link its output makes clickable opens, on click, only for an http or https address,
   through this computer's own browser.

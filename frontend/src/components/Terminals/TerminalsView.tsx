@@ -10,6 +10,7 @@ import {
   type ReactElement,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -95,7 +96,9 @@ export function TerminalsView({
     previousId.current = selectedId;
   }, [selectedId]);
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+  // A layout effect, so it runs before ScreenHost's effect focuses a screen shown at once (a
+  // notice's click): that screen keeps the keyboard.
+  useLayoutEffect(() => heading.current?.focus(), []);
 
   const { rows } = snapshot;
   const selected = rows.find((row) => row.terminal_id === selectedId) ?? null;

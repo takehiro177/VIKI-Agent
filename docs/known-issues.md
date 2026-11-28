@@ -114,7 +114,7 @@ These rows cover the coding agents you can run in a terminal and the status dot 
 | Terminals on macOS | This repository's automated checks run on Windows and, in Docker, on Linux; macOS is untested. |
 | An agent only your shell's startup files add to PATH, such as one from a version manager (macOS or Linux), with VIKI Agent opened from Finder, the Dock or a desktop menu | It shows under **More agents** as not installed: VIKI Agent does not run your shell, so that folder is missing from the PATH it searches. Start **Shell** instead and type the agent's command there, where your login shell's own PATH applies. |
 | The same terminal open in two windows at once | Each window runs its own full terminal display over that terminal's complete output, so a status or position query the running program sends can get answered twice. |
-| Typing or pasting a large amount of text into a terminal whose program has stopped reading its input | Input beyond 1 MiB queued and not yet delivered is dropped, with no warning, rather than queued indefinitely or sent in part. |
+| Typing or pasting a large amount of text into a terminal whose program has stopped reading its input | Once 1 MiB is queued and not yet delivered, more input is dropped with no warning: a large paste delivers the part that fit and loses the rest. |
 
 ## VIKI's launcher and Decision
 

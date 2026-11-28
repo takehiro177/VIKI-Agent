@@ -4380,6 +4380,12 @@ export function App({
   useEffect(() => {
     terminalScreensRef.current?.setFontSize(terminalFontPx);
   }, [terminalFontPx]);
+  // A row leaves the server's list only once that terminal is closed, here or in another window:
+  // dispose its screen, whose detach (`terminal.detach`) lets the server release it. A disconnect
+  // keeps the last list, and the screens exist only once the first list is in.
+  useEffect(() => {
+    terminalScreensRef.current?.retain(terminalsSnapshot.rows.map((row) => row.terminal_id));
+  }, [terminalsSnapshot.rows]);
   // Which open terminal this window shows; window-local, unlike the view itself (restorable).
   const [selectedTerminalId, setSelectedTerminalId] = useState<string | null>(null);
   // This window's trusted, present, persistent code folders: the only ones a terminal can start

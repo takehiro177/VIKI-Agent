@@ -772,8 +772,11 @@ that list, each with a link to get it; install it, then start it here.</div></li
 </ul>
 <p>Select <strong>Start</strong>. A terminal keeps running while VIKI Agent is open, up to 16 at once; close one
 to start another. Reloading the window keeps your terminals; quitting VIKI Agent ends them.</p>
-<p>On Windows, an agent runs in Windows PowerShell; on macOS and Linux, in your login shell — the
-same shell a <strong>Shell</strong> tab runs on its own. Either way, that shell stays open once the agent ends.</p>
+<p>On Windows, an agent runs in Windows PowerShell, which stays open once the agent ends. On macOS
+and Linux, an agent starts through <code>/bin/sh</code> with VIKI Agent&#x27;s own environment, and your login
+shell, the same shell a <strong>Shell</strong> tab runs, starts once the agent ends. So there the agent does
+not get what your shell&#x27;s startup files set, such as <code>PATH</code> additions or exported keys; to use
+those, start <strong>Shell</strong> and type the agent&#x27;s name.</p>
 <p>The program runs with no added flags, and VIKI Agent changes none of its settings and installs
 nothing. Its environment also leaves out VIKI Agent&#x27;s own session variables and Claude Code&#x27;s
 <code>ANTHROPIC_*</code> and <code>CLAUDE_CODE_*</code> variables, the same as the terminal button in the Code
@@ -791,8 +794,8 @@ ends, so a tab can read <strong>Finished</strong> long before it reads <strong>E
 <p>The dot comes from the terminal&#x27;s own output: a status some coding agents report, Claude Code&#x27;s
 and Gemini CLI&#x27;s own title, or, lacking either, a guess from output arriving shortly after you
 type. See <a href="known-issues.html#terminals">Known issues</a> for where that guess can mislead.</p>
-<p>A tab with output you have not seen shows <strong>New activity</strong>. With desktop notices on, an
-off-screen tab also sends one when its agent needs input, finishes, fails or ends. Closing a tab
+<p>A tab shows <strong>New activity</strong> when, off screen, its program needs input, finishes, fails or ends;
+with desktop notices on, it also sends a notice then. Closing a tab
 ends that terminal; an ended one offers <strong>Start again</strong>, with the same folder, worktree and
 program, or <strong>Close</strong>.</p>
 <p>A link in a terminal&#x27;s output opens, on click, for an http or https address.</p>
