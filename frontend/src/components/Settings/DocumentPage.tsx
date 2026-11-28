@@ -24,7 +24,10 @@
 
 import { type ReactElement, useContext, useRef, useState } from "react";
 import { ModelConnectionsContext } from "../../clients/app/modelConnectionsApi";
+import type { ProviderLoginApi } from "../../clients/app/providerLoginApi";
 import {
+  type ClaudeAccountView,
+  DEFAULT_ACCOUNT,
   type SettingsPatchResult,
   type SettingsView,
   ShellApiError,
@@ -41,6 +44,8 @@ import { DictationContext } from "../../voice/dictationContext";
 import { speechEngine } from "../../voice/voicePackApi";
 import { AvatarField } from "../Avatar/AvatarField";
 import { Check, Spinner } from "../Loading/Loading";
+import { ClaudeAccountsField } from "./ClaudeAccountsField";
+import { ACCOUNTS_KEY } from "./claudeAccounts";
 import { ModelDefaultField } from "./ModelDefaultField";
 import { PackVoicesField } from "./PackVoicesField";
 import { keyDesc, keyLabel, keysOnPage, pageDescription, sectionsOf, tabLabel } from "./pages";
@@ -66,6 +71,11 @@ export interface DocumentPageProps {
   patch: (changes: Record<string, unknown>) => Promise<SettingsPatchResult>;
   /** A 409 the review panel owns, with the changes that caused it. */
   onConflict: (error: ShellApiError, changes: Record<string, unknown>) => void;
+  /** The Claude accounts this launch runs on (capabilities), the default first; just the
+   * default while capabilities are unread. */
+  accounts?: readonly ClaudeAccountView[] | undefined;
+  /** Sign in for one of `accounts`; absent, the accounts list offers no Sign in. */
+  signIn?: ProviderLoginApi | undefined;
 }
 
 /** The keys whose choices depend on what is installed; the `voice.read_aloud_*` keys are not. */
@@ -90,6 +100,8 @@ export function DocumentPage({
   readOnlyNoticeId,
   patch,
   onConflict,
+  accounts = [DEFAULT_ACCOUNT],
+  signIn,
 }: DocumentPageProps): ReactElement {
   const [status, setStatus] = useState<Readonly<Record<string, RowStatus>>>({});
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
@@ -178,6 +190,7 @@ export function DocumentPage({
     }
     const nameKey = AVATAR_NAME_KEY[key];
     if (nameKey !== undefined) return avatarRow(key, nameKey);
+    if (key === ACCOUNTS_KEY) return accountsRow(key);
     if (key === "voice.read_aloud_voices") return voicesRow(key);
     if (key === "voice.speech_engine") return engineRow(key);
     if (key === "voice.pack_voices") return packVoicesRow(key);
@@ -219,6 +232,19 @@ export function DocumentPage({
         fallback={false}
         emptyText={t("settings.value.empty")}
         onChange={(id) => enqueue(key, id)}
+      />
+    ));
+  }
+
+  function accountsRow(key: string): ReactElement {
+    return fieldRow(key, (_label, labelId) => (
+      <ClaudeAccountsField
+        value={settings.effective[key]}
+        active={accounts}
+        labelId={labelId}
+        readOnlyNoticeId={readOnlyNoticeId}
+        signIn={signIn}
+        onChange={(next) => enqueue(key, next)}
       />
     ));
   }

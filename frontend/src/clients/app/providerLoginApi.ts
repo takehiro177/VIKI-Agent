@@ -11,7 +11,9 @@ export class ProviderLoginApiError extends Error {
   }
 }
 export interface ProviderLoginApi {
-  open(signal?: AbortSignal): Promise<void>;
+  /** With `account` (an extra Claude account's id, or "default"), the console signs in there;
+   * without it, the sign-in is the one Claude Code is set up with. */
+  open(signal?: AbortSignal, account?: string): Promise<void>;
 }
 
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -24,14 +26,15 @@ export function createProviderLoginApi(
   fetchImpl: typeof fetch = fetch,
 ): ProviderLoginApi {
   return {
-    async open(signal) {
+    async open(signal, account) {
       if (signal?.aborted) throw new Error("cancelled");
       const controller = new AbortController();
       const abort = () => controller.abort();
       signal?.addEventListener("abort", abort, { once: true });
       const timer = setTimeout(abort, TIMEOUT);
       try {
-        const response = await fetchImpl("/api/v2/provider/login", {
+        const query = account === undefined ? "" : `?account=${encodeURIComponent(account)}`;
+        const response = await fetchImpl(`/api/v2/provider/login${query}`, {
           method: "POST",
           signal: controller.signal,
           headers: { authorization: `Bearer ${token}` },

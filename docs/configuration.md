@@ -118,6 +118,23 @@ were skipped, without their paths.
 `chat.claude_account_picks` maps `workspace:<workspace id>` and `bot:<Bot id>` to an account id
 or `default`, at most 128 entries. A change applies to the next chat that starts.
 
+Where you set them:
+
+- **Settings › Chat › Claude accounts** lists the default account, "Default (this computer's
+  Claude Code home)", which cannot be removed, and the accounts you added, each with **Remove**.
+  **Add account** takes a name and the folder's full path; a path that is not absolute on this
+  computer's system, or a folder already listed, is refused before anything is saved. Each
+  account this launch runs has a **Sign in** button, and one whose folder does not exist yet says
+  that signing in creates it. An account added since VIKI Agent started says it is not in use
+  until VIKI Agent restarts.
+- **Settings › Workspaces and Vault › Claude account per folder**, **Bot settings › Claude
+  account** and the account select beside a new chat's message box appear only while this launch
+  runs at least one account besides the default. Choosing Default for a folder or a Bot removes
+  its pick; a Bot without a pick follows its folder's. A new chat's select starts at "Use the
+  folder's or Bot's choice", which sends nothing; any other choice is saved with that chat's
+  preferences before it starts. A pick naming an account that is gone shows as "An account that
+  is no longer set up" until you change it.
+
 Which account a chat runs on:
 
 - **A reopened chat or a fork:** the account whose home holds its transcript (a fork's source
