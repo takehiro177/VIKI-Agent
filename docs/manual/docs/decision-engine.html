@@ -270,7 +270,8 @@ the open vault.</p>
 your OK to continue.&quot;, with <strong>Open session</strong>. It closes once you answer.</p>
 <p>While <strong>Start Bots&#x27; work</strong> is not <strong>Off</strong>, VIKI shows:</p>
 <ul class="label-list">
-<li><strong class="label-term">For your information</strong><div class="label-body">a run VIKI started, with <strong>Open session</strong> and <strong>Stop</strong>.</div></li>
+<li><strong class="label-term">For your information</strong><div class="label-body">a seat VIKI started, with <strong>Open session</strong> for its newest run still
+going and <strong>Stop</strong> for all of its runs.</div></li>
 <li><strong class="label-term">Suggestion</strong><div class="label-body">a seat VIKI could start, with <strong>Start</strong>.</div></li>
 <li><strong class="label-term">Report</strong><div class="label-body">when a run VIKI started stopped, reached its time limit, could not start or moved none
 of its cards. A <strong>Report</strong> also says why VIKI held a start back: today&#x27;s limit, the
@@ -632,13 +633,14 @@ current version.</li>
 </ul>
 <p>Then <strong>Allowed</strong> starts one run per counted card, the oldest change first, up to <strong>Tasks at once
 per Bot</strong> and the day&#x27;s limit; <strong>Ask first</strong>&#x27;s <strong>Start</strong> starts one run per waiting <code>todo</code> card of
-the seat.</p>
+the seat, up to the same two limits.</p>
 <ul class="label-list">
 <li><strong class="label-term">Your cards</strong><div class="label-body">a card counts as yours when it last changed outside every routine run and every
 chat VIKI started. A card written during one gets <strong>Start</strong> instead, unless
 <strong>Let seats hand work to each other</strong> is on (off by default).</div></li>
-<li><strong class="label-term">After a run</strong><div class="label-body">VIKI starts the seat again only when one of its cards that is not <code>todo</code> changed
-during that run, or when you add or change one of its <code>todo</code> cards.</div></li>
+<li><strong class="label-term">After a run</strong><div class="label-body">VIKI starts the seat again once every run it started together has ended, and only
+when one of its cards that is not <code>todo</code> changed during those runs, or when you add or change one
+of its <code>todo</code> cards.</div></li>
 <li><strong class="label-term">After Stop or Stop all</strong><div class="label-body">after you <strong>Stop</strong> such a run, or press <strong>Stop all</strong>, <strong>Allowed</strong>
 starts that seat again only once you add or change one of its <code>todo</code> cards. <strong>Ask first</strong> keeps
 offering <strong>Start</strong>.</div></li>
@@ -650,7 +652,8 @@ counts each run a batch starts separately. It includes the runs you start with <
 leaves out a run that could not start.</p>
 <ul class="label-list">
 <li><strong class="label-term">Running beside other runs</strong><div class="label-body">VIKI&#x27;s own starts fill at most 5 of the 10 routine-run places, so
-a scheduled routine finds a free place. Your own <strong>Start</strong> can use all 10.</div></li>
+a scheduled routine finds a free place. Your own <strong>Start</strong> can use any free place of the 10, up
+to <strong>Tasks at once per Bot</strong>.</div></li>
 <li><strong class="label-term">Nothing starts</strong><div class="label-body">while 10 routine runs are going, while <strong>Pause all</strong> holds your routines, or
 outside a vault whose policy is <strong>Ordinary</strong>.</div></li>
 <li><strong class="label-term">Holds</strong><div class="label-body"><strong>Pause automatic starts at Claude plan usage</strong> holds these starts too. In your quiet
@@ -658,7 +661,8 @@ hours VIKI starts only routines set to <strong>Stop at a draft</strong>; a quest
 until its time limit. Neither holds your own <strong>Start</strong>.</div></li>
 <li><strong class="label-term">A run VIKI starts</strong><div class="label-body">keeps its routine&#x27;s prompt, time limit, confirmation setting and Bot
 notice, and passes the checks a scheduled run passes. It reads <strong>Started by VIKI</strong> in its run
-history and your session list. <strong>Stop</strong> on its item or <strong>Stop all</strong> here stops it.</div></li>
+history and your session list. <strong>Stop</strong> on its seat&#x27;s item stops it with that seat&#x27;s other runs,
+and <strong>Stop all</strong> here stops every run VIKI started. <strong>Routines</strong> has a <strong>Stop</strong> for each run.</div></li>
 </ul>
 <p><a href="bots.html#a-team-using-kanban">Bots</a> explains how to set up seats and cards.</p>
 <h3 id="look-on-my-behalf">Look on my behalf</h3>
