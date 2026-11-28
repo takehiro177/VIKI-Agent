@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -277,6 +278,10 @@ def test_exports_backups_and_restores_deny_and_label_each_account_folder(tmp_pat
     spaces = cast(Any, SimpleNamespace(list=lambda kind="vault": []))
     active = cast(Any, SimpleNamespace(cwd=tmp_path / "vault"))
     assert {work, side} <= set(launcher._denied_roots(cfg, spaces, active, (work, side))())
+    # Moving the app's Claude home with CLAUDE_CONFIG_DIR keeps `~/.claude` denied as well.
+    moved = replace(cfg, claude_home=tmp_path / "claude-moved")
+    denied = set(launcher._denied_roots(moved, spaces, active)())
+    assert {Path.home() / ".claude", tmp_path / "claude-moved"} <= denied
     labels = dict(launcher._redaction_roots(cfg, spaces, active, (work, side)))
     assert (labels[str(cfg.claude_home)], labels[str(work)], labels[str(side)]) == (
         "<claude>",

@@ -1313,6 +1313,8 @@ def _denied_roots(
     `claude_homes` are the extra Claude accounts' homes."""
     return lambda: [
         cfg.data_dir,
+        # `~/.claude` stays a provider home when CLAUDE_CONFIG_DIR moves `claude_home` elsewhere.
+        Path.home() / ".claude",
         cfg.claude_home,
         *claude_homes,
         Path.home() / ".codex",

@@ -317,6 +317,11 @@ def test_data_dir_is_refused_inside_every_protected_location(
         with pytest.raises(config.ConfigError, match="inside"):
             config.data_dir({**env, "VIKI_DATA_DIR": str(inside)})
     assert config.data_dir(env) == _data_dir(tmp_path)
+    # A Claude home CLAUDE_CONFIG_DIR names is guarded too, and ~/.claude still is.
+    work = {**env, "CLAUDE_CONFIG_DIR": str(tmp_path / "claude-work")}
+    for inside in (tmp_path / "claude-work" / "viki", tmp_path / "home" / ".claude" / "viki"):
+        with pytest.raises(config.ConfigError, match="inside"):
+            config.data_dir({**work, "VIKI_DATA_DIR": str(inside)})
 
 
 def test_the_default_data_dir_follows_each_os_convention() -> None:
