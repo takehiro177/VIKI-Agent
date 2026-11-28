@@ -317,12 +317,12 @@ MEDIA_COLLISIONS: dict[str, MediaAdmission] = _with_private_collisions(
     {
         "docs/assets/videos/chat-launcher-demo.mp4": _DEMO_ADMISSION,
         "docs/assets/videos/viki-agent-cinematic-launch-paced.mp4": (
-            "3f30b9127435225d8c941fb4537832d60af759c02f8e951ab58b1b019be9ae56",
+            "3d6467dea62588f0e00b1cff00b511538e735428b99ce0a8bfb576180d5776bf",
             (
                 (
                     "non_allowlisted_email",
-                    6398651,
-                    6398660,
+                    6398595,
+                    6398604,
                     "dc55da91909a17f9a3fa67f4eadc1f21612b666aa48b9d24824671ffcaf69db4",
                 ),
             ),
