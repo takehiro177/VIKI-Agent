@@ -130,6 +130,9 @@ class ProviderReadiness:
     problems: tuple[ProviderProblem, ...]
     source: Literal["override", "bundled", "installed", ""] = ""
     version_status: Literal["unknown", "tested", "older", "newer"] = "unknown"
+    # The Claude accounts chats can run on, the default first (`accounts.ClaudeAccounts.views`):
+    # each `{"id", "label", "folder_exists"}`, no path. Empty when the app has none to list.
+    accounts: tuple[Mapping[str, object], ...] = ()
 
 
 @dataclass(frozen=True)

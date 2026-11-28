@@ -24,6 +24,14 @@ test("open posts to the login route with the token, no body", async () => {
   expect(init.body).toBeUndefined();
 });
 
+test("open names the account it signs in for in the query", async () => {
+  const fetchImpl = reply({ opened: true });
+  const account = "11111111-1111-4111-8111-111111111111";
+  await createProviderLoginApi("tok", fetchImpl).open(undefined, account);
+  const [url] = vi.mocked(fetchImpl).mock.calls[0] as [string, RequestInit];
+  expect(url).toBe(`/api/v2/provider/login?account=${account}`);
+});
+
 test("only exactly {opened: true} is an answer", async () => {
   for (const body of [{}, { opened: false }, { opened: "true" }, { opened: true, extra: 1 }, []]) {
     expect(await code(createProviderLoginApi("tok", reply(body)).open())).toBe("unavailable");

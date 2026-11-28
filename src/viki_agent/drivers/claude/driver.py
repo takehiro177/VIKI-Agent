@@ -539,6 +539,12 @@ class ClaudeDriver:
             cwd=self._cwd,
             env={
                 **config.env,
+                # The account's home, set for this process only; no argv element changes.
+                **(
+                    {"CLAUDE_CONFIG_DIR": launch.claude_config_dir}
+                    if launch.claude_config_dir is not None
+                    else {}
+                ),
                 **(route.environment() if route else {}),
                 **(config.agent_grant.environment() if config.agent_grant else {}),
             },

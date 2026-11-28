@@ -13,6 +13,8 @@ import type { Key } from "../../i18n/index";
 import { errorText, t } from "../../i18n/t";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { AddFolders } from "./AddFolders";
+import { ClaudeAccountPicks } from "./ClaudeAccountPicks";
+import { accountPicking } from "./claudeAccounts";
 import { OtherVaults } from "./OtherVaults";
 import "./Pages.css";
 import { VaultCard } from "./VaultCard";
@@ -101,6 +103,8 @@ export function WorkspacesPage({
   );
 
   const openState = commandFor("workspace.open", snapshot);
+  // Offered only while this launch runs at least one account besides the default.
+  const picking = accountPicking(store, snapshot);
 
   const ticked = new Set(parseTickedIds(snapshot.settings?.effective["chat.workspace_ids"]));
   const settingsBlocked = snapshot.settings === null || snapshot.settings.read_only === true;
@@ -215,6 +219,19 @@ export function WorkspacesPage({
               </button>
             ) : null}
           </section>
+          {picking !== null && workspaces.length > 0 ? (
+            <section className="ws-page-section" aria-labelledby="workspaces-accounts-title">
+              <h3 id="workspaces-accounts-title">{t("accounts.pick.folders_heading")}</h3>
+              <ClaudeAccountPicks
+                picking={picking}
+                rows={workspaces.map((row) => ({
+                  target: `workspace:${row.workspace_id}`,
+                  label: row.name,
+                }))}
+                hint={t("accounts.pick.folders_hint")}
+              />
+            </section>
+          ) : null}
         </>
       )}
 

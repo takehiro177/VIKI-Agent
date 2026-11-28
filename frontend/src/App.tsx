@@ -19,6 +19,7 @@ import type { Rest } from "./api";
 import type { AgentChangesApi } from "./clients/app/agentChangesApi";
 import type { ProviderLoginApi } from "./clients/app/providerLoginApi";
 import {
+  type ClaudeAccountView,
   type CreateVaultResult,
   type SettingsView as SettingsDocument,
   type ShellApi,
@@ -124,6 +125,7 @@ import { withExcerpt } from "./components/Composer/ExcerptChips";
 import { McpServersButton } from "./components/Composer/McpServers";
 import { MediaComposer, type MediaComposerProps } from "./components/Composer/MediaComposer";
 import { useModelChoice } from "./components/Composer/modelChoice";
+import { NewChatAccount } from "./components/Composer/NewChatAccount";
 import { type PrestartChip, usePrestartChip } from "./components/Composer/prestartChip";
 import { ContextMeter } from "./components/Context/ContextMeter";
 import { ContextView } from "./components/Context/ContextView";
@@ -226,6 +228,7 @@ import {
   applyAppearance,
   usePrefersLight,
 } from "./components/Settings/appearance";
+import { accountPicking, extraAccounts } from "./components/Settings/claudeAccounts";
 import { DiagnosticsPage } from "./components/Settings/DiagnosticsPage";
 import { PersonaPage } from "./components/Settings/PersonaPage";
 import { PolicyPanel } from "./components/Settings/PolicyPanel";
@@ -1307,6 +1310,7 @@ function SessionMediaComposer({
   actions,
   prestarts,
   destinationLabel,
+  accounts,
   ...props
 }: Omit<MediaComposerProps, "destinationLabel"> & {
   destinationLabel: (connections: readonly ConnectionLabel[]) => string;
@@ -1320,6 +1324,8 @@ function SessionMediaComposer({
   refreshKey: unknown;
   actions: Viki["actions"];
   prestarts: RefObject<Map<string, PrestartChip>>;
+  /** The extra Claude accounts this launch runs; a new chat offers them only when there is one. */
+  accounts: readonly ClaudeAccountView[];
 }): ReactElement {
   const info = sessionView?.info ?? null;
   const connections = useConnectionLabels(Boolean(info?.model.startsWith("viki-llm/")), refreshKey);
@@ -1354,9 +1360,28 @@ function SessionMediaComposer({
   const chip = info ?? prestart.chip;
   const modelReviewRequired = sessionView?.openRefused === "model_review_required";
   const profile = binding !== undefined && binding !== "unbound";
+  // Only a chat that has not started can choose: the server refuses an account for one that has.
+  const choosesAccount =
+    accounts.length > 0 &&
+    prefsApi !== undefined &&
+    sessionId === null &&
+    newChat &&
+    info === null &&
+    binding === "unbound";
   return (
     <MediaComposer
       {...props}
+      {...(choosesAccount
+        ? {
+            accountControl: (
+              <NewChatAccount
+                accounts={accounts}
+                value={prestart.account}
+                onChange={(value) => prestart.hold("account", value)}
+              />
+            ),
+          }
+        : {})}
       destinationLabel={destinationLabel(connections.labels)}
       {...(chip
         ? {
@@ -6322,6 +6347,7 @@ export function App({
         title={view === "bots" ? t("bots.config") : "Profiles"}
         api={profileApi}
         botSettings={view === "bots"}
+        accountPicking={accountPicking(shellStore, shellSnapshot)}
         defaultModel={
           typeof shellSnapshot.settings?.effective["chat.default_model"] === "string"
             ? shellSnapshot.settings.effective["chat.default_model"]
@@ -7152,6 +7178,7 @@ export function App({
           // Stale once `nav` has moved past the navigation that set it — see limitFocusNav.
           focusKey={nav === limitFocusNav.current ? limitFocusKey : null}
           onFocusKeyUsed={() => setLimitFocusKey(null)}
+          signIn={signIn}
         >
           {settingsPage()}
         </SettingsView>
@@ -8707,6 +8734,7 @@ export function App({
           refreshKey={shellSnapshot.settings?.revision ?? null}
           actions={viki.actions}
           prestarts={prestarts}
+          accounts={extraAccounts(shellSnapshot.capabilities)}
           api={assets}
           focused={captureFocused}
           dictationAllowed={!archivingNow.current.has(editorKey) && !launcherPanelOpen}

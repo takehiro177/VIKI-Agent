@@ -1026,3 +1026,26 @@ def test_selection_is_recorded_and_the_launch_keeps_its_workspace(tmp_path: Path
     with pytest.raises(WorkspaceError) as unknown:
         service.select(COMMAND, str(uuid.uuid4()))
     assert unknown.value.code == "unknown_workspace"
+
+
+def test_the_claude_home_claude_config_dir_names_is_denied(tmp_path: Path) -> None:
+    """A second subscription's home is a provider home like `~/.claude`: no vault or code folder
+    may sit in it. A relative value names no home the app uses, so it adds no entry."""
+    data_dir, home, install = tmp_path / "data", tmp_path / "home", tmp_path / "install"
+    work = tmp_path / "claude-work"
+    inside = work / "projects"
+    for path in (data_dir, home, install, inside):
+        path.mkdir(parents=True)
+
+    deny = denied_roots(
+        {"CLAUDE_CONFIG_DIR": str(work)}, data_dir=data_dir, home=home, install=install
+    )
+    with pytest.raises(WorkspaceError) as refused:
+        canonical_root(str(inside), deny=deny)
+    assert refused.value.code == "denied_location"
+    assert refused.value.extra["denied"] == "claude_home"
+
+    relative = denied_roots(
+        {"CLAUDE_CONFIG_DIR": "claude-work"}, data_dir=data_dir, home=home, install=install
+    )
+    assert len(relative) == len(deny) - 1

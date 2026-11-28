@@ -63,6 +63,7 @@ const PAGE_OF_KEY: Readonly<Record<string, SettingsPage>> = {
   "chat.default_model": "chat",
   "chat.other_sign_in": "chat",
   "chat.max_live_sessions": "chat",
+  "chat.claude_accounts": "chat",
   "voice.read_aloud_rate": "chat",
   "voice.read_aloud_voices": "chat",
   "voice.speech_engine": "chat",
@@ -90,7 +91,9 @@ const PAGE_OF_KEY: Readonly<Record<string, SettingsPage>> = {
  * page shows it either. `bots.icons` is the Bot icon assigner's own store, so no settings page
  * shows it either. `bots.auto_reflect` and `bots.auto_dream` are switched on a Bot's Learning
  * card, so no settings page shows them either. `updates.check` is switched on Diagnostics and
- * About's Updates card, so no settings page shows it either. */
+ * About's Updates card, so no settings page shows it either. `chat.claude_account_picks` is
+ * written by the per-folder select on Workspaces and Vault, Bot settings' select and the new
+ * chat's select, so no settings page shows it as a row either. */
 export const HIDDEN_KEYS: ReadonlySet<string> = new Set([
   "chat.llm_connections",
   "bots.hues",
@@ -110,6 +113,7 @@ export const HIDDEN_KEYS: ReadonlySet<string> = new Set([
   "notifications.quiet_end",
   "voice.read_aloud_notice_seen",
   "chat.workspace_ids",
+  "chat.claude_account_picks",
   "decision.enabled",
   "decision.paused_until",
   "decision.focus_until",
@@ -185,6 +189,7 @@ export const SECTION_STARTS: Readonly<Record<string, string>> = {
   "workbench.code_font_size": "Code view",
   "chat.default_mode": "New chats",
   "chat.max_live_sessions": "Running sessions",
+  "chat.claude_accounts": "Claude accounts",
   "voice.read_aloud_rate": "Read aloud",
   "voice.voicebox_profile": "Voicebox",
   "voice.dictation_language": "Voice input",

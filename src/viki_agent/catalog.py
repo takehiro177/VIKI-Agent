@@ -141,7 +141,7 @@ import time
 import traceback
 import unicodedata
 from collections import OrderedDict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -738,9 +738,13 @@ def _snippet(text: str, match_start: int, match_end: int, limit: int) -> str:
 
 
 class Catalog:
-    def __init__(self, claude_home: Path, vault: Path) -> None:
+    def __init__(self, claude_home: Path, vault: Path, extra_homes: Sequence[Path] = ()) -> None:
+        """`extra_homes` are the extra Claude accounts' homes (`accounts.ClaudeAccounts`): a
+        transcript is read from the first home, the default first, whose project holds it, and
+        the listing merges every home's."""
         self.vault = vault
         self.claude_home = claude_home
+        self.homes = (claude_home, *extra_homes)
         self._project_dir = project_dir(claude_home, vault)
         self._roots: RootLookup | None = None
         # (size, mtime_ns, row), least recently used first; bounded by ROW_CACHE.
@@ -799,9 +803,36 @@ class Catalog:
         self._history_media = resolver
 
     def _transcript(self, session_id: str, recorded: Path | None) -> Path:
-        """The transcript of a session run in its `recorded` root, or in the vault for None."""
-        folder = self._project_dir if recorded is None else project_dir(self.claude_home, recorded)
-        return folder / f"{session_id}.jsonl"
+        """The transcript of a session run in its `recorded` root, or in the vault for None: in
+        the first home that holds it, else where the default home would hold it."""
+        candidates = self._candidates(session_id, recorded)
+        if len(candidates) > 1:
+            for _home, path in candidates:
+                if path.is_file():
+                    return path
+        return candidates[0][1]
+
+    def _candidates(self, session_id: str, recorded: Path | None) -> list[tuple[Path, Path]]:
+        """(home, the transcript's path in that home's project) for each home, default first."""
+        root = self.vault if recorded is None else recorded
+        return [
+            (
+                home,
+                (self._project_dir if index == 0 and recorded is None else project_dir(home, root))
+                / f"{session_id}.jsonl",
+            )
+            for index, home in enumerate(self.homes)
+        ]
+
+    def transcript_home(self, session_id: str) -> Path | None:
+        """The Claude home whose project holds `session_id`'s transcript, the default first, or
+        None when none does (or the id is no canonical UUID)."""
+        if not _UUID_RE.match(session_id):
+            return None
+        root = self._roots.root_of(session_id) if self._roots is not None else None
+        return next(
+            (home for home, path in self._candidates(session_id, root) if path.is_file()), None
+        )
 
     def _path_for(self, session_id: str) -> Path:
         root = self._roots.root_of(session_id) if self._roots is not None else None
@@ -1121,31 +1152,38 @@ class Catalog:
 
     def _list(self, clock: Callable[[], float]) -> SessionsResult:
         started = clock()
-        try:
-            entries = list(self._project_dir.iterdir())
-        except FileNotFoundError:
-            # No project folder is a known zero: the vault has never been opened in claude. The
-            # sessions VIKI recorded in other folders still list.
-            entries = []
-        except OSError:
-            return SessionsResult(sessions=[], state="error", reason="project_unreadable")
-
-        candidates = [(path, self.vault) for path in entries if path.suffix == ".jsonl"]
-        # Then each session VIKI recorded in another folder, from that folder's project; an
-        # unrecorded transcript there is never listed. The id guard is defense in depth, since a
-        # recorded id becomes a path.
+        unreadable = 0
+        candidates: list[tuple[Path, Path]] = []
+        for home in self.homes:
+            vault_project = project_dir(home, self.vault)
+            try:
+                entries = list(vault_project.iterdir())
+            except FileNotFoundError:
+                # No project folder is a known zero: the vault has never been opened in claude
+                # on this account. The sessions VIKI recorded in other folders still list.
+                entries = []
+            except OSError:
+                if home == self.claude_home:
+                    return SessionsResult(sessions=[], state="error", reason="project_unreadable")
+                unreadable += 1  # an extra account's project this listing could not read
+                entries = []
+            candidates += [(path, self.vault) for path in entries if path.suffix == ".jsonl"]
+        # Then each session VIKI recorded in another folder, from that folder's project in each
+        # home; an unrecorded transcript there is never listed. The id guard is defense in depth,
+        # since a recorded id becomes a path.
         roots = self._recorded_roots()
-        folders: dict[Path, Path] = {}
-        for sid, root in (roots or {}).items():
-            if root not in folders:
-                folders[root] = project_dir(self.claude_home, root)
-            if _UUID_RE.match(sid) and folders[root] != self._project_dir:
-                candidates.append((folders[root] / f"{sid}.jsonl", root))
+        for home in self.homes:
+            vault_project = project_dir(home, self.vault)
+            folders: dict[Path, Path] = {}
+            for sid, root in (roots or {}).items():
+                if root not in folders:
+                    folders[root] = project_dir(home, root)
+                if _UUID_RE.match(sid) and folders[root] != vault_project:
+                    candidates.append((folders[root] / f"{sid}.jsonl", root))
 
         rows: list[SessionRow] = []
         unscanned: list[tuple[Path, os.stat_result, Path]] = []
         seen: set[str] = set()
-        unreadable = 0
         for path, root in candidates:
             if path.stem in seen:
                 continue

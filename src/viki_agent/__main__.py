@@ -38,12 +38,13 @@ from viki_agent import (
     winproc,
     workspaces,
 )
+from viki_agent.accounts import ClaudeAccounts
 from viki_agent.app import diagnostics, window_icon
 from viki_agent.app.data_api import LocationsService, ResetService
 from viki_agent.app.diagnostics import ProviderChecks, Readiness
 from viki_agent.app.exports import ExportService
 from viki_agent.app.imports import ImportService
-from viki_agent.app.settings import KEYS, SettingsError, SettingsService
+from viki_agent.app.settings import KEYS, SettingsError, SettingsService, stored_claude_accounts
 from viki_agent.catalog import Catalog
 from viki_agent.compiled import COMPILED, INSTALL_DIR
 from viki_agent.domain import ActiveWorkspace, Workspace
@@ -770,6 +771,13 @@ def _serve_on(
     # out rather than asserted, so a future caller order can never raise instead of hiding a
     # preview.
     services: Services | None = None
+    # The extra Claude accounts, read once here, before the workspace service whose deny set
+    # they join; their picks are read live through `services`, as `hide_previews` is.
+    accounts = ClaudeAccounts(
+        cfg.claude_home,
+        stored_claude_accounts(state.store),
+        picks=lambda: {} if services is None else services.settings.claude_account_picks(),
+    )
     spaces = WorkspaceService(
         state.store,
         # config.load() already judged the override; handing a refused one on would have the
@@ -780,6 +788,7 @@ def _serve_on(
         install_dir=_REPO,
         git_available=lambda: readiness.git_state == "ready",
         hide_previews=lambda: services is not None and _hide_previews(services.settings),
+        claude_homes=accounts.extra_homes,
     )
     try:
         held = spaces.contains_data_dir(cfg.data_dir)
@@ -832,6 +841,7 @@ def _serve_on(
             # dict another thread may be resizing. `manager` is bound a few lines down and read
             # only when a locations request asks.
             scratch_in_use=lambda: active.chat_only and run_on_loop(lambda: bool(manager.live())),
+            claude_homes=accounts.extra_homes,
         )
     except SettingsError as exc:
         return _give_up_startup_state(exc, cfg.data_dir, later)
@@ -848,7 +858,7 @@ def _serve_on(
         claude_home=cfg.claude_home,
         readiness=readiness,
     )
-    catalog = Catalog(cfg.claude_home, active.cwd)
+    catalog = Catalog(cfg.claude_home, active.cwd, accounts.extra_homes)
     uvi: uvicorn.Server | None = None
 
     async def last_window_closed() -> None:
@@ -915,6 +925,7 @@ def _serve_on(
         denied_roots=services.denied_roots,
         app_version=_app_version(),
         window_host=host,
+        accounts=accounts,
     )
 
     def stop_magpie() -> None:
@@ -1087,6 +1098,7 @@ def build_services(
     launch_id: str,
     log_file: Path,
     scratch_in_use: Callable[[], bool],
+    claude_homes: Sequence[Path] = (),
 ) -> Services:
     """Build the `Services` for a store that is open and a workspace that is resolved.
 
@@ -1096,7 +1108,8 @@ def build_services(
     the active workspace (`vault=active.cwd`), because `provider_defaults` reads it lazily.
 
     Raises `SettingsError` when the store cannot answer the first chat-defaults read; the caller
-    decides what to say about that.
+    decides what to say about that. `claude_homes` are the extra Claude accounts' homes, denied
+    and redacted like the default one.
     """
     # The per-launch ledger owner, minted here because this is the one function that builds both
     # the reset service and the `Services` the app's two ledgers are wired from, so the two
@@ -1121,7 +1134,7 @@ def build_services(
     if argv_cli:
         readiness.observe_version(version)
     document = _diagnostics_document(readiness, cfg, settings, spaces, state.store, log_file)
-    denied_roots = _denied_roots(cfg, spaces, active)
+    denied_roots = _denied_roots(cfg, spaces, active, claude_homes)
     return Services(
         settings=settings,
         bootstrap=VaultBootstrap(
@@ -1148,6 +1161,7 @@ def build_services(
             scratch_in_use=scratch_in_use,
             owner=owner,
             denied_roots=denied_roots,
+            claude_homes=claude_homes,
         ),
         argv_cli=argv_cli,
         version=version,
@@ -1240,7 +1254,10 @@ def _without_vault_override(env: Mapping[str, str]) -> dict[str, str]:
 
 
 def _redaction_roots(
-    cfg: config.Config, spaces: WorkspaceService, active: ActiveWorkspace
+    cfg: config.Config,
+    spaces: WorkspaceService,
+    active: ActiveWorkspace,
+    claude_homes: Sequence[Path] = (),
 ) -> list[tuple[str, str]]:
     """Label every root an exported file could name. `diagnostics.redact` decides the order it
     applies them in; this only has to name them all.
@@ -1254,6 +1271,7 @@ def _redaction_roots(
     labelled = [
         (str(cfg.data_dir), "<data>"),
         (str(cfg.claude_home), "<claude>"),
+        *((str(home), f"<claude-{index}>") for index, home in enumerate(claude_homes, start=2)),
         (str(active.cwd), "<workspace>"),
         *(
             (workspace.root.display, f"<workspace-{index}>")
@@ -1286,12 +1304,19 @@ def _app_version() -> str:
 
 
 def _denied_roots(
-    cfg: config.Config, spaces: WorkspaceService, active: ActiveWorkspace
+    cfg: config.Config,
+    spaces: WorkspaceService,
+    active: ActiveWorkspace,
+    claude_homes: Sequence[Path] = (),
 ) -> Callable[[], list[Path]]:
-    """The folders an export, a backup or a restore never writes into, read when called."""
+    """The folders an export, a backup or a restore never writes into, read when called.
+    `claude_homes` are the extra Claude accounts' homes."""
     return lambda: [
         cfg.data_dir,
+        # `~/.claude` stays a provider home when CLAUDE_CONFIG_DIR moves `claude_home` elsewhere.
+        Path.home() / ".claude",
         cfg.claude_home,
+        *claude_homes,
         Path.home() / ".codex",
         # The working directory this launch actually serves. A `VIKI_VAULT` override of an
         # unregistered folder is an ephemeral workspace and never a row, so the listing below
@@ -1315,6 +1340,7 @@ def _data_services(
     scratch_in_use: Callable[[], bool],
     owner: str,
     denied_roots: Callable[[], Sequence[Path]],
+    claude_homes: Sequence[Path] = (),
 ) -> server.DataServices:
     return (
         LocationsService(
@@ -1326,7 +1352,7 @@ def _data_services(
         ExportService(
             diagnostics_document=document,
             redact=lambda text, roots: diagnostics.redact(text, roots=roots),
-            roots=lambda: _redaction_roots(cfg, spaces, active),
+            roots=lambda: _redaction_roots(cfg, spaces, active, claude_homes),
             settings_export=settings.export_values,
             settings_specs=KEYS,
             workspaces_export=lambda: [_portable_workspace(w) for w in spaces.list()],

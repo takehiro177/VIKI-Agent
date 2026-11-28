@@ -335,11 +335,12 @@ def test_a_launch_with_nothing_to_spawn_still_serves(
     """No vault, no CLI and CLAUDE_CONFIG_DIR used to be three ConfigErrors that
     returned 2 with a message box and no window. The app opens on all three now.
 
-    The CLI here is present and usable; CLAUDE_CONFIG_DIR alone is what refuses the spawn, so
+    The CLI here is present and usable; an unusable CLAUDE_CONFIG_DIR alone is what refuses the
+    spawn, so
     this pins the single predicate rather than the empty `cli` field. An empty argv is what a
     session start then refuses on, and the version probe is skipped for the same reason — it
     would be a claude.exe reading a different ~/.claude from the one this app reads."""
-    cfg = replace(_cfg(tmp_path), vault=None, claude_config_dir_set=True)
+    cfg = replace(_cfg(tmp_path), vault=None, claude_config_dir_invalid=True)
     calls = _reaching_the_server(monkeypatch, cfg)
     monkeypatch.setattr(launcher, "cli_version", _forbid("cli_version"))
 
@@ -1909,7 +1910,7 @@ def test_build_services_wires_defaults_and_the_spawn_gate(
 
     # The same assembly with the one fact that closes the spawn gate: no argv, no version probe.
     blocked = launcher.Readiness(
-        config=replace(cfg, claude_config_dir_set=True), launch_id="launch", git_available=bool
+        config=replace(cfg, claude_config_dir_invalid=True), launch_id="launch", git_available=bool
     )
     gated = launcher.build_services(
         cfg,

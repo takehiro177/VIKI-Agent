@@ -44,7 +44,9 @@ describe("one reason at a time, in order", () => {
       storage: { state: "unavailable" },
     });
     render(<ReadinessBanner snapshot={snapshot} onCommand={vi.fn()} />);
-    screen.getByText("CLAUDE_CONFIG_DIR is set; sessions cannot start until it is removed."); // throws if absent
+    screen.getByText(
+      "CLAUDE_CONFIG_DIR isn't an absolute folder path; sessions cannot start until it is fixed or removed.",
+    ); // throws if absent
   });
 
   it("unusable (batch shim) is next", () => {
