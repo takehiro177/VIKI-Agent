@@ -333,7 +333,7 @@ your OK to continue.", with **Open session**. It closes once you answer.
 While **Start Bots' work** is not **Off**, VIKI shows:
 
 - **For your information:** a seat VIKI started, with **Open session** for its newest run still
-  going and **Stop** for all of its runs.
+  going and **Stop** for its runs started from VIKI's launcher, by VIKI or by your **Start**.
 - **Suggestion:** a seat VIKI could start, with **Start**.
 - **Report:** when a run VIKI started stopped, reached its time limit, could not start or moved none
   of its cards. A **Report** also says why VIKI held a start back: today's limit, the
@@ -746,9 +746,9 @@ the seat, up to the same two limits.
 counts each run a batch starts separately. It includes the runs you start with **Start** and
 leaves out a run that could not start.
 
-- **Running beside other runs:** VIKI's own starts fill at most 5 of the 10 routine-run places, so
-  a scheduled routine finds a free place. Your own **Start** can use any free place of the 10, up
-  to **Tasks at once per Bot**.
+- **Running beside other runs:** VIKI starts runs only while fewer than 5 routine runs are going,
+  whoever started them, and fills only up to 5, so a scheduled routine finds a free place. Your own
+  **Start** can use any free place of the 10, up to **Tasks at once per Bot**.
 - **Nothing starts:** while 10 routine runs are going, while **Pause all** holds your routines, or
   outside a vault whose policy is **Ordinary**.
 - **Holds:** **Pause automatic starts at Claude plan usage** holds these starts too. In your quiet
@@ -756,8 +756,9 @@ leaves out a run that could not start.
   until its time limit. Neither holds your own **Start**.
 - **A run VIKI starts:** keeps its routine's prompt, time limit, confirmation setting and Bot
   notice, and passes the checks a scheduled run passes. It reads **Started by VIKI** in its run
-  history and your session list. **Stop** on its seat's item stops it with that seat's other runs,
-  and **Stop all** here stops every run VIKI started. **Routines** has a **Stop** for each run.
+  history and your session list. **Stop** on its seat's item stops it with that seat's other runs
+  started from VIKI's launcher, and **Stop all** here stops every run started from it. A scheduled
+  run keeps going: **Routines** has a **Stop** for each run.
 
 [Bots](bots.md#a-team-using-kanban) explains how to set up seats and cards.
 

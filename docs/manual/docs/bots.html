@@ -806,8 +806,8 @@ cards waits for its seat; see <a href="decision-engine.html#what-viki-may-do">Wh
 <ul>
 <li>Such a run reads <strong>Started by VIKI</strong> in the run history.</li>
 <li>It passes the checks a scheduled run passes, and does not mark the routine tested.</li>
-<li>VIKI&#x27;s own starts take at most 5 of the 10 routine-run places, so a scheduled time finds a free
-place.</li>
+<li>VIKI starts runs only while fewer than 5 routine runs are going, whoever started them, and fills
+only up to 5, so a scheduled time finds a free place.</li>
 </ul>
 <h4 id="when-a-note-changed">When a note changed</h4>
 <p>Before each scheduled time of a daily or weekly routine, VIKI Agent lists the notes at any depth

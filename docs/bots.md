@@ -924,8 +924,8 @@ cards waits for its seat; see [What VIKI may do](decision-engine.md#what-viki-ma
 
 - Such a run reads **Started by VIKI** in the run history.
 - It passes the checks a scheduled run passes, and does not mark the routine tested.
-- VIKI's own starts take at most 5 of the 10 routine-run places, so a scheduled time finds a free
-  place.
+- VIKI starts runs only while fewer than 5 routine runs are going, whoever started them, and fills
+  only up to 5, so a scheduled time finds a free place.
 
 #### When a note changed
 
