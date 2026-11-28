@@ -287,7 +287,9 @@ def test_exports_backups_and_restores_deny_and_label_each_account_folder(tmp_pat
     redacted, _count = diagnostics.redact(
         f"read {work / 'projects'}", roots=launcher._redaction_roots(cfg, spaces, active, (work,))
     )
-    assert redacted.startswith("read <claude-2>") and str(work) not in redacted
+    # The root match leaves a POSIX path's leading separator in place, as for `<claude>`.
+    assert redacted.removeprefix("read ").lstrip("/").startswith("<claude-2>")
+    assert str(work) not in redacted
 
 
 def test_the_launch_reads_the_accounts_before_the_workspaces_and_picks_live(
