@@ -225,6 +225,47 @@ be ticked.
 The folder picker returns the chosen paths only. Registering one as a vault or a code folder runs
 the same checks as a typed path.
 
+### Terminals
+
+**Terminals** runs your shell, or one coding agent from VIKI Agent's fixed list, in a trusted
+code folder or one of its ready worktrees, the same trust and worktree checks as the Code
+workbench; a vault is refused. It is not a sandbox.
+
+- **Permissions:** the shell, and the program you choose to start in it, run with your own
+  account's rights, the same as opening that folder in a terminal yourself. A coding agent you
+  start there asks for its own permissions in its own terminal, separate from VIKI Agent's chat
+  permission cards.
+- **Only this window:** a terminal's messages travel only over this window's own authenticated
+  connection, not a separate web address a chat could call, and a chat's own `viki-agent` command
+  has no terminal operation: a chat cannot start a terminal or type into one. A start names only
+  **Shell** or one id from the fixed list, plus a trusted code folder, not a path or arguments.
+- **What starts:** your shell, or the program of one agent on the fixed list, found on VIKI
+  Agent's own PATH, started with no added arguments. VIKI Agent installs nothing, writes nothing
+  into that agent's settings or home folder, and does not sign it in.
+- **What a terminal sends:** whatever the program you run sends on its own, the same as if you
+  had opened that terminal yourself. VIKI Agent writes into a terminal only what you type, the
+  replies its terminal display sends to the program's own terminal queries (cursor position,
+  colours and the like, as any terminal does), and this computer's fixed answer when a program
+  asks for the status check; it does not act on a request from a terminal's output to set the
+  system clipboard.
+- **Titles and links:** a terminal's title, shown on its tab, renders as plain text, not as
+  markup. A link its output makes clickable opens, on click, only for an http or https address,
+  through this computer's own browser.
+- **Lifetime:** terminals run only inside VIKI Agent's own server process, at most 16 at a time,
+  each keeping only its most recent output in memory. Closing a tab, or quitting VIKI Agent in
+  the ordinary way, ends its terminal: on Windows through a Job Object set to end its processes
+  once the job itself closes, or, on macOS and Linux, by hanging the terminal up and then ending
+  its whole process group. Reopening the window reattaches to one still running, and nothing
+  starts one again by itself. If VIKI Agent's own process is ended outright instead of quit
+  normally, that same Job Object still ends a terminal on Windows. On macOS and Linux the
+  terminal hangs up as that process ends, which ends the shell and most programs, but a program
+  that ignores the hang-up can keep running on its own.
+- **Logs:** VIKI Agent's own logs hold none of a terminal's input, output or title, the same as a
+  chat's.
+
+See [Using VIKI Agent](using-the-app.md#terminals) for what the status dot means and how to start
+one.
+
 ### Bot code copies
 
 A Bot you gave a code folder works in a copy of it: a Git worktree of that repository (see

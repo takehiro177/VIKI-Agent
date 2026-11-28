@@ -184,3 +184,17 @@ test("only the available Routines destination exposes its positive attention cou
   rerender(<LeftRail onNavigate={vi.fn()} destinations={["chat"]} routinesAttention={2} />);
   expect(screen.queryByRole("button", { name: /Routines/ })).toBeNull();
 });
+
+test("the Terminals destination renders its icon label and its own positive attention count", () => {
+  const { rerender } = render(
+    <LeftRail onNavigate={vi.fn()} destinations={["chat", "terminals"]} terminalsAttention={3} />,
+  );
+  const terminals = screen.getByRole("button", { name: "Terminals, 3 need you" });
+  expect(terminals.querySelector('[aria-hidden="true"].rail-count')?.textContent).toBe("3");
+  rerender(
+    <LeftRail onNavigate={vi.fn()} destinations={["chat", "terminals"]} terminalsAttention={0} />,
+  );
+  expect(screen.getByRole("button", { name: "Terminals" }).querySelector(".rail-count")).toBeNull();
+  rerender(<LeftRail onNavigate={vi.fn()} destinations={["chat"]} terminalsAttention={3} />);
+  expect(screen.queryByRole("button", { name: /Terminals/ })).toBeNull();
+});

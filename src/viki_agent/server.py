@@ -102,6 +102,8 @@ from viki_agent.code.previews_api import preview_routes
 from viki_agent.code.roots_api import root_routes
 from viki_agent.code.session_roots import RootError, SessionRoots
 from viki_agent.code.terminal_launch import terminal_launch_routes
+from viki_agent.code.terminal_socket import TerminalSocket
+from viki_agent.code.terminals import TerminalService
 from viki_agent.code.worktrees import SWEEP_INTERVAL_S, WorktreeService, worktree_area
 from viki_agent.config import Config
 from viki_agent.conversations.approval_api import approval_routes
@@ -867,6 +869,7 @@ def create_app(
     session_roots: SessionRoots | None = None
     worktree_service: WorktreeService | None = None
     check_runner: CheckRunner | None = None
+    terminals: TerminalService | None = None
     preview_windows: PreviewWindows | None = None
     previews: PreviewService | None = None
     lifecycle: VaultLifecycleService | None = None
@@ -1725,6 +1728,7 @@ def create_app(
 
         enqueue(hub.snapshot())
         unsub_vault = hub.subscribe(enqueue)
+        terminal_socket = TerminalSocket(terminals, enqueue) if terminals is not None else None
 
         def receipt(
             msg: dict[str, Any], status: str, reason: str = "", target: SessionActor | None = None
@@ -2114,6 +2118,8 @@ def create_app(
                 except ValueError, RecursionError:
                     _log_dropped(None)
                     continue
+                if terminal_socket is not None and terminal_socket.handle(raw):
+                    continue
                 parsed = _validate(raw)
                 if parsed is None or parsed[0] == "auth":
                     _log_dropped(raw)
@@ -2169,6 +2175,8 @@ def create_app(
             closed = True
             space_available.set()
             unsub_vault()
+            if terminal_socket is not None:
+                terminal_socket.close()
             for unsub in subs.values():
                 unsub()
             writer_task.cancel()
@@ -2371,6 +2379,8 @@ def create_app(
                     await asyncio.gather(*window_workers, return_exceptions=True)
                 await voice.close()
                 await pack.close()
+                if terminals is not None:
+                    await terminals.shutdown()
                 if check_runner is not None:
                     await check_runner.close()
                 if previews is not None:
@@ -2797,6 +2807,9 @@ def create_app(
         )
         catalog.bind_roots(session_roots)
         check_runner = CheckRunner(manager.app_state.store, workspaces, code_git, session_roots)
+        terminals = TerminalService(
+            manager.app_state.store, workspaces, session_roots, app_version=app_version
+        )
         # Decision starts saved checks through the routes' own runner, so the root gate and the
         # run limit are the Checks tab's.
         check_host = SavedCheckHost(manager.app_state.store, workspaces, code_git, check_runner)
@@ -2847,6 +2860,7 @@ def create_app(
                     or previews.in_worktree(worktree_id)
                     or worktree_id in pending_terminal_launches
                     or manager.code_copy_in_use(worktree_id)
+                    or terminals.in_worktree(worktree_id)
                 ),
                 enabled=lambda: (
                     settings is not None and settings.flag("workbench.worktree_cleanup") is True
