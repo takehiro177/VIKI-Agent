@@ -162,8 +162,8 @@ MSG_MODEL_NOT_SAVED = (
     "The next time VIKI starts, it will use the last saved setting."
 )
 MSG_CLI_CONFIG_DIR = (
-    "Claude Code can't start because CLAUDE_CONFIG_DIR is set. "
-    "Remove this variable, then open VIKI Agent again."
+    "Claude Code can't start because CLAUDE_CONFIG_DIR isn't an absolute folder path. "
+    "Fix or remove this variable, then open VIKI Agent again."
 )
 MSG_CLI_SHIM = (
     "Claude Code can't start because VIKI_CLAUDE_CLI points to a .cmd/.bat wrapper. "

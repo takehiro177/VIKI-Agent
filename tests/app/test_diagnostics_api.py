@@ -31,7 +31,7 @@ PATH = "/api/v2/diagnostics/checks"
 class _FakeConfig:
     cli: Path | None
     cli_problem: ProviderProblem | None = None
-    claude_config_dir_set: bool = False
+    claude_config_dir_invalid: bool = False
     browser_kind: str = ""
     cli_source: str = ""
 
@@ -88,10 +88,10 @@ async def test_checks_run_one_at_a_time_and_never_spawn_under_config_dir_overrid
         assert first_response.status_code == 200
         assert first_response.json()["status"] == "ok"
 
-    # -- never spawns while CLAUDE_CONFIG_DIR is set -------------------------------------
+    # -- never spawns while CLAUDE_CONFIG_DIR is unusable----------------------------------
     spawn_calls: list[str] = []
     readiness = Readiness(
-        config=_FakeConfig(cli=Path("claude.exe"), claude_config_dir_set=True),
+        config=_FakeConfig(cli=Path("claude.exe"), claude_config_dir_invalid=True),
         launch_id="l2",
         git_available=lambda: True,
     )

@@ -75,7 +75,9 @@ and vault policy.
 
 VIKI Agent uses the normal Claude Code configuration.
 
-- **`CLAUDE_CONFIG_DIR`:** leave it unset. When it is set, Claude Code cannot start from the app.
+- **`CLAUDE_CONFIG_DIR`:** when it names an absolute folder path, every chat runs on the Claude
+  Code home in that folder, and VIKI Agent lists that home's chats. A relative path or a file
+  keeps chats from starting until it is fixed or unset.
 - **Claude Code sign-in or your own model:** sign in through Claude Code the same way you do in
   the terminal, with your Claude plan, an API key or a cloud provider, or add a Magpie model or
   routing group under **Chat models** in **Settings › Providers**. Manage provider API keys in

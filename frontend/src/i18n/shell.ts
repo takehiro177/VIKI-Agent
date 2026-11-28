@@ -19,7 +19,7 @@ export const catalog = defineCatalog({
       "A code folder is selected and becomes active on the next launch. This conversation continues in the shared temporary folder.",
 
     "shell.readiness.config_dir":
-      "CLAUDE_CONFIG_DIR is set; sessions cannot start until it is removed.",
+      "CLAUDE_CONFIG_DIR isn't an absolute folder path; sessions cannot start until it is fixed or removed.",
     "shell.readiness.batch_shim":
       "The configured Claude Code path is a batch wrapper, not claude.exe; sessions cannot start.",
     "shell.readiness.cli_missing": "Claude Code was not found; sessions cannot start.",

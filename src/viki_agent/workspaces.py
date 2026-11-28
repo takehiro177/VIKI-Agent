@@ -543,6 +543,18 @@ def denied_roots(
         entry(home / ".codex", "codex_home"),
         entry(home, "profile", prefix=False),
     ]
+    # The Claude home CLAUDE_CONFIG_DIR names is a provider home too; a relative value is no
+    # home the app uses (config._claude_home), so it denies nothing.
+    config_dir = next(
+        (
+            value
+            for name, value in env.items()
+            if (name.upper() if sys.platform == "win32" else name) == "CLAUDE_CONFIG_DIR"
+        ),
+        "",
+    )
+    if config_dir and os.path.isabs(config_dir):
+        entries.append(entry(config_dir, "claude_home"))
     if sys.platform != "win32":
         entries.append(entry("/", "drive_root", prefix=False))  # the one POSIX drive root
         if env.get("TMPDIR"):

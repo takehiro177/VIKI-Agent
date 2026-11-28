@@ -173,9 +173,9 @@ def test_native_route_hides_the_workspace_source_when_not_a_persistent_vault(
     ]
 
 
-def test_native_route_drops_the_user_source_when_the_config_dir_is_set(tmp_path: Path) -> None:
+def test_native_route_drops_the_user_source_when_the_config_dir_is_unusable(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
-    rig.config = dataclasses.replace(rig.config, claude_config_dir_set=True)
+    rig.config = dataclasses.replace(rig.config, claude_config_dir_invalid=True)
     with TestClient(rig.app(rig.manager()), base_url=BASE) as client:
         sources = client.get("/api/v2/native-assets", headers=AUTH).json()["sources"]
         user = client.get("/api/v2/native-assets?source_id=claude:user", headers=AUTH)

@@ -1568,7 +1568,7 @@ def _gate_manager(tmp_path: Path, *, cli: tuple[str, ...], readiness: Readiness)
 
 def _readiness(**fields: Any) -> Readiness:
     config = SimpleNamespace(
-        cli=Path("claude.exe"), cli_problem=None, claude_config_dir_set=False, cli_source=""
+        cli=Path("claude.exe"), cli_problem=None, claude_config_dir_invalid=False, cli_source=""
     )
     for name, value in fields.items():
         setattr(config, name, value)
@@ -1582,7 +1582,7 @@ def _readiness(**fields: Any) -> Readiness:
         ((), {"cli": Path("claude.cmd"), "cli_problem": "batch_shim"}, MSG_CLI_SHIM),
         # config.load() records a shim as cli=None; the problem code decides the message.
         ((), {"cli": None, "cli_problem": "batch_shim"}, MSG_CLI_SHIM),
-        ((), {"claude_config_dir_set": True}, MSG_CLI_CONFIG_DIR),
+        ((), {"claude_config_dir_invalid": True}, MSG_CLI_CONFIG_DIR),
     ],
 )
 async def test_a_start_with_nothing_to_spawn_is_refused_before_any_process(

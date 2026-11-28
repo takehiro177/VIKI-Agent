@@ -1438,12 +1438,13 @@ def create_app(
         manager.bind_mcp(resolve_profile_mcp)
 
     # Registers with `workspaces`: the read-only native inspector. Its `claude:user` root is
-    # resolved once, before serving, and is None when CLAUDE_CONFIG_DIR sends the CLI elsewhere.
+    # resolved once, before serving, from the Claude home the CLI reads (CLAUDE_CONFIG_DIR when
+    # set), and is None while that variable is unusable.
     native_inspector: NativeAssetInspector | None = None
     native_home = None
     if workspaces is not None:
         native_home = claude_user_root(
-            config.claude_home, config_dir_set=config.claude_config_dir_set
+            config.claude_home, config_dir_invalid=config.claude_config_dir_invalid
         )
         native_inspector = NativeAssetInspector(workspaces, claude_home=native_home)
 
