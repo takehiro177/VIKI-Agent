@@ -12,7 +12,7 @@ See <a href="known-issues.html">Known issues</a> for limits you may run into.</p
 <p>VIKI Agent&#x27;s parts form a workflow rather than one automatic authority.</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="The parts and the value they provide table"><table><thead><tr><th>Part</th><th>What it does</th><th>Why it helps</th></tr></thead><tbody><tr><td>Decision</td><td>Evaluates supported signals with a model, current context, history and local gates; falls back to rules</td><td>Can raise a suggestion or start eligible work within your grants</td></tr><tr><td>Claude Code, run by VIKI Agent</td><td>Runs Anthropic&#x27;s unmodified <code>claude</code> executable for each chat and presents its conversation, tools, questions, permissions and status</td><td>Keeps execution visible alongside the work it concerns</td></tr><tr><td>Code workspace</td><td>Connects a trusted folder to chat, file inspection and the supported review tools</td><td>Lets you inspect a change in its project context</td></tr><tr><td>Markdown vault</td><td>Holds notes you can read, link, search and attach as explicit excerpts</td><td>Keeps decisions and source material in files you can use outside the app</td></tr><tr><td>Review and recovery controls</td><td>Bind supported actions to the version you reviewed and preserve recoverable state</td><td>Help you notice changed inputs and recover interrupted work</td></tr></tbody></table></div>
 <p>The workflow runs like this:</p>
-<p><img src="../../assets/brand-workflow.svg" alt="VIKI Agent workflow: notice opportunities, decide when to help, work within your grants and learn from feedback, with permission cards, recovery and review controls underneath" loading="lazy"/></p>
+<p><img src="../../assets/brand-workflow.svg" alt="VIKI Agent workflow: notice opportunities, decide when to help, work within your grants and learn from feedback, with grants, daily limits, quiet hours, plans you approve and Stop all underneath" loading="lazy"/></p>
 <figure class="manual-diagram"><div class="diagram-tools"><a aria-label="Open full-size diagram: Choose context, direct the work, review the result and keep a useful finding." href="../../assets/diagrams/work-review-loop.svg">Open full-size diagram<span aria-hidden="true"> ↗</span></a></div><div class="diagram-canvas" tabindex="0" role="region" aria-label="Choose context, direct the work, review the result and keep a useful finding."><img loading="lazy" src="../../assets/diagrams/work-review-loop.svg" alt="Choose context, direct the work, review the result and keep a useful finding."/></div><figcaption>Choose context, direct the work, review the result and keep a useful finding.</figcaption><details class="diagram-description"><summary>Text description</summary><ul><li>Notice what needs attention</li><li>Choose a goal and the relevant sources</li><li>Claude Code works in the chosen context</li><li>Review changes, results and outstanding questions</li><li>Keep a finding or decide the next action</li></ul></details></figure>
 <p>Decision chooses attention, timing and eligible work. Claude Code does the work you start or
 allow through a grant. A permission, a draft proposal and a completed file change each have their
@@ -67,8 +67,9 @@ rules fallback, and <a href="decision-engine.html#where-goals-come-from">where g
 <strong>Notice → Decide → Work → Learn</strong>, in this order:</p>
 <ul>
 <li>a skill suggestion;</li>
-<li>VIKI starting a chat for a due task;</li>
-<li>Claude Code asking your permission to edit a file and run local checks;</li>
+<li>VIKI noticing code left half-done for a day and starting a plan-mode look on its own;</li>
+<li>the plan it proposes, which changes nothing until you approve it, then the change and its
+local checks;</li>
 <li><strong>Not useful</strong> feedback and the <strong>Learning</strong> screen.</li>
 </ul>
 <p>It shows the real app working through a scripted example, so the <strong>Learning</strong> numbers on screen

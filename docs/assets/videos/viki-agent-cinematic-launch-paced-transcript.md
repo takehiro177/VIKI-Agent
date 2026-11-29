@@ -12,7 +12,7 @@ Meet your Bots. Chief routes requests. Ops runs standups. Research finds sources
 
 Give Chief the outcome. Kanban shows each task's status, Bot owner, and Done-when checklist. Open the specialists' work, then inspect Checker's review.
 
-Review permission requests. Follow the conversation. Inspect the file and the changes. Read the result and its checks.
+Inspect the file and the changes. Read the result and its checks.
 
 VIKI Agent. Proactive coding. Decisions you control.
 
@@ -28,14 +28,16 @@ VIKI Agent. Proactive coding. Decisions you control.
 | 1:00–1:03 | The Kanban view groups tasks by status and shows the Bot owner. |
 | 1:03–1:05.5 | An opened task card with its owner and unchecked Done-when checklist. |
 | 1:05.5–1:14 | Research evidence, Engineer's code-change plan and Checker's review. |
-| 1:14–1:25.5 | Permissions, the file, Changes and local checks. |
+| 1:14–1:25.5 | VIKI's look at unfinished code: its plan, Approve, the file, Changes and local checks. |
 | 1:25.5–1:32.5 | VIKI Agent. Proactive coding. Decisions you control. |
 
 The screens use an example project and scripted replies, and diagrams explain the workflow.
 
 Proactive work requires Proactive VIKI to be enabled and unpaused, an open app window,
-and the relevant grants and activity limits. Claude Code's permission prompts and configured
-hooks apply to its actions. This example has the optional Kanban skill configured for Chief.
+and the relevant grants and activity limits. A look at your code runs in plan mode and changes
+nothing until you approve its plan; in this example the project's Claude Code settings allow the
+edit and the test command, so the approved change and its checks run without further prompts.
+This example has the optional Kanban skill configured for Chief.
 The Kanban view shows task status and ownership; opening a card does not start a Bot.
 The specialist chats are opened explicitly. Engineer prepares plans and briefs for a regular
 coding chat.

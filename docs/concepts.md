@@ -24,7 +24,7 @@ VIKI Agent's parts form a workflow rather than one automatic authority.
 
 The workflow runs like this:
 
-![VIKI Agent workflow: notice opportunities, decide when to help, work within your grants and learn from feedback, with permission cards, recovery and review controls underneath](assets/brand-workflow.svg)
+![VIKI Agent workflow: notice opportunities, decide when to help, work within your grants and learn from feedback, with grants, daily limits, quiet hours, plans you approve and Stop all underneath](assets/brand-workflow.svg)
 
 ```text
 Notice what needs attention
@@ -121,8 +121,9 @@ The optional [demonstration](index.html#chat-launcher-demo) follows
 **Notice → Decide → Work → Learn**, in this order:
 
 - a skill suggestion;
-- VIKI starting a chat for a due task;
-- Claude Code asking your permission to edit a file and run local checks;
+- VIKI noticing code left half-done for a day and starting a plan-mode look on its own;
+- the plan it proposes, which changes nothing until you approve it, then the change and its
+  local checks;
 - **Not useful** feedback and the **Learning** screen.
 
 It shows the real app working through a scripted example, so the **Learning** numbers on screen
