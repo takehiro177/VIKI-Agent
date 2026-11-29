@@ -124,6 +124,9 @@ export const catalog = defineCatalog({
     "settings.key.chat_max_live_sessions.label": "Sessions running at once",
     "settings.key.chat_max_live_sessions.desc":
       "How many sessions can run Claude Code at the same time, from 1 to 999. Each running session is its own Claude Code process and uses memory. Chats, routines and Bots all count. A lower number stops nothing that is running; new sessions can start once enough have closed.",
+    "settings.key.bots_max_tasks.label": "Tasks at once per Bot",
+    "settings.key.bots_max_tasks.desc":
+      "How many tasks one Bot works on at the same time, from 1 to 10: runs of a routine set to Only when a card is waiting, one per card, and task threads sent from a list in its chat or opened for a Kanban answer while its main chat is busy. At most 10 routine runs go at once across the app.",
     "settings.key.chat_claude_accounts.label": "Claude accounts",
     "settings.key.chat_claude_accounts.desc":
       "Add a Claude Code home for each Claude subscription you use, then choose one for a folder in Settings › Workspaces and Vault, for a Bot in Bot settings, or for a new chat beside its message box. Chats with no choice run on the default account.",

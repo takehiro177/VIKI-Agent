@@ -19,14 +19,16 @@ from typing import TYPE_CHECKING, Any
 from anyio.to_thread import run_sync
 
 from viki_agent import protection
+from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import (
     MAX_ROUTINES,
     RoutineError,
+    card_nameable,
     decode_revision,
     parse_stamp,
     stamp,
 )
-from viki_agent.automation.tasks import TaskRunner
+from viki_agent.automation.tasks import MAX_ACTIVE, VIKI_SHARE, TaskRunner
 from viki_agent.conversations.drafts import require_private_store
 from viki_agent.decision_loop.contracts import (
     DecisionLoopError,
@@ -98,6 +100,7 @@ class SeatHost:
             routines, complete = _vault_routines(connection, workspace_id)
             runs, windowed = _windows(connection, since)
             newest: dict[str, SeatRun] = {}
+            current: dict[str, tuple[SeatRun, ...]] = {}
             for routine in routines:
                 attempt_id = tasks.newest(connection, routine.routine_id)
                 if attempt_id is None:
@@ -108,8 +111,24 @@ class SeatHost:
                 run = None if row is None else _run(row)
                 if run is None:
                     complete = False
-                else:
-                    newest[routine.routine_id] = run
+                    continue
+                newest[routine.routine_id] = run
+                # The routine's runs open or ended since its newest began, newest first. A batch
+                # shares one claim time, so the newest's batch stays even if a finish reads earlier
+                # (a clock set back). Open runs, and runs open as the newest began, are at most
+                # `MAX_ACTIVE` each, so a read past twice that fails closed.
+                rows = connection.execute(
+                    _RUN_COLUMNS
+                    + "WHERE o.routine_id=?1 AND (a.finished_at IS NULL OR a.finished_at>=?2 "
+                    + "OR a.created_at>=?2) "
+                    + _NEWEST_FIRST
+                    + "LIMIT ?3",
+                    (routine.routine_id, stamp(run.started), 2 * MAX_ACTIVE + 1),
+                ).fetchall()
+                found = [_run(one) for one in rows[: 2 * MAX_ACTIVE]]
+                if len(rows) > 2 * MAX_ACTIVE or None in found:
+                    complete = False
+                current[routine.routine_id] = tuple(one for one in found if one is not None)
             (open_runs,) = connection.execute(
                 "SELECT count(*) FROM task_attempts WHERE state<>'done'"
             ).fetchone()
@@ -118,12 +137,14 @@ class SeatHost:
             routines=routines,
             runs=runs,
             newest=newest,
-            # VIKI's own start takes a slot only while no routine run is going, as its claim
-            # checks (`TaskStore.claim_decision`), so a scheduled slot finds the other one free.
-            free=0 if open_runs else 1,
+            # VIKI's own starts fill at most `VIKI_SHARE` open runs, as its claim checks
+            # (`TaskStore.claim_decision`), so a scheduled slot finds room.
+            free=max(0, VIKI_SHARE - open_runs),
             today=today,
             paused=self.scheduler._paused(),
             complete=complete and windowed,
+            places=self.runner.routines.max_tasks(),
+            current=current,
         )
 
     def team(self, day: str, since: datetime | None) -> SeatTeam:
@@ -172,11 +193,17 @@ class SeatHost:
         cards: str | None,
         limit: int,
         day: str,
+        refs: tuple[str, ...] = (),
     ) -> str:
         bounds = _bounds(day)
         scheduler = self.scheduler
         try:
-            attempt = await self.runner.run_decision(
+            # The revision, the Kanban and the setting are read off the loop and outside the
+            # admission lock, as the scheduler's gate reads them, so a slow vault holds nothing.
+            bound, places = await run_sync(
+                self._bound_cards, routine_id, revision, None if cards is None else refs
+            )
+            attempts = await self.runner.run_decision(
                 routine_id,
                 revision,
                 newest=newest,
@@ -184,13 +211,38 @@ class SeatHost:
                 limit=limit,
                 day=bounds,
                 ready=lambda: scheduler.state == "running" and not scheduler._paused(),
+                cards=bound,
+                places=places,
             )
         except RoutineError as err:
             raise DecisionLoopError(_START_REFUSALS.get(err.code, "not_applicable")) from None
         except StateError, protection.ProtectionError:
             raise DecisionLoopError("unavailable") from None
         scheduler.wake()  # as the run route does, so the scheduler sees the new attempt
-        return attempt.session_id
+        return attempts[0].session_id
+
+    def _bound_cards(
+        self, routine_id: str, revision: int, refs: tuple[str, ...] | None
+    ) -> tuple[tuple[tuple[str, str], ...], int]:
+        """The (ref, key) of each card a start of the routine at `revision` binds, and the runs
+        one routine may have open (`RoutineService.max_tasks`). `refs` is None for the user's
+        Start, which reads the todo cards waiting for the revision's seat now
+        (`Scheduler.waiting_cards`) and refuses `not_applicable` when none waits; it binds none
+        for an unread Kanban, a revision that claims no seat, or no Kanban reader. Only the refs
+        `card_nameable` accepts are bound, in order; with none bound, the claim makes one run
+        bound to no card."""
+        routines = self.runner.routines
+        document = routines.frozen(routine_id, revision)
+        workspace_id = document["workspace_id"]
+        if refs is None:
+            seat = document.get("run_only_if", {}).get("seat")
+            read = self.scheduler.waiting_cards
+            found = None if seat is None or read is None else read(workspace_id, seat)
+            if found == ():
+                raise DecisionLoopError("not_applicable")
+            refs = found or ()
+        bound = tuple((ref, card_key(workspace_id, ref)) for ref in refs if card_nameable(ref))
+        return bound, routines.max_tasks()
 
     async def stop(self, routine_id: str) -> bool:
         """Interrupt the routine's open decision run, if its chat is busy; false when nothing

@@ -309,8 +309,9 @@ class FakeHost:
 
 class FakeSeatHost:
     """`SeatHost` without a runner. `calls` holds every method call in order as a tuple of its
-    name and arguments; `start` raises `DecisionLoopError(refuse)` when `refuse` is set, else
-    answers a new session id. `stop` answers True and `stop_all` the count of `start`s so far."""
+    name and arguments, leaving out `start`'s `refs`, which `refs` holds for every `start` in
+    order; `start` raises `DecisionLoopError(refuse)` when `refuse` is set, else answers a new
+    session id. `stop` answers True and `stop_all` the count of `start`s so far."""
 
     def __init__(
         self,
@@ -320,6 +321,7 @@ class FakeSeatHost:
         refuse: str | None = None,
     ) -> None:
         self.calls: list[tuple[Any, ...]] = []
+        self.refs: list[tuple[str, ...]] = []
         self.seat_facts = facts if facts is not None else SeatFacts((), (), {}, 2, 0, False, True)
         self.seat_team = team if team is not None else SeatTeam(0, 0, ())
         self.seat_waiting = waiting
@@ -347,8 +349,10 @@ class FakeSeatHost:
         cards: str | None,
         limit: int,
         day: str,
+        refs: tuple[str, ...] = (),
     ) -> str:
         self.calls.append(("start", routine_id, revision, newest, cards, limit, day))
+        self.refs.append(refs)
         if self.refuse is not None:
             raise DecisionLoopError(self.refuse)
         self.open += 1

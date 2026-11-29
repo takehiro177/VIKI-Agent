@@ -23,7 +23,7 @@ import {
   type UnreadCode,
   wakeTarget,
 } from "./kanbanCards";
-import { cardMessage } from "./kanbanMessage";
+import { cardMessage, wakeThreadMessage } from "./kanbanMessage";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "./useCardAnswer";
 import { useKanbanRead } from "./useKanbanRead";
 
@@ -37,7 +37,7 @@ export interface KanbanViewProps {
   changes: number;
   online: boolean;
   write?: KanbanWrite;
-  onWake?: (bot: BotRow, text: string) => Promise<WakeResult>;
+  onWake?: (bot: BotRow, text: string, threadText: string | null) => Promise<WakeResult>;
   nowMs?: number;
 }
 
@@ -187,8 +187,11 @@ export function KanbanView({
       ? {}
       : {
           // F11: the ref (a Bot-writable file name) never enters the message sent in the
-          // owner's voice — the fixed text says only that an answer is waiting.
-          wake: (bot: BotRow) => onWake(bot, t("kanban.wake.message")),
+          // owner's voice — the main chat always gets only the fixed text; a fresh task
+          // thread (P15b) is the only place the ref reaches, alone on its own line, through
+          // `wakeThreadMessage`.
+          wake: (bot: BotRow, ref: string) =>
+            onWake(bot, t("kanban.wake.message"), wakeThreadMessage(ref)),
         }),
     onSettled: () => request(),
     ...(nowMs === undefined ? {} : { nowMs }),
@@ -247,7 +250,8 @@ export function KanbanView({
    * composed from; a card that changed or can't be read sends nothing, and Kanban reads the cards
    * again. A re-read or a Bot re-seating the card before Send (`draftLive` false) hides the preview
    * and sends nothing; one that lands during the re-read still sends to the Bot the preview
-   * named. */
+   * named. On `thread`, that same read text becomes the busy Bot's new task thread too (P15b),
+   * and the card counts as sent like `woke`; on `full`, the draft stays open like `busy`. */
   async function sendDraft(): Promise<void> {
     if (!draft || !onWake || sendingRef.current || !draftLive) return;
     const note = api.note;
@@ -288,14 +292,14 @@ export function KanbanView({
     }
     let result: WakeResult;
     try {
-      result = await onWake(draft.bot, draft.text);
+      result = await onWake(draft.bot, draft.text, draft.text);
     } catch {
       result = "failed";
     }
     sendingRef.current = false;
     if (!mountedRef.current) return;
     setSending(false);
-    if (result === "sent") {
+    if (result === "sent" || result === "thread") {
       setSent((prev) =>
         new Map(prev).set(draft.ref, {
           sha256: draft.sha256,
@@ -303,10 +307,19 @@ export function KanbanView({
         }),
       );
       setDraft(null);
-      setMessageNotice({ kind: "woke", title: draft.title, bot: draft.bot });
+      setMessageNotice({
+        kind: result === "sent" ? "woke" : "message_thread",
+        title: draft.title,
+        bot: draft.bot,
+      });
     } else {
       setMessageNotice({
-        kind: result === "busy" ? "message_busy" : "message_failed",
+        kind:
+          result === "busy"
+            ? "message_busy"
+            : result === "full"
+              ? "message_full"
+              : "message_failed",
         title: draft.title,
         bot: draft.bot,
       });

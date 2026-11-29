@@ -76,6 +76,7 @@ describe("seat starters", () => {
         "- No proof, no done: show evidence for each Done when item first.",
       );
       expect(instructions).toContain("- Stop and ask me for one decision");
+      expect(instructions).toContain("the card this chat names, else the oldest todo");
     }
     for (const name of ["Chief", "Ops", "Checker"]) {
       const starter = SEAT_STARTERS.find((s) => s.name === name);

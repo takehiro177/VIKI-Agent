@@ -6,10 +6,11 @@
  */
 import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
-import type {
-  RoutineDetailData,
-  RoutineItem,
-  RoutinesApi,
+import {
+  openRuns,
+  type RoutineDetailData,
+  type RoutineItem,
+  type RoutinesApi,
 } from "../../clients/automation/routinesApi";
 import type { ProfileApi } from "../../clients/profiles/profileApi";
 import { t } from "../../i18n/t";
@@ -61,8 +62,7 @@ function refreshKey(item: RoutineItem | undefined): string {
   return [
     item.current_revision,
     item.state_revision,
-    item.active_run?.attempt_id ?? "",
-    item.active_run?.state ?? "",
+    ...openRuns(item).flatMap((active) => [active.attempt_id, active.state]),
     run?.occurrence_id ?? "",
     run?.attempt?.outcome ?? "",
   ].join("|");

@@ -429,7 +429,7 @@ async def test_a_stop_all_does_not_hold_vikis_inbox_run(rig: Rig) -> None:
 
 def two_seats(*, writing_drafts: bool = False) -> SeatFacts:
     """Two enabled, tested routines, research (revision 3) and writing (revision 2, stopping at a
-    draft when `writing_drafts`), neither run yet, both slots free and no start today."""
+    draft when `writing_drafts`), neither run yet, two places free and no start today."""
     research = SeatRoutine(ROUTINE, "enabled", 3, 3, "research", False)
     writing = SeatRoutine(WRITING, "enabled", 2, 2, "writing", writing_drafts)
     return SeatFacts((research, writing), (), {}, 2, 0, False, True)

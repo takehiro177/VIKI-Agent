@@ -2,6 +2,7 @@
 import { type ReactElement, useMemo, useRef, useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import {
+  openRuns,
   type RoutineDetailData,
   type RoutinesApi,
   RoutinesApiError,
@@ -127,7 +128,7 @@ export function BotRoutines({
     ? JSON.stringify([
         selected.current_revision,
         selected.state_revision,
-        selected.active_run,
+        openRuns(selected).map((run) => [run.attempt_id, run.state]),
         selected.last_run,
         selected.last_attempt,
       ])

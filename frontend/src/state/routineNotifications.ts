@@ -10,6 +10,7 @@
  *   click only focuses the window and opens the routine; it never answers a card.
  */
 import { useEffect, useRef } from "react";
+import { openRuns } from "../clients/automation/routinesApi";
 import { t } from "../i18n/t";
 import { type RoutinesSnapshot, routineAttention } from "./routines";
 
@@ -83,10 +84,14 @@ export function signalsOf(items: RoutinesSnapshot["items"], sessions: SessionCar
   const signals = new Map<string, RoutineSignal>();
   for (const item of items) {
     const attention = routineAttention(item, sessions);
+    const waitingRun =
+      attention?.kind === "waiting"
+        ? openRuns(item).find((run) => run.session_id === attention.sessionId)
+        : undefined;
     const attempt = item.last_attempt?.attempt;
     const finished = attempt && attempt.outcome !== null ? attempt : null;
     signals.set(item.routine_id, {
-      waiting: attention?.kind === "waiting" ? (item.active_run?.attempt_id ?? null) : null,
+      waiting: waitingRun?.attempt_id ?? null,
       finished: finished?.attempt_id ?? null,
       succeeded: finished?.outcome === "succeeded",
     });

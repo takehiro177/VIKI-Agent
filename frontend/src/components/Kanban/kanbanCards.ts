@@ -231,7 +231,16 @@ export type KanbanNotice =
       title: string;
     }
   | {
-      kind: "woke" | "busy" | "wake_failed" | "message_busy" | "message_failed";
+      kind:
+        | "woke"
+        | "busy"
+        | "thread"
+        | "full"
+        | "wake_failed"
+        | "message_busy"
+        | "message_thread"
+        | "message_full"
+        | "message_failed";
       title: string;
       bot: BotRow;
     }

@@ -383,6 +383,56 @@ def record_tested(connection: sqlite3.Connection, routine_id: str, revision: int
     )
 
 
+# In code points, as the frontend's `CARD_TEXT_CAP` (`kanbanMessage.ts`) counts a ref.
+CARD_REF_CAP = 200
+# Unicode's Default_Ignorable_Code_Point ranges outside Cc, Cf, Zl and Zp, the categories
+# `card_nameable` refuses whole: the combining grapheme joiner, the Hangul fillers, the Khmer
+# inherent vowels, the Mongolian and the other variation selectors, and the tag block.
+_IGNORABLE = (
+    (0x034F, 0x034F),
+    (0x115F, 0x1160),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180F),
+    (0x3164, 0x3164),
+    (0xFE00, 0xFE0F),
+    (0xFFA0, 0xFFA0),
+    (0xE0000, 0xE0FFF),
+)
+
+
+def card_nameable(ref: str) -> bool:
+    """Whether `card_line` may name `ref`: at most `CARD_REF_CAP` code points and no character a
+    reader cannot see for what it is. That is a control or format character (a bidi override, a
+    zero-width space, a tag), a line or paragraph separator, a private-use, surrogate or
+    unassigned code point, or another default-ignorable character; `json.dumps` escapes only the
+    C0 controls among them. The frontend's `visibleText` lets a tab, a line feed, an emoji's
+    selector or joiner and a private-use character through; refusing them here too fails closed."""
+    return len(ref) <= CARD_REF_CAP and not any(
+        unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp", "Co", "Cs", "Cn")
+        or any(lo <= ord(ch) <= hi for lo, hi in _IGNORABLE)
+        for ch in ref
+    )
+
+
+def card_line(ref: str) -> str:
+    """The two lines that end the first message of a run bound to the Kanban card at `ref`: a
+    fixed instruction with no card text on it, then the ref alone as a JSON string.
+
+    F11: a ref is a file name a Bot can write, and this message is sent in the owner's voice, so
+    the ref never shares a line with template text. `json.dumps`, like the frontend's
+    `JSON.stringify`, escapes a real quote but not a look-alike such as U+201D: on a line that
+    mixes template prose with a quoted ref, a look-alike can paint as if the quote had closed early
+    and the rest of the line were new instructions, while a line that is nothing but the ref has
+    no prose for it to blend into. Raises `ValueError` when `card_nameable(ref)` is false."""
+    if not card_nameable(ref):
+        raise ValueError("unnameable_card")
+    return (
+        "Your Kanban card for this run is named on the next line, as a JSON string. Work only "
+        'this card; if its status is no longer `todo`, reply "No card" and stop.\n'
+        + json.dumps(ref, ensure_ascii=False)
+    )
+
+
 class RoutineService:
     def __init__(
         self,
@@ -471,6 +521,10 @@ class RoutineService:
         if effective is None or effective.document.read_only:
             return None
         return effective.effective
+
+    def max_tasks(self) -> int:
+        """`bots.max_tasks` as `SettingsService.max_tasks` reads it, or 1 without settings."""
+        return 1 if self.settings is None else self.settings.max_tasks()
 
     def resolve(self, document: dict[str, Any]) -> dict[str, Any]:
         """What a run of `document` would bind now. Reads only.

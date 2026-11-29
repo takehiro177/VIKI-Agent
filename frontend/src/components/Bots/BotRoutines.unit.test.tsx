@@ -261,6 +261,25 @@ describe("BotRoutines", () => {
     expect(all.onOpenSession).toHaveBeenCalledWith("s-old");
   });
 
+  it("changes the refresh key when the older of two open runs ends while the newer keeps running", async () => {
+    const newer = { attempt_id: "a-newer", session_id: "s-newer", state: "running", stop_by: null };
+    const older = { attempt_id: "a-older", session_id: "s-older", state: "running", stop_by: null };
+    const both = detail({ state: "enabled", active_run: newer, active_runs: [newer, older] });
+    const { api, all, view } = setup({ snapshot: snapshot([both]) });
+    api.get.mockResolvedValue(both);
+    await click("Morning");
+
+    api.get.mockResolvedValue(
+      detail({ name: "Refreshed", state: "enabled", active_run: newer, active_runs: [newer] }),
+    );
+    view.rerender(
+      <BotRoutines {...all} snapshot={snapshot([{ ...both, active_runs: [newer] }])} />,
+    );
+    await act(async () => {});
+
+    expect(screen.getByRole("heading", { name: "Refreshed" })).toBeTruthy();
+  });
+
   it("creates with locked Bot ownership and refreshes both ownership and routine state", async () => {
     const { api, all } = setup();
     await click("New routine");

@@ -7,16 +7,20 @@ whose revision claims that seat (`run_only_if.seat`). The rules here read only t
 - A card is the user's when the facts are complete and it last changed outside every run's
   window `[started, finished]` (an open run's window has no end), bounds inclusive, over the
   runs of every routine: a card a run may have written is never taken for the user's.
-- A routine made progress when it never ran; when its newest run was dispatched and one of the
-  seat's cards now in a `MOVED` status changed inside that run's window; or when a counted
-  `todo` card changed after that run finished. An undispatched run moved nothing, so a run that
-  could not start waits for a change to a counted card instead of starting again. What a run
-  the user stopped (its reason `stopped`) moved starts nothing on VIKI's own: only a counted
-  card changed since does, though Ask first still offers Start.
+- A routine's current runs (`SeatFacts.current`) are its runs still open or finished since its
+  newest run started; the newest's whole batch is among them, since a batch's runs share their
+  start.
+- A routine made progress when it never ran; when one of its current runs was dispatched and
+  one of the seat's cards now in a `MOVED` status changed inside that run's window; or when a
+  counted `todo` card changed after the last of them finished. An undispatched run moved
+  nothing, so a run that could not start waits for a change to a counted card instead of
+  starting again. Once the user stopped one of its current runs (its reason `stopped`), what
+  they moved starts nothing on VIKI's own: only a counted card changed since the last of them
+  finished does, though Ask first still offers Start.
 - A `todo` card whose change time is later than the Kanban's read (`KanbanRead.read_at`) counts
   for nothing until that time comes: a file time ahead of the clock says nothing of when the
   card changed, and it would count as changed after every run.
-- A finished `decision` newest run reports how it ended (`run_report`).
+- Each finished `decision` current run reports how it ended (`run_report`).
 
 `plan` turns one vault cycle's Kanban and facts into the records (`SeatStart` to `SeatPlan`) it
 hands the cycle. Pure: no I/O, no clock read, no log.
@@ -24,7 +28,7 @@ hands the cycle. Pure: no I/O, no clock read, no log.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -49,12 +53,14 @@ _OWNER = "owner/"
 @dataclass(frozen=True)
 class SeatStart:
     """Start `routine_id` at `revision`; `newest` is the attempt id the plan saw (None when it
-    never ran) and `cards` the hash of the counted cards."""
+    never ran), `cards` the hash of the counted cards and `refs` the counted cards it binds,
+    oldest change first."""
 
     routine_id: str
     revision: int
     newest: str | None
     cards: str
+    refs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -143,13 +149,13 @@ def owners(card: Card, facts: SeatFacts) -> bool:
     return facts.complete and not any(_inside(card.changed, run) for run in facts.runs)
 
 
-def progress(newest: SeatRun | None, cards: Iterable[Card], counted: Iterable[Card]) -> bool:
-    """Whether the routine whose newest run is `newest` may start again: it never ran, its
-    dispatched run moved one of the seat's `cards`, or a `counted` todo card changed after that
-    run finished."""
-    if newest is None:
+def progress(runs: Sequence[SeatRun], cards: Sequence[Card], counted: Iterable[Card]) -> bool:
+    """Whether the routine whose current runs are `runs`, all finished, may start again: it
+    never ran (no runs), one of them was dispatched and moved one of the seat's `cards`, or a
+    `counted` todo card changed after the last of them finished."""
+    if not runs:
         return True
-    return _moved(newest, cards) or _changed_since(newest, counted)
+    return any(_moved(run, cards) for run in runs) or _changed_since(runs, counted)
 
 
 def run_report(newest: SeatRun | None, cards: Iterable[Card]) -> str | None:
@@ -201,26 +207,27 @@ def plan(
     hold now.
 
     While `watch_routines`, each waiting run of a routine in `facts` asks. With the grant off
-    nothing else is planned. Otherwise each routine whose newest run is an open decision run
-    not waiting is working, and each seat routine's finished decision newest run reports how it
-    ended (`no_progress` only over a Kanban read whole: complete, nothing unread). In an ordinary
-    vault only, each seat (ascending) with an enabled routine and a `todo` card (one changed no
-    later than the Kanban's read) goes through the checks below in order, and the first that
-    applies decides:
+    nothing else is planned. Otherwise one working item per routine is its newest open decision run
+    in `facts.current` not waiting, and each finished decision run there of a seat routine reports
+    how it ended (`no_progress` only over a Kanban read whole: complete, nothing unread). In an
+    ordinary vault only, each seat (ascending) with an enabled routine and a `todo` card (one
+    changed no later than the Kanban's read) goes through the checks below in order, and the first
+    that applies decides:
 
     - two enabled routines claim it: held `two_routines`, under the lowest routine id;
     - its routine has an open run: nothing;
     - neither a start (a counted `todo` card, counted being every `todo` card with handoffs on
-      and the user's otherwise, and progress over the counted cards; under Allowed, after a run
-      the user stopped, a counted card changed since it finished) nor a handoff offer
-      (handoffs off, no user's card, progress over every `todo` card): nothing;
+      and the user's otherwise, and progress over the routine's current runs and the counted
+      cards; under Allowed, once the user stopped one of those runs, a counted card changed
+      since the last of them finished) nor a handoff offer (handoffs off, no user's card,
+      progress over every `todo` card): nothing;
     - incomplete facts or Pause all: nothing;
     - untested at its current revision: held `untested`; today's limit used: held `limit`;
     - the grant is not Allowed, or it is a handoff: a Start offer, with the hash of the counted
       cards (the `todo` cards for a handoff);
     - quiet hours and the routine does not stop at a draft: held `quiet`; the brake: held
       `plan_brake`;
-    - no room left this cycle (free slots and the day's limit, less the starts already
+    - no room left this cycle (free slots and the day's limit, less the runs already
       planned): held `limit` when the limit is the bound, else nothing;
     - otherwise a start, with the hash of the counted cards.
     """
@@ -245,28 +252,37 @@ def plan(
     working: list[SeatWorking] = []
     reports: list[SeatReport] = []
     for routine in facts.routines:
-        newest = facts.newest.get(routine.routine_id)
-        if newest is None:
-            continue
-        if newest.kind == "decision" and newest.finished is None and newest.attempt_id not in waits:
+        runs = facts.current.get(routine.routine_id, ())
+        # One item per routine: Stop on it (`SeatHost.stop`) ends every open decision run of
+        # the routine, so one item per run would let a Stop on one end the others.
+        live = next(
+            (
+                run
+                for run in runs
+                if run.kind == "decision" and run.finished is None and run.attempt_id not in waits
+            ),
+            None,
+        )
+        if live is not None:
             working.append(
-                SeatWorking(routine.routine_id, routine.seat, newest.attempt_id, newest.session_id)
+                SeatWorking(routine.routine_id, routine.seat, live.attempt_id, live.session_id)
             )
-        if routine.seat is not None:
-            ended = run_report(newest, seat_cards(kanban, routine.seat))
-            # A card the run moved may be one the Kanban read left out.
-            if ended == "no_progress" and not whole:
-                ended = None
-            if ended is not None:
-                reports.append(
-                    SeatReport(
-                        routine.routine_id,
-                        routine.seat,
-                        newest.attempt_id,
-                        newest.session_id,
-                        ended,
+        for run in runs:
+            if routine.seat is not None:
+                ended = run_report(run, seat_cards(kanban, routine.seat))
+                # A card the run moved may be one the Kanban read left out.
+                if ended == "no_progress" and not whole:
+                    ended = None
+                if ended is not None:
+                    reports.append(
+                        SeatReport(
+                            routine.routine_id,
+                            routine.seat,
+                            run.attempt_id,
+                            run.session_id,
+                            ended,
+                        )
                     )
-                )
 
     starts: list[SeatStart] = []
     offers: list[SeatOffer] = []
@@ -292,16 +308,17 @@ def plan(
             holds.append(SeatHold(routine.routine_id, seat, "two_routines"))
             continue
         newest = facts.newest.get(routine.routine_id)
-        if newest is not None and newest.finished is None:
+        current = facts.current.get(routine.routine_id, ())
+        if any(run.finished is None for run in current):
             continue
         owned = [card for card in todo if owners(card, facts)]
         counted = todo if settings.team_handoffs else owned
-        start = bool(counted) and progress(newest, cards, counted)
-        if newest is not None and newest.reason == "stopped" and settings.grant_team == "allowed":
-            # The user's Stop holds VIKI's own start: what that run moved is not progress, a
-            # counted card changed since is (Ask first still offers Start).
-            start = start and _changed_since(newest, counted)
-        handoff = not settings.team_handoffs and not owned and progress(newest, cards, todo)
+        start = bool(counted) and progress(current, cards, counted)
+        if any(run.reason == "stopped" for run in current) and settings.grant_team == "allowed":
+            # The user's Stop holds VIKI's own start: what those runs moved is not progress, a
+            # counted card changed after they all finished is (Ask first still offers Start).
+            start = start and _changed_since(current, counted)
+        handoff = not settings.team_handoffs and not owned and progress(current, cards, todo)
         if not (start or handoff) or not facts.complete or facts.paused:
             continue
         reason: str | None = None
@@ -320,16 +337,18 @@ def plan(
             reason = "quiet"
         elif hold is not None:
             reason = "plan_brake"
-        elif min(facts.free, left) - len(starts) <= 0:
+        elif (room := min(facts.free, left) - sum(len(s.refs) for s in starts)) <= 0:
             # A full day is reported; a cycle with no free slot is not.
             reason = "limit" if left <= facts.free else None
         else:
+            picked = sorted(counted, key=lambda c: (c.changed, c.ref))[: min(room, facts.places)]
             starts.append(
                 SeatStart(
                     routine.routine_id,
                     routine.revision,
                     None if newest is None else newest.attempt_id,
                     _cards_hash(counted),
+                    tuple(c.ref for c in picked),
                 )
             )
         if reason is not None:
@@ -358,9 +377,14 @@ def _ahead(kanban: KanbanRead, card: Card) -> bool:
     return kanban.read_at is not None and card.changed > kanban.read_at
 
 
-def _changed_since(run: SeatRun, counted: Iterable[Card]) -> bool:
-    """Whether a `counted` card changed after finished `run` ended."""
-    return run.finished is not None and any(card.changed > run.finished for card in counted)
+def _changed_since(runs: Sequence[SeatRun], counted: Iterable[Card]) -> bool:
+    """Whether a `counted` card changed after the last of `runs` finished: false while one of
+    them is open, or with no run."""
+    ends = [run.finished for run in runs if run.finished is not None]
+    if not ends or len(ends) < len(runs):
+        return False
+    last = max(ends)
+    return any(card.changed > last for card in counted)
 
 
 def _inside(moment: datetime, run: SeatRun) -> bool:

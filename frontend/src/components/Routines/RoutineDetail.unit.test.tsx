@@ -412,11 +412,16 @@ describe("RoutineDetail", () => {
         active_run: { attempt_id: "a1", session_id: "s1", state: "running", stop_by: STOP_BY },
       }),
     });
-    const handlers = setup(api, { attention: { kind: "waiting", stopBy: STOP_BY } });
+    const handlers = setup(api, {
+      attention: { kind: "waiting", stopBy: STOP_BY, sessionId: "s1" },
+    });
+    const section = await screen.findByRole("region", { name: t("routines.outcome.running") });
+    expect(within(section).getByText(t("routines.outcome.running"))).toBeTruthy();
     const panel = (
-      await screen.findByText(tf("routines.run.stop_by", { time: whenLabel(STOP_BY, NOW) }))
+      await within(section).findByText(
+        tf("routines.run.stop_by", { time: whenLabel(STOP_BY, NOW) }),
+      )
     ).parentElement as HTMLElement;
-    expect(within(panel).getByText(t("routines.outcome.running"))).toBeTruthy();
     expect(
       within(panel).getByText(tf("routines.attention.waiting", { time: whenLabel(STOP_BY, NOW) })),
     ).toBeTruthy();
@@ -433,8 +438,34 @@ describe("RoutineDetail", () => {
         active_run: { attempt_id: "a1", session_id: "s1", state: "running", stop_by: null },
       }),
     });
-    setup(api, { attention: { kind: "waiting", stopBy: null } });
+    setup(api, { attention: { kind: "waiting", stopBy: null, sessionId: "s1" } });
     expect(await screen.findByText(t("routines.attention.waiting_untimed"))).toBeTruthy();
+  });
+
+  test("two open runs: one block per run; only the matching session shows the waiting note", async () => {
+    const runA = { attempt_id: "a1", session_id: "s1", state: "running", stop_by: STOP_BY };
+    const runB = { attempt_id: "a2", session_id: "s2", state: "running", stop_by: null };
+    const api = fakeApi({
+      detail: detail({ state: "enabled", active_run: runA, active_runs: [runA, runB] }),
+    });
+    const handlers = setup(api, {
+      attention: { kind: "waiting", stopBy: STOP_BY, sessionId: "s1" },
+    });
+    const section = await screen.findByRole("region", { name: t("routines.outcome.running") });
+    expect(
+      within(section).getAllByText(
+        tf("routines.attention.waiting", { time: whenLabel(STOP_BY, NOW) }),
+      ),
+    ).toHaveLength(1);
+    const openButtons = within(section).getAllByRole("button", { name: label("open_session") });
+    expect(openButtons).toHaveLength(2);
+    fireEvent.click(openButtons[0] as HTMLElement);
+    expect(handlers.onOpenSession).toHaveBeenCalledWith("s1");
+    fireEvent.click(openButtons[1] as HTMLElement);
+    expect(handlers.onOpenSession).toHaveBeenCalledWith("s2");
+    const stopButtons = within(section).getAllByRole("button", { name: label("stop") });
+    fireEvent.click(stopButtons[1] as HTMLElement);
+    expect(handlers.onStop).toHaveBeenCalledWith("s2");
   });
 
   test("a needs_decision block has its own sentence; billing still could not start", async () => {

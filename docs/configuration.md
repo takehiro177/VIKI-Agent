@@ -106,6 +106,17 @@ its own Claude Code process and uses memory. The setting is stored as `chat.max_
 the app settings document. An older VIKI Agent keeps the key but ignores it and runs at its own
 limit of 8.
 
+### Tasks at once per Bot
+
+**Tasks at once per Bot** in **Settings › Chat**, 5 by default and any whole number from 1 to 10,
+caps two things. A routine set to **Only when a card is waiting** keeps at most that many runs
+open, one per waiting card, whether its schedule, VIKI or your **Start** starts them. A list sent
+as task threads, or a Kanban answer to a Bot whose main chat is busy, opens threads only while the
+Bot has room: the setting less its chats with a reply running and its open routine runs. Ordinary
+sends and **New task thread** are not limited. Across every Bot, at most 10 routine runs go at
+once. The setting is stored as `bots.max_tasks` in the app settings document. An older VIKI Agent
+keeps the key but ignores it.
+
 ### Several Claude accounts
 
 Besides the default Claude Code home (the `CLAUDE_CONFIG_DIR` folder above, else `~/.claude`),

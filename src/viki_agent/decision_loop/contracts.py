@@ -43,7 +43,7 @@ import json
 import unicodedata
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
@@ -812,9 +812,14 @@ class SeatFacts:
     """What the seat planner reads of one vault: its `routines`, the `runs` in the asked window
     (open ones first, then by finish, latest first; past the host's window cap the last, of kind
     "unread", runs from the window's start to the finish of the first run left out), the
-    `newest` run per routine id, `free` the slots VIKI's own start may take (1 while no routine
-    run is going, else 0), `today` the starts made that day, `paused` whether Pause all holds,
-    and `complete` false when a bad stamp or an unreadable routine left something out."""
+    `newest` run per routine id, `free` the places VIKI's own starts may still take
+    (`VIKI_SHARE` less the runs open app-wide, not below 0), `today` the starts made that day,
+    `paused` whether Pause all holds, `complete` false when a bad stamp, an unreadable routine
+    or more current runs than the host reads left something out, `places` the runs one card
+    routine may have open, the per-Bot setting `bots.max_tasks`, and `current` per routine id
+    its runs still open or finished at or after its newest run started, and the newest's whole
+    batch (a batch's runs share their start), in `TaskStore.newest`'s order, so `current[r][0]`
+    is `newest[r]`."""
 
     routines: tuple[SeatRoutine, ...]
     runs: tuple[SeatRun, ...]
@@ -823,6 +828,8 @@ class SeatFacts:
     today: int
     paused: bool
     complete: bool
+    places: int = 1
+    current: Mapping[str, tuple[SeatRun, ...]] = field(default_factory=dict, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -838,12 +845,15 @@ class SeatTeam:
 class SeatHost(Protocol):
     """What Decision reaches of the routine runner. `facts` and `team` read the store and run in
     a worker thread; `waiting` and the async methods run on the event loop. `since` is the
-    window's start (None reads no runs) and `day` the local day the counts cover. `start` answers
-    the new session's id and raises `DecisionLoopError` (limit, busy, not_applicable or
-    unavailable) when it cannot start: `cards` is None for the user's Start, which may take
-    either routine-run slot, and VIKI's own start, with its cards' hash, is busy while any
-    routine run is going. `stop` answers whether a run was interrupted and `stop_all` how
-    many."""
+    window's start (None reads no runs) and `day` the local day the counts cover. `start` claims
+    one run per bound card, as many as the room takes (`TaskStore.claim_decision`), and answers
+    the first new session's id; it raises `DecisionLoopError` (limit, busy, not_applicable or
+    unavailable) when it cannot start. `cards` is None for the user's Start, which binds the
+    todo cards waiting for the seat at the click (not_applicable when none waits) and may fill
+    all `MAX_ACTIVE` slots; VIKI's own start, with its cards' hash, binds `refs` and is busy
+    once `VIKI_SHARE` runs are open. A start binds only the refs `card_nameable` accepts; with
+    none, or a Kanban it could not read, it claims one run bound to no card. `stop` answers
+    whether a run was interrupted and `stop_all` how many."""
 
     def facts(self, workspace_id: str, since: datetime | None, day: str) -> SeatFacts: ...
 
@@ -860,6 +870,7 @@ class SeatHost(Protocol):
         cards: str | None,
         limit: int,
         day: str,
+        refs: tuple[str, ...] = (),
     ) -> str: ...
 
     async def stop(self, routine_id: str) -> bool: ...

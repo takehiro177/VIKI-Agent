@@ -195,6 +195,13 @@ export const catalog = defineCatalog({
     "bots.threads.showArchived": "Show archived threads",
     "bots.threads.open": "Open thread {title}",
     "bots.threads.preparing": "Preparing thread…",
+    "bots.tasks.offer": "This message lists {count} tasks.",
+    "bots.tasks.send": "Send as {count} task threads",
+    "bots.tasks.full":
+      "{name} can take {room} more tasks now ({max} at once). Send fewer, or wait for one to finish.",
+    "bots.tasks.started": "Started {count} task threads.",
+    "bots.tasks.partial": "Started {started} of {count} task threads; the rest did not start.",
+    "bots.tasks.open": "Open task {n}",
     "bots.chat": "Bot chat",
     "bots.thread": "Task thread",
     "bots.chat.main": "Main Bot chat",

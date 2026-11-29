@@ -60,6 +60,27 @@ function withLimitKey(document: SettingsDocument = settingsFixture()): SettingsD
   };
 }
 
+// `bots.max_tasks` is new too, and (like `chat.max_live_sessions` above) is missing from
+// testShell's SPECS, so it is added to the fixture's document here as the server would send it.
+const MAX_TASKS_SPEC: KeySpec = {
+  scope: "app",
+  applies: "now",
+  kind: "number",
+  allowed: null,
+  default: 5,
+  personal: false,
+  bounds: [1, 10],
+};
+
+function withMaxTasksKey(document: SettingsDocument = settingsFixture()): SettingsDocument {
+  return {
+    ...document,
+    effective: { ...document.effective, "bots.max_tasks": 5 },
+    sources: { ...document.sources, "bots.max_tasks": "default" },
+    keys: { ...document.keys, "bots.max_tasks": MAX_TASKS_SPEC },
+  };
+}
+
 test("a stale window sees the current values and keeps what the user typed", async () => {
   const { store, api } = await storeWith();
   api.fail(
@@ -284,4 +305,12 @@ test("with no focusKey the heading keeps the focus it took on entry", async () =
   const { store } = await storeWith(withLimitKey());
   show(store, "chat");
   expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+});
+
+test("bots.max_tasks renders on the Chat page in the same card as sessions running at once", async () => {
+  const { store } = await storeWith(withMaxTasksKey(withLimitKey()));
+  show(store, "chat");
+  const sessions = screen.getByLabelText("Sessions running at once");
+  const tasks = screen.getByLabelText("Tasks at once per Bot");
+  expect(tasks.closest(".settings-card")).toBe(sessions.closest(".settings-card"));
 });

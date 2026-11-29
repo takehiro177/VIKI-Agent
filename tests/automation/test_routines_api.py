@@ -47,7 +47,7 @@ from viki_agent.automation.routines import (
 )
 from viki_agent.automation.routines_api import MAX_BODY, PREVIEW, routine_routes
 from viki_agent.automation.scheduler import Scheduler
-from viki_agent.automation.tasks import MAX_OCCURRENCES, Attempt, TaskRunner, TaskStore
+from viki_agent.automation.tasks import MAX_ACTIVE, MAX_OCCURRENCES, Attempt, TaskRunner, TaskStore
 from viki_agent.catalog import Catalog
 from viki_agent.config import Config
 from viki_agent.conversations.command_runtime import CommandRunner
@@ -175,6 +175,7 @@ def test_create_replay_read_and_revise(rig: Rig) -> None:
             "last_run": None,
             "last_attempt": None,
             "active_run": None,
+            "active_runs": [],
         }
         listed = _no_store(api.get("/api/v2/routines", headers=HEADERS))
         assert listed.json() == {
@@ -406,8 +407,9 @@ def test_a_manual_run_is_one_open_attempt_per_routine(
         return {"launchable": False}
 
     rig.runner.prepare = held
-    first, second, third, archived = (
-        rig.service.create(str(uuid4()), _document_raw())[0]["routine_id"] for _ in range(4)
+    first, *others, last, archived = (
+        rig.service.create(str(uuid4()), _document_raw())[0]["routine_id"]
+        for _ in range(MAX_ACTIVE + 2)
     )
     rig.service.archive(archived, str(uuid4()), 1)
     with rig.api as api:
@@ -431,9 +433,10 @@ def test_a_manual_run_is_one_open_attempt_per_routine(
         replay = run(first, command_id)
         assert (replay.status_code, replay.json()) == (200, ids)
         assert _code(run(first)) == (409, "run_active")
-        assert run(second).status_code == 202
-        assert _code(run(third)) == (409, "busy")
-        assert _code(run(third, revision=2)) == (409, "conflict")
+        for routine_id in others:
+            assert run(routine_id).status_code == 202
+        assert _code(run(last)) == (409, "busy")
+        assert _code(run(last, revision=2)) == (409, "conflict")
         assert _code(run(archived)) == (409, "invalid_transition")
         runs = api.get(f"/api/v2/routines/{first}/runs", headers=HEADERS).json()["runs"]
         assert [(row["occurrence_id"], row["kind"], row["attempt"]["state"]) for row in runs] == [
@@ -445,7 +448,7 @@ def test_a_manual_run_is_one_open_attempt_per_routine(
         assert rig.runner.manager._actors == {}
         with rig.state.store._connection() as connection:
             assert connection.execute("SELECT count(*) FROM commands").fetchone() == (0,)
-    assert rig.wakes == 2
+    assert rig.wakes == MAX_ACTIVE
 
 
 def test_a_manual_run_starts_while_paused_all(
@@ -897,6 +900,48 @@ def test_active_run_stop_by_is_claim_time_plus_its_revision_deadline(
 
         monkeypatch.setattr(rig.service, "frozen", unreadable)
         assert active() == ({**expected, "stop_by": None}, {**expected, "stop_by": None})
+
+
+def test_listing_names_every_open_run(rig: Rig) -> None:
+    created = rig.service.create(str(uuid4()), _document_raw(deadline_minutes=45))[0]
+    routine_id = created["routine_id"]
+    older_at = NOW + timedelta(minutes=5)
+    newer_at = NOW + timedelta(minutes=10)
+    with rig.state.store._connection(write=True) as connection:
+        older = rig.runner.store.insert_claim(
+            connection,
+            routine_id=routine_id,
+            kind="schedule",
+            revision=1,
+            now=stamp(older_at),
+            scheduled_for=stamp(NOW),
+        )
+        newer = rig.runner.store.insert_claim(
+            connection,
+            routine_id=routine_id,
+            kind="schedule",
+            revision=1,
+            now=stamp(newer_at),
+            scheduled_for=stamp(NOW + timedelta(minutes=1)),
+        )
+    expect_older = {
+        "attempt_id": older.attempt_id,
+        "session_id": older.session_id,
+        "state": "claimed",
+        "stop_by": stamp(older_at + timedelta(minutes=45)),
+    }
+    expect_newer = {
+        "attempt_id": newer.attempt_id,
+        "session_id": newer.session_id,
+        "state": "claimed",
+        "stop_by": stamp(newer_at + timedelta(minutes=45)),
+    }
+    with rig.api as api:
+        listed = api.get("/api/v2/routines", headers=HEADERS).json()["routines"][0]
+        read = api.get(f"/api/v2/routines/{routine_id}", headers=HEADERS).json()
+    for item in (listed, read):
+        assert item["active_runs"] == [expect_newer, expect_older]
+        assert item["active_run"] == expect_newer
 
 
 def test_last_attempt_is_the_newest_run_with_an_attempt_behind_a_newer_skip(rig: Rig) -> None:

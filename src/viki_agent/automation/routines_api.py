@@ -69,6 +69,7 @@ def _item(row: dict[str, Any], five: list[dict[str, Any]], runs: dict[str, Any])
         "last_run": run.get("last_run"),
         "last_attempt": run.get("last_attempt"),
         "active_run": run.get("active_run"),
+        "active_runs": run.get("active_runs", []),
     }
 
 
@@ -89,8 +90,7 @@ def routine_routes(
         from the run's start on a monotonic clock, so this is approximate."""
         runs = runner.store.summaries()
         for routine_id, run in runs.items():
-            active = run["active_run"]
-            if active is not None:
+            for active in run["active_runs"]:
                 claimed, revision = active.pop("created_at"), active.pop("revision")
                 try:
                     minutes = service.frozen(routine_id, revision)["deadline_minutes"]

@@ -1000,6 +1000,16 @@ click. **Ask first**, the default, only offers **Start**.
   or is Claude Code's `auto` mode.
 - **Settings kept:** it keeps its routine's prompt, time limit and confirmation setting.
 
+### Card names in a Bot's own message
+
+By your own choice (2026-11-28), two paths put a Kanban card's own path into a message without
+you reading it first: a routine run bound to that card, and the task thread Kanban opens for a
+Bot that is busy in its main chat. Each names the card only in its first message, alone on its
+own line as a JSON string, at most 200 characters. A card whose name holds a hidden character — a
+control or format character, a line or paragraph separator, or another character a reader cannot
+see for what it is — is not named this way, so that card's runs and task threads carry no name. A
+Bot can write a card's own name, the same way it can write the text on the card a run follows.
+
 ### Mattermost result notices
 
 Mattermost result delivery is off at each launch; you turn it on for each Bot. It is available

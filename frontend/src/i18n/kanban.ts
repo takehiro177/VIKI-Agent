@@ -81,11 +81,15 @@ export const catalog = defineCatalog({
     "kanban.notice.undo_refused": "Undo did nothing: {title} changed again or couldn't be saved.",
     "kanban.notice.woke": "Sent your answer to {bot}.",
     "kanban.notice.busy": "{bot} is busy; the answer waits on the card.",
+    "kanban.notice.thread": "{bot} was busy, so your answer went to a new task thread of {bot}.",
+    "kanban.notice.full": "{bot} is full (Tasks at once per Bot); the answer waits on the card.",
     "kanban.notice.no_bot": "No Bot works owner/{seat}; the answer waits on the card.",
     "kanban.notice.no_owner": "This card names no owner; the answer waits on the card.",
     "kanban.notice.wake_failed": "Couldn't reach {bot}; the answer waits on the card.",
     "kanban.wake.message":
       "Kanban: I answered one of your cards. Load /kanban, then continue the card whose newest Handoff line is mine.",
+    "kanban.wake.thread":
+      "Kanban: I answered one of your cards. Load /kanban, then continue the card named on the next line, a JSON string; its newest Handoff line is mine.\n{card}",
     "kanban.needs.message_mode":
       "This vault doesn't take saves from VIKI Agent, so Kanban sends your answer to the card's Bot and shows you the message first.",
     "kanban.needs.message_hint": "{bot} gets your answer in a message you see before it goes.",
@@ -96,6 +100,10 @@ export const catalog = defineCatalog({
     "kanban.needs.sent": "Sent to {bot}. The card stays here until {bot} records your answer.",
     "kanban.notice.message_busy":
       "{bot} is busy, so your answer wasn't sent. Send it again once {bot} is done.",
+    "kanban.notice.message_thread":
+      "{bot} was busy, so your message went to a new task thread of {bot}.",
+    "kanban.notice.message_full":
+      "{bot} is full (Tasks at once per Bot), so your answer wasn't sent. Send it again once one of its tasks finishes.",
     "kanban.notice.message_failed":
       "Couldn't reach {bot}, so your answer wasn't sent. Try again, or answer in the card's note.",
     "kanban.notice.message_refused":

@@ -21,6 +21,7 @@ from tests.automation.test_routines import WORKSPACE_ID, _daily_schedule, _docum
 from viki_agent.app.settings import SettingsService
 from viki_agent.automation import scheduler as scheduler_module
 from viki_agent.automation.folder_changes import notes_changed
+from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import (
     RevisionPlan,
     RoutinePlan,
@@ -39,7 +40,7 @@ from viki_agent.automation.scheduler import (
     next_five,
     slots,
 )
-from viki_agent.automation.tasks import MAX_OCCURRENCES, Attempt, Outcome, TaskStore
+from viki_agent.automation.tasks import MAX_ACTIVE, MAX_OCCURRENCES, Attempt, Outcome, TaskStore
 from viki_agent.profiles.service import ProfileService
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore, StateError
@@ -483,7 +484,7 @@ def _scheduler(
     attended: Callable[[], bool] = lambda: True,
     admission_lock: asyncio.Lock | None = None,
     settings: SettingsService | None = None,
-    card_waiting: Callable[[str, str], bool | None] | None = None,
+    waiting_cards: Callable[[str, str], tuple[str, ...] | None] | None = None,
     notes_changed: Callable[[str, str, datetime], bool | None] | None = None,
 ) -> tuple[Scheduler, StubRunner]:
     routines = RoutineService(store, ProfileService(store), settings, None, now=clock.wall)
@@ -494,7 +495,7 @@ def _scheduler(
         clock,
         attended,
         admission_lock=admission_lock,
-        card_waiting=card_waiting,
+        waiting_cards=waiting_cards,
         notes_changed=notes_changed,
     )
     return scheduler, runner
@@ -634,7 +635,7 @@ async def test_claim_handoff_precedes_last_window_removal_even_if_the_pass_is_ca
     order: list[str] = []
     start = runner.start
 
-    def held(*args: Any) -> Attempt | Literal["future"] | None:
+    def held(*args: Any) -> tuple[Attempt, ...] | Literal["future"] | None:
         entered.set()  # the admission check has passed; the decision has not committed
         assert release.wait(HANG_GUARD_S)
         return decide(*args)
@@ -799,7 +800,7 @@ async def test_clock_reversed_before_decision_leaves_the_future_slot_undecided(
     _move(clock, NINE + timedelta(seconds=1))
     decide, entered, release = scheduler._decide, threading.Event(), threading.Event()
 
-    def held_decision(*args: Any) -> Attempt | Literal["future"] | None:
+    def held_decision(*args: Any) -> tuple[Attempt, ...] | Literal["future"] | None:
         entered.set()
         assert release.wait(HANG_GUARD_S)
         return decide(*args)
@@ -847,7 +848,7 @@ async def test_short_reversal_rearms_a_slot_even_after_wall_crosses_it_before_ha
     entered, release = threading.Event(), threading.Event()
     decided, handoff = threading.Event(), threading.Event()
 
-    def held_decision(*args: Any) -> Attempt | Literal["future"] | None:
+    def held_decision(*args: Any) -> tuple[Attempt, ...] | Literal["future"] | None:
         entered.set()
         assert release.wait(HANG_GUARD_S)
         result = decide(*args)
@@ -910,7 +911,7 @@ async def test_future_slot_blocks_later_slots_of_its_routine_but_not_other_routi
     entered, release = threading.Event(), threading.Event()
     decided, handoff = threading.Event(), threading.Event()
 
-    def held_decision(*args: Any) -> Attempt | Literal["future"] | None:
+    def held_decision(*args: Any) -> tuple[Attempt, ...] | Literal["future"] | None:
         if args[:2] == (routine_id, NINE):
             entered.set()
             assert release.wait(HANG_GUARD_S)
@@ -992,7 +993,7 @@ async def test_changed_middle_miss_rolls_back_to_single_slot_decisions(
     def changed(*args: Any) -> int | None:
         return None if args[2] == middle else revision(*args)
 
-    def decided(*args: Any) -> Attempt | Literal["future"] | None:
+    def decided(*args: Any) -> tuple[Attempt, ...] | Literal["future"] | None:
         if not individual:
             assert _occurrences(store, routine_id) == []
             assert scheduler.routines.get(routine_id)["last_slot"] is None
@@ -1067,9 +1068,9 @@ async def test_due_tail_commits_within_five_seconds_ahead_of_other_misfires(
     _move(clock, NINE)
     decide, committed, committed_at = scheduler._decide, threading.Event(), []
 
-    def measured(*args: Any) -> Attempt | Literal["future"] | None:
+    def measured(*args: Any) -> tuple[Attempt, ...] | Literal["future"] | None:
         result = decide(*args)
-        if args[0] == tail and isinstance(result, Attempt):
+        if args[0] == tail and isinstance(result, tuple) and result:
             committed_at.append(time.monotonic())  # _decide returned after the write COMMIT
             committed.set()
         return result
@@ -1259,7 +1260,7 @@ async def test_two_schedulers_racing_one_instant_across_an_edit_claim_it_once(
         assert first_decided.wait(HANG_GUARD_S)
         return plans
 
-    def first_decide(*args: Any) -> Attempt | Literal["future"] | None:
+    def first_decide(*args: Any) -> tuple[Attempt, ...] | Literal["future"] | None:
         try:
             return decide_first(*args)
         finally:
@@ -1288,7 +1289,7 @@ async def test_edit_after_slot_before_decision_keeps_the_slot_governing_revision
     _move(clock, NINE + timedelta(seconds=1))
     decide, entered, release = scheduler._decide, threading.Event(), threading.Event()
 
-    def held_decision(*args: Any) -> Attempt | Literal["future"] | None:
+    def held_decision(*args: Any) -> tuple[Attempt, ...] | Literal["future"] | None:
         entered.set()
         assert release.wait(HANG_GUARD_S)
         return decide(*args)
@@ -1404,9 +1405,9 @@ async def test_overlap_and_busy_are_skipped_and_nothing_is_closed(store: Session
     clock = FakeClock(NINE - timedelta(hours=1))
     scheduler, runner = _scheduler(store, clock)
     first = _create(scheduler, ["09:00", "10:00"])
-    second = _create(scheduler, ["09:00"])
+    others = [_create(scheduler, ["09:00"]) for _ in range(MAX_ACTIVE - 1)]
     third = _create(scheduler, ["09:30"])
-    for routine_id in (first, second, third):
+    for routine_id in (first, *others, third):
         _enable(scheduler, routine_id)
     for moment in (NINE, NINE + timedelta(minutes=30), NINE + timedelta(hours=1)):
         _move(clock, moment + timedelta(seconds=1))
@@ -1415,13 +1416,14 @@ async def test_overlap_and_busy_are_skipped_and_nothing_is_closed(store: Session
         (stamp(NINE), "claimed", "", 1),
         (stamp(NINE + timedelta(hours=1)), "skipped", "overlap", 1),
     ]
-    assert _occurrences(store, second) == [(stamp(NINE), "claimed", "", 1)]
+    for other in others:
+        assert _occurrences(store, other) == [(stamp(NINE), "claimed", "", 1)]
     assert _occurrences(store, third) == [
         (stamp(NINE + timedelta(minutes=30)), "skipped", "busy", 1)
     ]
-    # The stub runner has no close, and both runs are still open in the store.
-    assert sorted(attempt.routine_id for attempt in runner.started) == sorted([first, second])
-    assert _attempt_states(store) == ["claimed", "claimed"]
+    # The stub runner has no close, and all the app's runs are still open in the store.
+    assert sorted(attempt.routine_id for attempt in runner.started) == sorted([first, *others])
+    assert _attempt_states(store) == ["claimed"] * MAX_ACTIVE
 
 
 def _settings(store: SessionStore) -> SettingsService:
@@ -1486,7 +1488,7 @@ async def test_pause_all_batches_a_routines_old_instants_and_decides_a_due_one_s
         batches.append(args)
         return decide_missed(*args)
 
-    def single(*args: Any) -> Attempt | Literal["future"] | None:
+    def single(*args: Any) -> tuple[Attempt, ...] | Literal["future"] | None:
         singles.append(args)
         return decide(*args)
 
@@ -2099,7 +2101,7 @@ async def _close_inside_the_first_decision(
     """Start the loop, and close it while its first pass is inside its first decision."""
     decide, entered, release = scheduler._decide, threading.Event(), threading.Event()
 
-    def held(*args: Any) -> Attempt | Literal["future"] | None:
+    def held(*args: Any) -> tuple[Attempt, ...] | Literal["future"] | None:
         entered.set()
         assert release.wait(HANG_GUARD_S)
         return decide(*args)
@@ -2137,7 +2139,7 @@ async def test_cancelled_close_joins_a_claim_and_repeated_close_is_safe(
     _move(clock, NINE + timedelta(seconds=1))
     decide, entered, release = scheduler._decide, threading.Event(), threading.Event()
 
-    def held(*args: Any) -> Attempt | Literal["future"] | None:
+    def held(*args: Any) -> tuple[Attempt, ...] | Literal["future"] | None:
         entered.set()
         assert release.wait(HANG_GUARD_S)
         return decide(*args)  # commit only after close has been cancelled
@@ -2178,7 +2180,9 @@ async def test_close_after_a_changed_missed_group_starts_no_fallback_decision(
         assert release.wait(HANG_GUARD_S)
         return 0
 
-    def observed_decision(rid: str, instant: datetime) -> Attempt | Literal["future"] | None:
+    def observed_decision(
+        rid: str, instant: datetime
+    ) -> tuple[Attempt, ...] | Literal["future"] | None:
         decisions.append(instant)
         return decide(rid, instant)
 
@@ -2254,25 +2258,28 @@ def _create_gated(scheduler: Scheduler, times: list[str]) -> str:
 
 
 class FakeKanban:
-    """The `card_waiting` seam: records each call and its thread, answers `answer`."""
+    """The `waiting_cards` seam: records each call and its thread, answers `answer`."""
 
-    def __init__(self, answer: bool | None) -> None:
+    def __init__(self, answer: tuple[str, ...] | None) -> None:
         self.answer = answer
         self.calls: list[tuple[str, str]] = []
         self.threads: list[int] = []
 
-    def __call__(self, workspace_id: str, seat: str) -> bool | None:
+    def __call__(self, workspace_id: str, seat: str) -> tuple[str, ...] | None:
         self.calls.append((workspace_id, seat))
         self.threads.append(threading.get_ident())
         return self.answer
 
 
+CARDS = ("kanban/a.md", "kanban/b.md", "kanban/c.md")
+
+
 async def test_a_due_slot_without_a_card_is_skipped_no_card_and_starts_nothing(
     store: SessionStore,
 ) -> None:
-    kanban = FakeKanban(False)
+    kanban = FakeKanban(())
     clock = FakeClock(NINE - timedelta(hours=1))
-    scheduler, runner = _scheduler(store, clock, card_waiting=kanban)
+    scheduler, runner = _scheduler(store, clock, waiting_cards=kanban)
     routine_id = _create_gated(scheduler, ["09:00"])
     _enable(scheduler, routine_id)
     _move(clock, NINE + timedelta(seconds=1))
@@ -2283,13 +2290,13 @@ async def test_a_due_slot_without_a_card_is_skipped_no_card_and_starts_nothing(
     assert kanban.calls == [(WORKSPACE_ID, "research")]
 
 
-@pytest.mark.parametrize("answer", [True, None])
+@pytest.mark.parametrize("answer", [CARDS[:1], None])
 async def test_a_waiting_or_undecided_kanban_claims_the_slot(
-    store: SessionStore, answer: bool | None
+    store: SessionStore, answer: tuple[str, ...] | None
 ) -> None:
     kanban = FakeKanban(answer)
     clock = FakeClock(NINE - timedelta(hours=1))
-    scheduler, runner = _scheduler(store, clock, card_waiting=kanban)
+    scheduler, runner = _scheduler(store, clock, waiting_cards=kanban)
     routine_id = _create_gated(scheduler, ["09:00"])
     _enable(scheduler, routine_id)
     _move(clock, NINE + timedelta(seconds=1))
@@ -2302,10 +2309,10 @@ async def test_a_waiting_or_undecided_kanban_claims_the_slot(
 async def test_an_ungated_routine_and_missed_or_paused_slots_read_no_kanban(
     store: SessionStore, case: str
 ) -> None:
-    kanban = FakeKanban(False)
+    kanban = FakeKanban(())
     clock = FakeClock(NINE - timedelta(hours=1))
     settings = _settings(store) if case == "paused" else None
-    scheduler, runner = _scheduler(store, clock, settings=settings, card_waiting=kanban)
+    scheduler, runner = _scheduler(store, clock, settings=settings, waiting_cards=kanban)
     if settings is not None:
         _pause_all(settings, True)
     routine_id = (
@@ -2326,17 +2333,17 @@ async def test_an_ungated_routine_and_missed_or_paused_slots_read_no_kanban(
 
 
 async def test_overlap_and_busy_outrank_no_card(store: SessionStore) -> None:
-    kanban = FakeKanban(True)
+    kanban = FakeKanban(CARDS[:1])
     clock = FakeClock(NINE - timedelta(hours=1))
-    scheduler, runner = _scheduler(store, clock, card_waiting=kanban)
+    scheduler, runner = _scheduler(store, clock, waiting_cards=kanban)
     first = _create_gated(scheduler, ["09:00", "10:00"])
-    second = _create(scheduler, ["09:00"])
+    others = [_create(scheduler, ["09:00"]) for _ in range(MAX_ACTIVE - 1)]
     third = _create_gated(scheduler, ["09:30"])
-    for routine_id in (first, second, third):
+    for routine_id in (first, *others, third):
         _enable(scheduler, routine_id)
     _move(clock, NINE + timedelta(seconds=1))
     await _pass(scheduler)
-    kanban.answer = False  # both runs stay open: the later slots are overlap and busy
+    kanban.answer = ()  # all the app's runs stay open: the later slots are overlap and busy
     for moment in (NINE + timedelta(minutes=30), NINE + timedelta(hours=1)):
         _move(clock, moment + timedelta(seconds=1))
         await _pass(scheduler)
@@ -2347,13 +2354,178 @@ async def test_overlap_and_busy_outrank_no_card(store: SessionStore) -> None:
     assert _occurrences(store, third) == [
         (stamp(NINE + timedelta(minutes=30)), "skipped", "busy", 1)
     ]
-    assert len(kanban.calls) == 3 and len(runner.started) == 2
+    assert len(kanban.calls) == 3 and len(runner.started) == MAX_ACTIVE
+
+
+def _max_tasks(settings: SettingsService, count: int) -> None:
+    revision = settings.read().document.revision
+    settings.patch(str(uuid.uuid4()), revision, {"bots.max_tasks": count})
+
+
+def _hashes(store: SessionStore, routine_id: str) -> list[str | None]:
+    with store._connection() as connection:
+        return [
+            key
+            for (key,) in connection.execute(
+                "SELECT request_hash FROM routine_occurrences WHERE routine_id=? "
+                "ORDER BY scheduled_for",
+                (routine_id,),
+            )
+        ]
+
+
+async def test_a_card_slot_starts_one_run_per_waiting_card(store: SessionStore) -> None:
+    """Five places (the default) and three waiting cards: three runs claimed in the slot's one
+    transaction, a millisecond apart, each bound to its card by key, and all started."""
+    kanban = FakeKanban(CARDS)
+    clock = FakeClock(NINE - timedelta(hours=1))
+    scheduler, runner = _scheduler(store, clock, settings=_settings(store), waiting_cards=kanban)
+    routine_id = _create_gated(scheduler, ["09:00", "10:00"])
+    _enable(scheduler, routine_id)
+    _move(clock, NINE + timedelta(seconds=1))
+    assert await _pass(scheduler) == NINE + timedelta(hours=1)
+    assert scheduler.routines.max_tasks() == 5
+    assert _occurrences(store, routine_id) == [
+        (stamp(NINE + timedelta(milliseconds=offset)), "claimed", "", 1) for offset in range(3)
+    ]
+    keys = [card_key(WORKSPACE_ID, ref) for ref in CARDS]
+    assert _hashes(store, routine_id) == keys and len(set(keys)) == 3
+    assert [attempt.card for attempt in runner.started] == list(CARDS)
+    assert {attempt.routine_id for attempt in runner.started} == {routine_id}
+    assert _attempt_states(store) == ["claimed"] * 3
+    assert scheduler.routines.get(routine_id)["last_slot"] == stamp(NINE)
+    assert kanban.calls == [(WORKSPACE_ID, "research")]
+
+
+# A right-to-left override: `card_nameable` refuses it (`test_card_runs.py`), so `card_line`
+# could not name it safely.
+UNNAMEABLE = f"kanban/Fix the {chr(0x202E)}login page.md"
+
+
+async def test_a_card_slot_binds_only_the_nameable_ref_among_waiting_cards(
+    store: SessionStore,
+) -> None:
+    # The unnameable ref sorts first, so a places cap of 1 (the default without settings) would
+    # take it alone if the filter did not first drop it.
+    kanban = FakeKanban((UNNAMEABLE, CARDS[0]))
+    clock = FakeClock(NINE - timedelta(hours=1))
+    scheduler, runner = _scheduler(store, clock, waiting_cards=kanban)
+    routine_id = _create_gated(scheduler, ["09:00"])
+    _enable(scheduler, routine_id)
+    _move(clock, NINE + timedelta(seconds=1))
+    await _pass(scheduler)
+    assert _occurrences(store, routine_id) == [(stamp(NINE), "claimed", "", 1)]
+    assert [attempt.card for attempt in runner.started] == [CARDS[0]]
+    assert _hashes(store, routine_id) == [card_key(WORKSPACE_ID, CARDS[0])]
+
+
+async def test_a_slot_with_only_an_unnameable_card_runs_one_unbound_run(
+    store: SessionStore,
+) -> None:
+    """A waiting ref `card_nameable` refuses is treated as for an unread Kanban: one run bound
+    to no card, so its first message carries no card line."""
+    kanban = FakeKanban((UNNAMEABLE,))
+    clock = FakeClock(NINE - timedelta(hours=1))
+    scheduler, runner = _scheduler(store, clock, waiting_cards=kanban)
+    routine_id = _create_gated(scheduler, ["09:00"])
+    _enable(scheduler, routine_id)
+    _move(clock, NINE + timedelta(seconds=1))
+    await _pass(scheduler)
+    assert _occurrences(store, routine_id) == [(stamp(NINE), "claimed", "", 1)]
+    assert [attempt.card for attempt in runner.started] == [None]
+    assert _hashes(store, routine_id) == [None]
+
+
+async def test_a_card_slot_claims_no_more_runs_than_the_bots_max_tasks(
+    store: SessionStore,
+) -> None:
+    settings = _settings(store)
+    _max_tasks(settings, 2)
+    clock = FakeClock(NINE - timedelta(hours=1))
+    scheduler, runner = _scheduler(store, clock, settings=settings, waiting_cards=FakeKanban(CARDS))
+    routine_id = _create_gated(scheduler, ["09:00"])
+    _enable(scheduler, routine_id)
+    _move(clock, NINE + timedelta(seconds=1))
+    await _pass(scheduler)
+    assert _occurrences(store, routine_id) == [
+        (stamp(NINE), "claimed", "", 1),
+        (stamp(NINE + timedelta(milliseconds=1)), "claimed", "", 1),
+    ]
+    assert [attempt.card for attempt in runner.started] == list(CARDS[:2])
+
+
+async def test_a_card_an_open_run_holds_is_skipped_and_held_cards_alone_are_overlap(
+    store: SessionStore,
+) -> None:
+    kanban = FakeKanban(CARDS[:1])
+    clock = FakeClock(NINE - timedelta(hours=1))
+    scheduler, runner = _scheduler(store, clock, settings=_settings(store), waiting_cards=kanban)
+    routine_id = _create_gated(scheduler, ["09:00", "10:00", "11:00"])
+    _enable(scheduler, routine_id)
+    ten, eleven = NINE + timedelta(hours=1), NINE + timedelta(hours=2)
+    _move(clock, NINE + timedelta(seconds=1))
+    await _pass(scheduler)
+    kanban.answer = CARDS  # the 09:00 run still holds the first card
+    _move(clock, ten + timedelta(seconds=1))
+    await _pass(scheduler)
+    assert [attempt.card for attempt in runner.started] == list(CARDS)
+    _move(clock, eleven + timedelta(seconds=1))
+    await _pass(scheduler)  # every waiting card is held by an open run
+    assert _occurrences(store, routine_id) == [
+        (stamp(NINE), "claimed", "", 1),
+        (stamp(ten), "claimed", "", 1),
+        (stamp(ten + timedelta(milliseconds=1)), "claimed", "", 1),
+        (stamp(eleven), "skipped", "overlap", 1),
+    ]
+    assert _hashes(store, routine_id) == [*(card_key(WORKSPACE_ID, ref) for ref in CARDS), None]
+    assert len(runner.started) == 3
+    assert scheduler.routines.get(routine_id)["last_slot"] == stamp(eleven)
+
+
+@pytest.mark.parametrize("later", [None, CARDS])
+async def test_an_unread_kanban_runs_one_unbound_run_and_then_overlaps_while_it_is_open(
+    store: SessionStore, later: tuple[str, ...] | None
+) -> None:
+    kanban = FakeKanban(None)
+    clock = FakeClock(NINE - timedelta(hours=1))
+    scheduler, runner = _scheduler(store, clock, settings=_settings(store), waiting_cards=kanban)
+    routine_id = _create_gated(scheduler, ["09:00", "10:00"])
+    _enable(scheduler, routine_id)
+    _move(clock, NINE + timedelta(seconds=1))
+    await _pass(scheduler)
+    kanban.answer = later
+    _move(clock, NINE + timedelta(hours=1, seconds=1))
+    await _pass(scheduler)
+    assert _occurrences(store, routine_id) == [
+        (stamp(NINE), "claimed", "", 1),
+        (stamp(NINE + timedelta(hours=1)), "skipped", "overlap", 1),
+    ]
+    assert _hashes(store, routine_id) == [None, None]
+    assert [attempt.card for attempt in runner.started] == [None]
+
+
+async def test_a_card_slot_is_busy_while_the_apps_runs_fill_every_slot(
+    store: SessionStore,
+) -> None:
+    clock = FakeClock(NINE - timedelta(hours=1))
+    scheduler, runner = _scheduler(
+        store, clock, settings=_settings(store), waiting_cards=FakeKanban(CARDS)
+    )
+    routine_id = _create_gated(scheduler, ["09:00"])
+    _enable(scheduler, routine_id)
+    for other in (_create(scheduler, ["23:00"]) for _ in range(MAX_ACTIVE)):
+        runner.store.claim_manual(other, _ident(), 1, stamp(clock.wall()))
+    _move(clock, NINE + timedelta(seconds=1))
+    await _pass(scheduler)
+    assert _occurrences(store, routine_id) == [(stamp(NINE), "skipped", "busy", 1)]
+    assert runner.started == [] and _attempt_states(store) == ["claimed"] * MAX_ACTIVE
+    assert scheduler.routines.get(routine_id)["last_slot"] == stamp(NINE)
 
 
 async def test_the_kanban_read_runs_off_the_event_loop(store: SessionStore) -> None:
-    kanban = FakeKanban(False)
+    kanban = FakeKanban(())
     clock = FakeClock(NINE - timedelta(hours=1))
-    scheduler, _runner = _scheduler(store, clock, card_waiting=kanban)
+    scheduler, _runner = _scheduler(store, clock, waiting_cards=kanban)
     routine_id = _create_gated(scheduler, ["09:00"])
     _enable(scheduler, routine_id)
     _move(clock, NINE + timedelta(seconds=1))
@@ -2365,12 +2537,12 @@ async def test_the_kanban_read_holds_no_admission_lock(store: SessionStore) -> N
     lock = asyncio.Lock()
     held: list[bool] = []
 
-    def kanban(_workspace_id: str, _seat: str) -> bool | None:
+    def kanban(_workspace_id: str, _seat: str) -> tuple[str, ...] | None:
         held.append(lock.locked())
-        return False
+        return ()
 
     clock = FakeClock(NINE - timedelta(hours=1))
-    scheduler, _runner = _scheduler(store, clock, admission_lock=lock, card_waiting=kanban)
+    scheduler, _runner = _scheduler(store, clock, admission_lock=lock, waiting_cards=kanban)
     routine_id = _create_gated(scheduler, ["09:00"])
     _enable(scheduler, routine_id)
     _move(clock, NINE + timedelta(seconds=1))
@@ -2382,7 +2554,7 @@ async def test_a_kanban_answer_for_another_revision_does_not_skip(
     store: SessionStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clock = FakeClock(NINE - timedelta(hours=1))
-    scheduler, runner = _scheduler(store, clock, card_waiting=FakeKanban(False))
+    scheduler, runner = _scheduler(store, clock, waiting_cards=FakeKanban(()))
     routine_id = _create_gated(scheduler, ["09:00"])
     _enable(scheduler, routine_id)
     monkeypatch.setattr(scheduler, "_gate", lambda _routine_id, _instant: (2, "no_card"))
@@ -2395,11 +2567,11 @@ async def test_a_kanban_answer_for_another_revision_does_not_skip(
 async def test_a_failing_kanban_check_runs_the_slot_and_logs_one_fixed_line(
     store: SessionStore, caplog: pytest.LogCaptureFixture
 ) -> None:
-    def failing(_workspace_id: str, _seat: str) -> bool | None:
+    def failing(_workspace_id: str, _seat: str) -> tuple[str, ...] | None:
         raise RuntimeError("vault detail")
 
     clock = FakeClock(NINE - timedelta(hours=1))
-    scheduler, runner = _scheduler(store, clock, card_waiting=failing)
+    scheduler, runner = _scheduler(store, clock, waiting_cards=failing)
     routine_id = _create_gated(scheduler, ["09:00"])
     _enable(scheduler, routine_id)
     _move(clock, NINE + timedelta(seconds=1))
@@ -2563,9 +2735,9 @@ async def test_the_latest_completed_run_of_any_kind_is_the_baseline(store: Sessi
 async def test_a_card_routine_never_reads_the_folder_and_a_folder_routine_no_kanban(
     store: SessionStore,
 ) -> None:
-    kanban, folder = FakeKanban(False), FakeFolder(False)
+    kanban, folder = FakeKanban(()), FakeFolder(False)
     clock = FakeClock(NINE - timedelta(hours=1))
-    scheduler, runner = _scheduler(store, clock, card_waiting=kanban, notes_changed=folder)
+    scheduler, runner = _scheduler(store, clock, waiting_cards=kanban, notes_changed=folder)
     carded = _create_gated(scheduler, ["10:00"])
     _enable(scheduler, carded)
     watching = await _first_run_ends(scheduler, runner, clock, "succeeded", "")
@@ -2578,7 +2750,7 @@ async def test_a_card_routine_never_reads_the_folder_and_a_folder_routine_no_kan
 
 async def test_without_the_folder_seam_a_folder_routine_runs(store: SessionStore) -> None:
     clock = FakeClock(NINE - timedelta(hours=1))
-    scheduler, runner = _scheduler(store, clock, card_waiting=FakeKanban(False))
+    scheduler, runner = _scheduler(store, clock, waiting_cards=FakeKanban(()))
     routine_id = await _first_run_ends(scheduler, runner, clock, "succeeded", "")
     _move(clock, TEN + timedelta(seconds=1))
     await _pass(scheduler)

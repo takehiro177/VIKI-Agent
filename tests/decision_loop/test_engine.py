@@ -3209,10 +3209,20 @@ CARDS_HASH = sha256_hex(
 
 def seat_facts(*runs: SeatRun) -> SeatFacts:
     """One enabled, tested routine for the research seat at revision 3, these runs (newest
-    first), both slots free and no start today."""
+    first; the newest's routine's runs open or finished since it started are current), two
+    places free and no start today."""
     research = SeatRoutine(ROUTINE, "enabled", 3, 3, "research", False)
     newest = {runs[0].routine_id: runs[0]} if runs else {}
-    return SeatFacts((research,), runs, newest, 2, 0, False, True)
+    current = {
+        first.routine_id: tuple(
+            run
+            for run in runs
+            if run.routine_id == first.routine_id
+            and (run.finished is None or run.finished >= first.started)
+        )
+        for first in newest.values()
+    }
+    return SeatFacts((research,), runs, newest, 2, 0, False, True, current=current)
 
 
 def open_run() -> SeatRun:
@@ -3256,6 +3266,7 @@ async def test_an_owners_todo_card_starts_its_seat_within_one_cycle(
     rig.seats.calls.clear()
     await rig.engine.recheck()
     assert seat_starts(rig) == [("start", ROUTINE, 3, None, CARDS_HASH, 4, DAY)]
+    assert rig.seats.refs == [(OWNER_CARD.ref,)]  # the plan's one counted card, bound
     assert ("facts", SCOPE, OWNER_CARD.changed, DAY) in rig.seats.calls
     assert rig.engine._wake_due is not None  # the start woke the clock
 

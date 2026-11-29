@@ -2035,7 +2035,7 @@ def test_decision_keys_sit_together_after_voice_speak_while_writing() -> None:
     keys = list(KEYS)
     start = keys.index("voice.speak_while_writing") + 1
     assert keys[start] == "decision.enabled"
-    assert keys[-7:] == [
+    assert keys[-8:] == [
         "decision.launcher_session",
         "layout.launcher",
         "layout.launcher_panel",
@@ -2043,6 +2043,7 @@ def test_decision_keys_sit_together_after_voice_speak_while_writing() -> None:
         "bots.icons",
         "bots.auto_reflect",
         "bots.auto_dream",
+        "bots.max_tasks",
     ]
 
 
@@ -2216,3 +2217,85 @@ def test_bot_icons_stored_bad_value_reads_as_default(tmp_path: Path) -> None:
     read_back = _service(store).read()
     assert read_back.effective["bots.icons"] == "{}"
     assert read_back.sources["bots.icons"] == "default"
+
+
+def test_bots_max_tasks_key_sits_after_auto_dream_with_its_bounds() -> None:
+    keys = list(KEYS)
+    assert keys.index("bots.max_tasks") == keys.index("bots.auto_dream") + 1
+    assert keys[-1] == "bots.max_tasks"
+    spec = KEYS["bots.max_tasks"]
+    assert (spec.kind, spec.allowed, spec.default) == ("number", None, 5)
+    assert (spec.applies, spec.personal, spec.bounds) == ("now", False, (1, 10))
+
+
+def test_bots_max_tasks_saves_whole_numbers_in_bounds_and_resets(tmp_path: Path) -> None:
+    service = _service(_store(tmp_path))
+    revision = 0
+    for value in (1, 5, 10):
+        saved, _replayed = service.patch(ident(), revision, {"bots.max_tasks": value})
+        assert saved.effective["bots.max_tasks"] == value
+        assert saved.sources["bots.max_tasks"] == "setting"
+        revision = saved.document.revision
+    reset, _replayed = service.patch(ident(), revision, {"bots.max_tasks": None})
+    assert reset.effective["bots.max_tasks"] == 5
+    assert reset.sources["bots.max_tasks"] == "default"
+
+
+@pytest.mark.parametrize(
+    ("bad", "code"),
+    [
+        (0, "not_allowed"),
+        (11, "not_allowed"),
+        (-1, "not_allowed"),
+        (5.0, "invalid_type"),
+        (2.5, "invalid_type"),
+        (True, "invalid_type"),
+        ("5", "invalid_type"),
+    ],
+)
+def test_bots_max_tasks_refuses_out_of_bounds_and_non_integers(
+    tmp_path: Path, bad: object, code: str
+) -> None:
+    service = _service(_store(tmp_path))
+    before = service.read()
+    with pytest.raises(SettingsError) as failure:
+        service.patch(ident(), 0, {"bots.max_tasks": bad})
+    assert failure.value.fields == {"bots.max_tasks": code}
+    assert service.read() == before
+
+
+def test_bots_max_tasks_service_defaults_to_five_without_calling_provider_defaults(
+    tmp_path: Path,
+) -> None:
+    def refuse() -> Prefs:
+        raise AssertionError("provider_defaults read")
+
+    store = _store(tmp_path)
+    reader = SettingsService(store, provider_defaults=refuse, on_chat_defaults=lambda _p: None)
+    assert reader.max_tasks() == 5
+    # A second, ordinary service does the write; `_effective()`'s own return value needs
+    # `provider_defaults` for the unset chat.* keys regardless of what was patched, so only the
+    # read side (`reader.max_tasks()`) proves this method itself never calls it.
+    _service(store).patch(CID_A, 0, {"bots.max_tasks": 3})
+    assert reader.max_tasks() == 3
+
+
+def test_bots_max_tasks_service_is_one_when_read_only_or_store_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(tmp_path)
+    service = _service(store)
+    with sqlite_connection(store) as connection:
+        connection.execute(
+            "INSERT INTO settings (scope,version,revision,document,updated_at) "
+            "VALUES ('app',?,?,?,?)",
+            (2, 1, json.dumps({"bots.max_tasks": 7}), "2026-01-01T00:00:00.000Z"),
+        )
+        connection.commit()
+    assert service.max_tasks() == 1  # a newer document is read-only
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            store, "get_settings", lambda: (_ for _ in ()).throw(StateError("unavailable"))
+        )
+        assert service.max_tasks() == 1  # a failed read gives the same floor

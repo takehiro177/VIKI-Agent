@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { createRoutinesApi, type RoutineDocument } from "./routinesApi";
+import { createRoutinesApi, openRuns, type RoutineDocument, type RoutineItem } from "./routinesApi";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const COMMAND = "22222222-2222-4222-8222-222222222222";
@@ -231,6 +231,45 @@ test("list parses the server's body: no paused yet, a claimed run with stop_by, 
     reply({ routines: [], scheduler: { state: "running", attended: true, paused: true } }),
   );
   expect((await createRoutinesApi("tok", paused).list()).scheduler.paused).toBe(true);
+});
+
+test("openRuns: the server's active_runs when present, else the single active_run or none", () => {
+  const base = item as RoutineItem;
+  const newer = {
+    attempt_id: "a2",
+    session_id: "s2",
+    state: "claimed",
+    stop_by: "2026-09-28T00:52:00.250Z",
+  };
+  const older = { attempt_id: "a1", session_id: "s1", state: "running", stop_by: null };
+  expect(openRuns({ ...base, active_runs: [newer, older] })).toEqual([newer, older]);
+  expect(openRuns({ ...base, active_run: older })).toEqual([older]);
+  expect(openRuns({ ...base, active_run: null })).toEqual([]);
+});
+
+test("list parses active_runs newest first, and invalid_response on a malformed entry", async () => {
+  const newer = {
+    attempt_id: "a2",
+    session_id: "s2",
+    state: "claimed",
+    stop_by: "2026-09-28T00:52:00.250Z",
+  };
+  const older = { attempt_id: "a1", session_id: "s1", state: "running", stop_by: null };
+  const withRuns = { ...item, active_run: newer, active_runs: [newer, older] };
+  const fetchImpl = vi.fn(async () =>
+    reply({ routines: [withRuns], scheduler: { state: "running", attended: true, paused: false } }),
+  );
+  const result = await createRoutinesApi("tok", fetchImpl).list();
+  expect(result.routines[0]?.active_runs).toEqual([newer, older]);
+  const bad = vi.fn(async () =>
+    reply({
+      routines: [{ ...item, active_runs: [{ attempt_id: "a1" }] }],
+      scheduler: { state: "running", attended: true, paused: false },
+    }),
+  );
+  await expect(createRoutinesApi("tok", bad).list()).rejects.toMatchObject({
+    code: "invalid_response",
+  });
 });
 
 test("preview parses the rehearsal body, and nulls for a missing profile and workspace", async () => {

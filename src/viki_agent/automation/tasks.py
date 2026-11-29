@@ -14,7 +14,7 @@ import json
 import logging
 import sqlite3
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -25,6 +25,7 @@ from viki_agent.automation.routines import (
     RoutineError,
     RoutineService,
     _uuid,
+    card_line,
     record_tested,
     stamp,
 )
@@ -43,7 +44,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-MAX_ACTIVE = 2
+MAX_ACTIVE = 10
+VIKI_SHARE = MAX_ACTIVE // 2  # VIKI's own starts fill at most these, so a scheduled slot finds room
 MAX_OCCURRENCES = 1000
 
 Outcome = Literal["succeeded", "failed", "cancelled", "expired", "blocked", "unknown"]
@@ -178,6 +180,7 @@ class Attempt:
     revision: int
     kind: Literal["schedule", "manual", "decision"]
     session_id: str
+    card: str | None = None  # the bound Kanban card's ref; a claim stores only its key
 
 
 @dataclass(frozen=True)
@@ -222,6 +225,43 @@ class TaskStore:
         if own:
             return "run_active"
         return "busy" if total >= slots else None
+
+    def card_room(
+        self,
+        connection: sqlite3.Connection,
+        routine_id: str,
+        keys: Sequence[str],
+        *,
+        places: int,
+        slots: int = MAX_ACTIVE,
+    ) -> tuple[tuple[int, ...], Literal["run_active", "busy"] | None]:
+        """The indexes of the card `keys` a batch of `routine_id` runs may claim now, in order,
+        and None; or no index and the refusal. One read, in the caller's write transaction.
+
+        A key an open run stores is held, unless that run is manual; a key's repeat is not free
+        either. `run_active` while the routine has an open run bound to no card (a manual run,
+        which keeps its request digest, or one that stores no key), `places` open runs, or no
+        free key; else `busy` while `slots` runs of any routine are open. The batch takes no
+        more than is left of both."""
+        rows = connection.execute(
+            "SELECT o.routine_id,o.kind,o.request_hash FROM task_attempts a "
+            "LEFT JOIN routine_occurrences o ON o.occurrence_id=a.origin_id "
+            "WHERE a.state<>'done'"
+        ).fetchall()
+        own = [(kind, key) for routine, kind, key in rows if routine == routine_id]
+        if any(kind == "manual" or key is None for kind, key in own) or len(own) >= places:
+            return (), "run_active"
+        held = {key for _routine, kind, key in rows if kind != "manual" and key is not None}
+        free: list[int] = []
+        for index, key in enumerate(keys):
+            if key not in held:
+                held.add(key)  # so its repeats are not free
+                free.append(index)
+        if not free:
+            return (), "run_active"
+        if len(rows) >= slots:
+            return (), "busy"
+        return tuple(free[: min(places - len(own), slots - len(rows))]), None
 
     def team_count(self, connection: sqlite3.Connection, start: str, end: str) -> int:
         """Decision attempts claimed in `[start, end)` that were sent or may still be: one
@@ -271,9 +311,16 @@ class TaskStore:
         scheduled_for: str | None = None,
         trigger_id: str | None = None,
         request_hash: str | None = None,
+        card: str | None = None,
     ) -> Attempt:
         attempt = Attempt(
-            str(uuid.uuid4()), str(uuid.uuid4()), routine_id, revision, kind, str(uuid.uuid4())
+            str(uuid.uuid4()),
+            str(uuid.uuid4()),
+            routine_id,
+            revision,
+            kind,
+            str(uuid.uuid4()),
+            card,
         )
         connection.execute(
             "INSERT INTO routine_occurrences VALUES (?,?,?,?,?,?,?,'claimed','',?)",
@@ -422,12 +469,20 @@ class TaskStore:
         limit: int,
         day: tuple[str, str],
         now: str,
-    ) -> Attempt:
-        """Claim a run Decision started, checked and written in one write transaction, so a
+        cards: Sequence[tuple[str, str]] = (),
+        places: int = 1,
+    ) -> tuple[Attempt, ...]:
+        """Claim the runs Decision started, checked and written in one write transaction, so a
         refusal stores nothing. `newest` is the attempt id the plan saw: a run since then
-        refuses the claim. `request_hash` is None for the user's Start, which may take either
-        of the `MAX_ACTIVE` slots; VIKI's own start (with its cards' hash) is `busy` while any
-        routine run is going, so a scheduled slot always finds the other one free."""
+        refuses the claim. `request_hash` is None for the user's Start, which may fill all
+        `MAX_ACTIVE` slots; VIKI's own start (with its cards' hash, which is not stored) fills
+        them only up to `VIKI_SHARE` open runs, so a scheduled slot finds room.
+
+        With `cards`, its (ref, key) pairs, it claims one run per card the room takes
+        (`card_room`, which counts the routine's own open runs against its `places`), each
+        storing its card's key; without, one run that stores no key, refused while the routine
+        has an open run (`occupancy`). Each run counts against the day's `limit`: the batch
+        keeps only as many of its runs as the day has left, and none left refuses `limit`."""
         with self.store._connection(write=True) as connection:
             routine = connection.execute(
                 "SELECT state,current_revision,tested_revision FROM routines WHERE routine_id=?",
@@ -443,21 +498,35 @@ class TaskStore:
                 raise RoutineError("not_ready")
             if self.newest(connection, routine_id) != newest:
                 raise RoutineError("conflict")
-            busy = self.occupancy(connection, routine_id, MAX_ACTIVE if request_hash is None else 1)
+            slots = MAX_ACTIVE if request_hash is None else VIKI_SHARE
+            # The (ref, key) of each run to claim: one bound to no card, unless cards are given.
+            runs: Sequence[tuple[str | None, str | None]] = ((None, None),)
+            if cards:
+                taken, busy = self.card_room(
+                    connection, routine_id, [key for _ref, key in cards], places=places, slots=slots
+                )
+                runs = [cards[index] for index in taken]
+            else:
+                busy = self.occupancy(connection, routine_id, slots)
             if busy is not None:
                 raise RoutineError(busy)
-            if self.team_count(connection, *day) >= limit:
+            room = limit - self.team_count(connection, *day)
+            if room <= 0:
                 raise RoutineError("limit")
-            attempt = self.insert_claim(
-                connection,
-                routine_id=routine_id,
-                kind="decision",
-                revision=revision,
-                now=now,
-                request_hash=request_hash,
+            attempts = tuple(
+                self.insert_claim(
+                    connection,
+                    routine_id=routine_id,
+                    kind="decision",
+                    revision=revision,
+                    now=now,
+                    request_hash=key,
+                    card=ref,
+                )
+                for ref, key in runs[:room]
             )
             self.prune(connection, routine_id)
-        return attempt
+        return attempts
 
     def _update(self, sql: str, values: tuple[Any, ...]) -> bool:
         with self.store._connection(write=True) as connection:
@@ -559,40 +628,48 @@ class TaskStore:
         return [_run(row) for row in rows]
 
     def summaries(self) -> dict[str, dict[str, Any]]:
-        """Each routine's newest run, its newest run with an attempt (a newer skip, such as an
-        overlap recorded while a run goes on, does not hide that run's end) and its open
-        attempt, if any, in one statement; the open attempt carries its claim time and the
-        revision it runs."""
+        """Each routine's newest run and its newest run with an attempt (a newer skip, such as
+        an overlap recorded while a run goes on, does not hide that run's end), plus its open
+        attempts, newest first (`active_runs`); each carries its claim time and the revision it
+        runs. `active_run` is `active_runs[0]`, the same object, or None."""
         newest = (
             "row_number() OVER (PARTITION BY routine_id "
             "ORDER BY COALESCE(scheduled_for,recorded_at) DESC,occurrence_id DESC) AS n"
         )
         with self.store._connection() as connection:
             rows = connection.execute(
-                f"SELECT o.routine_id,{_RUN_COLUMNS},{_run_columns('p', 'b')},"
-                "x.attempt_id,x.session_id,x.state,x.created_at,x.revision "
+                f"SELECT o.routine_id,{_RUN_COLUMNS},{_run_columns('p', 'b')} "
                 f"FROM (SELECT *,{newest} FROM routine_occurrences) o "
                 "LEFT JOIN task_attempts a ON a.origin_id=o.occurrence_id "
                 f"LEFT JOIN (SELECT *,{newest} FROM routine_occurrences "
                 "WHERE occurrence_id IN (SELECT origin_id FROM task_attempts)) p "
                 "ON p.routine_id=o.routine_id AND p.n=1 "
                 "LEFT JOIN task_attempts b ON b.origin_id=p.occurrence_id "
-                "LEFT JOIN (SELECT r.routine_id,t.attempt_id,t.session_id,t.state,t.created_at,"
-                "r.revision FROM task_attempts t "
-                "JOIN routine_occurrences r ON r.occurrence_id=t.origin_id "
-                "WHERE t.state<>'done') x ON x.routine_id=o.routine_id WHERE o.n=1"
+                "WHERE o.n=1"
             ).fetchall()
+            open_attempts = connection.execute(
+                "SELECT r.routine_id,t.attempt_id,t.session_id,t.state,t.created_at,r.revision "
+                "FROM task_attempts t "
+                "JOIN routine_occurrences r ON r.occurrence_id=t.origin_id "
+                "WHERE t.state<>'done' "
+                "ORDER BY t.created_at DESC,t.attempt_id DESC"
+            ).fetchall()
+        active_runs: dict[str, list[dict[str, Any]]] = {}
+        for routine_id, *fields in open_attempts:
+            active_runs.setdefault(routine_id, []).append(
+                dict(zip(_ACTIVE_FIELDS, fields, strict=True))
+            )
         width = len(_OCCURRENCE_FIELDS) + len(_ATTEMPT_FIELDS)
-        return {
-            row[0]: {
+        result: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            runs = active_runs.get(row[0], [])
+            result[row[0]] = {
                 "last_run": _run(row[1 : 1 + width]),
-                "last_attempt": None if row[1 + width] is None else _run(row[1 + width : -5]),
-                "active_run": None
-                if row[-5] is None
-                else dict(zip(_ACTIVE_FIELDS, row[-5:], strict=True)),
+                "last_attempt": None if row[1 + width] is None else _run(row[1 + width :]),
+                "active_runs": runs,
+                "active_run": runs[0] if runs else None,
             }
-            for row in rows
-        }
+        return result
 
 
 _OCCURRENCE_FIELDS = (
@@ -742,13 +819,21 @@ class TaskRunner:
         limit: int,
         day: tuple[str, str],
         ready: Callable[[], bool] = lambda: True,
-    ) -> Attempt:
-        """Claim and start a run Decision started, admitted as `run_now` admits one. `ready` is
-        read under the admission lock just before the claim (Pause all, a running scheduler)."""
+        cards: Sequence[tuple[str, str]] = (),
+        places: int = 1,
+    ) -> tuple[Attempt, ...]:
+        """Claim and start the runs Decision started (`TaskStore.claim_decision`), admitted as
+        `run_now` admits one. `ready` is read under the admission lock just before the claim
+        (Pause all, a running scheduler)."""
         async with self._admission_lock:
             if not self.available or self._closing or not self.attended() or not ready():
                 raise RoutineError("unavailable")
             now = stamp(self.clock.wall())
+
+            def claimed(attempts: tuple[Attempt, ...]) -> None:
+                for attempt in attempts:
+                    self.start(attempt)  # register before cancellation propagates and unlocks
+
             return await storage_call(
                 lambda: self.store.claim_decision(
                     routine_id,
@@ -758,8 +843,10 @@ class TaskRunner:
                     limit=limit,
                     day=day,
                     now=now,
+                    cards=cards,
+                    places=places,
                 ),
-                self.start,  # register before cancellation propagates and unlocks
+                claimed,
             )
 
     def bind_cards(self, watch: Callable[[], None]) -> None:
@@ -1047,6 +1134,8 @@ class TaskRunner:
 
                     bot_unsubscribe = actor.subscribe(observe_bot)
             draft, prompt = result["draft"], document["prompt"]
+            if attempt.card is not None:
+                prompt = f"{prompt}\n\n{card_line(attempt.card)}"
             text = f"{draft['text']}\n\n{prompt}" if draft["text"] else prompt
             try:
                 saved = await storage_call(
