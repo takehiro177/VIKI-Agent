@@ -235,26 +235,35 @@ def test_v5_vault_plans_replace_merge_add_editor_then_settles_current(tmp_path: 
     }
 
 
-def test_v7_vault_with_last_v7_texts_is_current(tmp_path: Path) -> None:
-    """FX5 point 7(a): a vault whose every file is v7's own last text, reviewed at v7, is
-    "current" at v8 -- the only shipped change since v7 is AGENTS.md's version-number line,
-    which the version-insensitive rules comparison ignores."""
+def test_v7_vault_with_last_v7_texts_offers_only_the_real_skill_update(tmp_path: Path) -> None:
+    """FX5 point 7(a), updated for v9's real content change: a vault whose every file is v7's
+    own last text, reviewed at v7, is offered exactly the viki-agent skill's real edit -- the
+    only other shipped change since v7, AGENTS.md's version-number line, is ignored by the
+    version-insensitive rules comparison, so AGENTS.md itself is never offered."""
     bootstrap, workspace_id, destination, _vault_id = _build_v7_vault(tmp_path)
     before = snapshot(destination)
     result = bootstrap.starter_plan(workspace_id)
     assert snapshot(destination) == before  # starter_plan never writes
 
-    assert result["state"] == "current"
-    assert result["items"] == []
-    assert result["notify"] is False
+    assert result["state"] == "available"
+    assert result["notify"] is True
+    items = result["items"]
+    assert isinstance(items, list)
+    assert len(items) == 1
+    assert items[0]["path"] == NEW_SKILL
+    assert items[0]["action"] == "replace"
+    assert result["agents"] is None
 
 
-def test_v7_vault_with_owner_edited_agents_rules_gets_no_merge_for_the_bump(
+def test_v7_vault_with_owner_edited_agents_rules_still_gets_no_merge_for_the_bump(
     tmp_path: Path,
 ) -> None:
-    """R1 round 3 N3: an AGENTS.md whose rules the owner edited takes the merge path, and the
-    merge base (v7's last template) differs from the current one only by the version number on
-    line 1, which the comparison ignores: the bump alone offers no merge."""
+    """R1 round 3 N3, updated for v9's real content change: an AGENTS.md whose rules the owner
+    edited takes the merge path only when the merge base's rules actually differ; v7's last
+    template differs from the current one only by the version number on line 1, which the
+    comparison ignores, so the bump alone still offers no merge and the owner's edit is left
+    untouched. The plan instead offers the viki-agent skill's own real edit, same as an unedited
+    v7 vault."""
     bootstrap, workspace_id, destination, _vault_id = _build_v7_vault(tmp_path)
     agents = destination / "AGENTS.md"
     _write(agents, agents.read_text(encoding="utf-8") + "\n- My own rule, added by the owner.\n")
@@ -262,8 +271,12 @@ def test_v7_vault_with_owner_edited_agents_rules_gets_no_merge_for_the_bump(
     result = bootstrap.starter_plan(workspace_id)
     assert snapshot(destination) == before  # starter_plan never writes
 
-    assert result["state"] == "current"
-    assert result["items"] == []
+    assert result["state"] == "available"
+    items = result["items"]
+    assert isinstance(items, list)
+    assert len(items) == 1
+    assert items[0]["path"] == NEW_SKILL
+    assert items[0]["action"] == "replace"
     assert result["agents"] is None
 
 

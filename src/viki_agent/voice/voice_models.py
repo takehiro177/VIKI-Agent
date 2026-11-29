@@ -123,6 +123,9 @@ MODELS: dict[str, Model] = {
     ),
 }
 
+# the models the app installs itself
+IN_APP_MODELS: tuple[str, ...] = ("small-q8_0", "large-v3-turbo-q8_0")
+
 BACKENDS: dict[str, Backend] = {
     "cpu": Backend("cpu", ("win32", "darwin", "linux"), (), None, (), ""),
     "metal": Backend("metal", ("darwin",), ("arm64",), None, (), ""),
@@ -318,4 +321,11 @@ def auto_backend(
 
 
 def auto_model(backend_id: str, installed: Collection[str]) -> str | None:
-    return next((m for m in RANKING[backend_id] if m in installed), None)
+    """On the CPU, fall through to the other in-app model: an install of only the larger model
+    must still run under Auto on a CPU-only PC, while the small one still wins when both are
+    installed.
+    """
+    ranked = next((m for m in RANKING[backend_id] if m in installed), None)
+    if ranked is not None or backend_id != "cpu":
+        return ranked
+    return next((m for m in IN_APP_MODELS if m not in RANKING["cpu"] and m in installed), None)

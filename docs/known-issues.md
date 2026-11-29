@@ -273,12 +273,14 @@ Messaging supports optional Mattermost, Slack and Discord bridges.
 
 ## Voice
 
-Voice is optional, and it is less tested outside Windows. Test your microphone and installed voice
-before depending on it.
+Voice is optional, and it is less tested outside Windows: dictation and hands-free are untested on
+macOS, with no Mac to test them on. Test your microphone and installed voice before depending on
+it.
 
 | Situation | What to expect |
 |---|---|
 | Optional voice on a new machine | Dictation may take longer on first start, especially when a GPU driver builds its cache. |
+| Linux: **Read aloud** or hands-free finds no voice | System voices need speech-dispatcher and an output module, such as espeak-ng, installed. The voice list can also arrive after VIKI Agent checks it, so the first press may find none; a second press may then find it. |
 | Choosing Natural voices as the speech engine | Natural voices need Windows x64, an NVIDIA graphics card with 4 GB of memory and driver 570.65 or later. |
 | Natural voices for Japanese, Korean, German or Russian | Kokoro does not read them. Qwen3 or the system voice does. |
 | Natural voices through Qwen3 on a laptop graphics card | Speech can take several times longer than it plays. **Settings › Chat** shows the speed measured on this PC. It warns when hands-free answers will come from the system voice. |

@@ -39,6 +39,7 @@ from tests.test_server import (
     recv,
     running,
 )
+from tests.voice.test_dictation_setup_api import FakeWiredSetup
 from viki_agent import __main__ as launcher
 from viki_agent import agent_cli, compiled, server
 from viki_agent.app.agent_api import agent_routes
@@ -52,6 +53,7 @@ from viki_agent.events import Event
 from viki_agent.profiles.service import ProfileService
 from viki_agent.session import SessionManager
 from viki_agent.state import AppState, Prefs
+from viki_agent.voice.dictation_setup import DictationSetup
 from viki_agent.workspaces import WorkspaceService, root_key
 
 
@@ -66,10 +68,16 @@ class AgentApp:
     workspace_id: str
 
 
-def _agent_app(tmp_path: Path, *, make_driver: Callable[..., Any] | None = None) -> AgentApp:
+def _agent_app(
+    tmp_path: Path,
+    *,
+    make_driver: Callable[..., Any] | None = None,
+    dictation_setup: DictationSetup | None = None,
+) -> AgentApp:
     """`create_app` wired with real settings, one active ordinary workspace, readiness and
     `agent_cli` — enough for the agent surface and a routine's manual run, without bootstrap,
-    checks or diagnostics."""
+    checks or diagnostics. `dictation_setup` passes through to `create_app` unchanged, its
+    default `None` leaving `create_app`'s own default `DictationSetup` in place."""
     vault = tmp_path / "vault"
     vault.mkdir(parents=True, exist_ok=True)
     home = tmp_path / "home"
@@ -119,6 +127,7 @@ def _agent_app(tmp_path: Path, *, make_driver: Callable[..., Any] | None = None)
         workspaces=spaces,
         agent_cli=tmp_path / "viki-agent",
         readiness=readiness,
+        dictation_setup=dictation_setup,
     )
     return AgentApp(
         app, TestClient(app, base_url=BASE), manager, settings, spaces, profiles, workspace_id
@@ -296,6 +305,29 @@ def test_a_grant_from_the_bound_manager_is_honored(tmp_path: Path) -> None:
         )
     assert response.status_code == 200
     assert response.json()["chat"] == {"session_id": grant.session_id}
+
+
+# --- create_app wires its one DictationSetup into the agent surface too (P10b) ----------------
+
+
+def test_create_app_s_dictation_setup_is_the_one_the_agent_op_calls(tmp_path: Path) -> None:
+    """`create_app` builds (or takes) one `DictationSetup` and must hand that same instance to
+    both the window's voice-setup routes and `agent_routes`' `dictation` (server.py's `setup`
+    variable); P10a wired the second half but no test pinned it, so a future split of the two
+    could silently leave the agent op on its own, separately built setup. Fails on that mutant:
+    `GET dictation` would then answer a fresh `DictationSetup.create(...)`'s status, never this
+    fake's."""
+    fake = FakeWiredSetup()
+    agent = _agent_app(tmp_path, dictation_setup=cast(DictationSetup, fake))
+    with agent.client:
+        grant = agent.manager._agent_grants.issue(str(uuid.uuid4()))  # type: ignore[union-attr]
+        assert grant is not None
+        response = agent.client.get(
+            f"/api/agent/{grant.id}/dictation",
+            headers={"authorization": f"Bearer {grant.token}"},
+        )
+    assert response.status_code == 200
+    assert response.json() == {"setup": fake.status_view}
 
 
 # --- the usage operations' own target checks, and their 503 without usage (F17) ---------------

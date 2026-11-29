@@ -249,6 +249,7 @@ from viki_agent.vaults.vault_publication import PublicationJournal, VaultPublica
 from viki_agent.vaults.vault_restore import BackupRestoreService
 from viki_agent.vaults.vault_write_api import vault_write_routes
 from viki_agent.vaults.workspace_mutation import WorkspaceMutationResolver, admits_note_writes
+from viki_agent.voice.dictation_setup import DictationSetup
 from viki_agent.voice.voice_api import voice_routes
 from viki_agent.voice.voice_engine import WORKER as VOICE_WORKER
 from viki_agent.voice.voice_pack_service import VoicePack
@@ -788,6 +789,7 @@ def create_app(
     preview_spawn: Spawn | None = None,
     voice_worker: Path | None = None,
     voice_pack: VoicePack | None = None,
+    dictation_setup: DictationSetup | None = None,
     decision_model: ModelPort | None = None,
     decision_clock: Clock | None = None,
     window_host: WindowHost | None = None,
@@ -866,6 +868,7 @@ def create_app(
     )
     pack = voice_pack or VoicePack.create(config.data_dir)
     voicebox = Voicebox(read_voice_settings, pack=pack)
+    setup = dictation_setup or DictationSetup.create(config.data_dir)
     profiles = ProfileService(manager.app_state.store)
     provider_catalogs = ProviderCatalogService(manager.app_state.store)
     model_connections = Connections(settings) if settings is not None else None
@@ -2419,6 +2422,7 @@ def create_app(
                     await asyncio.gather(*window_workers, return_exceptions=True)
                 await voice.close()
                 await pack.close()
+                await setup.close()
                 if terminals is not None:
                     await terminals.shutdown()
                 if check_runner is not None:
@@ -2716,6 +2720,7 @@ def create_app(
                     workers=agent_workers,
                     usage=usage_views,
                     bootstrap=bootstrap,
+                    dictation=setup,
                 )
             )
             routes.extend(
@@ -3263,6 +3268,7 @@ def create_app(
             authenticate=_authenticate,
             voicebox=voicebox,
             pack=pack,
+            setup=setup,
             opener=opener,
         )
     )

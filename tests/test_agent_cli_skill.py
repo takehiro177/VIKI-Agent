@@ -73,7 +73,7 @@ def _leaves(node: argparse.ArgumentParser, prefix: tuple[str, ...] = ()) -> set[
 
 
 def _leaf_of(namespace: argparse.Namespace) -> tuple[str, ...]:
-    for sub_dest in ("settings_command", "routines_command", "bots_command"):
+    for sub_dest in ("settings_command", "routines_command", "bots_command", "dictation_command"):
         value = getattr(namespace, sub_dest, None)
         if value is not None:
             return (namespace.command, value)

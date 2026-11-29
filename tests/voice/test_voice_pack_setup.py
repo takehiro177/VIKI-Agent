@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from viki_agent import protection, winproc
-from viki_agent.voice import voice_pack, voice_pack_fetch, voice_pack_setup
+from viki_agent.voice import voice_models, voice_pack, voice_pack_fetch, voice_pack_setup
 from viki_agent.voice.voice_pack import PinnedFile
 
 REPO = Path(__file__).resolve().parents[2]
@@ -468,6 +468,324 @@ def test_install_resumes_after_a_kill(tmp_path: Path) -> None:
     assert opener.requests[-1] == (pin.url, partial_size)
     assert (voice_pack.snapshot_dir(data) / pin.name).read_bytes() == body
     assert _lines(out)[-1] == {"type": "done"}
+
+
+# ---- dictation: the in-app installer for one small-q8_0/turbo model (AC-1) --------------------
+
+
+def test_dictation_installs_weights_and_vad_and_emits_progress_then_done(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    files, file_blobs = _model_pins()
+    opener = FakeOpener(file_blobs)
+    out = io.StringIO()
+
+    code = voice_pack_setup.main(
+        ["dictation", "--data", str(data), "--model", "small-q8_0"],
+        opener=opener,
+        out=out,
+        dictation_files=lambda model_id: files,
+        disk_free=lambda path: 10**12,
+    )
+
+    assert code == 0, _lines(out)
+    lines = _lines(out)
+    assert lines[-1] == {"type": "done"}
+    total = sum(pin.size for pin in files)
+    points = _progress(lines, "model")
+    assert points
+    assert all(total == t for _, t in points)
+    assert points[-1][0] == total
+
+    directory = voice_models.model_dir(data, "small-q8_0")
+    assert (directory / "weights.bin").read_bytes() == file_blobs[files[0].url]
+    assert (directory / "sub" / "extra.bin").read_bytes() == file_blobs[files[1].url]
+
+
+def test_dictation_resumes_a_part_with_range(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    body = b"dictation weights payload\n" * 50
+    pin = _pin("weights.bin", body)
+    opener = FakeOpener({pin.url: body})
+    opener.drop_next(pin.url)
+
+    first = voice_pack_setup.main(
+        ["dictation", "--data", str(data), "--model", "small-q8_0"],
+        opener=opener,
+        out=io.StringIO(),
+        dictation_files=lambda model_id: (pin,),
+        disk_free=lambda path: 10**12,
+    )
+
+    assert first == 1
+    directory = voice_models.model_dir(data, "small-q8_0")
+    part = directory / (pin.name + ".part")
+    partial_size = part.stat().st_size
+    assert 0 < partial_size < len(body)
+    assert opener.requests == [(pin.url, 0)]
+
+    out = io.StringIO()
+    second = voice_pack_setup.main(
+        ["dictation", "--data", str(data), "--model", "small-q8_0"],
+        opener=opener,
+        out=out,
+        dictation_files=lambda model_id: (pin,),
+        disk_free=lambda path: 10**12,
+    )
+
+    assert second == 0
+    assert opener.requests[-1] == (pin.url, partial_size)
+    assert (directory / pin.name).read_bytes() == body
+    assert _lines(out)[-1] == {"type": "done"}
+
+
+def test_dictation_hash_mismatch_leaves_no_final_file(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    body = b"weights content\n" * 20
+    bad_pin = PinnedFile(
+        "weights.bin",
+        len(body),
+        hashlib.sha256(b"not the real bytes").hexdigest(),
+        "https://example.invalid/weights.bin",
+    )
+    opener = FakeOpener({bad_pin.url: body})
+    out = io.StringIO()
+
+    code = voice_pack_setup.main(
+        ["dictation", "--data", str(data), "--model", "small-q8_0"],
+        opener=opener,
+        out=out,
+        dictation_files=lambda model_id: (bad_pin,),
+        disk_free=lambda path: 10**12,
+    )
+
+    assert code == 1
+    assert _lines(out)[-1] == {"type": "error", "code": "hash_mismatch"}
+    directory = voice_models.model_dir(data, "small-q8_0")
+    assert not (directory / bad_pin.name).exists()
+
+
+def test_dictation_disk_full_sends_no_request(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    pin = _pin("weights.bin", b"x" * 1000)
+    opener = FakeOpener({pin.url: b"x" * 1000})
+    out = io.StringIO()
+
+    code = voice_pack_setup.main(
+        ["dictation", "--data", str(data), "--model", "small-q8_0"],
+        opener=opener,
+        out=out,
+        dictation_files=lambda model_id: (pin,),
+        disk_free=lambda path: 0,
+    )
+
+    assert code == 1
+    assert opener.requests == []
+    assert _lines(out) == [{"type": "error", "code": "disk_full"}]
+
+
+def test_dictation_bytes_already_on_disk_count_against_the_space_needed(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    files, file_blobs = _model_pins()
+    first, second = files
+    directory = voice_models.model_dir(data, "small-q8_0")
+    directory.mkdir(parents=True)
+    kept = file_blobs[first.url][:40]
+    (directory / (first.name + ".part")).write_bytes(kept)
+    # The second pin's final file is already on disk and verified, so its fetch sends no request.
+    second_final = directory / second.name
+    second_final.parent.mkdir(parents=True, exist_ok=True)
+    second_final.write_bytes(file_blobs[second.url])
+    opener = FakeOpener(file_blobs)
+    out = io.StringIO()
+    need = sum(pin.size for pin in files)
+    present = len(kept) + second.size
+
+    code = voice_pack_setup.main(
+        ["dictation", "--data", str(data), "--model", "small-q8_0"],
+        opener=opener,
+        out=out,
+        dictation_files=lambda model_id: files,
+        # Exactly what is still missing: the bytes already on disk must not be needed twice.
+        disk_free=lambda path: need - present,
+    )
+
+    assert code == 0, _lines(out)
+    assert opener.requests == [(first.url, len(kept))]
+
+
+@pytest.mark.parametrize("depth", [1, 2, 3], ids=["voice", "voice/models", "voice/models/<id>"])
+def test_dictation_setup_error_surfaces_as_an_error_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, depth: int
+) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    directory = voice_models.model_dir(data, "small-q8_0")
+    chain = (directory.parent.parent, directory.parent, directory)
+    target = chain[depth - 1]
+
+    def refuse(path: Path) -> bool:
+        if path == target:
+            raise protection.ProtectionError()
+        return True
+
+    monkeypatch.setattr(voice_pack_setup.protection, "create_private_directory", refuse)
+    opener = FakeOpener({})
+    out = io.StringIO()
+
+    code = voice_pack_setup.main(
+        ["dictation", "--data", str(data), "--model", "small-q8_0"],
+        opener=opener,
+        out=out,
+        dictation_files=lambda model_id: (),
+        disk_free=lambda path: 10**12,
+    )
+
+    assert code == 1
+    assert _lines(out) == [{"type": "error", "code": "private_folder"}]
+    assert opener.requests == []
+
+
+@pytest.mark.parametrize("depth", [1, 2, 3], ids=["voice", "voice/models", "voice/models/<id>"])
+def test_dictation_existing_folder_that_is_not_private_is_refused_before_any_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, depth: int
+) -> None:
+    # The folder already exists (create returns False) at `target`, so it must pass the private
+    # check: a junctioned or shared `voice`, `voice/models` or `voice/models/<id>` would let
+    # another user swap the in-app dictation model's weights.
+    data = tmp_path / "data"
+    data.mkdir()
+    directory = voice_models.model_dir(data, "small-q8_0")
+    chain = (directory.parent.parent, directory.parent, directory)
+    target = chain[depth - 1]
+
+    def create(path: Path) -> bool:
+        return path != target
+
+    def not_private(path: Path) -> None:
+        if path == target:
+            raise protection.ProtectionError()
+
+    monkeypatch.setattr(voice_pack_setup.protection, "create_private_directory", create)
+    monkeypatch.setattr(voice_pack_setup.protection, "require_private_directory", not_private)
+    files, file_blobs = _model_pins()
+    opener = FakeOpener(file_blobs)
+    out = io.StringIO()
+
+    code = voice_pack_setup.main(
+        ["dictation", "--data", str(data), "--model", "small-q8_0"],
+        opener=opener,
+        out=out,
+        dictation_files=lambda model_id: files,
+        disk_free=lambda path: 10**12,
+    )
+
+    assert code == 1
+    assert _lines(out) == [{"type": "error", "code": "private_folder"}]
+    assert opener.requests == []
+
+
+def test_dictation_model_id_reaches_dictation_files_and_model_dir(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    files, file_blobs = _model_pins()
+    opener = FakeOpener(file_blobs)
+    out = io.StringIO()
+    calls: list[str] = []
+
+    def dictation_files(model_id: str) -> tuple[PinnedFile, ...]:
+        calls.append(model_id)
+        return files
+
+    code = voice_pack_setup.main(
+        ["dictation", "--data", str(data), "--model", "large-v3-turbo-q8_0"],
+        opener=opener,
+        out=out,
+        dictation_files=dictation_files,
+        disk_free=lambda path: 10**12,
+    )
+
+    assert code == 0, _lines(out)
+    assert calls == ["large-v3-turbo-q8_0"]
+    directory = voice_models.model_dir(data, "large-v3-turbo-q8_0")
+    assert (directory / "weights.bin").read_bytes() == file_blobs[files[0].url]
+    assert (directory / "sub" / "extra.bin").read_bytes() == file_blobs[files[1].url]
+
+
+# ---- dictation/install argument refusals: exit 2, nothing written (AC-2) -----------------------
+
+
+def test_unknown_model_exits_2_with_nothing_written(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    out = io.StringIO()
+
+    with pytest.raises(SystemExit) as excinfo:
+        voice_pack_setup.main(
+            ["dictation", "--data", str(data), "--model", "not-a-model"],
+            opener=FakeOpener({}),
+            out=out,
+        )
+
+    assert excinfo.value.code == 2
+    assert out.getvalue() == ""
+    assert not (data / "voice").exists()
+
+
+def test_dictation_without_model_exits_2_with_nothing_written(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    out = io.StringIO()
+
+    with pytest.raises(SystemExit) as excinfo:
+        voice_pack_setup.main(["dictation", "--data", str(data)], opener=FakeOpener({}), out=out)
+
+    assert excinfo.value.code == 2
+    assert out.getvalue() == ""
+    assert not (data / "voice").exists()
+
+
+def test_dictation_with_repair_exits_2_with_nothing_written(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    out = io.StringIO()
+
+    with pytest.raises(SystemExit) as excinfo:
+        voice_pack_setup.main(
+            ["dictation", "--data", str(data), "--model", "small-q8_0", "--repair"],
+            opener=FakeOpener({}),
+            out=out,
+        )
+
+    assert excinfo.value.code == 2
+    assert out.getvalue() == ""
+    assert not (data / "voice").exists()
+
+
+def test_install_with_model_exits_2_with_nothing_written(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    out = io.StringIO()
+
+    with pytest.raises(SystemExit) as excinfo:
+        voice_pack_setup.main(
+            ["install", "--data", str(data), "--model", "small-q8_0"],
+            opener=FakeOpener({}),
+            out=out,
+            archives=(),
+            files=(),
+            kokoro=(),
+            unpacked=0,
+            disk_free=lambda path: 10**12,
+        )
+
+    assert excinfo.value.code == 2
+    assert out.getvalue() == ""
+    assert not (data / "voice").exists()
 
 
 # ---- progress throttling: at most 1/0.25s per step, first and last always land -----------------

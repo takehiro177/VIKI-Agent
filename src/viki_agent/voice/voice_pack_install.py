@@ -1,13 +1,15 @@
 """Manages the voice-pack setup child process, and the one-per-run NVIDIA GPU probe.
 
 The setup child (`voice_pack_setup.py`, owned elsewhere) is started as
-``python -I -B voice_pack_setup.py install --data <dir> [--repair]`` (compiled, instead
-``<app> --viki-worker voice-pack-setup install --data <dir> [--repair]``) and speaks a line
+``python -I -B voice_pack_setup.py <action> --data <dir> [--repair]`` (compiled, instead
+``<app> --viki-worker voice-pack-setup <action> --data <dir> [--repair]``) and speaks a line
 protocol on stdout: one ASCII JSON object per line, each either a ``progress`` step, a terminal
 ``done``, or a terminal ``error`` naming one of `viki_agent.voice_pack.SETUP_CODES`.
 `PackInstaller` owns one such child at a time, reads that protocol strictly (a violation kills
 the child), and answers
-`status()` from its own state plus `voice_pack.installed()` and a cached GPU probe.
+`status()` from its own state plus its `is_installed` check and a cached GPU probe.
+``<action>`` is ``install`` by default; `DictationSetup` passes ``dictation --model <id>`` with
+``gpu=False``, which skips the platform check and the GPU probe.
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ _PROGRESS_KEYS = frozenset({"type", "step", "done", "total"})
 
 class PackRefused(Exception):
     """An `install()` the caller must not retry as-is. `.code` is "pack_unsupported" or
-    "pack_busy"."""
+    "pack_busy", or "dictation_busy" from `DictationSetup`."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -102,6 +104,8 @@ class PackInstaller:
         remove_tree: Callable[[Path], None] = _remove_tree,
         platform: str = sys.platform,
         machine: str = platform.machine(),
+        action: tuple[str, ...] = ("install",),
+        gpu: bool = True,
     ) -> None:
         self._data_dir = data_dir
         self._python = python
@@ -112,6 +116,8 @@ class PackInstaller:
         self._remove_tree = remove_tree
         self._platform = platform
         self._machine = machine
+        self._action = action
+        self._gpu = gpu
         self._probe_result: voice_pack.Gpu | str | None = None
         self._checking = False
         self._child: winproc.Child | None = None
@@ -125,7 +131,9 @@ class PackInstaller:
         self._install_lock = asyncio.Lock()
 
     def _platform_unsupported(self) -> bool:
-        return voice_pack.unsupported(self._platform, self._machine, None) == "platform"
+        return (
+            self._gpu and voice_pack.unsupported(self._platform, self._machine, None) == "platform"
+        )
 
     def _gpu_field(self) -> dict[str, Any] | None:
         probe = self._probe_result
@@ -164,6 +172,8 @@ class PackInstaller:
             return self._status_dict("install_failed", error=self._error)
         if await asyncio.to_thread(self._is_installed, self._data_dir):
             return self._status_dict("installed")
+        if not self._gpu:
+            return self._status_dict("not_installed")
         if self._checking:
             return self._status_dict("checking")
         if self._probe_result is None:
@@ -174,7 +184,7 @@ class PackInstaller:
         return self._status_dict("not_installed")
 
     async def check(self, *, again: bool = False) -> None:
-        if self._platform_unsupported():
+        if not self._gpu or self._platform_unsupported():
             return
         if await asyncio.to_thread(self._is_installed, self._data_dir):
             return
@@ -204,7 +214,7 @@ class PackInstaller:
             self._cancel_requested = False
             argv = compiled.worker_argv(
                 "voice-pack-setup",
-                ["install", "--data", str(self._data_dir), *(["--repair"] if repair else [])],
+                [*self._action, "--data", str(self._data_dir), *(["--repair"] if repair else [])],
                 python=self._python,
                 script=self._script,
             )

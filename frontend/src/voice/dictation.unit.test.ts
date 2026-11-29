@@ -246,13 +246,19 @@ describe("dictationNotice", () => {
   it("gives every code its own sentence, not the generic one", () => {
     for (const code of CODES) {
       const notice = dictationNotice(code);
-      expect(notice, code).toMatch(/^[\x20-\x7e]+$/);
+      // "›" (U+203A) is the codebase's own Settings breadcrumb character (e.g. "Settings › Chat"),
+      // used by setup_needed and model_mismatch below; every other character stays plain ASCII.
+      expect(notice, code).toMatch(/^[\x20-\x7e›]+$/);
       expect(notice, code).not.toContain(`(${code})`);
     }
   });
 
-  it("names the setup and check commands", () => {
-    expect(dictationNotice("setup_needed")).toContain("uv run python scripts/voice_setup.py");
+  it("points setup_needed at Settings › Chat, not the script", () => {
+    expect(dictationNotice("setup_needed")).toContain("Install one in Settings › Chat");
+    expect(dictationNotice("setup_needed")).not.toContain("voice_setup.py");
+  });
+
+  it("names the check command for model_mismatch", () => {
     expect(dictationNotice("model_mismatch")).toContain("--check");
   });
 

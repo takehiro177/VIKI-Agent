@@ -39,7 +39,7 @@ export const DATA_FLOWS: readonly DataFlow[] = [
   },
   {
     label: "Speech",
-    fact: "Dictation, read aloud with system voices, and your own Voicebox app run on this computer. The browser's online voices are not used.",
+    fact: "Dictation, read aloud with system voices, and your own Voicebox app run on this computer. Installing dictation in Settings downloads pinned files from Hugging Face. The browser's online voices are not used.",
   },
   {
     label: "Natural voices",

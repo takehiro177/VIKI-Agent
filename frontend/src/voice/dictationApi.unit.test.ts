@@ -19,6 +19,38 @@ const STATUS = {
   cpu_model: "small-q8_0",
   slow_on_cpu: false,
 };
+const SETUP = {
+  models: [
+    {
+      model: "small-q8_0",
+      state: "not_installed",
+      error: null,
+      progress: null,
+      download_bytes: 0,
+    },
+    {
+      model: "large-v3-turbo-q8_0",
+      state: "installing",
+      error: null,
+      progress: { step: "model", done: 10, total: 100 },
+      download_bytes: 10_000,
+    },
+  ],
+  free_bytes: 500_000,
+};
+const SETUP_CLIENT = {
+  models: [
+    { model: "small-q8_0", state: "not_installed", error: null, progress: null, downloadBytes: 0 },
+    {
+      model: "large-v3-turbo-q8_0",
+      state: "installing",
+      error: null,
+      progress: { done: 10, total: 100 },
+      downloadBytes: 10_000,
+    },
+  ],
+  freeBytes: 500_000,
+};
 
 class FakeSocket implements DictationWebSocket {
   binaryType = "blob";
@@ -71,6 +103,11 @@ const code = (promise: Promise<unknown>) =>
     (error: unknown) => (error instanceof DictationApiError ? error.code : "other"),
   );
 const status = () => createDictationApi("tok", deps).status();
+function setup() {
+  const api = createDictationApi("tok", deps).setup;
+  if (!api) throw new Error("setup api missing");
+  return api;
+}
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -122,6 +159,70 @@ test("clearFallback posts an empty object", async () => {
     authorization: "Bearer tok",
     "content-type": "application/json",
   });
+});
+
+test("setup status parses the contract's body with the Bearer header", async () => {
+  const fetchMock = stubFetch({ setup: SETUP });
+  expect(await setup().status()).toEqual(SETUP_CLIENT);
+  const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  expect(url).toBe("/api/v2/voice/setup");
+  expect(init.method).toBe("GET");
+  expect(init.headers).toEqual({ authorization: "Bearer tok" });
+});
+
+test("an extra key, a wrong type, a bad progress step or a missing key makes setup unavailable", async () => {
+  const model = SETUP.models[0];
+  for (const body of [
+    { setup: { ...SETUP, extra: 1 } },
+    { setup: SETUP, extra: 1 },
+    { setup: { models: [{ ...model, extra: 1 }], free_bytes: null } },
+    { setup: { models: [{ ...model, state: "weird" }], free_bytes: null } },
+    {
+      setup: {
+        models: [{ ...model, progress: { step: "unpack", done: 1, total: 2 } }],
+        free_bytes: null,
+      },
+    },
+    {
+      setup: {
+        models: [{ ...model, progress: { step: "model", done: 2, total: 1 } }],
+        free_bytes: null,
+      },
+    },
+    { setup: { models: "nope", free_bytes: null } },
+  ]) {
+    stubFetch(body);
+    expect(await code(setup().status())).toBe("unavailable");
+  }
+});
+
+test("setup install posts the model id", async () => {
+  const fetchMock = stubFetch({ setup: SETUP });
+  await setup().install("small-q8_0");
+  const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  expect(url).toBe("/api/v2/voice/setup/install");
+  expect(init.method).toBe("POST");
+  expect(init.body).toBe(JSON.stringify({ model: "small-q8_0" }));
+  expect(init.headers).toEqual({
+    authorization: "Bearer tok",
+    "content-type": "application/json",
+  });
+});
+
+test("setup cancel posts an empty object", async () => {
+  const fetchMock = stubFetch({ setup: SETUP });
+  await setup().cancel();
+  const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  expect(url).toBe("/api/v2/voice/setup/cancel");
+  expect(init.method).toBe("POST");
+  expect(init.body).toBe("{}");
+});
+
+test("a setup refusal's code is the error code", async () => {
+  stubFetch({ error: { code: "invalid_body", message: "bad" } }, 400);
+  expect(await code(setup().status())).toBe("invalid_body");
+  stubFetch({ error: { code: "dictation_busy", message: "busy" } }, 409);
+  expect(await code(setup().install("small-q8_0"))).toBe("dictation_busy");
 });
 
 test("report posts one event and code and swallows a failure", async () => {
