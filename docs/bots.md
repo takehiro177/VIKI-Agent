@@ -203,6 +203,10 @@ The Bot's icon changes with its state:
 - **A dashed ring:** while its state is unconfirmed.
 - **Dimmed:** while it is not started.
 
+A Bot's chats, task threads and Bot-thread turns also appear in **At a glance** in the left rail,
+listed under the Bot's name in the column that fits each one (see
+[At a glance](using-the-app.md#at-a-glance)).
+
 ### Bots in the right panel
 
 In a Bot's chat or task thread, **Bot activity** sits between **Needs you** and **Bots**.

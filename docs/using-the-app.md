@@ -166,6 +166,33 @@ In the chat log:
 - **Tool activity:** amber. Tool errors include a red **Error** label.
 - **Links in replies:** blue and underlined.
 
+### At a glance
+
+**At a glance** in the left rail shows every chat with a Claude Code process in this app on one page:
+ordinary chats, Bots' chats, task threads and Bot-thread turns, and routine runs. Its badge counts
+the chats in **Needs you** and **Failed**, and shows nothing at zero. A closed chat leaves the
+view.
+
+Each chat sits in the first of five columns that fits:
+
+- **Needs you:** a permission, plan or question card is open.
+- **Working:** a reply is running.
+- **Failed:** the chat could not start, its process stopped with an error, or its last reply ended
+  in an error.
+- **Done:** the last reply finished since you last opened the chat in this window, or the chat is
+  marked unread. The chat on screen is never Done, and opening a Done chat moves it to Idle. The
+  window keeps when you last opened each chat in memory only, so a reload starts fresh.
+- **Idle:** everything else. A chat another program holds shows here as **Live elsewhere**, with
+  no actions.
+
+Within a column, a Bot's chats list under its name, then routine runs under their routine, then
+other chats under their folder. A card shows the chat's title, when it entered its column when the
+window knows, and one line worked out from what the window already holds, with nothing written by
+the agent for it: the waiting card, why the chat failed to start or stopped, the running tool and
+its target, **Thinking** or **Writing**, or else the last finished reply text (for a failed reply
+with none, its error), cut at 120 characters. **Open** goes to the chat and **Stop**
+stops its running reply (`frontend/src/state/glance.ts` `glanceOf`).
+
 ### Drafts, attachments and turn actions
 
 Paste or drop an image onto the message box to attach it. A draft's save status tells you whether

@@ -9,6 +9,7 @@ export type HelpTopicId =
   | "welcome"
   | "getting-started"
   | "chats"
+  | "glance"
   | "approvals"
   | "sources"
   | "vault"

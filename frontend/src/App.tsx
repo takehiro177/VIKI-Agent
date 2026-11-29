@@ -167,6 +167,7 @@ import { decisionLine } from "./components/Decisions/decisionQueue";
 import { ProposalInspector } from "./components/Decisions/ProposalInspector";
 import { QuestionProposalInspector } from "./components/Decisions/QuestionProposalInspector";
 import { SkillProposalInspector } from "./components/Decisions/SkillProposalInspector";
+import { Glance } from "./components/Glance/Glance";
 import { HeaderMenu } from "./components/Header/HeaderMenu";
 import { HeaderTrail, type ToolsToggle } from "./components/Header/HeaderTrail";
 import { VaultBanner } from "./components/Header/VaultBanner";
@@ -320,6 +321,7 @@ import {
 } from "./state/editors";
 import type { ExcerptApi, VaultExcerptPart } from "./state/excerptApi";
 import { observeGit } from "./state/git";
+import { glanceAttention, glanceOf } from "./state/glance";
 import { liveSessionIds, maxLiveFrom } from "./state/live";
 import {
   commitBack,
@@ -1846,6 +1848,9 @@ export function App({
       prev.get(sessionId) === profileId ? prev : new Map(prev).set(sessionId, profileId),
     );
   }, []);
+  // Each listed Bot's name by its profile id, from the last `botsApi.list`: At a glance names a
+  // Bot's chats with it before this window has inspected them.
+  const [botNames, setBotNames] = useState<ReadonlyMap<string, string>>(new Map());
   // Manual Look choices and automatic hue assignment share this settings write queue.
   const botLookQueue = useMemo(
     () =>
@@ -1898,6 +1903,15 @@ export function App({
         const answer = await hued.list(signal);
         for (const row of answer.bots) markBotSession(row.chat_session_id, row.profile_id);
         noteCheckerVaults(answer.bots);
+        setBotNames((prev) => {
+          const next = new Map(prev);
+          for (const row of answer.bots)
+            if (row.profile) next.set(row.profile_id, row.profile.identity.name);
+          return next.size === prev.size &&
+            [...next].every(([profileId, name]) => prev.get(profileId) === name)
+            ? prev
+            : next;
+        });
         return answer;
       },
     };
@@ -2160,6 +2174,7 @@ export function App({
       : storedNavigation([
           "settings",
           "data",
+          "glance",
           ...(vaultApi ? (["vault"] as const) : []),
           ...(profileApi ? (["agents"] as const) : []),
 
@@ -3796,6 +3811,58 @@ export function App({
     ? (sessionId: string) =>
         folderLabel(sessionId, roots, shellSnapshot.workspaces?.workspaces ?? [], activeWorkspaceId)
     : undefined;
+  // The Glance's lookups. A routine run is known by its routine's open runs and newest attempts;
+  // a Bot's session by the same ids that keep it off the session list (`botChatIds`), named by
+  // its binding, its Bot thread seat, its last listed Bot row or the selected Bot chat.
+  const routineOfSession = new Map<string, string>();
+  for (const item of routinesSnapshot.items) {
+    for (const run of openRuns(item)) routineOfSession.set(run.session_id, item.name);
+    for (const run of [item.last_attempt, item.last_run]) {
+      const attempt = run?.attempt;
+      if (attempt && !routineOfSession.has(attempt.session_id))
+        routineOfSession.set(attempt.session_id, item.name);
+    }
+  }
+  const threadBotName = new Map<string, string>();
+  for (const thread of botThreadSnapshot.threads) {
+    for (const member of thread.members)
+      if (member.sessionId) threadBotName.set(member.sessionId, member.name);
+    for (const message of thread.messages) {
+      const member = thread.members.find((row) => row.key === message.memberKey);
+      if (message.sessionId && member) threadBotName.set(message.sessionId, member.name);
+    }
+  }
+  // When this window last showed each chat: stamped while it is the selected chat on screen, and
+  // again on every change to it there, so a reply that finishes while the user watches is seen.
+  // In memory only, so a reload starts fresh. At a glance's Done reads it.
+  const chatOnScreen = nav.view === "chat" && !shellSnapshot.recovery ? selectedId : null;
+  const lastShown = useRef<Map<string, number>>(new Map());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: selectedView is the trigger; every change to the chat on screen restamps it.
+  useEffect(() => {
+    if (chatOnScreen) lastShown.current.set(chatOnScreen, Date.now());
+  }, [chatOnScreen, selectedView]);
+  const glance = glanceOf(appSnapshot, {
+    titleOf: (id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions),
+    botOf: (id) => {
+      if (!botChatIds.has(id) && botChat?.sessionId !== id) return null;
+      const binding = bindings.get(id);
+      const profileId =
+        botSessions.get(id) ?? (botChat?.sessionId === id ? botChat.bot.profile_id : undefined);
+      return {
+        name:
+          (typeof binding === "object" && binding !== null ? binding.name : "") ||
+          threadBotName.get(id) ||
+          (profileId ? botNames.get(profileId) : undefined) ||
+          "",
+      };
+    },
+    routineOf: (id) => routineOfSession.get(id) ?? null,
+    ...(folderOf ? { folderOf } : {}),
+    unreadOf: (id) => metadata.sessions.some((row) => row.session_id === id && row.unread),
+    lastShownOf: (id) => lastShown.current.get(id) ?? null,
+    onScreen: chatOnScreen,
+    requests,
+  });
   // One object identity for as long as both clients live: `VaultBrowser` keys its listing,
   // bookmark and note reads on `api`, so a fresh object per render would re-read on every render.
   const vaultBrowserApi = useMemo(
@@ -6680,6 +6747,19 @@ export function App({
   }
 
   function renderView(): ReactNode {
+    if (view === "glance")
+      return (
+        <Glance
+          glance={glance}
+          nowMs={now}
+          renderBack={renderBack}
+          onBack={goBack}
+          onOpen={(sessionId) => {
+            if (navigate({ view: "chat" })) openSession(sessionId);
+          }}
+          onStop={(sessionId) => viki.actions.interrupt(sessionId)}
+        />
+      );
     if (view === "bot_threads" && botsApi && botsAvailable)
       return (
         <>
@@ -8045,6 +8125,7 @@ export function App({
               terminalsSnapshot.supported
                 ? ["terminals" as const]
                 : []),
+              "glance",
             ] satisfies RailDestination[],
             ...(botsInRail && !botsAvailable
               ? { waiting: ["bots" as const, "kanban" as const, "bot_threads" as const] }
@@ -8067,6 +8148,7 @@ export function App({
             },
             routinesAttention: attentionCount(routinesSnapshot.items, appSnapshot.sessions),
             terminalsAttention,
+            glanceAttention: glanceAttention(glance),
             workspace: {
               label: shellSnapshot.capabilities?.workspace.active?.name ?? "Workspace",
               ...(shellSnapshot.capabilities?.workspace.active
