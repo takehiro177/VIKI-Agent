@@ -1,5 +1,5 @@
 /**
- * Static help content: the 17 help topics, each grouped (Start here / Using VIKI Agent /
+ * Static help content: the 18 help topics, each grouped (Start here / Using VIKI Agent /
  * Reference), titled and led from its page's first `# ` line and the first line after it, in
  * the Help center's display order; free-text search over them; the curated public "What's new"
  * page; the getting-started tour's steps; and the draft text for
@@ -13,6 +13,7 @@ import codeMd from "./topics/code.md?raw";
 import dataMd from "./topics/data.md?raw";
 import decisionMd from "./topics/decision.md?raw";
 import gettingStartedMd from "./topics/getting-started.md?raw";
+import glanceMd from "./topics/glance.md?raw";
 import glossaryMd from "./topics/glossary.md?raw";
 import keyboardShortcutsMd from "./topics/keyboard-shortcuts.md?raw";
 import messagingMd from "./topics/messaging.md?raw";
@@ -81,6 +82,14 @@ export const HELP_TOPICS: HelpTopic[] = [
     body: chatsMd,
     group: "Using VIKI Agent",
     related: ["approvals", "sources", "keyboard-shortcuts"],
+  },
+  {
+    id: "glance",
+    title: titleOf(glanceMd),
+    lead: leadOf(glanceMd),
+    body: glanceMd,
+    group: "Using VIKI Agent",
+    related: ["chats", "approvals", "messaging", "routines"],
   },
   {
     id: "approvals",

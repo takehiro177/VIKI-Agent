@@ -28,6 +28,7 @@ import { catalog as errorsDiagnostics } from "./errors.diagnostics";
 import { catalog as errorsSettings } from "./errors.settings";
 import { catalog as errorsWorkspaces } from "./errors.workspaces";
 import { catalog as folderGroups } from "./folderGroups";
+import { catalog as glance } from "./glance";
 import { catalog as handsFree } from "./handsFree";
 import { catalog as issues } from "./issues";
 import { catalog as kanban } from "./kanban";
@@ -78,6 +79,7 @@ export const en = {
   ...profiles.en,
   ...terminals.en,
   ...issues.en,
+  ...glance.en,
 };
 
 /** Every catalog key, merged from every module. */
@@ -118,4 +120,5 @@ export const modules = {
   profiles,
   terminals,
   issues,
+  glance,
 };
