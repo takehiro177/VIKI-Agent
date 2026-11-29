@@ -87,8 +87,10 @@ def running(
         yield client, factory
 
 
-def connect(client: TestClient, origin: str = HEADERS["origin"]) -> WebSocketTestSession:
-    return client.websocket_connect("/ws/voice", headers={**HEADERS, "origin": origin})
+def connect(
+    client: TestClient, origin: str = HEADERS["origin"], path: str = "/ws/voice"
+) -> WebSocketTestSession:
+    return client.websocket_connect(path, headers={**HEADERS, "origin": origin})
 
 
 async def _next_message(ws: WebSocketTestSession) -> Message:
@@ -178,6 +180,42 @@ def test_a_capture_streams_its_results_and_closes_1000(tmp_path: Path) -> None:
                 1000,
             )
         assert a_next_begin_reuses_the_engine(client, factory)  # running: no starting
+
+
+HEARD = {"voice.model": "fake-heard", "voice.backend": "cpu"}
+
+
+def test_heard_reaches_a_client_that_asks_for_it_before_its_final(tmp_path: Path) -> None:
+    install_model(tmp_path, "fake-heard")
+    with (
+        running(tmp_path, HEARD) as (client, _),
+        connect(client, path="/ws/voice?heard=1") as ws,
+    ):
+        begin(ws)
+        send(ws, "end")
+        assert until_closed(ws) == (
+            [
+                {"type": "heard", "capture_id": CAPTURE, "segment": 0},
+                {"type": "final", "capture_id": CAPTURE, "segment": 0, "text": "final-0"},
+                {"type": "done", "capture_id": CAPTURE},
+            ],
+            1000,
+        )
+
+
+def test_a_client_that_does_not_ask_for_heard_never_gets_it(tmp_path: Path) -> None:
+    """An older frontend closes its socket on a message type it does not know."""
+    install_model(tmp_path, "fake-heard")
+    with running(tmp_path, HEARD) as (client, _), connect(client) as ws:
+        begin(ws)
+        send(ws, "end")
+        assert until_closed(ws) == (
+            [
+                {"type": "final", "capture_id": CAPTURE, "segment": 0, "text": "final-0"},
+                {"type": "done", "capture_id": CAPTURE},
+            ],
+            1000,
+        )
 
 
 def test_cancel_closes_1000(tmp_path: Path) -> None:

@@ -437,6 +437,10 @@ def test_the_kanban_skill_holds_the_card_format_and_every_seats_rules(
         "A card left todo or working when a run the app started ends shows on Kanban as stopped",
         "write the whole verdict under `## Check` in place of any earlier one, ending with "
         "`Verdict: PASS` or `Verdict: FAIL`",
+        # A-12e: the checker subagent also runs past the kanban/ 128-card read cap
+        "Only where VIKI Agent does not run the vault (no Checker Bot, or another tool), or "
+        "where `kanban/` holds more than 128 cards, run the `checker` subagent in the "
+        "foreground",
         # A-10b: the check line's own carve-out against step 4's unconditional handoff line
         "not its status and not `## Handoff`",
         "Set `review` only as step 3 says",

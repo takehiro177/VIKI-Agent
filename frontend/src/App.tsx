@@ -28,6 +28,7 @@ import {
 import { openRuns, type RoutineItem, type RoutinesApi } from "./clients/automation/routinesApi";
 import type { ChecksApi } from "./clients/code/checksApi";
 import { type CodeApi, CodeApiError } from "./clients/code/codeApi";
+import type { IssuesApi } from "./clients/code/issuesApi";
 import type { PreviewsApi } from "./clients/code/previewsApi";
 import type { ReviewApi } from "./clients/code/reviewApi";
 import { type RootsApi, RootsApiError, type SessionRootJson } from "./clients/code/rootsApi";
@@ -283,6 +284,7 @@ import { folderGrouping } from "./components/Workbench/groupSettings";
 import { terminalRefusal } from "./components/Workbench/TerminalLauncher";
 import type {
   WorkbenchChecks,
+  WorkbenchIssues,
   WorkbenchPreviews,
   WorkbenchReview,
   WorkbenchRoots,
@@ -640,6 +642,8 @@ export interface AppProps {
   /** Review of a worktree's changes in the Workbench. Without it the Review tab is absent. */
   reviewApi?: ReviewApi;
   checksApi?: ChecksApi;
+  /** A code folder's GitHub issues in the Workbench. Without it the Issues tab is absent. */
+  issuesApi?: IssuesApi;
   terminalApi?: TerminalApi;
   previewsApi?: PreviewsApi;
   /** Opens Claude Code's sign-in console from a not-signed-in card; without it, or
@@ -1464,6 +1468,7 @@ export function App({
   rootsApi,
   reviewApi,
   checksApi,
+  issuesApi,
   terminalApi,
   previewsApi,
   providerLoginApi,
@@ -2010,7 +2015,7 @@ export function App({
       rootsApi
         ? {
             api: rootsApi,
-            onStartSession: (root) => startSessionInRef.current(root),
+            onStartSession: (root, draft) => startSessionInRef.current(root, draft),
             ...(rootsApi.startTask ? { onStartTask: (task) => startTaskInRef.current(task) } : {}),
             onRaiseLimit: () => openLimitSettingRef.current(),
           }
@@ -2026,6 +2031,16 @@ export function App({
           }
         : undefined,
     [reviewApi, viki],
+  );
+  const workbenchIssues = useMemo<WorkbenchIssues | undefined>(
+    () =>
+      issuesApi
+        ? {
+            api: issuesApi,
+            onOpenUrl: (url: string) => viki.actions.openUrl(url),
+          }
+        : undefined,
+    [issuesApi, viki],
   );
   const workbenchChecks = useMemo<WorkbenchChecks | undefined>(
     () => (checksApi ? { api: checksApi, canRun: true } : undefined),
@@ -4359,10 +4374,12 @@ export function App({
    * the chat opens in Chat. Answers null once the session has started, else the refusal. A
    * cancelled unsaved-work prompt answers null too, with the recorded root left unused. A start
    * across folders (`acrossFolders`) begins only from the Code view and opens only if the user is
-   * still where it began. */
+   * still where it began. A `draft` (the Issues tab's Open a chat) goes in the new chat's message
+   * box, unsent, as `restoreText` puts its text in a new editor. */
   async function startRecordedSession(
     record: (id: string) => Promise<void>,
     acrossFolders: boolean,
+    draft?: string,
   ): Promise<RootsApiError | null> {
     if (!rootsApi || sessionStart.current.pending || !sessionStart.current.mounted)
       return new RootsApiError("unavailable");
@@ -4390,26 +4407,32 @@ export function App({
       viki.actions.newSession(id);
       startedHereRef.current.add(id);
       select(id);
+      if (draft) editors.edit(id, draft);
       return null;
     } finally {
       sessionStart.current.pending = false;
     }
   }
 
-  /** The Code view's New session here and New session with selected folders. */
-  startSessionInRef.current = async (root) => {
+  /** The Code view's New session here and New session with selected folders, and the Issues
+   * tab's Open a chat with its `draft`. */
+  startSessionInRef.current = async (root, draft) => {
     const additionalIds = [...(root.additional_workspace_ids ?? [])];
-    const refusal = await startRecordedSession(async (id) => {
-      if (!rootsApi) throw new RootsApiError("unavailable");
-      noteRoot(
-        await rootsApi.record({
-          session_id: id,
-          workspace_id: root.workspace_id,
-          worktree_id: root.worktree_id,
-          ...(additionalIds.length > 0 ? { additional_workspace_ids: additionalIds } : {}),
-        }),
-      );
-    }, additionalIds.length > 0);
+    const refusal = await startRecordedSession(
+      async (id) => {
+        if (!rootsApi) throw new RootsApiError("unavailable");
+        noteRoot(
+          await rootsApi.record({
+            session_id: id,
+            workspace_id: root.workspace_id,
+            worktree_id: root.worktree_id,
+            ...(additionalIds.length > 0 ? { additional_workspace_ids: additionalIds } : {}),
+          }),
+        );
+      },
+      additionalIds.length > 0,
+      draft,
+    );
     return refusal?.code ?? null;
   };
 
@@ -7251,6 +7274,7 @@ export function App({
           {...(workbenchRoots ? { roots: workbenchRoots } : {})}
           {...(workbenchReview ? { review: workbenchReview } : {})}
           {...(workbenchChecks ? { checks: workbenchChecks } : {})}
+          {...(workbenchIssues ? { issues: workbenchIssues } : {})}
           {...(workbenchTerminal ? { terminal: workbenchTerminal } : {})}
           {...(workbenchPreviews ? { previews: workbenchPreviews } : {})}
           {...(workbenchRoots ? { groups: folderGrouping(shellStore, shellSnapshot) } : {})}

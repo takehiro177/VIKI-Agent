@@ -17,6 +17,7 @@ import {
   type CodeDiff,
   type CodeFile,
 } from "../../clients/code/codeApi";
+import type { IssuesApi } from "../../clients/code/issuesApi";
 import type { PreviewsApi } from "../../clients/code/previewsApi";
 import type { ReviewApi } from "../../clients/code/reviewApi";
 import type { RootsApi } from "../../clients/code/rootsApi";
@@ -35,6 +36,7 @@ import { FileTree } from "./FileTree";
 import { FileView } from "./FileView";
 import { FolderGroups, folderProblem } from "./FolderGroups";
 import { type FolderGroup, MIN_TASK_FOLDERS, type WorkbenchGroups } from "./groupSettings";
+import { Issues } from "./Issues";
 import { Previews } from "./Previews";
 import { QuickOpen } from "./QuickOpen";
 import { Review } from "./Review";
@@ -46,14 +48,18 @@ import { rootRefusal, Worktrees } from "./Worktrees";
 import "./Workbench.css";
 
 /** Sessions in this folder and its worktrees. `onStartSession` answers null once the session has
- * started, else the refusal's code, which the view shows beside the button that asked. */
+ * started, else the refusal's code, which the view shows beside the button that asked. A `draft`
+ * is put in the new chat's message box, unsent. */
 export interface WorkbenchRoots {
   api: RootsApi;
-  onStartSession(root: {
-    workspace_id: string;
-    worktree_id: string | null;
-    additional_workspace_ids?: readonly string[];
-  }): Promise<string | null>;
+  onStartSession(
+    root: {
+      workspace_id: string;
+      worktree_id: string | null;
+      additional_workspace_ids?: readonly string[];
+    },
+    draft?: string,
+  ): Promise<string | null>;
   /** New task across folders: a worktree in each folder, primary first, on one branch, then the
    * chat as `onStartSession` opens it. Answers null once started, else the refusal. Absent
    * when the client has no task start. */
@@ -91,6 +97,13 @@ export interface WorkbenchProps {
   groups?: WorkbenchGroups;
   /** The chat selected in the window; when it is a task across folders, Review offers it. */
   chatSessionId?: string | null;
+  issues?: WorkbenchIssues;
+}
+
+/** The Issues tab: the folder's open GitHub issues, read through the user's own `gh`. */
+export interface WorkbenchIssues {
+  api: IssuesApi;
+  onOpenUrl(url: string): void;
 }
 
 /** The Checks tab: the commands the folder keeps, run in it or in a worktree. */
@@ -117,6 +130,7 @@ type Tab =
   | "search"
   | "worktrees"
   | "review"
+  | "issues"
   | "checks"
   | "terminal"
   | "previews";
@@ -141,6 +155,7 @@ const TABS: readonly Tab[] = [
   "search",
   "worktrees",
   "review",
+  "issues",
   "checks",
   "terminal",
   "previews",
@@ -185,6 +200,7 @@ const copy = {
     search: "Search",
     worktrees: "Worktrees",
     review: "Review",
+    issues: t("issues.tab"),
     checks: "Checks",
     terminal: "Terminal",
     previews: "Previews",
@@ -231,6 +247,7 @@ export function Workbench({
   previews,
   groups,
   chatSessionId = null,
+  issues,
 }: WorkbenchProps) {
   const workbenchRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -327,7 +344,12 @@ export function Workbench({
     setTaskRefusal(null);
     return () => startRequest.current?.abort();
   }, [folderId, folder?.root, folder?.root_physical_id, folder?.policy_revision]);
-  const wide = tab === "review" || tab === "checks" || tab === "terminal" || tab === "previews";
+  const wide =
+    tab === "review" ||
+    tab === "issues" ||
+    tab === "checks" ||
+    tab === "terminal" ||
+    tab === "previews";
   const splitReady = folderId !== null && !wide;
   const [splitBox, setSplitBox] = useState({ width: 0, top: 0, height: 0, wide: false });
   const [splitWanted, setSplitWanted] = useState<number | null>(null);
@@ -912,6 +934,7 @@ export function Workbench({
                 (id) =>
                   (id !== "worktrees" || roots) &&
                   (id !== "review" || review) &&
+                  (id !== "issues" || issues) &&
                   (id !== "checks" || checks) &&
                   (id !== "terminal" || terminal) &&
                   (id !== "previews" || previews),
@@ -1044,6 +1067,24 @@ export function Workbench({
                     {...(checks ? { checks: checks.api } : {})}
                   />
                 </div>
+              </div>
+            )}
+            {tab === "issues" && issues && (
+              <div
+                role="tabpanel"
+                id="workbench-panel-issues"
+                aria-labelledby="workbench-tab-issues"
+              >
+                {/* Mounted only while shown: opening the tab is what reads the issues. */}
+                <Issues
+                  key={folder.workspace_id}
+                  api={issues.api}
+                  folder={folder}
+                  onOpenUrl={issues.onOpenUrl}
+                  {...(roots
+                    ? { onStartSession: (root, draft) => roots.onStartSession(root, draft) }
+                    : {})}
+                />
               </div>
             )}
             {tab === "checks" && checks && (

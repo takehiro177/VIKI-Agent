@@ -1,0 +1,90 @@
+/* The Issues tab. Long titles and labels wrap, so the page never scrolls sideways. */
+.issues {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.issues > * {
+  min-width: 0;
+}
+
+.issues-bar,
+.issues-search,
+.issues-head,
+.issues-meta,
+.issues-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.issues-bar {
+  align-items: end;
+}
+
+.issues-bar label {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 12em;
+  min-width: 0;
+}
+
+.issues-bar select {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+.issues-search input {
+  box-sizing: border-box;
+  flex: 1 1 12em;
+  min-width: 0;
+  font: inherit;
+}
+
+.issues-list,
+.issues-labels {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.issues-list {
+  display: grid;
+  gap: 8px;
+}
+
+.issues-item {
+  display: grid;
+  gap: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.issues-number {
+  color: var(--t2);
+  font-family: var(--font-mono);
+}
+
+.issues-title {
+  font-weight: 600;
+}
+
+.issues-meta,
+.issues-reason {
+  color: var(--t2);
+}
+
+.issues-refusal {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  color: var(--err);
+}
+
+.issues-refusal p {
+  margin: 0;
+}

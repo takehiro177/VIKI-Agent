@@ -55,8 +55,13 @@ export interface DictationOptions {
   focusBox(caret: number): void;
   clock?: DictationClock;
   /** Hands-free: the first non-empty final ends the capture, and a hidden window
-   * cancels it instead of finishing it. */
+   * cancels it instead of finishing it. After the server's `heard` (a pause ended the speech) the
+   * microphone goes out as silence until that segment's final: non-empty, it ends the capture;
+   * empty, it was noise, and sound goes through again. */
   endOnFinal?: boolean;
+  /** Hands-free only: true from `heard` until sound goes through again, so the loop can say the
+   * words are being transcribed; a capture that ends meanwhile sends no false. */
+  onTranscribing?(on: boolean): void;
 }
 
 const SYSTEM_CLOCK: DictationClock = {
@@ -110,6 +115,8 @@ interface Session {
   cancelled: boolean;
   serverEnded: boolean;
   endSent: boolean;
+  // Hands-free, from `heard` to its final: the frames sent are silence.
+  muted: boolean;
   sent: number;
   backstop: number | null;
 }
@@ -216,6 +223,7 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
       cancelled: false,
       serverEnded: false,
       endSent: false,
+      muted: false,
       sent: 0,
       backstop: null,
     };
@@ -276,8 +284,14 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
       cancelSession(s, "still_starting");
     } else {
       s.sent = total;
-      s.socket.audio(chunk);
+      // Silence still counts as the capture's sound for the server's receive gap.
+      s.socket.audio(s.muted ? new ArrayBuffer(chunk.byteLength) : chunk);
     }
+  }
+
+  function setMuted(s: Session, muted: boolean) {
+    s.muted = muted;
+    get().onTranscribing?.(muted);
   }
 
   function finishSession(s: Session, code?: string) {
@@ -332,14 +346,25 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
       update({ provisional: provisionalText(state) });
       return;
     }
+    if (m.type === "heard") {
+      // Hands-free: the speech ended. Its words can take seconds to decode on the CPU, and
+      // anything said meanwhile would join this capture or be cut off by its end.
+      if (get().endOnFinal && !s.cancelled && !s.finishing) setMuted(s, true);
+      return;
+    }
     if (m.type === "final") {
       if (get().composing()) {
         held.push(m);
-        return;
+      } else {
+        applyFinal(m);
+        // Hands-free: the first non-empty final is the whole capture.
+        if (get().endOnFinal && m.text.trim() !== "") {
+          finishSession(s);
+          return;
+        }
       }
-      applyFinal(m);
-      // Hands-free: the first non-empty final is the whole capture.
-      if (get().endOnFinal && m.text.trim() !== "") finishSession(s);
+      // Noise, or a final a composition holds: the capture listens again.
+      if (s.muted) setMuted(s, false);
       return;
     }
     // A cancelled capture waits for the socket to close, whatever the server still says.

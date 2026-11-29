@@ -191,11 +191,15 @@ def _clean(text: str) -> str:
 
 
 class Session:
-    """One capture's stream rules: segments, partial revisions, finals, done and cancelled.
+    """One capture's stream rules: segments, partial revisions, heard, finals, done and cancelled.
 
     `partials=False` turns off partial emission only; segments, finals and caps are unchanged.
     A full-context partial decode (large-v3-turbo on the cpu) blocks the final for a whole
     decode, so the worker turns partials off for that pairing.
+
+    `heard` goes out when a pause ends a segment, before its final decode: on the cpu that decode
+    takes seconds, and hands-free stops taking sound in once the speech has ended. A segment cut at
+    MAX_SEGMENT_S or by `end` gets no `heard`.
     """
 
     def __init__(
@@ -292,6 +296,7 @@ class Session:
                 return
             self._start_segment_at_onset()
         elif event == "end":
+            self._emit("heard", segment=self._segment)
             self._finish_segment()
             return
         elif len(self._buf) >= _seconds_to_bytes(MAX_SEGMENT_S):

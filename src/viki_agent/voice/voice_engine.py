@@ -47,6 +47,7 @@ _EXIT_CODES = {3: "engine_unavailable", 4: "model_unavailable", 5: "backend_unav
 _READY_KEYS = frozenset({"type", "engine", "engine_version", "model", "backend", "device"})
 _RESULT_KEYS = {
     "partial": frozenset({"type", "capture", "segment", "revision", "text"}),
+    "heard": frozenset({"type", "capture", "segment"}),
     "final": frozenset({"type", "capture", "segment", "text"}),
     "done": frozenset({"type", "capture"}),
     "cancelled": frozenset({"type", "capture"}),
@@ -76,7 +77,7 @@ class VoiceError(Exception):
 
 @dataclass(frozen=True)
 class VoiceResult:
-    kind: Literal["partial", "final", "done", "cancelled", "error"]
+    kind: Literal["partial", "heard", "final", "done", "cancelled", "error"]
     capture_id: str | None
     segment: int | None = None
     revision: int | None = None

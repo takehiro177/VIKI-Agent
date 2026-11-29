@@ -28,6 +28,11 @@ Under **Folders for this conversation**, tick up to 7 more folders, then select 
 **New task across folders** makes a new worktree in each selected folder, 2 to 8, all on one **Task branch**, and starts the chat in the first folder's worktree. If a folder refuses after some worktrees were made, those are removed again; try again with a new branch name.
 In **Review**, **This task** lists every folder of a task chat with its worktree's changes; commit, integrate and push in each folder's own Review with **Review this folder**.
 
+## Issues
+The workbench's **Issues** tab lists a trusted folder's open GitHub issues, or a worktree's from its **Checkout** list, read through your own GitHub CLI (`gh`). Search with GitHub's search words, such as `label:bug`, and press Enter.
+**Open a chat** starts a new chat in that checkout with the issue's title, link and text in the message box, quoted as text from GitHub. Nothing is sent until you send it.
+If `gh` isn't installed, select **Get the GitHub CLI**; if it isn't signed in, run `gh auth login` in a terminal, then select **Refresh**.
+
 ## Good to know
 Checks and previews are not sandboxes, and VIKI Agent does not require them to pass before you ship.
 Tip: The Code sidebar shows whichever folder you choose — it doesn't automatically switch to a chat's own worktree.

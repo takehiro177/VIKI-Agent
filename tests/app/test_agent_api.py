@@ -41,6 +41,9 @@ from viki_agent.app.settings import KEYS, SettingsError, SettingsService, check_
 from viki_agent.automation.routines import RoutineService
 from viki_agent.automation.scheduler import Scheduler
 from viki_agent.automation.tasks import Attempt, TaskRunner
+from viki_agent.code import issues_api
+from viki_agent.code.code_files import CodeError
+from viki_agent.code.issues import Issue, IssueDetail, IssueReader
 from viki_agent.domain import SettingsDocument
 from viki_agent.messaging.bots import BotService
 from viki_agent.profiles.service import ProfileService
@@ -111,10 +114,17 @@ class Rig:
     """Real services on one synthetic store with an active ordinary vault, one profile and one
     live grant for SESSION; `bots=False` stands for an app without Bots, `bootstrap=False` for
     one wired to no `VaultBootstrap` (so `status` never looks up a vault's starter state), and
-    `dictation=False` for one wired to no `DictationSetup`."""
+    `dictation=False` for one wired to no `DictationSetup`. `issues` is the issue reader the
+    surface finds when an operation runs, None for an app with no code folders."""
 
     def __init__(
-        self, tmp_path: Path, *, bots: bool = True, bootstrap: bool = True, dictation: bool = True
+        self,
+        tmp_path: Path,
+        *,
+        bots: bool = True,
+        bootstrap: bool = True,
+        dictation: bool = True,
+        issues: object | None = None,
     ) -> None:
         self.state = AppState(tmp_path / "data" / "state.json", Prefs())
         store = self.state.store
@@ -182,6 +192,7 @@ class Rig:
             workers=set(),
             bootstrap=self.bootstrap,
             dictation=cast(DictationSetup, self.dictation) if self.dictation is not None else None,
+            issues=lambda: cast(IssueReader | None, issues),
         )
         routes += self.changes.routes(
             authorized=lambda request: (
@@ -252,6 +263,8 @@ def test_ops_and_their_levels_are_the_pinned_table() -> None:
         ("GET", "dictation"): "read",
         ("POST", "dictation/install"): "change",
         ("POST", "dictation/cancel"): "change",
+        ("GET", "issues/{workspace_id}"): "read",
+        ("GET", "issues/{workspace_id}/{number}"): "read",
     }
     assert set(COVERS) == set(OPS)
     # The Apply card's list, D-1's additions, then every other `decision.*` key.
@@ -823,6 +836,119 @@ def test_without_dictation_setup_every_dictation_operation_gets_503(tmp_path: Pa
             assert code(response) == (503, "unavailable")
             assert response.json()["error"]["message"] == "Dictation setup isn't available."
     assert rig.journal() == []
+
+
+ISSUE = Issue(
+    7, "Crash", ("bug",), "octocat", "2026-11-20T10:00:00Z", "https://github.com/o/r/issues/7"
+)
+
+
+class FakeIssues:
+    """Stands in for `IssueReader`: records each call and answers one issue, or raises."""
+
+    def __init__(self, raises: Exception | None = None) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+        self.raises = raises
+
+    def open_issues(self, workspace_id: str, worktree_id: str | None) -> tuple[Issue, ...]:
+        self.calls.append(("list", workspace_id, worktree_id))
+        if self.raises is not None:
+            raise self.raises
+        return (ISSUE,)
+
+    def issue(self, workspace_id: str, worktree_id: str | None, number: int) -> IssueDetail:
+        self.calls.append(("view", workspace_id, worktree_id, number))
+        if self.raises is not None:
+            raise self.raises
+        fields = {key: getattr(ISSUE, key) for key in ISSUE.__dataclass_fields__}
+        return IssueDetail(
+            **{**fields, "number": number}, state="OPEN", body="b", body_truncated=False
+        )
+
+
+def test_issue_operations_read_the_folder_s_issues_and_change_nothing(tmp_path: Path) -> None:
+    fake = FakeIssues()
+    rig = Rig(tmp_path, issues=fake)
+    folder = ident()
+    with rig.client:
+        listed = rig.send("GET", f"issues/{folder}")
+        viewed = rig.send("GET", f"issues/{folder}/7")
+    issue = {
+        "number": 7,
+        "title": "Crash",
+        "labels": ["bug"],
+        "author": "octocat",
+        "updated_at": "2026-11-20T10:00:00Z",
+        "url": "https://github.com/o/r/issues/7",
+    }
+    assert (listed.status_code, listed.json()) == (200, {"issues": [issue]})
+    assert (viewed.status_code, viewed.json()) == (
+        200,
+        {"issue": {**issue, "state": "OPEN", "body": "b", "body_truncated": False}},
+    )
+    assert listed.headers["cache-control"] == "no-store"
+    # The folder itself, never a worktree, and no search.
+    assert fake.calls == [("list", folder, None), ("view", folder, None, 7)]
+    assert rig.journal() == [] and rig.held() == []
+
+
+def test_an_issue_operation_takes_only_a_canonical_id_and_a_plain_number(tmp_path: Path) -> None:
+    fake = FakeIssues()
+    rig = Rig(tmp_path, issues=fake)
+    folder = ident()
+    with rig.client:
+        for operation in (
+            "issues/not-an-id",
+            f"issues/{folder.upper()}",
+            f"issues/{folder}/0",
+            f"issues/{folder}/-1",
+            f"issues/{folder}/07x",
+            f"issues/{folder}/2147483648",
+            f"issues/{folder}/99999999999",
+            f"issues/{folder}/%C2%B2",
+            f"issues/{folder}/%D9%A3",
+            f"issues/{folder}/007",
+            f"issues/{folder}/",
+        ):
+            assert code(rig.send("GET", operation)) == (400, "invalid_input"), operation
+        assert code(rig.send("GET", "issues")) == (404, "not_found")
+        assert code(rig.send("GET", f"issues/{folder}/7/comments")) == (404, "not_found")
+        assert code(rig.send("POST", f"issues/{folder}")) == (404, "not_found")
+        query = rig.client.get(rig.path(f"issues/{folder}") + "?q=x", headers=rig.key())
+        assert code(query) == (400, "invalid_input")
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize(
+    ("raised", "status"),
+    [
+        ("gh_missing", 409),
+        ("gh_signed_out", 409),
+        ("not_github", 409),
+        ("trust_required", 409),
+        ("unknown_workspace", 404),
+        ("overloaded", 429),
+        ("gh_failed", 503),
+        ("gh_timeout", 503),
+        ("gh_invalid_output", 503),
+    ],
+)
+def test_an_issue_refusal_keeps_the_window_route_s_code_and_message(
+    tmp_path: Path, raised: str, status: int
+) -> None:
+    rig = Rig(tmp_path, issues=FakeIssues(CodeError(raised)))
+    with rig.client:
+        response = rig.send("GET", f"issues/{ident()}/3")
+    assert code(response) == (status, raised)
+    assert response.json()["error"]["message"] == issues_api.MESSAGES[raised]
+
+
+def test_without_code_folders_an_issue_operation_gets_503(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    with rig.client:
+        response = rig.send("GET", f"issues/{ident()}")
+    assert code(response) == (503, "unavailable")
+    assert response.json()["error"]["message"] == "Code folders aren't available."
 
 
 def test_no_log_record_holds_the_key(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

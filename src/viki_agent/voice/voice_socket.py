@@ -6,7 +6,9 @@ the main socket's first-message authentication and only then takes the one slot,
 that has not authenticated never holds the slot and never learns that a capture is running. A
 busy slot closes 1013 after accept, so the browser sees the code. The client sends `begin`, PCM
 s16le frames, then `end` or `cancel`; the server streams the engine's results and closes 1000
-after the capture's done, cancelled or error.
+after the capture's done, cancelled or error. `heard` goes only to a connection opened with
+`?heard=1`: a window that does not ask (an older frontend) closes its socket on a message it does
+not know.
 """
 
 from __future__ import annotations
@@ -75,6 +77,8 @@ def _message(capture_id: str, result: VoiceResult) -> dict[str, object]:
             "revision": result.revision,
             "text": result.text,
         }
+    if result.kind == "heard":
+        return {"type": "heard", "capture_id": capture_id, "segment": result.segment}
     if result.kind == "final":
         return {
             "type": "final",
@@ -102,11 +106,14 @@ class _Session:
         websocket: WebSocket,
         receive_gap_s: float,
         final_timeout_s: float,
+        *,
+        sends_heard: bool,
     ) -> None:
         self._service = service
         self._websocket = websocket
         self._receive_gap_s = receive_gap_s
         self._final_timeout_s = final_timeout_s
+        self._sends_heard = sends_heard
         self._loop = asyncio.get_running_loop()
         self._capture: str | None = None  # the id `begin` named
         self._open = False  # the service holds the capture: no done, cancelled or error yet
@@ -169,6 +176,8 @@ class _Session:
 
     async def _forward(self, result: VoiceResult) -> int | None:
         assert self._capture is not None
+        if result.kind == "heard" and not self._sends_heard:
+            return None
         await self._send(_message(self._capture, result))
         if result.kind in _TERMINAL:
             self._finish()
@@ -308,8 +317,12 @@ def voice_socket_route(
         except anyio.WouldBlock:
             await websocket.close(code=BUSY)
             return
+        # The one query this route reads; ASGI lets a websocket scope leave the key out.
+        sends_heard = websocket.scope.get("query_string", b"") == b"heard=1"
         try:
-            code = await _Session(service, websocket, receive_gap_s, final_timeout_s).run()
+            code = await _Session(
+                service, websocket, receive_gap_s, final_timeout_s, sends_heard=sends_heard
+            ).run()
         finally:
             slot.release()
         if code in (BAD_MESSAGE, IDLE):

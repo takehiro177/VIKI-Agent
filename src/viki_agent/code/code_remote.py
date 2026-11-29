@@ -2,7 +2,7 @@
 
 A remote's URL can hold a user name or a token. It lives only in `Remote.url`, kept out of
 `repr`; it is never returned, logged or put into an error. Only `compare_url`'s output leaves,
-and it holds the host and path alone.
+and it holds the host and path alone, and so does `github_repo`'s owner and name.
 """
 
 from __future__ import annotations
@@ -141,14 +141,12 @@ def compare_url(url: str, branch: str, base: str) -> str | None:
     the result."""
     if branch == base or not valid_branch(branch) or not valid_branch(base):
         return None
-    found = next((match for form in _FORMS if (match := form.fullmatch(url))), None)
+    found = _host_path(url)
     if found is None:
         return None
-    path = found["path"]
-    segments = path.split("/")
-    if any(s in _NOT_SEGMENTS or _SEGMENT.fullmatch(s) is None for s in segments):
-        return None
-    if found["host"].lower() == "github.com":
+    host, segments = found
+    path = "/".join(segments)
+    if host == "github.com":
         if len(segments) != 2:
             return None
         return f"https://github.com/{path}/compare/{base}...{branch}?quick_pull=1"
@@ -158,3 +156,25 @@ def compare_url(url: str, branch: str, base: str) -> str | None:
     return (
         f"https://gitlab.com/{path}/-/merge_requests/new?merge_request%5Bsource_branch%5D={source}"
     )
+
+
+def github_repo(url: str) -> tuple[str, str] | None:
+    """The `(owner, name)` of a github.com remote, its `.git` left off; None for any other
+    host or path. Like `compare_url`, it holds no user name or token."""
+    found = _host_path(url)
+    if found is None or found[0] != "github.com" or len(found[1]) != 2:
+        return None
+    owner, name = found[1]
+    return owner, name
+
+
+def _host_path(url: str) -> tuple[str, list[str]] | None:
+    """The lowercased host and the path's segments of a github.com or gitlab.com remote in one
+    of `_FORMS`, each segment a plain name; None otherwise."""
+    found = next((match for form in _FORMS if (match := form.fullmatch(url))), None)
+    if found is None:
+        return None
+    segments = found["path"].split("/")
+    if any(s in _NOT_SEGMENTS or _SEGMENT.fullmatch(s) is None for s in segments):
+        return None
+    return found["host"].lower(), segments

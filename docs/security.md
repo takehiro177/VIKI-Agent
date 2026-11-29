@@ -95,7 +95,8 @@ Set up models and connections in **Settings › Providers › Chat models**.
 ## The viki-agent command in chats
 
 A chat you opened in the VIKI Agent window can run its own `viki-agent` command to read and
-change settings, routines and Bots, and to read, start or cancel the dictation install.
+change settings, routines and Bots, to read, start or cancel the dictation install, and to read a
+trusted code folder's open GitHub issues ([GitHub issues](#github-issues)).
 
 - **Who gets a key:** VIKI Agent issues a new credential to each ordinary chat's Claude process,
   including on resume, and revokes it when that process closes. A profile chat, a Bot's chat or
@@ -267,6 +268,25 @@ workbench; a vault is refused. It is not a sandbox.
 
 See [Using VIKI Agent](using-the-app.md#terminals) for what the status dot means and how to start
 one.
+
+### GitHub issues
+
+The Code workbench's **Issues** tab, and a chat's `viki-agent issues` command, read a trusted code
+folder's GitHub issues by running your own GitHub CLI (`gh`), found on VIKI Agent's own PATH.
+
+- **Read-only:** VIKI Agent runs only `gh issue list` and `gh issue view`, for the github.com
+  repository the folder's branch pushes to, with `gh`'s prompts and update notice turned off. It
+  waits at most 20 seconds, runs at most two at once, and does not try again after a failure.
+- **Sign-in:** `gh` contacts GitHub with its own sign-in. VIKI Agent reads no GitHub token and
+  never runs `gh auth`; sign `gh` in or out yourself in a terminal.
+- **What it keeps:** nothing. Issues are read when you open the tab or search, and not stored.
+  `gh`'s own error output is never shown or logged; VIKI Agent's log keeps only its exit code.
+- **Issue text is external text:** anyone who can open an issue on that repository can write its
+  title and text. VIKI Agent removes control and text-reordering characters, shows the text as
+  plain text, and keeps only an issue whose link is that repository's own issue page. **Open a
+  chat** puts the issue in the message box, marked as text from GitHub, and sends nothing: it
+  reaches Claude only when you send it. A chat that runs `viki-agent issues` itself reads issue
+  text as that command's output.
 
 ### Bot code copies
 
