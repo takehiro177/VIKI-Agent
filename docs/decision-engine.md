@@ -4,8 +4,8 @@ VIKI watches for things that need you and raises them through a floating launche
 while **Proactive VIKI** is enabled, proactivity is unpaused and an app window is open.
 
 Within the grants you set in [What VIKI may do](#what-viki-may-do), VIKI can also start some work on
-its own. The table there lists each kind. Kanban's automatic Checker is the one start outside both
-Proactive VIKI and these grants; see [A team using Kanban](bots.md#a-team-using-kanban).
+its own. The table there lists each kind. Kanban's automatic Checker runs outside both Proactive
+VIKI and these grants; see [A team using Kanban](bots.md#a-team-using-kanban).
 
 ## Turning it on
 

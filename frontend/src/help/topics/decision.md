@@ -14,7 +14,7 @@ Badges, nudges and alerts, plans and work chats for due tasks, and Note links, S
 
 ## Decision and Claude Code
 
-Decision is VIKI Agent's proactive loop. VIKI sends the Decision model a bounded state, as **What leaves this computer** sets it, and gets back assessments of relevance, importance, presentation and useful work. VIKI applies its local scoring, timing, limits and your grants to them. The model does not create cards, edit notes or message Bots: the work itself happens in Claude Code chats, within the grants and limits you set. Bot starts under **Start Bots' work** and scheduled routines do not need a model answer. Kanban's automatic Checker is the one start outside both Proactive VIKI and these grants; see the Bots page.
+Decision is VIKI Agent's proactive loop. VIKI sends the Decision model a bounded state, as **What leaves this computer** sets it, and gets back assessments of relevance, importance, presentation and useful work. VIKI applies its local scoring, timing, limits and your grants to them. The model does not create cards, edit notes or message Bots: the work itself happens in Claude Code chats, within the grants and limits you set. Bot starts under **Start Bots' work** and scheduled routines do not need a model answer. Kanban's automatic Checker runs outside both Proactive VIKI and these grants; see the Bots page.
 
 ## Where goals come from
 
