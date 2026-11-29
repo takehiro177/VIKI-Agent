@@ -424,9 +424,27 @@ def test_the_kanban_skill_holds_the_card_format_and_every_seats_rules(
         "in place of any earlier one",
         "A card made without `## Summary` gets one now.",
         "If your prompt names your card for this run, take that card",
+        "done, cancelled or blocked",
+        "Resume, check or fix message",
+        # A-10: the exception's own ending, and the new line for a checked card
+        "If your prompt names your card for this run, take that card unless it is done, cancelled "
+        "or blocked (a Resume, check or fix message names a working or review card); "
+        "if it is, reply "
+        '"No card" and stop.',
+        "When the prompt asks you to check that card, do only what the check line above says and "
+        "skip the rest of these steps.",
+        "Never end your turn while a helper you started still runs",
+        "A card left todo or working when a run the app started ends shows on Kanban as stopped",
+        "write the whole verdict under `## Check` in place of any earlier one, ending with "
+        "`Verdict: PASS` or `Verdict: FAIL`",
+        # A-10b: the check line's own carve-out against step 4's unconditional handoff line
+        "not its status and not `## Handoff`",
+        "Set `review` only as step 3 says",
     ):
         assert token in flat, token
     assert "prime directive" not in flat
+    # A-10: step 2's stale clause must be gone, not merely outnumbered by the new one
+    assert "if its `status` is no longer `todo`" not in flat
 
 
 def test_a_cancelled_card_is_not_waiting_stale_or_moved_work(

@@ -12,9 +12,13 @@ import type { Envelope, HistoryItem } from "../protocol";
 import { FAKE_GENERATION, fakeDurable } from "../testDurable";
 import type { Attachment } from "../turnInput";
 import {
+  boundCard,
   createBotThreadStore,
   displayThreadTurn,
   isSteerWaiting,
+  mergeCliTurns,
+  REPAIR_INTRO,
+  repairPrompt,
   steerPrompt,
   type TeamThread,
   type ThreadMember,
@@ -23,6 +27,7 @@ import {
   threadDisplayOrder,
   threadMembers,
   threadOptions,
+  threadReply,
   threadTurn,
 } from "./botThreads";
 import { createEditorStore } from "./editors";
@@ -315,10 +320,29 @@ function answer(app: AppStore, sessionId: string, text: string) {
   });
 }
 
+/** A reply whose result asks the user (`to: null`): routed, so the relay sends no repair. */
+function asks(text: string): string {
+  const result = {
+    to: null,
+    objective: "Answer the request",
+    artifacts: [],
+    decisions: [],
+    questions: ["What next?"],
+    next_gate: "work",
+    criteria: [],
+    evidence: [],
+    verdict: null,
+    progress: "Asked the user",
+  };
+  return `${text}\nVIKI_RESULT ${JSON.stringify(result)}`;
+}
+
 /** The first Bot's chat runs T1 until the test ends it; its later commands are steers that wait,
- * shown as steer.pending unless `shown` is false. Other chats answer at once. */
+ * shown as steer.pending unless `shown` is false. The relay's repair instead opens its own turn
+ * in the idle chat (`held.repair`, its command id) for the test to answer. Other chats answer at
+ * once. */
 function holdFirst(f: ReturnType<typeof setup>, shown = true) {
-  const held = { sessionId: "", t1: "", steers: [] as string[] };
+  const held = { sessionId: "", t1: "", repair: "", steers: [] as string[] };
   const atOnce = f.send.getMockImplementation();
   f.send.mockImplementation(async (input) => {
     const text = f.durable.drafts.get(input.session_id)?.text ?? "";
@@ -330,6 +354,10 @@ function holdFirst(f: ReturnType<typeof setup>, shown = true) {
       held.t1 = input.command_id;
       event(f.app, input.session_id, { type: "user.message", data: { text, command: "", at: AT } });
       event(f.app, input.session_id, { type: "turn.started", data: { turn_id: held.t1 } });
+    } else if (text.split("\n", 1)[0]?.endsWith(REPAIR_INTRO)) {
+      held.repair = input.command_id;
+      event(f.app, input.session_id, { type: "user.message", data: { text, command: "", at: AT } });
+      event(f.app, input.session_id, { type: "turn.started", data: { turn_id: held.repair } });
     } else {
       const steerId = id(700 + held.steers.length);
       held.steers.push(steerId);
@@ -382,7 +410,7 @@ function saves(f: ReturnType<typeof setup>) {
 }
 
 async function sourcePages() {
-  const f = setup(() => "Review the result.");
+  const f = setup(() => asks("Review the result."));
   await f.store.send(f.threadId, "original request");
   const thread = f.store.getSnapshot().threads[0] as TeamThread;
   const message = thread.messages[1] as ThreadMessage;
@@ -434,7 +462,7 @@ describe("shared Bot threads", () => {
     f.store.setVisible(false);
     expect(f.interrupt).not.toHaveBeenCalled();
     expect(f.store.getSnapshot().busy).toBe(true);
-    answer(f.app, held.sessionId, "Please inspect the result.");
+    answer(f.app, held.sessionId, asks("Please inspect the result."));
     await running;
     expect(f.send).toHaveBeenCalledTimes(1);
     expect(f.store.getSnapshot().busy).toBe(false);
@@ -499,7 +527,7 @@ describe("shared Bot threads", () => {
   it.each(["fresh", "restored", "archived main"])(
     "fills an unbound %s seat without preparing its unused main chat",
     async (kind) => {
-      const f = setup(() => "Review the result.");
+      const f = setup(() => asks("Review the result."));
       const seat = threadMembers([], id(90))[0] as ThreadMember;
       const filled = bot(1);
       filled.profile_id = seat.profileId;
@@ -1048,7 +1076,7 @@ describe("shared Bot threads", () => {
     f.store.invalidate(id(90));
     expect(f.interrupt).not.toHaveBeenCalled();
     expect(f.api.groups).not.toHaveBeenCalled();
-    answer(f.app, held.sessionId, "Review the result.");
+    answer(f.app, held.sessionId, asks("Review the result."));
     await vi.waitFor(() => expect(savingFinal).toHaveBeenCalledTimes(1), WAIT);
     expect(f.api.groups).not.toHaveBeenCalled();
     expect(f.interrupt).not.toHaveBeenCalled();
@@ -1092,7 +1120,7 @@ describe("shared Bot threads", () => {
     })}`;
 
   it("normalizes title codepoints while retaining the exact request", async () => {
-    const f = setup(() => "Please review the result.");
+    const f = setup(() => asks("Please review the result."));
     f.api.saveGroup = vi.fn(async (workspaceId, threadId, revision, state) => {
       if (
         [...state.title].some((char) => (char.codePointAt(0) ?? 0) < 32) ||
@@ -1220,7 +1248,7 @@ describe("shared Bot threads", () => {
   });
 
   it("saves a unique prepared session before two windows can dispatch", async () => {
-    const f = setup(() => "Ask the user.");
+    const f = setup(() => asks("Ask the user."));
     const original = f.store.getSnapshot().threads[0] as TeamThread;
     original.revision = 1;
     const initial = savedThread(original);
@@ -1419,11 +1447,156 @@ describe("shared Bot threads", () => {
     expect([...f.durable.commands.values()][0]?.text).toContain(
       "Keep the entire final reply, including the VIKI_RESULT line, below 16000 characters",
     );
-    expect(f.send).toHaveBeenCalledTimes(1);
+    // The clipped reply gets its one repair, and the repair's reply is clipped too.
+    expect(f.send).toHaveBeenCalledTimes(2);
+    expect(f.store.getSnapshot().threads[0]).toMatchObject({
+      phase: "paused",
+      note: "bots.thread.noResult",
+    });
+  });
+
+  it("a second unrouted reply pauses noResult", async () => {
+    const f = setup(() => "Looked into it.");
+    const rows = saves(f);
+    const release = vi.spyOn(f.editors, "releaseCompleted");
+    await f.store.send(f.threadId, "request");
+    // One repair, into the same chat, then a pause that names the Bot.
+    expect(f.send).toHaveBeenCalledTimes(2);
+    expect(f.launch.prepare).toHaveBeenCalledTimes(1);
+    const [turn, fix] = [...f.durable.commands.values()];
+    const thread = f.store.getSnapshot().threads[0] as TeamThread;
+    expect(thread).toMatchObject({
+      phase: "paused",
+      note: "bots.thread.noResult",
+      noteBot: id(1),
+      activeMember: null,
+    });
+    const continuation = thread.messages[2] as ThreadMessage;
+    expect(fix?.session_id).toBe(turn?.session_id);
+    expect(fix?.text).toBe(repairPrompt(f.threadId, continuation.id));
+    expect(thread.messages.slice(1)).toMatchObject([
+      { memberKey: id(1), commandId: turn?.command_id },
+      {
+        memberKey: id(1),
+        text: "",
+        sessionId: turn?.session_id,
+        prompt: fix?.text,
+        commandId: fix?.command_id,
+        continuation: true,
+      },
+    ]);
+    expect(threadReply(continuation.turn)).toBe("Looked into it.");
+    expect(rows.at(-1)?.state.messages.map((row) => [row.member_key, row.command_id])).toEqual([
+      [null, turn?.command_id],
+      [id(1), turn?.command_id],
+      [id(1), fix?.command_id],
+    ]);
+    // The chat closes once, on the repair's own turn, releasing the repair's command.
+    expect(f.viki.actions.closeSession).toHaveBeenCalledTimes(1);
+    expect(f.viki.actions.closeSession).toHaveBeenCalledWith(turn?.session_id, {
+      generation: FAKE_GENERATION,
+      turnId: fix?.command_id,
+    });
+    expect(release).toHaveBeenCalledWith(turn?.session_id, fix?.command_id);
+    expect(REPAIR_INTRO).toBe("Your last reply did not end with the VIKI_RESULT line.");
+    expect(repairPrompt(id(70), id(71)).split("\n")).toEqual([
+      `Shared Bot thread ${id(70)}; message ${id(71)}. ${REPAIR_INTRO}`,
+      "If a helper you started still runs, wait for it in this turn. Then end with one line: VIKI_RESULT followed by the JSON object your first message described.",
+      'VIKI_THREAD_CONTEXT {"request":"","handoff":null}',
+    ]);
+  });
+
+  it("routes on from the result a repair brings", async () => {
+    const f = setup((n) =>
+      n === 0
+        ? "Looked into it."
+        : n === 1
+          ? `Found it.\n${packet({ to: id(2), next_gate: "work", progress: "Found it" })}`
+          : asks("Which one?"),
+    );
+    await f.store.send(f.threadId, "request", id(1));
+    expect(f.send).toHaveBeenCalledTimes(3);
+    const commands = [...f.durable.commands.values()];
+    expect(commands[1]?.session_id).toBe(commands[0]?.session_id);
+    expect(commands[2]?.session_id).not.toBe(commands[0]?.session_id);
+    expect(promptContext(commands[2]?.text ?? "")?.handoff?.progress).toBe("Found it");
+    // The next Bot's valid question pauses waiting on it, with no repair of its own.
     expect(f.store.getSnapshot().threads[0]).toMatchObject({
       phase: "paused",
       note: "bots.thread.waiting",
+      noteBot: id(2),
     });
+  });
+
+  it("pauses waiting on a valid result that asks the user, with no repair", async () => {
+    const f = setup(() => asks("Which option?"));
+    await f.store.send(f.threadId, "request");
+    expect(f.send).toHaveBeenCalledTimes(1);
+    expect(f.store.getSnapshot().threads[0]?.messages).toHaveLength(2);
+    expect(f.store.getSnapshot().threads[0]).toMatchObject({
+      phase: "paused",
+      note: "bots.thread.waiting",
+      noteBot: id(1),
+    });
+    // The next send clears the named Bot as it starts.
+    const again = f.store.send(f.threadId, "again");
+    expect(f.store.getSnapshot().threads[0]).toMatchObject({
+      phase: "running",
+      note: null,
+      noteBot: null,
+    });
+    await again;
+  });
+
+  it("skips the repair when the Bot's box holds the owner's text", async () => {
+    const f = setup(() => "Looked into it.");
+    const prior = f.send.getMockImplementation();
+    f.send.mockImplementation(async (input) => {
+      const receipt = await prior?.(input);
+      f.editors.edit(input.session_id, "my own note");
+      return receipt as Awaited<ReturnType<typeof f.send>>;
+    });
+    await f.store.send(f.threadId, "request");
+    expect(f.send).toHaveBeenCalledTimes(1);
+    expect(f.editors.getSnapshot().editors[f.send.mock.calls[0]?.[0].session_id ?? ""]?.text).toBe(
+      "my own note",
+    );
+    expect(f.viki.actions.closeSession).not.toHaveBeenCalled();
+    expect(f.store.getSnapshot().threads[0]?.note).toBe("bots.thread.failed");
+  });
+
+  it("restores the repair as its member's continuation", async () => {
+    const f = setup((n) => (n === 0 ? "Looked into it." : "Still looking."));
+    const rows = saves(f);
+    await f.store.send(f.threadId, "request");
+    const thread = f.store.getSnapshot().threads[0] as TeamThread;
+    const preview = (await vi.mocked(f.launch.prepare).mock.results[0]
+      ?.value) as PreparedProfilePreview;
+    f.launch.inspect = vi.fn(async () => preview);
+    f.viki.actions.observeHistorySession = vi.fn((sessionId) => {
+      f.app.update(sessionId, (view) => ({
+        ...view,
+        synced: true,
+        historyCursor: null,
+        turns: thread.messages.flatMap((row) => (row.turn ? [{ ...row.turn, history: true }] : [])),
+      }));
+      return () => {};
+    });
+    const restored = restore(f, [rows.at(-1) as SavedBotThread]);
+    await vi.waitFor(
+      () => expect(restored.getSnapshot().threads[0]?.sourceStatus).toBe("ready"),
+      WAIT,
+    );
+    const messages = restored.getSnapshot().threads[0]?.messages ?? [];
+    expect(
+      messages.map((row) => [row.memberKey, row.text, !!row.steer, !!row.continuation]),
+    ).toEqual([
+      [null, "request", false, false],
+      [id(1), "", false, false],
+      [id(1), "", false, true],
+    ]);
+    expect(threadReply(messages[1]?.turn)).toBe("Looked into it.");
+    expect(threadReply(messages[2]?.turn)).toBe("Still looking.");
   });
 
   it("retains old Bot identity and source keys when its seat gets a replacement", async () => {
@@ -1592,7 +1765,7 @@ describe("shared Bot threads", () => {
   });
 
   it("pauses recovery when source memory belongs to another Bot with the same profile", async () => {
-    const f = setup(() => "Review the result.");
+    const f = setup(() => asks("Review the result."));
     await f.store.send(f.threadId, "original request");
     const saved = savedThread(f.store.getSnapshot().threads[0] as TeamThread);
     const preview = (await vi.mocked(f.launch.prepare).mock.results[0]
@@ -1686,7 +1859,7 @@ describe("shared Bot threads", () => {
   );
 
   it("frees dedicated editors after more than 64 sequential handoffs", async () => {
-    const f = setup(() => "Please ask the user.");
+    const f = setup(() => asks("Please ask the user."));
     for (let n = 0; n < 66; n++) await f.store.send(f.threadId, `request ${n}`);
     expect(f.send).toHaveBeenCalledTimes(66);
     expect(f.viki.actions.closeSession).toHaveBeenCalledTimes(66);
@@ -1746,7 +1919,7 @@ describe("shared Bot threads", () => {
   });
 
   it("fences restored sends until history settles and releases the history lease", async () => {
-    const f = setup(() => "Review the result.");
+    const f = setup(() => asks("Review the result."));
     await f.store.send(f.threadId, "original request");
     const thread = f.store.getSnapshot().threads[0] as TeamThread;
     const saved = savedThread(thread);
@@ -1788,7 +1961,7 @@ describe("shared Bot threads", () => {
   it.each(["select", "remove", "reload", "hide", "dispose"])(
     "releases unsettled source history ownership on %s",
     async (action) => {
-      const f = setup(() => "Review the result.");
+      const f = setup(() => asks("Review the result."));
       await f.store.send(f.threadId, "original request");
       const saved = savedThread(f.store.getSnapshot().threads[0] as TeamThread);
       const empty = { ...saved, thread_id: id(75), state: { ...saved.state, messages: [] } };
@@ -1818,7 +1991,7 @@ describe("shared Bot threads", () => {
   );
 
   it("pauses unavailable source recovery until explicit reload", async () => {
-    const f = setup(() => "Review the result.");
+    const f = setup(() => asks("Review the result."));
     await f.store.send(f.threadId, "original request");
     const thread = f.store.getSnapshot().threads[0] as TeamThread;
     const saved = savedThread(thread);
@@ -1909,6 +2082,48 @@ describe("shared Bot threads", () => {
     expect(sends[1]?.session_id).not.toBe(sends[3]?.session_id);
     expect(promptContext(sends[2]?.text ?? "")?.handoff?.verdict).toBe("FAIL");
     expect(store.getSnapshot().threads[0]?.phase).toBe("done");
+  });
+
+  it("pauses checkerFailed on the third Checker FAIL in one send, naming the correction owner", async () => {
+    const { store, threadId, durable } = setup(
+      (n) =>
+        n % 2 === 0
+          ? packet({ next_gate: "review", progress: `Draft ${n}` })
+          : packet({ to: id(1), verdict: "FAIL", next_gate: "work", progress: `Fail ${n}` }),
+      "",
+      true,
+    );
+    await store.send(threadId, "Compare", id(1));
+    const sends = [...durable.commands.values()];
+    // Two FAILs route back to the correction owner; the third pauses instead of a third redo.
+    expect(sends).toHaveLength(6);
+    expect(promptContext(sends[4]?.text ?? "")?.handoff?.verdict).toBe("FAIL");
+    expect(store.getSnapshot().threads[0]).toMatchObject({
+      phase: "paused",
+      note: "bots.thread.checkerFailed",
+      noteBot: id(1),
+    });
+  });
+
+  it("pauses checkerFailed naming the Checker itself when the third FAIL names no correction owner", async () => {
+    const { store, threadId, durable } = setup(
+      (n) =>
+        n === 5
+          ? packet({ to: null, verdict: "FAIL", next_gate: "work", progress: "Fail 5" })
+          : n % 2 === 0
+            ? packet({ next_gate: "review", progress: `Draft ${n}` })
+            : packet({ to: id(1), verdict: "FAIL", next_gate: "work", progress: `Fail ${n}` }),
+      "",
+      true,
+    );
+    await store.send(threadId, "Compare", id(1));
+    // The first two FAILs name id(1) and route there; only the capping third names no one.
+    expect([...durable.commands.values()]).toHaveLength(6);
+    expect(store.getSnapshot().threads[0]).toMatchObject({
+      phase: "paused",
+      note: "bots.thread.checkerFailed",
+      noteBot: "checker",
+    });
   });
 
   it("pauses after two handoffs without new progress", async () => {
@@ -2116,7 +2331,7 @@ describe("shared Bot threads", () => {
   });
 
   it("restores only source references, opens paused and never resends a saved message", async () => {
-    const f = setup(() => "A useful result. Ask the user.");
+    const f = setup(() => asks("A useful result. Ask the user."));
     let saved: SavedBotThread | null = null;
     f.api.saveGroup = vi.fn(async (workspaceId, threadId, revision, state) => {
       saved = {
@@ -2299,6 +2514,88 @@ describe("shared Bot threads", () => {
     );
   });
 
+  describe("boundCard", () => {
+    const handoff = (artifacts: string[]): ThreadHandoff => ({
+      to: null,
+      objective: "Objective",
+      artifacts,
+      decisions: [],
+      questions: [],
+      next_gate: "work",
+      criteria: [],
+      evidence: [],
+      verdict: null,
+      progress: "Progress",
+    });
+    it("names the handoff's one distinct kanban ref, else null", () => {
+      expect(boundCard(handoff(["kanban/card.md"]), null)).toBe("kanban/card.md");
+      expect(boundCard(handoff(["kanban/card.md", "kanban/card.md"]), null)).toBe("kanban/card.md");
+      expect(boundCard(handoff([]), "kanban/ignored.md")).toBeNull();
+      expect(boundCard(handoff(["kanban/a.md", "kanban/b.md"]), null)).toBeNull();
+      expect(boundCard(handoff(["kanban/a/b.md"]), null)).toBeNull();
+      expect(boundCard(handoff(["kanban/a\\b.md"]), null)).toBeNull();
+      expect(boundCard(handoff(["kanban/card.txt"]), null)).toBeNull();
+    });
+    it("falls back to the one distinct ref token in the request only with no handoff", () => {
+      expect(boundCard(null, "please finish kanban/card.md today")).toBe("kanban/card.md");
+      expect(boundCard(null, "no card named here")).toBeNull();
+      expect(boundCard(null, "kanban/a.md and kanban/b.md")).toBeNull();
+      expect(boundCard(null, null)).toBeNull();
+      // The handoff's own (empty) artifact list wins; the request is read only with no handoff.
+      expect(boundCard(handoff([]), "kanban/other.md")).toBeNull();
+    });
+  });
+
+  it("binds the named card to the member's session once its submit is accepted", async () => {
+    const f = setup();
+    const cardRun = vi.fn(async () => ({ run_id: id(500), replayed: false }));
+    f.api.cardRun = cardRun;
+    await f.store.send(f.threadId, "please finish kanban/my-card.md today", id(1));
+    const [sent] = [...f.durable.commands.values()];
+    expect(cardRun).toHaveBeenCalledTimes(1);
+    expect(cardRun).toHaveBeenCalledWith(id(1), {
+      session_id: sent?.session_id,
+      ref: "kanban/my-card.md",
+      kind: "thread",
+      thread_id: f.threadId,
+      review_key: null,
+    });
+  });
+
+  it("an uncertain submit binds no card (R1-PG)", async () => {
+    const f = setup();
+    const cardRun = vi.fn(async () => ({ run_id: id(500), replayed: false }));
+    f.api.cardRun = cardRun;
+    f.send.mockResolvedValueOnce({
+      command_id: id(80),
+      session_id: id(81),
+      generation: FAKE_GENERATION,
+      draft_revision: 1,
+      state: "unknown",
+      reason: "",
+      created_at: AT,
+      updated_at: AT,
+      bytes: 1,
+    });
+    await f.store.send(f.threadId, "please finish kanban/my-card.md today", id(1));
+    expect(f.store.getSnapshot().threads[0]?.note).toBe("bots.thread.failed");
+    expect(cardRun).not.toHaveBeenCalled();
+  });
+
+  it("ignores a card-bind refusal and continues the thread normally", async () => {
+    const f = setup();
+    const cardRun = vi.fn(async () => {
+      throw new Error("card_held");
+    });
+    f.api.cardRun = cardRun;
+    await f.store.send(f.threadId, "please finish kanban/my-card.md today", id(1));
+    expect(cardRun).toHaveBeenCalledTimes(1);
+    expect(f.store.getSnapshot().threads[0]).toMatchObject({
+      phase: "paused",
+      note: "bots.thread.checkerRequired",
+    });
+  });
+
   it("keeps drafts and prior messages when selection changes and limits new threads", async () => {
     const { store, threadId, members } = setup();
     store.edit(threadId, "Keep this draft");
@@ -2429,11 +2726,16 @@ describe("shared Bot threads", () => {
       data: { text: "Ask me before passing it on.", command: "", at: AT },
     });
     answer(f.app, held.sessionId, "Understood. What should change first?");
+    // The relay's one repair goes to the same chat, and its reply has no result either.
+    await vi.waitFor(() => expect(held.repair).not.toBe(""), WAIT);
+    answer(f.app, held.sessionId, "Tell me what to change first.");
     await sending;
-    expect(f.send).toHaveBeenCalledTimes(1);
+    expect(f.send).toHaveBeenCalledTimes(2);
+    expect(f.launch.prepare).toHaveBeenCalledTimes(1);
     expect(f.store.getSnapshot().threads[0]).toMatchObject({
       phase: "paused",
-      note: "bots.thread.waiting",
+      note: "bots.thread.noResult",
+      noteBot: id(1),
     });
   });
 
@@ -2515,7 +2817,7 @@ describe("shared Bot threads", () => {
       readSteer(f, held);
       if (kind === "late")
         event(f.app, held.sessionId, { type: "turn.started", data: { turn_id: id(79) } });
-      answer(f.app, held.sessionId, "Appendix covered. Ask the user.");
+      answer(f.app, held.sessionId, asks("Appendix covered."));
       const turns = f.app.getSnapshot().sessions[held.sessionId]?.turns ?? [];
       await sending;
       const command = [...f.durable.commands.values()][1];
@@ -2557,7 +2859,7 @@ describe("shared Bot threads", () => {
     expect(await steering).toBe(true);
     readSteer(f, held);
     event(f.app, held.sessionId, { type: "turn.started", data: { turn_id: id(79) } });
-    answer(f.app, held.sessionId, "Added it. Ask the user.");
+    answer(f.app, held.sessionId, asks("Added it."));
     await sending;
     expect(f.send).toHaveBeenCalledTimes(2);
     expect(f.store.getSnapshot().threads[0]).toMatchObject({
@@ -2580,10 +2882,224 @@ describe("shared Bot threads", () => {
     expect(thread?.members[0]?.sessionId).toBe(held.sessionId);
   });
 
+  it("merges the first turn with the CLI-started turns after it, keeping the last status", () => {
+    const user = { text: "find it", command: "", at: AT };
+    const first: Turn = {
+      id: "t1",
+      user,
+      blocks: [{ kind: "text", id: "b1", text: "Looking into it.", done: true }],
+      status: "success",
+      usage: null,
+      durationMs: 0,
+      history: false,
+    };
+    const cliTurn: Turn = {
+      id: "t2",
+      user: null,
+      blocks: [{ kind: "text", id: "b2", text: "Found it.", done: true }],
+      status: "success",
+      usage: null,
+      durationMs: 0,
+      history: false,
+    };
+    const steerTurn: Turn = {
+      id: "t1:steer",
+      user: { text: "wait", command: "", at: AT },
+      blocks: [{ kind: "text", id: "b3", text: "OK.", done: true }],
+      status: "success",
+      usage: null,
+      durationMs: 0,
+      history: false,
+    };
+    expect(mergeCliTurns([first])).toBe(first);
+    expect(mergeCliTurns([])).toBeUndefined();
+    const merged = mergeCliTurns([first, cliTurn]);
+    expect(merged).toMatchObject({ id: "t1", status: "success" });
+    expect(merged?.blocks).toEqual([...first.blocks, ...cliTurn.blocks]);
+    // A steer's own turn has its own message row already (retire()'s own lookup); it never folds
+    // into the member's own row, and (A-4) nor does a later CLI-started turn: the member row's
+    // merge stops at the next turn with a user.
+    expect(mergeCliTurns([first, steerTurn])).toBe(first);
+    const cancelledCliTurn = { ...cliTurn, status: "cancelled" as const };
+    expect(mergeCliTurns([first, steerTurn, cancelledCliTurn])).toBe(first);
+    // That later CLI-started turn instead merges into the steer's own row, anchored at its own
+    // index (A-4): retire() gives each continuation row this same merge, starting there.
+    const merged2 = mergeCliTurns([first, steerTurn, cancelledCliTurn], 1);
+    expect(merged2).toMatchObject({ id: "t1:steer", status: "cancelled" });
+    expect(merged2?.blocks).toEqual([...steerTurn.blocks, ...cancelledCliTurn.blocks]);
+  });
+
+  it("a CLI-started turn after a repair's turn shows in the repair's row", async () => {
+    const f = setup();
+    const held = holdFirst(f);
+    const sending = f.store.send(f.threadId, "find it");
+    await vi.waitFor(() => expect(f.store.steerable(f.threadId)).toBe(true), WAIT);
+    // T1 ends with nothing to route: the relay sends its one fixed repair.
+    answer(f.app, held.sessionId, "Looking, nothing yet.");
+    await vi.waitFor(() => expect(held.repair).not.toBe(""), WAIT);
+    // Hold the repair's own turn open past its reply, as a background agent would, so a further
+    // CLI-started turn can still join before the chat is read as settled.
+    event(f.app, held.sessionId, { type: "background.changed", data: { agents: 1 } });
+    answer(f.app, held.sessionId, "Still looking.");
+    event(f.app, held.sessionId, { type: "turn.started", data: { turn_id: id(79) } });
+    event(f.app, held.sessionId, { type: "background.changed", data: { agents: 0 } });
+    answer(f.app, held.sessionId, "Nothing found.");
+    await sending;
+    const thread = f.store.getSnapshot().threads[0];
+    expect(thread).toMatchObject({ phase: "paused", note: "bots.thread.noResult" });
+    const memberRow = thread?.messages[1] as ThreadMessage;
+    const repairRow = thread?.messages[2] as ThreadMessage;
+    expect(threadReply(memberRow.turn)).toBe("Looking, nothing yet.");
+    expect(threadReply(repairRow.turn)).toBe("Still looking.\nNothing found.");
+    expect(repairRow.turn?.status).toBe("success");
+  });
+
+  it("routes on T1's own result when a CLI-started T2 carries none, with no repair and no raw result shown (A-6)", async () => {
+    const f = setup();
+    const held = holdFirst(f);
+    const sending = f.store.send(f.threadId, "find it");
+    await vi.waitFor(() => expect(f.store.steerable(f.threadId)).toBe(true), WAIT);
+    // T1 ends with a valid result while a background agent it started still runs.
+    event(f.app, held.sessionId, { type: "background.changed", data: { agents: 1 } });
+    answer(f.app, held.sessionId, asks("Found it in T1."));
+    // The agent ends and Claude Code's own continuation (T2) ends with nothing to route.
+    event(f.app, held.sessionId, { type: "turn.started", data: { turn_id: id(79) } });
+    event(f.app, held.sessionId, { type: "background.changed", data: { agents: 0 } });
+    answer(f.app, held.sessionId, "Still working, nothing more to add.");
+    await sending;
+    // T1's result routes on its own: no repair goes out for a reply the Bot already answered.
+    expect(f.send).toHaveBeenCalledTimes(1);
+    const thread = f.store.getSnapshot().threads[0];
+    expect(thread).toMatchObject({ phase: "paused", note: "bots.thread.waiting", noteBot: id(1) });
+    const memberRow = thread?.messages[1] as ThreadMessage;
+    expect(threadReply(memberRow.turn)).toBe(
+      "Found it in T1.\nStill working, nothing more to add.",
+    );
+  });
+
+  it("prefers the CLI-started turn's own result over an earlier one in the same merge (A-6)", async () => {
+    const f = setup();
+    const held = holdFirst(f);
+    const sending = f.store.send(f.threadId, "find it", id(1));
+    await vi.waitFor(() => expect(f.store.steerable(f.threadId)).toBe(true), WAIT);
+    event(f.app, held.sessionId, { type: "background.changed", data: { agents: 1 } });
+    answer(
+      f.app,
+      held.sessionId,
+      packet({ to: id(2), next_gate: "work", progress: "T1's own turn" }),
+    );
+    event(f.app, held.sessionId, { type: "turn.started", data: { turn_id: id(79) } });
+    event(f.app, held.sessionId, { type: "background.changed", data: { agents: 0 } });
+    answer(
+      f.app,
+      held.sessionId,
+      packet({ to: id(2), next_gate: "work", progress: "T2 takes over" }),
+    );
+    await sending;
+    expect(f.send).toHaveBeenCalledTimes(2);
+    const commands = [...f.durable.commands.values()];
+    expect(promptContext(commands[1]?.text ?? "")?.handoff?.progress).toBe("T2 takes over");
+  });
+
+  it("a held member reads its handoff from the CLI-started turn", async () => {
+    const f = setup();
+    const held = holdFirst(f);
+    const sending = f.store.send(f.threadId, "find it");
+    await vi.waitFor(() => expect(f.store.steerable(f.threadId)).toBe(true), WAIT);
+    // The Bot launches a background agent; its own visible turn ends while that agent still runs.
+    event(f.app, held.sessionId, { type: "background.changed", data: { agents: 1 } });
+    answer(f.app, held.sessionId, "Looking into it in the background.");
+    for (let n = 0; n < 20; n++) await Promise.resolve();
+    expect(f.viki.actions.closeSession).not.toHaveBeenCalled();
+    // A model switch re-sends session.started mid-hold; the count must survive it (A-3), or the
+    // chat would retire here with the background agent's work still unread.
+    event(f.app, held.sessionId, {
+      type: "session.started",
+      data: {
+        model: "sonnet",
+        mode: "auto",
+        effort: "high",
+        commands: [],
+        agents: [],
+        models: [],
+        cli_version: "2.1.259",
+        resumed: true,
+      },
+    });
+    for (let n = 0; n < 20; n++) await Promise.resolve();
+    expect(f.viki.actions.closeSession).not.toHaveBeenCalled();
+    // The CLI resumes on its own turn (no owner message precedes it), then the hold clears.
+    event(f.app, held.sessionId, { type: "turn.started", data: { turn_id: id(79) } });
+    event(f.app, held.sessionId, { type: "background.changed", data: { agents: 0 } });
+    answer(f.app, held.sessionId, asks("Found it."));
+    await sending;
+    // The CLI-started turn's result routes, so no repair follows the first, resultless reply.
+    expect(f.send).toHaveBeenCalledTimes(1);
+    expect(f.viki.actions.closeSession).toHaveBeenCalledWith(held.sessionId, {
+      generation: FAKE_GENERATION,
+      turnId: id(79),
+    });
+    const thread = f.store.getSnapshot().threads[0];
+    expect(thread).toMatchObject({ phase: "paused", note: "bots.thread.waiting" });
+    const memberRow = thread?.messages[1] as ThreadMessage;
+    expect(threadReply(memberRow.turn)).toBe(
+      `Looking into it in the background.\n${asks("Found it.")}`,
+    );
+    expect(memberRow.turn?.status).toBe("success");
+  });
+
+  it("repairs a held member only once its background count drops to 0", async () => {
+    const f = setup();
+    const held = holdFirst(f);
+    const sending = f.store.send(f.threadId, "find it");
+    await vi.waitFor(() => expect(f.store.steerable(f.threadId)).toBe(true), WAIT);
+    event(f.app, held.sessionId, { type: "background.changed", data: { agents: 1 } });
+    answer(f.app, held.sessionId, "Looking into it in the background.");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Held: the helper may still bring the result, so no repair goes out yet.
+    expect(held.repair).toBe("");
+    expect(f.send).toHaveBeenCalledTimes(1);
+    // The helper ends with no turn of its own, so the reply still has no result.
+    event(f.app, held.sessionId, { type: "background.changed", data: { agents: 0 } });
+    await vi.waitFor(() => expect(held.repair).not.toBe(""), WAIT);
+    expect(f.send).toHaveBeenCalledTimes(2);
+    expect(f.viki.actions.closeSession).not.toHaveBeenCalled();
+    answer(f.app, held.sessionId, asks("Nothing found yet."));
+    await sending;
+    expect(f.viki.actions.closeSession).toHaveBeenCalledWith(held.sessionId, {
+      generation: FAKE_GENERATION,
+      turnId: held.repair,
+    });
+    expect(f.store.getSnapshot().threads[0]).toMatchObject({
+      phase: "paused",
+      note: "bots.thread.waiting",
+      noteBot: id(1),
+    });
+  });
+
+  it("a held member outlasting startTimeoutMs is still repaired, not paused steerUnread (R1-PA)", async () => {
+    const f = setup();
+    const held = holdFirst(f);
+    const sending = f.store.send(f.threadId, "find it");
+    await vi.waitFor(() => expect(f.store.steerable(f.threadId)).toBe(true), WAIT);
+    event(f.app, held.sessionId, { type: "background.changed", data: { agents: 1 } });
+    answer(f.app, held.sessionId, "Looking into it in the background.");
+    // Longer than the setup's startTimeoutMs (50 ms): a background agent may run for minutes.
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(f.store.getSnapshot().threads[0]?.note).not.toBe("bots.thread.steerUnread");
+    event(f.app, held.sessionId, { type: "background.changed", data: { agents: 0 } });
+    await vi.waitFor(() => expect(held.repair).not.toBe(""), WAIT);
+    answer(f.app, held.sessionId, asks("Nothing found yet."));
+    await sending;
+    expect(f.store.getSnapshot().threads[0]).toMatchObject({ note: "bots.thread.waiting" });
+  });
+
   it.each(["resolved", "between", "idle"] as const)(
     "refuses a steer %s, puts its text back and lets the handoff proceed",
     async (moment) => {
-      const f = setup((n) => (n === 0 ? `Continue.\nVIKI_HANDOFF ${id(2)}` : "Ask the user."));
+      const f = setup((n) =>
+        n === 0 ? `Continue.\nVIKI_HANDOFF ${id(2)}` : asks("Ask the user."),
+      );
       const seen: unknown[] = [];
       const attempt = async () => {
         f.store.edit(f.threadId, "late words");
@@ -2614,7 +3130,7 @@ describe("shared Bot threads", () => {
   );
 
   it("ends the chain on T1 when Claude Code drops its steer", async () => {
-    const f = setup((n) => (n === 2 ? "Ask the user." : ""));
+    const f = setup((n) => (n === 2 ? asks("Ask the user.") : ""));
     const held = holdFirst(f);
     const sending = f.store.send(f.threadId, "request");
     await vi.waitFor(() => expect(f.store.steerable(f.threadId)).toBe(true), WAIT);
@@ -2681,7 +3197,7 @@ describe("shared Bot threads", () => {
     await vi.waitFor(() => expect(f.store.steerable(f.threadId)).toBe(true), WAIT);
     expect(await f.store.steer(f.threadId, "also this")).toBe(true);
     readSteer(f, held);
-    answer(f.app, held.sessionId, "Both done. Ask the user.");
+    answer(f.app, held.sessionId, asks("Both done."));
     await sending;
     const thread = f.store.getSnapshot().threads[0] as TeamThread;
     const preview = (await vi.mocked(f.launch.prepare).mock.results[0]
@@ -2708,7 +3224,7 @@ describe("shared Bot threads", () => {
       ["also this", true, false],
       ["", false, true],
     ]);
-    expect(messages[3]?.turn?.blocks).toMatchObject([{ text: "Both done. Ask the user." }]);
+    expect(messages[3]?.turn?.blocks).toMatchObject([{ text: asks("Both done.") }]);
   });
 
   it("refuses a steer with fewer than two message slots left", async () => {
@@ -2734,12 +3250,12 @@ describe("shared Bot threads", () => {
       draft: "one more",
       note: "bots.thread.steerRefused",
     });
-    answer(f.app, held.sessionId, "Done. Ask the user.");
+    answer(f.app, held.sessionId, asks("Done."));
     await sending;
   });
 
   it("still retires the working Bot's chat after its chat refuses a steer", async () => {
-    const f = setup((n) => (n === 1 ? "Ask the user." : ""));
+    const f = setup((n) => (n === 1 ? asks("Ask the user.") : ""));
     const held = holdFirst(f);
     refuseSteers(f, held);
     const release = vi.spyOn(f.editors, "releaseCompleted");
@@ -2836,7 +3352,7 @@ describe("shared Bot threads", () => {
   });
 
   it("ends the chain on T1 when Claude Code drops a steer before its receipt arrives", async () => {
-    const f = setup((n) => (n === 2 ? "Ask the user." : ""));
+    const f = setup((n) => (n === 2 ? asks("Ask the user.") : ""));
     const held = holdFirst(f);
     const holding = f.send.getMockImplementation();
     f.send.mockImplementation(async (input) => {

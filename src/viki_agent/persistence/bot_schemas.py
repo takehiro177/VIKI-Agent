@@ -218,3 +218,37 @@ LEARNING_TABLES = (
 BOT_LEARNING_INDEXES = {
     "bot_episodes_bot": "CREATE INDEX bot_episodes_bot ON bot_episodes(bot_id,finished_at)",
 }
+
+# One row per run a Bot, a relay member, a Kanban task thread, a routine, a check or a fix makes
+# against one card: identifiers, state and timestamps only, no prompt or reply text (section 4).
+BOT_CARD_RUN_SCHEMA_STEP = 45
+CARD_RUN_SCHEMAS = {
+    "card_runs": """CREATE TABLE card_runs (
+    run_id TEXT PRIMARY KEY NOT NULL CHECK(length(run_id) = 36),
+    workspace_id TEXT NOT NULL CHECK(length(workspace_id) = 36),
+    bot_id TEXT NOT NULL CHECK(length(bot_id) = 36),
+    session_id TEXT NOT NULL UNIQUE CHECK(length(session_id) = 36),
+    thread_id TEXT CHECK(thread_id IS NULL OR length(thread_id) = 36),
+    card_key TEXT NOT NULL CHECK(length(card_key) = 64 AND card_key NOT GLOB '*[^0-9a-f]*'),
+    ref TEXT NOT NULL CHECK(length(ref) BETWEEN 1 AND 200),
+    kind TEXT NOT NULL CHECK(kind IN ('thread','task','routine','check','fix')),
+    review_key TEXT CHECK(review_key IS NULL OR (length(review_key) = 64
+        AND review_key NOT GLOB '*[^0-9a-f]*')),
+    state TEXT NOT NULL CHECK(state IN ('live','ended')),
+    started_at TEXT NOT NULL CHECK(length(started_at) = 24),
+    ended_at TEXT CHECK(ended_at IS NULL OR length(ended_at) = 24),
+    CHECK((state = 'live') = (ended_at IS NULL)),
+    CHECK((kind = 'thread') = (thread_id IS NOT NULL)),
+    CHECK((kind IN ('check','fix')) = (review_key IS NOT NULL))
+) STRICT""",
+}
+CARD_RUN_INDEXES = {
+    "card_runs_live": "CREATE UNIQUE INDEX card_runs_live "
+    "ON card_runs(workspace_id,card_key) WHERE state='live'",
+    "card_runs_review": "CREATE UNIQUE INDEX card_runs_review "
+    "ON card_runs(workspace_id,card_key,kind,review_key) WHERE review_key IS NOT NULL",
+    # Not partial or unique: the per-Bot read (`card_runs.rows_for_bot`) searches this for its
+    # newest-first scan of one Bot's own rows (A-9; step 45 had not shipped, so it joins the
+    # other two here rather than becoming its own migration step).
+    "card_runs_bot": "CREATE INDEX card_runs_bot ON card_runs(bot_id,started_at)",
+}

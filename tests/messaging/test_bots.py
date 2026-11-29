@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,9 +17,9 @@ import pytest
 from tests.automation.test_routines import _document_raw
 from tests.persistence.test_storage import _workspace
 from tests.profiles.test_profile_document import document
-from viki_agent.automation.routines import RoutineService, stamp
+from viki_agent.automation.routines import RoutineService, parse_stamp, stamp
 from viki_agent.automation.tasks import Attempt, TaskStore
-from viki_agent.messaging import bots
+from viki_agent.messaging import bots, card_claims, card_runs
 from viki_agent.profiles.service import ProfileService
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
@@ -173,8 +174,8 @@ def _owned_chat(service: bots.BotService, bot: dict[str, Any], *, memory: bool =
     return session_id
 
 
-def _group_member(service: bots.BotService, bot: dict[str, Any], session_id: str) -> None:
-    """Retain `session_id` as a source of a stored Bot thread in the Bot's vault."""
+def _group_member(service: bots.BotService, bot: dict[str, Any], session_id: str) -> str:
+    """Retain `session_id` as a source of a stored Bot thread in the Bot's vault: the thread."""
     thread_id = _id()
     with service.store._connection(write=True) as connection:
         connection.execute(
@@ -182,6 +183,52 @@ def _group_member(service: bots.BotService, bot: dict[str, Any], session_id: str
             (thread_id, bot["workspace_id"], 1, b"x", 1, "a" * 64, _STAMP, _STAMP),
         )
         connection.execute("INSERT INTO bot_thread_sessions VALUES (?,?)", (thread_id, session_id))
+    return thread_id
+
+
+_CARD_RUN_KEYS = {"ref", "kind", "review_key", "fixes", "state", "started_at", "ended_at"}
+_REVIEW_KEY = re.compile(r"[0-9a-f]{64}")
+
+
+def _stamped(value: object) -> bool:
+    try:
+        parse_stamp(value)
+    except ValueError:
+        return False
+    return True
+
+
+def client_accepts(runs: object) -> bool:
+    """The window client's rules for a Bot row's `card_runs` (botsApi.ts `cardRuns`): at most 16
+    entries of exactly these keys, a `kanban/` ref of at most 200 code points, a known kind, a
+    review key of 64 lowercase hex for a check or fix and null otherwise, `fixes` an integer 0-2,
+    a stamped start, and `ended_at` null exactly while live."""
+
+    def accepted(run: object) -> bool:
+        if not isinstance(run, dict) or set(run) != _CARD_RUN_KEYS:
+            return False
+        ref, kind, key, fixes = run["ref"], run["kind"], run["review_key"], run["fixes"]
+        return (
+            isinstance(ref, str)
+            and ref.startswith("kanban/")
+            and len(ref) <= 200
+            and kind in {"thread", "task", "routine", "check", "fix"}
+            and (
+                isinstance(key, str) and _REVIEW_KEY.fullmatch(key) is not None
+                if kind in {"check", "fix"}
+                else key is None
+            )
+            and type(fixes) is int
+            and 0 <= fixes <= 2
+            and _stamped(run["started_at"])
+            and (
+                run["ended_at"] is None
+                if run["state"] == "live"
+                else run["state"] == "ended" and _stamped(run["ended_at"])
+            )
+        )
+
+    return isinstance(runs, list) and len(runs) <= 16 and all(accepted(run) for run in runs)
 
 
 def test_chat_session_ids_include_legacy_tasks_but_not_removed_bots(
@@ -651,3 +698,122 @@ def test_receipt_vocabulary_refuses_unrecognized_values(
     with pytest.raises(bots.BotError, match="invalid_input"):
         _receipt(service, attempt, bot, **{field: "unreviewed"})
     assert service.delivery(attempt.attempt_id) is None
+
+
+def _at(seconds: int) -> str:
+    return stamp(_NOW + timedelta(seconds=seconds))
+
+
+def test_rows_carry_each_bots_newest_card_runs_with_review_key_and_card_fix_count(
+    service: bots.BotService,
+) -> None:
+    bot = _bot(service)
+    other = _bot(service, workspace_id=bot["workspace_id"])
+    member, task = _owned_chat(service, bot), _owned_chat(service, bot)
+    thread_id = _group_member(service, bot, member)
+    key = "e" * 64
+    with service.store._connection(write=True) as connection:
+        card_runs.bind_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=member,
+            ref="kanban/a.md",
+            kind="thread",
+            thread_id=thread_id,
+            now=_at(0),
+        )
+        card_runs.bind_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=task,
+            ref="kanban/b.md",
+            kind="task",
+            thread_id=None,
+            now=_at(1),
+        )
+        check, _ = card_claims.claim_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=_id(),
+            ref="kanban/c.md",
+            kind="check",
+            review_key=key,
+            now=_at(2),
+        )
+        assert card_runs.set_live(connection, check, False, _at(3))
+        # Another Bot's send-back on the same card counts in this Bot's row, not its listing.
+        card_claims.claim_run(
+            connection,
+            bot_id=other["bot_id"],
+            session_id=_id(),
+            ref="kanban/c.md",
+            kind="fix",
+            review_key=key,
+            now=_at(4),
+        )
+    rows = service.get(bot["bot_id"])["card_runs"]
+    assert rows == [
+        {
+            "ref": "kanban/c.md",
+            "kind": "check",
+            "review_key": key,
+            "fixes": 1,
+            "state": "ended",
+            "started_at": _at(2),
+            "ended_at": _at(3),
+        },
+        {
+            "ref": "kanban/b.md",
+            "kind": "task",
+            "review_key": None,
+            "fixes": 0,
+            "state": "live",
+            "started_at": _at(1),
+            "ended_at": None,
+        },
+        {
+            "ref": "kanban/a.md",
+            "kind": "thread",
+            "review_key": None,
+            "fixes": 0,
+            "state": "live",
+            "started_at": _at(0),
+            "ended_at": None,
+        },
+    ]
+    listed = {row["bot_id"]: row["card_runs"] for row in service.list()}
+    assert listed[bot["bot_id"]] == rows
+    assert [(run["kind"], run["fixes"]) for run in listed[other["bot_id"]]] == [("fix", 1)]
+    assert all(client_accepts(runs) for runs in listed.values())
+    assert service.get(_bot(service)["bot_id"])["card_runs"] == []
+
+
+def test_remove_and_reset_delete_only_the_removed_bots_card_runs(
+    service: bots.BotService,
+) -> None:
+    workspace_id = _vault(service)
+    first = _bot(service, workspace_id=workspace_id)
+    second = _bot(service, workspace_id=workspace_id)
+    elsewhere = _bot(service)
+    bound = [(bot, _owned_chat(service, bot)) for bot in (first, second, elsewhere)]
+    with service.store._connection(write=True) as connection:
+        for index, (bot, session_id) in enumerate(bound):
+            card_runs.bind_run(
+                connection,
+                bot_id=bot["bot_id"],
+                session_id=session_id,
+                ref=f"kanban/{index}.md",
+                kind="task",
+                thread_id=None,
+                now=_STAMP,
+            )
+
+    def owners() -> set[str]:
+        with service.store._connection() as connection:
+            return {row[0] for row in connection.execute("SELECT bot_id FROM card_runs")}
+
+    service.remove(first["bot_id"], 1)
+    assert owners() == {second["bot_id"], elsewhere["bot_id"]}
+    service.reset(workspace_id)
+    assert owners() == {elsewhere["bot_id"]}
+    assert service.get(elsewhere["bot_id"])["card_runs"][0]["ref"] == "kanban/2.md"

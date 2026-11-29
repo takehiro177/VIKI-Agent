@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type BotRow, BotsApiError, createBotsApi } from "./botsApi";
+import { type BotCardRun, type BotRow, BotsApiError, createBotsApi } from "./botsApi";
 
 const BOT = "00000000-0000-4000-8000-000000000001";
 const PROFILE = "00000000-0000-4000-8000-000000000002";
@@ -624,5 +624,172 @@ describe("Bots API", () => {
         ).setCodeFolder?.(BOT, 1, FOLDER),
       ).rejects.toMatchObject({ status, code });
     });
+  });
+
+  describe("card runs", () => {
+    const liveThread: BotCardRun = {
+      ref: "kanban/example-card.md",
+      kind: "thread",
+      review_key: null,
+      fixes: 0,
+      state: "live",
+      started_at: STAMP,
+      ended_at: null,
+    };
+    const endedCheck: BotCardRun = {
+      ref: "kanban/example-card.md",
+      kind: "check",
+      review_key: "a".repeat(64),
+      fixes: 1,
+      state: "ended",
+      started_at: STAMP,
+      ended_at: STAMP,
+    };
+
+    it("accepts absent or populated card_runs and keeps the row untouched", async () => {
+      const api = (row: unknown) =>
+        createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row))));
+      for (const row of [
+        bot,
+        { ...bot, card_runs: [] },
+        { ...bot, card_runs: [liveThread, { ...endedCheck, fixes: 2 }] },
+      ])
+        expect(await api(row).list()).toEqual(listing(row));
+    });
+
+    it("accepts a 200-code-point 4-byte ref and rejects one code point over", async () => {
+      const emoji = "\u{1f4dd}";
+      const atCap = { ...liveThread, ref: `kanban/${emoji.repeat(190)}.md` };
+      expect([...atCap.ref].length).toBe(200);
+      const overCap = { ...liveThread, ref: `kanban/${emoji.repeat(191)}.md` };
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(ok(listing({ ...bot, card_runs: [atCap] })));
+      const api = createBotsApi("secret", fetcher);
+      expect(await api.list()).toEqual(listing({ ...bot, card_runs: [atCap] }));
+      fetcher.mockResolvedValue(ok(listing({ ...bot, card_runs: [overCap] })));
+      await expect(api.list()).rejects.toMatchObject({ code: "invalid_response" });
+    });
+
+    it.each([
+      { ...bot, card_runs: Array(17).fill(liveThread) },
+      { ...bot, card_runs: [{ ...liveThread, extra: true }] },
+      { ...bot, card_runs: [{ ...liveThread, ref: "not-kanban/example.md" }] },
+      { ...bot, card_runs: [{ ...liveThread, ref: "kanban/\ud800.md" }] },
+      { ...bot, card_runs: [{ ...liveThread, kind: "routine", review_key: "a".repeat(64) }] },
+      { ...bot, card_runs: [{ ...endedCheck, review_key: null }] },
+      { ...bot, card_runs: [{ ...endedCheck, review_key: "A".repeat(64) }] },
+      { ...bot, card_runs: [{ ...endedCheck, review_key: "a".repeat(63) }] },
+      { ...bot, card_runs: [{ ...endedCheck, review_key: `${"a".repeat(63)}g` }] },
+      { ...bot, card_runs: [{ ...liveThread, fixes: -1 }] },
+      { ...bot, card_runs: [{ ...liveThread, fixes: 3 }] },
+      { ...bot, card_runs: [{ ...liveThread, fixes: 1.5 }] },
+      { ...bot, card_runs: [{ ...liveThread, kind: "unknown" }] },
+      { ...bot, card_runs: [{ ...liveThread, state: "paused" }] },
+      { ...bot, card_runs: [{ ...liveThread, state: "ended", ended_at: null }] },
+      { ...bot, card_runs: [{ ...endedCheck, state: "live" }] },
+      { ...bot, card_runs: [{ ...endedCheck, ended_at: "not-a-stamp" }] },
+      { ...bot, card_runs: [{ ...liveThread, started_at: "not-a-stamp" }] },
+    ])("rejects malformed card_runs %#", async (row) => {
+      await expect(
+        createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row)))).list(),
+      ).rejects.toMatchObject({ code: "invalid_response" });
+    });
+  });
+
+  describe("cardRun", () => {
+    const RUN = "00000000-0000-4000-8000-000000000007";
+    const THREAD = "00000000-0000-4000-8000-000000000008";
+    const KEY = "b".repeat(64);
+    const threadBody = {
+      session_id: SESSION,
+      ref: "kanban/example-card.md",
+      kind: "thread" as const,
+      thread_id: THREAD,
+      review_key: null,
+    };
+
+    it("posts the exact body and parses the run id", async () => {
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(ok({ run_id: RUN, replayed: false }, 201));
+      const api = createBotsApi("secret", fetcher);
+      expect(await api.cardRun?.(BOT, threadBody)).toEqual({ run_id: RUN, replayed: false });
+      expect(fetcher.mock.calls[0]?.[0]).toBe(`/api/v2/bots/${BOT}/card-run`);
+      expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual(threadBody);
+      expect(fetcher.mock.calls[0]?.[1]?.headers).toEqual({
+        authorization: "Bearer secret",
+        "content-type": "application/json",
+      });
+    });
+
+    it("accepts a check body with a review key and reports a replay", async () => {
+      const checkBody = { ...threadBody, kind: "check" as const, thread_id: null, review_key: KEY };
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(ok({ run_id: RUN, replayed: true }));
+      expect(await createBotsApi("secret", fetcher).cardRun?.(BOT, checkBody)).toEqual({
+        run_id: RUN,
+        replayed: true,
+      });
+    });
+
+    it("rejects invalid input before fetch", async () => {
+      const fetcher = vi.fn<typeof fetch>();
+      const api = createBotsApi("secret", fetcher);
+      for (const run of [
+        () => api.cardRun?.("../bad", threadBody),
+        () => api.cardRun?.(BOT, { ...threadBody, session_id: "bad" }),
+        () => api.cardRun?.(BOT, { ...threadBody, ref: "not-kanban/x.md" }),
+        () => api.cardRun?.(BOT, { ...threadBody, ref: `kanban/${"a".repeat(195)}.md` }),
+        () => api.cardRun?.(BOT, { ...threadBody, kind: "routine" as unknown as "thread" }),
+        () => api.cardRun?.(BOT, { ...threadBody, thread_id: "bad" }),
+        () => api.cardRun?.(BOT, { ...threadBody, review_key: KEY }),
+        () => api.cardRun?.(BOT, { ...threadBody, kind: "check" as const, review_key: null }),
+        () =>
+          api.cardRun?.(BOT, {
+            ...threadBody,
+            kind: "check" as const,
+            review_key: KEY.toUpperCase(),
+          }),
+      ])
+        await expect(run()).rejects.toMatchObject({ code: "invalid_input" });
+      expect(fetcher).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { run_id: RUN, replayed: false, extra: true },
+      { run_id: "not-a-uuid", replayed: false },
+      { run_id: RUN, replayed: "false" },
+      { run_id: RUN },
+    ])("rejects a malformed card-run response %#", async (response) => {
+      await expect(
+        createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(response))).cardRun?.(
+          BOT,
+          threadBody,
+        ),
+      ).rejects.toMatchObject({ code: "invalid_response" });
+    });
+
+    it("rejects an unexpected success status", async () => {
+      await expect(
+        createBotsApi(
+          "secret",
+          vi.fn<typeof fetch>().mockResolvedValue(ok({ run_id: RUN, replayed: false }, 202)),
+        ).cardRun?.(BOT, threadBody),
+      ).rejects.toMatchObject({ code: "invalid_response" });
+    });
+
+    it.each(["main_chat", "card_held", "checked", "capped"])(
+      "keeps the fixed refusal %s",
+      async (code) => {
+        await expect(
+          createBotsApi(
+            "secret",
+            vi
+              .fn<typeof fetch>()
+              .mockResolvedValue(ok({ error: { code, message: "private" } }, 409)),
+          ).cardRun?.(BOT, threadBody),
+        ).rejects.toMatchObject({ status: 409, code });
+      },
+    );
   });
 });

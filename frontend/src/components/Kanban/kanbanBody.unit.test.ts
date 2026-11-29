@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   answerCard,
+  answerWakes,
   type CardAnswer,
   cardDate,
+  newestHandoff,
   parseCardBody,
   parseDone,
   parseVerdict,
@@ -473,6 +475,40 @@ Ready to merge PR #42?
 Verdict: PASS
 `;
 
+  // A stopped card (the plan's design): a task run ended while status was still "working".
+  const WORKING = `---
+type: card
+status: working
+created: 2026-11-10
+modified: 2026-11-17
+up: "[[kanban-needs-you]]"
+tags: [owner/engineer]
+author: viki
+---
+
+# Ship the beta behind a flag
+
+## Summary
+What: Decide whether the beta ships today.
+Now: Engineer was writing tests.
+
+## Needs you
+Do we ship the beta now?
+- A. Ship it (recommended): goes live today
+- B. Wait: one more review cycle
+
+## Done when
+- [x] Tests green
+- [ ] Owner decides
+
+## Handoff
+<!-- Newest first, about 200 characters each time a seat stops: YYYY-MM-DD · seat · status · notes touched · next step · blockers. -->
+- 2026-11-17 · engineer · working · this card · writing tests · none
+
+## Check
+Verdict: PASS
+`;
+
   function golden(source: string, answer: CardAnswer, seat: string | null, expected: string) {
     expect(answerCard(source, answer, "2026-11-18", seat)).toBe(expected);
     expect(answerCard(toCrlf(source), answer, "2026-11-18", seat)).toBe(toCrlf(expected));
@@ -633,6 +669,88 @@ Now: Checks are green.
 <!-- Newest first, about 200 characters each time a seat stops: YYYY-MM-DD · seat · status · notes touched · next step · blockers. -->
 - 2026-11-18 · owner · todo · this card · sent back on Kanban: Please add a test for the empty-input case.; engineer continues · none
 - 2026-11-16 · engineer · review · this card · ready for review · none
+
+## Check
+Verdict: PASS
+`,
+    );
+  });
+
+  it("review: status -> review, Needs you left exactly as written, fixed Handoff line, seat ignored", () => {
+    golden(
+      WORKING,
+      { kind: "review" },
+      "engineer",
+      `---
+type: card
+status: review
+created: 2026-11-10
+modified: 2026-11-18
+up: "[[kanban-needs-you]]"
+tags: [owner/engineer]
+author: viki
+---
+
+# Ship the beta behind a flag
+
+## Summary
+What: Decide whether the beta ships today.
+Now: Engineer was writing tests.
+
+## Needs you
+Do we ship the beta now?
+- A. Ship it (recommended): goes live today
+- B. Wait: one more review cycle
+
+## Done when
+- [x] Tests green
+- [ ] Owner decides
+
+## Handoff
+<!-- Newest first, about 200 characters each time a seat stops: YYYY-MM-DD · seat · status · notes touched · next step · blockers. -->
+- 2026-11-18 · owner · review · this card · moved to review as is on Kanban · none
+- 2026-11-17 · engineer · working · this card · writing tests · none
+
+## Check
+Verdict: PASS
+`,
+    );
+  });
+
+  it("cancel: status -> cancelled, Needs you left exactly as written, fixed Handoff line, no seat needed", () => {
+    golden(
+      WORKING,
+      { kind: "cancel" },
+      null,
+      `---
+type: card
+status: cancelled
+created: 2026-11-10
+modified: 2026-11-18
+up: "[[kanban-needs-you]]"
+tags: [owner/engineer]
+author: viki
+---
+
+# Ship the beta behind a flag
+
+## Summary
+What: Decide whether the beta ships today.
+Now: Engineer was writing tests.
+
+## Needs you
+Do we ship the beta now?
+- A. Ship it (recommended): goes live today
+- B. Wait: one more review cycle
+
+## Done when
+- [x] Tests green
+- [ ] Owner decides
+
+## Handoff
+<!-- Newest first, about 200 characters each time a seat stops: YYYY-MM-DD · seat · status · notes touched · next step · blockers. -->
+- 2026-11-18 · owner · cancelled · this card · cancelled on Kanban · none
+- 2026-11-17 · engineer · working · this card · writing tests · none
 
 ## Check
 Verdict: PASS
@@ -1010,5 +1128,77 @@ Ready?
     expect(result).toContain(
       "## Handoff\n- 2026-11-19 · owner · done · this card · approved on Kanban · none\n",
     );
+  });
+});
+
+describe("answerWakes", () => {
+  it("is true for decide, reply and send_back", () => {
+    const option = { letter: "A", label: "x", recommended: false, effect: null };
+    expect(answerWakes({ kind: "decide", option })).toBe(true);
+    expect(answerWakes({ kind: "reply", text: "x" })).toBe(true);
+    expect(answerWakes({ kind: "send_back", note: "x" })).toBe(true);
+  });
+
+  it("is false for approve, review and cancel", () => {
+    expect(answerWakes({ kind: "approve" })).toBe(false);
+    expect(answerWakes({ kind: "review" })).toBe(false);
+    expect(answerWakes({ kind: "cancel" })).toBe(false);
+  });
+});
+
+describe("newestHandoff", () => {
+  it("reads the line, seat and status of the Handoff section's first entry", () => {
+    expect(newestHandoff(FILLED_CARD)).toEqual({
+      line: "- 2026-11-17 · engineer · blocked · this card · waits on the owner · none",
+      seat: "engineer",
+      status: "blocked",
+    });
+  });
+
+  it("picks the first entry, not a later one", () => {
+    const card = `## Handoff
+- 2026-11-18 · owner · review · this card · newest · none
+- 2026-11-17 · engineer · blocked · this card · older · none
+`;
+    expect(newestHandoff(card)?.line).toBe(
+      "- 2026-11-18 · owner · review · this card · newest · none",
+    );
+  });
+
+  it("is null when the card has no Handoff section", () => {
+    expect(newestHandoff("## Summary\nWhat: x\n")).toBeNull();
+  });
+
+  it("is null when the section holds only a comment, no entry line yet", () => {
+    expect(newestHandoff(BLANK_CARD)).toBeNull();
+  });
+
+  it("is null when the first entry line is missing its seat or status field", () => {
+    expect(newestHandoff("## Handoff\n- 2026-11-18 · engineer\n")).toBeNull();
+    expect(newestHandoff("## Handoff\n- 2026-11-18\n")).toBeNull();
+  });
+
+  it("does not end the section early at a heading-looking line inside a fence (fence-aware)", () => {
+    // Without `findSection`'s fence-awareness, "# not a real heading" would end the section right
+    // there, and the real entry below the fence would fall outside it (null, not found).
+    const card = `## Handoff
+\`\`\`text
+# not a real heading
+still inside the fence, not an entry
+\`\`\`
+- 2026-11-18 · engineer · blocked · this card · real entry · none
+
+## Check
+Verdict: PASS
+`;
+    expect(newestHandoff(card)).toEqual({
+      line: "- 2026-11-18 · engineer · blocked · this card · real entry · none",
+      seat: "engineer",
+      status: "blocked",
+    });
+  });
+
+  it("parses the same whether the source is LF or BOM+CRLF", () => {
+    expect(newestHandoff(toCrlf(FILLED_CARD))).toEqual(newestHandoff(FILLED_CARD));
   });
 });

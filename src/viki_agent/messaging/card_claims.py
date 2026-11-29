@@ -1,0 +1,194 @@
+"""Claim check and send-back (fix) runs: the window-side Checker launcher's claim of a fresh
+session before it starts a check or fix task thread (section 4, `docs/work/bot-work-settle.md`).
+
+`claim_run` is `card_runs.bind_run`'s sibling for the two kinds `bind_run` refuses: a window
+claims a brand-new session id for the Checker Bot (a check) or the review seat's Bot (a fix)
+*before* that session's task thread exists, so the card's row is live the instant the launch is
+decided and a second launcher, window or reload sees it at once (`card_runs_live`). `MAX_FIXES`
+caps the number of send-backs one card ever gets, across every review key: the window client (P9)
+also refuses a Bot row whose `fixes` already reads at the cap, but that read can be stale, so the
+cap is enforced here too. `claim_run` runs inside the caller's `store._connection(write=True)`
+(storage.py: a fresh connection with `BEGIN IMMEDIATE`, committed on exit), which serializes the
+fix-row count and the insert against every other write on the store, so two claims racing each
+other cannot both beat the cap. The schema's two partial unique indexes
+(`persistence.bot_schemas.CARD_RUN_INDEXES`) are the backstop for a race this function's own
+pre-checks cannot see (a second process writing between this transaction's reads and its insert):
+a `sqlite3.IntegrityError` either index raises is mapped to the same `CardRunError` code the
+matching pre-check would have raised, never left to escape as a raw exception.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import uuid
+from typing import Literal
+
+from viki_agent.automation.kanban import card_key
+from viki_agent.messaging.card_runs import CardRunError, card_ref, prune
+from viki_agent.profiles.service import ProfileError
+from viki_agent.profiles.service import _id as profile_id
+
+# At most this many fix (send-back) rows on one card, across every review key (AC-16, AC-17). The
+# window client (P9) also rejects a Bot row whose `fixes` already reads at or above this; this is
+# the enforcement that holds under a race, inside the same write transaction as the insert.
+MAX_FIXES = 2
+
+_REVIEW_KEY = re.compile(r"[0-9a-f]{64}")
+
+# The exact `sqlite3.IntegrityError` text SQLite raises for each partial unique index on
+# `card_runs` (`persistence.bot_schemas.CARD_RUN_INDEXES`): the message names the index's columns,
+# never the index itself, so it is matched verbatim rather than parsed. Verified against the real
+# schema (step 45) rather than assumed.
+_LIVE_CONFLICT = "UNIQUE constraint failed: card_runs.workspace_id, card_runs.card_key"
+_REVIEW_CONFLICT = (
+    "UNIQUE constraint failed: card_runs.workspace_id, card_runs.card_key, "
+    "card_runs.kind, card_runs.review_key"
+)
+
+
+def _id(value: object) -> str:
+    """A 36-character canonical uuid, or `CardRunError("invalid_input")`."""
+    try:
+        return profile_id(value)
+    except ProfileError:
+        raise CardRunError("invalid_input") from None
+
+
+def _review_key(value: object) -> str:
+    """64 lowercase hex characters, or `CardRunError("invalid_input")`."""
+    if not isinstance(value, str) or _REVIEW_KEY.fullmatch(value) is None:
+        raise CardRunError("invalid_input")
+    return value
+
+
+def _live_holder(connection: sqlite3.Connection, workspace_id: str, key: str) -> sqlite3.Row | None:
+    return connection.execute(
+        "SELECT run_id FROM card_runs WHERE workspace_id=? AND card_key=? AND state='live'",
+        (workspace_id, key),
+    ).fetchone()
+
+
+def _review_row(
+    connection: sqlite3.Connection, workspace_id: str, key: str, kind: str, review_key: str
+) -> sqlite3.Row | None:
+    return connection.execute(
+        "SELECT run_id,state FROM card_runs "
+        "WHERE workspace_id=? AND card_key=? AND kind=? AND review_key=?",
+        (workspace_id, key, kind, review_key),
+    ).fetchone()
+
+
+def claim_run(
+    connection: sqlite3.Connection,
+    *,
+    bot_id: str,
+    session_id: str,
+    ref: object,
+    kind: Literal["check", "fix"],
+    review_key: object,
+    now: str,
+) -> tuple[str, bool]:
+    """Claim a fresh session id for a check or a fix run against the card at `ref`, before that
+    session's task thread starts: the run id, and whether this call replayed an already-claimed
+    session. Raises `CardRunError`: `invalid_input` (bad shape; a bad `ref` or `review_key`; a
+    `session_id` that `session_profile_bindings` already binds to a real session; a `card_runs`
+    row already holds `session_id` for a different card, kind or review key; for a fix, no
+    *ended* check row holds `review_key` yet on this card), `not_found` (no such Bot), `main_chat`
+    (`session_id` is some Bot's reserved main-chat id, this claim's Bot or any other's - a main
+    chat's id exists in `bots.chat_session_id` from that Bot's creation, before
+    `session_profile_bindings` ever gets a row for it, so the fresh-session check alone would miss
+    one that has never been prepared), `card_held` (another live run already holds the card),
+    `checked` (a check or fix already holds this exact review key on this card), `capped`
+    (`MAX_FIXES` fix rows already sit on the card). A replay - the same session, card, kind and
+    review key as an existing row - returns that row's id, whatever its state; a session is never
+    inserted twice (`card_runs.session_id` is globally unique).
+
+    There is no separate `workspace_id` parameter: the Bot's own workspace is the card's. Passing
+    a Bot of the wrong vault does not cross into another vault's card; it only ever computes a
+    `card_key` scoped to its own (wrong) vault, so it either finds nothing there or collides with
+    that vault's own unrelated run, never the caller's intended card.
+    """
+    connection.row_factory = sqlite3.Row
+    if kind not in ("check", "fix"):
+        raise CardRunError("invalid_input")
+    ref = card_ref(ref)
+    review_key = _review_key(review_key)
+    bot_id = _id(bot_id)
+
+    bot = connection.execute("SELECT workspace_id FROM bots WHERE bot_id=?", (bot_id,)).fetchone()
+    if bot is None:
+        raise CardRunError("not_found")
+    workspace_id = bot["workspace_id"]
+    key = card_key(workspace_id, ref)
+
+    session_id = _id(session_id)
+    if connection.execute("SELECT 1 FROM bots WHERE chat_session_id=?", (session_id,)).fetchone():
+        raise CardRunError("main_chat")
+    if connection.execute(
+        "SELECT 1 FROM session_profile_bindings WHERE session_id=?", (session_id,)
+    ).fetchone():
+        raise CardRunError("invalid_input")
+
+    existing = connection.execute(
+        "SELECT run_id,card_key,kind,review_key FROM card_runs WHERE session_id=?", (session_id,)
+    ).fetchone()
+    if existing is not None:
+        if (
+            existing["card_key"] == key
+            and existing["kind"] == kind
+            and existing["review_key"] == review_key
+        ):
+            return existing["run_id"], True
+        raise CardRunError("invalid_input")
+
+    if _live_holder(connection, workspace_id, key) is not None:
+        raise CardRunError("card_held")
+
+    if kind == "check":
+        if _review_row(connection, workspace_id, key, "check", review_key) is not None:
+            raise CardRunError("checked")
+    else:
+        check_row = _review_row(connection, workspace_id, key, "check", review_key)
+        if check_row is None or check_row["state"] != "ended":
+            raise CardRunError("invalid_input")
+        if _review_row(connection, workspace_id, key, "fix", review_key) is not None:
+            raise CardRunError("checked")
+        # A-9 (R2-3): name the workspace and the partial index's own condition, so this searches
+        # the covering index `card_runs_review` instead of scanning the whole table.
+        (fixes,) = connection.execute(
+            "SELECT count(*) FROM card_runs WHERE workspace_id=? AND card_key=? AND kind='fix' "
+            "AND review_key IS NOT NULL",
+            (workspace_id, key),
+        ).fetchone()
+        if fixes >= MAX_FIXES:
+            raise CardRunError("capped")
+
+    run_id = str(uuid.uuid4())
+    try:
+        connection.execute(
+            "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                run_id,
+                workspace_id,
+                bot_id,
+                session_id,
+                None,
+                key,
+                ref,
+                kind,
+                review_key,
+                "live",
+                now,
+                None,
+            ),
+        )
+    except sqlite3.IntegrityError as error:
+        message = str(error)
+        if message == _REVIEW_CONFLICT:
+            raise CardRunError("checked") from None
+        if message == _LIVE_CONFLICT:
+            raise CardRunError("card_held") from None
+        raise
+    prune(connection, workspace_id)
+    return run_id, False

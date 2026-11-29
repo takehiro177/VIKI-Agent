@@ -74,6 +74,15 @@ export interface BotCodeFolder {
   workspace_id: string;
   name: string;
 }
+export interface BotCardRun {
+  ref: string;
+  kind: "thread" | "task" | "routine" | "check" | "fix";
+  review_key: string | null;
+  fixes: number;
+  state: "live" | "ended";
+  started_at: string;
+  ended_at: string | null;
+}
 export interface BotRow {
   bot_id: string;
   profile_id: string;
@@ -94,6 +103,8 @@ export interface BotRow {
   latest_delivery: BotDeliveryReceipt | null;
   /** Absent from an older server's rows, null when no folder is granted. */
   code_folder?: BotCodeFolder | null;
+  /** Absent from an older server's rows; this Bot's newest run per card, at most 16. */
+  card_runs?: BotCardRun[];
 }
 export interface BotSchedulerStatus {
   state: "running" | "stopped" | "unavailable";
@@ -172,7 +183,11 @@ export type BotsErrorCode =
   | "code_folder_not_repository"
   | "code_folder_no_commits"
   | "code_folder_git_unavailable"
-  | "git_settings_changed";
+  | "git_settings_changed"
+  | "main_chat"
+  | "card_held"
+  | "checked"
+  | "capped";
 export class BotsApiError extends Error {
   constructor(
     readonly status: number,
@@ -215,6 +230,17 @@ export interface BotsApi {
     workspaceId: string | null,
     signal?: AbortSignal,
   ): Promise<BotChanged>;
+  cardRun?(
+    botId: string,
+    body: {
+      session_id: string;
+      ref: string;
+      kind: "thread" | "task" | "check" | "fix";
+      thread_id: string | null;
+      review_key: string | null;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ run_id: string; replayed: boolean }>;
   remove(botId: string, expectedStateRevision: number, signal?: AbortSignal): Promise<BotRemoved>;
   reset(workspaceId: string, signal?: AbortSignal): Promise<BotsReset>;
 }
@@ -222,6 +248,7 @@ export interface BotsApi {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const CODE = /^[a-z][a-z0-9_.:-]{0,127}$/;
+const REVIEW_KEY = /^[0-9a-f]{64}$/;
 const ENCODER = new TextEncoder();
 const RESPONSE_MAX = 256 << 10;
 const LIST_MAX = 2 << 20;
@@ -277,6 +304,8 @@ const DELIVERY_REASONS: readonly BotDeliveryReason[] = [
   "unsupported_outcome",
   "capacity",
 ];
+const CARD_RUN_KINDS: readonly string[] = ["thread", "task", "routine", "check", "fix"];
+const CARD_BIND_KINDS: readonly string[] = ["thread", "task", "check", "fix"];
 const ERRORS = new Set<BotsErrorCode>([
   "invalid_input",
   "not_found",
@@ -315,6 +344,10 @@ const ERRORS = new Set<BotsErrorCode>([
   "code_folder_no_commits",
   "code_folder_git_unavailable",
   "git_settings_changed",
+  "main_chat",
+  "card_held",
+  "checked",
+  "capped",
 ]);
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -404,6 +437,36 @@ function codeFolder(value: unknown): boolean {
       value.name.length <= 256)
   );
 }
+function kanbanRef(value: unknown): value is string {
+  if (typeof value !== "string" || !value.isWellFormed() || !value.startsWith("kanban/"))
+    return false;
+  return [...value].length <= 200;
+}
+function reviewKey(value: unknown, kind: unknown): boolean {
+  if (kind === "check" || kind === "fix")
+    return typeof value === "string" && REVIEW_KEY.test(value);
+  return value === null;
+}
+function cardRunEntry(value: unknown): value is BotCardRun {
+  if (
+    !exact(value, ["ref", "kind", "review_key", "fixes", "state", "started_at", "ended_at"]) ||
+    !kanbanRef(value.ref) ||
+    !member(value.kind, CARD_RUN_KINDS) ||
+    !reviewKey(value.review_key, value.kind) ||
+    !Number.isInteger(value.fixes) ||
+    (value.fixes as number) < 0 ||
+    (value.fixes as number) > 2 ||
+    !member(value.state, ["live", "ended"]) ||
+    !stamp(value.started_at)
+  )
+    return false;
+  return value.ended_at === null
+    ? value.state === "live"
+    : value.state === "ended" && stamp(value.ended_at);
+}
+function cardRuns(value: unknown): value is BotCardRun[] {
+  return Array.isArray(value) && value.length <= 16 && value.every(cardRunEntry);
+}
 function row(value: unknown): value is BotRow {
   if (
     !exact(value, [
@@ -422,10 +485,13 @@ function row(value: unknown): value is BotRow {
       "latest_delivery",
       // Additive: rows from before the grant carry no key at all.
       ...(object(value) && "code_folder" in value ? ["code_folder"] : []),
+      // Additive: rows from before this slice carry no card_runs key at all.
+      ...(object(value) && "card_runs" in value ? ["card_runs"] : []),
     ])
   )
     return false;
   if ("code_folder" in value && !codeFolder(value.code_folder)) return false;
+  if ("card_runs" in value && !cardRuns(value.card_runs)) return false;
   if (
     ![value.bot_id, value.profile_id, value.workspace_id, value.chat_session_id].every(uuid) ||
     !revision(value.state_revision) ||
@@ -784,6 +850,37 @@ export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): B
       )
         return invalid("invalid_response");
       return result;
+    },
+    async cardRun(botId, body, signal) {
+      if (
+        !uuid(botId) ||
+        !uuid(body.session_id) ||
+        !kanbanRef(body.ref) ||
+        !member(body.kind, CARD_BIND_KINDS) ||
+        (body.thread_id !== null && !uuid(body.thread_id)) ||
+        !reviewKey(body.review_key, body.kind)
+      )
+        return invalid("invalid_input");
+      const { body: parsed, status } = await request(
+        `${base}/${botId}/card-run`,
+        "POST",
+        {
+          session_id: body.session_id,
+          ref: body.ref,
+          kind: body.kind,
+          thread_id: body.thread_id,
+          review_key: body.review_key,
+        },
+        signal,
+      );
+      if (
+        (status !== 200 && status !== 201) ||
+        !exact(parsed, ["run_id", "replayed"]) ||
+        !uuid(parsed.run_id) ||
+        typeof parsed.replayed !== "boolean"
+      )
+        return invalid("invalid_response");
+      return { run_id: parsed.run_id, replayed: parsed.replayed };
     },
     async remove(botId, expectedStateRevision, signal) {
       mutation(botId, expectedStateRevision);

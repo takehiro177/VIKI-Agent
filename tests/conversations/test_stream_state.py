@@ -16,6 +16,7 @@ from viki_agent.conversations import stream_state
 from viki_agent.conversations.stream_state import StreamState, encoded_size
 from viki_agent.drivers.base import Answer, PermissionAnswer
 from viki_agent.events import (
+    BackgroundChanged,
     Error,
     PermissionRequested,
     RequestAnswered,
@@ -255,6 +256,43 @@ def test_snapshot_is_independent_and_retains_state_after_turn_eviction(
     assert snapshot["state"]["compacting"] is True
     snapshot["events"][0]["data"]["text"] = "mutated"
     assert state.snapshot()["events"][0]["data"]["text"] == "new"
+
+
+def test_the_background_count_is_session_state_kept_by_a_start_and_reset_by_a_close() -> None:
+    state = StreamState()
+    assert state.snapshot()["state"]["background"] == 0
+    _append(state, UserMessage(text="synthetic"), 1)
+    _append(state, BackgroundChanged(agents=2), 2)
+    _append(state, BackgroundChanged(agents=1), 3)
+    snapshot = state.snapshot()
+    assert snapshot["state"]["background"] == 1
+    assert [item["type"] for item in snapshot["events"]] == ["user.message"]  # no turn record
+    _append(state, SessionClosed(reason="requested"), 4)
+    assert state.snapshot()["state"]["background"] == 0
+    _append(state, BackgroundChanged(agents=1), 5)
+    _append(
+        state,
+        SessionStarted(
+            model="synthetic",
+            mode="auto",
+            effort="low",
+            commands=[],
+            agents=[],
+            models=[],
+            cli_version="synthetic",
+        ),
+        6,
+    )
+    # A model switch announces the same process again; the session sends the 0 itself when it
+    # drops a process, so a start leaves the count as it is.
+    assert state.snapshot()["state"]["background"] == 1
+    assert [event["type"] for event in state.events_after(1)] == [
+        "background.changed",
+        "background.changed",
+        "session.closed",
+        "background.changed",
+        "session.started",
+    ]
 
 
 def test_repeated_terminal_events_cannot_exhaust_protected_projection_records(

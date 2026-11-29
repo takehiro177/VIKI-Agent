@@ -40,6 +40,8 @@ _STATUS = {
         ("conflict", "command_conflict", "busy", "session_exists", "workspace_restart_required"),
         409,
     ),
+    # The `card-run` action's refusals (`messaging.card_runs.CardRunError`).
+    **dict.fromkeys(("main_chat", "card_held", "checked", "capped"), 409),
     **dict.fromkeys(
         (
             "profile_missing",
@@ -196,9 +198,12 @@ def bot_routes(
     revoke: Callable[[str], None],
     wake: Callable[[], None],
     copies_released: Callable[[], None] | None = None,
+    card_run: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
 ) -> list[Route]:
     """`copies_released` runs on the loop after a committed Bot or Bot-thread deletion, so
-    the copies it released can be cleaned up outside the transaction."""
+    the copies it released can be cleaned up outside the transaction. `card_run` serves the
+    `card-run` action: it binds a chat of the Bot to a Kanban card, or claims a check or fix
+    run on one, and answers `{"run_id", "replayed"}`; without it the action is not found."""
     capacity = anyio.CapacityLimiter(MAX_REQUESTS)
     threads = BotThreadService(service.store, service.workspaces)
 
@@ -306,6 +311,12 @@ def bot_routes(
                     )
                 )
                 return _response({"bot": decorate(bot)}, budget=MAX_RESPONSE)
+            if action == "card-run":
+                raw = _keys(value, {"session_id", "ref", "kind", "thread_id", "review_key"})
+                if card_run is None:
+                    raise BotError("not_found")
+                result = await card_run(bot_id, raw)
+                return _response(result, 200 if result["replayed"] else 201, budget=MAX_RESPONSE)
             if action not in {"chat", "new-chat"}:
                 raise BotError("not_found")
             raw = _keys(value, {"expected_state_revision"})

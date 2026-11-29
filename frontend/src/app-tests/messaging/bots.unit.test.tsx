@@ -22,7 +22,12 @@ import {
 } from "../../clients/conversations/durableApi";
 import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
 import { createFakeDecisionLoopApi } from "../../clients/decisionLoop/fake";
-import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
+import {
+  type BotCardRun,
+  type BotRow,
+  type BotsApi,
+  BotsApiError,
+} from "../../clients/messaging/botsApi";
 import type { SavedBotThread } from "../../clients/messaging/botThreadGroups";
 import type { BotUsageApi, UsageSummary } from "../../clients/messaging/botUsageApi";
 import type {
@@ -49,7 +54,11 @@ import {
 } from "../../components/Bots/botHues";
 import { READINESS_TEXT } from "../../components/Bots/teamReadiness";
 import { SEND_ARM_MS } from "../../components/Kanban/KanbanNeedsYou";
-import { wakeThreadMessage } from "../../components/Kanban/kanbanMessage";
+import {
+  checkThreadMessage,
+  resumeThreadMessage,
+  wakeThreadMessage,
+} from "../../components/Kanban/kanbanMessage";
 import { UNDO_MS } from "../../components/Kanban/useCardAnswer";
 import { t, tf } from "../../i18n/t";
 import { startTaskThreads } from "../../state/botTasks";
@@ -2735,6 +2744,354 @@ test("a wake that runs after a workspace switch starts no thread for the Bot lef
   expect(app.bots.chat).not.toHaveBeenCalled();
   expect(app.launch.prepare).not.toHaveBeenCalled();
   expect([...durable.commands.values()]).toEqual([]);
+});
+
+const STOPPED_REF = "kanban/stopped.md";
+const STOPPED_READ_SHA = "3".repeat(64);
+const STOPPED_MODIFIED_S = Math.floor(Date.parse("2026-11-09T00:00:00.000Z") / 1000);
+const STOPPED_CARD_SOURCE = `---
+type: card
+status: working
+created: 2026-11-01
+modified: 2026-11-09
+---
+
+## Summary
+What: Ship the thing.
+Now: In progress.
+`;
+
+/** A vault holding one working card (`STOPPED_REF`), tagged for the "research" seat, listed at
+ * `STOPPED_MODIFIED_S` so a run that ended at or after it (section 4's `runStopped`) reads
+ * stopped. Read-only: Resume never saves the card. */
+function stoppedKanbanVault(): VaultApi {
+  return {
+    entries: vi.fn().mockResolvedValue({
+      entries: [{ ref: STOPPED_REF, title: "Stopped", modified: STOPPED_MODIFIED_S }],
+      partial: false,
+      partial_reasons: [],
+      omitted: 0,
+    }),
+    metadata: vi.fn().mockImplementation(async (_id, refs: string[]) => ({
+      items: refs.map((ref) => ({
+        ref,
+        state: "ready",
+        reason: null,
+        read_bytes: 1,
+        display_metadata: {
+          state: "ready",
+          frontmatter_state: "ready",
+          heading_state: "absent",
+          display_title: "Stopped",
+          title_source: "title",
+          tags: ["owner/research"],
+          type: "card",
+          status: "working",
+        },
+      })),
+      partial: false,
+      partial_reasons: [],
+      read_bytes: refs.length,
+      omitted: 0,
+    })),
+    note: vi
+      .fn()
+      .mockResolvedValue({ note: { source: STOPPED_CARD_SOURCE, sha256: STOPPED_READ_SHA } }),
+    backlinks: vi.fn(() => new Promise<never>(() => {})),
+    history: vi.fn(() => new Promise<never>(() => {})),
+    bookmarks: vi.fn().mockResolvedValue({ bookmarks: [] }),
+  } as unknown as VaultApi;
+}
+
+// P13: Resume (section 4) is a fresh task thread of a stopped run's own Bot, bound to the card
+// through the same card-run action a busy wake's task thread binds with.
+test("Resume binds a stopped card's new task thread to it, naming the run's own Bot", async () => {
+  const durable = fakeDurable();
+  const cardRun = vi
+    .fn()
+    .mockResolvedValue({ run_id: "33333333-3333-4333-8333-333333333333", replayed: false });
+  const app = setup(
+    {
+      vaultApi: stoppedKanbanVault(),
+      shell: writableKanbanShell(true, { "bots.max_tasks": 5 }),
+      durable,
+    },
+    (bots) => {
+      bots.list = researchBotsList({
+        card_runs: [
+          {
+            ref: STOPPED_REF,
+            kind: "task",
+            review_key: null,
+            fixes: 0,
+            state: "ended",
+            started_at: "2026-11-08T23:00:00.000Z",
+            ended_at: "2026-11-09T00:05:00.000Z",
+          } satisfies BotCardRun,
+        ],
+      });
+      bots.cardRun = cardRun;
+    },
+  );
+  launchableThreads(app);
+  await settled();
+  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Kanban" })));
+  await settled();
+  expect(
+    await screen.findByText(tf("kanban.needs.stopped_question", { bot: "Research" })),
+  ).toBeTruthy();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: /Resume/ })));
+  await settled();
+  const [command] = [...durable.commands.values()];
+  expect(command?.text).toBe(resumeThreadMessage(STOPPED_REF));
+  expect(cardRun).toHaveBeenCalledExactlyOnceWith(BOT, {
+    session_id: command?.session_id,
+    ref: STOPPED_REF,
+    kind: "task",
+    thread_id: null,
+    review_key: null,
+  });
+  expect(
+    await screen.findByText(tf("kanban.notice.resumed", { bot: "Research", title: "Stopped" })),
+  ).toBeTruthy();
+});
+
+const CHECK_REF = "kanban/check-me.md";
+const CHECK_LINE = "- 2026-11-20 · research · review · this card · ready for review · none";
+const CHECK_MODIFIED_S = Math.floor(Date.parse("2026-11-20T10:00:00.000Z") / 1000);
+const CHECK_CARD_SOURCE = `---
+type: card
+status: review
+created: 2026-11-19
+modified: 2026-11-20
+---
+
+## Summary
+What: Ship the thing.
+
+## Handoff
+${CHECK_LINE}
+`;
+const CHECKER_BOT = "00000000-0000-4000-8000-0000000000c1";
+const CHECKER_SESSION = "00000000-0000-4000-8000-0000000000c2";
+const CHECKER_PROFILE = "00000000-0000-4000-8000-0000000000c3";
+
+/** A vault holding one review card (`CHECK_REF`, research seat) whose newest Handoff line is that
+ * seat's review, listed at `CHECK_MODIFIED_S`. Read-only: the launcher never writes a card. */
+function reviewKanbanVault(): VaultApi {
+  // The review key is a SHA-256 through crypto.subtle.digest: settled as a microtask here, as in
+  // `decideKanbanVault`.
+  vi.spyOn(crypto.subtle, "digest").mockImplementation(
+    async (_algorithm, data) =>
+      Uint8Array.from(
+        createHash("sha256")
+          .update(ArrayBuffer.isView(data) ? data : new Uint8Array(data))
+          .digest(),
+      ).buffer,
+  );
+  return {
+    entries: vi.fn().mockResolvedValue({
+      entries: [{ ref: CHECK_REF, title: "Check me", modified: CHECK_MODIFIED_S }],
+      partial: false,
+      partial_reasons: [],
+      omitted: 0,
+    }),
+    metadata: vi.fn().mockImplementation(async (_id, refs: string[]) => ({
+      items: refs.map((ref) => ({
+        ref,
+        state: "ready",
+        reason: null,
+        read_bytes: 1,
+        display_metadata: {
+          state: "ready",
+          frontmatter_state: "ready",
+          heading_state: "absent",
+          display_title: "Check me",
+          title_source: "title",
+          tags: ["owner/research"],
+          type: "card",
+          status: "review",
+        },
+      })),
+      partial: false,
+      partial_reasons: [],
+      read_bytes: refs.length,
+      omitted: 0,
+    })),
+    note: vi
+      .fn()
+      .mockResolvedValue({ note: { source: CHECK_CARD_SOURCE, sha256: "4".repeat(64) } }),
+    backlinks: vi.fn(() => new Promise<never>(() => {})),
+    history: vi.fn(() => new Promise<never>(() => {})),
+    bookmarks: vi.fn().mockResolvedValue({ bookmarks: [] }),
+  } as unknown as VaultApi;
+}
+
+/** The research seat's Bot (the file's `bot`, renamed) and a Bot named for the Checker seat. */
+function checkerTeamList() {
+  return vi.fn().mockResolvedValue({
+    bots: [
+      { ...bot, profile: { ...bot.profile, identity: { ...document.identity, name: "Research" } } },
+      {
+        ...bot,
+        bot_id: CHECKER_BOT,
+        profile_id: CHECKER_PROFILE,
+        chat_session_id: CHECKER_SESSION,
+        profile: { ...bot.profile, identity: { ...document.identity, name: "Checker" } },
+      },
+    ],
+    scheduler: { state: "running", attended: true, paused: false },
+  });
+}
+
+/** A task thread's prepare answering launchable for whatever profile and session it was asked for. */
+function launchableForAnyProfile(app: ReturnType<typeof setup>) {
+  app.launch.prepare = vi.fn(async (profileId, _command, sessionId) => ({
+    ...prepared,
+    profile_id: profileId,
+    session_id: sessionId,
+    draft: { ...prepared.draft, key: sessionId },
+  }));
+}
+
+/** App on a vault Kanban saves to, holding `reviewKanbanVault`'s card, with a Bot in the Checker
+ * seat and `cardRun` as its claim. */
+function checkerKanbanApp(cardRun: NonNullable<BotsApi["cardRun"]>) {
+  const vaultApi = reviewKanbanVault();
+  const durable = fakeDurable();
+  const app = setup(
+    { vaultApi, shell: writableKanbanShell(true, { "bots.max_tasks": 5 }), durable },
+    (bots) => {
+      bots.list = checkerTeamList();
+      bots.cardRun = cardRun;
+    },
+  );
+  launchableForAnyProfile(app);
+  return { app, vaultApi, durable };
+}
+
+/** A `kanban.changed` frame naming the active vault, so the launcher reads Kanban again. */
+function kanbanChanged(app: ReturnType<typeof setup>, seq: number) {
+  app.socket.receive({
+    v: 2,
+    type: "kanban.changed",
+    session_id: "",
+    generation: GENERATION,
+    request_id: "",
+    seq,
+    data: { workspace_id: FAKE_WORKSPACE_ID },
+  });
+}
+
+const CLAIMED = { run_id: "44444444-4444-4444-8444-444444444444", replayed: false };
+
+// P21: the window-side Checker launcher (section 4) claims the check before its task thread
+// starts, under the thread's own session id, and never selects or shows that thread.
+test("a Bot's review gets one claimed Checker task thread, unshown, and a second read claims none", async () => {
+  const cardRun = vi.fn().mockResolvedValue(CLAIMED);
+  const { app, vaultApi, durable } = checkerKanbanApp(cardRun);
+  await settled();
+  await waitFor(() => expect(durable.commands.size).toBe(1));
+  const [command] = [...durable.commands.values()];
+  expect(command?.text).toBe(checkThreadMessage(CHECK_REF));
+  expect(cardRun).toHaveBeenCalledExactlyOnceWith(
+    CHECKER_BOT,
+    {
+      session_id: command?.session_id,
+      ref: CHECK_REF,
+      kind: "check",
+      thread_id: null,
+      review_key: createHash("sha256").update(CHECK_LINE).digest("hex"),
+    },
+    expect.any(AbortSignal),
+  );
+  expect(sessionStorage.getItem("viki.selected")).not.toBe(command?.session_id);
+
+  kanbanChanged(app, 1);
+  await waitFor(() => expect(vaultApi.note).toHaveBeenCalledTimes(2));
+  await settled();
+  expect(cardRun).toHaveBeenCalledTimes(1);
+  expect(durable.commands.size).toBe(1);
+});
+
+// The claim gates the start (AC-16, section 3 G): a refusal starts nothing and is not asked
+// again in this window; `card_held` or a claim that got no answer is asked again on a later read.
+test("a refused claim starts no Checker thread and is not asked again", async () => {
+  const cardRun = vi.fn().mockRejectedValue(new BotsApiError(409, "checked"));
+  const { app, vaultApi, durable } = checkerKanbanApp(cardRun);
+  await settled();
+  await waitFor(() => expect(cardRun).toHaveBeenCalledTimes(1));
+  await settled();
+  expect(app.launch.prepare).not.toHaveBeenCalled();
+  expect(durable.commands.size).toBe(0);
+
+  kanbanChanged(app, 1);
+  await waitFor(() => expect(vaultApi.note).toHaveBeenCalledTimes(2));
+  await settled();
+  expect(cardRun).toHaveBeenCalledTimes(1);
+  expect(app.launch.prepare).not.toHaveBeenCalled();
+});
+
+/** The first claim fails with `error` and starts no thread; the next read claims again, and that
+ * claim's session is the thread that starts. */
+async function claimsAgainAfter(error: BotsApiError) {
+  const cardRun = vi.fn().mockRejectedValueOnce(error).mockResolvedValue(CLAIMED);
+  const { app, durable } = checkerKanbanApp(cardRun);
+  await settled();
+  await waitFor(() => expect(cardRun).toHaveBeenCalledTimes(1));
+  await settled();
+  expect(app.launch.prepare).not.toHaveBeenCalled();
+  expect(durable.commands.size).toBe(0);
+
+  kanbanChanged(app, 1);
+  await waitFor(() => expect(durable.commands.size).toBe(1));
+  const [command] = [...durable.commands.values()];
+  expect(command?.text).toBe(checkThreadMessage(CHECK_REF));
+  expect(cardRun).toHaveBeenCalledTimes(2);
+  expect(cardRun.mock.calls[1]?.[1]).toEqual(
+    expect.objectContaining({ session_id: command?.session_id, kind: "check" }),
+  );
+}
+
+test("a card_held claim starts no thread, and the next read claims again", async () => {
+  await claimsAgainAfter(new BotsApiError(409, "card_held"));
+});
+
+test("a claim lost to a network failure is asked again on the next read", async () => {
+  await claimsAgainAfter(new BotsApiError(0, "unavailable"));
+});
+
+test("with no Bot in the Checker seat, the launcher reads no Kanban and claims nothing", async () => {
+  const vaultApi = reviewKanbanVault();
+  const cardRun = vi.fn();
+  const app = setup(
+    { vaultApi, shell: writableKanbanShell(true, { "bots.max_tasks": 5 }) },
+    (bots) => {
+      bots.list = researchBotsList();
+      bots.cardRun = cardRun;
+    },
+  );
+  launchableForAnyProfile(app);
+  await settled();
+  await waitFor(() => expect(app.bots.list).toHaveBeenCalled());
+  await settled();
+  expect(vaultApi.entries).not.toHaveBeenCalled();
+  expect(cardRun).not.toHaveBeenCalled();
+});
+
+test("a vault Kanban doesn't save to gets no Checker run, even with a Bot in the Checker seat", async () => {
+  const vaultApi = reviewKanbanVault();
+  const cardRun = vi.fn();
+  const app = setup({ vaultApi, shell: protectedKanbanShell() }, (bots) => {
+    bots.list = checkerTeamList();
+    bots.cardRun = cardRun;
+  });
+  launchableForAnyProfile(app);
+  await settled();
+  await waitFor(() => expect(app.bots.list).toHaveBeenCalled());
+  await settled();
+  expect(vaultApi.entries).not.toHaveBeenCalled();
+  expect(cardRun).not.toHaveBeenCalled();
 });
 
 test("a store that is not ready cannot open or read Bots", async () => {

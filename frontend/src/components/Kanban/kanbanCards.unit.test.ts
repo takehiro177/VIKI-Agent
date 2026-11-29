@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { BotRow } from "../../clients/messaging/botsApi";
+import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
 import type { DisplayMetadata } from "../../state/noteMetadata";
 import type { VaultMetadataItem } from "../../state/vaultApi";
 import {
+  type CardRunView,
+  cardRuns,
   KANBAN_BODY_CAP,
+  type KanbanCard,
   type KanbanListing,
   kanbanAttention,
   kanbanBodyRefs,
@@ -11,10 +14,18 @@ import {
   kanbanListing,
   kanbanNeedsYou,
   kanbanReadRefs,
+  kanbanStopped,
+  runStopped,
   wakeTarget,
 } from "./kanbanCards";
 
-function bot(id: string, profileId: string, name: string | null, workspace = "w1"): BotRow {
+function bot(
+  id: string,
+  profileId: string,
+  name: string | null,
+  workspace = "w1",
+  runs?: BotCardRun[],
+): BotRow {
   return {
     bot_id: id,
     profile_id: profileId,
@@ -26,7 +37,27 @@ function bot(id: string, profileId: string, name: string | null, workspace = "w1
           identity: { name, purpose: "", avatar_asset_id: null, accent: "slate", shape: "rounded" },
         }
       : null,
+    ...(runs === undefined ? {} : { card_runs: runs }),
   } as BotRow;
+}
+
+/** A minimal `BotCardRun`, defaulting to an already-ended task run. */
+function run(ref: string, over: Partial<BotCardRun> = {}): BotCardRun {
+  return {
+    ref,
+    kind: "task",
+    review_key: null,
+    fixes: 0,
+    state: "ended",
+    started_at: "2026-11-17T08:00:00.000Z",
+    ended_at: "2026-11-17T10:00:00.000Z",
+    ...over,
+  };
+}
+
+/** A bare `KanbanCard`, for `runStopped`/`kanbanStopped` tests that don't need `kanbanLanes`. */
+function bareCard(status: string | null, ref = "kanban/x.md"): KanbanCard {
+  return { ref, title: "t", owners: [], status, ageDays: null, stale: false, unread: null };
 }
 
 const meta = (over: Partial<DisplayMetadata> = {}): DisplayMetadata => ({
@@ -515,5 +546,129 @@ describe("wakeTarget", () => {
 
   it("is null for a card with no owners", () => {
     expect(wakeTarget([], [bot("w", "p", "Writer")], "w1")).toBeNull();
+  });
+});
+
+describe("cardRuns", () => {
+  it("keeps only this workspace's Bots, newest started_at per ref", () => {
+    const early = bot("a", "pa", "Engineer", "w1", [
+      run("kanban/x.md", { started_at: "2026-11-17T08:00:00.000Z" }),
+    ]);
+    const late = bot("b", "pb", "Research", "w1", [
+      run("kanban/x.md", { started_at: "2026-11-17T09:00:00.000Z" }),
+      run("kanban/y.md", { started_at: "2026-11-17T09:00:00.000Z" }),
+    ]);
+    const away = bot("c", "pc", "Writer", "w2", [run("kanban/z.md")]);
+    const runs = cardRuns([early, late, away], "w1");
+    expect([...runs.keys()].sort()).toEqual(["kanban/x.md", "kanban/y.md"]);
+    expect(runs.get("kanban/x.md")?.bot).toBe(late);
+    expect(runs.get("kanban/y.md")?.bot).toBe(late);
+  });
+
+  it("treats a missing card_runs key as no runs, without throwing", () => {
+    const none = bot("a", "pa", "Engineer", "w1");
+    expect(cardRuns([none], "w1")).toEqual(new Map());
+  });
+});
+
+describe("runStopped", () => {
+  const ENDED_MS = Date.UTC(2026, 10, 17, 10, 0, 0);
+  const ENDED_AT = new Date(ENDED_MS).toISOString();
+  const ENDED_S = ENDED_MS / 1000;
+  const endedView = (over: Partial<BotCardRun> = {}): CardRunView => ({
+    bot: bot("a", "pa", "Engineer"),
+    run: run("kanban/x.md", { ended_at: ENDED_AT, state: "ended", ...over }),
+  });
+
+  it("is true for an ended run on a todo or working card read no later than the end", () => {
+    expect(runStopped(bareCard("todo"), endedView(), ENDED_S - 60)).toBe(true);
+    expect(runStopped(bareCard("working"), endedView(), ENDED_S - 60)).toBe(true);
+  });
+
+  it("is true at the exact boundary: modified equals ended_at", () => {
+    expect(runStopped(bareCard("todo"), endedView(), ENDED_S)).toBe(true);
+  });
+
+  it("is false once the listing's own read is newer than the run's end", () => {
+    expect(runStopped(bareCard("todo"), endedView(), ENDED_S + 60)).toBe(false);
+  });
+
+  it("is false with no known modified time", () => {
+    expect(runStopped(bareCard("todo"), endedView(), undefined)).toBe(false);
+  });
+
+  it("is false for a live run", () => {
+    const live = endedView({ state: "live", ended_at: null });
+    expect(runStopped(bareCard("todo"), live, ENDED_S - 60)).toBe(false);
+  });
+
+  it("is false for any status other than exactly todo or working", () => {
+    for (const status of ["blocked", "review", "done", "cancelled", "Todo", null]) {
+      expect(runStopped(bareCard(status), endedView(), ENDED_S - 60)).toBe(false);
+    }
+  });
+});
+
+describe("kanbanStopped", () => {
+  const engineer = bot("e", "pe", "Engineer");
+  const endedAt = (hoursBeforeNow: number) => new Date(NOW - hoursBeforeNow * H).toISOString();
+  const endedS = (hoursBeforeNow: number) => (NOW - hoursBeforeNow * H) / 1000;
+
+  it("collects stopped cards from the todo and working lanes only, oldest ended_at first", () => {
+    const entries = [
+      item("kanban/a.md", {}, { status: "working" }),
+      item("kanban/b.md", {}, { status: "todo" }),
+      item("kanban/blocked.md", {}, { status: "blocked" }),
+    ];
+    const listing = listingOf(
+      entries.map((e) => e.ref),
+      {
+        modified: new Map([
+          ["kanban/a.md", endedS(5) - 60],
+          ["kanban/b.md", endedS(1) - 60],
+          ["kanban/blocked.md", endedS(5) - 60],
+        ]),
+      },
+    );
+    const lanes = kanbanLanes(listing, new Map(entries.map((e) => [e.ref, e])), NOW);
+    const runs = new Map<string, CardRunView>([
+      ["kanban/a.md", { bot: engineer, run: run("kanban/a.md", { ended_at: endedAt(5) }) }],
+      ["kanban/b.md", { bot: engineer, run: run("kanban/b.md", { ended_at: endedAt(1) }) }],
+      [
+        "kanban/blocked.md",
+        { bot: engineer, run: run("kanban/blocked.md", { ended_at: endedAt(5) }) },
+      ],
+    ]);
+    // "a" ended longest ago (5h) so sorts before "b" (1h); "blocked" is excluded by lane alone.
+    expect(kanbanStopped(lanes, listing, runs).map((c) => c.ref)).toEqual([
+      "kanban/a.md",
+      "kanban/b.md",
+    ]);
+  });
+
+  it("excludes a card with no run, a live run, or a read newer than the run's end", () => {
+    const entries = [
+      item("kanban/no-run.md", {}, { status: "todo" }),
+      item("kanban/live.md", {}, { status: "todo" }),
+      item("kanban/fresh.md", {}, { status: "todo" }),
+    ];
+    const listing = listingOf(
+      entries.map((e) => e.ref),
+      {
+        modified: new Map([
+          ["kanban/live.md", endedS(2) - 60],
+          ["kanban/fresh.md", endedS(2) + 3600],
+        ]),
+      },
+    );
+    const lanes = kanbanLanes(listing, new Map(entries.map((e) => [e.ref, e])), NOW);
+    const runs = new Map<string, CardRunView>([
+      [
+        "kanban/live.md",
+        { bot: engineer, run: run("kanban/live.md", { state: "live", ended_at: null }) },
+      ],
+      ["kanban/fresh.md", { bot: engineer, run: run("kanban/fresh.md", { ended_at: endedAt(2) }) }],
+    ]);
+    expect(kanbanStopped(lanes, listing, runs)).toEqual([]);
   });
 });

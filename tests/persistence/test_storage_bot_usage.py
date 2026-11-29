@@ -20,6 +20,7 @@ _TABLES = (
     "bot_usage_sessions",
     *storage.INBOX_SUGGESTION_SCHEMAS,
     *storage.LEARNING_TABLES,
+    *storage.CARD_RUN_SCHEMAS,
 )
 _INDEX = "bot_usage_calls_at"
 _MAX_TOKENS = 9007199254740991
@@ -86,7 +87,7 @@ def test_fresh_and_upgraded_schemas_match(tmp_path: Path) -> None:
     upgraded = AppState(tmp_path / "state.json", Prefs()).store
     fresh = AppState(tmp_path / "fresh" / "state.json", Prefs()).store
     with upgraded._connection() as connection, fresh._connection() as created:
-        assert connection.execute("PRAGMA user_version").fetchone() == (44,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (45,)
         assert _schema(connection) == _schema(created)
         assert _rows(connection) == before
         usage = storage.BOT_USAGE_SCHEMAS
@@ -147,7 +148,7 @@ def test_v40_build_refuses_v41_like_any_newer_version_and_opens_the_backup(
     # upgrades it to 41 with its rows kept, and writes a second v40 backup alongside the first.
     second_build = AppState(tmp_path / "state.json", Prefs()).store
     with second_build._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (44,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (45,)
         assert _rows(connection) == before
     all_backups = set(tmp_path.glob("app.sqlite3.v40-backup-*.sqlite3"))
     assert len(all_backups) == 2

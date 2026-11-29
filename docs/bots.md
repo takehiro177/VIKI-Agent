@@ -451,11 +451,19 @@ criteria and evidence. It does not forward the conversation transcript.
 - **Live chat slots:** completed or stopped turns release their live chat slots when the app can
   confirm the source. If a send cannot be confirmed, inspect its Bot chat before continuing.
 - **Chats you continue:** a chat you continue manually stays open.
+- **Background agents:** a chat also stays open on its own while a background agent its Bot
+  started is still running; Claude Code's own follow-up turn after that agent is part of the
+  same reply, so the handoff and the next Bot see its result too.
 - **Next handoff:** starts a fresh profile chat with the request and result packet; earlier
   source chats remain available for review.
 - **Capacity:** VIKI Agent keeps up to 4,096 prepared profile chats across the app. Each fresh
   handoff uses one; deleting a thread group does not free that capacity. At the limit,
   preparation stops before sending.
+
+A reply that ends with nothing to act on — no Bot addressed, no question for you, and not done —
+gets one fixed message in the same chat asking the Bot to finish with a result. A second reply
+with still nothing to act on pauses the thread for you instead of sending that message again (see
+[Participants and pauses](#participants-and-pauses)).
 
 Workers send completed work to Checker.
 
@@ -464,7 +472,11 @@ Workers send completed work to Checker.
 - **Finishing:** the thread finishes only when Checker reports PASS with criteria, artifact
   references and evidence.
 - **Failed check:** it can return to its owner for correction.
+- **Repeated failures:** Checker failing the same work three times in one send pauses the thread
+  for you instead of sending it back again.
 - **Checker not selected:** the thread pauses for review.
+- **Kanban cards:** for a card in `kanban/`, Checker writes its verdict under the card's
+  `## Check` section only, leaving the status and the rest of the card for the seats to change.
 
 These are the Bot's reported findings; inspect the evidence before relying on a result. Claude
 Code's own permissions still apply. Each source chat recalls only its participant's own memory
@@ -488,9 +500,12 @@ A chain pauses:
 - after 24 Bot turns;
 - after two handoffs without changed progress;
 - on a failed or uncertain send;
-- when the connection or workspace changes.
+- when the connection or workspace changes;
+- when a reply still has nothing to act on after its one repair message;
+- when Checker fails the same work three times in one send.
 
-Review the log before continuing.
+Review the log before continuing. A paused thread also shows as a row under the right panel's
+**Needs you**, naming the Bot; select it to open the thread.
 
 ### Saved thread groups
 
@@ -535,6 +550,11 @@ A task thread is a fresh chat with a Bot's current profile, for a separate topic
 1. Select a Bot and choose **New task thread**. Its main Bot chat stays available through
    **Open conversation**.
 2. Type the task and send when ready. Opening a thread sends no message.
+
+A task thread Kanban opens for a card — **Resume** on a stopped card, or VIKI Agent's own Checker
+launcher checking a review or sending a failed one back (see
+[A team using Kanban](#a-team-using-kanban)) — is bound to that card, so Kanban can show whether
+it is still live or has stopped.
 
 Writing a message that is one plain list of two or more items, in a Bot's main chat or a task
 thread, offers **Send as N task threads**: one fresh task thread per item, with the text above the
@@ -1046,7 +1066,9 @@ Bot for the seat by face and name, or the seat's own icon and name when no Bot h
 value shows as text. A card also shows **Updated today**, **Updated yesterday** or "Updated N days
 ago" from the note's file time, counted by the calendar day on this computer. A `working` card
 unchanged for 24 hours or a `todo` card unchanged for 72 hours shows **Stopped moving**, the
-thresholds Decision uses. Once Kanban has read a `todo`, `working`, `blocked` or `review` card's own
+thresholds Decision uses. A card a Bot is working names that on the tile instead: "{bot} is
+working on it"; a card whose run ended while it was still To do or Working shows "{bot} stopped
+before finishing" there in place of **Stopped moving**. Once Kanban has read a `todo`, `working`, `blocked` or `review` card's own
 text, its tile also shows the Summary's `Now:` line and, when the card has a `## Done when`
 checklist, how many items are checked, as "N of M done"; a Blocked or Ready for review tile also
 shows a **Needs you** badge. A Done or Cancelled card keeps only its title, owners and update time,
@@ -1055,10 +1077,14 @@ There, its Done when, Handoff and Check sections sit folded behind closed headin
 their state, such as "Done when · 3 of 5 done" or "Check · PASS"; its title, Summary and Needs you
 show as before.
 
-Atop the lanes, a **Needs you** section lists every Blocked and Ready for review card, oldest
-changed first, as Kanban first saw it waiting, so a card that changes while Kanban is open keeps its
-place; its heading adds a count, "Needs you · N", and a one-line summary once Kanban has
-read the whole folder without gaps, in place of the count Kanban showed there before. Each item
+Atop the lanes, a **Needs you** section lists every Blocked and Ready for review card — other than
+one that VIKI Agent's Checker launcher is currently checking or sending a failed review back for,
+which stays off this list until it needs you again (see
+[A team using Kanban](#a-team-using-kanban)) — oldest changed first, as Kanban first saw it
+waiting, so a card that changes while Kanban is open keeps its place, then every stopped card
+(below), oldest stopped first. Its heading adds a count across all of them, "Needs you · N", and a
+one-line summary — naming any stopped cards too — once Kanban has read the whole folder without
+gaps, in place of the count Kanban showed there before. Each item
 shows its title, lane, owners and update time at once, from the listing already read; its done
 count, checker verdict, `What:` and `Now:` lines, and its question wait for Kanban to also read the
 card's own text. While that read is still running the item shows no actions yet, and if that read
@@ -1068,6 +1094,16 @@ its label, **Recommended.** for the one
 recommended, and its effect — or **Reply in your own words…** when it has none; a section whose
 options don't all read as `- A. <label>: <what happens>` shows its question as free text with the
 reply box open instead. A Ready for review card offers **Approve** or **Send back…** instead.
+
+A stopped card asks what happens next instead: **Resume** — recommended — opens a fresh task
+thread of the Bot whose run stopped and continues the card from its own newest Handoff line, sent
+unread the same way a busy Bot's wake is; **Review as is** sets the card to `review` yourself, and
+**Cancel card** sets it to `cancelled`. The last two save at once with the same 10-second Undo as
+any other answer here and wake no Bot; in a vault VIKI Agent doesn't save to, only **Resume** is
+offered. If VIKI Agent itself closes while a run is still live, the next time it starts, that
+run's card shows as stopped here even though nothing else changed; continuing the same chat
+afterward, or reopening one you had closed, picks the run back up unless another run already holds
+the card.
 
 In a vault that takes saves from VIKI Agent, choosing an option, or **Send answer** after a typed
 reply, **Approve**, or **Send back** after a note, saves the card at once, with the same checks as a
@@ -1179,6 +1215,34 @@ What the skills do:
   one question.
 - **`/standup`:** appends Needs you, Stuck and Done since yesterday to today's daily note, and
   changes no card.
+
+Asking for a check means different things depending on where the work happens. In a Bot thread,
+the worker hands the card to Checker as a thread participant (see
+[Handoffs and Checker review](#handoffs-and-checker-review)), who writes only the card's
+`## Check` section. Everywhere else in VIKI Agent, a Bot asks for a check by setting the card to
+`review` with an empty `## Check`; VIKI Agent itself runs the check.
+
+While a VIKI Agent window is open on a vault whose Kanban saves to it, and a Bot holds the team's
+Checker seat, a card a Bot sets to `review` (its newest Handoff line names a seat and says
+`review`) gets one check: VIKI Agent starts the Checker Bot in a new task thread naming the card,
+and the tile shows "{bot} is checking it" meanwhile. The Checker writes its verdict under
+`## Check` and changes nothing else:
+
+- **PASS** leaves the card in review for you.
+- **FAIL** sends the card back to the seat's Bot in a new task thread naming the card, at most
+  twice per card.
+- A third FAIL, a missing or unreadable verdict, or no Bot on that seat leaves the card under
+  **Needs you** with a note instead of starting another run.
+
+This start does not go through Decision's **Start Bots' work** setting (see
+[What VIKI may do](decision-engine.md#start-bots-work)): it is a second start path VIKI Agent
+runs entirely on its own, alongside **Start Bots' work**, whenever those conditions hold. It
+leaves out a card you answered yourself with **Review as is**, one whose `## Check` already holds
+a verdict from before VIKI Agent started checking it, a Bot thread's own card, and a vault whose
+Kanban doesn't save to VIKI Agent. A few limits: it runs only while a VIKI Agent window is open on
+that vault; a vault with more cards in `kanban/` than Kanban can read at once (see
+[Kanban](#kanban) above) gets no automatic checks; and taking the Checker Bot off its seat turns
+it off.
 
 Bots lists the team's seats, and **Open conversation** on one opens its Bot's conversation (see
 [Your team](#your-team)). On Kanban, a seat is a Bot's role, such as `research`, named in its
