@@ -2,7 +2,8 @@
  * At a glance: every chat with a process in this app, each in one column by what it needs from the
  * user, with one line VIKI derives from what the window already holds. Pure and React-free —
  * `components/Glance/Glance.tsx` renders what this module computes; App supplies the lookups (titles,
- * Bot and routine identity, folders, unread marks, open-request times) it already keeps.
+ * Bot and routine identity, folders, unread marks, when it last showed each chat, open-request
+ * times) it already keeps.
  *
  * Who is on it: a session the server's live list names (or whose `session.started` came after
  * that list, `LiveReport.startedSince`) and whose view this window holds and has not closed. A
@@ -11,12 +12,15 @@
  *
  * Columns, the first rule that matches: Needs you (an open permission, plan or question card),
  * Working (the last turn is running), Failed (a start or crash error, or the last turn ended in
- * error), Done (the last turn succeeded and the chat is marked unread), else Idle.
+ * error), Done (the last turn succeeded, the chat is not the one on screen, and either that turn
+ * finished since this window last showed the chat or the chat is marked unread), else Idle.
+ * `finishedSinceShown` says when a turn finished after the chat was last shown.
  *
  * The line, the first source that has one: the waiting card (`approvalLine`'s words, a plan
- * approval, or the question itself), the running turn's newest tool as `toolLine` words it, else
- * Thinking or Writing, else the newest finished assistant text (`latestNote`). Flattened to one
- * line and cut at `LINE_CHARS`. Callers render it as a text node only.
+ * approval, or the question itself), a start or crash error's own message, the running turn's
+ * newest tool as `toolLine` words it, else Thinking or Writing, else the newest finished
+ * assistant text (`latestNote`), else a failed last turn's own error text. Flattened to one line
+ * and cut at `LINE_CHARS`. Callers render it as a text node only.
  */
 import { t, tf } from "../i18n/t";
 import type { OtherSession } from "../protocol";
@@ -70,6 +74,10 @@ export interface GlanceLookups {
   routineOf(sessionId: string): string | null;
   folderOf?(sessionId: string): string | null;
   unreadOf(sessionId: string): boolean;
+  /** When this window last showed the chat to the user (ms since the epoch), or null if never. */
+  lastShownOf(sessionId: string): number | null;
+  /** The chat on screen now, or null when no chat is. */
+  onScreen: string | null;
   /** Open requests' arrival times, for a Needs you card's `since`. */
   requests?: RunRequests;
 }
@@ -144,7 +152,11 @@ export function cutLine(text: string): string {
 
 function cardOf(view: SessionView, lookups: GlanceLookups): GlanceCard {
   const id = view.sessionId;
-  const column = columnOf(view, lookups.unreadOf(id));
+  const column = columnOf(
+    view,
+    id !== lookups.onScreen &&
+      (lookups.unreadOf(id) || finishedSinceShown(view, lookups.lastShownOf(id))),
+  );
   const since = sinceOf(view, column, lookups.requests);
   return {
     sessionId: id,
@@ -170,13 +182,33 @@ function elsewhereCard(other: OtherSession, lookups: GlanceLookups): GlanceCard 
   };
 }
 
-function columnOf(view: SessionView, unread: boolean): GlanceColumn {
+/** `unseen`: the chat is not on screen, and its last turn finished since it was last shown or the
+ * chat is marked unread. */
+function columnOf(view: SessionView, unseen: boolean): GlanceColumn {
   if (view.cards.length > 0) return "needs";
   const last = view.turns.at(-1);
   if (last?.status === "running") return "working";
   if (view.error !== null || last?.status === "error") return "failed";
-  if (last?.status === "success" && unread) return "done";
+  if (last?.status === "success" && unseen) return "done";
   return "idle";
+}
+
+/** True when the last turn finished after `lastShown`, or the chat was never shown in this
+ * window. A turn read from history finished before this window could show it, so it never is;
+ * a live turn whose end is unknown (no prompt time or duration) counts only when never shown. */
+export function finishedSinceShown(view: SessionView, lastShown: number | null): boolean {
+  const last = view.turns.at(-1);
+  if (!last || last.status === "running" || last.history) return false;
+  if (lastShown === null) return true;
+  const ended = turnEnd(last);
+  return ended !== null && ended > lastShown;
+}
+
+/** When a finished turn ended: its prompt's time plus its reported duration; null if unknown. */
+function turnEnd(turn: Turn): number | null {
+  if (!turn.user || turn.durationMs <= 0) return null;
+  const started = Date.parse(turn.user.at);
+  return Number.isFinite(started) ? started + turn.durationMs : null;
 }
 
 /** A routine run is never a Bot-bound session, so a routine match wins over a Bot one. */
@@ -206,14 +238,14 @@ function sinceOf(
   // A start or crash error says nothing about when it came; a finished turn ended at its start
   // plus its reported duration.
   if (column === "failed" && last.status !== "error") return null;
-  const started = Date.parse(last.user.at);
-  if (!Number.isFinite(started) || last.durationMs <= 0) return null;
-  return new Date(started + last.durationMs).toISOString();
+  const ended = turnEnd(last);
+  return ended === null ? null : new Date(ended).toISOString();
 }
 
 function lineOf(view: SessionView): string {
   const first = view.cards.at(0);
   if (first) return cardLine(first, view.cards);
+  if (view.error?.message.trim()) return view.error.message;
   const last = view.turns.at(-1);
   if (last?.status === "running") {
     const tool = runningTool(last);
@@ -225,7 +257,13 @@ function lineOf(view: SessionView): string {
     const note = turn ? latestNote(turn) : null;
     if (note) return note;
   }
-  return "";
+  return last?.status === "error" ? turnError(last) : "";
+}
+
+/** The newest error notice a turn carries: its message, else its code; "" for none. */
+function turnError(turn: Turn): string {
+  const notice = turn.blocks.findLast((block) => block.kind === "notice" && block.tone === "error");
+  return notice?.kind === "notice" ? notice.detail || notice.subject : "";
 }
 
 function cardLine(first: Card, cards: readonly Card[]): string {

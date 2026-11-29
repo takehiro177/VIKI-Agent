@@ -132,3 +132,58 @@ test("the At a glance destination opens the view; Stop interrupts a running chat
 
   viki.client.close();
 });
+
+test("a reply that finished since the chat was last shown is Done until the chat is opened", async () => {
+  const FINISHED = "glance-finished";
+  const rest = fakeRest({
+    sessions: [sessionRow({ session_id: FINISHED, title: "Finished chat" })],
+  });
+  const { viki, socket } = fakeViki();
+  render(<App viki={viki} rest={rest} durable={fakeDurable()} />);
+  act(() => socket.open());
+  makeLive(socket, [FINISHED]);
+  act(() => socket.receive(started(FINISHED, 1)));
+  act(() =>
+    socket.receive(
+      frame(FINISHED, 2, "user.message", {
+        text: "go",
+        command: "",
+        at: "2025-01-01T10:00:00.000Z",
+      }),
+    ),
+  );
+  act(() =>
+    socket.receive(frame(FINISHED, 3, "text.done", { block_id: "b1", text: "All tests pass." })),
+  );
+  act(() =>
+    socket.receive(
+      frame(FINISHED, 4, "turn.done", {
+        status: "success",
+        usage: {
+          input_tokens: 1,
+          output_tokens: 1,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+        },
+        context_percent: null,
+        duration_ms: 1000,
+      }),
+    ),
+  );
+
+  fireEvent.click(await within(rail()).findByRole("button", { name: "At a glance" }));
+  const done = await screen.findByRole("region", { name: "Done, 1" });
+  expect(within(done).getByText("All tests pass.")).toBeTruthy();
+
+  fireEvent.click(within(done).getByRole("button", { name: "Open Finished chat" }));
+  await waitFor(() =>
+    expect(document.querySelector(".conversation-title")?.textContent).toBe("Finished chat"),
+  );
+
+  fireEvent.click(within(rail()).getByRole("button", { name: "At a glance" }));
+  const idle = await screen.findByRole("region", { name: "Idle, 1" });
+  expect(within(idle).getByText("Finished chat")).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Done, 0" })).toBeTruthy();
+
+  viki.client.close();
+});

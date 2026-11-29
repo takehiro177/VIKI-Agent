@@ -28,6 +28,8 @@ const B = "22222222-2222-4222-8222-222222222222";
 const C = "33333333-3333-4333-8333-333333333333";
 const D = "44444444-4444-4444-8444-444444444444";
 const AT = "2026-11-29T09:00:00.000Z";
+/** Later than every turn these tests finish, so a chat counts as seen unless a test says not. */
+const SHOWN_LATER = Date.parse("2026-11-29T12:00:00.000Z");
 
 function turn(overrides: Partial<Turn> = {}): Turn {
   return {
@@ -106,6 +108,8 @@ function lookups(overrides: Partial<GlanceLookups> = {}): GlanceLookups {
     botOf: () => null,
     routineOf: () => null,
     unreadOf: () => false,
+    lastShownOf: () => SHOWN_LATER,
+    onScreen: null,
     ...overrides,
   };
 }
@@ -145,8 +149,41 @@ describe("columns", () => {
     expect(only(glanceOf(snapshot([failedTurn]), lookups())).column).toBe("failed");
   });
 
-  it("puts a finished turn in Done only while the chat is marked unread", () => {
-    const finished = view(A, { turns: [turn({ status: "success" })] });
+  it("puts a turn that finished after the chat was last shown in Done, and one seen since in Idle", () => {
+    // Started 09:00, ran a minute: finished 09:01.
+    const finished = view(A, { turns: [turn({ status: "success", durationMs: 60_000 })] });
+    const shownAt = (iso: string) => lookups({ lastShownOf: () => Date.parse(iso) });
+    expect(only(glanceOf(snapshot([finished]), shownAt("2026-11-29T09:00:30.000Z"))).column).toBe(
+      "done",
+    );
+    expect(only(glanceOf(snapshot([finished]), shownAt("2026-11-29T09:02:00.000Z"))).column).toBe(
+      "idle",
+    );
+  });
+
+  it("puts a finished turn in Done when the chat was never shown in this window", () => {
+    const finished = view(A, { turns: [turn({ status: "success", durationMs: 60_000 })] });
+    const never = lookups({ lastShownOf: () => null });
+    expect(only(glanceOf(snapshot([finished]), never)).column).toBe("done");
+    // With no known end, it still counts when never shown, and not once shown.
+    const noEnd = view(A, { turns: [turn({ status: "success", user: null })] });
+    expect(only(glanceOf(snapshot([noEnd]), never)).column).toBe("done");
+    expect(only(glanceOf(snapshot([noEnd]), lookups({ lastShownOf: () => 0 }))).column).toBe(
+      "idle",
+    );
+    // A turn read from history finished before this window could show it.
+    const old = view(A, { turns: [turn({ status: "success", history: true, durationMs: 5 })] });
+    expect(only(glanceOf(snapshot([old]), never)).column).toBe("idle");
+  });
+
+  it("never puts the chat on screen in Done, unread or not", () => {
+    const finished = view(A, { turns: [turn({ status: "success", durationMs: 60_000 })] });
+    const onScreen = lookups({ onScreen: A, lastShownOf: () => null, unreadOf: () => true });
+    expect(only(glanceOf(snapshot([finished]), onScreen)).column).toBe("idle");
+  });
+
+  it("still puts a finished chat marked unread in Done after it was seen", () => {
+    const finished = view(A, { turns: [turn({ status: "success", durationMs: 60_000 })] });
     expect(only(glanceOf(snapshot([finished]), lookups({ unreadOf: () => true }))).column).toBe(
       "done",
     );
@@ -319,6 +356,46 @@ describe("the line", () => {
     });
     expect(only(glanceOf(snapshot([directiveOnly]), lookups())).line).toBe("First");
     expect(only(glanceOf(snapshot([view(A)]), lookups())).line).toBe("");
+  });
+
+  it("says why a chat failed: a start or crash error's message, flattened and cut", () => {
+    const message = `Claude Code could not start:
+  ${"the CLI is missing ".repeat(10)}`;
+    const failed = view(A, {
+      error: { code: "internal", message, recoverable: false },
+      turns: [turn({ blocks: [text("An earlier answer")] })],
+    });
+    const card = only(glanceOf(snapshot([failed]), lookups()));
+    expect(card.column).toBe("failed");
+    expect(card.line).toBe(cutLine(message));
+    expect(card.line.startsWith("Claude Code could not start: the CLI")).toBe(true);
+    expect(Array.from(card.line)).toHaveLength(LINE_CHARS);
+    const markup = view(A, {
+      error: { code: "internal", message: "<b>bad</b>", recoverable: false },
+    });
+    expect(only(glanceOf(snapshot([markup]), lookups())).line).toBe("<b>bad</b>");
+  });
+
+  it("keeps a failed turn's derived line, or its error text when that line would be empty", () => {
+    const errorNotice: Block = {
+      kind: "notice",
+      id: "e1",
+      tone: "error",
+      subject: "rate_limited",
+      detail: "Usage limit reached",
+    };
+    const withText = view(A, {
+      turns: [turn({ status: "error", blocks: [text("Partial answer"), errorNotice] })],
+    });
+    expect(only(glanceOf(snapshot([withText]), lookups())).line).toBe("Partial answer");
+    const bare = view(A, { turns: [turn({ status: "error", blocks: [errorNotice] })] });
+    expect(only(glanceOf(snapshot([bare]), lookups())).line).toBe("Usage limit reached");
+    const codeOnly = view(A, {
+      turns: [turn({ status: "error", blocks: [{ ...errorNotice, detail: "" }] })],
+    });
+    expect(only(glanceOf(snapshot([codeOnly]), lookups())).line).toBe("rate_limited");
+    const nothing = view(A, { turns: [turn({ status: "error" })] });
+    expect(only(glanceOf(snapshot([nothing]), lookups())).line).toBe("");
   });
 
   it("cuts a long line at LINE_CHARS with an ellipsis, on one line", () => {

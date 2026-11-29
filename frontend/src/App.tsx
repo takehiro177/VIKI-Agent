@@ -3810,6 +3810,15 @@ export function App({
       if (message.sessionId && member) threadBotName.set(message.sessionId, member.name);
     }
   }
+  // When this window last showed each chat: stamped while it is the selected chat on screen, and
+  // again on every change to it there, so a reply that finishes while the user watches is seen.
+  // In memory only, so a reload starts fresh. At a glance's Done reads it.
+  const chatOnScreen = nav.view === "chat" && !shellSnapshot.recovery ? selectedId : null;
+  const lastShown = useRef<Map<string, number>>(new Map());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: selectedView is the trigger; every change to the chat on screen restamps it.
+  useEffect(() => {
+    if (chatOnScreen) lastShown.current.set(chatOnScreen, Date.now());
+  }, [chatOnScreen, selectedView]);
   const glance = glanceOf(appSnapshot, {
     titleOf: (id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions),
     botOf: (id) => {
@@ -3828,6 +3837,8 @@ export function App({
     routineOf: (id) => routineOfSession.get(id) ?? null,
     ...(folderOf ? { folderOf } : {}),
     unreadOf: (id) => metadata.sessions.some((row) => row.session_id === id && row.unread),
+    lastShownOf: (id) => lastShown.current.get(id) ?? null,
+    onScreen: chatOnScreen,
     requests,
   });
   // One object identity for as long as both clients live: `VaultBrowser` keys its listing,
