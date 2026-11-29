@@ -104,6 +104,7 @@ function dictation() {
           fallback: null,
         }),
       ),
+    heard: () => message({ type: "heard", capture_id: id(), segment: 0 }),
     final: (text: string) => message({ type: "final", capture_id: id(), segment: 0, text }),
     done: () => message({ type: "done", capture_id: id() }),
   };
@@ -159,6 +160,20 @@ test("a capture that finishes in the same render the mode ends is not sent", asy
   await settled();
   expect(t.onSend).not.toHaveBeenCalled();
   expect(t.box.value).toBe("buy milk");
+});
+
+test("the server's heard tells the bridge it is transcribing, and the words that follow still send", async () => {
+  const t = await mount(true);
+  const transcribing = vi.fn();
+  act(() => t.setBridge({ transcribing }));
+  await t.capturing();
+  act(() => t.heard());
+  expect(transcribing.mock.calls).toEqual([[true]]);
+  act(() => t.final("buy milk"));
+  act(() => t.done());
+  await settled();
+  expect(t.onSend).toHaveBeenCalledWith("buy milk");
+  expect(t.events()).toEqual(["captureDone", "sendAccepted"]);
 });
 
 test("a mic press while the loop is not listening interrupts it instead of opening a capture", async () => {

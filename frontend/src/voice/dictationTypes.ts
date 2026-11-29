@@ -38,6 +38,8 @@ export type VoiceServerMessage =
       fallback: VoiceFallback | null;
     }
   | { type: "partial"; capture_id: string; segment: number; revision: number; text: string }
+  /** A pause ended the segment's speech; its final follows once it is decoded. */
+  | { type: "heard"; capture_id: string; segment: number }
   | { type: "final"; capture_id: string; segment: number; text: string }
   | { type: "stopping"; capture_id: string; reason: "capture_cap" | "overloaded" }
   | { type: "done" | "cancelled"; capture_id: string }
