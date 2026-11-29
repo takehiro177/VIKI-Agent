@@ -47,7 +47,7 @@
 
 import type { OpenRequest } from "../clients/conversations/runsApi";
 import type { PermissionRequestedData } from "../protocol";
-import type { RoutingBlock, SessionView } from "./view";
+import type { RoutingBlock, SessionView, ToolRowView } from "./view";
 
 /** One open request's run attribution and arrival time, keyed by its `tool_use_id` within
  * `RunRequests`. */
@@ -266,17 +266,28 @@ export function runCounts(
  * summary. Empty when none of those have anything yet. */
 export function runLine(row: RunRow): string {
   if (row.ended) return row.block.summary ?? "";
-  const first = row.requests.at(0);
-  if (first) {
-    const more = row.requests.length - 1;
-    const suffix = more > 0 ? ` (+${more} more)` : "";
-    return `Waiting for approval · ${first.tool} ${first.summary}${suffix}`;
-  }
+  if (row.requests.length > 0) return approvalLine(row.requests);
   if (row.block.status === "running") {
     const newest = row.block.tools.at(-1);
-    if (!newest) return "";
-    const text = newest.row.rest ? `${newest.row.head} ${newest.row.rest}` : newest.row.head;
-    return newest.done ? text : `${text} …`;
+    return newest ? toolLine(newest) : "";
   }
   return row.block.summary ?? "";
+}
+
+/** `runLine`'s words for pending permission requests: the first one's tool and summary, plus
+ * how many more are waiting. At a glance (glance.ts) words a chat's own waiting card the same way.
+ * "" for none. */
+export function approvalLine(requests: readonly PermissionRequestedData[]): string {
+  const first = requests.at(0);
+  if (!first) return "";
+  const more = requests.length - 1;
+  const suffix = more > 0 ? ` (+${more} more)` : "";
+  return `Waiting for approval · ${first.tool} ${first.summary}${suffix}`;
+}
+
+/** `runLine`'s words for one tool row: its head and rest, trailing " …" while it is not done.
+ * At a glance (glance.ts) words a chat's own newest tool the same way. */
+export function toolLine(tool: ToolRowView): string {
+  const text = tool.row.rest ? `${tool.row.head} ${tool.row.rest}` : tool.row.head;
+  return tool.done ? text : `${text} …`;
 }
