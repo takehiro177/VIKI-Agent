@@ -51,7 +51,7 @@ ALLOWED: dict[str, str] = {
     "viki_agent/messaging/mattermost_transport.py": "Mattermost's websocket transport.",
     "viki_agent/messaging/discord_transport.py": "Discord's Gateway websocket transport.",
     "viki_agent/voice/voice_pack_fetch.py": (
-        "Pinned Natural voices downloads from GitHub and Hugging Face, https only."
+        "Pinned Natural voices and dictation downloads from GitHub and Hugging Face, https only."
     ),
     "viki_agent/voice/voicebox_http.py": "The user's own Voicebox app, loopback only.",
     "viki_agent/agent_cli.py": (

@@ -133,12 +133,16 @@ package lists.</div></li>
 macOS and Linux. This needs a supported drive: NTFS on Windows, APFS on macOS, or ext4, XFS, Btrfs
 or tmpfs on Linux. On another drive, such as a network drive, the vault stays read-only.</p>
 <h3 id="voice">Voice</h3>
-<p>Voice is optional. To inspect available offline speech models and backends, run:</p>
+<p>Voice is optional. Dictation&#x27;s CPU model installs from <strong>Settings › Chat</strong> with <strong>Install
+dictation</strong>, on Windows, macOS and Linux, needing no GPU and no checkout; see
+<a href="using-the-app.html#dictation">Dictation</a>. This checkout&#x27;s <code>scripts/voice_setup.py</code> remains the way
+to install the GPU (CUDA) backend&#x27;s files, and to list or check what is installed. To inspect
+available offline speech models and backends, run:</p>
 <pre><code class="language-sh">uv run python scripts/voice_setup.py --list
 </code></pre>
 <ul class="label-list">
 <li><strong class="label-term">Install</strong><div class="label-body">run <code>uv run python scripts/voice_setup.py</code> to install the recommended model and
-backend.</div></li>
+backend for this machine, GPU included.</div></li>
 <li><strong class="label-term">Check</strong><div class="label-body">then run <code>uv run python scripts/voice_setup.py --check</code> to check existing
 installation folders for missing, resized or irregular files.</div></li>
 </ul>
@@ -179,8 +183,9 @@ editable install and prints the command to use instead, so run exactly:</p>
 <p>The result is the folder <code>dist/compiled/viki-agent.dist/</code>. Start <code>viki-agent</code> (<code>viki-agent.exe</code>
 on Windows) in that folder. It runs without Python, uv or Node, and uses the Claude Code you
 install.</p>
-<p>Dictation setup (<code>scripts/voice_setup.py</code> above) needs a checkout. The compiled app&#x27;s own folder
-is not one, and VIKI Agent refuses it as a vault or code folder.</p>
+<p>The GPU (CUDA) backend&#x27;s files, and <code>--check</code> (<code>scripts/voice_setup.py</code> above), still need a
+checkout; CPU dictation installs from <strong>Settings › Chat</strong> instead. The compiled app&#x27;s own folder
+is not a checkout, and VIKI Agent refuses it as a vault or code folder.</p>
 </section><section class="manual-section" aria-labelledby="optional-installers"><h2 id="optional-installers"><span class="section-number" aria-hidden="true">08</span>Optional installers</h2>
 <p>After building the compiled app above (<code>scripts/compile.py</code>, which also writes
 <code>dist/compiled/viki-agent-licences.json</code>), build installers for Windows, macOS or Linux with

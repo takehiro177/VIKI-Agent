@@ -1,7 +1,7 @@
 const SETUP = "uv run python scripts/voice_setup.py";
 
 const NOTICES: Record<string, string> = {
-  setup_needed: `No dictation model is installed. Run ${SETUP}, then try again.`,
+  setup_needed: "No dictation model is installed. Install one in Settings › Chat, then try again.",
   model_mismatch: `The installed dictation model does not match its record. Run ${SETUP} --check, then try again.`,
   backend_missing: `The dictation engine for this computer is not installed. Run ${SETUP}, then try again.`,
   backend_mismatch: `The installed dictation engine does not match its record. Run ${SETUP} --check, then try again.`,

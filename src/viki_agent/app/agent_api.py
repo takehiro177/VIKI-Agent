@@ -29,6 +29,9 @@ workspace and no pinned permission mode that skips asking (`plain_profile`), els
 a Bot only for a profile with no routine that is not archived, else 409 `profile_has_routines`.
 Adding a routine and creating a Bot take one lock, so two chats cannot slip a routine and a Bot
 onto one profile at once.
+
+The dictation operations read the in-app dictation install (`DictationSetup`) and start or cancel
+it, at change level, journaled.
 """
 
 from __future__ import annotations
@@ -79,6 +82,9 @@ from viki_agent.messaging.bot_usage import BotUsageError
 from viki_agent.messaging.bots import BotError, BotService
 from viki_agent.profiles.service import ProfileError, ProfileService
 from viki_agent.vault_storage import VaultBootstrap
+from viki_agent.voice.dictation_setup import DictationSetup
+from viki_agent.voice.voice_api import _in_app_model
+from viki_agent.voice.voice_pack_install import PackRefused
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 MAX_BODY = 128 << 10
@@ -111,6 +117,9 @@ OPS: dict[tuple[str, str], str] = {
     ("POST", "bots"): "change",
     ("GET", "usage/{days}"): "read",
     ("GET", "usage/sessions/{id}"): "read",
+    ("GET", "dictation"): "read",
+    ("POST", "dictation/install"): "change",
+    ("POST", "dictation/cancel"): "change",
 }
 
 # (method, operation) -> the window routes, as (method, route path), whose work it does. A route
@@ -135,6 +144,9 @@ COVERS: dict[tuple[str, str], frozenset[tuple[str, str]]] = {
     ("POST", "bots"): frozenset({("POST", "/api/v2/bots")}),
     ("GET", "usage/{days}"): frozenset({("GET", "/api/v2/bot-usage/summary/{days}")}),
     ("GET", "usage/sessions/{id}"): frozenset({("GET", "/api/v2/bot-usage/sessions/{session_id}")}),
+    ("GET", "dictation"): frozenset({("GET", "/api/v2/voice/setup")}),
+    ("POST", "dictation/install"): frozenset({("POST", "/api/v2/voice/setup/install")}),
+    ("POST", "dictation/cancel"): frozenset({("POST", "/api/v2/voice/setup/cancel")}),
 }
 
 # The settings a chat changes without Apply. A key is listed only when no value of it can widen
@@ -178,6 +190,7 @@ _BODIES: dict[tuple[str, str], frozenset[str]] = {
     ("POST", "bots"): frozenset(
         {"bot_id", "profile_id", "expected_profile_revision", "workspace_id"}
     ),
+    ("POST", "dictation/install"): frozenset({"model"}),
 }
 
 _REFUSALS = {
@@ -197,6 +210,11 @@ _REFUSALS = {
     ),
     "profile_has_routines": (409, "A chat can't create a Bot for a profile that runs routines."),
     "too_long_to_review": (422, "The value is too long to review on the Apply card."),
+    "dictation_busy": (
+        409,
+        "Dictation files are being installed. Check `viki-agent dictation status --json` and try "
+        "again when it finishes.",
+    ),
 }
 
 _Handler = Callable[[AgentGrant, str | None, dict[str, Any]], Coroutine[Any, Any, Response]]
@@ -318,9 +336,11 @@ def agent_routes(
     workers: set[asyncio.Task[Any]],
     usage: bot_usage_api.UsageViews | None = None,
     bootstrap: VaultBootstrap | None = None,
+    dictation: DictationSetup | None = None,
 ) -> list[Route]:
-    """The agent surface's one route; `bots` and `usage` are None when the app has no Bots, and
-    `status` reports no vault's starter state when `bootstrap` is None."""
+    """The agent surface's one route; `bots` and `usage` are None when the app has no Bots,
+    `status` reports no vault's starter state when `bootstrap` is None, and the dictation
+    operations answer 503 `unavailable` when `dictation` is None."""
     capacity = anyio.CapacityLimiter(MAX_IN_FLIGHT)
     # Held from the check to the write in `add_routine` and `create_bot`.
     binding = asyncio.Lock()
@@ -668,6 +688,38 @@ def agent_routes(
             raise AgentChangeError("unavailable", 503, "Bot usage isn't available.")
         return json_response(await run_sync(usage.trace, target))
 
+    async def get_dictation(
+        _grant: AgentGrant, _target: str | None, _body: dict[str, Any]
+    ) -> Response:
+        if dictation is None:
+            raise AgentChangeError("unavailable", 503, "Dictation setup isn't available.")
+        return json_response({"setup": await dictation.status()})
+
+    async def install_dictation(
+        grant: AgentGrant, _target: str | None, body: dict[str, Any]
+    ) -> Response:
+        if dictation is None:
+            raise AgentChangeError("unavailable", 503, "Dictation setup isn't available.")
+        model = body["model"]
+        if not _in_app_model(model):
+            raise _refused("invalid_input")
+        try:
+            status = await dictation.install(model)
+        except PackRefused:
+            raise _refused("dictation_busy") from None
+        changes.record(grant.id, grant.session_id, "dictation.install", model)
+        return json_response({"setup": status})
+
+    async def cancel_dictation(
+        grant: AgentGrant, _target: str | None, _body: dict[str, Any]
+    ) -> Response:
+        if dictation is None:
+            raise AgentChangeError("unavailable", 503, "Dictation setup isn't available.")
+        status = await dictation.cancel()
+        # No one target: the cancel ends whichever model's install is running.
+        changes.record(grant.id, grant.session_id, "dictation.cancel", "")
+        return json_response({"setup": status})
+
     handlers: dict[tuple[str, str], _Handler] = {
         ("GET", "status"): get_status,
         ("GET", "settings"): get_settings,
@@ -679,6 +731,9 @@ def agent_routes(
         ("POST", "bots"): create_bot,
         ("GET", "usage/{days}"): get_usage_summary,
         ("GET", "usage/sessions/{id}"): get_usage_trace,
+        ("GET", "dictation"): get_dictation,
+        ("POST", "dictation/install"): install_dictation,
+        ("POST", "dictation/cancel"): cancel_dictation,
     }
 
     async def admitted(request: Request) -> Response:

@@ -151,6 +151,15 @@ def test_auto_model(monkeypatch: pytest.MonkeyPatch) -> None:
     assert vm.auto_model("cuda", {"large-v3-turbo-q5_0"}) is None
 
 
+def test_auto_model_on_cpu_falls_through_to_the_other_in_app_model() -> None:
+    # An in-app install of only the larger model must still run under Auto on a CPU-only PC.
+    assert vm.auto_model("cpu", {TURBO}) == TURBO
+    # The small one still wins when both are installed.
+    assert vm.auto_model("cpu", {SMALL, TURBO}) == SMALL
+    # Every other backend is unchanged: cuda's ranking has no fall-through.
+    assert vm.auto_model("cuda", {SMALL}) is None
+
+
 def _pin(directory: Path, name: str, data: bytes) -> vm.PinnedFile:
     (directory / name).write_bytes(data)
     return vm.PinnedFile(name, len(data), hashlib.sha256(data).hexdigest())

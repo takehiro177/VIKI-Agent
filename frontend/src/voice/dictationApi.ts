@@ -11,6 +11,9 @@ import { type DictationWebSocket, openDictationSocket } from "./dictationSocket"
 import type {
   CaptureFactory,
   DictationApi,
+  DictationSetup,
+  DictationSetupModel,
+  DictationSetupState,
   HandsFreeReportEvent,
   Microphone,
   VoiceFallback,
@@ -18,7 +21,8 @@ import type {
   VoiceStatus,
 } from "./dictationTypes";
 
-// The wire format is the server's voice routes (`/api/v2/voice`, `/api/v2/voice/fallback/clear`).
+// The wire format is the server's voice routes (`/api/v2/voice`, `/api/v2/voice/fallback/clear`,
+// `/api/v2/voice/setup`, `/api/v2/voice/setup/install`, `/api/v2/voice/setup/cancel`).
 const TIMEOUT = 15_000;
 const STATUS_MAX = 64 * 1024;
 const STATES: readonly unknown[] = [
@@ -63,11 +67,19 @@ const record = (value: unknown): Record<string, unknown> | null =>
     : null;
 const str = (value: unknown): value is string => typeof value === "string";
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(str);
+const int = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value);
 const unavailable = () => new DictationApiError("unavailable");
 const exactKeys = (row: Record<string, unknown>, keys: string[]) => {
   const have = Object.keys(row);
   return have.length === keys.length && keys.every((key) => key in row);
 };
+const SETUP_STATES: readonly unknown[] = [
+  "not_installed",
+  "installing",
+  "install_failed",
+  "installed",
+];
 
 function parseFallback(value: unknown): VoiceFallback | null {
   if (value === null) return null;
@@ -120,6 +132,60 @@ function parseStatus(answer: Record<string, unknown>): VoiceStatus {
   };
 }
 
+/** The setup model's progress; the server's one step is always "model" (unlike the natural-voices
+ * pack's multi-step `{step, done, total}`), so the client type drops `step` once it's checked. */
+function parseSetupProgress(value: unknown): { done: number; total: number } | null {
+  if (value === null) return null;
+  const row = record(value);
+  if (
+    !row ||
+    !exactKeys(row, ["step", "done", "total"]) ||
+    row.step !== "model" ||
+    !int(row.done) ||
+    row.done < 0 ||
+    !int(row.total) ||
+    row.total < row.done
+  )
+    throw unavailable();
+  return { done: row.done, total: row.total };
+}
+
+function parseSetupModel(value: unknown): DictationSetupModel {
+  const row = record(value);
+  if (
+    !row ||
+    !exactKeys(row, ["model", "state", "error", "progress", "download_bytes"]) ||
+    !str(row.model) ||
+    !SETUP_STATES.includes(row.state) ||
+    !(row.error === null || str(row.error)) ||
+    !int(row.download_bytes)
+  )
+    throw unavailable();
+  return {
+    model: row.model,
+    state: row.state as DictationSetupState,
+    error: row.error as string | null,
+    progress: parseSetupProgress(row.progress),
+    downloadBytes: row.download_bytes,
+  };
+}
+
+function parseSetup(answer: Record<string, unknown>): DictationSetup {
+  const row = record(answer.setup);
+  if (
+    !exactKeys(answer, ["setup"]) ||
+    !row ||
+    !exactKeys(row, ["models", "free_bytes"]) ||
+    !Array.isArray(row.models) ||
+    !(row.free_bytes === null || int(row.free_bytes))
+  )
+    throw unavailable();
+  return {
+    models: row.models.map(parseSetupModel),
+    freeBytes: row.free_bytes as number | null,
+  };
+}
+
 export function createDictationApi(token: string, deps: DictationApiDeps): DictationApi {
   // This api's sockets that have not closed yet, and a promise that settles once each has closed.
   let unclosed = 0;
@@ -127,24 +193,25 @@ export function createDictationApi(token: string, deps: DictationApiDeps): Dicta
   async function call(
     method: "GET" | "POST",
     url: string,
+    body: string | undefined,
     signal?: AbortSignal,
-  ): Promise<VoiceStatus> {
+  ): Promise<Record<string, unknown>> {
     if (signal?.aborted) throw new Error("cancelled");
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal?.addEventListener("abort", abort, { once: true });
     const timer = setTimeout(abort, TIMEOUT);
     const headers: Record<string, string> = { authorization: `Bearer ${token}` };
-    if (method === "POST") headers["content-type"] = "application/json";
+    if (body !== undefined) headers["content-type"] = "application/json";
     try {
       const response = await fetch(url, {
         method,
         signal: controller.signal,
         headers,
-        ...(method === "POST" ? { body: "{}" } : {}),
+        ...(body !== undefined ? { body } : {}),
       });
       const answer = record(await boundedJson(response, STATUS_MAX).catch(() => null));
-      if (response.ok && answer) return parseStatus(answer);
+      if (response.ok && answer) return answer;
       // A refusal carries {error: {code, message}}; the code alone is acted on.
       const error = record(answer?.error);
       throw error && str(error.code) && error.code
@@ -156,8 +223,9 @@ export function createDictationApi(token: string, deps: DictationApiDeps): Dicta
     }
   }
   return {
-    status: (signal) => call("GET", "/api/v2/voice", signal),
-    clearFallback: (signal) => call("POST", "/api/v2/voice/fallback/clear", signal),
+    status: (signal) => call("GET", "/api/v2/voice", undefined, signal).then(parseStatus),
+    clearFallback: (signal) =>
+      call("POST", "/api/v2/voice/fallback/clear", "{}", signal).then(parseStatus),
     socket(handlers) {
       const where = deps.location ?? window.location;
       const scheme = where.protocol === "https:" ? "wss" : "ws";
@@ -193,6 +261,14 @@ export function createDictationApi(token: string, deps: DictationApiDeps): Dicta
         },
         body: JSON.stringify({ event, code }),
       }).catch(() => undefined);
+    },
+    setup: {
+      status: (signal) => call("GET", "/api/v2/voice/setup", undefined, signal).then(parseSetup),
+      install: (model) =>
+        call("POST", "/api/v2/voice/setup/install", JSON.stringify({ model }), undefined).then(
+          parseSetup,
+        ),
+      cancel: () => call("POST", "/api/v2/voice/setup/cancel", "{}", undefined).then(parseSetup),
     },
   };
 }

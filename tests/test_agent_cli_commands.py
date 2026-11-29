@@ -872,3 +872,71 @@ def test_bots_trace_not_found_exits_1() -> None:
     code, _out, err = _run(["bots", "trace", "11111111-1111-4111-8111-111111111111"], send)
     assert code == 1
     assert "fix: Try again, or use the VIKI Agent window.\n" in err
+
+
+# --- dictation: status/install/cancel op names and bodies, and install's own fixes -----------
+
+
+def test_dictation_status_sends_a_bodyless_get() -> None:
+    sent: dict[str, Any] = {}
+
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        sent["method"], sent["path"], sent["body"] = method, path, body
+        return 200, {"setup": {"models": [], "free_bytes": 1}}
+
+    code, out, _err = _run(["dictation", "status", "--json"], send)
+    assert code == 0
+    assert sent["method"] == "GET"
+    assert sent["path"].endswith("/dictation")
+    assert sent["body"] is None
+    assert json.loads(out) == {"setup": {"models": [], "free_bytes": 1}}
+
+
+def test_dictation_install_sends_the_model_in_the_body() -> None:
+    sent: dict[str, Any] = {}
+
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        sent["method"], sent["path"], sent["body"] = method, path, body
+        return 200, {"setup": {"models": [], "free_bytes": 1}}
+
+    code, out, _err = _run(["dictation", "install", "small-q8_0", "--json"], send)
+    assert code == 0
+    assert sent["method"] == "POST"
+    assert sent["path"].endswith("/dictation/install")
+    assert sent["body"] == {"model": "small-q8_0"}
+    assert json.loads(out) == {"setup": {"models": [], "free_bytes": 1}}
+
+
+def test_dictation_cancel_sends_a_bodyless_post() -> None:
+    sent: dict[str, Any] = {}
+
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        sent["method"], sent["path"], sent["body"] = method, path, body
+        return 200, {"setup": {"models": [], "free_bytes": 1}}
+
+    code, _out, _err = _run(["dictation", "cancel", "--json"], send)
+    assert code == 0
+    assert sent["method"] == "POST"
+    assert sent["path"].endswith("/dictation/cancel")
+    assert sent["body"] is None
+
+
+def test_dictation_install_busy_exits_1_with_its_fix() -> None:
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        return 409, {"error": {"code": "dictation_busy", "message": "busy"}}
+
+    code, _out, err = _run(["dictation", "install", "small-q8_0"], send)
+    assert code == 1
+    assert (
+        "fix: Another dictation download is running; check "
+        "`viki-agent dictation status --json`.\n" in err
+    )
+
+
+def test_dictation_install_invalid_input_exits_1_with_its_fix() -> None:
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        return 400, {"error": {"code": "invalid_input", "message": "Check the request."}}
+
+    code, _out, err = _run(["dictation", "install", "nope"], send)
+    assert code == 1
+    assert "fix: Use small-q8_0, or large-v3-turbo-q8_0 for Japanese.\n" in err

@@ -216,6 +216,46 @@ def test_ready_first_then_partial_final_and_done(voice: Path) -> None:
     assert load.calls == [(folder / "ggml-small-q8_0.bin", folder / vad, THREADS, False, True)]
 
 
+def test_a_cpu_turbo_worker_emits_no_partial_but_the_same_final(voice: Path) -> None:
+    """AC-12: a full-context partial on the cpu blocks the final for a whole decode, so the
+    worker turns partials off for large-v3-turbo-q8_0 on cpu; the final is unchanged."""
+    pcm = bytes(12_800) + tone(2.0)
+
+    code, lines = run_main(["large-v3-turbo-q8_0", "cpu"], begin("ja") + audio(pcm) + frame(b"E"))
+
+    assert code == 0
+    assert lines == [
+        ready("large-v3-turbo-q8_0", "cpu", None),
+        {"type": "final", "capture": CAPTURE, "segment": 0, "text": "hello"},
+        {"type": "done", "capture": CAPTURE},
+    ]
+
+
+def test_a_cpu_small_worker_still_emits_partials(voice: Path) -> None:
+    pcm = bytes(12_800) + tone(2.0)
+
+    code, lines = run_main(["small-q8_0", "cpu"], begin() + audio(pcm) + frame(b"E"))
+
+    assert code == 0
+    assert "partial" in [line["type"] for line in lines]
+
+
+def test_a_cuda_turbo_worker_still_emits_partials(
+    voice: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    on_platform(monkeypatch, "win32", "AMD64")
+    pcm = bytes(12_800) + tone(2.0)
+
+    code, lines = run_main(
+        ["large-v3-turbo-q8_0", "cuda"],
+        begin("ja") + audio(pcm) + frame(b"E"),
+        gpu=FakeGpu(voice),
+    )
+
+    assert code == 0
+    assert "partial" in [line["type"] for line in lines]
+
+
 def test_cancel_sends_cancelled(voice: Path) -> None:
     code, lines = run_main(["large-v3-turbo-q8_0", "cpu"], begin("ja") + frame(b"X"))
 

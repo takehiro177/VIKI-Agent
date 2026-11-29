@@ -114,7 +114,8 @@ assert len(HISTORY.versions[7][NEW_SKILL]) == 2
 
 # What a vault holding v7's own last texts is offered: every managed file whose shipped text
 # changed after v7, AGENTS.md aside (only its version-number line changed, and its rules compare
-# version-insensitively). v9 changed /kanban's step 2.
+# version-insensitively). v9 added the viki-agent skill's dictation commands; v10 changed
+# /kanban's step 2.
 CHANGED_SINCE_V7 = frozenset(
     target
     for target in starter.MANAGED
@@ -122,7 +123,7 @@ CHANGED_SINCE_V7 = frozenset(
     and target in HISTORY.versions[7]
     and HISTORY.text_at(7, target) != HISTORY.text_at(starter.STARTER_VERSION, target)
 )
-assert {EDITED_SKILL} == CHANGED_SINCE_V7
+assert {EDITED_SKILL, NEW_SKILL} == CHANGED_SINCE_V7
 
 
 def _build_v7_vault(
@@ -249,8 +250,9 @@ def test_v5_vault_plans_replace_merge_add_editor_then_settles_current(tmp_path: 
 
 def test_v7_vault_with_last_v7_texts_is_offered_only_what_changed_since(tmp_path: Path) -> None:
     """FX5 point 7(a): a vault whose every file is v7's own last text, reviewed at v7, is offered
-    exactly `CHANGED_SINCE_V7`, each as a replace: AGENTS.md's version-number line alone offers
-    nothing, since the version-insensitive rules comparison ignores it."""
+    exactly `CHANGED_SINCE_V7` (the viki-agent skill's v9 edit and /kanban's v10 edit), each as a
+    replace: AGENTS.md's version-number line alone offers nothing, since the version-insensitive
+    rules comparison ignores it."""
     bootstrap, workspace_id, destination, _vault_id = _build_v7_vault(tmp_path)
     before = snapshot(destination)
     result = bootstrap.starter_plan(workspace_id)
@@ -266,13 +268,14 @@ def test_v7_vault_with_last_v7_texts_is_offered_only_what_changed_since(tmp_path
     )
 
 
-def test_v7_vault_with_owner_edited_agents_rules_gets_no_merge_for_the_bump(
+def test_v7_vault_with_owner_edited_agents_rules_still_gets_no_merge_for_the_bump(
     tmp_path: Path,
 ) -> None:
-    """R1 round 3 N3: an AGENTS.md whose rules the owner edited takes the merge path, and the
-    merge base (v7's last template) differs from the current one only by the version number on
-    line 1, which the comparison ignores: the bump alone offers no merge,
-    and what changed since v7 is still offered."""
+    """R1 round 3 N3: an AGENTS.md whose rules the owner edited takes the merge path only when
+    the merge base's rules actually differ; v7's last template differs from the current one only
+    by the version number on line 1, which the comparison ignores, so the bump alone offers no
+    merge and the owner's edit is left untouched. What changed since v7 is still offered, as for
+    an unedited v7 vault."""
     bootstrap, workspace_id, destination, _vault_id = _build_v7_vault(tmp_path)
     agents = destination / "AGENTS.md"
     _write(agents, agents.read_text(encoding="utf-8") + "\n- My own rule, added by the owner.\n")
@@ -280,6 +283,7 @@ def test_v7_vault_with_owner_edited_agents_rules_gets_no_merge_for_the_bump(
     result = bootstrap.starter_plan(workspace_id)
     assert snapshot(destination) == before  # starter_plan never writes
 
+    assert result["state"] == "available"
     assert result["agents"] is None
     items = result["items"]
     assert isinstance(items, list)

@@ -12,15 +12,17 @@ import json
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from tests.automation.test_routines import _document_raw
 from tests.profiles.test_profile_document import document
 from tests.test_agent_server import AgentApp, _agent_app
 from tests.test_server import TOKEN
+from tests.voice.test_dictation_setup_api import FakeSetup
 from viki_agent import agent_cli
 from viki_agent.automation.routines import RoutineService, record_tested, stamp
 from viki_agent.automation.tasks import TaskStore
+from viki_agent.voice.dictation_setup import DictationSetup
 
 NOW = datetime(2026, 11, 20, tzinfo=UTC)
 # claim_manual's scope (64 hex chars) and owner (36 chars); summaries() reads neither, so any
@@ -176,6 +178,24 @@ def test_bots_create_when_bots_exist(tmp_path: Path) -> None:
     assert code == 0
     bot = json.loads(out)["bot"]
     assert (bot["profile_id"], bot["workspace_id"]) == (profile_id, agent.workspace_id)
+
+
+# --- P10b: dictation status/install against the real agent surface -----------------------------
+
+
+def test_dictation_status_and_install_agree_with_the_surface(tmp_path: Path) -> None:
+    fake = FakeSetup()
+    agent = _agent_app(tmp_path, dictation_setup=cast(DictationSetup, fake))
+    with agent.client:
+        session_id = _ident()
+        code, out = _run(agent, session_id, ["dictation", "status"])
+        assert code == 0
+        assert json.loads(out) == {"setup": fake.status_view}
+
+        code, out = _run(agent, session_id, ["dictation", "install", "small-q8_0"])
+    assert code == 0
+    assert json.loads(out) == {"setup": fake.status_view}
+    assert fake.installed == ["small-q8_0"]
 
 
 def _added(agent: AgentApp, session_id: str, profile_id: str) -> tuple[int, dict[str, Any]]:

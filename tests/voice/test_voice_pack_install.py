@@ -635,6 +635,67 @@ async def test_check_skips_the_probe_once_installed(tmp_path: Path) -> None:
     assert (await installer.status())["state"] == "installed"
 
 
+# --- gpu=False: a GPU-free setup with its own action --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("platform", "machine"), [("win32", "AMD64"), ("darwin", "arm64"), ("linux", "x86_64")]
+)
+async def test_a_gpu_free_installer_never_probes_and_spawns_its_action(
+    tmp_path: Path, platform: str, machine: str
+) -> None:
+    log = tmp_path / "log.jsonl"
+    probe = FakeProbe("no_nvidia")
+    installed = FakeInstalled(False)
+    recorder = Recorder(
+        _lines_env(
+            [json.dumps({"type": "progress", "step": "model", "done": 1, "total": 2})],
+            hold=True,
+            log=log,
+        )
+    )
+    installer, _ = make(
+        tmp_path,
+        spawn=recorder,
+        probe=probe,
+        is_installed=installed,
+        platform=platform,
+        machine=machine,
+        action=("dictation", "--model", "small-q8_0"),
+        gpu=False,
+    )
+    try:
+        await installer.check(again=True)
+        assert (probe.calls, installed.calls) == (0, 0)
+        assert await installer.status() == {
+            "state": "not_installed",
+            "reason": None,
+            "error": None,
+            "progress": None,
+            "gpu": None,
+        }
+        installed.value = True
+        assert (await installer.status())["state"] == "installed"
+        installed.value = False
+
+        await installer.install()
+        status = await _poll_status(installer, lambda s: s["progress"] is not None)
+        assert status == {
+            "state": "installing",
+            "reason": None,
+            "error": None,
+            "progress": {"step": "model", "done": 1, "total": 2},
+            "gpu": None,
+        }
+        [call] = recorder.calls
+        args = ["dictation", "--model", "small-q8_0", "--data", str(tmp_path)]
+        assert call.argv == [sys.executable, "-I", "-B", str(FAKE), *args]
+        assert json.loads(log.read_text(encoding="ascii").splitlines()[0]) == args
+        assert probe.calls == 0
+    finally:
+        await installer.close()
+
+
 # --- remove ------------------------------------------------------------------------------------
 
 

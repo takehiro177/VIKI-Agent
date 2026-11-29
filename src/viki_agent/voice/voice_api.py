@@ -3,10 +3,12 @@
 `GET /api/v2/voice` reads the status view and `POST /api/v2/voice/fallback/clear` clears a GPU
 fallback. `POST /api/v2/voice/handsfree/report` logs a fixed hands-free event/code pair at
 WARNING and answers `{"ok": true}`. With a `Voicebox`, `GET /api/v2/voice/voicebox` reads
-its status and `POST /api/v2/voice/voicebox/speech` synthesizes speech (ADR-047). Each service
-call runs in a shielded task of its own: a client that leaves does not cancel an engine close
-halfway. Every answer carries `Cache-Control: no-store`, and a refusal holds a fixed message,
-never an exception's text.
+its status and `POST /api/v2/voice/voicebox/speech` synthesizes speech (ADR-047). With a
+`DictationSetup`, `GET /api/v2/voice/setup` reads its status, `POST /api/v2/voice/setup/install`
+installs one in-app dictation model (`{"model": id}`), and `POST /api/v2/voice/setup/cancel`
+cancels it. Each service call runs in a shielded task of its own: a client that leaves does not
+cancel an engine close halfway. Every answer carries `Cache-Control: no-store`, and a refusal
+holds a fixed message, never an exception's text.
 """
 
 from __future__ import annotations
@@ -30,6 +32,8 @@ from viki_agent.code.checks_api import _EMPTY_BODY
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.integration_api import _query
 from viki_agent.code.roots_api import _body
+from viki_agent.voice.dictation_setup import DictationSetup
+from viki_agent.voice.voice_models import IN_APP_MODELS
 from viki_agent.voice.voice_pack_install import PackRefused
 from viki_agent.voice.voice_pack_service import VoicePack
 from viki_agent.voice.voice_service import VoiceService
@@ -72,6 +76,9 @@ _STATUS["unsupported_platform"] = 409
 _MESSAGES["pack_unsupported"] = "Natural voices can't run on this computer."
 _MESSAGES["pack_busy"] = "The voice pack is busy. Try again when it finishes."
 _MESSAGES["unsupported_platform"] = "Windows speech settings exist only on Windows."
+# DictationSetup's own refusal: an install while another model is installing, or after close().
+_STATUS["dictation_busy"] = 409
+_MESSAGES["dictation_busy"] = "Dictation files are being installed. Try again when it finishes."
 
 # The hands-free report route's own closed vocabulary: the frontend's `HandsFreeReportEvent`
 # values, and every code it may pair with one of them (a Voicebox code, any other refusal code
@@ -125,8 +132,13 @@ def _report_code(value: object) -> bool:
     return isinstance(value, str) and value in _REPORT_CODES
 
 
+def _in_app_model(value: object) -> bool:
+    return isinstance(value, str) and value in IN_APP_MODELS
+
+
 _SPEECH_BODY = {"text": _text, "language": _language}
 _REPORT_BODY = {"event": _report_event, "code": _report_code}
+_INSTALL_BODY = {"model": _in_app_model}
 # The VoicePack actions that take an empty body and answer {"pack": status}; "warm" is its own
 # route below, since it does not call a same-named method on the pack itself.
 _PACK_ACTIONS = ("check", "install", "repair", "cancel", "remove", "retry")
@@ -145,6 +157,7 @@ def voice_routes(
     authenticate: Callable[[WebSocket], Awaitable[bool]],
     voicebox: Voicebox | None = None,
     pack: VoicePack | None = None,
+    setup: DictationSetup | None = None,
     opener: Callable[[str], None] | None = None,
     platform: str = sys.platform,
 ) -> list[BaseRoute]:
@@ -314,6 +327,39 @@ def voice_routes(
                 )
             )
         routes.append(route("/api/v2/voice/pack/warm", pack_warm, "POST", limiter=pack_capacity))
+    if setup is not None:
+        dictation = setup  # narrows DictationSetup | None for the closures below
+        # Its own limiter, like the pack's: an install can sit under this for a long time, and
+        # sharing `capacity` with it would starve the other dictation routes of their four slots.
+        setup_capacity = anyio.CapacityLimiter(MAX_VOICE_REQUESTS)
+
+        async def read_setup_status(request: Request) -> Response:
+            _query(request, frozenset(), frozenset())
+            return json_response({"setup": await dictation.status()})
+
+        async def setup_install(request: Request) -> Response:
+            _query(request, frozenset(), frozenset())
+            body = await _body(request, _INSTALL_BODY, limit=MAX_BODY_BYTES)
+            try:
+                status = await dictation.install(body["model"])
+            except PackRefused as error:
+                return _refusal(error.code)
+            return json_response({"setup": status})
+
+        async def setup_cancel(request: Request) -> Response:
+            _query(request, frozenset(), frozenset())
+            await _body(request, _EMPTY_BODY, limit=MAX_BODY_BYTES)
+            return json_response({"setup": await dictation.cancel()})
+
+        routes.append(
+            route("/api/v2/voice/setup", read_setup_status, "GET", limiter=setup_capacity)
+        )
+        routes.append(
+            route("/api/v2/voice/setup/install", setup_install, "POST", limiter=setup_capacity)
+        )
+        routes.append(
+            route("/api/v2/voice/setup/cancel", setup_cancel, "POST", limiter=setup_capacity)
+        )
     if opener is not None:
 
         async def speech_settings(request: Request) -> Response:

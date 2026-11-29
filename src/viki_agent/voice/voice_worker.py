@@ -317,7 +317,13 @@ def _serve(
         }
     )
     languages = ("auto", *model.languages)
-    session = Session(_Decoder(recognizer), send, languages, clock=time.monotonic)
+    # A full-context partial on the cpu (large-v3-turbo) decodes the whole 30 s window and
+    # blocks the final for that long; proportional_partials models size a partial's context to
+    # the audio instead, and every other backend has headroom to decode both at once.
+    partials = backend.backend_id != "cpu" or model.proportional_partials
+    session = Session(
+        _Decoder(recognizer), send, languages, clock=time.monotonic, partials=partials
+    )
     try:
         while (frame := read_frame(stdin)) is not None:
             kind, payload = frame

@@ -191,7 +191,12 @@ def _clean(text: str) -> str:
 
 
 class Session:
-    """One capture's stream rules: segments, partial revisions, finals, done and cancelled."""
+    """One capture's stream rules: segments, partial revisions, finals, done and cancelled.
+
+    `partials=False` turns off partial emission only; segments, finals and caps are unchanged.
+    A full-context partial decode (large-v3-turbo on the cpu) blocks the final for a whole
+    decode, so the worker turns partials off for that pairing.
+    """
 
     def __init__(
         self,
@@ -200,11 +205,13 @@ class Session:
         languages: Collection[str],
         *,
         clock: Callable[[], float] | None = None,
+        partials: bool = True,
     ) -> None:
         self._recognizer = recognizer
         self._send = send
         self._languages = languages
         self._clock = clock
+        self._partials = partials
         self._endpointer = Endpointer()
         self._capture: str | None = None
         self._language = ""
@@ -311,6 +318,8 @@ class Session:
         self._next_partial = _seconds_to_bytes(FIRST_PARTIAL_S)
 
     def _maybe_partial(self) -> None:
+        if not self._partials:
+            return
         heard = len(self._buf) - self._onset_offset
         if heard < self._next_partial:
             return
