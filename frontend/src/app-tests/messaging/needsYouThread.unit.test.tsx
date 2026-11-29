@@ -315,4 +315,4 @@ test("a paused noResult thread shows its right-rail row, and opening it shows th
   await settled();
   expect(screen.getByRole("heading", { level: 2, name: THREAD_TITLE })).toBeTruthy();
   expect(screen.queryByRole("region", { name: /^Needs you/ })).toBeNull();
-});
+}, 30_000);

@@ -125,12 +125,14 @@ test("a standalone thread starts a core Bot without settings and shows the real 
       await page.getByRole("textbox", { name: "Message the thread", exact: true }).inputValue(),
     ).toBe("Keep this unsent message.");
     expect(await page.locator(".bot-thread-log .reply").count()).toBe(2);
+    // Listen only once the reloaded page has committed: a bot-threads GET still in flight from
+    // the old page would match too, and its body is gone after the navigation.
+    await page.reload({ waitUntil: "commit" });
     const reloaded = page.waitForResponse(
       (response) =>
         response.request().method() === "GET" &&
         new URL(response.url()).pathname.startsWith("/api/v2/bot-threads/"),
     );
-    await page.reload();
     // One more saved row comes back: the repair, as Chief's continuation in the same chat.
     const { threads } = (await (await reloaded).json()) as {
       threads: { state: { messages: { member_key: string | null; session_id: string }[] } }[];
