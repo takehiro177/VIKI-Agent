@@ -637,12 +637,17 @@ outside Decision's **Start Bots' work** setting: it has no setting of its own to
 what it leaves out.
 
 - **Bounded:** one check and one send-back per review, at most two send-backs per card, and one
-  start at a time per window.
+  start at a time per window. The per-card bound is counted from the card's card-run records,
+  which Remove Bot, a reset, unregistering the vault and pruning past 256 rows delete.
 - **Only while conditions hold:** closing every window open on that vault, or taking the Checker
-  Bot off its seat, stops it.
-- **What it sends:** the same unread, task-thread card-name message **Resume** sends (see
+  Bot off its seat, stops it; turning **Proactive VIKI** off or pausing it does not. A card set
+  to review while no window is open is still checked once one is.
+- **Message:** the same unread, task-thread card-name message **Resume** sends (see
   [Card names in a Bot's own message](#card-names-in-a-bots-own-message)), never the card's own
   text.
+- **What it sends:** each check or send-back is an ordinary Bot task thread that reads the card
+  and the notes it names and sends what it reads to the model provider through Claude Code, like
+  any Bot chat, with the Bot profile's own tools and permissions.
 
 ## Optional messaging bridges
 
@@ -1093,8 +1098,9 @@ fixed attention or delivery states.
   settings. They also do not record whether delivery is on, which starts off at each launch.
 - **Card runs:** a record of each run a Bot, a relay member, a Kanban task thread, a routine, a
   Checker check or a FAIL send-back makes against one card holds the card's file name, its chat
-  ids, the run's kind and its times, and, for a check or a send-back, a review key: a SHA-256
-  hash of the card's newest `## Handoff` line. It holds no prompt or reply text either.
+  ids, the run's kind and its times, and, for a check or a send-back, a review key: a hash of
+  the card's `## Handoff` entries other than the Checker's. It holds no prompt or reply text
+  either.
 - **Profile instructions and chat drafts:** these are stored where they are for any profile or
   chat.
 

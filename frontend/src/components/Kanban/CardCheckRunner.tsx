@@ -2,10 +2,10 @@
  * CardCheckRunner: the window-side Checker launcher (SN section 4, "Checker launcher"). Renders
  * nothing. It reads the vault's Kanban with its own `useKanbanRead` and acts only on a ready read
  * that is neither `reading` nor `stale` and whose listing is complete (not `partial`, nothing
- * `omitted`): it hashes each review card's newest Handoff line (`reviewKey`, cached by line),
- * asks `checkActions` what to start, and hands one action at a time to `launch` (App's claim,
- * then task thread). Nothing starts while the window is offline or while no Bot in that read
- * holds the `checker` seat (`teamRoster`), a send-back included.
+ * `omitted`): it hashes each review card's Handoff lines (`reviewKey` of `handoffKeyText`, cached
+ * by that text), asks `checkActions` what to start, and hands one action at a time to `launch`
+ * (App's claim, then task thread). Nothing starts while the window is offline or while no Bot in
+ * that read holds the `checker` seat (`teamRoster`), a send-back included.
  *
  * Each tried `(ref, review key, kind)` is remembered for the window's life in a module-level map
  * keyed by the `botsApi` object (as `state/vaultOverview.ts` keys its memory by api), so a
@@ -20,7 +20,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { BotsApi } from "../../clients/messaging/botsApi";
 import { teamRoster } from "../Bots/team";
 import { type CardCheckEntry, type CheckAction, checkActions, reviewKey } from "./cardChecks";
-import { newestHandoff } from "./kanbanBody";
+import { handoffKeyText } from "./kanbanBody";
 import { type KanbanListing, kanbanLanes } from "./kanbanCards";
 import { type UseKanbanReadOptions, useKanbanRead } from "./useKanbanRead";
 
@@ -103,43 +103,43 @@ export function CardCheckRunner({
       ? state
       : null;
   // Recomputed per read, hash or Bots list, not on each render of the parent.
-  const { lines, actions } = useMemo(() => {
-    const lines = new Set<string>();
+  const { texts, actions } = useMemo(() => {
+    const texts = new Set<string>();
     const cards: CardCheckEntry[] = [];
-    if (!ready) return { lines, actions: [] };
+    if (!ready) return { texts, actions: [] };
     const review = kanbanLanes(ready.listing, ready.items, Date.now()).find(
       (lane) => lane.id === "review",
     );
     for (const card of review?.cards ?? []) {
       const read = ready.bodies.get(card.ref) ?? null;
-      const line = read ? newestHandoff(read.source)?.line : undefined;
-      if (line !== undefined) lines.add(line);
+      const text = read ? handoffKeyText(read.source) : null;
+      if (text !== null) texts.add(text);
       cards.push({
         card,
         read,
         modifiedS: ready.listing.modified.get(card.ref),
-        key: line === undefined ? null : (keys.get(line) ?? null),
+        key: text === null ? null : (keys.get(text) ?? null),
       });
     }
     const seated = teamRoster(bots, workspaceId).seats.some(
       ({ seat, bot }) => seat.seat === "checker" && bot !== null,
     );
-    return { lines, actions: online && seated ? checkActions({ workspaceId, bots, cards }) : [] };
+    return { texts, actions: online && seated ? checkActions({ workspaceId, bots, cards }) : [] };
   }, [ready, keys, bots, online, workspaceId]);
 
-  // One hash per line not cached or pending yet (the key is async: SHA-256 via crypto.subtle).
+  // One hash per key text not cached or pending yet (the key is async: SHA-256 via crypto.subtle).
   useEffect(() => {
-    for (const line of lines) {
-      if (keys.has(line) || hashing.current.has(line)) continue;
-      hashing.current.add(line);
-      void reviewKey(line).then(
+    for (const text of texts) {
+      if (keys.has(text) || hashing.current.has(text)) continue;
+      hashing.current.add(text);
+      void reviewKey(text).then(
         (key) => {
-          hashing.current.delete(line);
+          hashing.current.delete(text);
           if (signalRef.current?.aborted === false)
-            setKeys((prev) => (prev.has(line) ? prev : new Map(prev).set(line, key)));
+            setKeys((prev) => (prev.has(text) ? prev : new Map(prev).set(text, key)));
         },
         () => {
-          hashing.current.delete(line);
+          hashing.current.delete(text);
         },
       );
     }

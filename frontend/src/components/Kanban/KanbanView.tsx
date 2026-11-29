@@ -11,7 +11,7 @@ import { Loading } from "../Loading/Loading";
 import "./Kanban.css";
 import { type CardCheckEntry, checkNote, reviewKey } from "./cardChecks";
 import { KanbanNeedsYou, type NeedsYouItem, updatedText } from "./KanbanNeedsYou";
-import { type CardRead, cardDate, newestHandoff, readCard } from "./kanbanBody";
+import { type CardRead, cardDate, handoffKeyText, readCard } from "./kanbanBody";
 import {
   type CardRunView,
   cardRuns,
@@ -261,9 +261,9 @@ export function KanbanView({
   // message mode's own `sending` — `onResume` itself can take as long as launching a task thread.
   const [resuming, setResuming] = useState(false);
   const resumingRef = useRef(false);
-  // The review key (SHA-256 of a review card's newest Handoff line, P20's `reviewKey`) is async
-  // and cached by line text, so a repeated line across renders/cards hashes once; `null` until a
-  // key is ready, which `checkNote` already treats as "show nothing" (safe default).
+  // The review key (SHA-256 of a review card's `handoffKeyText`, P20's `reviewKey`) is async and
+  // cached by that text, so a repeated text across renders/cards hashes once; `null` until a key
+  // is ready, which `checkNote` already treats as "show nothing" (safe default).
   const [reviewKeys, setReviewKeys] = useState<ReadonlyMap<string, string>>(new Map());
   const pendingReviewKeysRef = useRef<Set<string>>(new Set());
   // A save conflict (useCardAnswer's "changed" notice) never calls onSettled — the save never
@@ -279,12 +279,12 @@ export function KanbanView({
   // label, for leaving a Checker-held review card out of Needs you, and for Resume's target Bot.
   const runs = cardRuns(bots, workspaceId);
 
-  /** A review card's own cached review key (P20's `reviewKey`, hashed from its newest Handoff
-   * line), or null while unread or not yet hashed — `checkNote` already treats that as "no note
-   * yet" rather than guessing. */
+  /** A review card's own cached review key (P20's `reviewKey`, hashed from its `handoffKeyText`),
+   * or null while unread or not yet hashed — `checkNote` already treats that as "no note yet"
+   * rather than guessing. */
   function reviewKeyFor(read: CardRead | null): string | null {
-    const line = read ? newestHandoff(read.source)?.line : undefined;
-    return line === undefined ? null : (reviewKeys.get(line) ?? null);
+    const text = read ? handoffKeyText(read.source) : null;
+    return text === null ? null : (reviewKeys.get(text) ?? null);
   }
 
   function buildNeedsYouItem(card: KanbanCard, stoppedBot?: BotRow): NeedsYouItem {
@@ -309,51 +309,51 @@ export function KanbanView({
   // Section 4: a review card whose newest run is a live check or fix is the Checker's or its
   // worker's to finish right now, not the owner's — left out of Needs you until it needs the
   // owner again (a kept PASS/FAIL verdict, or no run at all, still shows as usual).
-  const needsYouBase = ready
-    ? kanbanNeedsYou(lanes, { ...ready.listing, modified: ready.waitingSince }).filter((card) => {
-        if (card.status !== "review") return true;
-        const view = runs.get(card.ref);
-        return !(
-          view?.run.state === "live" &&
-          (view.run.kind === "check" || view.run.kind === "fix")
-        );
-      })
+  const needsYouCards = ready
+    ? kanbanNeedsYou(lanes, { ...ready.listing, modified: ready.waitingSince })
     : [];
+  const needsYouBase = needsYouCards.filter((card) => {
+    if (card.status !== "review") return true;
+    const view = runs.get(card.ref);
+    return !(view?.run.state === "live" && (view.run.kind === "check" || view.run.kind === "fix"));
+  });
   const stoppedCards = ready ? kanbanStopped(lanes, ready.listing, runs) : [];
   const needsYouItems: NeedsYouItem[] = [
     ...needsYouBase.map((card) => buildNeedsYouItem(card)),
     ...stoppedCards.map((card) => buildNeedsYouItem(card, runs.get(card.ref)?.bot)),
   ];
   // `counts.stopped` is passed only with at least one stopped card (P12: 0 included, omitted
-  // keeps today's wording) — `kanbanAttention` itself (P11, frozen) knows nothing of runs.
+  // keeps today's wording) — `kanbanAttention` itself (P11, frozen) knows nothing of runs. The
+  // review count leaves out the review cards hidden above (A-12), so the heading counts the items.
   const attention = ready ? kanbanAttention(ready.listing, lanes) : null;
+  const listed = attention
+    ? { ...attention, review: attention.review - (needsYouCards.length - needsYouBase.length) }
+    : null;
   const counts =
-    attention && stoppedCards.length > 0
-      ? { ...attention, stopped: stoppedCards.length }
-      : attention;
+    listed && stoppedCards.length > 0 ? { ...listed, stopped: stoppedCards.length } : listed;
 
-  // The review key is async (SHA-256 through crypto.subtle.digest) and cached by line text
-  // (`reviewKeys`); this dispatches exactly one hash per not-yet-cached, not-yet-pending line,
+  // The review key is async (SHA-256 through crypto.subtle.digest) and cached by its text
+  // (`reviewKeys`); this dispatches exactly one hash per not-yet-cached, not-yet-pending text,
   // guarded by a ref so a render before that hash settles never dispatches it twice.
-  const reviewLines = new Set<string>();
+  const reviewTexts = new Set<string>();
   for (const card of needsYouBase) {
     if (card.status !== "review") continue;
-    const line = newestHandoff(ready?.bodies.get(card.ref)?.source ?? "")?.line;
-    if (line !== undefined) reviewLines.add(line);
+    const text = handoffKeyText(ready?.bodies.get(card.ref)?.source ?? "");
+    if (text !== null) reviewTexts.add(text);
   }
   useEffect(() => {
-    for (const line of reviewLines) {
-      if (reviewKeys.has(line) || pendingReviewKeysRef.current.has(line)) continue;
-      pendingReviewKeysRef.current.add(line);
-      void reviewKey(line).then(
+    for (const text of reviewTexts) {
+      if (reviewKeys.has(text) || pendingReviewKeysRef.current.has(text)) continue;
+      pendingReviewKeysRef.current.add(text);
+      void reviewKey(text).then(
         (key) => {
-          pendingReviewKeysRef.current.delete(line);
+          pendingReviewKeysRef.current.delete(text);
           if (mountedRef.current) {
-            setReviewKeys((prev) => (prev.has(line) ? prev : new Map(prev).set(line, key)));
+            setReviewKeys((prev) => (prev.has(text) ? prev : new Map(prev).set(text, key)));
           }
         },
         () => {
-          pendingReviewKeysRef.current.delete(line);
+          pendingReviewKeysRef.current.delete(text);
         },
       );
     }

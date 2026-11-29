@@ -504,8 +504,9 @@ A chain pauses:
 - when a reply still has nothing to act on after its one repair message;
 - when Checker fails the same work three times in one send.
 
-Review the log before continuing. A paused thread also shows as a row under the right panel's
-**Needs you**, naming the Bot; select it to open the thread.
+Review the log before continuing. A thread paused for your answer, after its repair message, or
+after Checker's third FAIL also shows a row under the right panel's **Needs you**, naming the Bot
+when it can, until the window reloads (pause notes are not saved); select it to open the thread.
 
 ### Saved thread groups
 
@@ -1220,13 +1221,14 @@ Asking for a check means different things depending on where the work happens. I
 the worker hands the card to Checker as a thread participant (see
 [Handoffs and Checker review](#handoffs-and-checker-review)), who writes only the card's
 `## Check` section. Everywhere else in VIKI Agent, a Bot asks for a check by setting the card to
-`review` with an empty `## Check`; VIKI Agent itself runs the check.
+`review` with an empty `## Check`. VIKI Agent itself runs the check while a VIKI Agent window is
+open on a vault whose Kanban saves to it, that window is online, and a Bot holds the team's
+Checker seat; a vault whose Kanban doesn't save to VIKI Agent gets no check at all.
 
-While a VIKI Agent window is open on a vault whose Kanban saves to it, and a Bot holds the team's
-Checker seat, a card a Bot sets to `review` (its newest Handoff line names a seat and says
-`review`) gets one check: VIKI Agent starts the Checker Bot in a new task thread naming the card,
-and the tile shows "{bot} is checking it" meanwhile. The Checker writes its verdict under
-`## Check` and changes nothing else:
+A card a Bot sets to `review` this way (its newest Handoff line names a seat and says `review`)
+gets one check: VIKI Agent starts the Checker Bot in a new task thread naming the card, and the
+tile shows "{bot} is checking it" meanwhile. The Checker writes its verdict under `## Check` and
+changes nothing else:
 
 - **PASS** leaves the card in review for you.
 - **FAIL** sends the card back to the seat's Bot in a new task thread naming the card, at most
@@ -1236,13 +1238,14 @@ and the tile shows "{bot} is checking it" meanwhile. The Checker writes its verd
 
 This start does not go through Decision's **Start Bots' work** setting (see
 [What VIKI may do](decision-engine.md#start-bots-work)): it is a second start path VIKI Agent
-runs entirely on its own, alongside **Start Bots' work**, whenever those conditions hold. It
-leaves out a card you answered yourself with **Review as is**, one whose `## Check` already holds
-a verdict from before VIKI Agent started checking it, a Bot thread's own card, and a vault whose
-Kanban doesn't save to VIKI Agent. A few limits: it runs only while a VIKI Agent window is open on
-that vault; a vault with more cards in `kanban/` than Kanban can read at once (see
-[Kanban](#kanban) above) gets no automatic checks; and taking the Checker Bot off its seat turns
-it off.
+runs entirely on its own, alongside **Start Bots' work**, whenever those conditions hold.
+**Proactive VIKI** being off or paused does not stop it; taking the Checker Bot off its seat
+does. It leaves out a card you answered yourself with **Review as is**, one whose `## Check`
+already holds a verdict from before VIKI Agent started checking it, a Bot thread's own card, and
+a vault whose Kanban doesn't save to VIKI Agent. A few limits: it runs only while a VIKI Agent
+window is open on that vault (a card set to review while none is open is checked once one is); a
+vault with more cards in `kanban/` than Kanban can read at once (see [Kanban](#kanban) above) gets
+no automatic checks; and taking the Checker Bot off its seat turns it off.
 
 Bots lists the team's seats, and **Open conversation** on one opens its Bot's conversation (see
 [Your team](#your-team)). On Kanban, a seat is a Bot's role, such as `research`, named in its

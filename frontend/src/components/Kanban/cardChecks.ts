@@ -15,13 +15,13 @@ import { type CardRead, newestHandoff } from "./kanbanBody";
 import { type KanbanCard, wakeTarget } from "./kanbanCards";
 
 /**
- * SHA-256 hex of a Handoff line's exact trimmed text (UTF-8 bytes) — the review key SN section 4
- * hashes from `newestHandoff(...).line`. Same technique as `useCardAnswer.ts`'s `sha256Hex`.
+ * SHA-256 hex of `text`'s UTF-8 bytes: the review key, which SN section 4 (A-12) hashes from the
+ * card's `handoffKeyText`. Same technique as `useCardAnswer.ts`'s `sha256Hex`.
  * Tests stub `crypto.subtle.digest` with `node:crypto` as a microtask (the WebCrypto timer
  * lesson: the real digest settles on its own native thread, outside vitest's fake timers).
  */
-export async function reviewKey(line: string): Promise<string> {
-  const bytes = new TextEncoder().encode(line);
+export async function reviewKey(text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(text);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -34,8 +34,8 @@ export type CheckAction = {
 };
 
 /** One card's worth of a Kanban read: its model, its body (null unread), the listing's own
- * `modified` (seconds), and the review key already hashed from its newest Handoff line (null
- * when there is none, its fields are missing, or the hash isn't ready yet). */
+ * `modified` (seconds), and the review key already hashed from its `handoffKeyText` (null when
+ * the Handoff section has no line or the hash isn't ready yet). */
 export interface CardCheckEntry {
   card: KanbanCard;
   read: CardRead | null;

@@ -2092,16 +2092,17 @@ function writableKanbanShell(canStart = true, extraEffective: Record<string, unk
 /** Like `writableKanbanShell`, but the active vault is protected and migrated with no VIKI
  * bootstrap — a vault VIKI Agent doesn't save to, like the owner's. App's `writeScope` needs
  * `policy === "ordinary"`, so this leaves it null and Kanban falls into message mode (P2-P4)
- * instead of `write`. */
-function protectedKanbanShell() {
+ * instead of `write`. `extraEffective` merges into the effective settings, as there. */
+function protectedKanbanShell(extraEffective: Record<string, unknown> = {}) {
   const workspace = workspaceFixture({
     policy: "protected",
     source: "migrated",
     bootstrap: "none",
     root_physical_id: "12:34",
   });
+  const settings = settingsFixture({ "onboarding.completed": true });
   return fakeShellApi({
-    settings: settingsFixture({ "onboarding.completed": true }),
+    settings: { ...settings, effective: { ...settings.effective, ...extraEffective } },
     capabilities: capabilitiesFixture({
       workspace: {
         active: {
@@ -2954,20 +2955,25 @@ function launchableForAnyProfile(app: ReturnType<typeof setup>) {
   }));
 }
 
+/** Proactive VIKI on and not paused: a baseline setting the launcher's own starts ignore either
+ * way (D-4; A-13 withdraws A-12 (d)'s gate). */
+const PROACTIVE_ON = { "decision.enabled": true };
+
 /** App on a vault Kanban saves to, holding `reviewKanbanVault`'s card, with a Bot in the Checker
- * seat and `cardRun` as its claim. */
-function checkerKanbanApp(cardRun: NonNullable<BotsApi["cardRun"]>) {
+ * seat, `cardRun` as its claim and `decision` as the Proactive VIKI settings. */
+function checkerKanbanApp(
+  cardRun: NonNullable<BotsApi["cardRun"]>,
+  decision: Record<string, unknown> = PROACTIVE_ON,
+) {
   const vaultApi = reviewKanbanVault();
   const durable = fakeDurable();
-  const app = setup(
-    { vaultApi, shell: writableKanbanShell(true, { "bots.max_tasks": 5 }), durable },
-    (bots) => {
-      bots.list = checkerTeamList();
-      bots.cardRun = cardRun;
-    },
-  );
+  const shell = writableKanbanShell(true, { "bots.max_tasks": 5, ...decision });
+  const app = setup({ vaultApi, shell, durable }, (bots) => {
+    bots.list = checkerTeamList();
+    bots.cardRun = cardRun;
+  });
   launchableForAnyProfile(app);
-  return { app, vaultApi, durable };
+  return { app, vaultApi, durable, shell };
 }
 
 /** A `kanban.changed` frame naming the active vault, so the launcher reads Kanban again. */
@@ -3065,7 +3071,7 @@ test("with no Bot in the Checker seat, the launcher reads no Kanban and claims n
   const vaultApi = reviewKanbanVault();
   const cardRun = vi.fn();
   const app = setup(
-    { vaultApi, shell: writableKanbanShell(true, { "bots.max_tasks": 5 }) },
+    { vaultApi, shell: writableKanbanShell(true, { "bots.max_tasks": 5, ...PROACTIVE_ON }) },
     (bots) => {
       bots.list = researchBotsList();
       bots.cardRun = cardRun;
@@ -3082,7 +3088,7 @@ test("with no Bot in the Checker seat, the launcher reads no Kanban and claims n
 test("a vault Kanban doesn't save to gets no Checker run, even with a Bot in the Checker seat", async () => {
   const vaultApi = reviewKanbanVault();
   const cardRun = vi.fn();
-  const app = setup({ vaultApi, shell: protectedKanbanShell() }, (bots) => {
+  const app = setup({ vaultApi, shell: protectedKanbanShell(PROACTIVE_ON) }, (bots) => {
     bots.list = checkerTeamList();
     bots.cardRun = cardRun;
   });
@@ -3092,6 +3098,34 @@ test("a vault Kanban doesn't save to gets no Checker run, even with a Bot in the
   await settled();
   expect(vaultApi.entries).not.toHaveBeenCalled();
   expect(cardRun).not.toHaveBeenCalled();
+});
+
+// D-4 (A-13 withdraws A-12 (d)'s gate): the launcher's own starts run outside Proactive VIKI, a
+// second start path beside Start Bots' work, which the Decision page states; its Off and Pause
+// stop neither it nor Kanban's automatic Checker.
+async function expectOneCheckerClaim(decision: Record<string, unknown>) {
+  const cardRun = vi.fn().mockResolvedValue(CLAIMED);
+  const { durable } = checkerKanbanApp(cardRun, decision);
+  await settled();
+  await waitFor(() => expect(durable.commands.size).toBe(1));
+  const [command] = [...durable.commands.values()];
+  expect(command?.text).toBe(checkThreadMessage(CHECK_REF));
+  expect(cardRun).toHaveBeenCalledExactlyOnceWith(
+    CHECKER_BOT,
+    expect.objectContaining({ session_id: command?.session_id, kind: "check" }),
+    expect.any(AbortSignal),
+  );
+}
+
+test("Proactive VIKI Off still claims exactly one Checker check", async () => {
+  await expectOneCheckerClaim({ "decision.enabled": false });
+});
+
+test("a Proactive VIKI pause still claims exactly one Checker check", async () => {
+  await expectOneCheckerClaim({
+    "decision.enabled": true,
+    "decision.paused_until": new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+  });
 });
 
 test("a store that is not ready cannot open or read Bots", async () => {

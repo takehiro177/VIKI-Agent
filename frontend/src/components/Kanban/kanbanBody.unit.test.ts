@@ -4,6 +4,7 @@ import {
   answerWakes,
   type CardAnswer,
   cardDate,
+  handoffKeyText,
   newestHandoff,
   parseCardBody,
   parseDone,
@@ -1200,5 +1201,87 @@ Verdict: PASS
 
   it("parses the same whether the source is LF or BOM+CRLF", () => {
     expect(newestHandoff(toCrlf(FILLED_CARD))).toEqual(newestHandoff(FILLED_CARD));
+  });
+});
+
+describe("handoffKeyText (the review key's text, A-12, A-13)", () => {
+  const REVIEW = "- 2026-11-18 · engineer · review · this card · ready for review · none";
+  const CHECKER_LINE = "- 2026-11-30 · checker · review · this card · note · none";
+  const NON_ENTRY = "- Verdict: FAIL";
+
+  it("joins every Handoff entry, trimmed and in order, by LF, and nothing from other sections", () => {
+    const card =
+      "## Handoff\n" +
+      "<!-- Newest first. -->\n" +
+      "  - 2026-11-18 · engineer · review · this card · second review · none  \n" +
+      "- 2026-11-17 · engineer · review · this card · first review · none\n" +
+      "\n" +
+      "## Check\n" +
+      "- a finding, not a Handoff entry\n";
+    expect(handoffKeyText(card)).toBe(
+      "- 2026-11-18 · engineer · review · this card · second review · none\n" +
+        "- 2026-11-17 · engineer · review · this card · first review · none",
+    );
+  });
+
+  it("is the newest entry itself when the section has one entry", () => {
+    expect(handoffKeyText(FILLED_CARD)).toBe(newestHandoff(FILLED_CARD)?.line);
+  });
+
+  it("is null when the card has no Handoff section, or the section has no entry", () => {
+    expect(handoffKeyText("## Summary\nWhat: x\n")).toBeNull();
+    expect(handoffKeyText(BLANK_CARD)).toBeNull();
+  });
+
+  it("skips a Handoff heading inside the front matter or a fence", () => {
+    const card =
+      "---\ntype: card\n## Handoff\n- in the front matter\n---\n\n" +
+      "```text\n## Handoff\n- inside a fence\n```\n\n" +
+      `## Handoff\n${REVIEW}\n`;
+    expect(handoffKeyText(card)).toBe(REVIEW);
+  });
+
+  it("reads differently once a re-review repeats the newest entry above it", () => {
+    expect(handoffKeyText(`## Handoff\n${REVIEW}\n${REVIEW}\n`)).toBe(`${REVIEW}\n${REVIEW}`);
+    expect(handoffKeyText(`## Handoff\n${REVIEW}\n${REVIEW}\n`)).not.toBe(
+      handoffKeyText(`## Handoff\n${REVIEW}\n`),
+    );
+  });
+
+  it("stays the same when only ## Check changes", () => {
+    const rechecked = FILLED_CARD.replace(
+      "Verdict: FAIL\nRan again after a fix.\nVerdict: PASS\n",
+      "One finding.\nVerdict: FAIL\n",
+    );
+    expect(rechecked).not.toBe(FILLED_CARD);
+    expect(handoffKeyText(rechecked)).toBe(handoffKeyText(FILLED_CARD));
+  });
+
+  it("reads the same whether the source is LF or BOM+CRLF", () => {
+    expect(handoffKeyText(toCrlf(FILLED_CARD))).toBe(handoffKeyText(FILLED_CARD));
+  });
+
+  it("a Checker entry anywhere in Handoff leaves the key unchanged (R5-6)", () => {
+    const base = handoffKeyText(`## Handoff\n${REVIEW}\n`);
+    expect(handoffKeyText(`## Handoff\n${CHECKER_LINE}\n${REVIEW}\n`)).toBe(base);
+    expect(handoffKeyText(`## Handoff\n${REVIEW}\n${CHECKER_LINE}\n`)).toBe(base);
+  });
+
+  it("a non-entry bullet anywhere in Handoff leaves the key unchanged (R5-6)", () => {
+    const base = handoffKeyText(`## Handoff\n${REVIEW}\n`);
+    expect(handoffKeyText(`## Handoff\n${NON_ENTRY}\n${REVIEW}\n`)).toBe(base);
+    expect(handoffKeyText(`## Handoff\n${REVIEW}\n${NON_ENTRY}\n`)).toBe(base);
+  });
+
+  it("a repeated worker entry on top still changes the key even beside Checker and non-entry lines (R5-6)", () => {
+    const base = handoffKeyText(`## Handoff\n${CHECKER_LINE}\n${REVIEW}\n`);
+    const repeated = handoffKeyText(`## Handoff\n${REVIEW}\n${CHECKER_LINE}\n${REVIEW}\n`);
+    expect(repeated).not.toBe(base);
+  });
+
+  it("is null when Handoff holds only Checker entries, non-entry lines, or both (R5-6)", () => {
+    expect(handoffKeyText(`## Handoff\n${CHECKER_LINE}\n`)).toBeNull();
+    expect(handoffKeyText(`## Handoff\n${NON_ENTRY}\n`)).toBeNull();
+    expect(handoffKeyText(`## Handoff\n${CHECKER_LINE}\n${NON_ENTRY}\n`)).toBeNull();
   });
 });

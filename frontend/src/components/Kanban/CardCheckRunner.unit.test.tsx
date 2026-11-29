@@ -461,4 +461,100 @@ describe("CardCheckRunner", () => {
     await advance(10_000);
     expect(launch).toHaveBeenCalledTimes(3);
   });
+
+  // A-12, A-13: the key hashes a card's qualifying Handoff lines (not the Checker's own seat, and
+  // not a non-entry bullet), so a re-review whose new line repeats the last one still gets a key
+  // of its own, and the Checker's verdict under ## Check, or a stray Checker line in Handoff,
+  // leaves the key alone.
+  const REREVIEW = `${LINE}\n${LINE}`;
+  const firstRound = (fixes: number): BotRow[] => [
+    botRow("Checker", seatProfileId("checker"), [
+      {
+        ref: REF,
+        kind: "check",
+        review_key: keyOf(LINE),
+        fixes,
+        state: "ended",
+        started_at: "2026-11-20T08:00:00.000Z",
+        ended_at: "2026-11-20T08:05:00.000Z",
+      },
+    ]),
+    botRow("Engineer", seatProfileId("engineer"), [
+      {
+        ref: REF,
+        kind: "fix",
+        review_key: keyOf(LINE),
+        fixes,
+        state: "ended",
+        started_at: "2026-11-20T08:10:00.000Z",
+        ended_at: "2026-11-20T09:00:00.000Z",
+      },
+    ]),
+  ];
+
+  it("a re-review that repeats the newest Handoff line gets a new key and is checked", async () => {
+    const bots = firstRound(1);
+    const api = vault([{ ref: REF, source: cardSource(REREVIEW) }]);
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    render(<CardCheckRunner {...props({ api, botsApi: botsOf(bots), launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(keyOf(REREVIEW)).not.toBe(keyOf(LINE));
+    expect(launch.mock.calls[0]?.[0]).toEqual({
+      kind: "check",
+      ref: REF,
+      reviewKey: keyOf(REREVIEW),
+      bot: bots[0],
+    });
+  });
+
+  it("the re-review's FAIL under ## Check keeps its key, so it goes back, not to a new check", async () => {
+    const [checker, engineer] = firstRound(1);
+    const recheck: BotCardRun = {
+      ref: REF,
+      kind: "check",
+      review_key: keyOf(REREVIEW),
+      fixes: 1,
+      state: "ended",
+      started_at: "2026-11-20T09:30:00.000Z",
+      ended_at: "2026-11-20T09:35:00.000Z",
+    };
+    const bots = [{ ...checker, card_runs: [recheck] } as BotRow, engineer as BotRow];
+    const api = vault([{ ref: REF, source: cardSource(REREVIEW, "FAIL") }]);
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    render(<CardCheckRunner {...props({ api, botsApi: botsOf(bots), launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch.mock.calls[0]?.[0]).toEqual({
+      kind: "fix",
+      ref: REF,
+      reviewKey: keyOf(REREVIEW),
+      bot: engineer,
+    });
+  });
+
+  // R5-6: a Checker line never belongs to the key, even appended below the top (worker) line, so
+  // this is still the same reviewed text the ended check covered.
+  it("after FAIL, a Checker line appended below the top one still sends the fix back, not a new check", async () => {
+    const checker = botRow("Checker", seatProfileId("checker"), [
+      {
+        ref: REF,
+        kind: "check",
+        review_key: keyOf(LINE),
+        fixes: 0,
+        state: "ended",
+        started_at: "2026-11-20T08:00:00.000Z",
+        ended_at: "2026-11-20T08:05:00.000Z",
+      },
+    ]);
+    const handoff = `${LINE}\n- 2026-11-20 · checker · review · this card · note · none`;
+    const api = vault([{ ref: REF, source: cardSource(handoff, "FAIL") }]);
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    render(<CardCheckRunner {...props({ api, botsApi: botsOf([checker, ENGINEER]), launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch.mock.calls[0]?.[0]).toEqual({
+      kind: "fix",
+      ref: REF,
+      reviewKey: keyOf(LINE),
+      bot: ENGINEER,
+    });
+  });
 });

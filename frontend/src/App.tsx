@@ -8623,8 +8623,11 @@ export function App({
   );
 
   // The window-side Checker launcher (section 4), rendering nothing, in both returns below so a
-  // view change keeps it: only while the active vault's Kanban saves to it (`writeScope`, the
-  // vault KanbanView shows), the window is online and a Bot holds that vault's `checker` seat.
+  // view change keeps it: mounted only while the active vault's Kanban saves to it
+  // (`writeScope`), the window is online and a Bot holds that vault's `checker` seat; Proactive
+  // VIKI's Off and Pause do not stop it (D-4: a second start path beside Start Bots' work, which
+  // the Decision page states); reviews set while it is unmounted are checked by its first read
+  // once it mounts again.
   const cardCheckRunner =
     writeScope &&
     vaultApi &&

@@ -542,6 +542,21 @@ export function answerCard(
   return lines.join("");
 }
 
+/** Every `- ` line of the fence-aware `## Handoff` section (same `findSection`/`bodyStart` the
+ * writer uses), BOM and EOL removed, each trimmed, in source order: newest first. */
+function handoffEntries(source: string): string[] {
+  const normalized = withoutBom(source).replace(/\r\n|\r/g, "\n");
+  const lines = normalized.split("\n");
+  const section = findSection(lines, "handoff", bodyStart(lines));
+  if (!section) return [];
+  const entries: string[] = [];
+  for (let i = section.start + 1; i < section.end; i++) {
+    const line = (lines[i] ?? "").trim();
+    if (line.startsWith("- ")) entries.push(line);
+  }
+  return entries;
+}
+
 /**
  * The card's newest Handoff entry: the first `- ` line of the fence-aware `## Handoff` section
  * (same `findSection`/`bodyStart` the writer uses), BOM and EOL removed, trimmed. `seat` and
@@ -551,18 +566,28 @@ export function answerCard(
 export function newestHandoff(
   source: string,
 ): { line: string; seat: string; status: string } | null {
-  const normalized = withoutBom(source).replace(/\r\n|\r/g, "\n");
-  const lines = normalized.split("\n");
-  const section = findSection(lines, "handoff", bodyStart(lines));
-  if (!section) return null;
-  for (let i = section.start + 1; i < section.end; i++) {
-    const line = (lines[i] ?? "").trim();
-    if (!line.startsWith("- ")) continue;
+  const [line] = handoffEntries(source);
+  if (line === undefined) return null;
+  const fields = line.split(" · ");
+  const seat = fields[1];
+  const status = fields[2];
+  if (seat === undefined || status === undefined) return null;
+  return { line, seat: seat.trim(), status: status.trim() };
+}
+
+/**
+ * The text a card's review key hashes (section 4; A-12, A-13): the card's Handoff entries that
+ * split on " · " into at least three fields (the way `newestHandoff` reads seat and status) and
+ * whose trimmed seat (the second field) is not `checker`, each trimmed, in order (newest first),
+ * joined by "\n". A non-entry line (such as a "- Verdict: FAIL" bullet) and the Checker's own
+ * entries never change the key; a repeated worker entry above them still does. Null when no such
+ * line remains.
+ */
+export function handoffKeyText(source: string): string | null {
+  const entries = handoffEntries(source).filter((line) => {
     const fields = line.split(" · ");
     const seat = fields[1];
-    const status = fields[2];
-    if (seat === undefined || status === undefined) return null;
-    return { line, seat: seat.trim(), status: status.trim() };
-  }
-  return null;
+    return fields.length >= 3 && seat !== undefined && seat.trim() !== "checker";
+  });
+  return entries.length === 0 ? null : entries.join("\n");
 }

@@ -584,12 +584,17 @@ outside Decision&#x27;s <strong>Start Bots&#x27; work</strong> setting: it has n
 what it leaves out.</p>
 <ul class="label-list">
 <li><strong class="label-term">Bounded</strong><div class="label-body">one check and one send-back per review, at most two send-backs per card, and one
-start at a time per window.</div></li>
+start at a time per window. The per-card bound is counted from the card&#x27;s card-run records,
+which Remove Bot, a reset, unregistering the vault and pruning past 256 rows delete.</div></li>
 <li><strong class="label-term">Only while conditions hold</strong><div class="label-body">closing every window open on that vault, or taking the Checker
-Bot off its seat, stops it.</div></li>
-<li><strong class="label-term">What it sends</strong><div class="label-body">the same unread, task-thread card-name message <strong>Resume</strong> sends (see
+Bot off its seat, stops it; turning <strong>Proactive VIKI</strong> off or pausing it does not. A card set
+to review while no window is open is still checked once one is.</div></li>
+<li><strong class="label-term">Message</strong><div class="label-body">the same unread, task-thread card-name message <strong>Resume</strong> sends (see
 <a href="#card-names-in-a-bots-own-message">Card names in a Bot&#x27;s own message</a>), never the card&#x27;s own
 text.</div></li>
+<li><strong class="label-term">What it sends</strong><div class="label-body">each check or send-back is an ordinary Bot task thread that reads the card
+and the notes it names and sends what it reads to the model provider through Claude Code, like
+any Bot chat, with the Bot profile&#x27;s own tools and permissions.</div></li>
 </ul>
 </section><section class="manual-section" aria-labelledby="optional-messaging-bridges"><h2 id="optional-messaging-bridges"><span class="section-number" aria-hidden="true">07</span>Optional messaging bridges</h2>
 <p><a href="mattermost.html">Mattermost</a> and <a href="messaging.html">Slack or Discord</a> each serve one configured human
@@ -1000,8 +1005,9 @@ fixed attention or delivery states.</p>
 settings. They also do not record whether delivery is on, which starts off at each launch.</div></li>
 <li><strong class="label-term">Card runs</strong><div class="label-body">a record of each run a Bot, a relay member, a Kanban task thread, a routine, a
 Checker check or a FAIL send-back makes against one card holds the card&#x27;s file name, its chat
-ids, the run&#x27;s kind and its times, and, for a check or a send-back, a review key: a SHA-256
-hash of the card&#x27;s newest <code>## Handoff</code> line. It holds no prompt or reply text either.</div></li>
+ids, the run&#x27;s kind and its times, and, for a check or a send-back, a review key: a hash of
+the card&#x27;s <code>## Handoff</code> entries other than the Checker&#x27;s. It holds no prompt or reply text
+either.</div></li>
 <li><strong class="label-term">Profile instructions and chat drafts</strong><div class="label-body">these are stored where they are for any profile or
 chat.</div></li>
 </ul>

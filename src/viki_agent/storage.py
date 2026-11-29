@@ -1760,7 +1760,8 @@ class SessionStore:
             # Step 45 adds the card_runs table and its three indexes. A build
             # through 44 has no such table and refuses the store by its header before it would
             # need to read one: rollback means reverting to that build and restoring this step's
-            # verified backup (app.sqlite3.v44-backup-<id>.sqlite3), which loses only card-run rows.
+            # verified backup (app.sqlite3.v44-backup-<id>.sqlite3), which loses every change made
+            # since the upgrade.
             for sql in (*CARD_RUN_SCHEMAS.values(), *CARD_RUN_INDEXES.values()):
                 connection.execute(sql)
             target, added = BOT_CARD_RUN_SCHEMA_STEP, tuple(CARD_RUN_SCHEMAS)

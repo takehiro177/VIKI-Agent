@@ -1420,4 +1420,64 @@ describe("KanbanView run state: live/stopped tiles, Resume and Needs you", () =>
     await screen.findByText("Ship the thing.");
     expect(await screen.findByText(t("kanban.needs.check_missing"))).toBeTruthy();
   });
+
+  it("counts only the items it lists while a check runs on a review card", async () => {
+    const checker = botWithRuns("Checker", "checker", [
+      runOf({ ref: "kanban/r.md", kind: "check", state: "live", ended_at: null }),
+    ]);
+    const statusOf = (ref: string) => (ref === "kanban/r.md" ? "review" : "blocked");
+    const api: Api = {
+      entries: async () => listingOf(["kanban/r.md", "kanban/b.md"]),
+      metadata: async (_id, asked) =>
+        batchOf(asked.map((ref) => item(ref, { status: statusOf(ref), tags: ["owner/engineer"] }))),
+      note: async (_id, ref) => rawNote(cardSource(statusOf(ref))),
+    };
+    setup(api, { botsApi: botsOf([checker]) });
+    await waitFor(() =>
+      expect(within(cardOf("kanban/r.md")).getByText("Checker is checking it")).toBeTruthy(),
+    );
+    const needs = screen.getByRole("region", { name: /Needs you/ });
+    expect(within(needs).getByText(tf("kanban.needs.title_count", { count: 1 }))).toBeTruthy();
+    expect(
+      within(needs).getByText(tf("kanban.needs.summary", { blocked: 1, review: 0 })),
+    ).toBeTruthy();
+  });
+
+  it("keys a review by every Handoff line, so a re-review that repeats the newest one reads its own check", async () => {
+    // A-12: the re-review's own check FAILed after the card's second send-back, so it notes
+    // capped; keyed by the newest line alone it would find no check and note nothing.
+    const line = "- 2026-11-20 · engineer · review · this card · ready for review · none";
+    const handoff = `${line}\n${line}`;
+    const source =
+      "---\ntype: card\nstatus: review\nmodified: 2026-11-20\n---\n\n" +
+      "## Summary\nWhat: Ship the thing.\n\n" +
+      "## Check\nVerdict: FAIL\n\n" +
+      `## Handoff\n${handoff}\n`;
+    const checker = botWithRuns("Checker", "checker", [
+      {
+        ref: "kanban/r.md",
+        kind: "check",
+        review_key: sha256Hex(handoff),
+        fixes: 2,
+        state: "ended",
+        started_at: "2026-11-20T10:00:00.000Z",
+        ended_at: "2026-11-20T10:05:00.000Z",
+      },
+    ]);
+    const api: Api = {
+      entries: async () => ({
+        entries: [
+          { ref: "kanban/r.md", modified: seconds(Date.parse("2026-11-20T10:00:00.000Z")) },
+        ],
+        partial: false,
+        partial_reasons: [],
+      }),
+      metadata: async () =>
+        batchOf([item("kanban/r.md", { status: "review", tags: ["owner/engineer"] })]),
+      note: async () => rawNote(source),
+    };
+    setup(api, { botsApi: botsOf([checker]) });
+    await screen.findByText("Ship the thing.");
+    expect(await screen.findByText(t("kanban.needs.check_capped"))).toBeTruthy();
+  });
 });
