@@ -795,6 +795,46 @@ file on narrow windows, and beside it on desktop.
 - **Unsaved edits:** switching keeps them available. A tab with unsaved edits stays open until you
   Save or Revert.
 
+#### Several folders in one conversation
+
+**Folders for this conversation**, under the folder picker, names the primary folder, the one the
+chat starts in, and lists your other code folders. Tick up to 7 of them, 8 folders in all, then
+select **New session with selected folders**. A folder that is not trusted, not available or not
+registered cannot be ticked, and the row says why.
+
+The extra folders are not added to Claude Code's own list of folders. Instead each message you
+send carries a short block naming the primary folder's path and each extra folder's path, and
+Claude Code's own permissions decide access to them, so Claude may ask before it reads or changes
+an extra folder. Before each message VIKI Agent checks every folder again: one that is no longer
+trusted, was removed from VIKI Agent, or moved away from where it was registered stops the message
+with a note saying which of those happened, without its path.
+
+#### A task across folders
+
+A task across folders starts one conversation with a fresh worktree in each of 2 to 8 trusted code
+folders, all on one new branch name. VIKI Agent makes the worktrees one folder at a time, in the
+order given. The first folder's worktree is where the chat runs; each message names the other
+worktrees' paths in the same block as above, so Claude works in the worktrees, not in the folders
+themselves.
+
+- **Nothing half-made:** when one folder refuses, for example because the branch name is already
+  taken there, the worktrees already made for this task are removed again, no conversation is
+  recorded, and the refusal names that folder. The branch stays in each folder where a worktree
+  was made and removed, so try again with another branch name.
+- **Limits:** a task that would pass the limit of 32 worktrees, or that would start while the most
+  sessions allowed are running (**Sessions running at once** in **Settings › Chat**), is refused
+  before any worktree is made.
+- **Removing one of its worktrees:** a running task's worktrees cannot be removed or cleaned up.
+  Once one of them is removed or archived, the task's next message stops with a note that its
+  worktree is not available, pointing to **Restore** in the **Worktrees** tab, as for a chat in a
+  single worktree.
+
+**Saved folder groups** are kept in the app settings document as `code.folder_groups`: a JSON
+array of at most 16 groups, each `{"id", "name", "workspace_ids"}` with a UUID, a name of 1 to 40
+characters and 2 to 8 code-folder ids, the first being the primary folder. A change applies at
+once. Settings exports leave the groups out unless they include identity settings, as for other
+settings tied to this computer.
+
 ### Worktree cleanup
 
 VIKI cleans up the worktrees it made in the `viki-agent-worktrees` folder beside VIKI Agent's data folder. A sweep runs at launch, after recovery,

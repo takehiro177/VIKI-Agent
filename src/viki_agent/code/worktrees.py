@@ -312,6 +312,12 @@ class WorktreeService:
         rows, more = self._store.list_worktrees(limit)
         return [Worktree.from_row(row) for row in rows], more
 
+    def slots_left(self) -> int:
+        """How many more worktrees `create` admits now: rows not yet `removed` count, as
+        `insert_worktree` counts them."""
+        held = self._store.worktrees_in_states(("creating", "ready", "removing", "kept"))
+        return max(0, MAX_WORKTREES - len(held))
+
     @contextmanager
     def _guarded(self, root: Path, *, fresh: bool = False) -> Iterator[tuple[str, ...]]:
         """One Git operation on `root`: its settings are checked against the folder's Bot-copy

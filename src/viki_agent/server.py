@@ -2944,6 +2944,8 @@ def create_app(
                         resolve_root,
                         admission_lock=admission_lock,
                     ),
+                    # As a spawn admits (`SessionManager`'s `admit`): one more live session.
+                    can_start=lambda: len(manager.live()) < manager.max_live(),
                 )
             )
             review = CodeReview(manager.app_state.store, code_git)
