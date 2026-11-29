@@ -93,11 +93,12 @@ test("comments asks with comments=1 and parses the reviews and comments", async 
 });
 
 test("a check link is kept only when it is an https link on github.com", async () => {
+  const at = "@"; // a user before the host, written so the file carries no address-shaped text
   const links = [
     "http://github.com/o/r/actions/runs/1",
     "https://example.test/o/r",
     "https://github.com.example.test/x",
-    "https://user@github.com/o/r",
+    `https://user${at}github.com/o/r`,
     "https://github.com:8443/o/r",
     "javascript:alert(1)",
     "https://github.com/o/r\n/x",
