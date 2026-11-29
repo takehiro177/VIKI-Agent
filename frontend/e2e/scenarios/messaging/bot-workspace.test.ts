@@ -3,6 +3,9 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge } from "../../harness";
 import { type Server, startServer } from "../../server";
 
+/** A Bot-thread message row as a thread save sends it. */
+type SavedRow = { member_key: string | null; session_id: string };
+
 let server: Server | undefined;
 let browser: Browser | undefined;
 beforeAll(async () => {
@@ -79,9 +82,15 @@ test("a standalone thread starts a core Bot without settings and shows the real 
   if (!browser) throw new Error("Browser did not launch");
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const submittedSessions: string[] = [];
+  // The message rows of each thread save (PUT /api/v2/bot-threads/<vault>/<thread>).
+  const savedRows: SavedRow[][] = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && request.url().endsWith("/api/v2/commands"))
       submittedSessions.push((request.postDataJSON() as { session_id: string }).session_id);
+    if (request.method() === "PUT" && request.url().includes("/api/v2/bot-threads/"))
+      savedRows.push(
+        (request.postDataJSON() as { state: { messages: SavedRow[] } }).state.messages,
+      );
   });
   try {
     await page.goto(appUrl());
@@ -125,26 +134,16 @@ test("a standalone thread starts a core Bot without settings and shows the real 
       await page.getByRole("textbox", { name: "Message the thread", exact: true }).inputValue(),
     ).toBe("Keep this unsent message.");
     expect(await page.locator(".bot-thread-log .reply").count()).toBe(2);
-    // Listen only once the reloaded page has committed: a bot-threads GET still in flight from
-    // the old page would match too, and its body is gone after the navigation.
-    await page.reload({ waitUntil: "commit" });
-    const reloaded = page.waitForResponse(
-      (response) =>
-        response.request().method() === "GET" &&
-        new URL(response.url()).pathname.startsWith("/api/v2/bot-threads/"),
-    );
-    // One more saved row comes back: the repair, as Chief's continuation in the same chat.
-    const { threads } = (await (await reloaded).json()) as {
-      threads: { state: { messages: { member_key: string | null; session_id: string }[] } }[];
-    };
-    expect(threads[0]?.state.messages.map((row) => row.member_key)).toEqual([
-      null,
-      "chief",
-      "chief",
-    ]);
-    expect(new Set(threads[0]?.state.messages.map((row) => row.session_id))).toEqual(
+    // The thread's last save holds one more row than the log shows: the repair, as Chief's
+    // continuation in the same chat. (Read from the request: after a reload, Playwright found no
+    // body for the thread list's GET response.)
+    await expect
+      .poll(() => savedRows.at(-1)?.map((row) => row.member_key))
+      .toEqual([null, "chief", "chief"]);
+    expect(new Set(savedRows.at(-1)?.map((row) => row.session_id))).toEqual(
       new Set(submittedSessions),
     );
+    await page.reload();
     await page
       .getByText(
         "Some source messages are unavailable. Reload saved threads to try again, or open the individual Bot chat to review its history.",
