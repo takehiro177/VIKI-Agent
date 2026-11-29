@@ -333,6 +333,9 @@ Dictation and voice status:
 - **While it turns your words into text:** the mic shows a spinner.
 - **While a voice is prepared after the reply ends:** the strip says **Getting the voice ready**.
   Pressing the microphone there listens again.
+- **Once you stop talking in hands-free, until your words are text:** the strip says
+  **Transcribing**, and nothing you say meanwhile is taken in. If what it heard turns out to be
+  only noise, it listens again.
 - **Whenever an answer is not read aloud, or the system voice reads it instead:** the strip says
   why in one line.
 - **When no system voice fits:** the strip explains how to add one for your operating system,

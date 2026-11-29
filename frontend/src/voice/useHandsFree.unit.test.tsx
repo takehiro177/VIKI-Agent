@@ -321,6 +321,25 @@ test.each([
   },
 );
 
+test("the Composer's transcribing shows while listening and never outlives that phase", async () => {
+  const t = setup();
+  await t.enter();
+  const transcribing = (on: boolean) => act(() => t.hook.result.current.bridge.transcribing?.(on));
+  transcribing(true);
+  expect(t.hook.result.current.transcribing).toBe(true);
+  transcribing(false);
+  expect(t.hook.result.current.transcribing).toBe(false);
+  transcribing(true);
+  t.send("captureDone");
+  expect(t.phase()).toBe("sending");
+  expect(t.hook.result.current.transcribing).toBe(false);
+  transcribing(true);
+  act(() => t.hook.result.current.bridge.dispatch({ type: "exit", reason: "esc" }));
+  await t.enter();
+  expect(t.phase()).toBe("listening");
+  expect(t.hook.result.current.transcribing).toBe(false);
+});
+
 test("a delayed local voice cannot re-enter across an owner round trip, but fresh entry works", async () => {
   const voice = speech();
   let finish: (voices: SpeechSynthesisVoice[]) => void = () => {};

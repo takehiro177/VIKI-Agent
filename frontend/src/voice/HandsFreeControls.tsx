@@ -287,9 +287,14 @@ export function HandsFreeStrip({ handsFree }: { handsFree: UseHandsFree }): Reac
     );
   }
   const preparingVoice = state.phase === "thinking" && handsFree.preparing === true;
+  let phaseKey = PHASE_KEY[state.phase];
+  if (preparingVoice) phaseKey = "handsfree.phase.preparing";
+  else if (state.phase === "listening" && handsFree.transcribing === true) {
+    phaseKey = "handsfree.phase.transcribing";
+  }
   return (
     <div className="hands-free-strip" role="status">
-      <span>{t(preparingVoice ? "handsfree.phase.preparing" : PHASE_KEY[state.phase])}</span>
+      <span>{t(phaseKey)}</span>
       <span className="chip dim">AI voice</span>
       {handsFree.note ? (
         <>

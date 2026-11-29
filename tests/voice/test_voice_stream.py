@@ -335,12 +335,12 @@ def test_partials_count_up_then_one_final() -> None:
     heard = [call.pcm_bytes for call in recognizer.calls if call.partial]
     assert heard[:4] == [seconds(0.6), seconds(1.6), seconds(2.6), seconds(3.6)]
     assert all(b - a >= seconds(REFRESH_S) for a, b in zip(heard, heard[1:], strict=False))
-    # the final comes last, once, and nothing more names the segment
-    assert [r["type"] for r in results] == ["partial"] * 4 + ["final"]
+    # the final comes last, once, right after its heard, and nothing more names the segment
+    assert [r["type"] for r in results] == ["partial"] * 4 + ["heard", "final"]
     assert results[-1] == {"type": "final", "capture": CAPTURE, "segment": 0, "text": "text 4"}
     feed(session, silence(1.0))
     session.end()
-    assert results[5:] == [{"type": "done", "capture": CAPTURE}]
+    assert results[6:] == [{"type": "done", "capture": CAPTURE}]
 
 
 def test_partials_false_emits_no_partial_but_the_same_final() -> None:
@@ -407,6 +407,41 @@ def test_two_segments_number_from_zero_and_restart_revisions() -> None:
     assert results[-1] == {"type": "done", "capture": CAPTURE}
 
 
+def test_a_pause_sends_heard_before_the_final_decode() -> None:
+    """Hands-free stops taking sound in at heard, so it goes out before the slow decode starts."""
+    results: list[dict[str, object]] = []
+    before_decode: list[list[object]] = []
+
+    def reply(n: int) -> str:
+        before_decode.append([r["type"] for r in results])
+        return "hello"
+
+    session = Session(FakeRecognizer(reply), results.append, LANGUAGES, partials=False)
+    session.begin(CAPTURE, "en")
+    feed(session, tone(1.0) + silence(END_PAUSE_S))
+    assert before_decode == [["heard"]]
+    assert results == [
+        {"type": "heard", "capture": CAPTURE, "segment": 0},
+        {"type": "final", "capture": CAPTURE, "segment": 0, "text": "hello"},
+    ]
+
+
+def test_only_a_pause_sends_heard_never_the_segment_cap_or_end() -> None:
+    session, _, results = opened()
+    feed(session, tone(1.0) + silence(END_PAUSE_S) + tone(1.0) + silence(END_PAUSE_S))
+    feed(session, tone(25.0))  # cut at MAX_SEGMENT_S, then by end
+    session.end()
+    marks = [(r["type"], r["segment"]) for r in results if r["type"] in ("heard", "final")]
+    assert marks == [
+        ("heard", 0),
+        ("final", 0),
+        ("heard", 1),
+        ("final", 1),
+        ("final", 2),
+        ("final", 3),
+    ]
+
+
 def test_a_second_capture_numbers_its_segments_from_zero() -> None:
     session, _, results = opened()
     feed(session, tone(1.0) + silence(1.0))
@@ -450,8 +485,8 @@ def test_a_repeated_text_makes_one_partial() -> None:
 def test_blank_audio_makes_no_partial_and_an_empty_final() -> None:
     session, _, results = opened(lambda n: "[BLANK_AUDIO]")
     feed(session, tone(2.0) + silence(END_PAUSE_S))
-    assert [r["type"] for r in results] == ["final"]
-    assert results[0]["text"] == ""
+    assert [r["type"] for r in results] == ["heard", "final"]
+    assert results[1]["text"] == ""
 
 
 @pytest.mark.parametrize(

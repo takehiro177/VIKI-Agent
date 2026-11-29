@@ -105,6 +105,10 @@ export function parseServerMessage(raw: unknown): VoiceServerMessage | null {
             text: row.text,
           }
         : null;
+    case "heard":
+      return exactKeys(row, ["type", "capture_id", "segment"]) && str(id) && count(row.segment)
+        ? { type: "heard", capture_id: id, segment: row.segment }
+        : null;
     case "final":
       return exactKeys(row, ["type", "capture_id", "segment", "text"]) &&
         str(id) &&

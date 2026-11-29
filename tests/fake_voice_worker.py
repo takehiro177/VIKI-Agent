@@ -122,6 +122,8 @@ def main() -> int:
                     }
                 )
         elif kind == b"E":
+            if mode == "fake-heard":  # as a pause that ended the speech would
+                send({"type": "heard", "capture": capture, "segment": 0})
             send({"type": "final", "capture": capture, "segment": 0, "text": f"final-{total}"})
             if mode != "fake-no-done":
                 send({"type": "done", "capture": capture})

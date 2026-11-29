@@ -44,6 +44,7 @@ MODES = (
     "fake-stderr",
     "fake-gpu-fails",
     "fake-gpu-crash",
+    "fake-heard",
 )
 WEIGHTS = b"fake weights"
 VAD = b"fake vad"
@@ -678,6 +679,23 @@ async def test_capture_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
             await engine.audio(CAPTURE, b"\x00\x00" * 320)
         await engine.end(CAPTURE)
         assert await next_result(engine) == VoiceResult("final", CAPTURE, 0, None, "final-640")
+    finally:
+        await engine.close()
+
+
+async def test_a_heard_line_is_a_result_before_its_final(tmp_path: Path) -> None:
+    install_model(tmp_path, "fake-heard")
+    engine, _ = make(tmp_path, "fake-heard")
+    try:
+        await engine.start()
+        await engine.begin(CAPTURE, "en")
+        await engine.audio(CAPTURE, b"\x00\x00" * 320)
+        await engine.end(CAPTURE)
+        assert [await next_result(engine) for _ in range(3)] == [
+            VoiceResult("heard", CAPTURE, 0),
+            VoiceResult("final", CAPTURE, 0, None, "final-640"),
+            VoiceResult("done", CAPTURE),
+        ]
     finally:
         await engine.close()
 

@@ -84,6 +84,9 @@ export interface HandsFreeBridge {
   /** What the automatic Send carries for the words heard: `useHandsFree` adds the spoken-answer
    * request. Absent, they are sent as heard. A typed Send never uses it. */
   message?: (heard: string) => string;
+  /** The capture's speech ended and its words are being decoded (true), or it listens again after
+   * noise (false): the strip says Transcribing meanwhile. */
+  transcribing?(on: boolean): void;
 }
 
 export const HANDS_FREE_OFF: HandsFreeState = {
