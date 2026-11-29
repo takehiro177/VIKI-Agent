@@ -32,6 +32,10 @@ onto one profile at once.
 
 The dictation operations read the in-app dictation install (`DictationSetup`) and start or cancel
 it, at change level, journaled.
+
+The issue operations read a trusted code folder's open GitHub issues, or one issue, through the
+same `IssueReader` and admission as the window's issues route, at the folder itself (not one of
+its worktrees) and without a search.
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable, Coroutine
+from dataclasses import asdict
 from typing import Any
 
 import anyio
@@ -75,6 +80,10 @@ from viki_agent.automation.routines import (
 from viki_agent.automation.scheduler import Scheduler
 from viki_agent.automation.tasks import TaskRunner
 from viki_agent.catalog import _UUID_RE
+from viki_agent.code import issues_api
+from viki_agent.code.code_api import _canonical
+from viki_agent.code.code_files import CodeError
+from viki_agent.code.issues import IssueReader, valid_number
 from viki_agent.conversations.command_runtime import storage_call
 from viki_agent.domain import EffectiveSettings
 from viki_agent.messaging import bot_usage_api, bots_api
@@ -120,6 +129,8 @@ OPS: dict[tuple[str, str], str] = {
     ("GET", "dictation"): "read",
     ("POST", "dictation/install"): "change",
     ("POST", "dictation/cancel"): "change",
+    ("GET", "issues/{workspace_id}"): "read",
+    ("GET", "issues/{workspace_id}/{number}"): "read",
 }
 
 # (method, operation) -> the window routes, as (method, route path), whose work it does. A route
@@ -147,6 +158,10 @@ COVERS: dict[tuple[str, str], frozenset[tuple[str, str]]] = {
     ("GET", "dictation"): frozenset({("GET", "/api/v2/voice/setup")}),
     ("POST", "dictation/install"): frozenset({("POST", "/api/v2/voice/setup/install")}),
     ("POST", "dictation/cancel"): frozenset({("POST", "/api/v2/voice/setup/cancel")}),
+    ("GET", "issues/{workspace_id}"): frozenset({("GET", "/api/v2/code/{workspace_id}/issues")}),
+    ("GET", "issues/{workspace_id}/{number}"): frozenset(
+        {("GET", "/api/v2/code/{workspace_id}/issues")}
+    ),
 }
 
 # The settings a chat changes without Apply. A key is listed only when no value of it can widen
@@ -245,6 +260,10 @@ def _answer(error: Exception) -> Response:
     elif isinstance(error, BotUsageError) and error.code in bot_usage_api._STATUS:
         code, status = error.code, bot_usage_api._STATUS[error.code]
         message = "The Bot usage request could not be completed."
+    elif isinstance(error, CodeError) and error.code in issues_api.STATUS:
+        # The issues route's own refusal: a fixed message, never `gh`'s output.
+        code, status = error.code, issues_api.STATUS[error.code]
+        message = issues_api.MESSAGES[error.code]
     else:
         code, status, message = "unavailable", 503, "VIKI Agent couldn't do that just now."
     if status >= 500:
@@ -254,10 +273,14 @@ def _answer(error: Exception) -> Response:
 
 
 def _operation(method: str, path: str) -> tuple[tuple[str, str] | None, str | None]:
-    """The `OPS` key a request names, with the routine id a routine action, or the day count or
-    session id a usage operation, carries."""
+    """The `OPS` key a request names, with the routine id a routine action, the day count or
+    session id a usage operation, or the workspace id (and `/<number>`) an issue operation
+    carries."""
     parts = path.split("/")
-    if len(parts) == 3 and parts[0] == "routines":
+    if len(parts) in (2, 3) and parts[0] == "issues":
+        name = "issues/{workspace_id}" + ("/{number}" if len(parts) == 3 else "")
+        operation, target = (method, name), "/".join(parts[1:])
+    elif len(parts) == 3 and parts[0] == "routines":
         operation, target = (method, f"routines/{{id}}/{parts[2]}"), parts[1]
     elif len(parts) == 3 and parts[0] == "usage" and parts[1] == "sessions":
         operation, target = (method, "usage/sessions/{id}"), parts[2]
@@ -337,10 +360,13 @@ def agent_routes(
     usage: bot_usage_api.UsageViews | None = None,
     bootstrap: VaultBootstrap | None = None,
     dictation: DictationSetup | None = None,
+    issues: Callable[[], IssueReader | None] = lambda: None,
 ) -> list[Route]:
     """The agent surface's one route; `bots` and `usage` are None when the app has no Bots,
     `status` reports no vault's starter state when `bootstrap` is None, and the dictation
-    operations answer 503 `unavailable` when `dictation` is None."""
+    operations answer 503 `unavailable` when `dictation` is None. `issues` gives the issue
+    reader when an operation runs (the app makes it after these routes); without one, the issue
+    operations answer 503 `unavailable`."""
     capacity = anyio.CapacityLimiter(MAX_IN_FLIGHT)
     # Held from the check to the write in `add_routine` and `create_bot`.
     binding = asyncio.Lock()
@@ -720,6 +746,34 @@ def agent_routes(
         changes.record(grant.id, grant.session_id, "dictation.cancel", "")
         return json_response({"setup": status})
 
+    def issue_target(target: str | None, *, numbered: bool) -> tuple[str, int | None]:
+        """The workspace id and, for a view, the issue number an issue operation names."""
+        workspace_id, _, number = (target or "").partition("/")
+        if not _canonical(workspace_id) or (numbered and not issues_api.NUMBER.fullmatch(number)):
+            raise _refused("invalid_input")
+        if not numbered:
+            return workspace_id, None
+        if not valid_number(int(number)):
+            raise _refused("invalid_input")
+        return workspace_id, int(number)
+
+    def issue_reader() -> IssueReader:
+        reader = issues()
+        if reader is None:
+            raise AgentChangeError("unavailable", 503, "Code folders aren't available.")
+        return reader
+
+    async def get_issues(_grant: AgentGrant, target: str | None, _body: dict[str, Any]) -> Response:
+        workspace_id, _ = issue_target(target, numbered=False)
+        found = await run_sync(issue_reader().open_issues, workspace_id, None)
+        return json_response({"issues": [asdict(issue) for issue in found]})
+
+    async def get_issue(_grant: AgentGrant, target: str | None, _body: dict[str, Any]) -> Response:
+        workspace_id, number = issue_target(target, numbered=True)
+        assert number is not None
+        shown = await run_sync(issue_reader().issue, workspace_id, None, number)
+        return json_response({"issue": asdict(shown)})
+
     handlers: dict[tuple[str, str], _Handler] = {
         ("GET", "status"): get_status,
         ("GET", "settings"): get_settings,
@@ -734,6 +788,8 @@ def agent_routes(
         ("GET", "dictation"): get_dictation,
         ("POST", "dictation/install"): install_dictation,
         ("POST", "dictation/cancel"): cancel_dictation,
+        ("GET", "issues/{workspace_id}"): get_issues,
+        ("GET", "issues/{workspace_id}/{number}"): get_issue,
     }
 
     async def admitted(request: Request) -> Response:

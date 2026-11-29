@@ -1,0 +1,284 @@
+"""A trusted code folder's GitHub issues, read through the user's own `gh` CLI.
+
+VIKI reads no token and never runs `gh auth`: `gh` signs in to GitHub on its own. The folder,
+or one of its ready worktrees, is admitted as a review admits it (`code_checkout.checkout`), and
+the repository is the github.com remote its branch pushes to (`code_remote.select_remote`,
+`github_repo`); a detached head or any other remote is `not_github`. Every `gh` run is read-only
+(`issue list`, `issue view`), goes through `winproc.run` with prompts and the update notice off,
+is bounded in time and output, and is never retried; at most `MAX_GH_RUNS` run at once. Its error
+output is never returned or logged. Each field of its JSON is checked before it leaves: an item
+whose link is not that repository's issue page is dropped from a list and refuses a view.
+Nothing is stored.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import sys
+import threading
+import unicodedata
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol, TypeIs
+
+from viki_agent import winproc
+from viki_agent.code.code_checkout import checkout
+from viki_agent.code.code_files import CodeError
+from viki_agent.code.code_git import CodeGit
+from viki_agent.code.code_remote import github_repo, select_remote
+from viki_agent.storage import SessionStore
+
+GH_TIMEOUT_S = 20.0
+MAX_GH_RUNS = 2
+MAX_OUTPUT_CHARS = 1 << 20
+MAX_LIST = 50
+MAX_QUERY_CHARS = 256
+MAX_NUMBER = 2**31 - 1
+MAX_TITLE_CHARS = 256
+MAX_LABELS = 20
+MAX_LABEL_CHARS = 50
+MAX_LOGIN_CHARS = 100
+MAX_BODY_CHARS = 64 << 10
+BODY_CUT = "\n\n[VIKI Agent shows only the start of this issue's text.]"
+# `gh help exit-codes`: 4 means it needs a sign-in.
+GH_SIGNED_OUT = 4
+LIST_FIELDS = "number,title,labels,author,updatedAt,url"
+VIEW_FIELDS = "number,title,body,labels,author,updatedAt,url,state"
+
+_LOGGER = logging.getLogger(__name__)
+_ENV = {"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"}
+_UPDATED = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z")
+_STATE = re.compile(r"[A-Z_]{1,16}")
+_ISSUE_URL = re.compile(
+    r"https://github\.com/([A-Za-z0-9._-]{1,100})/([A-Za-z0-9._-]{1,100})/issues/([1-9][0-9]*)"
+)
+# Text-reordering marks (bidi embeddings, overrides and isolates) go with the control characters.
+_REORDERING = frozenset("‪‫‬‭‮⁦⁧⁨⁩")
+
+
+class _Done(Protocol):
+    @property
+    def returncode(self) -> int: ...
+    @property
+    def stdout(self) -> str: ...
+
+
+@dataclass(frozen=True)
+class Issue:
+    number: int
+    title: str
+    labels: tuple[str, ...]
+    author: str | None
+    updated_at: str | None
+    url: str
+
+
+@dataclass(frozen=True)
+class IssueDetail:
+    number: int
+    title: str
+    labels: tuple[str, ...]
+    author: str | None
+    updated_at: str | None
+    url: str
+    state: str | None
+    body: str
+    body_truncated: bool
+
+
+def valid_query(query: object) -> TypeIs[str]:
+    """A search of 1 to `MAX_QUERY_CHARS` characters with no control character."""
+    return (
+        isinstance(query, str)
+        and 0 < len(query) <= MAX_QUERY_CHARS
+        and not any(_hidden(char) for char in query)
+    )
+
+
+def valid_number(number: object) -> TypeIs[int]:
+    return type(number) is int and 0 < number <= MAX_NUMBER
+
+
+def _hidden(char: str) -> bool:
+    return unicodedata.category(char) == "Cc" or char in _REORDERING
+
+
+def _plain(value: object, limit: int, *, lines: bool = False) -> str | None:
+    """`value` without control characters (keeping line breaks and tabs when `lines`), cut to
+    `limit` characters; None when it is not a string."""
+    if not isinstance(value, str):
+        return None
+    if lines:
+        value = value.replace("\r\n", "\n").replace("\r", "\n")
+    kept = "".join(char for char in value if not _hidden(char) or (lines and char in "\n\t"))
+    return kept[:limit]
+
+
+class IssueReader:
+    """Lists and views a code folder's GitHub issues. `environ` is the environment `gh` is found
+    in and starts from (the server's own by default); `run` stands in for `winproc.run`."""
+
+    def __init__(
+        self,
+        store: SessionStore,
+        git: CodeGit,
+        *,
+        environ: Mapping[str, str] | None = None,
+        run: Callable[..., _Done] = winproc.run,
+    ) -> None:
+        self._store = store
+        self._git = git
+        self._environ = os.environ if environ is None else environ
+        self._run = run
+        self._runs = threading.BoundedSemaphore(MAX_GH_RUNS)
+
+    def open_issues(
+        self, workspace_id: str, worktree_id: str | None, query: str | None = None
+    ) -> tuple[Issue, ...]:
+        """At most `MAX_LIST` open issues, in `gh`'s order, with `query` as its search."""
+        if query is not None and not valid_query(query):
+            raise ValueError("a search of 1 to 256 characters with no control character")
+        with self._slot():
+            cwd, repo = self._target(workspace_id, worktree_id)
+            args = ["issue", "list", "--repo", "/".join(repo), "--state", "open"]
+            args += ["--limit", str(MAX_LIST), "--json", LIST_FIELDS]
+            if query is not None:
+                args += ["--search", query]
+            found = self._gh(cwd, args)
+        if not isinstance(found, list):
+            raise CodeError("gh_invalid_output")
+        issues = (_issue(item, repo) for item in found[:MAX_LIST])
+        return tuple(issue for issue in issues if issue is not None)
+
+    def issue(self, workspace_id: str, worktree_id: str | None, number: int) -> IssueDetail:
+        """One issue, open or closed, its text cut to `MAX_BODY_CHARS` with `BODY_CUT` after."""
+        if not valid_number(number):
+            raise ValueError("an issue number from 1 to 2**31 - 1")
+        with self._slot():
+            cwd, repo = self._target(workspace_id, worktree_id)
+            args = ["issue", "view", str(number), "--repo", "/".join(repo), "--json", VIEW_FIELDS]
+            found = self._gh(cwd, args)
+        issue = _issue(found, repo)
+        if not isinstance(found, dict) or issue is None or issue.number != number:
+            raise CodeError("gh_invalid_output")
+        body = _plain(found.get("body"), MAX_BODY_CHARS + 1, lines=True)
+        if body is None:
+            raise CodeError("gh_invalid_output")
+        cut = len(body) > MAX_BODY_CHARS
+        state = found.get("state")
+        return IssueDetail(
+            number=issue.number,
+            title=issue.title,
+            labels=issue.labels,
+            author=issue.author,
+            updated_at=issue.updated_at,
+            url=issue.url,
+            state=state if isinstance(state, str) and _STATE.fullmatch(state) else None,
+            body=body[:MAX_BODY_CHARS] + BODY_CUT if cut else body,
+            body_truncated=cut,
+        )
+
+    @contextmanager
+    def _slot(self) -> Iterator[None]:
+        """One of `MAX_GH_RUNS` reads at once, from its Git admission to `gh`'s exit; none free
+        is `overloaded`, without waiting."""
+        if not self._runs.acquire(blocking=False):
+            raise CodeError("overloaded")
+        try:
+            yield
+        finally:
+            self._runs.release()
+
+    def _target(self, workspace_id: str, worktree_id: str | None) -> tuple[Path, tuple[str, str]]:
+        """Where `gh` runs, and the owner and name of the github.com repository there."""
+        with self._git.scope():
+            found = checkout(self._store, self._git, workspace_id, worktree_id)
+            if found.branch is None:
+                raise CodeError("not_github")
+            remote, state = select_remote(self._git, found.root, found.branch)
+        repo = github_repo(remote.url) if remote is not None and state == "ready" else None
+        if repo is None:
+            raise CodeError("not_github")
+        return found.root, repo
+
+    def _gh(self, cwd: Path, args: Sequence[str]) -> Any:
+        """`gh`'s parsed JSON output."""
+        program = winproc.find_on_path(
+            "gh.exe" if sys.platform == "win32" else "gh", self._environ.get("PATH")
+        )
+        if program is None:
+            raise CodeError("gh_missing")
+        try:
+            done = self._run(
+                [str(program), *args],
+                cwd=cwd,
+                timeout=GH_TIMEOUT_S,
+                env={**winproc.scrub_env(self._environ), **_ENV},
+            )
+        except OSError:
+            _LOGGER.warning("issues: gh did not start")
+            raise CodeError("gh_failed") from None
+        except Exception:  # TimeoutExpired, which TID251 bans naming
+            raise CodeError("gh_timeout") from None
+        if done.returncode == GH_SIGNED_OUT:
+            raise CodeError("gh_signed_out")
+        if done.returncode != 0:
+            # The exit code alone: its error output may name the account or the repository.
+            _LOGGER.warning("issues: gh exited %d", done.returncode)
+            raise CodeError("gh_failed")
+        if len(done.stdout) > MAX_OUTPUT_CHARS:
+            raise CodeError("gh_invalid_output")
+        try:
+            return json.loads(done.stdout)
+        except ValueError, RecursionError:
+            raise CodeError("gh_invalid_output") from None
+
+
+def _issue(item: object, repo: tuple[str, str]) -> Issue | None:
+    """The checked fields of one issue from `gh`, or None when its number, title or link is
+    not usable. GitHub matches an owner's and a repository's name in any letter case."""
+    if not isinstance(item, dict):
+        return None
+    number, url = item.get("number"), item.get("url")
+    title = _plain(item.get("title"), MAX_TITLE_CHARS)
+    if not valid_number(number) or title is None or not isinstance(url, str):
+        return None
+    link = _ISSUE_URL.fullmatch(url)
+    if link is None or (link[1].lower(), link[2].lower(), link[3]) != (
+        repo[0].lower(),
+        repo[1].lower(),
+        str(number),
+    ):
+        return None
+    return Issue(
+        number=number,
+        title=title,
+        labels=_labels(item.get("labels")),
+        author=_login(item.get("author")),
+        updated_at=_updated(item.get("updatedAt")),
+        url=url,
+    )
+
+
+def _labels(value: object) -> tuple[str, ...]:
+    """At most `MAX_LABELS` label names, each cut to `MAX_LABEL_CHARS`; others are dropped."""
+    if not isinstance(value, list):
+        return ()
+    names = (
+        _plain(label.get("name"), MAX_LABEL_CHARS) for label in value if isinstance(label, dict)
+    )
+    return tuple(name for name in names if name)[:MAX_LABELS]
+
+
+def _login(value: object) -> str | None:
+    login = _plain(value.get("login"), MAX_LOGIN_CHARS) if isinstance(value, dict) else None
+    return login or None
+
+
+def _updated(value: object) -> str | None:
+    return value if isinstance(value, str) and _UPDATED.fullmatch(value) else None

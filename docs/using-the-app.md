@@ -858,6 +858,30 @@ characters and 2 to 8 code-folder ids, the first being the primary folder. A cha
 once. Settings exports leave the groups out unless they include identity settings, as for other
 settings tied to this computer.
 
+#### Issues
+
+The **Issues** tab lists up to 50 open GitHub issues of the folder, or of the worktree you pick
+in its **Checkout** list: each issue's number, title, labels, author and when it was last updated.
+VIKI Agent reads them when you open the tab, select **Refresh** or search. Type GitHub's own
+search words in the search box, such as `label:bug`, then press Enter or select **Search**; an
+empty search lists every open issue again.
+
+- **Open a chat:** reads that issue, then starts a new chat in the folder, or in the worktree the
+  tab shows, with the issue's number, title, link and text in the message box. The text is quoted
+  and marked as written by others on GitHub. Nothing is sent until you send it, so read it and
+  change it first. If the issue can't be read, no chat starts and the tab says why.
+- **What it needs:** the GitHub CLI (`gh`) installed and signed in (`gh auth login` in a
+  terminal). VIKI Agent runs your own `gh` to read the issues, and never signs it in or out.
+  Without `gh`, the tab offers **Get the GitHub CLI**, which opens its install page.
+- **Which repository:** the github.com repository the checked-out branch pushes to (its
+  configured remote, else `origin`). A folder on another host, with no remote, or with no branch
+  checked out (a detached HEAD) shows why there are no issues instead.
+- **Long issues:** an issue's text longer than 65,536 characters is cut, with a line saying so at
+  its end.
+
+A chat opened in the VIKI Agent window can read the same issues with its `viki-agent issues`
+command ([The viki-agent command in chats](security.md#the-viki-agent-command-in-chats)).
+
 ### Worktree cleanup
 
 VIKI cleans up the worktrees it made in the `viki-agent-worktrees` folder beside VIKI Agent's data folder. A sweep runs at launch, after recovery,

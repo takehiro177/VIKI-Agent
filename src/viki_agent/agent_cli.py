@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from typing import Any, TextIO
 
-COMMANDS = {"status", "settings", "routines", "bots", "dictation", "-h", "--help"}
+COMMANDS = {"status", "settings", "routines", "bots", "dictation", "issues", "-h", "--help"}
 
 EXIT_OK = 0
 EXIT_REFUSED = 1
@@ -70,6 +70,9 @@ _FIX_BY_CODE = {
         "That profile already runs routines. Ask the owner to create this Bot in Agents."
     ),
     "too_long_to_review": "Too long to review here; change it in Settings.",
+    "unknown_workspace": "Pass a code folder's ID from `viki-agent status --json` as --workspace.",
+    "gh_missing": "Ask the owner to install the GitHub CLI (gh) and sign in with gh auth login.",
+    "gh_signed_out": "Ask the owner to run gh auth login in a terminal.",
 }
 _DEFAULT_FIX = "Try again, or use the VIKI Agent window."
 
@@ -187,6 +190,20 @@ def parser() -> argparse.ArgumentParser:
 
     dictation_cancel = _leaf(dictation_sub, "cancel", help="Cancel the running dictation install.")
     dictation_cancel.set_defaults(handler=_cmd_dictation_cancel)
+
+    issues_parser = sub.add_parser(
+        "issues", help="Read a code folder's open GitHub issues through the owner's gh."
+    )
+    issues_sub = issues_parser.add_subparsers(dest="issues_command", required=True)
+
+    issues_list = _leaf(issues_sub, "list", help="List up to 50 open issues.")
+    issues_list.add_argument("--workspace")
+    issues_list.set_defaults(handler=_cmd_issues_list)
+
+    issues_view = _leaf(issues_sub, "view", help="Show one issue, its text included.")
+    issues_view.add_argument("number", type=int)
+    issues_view.add_argument("--workspace")
+    issues_view.set_defaults(handler=_cmd_issues_view)
 
     return top
 
@@ -727,4 +744,26 @@ def _cmd_dictation_cancel(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
     status, body = call("POST", "dictation/cancel")
+    return _respond(body, status, as_json, out, err)
+
+
+def _issues_workspace(args: argparse.Namespace, call: _Call) -> str:
+    return args.workspace if args.workspace is not None else _active_workspace(_get(call, "status"))
+
+
+def _cmd_issues_list(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", f"issues/{_issues_workspace(args, call)}")
+    return _respond(body, status, as_json, out, err)
+
+
+def _cmd_issues_view(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    if args.number < 1:
+        raise _CliError(
+            "invalid_number", "An issue number is 1 or more.", "Use the issue's number."
+        )
+    status, body = call("GET", f"issues/{_issues_workspace(args, call)}/{args.number}")
     return _respond(body, status, as_json, out, err)
