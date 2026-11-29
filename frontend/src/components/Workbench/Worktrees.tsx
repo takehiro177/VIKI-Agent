@@ -150,7 +150,7 @@ const copy = {
 };
 
 /** `viki/<yyyymmdd>-<4 hex>` from the local date and a random draw. */
-function defaultBranch(): string {
+export function defaultBranch(): string {
   const now = new Date();
   const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
     .map((part, i) => String(part).padStart(i === 0 ? 4 : 2, "0"))
@@ -160,6 +160,10 @@ function defaultBranch(): string {
     .join("");
   return `viki/${day}-${hex}`;
 }
+
+/** Whether a branch name has the length the worktree routes accept: 1 to 100 characters, counted
+ * in code points as the server counts them. The server checks the rest of its form. */
+export const branchLengthOk = (branch: string) => branch !== "" && [...branch].length <= 100;
 
 const byNewest = (a: WorktreeJson, b: WorktreeJson) =>
   Number(a.state === "removed") - Number(b.state === "removed") ||
@@ -257,7 +261,7 @@ export function Worktrees({
   async function create(event: FormEvent) {
     event.preventDefault();
     if (creating || !rootId) return;
-    if (branch === "") {
+    if (!branchLengthOk(branch)) {
       setCreateRefusal("invalid_branch");
       return;
     }

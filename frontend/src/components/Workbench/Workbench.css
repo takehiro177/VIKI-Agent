@@ -112,6 +112,82 @@
   overflow-wrap: anywhere;
 }
 
+/* Saved folder groups and the task across folders (FolderGroups.tsx, TaskStart.tsx) share the
+   session folders' box; their rows wrap so long names never scroll sideways. */
+.workbench-groups ul,
+.workbench-group-folders {
+  overflow-wrap: anywhere;
+}
+
+.workbench-group {
+  display: grid;
+  gap: 4px;
+}
+
+.workbench-group-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.workbench-group-row label {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.workbench-group-row input {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+.workbench-group-folders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding-left: 1.5em;
+  color: var(--t2);
+}
+
+.workbench-group-folders .chip,
+.workbench-group-folders .code-reason {
+  margin-left: 4px;
+}
+
+.workbench-review-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+}
+
+/* Review's "This task" view (TaskReview.tsx): one box per folder of the task. */
+.task-review-folders {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-review-folder {
+  display: grid;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.task-review-folder h3 {
+  margin: 0;
+  font-size: 1em;
+}
+
 .terminal-launcher label {
   display: grid;
   gap: 2px;

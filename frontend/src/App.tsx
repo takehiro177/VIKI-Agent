@@ -272,6 +272,7 @@ import {
   CodeSidebar,
   codeFolderKey,
 } from "./components/Workbench/CodeSidebar";
+import { folderGrouping } from "./components/Workbench/groupSettings";
 import { terminalRefusal } from "./components/Workbench/TerminalLauncher";
 import type {
   WorkbenchChecks,
@@ -365,7 +366,14 @@ import {
   organizedSessions,
   sessionLabel,
 } from "./state/sessionOrganization";
-import { codeFolderOf, folderLabel, noteRoot, refreshRoots, useRoots } from "./state/sessionRoots";
+import {
+  codeFolderOf,
+  folderLabel,
+  noteRoot,
+  noteWorktree,
+  refreshRoots,
+  useRoots,
+} from "./state/sessionRoots";
 import { createShellStore, vaultSurfaces } from "./state/shell";
 import type { SkillProposalsApi } from "./state/skillProposalsApi";
 import { chatDigest } from "./state/sources";
@@ -1964,6 +1972,10 @@ export function App({
   // `startSessionIn` reads this render's `liveIds`, `sessionsBlocked` and `view`, so the Workbench's
   // one memoized object reaches it through a ref assigned every render, as `newSessionRef` does.
   const startSessionInRef = useRef<WorkbenchRoots["onStartSession"]>(async () => "unavailable");
+  const startTaskInRef = useRef<NonNullable<WorkbenchRoots["onStartTask"]>>(async () => ({
+    code: "unavailable",
+    workspaceId: null,
+  }));
   const sessionStart = useRef({ pending: false, mounted: true });
   useEffect(() => {
     sessionStart.current.mounted = true;
@@ -1977,6 +1989,7 @@ export function App({
         ? {
             api: rootsApi,
             onStartSession: (root) => startSessionInRef.current(root),
+            ...(rootsApi.startTask ? { onStartTask: (task) => startTaskInRef.current(task) } : {}),
             onRaiseLimit: () => openLimitSettingRef.current(),
           }
         : undefined,
@@ -4320,40 +4333,34 @@ export function App({
     select(id);
   }
 
-  /** The Code view's New session here: answers null once the session has started in Chat, else the
-   * refusal's code for the Workbench to word. A cancelled unsaved-work prompt answers null too, with
-   * the recorded root left unused. */
-  startSessionInRef.current = async (root) => {
+  /** The Code view's starts: the same checks, then `record` the root of a fresh session id, then
+   * the chat opens in Chat. Answers null once the session has started, else the refusal. A
+   * cancelled unsaved-work prompt answers null too, with the recorded root left unused. A start
+   * across folders (`acrossFolders`) begins only from the Code view and opens only if the user is
+   * still where it began. */
+  async function startRecordedSession(
+    record: (id: string) => Promise<void>,
+    acrossFolders: boolean,
+  ): Promise<RootsApiError | null> {
     if (!rootsApi || sessionStart.current.pending || !sessionStart.current.mounted)
-      return "unavailable";
-    if (sessionsBlocked) return "unavailable";
+      return new RootsApiError("unavailable");
+    if (sessionsBlocked) return new RootsApiError("unavailable");
     // The chat column's toast is not on screen in the Code view, so the limit is answered in words
     // by the Workbench rather than by opening it.
-    if (liveIds.size >= maxLiveSessions) return "too_many_sessions";
+    if (liveIds.size >= maxLiveSessions) return new RootsApiError("too_many_sessions");
     const id = crypto.randomUUID();
     // `allowEditor` would set a refusal note in the chat column, where the user cannot see it.
-    if (!editors.capacityAvailable(id)) return "unavailable";
-    const additionalIds = [...(root.additional_workspace_ids ?? [])];
+    if (!editors.capacityAvailable(id)) return new RootsApiError("unavailable");
     const origin = currentNavigation.current;
-    if (additionalIds.length > 0 && origin.view !== "code") return "unavailable";
+    if (acrossFolders && origin.view !== "code") return new RootsApiError("unavailable");
     sessionStart.current.pending = true;
     try {
       try {
-        noteRoot(
-          await rootsApi.record({
-            session_id: id,
-            workspace_id: root.workspace_id,
-            worktree_id: root.worktree_id,
-            ...(additionalIds.length > 0 ? { additional_workspace_ids: additionalIds } : {}),
-          }),
-        );
+        await record(id);
       } catch (error) {
-        return error instanceof RootsApiError ? error.code : "unavailable";
+        return error instanceof RootsApiError ? error : new RootsApiError("unavailable");
       }
-      if (
-        !sessionStart.current.mounted ||
-        (additionalIds.length > 0 && currentNavigation.current !== origin)
-      )
+      if (!sessionStart.current.mounted || (acrossFolders && currentNavigation.current !== origin))
         return null;
       if (!navigate({ view: "chat" })) return null;
       setToastOpen(false);
@@ -4365,6 +4372,43 @@ export function App({
     } finally {
       sessionStart.current.pending = false;
     }
+  }
+
+  /** The Code view's New session here and New session with selected folders. */
+  startSessionInRef.current = async (root) => {
+    const additionalIds = [...(root.additional_workspace_ids ?? [])];
+    const refusal = await startRecordedSession(async (id) => {
+      if (!rootsApi) throw new RootsApiError("unavailable");
+      noteRoot(
+        await rootsApi.record({
+          session_id: id,
+          workspace_id: root.workspace_id,
+          worktree_id: root.worktree_id,
+          ...(additionalIds.length > 0 ? { additional_workspace_ids: additionalIds } : {}),
+        }),
+      );
+    }, additionalIds.length > 0);
+    return refusal?.code ?? null;
+  };
+
+  /** The Code view's New task across folders: the server makes a worktree in each folder and
+   * records the root; its worktrees and root are noted before the chat opens. */
+  startTaskInRef.current = async ({ branch, folders }) => {
+    const refusal = await startRecordedSession(async (id) => {
+      if (!rootsApi?.startTask) throw new RootsApiError("unavailable");
+      const started = await rootsApi.startTask({
+        session_id: id,
+        branch,
+        folders: folders.map((folder) => ({
+          workspace_id: folder.workspace_id,
+          policy_revision: folder.policy_revision,
+          root_physical_id: folder.root_physical_id ?? "",
+        })),
+      });
+      for (const worktree of started.worktrees) noteWorktree(worktree);
+      noteRoot(started.root);
+    }, true);
+    return refusal ? { code: refusal.code, workspaceId: refusal.workspaceId } : null;
   };
 
   // The keydown effect above reads this rather than closing over `handleNewSession` directly, so
@@ -7077,6 +7121,8 @@ export function App({
           {...(workbenchChecks ? { checks: workbenchChecks } : {})}
           {...(workbenchTerminal ? { terminal: workbenchTerminal } : {})}
           {...(workbenchPreviews ? { previews: workbenchPreviews } : {})}
+          {...(workbenchRoots ? { groups: folderGrouping(shellStore, shellSnapshot) } : {})}
+          chatSessionId={selectedId}
         />
       );
     if (view === "terminals" && terminals && terminalStreams)

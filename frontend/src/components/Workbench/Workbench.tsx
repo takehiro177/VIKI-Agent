@@ -24,6 +24,7 @@ import type { TerminalApi } from "../../clients/code/terminalApi";
 import { t } from "../../i18n/t";
 import { type CodeBufferBase, dirtyRefs, getBuffer, useCodeBuffers } from "../../state/codeBuffers";
 import { clampResize } from "../../state/layout";
+import { useRoots } from "../../state/sessionRoots";
 import { ResizeHandle } from "../Shell/ResizeHandle";
 import { ChangesList } from "./ChangesList";
 import { Checks } from "./Checks";
@@ -32,10 +33,14 @@ import { CodeRecovery, type CodeRecoveryApi } from "./CodeRecovery";
 import { DiffView } from "./DiffView";
 import { FileTree } from "./FileTree";
 import { FileView } from "./FileView";
+import { FolderGroups, folderProblem } from "./FolderGroups";
+import { type FolderGroup, MIN_TASK_FOLDERS, type WorkbenchGroups } from "./groupSettings";
 import { Previews } from "./Previews";
 import { QuickOpen } from "./QuickOpen";
 import { Review } from "./Review";
 import { MAX_SESSION_FOLDERS, SessionFolders } from "./SessionFolders";
+import { TaskReview } from "./TaskReview";
+import { type TaskRefusal, TaskStart } from "./TaskStart";
 import { TerminalLauncher } from "./TerminalLauncher";
 import { rootRefusal, Worktrees } from "./Worktrees";
 import "./Workbench.css";
@@ -49,6 +54,13 @@ export interface WorkbenchRoots {
     worktree_id: string | null;
     additional_workspace_ids?: readonly string[];
   }): Promise<string | null>;
+  /** New task across folders: a worktree in each folder, primary first, on one branch, then the
+   * chat as `onStartSession` opens it. Answers null once started, else the refusal. Absent
+   * when the client has no task start. */
+  onStartTask?(task: {
+    branch: string;
+    folders: readonly WorkspaceJson[];
+  }): Promise<TaskRefusal | null>;
   onRaiseLimit?(): void;
 }
 
@@ -75,6 +87,10 @@ export interface WorkbenchProps {
   checks?: WorkbenchChecks;
   terminal?: WorkbenchTerminal;
   previews?: WorkbenchPreviews;
+  /** Saved folder groups (`code.folder_groups`), offered beside the folder selection. */
+  groups?: WorkbenchGroups;
+  /** The chat selected in the window; when it is a task across folders, Review offers it. */
+  chatSessionId?: string | null;
 }
 
 /** The Checks tab: the commands the folder keeps, run in it or in a worktree. */
@@ -213,6 +229,8 @@ export function Workbench({
   checks,
   terminal,
   previews,
+  groups,
+  chatSessionId = null,
 }: WorkbenchProps) {
   const workbenchRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -231,6 +249,10 @@ export function Workbench({
     additional: readonly WorkspaceJson[];
   }>({ primary: null, additional: [] });
   const [selectionChanged, setSelectionChanged] = useState(false);
+  /** The saved group the selection was last filled from; cleared by any other change to it. */
+  const [usedGroup, setUsedGroup] = useState<string | null>(null);
+  const [taskRefusal, setTaskRefusal] = useState<TaskRefusal | null>(null);
+  const [reviewMode, setReviewMode] = useState<"folder" | "task">("folder");
   const [chosen, setChosen] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("files");
   const [reviewWorktree, setReviewWorktree] = useState<string | null>(null);
@@ -280,9 +302,29 @@ export function Workbench({
     setFolderSelection({ primary: folder, additional: additionalFolders });
     setSelectionChanged(true);
   }, [additionalFolders, folder, folderSelection.additional.length]);
+  const selectedFolders = folder ? [folder, ...additionalFolders] : [];
+  const selectedIds = selectedFolders.map((item) => item.workspace_id);
+  const group = groups?.groups.find((item) => item.id === usedGroup) ?? null;
+  const leftOut = group
+    ? { group: group.name, ids: group.workspace_ids.filter((id) => !selectedIds.includes(id)) }
+    : null;
+  const taskBlocked =
+    startBlocked ??
+    (folderProblem(folder ?? undefined) !== null || selectedFolders.length < MIN_TASK_FOLDERS
+      ? t("task.need_folders")
+      : selectedFolders.some((item) => !item.root_physical_id)
+        ? t("task.no_root")
+        : null);
+  const chatRoot = useRoots().roots.get(chatSessionId ?? "");
+  const task =
+    chatRoot && chatRoot.worktree_id !== null && (chatRoot.additional_worktree_ids?.length ?? 0) > 0
+      ? chatRoot
+      : null;
+  const reviewingTask = task !== null && reviewMode === "task";
   // biome-ignore lint/correctness/useExhaustiveDependencies: primary identity changes invalidate start feedback.
   useEffect(() => {
     setStartRefusal(null);
+    setTaskRefusal(null);
     return () => startRequest.current?.abort();
   }, [folderId, folder?.root, folder?.root_physical_id, folder?.policy_revision]);
   const wide = tab === "review" || tab === "checks" || tab === "terminal" || tab === "previews";
@@ -537,6 +579,54 @@ export function Workbench({
     }
   }
 
+  /** Fills the selection from a saved group: its first usable folder becomes the primary one. */
+  function applyGroup(saved: FolderGroup) {
+    if (startRequest.current) return;
+    const usable = saved.workspace_ids.flatMap((id) => {
+      const found = folders.find((item) => item.workspace_id === id);
+      return found && folderProblem(found) === null ? [found] : [];
+    });
+    const [primary, ...rest] = usable;
+    if (!primary) return;
+    setChosen(primary.workspace_id);
+    setFolderSelection({ primary, additional: rest.slice(0, MAX_SESSION_FOLDERS - 1) });
+    setSelectionChanged(false);
+    setStartRefusal(null);
+    setTaskRefusal(null);
+    setUsedGroup(saved.id);
+  }
+
+  async function startTask(branch: string) {
+    if (!roots?.onStartTask || taskBlocked !== null || startRequest.current) return;
+    const request = new AbortController();
+    startRequest.current = request;
+    setStarting(true);
+    setStartRefusal(null);
+    setTaskRefusal(null);
+    try {
+      const refusal = await roots.onStartTask({ branch, folders: selectedFolders });
+      if (!request.signal.aborted && refusal !== null) setTaskRefusal(refusal);
+    } catch {
+      if (!request.signal.aborted) setTaskRefusal({ code: "unavailable", workspaceId: null });
+    } finally {
+      startRequest.current = null;
+      if (mounted.current) setStarting(false);
+    }
+  }
+
+  /** From "This task", one folder's own Review of its worktree, to commit, integrate or push. */
+  function reviewTaskFolder(workspaceId: string, worktreeId: string) {
+    if (startRequest.current) return;
+    if (workspaceId !== folderId) {
+      setChosen(workspaceId);
+      setFolderSelection({ primary: null, additional: [] });
+      setSelectionChanged(false);
+      setUsedGroup(null);
+    }
+    setReviewWorktree(worktreeId);
+    setReviewMode("folder");
+  }
+
   function viewer() {
     if (!folder || activeRef === null || shown === null || shown.path !== activeRef)
       return <p>{copy.empty}</p>;
@@ -689,6 +779,7 @@ export function Workbench({
                   setFolderSelection({ primary: null, additional: [] });
                   setSelectionChanged(false);
                   setStartRefusal(null);
+                  setUsedGroup(null);
                 }}
               >
                 {ordered.map((f) => (
@@ -762,7 +853,28 @@ export function Workbench({
                   additional: selected ? [...without, additional] : without,
                 });
                 setSelectionChanged(false);
+                setUsedGroup(null);
               }}
+            />
+          )}
+          {roots && groups && (
+            <FolderGroups
+              groups={groups}
+              folders={ordered}
+              selectedIds={selectedIds}
+              disabled={starting}
+              onUse={applyGroup}
+            />
+          )}
+          {roots?.onStartTask && (
+            <TaskStart
+              folders={ordered}
+              blocked={taskBlocked}
+              leftOut={leftOut}
+              starting={starting}
+              refusal={taskRefusal}
+              onStart={(branch) => void startTask(branch)}
+              onRaiseLimit={roots.onRaiseLimit}
             />
           )}
           {selectionChanged && (
@@ -897,16 +1009,41 @@ export function Workbench({
                 aria-labelledby="workbench-tab-review"
                 hidden={tab !== "review"}
               >
+                {task && (
+                  <fieldset aria-label={t("task.review.mode")} className="workbench-review-mode">
+                    {(["folder", "task"] as const).map((mode) => (
+                      <button
+                        type="button"
+                        key={mode}
+                        className="btn txt sm"
+                        aria-pressed={(mode === "task") === reviewingTask}
+                        onClick={() => setReviewMode(mode)}
+                      >
+                        {t(mode === "task" ? "task.review.task" : "task.review.folder")}
+                      </button>
+                    ))}
+                  </fieldset>
+                )}
+                {reviewingTask && tab === "review" && (
+                  <TaskReview
+                    api={review.api}
+                    task={task}
+                    folders={ordered}
+                    onReviewFolder={reviewTaskFolder}
+                  />
+                )}
                 {/* Review reads its worktree once at mount, so a new choice remounts it. */}
-                <Review
-                  key={reviewKey}
-                  api={review.api}
-                  folder={folder}
-                  initialWorktree={reviewWorktree}
-                  shown={tab === "review"}
-                  onOpenUrl={review.onOpenUrl}
-                  {...(checks ? { checks: checks.api } : {})}
-                />
+                <div hidden={reviewingTask}>
+                  <Review
+                    key={reviewKey}
+                    api={review.api}
+                    folder={folder}
+                    initialWorktree={reviewWorktree}
+                    shown={tab === "review" && !reviewingTask}
+                    onOpenUrl={review.onOpenUrl}
+                    {...(checks ? { checks: checks.api } : {})}
+                  />
+                </div>
               </div>
             )}
             {tab === "checks" && checks && (

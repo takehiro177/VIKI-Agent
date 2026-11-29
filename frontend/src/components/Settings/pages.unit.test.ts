@@ -90,6 +90,15 @@ describe("keysOnPage", () => {
     }
   });
 
+  it("keeps code.folder_groups hidden from every settings page and out of Other", () => {
+    const keys: Record<string, KeySpec> = { "code.folder_groups": {} as KeySpec };
+    expect(HIDDEN_KEYS.has("code.folder_groups")).toBe(true);
+    for (const page of SETTINGS_PAGES) {
+      const { known, other } = keysOnPage(page, keys);
+      expect([...known, ...other]).not.toContain("code.folder_groups");
+    }
+  });
+
   it("keeps bots.icons hidden from every settings page and out of Other", () => {
     const keys: Record<string, KeySpec> = { "bots.icons": {} as KeySpec };
     expect(HIDDEN_KEYS.has("bots.icons")).toBe(true);

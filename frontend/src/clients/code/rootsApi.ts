@@ -8,6 +8,8 @@ const TIMEOUT = 15_000;
 const CREATE_TIMEOUT = 150_000;
 const REMOVE_TIMEOUT = 90_000;
 const CLEANUP_TIMEOUT = 120_000;
+// A task makes up to 8 worktrees one after another, each as long as one create may take.
+const TASK_TIMEOUT = 8 * CREATE_TIMEOUT;
 const MAX = 1024 * 1024;
 const STATES = ["creating", "ready", "removing", "removed", "kept"] as const;
 const OUTCOMES = ["removed", "kept"] as const;
@@ -48,6 +50,15 @@ export interface SessionRootJson {
   workspace_id: string;
   worktree_id: string | null;
   readonly additional_workspace_ids?: readonly string[];
+  /** A task across folders: each additional folder's worktree, aligned with
+   * `additional_workspace_ids`. Present only beside a `worktree_id`. */
+  readonly additional_worktree_ids?: readonly string[];
+}
+/** One folder of a task across folders, with the admission its worktree is made under. */
+export interface TaskFolderJson {
+  workspace_id: string;
+  policy_revision: number;
+  root_physical_id: string;
 }
 /** A Bot's code copy as the worktree list describes it; a null name or title is unknown. */
 export interface BotCopyJson {
@@ -87,15 +98,26 @@ export interface DecisionJson {
   eligible_at: string | null;
   bytes: number | null;
 }
-/** The server's typed code, or "unavailable" when the answer carries none. */
+/** The server's typed code, or "unavailable" when the answer carries none. `workspaceId` is the
+ * folder a refused task across folders names, else null. */
 export class RootsApiError extends Error {
-  constructor(readonly code: string) {
+  constructor(
+    readonly code: string,
+    readonly workspaceId: string | null = null,
+  ) {
     super(code);
   }
 }
 export interface RootsApi {
   roots(signal?: AbortSignal): Promise<{ roots: SessionRootJson[]; truncated: boolean }>;
   record(root: SessionRootJson, signal?: AbortSignal): Promise<SessionRootJson>;
+  /** Starts a task across folders: a worktree in each of 2 to 8 folders on `branch`, recorded
+   * as one session's root. The worktrees come back in folder order. Optional so older fakes stay
+   * valid: without it the Code view offers no task. */
+  startTask?(
+    body: { session_id: string; branch: string; folders: readonly TaskFolderJson[] },
+    signal?: AbortSignal,
+  ): Promise<{ root: SessionRootJson; worktrees: WorktreeJson[] }>;
   worktrees(signal?: AbortSignal): Promise<{ worktrees: WorktreeJson[]; truncated: boolean }>;
   create(
     workspaceId: string,
@@ -138,25 +160,35 @@ const oneOf = <T extends string>(set: readonly T[], value: unknown): value is T 
   set.includes(value as T);
 const unavailable = () => new RootsApiError("unavailable");
 
+/** A root row: one folder, a folder with up to 7 extra folders, a worktree, or a task across
+ * folders, a worktree whose every extra folder names its own worktree in the aligned list. */
 function parseRoot(value: unknown): SessionRootJson {
   const row = record(value);
   if (!row || !uuid(row.session_id) || !uuid(row.workspace_id)) throw unavailable();
   if (row.worktree_id !== null && !uuid(row.worktree_id)) throw unavailable();
   const additional = row.additional_workspace_ids;
+  const worktrees = row.additional_worktree_ids;
+  const ids = (list: unknown, own: unknown): list is string[] =>
+    Array.isArray(list) &&
+    list.length <= 7 &&
+    [...list].every((id) => uuid(id) && id !== own) &&
+    new Set(list).size === list.length;
+  if (additional !== undefined && !ids(additional, row.workspace_id)) throw unavailable();
+  if (worktrees !== undefined && !ids(worktrees, row.worktree_id)) throw unavailable();
+  const extras = (additional as string[] | undefined) ?? [];
+  const extraTrees = (worktrees as string[] | undefined) ?? [];
+  // Extra folders beside a worktree only as a task, each with its worktree; none without extras.
   if (
-    additional !== undefined &&
-    (!Array.isArray(additional) ||
-      additional.length > 7 ||
-      [...additional].some((id) => !uuid(id) || id === row.workspace_id) ||
-      new Set(additional).size !== additional.length ||
-      (additional.length > 0 && row.worktree_id !== null))
+    (row.worktree_id === null && extraTrees.length > 0) ||
+    (row.worktree_id !== null && extraTrees.length !== extras.length)
   )
     throw unavailable();
   return {
     session_id: row.session_id,
     workspace_id: row.workspace_id,
     worktree_id: row.worktree_id,
-    ...(additional?.length ? { additional_workspace_ids: [...additional] } : {}),
+    ...(extras.length ? { additional_workspace_ids: [...extras] } : {}),
+    ...(extraTrees.length ? { additional_worktree_ids: [...extraTrees] } : {}),
   };
 }
 
@@ -279,7 +311,8 @@ export function createRootsApi(token: string, fetchImpl: typeof fetch = fetch): 
       if (response.ok && answer) return answer;
       // A refusal carries {error: {code, message}}; the code alone is acted on.
       const error = record(answer?.error);
-      throw error && str(error.code) && error.code ? new RootsApiError(error.code) : unavailable();
+      if (!error || !str(error.code) || !error.code) throw unavailable();
+      throw new RootsApiError(error.code, uuid(error.workspace_id) ? error.workspace_id : null);
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
@@ -304,7 +337,45 @@ export function createRootsApi(token: string, fetchImpl: typeof fetch = fetch): 
       } catch {
         throw new RootsApiError("invalid_workspace");
       }
+      // A task's worktrees are made by `startTask`; a recorded root never names them.
+      if (body.additional_worktree_ids) throw new RootsApiError("invalid_workspace");
       return parseRoot((await call("POST", "/api/v2/session-roots", body, TIMEOUT, signal)).root);
+    },
+    async startTask(body, signal) {
+      const folders = body.folders.map((folder) => ({
+        workspace_id: folder.workspace_id,
+        policy_revision: folder.policy_revision,
+        root_physical_id: folder.root_physical_id,
+      }));
+      if (
+        !uuid(body.session_id) ||
+        folders.length < 2 ||
+        folders.length > 8 ||
+        folders.some((folder) => !uuid(folder.workspace_id)) ||
+        new Set(folders.map((folder) => folder.workspace_id)).size !== folders.length
+      )
+        throw new RootsApiError("invalid_workspace");
+      const answer = await call(
+        "POST",
+        "/api/v2/session-roots",
+        { session_id: body.session_id, branch: body.branch, folders },
+        TASK_TIMEOUT,
+        signal,
+      );
+      const root = parseRoot(answer.root);
+      if (!Array.isArray(answer.worktrees)) throw unavailable();
+      const worktrees = answer.worktrees.map(parseWorktree);
+      // The answer is the task asked for: the same session, folders and worktrees, in order.
+      const trees = [root.worktree_id, ...(root.additional_worktree_ids ?? [])];
+      const asked = folders.map((folder) => folder.workspace_id);
+      if (
+        root.session_id !== body.session_id ||
+        [root.workspace_id, ...(root.additional_workspace_ids ?? [])].join() !== asked.join() ||
+        worktrees.map((row) => row.worktree_id).join() !== trees.join() ||
+        worktrees.some((row, index) => row.workspace_id !== asked[index])
+      )
+        throw unavailable();
+      return { root, worktrees };
     },
     async worktrees(signal) {
       const { items, truncated } = parseList(

@@ -817,6 +817,12 @@ order given. The first folder's worktree is where the chat runs; each message na
 worktrees' paths in the same block as above, so Claude works in the worktrees, not in the folders
 themselves.
 
+To start one, select the folders as above (the folder picker's folder is the first), then, under
+**Task across folders**, type a **Branch name for the task** (1 to 100 characters; a new name is
+filled in for you) and select **New task across folders**. The chat opens once every worktree is
+made. A refusal names the folder it came from and, when worktrees were already made and removed
+again, says to try again with a new branch name.
+
 - **Nothing half-made:** when one folder refuses, for example because the branch name is already
   taken there, the worktrees already made for this task are removed again, no conversation is
   recorded, and the refusal names that folder. The branch stays in each folder where a worktree
@@ -829,7 +835,21 @@ themselves.
   worktree is not available, pointing to **Restore** in the **Worktrees** tab, as for a chat in a
   single worktree.
 
-**Saved folder groups** are kept in the app settings document as `code.folder_groups`: a JSON
+**Saved folder groups**, below the folder list, keep a selection for later. Type a **Group name**
+(up to 40 characters) and select **Save selection as group** to save the current folders, the
+folder picker's folder first. On a saved group, **Use** fills the folder picker and the ticks with
+its folders, **Rename** changes its name and **Delete** removes the group, leaving the folders
+themselves alone. A folder removed from VIKI Agent since the group was saved shows as
+**Missing folder**, and a folder that is not trusted or not available says so; **Use** leaves
+those out, and **New task across folders** asks before it starts without them.
+
+In **Review**, while the selected chat is a task across folders, **One folder** and
+**This task** switch views. **This task** lists each folder of the task with its worktree's
+branch and changed files, read one folder after another; select a file to see its diff. Commit,
+integrate and push stay per folder: **Review this folder** opens that folder's own Review of its
+worktree.
+
+The groups are kept in the app settings document as `code.folder_groups`: a JSON
 array of at most 16 groups, each `{"id", "name", "workspace_ids"}` with a UUID, a name of 1 to 40
 characters and 2 to 8 code-folder ids, the first being the primary folder. A change applies at
 once. Settings exports leave the groups out unless they include identity settings, as for other
