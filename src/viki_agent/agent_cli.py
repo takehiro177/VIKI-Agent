@@ -16,7 +16,17 @@ import uuid
 from collections.abc import Callable, Mapping
 from typing import Any, TextIO
 
-COMMANDS = {"status", "settings", "routines", "bots", "dictation", "issues", "-h", "--help"}
+COMMANDS = {
+    "status",
+    "settings",
+    "routines",
+    "bots",
+    "dictation",
+    "issues",
+    "pull",
+    "-h",
+    "--help",
+}
 
 EXIT_OK = 0
 EXIT_REFUSED = 1
@@ -204,6 +214,17 @@ def parser() -> argparse.ArgumentParser:
     issues_view.add_argument("number", type=int)
     issues_view.add_argument("--workspace")
     issues_view.set_defaults(handler=_cmd_issues_view)
+
+    pull = _leaf(
+        sub,
+        "pull",
+        help="Read a code folder's branch pull request and its checks through the owner's gh.",
+    )
+    pull.add_argument("--workspace")
+    pull.add_argument(
+        "--comments", action="store_true", help="Include its reviews and review comments."
+    )
+    pull.set_defaults(handler=_cmd_pull)
 
     return top
 
@@ -747,14 +768,14 @@ def _cmd_dictation_cancel(
     return _respond(body, status, as_json, out, err)
 
 
-def _issues_workspace(args: argparse.Namespace, call: _Call) -> str:
+def _code_workspace(args: argparse.Namespace, call: _Call) -> str:
     return args.workspace if args.workspace is not None else _active_workspace(_get(call, "status"))
 
 
 def _cmd_issues_list(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("GET", f"issues/{_issues_workspace(args, call)}")
+    status, body = call("GET", f"issues/{_code_workspace(args, call)}")
     return _respond(body, status, as_json, out, err)
 
 
@@ -765,5 +786,13 @@ def _cmd_issues_view(
         raise _CliError(
             "invalid_number", "An issue number is 1 or more.", "Use the issue's number."
         )
-    status, body = call("GET", f"issues/{_issues_workspace(args, call)}/{args.number}")
+    status, body = call("GET", f"issues/{_code_workspace(args, call)}/{args.number}")
+    return _respond(body, status, as_json, out, err)
+
+
+def _cmd_pull(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    operation = f"pull/{_code_workspace(args, call)}" + ("/comments" if args.comments else "")
+    status, body = call("GET", operation)
     return _respond(body, status, as_json, out, err)

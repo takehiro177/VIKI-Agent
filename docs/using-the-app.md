@@ -885,6 +885,29 @@ characters and 2 to 8 code-folder ids, the first being the primary folder. A cha
 once. Settings exports leave the groups out unless they include identity settings, as for other
 settings tied to this computer.
 
+#### Review: the pull request
+
+**Review**'s push panel shows the GitHub pull request of the branch the folder or worktree has
+checked out: its number, title, state (open, closed or merged), whether it is a draft, its review
+decision, and each check with its result and a link to it on GitHub. VIKI Agent reads it through
+your own GitHub CLI (`gh`), signed in as for the **Issues** tab, from the github.com repository the
+branch pushes to; select **Refresh** to read it again. It shows the pull request whose head is
+the branch's latest commit, else the newest open one from that branch, marked as not on the
+latest commit; with none, the panel says the branch has no pull request. VIKI Agent changes
+nothing on GitHub.
+
+- **Send to chat:** reads the pull request's review comments, then puts them, with the names and
+  links of the failed checks, in the message box of the worktree's chat. Nothing is sent until
+  you send it. With several chats in that worktree you choose one; with none, a new chat opens
+  in the worktree.
+- **Long discussions:** each comment longer than 8,000 characters is cut with a line saying so,
+  and at most 200 comments, with 65,536 characters of text and file paths between them, are
+  kept in all, the reviews first, then the line comments, then the conversation.
+
+A chat opened in the VIKI Agent window can read the same pull request with its
+`viki-agent pull` command, `--comments` for its comments
+([The viki-agent command in chats](security.md#the-viki-agent-command-in-chats)).
+
 #### Issues
 
 The **Issues** tab lists up to 50 open GitHub issues of the folder, or of the worktree you pick

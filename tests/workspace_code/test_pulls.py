@@ -1,0 +1,974 @@
+"""A branch's GitHub pull request through `gh`: the reader over a real temporary repository with a
+github.com remote and a stand-in for `winproc.run`, and the pull route in front of it.
+
+No `gh` ever runs and nothing reaches the network: the stand-in records each argv, working folder,
+timeout and environment, and answers what a test gives it, one answer per run in order. Every
+repository, account and link here is synthetic.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import threading
+from collections.abc import Callable
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from starlette.applications import Starlette
+from starlette.testclient import TestClient
+
+from tests.workspace_code.test_code_api import ORIGIN
+from tests.workspace_code.test_code_git import _git
+from tests.workspace_code.test_issues import (
+    AT,
+    REMOTE,
+    REPO,
+    STDERR,
+    TOKEN,
+    Done,
+    _gh,
+)
+from tests.workspace_code.test_roots_api import (
+    ALPHA,
+    AUTH,
+    HANG_GUARD_S,
+    Rig,
+    _committed,
+    _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
+    _rig,
+    needs_git,
+)
+from viki_agent import winproc
+from viki_agent.code.code_files import CodeError
+from viki_agent.code.issues import GH_TIMEOUT_S, MAX_GH_RUNS, GhCli, IssueReader
+from viki_agent.code.pulls import (
+    COMMENT_CUT,
+    LIST_FIELDS,
+    MAX_CHECKS,
+    MAX_COMMENT_CHARS,
+    MAX_COMMENTS,
+    MAX_COMMENTS_TOTAL_CHARS,
+    MAX_OUTPUT_CHARS,
+    MAX_PATH_CHARS,
+    PullReader,
+)
+from viki_agent.code.pulls_api import MESSAGES, pull_routes
+
+pytestmark = needs_git
+
+PULL_URL = f"https://github.com/{REPO}/pull"
+# Flags that would let `gh api` write: none may ever reach its argv.
+WRITE_FLAGS = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")
+
+
+class FakeRuns:
+    """Stands in for `winproc.run`: records each call, then answers the next of `answers` (the
+    last one again once they run out), or raises `raises`. With `gate`, each call first counts
+    itself in `entered` and waits there; `during` is called with each argv."""
+
+    def __init__(self, *answers: Done) -> None:
+        self.answers = list(answers) or [Done()]
+        self.raises: BaseException | None = None
+        self.calls: list[dict[str, Any]] = []
+        self.gate: threading.Event | None = None
+        self.entered = threading.Semaphore(0)
+        self.during: Callable[[list[str]], None] | None = None
+
+    def __call__(self, argv: list[str], *, cwd: Path, timeout: float, env: dict[str, str]) -> Done:
+        self.calls.append({"argv": argv, "cwd": cwd, "timeout": timeout, "env": env})
+        if self.during is not None:
+            self.during(argv)
+        if self.gate is not None:
+            self.entered.release()
+            assert self.gate.wait(HANG_GUARD_S)
+        if self.raises is not None:
+            raise self.raises
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+
+class Setup:
+    def __init__(self, tmp_path: Path, *, remote: str | None = REMOTE, gh: bool = True) -> None:
+        self.rig: Rig = _rig(tmp_path, _committed(tmp_path), git=True)
+        if remote is not None:
+            _git(self.rig.root, "remote", "add", "origin", remote)
+        self.program = _gh(tmp_path)
+        self.environ = {
+            "PATH": str(self.program.parent) if gh else str(tmp_path / "empty"),
+            "HOME": str(tmp_path / "home"),
+            "VIKI_AGENT_KEY": "inherited-key",
+        }
+        self.run = FakeRuns()
+        self.cli = GhCli(self.rig.store, self.rig.git, environ=self.environ, run=self.run)
+        self.reader = PullReader(self.cli)
+        self.head = _git(self.rig.root, "rev-parse", "HEAD").strip()
+
+    def answer(self, *answers: Done) -> None:
+        self.run.answers = list(answers)
+
+    def pull(self, *, comments: bool = False, worktree: str | None = None) -> Any:
+        return self.reader.pull(self.rig.workspace_id, worktree, comments=comments)
+
+
+def _out(value: Any) -> Done:
+    return Done(stdout=json.dumps(value))
+
+
+def _pr(number: int = 7, **fields: Any) -> dict[str, Any]:
+    """One pull request as `gh pr list --json` writes it, its head the branch `main`."""
+    return {
+        "number": number,
+        "title": f"Pull {number}",
+        "url": f"{PULL_URL}/{number}",
+        "state": "OPEN",
+        "isDraft": False,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "headRefName": "main",
+        "headRefOid": "b" * 40,
+        "updatedAt": "2026-11-20T10:00:00Z",
+        "isCrossRepository": False,
+        "statusCheckRollup": [],
+        **fields,
+    }
+
+
+def _talk(reviews: list[Any] | None = None, comments: list[Any] | None = None) -> Done:
+    return _out({"reviews": reviews or [], "comments": comments or []})
+
+
+def _review(body: str = "Looks close.", **fields: Any) -> dict[str, Any]:
+    return {
+        "id": "PRR_1",
+        "author": {"login": "reviewer"},
+        "authorAssociation": "MEMBER",
+        "body": body,
+        "state": "CHANGES_REQUESTED",
+        "submittedAt": "2026-11-21T09:00:00Z",
+        "commit": {"oid": "b" * 40},
+        **fields,
+    }
+
+
+def _comment(body: str = "Any news?", number: int = 7, **fields: Any) -> dict[str, Any]:
+    return {
+        "id": "IC_1",
+        "author": {"login": "watcher"},
+        "body": body,
+        "createdAt": "2026-11-21T10:00:00Z",
+        "url": f"{PULL_URL}/{number}#issuecomment-1",
+        **fields,
+    }
+
+
+def _line(body: str = "Rename this.", number: int = 7, **fields: Any) -> dict[str, Any]:
+    return {
+        "id": 1,
+        "path": "src/app.py",
+        "line": 12,
+        "original_line": 10,
+        "body": body,
+        "user": {"login": "reviewer", "id": 1, "type": "User"},
+        "html_url": f"{PULL_URL}/{number}#discussion_r1",
+        "created_at": "2026-11-21T09:01:00Z",
+        "diff_hunk": "@@ -1,3 +1,3 @@",
+        **fields,
+    }
+
+
+def _refuses(code: str, call: Any, *args: Any, **kwargs: Any) -> None:
+    with pytest.raises(CodeError) as caught:
+        call(*args, **kwargs)
+    assert caught.value.code == code
+
+
+# --- the reader: what runs ---------------------------------------------------------------------
+
+
+def test_a_status_read_runs_one_pr_list_read_only_in_the_folder(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(_out([_pr(7, headRefOid=setup.head)]))
+    found = setup.pull()
+    [call] = setup.run.calls
+    assert call["argv"] == [
+        str(setup.program),
+        *("pr", "list", "--repo", REPO, "--head", "main", "--state", "all", "--limit", "20"),
+        "--json",
+        "number,title,url,state,isDraft,reviewDecision,headRefName,headRefOid,updatedAt,"
+        "isCrossRepository,statusCheckRollup",
+    ]
+    assert call["argv"][-1] == LIST_FIELDS
+    assert (call["cwd"], call["timeout"]) == (setup.rig.root, GH_TIMEOUT_S)
+    env = call["env"]
+    assert (env["GH_PROMPT_DISABLED"], env["GH_NO_UPDATE_NOTIFIER"], env["NO_COLOR"]) == (
+        "1",
+        "1",
+        "1",
+    )
+    assert "VIKI_AGENT_KEY" not in env and env["HOME"] == setup.environ["HOME"]
+    assert TOKEN not in json.dumps(call["argv"])
+    assert asdict(found) == {
+        "pull": {
+            "number": 7,
+            "title": "Pull 7",
+            "url": f"{PULL_URL}/7",
+            "state": "OPEN",
+            "is_draft": False,
+            "review_decision": "REVIEW_REQUIRED",
+            "head_ref_name": "main",
+            "head_ref_oid": setup.head,
+            "updated_at": "2026-11-20T10:00:00Z",
+            "checks": (),
+        },
+        "others": (),
+        "head_matches": True,
+        "comments": None,
+    }
+
+
+def test_comments_add_a_pr_view_and_a_get_only_gh_api_read(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(
+        _out([_pr(7, headRefOid=setup.head)]),
+        _talk([_review()], [_comment()]),
+        _out([_line()]),
+    )
+    found = setup.pull(comments=True)
+    argvs = [call["argv"][1:] for call in setup.run.calls]
+    assert argvs[1:] == [
+        ["pr", "view", "7", "--repo", REPO, "--json", "reviews,comments"],
+        ["api", f"repos/{REPO}/pulls/7/comments", "--paginate"],
+    ]
+    assert all(call["argv"][0] == str(setup.program) for call in setup.run.calls)
+    assert all(call["cwd"] == setup.rig.root for call in setup.run.calls)
+    assert all(flag not in argv for argv in argvs for flag in WRITE_FLAGS)
+    assert asdict(found)["comments"] == {
+        "reviews": (
+            {
+                "author": "reviewer",
+                "state": "CHANGES_REQUESTED",
+                "body": "Looks close.",
+                "submitted_at": "2026-11-21T09:00:00Z",
+            },
+        ),
+        "comments": (
+            {
+                "author": "watcher",
+                "body": "Any news?",
+                "created_at": "2026-11-21T10:00:00Z",
+                "url": f"{PULL_URL}/7#issuecomment-1",
+            },
+        ),
+        "line_comments": (
+            {
+                "path": "src/app.py",
+                "line": 12,
+                "author": "reviewer",
+                "body": "Rename this.",
+                "created_at": "2026-11-21T09:01:00Z",
+                "url": f"{PULL_URL}/7#discussion_r1",
+            },
+        ),
+        "cut": False,
+    }
+
+
+def test_line_comments_from_every_page_are_read(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    pages = json.dumps([_line("one")]) + json.dumps([_line("two")]) + "\n" + json.dumps([])
+    setup.answer(_out([_pr(7, headRefOid=setup.head)]), _talk(), Done(stdout=pages))
+    found = setup.pull(comments=True)
+    assert [line.body for line in found.comments.line_comments] == ["one", "two"]
+
+
+def test_no_pull_request_is_null_and_reads_no_comments(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    found = setup.pull(comments=True)
+    assert len(setup.run.calls) == 1
+    assert asdict(found) == {
+        "pull": None,
+        "others": (),
+        "head_matches": False,
+        "comments": {"reviews": (), "comments": (), "line_comments": (), "cut": False},
+    }
+
+
+# --- the reader: which pull request ------------------------------------------------------------
+
+
+def test_the_one_on_the_head_commit_wins_over_a_newer_open_one(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(
+        _out(
+            [
+                _pr(9, updatedAt="2026-11-25T00:00:00Z"),
+                _pr(5, state="MERGED", headRefOid=setup.head),
+            ]
+        )
+    )
+    found = setup.pull()
+    assert (found.pull.number, found.pull.state, found.head_matches) == (5, "MERGED", True)
+    assert found.others == (9,)
+
+
+def test_without_the_head_commit_the_newest_open_one_is_shown_unmatched(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(
+        _out(
+            [
+                _pr(4, updatedAt="2026-11-22T00:00:00Z"),
+                _pr(6, updatedAt="2026-11-24T00:00:00Z"),
+                _pr(8, updatedAt="2026-11-23T00:00:00Z"),
+                _pr(3, state="CLOSED", updatedAt="2026-11-29T00:00:00Z"),
+            ]
+        )
+    )
+    found = setup.pull()
+    assert (found.pull.number, found.head_matches, found.others) == (6, False, (8, 4))
+
+
+def test_several_on_the_head_commit_prefer_the_open_one(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(
+        _out(
+            [
+                _pr(2, state="CLOSED", headRefOid=setup.head, updatedAt="2026-11-28T00:00:00Z"),
+                _pr(3, headRefOid=setup.head, updatedAt="2026-11-21T00:00:00Z"),
+            ]
+        )
+    )
+    found = setup.pull()
+    assert (found.pull.number, found.head_matches, found.others) == (3, True, (2,))
+
+
+def test_only_closed_or_merged_ones_off_the_head_commit_is_null(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(_out([_pr(2, state="CLOSED"), _pr(3, state="MERGED")]))
+    assert asdict(setup.pull()) == {
+        "pull": None,
+        "others": (),
+        "head_matches": False,
+        "comments": None,
+    }
+
+
+def test_another_repository_s_pull_request_counts_only_on_the_head_commit(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(_out([_pr(11, isCrossRepository=True), _pr(12, isCrossRepository=None)]))
+    assert setup.pull().pull is None
+    setup.answer(_out([_pr(11, isCrossRepository=True, headRefOid=setup.head)]))
+    assert setup.pull().pull.number == 11
+
+
+def test_a_pull_request_on_another_head_branch_is_dropped(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(_out([_pr(7, headRefName="main-2", headRefOid=setup.head)]))
+    assert setup.pull().pull is None
+
+
+# --- the reader: what comes back ---------------------------------------------------------------
+
+
+def test_checks_keep_fixed_fields_and_github_links_only(tmp_path: Path) -> None:
+    rollup = [
+        {
+            "__typename": "CheckRun",
+            "name": "build",
+            "status": "COMPLETED",
+            "conclusion": "FAILURE",
+            "detailsUrl": f"https://github.com/{REPO}/actions/runs/1/job/2",
+            "workflowName": "CI",
+        },
+        {
+            "__typename": "StatusContext",
+            "context": "ci/legacy",
+            "state": "PENDING",
+            "targetUrl": "https://ci.example/build/1",
+        },
+        {"__typename": "CheckRun", "name": "lint", "status": "IN_PROGRESS", "conclusion": ""},
+        {
+            "__typename": "Other",
+            "name": "odd\x1b[31m",
+            "status": "DONE",
+            "conclusion": ["SUCCESS"],
+            "detailsUrl": "http://github.com/x",
+        },
+        {"__typename": "CheckRun", "name": "", "status": "COMPLETED"},
+        {"__typename": "CheckRun", "status": "COMPLETED"},
+        "loose",
+        {"name": "user", "detailsUrl": f"https://user:pw{AT}github.com/{REPO}"},
+        {"name": "port", "detailsUrl": f"https://github.com:444/{REPO}"},
+        {"name": "space", "detailsUrl": "https://github.com/a b"},
+        {"name": "host", "detailsUrl": "https://github.com.evil.example/x"},
+    ]
+    setup = Setup(tmp_path)
+    setup.answer(_out([_pr(7, statusCheckRollup=rollup)]))
+    checks = [asdict(check) for check in setup.pull().pull.checks]
+    assert checks == [
+        {
+            "name": "build",
+            "kind": "check_run",
+            "status": "COMPLETED",
+            "conclusion": "FAILURE",
+            "link": f"https://github.com/{REPO}/actions/runs/1/job/2",
+        },
+        {
+            "name": "ci/legacy",
+            "kind": "status",
+            "status": None,
+            "conclusion": "PENDING",
+            "link": None,
+        },
+        {
+            "name": "lint",
+            "kind": "check_run",
+            "status": "IN_PROGRESS",
+            "conclusion": None,
+            "link": None,
+        },
+        {"name": "odd[31m", "kind": None, "status": None, "conclusion": None, "link": None},
+        {"name": "user", "kind": None, "status": None, "conclusion": None, "link": None},
+        {"name": "port", "kind": None, "status": None, "conclusion": None, "link": None},
+        {"name": "space", "kind": None, "status": None, "conclusion": None, "link": None},
+        {"name": "host", "kind": None, "status": None, "conclusion": None, "link": None},
+    ]
+
+
+def test_at_most_a_hundred_checks_are_kept(tmp_path: Path) -> None:
+    rollup = [{"name": f"check-{index}", "conclusion": "SUCCESS"} for index in range(150)]
+    setup = Setup(tmp_path)
+    setup.answer(_out([_pr(7, statusCheckRollup=rollup)]))
+    assert len(setup.pull().pull.checks) == MAX_CHECKS == 100
+
+
+def test_each_pull_request_field_is_checked(tmp_path: Path) -> None:
+    good = _pr(7, updatedAt="2026-11-01T00:00:00Z")
+    items = [
+        good,
+        _pr(20, url="https://github.com/octo/other/pull/20"),
+        _pr(21, url=f"https://github.com/{REPO}/pull/22"),
+        _pr(22, url=f"https://github.com/{REPO}/issues/22"),
+        _pr(23, url=f"http://github.com/{REPO}/pull/23"),
+        _pr(24, url=f"{PULL_URL}/24/files"),
+        _pr(25, state="DRAFT"),
+        _pr(26, state=["OPEN"]),
+        _pr(27, isDraft="false"),
+        _pr(28, headRefOid="B" * 40),
+        _pr(29, headRefOid="b" * 39),
+        _pr(30, title=None),
+        {**_pr(31), "number": "31"},
+        {**_pr(32), "number": True},
+        _pr(0, url=f"{PULL_URL}/0"),
+        "not a pull request",
+        None,
+    ]
+    setup = Setup(tmp_path)
+    setup.answer(_out(items))
+    found = setup.pull()
+    assert (found.pull.number, found.others) == (7, ())
+
+
+def test_text_is_bounded_and_loses_control_and_reordering_characters(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(
+        _out(
+            [
+                _pr(
+                    7,
+                    headRefOid=setup.head,
+                    title="Fix\x1b[2J it‮\x00" + "t" * 300,
+                    reviewDecision="",
+                    updatedAt="yesterday",
+                    url="https://github.com/Octo/Repo/pull/7",
+                )
+            ]
+        ),
+        _talk([_review("one\r\ntwo\x07⁦", author={"login": "re\tviewer"}, state="WEIRD")]),
+        _out(
+            [
+                _line(
+                    path="src/\x1bapp.py\n",
+                    body="x\x00y",
+                    user=None,
+                    line=None,
+                    html_url="https://github.com/Octo/Repo/pull/7#discussion_r1",
+                )
+            ]
+        ),
+    )
+    found = setup.pull(comments=True)
+    pull = found.pull
+    assert pull.title == ("Fix[2J it" + "t" * 300)[:256]
+    # GitHub matches an owner's and a repository's name in any letter case.
+    assert (pull.review_decision, pull.updated_at, pull.url) == (
+        None,
+        None,
+        "https://github.com/Octo/Repo/pull/7",
+    )
+    [review] = found.comments.reviews
+    assert (review.body, review.author, review.state) == ("one\ntwo", "reviewer", None)
+    [line] = found.comments.line_comments
+    assert (line.path, line.body, line.author, line.line) == ("src/app.py", "xy", None, 10)
+
+
+def test_a_comment_whose_link_is_not_on_its_pull_request_is_dropped(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(
+        _out([_pr(7, headRefOid=setup.head)]),
+        _talk(
+            comments=[
+                _comment("kept"),
+                _comment("other pr", number=70),
+                _comment("page", url=f"{PULL_URL}/7"),
+                _comment("elsewhere", url="https://evil.example/#x"),
+                _comment("no link", url=None),
+                _comment("space", url=f"{PULL_URL}/7#a b"),
+                {**_comment(), "body": ["not text"]},
+            ]
+        ),
+        _out(
+            [
+                _line("kept"),
+                _line("other pr", number=70),
+                _line("other repo", html_url="https://github.com/octo/other/pull/7#discussion_r1"),
+                _line("no path", path=""),
+                "loose",
+            ]
+        ),
+    )
+    found = setup.pull(comments=True)
+    assert [comment.body for comment in found.comments.comments] == ["kept"]
+    assert [line.body for line in found.comments.line_comments] == ["kept"]
+
+
+def test_a_long_comment_is_cut_with_a_visible_marker(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(
+        _out([_pr(7, headRefOid=setup.head)]),
+        _talk(
+            comments=[_comment("c" * (MAX_COMMENT_CHARS + 5)), _comment("c" * MAX_COMMENT_CHARS)]
+        ),
+        _out([_line(path="p" * (MAX_PATH_CHARS + 5))]),
+    )
+    found = setup.pull(comments=True)
+    cut, whole = found.comments.comments
+    assert cut.body == "c" * MAX_COMMENT_CHARS + COMMENT_CUT and COMMENT_CUT.strip()
+    assert whole.body == "c" * MAX_COMMENT_CHARS
+    assert found.comments.line_comments[0].path == "p" * MAX_PATH_CHARS
+    assert found.comments.cut
+
+
+def test_at_most_two_hundred_comments_in_all(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(
+        _out([_pr(7, headRefOid=setup.head)]),
+        _talk([_review("r")] * 150, [_comment("c")] * 100),
+        _out([_line("l")] * 100),
+    )
+    found = setup.pull(comments=True)
+    comments = found.comments
+    # Reviews first, then line comments, then the conversation.
+    assert (len(comments.reviews), len(comments.line_comments), len(comments.comments)) == (
+        150,
+        50,
+        0,
+    )
+    assert MAX_COMMENTS == 200 and comments.cut
+
+
+def test_comment_text_is_bounded_in_all(tmp_path: Path) -> None:
+    count = MAX_COMMENTS_TOTAL_CHARS // MAX_COMMENT_CHARS
+    setup = Setup(tmp_path)
+    setup.answer(
+        _out([_pr(7, headRefOid=setup.head)]),
+        _talk([_review("r" * MAX_COMMENT_CHARS)] * (count + 2), [_comment("short")]),
+        _out([]),
+    )
+    comments = setup.pull(comments=True).comments
+    assert len(comments.reviews) == count and comments.cut
+    assert [comment.body for comment in comments.comments] == []
+
+
+# --- the reader: refusals ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    ["", "not json", "{", json.dumps({"pulls": []}), "[" * 100_000, " " * (MAX_OUTPUT_CHARS + 1)],
+    ids=["empty", "text", "cut", "object", "deep", "too-long"],
+)
+def test_a_status_answer_that_is_not_a_bounded_json_list_is_refused(
+    tmp_path: Path, stdout: str
+) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(Done(stdout=stdout))
+    _refuses("gh_invalid_output", setup.pull)
+
+
+@pytest.mark.parametrize(
+    ("talk", "lines"),
+    [
+        ("nope", "[]"),
+        (json.dumps([]), "[]"),
+        (json.dumps({"reviews": {}, "comments": []}), "[]"),
+        (json.dumps({"reviews": []}), "[]"),
+        (json.dumps({"reviews": [], "comments": []}), "nope"),
+        (json.dumps({"reviews": [], "comments": []}), json.dumps({"message": "x"})),
+        (json.dumps({"reviews": [], "comments": []}), "[][1"),
+    ],
+)
+def test_a_comments_answer_gh_did_not_shape_is_refused(
+    tmp_path: Path, talk: str, lines: str
+) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(_out([_pr(7, headRefOid=setup.head)]), Done(stdout=talk), Done(stdout=lines))
+    _refuses("gh_invalid_output", setup.pull, comments=True)
+
+
+def test_without_gh_nothing_runs(tmp_path: Path) -> None:
+    setup = Setup(tmp_path, gh=False)
+    _refuses("gh_missing", setup.pull)
+    assert setup.run.calls == []
+
+
+@pytest.mark.parametrize("failing", [0, 1, 2])
+def test_exit_4_on_any_run_is_signed_out_without_a_retry(tmp_path: Path, failing: int) -> None:
+    setup = Setup(tmp_path)
+    answers = [_out([_pr(7, headRefOid=setup.head)]), _talk(), _out([])]
+    answers[failing] = Done(returncode=4, stdout="", stderr=STDERR)
+    setup.answer(*answers[: failing + 1])
+    _refuses("gh_signed_out", setup.pull, comments=True)
+    assert len(setup.run.calls) == failing + 1
+    assert all("auth" not in call["argv"] for call in setup.run.calls)
+
+
+@pytest.mark.parametrize("returncode", [1, 2, -9])
+def test_any_other_failure_is_gh_failed_and_logs_its_exit_code_alone(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, returncode: int
+) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(Done(returncode=returncode, stdout="", stderr=STDERR))
+    with caplog.at_level(logging.DEBUG):
+        _refuses("gh_failed", setup.pull)
+    assert len(setup.run.calls) == 1
+    assert caplog.records
+    assert all(STDERR not in r.getMessage() and TOKEN not in r.getMessage() for r in caplog.records)
+
+
+def test_a_timeout_is_gh_timeout_without_a_retry(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.run.raises = winproc.subprocess.TimeoutExpired(["gh"], GH_TIMEOUT_S)
+    _refuses("gh_timeout", setup.pull)
+    assert len(setup.run.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        None,
+        "https://gitlab.com/octo/repo.git",
+        f"git{AT}bitbucket.org:octo/repo.git",
+        "https://github.com/octo",
+    ],
+)
+def test_a_folder_whose_remote_is_not_github_is_not_github(
+    tmp_path: Path, remote: str | None
+) -> None:
+    setup = Setup(tmp_path, remote=remote)
+    _refuses("not_github", setup.pull)
+    assert setup.run.calls == []
+
+
+def test_a_detached_head_is_not_github(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    _git(setup.rig.root, "switch", "-q", "--detach")
+    _refuses("not_github", setup.pull, comments=True)
+    assert setup.run.calls == []
+
+
+def test_the_branch_remote_decides_the_repository(tmp_path: Path) -> None:
+    """The issue reader's `github_repo`, on the remote the branch pushes to."""
+    setup = Setup(tmp_path)
+    _git(setup.rig.root, "remote", "add", "upstream", f"git{AT}github.com:Upstream-Org/repo.git")
+    _git(setup.rig.root, "config", "branch.main.remote", "upstream")
+    setup.pull()
+    assert setup.run.calls[0]["argv"][4] == "Upstream-Org/repo"
+
+
+def test_an_untrusted_or_unknown_folder_runs_nothing(tmp_path: Path) -> None:
+    rig = _rig(tmp_path, _committed(tmp_path), trust=False, git=True)
+    _git(rig.root, "remote", "add", "origin", REMOTE)
+    run = FakeRuns()
+    cli = GhCli(rig.store, rig.git, environ={"PATH": str(_gh(tmp_path).parent)}, run=run)
+    reader = PullReader(cli)
+    _refuses("trust_required", reader.pull, rig.workspace_id, None)
+    _refuses("unknown_workspace", reader.pull, ALPHA, None, comments=True)
+    assert run.calls == []
+
+
+def test_a_worktree_reads_its_own_branch_in_its_own_folder(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    path = tmp_path / "worktree"
+    _git(setup.rig.root, "worktree", "add", "-q", "-b", "feature/x", str(path))
+    setup.rig.store.insert_worktree(
+        {
+            "worktree_id": ALPHA,
+            "workspace_id": setup.rig.workspace_id,
+            "path": str(path),
+            "branch": "feature/x",
+            "base_oid": setup.head,
+            "state": "creating",
+            "created_at": "2026-11-20T00:00:00.000Z",
+            "updated_at": "2026-11-20T00:00:00.000Z",
+        },
+        limit=32,
+    )
+    setup.rig.store.update_worktree_state(ALPHA, "creating", "ready", "2026-11-20T00:00:00.000Z")
+    setup.answer(_out([_pr(7, headRefName="feature/x", headRefOid=setup.head)]))
+    found = setup.pull(worktree=ALPHA)
+    [call] = setup.run.calls
+    assert Path(os.path.realpath(call["cwd"])) == Path(os.path.realpath(path))
+    assert call["argv"][5:7] == ["--head", "feature/x"]
+    assert (found.pull.number, found.head_matches) == (7, True)
+
+
+def test_issue_and_pull_request_reads_share_one_run_limit(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    issues = IssueReader(setup.rig.store, setup.rig.git, environ=setup.environ, run=setup.run)
+    pulls = PullReader(issues.gh)
+    setup.run.gate = threading.Event()
+    workers = [
+        threading.Thread(target=issues.open_issues, args=(setup.rig.workspace_id, None)),
+        threading.Thread(target=pulls.pull, args=(setup.rig.workspace_id, None)),
+    ]
+    assert len(workers) == MAX_GH_RUNS
+    for worker in workers:
+        worker.start()
+    try:
+        for _ in workers:
+            assert setup.run.entered.acquire(timeout=HANG_GUARD_S)
+        _refuses("overloaded", pulls.pull, setup.rig.workspace_id, None)
+        _refuses("overloaded", issues.issue, setup.rig.workspace_id, None, 1)
+    finally:
+        setup.run.gate.set()
+        for worker in workers:
+            worker.join(HANG_GUARD_S)
+    assert len(setup.run.calls) == MAX_GH_RUNS
+
+
+def test_a_read_holds_its_one_slot_through_all_its_runs(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(_out([_pr(7, headRefOid=setup.head)]), _talk(), _out([]))
+    seen: list[str] = []
+
+    def during(_argv: list[str]) -> None:
+        # Another read takes the other slot: while this read's runs go on, none is left.
+        with setup.cli.slot():
+            try:
+                with setup.cli.slot():
+                    seen.append("free")
+            except CodeError as error:
+                seen.append(error.code)
+
+    setup.run.during = during
+    setup.pull(comments=True)
+    assert seen == ["overloaded"] * 3
+    with setup.cli.slot(), setup.cli.slot():
+        pass
+
+
+# --- the route ---------------------------------------------------------------------------------
+
+
+def _app(reader: PullReader) -> Starlette:
+    return Starlette(
+        routes=pull_routes(
+            reader,
+            authorized=lambda request: request.headers.get("authorization") == "Bearer secret",
+            origins=frozenset({ORIGIN}),
+        )
+    )
+
+
+def _refused(response: Any, status: int, code: str) -> dict[str, Any]:
+    assert response.status_code == status, response.text
+    assert response.headers["cache-control"] == "no-store"
+    error = response.json()["error"]
+    assert set(response.json()) == {"error"} and set(error) == {"code", "message"}
+    assert error["code"] == code and error["message"] and error["message"].isascii()
+    for secret in (TOKEN, STDERR, "octo-account"):
+        assert secret not in response.text
+    return error
+
+
+def test_the_route_answers_the_status_and_with_comments_the_comments(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    check = {
+        "__typename": "CheckRun",
+        "name": "build",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+    }
+    status = _out([_pr(7, headRefOid=setup.head, statusCheckRollup=[check]), _pr(9)])
+    setup.answer(status)
+    url = f"/api/v2/code/{setup.rig.workspace_id}/pull"
+    with TestClient(_app(setup.reader)) as client:
+        plain = client.get(url, headers=AUTH)
+        setup.answer(status, _talk([_review()]), _out([]))
+        talked = client.get(f"{url}?comments=1", headers=AUTH)
+    pull = {
+        "number": 7,
+        "title": "Pull 7",
+        "url": f"{PULL_URL}/7",
+        "state": "OPEN",
+        "is_draft": False,
+        "review_decision": "REVIEW_REQUIRED",
+        "head_ref_name": "main",
+        "head_ref_oid": setup.head,
+        "updated_at": "2026-11-20T10:00:00Z",
+        "checks": [
+            {
+                "name": "build",
+                "kind": "check_run",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+                "link": None,
+            }
+        ],
+    }
+    assert all(r.headers["cache-control"] == "no-store" for r in (plain, talked))
+    assert (plain.status_code, plain.json()) == (
+        200,
+        {"pull": pull, "others": [9], "head_matches": True},
+    )
+    assert (talked.status_code, talked.json()) == (
+        200,
+        {
+            "pull": pull,
+            "others": [9],
+            "head_matches": True,
+            "reviews": [
+                {
+                    "author": "reviewer",
+                    "state": "CHANGES_REQUESTED",
+                    "body": "Looks close.",
+                    "submitted_at": "2026-11-21T09:00:00Z",
+                }
+            ],
+            "comments": [],
+            "line_comments": [],
+            "cut": False,
+        },
+    )
+    assert len(setup.run.calls) == 4
+
+
+def test_the_route_answers_null_without_a_pull_request(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    with TestClient(_app(setup.reader)) as client:
+        response = client.get(f"/api/v2/code/{setup.rig.workspace_id}/pull", headers=AUTH)
+    assert (response.status_code, response.json()) == (
+        200,
+        {"pull": None, "others": [], "head_matches": False},
+    )
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "?other=1",
+        "?comments=0",
+        "?comments=",
+        "?comments",
+        "?comments=true",
+        "?comments=1&comments=1",
+        "?worktree=not-a-uuid",
+        f"?worktree={ALPHA.upper()}",
+    ],
+)
+def test_the_route_refuses_a_bad_query_before_any_run(tmp_path: Path, query: str) -> None:
+    setup = Setup(tmp_path)
+    with TestClient(_app(setup.reader)) as client:
+        response = client.get(f"/api/v2/code/{setup.rig.workspace_id}/pull{query}", headers=AUTH)
+    _refused(response, 400, "invalid_query")
+    assert setup.run.calls == []
+
+
+def test_the_route_admits_as_the_review_route_does(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    url = f"/api/v2/code/{setup.rig.workspace_id}/pull"
+    with TestClient(_app(setup.reader)) as client:
+        _refused(client.get(url), 401, "unauthorized")
+        _refused(
+            client.get(url, headers={**AUTH, "Authorization": "Bearer wrong"}), 401, "unauthorized"
+        )
+        _refused(
+            client.get(url, headers={**AUTH, "Origin": "https://evil.example"}),
+            403,
+            "forbidden_origin",
+        )
+        _refused(client.get("/api/v2/code/not-an-id/pull", headers=AUTH), 404, "unknown_workspace")
+        _refused(client.get(f"/api/v2/code/{ALPHA}/pull", headers=AUTH), 404, "unknown_workspace")
+        _refused(client.get(f"{url}?worktree={ALPHA}", headers=AUTH), 404, "unknown_worktree")
+        assert client.post(url, headers=AUTH).status_code == 405
+        # No Origin at all is the app's own window, as on the review route.
+        assert client.get(url, headers={"Authorization": "Bearer secret"}).status_code == 200
+    assert len(setup.run.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("done", "raises", "status", "code"),
+    [
+        (Done(returncode=4, stderr=STDERR), None, 409, "gh_signed_out"),
+        (Done(returncode=1, stderr=STDERR), None, 503, "gh_failed"),
+        (Done(stdout="nope"), None, 503, "gh_invalid_output"),
+        (None, winproc.subprocess.TimeoutExpired(["gh"], 1.0), 503, "gh_timeout"),
+    ],
+)
+def test_the_route_answers_each_refusal_with_a_fixed_message(
+    tmp_path: Path, done: Done | None, raises: BaseException | None, status: int, code: str
+) -> None:
+    setup = Setup(tmp_path)
+    if done is not None:
+        setup.answer(done)
+    setup.run.raises = raises
+    with TestClient(_app(setup.reader)) as client:
+        url = f"/api/v2/code/{setup.rig.workspace_id}/pull?comments=1"
+        error = _refused(client.get(url, headers=AUTH), status, code)
+    assert error["message"] == MESSAGES[code]
+
+
+def test_the_route_s_gh_failed_names_the_pull_request() -> None:
+    assert MESSAGES["gh_failed"] == "The GitHub CLI (gh) couldn't read the pull request."
+
+
+def test_the_route_names_gh_missing_and_not_github(tmp_path: Path) -> None:
+    missing = Setup(tmp_path / "missing", gh=False)
+    other = Setup(tmp_path / "other", remote="https://gitlab.com/octo/repo.git")
+    with TestClient(_app(missing.reader)) as client:
+        url = f"/api/v2/code/{missing.rig.workspace_id}/pull"
+        assert "gh" in _refused(client.get(url, headers=AUTH), 409, "gh_missing")["message"]
+    with TestClient(_app(other.reader)) as client:
+        url = f"/api/v2/code/{other.rig.workspace_id}/pull"
+        assert "github.com" in _refused(client.get(url, headers=AUTH), 409, "not_github")["message"]
+
+
+async def test_a_third_read_in_flight_gets_429(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.run.gate = threading.Event()
+    url = f"/api/v2/code/{setup.rig.workspace_id}/pull"
+    transport = httpx.ASGITransport(app=_app(setup.reader))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        calls = [asyncio.create_task(client.get(url, headers=AUTH)) for _ in range(MAX_GH_RUNS)]
+        try:
+            for _ in calls:
+                assert await asyncio.to_thread(setup.run.entered.acquire, timeout=HANG_GUARD_S)
+            _refused(await client.get(f"{url}?comments=1", headers=AUTH), 429, "overloaded")
+        finally:
+            setup.run.gate.set()
+        assert [r.status_code for r in await asyncio.gather(*calls)] == [200] * MAX_GH_RUNS
+    assert len(setup.run.calls) == MAX_GH_RUNS

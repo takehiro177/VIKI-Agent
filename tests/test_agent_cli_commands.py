@@ -1008,3 +1008,46 @@ def test_issues_refusals_carry_their_own_fixes() -> None:
         code, _out, err = _run(["issues", "list", "--workspace", FOLDER], send)
         assert code == agent_cli.EXIT_REFUSED
         assert f"fix: {fix}\n" in err
+
+
+# --- pull: the status and comments op paths, and the active-workspace default -----------------
+
+
+def test_pull_names_the_folder_and_prints_the_reply() -> None:
+    calls: list[Any] = []
+    reply = {"pull": None, "others": [], "head_matches": False}
+
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        calls.append((method, path, body))
+        return 200, reply
+
+    code, out, _err = _run(["pull", "--workspace", FOLDER, "--json"], send)
+    assert (code, json.loads(out)) == (0, reply)
+    assert calls == [("GET", f"/api/agent/{SAMPLE_GRANT}/pull/{FOLDER}", None)]
+
+
+def test_pull_comments_defaults_to_the_active_workspace() -> None:
+    calls: list[Any] = []
+
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        calls.append((method, path, body))
+        if path.endswith("/status"):
+            return 200, {"workspaces": [{"workspace_id": FOLDER, "active": True}]}
+        return 200, {"pull": {"number": 7}, "reviews": []}
+
+    code, out, _err = _run(["pull", "--comments", "--json"], send)
+    assert (code, json.loads(out)) == (0, {"pull": {"number": 7}, "reviews": []})
+    assert [path for _method, path, _body in calls] == [
+        f"/api/agent/{SAMPLE_GRANT}/status",
+        f"/api/agent/{SAMPLE_GRANT}/pull/{FOLDER}/comments",
+    ]
+
+
+def test_pull_refusals_carry_the_gh_fixes() -> None:
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        return 409, {"error": {"code": "gh_signed_out", "message": "refused"}}
+
+    code, _out, err = _run(["pull", "--workspace", FOLDER], send)
+    assert code == agent_cli.EXIT_REFUSED
+    assert "fix: Ask the owner to run gh auth login in a terminal.\n" in err
+    assert _run(["pull", "7", "--workspace", FOLDER])[0] == agent_cli.EXIT_USAGE

@@ -96,7 +96,8 @@ Set up models and connections in **Settings › Providers › Chat models**.
 
 A chat you opened in the VIKI Agent window can run its own `viki-agent` command to read and
 change settings, routines and Bots, to read, start or cancel the dictation install, and to read a
-trusted code folder's open GitHub issues ([GitHub issues](#github-issues)).
+trusted code folder's open GitHub issues and its branch's pull request, checks and review comments
+([GitHub issues and pull requests](#github-issues-and-pull-requests)).
 
 - **Who gets a key:** VIKI Agent issues a new credential to each ordinary chat's Claude process,
   including on resume, and revokes it when that process closes. A profile chat, a Bot's chat or
@@ -269,24 +270,39 @@ workbench; a vault is refused. It is not a sandbox.
 See [Using VIKI Agent](using-the-app.md#terminals) for what the status dot means and how to start
 one.
 
-### GitHub issues
+### GitHub issues and pull requests
 
-The Code workbench's **Issues** tab, and a chat's `viki-agent issues` command, read a trusted code
-folder's GitHub issues by running your own GitHub CLI (`gh`), found on VIKI Agent's own PATH.
+The Code workbench's **Issues** tab and its Review pull request line, and a chat's
+`viki-agent issues` and `viki-agent pull` commands, read a trusted code folder's GitHub issues, and
+the pull request of the branch a folder or worktree has checked out, by running your own GitHub
+CLI (`gh`), found on VIKI Agent's own PATH.
 
-- **Read-only:** VIKI Agent runs only `gh issue list` and `gh issue view`, for the github.com
-  repository the folder's branch pushes to, with `gh`'s prompts and update notice turned off. It
-  waits at most 20 seconds, runs at most two at once, and does not try again after a failure.
+- **Read-only:** VIKI Agent runs only `gh issue list`, `gh issue view`, `gh pr list` (the branch's
+  pull requests with their checks), `gh pr view` (its reviews and conversation comments) and
+  `gh api repos/<owner>/<name>/pulls/<number>/comments --paginate` (its line comments, a fixed
+  read with no method, field or input option), for the github.com repository the branch pushes
+  to, with `gh`'s prompts and update notice turned off. Nothing is written to GitHub. Each run
+  waits at most 20 seconds; at most two reads run at once, issues and pull requests together; and
+  nothing is tried again after a failure.
 - **Sign-in:** `gh` contacts GitHub with its own sign-in. VIKI Agent reads no GitHub token and
   never runs `gh auth`; sign `gh` in or out yourself in a terminal.
-- **What it keeps:** nothing. Issues are read when you open the tab or search, and not stored.
-  `gh`'s own error output is never shown or logged; VIKI Agent's log keeps only its exit code.
+- **What it keeps:** nothing. Issues are read when you open the tab or search, and a pull request
+  when Review shows it or you choose **Refresh**; none is stored. `gh`'s own error output is never
+  shown or logged; VIKI Agent's log keeps only its exit code.
 - **Issue text is external text:** anyone who can open an issue on that repository can write its
   title and text. VIKI Agent removes control and text-reordering characters, shows the text as
   plain text, and keeps only an issue whose link is that repository's own issue page. **Open a
   chat** puts the issue in the message box, marked as text from GitHub, and sends nothing: it
   reaches Claude only when you send it. A chat that runs `viki-agent issues` itself reads issue
   text as that command's output.
+- **Pull request text is external text too:** whoever can comment on the pull request writes its
+  reviews and comments, and a check's name comes from whatever ran it. VIKI Agent removes control
+  and text-reordering characters, cuts each comment at 8,000 characters and keeps at most 200
+  (65,536 characters) in all, keeps only a pull request whose link is that repository's own pull request page and a
+  comment whose link is on that page, and keeps a check's link only when it is an https link on
+  github.com. **Send to chat** puts the review comments and the failed checks into the chat's
+  message box and sends nothing: they reach Claude only when you send them. A chat that runs
+  `viki-agent pull` itself reads that text as the command's output.
 
 ### Bot code copies
 
