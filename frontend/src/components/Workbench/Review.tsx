@@ -12,6 +12,7 @@ import { useRoots } from "../../state/sessionRoots";
 import { Loading } from "../Loading/Loading";
 import { CheckEvidence } from "./CheckEvidence";
 import { DiffView } from "./DiffView";
+import type { ReviewPulls } from "./PullRequest";
 import { changeWords, IntegrationPanel, kindWords, PushPanel, reviewRefusal } from "./ReviewPanels";
 import { rootRefusal } from "./Worktrees";
 import "./Review.css";
@@ -71,10 +72,13 @@ export function Review({
   initialWorktree,
   onOpenUrl,
   checks,
+  pulls,
   shown = true,
 }: {
   api: ReviewApi;
   checks?: ChecksApi;
+  /** A worktree's GitHub pull request in the push panel; absent, the panel shows none. */
+  pulls?: ReviewPulls;
   /** False while the tab is hidden: the checks evidence waits to read until it shows. */
   shown?: boolean;
   folder: WorkspaceJson;
@@ -465,6 +469,16 @@ export function Review({
               remoteOid={review.remote_oid}
               pullRequestUrl={review.pull_request_url}
               isWorktree={review.worktree_id !== null}
+              {...(pulls && review.worktree_id !== null
+                ? {
+                    pullRequest: {
+                      pulls,
+                      worktreeId: review.worktree_id,
+                      shown,
+                      reloadKey: answers,
+                    },
+                  }
+                : {})}
               onOpenUrl={onOpenUrl}
               onDone={load}
             />

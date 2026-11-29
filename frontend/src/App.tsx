@@ -30,6 +30,7 @@ import type { ChecksApi } from "./clients/code/checksApi";
 import { type CodeApi, CodeApiError } from "./clients/code/codeApi";
 import type { IssuesApi } from "./clients/code/issuesApi";
 import type { PreviewsApi } from "./clients/code/previewsApi";
+import type { PullsApi } from "./clients/code/pullsApi";
 import type { ReviewApi } from "./clients/code/reviewApi";
 import { type RootsApi, RootsApiError, type SessionRootJson } from "./clients/code/rootsApi";
 import { type TerminalApi, TerminalApiError } from "./clients/code/terminalApi";
@@ -275,6 +276,7 @@ import {
   codeFolderKey,
 } from "./components/Workbench/CodeSidebar";
 import { folderGrouping } from "./components/Workbench/groupSettings";
+import type { ReviewPulls } from "./components/Workbench/PullRequest";
 import { terminalRefusal } from "./components/Workbench/TerminalLauncher";
 import type {
   WorkbenchChecks,
@@ -639,6 +641,8 @@ export interface AppProps {
   checksApi?: ChecksApi;
   /** A code folder's GitHub issues in the Workbench. Without it the Issues tab is absent. */
   issuesApi?: IssuesApi;
+  /** A worktree branch's GitHub pull request in Review's push panel, and its Send to chat. */
+  pullsApi?: PullsApi;
   terminalApi?: TerminalApi;
   previewsApi?: PreviewsApi;
   /** Opens Claude Code's sign-in console from a not-signed-in card; without it, or
@@ -1464,6 +1468,7 @@ export function App({
   reviewApi,
   checksApi,
   issuesApi,
+  pullsApi,
   terminalApi,
   previewsApi,
   providerLoginApi,
@@ -2014,15 +2019,28 @@ export function App({
         : undefined,
     [rootsApi],
   );
+  // Review's Send to chat reads this render's roots, listing and drafts, so the one memoized
+  // object reaches them through refs assigned every render, as `startSessionInRef` does.
+  const chatsInWorktreeRef = useRef<ReviewPulls["chatsIn"]>(() => []);
+  const sendPullToChatRef = useRef<ReviewPulls["onSendToChat"]>(async () => "unavailable");
   const workbenchReview = useMemo<WorkbenchReview | undefined>(
     () =>
       reviewApi
         ? {
             api: reviewApi,
             onOpenUrl: (url: string) => viki.actions.openUrl(url),
+            ...(pullsApi
+              ? {
+                  pulls: {
+                    api: pullsApi,
+                    chatsIn: (worktreeId: string) => chatsInWorktreeRef.current(worktreeId),
+                    onSendToChat: (target, text) => sendPullToChatRef.current(target, text),
+                  } satisfies ReviewPulls,
+                }
+              : {}),
           }
         : undefined,
-    [reviewApi, viki],
+    [reviewApi, pullsApi, viki],
   );
   const workbenchIssues = useMemo<WorkbenchIssues | undefined>(
     () =>
@@ -4479,6 +4497,54 @@ export function App({
       draft,
     );
     return refusal?.code ?? null;
+  };
+
+  /** Review's Send to chat: the chats whose root is the worktree, listed first in the listing's
+   * order, then any the window holds that the listing does not yet have; archived and Bot chats
+   * are left out. Each carries the title the window shows for it. */
+  chatsInWorktreeRef.current = (worktreeId) => {
+    const listed = restSnapshot.sessions.map((row) => row.session_id);
+    const held = Object.keys(appSnapshot.sessions).filter((id) => !listed.includes(id));
+    return [...listed, ...held]
+      .filter(
+        (id) =>
+          roots.roots.get(id)?.worktree_id === worktreeId &&
+          !archivedIds.has(id) &&
+          !botChatIds.has(id),
+      )
+      .map((id) => ({
+        session_id: id,
+        title: sessionLabel(id, restSnapshot.sessions, metadata.sessions),
+      }));
+  };
+
+  /** Review's Send to chat: `text` goes into the chosen chat's unsent draft after what is already
+   * there, or into a new chat rooted in the worktree (the Issues tab's start). An existing chat's
+   * draft is checked as a Bot's request is before it joins it: loaded, saved, no send pending,
+   * and still within the draft cap together; a refusal changes nothing. Nothing is sent. */
+  sendPullToChatRef.current = async (target, text) => {
+    if (!("session_id" in target)) {
+      if (!draftFits(text)) return "too_long";
+      return startSessionInRef.current(target, text);
+    }
+    const sessionId = target.session_id;
+    if (currentNavigation.current.view !== "code" || !editors.capacityAvailable(sessionId))
+      return "unavailable";
+    try {
+      await editors.ensure(sessionId);
+    } catch {
+      return "unavailable";
+    }
+    if (!sessionStart.current.mounted || currentNavigation.current.view !== "code")
+      return "unavailable";
+    const draft = editors.getSnapshot().editors[sessionId];
+    if (draft?.status !== "saved" || draft.pendingCommand) return "draft_busy";
+    const joined = `${draft.text}${draft.text ? "\n\n" : ""}${text}`;
+    if (!draftFits(joined)) return "too_long";
+    if (!navigate({ view: "chat" })) return "unavailable";
+    openSession(sessionId, true);
+    editors.edit(sessionId, joined);
+    return null;
   };
 
   /** The Code view's New task across folders: the server makes a worktree in each folder and

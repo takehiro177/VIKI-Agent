@@ -36,6 +36,7 @@ import { catalog as mcp } from "./mcp";
 import { catalog as modelConnections } from "./modelConnections";
 import { catalog as onboarding } from "./onboarding";
 import { catalog as profiles } from "./profiles";
+import { catalog as pulls } from "./pulls";
 import { catalog as readAloud } from "./readAloud";
 import { catalog as routines } from "./routines";
 import { catalog as settings } from "./settings";
@@ -80,6 +81,7 @@ export const en = {
   ...terminals.en,
   ...issues.en,
   ...glance.en,
+  ...pulls.en,
 };
 
 /** Every catalog key, merged from every module. */
@@ -121,4 +123,5 @@ export const modules = {
   terminals,
   issues,
   glance,
+  pulls,
 };
