@@ -277,25 +277,25 @@ type MediaAdmission = tuple[str, tuple[MediaSpan, ...]]
 # Each reviewed collision binds one regex category and byte span, not a string-wide exemption.
 # The complete file hash also pins the codec/container evidence reviewed for that span.
 _DEMO_ADMISSION: MediaAdmission = (
-    "03125e495b86346393a18eb80523e65c3297cc96aedd1047516ba5563a2a85bc",
+    "f397928c168bbb676bdcea37d5a5562abffa72e617ed03c3c765c6d7722996d3",
     (
         (
             "non_allowlisted_email",
-            25680679,
-            25680686,
-            "d9a5479b003e2c651cde18a4eea4071ccb3c818ad63ef6a69cc618362ca61a93",
+            1589951,
+            1589957,
+            "e61ececc2a576717da5f83691473d2e8a4666cc410e037dee54e447a390e46d1",
         ),
         (
             "non_allowlisted_email",
-            31971969,
-            31971975,
-            "6046de71cfa55b6924852d583d1ec1c9af54cb957203dfbab3770a8e11f562eb",
+            11394211,
+            11394218,
+            "0d911cc33f66d86c66c032496e14ea105acb4168cc7861874528563f64861ee5",
         ),
         (
             "non_allowlisted_email",
-            36994744,
-            36994752,
-            "2fc3d96897a5f3beb009dd96d0304a2e8234cc2c1b5f7addfc2369182b96a07f",
+            32176994,
+            32177002,
+            "1d79f1c42a6d6fa2260d95e6d15ce8e22df52503b08725d0ff3e01db8c8611bc",
         ),
     ),
 )
@@ -317,18 +317,11 @@ MEDIA_COLLISIONS: dict[str, MediaAdmission] = _with_private_collisions(
     {
         "docs/assets/videos/chat-launcher-demo.mp4": _DEMO_ADMISSION,
         "docs/assets/videos/viki-agent-cinematic-launch-paced.mp4": (
-            "3d6467dea62588f0e00b1cff00b511538e735428b99ce0a8bfb576180d5776bf",
-            (
-                (
-                    "non_allowlisted_email",
-                    6398595,
-                    6398604,
-                    "dc55da91909a17f9a3fa67f4eadc1f21612b666aa48b9d24824671ffcaf69db4",
-                ),
-            ),
+            "f9a9972b370b0d9b15582ce29ceacaf8ee1f33fe99c0bd4024f5077f8dd5e43d",
+            (),
         ),
         "docs/assets/videos/viki-agent-cinematic-launch.png": (
-            "64a0731843c66515e96f63bf423d7d1b1faab83286410a27108379cd4cd63ad5",
+            "a890f701946adf09a5aece71f813d3413ff33b5dabaae2bc6603c990e8e4ff7c",
             (),
         ),
     }

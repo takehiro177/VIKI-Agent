@@ -52,29 +52,30 @@ Each clip shows the app working through a scripted example with sample data.
 
 ### Decision
 
-VIKI notices work worth doing, such as a task due today, and shows you why now. Draft a plan with
-one click. VIKI starts work on its own only within the limits you set.
+VIKI notices work worth doing, such as code you left half-done for a day, and shows you why now.
+Take a look with one click, or let VIKI start it on its own within the grants and daily limits you
+set.
 
 [Decision guide →](docs/decision-engine.md)
 
 </td>
 <td width="50%">
-  <a href="docs/decision-engine.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/decision.poster.jpg"><source srcset="docs/assets/readme-features/decision.webp" type="image/webp"><img src="docs/assets/readme-features/decision.poster.jpg" alt="VIKI's launcher opens a suggestion to review checkout validation, due today and linked to the release goal; Draft a plan puts the request in the message box" width="100%" /></picture></a>
+  <a href="docs/decision-engine.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/decision.poster.jpg"><source srcset="docs/assets/readme-features/decision.webp" type="image/webp"><img src="docs/assets/readme-features/decision.poster.jpg" alt="VIKI's launcher shows that ingest-pipeline has uncommitted changes, untouched for a day or more, held for quiet hours; Take a look starts VIKI's plan-mode look and the item clears" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
 <td width="50%" valign="middle">
 
-### Chat with Claude Code
+### Plans that wait for you
 
-Work through a task in a chat. When Claude Code asks to change a file or run a command, you answer
-on a card in the conversation.
+When VIKI looks over your code on its own, it works in plan mode. The plan leads with what it
+found and changes nothing until you approve it; Keep planning refines it first.
 
-[Chat and approve work →](docs/using-the-app.md#chat-and-approve-work)
+[Look on my behalf →](docs/decision-engine.md#look-on-my-behalf)
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#chat-and-approve-work"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/chat.poster.jpg"><source srcset="docs/assets/readme-features/chat.webp" type="image/webp"><img src="docs/assets/readme-features/chat.poster.jpg" alt="A chat asks Claude Code to reject zero and negative quantities at checkout; the user allows a file edit and a test run on two permission cards, and the reply reports three passing tests" width="100%" /></picture></a>
+  <a href="docs/decision-engine.md#look-on-my-behalf"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/plan.poster.jpg"><source srcset="docs/assets/readme-features/plan.webp" type="image/webp"><img src="docs/assets/readme-features/plan.poster.jpg" alt="Your chat about the 11-21 duplicate rows cites two vault notes, and the session list marks ingest-pipeline Started by VIKI with its plan waiting under Needs you; the plan leads with what it found, and Approve makes the change and runs python -m pytest -q: 14 passed" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -89,7 +90,7 @@ it. Each pane keeps its own draft and Stop, and a file from the Code panel opens
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#tabs-and-panes"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/panes.poster.jpg"><source srcset="docs/assets/readme-features/panes.webp" type="image/webp"><img src="docs/assets/readme-features/panes.poster.jpg" alt="Three chats open as tabs; the user asks one to add the guard to the release notes, drags that tab into a second pane where the reply keeps streaming, and opens checkout.py from the Code panel below it" width="100%" /></picture></a>
+  <a href="docs/using-the-app.md#tabs-and-panes"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/panes.poster.jpg"><source srcset="docs/assets/readme-features/panes.webp" type="image/webp"><img src="docs/assets/readme-features/panes.poster.jpg" alt="Three chats open as tabs: Ingest 1.4 release, Incident 11-21 evidence and Retry plan; the user asks Retry plan to note the saved-offset fix in the release notes, drags its tab into a second pane while it answers, and opens loader.py from the Code panel beside it" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -104,7 +105,7 @@ Claude Code reads the notes it needs, and the reply lists them as its sources.
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#the-vault-view"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/vault.poster.jpg"><source srcset="docs/assets/readme-features/vault.webp" type="image/webp"><img src="docs/assets/readme-features/vault.poster.jpg" alt="The Vault front page with seven knowledge notes; the user opens the note A zero-quantity cart must be rejected before payment, then asks a chat what the notes say about zero-quantity carts, and the reply reads that note and lists it as its source" width="100%" /></picture></a>
+  <a href="docs/using-the-app.md#the-vault-view"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/vault.poster.jpg"><source srcset="docs/assets/readme-features/vault.webp" type="image/webp"><img src="docs/assets/readme-features/vault.poster.jpg" alt="The Vault front page with seven knowledge notes; the user opens Retries resume from the saved offset, not from the start, then asks a chat what caused the duplicate rows on 11-21, and the reply reads that note and the incident note and lists both as sources" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -118,7 +119,7 @@ Open a code folder in the Code workbench: browse files, see what changed and rea
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#the-code-workbench"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/code.poster.jpg"><source srcset="docs/assets/readme-features/code.webp" type="image/webp"><img src="docs/assets/readme-features/code.poster.jpg" alt="The Code workbench's Changes tab lists src/shop/checkout.py; opening it shows a diff that adds a guard rejecting quantities below 1" width="100%" /></picture></a>
+  <a href="docs/using-the-app.md#the-code-workbench"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/code.poster.jpg"><source srcset="docs/assets/readme-features/code.webp" type="image/webp"><img src="docs/assets/readme-features/code.poster.jpg" alt="The Code workbench's Changes tab lists ingest/loader.py; its diff resumes the retry from the saved offset instead of row 0 and saves the offset after each chunk" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -133,7 +134,7 @@ reports PASS with evidence, or the thread needs you.
 
 </td>
 <td width="50%">
-  <a href="docs/bots.md#shared-bot-threads"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/botthread.poster.jpg"><source srcset="docs/assets/readme-features/botthread.webp" type="image/webp"><img src="docs/assets/readme-features/botthread.poster.jpg" alt="A Bot thread with Chief, Engineer and Checker: the user asks Chief to ship the checkout quantity fix, Chief hands the guard to Engineer, Engineer hands the result to Checker, and Checker's PASS finishes the thread" width="100%" /></picture></a>
+  <a href="docs/bots.md#shared-bot-threads"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/botthread.poster.jpg"><source srcset="docs/assets/readme-features/botthread.webp" type="image/webp"><img src="docs/assets/readme-features/botthread.poster.jpg" alt="A Bot thread with Chief, Engineer and Checker: the user asks Chief to ship the resume-from-offset fix this week, Engineer's fix passes all 14 tests, and Checker's PASS finishes the thread" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -148,7 +149,7 @@ items. Kanban updates as cards change; approve the result or send it back.
 
 </td>
 <td width="50%">
-  <a href="docs/bots.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/kanban.poster.jpg"><source srcset="docs/assets/readme-features/kanban.webp" type="image/webp"><img src="docs/assets/readme-features/kanban.poster.jpg" alt="The Kanban view: the card Validate checkout quantities moves to Ready for review on its own, with Checker passed and 4 of 4 done, and the user approves it" width="100%" /></picture></a>
+  <a href="docs/bots.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/kanban.poster.jpg"><source srcset="docs/assets/readme-features/kanban.webp" type="image/webp"><img src="docs/assets/readme-features/kanban.poster.jpg" alt="The Kanban view: the card Plan the resume-from-offset retry moves to Ready for review on its own, with Checker passed and 4 of 4 done, and the user approves it" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -163,7 +164,7 @@ Routines run while VIKI Agent is open.
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#routines"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/routines.poster.jpg"><source srcset="docs/assets/readme-features/routines.webp" type="image/webp"><img src="docs/assets/readme-features/routines.poster.jpg" alt="The routine Checkout check shows its profile, workspace, first message and next runs; Test run comes back Tested with a Done run in its history, and Enable puts it on the schedule" width="100%" /></picture></a>
+  <a href="docs/using-the-app.md#routines"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/routines.poster.jpg"><source srcset="docs/assets/readme-features/routines.webp" type="image/webp"><img src="docs/assets/readme-features/routines.poster.jpg" alt="The routine Morning load check shows its profile, workspace, first message and next runs; Test run comes back Tested with a Done run in its history, and Enable puts it on the schedule" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -240,7 +241,7 @@ from the notice of a Bot whose delivery you turned on.
 
 | Your goal | Where to start | What you can review |
 |---|---|---|
-| Work through an idea | Start a chat, or resume a past conversation | Replies, tool activity and requests for your approval |
+| Work through an idea | Start a chat, or resume a past conversation | Replies, tool activity and the vault notes a reply cites |
 | Turn notes into a next step | Browse the Vault view and quote a note into chat | The source note, its exact ref and a proposed draft |
 | Reuse a working setup | Create an agent profile and test a routine | The profile, workspace, first message and schedule before enabling it |
 | Investigate a code change | Open a code folder in the Code view | Files, changes and the conversation beside them |
@@ -248,7 +249,7 @@ from the notice of a Bot whose delivery you turned on.
 | Pick up earlier work | Search sessions with `Ctrl`+`K` (`⌘`+`K` on macOS) | Matching conversation text and its original session |
 
 [Chat and approve work](docs/using-the-app.md#chat-and-approve-work) walks you through your first
-message and Claude Code's permission requests. The [data guide](docs/sessions-and-data.md)
+message. The [data guide](docs/sessions-and-data.md)
 explains which records belong to VIKI Agent and which remain under Claude Code's retention rules.
 
 ### Meet the Bot team
@@ -275,18 +276,20 @@ platform limits. Its
 
 ### Proactive coding, with decisions that adapt
 
-[![VIKI Agent narrated demonstration: notice opportunities, propose work, execute with permission and adapt its decisions](docs/assets/videos/chat-launcher-demo.png)](https://takehiro177.github.io/VIKI-Agent/#chat-launcher-demo)
+[![VIKI Agent narrated demonstration: notice opportunities, propose work, look over unfinished code in plan mode and adapt its decisions](docs/assets/videos/chat-launcher-demo.png)](https://takehiro177.github.io/VIKI-Agent/#chat-launcher-demo)
 
 [Watch the demonstration in the visual guide](https://takehiro177.github.io/VIKI-Agent/#chat-launcher-demo).
 
 The video opens with Decision and your vault's context. A repeated coding workflow becomes a
-**Make this a skill** suggestion, then a separate due task in the vault starts a chat on its own
-under **Allowed** authority. In that example, Claude Code asks permission for an Edit and for a
-Bash command, changes a disposable file and runs local checks; the test output appears in the
-conversation. The last part shows **Not useful** feedback, then **Learning › Show all numbers**
-with **Start / Now / Based on** and **Each question**.
+**Make this a skill** suggestion. Then changes left uncommitted in a code folder for a day become
+a **Look on my behalf** item: **Ask first** offers **Take a look**, and **Allowed** lets VIKI start
+a plan-mode chat on its own, outside your quiet hours. The plan leads with what it found and
+changes nothing until you approve it; after **Approve**, the change lands and the local checks
+run, with the diff and the test output in the conversation. The last part shows **Not useful**
+feedback, then **Learning › Show all numbers** with **Start / Now / Based on** and **Each
+question**.
 
-The video runs about 2 minutes 45 seconds and is narrated by a generated voice. It shows the
+The video runs about 2 minutes 37 seconds and is narrated by a generated voice. It shows the
 real app working through a scripted example, so the **Learning** numbers on screen are sample
 data, not anyone's real results.
 
