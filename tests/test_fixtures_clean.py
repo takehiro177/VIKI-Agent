@@ -277,25 +277,25 @@ type MediaAdmission = tuple[str, tuple[MediaSpan, ...]]
 # Each reviewed collision binds one regex category and byte span, not a string-wide exemption.
 # The complete file hash also pins the codec/container evidence reviewed for that span.
 _DEMO_ADMISSION: MediaAdmission = (
-    "03125e495b86346393a18eb80523e65c3297cc96aedd1047516ba5563a2a85bc",
+    "f397928c168bbb676bdcea37d5a5562abffa72e617ed03c3c765c6d7722996d3",
     (
         (
             "non_allowlisted_email",
-            25680679,
-            25680686,
-            "d9a5479b003e2c651cde18a4eea4071ccb3c818ad63ef6a69cc618362ca61a93",
+            1589951,
+            1589957,
+            "e61ececc2a576717da5f83691473d2e8a4666cc410e037dee54e447a390e46d1",
         ),
         (
             "non_allowlisted_email",
-            31971969,
-            31971975,
-            "6046de71cfa55b6924852d583d1ec1c9af54cb957203dfbab3770a8e11f562eb",
+            11394211,
+            11394218,
+            "0d911cc33f66d86c66c032496e14ea105acb4168cc7861874528563f64861ee5",
         ),
         (
             "non_allowlisted_email",
-            36994744,
-            36994752,
-            "2fc3d96897a5f3beb009dd96d0304a2e8234cc2c1b5f7addfc2369182b96a07f",
+            32176994,
+            32177002,
+            "1d79f1c42a6d6fa2260d95e6d15ce8e22df52503b08725d0ff3e01db8c8611bc",
         ),
     ),
 )

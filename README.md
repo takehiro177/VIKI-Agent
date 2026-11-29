@@ -289,7 +289,7 @@ run, with the diff and the test output in the conversation. The last part shows 
 feedback, then **Learning › Show all numbers** with **Start / Now / Based on** and **Each
 question**.
 
-The video runs about 2 minutes 45 seconds and is narrated by a generated voice. It shows the
+The video runs about 2 minutes 37 seconds and is narrated by a generated voice. It shows the
 real app working through a scripted example, so the **Learning** numbers on screen are sample
 data, not anyone's real results.
 
