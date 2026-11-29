@@ -97,6 +97,8 @@ from viki_agent.code.code_integration import CodeIntegration
 from viki_agent.code.code_review import CodeReview
 from viki_agent.code.code_save import CodeSaver
 from viki_agent.code.integration_api import integration_routes
+from viki_agent.code.issues import IssueReader
+from viki_agent.code.issues_api import issue_routes
 from viki_agent.code.preview_windows import PreviewWindows
 from viki_agent.code.previews import PreviewService
 from viki_agent.code.previews_api import preview_routes
@@ -2624,6 +2626,8 @@ def create_app(
             choose_account=manager.choose_account,
         )
     )
+    # Made with the one CodeGit below; a chat's `viki-agent issues` reads it when it runs.
+    issue_reader: IssueReader | None = None
     # Registers with `workspaces`: the native agent and skill sources and their catalogs.
     if native_inspector is not None:
         routes.extend(
@@ -2721,6 +2725,7 @@ def create_app(
                     usage=usage_views,
                     bootstrap=bootstrap,
                     dictation=setup,
+                    issues=lambda: issue_reader,
                 )
             )
             routes.extend(
@@ -2949,6 +2954,9 @@ def create_app(
                 )
             )
             review = CodeReview(manager.app_state.store, code_git)
+            issue_reader = IssueReader(manager.app_state.store, code_git)
+            # Trust first, as the review route (`checkout`), before any Git call or `gh` run.
+            routes.extend(issue_routes(issue_reader, authorized=authorized, origins=origins))
 
             def turn_running(session_id: str) -> bool:
                 actor = manager.get(session_id)

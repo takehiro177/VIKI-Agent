@@ -858,6 +858,26 @@ characters and 2 to 8 code-folder ids, the first being the primary folder. A cha
 once. Settings exports leave the groups out unless they include identity settings, as for other
 settings tied to this computer.
 
+#### Issues
+
+The **Issues** tab lists up to 50 open GitHub issues of the folder, or of the worktree it shows:
+each issue's number, title, labels, author and when it was last updated. Type in the search box
+to search them with GitHub's own search words, such as `label:bug`.
+
+- **Open a chat:** starts a new chat in the folder, or in the worktree the tab shows, with the
+  issue's number, title, link and text in the message box, marked as text from GitHub. Nothing is
+  sent until you send it, so read it and change it first.
+- **What it needs:** the GitHub CLI (`gh`) installed and signed in (`gh auth login` in a
+  terminal). VIKI Agent runs your own `gh` to read the issues, and never signs it in or out.
+- **Which repository:** the github.com repository the checked-out branch pushes to (its
+  configured remote, else `origin`). A folder on another host, with no remote, or with no branch
+  checked out (a detached HEAD) shows why there are no issues instead.
+- **Long issues:** an issue's text longer than 65,536 characters is cut, with a line saying so at
+  its end.
+
+A chat opened in the VIKI Agent window can read the same issues with its `viki-agent issues`
+command ([The viki-agent command in chats](security.md#the-viki-agent-command-in-chats)).
+
 ### Worktree cleanup
 
 VIKI cleans up the worktrees it made in the `viki-agent-worktrees` folder beside VIKI Agent's data folder. A sweep runs at launch, after recovery,

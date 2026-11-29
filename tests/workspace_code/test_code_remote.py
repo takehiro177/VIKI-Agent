@@ -17,6 +17,7 @@ from viki_agent.code.code_remote import (
     LS_REMOTE_TIMEOUT_S,
     Remote,
     compare_url,
+    github_repo,
     remote_oid,
     select_remote,
     tracking_oid,
@@ -439,3 +440,68 @@ def test_compare_url_percent_encodes_the_gitlab_branch_only() -> None:
     assert compare_url("https://github.com/o/r", "feature/a", "release/1") == (
         "https://github.com/o/r/compare/release/1...feature/a?quick_pull=1"
     )
+
+
+# --- github_repo -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/octo/repo",
+        "https://github.com/octo/repo.git",
+        "https://github.com/octo/repo/",
+        "https://github.com/octo/repo.git/",
+        "https://GitHub.COM/octo/repo",
+        "https://github.com:443/octo/repo",
+        f"https://octo{AT}github.com/octo/repo",
+        f"https://octo:{TOKEN}@github.com/octo/repo.git",
+        f"git{AT}github.com:octo/repo.git",
+        f"git{AT}github.com:octo/repo",
+        f"git{AT}GITHUB.COM:octo/repo",
+        f"ssh://git{AT}github.com/octo/repo.git",
+        f"ssh://git{AT}github.com:22/octo/repo/",
+        f"ssh://git{AT}GitHub.com:2222/octo/repo",
+    ],
+)
+def test_github_repo_forms(url: str) -> None:
+    assert github_repo(url) == ("octo", "repo")
+
+
+def test_github_repo_keeps_the_names_as_written_and_holds_no_token() -> None:
+    found = github_repo(f"https://octo:{TOKEN}@github.com/Octo-Org/my.repo_1.git")
+    assert found == ("Octo-Org", "my.repo_1")
+    assert TOKEN not in repr(found) and AT not in repr(found)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://gitlab.com/octo/repo",
+        f"git{AT}gitlab.com:octo/repo.git",
+        "https://gitlab.com/g/s/p",
+        f"https://octo:{TOKEN}@example.com/octo/repo.git",
+        "https://github.com.evil.example/octo/repo",
+        f"https://github.com{AT}evil.example/octo/repo",
+        "https://notgithub.com/octo/repo",
+        f"git{AT}bitbucket.org:octo/repo.git",
+        "",
+        "/local/path/repo",
+        "http://github.com/octo/repo",
+        "https://github.com:8443/octo/repo",
+        "https://github.com/octo",
+        "https://github.com/octo/repo/extra",
+        "https://github.com/octo/..",
+        "https://github.com/../repo",
+        "https://github.com/-/repo",
+        "https://github.com//octo/repo",
+        "https://github.com/octo/repo?x=1",
+        "https://github.com/octo/repo\n",
+        "https://github.com/octo/re po",
+        f"https://github.com/octo/{'r' * 101}",
+        f"git{AT}github.com:octo/repo/",
+        f"bob{AT}github.com:octo/repo",
+    ],
+)
+def test_github_repo_refuses(url: str) -> None:
+    assert github_repo(url) is None
