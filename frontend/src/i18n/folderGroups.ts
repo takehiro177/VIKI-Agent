@@ -33,7 +33,7 @@ export const catalog = defineCatalog({
     "task.title": "Task across folders",
     "task.note":
       "A task makes a new worktree in each selected folder, all on one new branch. The chat runs in the primary folder's worktree; each message names the other worktrees.",
-    "task.branch": "Branch name for the task",
+    "task.branch": "Task branch",
     "task.start": "New task across folders",
     "task.starting": "Making worktrees…",
     "task.need_folders": "Select 2 to 8 trusted folders for a task.",

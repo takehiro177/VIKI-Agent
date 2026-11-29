@@ -25,7 +25,7 @@ Select **Save** or **Revert**. An unsaved edit stays in the window even if you b
 A save that didn't finish shows under **Stopped saves**.
 Under **Folders for this conversation**, tick up to 7 more folders, then select **New session with selected folders**.
 **Saved folder groups** keeps a selection: **Save selection as group**, then **Use**, **Rename** or **Delete** a saved group. A folder removed since shows as **Missing folder**.
-**New task across folders** makes a new worktree in each selected folder, 2 to 8, all on one **Branch name for the task**, and starts the chat in the first folder's worktree. If a folder refuses after some worktrees were made, those are removed again; try again with a new branch name.
+**New task across folders** makes a new worktree in each selected folder, 2 to 8, all on one **Task branch**, and starts the chat in the first folder's worktree. If a folder refuses after some worktrees were made, those are removed again; try again with a new branch name.
 In **Review**, **This task** lists every folder of a task chat with its worktree's changes; commit, integrate and push in each folder's own Review with **Review this folder**.
 
 ## Good to know

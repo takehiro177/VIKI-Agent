@@ -818,7 +818,7 @@ worktrees' paths in the same block as above, so Claude works in the worktrees, n
 themselves.
 
 To start one, select the folders as above (the folder picker's folder is the first), then, under
-**Task across folders**, type a **Branch name for the task** (1 to 100 characters; a new name is
+**Task across folders**, type a **Task branch** (1 to 100 characters; a new name is
 filled in for you) and select **New task across folders**. The chat opens once every worktree is
 made. A refusal names the folder it came from and, when worktrees were already made and removed
 again, says to try again with a new branch name.

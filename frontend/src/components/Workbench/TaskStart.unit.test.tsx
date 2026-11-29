@@ -78,7 +78,7 @@ function setup(onStartTask: WorkbenchRoots["onStartTask"], folders = FOLDERS) {
 const settle = () => act(async () => {});
 const taskBox = () => screen.getByRole("group", { name: "Task across folders" });
 const startTask = () => within(taskBox()).getByRole("button", { name: "New task across folders" });
-const branchField = () => within(taskBox()).getByLabelText("Branch name for the task");
+const branchField = () => within(taskBox()).getByLabelText("Task branch");
 const tick = (name: string) =>
   fireEvent.click(screen.getByRole("checkbox", { name: `${name} C:/projects/${name}` }));
 
