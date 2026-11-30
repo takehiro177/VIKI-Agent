@@ -122,7 +122,7 @@ CARD = "viki.card"
 # clears the hold only while n is still its token, so a timer from an earlier arming does nothing.
 WAKE = "viki.wake"
 # The task types whose completion wakes the parent for a continuation turn: the set the Agent
-# SDK's own query tracks (claude_agent_sdk 0.2.159, `_track_task_lifecycle`; hard rule 5 bars
+# SDK's own query tracks (claude_agent_sdk 0.2.189, `_track_task_lifecycle`; hard rule 5 bars
 # importing it). A background shell or monitor may never end, so it is left out.
 DEFERRING_TASK_TYPES = frozenset({"local_agent", "local_workflow"})
 # The bytes are retained NDJSON input (plus canonical JSON for local cards), not Python heap.
@@ -954,7 +954,9 @@ class ClaudeDriver:
 
         Probed with CLI 2.1.282 and SDK 0.2.159 (2026-10-20): each switch to auto, acceptEdits,
         plan or default is answered by a status frame carrying permissionMode, and "manual"
-        while already in default sends none. The mode and the stored prefs follow that frame.
+        while already in default sends none; the capture run on CLI 2.1.332 (SDK 0.2.189)
+        switched to default, manual, auto and plan the same way. The mode and the stored prefs
+        follow that frame.
         """
         await self._control.set_permission_mode(mode)
 

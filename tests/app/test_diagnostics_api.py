@@ -289,7 +289,7 @@ async def test_capabilities_carry_version_fields() -> None:
         launch_id="l",
         git_available=lambda: True,
     )
-    readiness.observe_version("2.1.281")
+    readiness.observe_version("2.1.332")
     checks = ProviderChecks(
         readiness=readiness, cli_version=lambda: "1.0.0", git_version=lambda: "2.40.0"
     )

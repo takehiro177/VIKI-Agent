@@ -38,6 +38,7 @@ from viki_agent.domain import (
     WorkspaceKind,
     WorkspaceSource,
 )
+from viki_agent.profiles.profile_capabilities import PROVEN_VERSIONS
 
 _READY_STORAGE = StorageReadiness(state="ready", reason=None, private=True)
 
@@ -235,8 +236,8 @@ def test_classify_prefers_env_when_a_path_contains_the_other_keywords() -> None:
     [
         ("2.1.280", "older"),
         ("2.1.281", "tested"),
-        ("2.1.282", "tested"),
-        ("2.1.283", "newer"),
+        ("2.1.332", "tested"),
+        ("2.1.333", "newer"),
         ("2.2", "newer"),
         ("", "unknown"),
         ("abc", "unknown"),
@@ -244,6 +245,13 @@ def test_classify_prefers_env_when_a_path_contains_the_other_keywords() -> None:
 )
 def test_version_status_marks_the_tested_range(version: str, expected: str) -> None:
     assert diagnostics.version_status(version) == expected
+
+
+def test_the_tested_range_spans_the_proven_versions() -> None:
+    # The window reads tested[0] as the model connection floor, which the server takes from the
+    # oldest proven version.
+    oldest, newest = PROVEN_VERSIONS[0], PROVEN_VERSIONS[-1]
+    assert oldest == diagnostics.CLI_TESTED_MIN and newest == diagnostics.CLI_TESTED_MAX
 
 
 def test_billing_problems_are_classified_from_real_config_output(
@@ -461,7 +469,7 @@ def test_document_carries_source_version_status_and_tested_range(tmp_path: Path)
         launch_id="l",
         git_available=lambda: True,
     )
-    readiness.observe_version("2.1.281")
+    readiness.observe_version("2.1.332")
     document = diagnostics.diagnostics_document(
         readiness,
         storage=_READY_STORAGE,

@@ -106,7 +106,7 @@ result packet; earlier source chats remain available.
 
 While a Bot works, press Enter or choose **Steer** to send it a message right away: it reads it
 after its current step, and its reply continues under your message. This works only on Claude Code
-2.1.281, since the steer goes to that Bot's own chat; on any other version, newer ones
+2.1.281 or 2.1.332, since the steer goes to that Bot's own chat; on any other version, newer ones
 included, it is refused and your text goes back in the box. Steer takes text only: while
 files are in the box it is off, and the files go with your next message after the run.
 

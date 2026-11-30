@@ -103,8 +103,8 @@
     "pypi:pywhispercpp@1.5.1": {
       "note": "pywhispercpp 1.5.1. Bundles whisper.cpp 1.8.5 and ggml 0.13.1 (see extra:whisper.cpp), msvcp140 and vcomp140 on Windows (see extra:microsoft-vc-runtime), and libgomp 8.5.0 on Linux per its auditwheel SBOM (see extra:libgomp). PyPI: https://pypi.org/project/pywhispercpp/1.5.1/"
     },
-    "pypi:claude-agent-sdk@0.2.159": {
-      "note": "claude-agent-sdk 0.2.159. src/viki_agent/catalog.py ports code from claude-agent-sdk 0.2.152, Copyright (c) 2025 Anthropic, PBC. PyPI: https://pypi.org/project/claude-agent-sdk/0.2.159/"
+    "pypi:claude-agent-sdk@0.2.189": {
+      "note": "claude-agent-sdk 0.2.189. src/viki_agent/catalog.py ports code from claude-agent-sdk 0.2.152, Copyright (c) 2025 Anthropic, PBC. PyPI: https://pypi.org/project/claude-agent-sdk/0.2.189/"
     },
     "pypi:nuitka@4.2.2": {
       "licence": "AGPL-3.0 with the Nuitka Runtime Library Exception 1.0",

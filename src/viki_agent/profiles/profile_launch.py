@@ -36,11 +36,13 @@ from viki_agent.profiles.mcp_config import (
 )
 from viki_agent.profiles.profile_capabilities import (
     ADAPTER_VERSION,
-    FIXTURE_VERSION,
+    PROVEN_VERSIONS,
     START_CHECK_EVIDENCE,
     UNREVIEWED,
     baseline,
     evidence_version,
+    proven_evidence,
+    same_evidence_class,
 )
 from viki_agent.profiles.profile_document import evaluate_profile, parse_profile_document
 from viki_agent.profiles.provider_catalogs import ProviderCatalogService, evaluation_catalog
@@ -107,9 +109,17 @@ def _require_replay(
         raise ProfileError("command_conflict")
 
 
+_PROVEN_EVIDENCE = frozenset(proven_evidence(version) for version in PROVEN_VERSIONS)
+
+
 def _reviewed(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """`rows` without the UNREVIEWED ones."""
-    return [row for row in rows if row["id"] not in UNREVIEWED]
+    """`rows` without the UNREVIEWED ones, every proven version's evidence id read as one: the
+    proven versions' captures prove the same rows."""
+    return [
+        {**row, "evidence": "proven"} if row["evidence"] in _PROVEN_EVIDENCE else row
+        for row in rows
+        if row["id"] not in UNREVIEWED
+    ]
 
 
 class ProfileLaunchService:
@@ -188,7 +198,7 @@ class ProfileLaunchService:
             and readiness.cli == "ready"
             and checked_version is not None
             and tuple(int(part) for part in readiness.version.split("."))
-            >= tuple(int(part) for part in FIXTURE_VERSION.split("."))
+            >= tuple(int(part) for part in PROVEN_VERSIONS[0].split("."))
         )
 
     def _evaluation(
@@ -830,7 +840,7 @@ class ProfileLaunchService:
         Bot rules, as every Bot-bound session gets its Bot's memory folder and skips the vault's
         instruction files (bot_memory_settings_path). None without a Bot. Sent on resume too:
         Claude Code reuses a session's recorded system prompt only until compaction. A Bot
-        session binds only a FIXTURE_VERSION or start-checked catalog, as its required
+        session binds only a proven-version or start-checked catalog, as its required
         `runtime.effort` needs `effort_selection` evidence."""
         binding, document, _prefs = self._binding(session_id)
         if binding["bot_id"] is None:
@@ -924,12 +934,15 @@ class ProfileLaunchService:
         if not (self._route_ready(readiness) if connection_route else readiness.can_start):
             raise ProfileError("provider_unavailable")
         # The binding holds across CLI updates and model-menu observations only while this
-        # version's evidence label and rows are the ones the session was reviewed with, the
+        # version's evidence class and rows are the ones the session was reviewed with, the
         # UNREVIEWED rows aside: no review reads them, so a change to one keeps the binding.
+        # Proven versions form one class, so a move between them keeps it too.
         if (
             catalog is None
-            or (catalog["provider"], catalog["adapter_version"], catalog["native_version"])
-            != ("claude", ADAPTER_VERSION, evidence_version(readiness.version))
+            or (catalog["provider"], catalog["adapter_version"]) != ("claude", ADAPTER_VERSION)
+            or not same_evidence_class(
+                catalog["native_version"], evidence_version(readiness.version)
+            )
             or _reviewed(catalog["capabilities"])
             != _reviewed(baseline(readiness.version, models_observed=bool(catalog["models"])))
         ):
@@ -971,7 +984,7 @@ class ProfileLaunchService:
         if (
             facts is not None
             and facts.version is not None
-            and evidence_version(facts.version) != catalog["native_version"]
+            and not same_evidence_class(evidence_version(facts.version), catalog["native_version"])
         ):
             raise ProfileError("capability_changed")
         self._require_unchanged(

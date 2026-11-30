@@ -8,7 +8,7 @@
  * profile launch cannot succeed, so a test run ends `blocked` / `profile_blocked` and the routine
  * never becomes Tested. Two facts, both outside this file:
  *   - the fake CLI answers `--version` with 2.1.259 (`tests/fake_claude.py` FAKE_VERSION), but
- *     `profile_capabilities.baseline` proves its capability rows only for FIXTURE_VERSION 2.1.281,
+ *     `profile_capabilities.baseline` proves its capability rows only for PROVEN_VERSIONS,
  *     so `runtime.effort` and `runtime.permission_mode` are `unverified` and the launch is not
  *     `launchable` (`POST /api/v2/profiles/{id}/start-preview` answers 422 with exactly those two
  *     blockers, whatever the profile's mode is, since effort is always the profile's own);

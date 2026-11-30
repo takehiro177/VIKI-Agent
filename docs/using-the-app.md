@@ -138,7 +138,7 @@ These messages are not steered. Each stays in the box, with a note to send it wh
 - any message in **Message VIKI**
 - any message after you choose **Fork**, until the fork's first message is sent
 
-A profile chat steers too, only on Claude Code 2.1.281. On
+A profile chat steers too, only on Claude Code 2.1.281 or 2.1.332. On
 any other version, newer ones included, its message stays in the box with a note.
 
 > [!IMPORTANT]
