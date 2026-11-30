@@ -35,7 +35,9 @@ it, at change level, journaled.
 
 The issue operations read a trusted code folder's open GitHub issues, or one issue, through the
 same `IssueReader` and admission as the window's issues route, at the folder itself (not one of
-its worktrees) and without a search.
+its worktrees) and without a search. The pull operations read the folder's branch pull request
+and its checks, and with `/comments` its review comments, through the same `PullReader` and
+admission as the window's pull route, at the folder itself.
 """
 
 from __future__ import annotations
@@ -80,10 +82,11 @@ from viki_agent.automation.routines import (
 from viki_agent.automation.scheduler import Scheduler
 from viki_agent.automation.tasks import TaskRunner
 from viki_agent.catalog import _UUID_RE
-from viki_agent.code import issues_api
+from viki_agent.code import issues_api, pulls_api
 from viki_agent.code.code_api import _canonical
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.issues import IssueReader, valid_number
+from viki_agent.code.pulls import PullReader
 from viki_agent.conversations.command_runtime import storage_call
 from viki_agent.domain import EffectiveSettings
 from viki_agent.messaging import bot_usage_api, bots_api
@@ -131,6 +134,8 @@ OPS: dict[tuple[str, str], str] = {
     ("POST", "dictation/cancel"): "change",
     ("GET", "issues/{workspace_id}"): "read",
     ("GET", "issues/{workspace_id}/{number}"): "read",
+    ("GET", "pull/{workspace_id}"): "read",
+    ("GET", "pull/{workspace_id}/comments"): "read",
 }
 
 # (method, operation) -> the window routes, as (method, route path), whose work it does. A route
@@ -161,6 +166,10 @@ COVERS: dict[tuple[str, str], frozenset[tuple[str, str]]] = {
     ("GET", "issues/{workspace_id}"): frozenset({("GET", "/api/v2/code/{workspace_id}/issues")}),
     ("GET", "issues/{workspace_id}/{number}"): frozenset(
         {("GET", "/api/v2/code/{workspace_id}/issues")}
+    ),
+    ("GET", "pull/{workspace_id}"): frozenset({("GET", "/api/v2/code/{workspace_id}/pull")}),
+    ("GET", "pull/{workspace_id}/comments"): frozenset(
+        {("GET", "/api/v2/code/{workspace_id}/pull")}
     ),
 }
 
@@ -274,12 +283,14 @@ def _answer(error: Exception) -> Response:
 
 def _operation(method: str, path: str) -> tuple[tuple[str, str] | None, str | None]:
     """The `OPS` key a request names, with the routine id a routine action, the day count or
-    session id a usage operation, or the workspace id (and `/<number>`) an issue operation
-    carries."""
+    session id a usage operation, the workspace id (and `/<number>`) an issue operation, or the
+    workspace id a pull operation carries."""
     parts = path.split("/")
     if len(parts) in (2, 3) and parts[0] == "issues":
         name = "issues/{workspace_id}" + ("/{number}" if len(parts) == 3 else "")
         operation, target = (method, name), "/".join(parts[1:])
+    elif len(parts) in (2, 3) and parts[0] == "pull":
+        operation, target = (method, "/".join(["pull/{workspace_id}", *parts[2:]])), parts[1]
     elif len(parts) == 3 and parts[0] == "routines":
         operation, target = (method, f"routines/{{id}}/{parts[2]}"), parts[1]
     elif len(parts) == 3 and parts[0] == "usage" and parts[1] == "sessions":
@@ -361,12 +372,13 @@ def agent_routes(
     bootstrap: VaultBootstrap | None = None,
     dictation: DictationSetup | None = None,
     issues: Callable[[], IssueReader | None] = lambda: None,
+    pulls: Callable[[], PullReader | None] = lambda: None,
 ) -> list[Route]:
     """The agent surface's one route; `bots` and `usage` are None when the app has no Bots,
     `status` reports no vault's starter state when `bootstrap` is None, and the dictation
     operations answer 503 `unavailable` when `dictation` is None. `issues` gives the issue
     reader when an operation runs (the app makes it after these routes); without one, the issue
-    operations answer 503 `unavailable`."""
+    operations answer 503 `unavailable`. `pulls` gives the pull request reader the same way."""
     capacity = anyio.CapacityLimiter(MAX_IN_FLIGHT)
     # Held from the check to the write in `add_routine` and `create_bot`.
     binding = asyncio.Lock()
@@ -774,6 +786,33 @@ def agent_routes(
         shown = await run_sync(issue_reader().issue, workspace_id, None, number)
         return json_response({"issue": asdict(shown)})
 
+    async def get_pull(target: str | None, *, comments: bool) -> Response:
+        workspace_id = target or ""
+        if not _canonical(workspace_id):
+            raise _refused("invalid_input")
+        reader = pulls()
+        if reader is None:
+            raise AgentChangeError("unavailable", 503, "Code folders aren't available.")
+        try:
+            found = await run_sync(lambda: reader.pull(workspace_id, None, comments=comments))
+        except CodeError as error:
+            if error.code not in pulls_api.STATUS:
+                raise
+            # The pull route's own refusal: a fixed message, never `gh`'s output.
+            code = error.code
+            raise AgentChangeError(code, pulls_api.STATUS[code], pulls_api.MESSAGES[code]) from None
+        return json_response(pulls_api.answer(found))
+
+    async def get_pull_status(
+        _grant: AgentGrant, target: str | None, _body: dict[str, Any]
+    ) -> Response:
+        return await get_pull(target, comments=False)
+
+    async def get_pull_comments(
+        _grant: AgentGrant, target: str | None, _body: dict[str, Any]
+    ) -> Response:
+        return await get_pull(target, comments=True)
+
     handlers: dict[tuple[str, str], _Handler] = {
         ("GET", "status"): get_status,
         ("GET", "settings"): get_settings,
@@ -790,6 +829,8 @@ def agent_routes(
         ("POST", "dictation/cancel"): cancel_dictation,
         ("GET", "issues/{workspace_id}"): get_issues,
         ("GET", "issues/{workspace_id}/{number}"): get_issue,
+        ("GET", "pull/{workspace_id}"): get_pull_status,
+        ("GET", "pull/{workspace_id}/comments"): get_pull_comments,
     }
 
     async def admitted(request: Request) -> Response:

@@ -8,7 +8,8 @@ the repository is the github.com remote its branch pushes to (`code_remote.selec
 is bounded in time and output, and is never retried; at most `MAX_GH_RUNS` run at once. Its error
 output is never returned or logged. Each field of its JSON is checked before it leaves: an item
 whose link is not that repository's issue page is dropped from a list and refuses a view.
-Nothing is stored.
+Nothing is stored. `GhCli` holds these run rules for every reader of a folder's GitHub items
+(`pulls.PullReader` too); readers that share one `GhCli` share its `MAX_GH_RUNS`.
 """
 
 from __future__ import annotations
@@ -119,9 +120,22 @@ def _plain(value: object, limit: int, *, lines: bool = False) -> str | None:
     return kept[:limit]
 
 
-class IssueReader:
-    """Lists and views a code folder's GitHub issues. `environ` is the environment `gh` is found
-    in and starts from (the server's own by default); `run` stands in for `winproc.run`."""
+@dataclass(frozen=True)
+class GhTarget:
+    """Where `gh` runs for a folder or worktree, the github.com repository its branch pushes to,
+    and that branch with its head commit."""
+
+    root: Path
+    repo: tuple[str, str]
+    branch: str
+    head_oid: str
+
+
+class GhCli:
+    """Runs the user's own `gh`, read-only, for the readers of a code folder's GitHub items, at
+    most `MAX_GH_RUNS` reads at once across every reader that shares it. `environ` is the
+    environment `gh` is found in and starts from (the server's own by default); `run` stands in
+    for `winproc.run`."""
 
     def __init__(
         self,
@@ -137,19 +151,94 @@ class IssueReader:
         self._run = run
         self._runs = threading.BoundedSemaphore(MAX_GH_RUNS)
 
+    @contextmanager
+    def slot(self) -> Iterator[None]:
+        """One of `MAX_GH_RUNS` reads at once, from its Git admission to `gh`'s last exit; none
+        free is `overloaded`, without waiting."""
+        if not self._runs.acquire(blocking=False):
+            raise CodeError("overloaded")
+        try:
+            yield
+        finally:
+            self._runs.release()
+
+    def target(self, workspace_id: str, worktree_id: str | None) -> GhTarget:
+        """The folder or worktree, admitted as a review admits it, and its github.com remote."""
+        with self._git.scope():
+            found = checkout(self._store, self._git, workspace_id, worktree_id)
+            if found.branch is None:
+                raise CodeError("not_github")
+            remote, state = select_remote(self._git, found.root, found.branch)
+        repo = github_repo(remote.url) if remote is not None and state == "ready" else None
+        if repo is None:
+            raise CodeError("not_github")
+        return GhTarget(found.root, repo, found.branch, found.head_oid)
+
+    def read(self, cwd: Path, args: Sequence[str], limit: int = MAX_OUTPUT_CHARS) -> Any:
+        """`gh`'s parsed JSON output, at most `limit` characters of it."""
+        try:
+            return json.loads(self.output(cwd, args, limit))
+        except ValueError, RecursionError:
+            raise CodeError("gh_invalid_output") from None
+
+    def output(self, cwd: Path, args: Sequence[str], limit: int) -> str:
+        """`gh`'s output, at most `limit` characters, from one run that exited 0."""
+        program = winproc.find_on_path(
+            "gh.exe" if sys.platform == "win32" else "gh", self._environ.get("PATH")
+        )
+        if program is None:
+            raise CodeError("gh_missing")
+        try:
+            done = self._run(
+                [str(program), *args],
+                cwd=cwd,
+                timeout=GH_TIMEOUT_S,
+                env={**winproc.scrub_env(self._environ), **_ENV},
+            )
+        except OSError:
+            _LOGGER.warning("gh did not start")
+            raise CodeError("gh_failed") from None
+        except Exception:  # TimeoutExpired, which TID251 bans naming
+            raise CodeError("gh_timeout") from None
+        if done.returncode == GH_SIGNED_OUT:
+            raise CodeError("gh_signed_out")
+        if done.returncode != 0:
+            # The exit code alone: its error output may name the account or the repository.
+            _LOGGER.warning("gh exited %d", done.returncode)
+            raise CodeError("gh_failed")
+        if len(done.stdout) > limit:
+            raise CodeError("gh_invalid_output")
+        return done.stdout
+
+
+class IssueReader:
+    """Lists and views a code folder's GitHub issues through `gh`, its own `GhCli` made from
+    `environ` and `run` (see `GhCli`)."""
+
+    def __init__(
+        self,
+        store: SessionStore,
+        git: CodeGit,
+        *,
+        environ: Mapping[str, str] | None = None,
+        run: Callable[..., _Done] = winproc.run,
+    ) -> None:
+        self.gh = GhCli(store, git, environ=environ, run=run)
+
     def open_issues(
         self, workspace_id: str, worktree_id: str | None, query: str | None = None
     ) -> tuple[Issue, ...]:
         """At most `MAX_LIST` open issues, in `gh`'s order, with `query` as its search."""
         if query is not None and not valid_query(query):
             raise ValueError("a search of 1 to 256 characters with no control character")
-        with self._slot():
-            cwd, repo = self._target(workspace_id, worktree_id)
+        with self.gh.slot():
+            target = self.gh.target(workspace_id, worktree_id)
+            repo = target.repo
             args = ["issue", "list", "--repo", "/".join(repo), "--state", "open"]
             args += ["--limit", str(MAX_LIST), "--json", LIST_FIELDS]
             if query is not None:
                 args += ["--search", query]
-            found = self._gh(cwd, args)
+            found = self.gh.read(target.root, args)
         if not isinstance(found, list):
             raise CodeError("gh_invalid_output")
         issues = (_issue(item, repo) for item in found[:MAX_LIST])
@@ -159,10 +248,11 @@ class IssueReader:
         """One issue, open or closed, its text cut to `MAX_BODY_CHARS` with `BODY_CUT` after."""
         if not valid_number(number):
             raise ValueError("an issue number from 1 to 2**31 - 1")
-        with self._slot():
-            cwd, repo = self._target(workspace_id, worktree_id)
+        with self.gh.slot():
+            target = self.gh.target(workspace_id, worktree_id)
+            repo = target.repo
             args = ["issue", "view", str(number), "--repo", "/".join(repo), "--json", VIEW_FIELDS]
-            found = self._gh(cwd, args)
+            found = self.gh.read(target.root, args)
         issue = _issue(found, repo)
         if not isinstance(found, dict) or issue is None or issue.number != number:
             raise CodeError("gh_invalid_output")
@@ -182,61 +272,6 @@ class IssueReader:
             body=body[:MAX_BODY_CHARS] + BODY_CUT if cut else body,
             body_truncated=cut,
         )
-
-    @contextmanager
-    def _slot(self) -> Iterator[None]:
-        """One of `MAX_GH_RUNS` reads at once, from its Git admission to `gh`'s exit; none free
-        is `overloaded`, without waiting."""
-        if not self._runs.acquire(blocking=False):
-            raise CodeError("overloaded")
-        try:
-            yield
-        finally:
-            self._runs.release()
-
-    def _target(self, workspace_id: str, worktree_id: str | None) -> tuple[Path, tuple[str, str]]:
-        """Where `gh` runs, and the owner and name of the github.com repository there."""
-        with self._git.scope():
-            found = checkout(self._store, self._git, workspace_id, worktree_id)
-            if found.branch is None:
-                raise CodeError("not_github")
-            remote, state = select_remote(self._git, found.root, found.branch)
-        repo = github_repo(remote.url) if remote is not None and state == "ready" else None
-        if repo is None:
-            raise CodeError("not_github")
-        return found.root, repo
-
-    def _gh(self, cwd: Path, args: Sequence[str]) -> Any:
-        """`gh`'s parsed JSON output."""
-        program = winproc.find_on_path(
-            "gh.exe" if sys.platform == "win32" else "gh", self._environ.get("PATH")
-        )
-        if program is None:
-            raise CodeError("gh_missing")
-        try:
-            done = self._run(
-                [str(program), *args],
-                cwd=cwd,
-                timeout=GH_TIMEOUT_S,
-                env={**winproc.scrub_env(self._environ), **_ENV},
-            )
-        except OSError:
-            _LOGGER.warning("issues: gh did not start")
-            raise CodeError("gh_failed") from None
-        except Exception:  # TimeoutExpired, which TID251 bans naming
-            raise CodeError("gh_timeout") from None
-        if done.returncode == GH_SIGNED_OUT:
-            raise CodeError("gh_signed_out")
-        if done.returncode != 0:
-            # The exit code alone: its error output may name the account or the repository.
-            _LOGGER.warning("issues: gh exited %d", done.returncode)
-            raise CodeError("gh_failed")
-        if len(done.stdout) > MAX_OUTPUT_CHARS:
-            raise CodeError("gh_invalid_output")
-        try:
-            return json.loads(done.stdout)
-        except ValueError, RecursionError:
-            raise CodeError("gh_invalid_output") from None
 
 
 def _issue(item: object, repo: tuple[str, str]) -> Issue | None:

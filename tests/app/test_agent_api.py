@@ -41,9 +41,10 @@ from viki_agent.app.settings import KEYS, SettingsError, SettingsService, check_
 from viki_agent.automation.routines import RoutineService
 from viki_agent.automation.scheduler import Scheduler
 from viki_agent.automation.tasks import Attempt, TaskRunner
-from viki_agent.code import issues_api
+from viki_agent.code import issues_api, pulls_api
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.issues import Issue, IssueDetail, IssueReader
+from viki_agent.code.pulls import Check, Comments, LineComment, Pull, PullReader, PullStatus
 from viki_agent.domain import SettingsDocument
 from viki_agent.messaging.bots import BotService
 from viki_agent.profiles.service import ProfileService
@@ -115,7 +116,8 @@ class Rig:
     live grant for SESSION; `bots=False` stands for an app without Bots, `bootstrap=False` for
     one wired to no `VaultBootstrap` (so `status` never looks up a vault's starter state), and
     `dictation=False` for one wired to no `DictationSetup`. `issues` is the issue reader the
-    surface finds when an operation runs, None for an app with no code folders."""
+    surface finds when an operation runs, None for an app with no code folders, and `pulls` the
+    pull request reader the same way."""
 
     def __init__(
         self,
@@ -125,6 +127,7 @@ class Rig:
         bootstrap: bool = True,
         dictation: bool = True,
         issues: object | None = None,
+        pulls: object | None = None,
     ) -> None:
         self.state = AppState(tmp_path / "data" / "state.json", Prefs())
         store = self.state.store
@@ -193,6 +196,7 @@ class Rig:
             bootstrap=self.bootstrap,
             dictation=cast(DictationSetup, self.dictation) if self.dictation is not None else None,
             issues=lambda: cast(IssueReader | None, issues),
+            pulls=lambda: cast(PullReader | None, pulls),
         )
         routes += self.changes.routes(
             authorized=lambda request: (
@@ -265,6 +269,8 @@ def test_ops_and_their_levels_are_the_pinned_table() -> None:
         ("POST", "dictation/cancel"): "change",
         ("GET", "issues/{workspace_id}"): "read",
         ("GET", "issues/{workspace_id}/{number}"): "read",
+        ("GET", "pull/{workspace_id}"): "read",
+        ("GET", "pull/{workspace_id}/comments"): "read",
     }
     assert set(COVERS) == set(OPS)
     # The Apply card's list, D-1's additions, then every other `decision.*` key.
@@ -947,6 +953,144 @@ def test_without_code_folders_an_issue_operation_gets_503(tmp_path: Path) -> Non
     rig = Rig(tmp_path)
     with rig.client:
         response = rig.send("GET", f"issues/{ident()}")
+    assert code(response) == (503, "unavailable")
+    assert response.json()["error"]["message"] == "Code folders aren't available."
+
+
+PULL = Pull(
+    7,
+    "Fix",
+    "https://github.com/o/r/pull/7",
+    "OPEN",
+    False,
+    None,
+    "main",
+    "b" * 40,
+    "2026-11-20T10:00:00Z",
+    (Check("build", "check_run", "COMPLETED", "FAILURE", None),),
+)
+
+
+class FakePulls:
+    """Stands in for `PullReader`: records each call and answers one pull request, or raises."""
+
+    def __init__(self, raises: Exception | None = None) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+        self.raises = raises
+
+    def pull(self, workspace_id: str, worktree_id: str | None, *, comments: bool) -> PullStatus:
+        self.calls.append((workspace_id, worktree_id, comments))
+        if self.raises is not None:
+            raise self.raises
+        line = LineComment("a.py", 3, "reviewer", "Rename.", None, PULL.url + "#discussion_r1")
+        read = Comments((), (), (line,), cut=True) if comments else None
+        return PullStatus(PULL, (9,), True, read)
+
+
+def test_pull_operations_read_the_folder_s_pull_request_and_change_nothing(
+    tmp_path: Path,
+) -> None:
+    fake = FakePulls()
+    rig = Rig(tmp_path, pulls=fake)
+    folder = ident()
+    with rig.client:
+        status = rig.send("GET", f"pull/{folder}")
+        talked = rig.send("GET", f"pull/{folder}/comments")
+    pull = {
+        "number": 7,
+        "title": "Fix",
+        "url": "https://github.com/o/r/pull/7",
+        "state": "OPEN",
+        "is_draft": False,
+        "review_decision": None,
+        "head_ref_name": "main",
+        "head_ref_oid": "b" * 40,
+        "updated_at": "2026-11-20T10:00:00Z",
+        "checks": [
+            {
+                "name": "build",
+                "kind": "check_run",
+                "status": "COMPLETED",
+                "conclusion": "FAILURE",
+                "link": None,
+            }
+        ],
+    }
+    assert (status.status_code, status.json()) == (
+        200,
+        {"pull": pull, "others": [9], "head_matches": True},
+    )
+    assert (talked.status_code, talked.json()) == (
+        200,
+        {
+            "pull": pull,
+            "others": [9],
+            "head_matches": True,
+            "reviews": [],
+            "comments": [],
+            "line_comments": [
+                {
+                    "path": "a.py",
+                    "line": 3,
+                    "author": "reviewer",
+                    "body": "Rename.",
+                    "created_at": None,
+                    "url": "https://github.com/o/r/pull/7#discussion_r1",
+                }
+            ],
+            "cut": True,
+        },
+    )
+    assert status.headers["cache-control"] == "no-store"
+    # The folder itself, never a worktree.
+    assert fake.calls == [(folder, None, False), (folder, None, True)]
+    assert rig.journal() == [] and rig.held() == []
+
+
+def test_a_pull_operation_takes_only_a_canonical_id(tmp_path: Path) -> None:
+    fake = FakePulls()
+    rig = Rig(tmp_path, pulls=fake)
+    folder = ident()
+    with rig.client:
+        for operation in ("pull/not-an-id", f"pull/{folder.upper()}", "pull/"):
+            assert code(rig.send("GET", operation)) == (400, "invalid_input"), operation
+        assert code(rig.send("GET", "pull")) == (404, "not_found")
+        assert code(rig.send("GET", f"pull/{folder}/reviews")) == (404, "not_found")
+        assert code(rig.send("GET", f"pull/{folder}/comments/1")) == (404, "not_found")
+        assert code(rig.send("POST", f"pull/{folder}")) == (404, "not_found")
+        query = rig.client.get(rig.path(f"pull/{folder}") + "?comments=1", headers=rig.key())
+        assert code(query) == (400, "invalid_input")
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize(
+    ("raised", "status"),
+    [
+        ("gh_missing", 409),
+        ("gh_signed_out", 409),
+        ("not_github", 409),
+        ("trust_required", 409),
+        ("unknown_workspace", 404),
+        ("overloaded", 429),
+        ("gh_failed", 503),
+        ("gh_timeout", 503),
+        ("gh_invalid_output", 503),
+    ],
+)
+def test_a_pull_refusal_keeps_the_window_route_s_code_and_message(
+    tmp_path: Path, raised: str, status: int
+) -> None:
+    rig = Rig(tmp_path, pulls=FakePulls(CodeError(raised)))
+    with rig.client:
+        response = rig.send("GET", f"pull/{ident()}/comments")
+    assert code(response) == (status, raised)
+    assert response.json()["error"]["message"] == pulls_api.MESSAGES[raised]
+
+
+def test_without_code_folders_a_pull_operation_gets_503(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    with rig.client:
+        response = rig.send("GET", f"pull/{ident()}")
     assert code(response) == (503, "unavailable")
     assert response.json()["error"]["message"] == "Code folders aren't available."
 

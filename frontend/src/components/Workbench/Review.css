@@ -167,3 +167,97 @@
   overflow-wrap: anywhere;
   text-align: start;
 }
+
+/* The push panel's pull request: its link, facts, checks and the chat chooser. A check's result
+   carries a mark and words, so it does not rest on colour alone. */
+.review-pull {
+  --pull-passed: var(--label-green);
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  min-width: 0;
+  width: 100%;
+}
+
+.review-pull h3,
+.review-pull h4 {
+  margin: 0;
+}
+
+.review-pull-link {
+  padding: 4px 0;
+  border: none;
+  background: none;
+  color: var(--t0);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.review-pull-link:hover {
+  text-decoration: underline;
+}
+
+.review-pull-link:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+.review-pull-facts,
+.review-pull-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.review-pull-checks {
+  display: grid;
+  width: 100%;
+}
+
+.review-pull-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.review-pull-check-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.review-pull-result {
+  color: var(--t2);
+}
+
+.review-pull-check.is-failed .review-pull-mark,
+.review-pull-check.is-failed .review-pull-result {
+  color: var(--err);
+}
+
+.review-pull-check.is-passed .review-pull-mark {
+  color: var(--pull-passed);
+}
+
+.review-pull-choose {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.review-pull-choose legend {
+  padding: 0;
+  margin-bottom: 6px;
+}

@@ -102,6 +102,8 @@ from viki_agent.code.issues_api import issue_routes
 from viki_agent.code.preview_windows import PreviewWindows
 from viki_agent.code.previews import PreviewService
 from viki_agent.code.previews_api import preview_routes
+from viki_agent.code.pulls import PullReader
+from viki_agent.code.pulls_api import pull_routes
 from viki_agent.code.roots_api import root_routes
 from viki_agent.code.session_roots import RootError, SessionRoots
 from viki_agent.code.terminal_launch import terminal_launch_routes
@@ -2715,8 +2717,10 @@ def create_app(
             choose_account=manager.choose_account,
         )
     )
-    # Made with the one CodeGit below; a chat's `viki-agent issues` reads it when it runs.
+    # Made with the one CodeGit below; a chat's `viki-agent issues` and `viki-agent pull` read
+    # them when they run.
     issue_reader: IssueReader | None = None
+    pull_reader: PullReader | None = None
     # Registers with `workspaces`: the native agent and skill sources and their catalogs.
     if native_inspector is not None:
         routes.extend(
@@ -2816,6 +2820,7 @@ def create_app(
                     bootstrap=bootstrap,
                     dictation=setup,
                     issues=lambda: issue_reader,
+                    pulls=lambda: pull_reader,
                 )
             )
             routes.extend(
@@ -3047,6 +3052,9 @@ def create_app(
             issue_reader = IssueReader(manager.app_state.store, code_git)
             # Trust first, as the review route (`checkout`), before any Git call or `gh` run.
             routes.extend(issue_routes(issue_reader, authorized=authorized, origins=origins))
+            # The issue reader's `gh`, so issue and pull request reads share one run limit.
+            pull_reader = PullReader(issue_reader.gh)
+            routes.extend(pull_routes(pull_reader, authorized=authorized, origins=origins))
 
             def turn_running(session_id: str) -> bool:
                 actor = manager.get(session_id)

@@ -27,6 +27,8 @@ Under **Folders for this conversation**, tick up to 7 more folders, then select 
 **Saved folder groups** keeps a selection: **Save selection as group**, then **Use**, **Rename** or **Delete** a saved group. A folder removed since shows as **Missing folder**.
 **New task across folders** makes a new worktree in each selected folder, 2 to 8, all on one **Task branch**, and starts the chat in the first folder's worktree. If a folder refuses after some worktrees were made, those are removed again; try again with a new branch name.
 In **Review**, **This task** lists every folder of a task chat with its worktree's changes; commit, integrate and push in each folder's own Review with **Review this folder**.
+When **Review** shows a worktree, its push panel shows the branch's GitHub pull request, read through your own GitHub CLI (`gh`): its state, review decision and checks, each with a **Details** link. Select the pull request's number to open it on GitHub, or **Refresh** to read it again.
+**Send to chat** puts the pull request's review comments and failed checks in the message box of the worktree's chat, quoted as text from GitHub; with several chats there you choose one, and with none a new chat starts in the worktree. Nothing is sent until you send it.
 
 ## Issues
 The workbench's **Issues** tab lists a trusted folder's open GitHub issues, or a worktree's from its **Checkout** list, read through your own GitHub CLI (`gh`). Search with GitHub's search words, such as `label:bug`, and press Enter.

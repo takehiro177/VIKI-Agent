@@ -337,3 +337,13 @@ def test_issues_list_reaches_the_app_s_reader_and_its_admission(tmp_path: Path) 
         code, out = _run(agent, _ident(), ["issues", "list"])
     assert code == agent_cli.EXIT_REFUSED
     assert json.loads(out)["error"]["code"] == "unknown_workspace"
+
+
+def test_pull_reaches_the_app_s_reader_and_its_admission(tmp_path: Path) -> None:
+    """As for issues: the active workspace is a vault, so the app's pull request reader refuses
+    it before any Git call or `gh` run, with the window route's own code."""
+    agent = _agent_app(tmp_path)
+    with agent.client:
+        code, out = _run(agent, _ident(), ["pull", "--comments"])
+    assert code == agent_cli.EXIT_REFUSED
+    assert json.loads(out)["error"]["code"] == "unknown_workspace"

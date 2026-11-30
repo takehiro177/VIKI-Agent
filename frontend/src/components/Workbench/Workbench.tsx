@@ -38,6 +38,7 @@ import { FolderGroups, folderProblem } from "./FolderGroups";
 import { type FolderGroup, MIN_TASK_FOLDERS, type WorkbenchGroups } from "./groupSettings";
 import { Issues } from "./Issues";
 import { Previews } from "./Previews";
+import type { ReviewPulls } from "./PullRequest";
 import { QuickOpen } from "./QuickOpen";
 import { Review } from "./Review";
 import { MAX_SESSION_FOLDERS, SessionFolders } from "./SessionFolders";
@@ -74,6 +75,8 @@ export interface WorkbenchRoots {
 export interface WorkbenchReview {
   api: ReviewApi;
   onOpenUrl(url: string): void;
+  /** A worktree's GitHub pull request in the push panel, and Send to chat. */
+  pulls?: ReviewPulls;
 }
 
 export interface WorkbenchProps {
@@ -1065,6 +1068,7 @@ export function Workbench({
                     shown={tab === "review" && !reviewingTask}
                     onOpenUrl={review.onOpenUrl}
                     {...(checks ? { checks: checks.api } : {})}
+                    {...(review.pulls ? { pulls: review.pulls } : {})}
                   />
                 </div>
               </div>

@@ -7,6 +7,7 @@ import {
   type ReviewChange,
   type ReviewKind,
 } from "../../clients/code/reviewApi";
+import { PullRequest, type ReviewPulls } from "./PullRequest";
 import { rootRefusal } from "./Worktrees";
 
 const IN_PROGRESS =
@@ -251,6 +252,7 @@ export function PushPanel({
   remoteOid,
   pullRequestUrl,
   isWorktree,
+  pullRequest,
   onOpenUrl,
   onDone,
 }: {
@@ -263,6 +265,8 @@ export function PushPanel({
   remoteOid: string | null;
   pullRequestUrl: string | null;
   isWorktree: boolean;
+  /** A worktree's pull request on GitHub, shown under the push controls. */
+  pullRequest?: { pulls: ReviewPulls; worktreeId: string; shown: boolean; reloadKey: number };
   onOpenUrl(url: string): void;
   onDone(): void;
 }) {
@@ -372,6 +376,16 @@ export function PushPanel({
         <p className="review-reason">{copy.noPage}</p>
       ) : null}
       <Feedback message={message} refusal={refusal} />
+      {pullRequest && (
+        <PullRequest
+          pulls={pullRequest.pulls}
+          workspaceId={folder.workspace_id}
+          worktreeId={pullRequest.worktreeId}
+          shown={pullRequest.shown}
+          reloadKey={pullRequest.reloadKey}
+          onOpenUrl={onOpenUrl}
+        />
+      )}
     </section>
   );
 }

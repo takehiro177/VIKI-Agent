@@ -885,6 +885,36 @@ characters and 2 to 8 code-folder ids, the first being the primary folder. A cha
 once. Settings exports leave the groups out unless they include identity settings, as for other
 settings tied to this computer.
 
+#### Review: the pull request
+
+When **Review** shows a worktree, its push panel also shows the GitHub pull request of the
+branch the worktree has checked out: its number and title, which open the pull request on GitHub,
+its state (open, closed or merged), whether it is a draft, its review decision (approved, changes
+requested or review required), and each check with its result in words and a mark, and a
+**Details** link to it on GitHub. VIKI Agent reads it through your own GitHub CLI (`gh`), signed
+in as for the **Issues** tab, from the github.com repository the branch pushes to, when Review
+opens and each time Review reads the worktree again, such as on **Refresh**; it does not read it on
+a timer. It shows the pull request whose head is the branch's latest commit, else the newest open
+one from that branch, marked as not on this commit, and names the branch's other pull requests by
+number; with none, the panel says the branch has no pull request on GitHub, and **Open pull
+request page** stays. VIKI Agent changes nothing on GitHub.
+
+- **Send to chat:** reads the pull request's review comments, then puts them, quoted as text from
+  GitHub, with the names and links of the failed checks, in the message box of the worktree's
+  chat, after anything already there, and opens that chat. Nothing is sent until you send it.
+  With several chats in that worktree you choose one; with none, a new chat opens in the
+  worktree. With no review comments and no failed checks, the panel says so and changes nothing.
+  A chat whose message box is still saving or has a send pending, or that would grow past the
+  message box's limit, refuses, and nothing changes.
+- **Long discussions:** each comment longer than 8,000 characters is cut with a line saying so,
+  and at most 200 comments, with 65,536 characters of text and file paths between them, are
+  kept in all, the reviews first, then the line comments, then the conversation; the text Send to
+  chat writes then says that only part of the comments is quoted.
+
+A chat opened in the VIKI Agent window can read the same pull request with its
+`viki-agent pull` command, `--comments` for its comments
+([The viki-agent command in chats](security.md#the-viki-agent-command-in-chats)).
+
 #### Issues
 
 The **Issues** tab lists up to 50 open GitHub issues of the folder, or of the worktree you pick

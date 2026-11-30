@@ -389,6 +389,7 @@ def test_commands_and_exit_constants_match_the_design() -> None:
         "bots",
         "dictation",
         "issues",
+        "pull",
         "-h",
         "--help",
     } == agent_cli.COMMANDS
