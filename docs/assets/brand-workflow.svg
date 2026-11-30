@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1440" height="660" viewBox="0 0 1440 660" role="img" aria-labelledby="title desc">
   <title id="title">VIKI Agent: from priorities to reviewed work</title>
-  <desc id="desc">Supported opportunities, context and history feed Decision. Model answers and local evaluation inform attention, timing and eligible work. Chats VIKI starts carry out eligible work within your grants and daily limits, and a look at your code stays in plan mode until you approve its plan. Feedback can adjust bounded local decision parameters. Proactivity requires enabled and unpaused settings and an open app window.</desc>
+  <desc id="desc">Supported opportunities, context and history feed Decision. Model answers and local evaluation inform attention, timing and eligible work. Chats VIKI starts carry out eligible work within your grants and daily limits, each marked Started by VIKI, and a look at your code leaves its plan under Needs you. Feedback can adjust bounded local decision parameters. Proactivity requires enabled and unpaused settings and an open app window.</desc>
   <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10" fill="none" stroke="#b0b0bc" stroke-width="1.5"/></marker></defs>
   <rect width="1440" height="660" rx="20" fill="#0b0b0b"/>
   <g font-family="Arial, Helvetica, sans-serif">
@@ -15,7 +15,7 @@
     <g fill="#b0b0bc" font-size="21"><text x="96" y="379">Supported opportunities</text><text x="96" y="410">and recent responses.</text><text x="432" y="379">Model answers and</text><text x="432" y="410">local evaluation.</text><text x="768" y="379">Eligible work within</text><text x="768" y="410">grants and daily limits.</text><text x="1104" y="379" fill="#b0b0bc">Feedback adjusts</text><text x="1104" y="410" fill="#b0b0bc">bounded local values.</text></g>
     <path d="M72 492H1368" stroke="#b0b0bc"/>
     <text x="72" y="535" fill="#f8f8ff" font-size="23">Your controls</text>
-    <text x="296" y="535" fill="#b0b0bc" font-size="22">Grants · daily limits · quiet hours · plans you approve · Stop all</text>
+    <text x="296" y="535" fill="#b0b0bc" font-size="22">Grants · daily limits · quiet hours · Needs you · Stop all</text>
     <text x="72" y="591" fill="#b0b0bc" font-size="19">Proactivity starts off; VIKI starts work only while it is on and unpaused, with an app window open.</text>
   </g>
 </svg>
