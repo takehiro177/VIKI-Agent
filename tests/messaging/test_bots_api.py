@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import threading
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import anyio
@@ -15,12 +17,14 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from tests.messaging.test_bots import _bot, _id, _routine
+from tests.messaging.test_bots import _STAMP, _bot, _id, _routine, _vault, client_accepts
 from tests.messaging.test_bots import service as bot_service
 from tests.profiles.test_profile_document import document
+from viki_agent.automation.kanban import card_key
 from viki_agent.conversations.command_runtime import storage_call
 from viki_agent.messaging import bots_api
 from viki_agent.messaging.bots import BotError, BotService
+from viki_agent.messaging.card_runs import MAX_BOT_ROWS, MAX_CARD_RUNS, CardRunError
 from viki_agent.profiles.service import ProfileError
 
 ORIGIN = "http://127.0.0.1:8765"
@@ -48,6 +52,7 @@ class Rig:
         self.gate: asyncio.Event | None = None
         self.entered: asyncio.Event | None = None
         self.prepare_error: Exception | None = None
+        self.card_run: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]] | None = None
 
     def preview(self, bot: dict[str, Any]) -> dict[str, Any]:
         session_id = bot["chat_session_id"]
@@ -112,6 +117,7 @@ class Rig:
         self.woken += 1
 
     def app(self) -> Starlette:
+        binder: dict[str, Any] = {} if self.card_run is None else {"card_run": self.card_run}
         return Starlette(
             routes=bots_api.bot_routes(
                 self.service,
@@ -129,6 +135,7 @@ class Rig:
                 set_delivery=self.set_delivery,
                 revoke=self.revoke,
                 wake=self.wake,
+                **binder,
             )
         )
 
@@ -633,3 +640,125 @@ def test_storage_reads_run_outside_request_event_loop(
     with TestClient(rig.app()) as client:
         assert client.get(BASE, headers=BEARER).status_code == 200
     assert read_threads and caller_threads and read_threads[0] != caller_threads[0]
+
+
+def _card_body(**changes: Any) -> dict[str, Any]:
+    return {
+        "session_id": _id(),
+        "ref": "kanban/card.md",
+        "kind": "task",
+        "thread_id": None,
+        "review_key": None,
+        **changes,
+    }
+
+
+def test_card_run_without_a_binder_is_not_found(rig: Rig) -> None:
+    with TestClient(rig.app()) as client:
+        response = client.post(
+            f"{BASE}/{rig.bot['bot_id']}/card-run", headers=WRITE, json=_card_body()
+        )
+    assert response.status_code == 404 and response.json()["error"]["code"] == "not_found"
+
+
+def test_card_run_hands_the_binder_its_exact_body_and_answers_201_then_200(rig: Rig) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    run_id = _id()
+
+    async def card_run(bot_id: str, raw: dict[str, Any]) -> dict[str, Any]:
+        calls.append((bot_id, raw))
+        return {"run_id": run_id, "replayed": len(calls) > 1}
+
+    rig.card_run = card_run
+    body, url = _card_body(), f"{BASE}/{rig.bot['bot_id']}/card-run"
+    shorter = {key: value for key, value in body.items() if key != "review_key"}
+    with TestClient(rig.app()) as client:
+        bound = client.post(url, headers=WRITE, json=body)
+        replayed = client.post(url, headers=WRITE, json=body)
+        refused = [
+            client.post(url, headers=WRITE, json=changed)
+            for changed in ({**body, "workspace_id": _id()}, shorter, [body])
+        ]
+        foreign = client.post(url, headers={**BEARER, "Origin": "https://foreign.test"}, json=body)
+    assert bound.status_code == 201 and bound.json() == {"run_id": run_id, "replayed": False}
+    assert replayed.status_code == 200 and replayed.json() == {"run_id": run_id, "replayed": True}
+    assert [response.status_code for response in refused] == [400, 400, 400]
+    assert foreign.status_code == 403
+    assert calls == [(rig.bot["bot_id"], body)] * 2
+
+
+@pytest.mark.parametrize(
+    ("code", "status"),
+    [
+        ("invalid_input", 400),
+        ("not_found", 404),
+        ("main_chat", 409),
+        ("card_held", 409),
+        ("checked", 409),
+        ("capped", 409),
+    ],
+)
+def test_card_run_refusals_keep_their_codes(rig: Rig, code: str, status: int) -> None:
+    async def card_run(_bot_id: str, _raw: dict[str, Any]) -> dict[str, Any]:
+        raise CardRunError(code)
+
+    rig.card_run = card_run
+    with TestClient(rig.app()) as client:
+        response = client.post(
+            f"{BASE}/{rig.bot['bot_id']}/card-run", headers=WRITE, json=_card_body()
+        )
+    assert response.status_code == status and response.json()["error"]["code"] == code
+
+
+def test_roster_fits_64_bots_with_16_card_runs_each_on_200_code_point_four_byte_refs(
+    rig: Rig,
+) -> None:
+    """The list's worst case: 64 Bots of escaped identity text, each holding `MAX_BOT_ROWS` ended
+    check runs (a review key and both stamps) on cards whose refs are 200 code points of 4-byte
+    characters, 16 Bots to a vault so each vault holds exactly `MAX_CARD_RUNS` rows."""
+    value = document()
+    value["identity"].update(name=chr(0) * 128, purpose=chr(0) * 2048)
+    rig.service.profiles.revise(rig.bot["profile_id"], _id(), 1, value)
+    vaults = [rig.bot["workspace_id"], *(_vault(rig.service) for _ in range(3))]
+    bots = [rig.bot]
+    for index in range(1, 64):
+        profile_id = _id()
+        rig.service.profiles.create(profile_id, _id(), value)
+        bots.append(_bot(rig.service, profile_id=profile_id, workspace_id=vaults[index % 4]))
+    face = chr(0x1F600)
+    refs = [f"kanban/{chr(0x1F600 + card)}{face * 189}.md" for card in range(MAX_BOT_ROWS)]
+    assert {(len(ref), len(ref.encode("utf-8"))) for ref in refs} == {(200, 770)}
+    with rig.service.store._connection(write=True) as connection:
+        for bot in bots:
+            review_key = hashlib.sha256(bot["bot_id"].encode("ascii")).hexdigest()
+            for ref in refs:
+                connection.execute(
+                    "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        _id(),
+                        bot["workspace_id"],
+                        bot["bot_id"],
+                        _id(),
+                        None,
+                        card_key(bot["workspace_id"], ref),
+                        ref,
+                        "check",
+                        review_key,
+                        "ended",
+                        _STAMP,
+                        _STAMP,
+                    ),
+                )
+        counts = connection.execute(
+            "SELECT count(*) FROM card_runs GROUP BY workspace_id"
+        ).fetchall()
+    assert [count for (count,) in counts] == [MAX_CARD_RUNS] * 4
+    with TestClient(rig.app()) as client:
+        response = client.get(BASE, headers=BEARER)
+    assert response.status_code == 200
+    assert len(response.content) <= bots_api.MAX_LIST_RESPONSE
+    rows = response.json()["bots"]
+    assert len(rows) == 64
+    assert all(
+        len(row["card_runs"]) == MAX_BOT_ROWS and client_accepts(row["card_runs"]) for row in rows
+    )

@@ -64,7 +64,7 @@ function reduceEnvelope(
     case "session.blocked":
       return { ...base, blocked: envelope.data };
     case "session.closed":
-      return { ...base, closed: true, cards: [], steers: [] };
+      return { ...base, closed: true, cards: [], steers: [], background: 0 };
     case "user.message": {
       const last = view.turns.at(-1);
       if (last && last.status === "running" && !last.history) {
@@ -184,6 +184,8 @@ function reduceEnvelope(
       };
     case "rate_limit":
       return { ...base, rateLimit: envelope.data };
+    case "background.changed":
+      return { ...base, background: envelope.data.agents };
     case "vault.sessions":
       return base;
     case "turn.done":
@@ -257,6 +259,7 @@ export function applySnapshot(before: SessionView, snapshot: SessionSnapshot): S
     compacting: state.compacting,
     contextPercent: state.context_percent,
     rateLimit: state.rate_limit,
+    background: state.background ?? 0,
     truncated: snapshot.data.truncated,
     turns: mergeHistory(sameGeneration ? before.turns : [], view.turns),
     historyCursor: sameGeneration || before.generation === null ? before.historyCursor : undefined,

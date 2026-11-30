@@ -10,11 +10,12 @@ import {
 } from "./helpTopics";
 
 describe("HELP_TOPICS", () => {
-  it("has the 17 topics in order, titled and grouped", () => {
+  it("has the 18 topics in order, titled and grouped", () => {
     expect(HELP_TOPICS.map((t) => t.id)).toEqual([
       "welcome",
       "getting-started",
       "chats",
+      "glance",
       "approvals",
       "sources",
       "vault",
@@ -34,6 +35,7 @@ describe("HELP_TOPICS", () => {
       "Welcome to VIKI Agent",
       "The window at a glance",
       "Chats and tabs",
+      "At a glance",
       "Approvals and permissions",
       "What VIKI read",
       "Vault",
@@ -52,6 +54,7 @@ describe("HELP_TOPICS", () => {
     expect(HELP_TOPICS.map((t) => t.group)).toEqual([
       "Start here",
       "Start here",
+      "Using VIKI Agent",
       "Using VIKI Agent",
       "Using VIKI Agent",
       "Using VIKI Agent",

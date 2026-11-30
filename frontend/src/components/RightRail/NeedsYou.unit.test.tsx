@@ -32,6 +32,7 @@ afterEach(() => {
 });
 
 type NativeRow = Extract<NeedRow, { kind: "native" }>;
+type ThreadRow = Extract<NeedRow, { kind: "thread" }>;
 type ProposalRow = Extract<NeedRow, { kind: "proposal" }>;
 
 function nativeItem(overrides: Partial<NativeDecision> = {}): NativeDecision {
@@ -70,6 +71,18 @@ function nativeRow(
 ): NativeRow {
   const item = nativeItem(itemOverrides);
   return { kind: "native", key: `native:${item.id}`, item, agent, blockId };
+}
+
+function threadRow(overrides: Partial<ThreadRow> = {}): ThreadRow {
+  return {
+    kind: "thread",
+    key: "thread:th-1",
+    threadId: "th-1",
+    title: "Ship the rail section",
+    bot: "Researcher",
+    note: "bots.thread.waiting",
+    ...overrides,
+  };
 }
 
 function vaultProposal(overrides: Partial<VaultProposalItem> = {}): VaultProposalItem {
@@ -278,6 +291,111 @@ test("clicking a native row calls onOpenNative with its row", () => {
   );
   fireEvent.click(container.querySelector('[data-need="native"]') as HTMLElement);
   expect(onOpenNative).toHaveBeenCalledExactlyOnceWith(row);
+});
+
+// --- thread rows ---------------------------------------------------------------------------
+
+test("a thread row with a resolved bot reads '<bot> needs you in <thread>'", () => {
+  const row = threadRow({ bot: "Researcher", title: "Ship the rail section" });
+  const { container } = render(
+    <NeedsYou
+      needs={needsOf([row])}
+      selectedId={null}
+      labelOf={() => ""}
+      onOpenNative={vi.fn()}
+      onOpenProposal={vi.fn()}
+    />,
+  );
+  const button = container.querySelector('[data-need="thread"]') as HTMLElement;
+  expect(button.querySelector(".need-title")?.textContent).toBe(
+    "Researcher needs you in Ship the rail section",
+  );
+});
+
+test("a thread row with no resolved bot reads the plain fallback", () => {
+  const row = threadRow({ bot: null, title: "Ship the rail section" });
+  const { container } = render(
+    <NeedsYou
+      needs={needsOf([row])}
+      selectedId={null}
+      labelOf={() => ""}
+      onOpenNative={vi.fn()}
+      onOpenProposal={vi.fn()}
+    />,
+  );
+  const button = container.querySelector('[data-need="thread"]') as HTMLElement;
+  expect(button.querySelector(".need-title")?.textContent).toBe(
+    "A Bot thread needs you: Ship the rail section",
+  );
+});
+
+test("an empty thread title falls back to the thread view's own 'New thread'", () => {
+  const row = threadRow({ bot: "Researcher", title: "" });
+  const { container } = render(
+    <NeedsYou
+      needs={needsOf([row])}
+      selectedId={null}
+      labelOf={() => ""}
+      onOpenNative={vi.fn()}
+      onOpenProposal={vi.fn()}
+    />,
+  );
+  const button = container.querySelector('[data-need="thread"]') as HTMLElement;
+  expect(button.querySelector(".need-title")?.textContent).toBe(
+    "Researcher needs you in New thread",
+  );
+});
+
+test("clicking a thread row calls onOpenThread with its threadId", () => {
+  const row = threadRow({ threadId: "th-42" });
+  const onOpenThread = vi.fn();
+  const { container } = render(
+    <NeedsYou
+      needs={needsOf([row])}
+      selectedId={null}
+      labelOf={() => ""}
+      onOpenNative={vi.fn()}
+      onOpenProposal={vi.fn()}
+      onOpenThread={onOpenThread}
+    />,
+  );
+  fireEvent.click(container.querySelector('[data-need="thread"]') as HTMLElement);
+  expect(onOpenThread).toHaveBeenCalledExactlyOnceWith("th-42");
+});
+
+test("a thread row with no onOpenThread given is a harmless no-op on click", () => {
+  const row = threadRow();
+  const { container } = render(
+    <NeedsYou
+      needs={needsOf([row])}
+      selectedId={null}
+      labelOf={() => ""}
+      onOpenNative={vi.fn()}
+      onOpenProposal={vi.fn()}
+    />,
+  );
+  expect(() =>
+    fireEvent.click(container.querySelector('[data-need="thread"]') as HTMLElement),
+  ).not.toThrow();
+});
+
+test("rows render natives, then threads, then proposals, and all three count together", () => {
+  const native = nativeRow();
+  const threadItem = threadRow();
+  const proposal = proposalRow(vaultProposal());
+  const { container } = render(
+    <NeedsYou
+      needs={needsOf([native, threadItem, proposal])}
+      selectedId={null}
+      labelOf={() => ""}
+      onOpenNative={vi.fn()}
+      onOpenProposal={vi.fn()}
+    />,
+  );
+  expect(
+    [...container.querySelectorAll("[data-need]")].map((el) => el.getAttribute("data-need")),
+  ).toEqual(["native", "thread", "proposal"]);
+  expect(container.querySelector(".rail-section-count")?.textContent).toBe("3");
 });
 
 test("a proposal row shows its title and '<source> · <chip text>', and opens on click", () => {

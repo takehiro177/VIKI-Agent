@@ -24,6 +24,7 @@ from typing import Any, Literal, TypedDict, cast
 
 from viki_agent import osfs, protection
 from viki_agent.persistence.bot_schemas import (
+    BOT_CARD_RUN_SCHEMA_STEP,
     BOT_CODE_INDEXES,
     BOT_CODE_SCHEMA_STEP,
     BOT_CODE_SCHEMAS,
@@ -39,6 +40,8 @@ from viki_agent.persistence.bot_schemas import (
     BOT_USAGE_INDEXES,
     BOT_USAGE_SCHEMA_STEP,
     BOT_USAGE_SCHEMAS,
+    CARD_RUN_INDEXES,
+    CARD_RUN_SCHEMAS,
     LEARNING_TABLES,
 )
 from viki_agent.persistence.decision_loop_schemas import (
@@ -558,8 +561,11 @@ _PREFERENCES_FROM_STEP_19 = (
     "INSERT INTO decision_preferences (scope, name, value, revision, updated_at) "
     "SELECT scope, name, value, revision, updated_at FROM jev_preferences WHERE name <> 'study'"
 )
+# Step 44: an `additional_roots` entry may name a worktree of its folder (a task across folders).
+# A reader through 43 refuses such an entry as corrupt, so the step fences it out instead.
+WORKTREE_ROOTS_SCHEMA_STEP = 44
 # Qualified model refs must be fenced from subscription-only readers through version 37.
-SCHEMA_VERSION = BOT_LEARNING_SCHEMA_STEP
+SCHEMA_VERSION = BOT_CARD_RUN_SCHEMA_STEP
 _SETTING_COMMAND_LIMIT = 1024
 _SETTINGS_FIELDS = ("version", "revision", "document", "updated_at")
 _SETTING_COMMAND_FIELDS = ("command_id", "revision", "patch_hash", "applied_at")
@@ -628,6 +634,8 @@ _RECOGNISED_VERSIONS = (
     40,
     41,
     42,
+    BOT_LEARNING_SCHEMA_STEP,
+    WORKTREE_ROOTS_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -908,6 +916,15 @@ def _error(exc: OSError | sqlite3.Error) -> StateError:
     return StateError("unavailable")
 
 
+def _canonical_uuid(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        return str(uuid.UUID(value)) == value
+    except ValueError:
+        return False
+
+
 def check_file(path: Path) -> bool:
     """Check the file and its existing ancestors without resolving through a link."""
     if path.drive.startswith("\\\\"):
@@ -1135,6 +1152,12 @@ class SessionStore:
                 ("index", name, "bot_episodes", sql) for name, sql in BOT_LEARNING_INDEXES.items()
             )
             expected.sort(key=lambda value: value[1])
+        if version >= BOT_CARD_RUN_SCHEMA_STEP:
+            expected.extend(("table", name, name, sql) for name, sql in CARD_RUN_SCHEMAS.items())
+            expected.extend(
+                ("index", name, "card_runs", sql) for name, sql in CARD_RUN_INDEXES.items()
+            )
+            expected.sort(key=lambda value: value[1])
         if version >= MESSAGING_SCHEMA_STEP:
             expected.extend(("table", name, name, sql) for name, sql in MESSAGING_SCHEMAS.items())
             expected.sort(key=lambda value: value[1])
@@ -1285,6 +1308,8 @@ class SessionStore:
             for sql in INBOX_SUGGESTION_SCHEMAS.values():
                 connection.execute(sql)
             for sql in (*BOT_LEARNING_SCHEMAS.values(), *BOT_LEARNING_INDEXES.values()):
+                connection.execute(sql)
+            for sql in (*CARD_RUN_SCHEMAS.values(), *CARD_RUN_INDEXES.values()):
                 connection.execute(sql)
             for sql in MESSAGING_SCHEMAS.values():
                 connection.execute(sql)
@@ -1725,6 +1750,21 @@ class SessionStore:
             for sql in (*BOT_LEARNING_SCHEMAS.values(), *BOT_LEARNING_INDEXES.values()):
                 connection.execute(sql)
             target, added = BOT_LEARNING_SCHEMA_STEP, tuple(BOT_LEARNING_SCHEMAS)
+        elif version == BOT_LEARNING_SCHEMA_STEP:
+            # A fence only, no table change: a step-44 store may hold `additional_roots` entries
+            # that name a worktree, which a build through 43 reads as corrupt. This step makes
+            # that build refuse the store by its header instead: rollback means reverting to that
+            # build and restoring this step's verified backup.
+            target, added = WORKTREE_ROOTS_SCHEMA_STEP, ()
+        elif version == WORKTREE_ROOTS_SCHEMA_STEP:
+            # Step 45 adds the card_runs table and its three indexes. A build
+            # through 44 has no such table and refuses the store by its header before it would
+            # need to read one: rollback means reverting to that build and restoring this step's
+            # verified backup (app.sqlite3.v44-backup-<id>.sqlite3), which loses every change made
+            # since the upgrade.
+            for sql in (*CARD_RUN_SCHEMAS.values(), *CARD_RUN_INDEXES.values()):
+                connection.execute(sql)
+            target, added = BOT_CARD_RUN_SCHEMA_STEP, tuple(CARD_RUN_SCHEMAS)
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN
@@ -2844,6 +2884,7 @@ class SessionStore:
                 connection.execute(
                     "DELETE FROM inbox_suggestions WHERE workspace_id=?", (workspace_id,)
                 )
+                connection.execute("DELETE FROM card_runs WHERE workspace_id=?", (workspace_id,))
                 for table in LEARNING_TABLES:
                     connection.execute(f"DELETE FROM {table} WHERE workspace_id=?", (workspace_id,))
                 connection.execute(
@@ -3085,7 +3126,10 @@ class SessionStore:
         if set(row) not in (set(_SESSION_ROOT_FIELDS), set(_SESSION_ROOT_COLUMNS)):
             raise StateError("invalid_input")
         additional = self._additional_roots_json(
-            row.get("additional_roots", []), row["workspace_id"], code="invalid_input"
+            row.get("additional_roots", []),
+            row["workspace_id"],
+            row["worktree_id"],
+            code="invalid_input",
         )
         with self._connection(write=True) as connection:
             held = connection.execute(
@@ -3108,16 +3152,25 @@ class SessionStore:
         return True
 
     @staticmethod
-    def _additional_roots_json(roots: Any, workspace_id: str, *, code: str) -> str:
+    def _additional_roots_json(
+        roots: Any, workspace_id: str, worktree_id: str | None, *, code: str
+    ) -> str:
+        """The canonical text of a row's additional folders. Since step 44 an entry may also
+        name a worktree of its folder (`worktree_id`): then every entry does, and the primary
+        root is a worktree too, so a task across folders never mixes a folder's own checkout
+        with worktrees."""
         if not isinstance(roots, list) or len(roots) > 7:
             raise StateError(code)
+        fields = {"workspace_id", "display_root", "physical_id"}
+        named = bool(roots) and isinstance(roots[0], dict) and "worktree_id" in roots[0]
+        if named and worktree_id is None:
+            raise StateError(code)
         seen = {workspace_id}
+        seen_worktrees = {worktree_id}
         for root in roots:
-            if not isinstance(root, dict) or set(root) != {
-                "workspace_id",
-                "display_root",
-                "physical_id",
-            }:
+            if not isinstance(root, dict) or set(root) != (
+                fields | {"worktree_id"} if named else fields
+            ):
                 raise StateError(code)
             for field, lower, upper in (
                 ("workspace_id", 36, 36),
@@ -3132,12 +3185,14 @@ class SessionStore:
                 ):
                     raise StateError(code)
             extra_id = root["workspace_id"]
-            try:
-                if str(uuid.UUID(extra_id)) != extra_id or extra_id in seen:
-                    raise StateError(code)
-            except ValueError:
-                raise StateError(code) from None
+            if not _canonical_uuid(extra_id) or extra_id in seen:
+                raise StateError(code)
             seen.add(extra_id)
+            if named:
+                extra_worktree = root["worktree_id"]
+                if not _canonical_uuid(extra_worktree) or extra_worktree in seen_worktrees:
+                    raise StateError(code)
+                seen_worktrees.add(extra_worktree)
         text = json.dumps(roots, ensure_ascii=True, separators=(",", ":"), sort_keys=True)
         if len(text.encode("ascii")) > 32768:
             raise StateError(code)
@@ -3157,7 +3212,9 @@ class SessionStore:
             additional = json.loads(raw)
         except ValueError, RecursionError:
             raise StateError("corrupt") from None
-        cls._additional_roots_json(additional, row["workspace_id"], code="corrupt")
+        cls._additional_roots_json(
+            additional, row["workspace_id"], row["worktree_id"], code="corrupt"
+        )
         if additional:
             row["additional_roots"] = additional
         return row
@@ -3206,7 +3263,8 @@ class SessionStore:
         return [row[0] for row in rows]
 
     def session_roots_in_folder(self, workspace_id: str) -> list[str]:
-        """Sessions using the folder as their primary cwd or an additional folder, by id."""
+        """Sessions using the folder as their primary cwd or an additional folder, by id; an
+        entry that names a worktree of the folder uses that worktree, not the folder."""
         with self._connection() as connection:
             rows = connection.execute(
                 f"SELECT {','.join(_SESSION_ROOT_COLUMNS)} FROM session_roots "
@@ -3218,7 +3276,8 @@ class SessionStore:
             for values in rows:
                 row = self._session_root_row(values)
                 if (row["workspace_id"] == workspace_id and row["worktree_id"] is None) or any(
-                    root["workspace_id"] == workspace_id for root in row.get("additional_roots", [])
+                    root["workspace_id"] == workspace_id and "worktree_id" not in root
+                    for root in row.get("additional_roots", [])
                 ):
                     matching.append(row["session_id"])
         return matching
@@ -3392,7 +3451,8 @@ class SessionStore:
             )
 
     def sessions_using_worktree(self, worktree_id: str) -> list[str]:
-        """Primary roots, bound sessions and every source session of a bound Bot thread."""
+        """Primary roots, additional entries that name it (a task across folders), bound
+        sessions and every source session of a bound Bot thread."""
         with self._connection() as connection:
             rows = connection.execute(
                 "SELECT session_id FROM session_roots WHERE worktree_id=? "
@@ -3403,7 +3463,16 @@ class SessionStore:
                 "WHERE copy.worktree_id=? AND copy.state='bound' ORDER BY session_id",
                 (worktree_id, worktree_id, worktree_id),
             ).fetchall()
-        return [row[0] for row in rows]
+            found = {row[0] for row in rows}
+            # Only a task's rows carry entries beside a worktree root (`_additional_roots_json`).
+            for values in connection.execute(
+                f"SELECT {','.join(_SESSION_ROOT_COLUMNS)} FROM session_roots "
+                "WHERE worktree_id IS NOT NULL AND additional_roots<>'[]'"
+            ):
+                row = self._session_root_row(values)
+                if any(root.get("worktree_id") == worktree_id for root in row["additional_roots"]):
+                    found.add(row["session_id"])
+        return sorted(found)
 
     def worktree_by_branch(self, workspace_id: str, branch: str) -> WorktreeRow | None:
         """Resolve one current branch mapping, refusing an ambiguous active mapping."""

@@ -498,6 +498,50 @@ it("Approve never wakes, even with a Bot target, once its window elapses, and ke
   expect(result.current.notice).toEqual({ kind: "saved", title: CARD_TITLE, undo: false });
 });
 
+it("review never wakes, even with a Bot target, once its window elapses, and keeps the card's title", async () => {
+  const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(outcome("saved"));
+  const wake = vi.fn<(bot: BotRow, ref: string) => Promise<WakeResult>>();
+  const { result } = renderHook(() =>
+    useCardAnswer({ write: writeOf(saveNote), wake, onSettled: vi.fn(), nowMs: NOW_MS }),
+  );
+  await act(async () => {
+    await result.current.answer(
+      card(REF),
+      cardRead(SHA_READ),
+      { bot: BOT, name: "Chief" },
+      { kind: "review" },
+    );
+  });
+  expect(result.current.notice).toEqual({ kind: "saved", title: CARD_TITLE, undo: true });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+  });
+  expect(wake).not.toHaveBeenCalled();
+  expect(result.current.notice).toEqual({ kind: "saved", title: CARD_TITLE, undo: false });
+});
+
+it("cancel never wakes, even with a Bot target, once its window elapses, and keeps the card's title", async () => {
+  const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(outcome("saved"));
+  const wake = vi.fn<(bot: BotRow, ref: string) => Promise<WakeResult>>();
+  const { result } = renderHook(() =>
+    useCardAnswer({ write: writeOf(saveNote), wake, onSettled: vi.fn(), nowMs: NOW_MS }),
+  );
+  await act(async () => {
+    await result.current.answer(
+      card(REF),
+      cardRead(SHA_READ),
+      { bot: BOT, name: "Chief" },
+      { kind: "cancel" },
+    );
+  });
+  expect(result.current.notice).toEqual({ kind: "saved", title: CARD_TITLE, undo: true });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+  });
+  expect(wake).not.toHaveBeenCalled();
+  expect(result.current.notice).toEqual({ kind: "saved", title: CARD_TITLE, undo: false });
+});
+
 it("settles no_owner, with the card's own title, once the window elapses on a card with no owner", async () => {
   const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(outcome("saved"));
   const wake = vi.fn<(bot: BotRow, ref: string) => Promise<WakeResult>>();

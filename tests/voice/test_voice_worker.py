@@ -231,6 +231,20 @@ def test_a_cpu_turbo_worker_emits_no_partial_but_the_same_final(voice: Path) -> 
     ]
 
 
+def test_a_cpu_turbo_worker_says_heard_before_a_paused_segments_final(voice: Path) -> None:
+    pcm = bytes(12_800) + tone(2.0) + bytes(48_000)  # 1.5 s of silence ends the segment
+
+    code, lines = run_main(["large-v3-turbo-q8_0", "cpu"], begin("ja") + audio(pcm) + frame(b"E"))
+
+    assert code == 0
+    assert lines == [
+        ready("large-v3-turbo-q8_0", "cpu", None),
+        {"type": "heard", "capture": CAPTURE, "segment": 0},
+        {"type": "final", "capture": CAPTURE, "segment": 0, "text": "hello"},
+        {"type": "done", "capture": CAPTURE},
+    ]
+
+
 def test_a_cpu_small_worker_still_emits_partials(voice: Path) -> None:
     pcm = bytes(12_800) + tone(2.0)
 

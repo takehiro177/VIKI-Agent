@@ -232,7 +232,8 @@ export function createDictationApi(token: string, deps: DictationApiDeps): Dicta
       const after = unclosed > 0 ? allClosed : undefined;
       const { promise: closed, resolve: settle } = Promise.withResolvers<void>();
       const socket = openDictationSocket(
-        `${scheme}://${where.host}/ws/voice`,
+        // `heard=1`: this window understands `heard`, which the server keeps from older ones.
+        `${scheme}://${where.host}/ws/voice?heard=1`,
         token,
         {
           ...handlers,

@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { tf } from "../../i18n/t";
 import { type CardAnswer, type CardOption, ownerLineText } from "./kanbanBody";
-import { CARD_TEXT_CAP, cardMessage, wakeThreadMessage } from "./kanbanMessage";
+import {
+  CARD_TEXT_CAP,
+  cardMessage,
+  checkThreadMessage,
+  fixThreadMessage,
+  resumeThreadMessage,
+  wakeThreadMessage,
+} from "./kanbanMessage";
 
 const DATE = "2026-11-19";
 
@@ -117,6 +124,11 @@ describe("cardMessage", () => {
     expect(cardMessage("kanban/b.md", { kind: "reply", text: longReply }, DATE)).not.toBeNull();
   });
 
+  it("returns null for Review as is and Cancel card: neither has a Bot-facing message", () => {
+    expect(cardMessage("kanban/b.md", { kind: "review" }, DATE)).toBeNull();
+    expect(cardMessage("kanban/b.md", { kind: "cancel" }, DATE)).toBeNull();
+  });
+
   it("starts every message with 'Kanban:'", () => {
     const ref = "kanban/b.md";
     const answers: CardAnswer[] = [
@@ -160,6 +172,105 @@ describe("wakeThreadMessage", () => {
     const hidden = ["\u{202E}", "\u{200B}", "\u{E0041}", "\u{2028}"];
     for (const ch of hidden) {
       expect(wakeThreadMessage(`kanban/b${ch}.md`)).toBeNull();
+    }
+  });
+});
+
+describe("resumeThreadMessage", () => {
+  it("builds the resume-thread message for kanban/b.md as the one literal text, two lines", () => {
+    const expected = `Kanban: your earlier run stopped before it finished a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line.
+"kanban/b.md"`;
+    const text = resumeThreadMessage("kanban/b.md");
+    expect(text).toBe(expected);
+    expect((text ?? "").split("\n")).toHaveLength(2);
+  });
+
+  it("keeps a ref holding quotes and control characters alone on the last line", () => {
+    const ref = 'kanban/a "b".md';
+    const text = resumeThreadMessage(ref);
+    expect(text).not.toBeNull();
+    const lines = (text ?? "").split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toBe(JSON.stringify(ref));
+  });
+
+  it("caps the ref at 200 code points, counted as code points not UTF-16 units", () => {
+    const refOk = `kanban/${"\u{1F600}".repeat(190)}.md`; // 7 + 190 + 3 = 200 code points
+    const refOver = `kanban/${"\u{1F600}".repeat(191)}.md`; // 201 code points
+    expect(resumeThreadMessage(refOk)).not.toBeNull();
+    expect(resumeThreadMessage(refOver)).toBeNull();
+  });
+
+  it("refuses a hidden character in the ref", () => {
+    const hidden = ["\u{202E}", "\u{200B}", "\u{E0041}", "\u{2028}"];
+    for (const ch of hidden) {
+      expect(resumeThreadMessage(`kanban/b${ch}.md`)).toBeNull();
+    }
+  });
+});
+
+describe("checkThreadMessage", () => {
+  it("builds the check-thread message for kanban/b.md as the one literal text, two lines", () => {
+    const expected = `Kanban: a card is ready for review. Check the card named on the next line, a JSON string, against its Done when list. Write your whole verdict under its ## Check in place of any earlier one, ending with one line Verdict: PASS or Verdict: FAIL, and change nothing else on the card.
+"kanban/b.md"`;
+    const text = checkThreadMessage("kanban/b.md");
+    expect(text).toBe(expected);
+    expect((text ?? "").split("\n")).toHaveLength(2);
+  });
+
+  it("keeps a ref holding quotes and control characters alone on the last line", () => {
+    const ref = 'kanban/a "b".md';
+    const text = checkThreadMessage(ref);
+    expect(text).not.toBeNull();
+    const lines = (text ?? "").split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toBe(JSON.stringify(ref));
+  });
+
+  it("caps the ref at 200 code points, counted as code points not UTF-16 units", () => {
+    const refOk = `kanban/${"\u{1F600}".repeat(190)}.md`; // 7 + 190 + 3 = 200 code points
+    const refOver = `kanban/${"\u{1F600}".repeat(191)}.md`; // 201 code points
+    expect(checkThreadMessage(refOk)).not.toBeNull();
+    expect(checkThreadMessage(refOver)).toBeNull();
+  });
+
+  it("refuses a hidden character in the ref", () => {
+    const hidden = ["\u{202E}", "\u{200B}", "\u{E0041}", "\u{2028}"];
+    for (const ch of hidden) {
+      expect(checkThreadMessage(`kanban/b${ch}.md`)).toBeNull();
+    }
+  });
+});
+
+describe("fixThreadMessage", () => {
+  it("builds the fix-thread message for kanban/b.md as the one literal text, two lines", () => {
+    const expected = `Kanban: Checker failed a card you set to review. Load /kanban, then fix the card named on the next line, a JSON string, as its ## Check says, and set it to review again.
+"kanban/b.md"`;
+    const text = fixThreadMessage("kanban/b.md");
+    expect(text).toBe(expected);
+    expect((text ?? "").split("\n")).toHaveLength(2);
+  });
+
+  it("keeps a ref holding quotes and control characters alone on the last line", () => {
+    const ref = 'kanban/a "b".md';
+    const text = fixThreadMessage(ref);
+    expect(text).not.toBeNull();
+    const lines = (text ?? "").split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toBe(JSON.stringify(ref));
+  });
+
+  it("caps the ref at 200 code points, counted as code points not UTF-16 units", () => {
+    const refOk = `kanban/${"\u{1F600}".repeat(190)}.md`; // 7 + 190 + 3 = 200 code points
+    const refOver = `kanban/${"\u{1F600}".repeat(191)}.md`; // 201 code points
+    expect(fixThreadMessage(refOk)).not.toBeNull();
+    expect(fixThreadMessage(refOver)).toBeNull();
+  });
+
+  it("refuses a hidden character in the ref", () => {
+    const hidden = ["\u{202E}", "\u{200B}", "\u{E0041}", "\u{2028}"];
+    for (const ch of hidden) {
+      expect(fixThreadMessage(`kanban/b${ch}.md`)).toBeNull();
     }
   });
 });

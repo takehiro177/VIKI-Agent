@@ -186,6 +186,9 @@ export interface UseHandsFree {
    * out, or the answer's own): until its first audio plays, the system voice takes over, or the
    * request fails or is dropped. */
   preparing?: boolean;
+  /** Listening, after the speech ended: its words are being decoded and no sound is taken in
+   * until they come back. */
+  transcribing?: boolean;
   /** The Composer's side of the loop. */
   bridge: HandsFreeBridge;
   /** The toggle button's click: leaves from any phase, enters only from `off`. */
@@ -243,6 +246,11 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
     setEngineDownState(down);
   }
   const [note, setNote] = useState<HandsFreeNote | null>(null);
+  // Set by the Composer's capture; it belongs to one listening phase, so leaving it clears it.
+  const [transcribing, setTranscribing] = useState(false);
+  useEffect(() => {
+    if (state.phase !== "listening") setTranscribing(false);
+  }, [state.phase]);
   // The turn whose Voicebox answer is being fetched: `preparing` for the strip, and the turn a mic
   // press drops meanwhile.
   const preparingRef = useRef<string | null>(null);
@@ -746,12 +754,14 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
     listening: ownsSession && state.phase === "listening",
     dispatch: composerEvent,
     message: withSpokenAnswerRequest,
+    transcribing: setTranscribing,
   };
 
   return {
     state,
     note,
     preparing,
+    transcribing: transcribing && state.phase === "listening",
     bridge,
     toggle: () => void toggle(),
     confirmNotice,

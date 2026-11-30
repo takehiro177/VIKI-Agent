@@ -2,9 +2,12 @@
 
 The POST that records a session's root only records: the spawn check decides. The Git-settings
 GET answers only the stored baseline's fingerprint; its POST replaces exactly the baseline the
-user reviewed with the current settings' fingerprint, and never creates one. Every answer
-carries `Cache-Control: no-store`, and a refusal holds a fixed message, never a path, a branch name,
-an id or an exception's text.
+user reviewed with the current settings' fingerprint, and never creates one. A root POST that
+names `folders` instead is a task across folders: it makes a worktree in each and records them
+as one session's root (`task_roots.start_task`). Every answer carries `Cache-Control:
+no-store`, and a refusal holds a fixed message, never a path, a branch name or an exception's
+text, and no id but the one a refused task folder names: its `workspace_id`, which the request
+itself sent.
 """
 
 from __future__ import annotations
@@ -26,7 +29,14 @@ from viki_agent.api_json import json_response, unique_object
 from viki_agent.code.code_api import _HASH, _PHYSICAL_ID, GIT_SETTINGS_CHANGED, _canonical
 from viki_agent.code.code_checkout import GitSettings
 from viki_agent.code.code_files import CodeError
-from viki_agent.code.session_roots import MAX_ROOT_ROWS, RootError, SessionRoots
+from viki_agent.code.session_roots import (
+    MAX_ROOT_ROWS,
+    FolderError,
+    RootError,
+    SessionRoot,
+    SessionRoots,
+)
+from viki_agent.code.task_roots import MAX_TASK_FOLDERS, MIN_TASK_FOLDERS, TaskFolder, start_task
 from viki_agent.code.worktrees import WorktreeError, WorktreeService
 from viki_agent.storage import StateError
 from viki_agent.vaults.vault_mutation import MutationError
@@ -53,7 +63,7 @@ _STATUS = {
         "not_repository_root no_commits branch_exists worktree_limit worktree_not_ready "
         "worktree_busy worktree_in_use session_exists unsupported_filesystem "
         "git_common_unavailable no_archive branch_moved branch_in_use bot_copy_root "
-        "git_settings_changed baseline_changed",
+        "git_settings_changed baseline_changed too_many_sessions",
         413: "too_large",
         423: "vault_locked",
         429: "overloaded",
@@ -99,15 +109,20 @@ _MESSAGES = {
     "too_large": "What you sent is too large.",
     "vault_locked": "The folder is in use. Wait a moment, then try again.",
     "overloaded": "Busy right now. Wait a moment, then try again.",
+    "too_many_sessions": "Too many sessions are running. Close one, then try again.",
     "unavailable": "Couldn't complete the operation. Try again.",
 }
 
 
-def _refusal(code: str) -> Response:
+def _refusal(code: str, workspace_id: str | None = None) -> Response:
+    """`workspace_id` names the refused folder of a task across folders."""
     code = _RENAMED.get(code, code)
     if code not in _STATUS:
         code = "unavailable"
-    return json_response({"error": {"code": code, "message": _MESSAGES[code]}}, _STATUS[code])
+    error = {"code": code, "message": _MESSAGES[code]}
+    if workspace_id is not None:
+        error["workspace_id"] = workspace_id
+    return json_response({"error": error}, _STATUS[code])
 
 
 def _uuid(value: object) -> bool:
@@ -138,7 +153,39 @@ def _fingerprint(value: object) -> bool:
     return isinstance(value, str) and _HASH.fullmatch(value) is not None
 
 
+_FOLDER_BODY = {
+    "workspace_id": _uuid,
+    "policy_revision": _revision,
+    "root_physical_id": _physical_id,
+}
+
+
+def _task_folders(value: object) -> bool:
+    """2 to 8 distinct folders, each with exactly the admission a worktree create pins."""
+    return (
+        isinstance(value, list)
+        and MIN_TASK_FOLDERS <= len(value) <= MAX_TASK_FOLDERS
+        and all(
+            isinstance(folder, dict)
+            and folder.keys() == _FOLDER_BODY.keys()
+            and all(valid(folder[key]) for key, valid in _FOLDER_BODY.items())
+            for folder in value
+        )
+        and len({folder["workspace_id"] for folder in value}) == len(value)
+    )
+
+
+def _projected(root: SessionRoot) -> dict[str, Any]:
+    """A root on the wire: the additional lists only when it has them."""
+    return {
+        key: value
+        for key, value in asdict(root).items()
+        if key not in {"additional_workspace_ids", "additional_worktree_ids"} or value
+    }
+
+
 _ROOT_BODY = {"session_id": _uuid, "workspace_id": _uuid, "worktree_id": _uuid_or_null}
+_TASK_BODY = {"session_id": _uuid, "branch": _branch, "folders": _task_folders}
 _CREATE_BODY = {"policy_revision": _revision, "root_physical_id": _physical_id, "branch": _branch}
 _REMOVE_BODY = {"policy_revision": _revision, "root_physical_id": _physical_id}
 _CONFIRM_BODY = {**_REMOVE_BODY, "expected_fingerprint": _fingerprint}
@@ -148,7 +195,8 @@ async def _body(
     request: Request, shape: dict[str, Callable[[Any], bool]], *, limit: int = MAX_BODY_BYTES
 ) -> dict[str, Any]:
     """The request's one JSON object, at most `limit` bytes, with the required keys of `shape`.
-    Only root requests may also carry a valid additional-workspace list."""
+    Only root requests may also carry a valid additional-workspace list, and a root request
+    naming `folders` is a task across folders, with `_TASK_BODY`'s keys instead."""
     if request.headers.get("content-type", "").split(";", 1)[
         0
     ].strip().lower() != "application/json" or any(
@@ -170,6 +218,8 @@ async def _body(
         value = json.loads(encoded.decode("utf-8"), object_pairs_hook=unique_object)
     except ValueError, RecursionError:
         raise CodeError("invalid_body") from None
+    if shape is _ROOT_BODY and isinstance(value, dict) and "folders" in value:
+        shape = _TASK_BODY
     if (
         not isinstance(value, dict)
         or (value.keys() - {"additional_workspace_ids"} if shape is _ROOT_BODY else value.keys())
@@ -200,36 +250,39 @@ def root_routes(
     workers: set[asyncio.Task[Any]],
     describe: Callable[[Sequence[str]], Mapping[str, Mapping[str, object]]] | None = None,
     git_settings: GitSettings | None = None,
+    can_start: Callable[[], bool] = lambda: True,
 ) -> list[Route]:
-    """`git_settings`, when given, adds the folder's Git-settings baseline read and confirm."""
+    """`git_settings`, when given, adds the folder's Git-settings baseline read and confirm.
+    `can_start`, asked on the loop, says whether the live-session limit admits one more session
+    now, so a task across folders refuses before it makes any worktree."""
     capacity = anyio.CapacityLimiter(MAX_ROOT_REQUESTS)
 
     async def list_roots(_: Request) -> Response:
         found, truncated = await run_sync(roots.list, MAX_ROOT_ROWS)
-        projected = [
-            {
-                key: value
-                for key, value in asdict(root).items()
-                if key != "additional_workspace_ids" or value
-            }
-            for root in found
-        ]
-        return json_response({"roots": projected, "truncated": truncated})
+        return json_response(
+            {"roots": [_projected(root) for root in found], "truncated": truncated}
+        )
 
     async def record_root(request: Request) -> Response:
         body = await _body(request, _ROOT_BODY)
+        if "folders" in body:
+            return await start_task_root(body)
         args = (body["session_id"], body["workspace_id"], body["worktree_id"])
         additional = body.get("additional_workspace_ids", [])
         if additional:
             root, created = await roots.prepare(*args, tuple(additional))
         else:
             root, created = await roots.prepare(*args)
-        projected = {
-            key: value
-            for key, value in asdict(root).items()
-            if key != "additional_workspace_ids" or value
-        }
-        return json_response({"root": projected}, 201 if created else 200)
+        return json_response({"root": _projected(root)}, 201 if created else 200)
+
+    async def start_task_root(body: dict[str, Any]) -> Response:
+        folders = [TaskFolder(**folder) for folder in body["folders"]]
+        root, made = await start_task(
+            roots, worktrees, body["session_id"], body["branch"], folders, can_start=can_start
+        )
+        return json_response(
+            {"root": _projected(root), "worktrees": [asdict(worktree) for worktree in made]}, 201
+        )
 
     def project_worktrees() -> dict[str, Any]:
         found, truncated = worktrees.list(MAX_WORKTREE_ROWS)
@@ -340,6 +393,8 @@ def root_routes(
             worker.add_done_callback(done)
             try:
                 return await asyncio.shield(worker)
+            except FolderError as error:
+                return _refusal(error.code, error.workspace_id)
             except (RootError, WorktreeError, CodeError, MutationError) as error:
                 return _refusal(error.code)
             except StateError:

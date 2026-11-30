@@ -27,7 +27,10 @@ import { catalog as errorsData } from "./errors.data";
 import { catalog as errorsDiagnostics } from "./errors.diagnostics";
 import { catalog as errorsSettings } from "./errors.settings";
 import { catalog as errorsWorkspaces } from "./errors.workspaces";
+import { catalog as folderGroups } from "./folderGroups";
+import { catalog as glance } from "./glance";
 import { catalog as handsFree } from "./handsFree";
+import { catalog as issues } from "./issues";
 import { catalog as kanban } from "./kanban";
 import { catalog as mcp } from "./mcp";
 import { catalog as modelConnections } from "./modelConnections";
@@ -62,6 +65,7 @@ export const en = {
   ...appearance.en,
   ...workspaces.en,
   ...worktrees.en,
+  ...folderGroups.en,
   ...data.en,
   ...decisions.en,
   ...routines.en,
@@ -74,6 +78,8 @@ export const en = {
   ...vault.en,
   ...profiles.en,
   ...terminals.en,
+  ...issues.en,
+  ...glance.en,
 };
 
 /** Every catalog key, merged from every module. */
@@ -100,6 +106,7 @@ export const modules = {
   appearance,
   workspaces,
   worktrees,
+  folderGroups,
   data,
   decisions,
   routines,
@@ -112,4 +119,6 @@ export const modules = {
   vault,
   profiles,
   terminals,
+  issues,
+  glance,
 };

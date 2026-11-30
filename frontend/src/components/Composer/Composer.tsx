@@ -311,6 +311,7 @@ export function Composer({
       textareaRef.current?.setSelectionRange(caret, caret);
     },
     endOnFinal: Boolean(handsFree?.active),
+    onTranscribing: (on) => handsFree?.transcribing?.(on),
   });
   const dictating = ["starting", "recording", "finalizing"].includes(dictation.phase);
   // biome-ignore lint/correctness/useExhaustiveDependencies: controls are stable for this mount.

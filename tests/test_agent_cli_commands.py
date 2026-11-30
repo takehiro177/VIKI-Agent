@@ -940,3 +940,71 @@ def test_dictation_install_invalid_input_exits_1_with_its_fix() -> None:
     code, _out, err = _run(["dictation", "install", "nope"], send)
     assert code == 1
     assert "fix: Use small-q8_0, or large-v3-turbo-q8_0 for Japanese.\n" in err
+
+
+# --- issues: list/view op paths, the active-workspace default, and their fixes -----------------
+
+FOLDER = "22222222-2222-4222-8222-222222222222"
+
+
+def test_issues_list_names_the_folder_and_prints_the_reply() -> None:
+    calls: list[Any] = []
+    reply = {"issues": [{"number": 7, "title": "Crash"}]}
+
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        calls.append((method, path, body))
+        return 200, reply
+
+    code, out, _err = _run(["issues", "list", "--workspace", FOLDER, "--json"], send)
+    assert (code, json.loads(out)) == (0, reply)
+    assert calls == [("GET", f"/api/agent/{SAMPLE_GRANT}/issues/{FOLDER}", None)]
+
+
+def test_issues_view_names_the_number_and_defaults_to_the_active_workspace() -> None:
+    calls: list[Any] = []
+
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        calls.append((method, path, body))
+        if path.endswith("/status"):
+            return 200, {"workspaces": [{"workspace_id": FOLDER, "active": True}]}
+        return 200, {"issue": {"number": 12}}
+
+    code, out, _err = _run(["issues", "view", "12", "--json"], send)
+    assert (code, json.loads(out)) == (0, {"issue": {"number": 12}})
+    assert [path for _method, path, _body in calls] == [
+        f"/api/agent/{SAMPLE_GRANT}/status",
+        f"/api/agent/{SAMPLE_GRANT}/issues/{FOLDER}/12",
+    ]
+
+
+def test_issues_view_refuses_a_number_below_one_without_sending() -> None:
+    calls: list[Any] = []
+    code, out, _err = _run(
+        ["issues", "view", "0", "--workspace", FOLDER, "--json"], _unused_send(calls)
+    )
+    assert code == agent_cli.EXIT_REFUSED and calls == []
+    assert json.loads(out)["error"]["code"] == "invalid_number"
+    assert _run(["issues", "view", "seven", "--workspace", FOLDER])[0] == agent_cli.EXIT_USAGE
+
+
+def test_issues_refusals_carry_their_own_fixes() -> None:
+    for code_name, fix in (
+        (
+            "gh_missing",
+            "Ask the owner to install the GitHub CLI (gh) and sign in with gh auth login.",
+        ),
+        ("gh_signed_out", "Ask the owner to run gh auth login in a terminal."),
+        (
+            "unknown_workspace",
+            "Pass a code folder's ID from `viki-agent status --json` as --workspace.",
+        ),
+    ):
+
+        def send(
+            method: str, path: str, body: dict[str, Any] | None, code_name: str = code_name
+        ) -> tuple[int, dict[str, Any]]:
+            return 409, {"error": {"code": code_name, "message": "refused"}}
+
+        code, _out, err = _run(["issues", "list", "--workspace", FOLDER], send)
+        assert code == agent_cli.EXIT_REFUSED
+        assert f"fix: {fix}\n" in err

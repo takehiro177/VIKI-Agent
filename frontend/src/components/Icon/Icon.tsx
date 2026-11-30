@@ -28,6 +28,7 @@ export const ICONS = {
   bots: "M3 4h10v9H3z M8 1v3 M6 7v1 M10 7v1 M6 10h4 M1 7v3 M15 7v3",
   kanban: "M1 2h14v12H1z M6 2v12 M11 2v12 M3 5h1 M8 5h1 M13 5h0 M3 8h1 M8 8h1",
   threads: "M1 2h10v8H5l-3 3v-3H1z M11 5h4v8h-2v2l-3-2H7v-3",
+  glance: "M1 2h14v12H1z M1 5h14 M5.5 5v9 M10.5 5v9",
   people:
     "M5.5 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4 M10.5 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4 M1.5 13v-1a4 4 0 0 1 8 0v1z M9 9a3.5 3.5 0 0 1 5.5 2.8v1.2h-4",
   agents:

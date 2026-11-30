@@ -172,7 +172,7 @@ test("compact Skills uses one reader in the pinned summary and opens the actual 
           button.classList.contains("rail-nav-button") && !button.classList.contains("rail-new"),
       )
       .map((tab) => tab.textContent),
-  ).toEqual(["Chat", "Capabilities", "Agents"]);
+  ).toEqual(["Chat", "Capabilities", "Agents", "At a glance"]);
   const opener = screen.getByRole("button", { name: "Open Skills" });
   opener.focus();
   fireEvent.click(opener);

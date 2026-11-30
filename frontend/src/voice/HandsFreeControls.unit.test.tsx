@@ -52,6 +52,7 @@ function hf(
       | "interrupt"
       | "note"
       | "preparing"
+      | "transcribing"
       | "openSettings"
     >
   > = {},
@@ -196,6 +197,18 @@ test("the strip says Getting the voice ready and offers the interrupt", () => {
   expect(screen.getByRole("status").textContent).toContain("Getting the voice ready");
   fireEvent.click(container.querySelector(".hands-free-interrupt") as HTMLButtonElement);
   expect(interrupt).toHaveBeenCalledTimes(1);
+});
+
+test("listening after the speech ended says Transcribing, and only while listening", () => {
+  const { rerender } = render(
+    <HandsFreeStrip handsFree={hf({ ...OFF, phase: "listening" }, { transcribing: true })} />,
+  );
+  const label = () => screen.getByRole("status").firstElementChild?.textContent;
+  expect(label()).toBe("Transcribing");
+  rerender(<HandsFreeStrip handsFree={hf({ ...OFF, phase: "listening" })} />);
+  expect(label()).toBe("Listening");
+  rerender(<HandsFreeStrip handsFree={hf({ ...OFF, phase: "sending" }, { transcribing: true })} />);
+  expect(label()).toBe("Sending");
 });
 
 test("thinking without a voice being prepared keeps Thinking and no interrupt", () => {

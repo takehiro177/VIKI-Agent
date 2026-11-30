@@ -35,6 +35,9 @@ export const catalog = defineCatalog({
     "kanban.card.updated_yesterday": "Updated yesterday",
     "kanban.card.updated_days": "Updated {days} days ago",
     "kanban.card.stale": "Stopped moving",
+    "kanban.card.run_live": "{bot} is working on it",
+    "kanban.card.run_stopped": "{bot} stopped before finishing",
+    "kanban.card.run_checking": "{bot} is checking it",
     "kanban.card.needs_you": "Needs you",
     "kanban.card.done_of": "{done} of {total} done",
     "kanban.card.checker_pass": "Checker passed",
@@ -51,6 +54,8 @@ export const catalog = defineCatalog({
     "kanban.needs.title": "Needs you",
     "kanban.needs.title_count": "Needs you · {count}",
     "kanban.needs.summary": "{blocked} blocked and {review} to review, oldest first",
+    "kanban.needs.summary_stopped":
+      "{blocked} blocked, {review} to review and {stopped} stopped, oldest first",
     "kanban.needs.no_write":
       "This vault doesn't take saves from VIKI Agent, so answer in the card's note.",
     "kanban.needs.unread": "Kanban couldn't read this card's text. Open the card to answer.",
@@ -63,6 +68,7 @@ export const catalog = defineCatalog({
     "kanban.needs.reply_hint": "Your answer goes on the card word for word, and {bot} picks it up.",
     "kanban.needs.reply_hint_plain": "Your answer goes on the card word for word.",
     "kanban.needs.review_question": "Accept it and close the card?",
+    "kanban.needs.stopped_question": "{bot} stopped before finishing this card. What next?",
     "kanban.needs.approve": "Approve",
     "kanban.needs.send_back_open": "Send back…",
     "kanban.needs.send_back_label": "What to change",
@@ -71,6 +77,12 @@ export const catalog = defineCatalog({
       "Approve moves it to Done. Send back returns it to {bot} with your note.",
     "kanban.needs.review_hint_plain":
       "Approve moves it to Done. Send back returns it to To do with your note.",
+    "kanban.needs.resume": "Resume",
+    "kanban.needs.review_as_is": "Review as is",
+    "kanban.needs.cancel_card": "Cancel card",
+    "kanban.needs.check_capped": "Checker failed this card three times. Decide what happens next.",
+    "kanban.needs.check_missing": "Checker ended without a verdict. Check the card yourself.",
+    "kanban.needs.check_no_worker": "Checker failed this card, and no Bot works its seat.",
     "kanban.notice.saved": "Saved your answer on {title}.",
     "kanban.notice.undo": "Undo",
     "kanban.notice.changed":
@@ -86,10 +98,20 @@ export const catalog = defineCatalog({
     "kanban.notice.no_bot": "No Bot works owner/{seat}; the answer waits on the card.",
     "kanban.notice.no_owner": "This card names no owner; the answer waits on the card.",
     "kanban.notice.wake_failed": "Couldn't reach {bot}; the answer waits on the card.",
+    "kanban.notice.resumed": "{bot} picked up {title} again in a new task thread.",
+    "kanban.notice.resume_full":
+      "{bot} is full (Tasks at once per Bot); Resume again when one of its tasks ends.",
+    "kanban.notice.resume_failed": "Couldn't resume {title} with {bot}.",
     "kanban.wake.message":
       "Kanban: I answered one of your cards. Load /kanban, then continue the card whose newest Handoff line is mine.",
     "kanban.wake.thread":
       "Kanban: I answered one of your cards. Load /kanban, then continue the card named on the next line, a JSON string; its newest Handoff line is mine.\n{card}",
+    "kanban.wake.resume_thread":
+      "Kanban: your earlier run stopped before it finished a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line.\n{card}",
+    "kanban.wake.check_thread":
+      "Kanban: a card is ready for review. Check the card named on the next line, a JSON string, against its Done when list. Write your whole verdict under its ## Check in place of any earlier one, ending with one line Verdict: PASS or Verdict: FAIL, and change nothing else on the card.\n{card}",
+    "kanban.wake.fix_thread":
+      "Kanban: Checker failed a card you set to review. Load /kanban, then fix the card named on the next line, a JSON string, as its ## Check says, and set it to review again.\n{card}",
     "kanban.needs.message_mode":
       "This vault doesn't take saves from VIKI Agent, so Kanban sends your answer to the card's Bot and shows you the message first.",
     "kanban.needs.message_hint": "{bot} gets your answer in a message you see before it goes.",

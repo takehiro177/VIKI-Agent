@@ -500,7 +500,7 @@ function DownloadPatch({ path, diff }: { path: string; diff: string }) {
 }
 
 /** A diff, a new file's content or the reason there is neither. Server text stays text. */
-function ViewBody({ data }: { data: ReviewViewJson }) {
+export function ViewBody({ data }: { data: ReviewViewJson }) {
   if (data.diff !== null)
     return <DiffView diff={{ path: data.path, text: data.diff, reason: null }} />;
   if (data.content !== null) {

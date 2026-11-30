@@ -166,6 +166,33 @@ In the chat log:
 - **Tool activity:** amber. Tool errors include a red **Error** label.
 - **Links in replies:** blue and underlined.
 
+### At a glance
+
+**At a glance** in the left rail shows every chat with a Claude Code process in this app on one page:
+ordinary chats, Bots' chats, task threads and Bot-thread turns, and routine runs. Its badge counts
+the chats in **Needs you** and **Failed**, and shows nothing at zero. A closed chat leaves the
+view.
+
+Each chat sits in the first of five columns that fits:
+
+- **Needs you:** a permission, plan or question card is open.
+- **Working:** a reply is running.
+- **Failed:** the chat could not start, its process stopped with an error, or its last reply ended
+  in an error.
+- **Done:** the last reply finished since you last opened the chat in this window, or the chat is
+  marked unread. The chat on screen is never Done, and opening a Done chat moves it to Idle. The
+  window keeps when you last opened each chat in memory only, so a reload starts fresh.
+- **Idle:** everything else. A chat another program holds shows here as **Live elsewhere**, with
+  no actions.
+
+Within a column, a Bot's chats list under its name, then routine runs under their routine, then
+other chats under their folder. A card shows the chat's title, when it entered its column when the
+window knows, and one line worked out from what the window already holds, with nothing written by
+the agent for it: the waiting card, why the chat failed to start or stopped, the running tool and
+its target, **Thinking** or **Writing**, or else the last finished reply text (for a failed reply
+with none, its error), cut at 120 characters. **Open** goes to the chat and **Stop**
+stops its running reply (`frontend/src/state/glance.ts` `glanceOf`).
+
 ### Drafts, attachments and turn actions
 
 Paste or drop an image onto the message box to attach it. A draft's save status tells you whether
@@ -333,6 +360,9 @@ Dictation and voice status:
 - **While it turns your words into text:** the mic shows a spinner.
 - **While a voice is prepared after the reply ends:** the strip says **Getting the voice ready**.
   Pressing the microphone there listens again.
+- **Once you stop talking in hands-free, until your words are text:** the strip says
+  **Transcribing**, and nothing you say meanwhile is taken in. If what it heard turns out to be
+  only noise, it listens again.
 - **Whenever an answer is not read aloud, or the system voice reads it instead:** the strip says
   why in one line.
 - **When no system voice fits:** the strip explains how to add one for your operating system,
@@ -795,6 +825,90 @@ file on narrow windows, and beside it on desktop.
 - **Unsaved edits:** switching keeps them available. A tab with unsaved edits stays open until you
   Save or Revert.
 
+#### Several folders in one conversation
+
+**Folders for this conversation**, under the folder picker, names the primary folder, the one the
+chat starts in, and lists your other code folders. Tick up to 7 of them, 8 folders in all, then
+select **New session with selected folders**. A folder that is not trusted, not available or not
+registered cannot be ticked, and the row says why.
+
+The extra folders are not added to Claude Code's own list of folders. Instead each message you
+send carries a short block naming the primary folder's path and each extra folder's path, and
+Claude Code's own permissions decide access to them, so Claude may ask before it reads or changes
+an extra folder. Before each message VIKI Agent checks every folder again: one that is no longer
+trusted, was removed from VIKI Agent, or moved away from where it was registered stops the message
+with a note saying which of those happened, without its path.
+
+#### A task across folders
+
+A task across folders starts one conversation with a fresh worktree in each of 2 to 8 trusted code
+folders, all on one new branch name. VIKI Agent makes the worktrees one folder at a time, in the
+order given. The first folder's worktree is where the chat runs; each message names the other
+worktrees' paths in the same block as above, so Claude works in the worktrees, not in the folders
+themselves.
+
+To start one, select the folders as above (the folder picker's folder is the first), then, under
+**Task across folders**, type a **Task branch** (1 to 100 characters; a new name is
+filled in for you) and select **New task across folders**. The chat opens once every worktree is
+made. A refusal names the folder it came from and, when worktrees were already made and removed
+again, says to try again with a new branch name.
+
+- **Nothing half-made:** when one folder refuses, for example because the branch name is already
+  taken there, the worktrees already made for this task are removed again, no conversation is
+  recorded, and the refusal names that folder. The branch stays in each folder where a worktree
+  was made and removed, so try again with another branch name.
+- **Limits:** a task that would pass the limit of 32 worktrees, or that would start while the most
+  sessions allowed are running (**Sessions running at once** in **Settings › Chat**), is refused
+  before any worktree is made.
+- **Removing one of its worktrees:** a running task's worktrees cannot be removed or cleaned up.
+  Once one of them is removed or archived, the task's next message stops with a note that its
+  worktree is not available, pointing to **Restore** in the **Worktrees** tab, as for a chat in a
+  single worktree.
+
+**Saved folder groups**, below the folder list, keep a selection for later. Type a **Group name**
+(up to 40 characters) and select **Save selection as group** to save the current folders, the
+folder picker's folder first. On a saved group, **Use** fills the folder picker and the ticks with
+its folders, **Rename** changes its name and **Delete** removes the group, leaving the folders
+themselves alone. A folder removed from VIKI Agent since the group was saved shows as
+**Missing folder**, and a folder that is not trusted or not available says so; **Use** leaves
+those out, and **New task across folders** asks before it starts without them.
+
+In **Review**, while the selected chat is a task across folders, **One folder** and
+**This task** switch views. **This task** lists each folder of the task with its worktree's
+branch and changed files, read one folder after another; select a file to see its diff. Commit,
+integrate and push stay per folder: **Review this folder** opens that folder's own Review of its
+worktree.
+
+The groups are kept in the app settings document as `code.folder_groups`: a JSON
+array of at most 16 groups, each `{"id", "name", "workspace_ids"}` with a UUID, a name of 1 to 40
+characters and 2 to 8 code-folder ids, the first being the primary folder. A change applies at
+once. Settings exports leave the groups out unless they include identity settings, as for other
+settings tied to this computer.
+
+#### Issues
+
+The **Issues** tab lists up to 50 open GitHub issues of the folder, or of the worktree you pick
+in its **Checkout** list: each issue's number, title, labels, author and when it was last updated.
+VIKI Agent reads them when you open the tab, select **Refresh** or search. Type GitHub's own
+search words in the search box, such as `label:bug`, then press Enter or select **Search**; an
+empty search lists every open issue again.
+
+- **Open a chat:** reads that issue, then starts a new chat in the folder, or in the worktree the
+  tab shows, with the issue's number, title, link and text in the message box. The text is quoted
+  and marked as written by others on GitHub. Nothing is sent until you send it, so read it and
+  change it first. If the issue can't be read, no chat starts and the tab says why.
+- **What it needs:** the GitHub CLI (`gh`) installed and signed in (`gh auth login` in a
+  terminal). VIKI Agent runs your own `gh` to read the issues, and never signs it in or out.
+  Without `gh`, the tab offers **Get the GitHub CLI**, which opens its install page.
+- **Which repository:** the github.com repository the checked-out branch pushes to (its
+  configured remote, else `origin`). A folder on another host, with no remote, or with no branch
+  checked out (a detached HEAD) shows why there are no issues instead.
+- **Long issues:** an issue's text longer than 65,536 characters is cut, with a line saying so at
+  its end.
+
+A chat opened in the VIKI Agent window can read the same issues with its `viki-agent issues`
+command ([The viki-agent command in chats](security.md#the-viki-agent-command-in-chats)).
+
 ### Worktree cleanup
 
 VIKI cleans up the worktrees it made in the `viki-agent-worktrees` folder beside VIKI Agent's data folder. A sweep runs at launch, after recovery,
@@ -1222,7 +1336,8 @@ while all of these hold:
 - An app window is open.
 
 Once it's on, the card also holds **Pause for 1 hour**, **Pause until tomorrow** and
-**Focus for 1 hour**. Pause stops checks and starts. Focus holds nudges and alerts.
+**Focus for 1 hour**. Pause stops checks and starts, though not Kanban's automatic Checker
+([A team using Kanban](bots.md#a-team-using-kanban)). Focus holds nudges and alerts.
 **How VIKI works** under the card explains the page in steps, and each step opens its settings.
 
 More settings:

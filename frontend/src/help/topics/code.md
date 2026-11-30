@@ -23,6 +23,15 @@ Select **Open workbench** for the full Code view.
 There, select **Edit** to change a file in a trusted, ordinary folder.
 Select **Save** or **Revert**. An unsaved edit stays in the window even if you browse to another file.
 A save that didn't finish shows under **Stopped saves**.
+Under **Folders for this conversation**, tick up to 7 more folders, then select **New session with selected folders**.
+**Saved folder groups** keeps a selection: **Save selection as group**, then **Use**, **Rename** or **Delete** a saved group. A folder removed since shows as **Missing folder**.
+**New task across folders** makes a new worktree in each selected folder, 2 to 8, all on one **Task branch**, and starts the chat in the first folder's worktree. If a folder refuses after some worktrees were made, those are removed again; try again with a new branch name.
+In **Review**, **This task** lists every folder of a task chat with its worktree's changes; commit, integrate and push in each folder's own Review with **Review this folder**.
+
+## Issues
+The workbench's **Issues** tab lists a trusted folder's open GitHub issues, or a worktree's from its **Checkout** list, read through your own GitHub CLI (`gh`). Search with GitHub's search words, such as `label:bug`, and press Enter.
+**Open a chat** starts a new chat in that checkout with the issue's title, link and text in the message box, quoted as text from GitHub. Nothing is sent until you send it.
+If `gh` isn't installed, select **Get the GitHub CLI**; if it isn't signed in, run `gh auth login` in a terminal, then select **Refresh**.
 
 ## Good to know
 Checks and previews are not sandboxes, and VIKI Agent does not require them to pass before you ship.

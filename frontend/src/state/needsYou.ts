@@ -1,7 +1,7 @@
 /**
- * The right rail's "Needs you" merge: native permission/question cards and vault proposal rows
- * the user must still act on, deduplicated into one ordered list. Pure and
- * React-free, like `collectDecisions` and `groupRuns` it draws from.
+ * The right rail's "Needs you" merge: native permission/question cards, paused Bot-thread rows
+ * and vault proposal rows the user must still act on, deduplicated into one ordered list. Pure
+ * and React-free, like `collectDecisions` and `groupRuns` it draws from.
  *
  * Rules:
  * - Natives come from `collectDecisions`, in its order. A permission card naming an agent joins
@@ -11,13 +11,19 @@
  *   run id rather than only by the agent-name fallback. Without such a match — including when the
  *   card names no agent, or is a question — agent falls back to the card's own `data.agent` (or
  *   null) and blockId stays null.
+ * - Thread rows are the `threads` input's own threads of this window's active `workspaceId`,
+ *   paused and noted `waiting`, `noResult` or `checkerFailed` — every other note (`noProgress`,
+ *   `checkerRequired`, `limit`, `finished`, `sourceError`, …) and every non-paused phase are left
+ *   out. `bot` is the name of the member `noteBot` names, read from the thread's own `members`;
+ *   null when `noteBot` is unset or names no current member.
  * - Proposal rows are the proposals with `attention`, in route order, minus a vault, skill,
  *   question or change proposal whose `origin.workspace_id` is not this window's active
  *   `workspaceId` — another vault's proposal still exists, but this window cannot act on it, so
  *   it neither counts nor shows here (it still lists, disabled, in Approvals).
- * - Order: natives, then proposals.
+ * - Order: natives, then threads, then proposals.
  */
 
+import type { TeamThread } from "./botThreads";
 import { collectDecisions, type NativeDecision } from "./decisions";
 import type { ChangeProposalItem, QuestionProposalItem, VaultProposalItem } from "./decisionsApi";
 import { groupRuns, type RunRequests } from "./runGroups";
@@ -38,6 +44,14 @@ export type NeedRow =
       agent: string | null;
       blockId: string | null;
     }
+  | {
+      kind: "thread";
+      key: string;
+      threadId: string;
+      title: string;
+      bot: string | null;
+      note: "bots.thread.waiting" | "bots.thread.noResult" | "bots.thread.checkerFailed";
+    }
   | { kind: "proposal"; key: string; item: ProposalNeed };
 
 export interface NeedsYou {
@@ -49,10 +63,12 @@ export function needsYou(input: {
   sessions: Readonly<Record<string, SessionView>>;
   workspaceId: string | null;
   proposals: readonly ProposalNeed[] | null /* null: unread */;
+  threads?: readonly TeamThread[];
   requests?: RunRequests;
 }): NeedsYou {
   const rows: NeedRow[] = [];
   const proposals: readonly ProposalNeed[] = input.proposals ?? [];
+  const threads: readonly TeamThread[] = input.threads ?? [];
 
   const groups = groupRuns(input.sessions, new Set(), input.requests);
   for (const item of collectDecisions(input.sessions, input.workspaceId)) {
@@ -73,6 +89,28 @@ export function needsYou(input: {
       }
     }
     rows.push({ kind: "native", key: `native:${item.id}`, item, agent, blockId });
+  }
+
+  for (const thread of threads) {
+    if (thread.workspaceId !== input.workspaceId) continue;
+    if (thread.phase !== "paused") continue;
+    if (
+      thread.note !== "bots.thread.waiting" &&
+      thread.note !== "bots.thread.noResult" &&
+      thread.note !== "bots.thread.checkerFailed"
+    )
+      continue;
+    const bot = thread.noteBot
+      ? (thread.members.find((member) => member.key === thread.noteBot)?.name ?? null)
+      : null;
+    rows.push({
+      kind: "thread",
+      key: `thread:${thread.id}`,
+      threadId: thread.id,
+      title: thread.title,
+      bot,
+      note: thread.note,
+    });
   }
 
   for (const item of proposals) {

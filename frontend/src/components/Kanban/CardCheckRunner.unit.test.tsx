@@ -1,0 +1,560 @@
+// @ts-expect-error no @types/node in this browser-focused tsconfig; Node itself is present
+// under Vitest, which runs tests through Node, not a bundled browser.
+import { createHash } from "node:crypto";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BotCardRun, BotRow, BotsApi } from "../../clients/messaging/botsApi";
+import type { VaultApi, VaultMetadataItem } from "../../state/vaultApi";
+import { TEAM } from "../Bots/team";
+import {
+  CardCheckRunner,
+  type CardCheckRunnerProps,
+  CHECK_RETRY_MS,
+  type CheckLaunchResult,
+} from "./CardCheckRunner";
+
+// The real `crypto.subtle.digest` settles on its own native thread, outside vitest's fake timers
+// (the WebCrypto timer lesson); stub it with `node:crypto`'s hash, still a real SHA-256, resolved
+// as a plain microtask.
+beforeEach(() => {
+  vi.spyOn(crypto.subtle, "digest").mockImplementation(
+    async (_algorithm, data) =>
+      Uint8Array.from(
+        createHash("sha256")
+          .update(ArrayBuffer.isView(data) ? data : new Uint8Array(data))
+          .digest(),
+      ).buffer,
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+const WORKSPACE = "w1";
+const REF = "kanban/check-me.md";
+const OTHER_REF = "kanban/second.md";
+const MODIFIED_S = Math.floor(Date.parse("2026-11-20T10:00:00.000Z") / 1000);
+const LINE = "- 2026-11-20 · engineer · review · this card · ready for review · none";
+const OTHER_LINE = "- 2026-11-20 · engineer · review · this card · second one ready · none";
+const keyOf = (line: string): string =>
+  createHash("sha256").update(new TextEncoder().encode(line)).digest("hex");
+
+type Launch = CardCheckRunnerProps["launch"];
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve(value: T): void;
+}
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((ok) => {
+    resolve = ok;
+  });
+  return { promise, resolve };
+}
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  });
+}
+
+/** Under fake timers (setTimeout only): moves the clock, then lets what it started settle. */
+async function advance(ms: number): Promise<void> {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+  await flush();
+}
+
+/** A card file: front matter, then `## Check` (only with a verdict), then `## Handoff` (only with
+ * a line). */
+function cardSource(handoff: string | null, verdict: "PASS" | "FAIL" | null = null): string {
+  return (
+    "---\ntype: card\nstatus: review\nmodified: 2026-11-20\n---\n\n" +
+    "## Summary\nWhat: Ship the thing.\n\n" +
+    (verdict === null ? "" : `## Check\nFindings.\nVerdict: ${verdict}\n\n`) +
+    (handoff === null ? "" : `## Handoff\n${handoff}\n`)
+  );
+}
+
+function metadataItem(ref: string): VaultMetadataItem {
+  return {
+    ref,
+    state: "ready",
+    reason: null,
+    read_bytes: 1,
+    display_metadata: {
+      state: "ready",
+      frontmatter_state: "ready",
+      heading_state: "absent",
+      display_title: null,
+      title_source: null,
+      tags: ["owner/engineer"],
+      type: "card",
+      status: "review",
+    },
+  };
+}
+
+/** The vault listing of `refs`, each at `MODIFIED_S`. */
+function listingOf(refs: readonly string[], over: { partial?: boolean; omitted?: number } = {}) {
+  return {
+    entries: refs.map((ref) => ({ ref, modified: MODIFIED_S })),
+    partial: over.partial ?? false,
+    partial_reasons: over.partial ? ["deadline"] : [],
+    omitted: over.omitted ?? 0,
+  };
+}
+
+/** A vault whose kanban/ holds review cards, each listed at `MODIFIED_S`. */
+function vault(
+  cards: { ref: string; source: string }[],
+  over: { partial?: boolean; omitted?: number; note?: VaultApi["note"] } = {},
+) {
+  return {
+    entries: vi.fn(async () =>
+      listingOf(
+        cards.map(({ ref }) => ref),
+        over,
+      ),
+    ),
+    metadata: vi.fn(async (_id: string, refs: readonly string[]) => ({
+      items: refs.map(metadataItem),
+      partial: false,
+      partial_reasons: [],
+      read_bytes: refs.length,
+      omitted: 0,
+    })),
+    note:
+      over.note ??
+      vi.fn(async (_id: string, ref: string) => ({
+        note: {
+          source: cards.find((card) => card.ref === ref)?.source ?? "",
+          sha256: "a".repeat(64),
+        },
+      })),
+  };
+}
+
+const seatProfileId = (seat: string): string => TEAM.find((s) => s.seat === seat)?.profileId ?? "";
+function botRow(name: string, profileId: string, cardRuns: BotCardRun[] = []): BotRow {
+  return {
+    bot_id: `bot-${name}`,
+    profile_id: profileId,
+    workspace_id: WORKSPACE,
+    profile: {
+      revision: 1,
+      archived: false,
+      identity: { name, purpose: "", avatar_asset_id: null, accent: "blue", shape: "circle" },
+    },
+    card_runs: cardRuns,
+  } as BotRow;
+}
+const CHECKER = botRow("Checker", seatProfileId("checker"));
+const ENGINEER = botRow("Engineer", seatProfileId("engineer"));
+
+const scheduler = { state: "running", attended: true, paused: false } as const;
+function botsOf(bots: BotRow[]): Pick<BotsApi, "list"> {
+  return { list: vi.fn(async () => ({ bots, scheduler })) };
+}
+
+function props(
+  over: Partial<CardCheckRunnerProps> & Pick<CardCheckRunnerProps, "api" | "botsApi" | "launch">,
+): CardCheckRunnerProps {
+  return { workspaceId: WORKSPACE, changes: 0, online: true, ...over };
+}
+
+describe("CardCheckRunner", () => {
+  it("one review starts one claimed Checker thread, a second read starts none", async () => {
+    const api = vault([{ ref: REF, source: cardSource(LINE) }]);
+    const botsApi = botsOf([CHECKER, ENGINEER]);
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const view = render(<CardCheckRunner {...props({ api, botsApi, launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch).toHaveBeenCalledWith(
+      { kind: "check", ref: REF, reviewKey: keyOf(LINE), bot: CHECKER },
+      expect.any(AbortSignal),
+    );
+    expect(view.container.innerHTML).toBe("");
+
+    view.rerender(<CardCheckRunner {...props({ api, botsApi, launch, changes: 1 })} />);
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(botsApi.list).toHaveBeenCalledTimes(2));
+    await flush();
+    expect(launch).toHaveBeenCalledTimes(1);
+    // The review key is cached by line: two reads of the same line hash it once.
+    expect(crypto.subtle.digest).toHaveBeenCalledTimes(1);
+  });
+
+  it("a busy answer is tried again on the next read, not at once on the same one", async () => {
+    const api = vault([{ ref: REF, source: cardSource(LINE) }]);
+    const botsApi = botsOf([CHECKER, ENGINEER]);
+    const launch = vi.fn<Launch>().mockResolvedValueOnce("busy").mockResolvedValue("started");
+    const view = render(<CardCheckRunner {...props({ api, botsApi, launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(launch).toHaveBeenCalledTimes(1);
+
+    view.rerender(<CardCheckRunner {...props({ api, botsApi, launch, changes: 1 })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(2));
+    expect(launch.mock.calls[1]?.[0]).toEqual({
+      kind: "check",
+      ref: REF,
+      reviewKey: keyOf(LINE),
+      bot: CHECKER,
+    });
+
+    view.rerender(<CardCheckRunner {...props({ api, botsApi, launch, changes: 2 })} />);
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(3));
+    await flush();
+    expect(launch).toHaveBeenCalledTimes(2);
+  });
+
+  it("a refused claim is not asked again in this window, even after a remount", async () => {
+    const api = vault([{ ref: REF, source: cardSource(LINE) }]);
+    const botsApi = botsOf([CHECKER, ENGINEER]);
+    const launch = vi.fn<Launch>().mockResolvedValue("refused");
+    const view = render(<CardCheckRunner {...props({ api, botsApi, launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    view.rerender(<CardCheckRunner {...props({ api, botsApi, launch, changes: 1 })} />);
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(2));
+    await flush();
+    expect(launch).toHaveBeenCalledTimes(1);
+
+    view.unmount();
+    render(<CardCheckRunner {...props({ api, botsApi, launch })} />);
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(3));
+    await flush();
+    expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts no second launch while one is in flight, then the next card's", async () => {
+    const api = vault([
+      { ref: REF, source: cardSource(LINE) },
+      { ref: OTHER_REF, source: cardSource(OTHER_LINE) },
+    ]);
+    const botsApi = botsOf([CHECKER, ENGINEER]);
+    const first = deferred<CheckLaunchResult>();
+    const launch = vi.fn<Launch>().mockReturnValueOnce(first.promise).mockResolvedValue("started");
+    const view = render(<CardCheckRunner {...props({ api, botsApi, launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    view.rerender(<CardCheckRunner {...props({ api, botsApi, launch, changes: 1 })} />);
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(4));
+    await flush();
+    expect(launch).toHaveBeenCalledTimes(1);
+
+    await act(async () => first.resolve("started"));
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(2));
+    expect(launch.mock.calls.map(([action]) => action.ref)).toEqual([REF, OTHER_REF]);
+  });
+
+  it("starts nothing while no Bot holds the Checker seat, a send-back included", async () => {
+    // A former Checker renamed off its seat still carries the check that FAILed this key.
+    const formerChecker = botRow("QA", "00000000-0000-4000-8000-0000000000aa", [
+      {
+        ref: REF,
+        kind: "check",
+        review_key: keyOf(LINE),
+        fixes: 0,
+        state: "ended",
+        started_at: "2026-11-20T09:00:00.000Z",
+        ended_at: "2026-11-20T09:05:00.000Z",
+      },
+    ]);
+    const api = vault([{ ref: REF, source: cardSource(LINE, "FAIL") }]);
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const unseated = botsOf([formerChecker, ENGINEER]);
+    const view = render(<CardCheckRunner {...props({ api, botsApi: unseated, launch })} />);
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(unseated.list).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(launch).not.toHaveBeenCalled();
+    view.unmount();
+
+    // The same read with a Bot in the seat sends the card back to its worker.
+    render(
+      <CardCheckRunner
+        {...props({ api, botsApi: botsOf([CHECKER, formerChecker, ENGINEER]), launch })}
+      />,
+    );
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch.mock.calls[0]?.[0]).toEqual({
+      kind: "fix",
+      ref: REF,
+      reviewKey: keyOf(LINE),
+      bot: ENGINEER,
+    });
+  });
+
+  it("starts nothing offline, then the check once the window is back online", async () => {
+    const api = vault([{ ref: REF, source: cardSource(LINE) }]);
+    const botsApi = botsOf([CHECKER, ENGINEER]);
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const view = render(<CardCheckRunner {...props({ api, botsApi, launch, online: false })} />);
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(launch).not.toHaveBeenCalled();
+
+    view.rerender(<CardCheckRunner {...props({ api, botsApi, launch, online: true })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+  });
+
+  it("a review card with no Handoff line starts nothing", async () => {
+    const api = vault([
+      {
+        ref: REF,
+        source: "---\ntype: card\nstatus: review\ntags: [owner/research]\n---\n\n# Live card\n",
+      },
+    ]);
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    render(<CardCheckRunner {...props({ api, botsApi: botsOf([CHECKER, ENGINEER]), launch })} />);
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(launch).not.toHaveBeenCalled();
+    expect(crypto.subtle.digest).not.toHaveBeenCalled();
+  });
+
+  it("unmounting aborts the in-flight launch and starts nothing more", async () => {
+    const api = vault([
+      { ref: REF, source: cardSource(LINE) },
+      { ref: OTHER_REF, source: cardSource(OTHER_LINE) },
+    ]);
+    const first = deferred<CheckLaunchResult>();
+    const launch = vi.fn<Launch>().mockReturnValueOnce(first.promise).mockResolvedValue("started");
+    const view = render(
+      <CardCheckRunner {...props({ api, botsApi: botsOf([CHECKER, ENGINEER]), launch })} />,
+    );
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    const signal = launch.mock.calls[0]?.[1];
+    expect(signal?.aborted).toBe(false);
+
+    view.unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => first.resolve("started"));
+    await flush();
+    expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts nothing while the read is still reading its bodies", async () => {
+    // The first read finds no Checker; the second seats one but never finishes its body reads,
+    // so only the first read's held body is on hand.
+    const note = vi
+      .fn<VaultApi["note"]>()
+      .mockResolvedValueOnce({ note: { source: cardSource(LINE), sha256: "a".repeat(64) } })
+      .mockImplementation(() => new Promise<never>(() => {}));
+    const api = vault([{ ref: REF, source: cardSource(LINE) }], { note });
+    const list = vi
+      .fn<BotsApi["list"]>()
+      .mockResolvedValueOnce({ bots: [ENGINEER], scheduler })
+      .mockResolvedValue({ bots: [CHECKER, ENGINEER], scheduler });
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const view = render(<CardCheckRunner {...props({ api, botsApi: { list }, launch })} />);
+    await waitFor(() => expect(note).toHaveBeenCalledTimes(1));
+    await flush();
+    view.rerender(<CardCheckRunner {...props({ api, botsApi: { list }, launch, changes: 1 })} />);
+    await waitFor(() => expect(note).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    await flush();
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("a partial listing starts nothing", async () => {
+    const api = vault([{ ref: REF, source: cardSource(LINE) }], { partial: true });
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    render(<CardCheckRunner {...props({ api, botsApi: botsOf([CHECKER, ENGINEER]), launch })} />);
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("a listing with omitted cards starts nothing", async () => {
+    const api = vault([{ ref: REF, source: cardSource(LINE) }], { omitted: 1 });
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    render(<CardCheckRunner {...props({ api, botsApi: botsOf([CHECKER, ENGINEER]), launch })} />);
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("a stale read starts nothing until a clean read lands", async () => {
+    // Fake timers keep the read loop's own retry from starting a pass between the steps.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const listing = listingOf([REF]);
+    const entries = vi
+      .fn<VaultApi["entries"]>()
+      .mockResolvedValueOnce(listing)
+      .mockRejectedValueOnce(new Error("unavailable"))
+      .mockRejectedValueOnce(new Error("unavailable"))
+      .mockResolvedValue(listing);
+    const api = { ...vault([{ ref: REF, source: cardSource(LINE) }]), entries };
+    // No Checker until the read that fails a second time in a row, and so turns stale.
+    const list = vi
+      .fn<BotsApi["list"]>()
+      .mockResolvedValueOnce({ bots: [ENGINEER], scheduler })
+      .mockResolvedValueOnce({ bots: [ENGINEER], scheduler })
+      .mockResolvedValue({ bots: [CHECKER, ENGINEER], scheduler });
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const runner = (changes: number) => (
+      <CardCheckRunner {...props({ api, botsApi: { list }, launch, changes })} />
+    );
+    const view = render(runner(0));
+    await flush();
+    view.rerender(runner(1));
+    await flush();
+    view.rerender(runner(2));
+    await flush();
+    expect(entries).toHaveBeenCalledTimes(3);
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(launch).not.toHaveBeenCalled();
+
+    view.rerender(runner(3));
+    await flush();
+    expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("a busy answer is tried again after CHECK_RETRY_MS while the same read stays fresh", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const api = vault([{ ref: REF, source: cardSource(LINE) }]);
+    const launch = vi.fn<Launch>().mockResolvedValueOnce("busy").mockResolvedValue("started");
+    render(<CardCheckRunner {...props({ api, botsApi: botsOf([CHECKER, ENGINEER]), launch })} />);
+    await flush();
+    expect(launch).toHaveBeenCalledTimes(1);
+
+    await advance(CHECK_RETRY_MS - 1);
+    expect(launch).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(launch.mock.calls[1]?.[0]).toEqual({
+      kind: "check",
+      ref: REF,
+      reviewKey: keyOf(LINE),
+      bot: CHECKER,
+    });
+    await advance(CHECK_RETRY_MS);
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(api.entries).toHaveBeenCalledTimes(1);
+  });
+
+  it("a newer read tries a busy action at once and drops the older read's retry", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const api = vault([{ ref: REF, source: cardSource(LINE) }]);
+    const botsApi = botsOf([CHECKER, ENGINEER]);
+    const launch = vi
+      .fn<Launch>()
+      .mockResolvedValueOnce("busy")
+      .mockResolvedValueOnce("busy")
+      .mockResolvedValue("started");
+    const view = render(<CardCheckRunner {...props({ api, botsApi, launch })} />);
+    await flush();
+    expect(launch).toHaveBeenCalledTimes(1);
+
+    await advance(10_000);
+    view.rerender(<CardCheckRunner {...props({ api, botsApi, launch, changes: 1 })} />);
+    await flush();
+    expect(launch).toHaveBeenCalledTimes(2);
+    // The first read's retry would have come now; only the newer read's, 10 s later, is left.
+    await advance(CHECK_RETRY_MS - 10_000);
+    expect(launch).toHaveBeenCalledTimes(2);
+    await advance(10_000);
+    expect(launch).toHaveBeenCalledTimes(3);
+  });
+
+  // A-12, A-13: the key hashes a card's qualifying Handoff lines (not the Checker's own seat, and
+  // not a non-entry bullet), so a re-review whose new line repeats the last one still gets a key
+  // of its own, and the Checker's verdict under ## Check, or a stray Checker line in Handoff,
+  // leaves the key alone.
+  const REREVIEW = `${LINE}\n${LINE}`;
+  const firstRound = (fixes: number): BotRow[] => [
+    botRow("Checker", seatProfileId("checker"), [
+      {
+        ref: REF,
+        kind: "check",
+        review_key: keyOf(LINE),
+        fixes,
+        state: "ended",
+        started_at: "2026-11-20T08:00:00.000Z",
+        ended_at: "2026-11-20T08:05:00.000Z",
+      },
+    ]),
+    botRow("Engineer", seatProfileId("engineer"), [
+      {
+        ref: REF,
+        kind: "fix",
+        review_key: keyOf(LINE),
+        fixes,
+        state: "ended",
+        started_at: "2026-11-20T08:10:00.000Z",
+        ended_at: "2026-11-20T09:00:00.000Z",
+      },
+    ]),
+  ];
+
+  it("a re-review that repeats the newest Handoff line gets a new key and is checked", async () => {
+    const bots = firstRound(1);
+    const api = vault([{ ref: REF, source: cardSource(REREVIEW) }]);
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    render(<CardCheckRunner {...props({ api, botsApi: botsOf(bots), launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(keyOf(REREVIEW)).not.toBe(keyOf(LINE));
+    expect(launch.mock.calls[0]?.[0]).toEqual({
+      kind: "check",
+      ref: REF,
+      reviewKey: keyOf(REREVIEW),
+      bot: bots[0],
+    });
+  });
+
+  it("the re-review's FAIL under ## Check keeps its key, so it goes back, not to a new check", async () => {
+    const [checker, engineer] = firstRound(1);
+    const recheck: BotCardRun = {
+      ref: REF,
+      kind: "check",
+      review_key: keyOf(REREVIEW),
+      fixes: 1,
+      state: "ended",
+      started_at: "2026-11-20T09:30:00.000Z",
+      ended_at: "2026-11-20T09:35:00.000Z",
+    };
+    const bots = [{ ...checker, card_runs: [recheck] } as BotRow, engineer as BotRow];
+    const api = vault([{ ref: REF, source: cardSource(REREVIEW, "FAIL") }]);
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    render(<CardCheckRunner {...props({ api, botsApi: botsOf(bots), launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch.mock.calls[0]?.[0]).toEqual({
+      kind: "fix",
+      ref: REF,
+      reviewKey: keyOf(REREVIEW),
+      bot: engineer,
+    });
+  });
+
+  // R5-6: a Checker line never belongs to the key, even appended below the top (worker) line, so
+  // this is still the same reviewed text the ended check covered.
+  it("after FAIL, a Checker line appended below the top one still sends the fix back, not a new check", async () => {
+    const checker = botRow("Checker", seatProfileId("checker"), [
+      {
+        ref: REF,
+        kind: "check",
+        review_key: keyOf(LINE),
+        fixes: 0,
+        state: "ended",
+        started_at: "2026-11-20T08:00:00.000Z",
+        ended_at: "2026-11-20T08:05:00.000Z",
+      },
+    ]);
+    const handoff = `${LINE}\n- 2026-11-20 · checker · review · this card · note · none`;
+    const api = vault([{ ref: REF, source: cardSource(handoff, "FAIL") }]);
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    render(<CardCheckRunner {...props({ api, botsApi: botsOf([checker, ENGINEER]), launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch.mock.calls[0]?.[0]).toEqual({
+      kind: "fix",
+      ref: REF,
+      reviewKey: keyOf(LINE),
+      bot: ENGINEER,
+    });
+  });
+});

@@ -85,6 +85,7 @@ function setup(over: Partial<KanbanNeedsYouProps> = {}) {
   const onAnswer = vi.fn();
   const onUndo = vi.fn();
   const onOpenNote = vi.fn();
+  const onResume = vi.fn();
   const props: KanbanNeedsYouProps = {
     items: [],
     counts: null,
@@ -96,10 +97,11 @@ function setup(over: Partial<KanbanNeedsYouProps> = {}) {
     onAnswer,
     onUndo,
     onOpenNote,
+    onResume,
     ...over,
   };
   const view = render(<KanbanNeedsYou {...props} />);
-  return { ...view, onAnswer, onUndo, onOpenNote, props };
+  return { ...view, onAnswer, onUndo, onOpenNote, onResume, props };
 }
 
 describe("updatedText", () => {
@@ -284,6 +286,33 @@ describe("KanbanNeedsYou", () => {
     );
   });
 
+  it("shows the resumed, resume_full and resume_failed notice text", () => {
+    const BOT = bot("Engineer");
+    const resumed = setup({ notice: { kind: "resumed", title: "A card", bot: BOT } });
+    expect(screen.getByRole("status").textContent).toBe(
+      tf("kanban.notice.resumed", { bot: "Engineer", title: "A card" }),
+    );
+    resumed.unmount();
+
+    const full = setup({ notice: { kind: "resume_full", title: "A card", bot: BOT } });
+    expect(screen.getByRole("status").textContent).toBe(
+      tf("kanban.notice.resume_full", { bot: "Engineer" }),
+    );
+    full.unmount();
+
+    setup({ notice: { kind: "resume_failed", title: "A card", bot: BOT } });
+    expect(screen.getByRole("status").textContent).toBe(
+      tf("kanban.notice.resume_failed", { title: "A card", bot: "Engineer" }),
+    );
+  });
+
+  it("folds stopped into the title count and switches to the stopped summary", () => {
+    setup({ items: [item()], counts: { blocked: 1, review: 2, stopped: 4 } });
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
+      `${tf("kanban.needs.title_count", { count: 7 })} ${tf("kanban.needs.summary_stopped", { blocked: 1, review: 2, stopped: 4 })}`,
+    );
+  });
+
   it("disables controls while saving and for the locked ref, leaving other items free", () => {
     const locked = item({
       card: card({ ref: "kanban/locked.md" }),
@@ -306,6 +335,79 @@ describe("KanbanNeedsYou", () => {
     });
     const tile = screen.getByRole("button", { name: /A · One/ }) as HTMLButtonElement;
     expect(tile.disabled).toBe(true);
+  });
+});
+
+describe("KanbanNeedsYou stopped items", () => {
+  const stoppedItem = (status: "todo" | "working" = "working") =>
+    item({ card: card({ status }), stopped: { botName: "Engineer" } });
+
+  it("asks the stopped question naming the Bot, Resume first and marked recommended, then Open card", () => {
+    setup({ items: [stoppedItem()] });
+    expect(screen.getByText(tf("kanban.needs.stopped_question", { bot: "Engineer" }))).toBeTruthy();
+    const resume = screen.getByRole("button", { name: /Resume/ });
+    expect(resume.textContent).toContain(t("kanban.needs.recommended"));
+    expect(resume.getAttribute("data-recommended")).toBe("true");
+    expect(screen.getByRole("button", { name: t("kanban.needs.open") })).toBeTruthy();
+  });
+
+  it("labels the chip todo or working for a stopped card, never blocked", () => {
+    const working = setup({ items: [stoppedItem("working")] });
+    const workingMeta = working.container.querySelector(".kanban-needs-meta") as HTMLElement;
+    expect(workingMeta.querySelector('.kanban-chip[data-stage="working"]')).toBeTruthy();
+    expect(within(workingMeta).getByText(t("kanban.lane.working"))).toBeTruthy();
+
+    const todo = setup({ items: [stoppedItem("todo")] });
+    const todoMeta = todo.container.querySelector(".kanban-needs-meta") as HTMLElement;
+    expect(todoMeta.querySelector('.kanban-chip[data-stage="todo"]')).toBeTruthy();
+    expect(within(todoMeta).getByText(t("kanban.lane.todo"))).toBeTruthy();
+  });
+
+  it("calls onResume, not onAnswer, when Resume is clicked", () => {
+    const target = stoppedItem();
+    const { onAnswer, onResume } = setup({ items: [target] });
+    fireEvent.click(screen.getByRole("button", { name: /Resume/ }));
+    expect(onResume).toHaveBeenCalledWith(target);
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+
+  it("in write mode also offers Review as is and Cancel card, each saving its own status", () => {
+    const target = stoppedItem();
+    const { onAnswer } = setup({ items: [target], canWrite: true });
+    fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.review_as_is") }));
+    expect(onAnswer).toHaveBeenCalledWith(target, { kind: "review" });
+    fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.cancel_card") }));
+    expect(onAnswer).toHaveBeenCalledWith(target, { kind: "cancel" });
+  });
+
+  it("message mode offers Resume (and Open card) only, never Review as is or Cancel card", () => {
+    setup({ items: [stoppedItem()], canWrite: false, message: messageView() });
+    expect(screen.getByRole("button", { name: /Resume/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: t("kanban.needs.open") })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: t("kanban.needs.review_as_is") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("kanban.needs.cancel_card") })).toBeNull();
+  });
+
+  it("still offers Resume with no write and no message view (Resume never previews or saves)", () => {
+    const target = stoppedItem();
+    const { onResume } = setup({ items: [target], canWrite: false });
+    fireEvent.click(screen.getByRole("button", { name: /Resume/ }));
+    expect(onResume).toHaveBeenCalledWith(target);
+  });
+
+  it("disables Resume, Review as is and Cancel card while saving", () => {
+    setup({ items: [stoppedItem()], saving: true });
+    expect((screen.getByRole("button", { name: /Resume/ }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(
+      (screen.getByRole("button", { name: t("kanban.needs.review_as_is") }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: t("kanban.needs.cancel_card") }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
   });
 });
 

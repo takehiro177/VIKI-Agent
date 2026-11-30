@@ -9,9 +9,10 @@ export const CARD_TEXT_CAP = 200;
  * The text Kanban previews and, only on **Send message**, sends into the card's Bot's own chat.
  *
  * F11 found that a ref — a Bot-writable file name — must never reach a message sent in the
- * owner's voice undetected; here a decide option's label is Bot-written too, and this and
- * `wakeThreadMessage` below are the only two places either is allowed to reach such a message at
- * all. The message is always exactly three
+ * owner's voice undetected; here a decide option's label is Bot-written too, and this function
+ * and the four ref-only ones below (`wakeThreadMessage`, `resumeThreadMessage`,
+ * `checkThreadMessage`, `fixThreadMessage`) are the only places either is allowed to reach such a
+ * message at all. The message is always exactly three
  * lines: a fixed instruction line with no Bot-written text on it at all, then the ref as its own
  * JSON string line, then the owner's line as its own JSON string line — so Bot-written text never
  * shares a line with template text. That separation matters because `JSON.stringify` escapes a
@@ -26,13 +27,19 @@ export const CARD_TEXT_CAP = 200;
  * what it says keeps that read-then-Send step a true check: the preview and the sent text are
  * always the same string.
  *
- * `wakeThreadMessage` is the second such place: the owner never reads it before it is sent — a
- * busy Bot's new task thread gets the card named this way unread, by the owner's own choice
- * (2026-11-28; docs/security.md states it) — but it keeps the same cap and hidden-character
- * refusals, and keeps the ref alone on its own line so it still never shares a line with template
- * text.
+ * `wakeThreadMessage`, `resumeThreadMessage`, `checkThreadMessage` and `fixThreadMessage` are the
+ * other such places: the owner never reads one of them before it is sent. A busy Bot's new task
+ * thread and a stopped card's Resume are sent unread by the owner's own choice (2026-11-28); the
+ * window-side Checker launcher's claimed check and fix starts (section 4) are sent unread the
+ * same way, bounded instead by its own per-key and per-card caps. Each keeps the same cap and
+ * hidden-character refusals, and keeps the ref alone on its own line so it still never shares a
+ * line with template text.
  */
 export function cardMessage(ref: string, answer: CardAnswer, date: string): string | null {
+  // Review as is and Cancel card are the owner's own status change (kanbanBody.answerCard skips
+  // the Needs you question for them too, section 4): neither has Bot-facing text to send, in
+  // write mode or message mode.
+  if (answer.kind === "review" || answer.kind === "cancel") return null;
   if ([...ref].length > CARD_TEXT_CAP) return null;
   if (answer.kind === "decide" && [...answer.option.label].length > CARD_TEXT_CAP) return null;
   const text = tf(answer.kind === "approve" ? "kanban.message.done" : "kanban.message.continue", {
@@ -42,10 +49,44 @@ export function cardMessage(ref: string, answer: CardAnswer, date: string): stri
   return visibleText(text).hidden ? null : text;
 }
 
+/** The catalog keys `refThreadMessage` may format: each puts the ref alone on its own JSON-string
+ * line under a fixed instruction line, so a literal union (not the full `Key`) documents exactly
+ * which rows share that one shape. */
+type RefThreadKey =
+  | "kanban.wake.thread"
+  | "kanban.wake.resume_thread"
+  | "kanban.wake.check_thread"
+  | "kanban.wake.fix_thread";
+
+/** Shared by `wakeThreadMessage` and the Resume/check/fix messages below: the ref alone, as its
+ * own JSON-string line under a fixed instruction line with no Bot-written text on it, with the
+ * same cap and hidden-character refusals `cardMessage`'s doc above states (F11). */
+function refThreadMessage(key: RefThreadKey, ref: string): string | null {
+  if ([...ref].length > CARD_TEXT_CAP) return null;
+  const text = tf(key, { card: JSON.stringify(ref) });
+  return visibleText(text).hidden ? null : text;
+}
+
 /** The text Kanban sends, unread, into a busy Bot's new task thread; see `cardMessage`'s doc
  * above for the shared rule this follows. */
 export function wakeThreadMessage(ref: string): string | null {
-  if ([...ref].length > CARD_TEXT_CAP) return null;
-  const text = tf("kanban.wake.thread", { card: JSON.stringify(ref) });
-  return visibleText(text).hidden ? null : text;
+  return refThreadMessage("kanban.wake.thread", ref);
+}
+
+/** The text Kanban sends, unread, to Resume a stopped card: a fresh task thread of the run's
+ * Bot, naming the card from its newest Handoff line. Same F11 rule as `wakeThreadMessage`. */
+export function resumeThreadMessage(ref: string): string | null {
+  return refThreadMessage("kanban.wake.resume_thread", ref);
+}
+
+/** The text the window-side Checker launcher sends, unread, to start a claimed check task
+ * thread. Same F11 rule as `wakeThreadMessage`. */
+export function checkThreadMessage(ref: string): string | null {
+  return refThreadMessage("kanban.wake.check_thread", ref);
+}
+
+/** The text the window-side Checker launcher sends, unread, to send a FAILed card back to its
+ * worker's Bot for a fix. Same F11 rule as `wakeThreadMessage`. */
+export function fixThreadMessage(ref: string): string | null {
+  return refThreadMessage("kanban.wake.fix_thread", ref);
 }

@@ -215,4 +215,47 @@ describe("startTaskThreads", () => {
     const result = await startTaskThreads(deps, b, ["one"], new AbortController().signal);
     expect(result).toEqual({ started: [], failed: "not_sent" });
   });
+
+  it("uses a given session id for its message, in order, instead of a random one", async () => {
+    const b = bot();
+    const { deps, prepare, submit } = setup(b);
+    const claimed = [
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222",
+    ];
+    const result = await startTaskThreads(
+      deps,
+      b,
+      ["one", "two"],
+      new AbortController().signal,
+      claimed,
+    );
+    expect(result).toEqual({ started: claimed, failed: null });
+    expect(prepare.mock.calls.map((call) => call[2])).toEqual(claimed);
+    expect(submit.mock.calls.map((call) => call[0])).toEqual(claimed);
+  });
+
+  it("falls back to a random session id past the end of a shorter sessionIds", async () => {
+    const b = bot();
+    const { deps, sessions } = setup(b);
+    const claimed = ["33333333-3333-4333-8333-333333333333"];
+    const result = await startTaskThreads(
+      deps,
+      b,
+      ["one", "two"],
+      new AbortController().signal,
+      claimed,
+    );
+    expect(result).toEqual({ started: sessions, failed: null });
+    expect(sessions).toEqual([claimed[0], sessions[1]]);
+    expect(sessions[1]).not.toBe(claimed[0]);
+  });
+
+  it("keeps generating random session ids when sessionIds is not given at all", async () => {
+    const b = bot();
+    const { deps, sessions } = setup(b);
+    const result = await startTaskThreads(deps, b, ["one", "two"], new AbortController().signal);
+    expect(result).toEqual({ started: sessions, failed: null });
+    expect(new Set(sessions).size).toBe(2);
+  });
 });

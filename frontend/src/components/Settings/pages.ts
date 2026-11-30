@@ -94,7 +94,8 @@ const PAGE_OF_KEY: Readonly<Record<string, SettingsPage>> = {
  * card, so no settings page shows them either. `updates.check` is switched on Diagnostics and
  * About's Updates card, so no settings page shows it either. `chat.claude_account_picks` is
  * written by the per-folder select on Workspaces and Vault, Bot settings' select and the new
- * chat's select, so no settings page shows it as a row either. */
+ * chat's select, so no settings page shows it as a row either. `code.folder_groups` is written by
+ * the Code workbench's Saved folder groups, so no settings page shows it as a row either. */
 export const HIDDEN_KEYS: ReadonlySet<string> = new Set([
   "chat.llm_connections",
   "bots.hues",
@@ -115,6 +116,7 @@ export const HIDDEN_KEYS: ReadonlySet<string> = new Set([
   "voice.read_aloud_notice_seen",
   "chat.workspace_ids",
   "chat.claude_account_picks",
+  "code.folder_groups",
   "decision.enabled",
   "decision.paused_until",
   "decision.focus_until",

@@ -32,6 +32,8 @@ Select the round **Hands-free** button, shown in an empty message box, to start 
 
 Hands-free starts once dictation is ready and a system voice for your dictation language is installed; with the dictation language set to Auto, any installed voice will do. Each reply is read by a system voice in that reply's own language, so a reply in a language with no installed voice is not read aloud.
 
+Once you stop talking, the strip says **Transcribing** until your words are text, and nothing you say meanwhile is taken in. If it heard only noise, it listens again.
+
 Open its **Voice options** chevron to switch voices. Turn on **Speak while VIKI writes** so VIKI starts speaking before it finishes a reply.
 
 ## Good to know

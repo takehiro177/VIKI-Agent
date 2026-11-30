@@ -4,7 +4,9 @@ A row in `session_roots` ties a session to a trusted code folder, or to a worktr
 the exact path its spawn uses as its cwd. `prepare` records a chosen root (advisory: it only
 records), `resolve` is the spawn check that decides, and the catalog reads the same rows to find
 each session's transcripts. `folders` names the ticked code folders a spawn without a row adds
-(ADR-050).
+(ADR-050). A task across folders (`code/task_roots.py`) records a worktree as the root and, as
+each additional entry, a worktree of another folder: each turn's folder text names those
+worktrees' paths, and a spawn or turn refuses once one of them is no longer ready.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from typing import Protocol
 from viki_agent.domain import Workspace
 from viki_agent.drivers.base import StartError
 from viki_agent.session import now_iso
-from viki_agent.storage import SessionRootRow, SessionStore, StateError
+from viki_agent.storage import SessionRootRow, SessionStore, StateError, WorktreeRow
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 logger = logging.getLogger(__name__)
@@ -50,12 +52,22 @@ class RootError(Exception):
         self.code = code
 
 
+class FolderError(RootError):
+    """A refused folder of a task across folders: `workspace_id` names which one."""
+
+    def __init__(self, code: str, workspace_id: str) -> None:
+        super().__init__(code)
+        self.workspace_id = workspace_id
+
+
 @dataclass(frozen=True)
 class SessionRoot:
     session_id: str
     workspace_id: str
     worktree_id: str | None
     additional_workspace_ids: tuple[str, ...] = ()
+    # A task across folders: each additional folder's worktree, in the same order; else ().
+    additional_worktree_ids: tuple[str, ...] = ()
 
 
 class LiveActor(Protocol):
@@ -64,11 +76,13 @@ class LiveActor(Protocol):
 
 
 def _root(row: SessionRootRow) -> SessionRoot:
+    additional = row.get("additional_roots", [])
     return SessionRoot(
         row["session_id"],
         row["workspace_id"],
         row["worktree_id"],
-        tuple(root["workspace_id"] for root in row.get("additional_roots", [])),
+        tuple(root["workspace_id"] for root in additional),
+        tuple(root["worktree_id"] for root in additional if "worktree_id" in root),
     )
 
 
@@ -101,12 +115,21 @@ class SessionRoots:
         workspace_id: str,
         worktree_id: str | None,
         additional_workspace_ids: tuple[str, ...] = (),
+        *,
+        additional_worktree_ids: tuple[str, ...] = (),
     ) -> tuple[SessionRoot, bool]:
-        """Record a new session's root; the bool says this call created the row."""
+        """Record a new session's root; the bool says this call created the row. Additional
+        folders go only beside a folder's own checkout, unless `additional_worktree_ids` names
+        one worktree of each, beside a worktree root: a task across folders."""
         if self._actor(session_id) is not None:
             raise RootError("session_exists")
         return await asyncio.to_thread(
-            self._prepare, session_id, workspace_id, worktree_id, additional_workspace_ids
+            self._prepare,
+            session_id,
+            workspace_id,
+            worktree_id,
+            additional_workspace_ids,
+            additional_worktree_ids,
         )
 
     def _prepare(
@@ -115,13 +138,17 @@ class SessionRoots:
         workspace_id: str,
         worktree_id: str | None,
         additional_workspace_ids: tuple[str, ...] = (),
+        additional_worktree_ids: tuple[str, ...] = (),
     ) -> tuple[SessionRoot, bool]:
         if self._exists(session_id):
             raise RootError("session_exists")
+        task = bool(additional_worktree_ids)
         if (
             not isinstance(additional_workspace_ids, tuple)
+            or not isinstance(additional_worktree_ids, tuple)
             or len(additional_workspace_ids) > 7
-            or (additional_workspace_ids and worktree_id is not None)
+            or (additional_workspace_ids and (worktree_id is not None) != task)
+            or (task and len(additional_worktree_ids) != len(additional_workspace_ids))
         ):
             raise RootError("invalid_body")
         try:
@@ -137,29 +164,16 @@ class SessionRoots:
             or workspace_id in additional_workspace_ids
         ):
             raise RootError("invalid_body")
-        selected = []
-        for wid in (workspace_id, *additional_workspace_ids):
-            try:
-                workspace = self._workspaces.get(wid, kind="code")
-            except WorkspaceError:
-                raise RootError("unknown_workspace") from None
-            if not _trusted(workspace):
-                raise RootError("trust_required")
-            if self._workspaces.current_root(workspace) != workspace.root:
-                raise RootError("root_unavailable")
-            selected.append(workspace)
+        selected = [self._admitted(wid) for wid in (workspace_id, *additional_workspace_ids)]
         workspace = selected[0]
         display = workspace.root.display
         if worktree_id is not None:
-            worktree = self._store.get_worktree(worktree_id)
-            if worktree is None or worktree["workspace_id"] != workspace_id:
-                raise RootError("unknown_worktree")
-            copy = self._store.copy_states((worktree_id,)).get(worktree_id)
-            if copy is not None and copy["state"] != "former":  # a former copy is no Bot's
-                raise RootError("bot_copy_root")
-            if worktree["state"] != "ready" or not Path(worktree["path"]).is_dir():
-                raise RootError("worktree_not_ready")
-            display = worktree["path"]
+            display = self._root_worktree(worktree_id, workspace_id)["path"]
+        if task:
+            for extra_worktree, extra_id in zip(
+                additional_worktree_ids, additional_workspace_ids, strict=True
+            ):
+                self._root_worktree(extra_worktree, extra_id)
         row = {
             "session_id": session_id,
             "workspace_id": workspace_id,
@@ -168,13 +182,16 @@ class SessionRoots:
             "created_at": now_iso(),
         }
         if additional_workspace_ids:
+            # An entry pins its folder's identity as a plain one does; its worktree's path is
+            # read from the worktree's own row at each check.
             row["additional_roots"] = [
                 {
                     "workspace_id": extra.workspace_id,
                     "display_root": extra.root.display,
                     "physical_id": extra.root.physical_id,
+                    **({"worktree_id": additional_worktree_ids[index]} if task else {}),
                 }
-                for extra in selected[1:]
+                for index, extra in enumerate(selected[1:])
             ]
         try:
             created = self._store.put_session_root(row)
@@ -183,6 +200,46 @@ class SessionRoots:
                 raise RootError("session_exists") from None
             raise
         return _root(row), created
+
+    def _admitted(self, workspace_id: str) -> Workspace:
+        """A trusted, persistent code folder still at its registered root, else `RootError`."""
+        try:
+            workspace = self._workspaces.get(workspace_id, kind="code")
+        except WorkspaceError:
+            raise RootError("unknown_workspace") from None
+        if not _trusted(workspace):
+            raise RootError("trust_required")
+        if self._workspaces.current_root(workspace) != workspace.root:
+            raise RootError("root_unavailable")
+        return workspace
+
+    def _root_worktree(self, worktree_id: str, workspace_id: str) -> WorktreeRow:
+        """A ready worktree of this folder that is no Bot's copy, else `RootError`."""
+        worktree = self._store.get_worktree(worktree_id)
+        if worktree is None or worktree["workspace_id"] != workspace_id:
+            raise RootError("unknown_worktree")
+        copy = self._store.copy_states((worktree_id,)).get(worktree_id)
+        if copy is not None and copy["state"] != "former":  # a former copy is no Bot's
+            raise RootError("bot_copy_root")
+        if worktree["state"] != "ready" or not Path(worktree["path"]).is_dir():
+            raise RootError("worktree_not_ready")
+        return worktree
+
+    async def admit_task(self, session_id: str, workspace_ids: tuple[str, ...]) -> None:
+        """Before a task across folders makes any worktree: the session has no root yet, and
+        each folder is admitted as `prepare` will admit it (`FolderError` names a refused one)."""
+        if self._actor(session_id) is not None:
+            raise RootError("session_exists")
+        await asyncio.to_thread(self._admit_task, session_id, workspace_ids)
+
+    def _admit_task(self, session_id: str, workspace_ids: tuple[str, ...]) -> None:
+        if self._exists(session_id) or self._store.get_session_root(session_id) is not None:
+            raise RootError("session_exists")
+        for workspace_id in workspace_ids:
+            try:
+                self._admitted(workspace_id)
+            except RootError as exc:
+                raise FolderError(exc.code, workspace_id) from None
 
     def copy_for_fork(self, source_id: str, fork_id: str) -> None:
         """Give a fork its source's root before its first spawn; a source without one has none."""
@@ -253,7 +310,9 @@ class SessionRoots:
         # Last, on the loop, with no await before the return: the actor goes live synchronously
         # after this returns, so a removal that blocks and then asks live_in either refuses this
         # spawn here or sees it live.
-        if row["worktree_id"] is not None and row["worktree_id"] in self._blocked:
+        entries = row.get("additional_roots", [])
+        held = (row["worktree_id"], *(entry.get("worktree_id") for entry in entries))
+        if any(worktree_id is not None and worktree_id in self._blocked for worktree_id in held):
             raise StartError("bad_request", MSG_WORKTREE_UNAVAILABLE)
         return Path(row["display_root"])
 
@@ -265,12 +324,8 @@ class SessionRoots:
         row = self._store.get_session_root(session_id)
         if row is None or not row.get("additional_roots"):
             return None  # Single-folder live sessions retain their existing launch checks.
-        self._check_row(row)
         paths = json.dumps(
-            {
-                "primary_cwd": row["display_root"],
-                "additional_folders": [root["display_root"] for root in row["additional_roots"]],
-            },
+            {"primary_cwd": row["display_root"], "additional_folders": self._check_row(row)},
             ensure_ascii=True,
             separators=(",", ":"),
         )
@@ -309,11 +364,15 @@ class SessionRoots:
         if row is None:
             self._record_active(session_id)
             return None
-        return self._check_row(row)
+        self._check_row(row)
+        return row
 
-    def _check_row(self, row: SessionRootRow) -> SessionRootRow:
+    def _check_row(self, row: SessionRootRow) -> list[str]:
+        """Refuse a root no longer trusted, present or ready; answer the folder each additional
+        entry reaches: its worktree's path for a task across folders, else the folder's root."""
         additional = row.get("additional_roots", [])
-        if additional and row["worktree_id"] is not None:
+        # Entries name worktrees exactly when the primary root is one: a task across folders.
+        if any(("worktree_id" in root) != (row["worktree_id"] is not None) for root in additional):
             raise StartError("bad_request", MSG_WORKTREE_UNAVAILABLE)
         for pinned in (row, *additional):
             try:
@@ -332,11 +391,15 @@ class SessionRoots:
             if pinned is not row and pinned["physical_id"] != workspace.root.physical_id:
                 raise StartError("bad_request", MSG_ROOT_MISSING)
         if row["worktree_id"] is None:
-            return row
-        worktree = self._store.get_worktree(row["worktree_id"])
+            return [root["display_root"] for root in additional]
+        self._ready_worktree(row["worktree_id"])
+        return [self._ready_worktree(root["worktree_id"])["path"] for root in additional]
+
+    def _ready_worktree(self, worktree_id: str) -> WorktreeRow:
+        worktree = self._store.get_worktree(worktree_id)
         if worktree is None or worktree["state"] != "ready" or not Path(worktree["path"]).is_dir():
             raise StartError("bad_request", MSG_WORKTREE_UNAVAILABLE)
-        return row
+        return worktree
 
     def _record_active(self, session_id: str) -> None:
         """A session first spawned in the active code folder stays with that folder after

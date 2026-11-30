@@ -15,6 +15,7 @@ import { createShellApi } from "./clients/app/shellApi";
 import { createRoutinesApi } from "./clients/automation/routinesApi";
 import { createChecksApi } from "./clients/code/checksApi";
 import { createCodeApi } from "./clients/code/codeApi";
+import { createIssuesApi } from "./clients/code/issuesApi";
 import { createPreviewsApi } from "./clients/code/previewsApi";
 import { createReviewApi } from "./clients/code/reviewApi";
 import { createRootsApi } from "./clients/code/rootsApi";
@@ -109,6 +110,7 @@ const codeApi = createCodeApi(token);
 const rootsApi = createRootsApi(token);
 const reviewApi = createReviewApi(token);
 const checksApi = createChecksApi(token);
+const issuesApi = createIssuesApi(token);
 const terminalApi = createTerminalApi(token);
 const previewsApi = createPreviewsApi(token);
 const providerLoginApi = createProviderLoginApi(token);
@@ -186,6 +188,7 @@ createRoot(root).render(
                   rootsApi={rootsApi}
                   reviewApi={reviewApi}
                   checksApi={checksApi}
+                  issuesApi={issuesApi}
                   terminalApi={terminalApi}
                   previewsApi={previewsApi}
                   providerLoginApi={providerLoginApi}

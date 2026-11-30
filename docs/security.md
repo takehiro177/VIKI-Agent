@@ -95,7 +95,8 @@ Set up models and connections in **Settings › Providers › Chat models**.
 ## The viki-agent command in chats
 
 A chat you opened in the VIKI Agent window can run its own `viki-agent` command to read and
-change settings, routines and Bots, and to read, start or cancel the dictation install.
+change settings, routines and Bots, to read, start or cancel the dictation install, and to read a
+trusted code folder's open GitHub issues ([GitHub issues](#github-issues)).
 
 - **Who gets a key:** VIKI Agent issues a new credential to each ordinary chat's Claude process,
   including on resume, and revokes it when that process closes. A profile chat, a Bot's chat or
@@ -267,6 +268,25 @@ workbench; a vault is refused. It is not a sandbox.
 
 See [Using VIKI Agent](using-the-app.md#terminals) for what the status dot means and how to start
 one.
+
+### GitHub issues
+
+The Code workbench's **Issues** tab, and a chat's `viki-agent issues` command, read a trusted code
+folder's GitHub issues by running your own GitHub CLI (`gh`), found on VIKI Agent's own PATH.
+
+- **Read-only:** VIKI Agent runs only `gh issue list` and `gh issue view`, for the github.com
+  repository the folder's branch pushes to, with `gh`'s prompts and update notice turned off. It
+  waits at most 20 seconds, runs at most two at once, and does not try again after a failure.
+- **Sign-in:** `gh` contacts GitHub with its own sign-in. VIKI Agent reads no GitHub token and
+  never runs `gh auth`; sign `gh` in or out yourself in a terminal.
+- **What it keeps:** nothing. Issues are read when you open the tab or search, and not stored.
+  `gh`'s own error output is never shown or logged; VIKI Agent's log keeps only its exit code.
+- **Issue text is external text:** anyone who can open an issue on that repository can write its
+  title and text. VIKI Agent removes control and text-reordering characters, shows the text as
+  plain text, and keeps only an issue whose link is that repository's own issue page. **Open a
+  chat** puts the issue in the message box, marked as text from GitHub, and sends nothing: it
+  reaches Claude only when you send it. A chat that runs `viki-agent issues` itself reads issue
+  text as that command's output.
 
 ### Bot code copies
 
@@ -606,6 +626,28 @@ minutes, at most six reflect runs and one dream run a day per Bot.
   web or MCP content, and that Bot's own memory records.
 - **Results:** proposals wait sealed in the app's own storage; nothing in your vault changes
   until you apply one.
+
+#### The Checker launcher
+
+While a VIKI Agent window is open on a vault whose Kanban saves to it, and a Bot holds the
+team's Checker seat, VIKI Agent starts the Checker on a card a Bot sets to review, and starts
+the reviewed seat's Bot again after a FAIL. This is a second automatic start path, entirely
+outside Decision's **Start Bots' work** setting: it has no setting of its own to turn it off. See
+[A team using Kanban](bots.md#a-team-using-kanban) for what starts a check, what a FAIL does, and
+what it leaves out.
+
+- **Bounded:** one check and one send-back per review, at most two send-backs per card, and one
+  start at a time per window. The per-card bound is counted from the card's card-run records,
+  which Remove Bot, a reset, unregistering the vault and pruning past 256 rows delete.
+- **Only while conditions hold:** closing every window open on that vault, or taking the Checker
+  Bot off its seat, stops it; turning **Proactive VIKI** off or pausing it does not. A card set
+  to review while no window is open is still checked once one is.
+- **Message:** the same unread, task-thread card-name message **Resume** sends (see
+  [Card names in a Bot's own message](#card-names-in-a-bots-own-message)), never the card's own
+  text.
+- **What it sends:** each check or send-back is an ordinary Bot task thread that reads the card
+  and the notes it names and sends what it reads to the model provider through Claude Code, like
+  any Bot chat, with the Bot profile's own tools and permissions.
 
 ## Optional messaging bridges
 
@@ -1004,10 +1046,13 @@ click. **Ask first**, the default, only offers **Start**.
 
 By your own choice (2026-11-28), two paths put a Kanban card's own path into a message without
 you reading it first: a routine run bound to that card, and the task thread Kanban opens for a
-Bot that is busy in its main chat. Each names the card only in its first message, alone on its
-own line as a JSON string, at most 200 characters. A card whose name holds a hidden character — a
-control or format character, a line or paragraph separator, or another character a reader cannot
-see for what it is — is not named this way, so that card's runs and task threads carry no name. A
+Bot that is busy in its main chat. Three more do the same, each into a fresh task thread: a
+stopped card's **Resume**, the Checker launcher's check of a card a Bot sets to review, and a
+FAILed card's send-back to the reviewed seat's Bot. Each names the card only in its first
+message, alone on its own line as a JSON string, at most 200 characters. A card whose name holds
+a hidden character — a control or format character, a line or paragraph separator, or another
+character a reader cannot see for what it is — is not named this way, so that card's runs and
+task threads carry no name. A
 Bot can write a card's own name, the same way it can write the text on the card a run follows.
 
 ### Mattermost result notices
@@ -1051,11 +1096,17 @@ fixed attention or delivery states.
 
 - **Not held:** they hold no instructions, prompts, reply text, credentials or Mattermost
   settings. They also do not record whether delivery is on, which starts off at each launch.
+- **Card runs:** a record of each run a Bot, a relay member, a Kanban task thread, a routine, a
+  Checker check or a FAIL send-back makes against one card holds the card's file name, its chat
+  ids, the run's kind and its times, and, for a check or a send-back, a review key: a hash of
+  the card's `## Handoff` entries other than the Checker's. It holds no prompt or reply text
+  either.
 - **Profile instructions and chat drafts:** these are stored where they are for any profile or
   chat.
 
-**Remove Bot** and **Reset Bots in this workspace** remove Bot links and delivery records and
-pause the Bot's enabled routines.
+**Remove Bot** and **Reset Bots in this workspace** remove Bot links, delivery records and that
+Bot's card-run records, and pause the Bot's enabled routines. Unregistering the vault removes its
+card-run records the same way.
 
 - **Kept locally:** profiles, conversations, routine history, and running attempts stay available
   locally.
@@ -1096,7 +1147,8 @@ chat image in the vault.
 - **Kanban updates:** while VIKI Agent runs, it lists the notes directly in the active vault's
   `kanban/` folder about once a second and compares their names, sizes, change times and file IDs.
   It reads no note text, does not follow a link or junction in place of that folder, and tells its
-  windows only which vault changed.
+  windows only which vault changed. A bound run's start or end sends that same signal at once,
+  outside this once-a-second comparison.
 - **Saves at the same moment, off Windows:** off Windows, a file cannot be locked against other
   programs, so the app checks each step before and after it runs. When another program saves the
   note at the same moment, that version is kept and your save stops as a conflict. A new note's

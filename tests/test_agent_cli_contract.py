@@ -324,3 +324,16 @@ def test_bots_trace_matches_the_sessions_window_route(tmp_path: Path) -> None:
     cli_error, window_error = json.loads(out)["error"], window.json()["error"]
     assert cli_error["code"] == window_error["code"] == "not_found"
     assert cli_error["message"] == window_error["message"]
+
+
+# --- issues: the app's own reader behind the surface ------------------------------------------
+
+
+def test_issues_list_reaches_the_app_s_reader_and_its_admission(tmp_path: Path) -> None:
+    """The active workspace is a vault, not a code folder, so the reader the app made refuses it
+    before any Git call or `gh` run, with the window route's own code."""
+    agent = _agent_app(tmp_path)
+    with agent.client:
+        code, out = _run(agent, _ident(), ["issues", "list"])
+    assert code == agent_cli.EXIT_REFUSED
+    assert json.loads(out)["error"]["code"] == "unknown_workspace"

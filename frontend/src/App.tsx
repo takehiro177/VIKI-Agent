@@ -28,6 +28,7 @@ import {
 import { openRuns, type RoutineItem, type RoutinesApi } from "./clients/automation/routinesApi";
 import type { ChecksApi } from "./clients/code/checksApi";
 import { type CodeApi, CodeApiError } from "./clients/code/codeApi";
+import type { IssuesApi } from "./clients/code/issuesApi";
 import type { PreviewsApi } from "./clients/code/previewsApi";
 import type { ReviewApi } from "./clients/code/reviewApi";
 import { type RootsApi, RootsApiError, type SessionRootJson } from "./clients/code/rootsApi";
@@ -67,7 +68,7 @@ import {
 import type { AssetsApi } from "./clients/media/assetsApi";
 import type { AvatarsApi } from "./clients/media/avatarsApi";
 import type { BotLearningApi } from "./clients/messaging/botLearningApi";
-import type { BotRow, BotsApi } from "./clients/messaging/botsApi";
+import { type BotRow, type BotsApi, BotsApiError } from "./clients/messaging/botsApi";
 import type { BotUsageApi } from "./clients/messaging/botUsageApi";
 import type { MessagingApi } from "./clients/messaging/messagingApi";
 import type { NativeAssetsApi } from "./clients/profiles/nativeAssetsApi";
@@ -166,12 +167,20 @@ import { decisionLine } from "./components/Decisions/decisionQueue";
 import { ProposalInspector } from "./components/Decisions/ProposalInspector";
 import { QuestionProposalInspector } from "./components/Decisions/QuestionProposalInspector";
 import { SkillProposalInspector } from "./components/Decisions/SkillProposalInspector";
+import { Glance } from "./components/Glance/Glance";
 import { HeaderMenu } from "./components/Header/HeaderMenu";
 import { HeaderTrail, type ToolsToggle } from "./components/Header/HeaderTrail";
 import { VaultBanner } from "./components/Header/VaultBanner";
 import { WRAP_UP_PROMPT } from "./components/Header/wrapUp";
 import { HelpCenter } from "./components/Help/HelpCenter";
+import { CardCheckRunner, type CheckLaunchResult } from "./components/Kanban/CardCheckRunner";
+import type { CheckAction } from "./components/Kanban/cardChecks";
 import { KanbanView } from "./components/Kanban/KanbanView";
+import {
+  checkThreadMessage,
+  fixThreadMessage,
+  resumeThreadMessage,
+} from "./components/Kanban/kanbanMessage";
 import type { WakeResult } from "./components/Kanban/useCardAnswer";
 import { AgentsSection } from "./components/LeftRail/AgentsSection";
 import { ArchiveBar } from "./components/LeftRail/ArchiveBar";
@@ -272,9 +281,11 @@ import {
   CodeSidebar,
   codeFolderKey,
 } from "./components/Workbench/CodeSidebar";
+import { folderGrouping } from "./components/Workbench/groupSettings";
 import { terminalRefusal } from "./components/Workbench/TerminalLauncher";
 import type {
   WorkbenchChecks,
+  WorkbenchIssues,
   WorkbenchPreviews,
   WorkbenchReview,
   WorkbenchRoots,
@@ -310,6 +321,7 @@ import {
 } from "./state/editors";
 import type { ExcerptApi, VaultExcerptPart } from "./state/excerptApi";
 import { observeGit } from "./state/git";
+import { glanceAttention, glanceOf } from "./state/glance";
 import { liveSessionIds, maxLiveFrom } from "./state/live";
 import {
   commitBack,
@@ -365,7 +377,14 @@ import {
   organizedSessions,
   sessionLabel,
 } from "./state/sessionOrganization";
-import { codeFolderOf, folderLabel, noteRoot, refreshRoots, useRoots } from "./state/sessionRoots";
+import {
+  codeFolderOf,
+  folderLabel,
+  noteRoot,
+  noteWorktree,
+  refreshRoots,
+  useRoots,
+} from "./state/sessionRoots";
 import { createShellStore, vaultSurfaces } from "./state/shell";
 import type { SkillProposalsApi } from "./state/skillProposalsApi";
 import { chatDigest } from "./state/sources";
@@ -625,6 +644,8 @@ export interface AppProps {
   /** Review of a worktree's changes in the Workbench. Without it the Review tab is absent. */
   reviewApi?: ReviewApi;
   checksApi?: ChecksApi;
+  /** A code folder's GitHub issues in the Workbench. Without it the Issues tab is absent. */
+  issuesApi?: IssuesApi;
   terminalApi?: TerminalApi;
   previewsApi?: PreviewsApi;
   /** Opens Claude Code's sign-in console from a not-signed-in card; without it, or
@@ -1449,6 +1470,7 @@ export function App({
   rootsApi,
   reviewApi,
   checksApi,
+  issuesApi,
   terminalApi,
   previewsApi,
   providerLoginApi,
@@ -1826,6 +1848,9 @@ export function App({
       prev.get(sessionId) === profileId ? prev : new Map(prev).set(sessionId, profileId),
     );
   }, []);
+  // Each listed Bot's name by its profile id, from the last `botsApi.list`: At a glance names a
+  // Bot's chats with it before this window has inspected them.
+  const [botNames, setBotNames] = useState<ReadonlyMap<string, string>>(new Map());
   // Manual Look choices and automatic hue assignment share this settings write queue.
   const botLookQueue = useMemo(
     () =>
@@ -1850,11 +1875,25 @@ export function App({
       }),
     [botsClient, botLookQueue],
   );
+  // The vaults where a Bot holds the `checker` seat, as of the last Bots list any reader of
+  // `botsApi` got back (the wrapper below; App reads no list of its own for this). The Checker
+  // launcher (`CardCheckRunner`) mounts only for one of these; its own reads keep this current.
+  const [checkerVaults, setCheckerVaults] = useState<ReadonlySet<string>>(() => new Set());
+  const noteCheckerVaults = useCallback((rows: readonly BotRow[]) => {
+    const seated = new Set(
+      [...new Set(rows.map((row) => row.workspace_id))].filter((id) =>
+        teamRoster(rows, id).seats.some(({ seat, bot }) => seat.seat === "checker" && bot !== null),
+      ),
+    );
+    setCheckerVaults((prev) =>
+      prev.size === seated.size && [...seated].every((id) => prev.has(id)) ? prev : seated,
+    );
+  }, []);
   // The one wrapped client every caller reads `botsApi` as: hue-assigning on `create` (above),
-  // and here marking every listed Bot's own chat as its session. This is `botSessions`' other
-  // writer — beside the explicit Bot binds below — so a live Bot's main chat keeps its icon in
-  // Running work and other panes after this window leaves it, and after a fresh mount, once
-  // `botsApi.list` has resolved once.
+  // and here marking every listed Bot's own chat as its session and noting the Checker seats
+  // (`noteCheckerVaults`). This is `botSessions`' other writer — beside the explicit Bot binds
+  // below — so a live Bot's main chat keeps its icon in Running work and other panes after this
+  // window leaves it, and after a fresh mount, once `botsApi.list` has resolved once.
   const botsApi = useMemo(() => {
     const hued = botsClient && assignHue ? assigningHues(botsClient, assignHue) : botsClient;
     if (!hued) return hued;
@@ -1863,10 +1902,20 @@ export function App({
       list: async (signal?: AbortSignal) => {
         const answer = await hued.list(signal);
         for (const row of answer.bots) markBotSession(row.chat_session_id, row.profile_id);
+        noteCheckerVaults(answer.bots);
+        setBotNames((prev) => {
+          const next = new Map(prev);
+          for (const row of answer.bots)
+            if (row.profile) next.set(row.profile_id, row.profile.identity.name);
+          return next.size === prev.size &&
+            [...next].every(([profileId, name]) => prev.get(profileId) === name)
+            ? prev
+            : next;
+        });
         return answer;
       },
     };
-  }, [botsClient, assignHue, markBotSession]);
+  }, [botsClient, assignHue, markBotSession, noteCheckerVaults]);
   const [selectedBot, setSelectedBot] = useState<string | null>(() =>
     botsApi ? storedBot() : null,
   );
@@ -1964,6 +2013,10 @@ export function App({
   // `startSessionIn` reads this render's `liveIds`, `sessionsBlocked` and `view`, so the Workbench's
   // one memoized object reaches it through a ref assigned every render, as `newSessionRef` does.
   const startSessionInRef = useRef<WorkbenchRoots["onStartSession"]>(async () => "unavailable");
+  const startTaskInRef = useRef<NonNullable<WorkbenchRoots["onStartTask"]>>(async () => ({
+    code: "unavailable",
+    workspaceId: null,
+  }));
   const sessionStart = useRef({ pending: false, mounted: true });
   useEffect(() => {
     sessionStart.current.mounted = true;
@@ -1976,7 +2029,8 @@ export function App({
       rootsApi
         ? {
             api: rootsApi,
-            onStartSession: (root) => startSessionInRef.current(root),
+            onStartSession: (root, draft) => startSessionInRef.current(root, draft),
+            ...(rootsApi.startTask ? { onStartTask: (task) => startTaskInRef.current(task) } : {}),
             onRaiseLimit: () => openLimitSettingRef.current(),
           }
         : undefined,
@@ -1991,6 +2045,16 @@ export function App({
           }
         : undefined,
     [reviewApi, viki],
+  );
+  const workbenchIssues = useMemo<WorkbenchIssues | undefined>(
+    () =>
+      issuesApi
+        ? {
+            api: issuesApi,
+            onOpenUrl: (url: string) => viki.actions.openUrl(url),
+          }
+        : undefined,
+    [issuesApi, viki],
   );
   const workbenchChecks = useMemo<WorkbenchChecks | undefined>(
     () => (checksApi ? { api: checksApi, canRun: true } : undefined),
@@ -2110,6 +2174,7 @@ export function App({
       : storedNavigation([
           "settings",
           "data",
+          "glance",
           ...(vaultApi ? (["vault"] as const) : []),
           ...(profileApi ? (["agents"] as const) : []),
 
@@ -3746,6 +3811,58 @@ export function App({
     ? (sessionId: string) =>
         folderLabel(sessionId, roots, shellSnapshot.workspaces?.workspaces ?? [], activeWorkspaceId)
     : undefined;
+  // The Glance's lookups. A routine run is known by its routine's open runs and newest attempts;
+  // a Bot's session by the same ids that keep it off the session list (`botChatIds`), named by
+  // its binding, its Bot thread seat, its last listed Bot row or the selected Bot chat.
+  const routineOfSession = new Map<string, string>();
+  for (const item of routinesSnapshot.items) {
+    for (const run of openRuns(item)) routineOfSession.set(run.session_id, item.name);
+    for (const run of [item.last_attempt, item.last_run]) {
+      const attempt = run?.attempt;
+      if (attempt && !routineOfSession.has(attempt.session_id))
+        routineOfSession.set(attempt.session_id, item.name);
+    }
+  }
+  const threadBotName = new Map<string, string>();
+  for (const thread of botThreadSnapshot.threads) {
+    for (const member of thread.members)
+      if (member.sessionId) threadBotName.set(member.sessionId, member.name);
+    for (const message of thread.messages) {
+      const member = thread.members.find((row) => row.key === message.memberKey);
+      if (message.sessionId && member) threadBotName.set(message.sessionId, member.name);
+    }
+  }
+  // When this window last showed each chat: stamped while it is the selected chat on screen, and
+  // again on every change to it there, so a reply that finishes while the user watches is seen.
+  // In memory only, so a reload starts fresh. At a glance's Done reads it.
+  const chatOnScreen = nav.view === "chat" && !shellSnapshot.recovery ? selectedId : null;
+  const lastShown = useRef<Map<string, number>>(new Map());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: selectedView is the trigger; every change to the chat on screen restamps it.
+  useEffect(() => {
+    if (chatOnScreen) lastShown.current.set(chatOnScreen, Date.now());
+  }, [chatOnScreen, selectedView]);
+  const glance = glanceOf(appSnapshot, {
+    titleOf: (id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions),
+    botOf: (id) => {
+      if (!botChatIds.has(id) && botChat?.sessionId !== id) return null;
+      const binding = bindings.get(id);
+      const profileId =
+        botSessions.get(id) ?? (botChat?.sessionId === id ? botChat.bot.profile_id : undefined);
+      return {
+        name:
+          (typeof binding === "object" && binding !== null ? binding.name : "") ||
+          threadBotName.get(id) ||
+          (profileId ? botNames.get(profileId) : undefined) ||
+          "",
+      };
+    },
+    routineOf: (id) => routineOfSession.get(id) ?? null,
+    ...(folderOf ? { folderOf } : {}),
+    unreadOf: (id) => metadata.sessions.some((row) => row.session_id === id && row.unread),
+    lastShownOf: (id) => lastShown.current.get(id) ?? null,
+    onScreen: chatOnScreen,
+    requests,
+  });
   // One object identity for as long as both clients live: `VaultBrowser` keys its listing,
   // bookmark and note reads on `api`, so a fresh object per render would re-read on every render.
   const vaultBrowserApi = useMemo(
@@ -4320,25 +4437,57 @@ export function App({
     select(id);
   }
 
-  /** The Code view's New session here: answers null once the session has started in Chat, else the
-   * refusal's code for the Workbench to word. A cancelled unsaved-work prompt answers null too, with
-   * the recorded root left unused. */
-  startSessionInRef.current = async (root) => {
+  /** The Code view's starts: the same checks, then `record` the root of a fresh session id, then
+   * the chat opens in Chat. Answers null once the session has started, else the refusal. A
+   * cancelled unsaved-work prompt answers null too, with the recorded root left unused. A start
+   * across folders (`acrossFolders`) begins only from the Code view and opens only if the user is
+   * still where it began. A `draft` (the Issues tab's Open a chat) goes in the new chat's message
+   * box, unsent, as `restoreText` puts its text in a new editor. */
+  async function startRecordedSession(
+    record: (id: string) => Promise<void>,
+    acrossFolders: boolean,
+    draft?: string,
+  ): Promise<RootsApiError | null> {
     if (!rootsApi || sessionStart.current.pending || !sessionStart.current.mounted)
-      return "unavailable";
-    if (sessionsBlocked) return "unavailable";
+      return new RootsApiError("unavailable");
+    if (sessionsBlocked) return new RootsApiError("unavailable");
     // The chat column's toast is not on screen in the Code view, so the limit is answered in words
     // by the Workbench rather than by opening it.
-    if (liveIds.size >= maxLiveSessions) return "too_many_sessions";
+    if (liveIds.size >= maxLiveSessions) return new RootsApiError("too_many_sessions");
     const id = crypto.randomUUID();
     // `allowEditor` would set a refusal note in the chat column, where the user cannot see it.
-    if (!editors.capacityAvailable(id)) return "unavailable";
-    const additionalIds = [...(root.additional_workspace_ids ?? [])];
+    if (!editors.capacityAvailable(id)) return new RootsApiError("unavailable");
     const origin = currentNavigation.current;
-    if (additionalIds.length > 0 && origin.view !== "code") return "unavailable";
+    if (acrossFolders && origin.view !== "code") return new RootsApiError("unavailable");
     sessionStart.current.pending = true;
     try {
       try {
+        await record(id);
+      } catch (error) {
+        return error instanceof RootsApiError ? error : new RootsApiError("unavailable");
+      }
+      if (!sessionStart.current.mounted || (acrossFolders && currentNavigation.current !== origin))
+        return null;
+      if (!navigate({ view: "chat" })) return null;
+      setToastOpen(false);
+      handleUnboundSession(id);
+      viki.actions.newSession(id);
+      startedHereRef.current.add(id);
+      select(id);
+      if (draft) editors.edit(id, draft);
+      return null;
+    } finally {
+      sessionStart.current.pending = false;
+    }
+  }
+
+  /** The Code view's New session here and New session with selected folders, and the Issues
+   * tab's Open a chat with its `draft`. */
+  startSessionInRef.current = async (root, draft) => {
+    const additionalIds = [...(root.additional_workspace_ids ?? [])];
+    const refusal = await startRecordedSession(
+      async (id) => {
+        if (!rootsApi) throw new RootsApiError("unavailable");
         noteRoot(
           await rootsApi.record({
             session_id: id,
@@ -4347,24 +4496,31 @@ export function App({
             ...(additionalIds.length > 0 ? { additional_workspace_ids: additionalIds } : {}),
           }),
         );
-      } catch (error) {
-        return error instanceof RootsApiError ? error.code : "unavailable";
-      }
-      if (
-        !sessionStart.current.mounted ||
-        (additionalIds.length > 0 && currentNavigation.current !== origin)
-      )
-        return null;
-      if (!navigate({ view: "chat" })) return null;
-      setToastOpen(false);
-      handleUnboundSession(id);
-      viki.actions.newSession(id);
-      startedHereRef.current.add(id);
-      select(id);
-      return null;
-    } finally {
-      sessionStart.current.pending = false;
-    }
+      },
+      additionalIds.length > 0,
+      draft,
+    );
+    return refusal?.code ?? null;
+  };
+
+  /** The Code view's New task across folders: the server makes a worktree in each folder and
+   * records the root; its worktrees and root are noted before the chat opens. */
+  startTaskInRef.current = async ({ branch, folders }) => {
+    const refusal = await startRecordedSession(async (id) => {
+      if (!rootsApi?.startTask) throw new RootsApiError("unavailable");
+      const started = await rootsApi.startTask({
+        session_id: id,
+        branch,
+        folders: folders.map((folder) => ({
+          workspace_id: folder.workspace_id,
+          policy_revision: folder.policy_revision,
+          root_physical_id: folder.root_physical_id ?? "",
+        })),
+      });
+      for (const worktree of started.worktrees) noteWorktree(worktree);
+      noteRoot(started.root);
+    }, true);
+    return refusal ? { code: refusal.code, workspaceId: refusal.workspaceId } : null;
   };
 
   // The keydown effect above reads this rather than closing over `handleNewSession` directly, so
@@ -6402,13 +6558,37 @@ export function App({
     );
   }
 
+  /** Binds each session `startTaskThreads` started to `ref` as a task run (section 4's
+   * `card-run` action, `kind: "task"`): best effort, since the server route isn't live until
+   * P8, so a failure (including the route not existing yet) is ignored either way. */
+  async function bindTaskRuns(bot: BotRow, ref: string, started: readonly string[]): Promise<void> {
+    for (const sessionId of started) {
+      try {
+        await botsApi?.cardRun?.(bot.bot_id, {
+          session_id: sessionId,
+          ref,
+          kind: "task",
+          thread_id: null,
+          review_key: null,
+        });
+      } catch {
+        // best effort: see doc above.
+      }
+    }
+  }
+
   /** `wakeBot`'s busy branch (P15b): answers `failed` for a Bot outside the active workspace, read
    * live from the shell store, since `useCardAnswer` may call this from the last render of a
    * Kanban view a workspace switch unmounted. With no thread text, or while `botTaskRoom` cannot
    * read `bots.max_tasks`, answers `busy` exactly as before task threads existed. With room,
-   * starts one task thread carrying `threadText` (`startTaskThreads`) and answers `thread` once
-   * it is sent, else `failed`; with no room, answers `full`. Never selects or shows the thread. */
-  async function wakeBusy(bot: BotRow, threadText: string | null): Promise<WakeResult> {
+   * starts one task thread carrying `threadText` (`startTaskThreads`), binds it to `ref`
+   * (`bindTaskRuns`) and answers `thread` once it is sent, else `failed`; with no room, answers
+   * `full`. Never selects or shows the thread. */
+  async function wakeBusy(
+    bot: BotRow,
+    threadText: string | null,
+    ref: string,
+  ): Promise<WakeResult> {
     if (bot.workspace_id !== shellStore.getSnapshot().workspaces?.active_id) return "failed";
     if (threadText === null) return "busy";
     const room = botTaskRoom(bot);
@@ -6429,6 +6609,7 @@ export function App({
       [threadText],
       new AbortController().signal,
     );
+    await bindTaskRuns(bot, ref, result.started);
     return result.started.length > 0 ? "thread" : "failed";
   }
 
@@ -6445,6 +6626,7 @@ export function App({
     bot: BotRow,
     text: string,
     threadText: string | null,
+    ref: string,
   ): Promise<WakeResult> {
     if (viki.store.getSnapshot().status !== "open" || bot.chat.archived || !botsApi)
       return "failed";
@@ -6453,7 +6635,7 @@ export function App({
       const view = viki.store.getSnapshot().sessions[id];
       return !view || presence(view) === "idle";
     };
-    if (!idle()) return wakeBusy(bot, threadText);
+    if (!idle()) return wakeBusy(bot, threadText, ref);
     const tracked = Boolean(viki.store.getSnapshot().sessions[id]);
     if (!tracked && (sessionsBlocked || liveIds.size >= maxLiveSessions)) return "failed";
     let answer: Awaited<ReturnType<BotsApi["chat"]>>;
@@ -6475,12 +6657,109 @@ export function App({
     markBotSession(id, bot.profile_id);
     if (!tracked) viki.actions.openExistingSession(id);
     if ((await viki.actions.prepareTarget(id)) === null) return "failed";
-    if (!idle()) return wakeBusy(bot, threadText);
+    if (!idle()) return wakeBusy(bot, threadText, ref);
     if (await viki.actions.send(id, text)) return "sent";
     return idle() ? "failed" : "busy";
   }
 
+  /** A stopped card's Resume (section 4): a fresh task thread of the run's own Bot (never
+   * necessarily the card's current wakeTarget — the caller, KanbanView's `resumeItem`, already
+   * resolved that), carrying `resumeThreadMessage(ref)` unread (F11) and bound to `ref` the same
+   * way `wakeBusy` binds a busy wake's task thread. Never `sent` or `busy`: with no task-thread
+   * room it answers `full`; anything else that stops it short of a started thread answers
+   * `failed`. Never selects or shows the thread. */
+  async function resumeCard(bot: BotRow, ref: string): Promise<WakeResult> {
+    if (bot.workspace_id !== shellStore.getSnapshot().workspaces?.active_id) return "failed";
+    const text = resumeThreadMessage(ref);
+    if (text === null) return "failed";
+    const room = botTaskRoom(bot);
+    if (room === null) return "failed";
+    if (room === 0) return "full";
+    if (!profileLaunchApi) return "failed";
+    const result = await startTaskThreads(
+      {
+        launch: profileLaunchApi,
+        actions: viki.actions,
+        editors,
+        onPrepared: (preview) => {
+          handleProfileSession(preview.session_id, preview.identity ?? null);
+          markBotSession(preview.session_id, preview.profile_id);
+        },
+      },
+      bot,
+      [text],
+      new AbortController().signal,
+    );
+    await bindTaskRuns(bot, ref, result.started);
+    return result.started.length > 0 ? "thread" : "failed";
+  }
+
+  /** The Checker launcher's one start (section 4, `CardCheckRunner`): claims a check or fix run
+   * for `action.bot` under a fresh session id (`card-run`, no thread, the action's review key),
+   * then starts that task thread with the F11 check or fix message under the same id, so the
+   * server's claim decides before anything starts. Answers `failed` for a Bot outside the active
+   * workspace (read live, as `wakeBusy` does), a refused message or no claim client; `busy` while
+   * sessions cannot start, with no task-thread room (or `bots.max_tasks` unreadable), or when the
+   * claim fails in any way but a refusal (`card_held`, an aborted or lost request, a timeout, a
+   * server error), since a lost claim that did land is refused on a later try; `refused` only for
+   * the refusals `checked`, `capped`, `invalid_input`, `not_found` and `main_chat`; then
+   * `started` once the thread is sent, else `failed`. Never selects or shows the thread. */
+  async function launchCardCheck(
+    action: CheckAction,
+    signal: AbortSignal,
+  ): Promise<CheckLaunchResult> {
+    const { bot, ref, kind } = action;
+    if (bot.workspace_id !== shellStore.getSnapshot().workspaces?.active_id) return "failed";
+    const text = kind === "check" ? checkThreadMessage(ref) : fixThreadMessage(ref);
+    if (text === null) return "failed";
+    const room = botTaskRoom(bot);
+    if (sessionsBlocked || room === null || room === 0) return "busy";
+    if (!botsApi?.cardRun || !profileLaunchApi) return "failed";
+    const sessionId = crypto.randomUUID();
+    try {
+      await botsApi.cardRun(
+        bot.bot_id,
+        { session_id: sessionId, ref, kind, thread_id: null, review_key: action.reviewKey },
+        signal,
+      );
+    } catch (error) {
+      const refused =
+        error instanceof BotsApiError &&
+        ["checked", "capped", "invalid_input", "not_found", "main_chat"].includes(error.code);
+      return refused ? "refused" : "busy";
+    }
+    const result = await startTaskThreads(
+      {
+        launch: profileLaunchApi,
+        actions: viki.actions,
+        editors,
+        onPrepared: (preview) => {
+          handleProfileSession(preview.session_id, preview.identity ?? null);
+          markBotSession(preview.session_id, preview.profile_id);
+        },
+      },
+      bot,
+      [text],
+      signal,
+      [sessionId],
+    );
+    return result.started.length > 0 ? "started" : "failed";
+  }
+
   function renderView(): ReactNode {
+    if (view === "glance")
+      return (
+        <Glance
+          glance={glance}
+          nowMs={now}
+          renderBack={renderBack}
+          onBack={goBack}
+          onOpen={(sessionId) => {
+            if (navigate({ view: "chat" })) openSession(sessionId);
+          }}
+          onStop={(sessionId) => viki.actions.interrupt(sessionId)}
+        />
+      );
     if (view === "bot_threads" && botsApi && botsAvailable)
       return (
         <>
@@ -6531,7 +6810,7 @@ export function App({
               changes={appSnapshot.kanban?.[activeVault.workspace_id] ?? 0}
               online={online}
               {...(writeScope ? { write: { api: vaultApi, ...writeScope } } : {})}
-              {...(botsApi ? { onWake: wakeBot } : {})}
+              {...(botsApi ? { onWake: wakeBot, onResume: resumeCard } : {})}
             />
           ) : (
             <div className="bots-view">
@@ -7075,8 +7354,11 @@ export function App({
           {...(workbenchRoots ? { roots: workbenchRoots } : {})}
           {...(workbenchReview ? { review: workbenchReview } : {})}
           {...(workbenchChecks ? { checks: workbenchChecks } : {})}
+          {...(workbenchIssues ? { issues: workbenchIssues } : {})}
           {...(workbenchTerminal ? { terminal: workbenchTerminal } : {})}
           {...(workbenchPreviews ? { previews: workbenchPreviews } : {})}
+          {...(workbenchRoots ? { groups: folderGrouping(shellStore, shellSnapshot) } : {})}
+          chatSessionId={selectedId}
         />
       );
     if (view === "terminals" && terminals && terminalStreams)
@@ -7279,6 +7561,7 @@ export function App({
     workspaceId: activeWorkspaceId,
     // Until the hook's effect drops them, a changed workspace still holds the old scope's items.
     proposals: attention.workspaceId === activeWorkspaceId ? attention.items : null,
+    threads: botThreadSnapshot.threads,
     // Lets a card be told apart from a same-named sibling run by id, same as AgentRuns' own run
     // groups.
     requests,
@@ -7842,6 +8125,7 @@ export function App({
               terminalsSnapshot.supported
                 ? ["terminals" as const]
                 : []),
+              "glance",
             ] satisfies RailDestination[],
             ...(botsInRail && !botsAvailable
               ? { waiting: ["bots" as const, "kanban" as const, "bot_threads" as const] }
@@ -7864,6 +8148,7 @@ export function App({
             },
             routinesAttention: attentionCount(routinesSnapshot.items, appSnapshot.sessions),
             terminalsAttention,
+            glanceAttention: glanceAttention(glance),
             workspace: {
               label: shellSnapshot.capabilities?.workspace.active?.name ?? "Workspace",
               ...(shellSnapshot.capabilities?.workspace.active
@@ -8091,6 +8376,11 @@ export function App({
       onOpenProposal={(item) => {
         showDecisions(true);
         if (!isQuestionProposalItem(item) && !isChangeProposalItem(item)) setInspecting(item);
+      }}
+      onOpenThread={(threadId) => {
+        if (!commandFor("bots.open", shellSnapshot, view).enabled) return;
+        if (!navigate({ view: "bot_threads" })) return;
+        botThreads.select(threadId);
       }}
       actions={(row, now) => {
         const { card } = row.item;
@@ -8414,6 +8704,33 @@ export function App({
     </div>
   );
 
+  // The window-side Checker launcher (section 4), rendering nothing, in both returns below so a
+  // view change keeps it: mounted only while the active vault's Kanban saves to it
+  // (`writeScope`), the window is online and a Bot holds that vault's `checker` seat; Proactive
+  // VIKI's Off and Pause do not stop it (D-4: a second start path beside Start Bots' work, which
+  // the Decision page states); reviews set while it is unmounted are checked by its first read
+  // once it mounts again.
+  const cardCheckRunner =
+    writeScope &&
+    vaultApi &&
+    activeVault?.kind === "vault" &&
+    !codeActive &&
+    botsApi &&
+    botsAvailable &&
+    profileLaunchApi &&
+    online &&
+    checkerVaults.has(writeScope.workspaceId) ? (
+      <CardCheckRunner
+        key={writeScope.workspaceId}
+        api={vaultApi}
+        workspaceId={writeScope.workspaceId}
+        botsApi={botsApi}
+        changes={appSnapshot.kanban?.[writeScope.workspaceId] ?? 0}
+        online={online}
+        launch={launchCardCheck}
+      />
+    ) : null;
+
   if (view !== "chat")
     return withFolderPicker(
       <IdentityContext.Provider value={identity}>
@@ -8454,6 +8771,7 @@ export function App({
         {renameDialog}
         {helpCenter}
         {decisionLauncher}
+        {cardCheckRunner}
       </IdentityContext.Provider>,
     );
 
@@ -9388,6 +9706,7 @@ export function App({
       {renameDialog}
       {helpCenter}
       {decisionLauncher}
+      {cardCheckRunner}
     </IdentityContext.Provider>
   );
 

@@ -246,10 +246,10 @@ test("report posts one event and code and swallows a failure", async () => {
   expect(fetchFailMock).toHaveBeenCalledOnce();
 });
 
-test("the socket url follows the page's scheme and host", () => {
-  expect(open().urls).toEqual(["ws://127.0.0.1:8765/ws/voice"]);
+test("the socket url follows the page's scheme and host, and asks for heard", () => {
+  expect(open().urls).toEqual(["ws://127.0.0.1:8765/ws/voice?heard=1"]);
   expect(open({ protocol: "https:", host: "localhost:8765" }).urls).toEqual([
-    "wss://localhost:8765/ws/voice",
+    "wss://localhost:8765/ws/voice?heard=1",
   ]);
 });
 
@@ -288,6 +288,7 @@ test("each server message type parses", () => {
       fallback: { backend: "cuda", code: "c", detail: "d" },
     },
     { type: "partial", capture_id: ID, segment: 0, revision: 1, text: "hi" },
+    { type: "heard", capture_id: ID, segment: 0 },
     { type: "final", capture_id: ID, segment: 0, text: "hi" },
     { type: "stopping", capture_id: ID, reason: "capture_cap" },
     { type: "done", capture_id: ID },
@@ -306,6 +307,8 @@ test("a malformed server message closes the socket with 4400", () => {
     { type: "nope", capture_id: ID },
     { type: "done" },
     { type: "partial", capture_id: ID, segment: -1, revision: 0, text: "" },
+    { type: "heard", capture_id: ID, segment: -1 },
+    { type: "heard", capture_id: ID, segment: 0, text: "" },
     { type: "stopping", capture_id: ID, reason: "other" },
     new ArrayBuffer(2),
   ];

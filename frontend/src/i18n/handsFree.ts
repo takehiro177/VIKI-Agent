@@ -1,7 +1,9 @@
 /**
  * Hands-free conversation strings: the toggle, its first-use notice (the read-aloud notice plus
  * one sentence about the mic), the status strip's five phases plus the voice-preparing label
- * shown in place of Thinking, the card announcement, why the mode ended or did not start
+ * shown in place of Thinking and the transcribing label shown in place of Listening once the
+ * speech has ended and its words are still being decoded, the card announcement, why the mode
+ * ended or did not start
  * (`no_voice` names the gate's check for a local voice in the dictation language, "auto" accepting
  * any installed voice; the card line itself still always speaks `HANDS_FREE_LANGUAGE`, "en"), the
  * OS steps and Windows voice settings offered for `no_voice` and the `no_voice_for` note,
@@ -26,6 +28,7 @@ export const catalog = defineCatalog({
     "handsfree.phase.speaking": "Speaking",
     "handsfree.phase.rearming": "Listening",
     "handsfree.phase.preparing": "Getting the voice ready",
+    "handsfree.phase.transcribing": "Transcribing",
     "handsfree.hint.interrupt": "Press the mic to interrupt",
     "handsfree.end": "End",
     "handsfree.announce.card": "Approval needed on screen",

@@ -65,6 +65,8 @@ export const catalog = defineCatalog({
 
     "shell.needs_you.region": "Needs you, {n} waiting",
     "shell.needs_you.proposals": "Proposals",
+    "shell.needs_you.thread": "{bot} needs you in {thread}",
+    "shell.needs_you.thread_plain": "A Bot thread needs you: {thread}",
     "shell.needs_you.arrival.one": "{body}, in {where}",
     "shell.needs_you.arrival.many": "{n} new requests need you",
     "shell.needs_you.arrival.tool": "{name} needs your approval",
