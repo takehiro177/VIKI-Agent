@@ -24,7 +24,7 @@ VIKI Agent's parts form a workflow rather than one automatic authority.
 
 The workflow runs like this:
 
-![VIKI Agent workflow: notice opportunities, decide when to help, work within your grants and learn from feedback, with grants, daily limits, quiet hours, plans you approve and Stop all underneath](assets/brand-workflow.svg)
+![VIKI Agent workflow: notice opportunities, decide when to help, work within your grants and learn from feedback, with grants, daily limits, quiet hours, Needs you and Stop all underneath](assets/brand-workflow.svg)
 
 ```text
 Notice what needs attention

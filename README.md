@@ -66,10 +66,11 @@ set.
 <tr>
 <td width="50%" valign="middle">
 
-### Plans that wait for you
+### Looks VIKI starts while you work
 
-When VIKI looks over your code on its own, it works in plan mode. The plan leads with what it
-found and changes nothing until you approve it; Keep planning refines it first.
+While you work in your own chat, VIKI looks over code you left half-done in a chat of its own,
+marked **Started by VIKI**. Its plan waits under **Needs you**: what it found comes first, and the
+evidence is folded under **Details**.
 
 [Look on my behalf →](docs/decision-engine.md#look-on-my-behalf)
 
