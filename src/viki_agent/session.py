@@ -71,6 +71,7 @@ from viki_agent.drivers.claude.driver import (
     DriverConfig,
 )
 from viki_agent.events import (
+    BackgroundChanged,
     CodeCopy,
     Error,
     Event,
@@ -1668,7 +1669,8 @@ class SessionActor:
 
     def _drop_driver(self) -> None:
         """Forget the process; the next one resumes the transcript once anything was sent. Each
-        steer still waiting ends dropped here, since the gone driver's events no longer count."""
+        steer still waiting ends dropped here, and a background count above 0 drops to 0, since
+        the gone driver's events no longer count."""
         self._driver = self._token = None
         pending = list(self._native_requests.items())
         self._native_requests.clear()
@@ -1679,6 +1681,8 @@ class SessionActor:
             self._emit(RequestCancelled(tool_use_id=tool_use_id), native_request=binding)
         for steer_id in steers:  # in write order
             self._emit(SteerEnded(steer_id=steer_id, outcome="dropped"))
+        if self._stream.state["background"]:
+            self._emit(BackgroundChanged(agents=0))
         if self._sent:
             read_only_tools = self._launch.read_only_tools  # a read-only session stays read-only
             self._launch = Launch(self.session_id, resume=True, read_only_tools=read_only_tools)

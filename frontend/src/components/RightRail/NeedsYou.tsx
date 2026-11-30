@@ -1,9 +1,15 @@
 /**
  * NeedsYou: the right rail's single merged list of everything still waiting on the user —
- * native permission/question/plan cards and vault proposal rows — drawn from
- * `state/needsYou.ts`'s `needsYou()` merge (natives, then proposals; already ordered and
- * deduplicated there). This component only renders that merge and wires each row's click to the
- * callback App supplies; it holds no merge logic of its own.
+ * native permission/question/plan cards, paused Bot-thread rows and vault proposal rows — drawn
+ * from `state/needsYou.ts`'s `needsYou()` merge (natives, then threads, then proposals; already
+ * ordered and deduplicated there). This component only renders that merge and wires each row's
+ * click to the callback App supplies; it holds no merge logic of its own.
+ *
+ * A thread row has no actions, waiting text or Stop of its own: its one button reads
+ * `shell.needs_you.thread` ("{bot} needs you in {thread}") once `bot` resolves, else the generic
+ * `shell.needs_you.thread_plain`; an empty title falls back to `bots.thread.untitled`, the same
+ * fallback the thread view itself shows. Clicking it calls `onOpenThread` with the row's
+ * `threadId`; omitted, the row still renders but the click is a no-op.
  *
  * Hidden entirely when there is nothing to show: `count === 0`.
  *
@@ -31,10 +37,10 @@
  *
  * A row leaving must not strand focus on the page, and must not hand it to a control that
  * answers or stops another request: a key already on its way down would act on a row the user
- * was not looking at. Every native and proposal row has a keyed wrapper whose layout-effect
- * cleanup moves focus to the next row's own `button.need`, which only opens it, then the previous
- * row's, then Open Approvals. If the last row leaves, a queued microtask preserves the existing
- * run-row or rail fallback after the whole section unmounts.
+ * was not looking at. Every native, thread and proposal row has a keyed wrapper whose
+ * layout-effect cleanup moves focus to the next row's own `button.need`, which only opens it,
+ * then the previous row's, then Open Approvals. If the last row leaves, a queued microtask
+ * preserves the existing run-row or rail fallback after the whole section unmounts.
  *
  * Never renders `.card`, `.agent`, `.s`, `.s-on`, `.rt`, `.tile`, `.sess` or `.hit` — those belong
  * to Cards.tsx, AgentsSection.tsx, AgentRuns.tsx and VaultTiles.tsx's own frozen contracts: this
@@ -61,6 +67,7 @@ import { RunStop, type RunStops } from "./RunStop";
 import "./NeedsYou.css";
 
 type NativeRow = Extract<NeedRow, { kind: "native" }>;
+type ThreadRow = Extract<NeedRow, { kind: "thread" }>;
 type ProposalRow = Extract<NeedRow, { kind: "proposal" }>;
 type NativeKind = "tool" | "plan" | "question";
 
@@ -82,6 +89,21 @@ function nativeStateWord(kind: NativeKind): string {
   if (kind === "tool") return "waiting for approval";
   if (kind === "plan") return "plan to approve";
   return "question";
+}
+
+/** `bots.thread.untitled`, the same fallback the thread view itself shows, for an empty title. */
+function threadTitle(row: ThreadRow): string {
+  return row.title || t("bots.thread.untitled" as Key);
+}
+
+/** The row's one sentence, named when `bot` resolves, else the generic fallback. Neither
+ * interpolated value is HTML: an untrusted Bot or thread name renders as plain text, like every
+ * other row here. */
+function threadText(row: ThreadRow): string {
+  const thread = threadTitle(row);
+  return row.bot
+    ? tf("shell.needs_you.thread" as Key, { bot: row.bot, thread })
+    : tf("shell.needs_you.thread_plain" as Key, { thread });
 }
 
 /** `<ref|relative_id|"Decision">`: the field that names where a proposal came from differs by
@@ -149,7 +171,7 @@ function NeedRowFocus({
 }: {
   children: ReactNode;
   runKeyOf?: string | null;
-  kind: "native" | "proposal";
+  kind: "native" | "thread" | "proposal";
 }): ReactElement {
   const rootRef = useRef<HTMLDivElement>(null);
   const keyRef = useRef(runKeyOf);
@@ -174,6 +196,9 @@ export interface NeedsYouProps {
   onOpenApprovals?: () => void;
   onOpenNative: (row: NativeRow) => void;
   onOpenProposal: (item: ProposalNeed) => void;
+  /** A thread row's click, given its `threadId`. Omitted: the row still renders, the click
+   * does nothing. */
+  onOpenThread?: (threadId: string) => void;
   /** The caller's own inline answer for a row, e.g. RequestActions for a `kind: "tool"`
    * permission naming a run. `now` is this component's own ticking clock (see the module doc),
    * not necessarily the caller's own, possibly-stale one. `undefined`/no node: the row gets no
@@ -198,6 +223,7 @@ export function NeedsYou({
   onOpenApprovals,
   onOpenNative,
   onOpenProposal,
+  onOpenThread,
   actions,
   waiting,
   stops,
@@ -259,6 +285,7 @@ export function NeedsYou({
   }
 
   const natives = needs.rows.filter((row): row is NativeRow => row.kind === "native");
+  const threads = needs.rows.filter((row): row is ThreadRow => row.kind === "thread");
   const proposals = needs.rows.filter((row): row is ProposalRow => row.kind === "proposal");
   const urgent = natives.length > 0;
 
@@ -323,6 +350,22 @@ export function NeedsYou({
                 </NeedRowFocus>
               );
             })}
+          </div>
+        ) : null}
+        {threads.length > 0 ? (
+          <div className="needs-you-thread-group" data-need-group="thread">
+            {threads.map((row) => (
+              <NeedRowFocus key={row.key} kind="thread">
+                <button
+                  type="button"
+                  className="need"
+                  data-need="thread"
+                  onClick={() => onOpenThread?.(row.threadId)}
+                >
+                  <span className="need-title">{threadText(row)}</span>
+                </button>
+              </NeedRowFocus>
+            ))}
           </div>
         ) : null}
         {proposals.length > 0 ? (

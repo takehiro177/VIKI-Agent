@@ -21,6 +21,9 @@ export interface NeedsYouItem {
   ownerTags: ReactNode;
   /** The Bot the owner's answer will wake, for the reply/review hint; null when none resolves. */
   botName: string | null;
+  /** Present for a stopped card (its newest run ended while the card was still todo/working,
+   * `kanbanCards.runStopped`): the Bot whose run stopped, for the item's question and Resume. */
+  stopped?: { botName: string };
 }
 
 /** Message mode's per-item state (present only when `KanbanView` has no `write`): the one open
@@ -37,7 +40,10 @@ export interface CardMessageView {
 
 export interface KanbanNeedsYouProps {
   items: NeedsYouItem[];
-  counts: { blocked: number; review: number } | null;
+  /** `stopped` absent (an older caller) keeps the plain blocked/review summary; present — 0
+   * included — folds it into the title count and switches the summary to its stopped-aware
+   * wording. */
+  counts: { blocked: number; review: number; stopped?: number } | null;
   /** Card bodies are still being read: an item with no `read` is not yet known to be unreadable. */
   reading: boolean;
   canWrite: boolean;
@@ -51,6 +57,10 @@ export interface KanbanNeedsYouProps {
   onAnswer(item: NeedsYouItem, answer: CardAnswer): void;
   onUndo(): void;
   onOpenNote(ref: string): void;
+  /** A stopped item's Resume choice: a fresh task thread of the run's Bot, named unread (F11).
+   * Offered in both write and message mode (section 4: "Message mode offers Resume and Open
+   * card only"). */
+  onResume(item: NeedsYouItem): void;
 }
 
 /** Copied from KanbanView (not imported: KanbanView.tsx stays frozen until package P7). */
@@ -60,9 +70,25 @@ export function updatedText(ageDays: number): string {
   return tf("kanban.card.updated_days", { days: ageDays });
 }
 
-const LANE_GLYPH: Record<"blocked" | "review", IconName> = {
+type NeedsStage = "blocked" | "review" | "todo" | "working";
+
+const LANE_GLYPH: Record<NeedsStage, IconName> = {
   blocked: "statusBlocked",
   review: "statusReview",
+  todo: "statusTodo",
+  working: "statusWorking",
+};
+
+/** The matching `kanban.lane.*` key per stage, as a table rather than a computed template key
+ * (`t()` only accepts a literal catalog key). */
+const LANE_LABEL_KEY: Record<
+  NeedsStage,
+  "kanban.lane.blocked" | "kanban.lane.review" | "kanban.lane.todo" | "kanban.lane.working"
+> = {
+  blocked: "kanban.lane.blocked",
+  review: "kanban.lane.review",
+  todo: "kanban.lane.todo",
+  working: "kanban.lane.working",
 };
 
 function noticeText(notice: KanbanNotice): string {
@@ -106,6 +132,12 @@ function noticeText(notice: KanbanNotice): string {
       return tf("kanban.notice.message_full", { bot: botName(notice.bot) });
     case "message_failed":
       return tf("kanban.notice.message_failed", { bot: botName(notice.bot) });
+    case "resumed":
+      return tf("kanban.notice.resumed", { bot: botName(notice.bot), title: notice.title });
+    case "resume_full":
+      return tf("kanban.notice.resume_full", { bot: botName(notice.bot) });
+    case "resume_failed":
+      return tf("kanban.notice.resume_failed", { title: notice.title, bot: botName(notice.bot) });
     case "no_bot":
       return tf("kanban.notice.no_bot", { seat: notice.seat });
   }
@@ -186,6 +218,7 @@ function NeedsYouArticle({
   message,
   onAnswer,
   onOpenNote,
+  onResume,
 }: {
   item: NeedsYouItem;
   disabled: boolean;
@@ -194,17 +227,20 @@ function NeedsYouArticle({
   message: CardMessageView | undefined;
   onAnswer(item: NeedsYouItem, answer: CardAnswer): void;
   onOpenNote(ref: string): void;
+  onResume(item: NeedsYouItem): void;
 }) {
   const [replyOpen, setReplyOpen] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [sendBackOpen, setSendBackOpen] = useState(false);
   const [noteText, setNoteText] = useState("");
-  const { card, read, ownerTags, botName: ownerBotName } = item;
+  const { card, read, ownerTags, botName: ownerBotName, stopped } = item;
   const isReview = card.status === "review";
   const needs = read?.body.needs ?? null;
-  const hasOptions = !isReview && needs !== null && needs.options.length > 0;
+  const hasOptions = !isReview && !stopped && needs !== null && needs.options.length > 0;
   const replyShown = !hasOptions || replyOpen;
-  const question = needs?.question || (isReview ? t("kanban.needs.review_question") : "");
+  const question = stopped
+    ? tf("kanban.needs.stopped_question", { bot: stopped.botName })
+    : needs?.question || (isReview ? t("kanban.needs.review_question") : "");
   const hint = isReview
     ? ownerBotName
       ? tf("kanban.needs.review_hint", { bot: ownerBotName })
@@ -213,6 +249,13 @@ function NeedsYouArticle({
       ? tf("kanban.needs.reply_hint", { bot: ownerBotName })
       : t("kanban.needs.reply_hint_plain");
   const done = read?.body.done ?? null;
+  const stage: NeedsStage = isReview
+    ? "review"
+    : stopped
+      ? card.status === "working"
+        ? "working"
+        : "todo"
+      : "blocked";
 
   /** The write-mode (and message-mode fallback) actions: unchanged markup, a swappable hint. */
   function actionsBlock(hintText: string): ReactNode {
@@ -341,6 +384,50 @@ function NeedsYouArticle({
     );
   }
 
+  /** A stopped card's own choices (section 4): Resume first, recommended, bound as a task thread
+   * of the run's Bot; Review as is and Cancel card only in write mode (the owner's own save, with
+   * Undo, waking nobody); Open card stays in the meta row above regardless. Offered the same way
+   * in message mode too, minus the two write-only choices — Resume never previews or saves, it
+   * sends unread like a busy wake (kanbanMessage.ts's doc). */
+  function stoppedActionsBlock(): ReactNode {
+    return (
+      <div className="kanban-needs-actions">
+        <div className="kanban-needs-options">
+          <button
+            type="button"
+            className="kanban-needs-option"
+            data-recommended="true"
+            disabled={disabled}
+            onClick={() => onResume(item)}
+          >
+            <b>{t("kanban.needs.resume")}</b>
+            <span>{t("kanban.needs.recommended")}</span>
+          </button>
+        </div>
+        {canWrite ? (
+          <>
+            <button
+              type="button"
+              className="btn alt sm"
+              disabled={disabled}
+              onClick={() => onAnswer(item, { kind: "review" })}
+            >
+              {t("kanban.needs.review_as_is")}
+            </button>
+            <button
+              type="button"
+              className="btn alt sm"
+              disabled={disabled}
+              onClick={() => onAnswer(item, { kind: "cancel" })}
+            >
+              {t("kanban.needs.cancel_card")}
+            </button>
+          </>
+        ) : null}
+      </div>
+    );
+  }
+
   /** Message mode's per-item ladder, first match wins: no Bot, already sent on this read, an open
    * draft for this read, else the write-mode actions with the message hint. The preview's label
    * and the sent line name the draft's/sent entry's own Bot (fixed when it was composed or sent),
@@ -374,9 +461,9 @@ function NeedsYouArticle({
   return (
     <article className="kanban-needs-item">
       <div className="kanban-needs-meta">
-        <span className="kanban-chip" data-stage={card.status ?? undefined}>
-          <Icon name={LANE_GLYPH[isReview ? "review" : "blocked"]} size={14} />
-          {t(isReview ? "kanban.lane.review" : "kanban.lane.blocked")}
+        <span className="kanban-chip" data-stage={stage}>
+          <Icon name={LANE_GLYPH[stage]} size={14} />
+          {t(LANE_LABEL_KEY[stage])}
         </span>
         {ownerTags}
         {card.ageDays === null ? null : <span>{updatedText(card.ageDays)}</span>}
@@ -395,11 +482,13 @@ function NeedsYouArticle({
           {read.body.what ? <p>{read.body.what}</p> : null}
           {read.body.now ? <p>{read.body.now}</p> : null}
           {question ? <p className="kanban-needs-question">{question}</p> : null}
-          {canWrite
-            ? actionsBlock(hint)
-            : message !== undefined
-              ? messageBody(message, read)
-              : null}
+          {stopped
+            ? stoppedActionsBlock()
+            : canWrite
+              ? actionsBlock(hint)
+              : message !== undefined
+                ? messageBody(message, read)
+                : null}
         </>
       ) : !reading ? (
         <p className="kanban-needs-unread">{t("kanban.needs.unread")}</p>
@@ -420,19 +509,29 @@ export function KanbanNeedsYou({
   onAnswer,
   onUndo,
   onOpenNote,
+  onResume,
 }: KanbanNeedsYouProps) {
   const id = useId();
   if (items.length === 0 && notice === null) return null;
   const headingId = `${id}-needs-title`;
+  const stoppedCount = counts?.stopped;
 
   return (
     <section className="kanban-needs" aria-labelledby={headingId}>
       <h2 id={headingId}>
         {counts
-          ? tf("kanban.needs.title_count", { count: counts.blocked + counts.review })
+          ? tf("kanban.needs.title_count", {
+              count: counts.blocked + counts.review + (stoppedCount ?? 0),
+            })
           : t("kanban.needs.title")}
         {counts ? (
-          <span className="kanban-needs-summary"> {tf("kanban.needs.summary", counts)}</span>
+          <span className="kanban-needs-summary">
+            {" "}
+            {tf(
+              stoppedCount === undefined ? "kanban.needs.summary" : "kanban.needs.summary_stopped",
+              counts,
+            )}
+          </span>
         ) : null}
       </h2>
       {notice ? (
@@ -466,6 +565,7 @@ export function KanbanNeedsYou({
           message={message}
           onAnswer={onAnswer}
           onOpenNote={onOpenNote}
+          onResume={onResume}
         />
       ))}
     </section>

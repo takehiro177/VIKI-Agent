@@ -12,9 +12,9 @@ export const catalog = defineCatalog({
     "decision_page.group.tells": "How VIKI tells you",
     "decision_page.group.history": "History and learning",
     "decision_page.proactive.off":
-      "Off. VIKI checks nothing and starts nothing until you turn it on. You can still chat with VIKI in the launcher.",
+      "Off. VIKI checks nothing and starts nothing until you turn it on. You can still chat with VIKI in the launcher. Kanban's automatic Checker is separate: it runs while a Bot holds the Checker seat.",
     "decision_page.proactive.hint":
-      "Pause: VIKI stops checking and starts nothing. Focus: VIKI keeps watching but holds nudges and alerts.",
+      "Pause: VIKI stops checking and starts nothing. Focus: VIKI keeps watching but holds nudges and alerts. Neither stops Kanban's automatic Checker.",
     "decision_page.how.title": "How VIKI works",
     "decision_page.how.notices.title": "Notices",
     "decision_page.how.notices.text":

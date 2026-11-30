@@ -22,6 +22,7 @@ from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit
 from viki_agent.conversations.drafts import require_private_store
 from viki_agent.decision_loop.rules import ELIGIBLE, REASONS
+from viki_agent.messaging.card_runs import rows_for_bot
 from viki_agent.persistence.bot_schemas import LEARNING_TABLES
 from viki_agent.profiles.service import MAX_INTEGER, ProfileError, ProfileService
 from viki_agent.profiles.service import _id as profile_id
@@ -248,6 +249,7 @@ class BotService:
                 ).fetchone()
                 if folder is not None and folder["kind"] != "code":
                     raise BotError("corrupt")
+                runs = rows_for_bot(connection, row["bot_id"])
             pair = (row["profile_id"], row["workspace_id"])
             result.append(
                 {
@@ -272,6 +274,8 @@ class BotService:
                     "code_folder": None
                     if folder is None
                     else {"workspace_id": folder["workspace_id"], "name": folder["name"]},
+                    # This Bot's newest run per Kanban card, newest first, at most 16.
+                    "card_runs": runs,
                 }
             )
         return result
@@ -645,6 +649,8 @@ class BotService:
                 (row["bot_id"],),
             )
             connection.execute("DELETE FROM bot_code_folders WHERE bot_id=?", (row["bot_id"],))
+            # The runs it was bound to Kanban cards with; other Bots' runs stay.
+            connection.execute("DELETE FROM card_runs WHERE bot_id=?", (row["bot_id"],))
             # What the Bot learned from and the proposals it left; approved records stay notes.
             for table in LEARNING_TABLES:
                 connection.execute(f"DELETE FROM {table} WHERE bot_id=?", (row["bot_id"],))

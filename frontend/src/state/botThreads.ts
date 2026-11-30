@@ -70,6 +70,9 @@ export interface TeamThread {
   messages: ThreadMessage[];
   phase: "idle" | "running" | "paused" | "done";
   note: Key | null;
+  /** The member key the pause's note is about (`waiting`, `noResult`, `checkerFailed`); null once
+   * a send starts. */
+  noteBot?: string | null;
   activeMember: string | null;
   draft: string;
   attachments?: readonly Attachment[];
@@ -183,6 +186,18 @@ export function steerPrompt(threadId: string, continuationId: string, text: stri
   ].join("\n");
 }
 
+export const REPAIR_INTRO = "Your last reply did not end with the VIKI_RESULT line.";
+
+/** The relay's one fixed follow-up to a member reply it cannot route. Like `steerPrompt`, it
+ * names its continuation message for `threadTurn`'s cut-prompt fallback. */
+export function repairPrompt(threadId: string, continuationId: string): string {
+  return [
+    `Shared Bot thread ${threadId}; message ${continuationId}. ${REPAIR_INTRO}`,
+    "If a helper you started still runs, wait for it in this turn. Then end with one line: VIKI_RESULT followed by the JSON object your first message described.",
+    `VIKI_THREAD_CONTEXT ${JSON.stringify({ request: "", handoff: null })}`,
+  ].join("\n");
+}
+
 const firstLine = (text: string) => text.split("\n", 1)[0] ?? "";
 
 /** The view's entry for a steer prompt Claude Code has not read yet. */
@@ -243,6 +258,12 @@ export function threadDirective(text: string): { done: boolean; target: string |
   };
 }
 
+/** A reply the relay can act on: a result packet, a handoff target or done. */
+function routed(text: string): boolean {
+  const directive = threadDirective(text);
+  return readHandoff(text) !== null || directive.target !== null || directive.done;
+}
+
 export function displayThreadTurn(turn: Turn): Turn {
   if (turn.status === "running") return turn;
   const last = turn.blocks.findLast((block) => block.kind === "text");
@@ -269,16 +290,92 @@ export function displayThreadTurn(turn: Turn): Turn {
   };
 }
 
+/** The turn at `chain[start]` plus the contiguous `user === null` turns right after it — the ones
+ * the CLI opened on its own, with no owner steer — up to the next turn with a user; blocks joined
+ * in arrival order, taking the last one's status. Every source turn but the last has its own
+ * closing result/handoff line hidden the way `displayThreadTurn` hides one, so a merged row never
+ * shows an earlier turn's raw line (A-6); the render still applies that same rewrite to this
+ * merged turn's own last block. `retire()` uses `start = 0` for the member's own row and, for each
+ * continuation (steer or repair) row, the index of that continuation's own turn (A-4): a
+ * CLI-started turn following a steer or repair shows in that later row, not folded up into the
+ * member's first one. Returns `chain[start]` itself, by reference, when nothing follows it, so an
+ * unchanged chain still compares `===` to `chain.at(-1)`. */
+export function mergeCliTurns(chain: readonly Turn[], start = 0): Turn | undefined {
+  const first = chain[start];
+  if (!first) return undefined;
+  const following: Turn[] = [];
+  for (const turn of chain.slice(start + 1)) {
+    if (turn.user !== null) break;
+    following.push(turn);
+  }
+  if (following.length === 0) return first;
+  const sources = [first, ...following];
+  const last = sources.at(-1) as Turn;
+  return {
+    ...first,
+    blocks: sources
+      .slice(0, -1)
+      .flatMap((turn) => displayThreadTurn(turn).blocks)
+      .concat(last.blocks),
+    status: last.status,
+  };
+}
+
+/** The text that decides routing for the chain's tail's own merged row (A-6): the tail's own
+ * reply if that is itself routed (a result packet, a handoff target or done), else the newest
+ * earlier reply within the same run `mergeCliTurns` would join for display (the nearest anchor at
+ * or before the tail and the `user === null` turns between it and the tail) that is routed; the
+ * tail's own reply otherwise, so a reply nothing in the run routes still reaches the repair or
+ * `noResult` path unchanged. A background hold can end a turn on a CLI-started continuation with
+ * nothing to route while an earlier turn in the same run already carries the result; a steer or a
+ * fold Claude Code opened on its own (`sessionReducer`'s `<id>:steer`) still bounds the run the
+ * same way `mergeCliTurns` would, so an owner's own interruption is never read as the Bot's. */
+function mergedReply(chain: readonly Turn[]): string {
+  const tailIndex = chain.length - 1;
+  const tail = chain[tailIndex];
+  if (!tail) return "";
+  const tailText = threadReply(tail);
+  if (routed(tailText)) return tailText;
+  let start = tailIndex;
+  while (start > 0) {
+    const anchor = chain[start];
+    if (!anchor || anchor.user !== null) break;
+    start -= 1;
+  }
+  for (let index = tailIndex - 1; index >= start; index--) {
+    const turn = chain[index];
+    if (!turn) break;
+    const text = threadReply(turn);
+    if (routed(text)) return text;
+  }
+  return tailText;
+}
+
+const CARD_REF_RE = /^kanban\/[^/\\]+\.md$/;
+
+/** The one card this turn names: the handoff's one distinct artifact matching
+ * `^kanban\/[^/\\]+\.md$`, or, with no handoff, the one distinct such token in the owner's
+ * request. 0 or 2+ candidates name no card (section 4; P10 Spec). */
+export function boundCard(handoff: ThreadHandoff | null, request: string | null): string | null {
+  const candidates = handoff
+    ? handoff.artifacts.filter((ref) => CARD_REF_RE.test(ref))
+    : (request?.match(/\S+/g) ?? []).filter((token) => CARD_REF_RE.test(token));
+  const distinct = [...new Set(candidates)];
+  return distinct.length === 1 ? (distinct[0] as string) : null;
+}
+
 interface Run {
   threadId: string;
   controller: AbortController;
   sessionId: string | null;
-  /** Retiring from completed()'s return until the next member's submit is known. */
+  /** Retiring from completed()'s return until the next member's submit, or the repair's, is
+   * known. */
   phase: "working" | "retiring";
-  /** Steer submits not yet answered. */
+  /** Steer and repair submits not yet answered. */
   inflight: number;
-  /** Steers of the current member, from their submit on: in flight (no `commandId` yet) or
-   * accepted. Tracked before the receipt, so a drop that lands first is still seen. */
+  /** Steers of the current member and its repair, from their submit on: in flight (no
+   * `commandId` yet) or accepted. Tracked before the receipt, so a drop that lands first is still
+   * seen. */
   steers: { prompt: string; commandId: string; steerId?: string }[];
   /** The session stop() interrupted. */
   interrupted: string | null;
@@ -502,7 +599,11 @@ export function createBotThreadStore({
           throw new Error("source_mismatch");
         const context = promptContext(source.text);
         if (!context) throw new Error("source_unavailable");
-        const steered = firstLine(source.text).endsWith(STEER_INTRO);
+        const intro = firstLine(source.text);
+        // A repair has no owner row: its source marks only its member's continuation.
+        const steered =
+          intro.endsWith(STEER_INTRO) ||
+          (message.memberKey !== null && intro.endsWith(REPAIR_INTRO));
         let turn = message.turn;
         if (message.memberKey !== null && !turn) {
           const preview = await launch.inspect(message.sessionId);
@@ -524,8 +625,9 @@ export function createBotThreadStore({
             { ...message, prompt: source.text },
             attempt.controller.signal,
           ).catch((error: unknown) => {
-            // A steer's reply may not exist (dropped, never run, or on an older page): the row
-            // stays without a turn, as a live one does, and can find its turn on a later load.
+            // A steer's or repair's reply may not exist (dropped, never run, or on an older
+            // page): the row stays without a turn, as a live one does, and can find its turn on
+            // a later load.
             if (steered) return undefined;
             throw error;
           });
@@ -820,8 +922,8 @@ export function createBotThreadStore({
   function quiet(run: Run, view: SessionView, chain: readonly Turn[]): boolean {
     return steersSettled(run, view, chain) && !run.inflight && !view.steers?.length;
   }
-  /** The last command the run sent to the member's chat: its latest accepted steer's, else the
-   * turn's. */
+  /** The last command the run sent to the member's chat: its latest accepted steer's or repair's,
+   * else the turn's. */
   function lastCommand(run: Run, turnCommand: string): string {
     return run.steers.findLast((steer) => steer.commandId)?.commandId ?? turnCommand;
   }
@@ -881,8 +983,12 @@ export function createBotThreadStore({
         const last = chain.at(-1);
         if (!last || chain[0]?.history) return;
         clearTimeout(timer);
-        if (quiet(run, view, chain) && last.status !== "running") finish(last);
-        else if (last.status === "running" || run.inflight || view.steers?.length) {
+        // Held: a background agent this turn started is still running (view.ts's doc on
+        // `background`). The chat stays open until it drops back to 0, so the chain's later,
+        // CLI-started turn (mergeCliTurns' concern once this resolves) has a chance to arrive.
+        const held = (view.background ?? 0) > 0;
+        if (quiet(run, view, chain) && last.status !== "running" && !held) finish(last);
+        else if (last.status === "running" || run.inflight || view.steers?.length || held) {
           clearTimeout(unread);
           unread = undefined;
         }
@@ -911,6 +1017,7 @@ export function createBotThreadStore({
       '{"to":null,"objective":"outcome","artifacts":[],"decisions":[],"questions":[],"next_gate":"work","criteria":[],"evidence":[],"verdict":null,"progress":"what changed"}',
       "Use to for one selected Bot key or null to ask the user. next_gate is work, review or done.",
       "Use short concrete artifact refs, Done when criteria and verifiable evidence. Do not copy conversation transcripts.",
+      "Kanban cards: a card in kanban/ that the request or handoff names is this turn's card; keep its ref in artifacts as kanban/<name>.md. Finish it through its status as /kanban says: review when every Done when item has evidence, blocked with one question. A card left todo or working when your turn ends shows the owner that you stopped. Do not end your turn while a helper you started still runs: run helpers in the foreground, and to check again start a new one, never SendMessage.",
       "Keep the entire final reply, including the VIKI_RESULT line, below 16000 characters, with at most 16 items per list and 2000 characters per item.",
       "Only Checker can finish the thread: it must independently inspect the criteria and evidence, then return verdict PASS and next_gate done. Otherwise Checker returns FAIL with the failed criteria and a correction owner. Workers request review instead of approving their own work.",
       ...(member.seat?.seat === "checker"
@@ -918,6 +1025,9 @@ export function createBotThreadStore({
             "This is a fresh independent review. Check the original request against the supplied artifact refs and proof yourself. Missing criteria, inaccessible artifacts or unsupported claims require FAIL. Do not fix the work while checking it.",
           ]
         : []),
+      member.seat?.seat === "checker"
+        ? "For a Kanban card, write your whole verdict under its ## Check and change nothing else on it."
+        : "For a card, hand the check to Checker: set it to review instead of running a checker subagent.",
       ...(member.seat?.seat !== "checker" && grantedCopy(thread.id, member.key)
         ? [
             "If the handoff names another viki/bot- branch, run git merge --ff-only <branch> in your code copy first; if it can't fast-forward, merge nothing and list both branches in artifacts.",
@@ -961,8 +1071,11 @@ export function createBotThreadStore({
     )
       return false;
     // Keep the displayed results before the matching close drops their native view: the member
-    // message gets the first turn, each continuation its steer's turn. A continuation with none
-    // was dropped before Claude Code read it, so no reply follows it.
+    // message gets its first turn merged with any turn the CLI opened on its own after it
+    // (mergeCliTurns), each continuation its own turn merged the same way, anchored at that
+    // turn's own index (A-4), so a CLI-started turn following a steer or repair shows in that
+    // later row instead. A continuation with none was dropped before Claude Code read it, so no
+    // reply follows it.
     patch(id, (value) => ({
       ...value,
       messages: value.messages.flatMap((row) => {
@@ -970,8 +1083,13 @@ export function createBotThreadStore({
           return [row];
         const shown =
           row.id === message.id
-            ? turn
-            : chain.find((item) => item.user !== null && rejoinPrompt(item.user) === row.prompt);
+            ? mergeCliTurns(chain)
+            : mergeCliTurns(
+                chain,
+                chain.findIndex(
+                  (item) => item.user !== null && rejoinPrompt(item.user) === row.prompt,
+                ),
+              );
         return shown ? [{ ...row, turn: shown }] : [];
       }),
     }));
@@ -1166,6 +1284,93 @@ export function createBotThreadStore({
       emit();
     }
   }
+  /** Sends the one fixed repair into the member's chat the way steer() sends: tracked in
+   * `run.steers` from its submit on, so the next completed() waits for its turn, and recorded as
+   * the member's continuation. Only into a clean box with a message slot left; true once the chat
+   * accepted it and the thread saved it. */
+  async function repair(
+    id: string,
+    run: Run,
+    member: ThreadMember,
+    generation: string,
+  ): Promise<boolean> {
+    const sessionId = member.sessionId as string;
+    const editor = editors.getSnapshot().editors[sessionId];
+    if (
+      (find(id)?.messages.length ?? MAX_MESSAGES) >= MAX_MESSAGES ||
+      // Only into an idle, empty box: never over the owner's own draft or another send.
+      editor?.status !== "saved" ||
+      editor.text ||
+      editor.attachments.length ||
+      editor.submitting ||
+      editor.pendingCommand ||
+      editor.acceptedUncleared
+    )
+      return false;
+    const continuationId = crypto.randomUUID();
+    const prompt = repairPrompt(id, continuationId);
+    let accepted = false;
+    const tracked = { prompt, commandId: "" };
+    run.steers.push(tracked);
+    run.inflight += 1;
+    try {
+      editors.edit(sessionId, prompt);
+      const receipt = await editors.submit(
+        sessionId,
+        generation,
+        prompt,
+        [],
+        [],
+        () =>
+          isAdmitted(id, run.controller.signal) &&
+          !!find(id)?.members.some(
+            (row) => row.key === member.key && row.enabled && row.sessionId === sessionId,
+          ),
+        // A refused repair leaves the turn's receipt, so its chat can still retire.
+        { keepReceipt: true },
+      );
+      if (
+        receipt?.session_id !== sessionId ||
+        receipt.generation !== generation ||
+        (receipt.state !== "accepted" && receipt.state !== "dispatching")
+      )
+        return false;
+      accepted = true;
+      run.phase = "working";
+      tracked.commandId = receipt.command_id;
+      patch(id, (value) => ({
+        ...value,
+        messages: [
+          ...value.messages,
+          {
+            id: continuationId,
+            at: new Date().toISOString(),
+            memberKey: member.key,
+            text: "",
+            sessionId,
+            prompt,
+            commandId: receipt.command_id,
+            continuation: true,
+          },
+        ],
+      }));
+      await persist(id);
+      return true;
+    } finally {
+      if (!accepted) {
+        const at = run.steers.indexOf(tracked);
+        if (at >= 0) run.steers.splice(at, 1);
+        // Only the repair's own text leaves the box; an uncertain send stays for review.
+        const editor = editors.getSnapshot().editors[sessionId];
+        if (editor?.text === prompt && !editor.pendingCommand) {
+          editors.edit(sessionId, "");
+          await editors.flush(sessionId);
+        }
+      }
+      run.inflight -= 1;
+      emit();
+    }
+  }
   async function send(
     id: string,
     text: string,
@@ -1215,6 +1420,7 @@ export function createBotThreadStore({
       ...value,
       phase: "running",
       note: null,
+      noteBot: null,
       activeMember: first.key,
       title:
         value.messages.length === 0
@@ -1246,6 +1452,8 @@ export function createBotThreadStore({
       let handoff = prior ? readHandoff(threadReply(threadTurn(prior, sessions))) : null;
       let previousProgress: string | null = null;
       let unchanged = 0;
+      // Checker FAILs within this one send(); the third pauses instead of routing on (AC-5).
+      let checkerFails = 0;
       for (let count = 0; next && count < MAX_THREAD_HANDOFFS; count++) {
         admitted(id, signal);
         const current = find(id);
@@ -1340,10 +1548,40 @@ export function createBotThreadStore({
         admitted(id, signal);
         if (!known || (receipt.state !== "accepted" && receipt.state !== "dispatching"))
           throw new Error("send_uncertain");
+        // Best effort, once per accepted and persisted submit: bind this turn's card, if the
+        // handoff or (with none) the owner's own request names exactly one. Errors are ignored;
+        // a refusal or network error changes nothing in the thread.
+        const cardRef = boundCard(handoff, text);
+        const cardBot = boundBot(member);
+        if (cardRef && cardBot)
+          void api
+            ?.cardRun?.(cardBot, {
+              session_id: member.sessionId,
+              ref: cardRef,
+              kind: "thread",
+              thread_id: id,
+              review_key: null,
+            })
+            ?.catch(() => {});
         // The chain's last turn: a fold's continuation or a late steer's own turn.
-        const turn = await completed(message, target.generation, run);
+        let turn = await completed(message, target.generation, run);
         admitted(id, signal);
         if (turn.status !== "success" || turn.userCut) throw new Error("turn_failed");
+        // The effective text for routing (A-6): the CLI-started turn's own result, else the
+        // newest earlier result in this same merged run.
+        let effectiveReply = mergedReply(chainOf(message));
+        // A reply with nothing to route gets at most one fixed repair in the same chat before it
+        // closes.
+        let repaired = false;
+        if (!routed(effectiveReply)) {
+          repaired = await repair(id, run, member, target.generation);
+          admitted(id, signal);
+          // Sent or not, wait again: a turn the CLI started meanwhile ends before the chat closes.
+          turn = await completed(message, target.generation, run);
+          admitted(id, signal);
+          if (turn.status !== "success" || turn.userCut) throw new Error("turn_failed");
+          effectiveReply = mergedReply(chainOf(message));
+        }
         // These dedicated chats are turn sources, not reserved live slots. The next handoff
         // uses a fresh chat and the bounded result packet instead of an accumulating transcript.
         const released = await retire(
@@ -1363,8 +1601,18 @@ export function createBotThreadStore({
             row.key === member.key ? { ...row, sessionId: null, initialDraft: undefined } : row,
           ),
         }));
-        const directive = threadDirective(threadReply(turn));
-        handoff = readHandoff(threadReply(turn));
+        const directive = threadDirective(effectiveReply);
+        handoff = readHandoff(effectiveReply);
+        if (repaired && !routed(effectiveReply)) {
+          patch(id, (value) => ({
+            ...value,
+            phase: "paused",
+            note: "bots.thread.noResult",
+            noteBot: member.key,
+            activeMember: null,
+          }));
+          return;
+        }
         if (handoff) {
           const progress = handoffFingerprint(handoff);
           unchanged = progress === previousProgress ? unchanged + 1 : 0;
@@ -1414,14 +1662,30 @@ export function createBotThreadStore({
           }
         }
         next = resolveTarget(find(id), next);
+        const checkerFail = member.seat?.seat === "checker" && handoff?.verdict === "FAIL";
+        // The resolved correction owner this FAIL names, before the self-review null-out below
+        // can clear it; the FAIL cap's noteBot falls back to the Checker itself when this is null.
+        const correctionOwner = checkerFail && next !== member.key ? next : null;
         // A malformed or unsupported review cannot approve completion or keep reviewing itself.
         if (member.seat?.seat === "checker" && (handoff?.verdict !== "FAIL" || next === member.key))
           next = null;
+        // Three Checker FAILs in one send pause for the owner instead of cycling further.
+        if (checkerFail && ++checkerFails >= 3) {
+          patch(id, (value) => ({
+            ...value,
+            phase: "paused",
+            note: "bots.thread.checkerFailed",
+            noteBot: correctionOwner ?? member.key,
+            activeMember: null,
+          }));
+          return;
+        }
         if (!next) {
           patch(id, (value) => ({
             ...value,
             phase: "paused",
             note: "bots.thread.waiting",
+            noteBot: member.key,
             activeMember: null,
           }));
           return;

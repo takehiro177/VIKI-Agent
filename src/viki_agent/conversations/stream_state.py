@@ -77,6 +77,7 @@ class StreamState:
             "compacting": False,
             "context_percent": None,
             "rate_limit": None,
+            "background": 0,  # the last background.changed count, and 0 after session.closed
         }
 
     def can_keep_card(self, envelope: dict[str, Any]) -> bool:
@@ -169,9 +170,11 @@ class StreamState:
         elif kind == "session.blocked":
             self.state["blocked"] = data
         elif kind == "session.closed":
-            self.state["closed"] = True
+            self.state.update(closed=True, background=0)
             self.clear_cards()
             self.steers.clear()
+        elif kind == "background.changed":
+            self.state["background"] = data["agents"]
         elif kind == "status":
             if data["mode"]:
                 self.state["mode"] = data["mode"]

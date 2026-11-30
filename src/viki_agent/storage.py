@@ -24,6 +24,7 @@ from typing import Any, Literal, TypedDict, cast
 
 from viki_agent import osfs, protection
 from viki_agent.persistence.bot_schemas import (
+    BOT_CARD_RUN_SCHEMA_STEP,
     BOT_CODE_INDEXES,
     BOT_CODE_SCHEMA_STEP,
     BOT_CODE_SCHEMAS,
@@ -39,6 +40,8 @@ from viki_agent.persistence.bot_schemas import (
     BOT_USAGE_INDEXES,
     BOT_USAGE_SCHEMA_STEP,
     BOT_USAGE_SCHEMAS,
+    CARD_RUN_INDEXES,
+    CARD_RUN_SCHEMAS,
     LEARNING_TABLES,
 )
 from viki_agent.persistence.decision_loop_schemas import (
@@ -562,7 +565,7 @@ _PREFERENCES_FROM_STEP_19 = (
 # A reader through 43 refuses such an entry as corrupt, so the step fences it out instead.
 WORKTREE_ROOTS_SCHEMA_STEP = 44
 # Qualified model refs must be fenced from subscription-only readers through version 37.
-SCHEMA_VERSION = WORKTREE_ROOTS_SCHEMA_STEP
+SCHEMA_VERSION = BOT_CARD_RUN_SCHEMA_STEP
 _SETTING_COMMAND_LIMIT = 1024
 _SETTINGS_FIELDS = ("version", "revision", "document", "updated_at")
 _SETTING_COMMAND_FIELDS = ("command_id", "revision", "patch_hash", "applied_at")
@@ -632,6 +635,7 @@ _RECOGNISED_VERSIONS = (
     41,
     42,
     BOT_LEARNING_SCHEMA_STEP,
+    WORKTREE_ROOTS_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -1148,6 +1152,12 @@ class SessionStore:
                 ("index", name, "bot_episodes", sql) for name, sql in BOT_LEARNING_INDEXES.items()
             )
             expected.sort(key=lambda value: value[1])
+        if version >= BOT_CARD_RUN_SCHEMA_STEP:
+            expected.extend(("table", name, name, sql) for name, sql in CARD_RUN_SCHEMAS.items())
+            expected.extend(
+                ("index", name, "card_runs", sql) for name, sql in CARD_RUN_INDEXES.items()
+            )
+            expected.sort(key=lambda value: value[1])
         if version >= MESSAGING_SCHEMA_STEP:
             expected.extend(("table", name, name, sql) for name, sql in MESSAGING_SCHEMAS.items())
             expected.sort(key=lambda value: value[1])
@@ -1298,6 +1308,8 @@ class SessionStore:
             for sql in INBOX_SUGGESTION_SCHEMAS.values():
                 connection.execute(sql)
             for sql in (*BOT_LEARNING_SCHEMAS.values(), *BOT_LEARNING_INDEXES.values()):
+                connection.execute(sql)
+            for sql in (*CARD_RUN_SCHEMAS.values(), *CARD_RUN_INDEXES.values()):
                 connection.execute(sql)
             for sql in MESSAGING_SCHEMAS.values():
                 connection.execute(sql)
@@ -1744,6 +1756,15 @@ class SessionStore:
             # that build refuse the store by its header instead: rollback means reverting to that
             # build and restoring this step's verified backup.
             target, added = WORKTREE_ROOTS_SCHEMA_STEP, ()
+        elif version == WORKTREE_ROOTS_SCHEMA_STEP:
+            # Step 45 adds the card_runs table and its three indexes. A build
+            # through 44 has no such table and refuses the store by its header before it would
+            # need to read one: rollback means reverting to that build and restoring this step's
+            # verified backup (app.sqlite3.v44-backup-<id>.sqlite3), which loses every change made
+            # since the upgrade.
+            for sql in (*CARD_RUN_SCHEMAS.values(), *CARD_RUN_INDEXES.values()):
+                connection.execute(sql)
+            target, added = BOT_CARD_RUN_SCHEMA_STEP, tuple(CARD_RUN_SCHEMAS)
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN
@@ -2863,6 +2884,7 @@ class SessionStore:
                 connection.execute(
                     "DELETE FROM inbox_suggestions WHERE workspace_id=?", (workspace_id,)
                 )
+                connection.execute("DELETE FROM card_runs WHERE workspace_id=?", (workspace_id,))
                 for table in LEARNING_TABLES:
                     connection.execute(f"DELETE FROM {table} WHERE workspace_id=?", (workspace_id,))
                 connection.execute(

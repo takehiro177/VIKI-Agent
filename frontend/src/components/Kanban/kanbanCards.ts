@@ -1,4 +1,4 @@
-import type { BotRow } from "../../clients/messaging/botsApi";
+import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
 import { folderListing } from "../../state/folderListing";
 import { metadataRef, type VaultMetadataItem } from "../../state/vaultApi";
 import { fallbackTitle } from "../../state/vaultOverviewStats";
@@ -199,6 +199,69 @@ export function kanbanAttention(
   return { review: count("review"), blocked: count("blocked") };
 }
 
+export interface CardRunView {
+  bot: BotRow;
+  run: BotCardRun;
+}
+
+/** This workspace's Bots' newest run per card ref, by `started_at`. A Bot in another workspace,
+ * or with no `card_runs` at all (an older server's row, or a Bot with none yet), contributes
+ * nothing (the plan's design: "newest run per ref across the vault's Bots"). */
+export function cardRuns(bots: readonly BotRow[], workspaceId: string): Map<string, CardRunView> {
+  const runs = new Map<string, CardRunView>();
+  for (const bot of bots) {
+    if (bot.workspace_id !== workspaceId) continue;
+    for (const run of bot.card_runs ?? []) {
+      const current = runs.get(run.ref);
+      if (!current || Date.parse(run.started_at) > Date.parse(current.run.started_at)) {
+        runs.set(run.ref, { bot, run });
+      }
+    }
+  }
+  return runs;
+}
+
+/** True when `view`'s run ended while its card was still todo or working, and the listing's own
+ * read of the card (`modifiedS`, seconds) is no newer than that end — so the read that found
+ * "todo"/"working" is not stale against the run's own end, and the Bot really did stop before
+ * moving the card on. A card with no known modified time (`modifiedS === undefined`) never
+ * qualifies: there is nothing to show it wasn't touched after the run ended. */
+export function runStopped(
+  card: KanbanCard,
+  view: CardRunView,
+  modifiedS: number | undefined,
+): boolean {
+  const { run } = view;
+  return (
+    run.state === "ended" &&
+    run.ended_at !== null &&
+    (card.status === "todo" || card.status === "working") &&
+    modifiedS !== undefined &&
+    modifiedS <= Date.parse(run.ended_at) / 1000
+  );
+}
+
+function endedAtMs(view: CardRunView): number {
+  return view.run.ended_at === null ? Number.POSITIVE_INFINITY : Date.parse(view.run.ended_at);
+}
+
+/** Stopped cards (todo/working lanes only, `runStopped` each against its newest run in `runs`),
+ * oldest `ended_at` first. */
+export function kanbanStopped(
+  lanes: readonly KanbanLane[],
+  listing: KanbanListing,
+  runs: ReadonlyMap<string, CardRunView>,
+): KanbanCard[] {
+  const laneCards = (id: KanbanLaneId) => lanes.find((lane) => lane.id === id)?.cards ?? [];
+  const stopped: { card: KanbanCard; view: CardRunView }[] = [];
+  for (const card of [...laneCards("todo"), ...laneCards("working")]) {
+    const view = runs.get(card.ref);
+    if (view && runStopped(card, view, listing.modified.get(card.ref)))
+      stopped.push({ card, view });
+  }
+  return stopped.sort((a, b) => endedAtMs(a.view) - endedAtMs(b.view)).map((entry) => entry.card);
+}
+
 export type WakeTarget = { bot: BotRow; name: string } | { seat: string } | null;
 
 /** The first owner whose seat has a Bot, else the card's first owner's seat, else null. */
@@ -240,7 +303,10 @@ export type KanbanNotice =
         | "message_busy"
         | "message_thread"
         | "message_full"
-        | "message_failed";
+        | "message_failed"
+        | "resumed"
+        | "resume_full"
+        | "resume_failed";
       title: string;
       bot: BotRow;
     }

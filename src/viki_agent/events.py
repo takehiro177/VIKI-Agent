@@ -561,6 +561,16 @@ class RateLimit(Event):
 
 
 @dataclass(frozen=True, kw_only=True)
+class BackgroundChanged(Event):
+    """The chat's agents running in the background, plus one while the driver waits for the turn
+    Claude Code may start after one of them ended. Sent when the count changes; 0 when the
+    process ends or the session drops it."""
+
+    TYPE: ClassVar[str] = "background.changed"
+    agents: int
+
+
+@dataclass(frozen=True, kw_only=True)
 class VaultSessions(Event):
     """Who is live in the vault: other claude sessions whose cwd is the vault (the banner and
     Wrap up), and this app's own live sessions (a reloaded page opens any it does not track)."""
