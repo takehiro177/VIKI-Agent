@@ -11,6 +11,7 @@ from typing import Any
 
 from viki_agent import protection
 from viki_agent.conversations.drafts import require_private_store
+from viki_agent.profiles.profile_capabilities import PROVEN_VERSIONS
 from viki_agent.profiles.profile_document import Capability, CapabilityCatalog
 from viki_agent.profiles.service import ProfileError, _one
 from viki_agent.storage import SessionStore
@@ -263,27 +264,35 @@ class ProviderCatalogService:
                     "WHERE b.capability_key=p.catalog_key) "
                     "ORDER BY p.rowid LIMIT 1"
                 ).fetchone()
+                # This observation's evidence class: every proven version's label counts as
+                # one, as a binding under one starts under another (same_evidence_class).
+                labels = (
+                    PROVEN_VERSIONS
+                    if value["native_version"] in PROVEN_VERSIONS
+                    else (value["native_version"],)
+                )
+                marks = ",".join("?" * len(labels))
                 if victim is None:
-                    # A bound catalog of another native version may go: a start requires the
-                    # readiness version, so its sessions refuse `capability_changed` at their next
-                    # start, unless this observation is labelled with a stale launch-time version.
-                    # When every retained row already shares this native_version, nothing here
-                    # qualifies and the step below picks among them instead.
+                    # A bound catalog of another evidence class may go: a start requires the
+                    # readiness version's class, so its sessions refuse `capability_changed` at
+                    # their next start, unless this observation is labelled with a stale
+                    # launch-time version. When every retained row already shares this class,
+                    # nothing here qualifies and the step below picks among them instead.
                     victim = connection.execute(
-                        "SELECT catalog_key FROM provider_catalogs WHERE native_version<>? "
-                        "ORDER BY rowid LIMIT 1",
-                        (value["native_version"],),
+                        "SELECT catalog_key FROM provider_catalogs "
+                        f"WHERE native_version NOT IN ({marks}) ORDER BY rowid LIMIT 1",
+                        labels,
                     ).fetchone()
                 if victim is None:
-                    # One evidence label (such as "2.x") can bind every catalog the store
-                    # holds, so the oldest bound catalog of this native_version goes too. Its
+                    # One evidence class (such as "2.x") can bind every catalog the store
+                    # holds, so the oldest bound catalog of this class goes too. Its
                     # sessions answer `capability_changed` at their next start, once per
                     # MAX_CATALOGS menus -- the start check, not the stored menu, guards a
                     # pinned model.
                     victim = connection.execute(
-                        "SELECT catalog_key FROM provider_catalogs WHERE native_version=? "
-                        "ORDER BY rowid LIMIT 1",
-                        (value["native_version"],),
+                        "SELECT catalog_key FROM provider_catalogs "
+                        f"WHERE native_version IN ({marks}) ORDER BY rowid LIMIT 1",
+                        labels,
                     ).fetchone()
                 if victim is None:
                     raise ProfileError("capacity")

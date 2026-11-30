@@ -7,8 +7,10 @@ import pytest
 
 from viki_agent.profiles.profile_capabilities import (
     FIXTURE_VERSION,
+    PROVEN_VERSIONS,
     baseline,
     evidence_version,
+    same_evidence_class,
     steer_supported,
 )
 
@@ -43,13 +45,27 @@ def _by_id(version: str, *, models_observed: bool = False) -> dict[str, dict[str
     return {row["id"]: row for row in baseline(version, models_observed=models_observed)}
 
 
-def test_proven_version_supports_exactly_the_evidenced_capabilities() -> None:
-    rows = _by_id(FIXTURE_VERSION)
+@pytest.mark.parametrize("version", PROVEN_VERSIONS)
+def test_proven_version_supports_exactly_the_evidenced_capabilities(version: str) -> None:
+    rows = _by_id(version)
     supported = {name for name, row in rows.items() if row["status"] == "supported"}
     assert supported == _PROVEN
     for name in _PROVEN:
         assert rows[name]["reason"] is None
-        assert rows[name]["evidence"] == _LABEL
+        assert rows[name]["evidence"] == f"claude-{version}-compatibility"
+
+
+def test_the_proven_versions_are_the_two_recorded_captures() -> None:
+    assert PROVEN_VERSIONS == ("2.1.281", "2.1.332")
+    assert PROVEN_VERSIONS[-1] == FIXTURE_VERSION
+
+
+def test_proven_versions_share_one_evidence_class() -> None:
+    older, newer = PROVEN_VERSIONS
+    assert same_evidence_class(older, newer) and same_evidence_class(newer, older)
+    assert same_evidence_class("2.x", "2.x")
+    for other in ("2.x", "2.1.309", "2.1.259"):
+        assert not same_evidence_class(older, other) and not same_evidence_class(other, newer)
 
 
 def test_proven_version_with_models_observed_adds_model_selection() -> None:
@@ -59,7 +75,7 @@ def test_proven_version_with_models_observed_adds_model_selection() -> None:
     assert rows["model_selection"]["evidence"] == _LABEL
 
 
-@pytest.mark.parametrize("version", ["2.1.282", "2.1.309", "2.2.0"])
+@pytest.mark.parametrize("version", ["2.1.282", "2.1.309", "2.1.331", "2.1.333", "2.2.0"])
 def test_a_newer_2x_version_supports_exactly_the_start_checked_rows(version: str) -> None:
     # Claude Code itself confirms these settings as each chat starts (the launch's start check),
     # so no recorded capture of the release is needed; every other row reads as unproven.
@@ -91,6 +107,7 @@ def test_a_newer_2x_version_supports_exactly_the_start_checked_rows(version: str
         "",
         "2.1.x",
         "2.1.281-beta",
+        "2.1.0332",  # the proven 2.1.332's numbers, not its spelling
         _LONGEST + "9",
         "2.1.²",  # isdigit() accepts it, int() does not
         "２.１.３００",  # full-width digits
@@ -103,14 +120,15 @@ def test_other_versions_support_nothing_and_keep_their_own_label(version: str) -
 
 
 def test_every_newer_2x_version_shares_one_evidence_label() -> None:
-    for version in ("2.1.282", "2.1.309", "2.2.0", _LONGEST):
+    for version in ("2.1.282", "2.1.309", "2.1.331", "2.1.333", "2.2.0", _LONGEST):
         assert evidence_version(version) == "2.x"
-    assert evidence_version(FIXTURE_VERSION) == FIXTURE_VERSION
+    for version in PROVEN_VERSIONS:
+        assert evidence_version(version) == version
 
 
 @pytest.mark.parametrize("name", ["image_input", "mcp_config"])
 def test_capability_is_supported_on_the_proven_version(name: str) -> None:
-    # mcp_config's evidence: the recorded --mcp-config probe on 2.1.281.
+    # mcp_config's evidence: the recorded --mcp-config probes on each proven version.
     # A newer 2.x proves mcp_config by the start check alone (the start-checked rows above).
     assert _by_id(FIXTURE_VERSION)[name] == {
         "id": name,
@@ -137,13 +155,20 @@ def test_image_input_stays_unverified_on_a_newer_2x_version() -> None:
         }
 
 
-@pytest.mark.parametrize("version", [FIXTURE_VERSION, "2.1.259", "2.1.282", "2.1.309", "2.2.0", ""])
-def test_steer_is_supported_only_on_the_proven_version(version: str) -> None:
-    # Capture 38 recorded a profile chat's steer on 2.1.281 alone (profile-steer.json); a newer
-    # 2.x's start check confirms nothing about it.
-    proven = version == FIXTURE_VERSION
+@pytest.mark.parametrize(
+    "version", [*PROVEN_VERSIONS, "2.1.259", "2.1.282", "2.1.309", "2.1.333", "2.2.0", ""]
+)
+def test_steer_is_supported_only_on_the_proven_versions(version: str) -> None:
+    # Capture 38 recorded a profile chat's steer on each proven version (profile-steer*.json); an
+    # unproven 2.x's start check confirms nothing about it.
+    proven = version in PROVEN_VERSIONS
     assert _by_id(version, models_observed=True)["steer"] == (
-        {"id": "steer", "status": "supported", "reason": None, "evidence": _LABEL}
+        {
+            "id": "steer",
+            "status": "supported",
+            "reason": None,
+            "evidence": f"claude-{version}-compatibility",
+        }
         if proven
         else {
             "id": "steer",
@@ -158,7 +183,7 @@ def test_steer_is_supported_only_on_the_proven_version(version: str) -> None:
 def test_the_sdk_pin_and_fixture_version_move_together() -> None:
     # The SDK pin and FIXTURE_VERSION move together: evidence for a CLI the app no longer ships
     # would block every profile launch while every other test stayed green.
-    assert (claude_agent_sdk.__version__, FIXTURE_VERSION) == ("0.2.159", "2.1.281")
+    assert (claude_agent_sdk.__version__, FIXTURE_VERSION) == ("0.2.189", "2.1.332")
 
 
 def test_child_stop_is_unverified_pending_evidence() -> None:

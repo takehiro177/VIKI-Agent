@@ -7,11 +7,17 @@ from typing import Any
 from viki_agent.events import SessionStarted
 
 ADAPTER_VERSION = "viki-claude-1"
-FIXTURE_VERSION = "2.1.281"
-# A newer 2.x than FIXTURE_VERSION has no recorded capture. Its START_CHECKED rows rest on the
-# start check instead: before any text is sent, ProfileLaunchService.native_initialized needs
-# Claude Code's own start-up report, confirming the launch's plan mode, pinned model and app
-# servers. Every such version shares one catalog label, START_CHECK_VERSION.
+# Claude Code versions a recorded live capture proved, oldest first: a scripts/capture.py run
+# that scripts/compare_capture.py found to match the committed fixtures. Each supports the same
+# rows, so a binding reviewed under one holds under another (same_evidence_class).
+# FIXTURE_VERSION is the newest, the Agent SDK's bundled copy that the interplay tests run.
+PROVEN_VERSIONS = ("2.1.281", "2.1.332")
+FIXTURE_VERSION = PROVEN_VERSIONS[-1]
+# A 2.x newer than the oldest proven version and not proven itself has no recorded capture. Its
+# START_CHECKED rows rest on the start check instead: before any text is sent,
+# ProfileLaunchService.native_initialized needs Claude Code's own start-up report, confirming the
+# launch's plan mode, pinned model and app servers. Every such version shares one catalog label,
+# START_CHECK_VERSION.
 START_CHECK_EVIDENCE = "claude-start-check"
 START_CHECK_VERSION = "2.x"
 START_CHECKED = frozenset({"effort_selection", "plan_mode", "mcp_config", "model_selection"})
@@ -23,7 +29,7 @@ _SUPPORTED = {
     "effort_selection",
     "image_input",
     "mcp_config",
-    "steer",  # capture 38 on 2.1.281: tests/fixtures/claude/profile-steer.json
+    "steer",  # capture 38 on each proven version: tests/fixtures/claude/profile-steer*.json
 }
 # Rows no profile field evaluation reads, so a binding's review does not depend on them.
 UNREVIEWED = frozenset({"steer"})
@@ -40,15 +46,23 @@ _UNSUPPORTED = {
 }
 
 
+def _numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
 def _start_checked(native_version: str) -> bool:
-    """Dot-separated ASCII digits, at most 64 characters, of FIXTURE_VERSION's major and above."""
+    """Dot-separated ASCII digits, at most 64 characters, of the oldest proven version's major,
+    above it and none of PROVEN_VERSIONS."""
     parts = native_version.split(".")
     # isascii too: isdigit() also accepts digits such as "²" that int() refuses.
     if len(native_version) > 64 or not all(part.isascii() and part.isdigit() for part in parts):
         return False
-    numbers = tuple(int(part) for part in parts)
-    fixture = tuple(int(part) for part in FIXTURE_VERSION.split("."))
-    return numbers[0] == fixture[0] and numbers > fixture
+    numbers, oldest = _numbers(native_version), _numbers(PROVEN_VERSIONS[0])
+    return (
+        numbers[0] == oldest[0]
+        and numbers > oldest
+        and numbers not in {_numbers(version) for version in PROVEN_VERSIONS}
+    )
 
 
 def evidence_version(native_version: str) -> str:
@@ -56,14 +70,23 @@ def evidence_version(native_version: str) -> str:
     return START_CHECK_VERSION if _start_checked(native_version) else native_version
 
 
+def same_evidence_class(label: str, other: str) -> bool:
+    """Whether two catalog labels name the same proof: equal, or both proven versions."""
+    return label == other or (label in PROVEN_VERSIONS and other in PROVEN_VERSIONS)
+
+
+def proven_evidence(native_version: str) -> str:
+    return f"claude-{native_version}-compatibility"
+
+
 def baseline(native_version: str, *, models_observed: bool = False) -> list[dict[str, Any]]:
     rows = []
     names = _SUPPORTED | _UNSUPPORTED | {"skills_listing", "model_selection", "child_stop"}
     proved: frozenset[str] = frozenset()
     evidence: str | None = None
-    if native_version == FIXTURE_VERSION:
+    if native_version in PROVEN_VERSIONS:
         proved = frozenset(_SUPPORTED | {"model_selection"})
-        evidence = f"claude-{FIXTURE_VERSION}-compatibility"
+        evidence = proven_evidence(native_version)
     elif _start_checked(native_version):
         proved, evidence = START_CHECKED, START_CHECK_EVIDENCE
     for name in sorted(names):

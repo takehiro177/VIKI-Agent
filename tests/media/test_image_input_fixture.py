@@ -6,11 +6,16 @@ import json
 from pathlib import Path
 from typing import Any, cast
 
+import pytest
+
 from viki_agent.drivers.claude.mapper import Mapper
 from viki_agent.events import UserMessage
+from viki_agent.profiles.profile_capabilities import PROVEN_VERSIONS
 from viki_agent.turn_input import Attachment
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "transcripts" / "image-input.jsonl"
+FIXTURES = Path(__file__).parents[1] / "fixtures" / "transcripts"
+# One smoke transcript per proven Claude Code version (profile_capabilities.PROVEN_VERSIONS).
+TRANSCRIPTS = {"2.1.281": "image-input.jsonl", "2.1.332": "image-input-2.1.332.jsonl"}
 SHA256 = "a2d099ed969bdc91a4df7c65ba324846b930de9a7853c2c9fddb4bdb93f6a8ca"
 BYTE_SIZE = 114
 
@@ -22,7 +27,12 @@ def _attachment(*value: object) -> Attachment:
     )
 
 
-def test_the_smoke_transcript_yields_exactly_one_image_attachment() -> None:
+def test_every_proven_version_has_an_image_transcript() -> None:
+    assert tuple(TRANSCRIPTS) == PROVEN_VERSIONS
+
+
+@pytest.mark.parametrize(("version", "name"), TRANSCRIPTS.items())
+def test_the_smoke_transcript_yields_exactly_one_image_attachment(version: str, name: str) -> None:
     calls: list[tuple[str, str, int, str]] = []
 
     def resolve(*value: object) -> Attachment:
@@ -30,7 +40,10 @@ def test_the_smoke_transcript_yields_exactly_one_image_attachment() -> None:
         return _attachment(*value)
 
     mapper = Mapper(vault="C:/Vault", mode="default", history_media=resolve)
-    entries = [json.loads(line) for line in FIXTURE.read_text(encoding="utf-8").splitlines()]
+    entries = [
+        json.loads(line) for line in (FIXTURES / name).read_text(encoding="utf-8").splitlines()
+    ]
+    assert {entry["version"] for entry in entries} == {version}
     messages: list[UserMessage] = []
     for entry in entries:
         for event in mapper.entry(cast(dict[str, Any], entry)):

@@ -7,7 +7,7 @@ license = "AGPL-3.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.14"
 dependencies = [
-    "claude-agent-sdk==0.2.159",
+    "claude-agent-sdk==0.2.189",
     "cryptography==50.0.1",
     "pillow==13.0.0",
     "pywhispercpp==1.5.1",
@@ -41,7 +41,7 @@ build-backend = "uv_build"
 
 [tool.uv]
 # Supply-chain age gate: nothing published after this instant resolves. Some packages have their own
-# later window, each closing the day after the one release it admits: claude-agent-sdk 0.2.159,
+# later window, each closing the day after the one release it admits: claude-agent-sdk 0.2.189,
 # nuitka 4.2.2 (build group only), and the first release fixing each open security advisory:
 # pillow 13.0.0, certifi 2026.10.18, pyjwt 2.15.0, urllib3 2.8.0, opentelemetry-api 1.45.2 and
 # mcp 2.2.0, with the mcp-types 2.2.0 that it pins.
@@ -49,7 +49,7 @@ exclude-newer = "2026-09-04T00:00:00Z"
 no-build-package = ["pywhispercpp", "numpy"]
 
 [tool.uv.exclude-newer-package]
-claude-agent-sdk = "2026-09-24T00:00:00Z"
+claude-agent-sdk = "2026-11-26T00:00:00Z"
 nuitka = "2026-09-23T00:00:00Z"
 pillow = "2026-10-17T00:00:00Z"
 certifi = "2026-10-19T00:00:00Z"

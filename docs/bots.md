@@ -433,8 +433,8 @@ after its current step.
 
 - **In the thread:** your message shows with a caption naming the Bot, such as "Waiting for
   Checker to read this", until the Bot reads it. The Bot's reply continues under your message.
-- **Version:** the steer goes to that Bot's own chat, so it works only on Claude Code 2.1.281;
-  on any other version, newer ones included, it is refused and your text goes back in the box
+- **Version:** the steer goes to that Bot's own chat, so it works only on Claude Code 2.1.281
+  or 2.1.332; on any other version, newer ones included, it is refused and your text goes back in the box
   with a note.
 - **Text only:** Steer takes text only. While files are in the box it is off, and the files go
   with your next message after the run.
@@ -603,8 +603,8 @@ panel's footer.
 Use **Bot threads** for a shared conversation or the Kanban workflow above for tracked cards.
 
 While a Bot's reply is running in its own chat, press Enter or choose **Steer** to send your
-message right away: it reads it after its current step. **Steer** works only on Claude Code 2.1.281;
-on any other version, newer ones included, the message stays in the box with a note.
+message right away: it reads it after its current step. **Steer** works only on Claude Code 2.1.281
+or 2.1.332; on any other version, newer ones included, the message stays in the box with a note.
 
 ## Code copies for a Bot
 

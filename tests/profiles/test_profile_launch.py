@@ -26,6 +26,7 @@ from viki_agent.profiles import profile_launch
 from viki_agent.profiles.profile_capabilities import (
     ADAPTER_VERSION,
     FIXTURE_VERSION,
+    PROVEN_VERSIONS,
     baseline,
     evidence_version,
 )
@@ -62,7 +63,7 @@ def with_avatar(avatar_id: str | None) -> dict[str, Any]:
     return value
 
 
-NEWER = "2.1.309"  # a Claude Code release newer than FIXTURE_VERSION: start-checked evidence
+NEWER = "2.1.309"  # newer than the oldest proven version, not proven: start-checked evidence
 MENU = [{"value": "m", "label": "M", "description": ""}]
 
 
@@ -685,6 +686,32 @@ def test_a_full_store_of_bound_catalogs_evicts_the_oldest_and_prepares(
         service.validate_launch(oldest_sid, state.prefs(oldest_sid))
 
 
+def test_a_full_store_evicts_another_class_before_a_proven_one(setup: Any) -> None:
+    # Under the newer proven version a catalog bound under the older one still starts, so a full
+    # store of bound catalogs gives up the oldest "2.x" one first, though a proven one is older.
+    service, state, _vault, pid, wid = setup
+    older, newer = PROVEN_VERSIONS
+    keys: list[str] = []
+    sids: list[str] = []
+    for index in range(8):
+        version = older if index % 2 == 0 else NEWER
+        models = [{"value": f"m{index}", "label": f"M{index}", "description": ""}]
+        rows = baseline(version, models_observed=True)
+        service.catalogs.observe("claude", ADAPTER_VERSION, evidence_version(version), rows, models)
+        service.readiness = lambda version=version: ready(version)
+        sid = ident()
+        prepared = service.prepare(pid, ident(), sid, 1, wid)
+        assert prepared["launchable"]
+        keys.append(prepared["capability_key"])
+        sids.append(sid)
+    assert len(catalog_rows(state)) == 8
+    service.readiness = lambda: ready(newer)
+    assert service.prepare(pid, ident(), ident(), 1, wid)["launchable"]
+    after = [row[1] for row in catalog_rows(state)]
+    assert keys[0] in after and keys[1] not in after
+    service.validate_launch(sids[0], state.prefs(sids[0]))
+
+
 @pytest.mark.parametrize(
     ("stored", "code"), [(True, "protection"), (True, "corrupt"), (False, "capacity")]
 )
@@ -1000,7 +1027,7 @@ def test_two_pinned_app_servers_both_need_reporting(mcp_setup: Any) -> None:
 
 
 def test_a_static_binding_needs_no_report_but_never_moves_class(setup: Any) -> None:
-    # 2.1.281's rows rest on a recorded capture: its start passes without a report.
+    # A proven version's rows rest on a recorded capture: its start passes without a report.
     service, state, _vault, pid, wid = setup
     sid = ident()
     service.prepare(pid, ident(), sid, 1, wid)
@@ -1013,6 +1040,31 @@ def test_a_static_binding_needs_no_report_but_never_moves_class(setup: Any) -> N
     service.readiness = lambda: ready(NEWER)
     with pytest.raises(ProfileError, match="capability_changed"):
         service.validate_launch(sid, state.prefs(sid))
+
+
+def test_a_binding_holds_between_proven_versions(setup: Any) -> None:
+    # Each proven version's recorded capture proves the same rows, so a binding reviewed under
+    # the older one starts under the newer one, as when an Agent SDK update moves the bundled
+    # Claude Code between them; leaving the proven class still refuses.
+    service, state, _vault, pid, wid = setup
+    older, newer = PROVEN_VERSIONS
+    service.readiness = lambda: ready(older)
+    sid = ident()
+    prepared = service.prepare(pid, ident(), sid, 1, wid)
+    assert prepared["launchable"]
+    assert service.catalogs.get(prepared["capability_key"])["native_version"] == older
+    prefs = state.prefs(sid)
+    service.readiness = lambda: ready(newer)
+    service.validate_launch(sid, prefs)
+    assert service.inspect_session(sid)["warnings"] == []
+    service.native_initialized(sid, StartFacts(newer, "default", (), None))
+    assert native_started(state, sid) == 1
+    for version in (NEWER, "2.1.259", "3.0.0"):
+        service.readiness = lambda version=version: ready(version)
+        with pytest.raises(ProfileError, match="capability_changed"):
+            service.validate_launch(sid, prefs)
+    with pytest.raises(ProfileError, match="capability_changed"):
+        service.native_initialized(sid, StartFacts(NEWER, "default", (), None))
 
 
 def test_a_static_binding_also_needs_its_pinned_model_confirmed_when_reported(setup: Any) -> None:
@@ -1073,15 +1125,19 @@ def test_a_newer_2x_reuses_the_menu_an_earlier_2x_observed(setup: Any) -> None:
     assert catalog["models"] == MENU and len(catalog_rows(state)) == 1
 
 
+@pytest.mark.parametrize("bound_at", PROVEN_VERSIONS)
 def test_a_binding_reviewed_with_other_rows_is_refused(
-    setup: Any, monkeypatch: pytest.MonkeyPatch
+    setup: Any, monkeypatch: pytest.MonkeyPatch, bound_at: str
 ) -> None:
-    # Same evidence label, but an earlier build's rows: not what this build would review.
+    # Same evidence class, but an earlier build's rows: not what this build would review, also
+    # when the binding was made under the other proven version.
     service, state, _vault, pid, wid = setup
+    service.readiness = lambda: ready(bound_at)
     sid = ident()
     with monkeypatch.context() as patch:
         patch.setattr(profile_launch, "baseline", old_rows)
         assert service.prepare(pid, ident(), sid, 1, wid)["launchable"]
+    service.readiness = lambda: ready(FIXTURE_VERSION)
     with pytest.raises(ProfileError, match="capability_changed"):
         service.validate_launch(sid, state.prefs(sid))
 

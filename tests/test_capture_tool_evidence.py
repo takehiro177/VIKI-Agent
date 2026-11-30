@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import capture  # noqa: E402
 
-from viki_agent.profiles.profile_capabilities import FIXTURE_VERSION  # noqa: E402
+from viki_agent.profiles.profile_capabilities import PROVEN_VERSIONS  # noqa: E402
 
 
 async def test_bot_memory_capture_has_private_settings_before_opening_a_provider(
@@ -125,35 +125,41 @@ def _indices(frames: list[dict[str, Any]], matches: Callable[[dict[str, Any]], b
     return [i for i, frame in enumerate(frames) if matches(frame)]
 
 
-def _assert_inits_report_fixture_version(frames: list[dict[str, Any]], label: str) -> None:
+def _assert_inits_report_version(frames: list[dict[str, Any]], label: str, version: str) -> None:
     inits = [f for f in frames if f.get("type") == "system" and f.get("subtype") == "init"]
     assert inits, f"no system/init frame in {label}"
     for init in inits:
-        assert init.get("claude_code_version") == FIXTURE_VERSION, (
-            f"{label} system/init reports {init.get('claude_code_version')!r}, "
-            f"not FIXTURE_VERSION {FIXTURE_VERSION!r}"
+        assert init.get("claude_code_version") == version, (
+            f"{label} system/init reports {init.get('claude_code_version')!r}, not {version!r}"
         )
 
 
-def test_profile_steer_evidence_covers_a_fold_and_a_stop() -> None:
-    fixture_path = Path(__file__).parent / "fixtures" / "claude" / "profile-steer.json"
-    evidence = json.loads(fixture_path.read_text(encoding="utf-8"))
+# Capture 38's evidence and its two scrubbed sessions, per proven version.
+STEER_FIXTURES = {"2.1.281": "", "2.1.332": "-2.1.332"}
 
-    assert evidence["native_version"] == FIXTURE_VERSION
+
+def test_every_proven_version_has_steer_fixtures() -> None:
+    assert tuple(STEER_FIXTURES) == PROVEN_VERSIONS
+
+
+@pytest.mark.parametrize(("version", "suffix"), STEER_FIXTURES.items())
+def test_profile_steer_evidence_covers_a_fold_and_a_stop(version: str, suffix: str) -> None:
+    fixtures = Path(__file__).parent / "fixtures" / "claude"
+    evidence = json.loads((fixtures / f"profile-steer{suffix}.json").read_text(encoding="utf-8"))
+
+    assert evidence["native_version"] == version
     assert evidence["scenario"] == "38"
     assert evidence["platform"] == "win32"
     assert evidence["pass"] is True
     assert evidence["fold_pass"] is True
     assert evidence["stop_pass"] is True
 
-    fold_entries = _load_scrubbed_fixture(
-        Path(__file__).parent / "fixtures" / "claude" / "profile-steer-fold.jsonl"
-    )
+    fold_entries = _load_scrubbed_fixture(fixtures / f"profile-steer-fold{suffix}.jsonl")
     fold_out = _out_frames(fold_entries)
     fold_steer = _steer_stdin_frame(fold_entries)
     fold_steer_id = fold_steer["uuid"]
     fold_canary = _canary_of(fold_steer)
-    _assert_inits_report_fixture_version(fold_out, "fold")
+    _assert_inits_report_version(fold_out, "fold", version)
 
     fold_result_idx = _indices(fold_out, lambda f: f.get("type") == "result")
     assert len(fold_result_idx) == 1, (
@@ -178,14 +184,12 @@ def test_profile_steer_evidence_covers_a_fold_and_a_stop() -> None:
     assert fold_canary_idx, "fold canary never reached an assistant text frame"
     assert fold_canary_idx[0] < fold_result_idx[0], "fold canary must arrive before its one result"
 
-    stop_entries = _load_scrubbed_fixture(
-        Path(__file__).parent / "fixtures" / "claude" / "profile-steer-stop.jsonl"
-    )
+    stop_entries = _load_scrubbed_fixture(fixtures / f"profile-steer-stop{suffix}.jsonl")
     stop_out = _out_frames(stop_entries)
     stop_steer = _steer_stdin_frame(stop_entries)
     stop_steer_id = stop_steer["uuid"]
     stop_canary = _canary_of(stop_steer)
-    _assert_inits_report_fixture_version(stop_out, "stop")
+    _assert_inits_report_version(stop_out, "stop", version)
 
     stop_result_idx = _indices(stop_out, lambda f: f.get("type") == "result")
     assert len(stop_result_idx) == 2, (

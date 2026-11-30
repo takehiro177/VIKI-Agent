@@ -83,12 +83,13 @@ def _classify_billing_problem(message: str) -> ProviderProblem:
 
 
 CLI_TESTED_MIN = "2.1.281"
-CLI_TESTED_MAX = "2.1.282"
-# Evidence for this range, not a guess at what a newer CLI probably still supports: 2.1.281 is
-# profile_capabilities.FIXTURE_VERSION, the version the compatibility-proof fixtures and the
-# interplay tests exercise against the Agent SDK's own bundled copy; 2.1.282 is the version
-# ClaudeDriver.set_permission_mode was last probed against (2026-10-20, see its docstring).
-# Raise only with new evidence of the same kind.
+CLI_TESTED_MAX = "2.1.332"
+# The oldest and newest of profile_capabilities.PROVEN_VERSIONS, not a guess at what a newer CLI
+# probably still supports: each had a recorded capture run, and 2.1.332's switched permission
+# modes live (scenarios 08 and 26, the control call ClaudeDriver.set_permission_mode makes). The
+# releases between them were not run; a profile launch on one passes the start check instead
+# (ADR-060). The minimum is also the model connection floor the window shows (setupSteps.ts
+# reads tested[0]) and the server applies. Raise only with new evidence of the same kind.
 
 
 def version_status(version: str) -> Literal["unknown", "tested", "older", "newer"]:

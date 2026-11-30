@@ -1,0 +1,133 @@
+{
+  "scenario": "38",
+  "native_version": "2.1.332",
+  "platform": "win32",
+  "pass": true,
+  "fold_pass": true,
+  "stop_pass": true,
+  "fold": {
+    "lifecycle": [
+      {
+        "state": "queued",
+        "index": 20
+      },
+      {
+        "state": "started",
+        "index": 26
+      },
+      {
+        "state": "completed",
+        "index": 93
+      }
+    ],
+    "results": [
+      {
+        "subtype": "success",
+        "index": 94
+      }
+    ],
+    "inits": [
+      4
+    ],
+    "canary_at": 86,
+    "asked": [],
+    "steer_entries": [
+      {
+        "type": "queue-operation",
+        "keys": [
+          "content",
+          "operation",
+          "sessionId",
+          "timestamp",
+          "type"
+        ],
+        "isMeta": null,
+        "attachment_type": null,
+        "commandMode": null,
+        "origin_present": false
+      },
+      {
+        "type": "attachment",
+        "keys": [
+          "attachment",
+          "cwd",
+          "dataFlowOn",
+          "entrypoint",
+          "gitBranch",
+          "isSidechain",
+          "parentUuid",
+          "rendered",
+          "renderedRole",
+          "sessionId",
+          "timestamp",
+          "type",
+          "userType",
+          "uuid",
+          "version"
+        ],
+        "isMeta": null,
+        "attachment_type": "queued_command",
+        "commandMode": "prompt",
+        "origin_present": false
+      },
+      {
+        "type": "queue-operation",
+        "keys": [
+          "commandUuid",
+          "content",
+          "deliveryId",
+          "operation",
+          "reason",
+          "sessionId",
+          "timestamp",
+          "type"
+        ],
+        "isMeta": null,
+        "attachment_type": null,
+        "commandMode": null,
+        "origin_present": false
+      },
+      {
+        "type": "api-request-blob",
+        "keys": [
+          "hash",
+          "message",
+          "sessionId",
+          "type"
+        ],
+        "isMeta": null,
+        "attachment_type": null,
+        "commandMode": null,
+        "origin_present": false
+      }
+    ]
+  },
+  "stop": {
+    "lifecycle": [
+      {
+        "state": "queued",
+        "index": 20
+      },
+      {
+        "state": "started",
+        "index": 26
+      }
+    ],
+    "results": [
+      {
+        "subtype": "error_during_execution",
+        "index": 25
+      },
+      {
+        "subtype": "success",
+        "index": 154
+      }
+    ],
+    "inits": [
+      4,
+      29
+    ],
+    "canary_at": 147,
+    "asked": []
+  }
+}
