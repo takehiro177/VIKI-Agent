@@ -315,6 +315,70 @@ test("session.closed clears open cards along with closing the session", () => {
   expect(closed.closed).toBe(true);
 });
 
+test("a background count follows background.changed, survives a re-sent session.started and resets on close", () => {
+  const held = run([
+    ...userTurn,
+    turnDone("success", null),
+    { type: "background.changed", data: { agents: 1 } },
+  ]);
+  expect(held.background).toBe(1);
+
+  // A model switch re-sends session.started; the store commits each envelope separately and the
+  // relay checks on every commit, so a reducer that reset the count here would let it read 0
+  // between this envelope and the background.changed that follows it (A-3).
+  const resent = run(
+    [
+      {
+        type: "session.started",
+        data: {
+          model: "sonnet",
+          mode: "auto",
+          effort: "high",
+          commands: [],
+          agents: [],
+          models: [],
+          cli_version: "2.1.259",
+          resumed: true,
+        },
+      },
+    ],
+    held,
+  );
+  expect(resent.background).toBe(1);
+
+  const closed = run([{ type: "session.closed", data: { reason: "requested" } }], resent);
+  expect(closed.background).toBe(0);
+});
+
+test("a snapshot takes its background count from state, defaulting to 0", () => {
+  const state = {
+    live: true,
+    info: null,
+    mode: "default",
+    blocked: null,
+    closed: false,
+    error: null,
+    compacting: false,
+    context_percent: null,
+    rate_limit: null,
+  };
+  const snapshot = (background?: number): SessionSnapshot => ({
+    v: 2,
+    type: "session.snapshot",
+    session_id: SID,
+    generation: "11111111-1111-4111-8111-111111111111",
+    request_id: "",
+    seq: 1,
+    data: {
+      events: [],
+      state: background === undefined ? state : { ...state, background },
+      truncated: false,
+    },
+  });
+  expect(applySnapshot(emptyView(SID), snapshot(2)).background).toBe(2);
+  expect(applySnapshot(emptyView(SID), snapshot()).background).toBe(0);
+});
+
 test("history items before the first user.message form a turn with no user message", () => {
   const page = {
     events: [

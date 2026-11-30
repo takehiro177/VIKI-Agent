@@ -9,6 +9,8 @@ and the mapper (frames → events), and adds what the protocol needs on top:
   then kill the tree — if the interrupt is not acknowledged, or if the CLI never enters the turn;
 - turns the CLI starts by itself: a background agent's completion wakes the parent for a
   continuation turn with no user frame; it runs and stops like any other turn;
+- the background count (`background.changed`): agents running in the background, plus one from
+  such an agent's end until the CLI starts a turn of its own or `wake_grace_s` passes;
 - steers (`steer`): each one is ended by its own command_lifecycle frames, as started or
   dropped, or dropped by an exit; one the CLI starts after its turn has ended opens a turn,
   which `settle_steers` interrupts before a close;
@@ -86,6 +88,7 @@ from viki_agent.drivers.claude.transport import (
     Spawner,
 )
 from viki_agent.events import (
+    BackgroundChanged,
     Command,
     Error,
     ErrorCode,
@@ -115,6 +118,13 @@ PermissionResult = PermissionResultAllow | PermissionResultDeny
 # Cards travel through the frame queue as this synthetic frame, so the pump stays the only
 # emitter and a card never overtakes the tool_use frame it belongs to.
 CARD = "viki.card"
+# A wake hold's grace ends through the queue too, as {"type": WAKE, "token": n}: the pump then
+# clears the hold only while n is still its token, so a timer from an earlier arming does nothing.
+WAKE = "viki.wake"
+# The task types whose completion wakes the parent for a continuation turn: the set the Agent
+# SDK's own query tracks (claude_agent_sdk 0.2.159, `_track_task_lifecycle`; hard rule 5 bars
+# importing it). A background shell or monitor may never end, so it is left out.
+DEFERRING_TASK_TYPES = frozenset({"local_agent", "local_workflow"})
 # The bytes are retained NDJSON input (plus canonical JSON for local cards), not Python heap.
 # A single valid frame above the queue budget also ends the attempt. EXIT and the private
 # overflow sentinel have one reserved slot each and never compete with ordinary output.
@@ -188,6 +198,9 @@ class DriverConfig:
     # and how long close() holds stdin open for an armed stop to go out.
     stop_pickup_s: float = 30.0
     stop_flush_s: float = 3.0
+    # How long a finished background agent holds the count for the turn its completion may wake:
+    # from the hold's arming, or from the end of the turn that was running then.
+    wake_grace_s: float = 15.0
     resolve_attachment: Callable[[Attachment], Awaitable[bytes]] | None = None
     # Every recognized rate_limit_event frame's plan-limit reading, for the process lifetime.
     observe_limits: Callable[[dict[str, object]], None] | None = None
@@ -572,6 +585,16 @@ class ClaudeDriver:
         self._agents: dict[str, str] = {}  # task_id (= a subagent's agent_id) → subagent_type
         self._task_tools: dict[str, str] = {}  # task_id -> the launching Task tool's tool_use_id
         self._tool_tasks: dict[str, str] = {}  # tool_use_id -> task_id, kept while the task runs
+        # Tasks of DEFERRING_TASK_TYPES: every one task_started named (so a resume is known), and
+        # each running one -> whether it runs in the background. Foreground ones never count.
+        self._tracked: set[str] = set()
+        self._live: dict[str, bool] = {}
+        # A background task's end arms the wake hold, which counts one until the turn that end
+        # may wake: its token while armed (one per arming), the grace timer, the tokens issued.
+        self._hold: int | None = None
+        self._wake: asyncio.TimerHandle | None = None
+        self._holds = 0
+        self._background = 0  # the count last emitted
         self._mode_before_plan = mode if mode in RESTORE_MODES else "default"
         self._busy = False  # a turn is running (sent by us or started by the CLI)
         # Pending steers in write order: added before the write, ended by a lifecycle frame or
@@ -948,6 +971,7 @@ class ClaudeDriver:
             await asyncio.wait({self._pump_task}, timeout=self._config.grace_s)
             self._pump_task.cancel()
         self.alive = False
+        self._clear_hold()  # no grace timer outlives the process
         self._discard_frames()
 
     # --- internals ------------------------------------------------------------------------------
@@ -1019,6 +1043,7 @@ class ClaudeDriver:
             self._emit(RequestCancelled(tool_use_id=tool_use_id))
         self._visible_cards.clear()
         self._cards.clear()
+        self._end_tasks()
         if self._busy:
             self._busy = self._stop_wanted = False
             self._emit(TurnDone(status="error", usage=Usage()))
@@ -1054,6 +1079,11 @@ class ClaudeDriver:
                 elif isinstance(event, RequestAnswered | RequestCancelled):
                     self._visible_cards.discard(event.tool_use_id)
                 self._emit(event)
+                continue
+            if kind == WAKE:
+                if frame.get("token") == self._hold:
+                    self._clear_hold()
+                    self._count()
                 continue
             try:
                 await self._handle(frame, mapper)
@@ -1093,6 +1123,12 @@ class ClaudeDriver:
         self._busy = self._stop_wanted = self._steer_turn = False
         self._in_turn.clear()
         self._cancel_stop()  # the turn ended by itself; an armed stop must not outlive it
+        # A tracked task still running as its turn ends runs on in the background, and a hold
+        # armed during the turn starts its grace now: both count before turn.done goes out.
+        self._live = dict.fromkeys(self._live, True)
+        if self._hold is not None and self._wake is None:
+            self._start_wake(self._hold)
+        self._count()
         self._emit(done)  # turn.done first, so the browser shows the sign-in card, not a notice
         route = self._config.llm_route
         if route is not None and route.failure_code is not None and done.status == "error":
@@ -1138,6 +1174,8 @@ class ClaudeDriver:
             return
         if kind == "command_lifecycle":
             self._steer_lifecycle(frame.get("command_uuid"), frame.get("state"))
+        if kind == "user":
+            self._note_launch(frame)
         if kind != "system":
             return
         subtype = frame.get("subtype")
@@ -1155,6 +1193,7 @@ class ClaudeDriver:
             if isinstance(tool_use_id, str) and tool_use_id:
                 self._task_tools[task_id] = tool_use_id
                 self._tool_tasks[tool_use_id] = task_id
+            self._track_task(task_id, frame)
         elif subtype == "task_notification":
             self._drop_tool_task(frame.get("task_id"))
         elif subtype == "task_updated":
@@ -1168,13 +1207,19 @@ class ClaudeDriver:
                     tool_use_id = self._task_tools.get(task_id)
                     if tool_use_id is not None:
                         self._tool_tasks[tool_use_id] = task_id
+                    if task_id in self._tracked:  # a resumed agent runs in the background
+                        self._live[task_id] = True
+                        self._count()
 
     def _cli_turn(self) -> None:
         """Open a turn the CLI started with no `send`: one from system/init while idle, or a
         steer's `started` after the turn it was written into has ended. The caller sets
-        `_in_turn`: only a system/init or status frame shows the CLI inside the turn."""
+        `_in_turn`: only a system/init or status frame shows the CLI inside the turn. It ends the
+        wake hold, so the count drops only after this turn.started."""
         self._busy, self._stop_wanted, self._killed = True, False, False
         self._emit(TurnStarted(turn_id=str(uuid.uuid4())))
+        self._clear_hold()
+        self._count()
 
     def _steer_lifecycle(self, steer_id: object, state: object) -> None:
         """End a pending steer on its command_lifecycle frame. `started` ends it as started and,
@@ -1200,11 +1245,76 @@ class ClaudeDriver:
         self._steer_change.set()
 
     def _drop_tool_task(self, task_id: object) -> None:
-        """`_tool_tasks` holds a task only while it runs; this ends its entry once it is not."""
+        """`_tool_tasks` holds a task only while it runs; this ends its entry once it is not. A
+        tracked task that ran in the background arms the wake hold: its completion may wake the
+        parent for a continuation turn."""
         if isinstance(task_id, str) and task_id:
             tool_use_id = self._task_tools.get(task_id)
             if tool_use_id is not None:
                 self._tool_tasks.pop(tool_use_id, None)
+            if self._live.pop(task_id, False):
+                self._arm_hold()
+            self._count()
+
+    def _track_task(self, task_id: str, frame: Mapping[str, Any]) -> None:
+        """A task_started frame: one of DEFERRING_TASK_TYPES runs in the background when the frame
+        says so; a second task_started for a tracked task is its resume, which always does."""
+        if task_id in self._tracked:
+            self._live[task_id] = True
+        elif frame.get("task_type") in DEFERRING_TASK_TYPES:
+            self._tracked.add(task_id)
+            self._live[task_id] = frame.get("is_backgrounded") is True
+        self._count()
+
+    def _note_launch(self, frame: Mapping[str, Any]) -> None:
+        """A user frame whose structured result is `async_launched`: the running tracked task
+        each of its tool_result blocks names runs in the background."""
+        result, message = frame.get("tool_use_result"), frame.get("message")
+        if not isinstance(result, Mapping) or result.get("status") != "async_launched":
+            return
+        content = message.get("content") if isinstance(message, Mapping) else None
+        for block in content if isinstance(content, list) else []:
+            if isinstance(block, Mapping) and block.get("type") == "tool_result":
+                task_id = self._tool_tasks.get(str(block.get("tool_use_id")))
+                if task_id is not None and task_id in self._live:
+                    self._live[task_id] = True
+        self._count()
+
+    def _arm_hold(self) -> None:
+        """Arm the wake hold with a new token; its grace starts now, or at the running turn's
+        end (`_finish_turn`)."""
+        self._clear_hold()
+        self._holds += 1
+        self._hold = self._holds
+        if not self._busy:
+            self._start_wake(self._hold)
+
+    def _start_wake(self, token: int) -> None:
+        loop = asyncio.get_running_loop()
+        self._wake = loop.call_later(self._config.wake_grace_s, self._enqueue_wake, token)
+
+    def _enqueue_wake(self, token: int) -> None:
+        self._wake = None
+        self._enqueue_frame({"type": WAKE, "token": token}, 0)
+
+    def _clear_hold(self) -> None:
+        self._hold = None
+        if self._wake is not None:
+            self._wake.cancel()
+            self._wake = None
+
+    def _end_tasks(self) -> None:
+        """The process is gone, and its tasks with it: the count drops to 0."""
+        self._live.clear()
+        self._clear_hold()
+        self._count()
+
+    def _count(self) -> None:
+        """Emit the count when it changed: running background tasks, plus one while held."""
+        count = sum(self._live.values()) + (self._hold is not None)
+        if count != self._background:
+            self._background = count
+            self._emit(BackgroundChanged(agents=count))
 
     async def _stop_when_ready(self) -> None:
         """Wait for system/init or status before sending an early interrupt, then kill the
@@ -1341,6 +1451,7 @@ class ClaudeDriver:
             future.cancel()
             if not self._closing:
                 self._emit(RequestCancelled(tool_use_id=tool_use_id))
+        self._end_tasks()  # before the Error, after which the session drops this process's events
         if self._closing:
             return
         for steer_id in self._steers:  # in write order

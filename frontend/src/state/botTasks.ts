@@ -1,5 +1,6 @@
-/** Starts one task thread per message, each a fresh Bot session. Stops at the first failure;
- * sessions already started keep running. No retry, no queue. */
+/** Starts one task thread per message, each a fresh Bot session (a caller-claimed id when
+ * `sessionIds` names one for it, else a random one). Stops at the first failure; sessions
+ * already started keep running. No retry, no queue. */
 import type { BotRow } from "../clients/messaging/botsApi";
 import type {
   PreparedProfilePreview,
@@ -22,13 +23,14 @@ export async function startTaskThreads(
   bot: BotRow,
   messages: readonly string[],
   signal: AbortSignal,
+  sessionIds?: readonly string[],
 ): Promise<{ started: string[]; failed: string | null }> {
   const started: string[] = [];
-  for (const message of messages) {
+  for (const [index, message] of messages.entries()) {
     try {
       if (signal.aborted) return { started, failed: "cancelled" };
       if (!bot.profile || bot.profile.archived) return { started, failed: "unavailable" };
-      const sessionId = crypto.randomUUID();
+      const sessionId = sessionIds?.[index] ?? crypto.randomUUID();
       const preview = await deps.launch.prepare(
         bot.profile_id,
         crypto.randomUUID(),

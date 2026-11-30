@@ -82,7 +82,7 @@ from viki_agent.automation.routines import RoutineService, stamp
 from viki_agent.automation.routines_api import routine_routes
 from viki_agent.automation.scheduler import Clock, Scheduler, SystemClock
 from viki_agent.automation.seat_host import SeatHost
-from viki_agent.automation.tasks import TaskRunner, TaskStore
+from viki_agent.automation.tasks import Attempt, TaskRunner, TaskStore
 from viki_agent.catalog import QUERY_MAX_CHARS, Catalog, HistoryPage, project_dir
 from viki_agent.code.bot_code import BotCode
 from viki_agent.code.check_runs import CheckRunner
@@ -177,6 +177,7 @@ from viki_agent.media.assets import AssetService, collect_scopes
 from viki_agent.media.assets_api import asset_routes
 from viki_agent.media.avatars import AvatarService
 from viki_agent.media.avatars_api import avatar_routes
+from viki_agent.messaging import card_claims, card_runs
 from viki_agent.messaging.bot_fence import WriteFence
 from viki_agent.messaging.bot_learning import BotLearning, LearningError
 from viki_agent.messaging.bot_learning_api import bot_learning_routes
@@ -189,6 +190,7 @@ from viki_agent.messaging.bot_usage_api import UsageViews, bot_usage_routes, tur
 from viki_agent.messaging.bot_usage_report import Names
 from viki_agent.messaging.bots import BotError, BotService
 from viki_agent.messaging.bots_api import bot_routes
+from viki_agent.messaging.card_run_watch import CardRunWatch
 from viki_agent.messaging.discord_channel import DiscordChannel
 from viki_agent.messaging.mattermost_bot import MattermostBot, RemoteBot
 from viki_agent.messaging.mattermost_bot import MattermostBot as _MattermostBridge
@@ -999,6 +1001,84 @@ def create_app(
     if bot_runtime is not None:
         manager.bind_settle(bot_runtime.revoke_all)
 
+    # Kanban card runs (`messaging.card_runs`): one watch ends, reopens and settles each live run
+    # bound to a chat, and tells the run's vault of every change it writes.
+    card_watch = (
+        CardRunWatch(
+            manager.app_state.store, notify=hub.kanban_changed, now=lambda: stamp(clock.wall())
+        )
+        if bots is not None
+        else None
+    )
+
+    async def begin_attempt(attempt: Attempt, document: dict[str, Any]) -> None:
+        """A routine run bound to a Kanban card waits in the card-run watch for its first turn;
+        then the Bot runtime's own begin."""
+        if card_watch is not None and attempt.card is not None:
+            card_watch.pend(
+                attempt.session_id, document["workspace_id"], document["profile_id"], attempt.card
+            )
+        if bot_runtime is not None:
+            await bot_runtime.begin_attempt(attempt, document)
+
+    async def card_run(bot_id: str, raw: dict[str, Any]) -> dict[str, Any]:
+        """The Bots API's `card-run` action: bind the Bot's chat (`thread`, `task`) to a Kanban
+        card, or claim a fresh session for a check or fix run on one before its thread starts,
+        and watch the live run. A replayed bind first reopens its row, which app start or the
+        chat's last turn may have ended, unless another live run now holds the card
+        (`card_held`); a replayed claim is not watched again."""
+        if card_watch is None:
+            raise BotError("not_found")
+        watch, kind, now = card_watch, raw["kind"], stamp(clock.wall())
+        claimed = kind in ("check", "fix")
+        # A check or fix names no thread; a thread or task bind has no review key.
+        if (raw["thread_id"] if claimed else raw["review_key"]) is not None:
+            raise card_runs.CardRunError("invalid_input")
+
+        def write() -> tuple[str, bool, str]:
+            with manager.app_state.store._connection(write=True) as connection:
+                if claimed:
+                    run_id, replayed = card_claims.claim_run(
+                        connection,
+                        bot_id=bot_id,
+                        session_id=raw["session_id"],
+                        ref=raw["ref"],
+                        kind=kind,
+                        review_key=raw["review_key"],
+                        now=now,
+                    )
+                else:
+                    run_id, replayed = card_runs.bind_run(
+                        connection,
+                        bot_id=bot_id,
+                        session_id=raw["session_id"],
+                        ref=raw["ref"],
+                        kind=kind,
+                        thread_id=raw["thread_id"],
+                        now=now,
+                    )
+                    if replayed and not card_runs.set_live(connection, run_id, True, now):
+                        raise card_runs.CardRunError("card_held")
+                row = connection.execute(
+                    "SELECT workspace_id FROM bots WHERE bot_id=?", (bot_id,)
+                ).fetchone()
+            return run_id, replayed, row[0]
+
+        def watched(result: tuple[str, bool, str]) -> None:
+            run_id, replayed, workspace_id = result
+            if not (claimed and replayed):  # `track` tells the vault itself
+                watch.track(
+                    raw["session_id"],
+                    run_id=run_id,
+                    workspace_id=workspace_id,
+                    kind=kind,
+                    claimed=claimed,
+                )
+
+        # The watch takes the run once it is committed, even if this call's waiter is cancelled.
+        run_id, replayed, _workspace_id = await storage_call(write, watched)
+        return {"run_id": run_id, "replayed": replayed}
+
     def _track(task: asyncio.Task[None]) -> None:
         background.add(task)
         task.add_done_callback(lambda t: (background.discard(t), _log_task_exception(t)))
@@ -1185,7 +1265,7 @@ def create_app(
         clock=clock,
         attended=attended,
         admission_lock=admission_lock,
-        begin_attempt=bot_runtime.begin_attempt if bot_runtime is not None else None,
+        begin_attempt=begin_attempt if bot_runtime is not None else None,
         observe_attempt=bot_runtime.observe_attempt if bot_runtime is not None else None,
         attempt_finished=bot_runtime.attempt_finished if bot_runtime is not None else None,
         discard_attempt=bot_runtime.discard_attempt if bot_runtime is not None else None,
@@ -2312,6 +2392,12 @@ def create_app(
             except Exception:
                 logger.warning("decision mission recovery unavailable")
             decision_engine.start()
+        if card_watch is not None:
+            # No chat outlives its launch: an earlier one's live card runs end before any binds.
+            try:
+                await card_watch.reconcile()
+            except Exception:
+                logger.warning("card run recovery unavailable")
         try:
             if bots is not None:
                 await storage_call(bots.recover_deliveries)
@@ -2463,6 +2549,9 @@ def create_app(
                     worktree_sweep_task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await worktree_sweep_task
+                if card_watch is not None:
+                    # Before the chats close: their live card runs end at the next start.
+                    await card_watch.close()
                 try:
                     await manager.close_all()
                 finally:
@@ -2677,6 +2766,7 @@ def create_app(
                 revoke=bot_runtime.revoke,
                 wake=scheduler.wake,
                 copies_released=copies_released,
+                card_run=card_run,
             )
         )
     if usage_views is not None:
@@ -3480,12 +3570,15 @@ def create_app(
 
     def observe(actor: SessionActor, envelope: Envelope) -> None:
         """The manager's one observer: every envelope goes to the messaging runtime first, then
-        a turn's end schedules a Bot usage capture of its chat, even when the runtime raised."""
+        to Bot learning and the card-run watch, and a turn's end schedules a Bot usage capture of
+        its chat, even when the runtime raised."""
         try:
             messaging_runtime.observe(actor, envelope)
         finally:
             if bot_learning is not None:
                 bot_learning.observe(actor.session_id, envelope)
+            if card_watch is not None:
+                card_watch.observe(actor.session_id, envelope)
             if schedule_capture is not None and envelope["type"] == "turn.done":
                 schedule_capture(actor.session_id)
 

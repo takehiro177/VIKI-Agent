@@ -1336,7 +1336,8 @@ while all of these hold:
 - An app window is open.
 
 Once it's on, the card also holds **Pause for 1 hour**, **Pause until tomorrow** and
-**Focus for 1 hour**. Pause stops checks and starts. Focus holds nudges and alerts.
+**Focus for 1 hour**. Pause stops checks and starts, though not Kanban's automatic Checker
+([A team using Kanban](bots.md#a-team-using-kanban)). Focus holds nudges and alerts.
 **How VIKI works** under the card explains the page in steps, and each step opens its settings.
 
 More settings:

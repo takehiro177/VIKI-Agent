@@ -154,6 +154,10 @@ export const catalog = defineCatalog({
     "bots.thread.stopped": "Thread stopped. You can send another message when you are ready.",
     "bots.thread.finished": "Checker reports PASS with criteria, artifact references and evidence.",
     "bots.thread.waiting": "Waiting for your message. The Bot did not request another handoff.",
+    "bots.thread.noResult":
+      "Paused: the Bot ended its turn twice without a result. Read its reply, then send a message to go on.",
+    "bots.thread.checkerFailed":
+      "Paused: Checker failed the work three times. Read its findings, then decide what happens next.",
     "bots.thread.limit":
       "Paused after 24 Bot turns. Review the log and send a message to continue.",
     "bots.thread.failed":

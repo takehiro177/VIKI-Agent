@@ -30,7 +30,15 @@ export type CardAnswer =
   | { kind: "decide"; option: CardOption }
   | { kind: "reply"; text: string }
   | { kind: "approve" }
-  | { kind: "send_back"; note: string };
+  | { kind: "send_back"; note: string }
+  | { kind: "review" }
+  | { kind: "cancel" };
+
+/** True for the answers that hand the card back to a Bot. Approve, Review as is and Cancel card
+ * are all the owner's own save and "wake nobody" (the plan's design). */
+export function answerWakes(answer: CardAnswer): boolean {
+  return answer.kind === "decide" || answer.kind === "reply" || answer.kind === "send_back";
+}
 
 const BOM = "\uFEFF";
 const NEEDS_NAMES = ["needs you", "needs decision"];
@@ -291,6 +299,10 @@ function answerText(answer: CardAnswer): string {
       return "Approved.";
     case "send_back":
       return `Sent back: ${answer.note}`;
+    case "review":
+      return "Moved to review.";
+    case "cancel":
+      return "Cancelled.";
   }
 }
 
@@ -304,6 +316,12 @@ export function ownerLineText(answer: CardAnswer, date: string): string {
 function handoffLineText(answer: CardAnswer, date: string, seat: string | null): string {
   if (answer.kind === "approve") {
     return `- ${date} · owner · done · this card · approved on Kanban · none`;
+  }
+  if (answer.kind === "review") {
+    return `- ${date} · owner · review · this card · moved to review as is on Kanban · none`;
+  }
+  if (answer.kind === "cancel") {
+    return `- ${date} · owner · cancelled · this card · cancelled on Kanban · none`;
   }
   const continues = seat === null ? "" : `; ${seat} continues`;
   const raw = answer.kind === "send_back" ? answer.note : answerText(answer);
@@ -510,9 +528,66 @@ export function answerCard(
 ): string {
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
   const lines = splitKeepEnds(source);
+  // Review as is / Cancel card are the owner's own status change, not an answer to the Needs you
+  // question: they leave that section exactly as written and skip straight to Handoff.
+  if (answer.kind === "review" || answer.kind === "cancel") {
+    rewriteFrontMatter(lines, answer.kind === "review" ? "review" : "cancelled", date, eol);
+    applyHandoffSection(lines, handoffLineText(answer, date, seat) + eol);
+    return lines.join("");
+  }
   rewriteFrontMatter(lines, answer.kind === "approve" ? "done" : "todo", date, eol);
   const ownerLines = asNewLines(ownerLineText(answer, date), eol);
   applyNeedsSection(lines, answer, ownerLines, eol);
   applyHandoffSection(lines, handoffLineText(answer, date, seat) + eol);
   return lines.join("");
+}
+
+/** Every `- ` line of the fence-aware `## Handoff` section (same `findSection`/`bodyStart` the
+ * writer uses), BOM and EOL removed, each trimmed, in source order: newest first. */
+function handoffEntries(source: string): string[] {
+  const normalized = withoutBom(source).replace(/\r\n|\r/g, "\n");
+  const lines = normalized.split("\n");
+  const section = findSection(lines, "handoff", bodyStart(lines));
+  if (!section) return [];
+  const entries: string[] = [];
+  for (let i = section.start + 1; i < section.end; i++) {
+    const line = (lines[i] ?? "").trim();
+    if (line.startsWith("- ")) entries.push(line);
+  }
+  return entries;
+}
+
+/**
+ * The card's newest Handoff entry: the first `- ` line of the fence-aware `## Handoff` section
+ * (same `findSection`/`bodyStart` the writer uses), BOM and EOL removed, trimmed. `seat` and
+ * `status` are that line's second and third " · " fields, trimmed. Null when the section, the
+ * line, or either field, is missing.
+ */
+export function newestHandoff(
+  source: string,
+): { line: string; seat: string; status: string } | null {
+  const [line] = handoffEntries(source);
+  if (line === undefined) return null;
+  const fields = line.split(" · ");
+  const seat = fields[1];
+  const status = fields[2];
+  if (seat === undefined || status === undefined) return null;
+  return { line, seat: seat.trim(), status: status.trim() };
+}
+
+/**
+ * The text a card's review key hashes (section 4; A-12, A-13): the card's Handoff entries that
+ * split on " · " into at least three fields (the way `newestHandoff` reads seat and status) and
+ * whose trimmed seat (the second field) is not `checker`, each trimmed, in order (newest first),
+ * joined by "\n". A non-entry line (such as a "- Verdict: FAIL" bullet) and the Checker's own
+ * entries never change the key; a repeated worker entry above them still does. Null when no such
+ * line remains.
+ */
+export function handoffKeyText(source: string): string | null {
+  const entries = handoffEntries(source).filter((line) => {
+    const fields = line.split(" · ");
+    const seat = fields[1];
+    return fields.length >= 3 && seat !== undefined && seat.trim() !== "checker";
+  });
+  return entries.length === 0 ? null : entries.join("\n");
 }

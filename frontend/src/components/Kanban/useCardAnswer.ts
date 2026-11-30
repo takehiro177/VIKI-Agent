@@ -1,7 +1,7 @@
 /**
  * useCardAnswer: writes an owner's Kanban answer back onto its card, holds the result open for a
- * 10 s undo, then (Decide/Reply/Send back only, never Approve) wakes the Bot that owns the card so
- * it can continue.
+ * 10 s undo, then (Decide/Reply/Send back only — `answerWakes`; never Approve, Review as is or
+ * Cancel card) wakes the Bot that owns the card so it can continue.
  *
  * At most one save is in flight, and at most one undo window is open, at a time, both guarded by a
  * ref set synchronously at the top of `answer` (`busyRef`) so a second call cannot slip in while
@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BotRow } from "../../clients/messaging/botsApi";
 import type { VaultApi } from "../../state/vaultApi";
-import { answerCard, type CardAnswer, type CardRead, cardDate } from "./kanbanBody";
+import { answerCard, answerWakes, type CardAnswer, type CardRead, cardDate } from "./kanbanBody";
 import type { KanbanCard, KanbanNotice, WakeTarget } from "./kanbanCards";
 
 /** How long a save can still be undone before its Bot (if any) is woken. */
@@ -68,7 +68,8 @@ interface OpenWindow {
   title: string;
   previous: string;
   writtenSha: string;
-  isApprove: boolean;
+  /** `!answerWakes(answer)`: Approve, Review as is and Cancel card all skip the wake. */
+  skipWake: boolean;
   target: WakeTarget;
 }
 
@@ -108,9 +109,10 @@ export function useCardAnswer({
     }
   }, []);
 
-  /** Ends the open window: Approve just drops its undo; Decide/Reply/Send back wake the target's
-   * Bot, if any. Safe to call with no window open (the natural case once undo or a timer already
-   * ended it); every state update is skipped once `mountedRef` is false (unmount; see module doc). */
+  /** Ends the open window: a `skipWake` answer (Approve, Review as is, Cancel card) just drops its
+   * undo; Decide/Reply/Send back wake the target's Bot, if any. Safe to call with no window open
+   * (the natural case once undo or a timer already ended it); every state update is skipped once
+   * `mountedRef` is false (unmount; see module doc). */
   const finish = useCallback(async (): Promise<void> => {
     const open = openRef.current;
     if (!open) return;
@@ -122,7 +124,7 @@ export function useCardAnswer({
       setNotice(next);
       onSettledRef.current();
     };
-    if (open.isApprove) {
+    if (open.skipWake) {
       settle({ kind: "saved", title: open.title, undo: false });
       return;
     }
@@ -245,7 +247,7 @@ export function useCardAnswer({
           title: card.title,
           previous: read.source,
           writtenSha,
-          isApprove: value.kind === "approve",
+          skipWake: !answerWakes(value),
           target,
         };
         if (!mountedRef.current) {

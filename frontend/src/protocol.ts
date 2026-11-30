@@ -351,6 +351,12 @@ export interface RateLimitData {
   kind: string;
   resets_at: number;
 }
+/** The chat's agents running in the background, plus one while the driver waits for the turn
+ * Claude Code may start after one of them ended. Sent when the count changes; 0 when the process
+ * ends or the session drops it. */
+export interface BackgroundChangedData {
+  agents: number;
+}
 export interface VaultSessionsData {
   others: OtherSession[];
   live: string[];
@@ -397,6 +403,7 @@ export interface EventMap {
   status: StatusData;
   compacted: CompactedData;
   rate_limit: RateLimitData;
+  "background.changed": BackgroundChangedData;
   "vault.sessions": VaultSessionsData;
   "kanban.changed": KanbanChangedData;
   "turn.done": TurnDoneData;
@@ -440,6 +447,8 @@ export interface SnapshotState {
   compacting: boolean;
   context_percent: number | null;
   rate_limit: RateLimitData | null;
+  /** The last background.changed count (stream_state.py `StreamState.state`). */
+  background?: number;
 }
 
 export interface SessionSnapshot {

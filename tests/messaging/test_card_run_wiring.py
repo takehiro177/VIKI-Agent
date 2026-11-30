@@ -1,0 +1,392 @@
+"""`create_app`'s card-run wiring (bot-work-settle): the Bots API's `card-run` action binds a
+chat or claims a check or fix run in the store and hands each run that is live after the call to
+the app's one `CardRunWatch`, which every chat's envelopes reach through the manager's observer;
+a routine run's card waits in that watch for the run's first turn; app start ends live rows
+before routine recovery, and shutdown closes the watch. Timing and settling are the watch's own
+tests (`test_card_run_watch.py`); these prove the joins."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import uuid
+from collections.abc import AsyncIterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+
+import httpx
+import pytest
+
+from tests.profiles.test_profile_launch_api import AUTH, BASE, WRITE, Rig
+from viki_agent import server
+from viki_agent.automation.kanban import card_key
+from viki_agent.automation.tasks import Attempt, TaskRunner
+from viki_agent.messaging.bot_runtime import BotRuntime
+from viki_agent.messaging.card_run_watch import CardRunWatch
+from viki_agent.session import SessionActor, SessionManager
+
+HANG_GUARD_S = 10.0  # a guard on writes that land in milliseconds, not a work bound
+REF = "kanban/card.md"
+STAMP = "2026-11-29T00:00:00.000Z"
+
+
+def _id() -> str:
+    return str(uuid.uuid4())
+
+
+class Stack:
+    """The app over the profile-launch `Rig` (one active vault, one profile, so every Bot here
+    is that pair), with each Kanban notification, the watch's reconcile, pend and close, routine
+    recovery and the Bot runtime's begin recorded in order."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.events: list[object] = []
+        self.notified: list[str] = []  # each kanban_changed workspace id, in order
+        self.changed = asyncio.Event()
+        self.watches: list[CardRunWatch] = []
+        stack = self
+
+        class Hub(server._VaultHub):
+            def kanban_changed(self, workspace_id: str) -> None:
+                stack.notified.append(workspace_id)
+                stack.changed.set()
+                super().kanban_changed(workspace_id)
+
+        class Watch(CardRunWatch):
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                super().__init__(*args, **kwargs)
+                stack.watches.append(self)
+
+            def pend(self, session_id: str, workspace_id: str, profile_id: str, ref: str) -> None:
+                stack.events.append(("pend", session_id, workspace_id, profile_id, ref))
+                super().pend(session_id, workspace_id, profile_id, ref)
+
+            async def reconcile(self) -> None:
+                stack.events.append("card runs reconciled")
+                await super().reconcile()
+
+            async def close(self) -> None:
+                stack.events.append("card runs closed")
+                await super().close()
+
+        class Tasks(TaskRunner):
+            async def reconcile(self) -> int:
+                stack.events.append("routines reconciled")
+                return await super().reconcile()
+
+        class Runtime(BotRuntime):
+            async def begin_attempt(self, attempt: Attempt, document: dict[str, Any]) -> None:
+                stack.events.append(("begin", attempt.attempt_id))
+                await super().begin_attempt(attempt, document)
+
+        monkeypatch.setattr(server, "_VaultHub", Hub)
+        # Added when absent, so an app that never builds a watch fails an assertion, not setup.
+        monkeypatch.setattr(server, "CardRunWatch", Watch, raising=False)
+        monkeypatch.setattr(server, "TaskRunner", Tasks)
+        monkeypatch.setattr(server, "BotRuntime", Runtime)
+        self.rig = Rig(tmp_path)
+        self.store = self.rig.state.store
+        self.manager: SessionManager
+        self.app: Any
+        self.client: httpx.AsyncClient
+
+    @contextlib.asynccontextmanager
+    async def serving(self) -> AsyncIterator[None]:
+        """One launch of the app over the rig's store, its lifespan included."""
+        self.manager = self.rig.manager()
+        app = self.app = self.rig.app(self.manager)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as client,
+        ):
+            self.client = client
+            yield
+
+    async def create(self) -> dict[str, Any]:
+        response = await self.client.post(
+            "/api/v2/bots",
+            headers=WRITE,
+            json={
+                "bot_id": _id(),
+                "profile_id": self.rig.profile_id,
+                "workspace_id": self.rig.workspace_id,
+                "expected_profile_revision": 1,
+            },
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["bot"]
+
+    def chat(self, thread_id: str | None = None) -> str:
+        """A chat bound to the rig's profile and vault; with `thread_id`, a member of that
+        stored Bot thread."""
+        session_id = _id()
+        with self.store._connection(write=True) as connection:
+            connection.execute(
+                "INSERT INTO session_profile_bindings (session_id,command_id,request_hash,"
+                "profile_id,profile_revision,workspace_id,workspace_revision,policy,"
+                "policy_revision,settings_revision,runtime,capability_key,launch_spec_hash,"
+                "created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    session_id,
+                    _id(),
+                    "0" * 64,
+                    self.rig.profile_id,
+                    1,
+                    self.rig.workspace_id,
+                    1,
+                    "ordinary",
+                    1,
+                    0,
+                    "claude",
+                    "a" * 64,
+                    "1" * 64,
+                    STAMP,
+                ),
+            )
+            if thread_id is not None:
+                connection.execute(
+                    "INSERT INTO bot_threads VALUES (?,?,?,?,?,?,?,?)",
+                    (thread_id, self.rig.workspace_id, 1, b"x", 1, "a" * 64, STAMP, STAMP),
+                )
+                connection.execute(
+                    "INSERT INTO bot_thread_sessions VALUES (?,?)", (thread_id, session_id)
+                )
+        return session_id
+
+    async def card_run(self, bot: dict[str, Any], **body: Any) -> httpx.Response:
+        return await self.client.post(
+            f"/api/v2/bots/{bot['bot_id']}/card-run",
+            headers=WRITE,
+            json={"ref": REF, "kind": "task", "thread_id": None, "review_key": None, **body},
+        )
+
+    def observe(self, session_id: str, *kinds: str) -> None:
+        """Report each of `kinds` as an envelope of `session_id`'s chat, in order, through the
+        manager's one observer, as that chat's actor would."""
+        observer = self.manager._observer
+        assert observer is not None
+        actor = cast(SessionActor, SimpleNamespace(session_id=session_id, generation="g"))
+        for seq, kind in enumerate(kinds, 1):
+            observer(
+                actor,
+                {
+                    "v": 2,
+                    "type": kind,
+                    "session_id": session_id,
+                    "generation": "g",
+                    "request_id": "",
+                    "seq": seq,
+                    "data": {},
+                },
+            )
+
+    async def notifies(self, count: int) -> None:
+        """Wait for the count-th Kanban notification; the guard only catches a hang."""
+        async with asyncio.timeout(HANG_GUARD_S):
+            while len(self.notified) < count:
+                self.changed.clear()
+                await self.changed.wait()
+
+    async def finish(self, session_id: str) -> None:
+        """One whole turn of `session_id`'s chat, then the end it writes for a task-like run."""
+        count = len(self.notified)
+        self.observe(session_id, "turn.started", "turn.done")
+        await self.notifies(count + 1)
+
+    def run(self, run_id: str) -> tuple[Any, ...]:
+        """The row's kind, state and whether it has no end."""
+        with self.store._connection() as connection:
+            row = connection.execute(
+                "SELECT kind,state,ended_at IS NULL FROM card_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+        assert row is not None
+        return tuple(row)
+
+
+def _code(response: httpx.Response) -> tuple[int, str]:
+    return response.status_code, response.json()["error"]["code"]
+
+
+async def test_binds_answer_then_replay_refuse_by_code_and_a_task_run_ends_after_its_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack = Stack(tmp_path, monkeypatch)
+    async with stack.serving():
+        bot = await stack.create()
+        task, thread_id = stack.chat(), _id()
+        member = stack.chat(thread_id)
+        bound = await stack.card_run(bot, session_id=task)
+        assert bound.status_code == 201, bound.text
+        run_id = bound.json()["run_id"]
+        assert bound.json() == {"run_id": run_id, "replayed": False}
+        assert stack.run(run_id) == ("task", "live", 1)
+        assert stack.notified == [bot["workspace_id"]]  # the watch's track, once
+        replayed = await stack.card_run(bot, session_id=task)
+        assert replayed.status_code == 200
+        assert replayed.json() == {"run_id": run_id, "replayed": True}
+        threaded = await stack.card_run(
+            bot, session_id=member, ref="kanban/other.md", kind="thread", thread_id=thread_id
+        )
+        assert threaded.status_code == 201, threaded.text
+        assert len(stack.notified) == 2  # the replay told nobody
+        refusals = [
+            await stack.card_run(bot, session_id=bot["chat_session_id"]),
+            await stack.card_run(bot, session_id=stack.chat(), ref="kanban/other.md"),
+            await stack.card_run({"bot_id": _id()}, session_id=stack.chat()),
+            await stack.card_run(bot, session_id=stack.chat(), review_key="a" * 64),
+            await stack.card_run(bot, session_id=stack.chat(), kind="routine"),
+        ]
+        assert [_code(response) for response in refusals] == [
+            (409, "main_chat"),
+            (409, "card_held"),
+            (404, "not_found"),
+            (400, "invalid_input"),
+            (400, "invalid_input"),
+        ]
+        roster = await stack.client.get("/api/v2/bots", headers=AUTH)
+        runs = roster.json()["bots"][0]["card_runs"]
+        assert sorted((run["ref"], run["kind"], run["state"]) for run in runs) == [
+            (REF, "task", "live"),
+            ("kanban/other.md", "thread", "live"),
+        ]
+        await stack.finish(task)
+        assert stack.run(run_id) == ("task", "ended", 0)
+        assert stack.notified == [bot["workspace_id"]] * 3
+
+
+async def test_a_chat_bound_again_after_a_restart_is_watched_again_unless_its_card_is_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack = Stack(tmp_path, monkeypatch)
+    async with stack.serving():
+        bot = await stack.create()
+        resumed, held = stack.chat(), stack.chat()
+        first = (await stack.card_run(bot, session_id=resumed)).json()["run_id"]
+        other = (await stack.card_run(bot, session_id=held, ref="kanban/held.md")).json()["run_id"]
+    assert stack.events[-1] == "card runs closed"
+    async with stack.serving():
+        assert stack.run(first) == stack.run(other) == ("task", "ended", 0)  # app start ended both
+        count = len(stack.notified)
+        again = await stack.card_run(bot, session_id=resumed)
+        assert again.status_code == 200 and again.json() == {"run_id": first, "replayed": True}
+        assert stack.run(first) == ("task", "live", 1)
+        assert len(stack.notified) == count + 1  # this launch's watch took it
+        taken = await stack.card_run(bot, session_id=stack.chat(), ref="kanban/held.md")
+        assert taken.status_code == 201, taken.text
+        refused = await stack.card_run(bot, session_id=held, ref="kanban/held.md")
+        assert _code(refused) == (409, "card_held")
+        assert stack.run(other) == ("task", "ended", 0)
+        await stack.finish(resumed)
+        assert stack.run(first) == ("task", "ended", 0)
+    assert len(stack.watches) == 2
+
+
+async def test_claims_check_then_send_back_until_the_card_is_capped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack = Stack(tmp_path, monkeypatch)
+    async with stack.serving():
+        bot = await stack.create()
+
+        async def claim(kind: str, key: str) -> tuple[httpx.Response, str]:
+            session_id = _id()
+            response = await stack.card_run(bot, session_id=session_id, kind=kind, review_key=key)
+            return response, session_id
+
+        first, session_id = await claim("check", "a" * 64)
+        assert first.status_code == 201, first.text
+        run_id = first.json()["run_id"]
+        count = len(stack.notified)
+        again = await stack.card_run(bot, session_id=session_id, kind="check", review_key="a" * 64)
+        assert again.status_code == 200 and again.json() == {"run_id": run_id, "replayed": True}
+        assert len(stack.notified) == count  # a replayed claim is not tracked again
+        assert _code((await claim("check", "b" * 64))[0]) == (409, "card_held")
+        await stack.finish(session_id)
+        assert stack.run(run_id) == ("check", "ended", 0)
+        assert _code((await claim("check", "a" * 64))[0]) == (409, "checked")
+        used = await stack.card_run(bot, session_id=stack.chat(), kind="check", review_key="d" * 64)
+        threaded = await stack.card_run(
+            bot, session_id=_id(), kind="check", thread_id=_id(), review_key="d" * 64
+        )
+        assert [_code(used), _code(threaded)] == [(400, "invalid_input")] * 2
+        for key in ("a" * 64, "b" * 64, "c" * 64):
+            if key != "a" * 64:
+                check, session_id = await claim("check", key)
+                assert check.status_code == 201, check.text
+                await stack.finish(session_id)
+            fix, session_id = await claim("fix", key)
+            if key == "c" * 64:
+                assert _code(fix) == (409, "capped")
+            else:
+                assert fix.status_code == 201, fix.text
+                assert stack.run(fix.json()["run_id"]) == ("fix", "live", 1)
+                await stack.finish(session_id)
+        roster = await stack.client.get("/api/v2/bots", headers=AUTH)
+        runs = roster.json()["bots"][0]["card_runs"]
+        assert [(run["ref"], run["kind"], run["review_key"], run["fixes"]) for run in runs] == [
+            (REF, "check", "c" * 64, 2)
+        ]
+
+
+async def test_app_start_ends_live_card_runs_before_routine_recovery_and_shutdown_closes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack = Stack(tmp_path, monkeypatch)
+    run_id = _id()
+    with stack.store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                run_id,
+                stack.rig.workspace_id,
+                _id(),
+                _id(),
+                None,
+                card_key(stack.rig.workspace_id, REF),
+                REF,
+                "task",
+                None,
+                "live",
+                STAMP,
+                None,
+            ),
+        )
+    async with stack.serving():
+        assert stack.events == ["card runs reconciled", "routines reconciled"]
+        assert stack.run(run_id) == ("task", "ended", 0)
+        assert stack.notified == [stack.rig.workspace_id]
+    assert stack.events[-1] == "card runs closed" and len(stack.watches) == 1
+
+
+async def test_a_routine_run_bound_to_a_card_waits_in_the_watch_for_its_first_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack = Stack(tmp_path, monkeypatch)
+    async with stack.serving():
+        bot = await stack.create()
+        begin = stack.app.state.routine_tasks.begin_attempt
+        document = {"profile_id": stack.rig.profile_id, "workspace_id": stack.rig.workspace_id}
+        unbound = Attempt(_id(), _id(), _id(), 1, "manual", _id())
+        bound = Attempt(_id(), _id(), _id(), 1, "schedule", _id(), REF)
+        stack.events.clear()
+        await begin(unbound, document)
+        await begin(bound, document)
+        assert stack.events == [
+            ("begin", unbound.attempt_id),
+            ("pend", bound.session_id, stack.rig.workspace_id, stack.rig.profile_id, REF),
+            ("begin", bound.attempt_id),
+        ]
+        count = len(stack.notified)
+        stack.observe(bound.session_id, "turn.started")
+        await stack.notifies(count + 1)
+        roster = await stack.client.get("/api/v2/bots", headers=AUTH)
+        runs = roster.json()["bots"][0]["card_runs"]
+        assert [(run["ref"], run["kind"], run["state"]) for run in runs] == [
+            (REF, "routine", "live")
+        ]
+        assert roster.json()["bots"][0]["bot_id"] == bot["bot_id"]
+        stack.observe(bound.session_id, "turn.done")
+        await stack.notifies(count + 2)
+        roster = await stack.client.get("/api/v2/bots", headers=AUTH)
+        assert roster.json()["bots"][0]["card_runs"][0]["state"] == "ended"

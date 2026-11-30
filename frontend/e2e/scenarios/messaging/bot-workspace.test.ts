@@ -3,6 +3,9 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge } from "../../harness";
 import { type Server, startServer } from "../../server";
 
+/** A Bot-thread message row as a thread save sends it. */
+type SavedRow = { member_key: string | null; session_id: string };
+
 let server: Server | undefined;
 let browser: Browser | undefined;
 beforeAll(async () => {
@@ -78,6 +81,17 @@ test("Bots search keeps its size beside Chief, faces fill the rail, and Kanban h
 test("a standalone thread starts a core Bot without settings and shows the real reply", async () => {
   if (!browser) throw new Error("Browser did not launch");
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const submittedSessions: string[] = [];
+  // The message rows of each thread save (PUT /api/v2/bot-threads/<vault>/<thread>).
+  const savedRows: SavedRow[][] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/api/v2/commands"))
+      submittedSessions.push((request.postDataJSON() as { session_id: string }).session_id);
+    if (request.method() === "PUT" && request.url().includes("/api/v2/bot-threads/"))
+      savedRows.push(
+        (request.postDataJSON() as { state: { messages: SavedRow[] } }).state.messages,
+      );
+  });
   try {
     await page.goto(appUrl());
     const rail = page.getByRole("navigation", { name: "Navigation and sessions" });
@@ -89,16 +103,20 @@ test("a standalone thread starts a core Bot without settings and shows the real 
       .getByRole("textbox", { name: "Message the thread", exact: true })
       .fill("Review this example.");
     await page.getByRole("button", { name: "Send to team", exact: true }).click();
-    await page.locator(".bot-thread-log .reply").waitFor();
+    // Neither of the fixture's two turns ends with a VIKI_RESULT line: Chief's first reply gets
+    // the relay's one repair in the same chat, and its second reply pauses the thread.
+    await page
+      .getByText(
+        "Paused: the Bot ended its turn twice without a result. Read its reply, then send a message to go on.",
+        { exact: true },
+      )
+      .waitFor();
     await expect
       .poll(() => page.locator(".bot-thread-log .reply-name").first().textContent())
       .toBe("Chief");
-    await page
-      .getByText("Waiting for your message. The Bot did not request another handoff.", {
-        exact: true,
-      })
-      .waitFor();
-    expect(await page.locator(".bot-thread-log .reply").count()).toBe(1);
+    expect(await page.locator(".bot-thread-log .reply").count()).toBe(2);
+    expect(submittedSessions).toHaveLength(2);
+    expect(new Set(submittedSessions).size).toBe(1);
     expect(await page.locator('[data-region="right-rail"]').count()).toBe(0);
     await page.getByRole("button", { name: "Hide participants", exact: true }).click();
     expect(await page.getByRole("complementary", { name: "Participants" }).count()).toBe(0);
@@ -115,7 +133,16 @@ test("a standalone thread starts a core Bot without settings and shows the real 
     expect(
       await page.getByRole("textbox", { name: "Message the thread", exact: true }).inputValue(),
     ).toBe("Keep this unsent message.");
-    expect(await page.locator(".bot-thread-log .reply").count()).toBe(1);
+    expect(await page.locator(".bot-thread-log .reply").count()).toBe(2);
+    // The thread's last save holds one more row than the log shows: the repair, as Chief's
+    // continuation in the same chat. (Read from the request: after a reload, Playwright found no
+    // body for the thread list's GET response.)
+    await expect
+      .poll(() => savedRows.at(-1)?.map((row) => row.member_key))
+      .toEqual([null, "chief", "chief"]);
+    expect(new Set(savedRows.at(-1)?.map((row) => row.session_id))).toEqual(
+      new Set(submittedSessions),
+    );
     await page.reload();
     await page
       .getByText(
@@ -123,6 +150,8 @@ test("a standalone thread starts a core Bot without settings and shows the real 
         { exact: true },
       )
       .waitFor();
+    // The fake CLI keeps no transcript, so the restored continuation has no turn to show and
+    // renders nothing: the log still holds the request and Chief's row.
     expect(await page.locator(".bot-thread-log > li").count()).toBe(2);
     expect(await page.locator(".bot-thread-user-text").textContent()).toBe("Review this example.");
     expect(await page.getByRole("button", { name: "Send to team", exact: true }).isDisabled()).toBe(

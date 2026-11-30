@@ -4,19 +4,21 @@ VIKI watches for things that need you and raises them through a floating launche
 while **Proactive VIKI** is enabled, proactivity is unpaused and an app window is open.
 
 Within the grants you set in [What VIKI may do](#what-viki-may-do), VIKI can also start some work on
-its own. The table there lists each kind.
+its own. The table there lists each kind. Kanban's automatic Checker runs outside both Proactive
+VIKI and these grants; see [A team using Kanban](bots.md#a-team-using-kanban).
 
 ## Turning it on
 
 Open **Decision** in the left rail. The page opens with the **Proactive VIKI** card:
 
-- **While it's off:** the card says VIKI checks nothing and starts nothing until you turn it on. It
+- **While it's off:** the card says VIKI checks nothing and starts nothing until you turn it on,
+  and that Kanban's automatic Checker is separate: it runs while a Bot holds the Checker seat. It
   has one button, **Turn proactive VIKI on**. VIKI's chat in the launcher still works.
 - **Once it's on:** the card shows its switch and the status line the launcher shows. It offers
   **Pause for 1 hour**, **Pause until tomorrow** (**Resume** once paused) and **Focus for 1 hour**
   (**End focus** once on). The launcher's own menu repeats them, alongside **Open Decision**.
 - **Pause and Focus:** Pause stops checks and starts. Focus keeps VIKI watching but holds nudges and
-  alerts.
+  alerts. Neither stops Kanban's automatic Checker.
 
 Under the card, **How VIKI works** explains the page in steps. Each opens its settings:
 

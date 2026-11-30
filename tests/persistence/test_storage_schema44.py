@@ -38,10 +38,13 @@ def _task_row(session: int = 1, **changes: Any) -> dict[str, Any]:
 
 def _v43_store(tmp_path: Path) -> Path:
     """A v43 store as that build left it, with a plain multi-folder root: step 44 touches no
-    table, so this is a fresh store with PRAGMA user_version set back to 43."""
+    table, so only step 45's card_runs needs dropping before PRAGMA user_version is set back to
+    43."""
     store = _store(tmp_path)
     store.put_session_root(_root(1, additional_roots=[_extra()]))
     with contextlib.closing(sqlite3.connect(store.path)) as connection:
+        for table in storage.CARD_RUN_SCHEMAS:
+            connection.execute(f"DROP TABLE IF EXISTS {table}")
         connection.execute("PRAGMA user_version=43")
         connection.commit()
     return store.path
@@ -51,10 +54,11 @@ def test_upgrade_from_43_keeps_rows_behind_a_verified_backup(tmp_path: Path) -> 
     database = _v43_store(tmp_path)
     with contextlib.closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as source:
         before = _every_row(source)
-    assert storage.SCHEMA_VERSION == storage.WORKTREE_ROOTS_SCHEMA_STEP == 44
+    assert storage.SCHEMA_VERSION == storage.BOT_CARD_RUN_SCHEMA_STEP == 45
+    assert storage.WORKTREE_ROOTS_SCHEMA_STEP == 44
     store = _store(tmp_path)
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (44,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (45,)
         assert connection.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert _every_row(connection) == before
     assert store.get_session_root(_id(1)) == _root(1, additional_roots=[_extra()])

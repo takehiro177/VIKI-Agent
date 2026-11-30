@@ -68,7 +68,7 @@ import {
 import type { AssetsApi } from "./clients/media/assetsApi";
 import type { AvatarsApi } from "./clients/media/avatarsApi";
 import type { BotLearningApi } from "./clients/messaging/botLearningApi";
-import type { BotRow, BotsApi } from "./clients/messaging/botsApi";
+import { type BotRow, type BotsApi, BotsApiError } from "./clients/messaging/botsApi";
 import type { BotUsageApi } from "./clients/messaging/botUsageApi";
 import type { MessagingApi } from "./clients/messaging/messagingApi";
 import type { NativeAssetsApi } from "./clients/profiles/nativeAssetsApi";
@@ -173,7 +173,14 @@ import { HeaderTrail, type ToolsToggle } from "./components/Header/HeaderTrail";
 import { VaultBanner } from "./components/Header/VaultBanner";
 import { WRAP_UP_PROMPT } from "./components/Header/wrapUp";
 import { HelpCenter } from "./components/Help/HelpCenter";
+import { CardCheckRunner, type CheckLaunchResult } from "./components/Kanban/CardCheckRunner";
+import type { CheckAction } from "./components/Kanban/cardChecks";
 import { KanbanView } from "./components/Kanban/KanbanView";
+import {
+  checkThreadMessage,
+  fixThreadMessage,
+  resumeThreadMessage,
+} from "./components/Kanban/kanbanMessage";
 import type { WakeResult } from "./components/Kanban/useCardAnswer";
 import { AgentsSection } from "./components/LeftRail/AgentsSection";
 import { ArchiveBar } from "./components/LeftRail/ArchiveBar";
@@ -1868,11 +1875,25 @@ export function App({
       }),
     [botsClient, botLookQueue],
   );
+  // The vaults where a Bot holds the `checker` seat, as of the last Bots list any reader of
+  // `botsApi` got back (the wrapper below; App reads no list of its own for this). The Checker
+  // launcher (`CardCheckRunner`) mounts only for one of these; its own reads keep this current.
+  const [checkerVaults, setCheckerVaults] = useState<ReadonlySet<string>>(() => new Set());
+  const noteCheckerVaults = useCallback((rows: readonly BotRow[]) => {
+    const seated = new Set(
+      [...new Set(rows.map((row) => row.workspace_id))].filter((id) =>
+        teamRoster(rows, id).seats.some(({ seat, bot }) => seat.seat === "checker" && bot !== null),
+      ),
+    );
+    setCheckerVaults((prev) =>
+      prev.size === seated.size && [...seated].every((id) => prev.has(id)) ? prev : seated,
+    );
+  }, []);
   // The one wrapped client every caller reads `botsApi` as: hue-assigning on `create` (above),
-  // and here marking every listed Bot's own chat as its session. This is `botSessions`' other
-  // writer — beside the explicit Bot binds below — so a live Bot's main chat keeps its icon in
-  // Running work and other panes after this window leaves it, and after a fresh mount, once
-  // `botsApi.list` has resolved once.
+  // and here marking every listed Bot's own chat as its session and noting the Checker seats
+  // (`noteCheckerVaults`). This is `botSessions`' other writer — beside the explicit Bot binds
+  // below — so a live Bot's main chat keeps its icon in Running work and other panes after this
+  // window leaves it, and after a fresh mount, once `botsApi.list` has resolved once.
   const botsApi = useMemo(() => {
     const hued = botsClient && assignHue ? assigningHues(botsClient, assignHue) : botsClient;
     if (!hued) return hued;
@@ -1881,6 +1902,7 @@ export function App({
       list: async (signal?: AbortSignal) => {
         const answer = await hued.list(signal);
         for (const row of answer.bots) markBotSession(row.chat_session_id, row.profile_id);
+        noteCheckerVaults(answer.bots);
         setBotNames((prev) => {
           const next = new Map(prev);
           for (const row of answer.bots)
@@ -1893,7 +1915,7 @@ export function App({
         return answer;
       },
     };
-  }, [botsClient, assignHue, markBotSession]);
+  }, [botsClient, assignHue, markBotSession, noteCheckerVaults]);
   const [selectedBot, setSelectedBot] = useState<string | null>(() =>
     botsApi ? storedBot() : null,
   );
@@ -6536,13 +6558,37 @@ export function App({
     );
   }
 
+  /** Binds each session `startTaskThreads` started to `ref` as a task run (section 4's
+   * `card-run` action, `kind: "task"`): best effort, since the server route isn't live until
+   * P8, so a failure (including the route not existing yet) is ignored either way. */
+  async function bindTaskRuns(bot: BotRow, ref: string, started: readonly string[]): Promise<void> {
+    for (const sessionId of started) {
+      try {
+        await botsApi?.cardRun?.(bot.bot_id, {
+          session_id: sessionId,
+          ref,
+          kind: "task",
+          thread_id: null,
+          review_key: null,
+        });
+      } catch {
+        // best effort: see doc above.
+      }
+    }
+  }
+
   /** `wakeBot`'s busy branch (P15b): answers `failed` for a Bot outside the active workspace, read
    * live from the shell store, since `useCardAnswer` may call this from the last render of a
    * Kanban view a workspace switch unmounted. With no thread text, or while `botTaskRoom` cannot
    * read `bots.max_tasks`, answers `busy` exactly as before task threads existed. With room,
-   * starts one task thread carrying `threadText` (`startTaskThreads`) and answers `thread` once
-   * it is sent, else `failed`; with no room, answers `full`. Never selects or shows the thread. */
-  async function wakeBusy(bot: BotRow, threadText: string | null): Promise<WakeResult> {
+   * starts one task thread carrying `threadText` (`startTaskThreads`), binds it to `ref`
+   * (`bindTaskRuns`) and answers `thread` once it is sent, else `failed`; with no room, answers
+   * `full`. Never selects or shows the thread. */
+  async function wakeBusy(
+    bot: BotRow,
+    threadText: string | null,
+    ref: string,
+  ): Promise<WakeResult> {
     if (bot.workspace_id !== shellStore.getSnapshot().workspaces?.active_id) return "failed";
     if (threadText === null) return "busy";
     const room = botTaskRoom(bot);
@@ -6563,6 +6609,7 @@ export function App({
       [threadText],
       new AbortController().signal,
     );
+    await bindTaskRuns(bot, ref, result.started);
     return result.started.length > 0 ? "thread" : "failed";
   }
 
@@ -6579,6 +6626,7 @@ export function App({
     bot: BotRow,
     text: string,
     threadText: string | null,
+    ref: string,
   ): Promise<WakeResult> {
     if (viki.store.getSnapshot().status !== "open" || bot.chat.archived || !botsApi)
       return "failed";
@@ -6587,7 +6635,7 @@ export function App({
       const view = viki.store.getSnapshot().sessions[id];
       return !view || presence(view) === "idle";
     };
-    if (!idle()) return wakeBusy(bot, threadText);
+    if (!idle()) return wakeBusy(bot, threadText, ref);
     const tracked = Boolean(viki.store.getSnapshot().sessions[id]);
     if (!tracked && (sessionsBlocked || liveIds.size >= maxLiveSessions)) return "failed";
     let answer: Awaited<ReturnType<BotsApi["chat"]>>;
@@ -6609,9 +6657,93 @@ export function App({
     markBotSession(id, bot.profile_id);
     if (!tracked) viki.actions.openExistingSession(id);
     if ((await viki.actions.prepareTarget(id)) === null) return "failed";
-    if (!idle()) return wakeBusy(bot, threadText);
+    if (!idle()) return wakeBusy(bot, threadText, ref);
     if (await viki.actions.send(id, text)) return "sent";
     return idle() ? "failed" : "busy";
+  }
+
+  /** A stopped card's Resume (section 4): a fresh task thread of the run's own Bot (never
+   * necessarily the card's current wakeTarget — the caller, KanbanView's `resumeItem`, already
+   * resolved that), carrying `resumeThreadMessage(ref)` unread (F11) and bound to `ref` the same
+   * way `wakeBusy` binds a busy wake's task thread. Never `sent` or `busy`: with no task-thread
+   * room it answers `full`; anything else that stops it short of a started thread answers
+   * `failed`. Never selects or shows the thread. */
+  async function resumeCard(bot: BotRow, ref: string): Promise<WakeResult> {
+    if (bot.workspace_id !== shellStore.getSnapshot().workspaces?.active_id) return "failed";
+    const text = resumeThreadMessage(ref);
+    if (text === null) return "failed";
+    const room = botTaskRoom(bot);
+    if (room === null) return "failed";
+    if (room === 0) return "full";
+    if (!profileLaunchApi) return "failed";
+    const result = await startTaskThreads(
+      {
+        launch: profileLaunchApi,
+        actions: viki.actions,
+        editors,
+        onPrepared: (preview) => {
+          handleProfileSession(preview.session_id, preview.identity ?? null);
+          markBotSession(preview.session_id, preview.profile_id);
+        },
+      },
+      bot,
+      [text],
+      new AbortController().signal,
+    );
+    await bindTaskRuns(bot, ref, result.started);
+    return result.started.length > 0 ? "thread" : "failed";
+  }
+
+  /** The Checker launcher's one start (section 4, `CardCheckRunner`): claims a check or fix run
+   * for `action.bot` under a fresh session id (`card-run`, no thread, the action's review key),
+   * then starts that task thread with the F11 check or fix message under the same id, so the
+   * server's claim decides before anything starts. Answers `failed` for a Bot outside the active
+   * workspace (read live, as `wakeBusy` does), a refused message or no claim client; `busy` while
+   * sessions cannot start, with no task-thread room (or `bots.max_tasks` unreadable), or when the
+   * claim fails in any way but a refusal (`card_held`, an aborted or lost request, a timeout, a
+   * server error), since a lost claim that did land is refused on a later try; `refused` only for
+   * the refusals `checked`, `capped`, `invalid_input`, `not_found` and `main_chat`; then
+   * `started` once the thread is sent, else `failed`. Never selects or shows the thread. */
+  async function launchCardCheck(
+    action: CheckAction,
+    signal: AbortSignal,
+  ): Promise<CheckLaunchResult> {
+    const { bot, ref, kind } = action;
+    if (bot.workspace_id !== shellStore.getSnapshot().workspaces?.active_id) return "failed";
+    const text = kind === "check" ? checkThreadMessage(ref) : fixThreadMessage(ref);
+    if (text === null) return "failed";
+    const room = botTaskRoom(bot);
+    if (sessionsBlocked || room === null || room === 0) return "busy";
+    if (!botsApi?.cardRun || !profileLaunchApi) return "failed";
+    const sessionId = crypto.randomUUID();
+    try {
+      await botsApi.cardRun(
+        bot.bot_id,
+        { session_id: sessionId, ref, kind, thread_id: null, review_key: action.reviewKey },
+        signal,
+      );
+    } catch (error) {
+      const refused =
+        error instanceof BotsApiError &&
+        ["checked", "capped", "invalid_input", "not_found", "main_chat"].includes(error.code);
+      return refused ? "refused" : "busy";
+    }
+    const result = await startTaskThreads(
+      {
+        launch: profileLaunchApi,
+        actions: viki.actions,
+        editors,
+        onPrepared: (preview) => {
+          handleProfileSession(preview.session_id, preview.identity ?? null);
+          markBotSession(preview.session_id, preview.profile_id);
+        },
+      },
+      bot,
+      [text],
+      signal,
+      [sessionId],
+    );
+    return result.started.length > 0 ? "started" : "failed";
   }
 
   function renderView(): ReactNode {
@@ -6678,7 +6810,7 @@ export function App({
               changes={appSnapshot.kanban?.[activeVault.workspace_id] ?? 0}
               online={online}
               {...(writeScope ? { write: { api: vaultApi, ...writeScope } } : {})}
-              {...(botsApi ? { onWake: wakeBot } : {})}
+              {...(botsApi ? { onWake: wakeBot, onResume: resumeCard } : {})}
             />
           ) : (
             <div className="bots-view">
@@ -7429,6 +7561,7 @@ export function App({
     workspaceId: activeWorkspaceId,
     // Until the hook's effect drops them, a changed workspace still holds the old scope's items.
     proposals: attention.workspaceId === activeWorkspaceId ? attention.items : null,
+    threads: botThreadSnapshot.threads,
     // Lets a card be told apart from a same-named sibling run by id, same as AgentRuns' own run
     // groups.
     requests,
@@ -8244,6 +8377,11 @@ export function App({
         showDecisions(true);
         if (!isQuestionProposalItem(item) && !isChangeProposalItem(item)) setInspecting(item);
       }}
+      onOpenThread={(threadId) => {
+        if (!commandFor("bots.open", shellSnapshot, view).enabled) return;
+        if (!navigate({ view: "bot_threads" })) return;
+        botThreads.select(threadId);
+      }}
       actions={(row, now) => {
         const { card } = row.item;
         if (card.kind !== "permission" || card.data.kind !== "tool") return undefined;
@@ -8566,6 +8704,33 @@ export function App({
     </div>
   );
 
+  // The window-side Checker launcher (section 4), rendering nothing, in both returns below so a
+  // view change keeps it: mounted only while the active vault's Kanban saves to it
+  // (`writeScope`), the window is online and a Bot holds that vault's `checker` seat; Proactive
+  // VIKI's Off and Pause do not stop it (D-4: a second start path beside Start Bots' work, which
+  // the Decision page states); reviews set while it is unmounted are checked by its first read
+  // once it mounts again.
+  const cardCheckRunner =
+    writeScope &&
+    vaultApi &&
+    activeVault?.kind === "vault" &&
+    !codeActive &&
+    botsApi &&
+    botsAvailable &&
+    profileLaunchApi &&
+    online &&
+    checkerVaults.has(writeScope.workspaceId) ? (
+      <CardCheckRunner
+        key={writeScope.workspaceId}
+        api={vaultApi}
+        workspaceId={writeScope.workspaceId}
+        botsApi={botsApi}
+        changes={appSnapshot.kanban?.[writeScope.workspaceId] ?? 0}
+        online={online}
+        launch={launchCardCheck}
+      />
+    ) : null;
+
   if (view !== "chat")
     return withFolderPicker(
       <IdentityContext.Provider value={identity}>
@@ -8606,6 +8771,7 @@ export function App({
         {renameDialog}
         {helpCenter}
         {decisionLauncher}
+        {cardCheckRunner}
       </IdentityContext.Provider>,
     );
 
@@ -9540,6 +9706,7 @@ export function App({
       {renameDialog}
       {helpCenter}
       {decisionLauncher}
+      {cardCheckRunner}
     </IdentityContext.Provider>
   );
 

@@ -1,6 +1,9 @@
+// @ts-expect-error no @types/node in this browser-focused tsconfig; Node itself is present
+// under Vitest, which runs tests through Node, not a bundled browser.
+import { createHash } from "node:crypto";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
+import type { BotCardRun, BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import { t, tf } from "../../i18n/t";
 import type { DisplayMetadata } from "../../state/noteMetadata";
 import type {
@@ -470,10 +473,12 @@ describe("KanbanView", () => {
     view.unmount();
     await waitFor(() => expect(onWake).toHaveBeenCalledTimes(1));
     // P15b: the main chat still gets only the fixed text; the ref reaches only the thread text.
+    // P13: onWake's own fourth argument is the plain ref, for wakeBusy's task-thread bind.
     expect(onWake).toHaveBeenCalledWith(
       engineer,
       t("kanban.wake.message"),
       wakeThreadMessage("kanban/b.md"),
+      "kanban/b.md",
     );
   });
 
@@ -505,6 +510,7 @@ describe("KanbanView", () => {
       engineer,
       t("kanban.wake.message"),
       wakeThreadMessage(hostileRef),
+      hostileRef,
     );
     expect(onWake.mock.calls[0]?.[1]).not.toContain(hostileRef);
   });
@@ -843,7 +849,7 @@ describe("KanbanView composing and sending an answer (message mode, no write)", 
     fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.preview_send") }));
     await waitFor(() => expect(onWake).toHaveBeenCalledTimes(1));
     // P15b: message mode's threadText is the very same read text, never the ref alone.
-    expect(onWake).toHaveBeenCalledWith(engineer, expected, expected);
+    expect(onWake).toHaveBeenCalledWith(engineer, expected, expected, "kanban/b.md");
     expect(await screen.findByText(tf("kanban.notice.woke", { bot: "Engineer" }))).toBeTruthy();
     expect(await screen.findByText(tf("kanban.needs.sent", { bot: "Engineer" }))).toBeTruthy();
     expect(screen.queryByRole("button", { name: /A · Ship/ })).toBeNull();
@@ -939,7 +945,7 @@ describe("KanbanView composing and sending an answer (message mode, no write)", 
     fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.preview_send") }));
     await waitFor(() => expect(onWake).toHaveBeenCalledTimes(1));
     // The busy Bot's new task thread gets the very same read text, never the ref alone.
-    expect(onWake).toHaveBeenCalledWith(engineer, expected, expected);
+    expect(onWake).toHaveBeenCalledWith(engineer, expected, expected, "kanban/b.md");
     expect(
       await screen.findByText(tf("kanban.notice.message_thread", { bot: "Engineer" })),
     ).toBeTruthy();
@@ -1238,5 +1244,240 @@ describe("KanbanView composing and sending an answer (message mode, no write)", 
     fireEvent.click(await screen.findByRole("button", { name: /A · Ship/ }));
     await waitFor(() => expect(saveNote).toHaveBeenCalledTimes(1));
     expect(document.querySelector(".kanban-needs-preview")).toBeNull();
+  });
+});
+
+describe("KanbanView run state: live/stopped tiles, Resume and Needs you", () => {
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const seconds = (ms: number) => ms / 1000;
+
+  function runOf(overrides: Partial<BotCardRun> & { ref: string }): BotCardRun {
+    return {
+      kind: "task",
+      review_key: null,
+      fixes: 0,
+      state: "ended",
+      started_at: "2026-11-01T00:00:00.000Z",
+      ended_at: "2026-11-01T00:05:00.000Z",
+      ...overrides,
+    };
+  }
+  function botWithRuns(name: string, seat: string, runs: BotCardRun[]): BotRow {
+    return { ...botNamed(name, seatProfileId(seat)), card_runs: runs } as BotRow;
+  }
+  function sha256Hex(text: string): string {
+    return createHash("sha256").update(new TextEncoder().encode(text)).digest("hex");
+  }
+
+  it("names a live run's Bot on the tile, checking for a live check", async () => {
+    const engineer = botWithRuns("Engineer", "engineer", [
+      runOf({ ref: "kanban/w.md", kind: "task", state: "live", ended_at: null }),
+    ]);
+    const checker = botWithRuns("Checker", "checker", [
+      runOf({ ref: "kanban/r.md", kind: "check", state: "live", ended_at: null }),
+    ]);
+    const api: Api = {
+      entries: async () => listingOf(["kanban/w.md", "kanban/r.md"]),
+      metadata: async (_id, asked) =>
+        batchOf(
+          asked.map((ref) => item(ref, { status: ref === "kanban/w.md" ? "working" : "review" })),
+        ),
+    };
+    setup(api, { botsApi: botsOf([engineer, checker]) });
+    await waitFor(() =>
+      expect(within(cardOf("kanban/w.md")).getByText("Engineer is working on it")).toBeTruthy(),
+    );
+    expect(within(cardOf("kanban/r.md")).getByText("Checker is checking it")).toBeTruthy();
+  });
+
+  it("shows run_stopped in place of Stopped moving once a run ended while the card was still working", async () => {
+    const modifiedMs = at(10, 0);
+    const engineer = botWithRuns("Engineer", "engineer", [
+      runOf({
+        ref: "kanban/w.md",
+        kind: "task",
+        state: "ended",
+        started_at: iso(at(9, 23)),
+        ended_at: iso(at(10, 0, 5)),
+      }),
+    ]);
+    const api: Api = {
+      entries: async () => ({
+        entries: [{ ref: "kanban/w.md", modified: seconds(modifiedMs) }],
+        partial: false,
+        partial_reasons: [],
+      }),
+      metadata: async () => batchOf([item("kanban/w.md", { status: "working" })]),
+    };
+    // Shortly after the run ended, same local day: age alone would not mark this stale, proving
+    // the run_stopped label is not merely a restyled kanban.card.stale.
+    setup(api, { botsApi: botsOf([engineer]), nowMs: at(10, 1) });
+    await waitFor(() =>
+      expect(
+        within(cardOf("kanban/w.md")).getByText("Engineer stopped before finishing"),
+      ).toBeTruthy(),
+    );
+    expect(within(cardOf("kanban/w.md")).queryByText(t("kanban.card.stale"))).toBeNull();
+  });
+
+  it("lists a stopped card in Needs you; Resume calls onResume with the run's own Bot and shows the resumed notice", async () => {
+    const modifiedMs = at(10, 0);
+    const engineer = botWithRuns("Engineer", "engineer", [
+      runOf({
+        ref: "kanban/w.md",
+        kind: "task",
+        state: "ended",
+        started_at: iso(at(9, 23)),
+        ended_at: iso(at(10, 0, 5)),
+      }),
+    ]);
+    const onResume = vi
+      .fn<(bot: BotRow, ref: string) => Promise<WakeResult>>()
+      .mockResolvedValue("thread");
+    const api: Api = {
+      entries: async () => ({
+        entries: [{ ref: "kanban/w.md", modified: seconds(modifiedMs) }],
+        partial: false,
+        partial_reasons: [],
+      }),
+      metadata: async () =>
+        batchOf([item("kanban/w.md", { status: "working", tags: ["owner/engineer"] })]),
+      note: async () => rawNote(cardSource("working")),
+    };
+    setup(api, {
+      botsApi: botsOf([engineer]),
+      write: writeOf(vi.fn<VaultApi["saveNote"]>()),
+      onResume,
+      nowMs: at(10, 1),
+    });
+    expect(
+      await screen.findByText(tf("kanban.needs.stopped_question", { bot: "Engineer" })),
+    ).toBeTruthy();
+    // counts.stopped (P12) folds into the title count and switches the summary wording.
+    expect(screen.getByText(tf("kanban.needs.title_count", { count: 1 }))).toBeTruthy();
+    expect(
+      screen.getByText(tf("kanban.needs.summary_stopped", { blocked: 0, review: 0, stopped: 1 })),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Resume/ }));
+    await waitFor(() => expect(onResume).toHaveBeenCalledTimes(1));
+    expect(onResume).toHaveBeenCalledWith(engineer, "kanban/w.md");
+    expect(
+      await screen.findByText(tf("kanban.notice.resumed", { bot: "Engineer", title: "w" })),
+    ).toBeTruthy();
+  });
+
+  it("a live check leaves Needs you until it needs the owner again", async () => {
+    const checker = botWithRuns("Checker", "checker", [
+      runOf({ ref: "kanban/r.md", kind: "check", state: "live", ended_at: null }),
+    ]);
+    const api: Api = {
+      entries: async () => listingOf(["kanban/r.md"]),
+      metadata: async () =>
+        batchOf([item("kanban/r.md", { status: "review", tags: ["owner/engineer"] })]),
+      note: async () => rawNote(cardSource("review")),
+    };
+    setup(api, { botsApi: botsOf([checker]) });
+    await screen.findByRole("heading", { name: "Ready for review (1)" });
+    await waitFor(() =>
+      expect(within(cardOf("kanban/r.md")).getByText("Checker is checking it")).toBeTruthy(),
+    );
+    expect(screen.queryByRole("region", { name: /Needs you/ })).toBeNull();
+    expect(screen.queryByText("Ship it?")).toBeNull();
+  });
+
+  it("shows Checker's note on a review item once a claimed check ended without a verdict", async () => {
+    const line = "- 2026-11-20 · engineer · review · this card · ready for review · none";
+    const key = sha256Hex(line);
+    const source =
+      "---\ntype: card\nstatus: review\nmodified: 2026-11-20\n---\n\n" +
+      "## Summary\nWhat: Ship the thing.\n\n" +
+      "## Handoff\n" +
+      `${line}\n`;
+    const checker = botWithRuns("Checker", "checker", [
+      {
+        ref: "kanban/r.md",
+        kind: "check",
+        review_key: key,
+        fixes: 0,
+        state: "ended",
+        started_at: "2026-11-20T10:00:00.000Z",
+        ended_at: "2026-11-20T10:05:00.000Z",
+      },
+    ]);
+    const api: Api = {
+      entries: async () => ({
+        entries: [
+          { ref: "kanban/r.md", modified: seconds(Date.parse("2026-11-20T10:00:00.000Z")) },
+        ],
+        partial: false,
+        partial_reasons: [],
+      }),
+      metadata: async () =>
+        batchOf([item("kanban/r.md", { status: "review", tags: ["owner/engineer"] })]),
+      note: async () => rawNote(source),
+    };
+    setup(api, { botsApi: botsOf([checker]) });
+    await screen.findByText("Ship the thing.");
+    expect(await screen.findByText(t("kanban.needs.check_missing"))).toBeTruthy();
+  });
+
+  it("counts only the items it lists while a check runs on a review card", async () => {
+    const checker = botWithRuns("Checker", "checker", [
+      runOf({ ref: "kanban/r.md", kind: "check", state: "live", ended_at: null }),
+    ]);
+    const statusOf = (ref: string) => (ref === "kanban/r.md" ? "review" : "blocked");
+    const api: Api = {
+      entries: async () => listingOf(["kanban/r.md", "kanban/b.md"]),
+      metadata: async (_id, asked) =>
+        batchOf(asked.map((ref) => item(ref, { status: statusOf(ref), tags: ["owner/engineer"] }))),
+      note: async (_id, ref) => rawNote(cardSource(statusOf(ref))),
+    };
+    setup(api, { botsApi: botsOf([checker]) });
+    await waitFor(() =>
+      expect(within(cardOf("kanban/r.md")).getByText("Checker is checking it")).toBeTruthy(),
+    );
+    const needs = screen.getByRole("region", { name: /Needs you/ });
+    expect(within(needs).getByText(tf("kanban.needs.title_count", { count: 1 }))).toBeTruthy();
+    expect(
+      within(needs).getByText(tf("kanban.needs.summary", { blocked: 1, review: 0 })),
+    ).toBeTruthy();
+  });
+
+  it("keys a review by every Handoff line, so a re-review that repeats the newest one reads its own check", async () => {
+    // A-12: the re-review's own check FAILed after the card's second send-back, so it notes
+    // capped; keyed by the newest line alone it would find no check and note nothing.
+    const line = "- 2026-11-20 · engineer · review · this card · ready for review · none";
+    const handoff = `${line}\n${line}`;
+    const source =
+      "---\ntype: card\nstatus: review\nmodified: 2026-11-20\n---\n\n" +
+      "## Summary\nWhat: Ship the thing.\n\n" +
+      "## Check\nVerdict: FAIL\n\n" +
+      `## Handoff\n${handoff}\n`;
+    const checker = botWithRuns("Checker", "checker", [
+      {
+        ref: "kanban/r.md",
+        kind: "check",
+        review_key: sha256Hex(handoff),
+        fixes: 2,
+        state: "ended",
+        started_at: "2026-11-20T10:00:00.000Z",
+        ended_at: "2026-11-20T10:05:00.000Z",
+      },
+    ]);
+    const api: Api = {
+      entries: async () => ({
+        entries: [
+          { ref: "kanban/r.md", modified: seconds(Date.parse("2026-11-20T10:00:00.000Z")) },
+        ],
+        partial: false,
+        partial_reasons: [],
+      }),
+      metadata: async () =>
+        batchOf([item("kanban/r.md", { status: "review", tags: ["owner/engineer"] })]),
+      note: async () => rawNote(source),
+    };
+    setup(api, { botsApi: botsOf([checker]) });
+    await screen.findByText("Ship the thing.");
+    expect(await screen.findByText(t("kanban.needs.check_capped"))).toBeTruthy();
   });
 });

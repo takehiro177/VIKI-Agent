@@ -64,11 +64,11 @@ def _row(session_id: str = SID, **changes: Any) -> dict[str, Any]:
 
 
 def test_fresh_store_has_exact_version_twenty_one_session_labels(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 44
+    assert storage.SCHEMA_VERSION == 45
     assert storage._SESSION_METADATA_SCHEMA_V20 == LEGACY_SCHEMA
     state = AppState(tmp_path / "state.json", Prefs())
     with state.store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (44,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (45,)
         assert connection.execute(
             "SELECT sql FROM sqlite_schema WHERE name='session_metadata'"
         ).fetchone() == (storage._SESSION_METADATA_SCHEMA,)
@@ -122,6 +122,7 @@ def test_schema_twenty_labels_migrate_at_cap_with_valid_source_backup(tmp_path: 
                 "'bot_proposals','bot_lesson_stats',"
                 "'session_bot_memory',"
                 "'bot_threads','bot_thread_sessions',"
+                "'card_runs','card_runs_live','card_runs_review','card_runs_bot',"
                 f"'messaging_config',{reshaped}) "
                 "ORDER BY name"
             ).fetchall()

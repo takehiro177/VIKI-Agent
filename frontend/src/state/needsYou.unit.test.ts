@@ -3,6 +3,7 @@
  * filtering, order and keys.
  */
 import { expect, test } from "vitest";
+import type { TeamThread, ThreadMember } from "./botThreads";
 import type { ChangeProposalItem, QuestionProposalItem, VaultProposalItem } from "./decisionsApi";
 import { type NeedRow, needsYou } from "./needsYou";
 import type { SkillProposalItem } from "./skillProposalsApi";
@@ -147,6 +148,35 @@ function changeProposal(overrides: Partial<ChangeProposalItem> = {}): ChangeProp
   };
 }
 
+function member(key: string, name: string): ThreadMember {
+  return {
+    key,
+    name,
+    profileId: `profile-${key}`,
+    identity: null,
+    bot: null,
+    seat: null,
+    enabled: true,
+    sessionId: null,
+  };
+}
+
+function thread(overrides: Partial<TeamThread> = {}): TeamThread {
+  return {
+    id: "th-1",
+    workspaceId: "ws-1",
+    title: "Ship the rail section",
+    members: [member("m1", "Researcher")],
+    messages: [],
+    phase: "paused",
+    note: "bots.thread.waiting",
+    noteBot: "m1",
+    activeMember: null,
+    draft: "",
+    ...overrides,
+  };
+}
+
 function baseInput(
   overrides: Partial<Parameters<typeof needsYou>[0]> = {},
 ): Parameters<typeof needsYou>[0] {
@@ -234,6 +264,93 @@ test("the running-row match is scoped to the card's own session, even with a col
   expect(s1Item).toMatchObject({ agent: "researcher", blockId: null });
   expect(s2Item?.item.origin.session_id).toBe("s2");
   expect(s2Item).toMatchObject({ agent: "researcher", blockId: "r1" });
+});
+
+// --- threads: active vault, paused and noted ----------------------------------------------------
+
+test("a paused thread noted waiting becomes a thread row naming the noteBot member", () => {
+  const paused = thread({
+    id: "th-1",
+    title: "Ship the rail section",
+    note: "bots.thread.waiting",
+    noteBot: "m1",
+    members: [member("m1", "Researcher")],
+  });
+  const result = needsYou(baseInput({ workspaceId: "ws-1", threads: [paused] }));
+  expect(result.rows).toEqual([
+    {
+      kind: "thread",
+      key: "thread:th-1",
+      threadId: "th-1",
+      title: "Ship the rail section",
+      bot: "Researcher",
+      note: "bots.thread.waiting",
+    },
+  ]);
+  expect(result.count).toBe(1);
+});
+
+test.each(["bots.thread.waiting", "bots.thread.noResult", "bots.thread.checkerFailed"] as const)(
+  "a paused thread noted %s becomes a thread row",
+  (note) => {
+    const paused = thread({ note, noteBot: "m1" });
+    const result = needsYou(baseInput({ workspaceId: "ws-1", threads: [paused] }));
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]).toMatchObject({ kind: "thread", note });
+  },
+);
+
+test.each([
+  "bots.thread.noProgress",
+  "bots.thread.checkerRequired",
+  "bots.thread.limit",
+  "bots.thread.finished",
+  "bots.thread.sourceError",
+] as const)("a paused thread noted %s is not a thread row", (note) => {
+  const paused = thread({ note, noteBot: "m1" });
+  const result = needsYou(baseInput({ workspaceId: "ws-1", threads: [paused] }));
+  expect(result.rows).toEqual([]);
+  expect(result.count).toBe(0);
+});
+
+test.each(["idle", "running", "done"] as const)(
+  "a %s thread noted waiting is not a thread row: only paused counts",
+  (phase) => {
+    const notPaused = thread({ phase, note: "bots.thread.waiting", noteBot: "m1" });
+    const result = needsYou(baseInput({ workspaceId: "ws-1", threads: [notPaused] }));
+    expect(result.rows).toEqual([]);
+  },
+);
+
+test("a paused thread of another vault neither counts nor shows in Needs you; the active vault's still does", () => {
+  const active = thread({ id: "th-active", workspaceId: "ws-1" });
+  const other = thread({ id: "th-other", workspaceId: "ws-2" });
+  const result = needsYou(baseInput({ workspaceId: "ws-1", threads: [active, other] }));
+  expect(result.rows.map((row) => (row.kind === "thread" ? row.threadId : null))).toEqual([
+    "th-active",
+  ]);
+  expect(result.count).toBe(1);
+});
+
+test("bot is the noteBot member's name, read from the thread's own members", () => {
+  const paused = thread({
+    noteBot: "m2",
+    members: [member("m1", "Researcher"), member("m2", "Writer")],
+  });
+  const result = needsYou(baseInput({ workspaceId: "ws-1", threads: [paused] }));
+  expect(result.rows[0]).toMatchObject({ kind: "thread", bot: "Writer" });
+});
+
+test("bot is null when noteBot names no current member", () => {
+  const paused = thread({ noteBot: "gone", members: [member("m1", "Researcher")] });
+  const result = needsYou(baseInput({ workspaceId: "ws-1", threads: [paused] }));
+  expect(result.rows[0]).toMatchObject({ kind: "thread", bot: null });
+});
+
+test("bot is null when noteBot is unset", () => {
+  const paused = thread({ noteBot: null });
+  const result = needsYou(baseInput({ workspaceId: "ws-1", threads: [paused] }));
+  expect(result.rows[0]).toMatchObject({ kind: "thread", bot: null });
 });
 
 // --- proposals: attention filter ----------------------------------------------------------------
@@ -359,4 +476,25 @@ test("rows are ordered natives, then proposals, with the spec's key formats", ()
     `proposal:vault_proposal:${proposal.id}`,
   ]);
   expect(result.count).toBe(2);
+});
+
+test("rows are ordered natives, then threads, then proposals, all three counted together", () => {
+  const sessions = { s1: view("s1", { cards: [permissionCard("req-1", "")] }) };
+  const paused = thread({ id: "th-1" });
+  const proposal = vaultProposal({ attention: true });
+  const result = needsYou(
+    baseInput({
+      sessions,
+      workspaceId: "ws-1",
+      threads: [paused],
+      proposals: [proposal],
+    }),
+  );
+  expect(result.rows.map((row) => row.kind)).toEqual(["native", "thread", "proposal"]);
+  expect(result.rows.map((row) => row.key)).toEqual([
+    "native:s1:tu-req-1",
+    "thread:th-1",
+    `proposal:vault_proposal:${proposal.id}`,
+  ]);
+  expect(result.count).toBe(3);
 });

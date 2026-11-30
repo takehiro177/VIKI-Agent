@@ -1,0 +1,342 @@
+"""Card runs: one row per thread, task, routine, check or fix run bound to a Kanban card.
+
+Pure functions over an already-open connection, in `automation.routines`'s style: the caller
+owns the transaction (`storage.SessionStore._connection(write=True)`) and commits it; nothing
+here calls `commit()`. No prompt or reply text is kept, only identifiers, kinds, review keys and
+timestamps (section 4 of the slice's plan, `docs/work/bot-work-settle.md`). The schema (step 45,
+`persistence.bot_schemas.CARD_RUN_SCHEMAS`) carries the hard invariants as two partial unique
+indexes: one live run per card, one check and one fix per review key. `bind_run` and
+`bind_routine` pre-check both before writing, so neither ever surfaces to a caller as a raw
+`sqlite3.IntegrityError`; `messaging.card_claims.claim_run` (check and fix runs) reuses
+`CardRunError`, `card_ref` and `prune` from here. Every read or count here names the workspace
+(`CARD_RUN_INDEXES`'s three indexes are all workspace- or Bot-scoped), so the Bots list's
+per-call cost does not grow with every vault's rows (A-9).
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import uuid
+from typing import Any
+
+from viki_agent.automation.kanban import KANBAN_FOLDER, card_key
+from viki_agent.automation.routines import card_nameable
+from viki_agent.profiles.service import ProfileError
+from viki_agent.profiles.service import _id as profile_id
+
+# At most this many card_runs rows per workspace (`prune`, oldest ended rows first) and this many
+# distinct cards in one Bot's `rows_for_bot` (its newest run per card, newest first).
+MAX_CARD_RUNS = 256
+MAX_BOT_ROWS = 16
+
+
+class CardRunError(Exception):
+    """`code`: invalid_input | not_found | main_chat | card_held | checked | capped. The last
+    two are raised only by `messaging.card_claims.claim_run`, which reuses this class."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+def _id(value: object) -> str:
+    """A 36-character canonical uuid, or `CardRunError("invalid_input")`."""
+    try:
+        return profile_id(value)
+    except ProfileError:
+        raise CardRunError("invalid_input") from None
+
+
+def card_ref(ref: object) -> str:
+    """`ref` as a Kanban card path: one level under `kanban/`, ending in `.md`, nameable in a
+    run's first message (`card_nameable`: at most 200 code points, no invisible character)."""
+    if (
+        not isinstance(ref, str)
+        or not ref.endswith(".md")
+        or not card_nameable(ref)
+        or ref.count("/") != 1
+        or ref.split("/")[0] != KANBAN_FOLDER
+    ):
+        raise CardRunError("invalid_input")
+    return ref
+
+
+def _live_holder(connection: sqlite3.Connection, workspace_id: str, key: str) -> sqlite3.Row | None:
+    return connection.execute(
+        "SELECT run_id,kind,thread_id FROM card_runs "
+        "WHERE workspace_id=? AND card_key=? AND state='live'",
+        (workspace_id, key),
+    ).fetchone()
+
+
+def bind_run(
+    connection: sqlite3.Connection,
+    *,
+    bot_id: str,
+    session_id: str,
+    ref: object,
+    kind: str,
+    thread_id: str | None,
+    now: str,
+) -> tuple[str, bool]:
+    """Bind `session_id` (a relay member or a Kanban task thread) to the card at `ref`: the run
+    id and whether this call replayed an already-bound session. `kind` is `"thread"` or `"task"`
+    only. Raises `CardRunError`: `invalid_input` (bad shape, a bad `ref`, a session not of the
+    Bot's own profile and vault, or, for a thread, a `(thread_id, session_id)` pair
+    `bot_thread_sessions` does not hold), `not_found` (no such Bot or session), `main_chat` (the
+    Bot's own always-open chat never binds), `card_held` (another live run already holds the
+    card, or this session already named a different one). A thread whose own earlier session
+    still holds the card live takes over: that older run ends, this one begins."""
+    connection.row_factory = sqlite3.Row
+    if kind not in ("thread", "task"):
+        raise CardRunError("invalid_input")
+    bot_id = _id(bot_id)
+    session_id = _id(session_id)
+    if kind == "thread":
+        thread_id = _id(thread_id)
+    elif thread_id is not None:
+        raise CardRunError("invalid_input")
+    ref = card_ref(ref)
+
+    bot = connection.execute(
+        "SELECT profile_id,workspace_id,chat_session_id FROM bots WHERE bot_id=?", (bot_id,)
+    ).fetchone()
+    if bot is None:
+        raise CardRunError("not_found")
+    if session_id == bot["chat_session_id"]:
+        raise CardRunError("main_chat")
+
+    binding = connection.execute(
+        "SELECT profile_id,workspace_id FROM session_profile_bindings WHERE session_id=?",
+        (session_id,),
+    ).fetchone()
+    if binding is None:
+        raise CardRunError("not_found")
+    if binding["profile_id"] != bot["profile_id"] or binding["workspace_id"] != bot["workspace_id"]:
+        raise CardRunError("invalid_input")
+
+    if (
+        kind == "thread"
+        and not connection.execute(
+            "SELECT 1 FROM bot_thread_sessions WHERE thread_id=? AND session_id=?",
+            (thread_id, session_id),
+        ).fetchone()
+    ):
+        raise CardRunError("invalid_input")
+
+    workspace_id = bot["workspace_id"]
+    key = card_key(workspace_id, ref)
+
+    existing = connection.execute(
+        "SELECT run_id,card_key,kind,thread_id FROM card_runs WHERE session_id=?", (session_id,)
+    ).fetchone()
+    if existing is not None:
+        if (
+            existing["card_key"] == key
+            and existing["kind"] == kind
+            and existing["thread_id"] == thread_id
+        ):
+            return existing["run_id"], True
+        raise CardRunError("card_held")
+
+    live = _live_holder(connection, workspace_id, key)
+    if live is not None:
+        if kind == "thread" and live["kind"] == "thread" and live["thread_id"] == thread_id:
+            connection.execute(
+                "UPDATE card_runs SET state='ended',ended_at=? WHERE run_id=?",
+                (now, live["run_id"]),
+            )
+        else:
+            raise CardRunError("card_held")
+
+    run_id = str(uuid.uuid4())
+    connection.execute(
+        "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            run_id,
+            workspace_id,
+            bot_id,
+            session_id,
+            thread_id,
+            key,
+            ref,
+            kind,
+            None,
+            "live",
+            now,
+            None,
+        ),
+    )
+    prune(connection, workspace_id)
+    return run_id, False
+
+
+def prune(connection: sqlite3.Connection, workspace_id: str) -> None:
+    """Delete `workspace_id`'s oldest ended rows until it holds at most `MAX_CARD_RUNS`: its
+    ended thread, task and routine rows before its ended check and fix rows, oldest first within
+    each; a live row is never deleted."""
+    connection.row_factory = sqlite3.Row
+    (count,) = connection.execute(
+        "SELECT count(*) FROM card_runs WHERE workspace_id=?", (workspace_id,)
+    ).fetchone()
+    excess = count - MAX_CARD_RUNS
+    if excess <= 0:
+        return
+    doomed = connection.execute(
+        "SELECT run_id FROM card_runs WHERE workspace_id=? AND state='ended' "
+        "ORDER BY kind IN ('check','fix'),ended_at,run_id LIMIT ?",
+        (workspace_id, excess),
+    ).fetchall()
+    connection.executemany(
+        "DELETE FROM card_runs WHERE run_id=?", [(row["run_id"],) for row in doomed]
+    )
+
+
+def bind_routine(
+    connection: sqlite3.Connection,
+    *,
+    session_id: str,
+    workspace_id: str,
+    profile_id: str,
+    ref: object,
+    now: str,
+) -> str | None:
+    """Bind a routine's session to the card at `ref`, for whichever Bot holds `profile_id` in
+    `workspace_id`: the run id, or None when no Bot does (an unbound, untracked run). Raises
+    `CardRunError("card_held")` when another live run already holds the card, or this session
+    already named a different one (a routine session never replays onto a different card)."""
+    connection.row_factory = sqlite3.Row
+    session_id = _id(session_id)
+    workspace_id = _id(workspace_id)
+    profile_id = _id(profile_id)
+    ref = card_ref(ref)
+
+    bot = connection.execute(
+        "SELECT bot_id FROM bots WHERE profile_id=? AND workspace_id=?", (profile_id, workspace_id)
+    ).fetchone()
+    if bot is None:
+        return None
+
+    key = card_key(workspace_id, ref)
+    existing = connection.execute(
+        "SELECT run_id,card_key FROM card_runs WHERE session_id=?", (session_id,)
+    ).fetchone()
+    if existing is not None:
+        if existing["card_key"] == key:
+            return existing["run_id"]
+        raise CardRunError("card_held")
+
+    if _live_holder(connection, workspace_id, key) is not None:
+        raise CardRunError("card_held")
+
+    run_id = str(uuid.uuid4())
+    connection.execute(
+        "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            run_id,
+            workspace_id,
+            bot["bot_id"],
+            session_id,
+            None,
+            key,
+            ref,
+            "routine",
+            None,
+            "live",
+            now,
+            None,
+        ),
+    )
+    prune(connection, workspace_id)
+    return run_id
+
+
+def set_live(connection: sqlite3.Connection, run_id: str, live: bool, now: str) -> bool:
+    """Toggle one run's `state`; True when applied. Ending an already-ended run, or reopening an
+    already-live one, is a no-op success. Reopening is refused (False) while another live run
+    holds the same card; an unknown `run_id` is also False."""
+    connection.row_factory = sqlite3.Row
+    row = connection.execute(
+        "SELECT workspace_id,card_key,state FROM card_runs WHERE run_id=?", (run_id,)
+    ).fetchone()
+    if row is None:
+        return False
+    if not live:
+        if row["state"] == "ended":
+            return True
+        return (
+            connection.execute(
+                "UPDATE card_runs SET state='ended',ended_at=? WHERE run_id=? AND state='live'",
+                (now, run_id),
+            ).rowcount
+            == 1
+        )
+    if row["state"] == "live":
+        return True
+    if _live_holder(connection, row["workspace_id"], row["card_key"]) is not None:
+        return False
+    return (
+        connection.execute(
+            "UPDATE card_runs SET state='live',ended_at=NULL WHERE run_id=? AND state='ended'",
+            (run_id,),
+        ).rowcount
+        == 1
+    )
+
+
+def end_live(connection: sqlite3.Connection, now: str) -> list[str]:
+    """End every live run (app start: no session is still running); the distinct workspace ids
+    that held one, so the caller can tell each one's Kanban to re-read."""
+    connection.row_factory = sqlite3.Row
+    workspace_ids = [
+        row["workspace_id"]
+        for row in connection.execute(
+            "SELECT DISTINCT workspace_id FROM card_runs WHERE state='live' ORDER BY workspace_id"
+        ).fetchall()
+    ]
+    if workspace_ids:
+        connection.execute(
+            "UPDATE card_runs SET state='ended',ended_at=? WHERE state='live'", (now,)
+        )
+    return workspace_ids
+
+
+def rows_for_bot(connection: sqlite3.Connection, bot_id: str) -> list[dict[str, Any]]:
+    """This Bot's newest run per card, newest first, at most `MAX_BOT_ROWS`: `ref`, `kind`,
+    `review_key`, `fixes` (the card's own fix-row count, any Bot), `state`, `started_at`,
+    `ended_at`."""
+    connection.row_factory = sqlite3.Row
+    newest: dict[str, sqlite3.Row] = {}
+    order: list[str] = []
+    for row in connection.execute(
+        "SELECT ref,workspace_id,card_key,kind,review_key,state,started_at,ended_at FROM card_runs "
+        "WHERE bot_id=? ORDER BY started_at DESC,run_id DESC",
+        (bot_id,),
+    ):
+        key = row["card_key"]
+        if key not in newest:
+            newest[key] = row
+            order.append(key)
+
+    result: list[dict[str, Any]] = []
+    for key in order[:MAX_BOT_ROWS]:
+        row = newest[key]
+        # A-9 (R2-3): name the workspace and the partial index's own condition, so this searches
+        # the covering index `card_runs_review` instead of scanning the whole table.
+        (fixes,) = connection.execute(
+            "SELECT count(*) FROM card_runs WHERE workspace_id=? AND card_key=? AND kind='fix' "
+            "AND review_key IS NOT NULL",
+            (row["workspace_id"], key),
+        ).fetchone()
+        result.append(
+            {
+                "ref": row["ref"],
+                "kind": row["kind"],
+                "review_key": row["review_key"],
+                "fixes": fixes,
+                "state": row["state"],
+                "started_at": row["started_at"],
+                "ended_at": row["ended_at"],
+            }
+        )
+    return result

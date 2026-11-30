@@ -163,6 +163,9 @@ export interface SessionView {
   compacting: boolean;
   contextPercent: number | null;
   rateLimit: RateLimitData | null;
+  /** The chat's agents running in the background, from the last `background.changed`
+   * (protocol.ts's `BackgroundChangedData`/`SnapshotState.background`); undefined reads as 0. */
+  background?: number;
   /** History paging: undefined = never loaded, null = no older page, else the next cursor. */
   historyCursor: string | null | undefined;
   /** A history.more is in flight: no second one is sent until its page arrives. */
@@ -194,6 +197,7 @@ export function emptyView(sessionId: string): SessionView {
     compacting: false,
     contextPercent: null,
     rateLimit: null,
+    background: 0,
     historyCursor: undefined,
     historyLoading: false,
     historyRequestId: null,
