@@ -23,8 +23,9 @@ from tests.messaging.test_card_runs import (
 )
 from viki_agent.automation.kanban import card_key
 from viki_agent.messaging import card_claims, card_runs
+from viki_agent.messaging.bot_episodes import EpisodeStore
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import SessionStore
+from viki_agent.storage import SessionStore, StateError
 
 _REF = "kanban/card.md"
 
@@ -54,6 +55,19 @@ def _ended_check(
     )
     assert card_runs.set_live(connection, run_id, False, now)
     return run_id
+
+
+def _taint(
+    connection: sqlite3.Connection, *, workspace_id: str, sources: str = "web", now: str = _STAMP
+) -> str:
+    """A `bot_session_taint` row for `workspace_id`, straight through SQLite: the table has no
+    foreign key (`bot_taint`'s module docstring), so no Bot or session is needed to seed one."""
+    session_id = _id()
+    connection.execute(
+        "INSERT INTO bot_session_taint VALUES (?,?,?,?,?)",
+        (session_id, workspace_id, _id(), sources, now),
+    )
+    return session_id
 
 
 # --- claim_run: shape and basic success ---
@@ -622,6 +636,240 @@ def test_claim_run_allows_exactly_max_fixes(store: SessionStore) -> None:
         ).fetchone()
     assert replayed is False
     assert fixes == card_claims.MAX_FIXES
+
+
+# --- vault taint inheritance (F4): a claimed session joins the vault's own taint ---
+
+
+def test_claim_run_inherits_vault_taint_into_a_fresh_check(store: SessionStore) -> None:
+    session_id = _id()
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        _taint(connection, workspace_id=bot["workspace_id"], sources="web")
+        card_claims.claim_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=session_id,
+            ref=_REF,
+            kind="check",
+            review_key="a" * 64,
+            now=_STAMP,
+        )
+    with store._connection() as connection:
+        row = connection.execute(
+            "SELECT workspace_id,bot_id,sources FROM bot_session_taint WHERE session_id=?",
+            (session_id,),
+        ).fetchone()
+    assert tuple(row) == (bot["workspace_id"], bot["bot_id"], "web")
+    assert EpisodeStore(store).tainted(session_id) is True
+
+
+def test_claim_run_inherits_joined_sources_into_a_fresh_fix(store: SessionStore) -> None:
+    session_id = _id()
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        _ended_check(connection, bot, "b" * 64)
+        _taint(connection, workspace_id=bot["workspace_id"], sources="web")
+        _taint(connection, workspace_id=bot["workspace_id"], sources="mcp")
+        card_claims.claim_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=session_id,
+            ref=_REF,
+            kind="fix",
+            review_key="b" * 64,
+            now=_LATER,
+        )
+    with store._connection() as connection:
+        (sources,) = connection.execute(
+            "SELECT sources FROM bot_session_taint WHERE session_id=?", (session_id,)
+        ).fetchone()
+    assert sources == "web,mcp"
+
+
+def test_claim_run_writes_no_taint_row_for_an_untainted_vault(store: SessionStore) -> None:
+    session_id = _id()
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        card_claims.claim_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=session_id,
+            ref=_REF,
+            kind="check",
+            review_key="a" * 64,
+            now=_STAMP,
+        )
+    with store._connection() as connection:
+        row = connection.execute(
+            "SELECT 1 FROM bot_session_taint WHERE session_id=?", (session_id,)
+        ).fetchone()
+    assert row is None
+
+
+def test_claim_run_writes_no_taint_row_for_taint_held_only_by_another_vault(
+    store: SessionStore,
+) -> None:
+    session_id = _id()
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        _taint(connection, workspace_id=_id())  # a different vault's own taint
+        card_claims.claim_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=session_id,
+            ref=_REF,
+            kind="check",
+            review_key="a" * 64,
+            now=_STAMP,
+        )
+    with store._connection() as connection:
+        row = connection.execute(
+            "SELECT 1 FROM bot_session_taint WHERE session_id=?", (session_id,)
+        ).fetchone()
+    assert row is None
+
+
+def test_claim_run_refused_claim_writes_no_taint_row(store: SessionStore) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        _taint(connection, workspace_id=bot["workspace_id"])
+        _seed(
+            connection,
+            workspace_id=bot["workspace_id"],
+            card_key=_key(bot),
+            kind="task",
+            state="live",
+            ended_at=None,
+        )
+        session_id = _id()
+        with pytest.raises(card_claims.CardRunError) as error:
+            card_claims.claim_run(
+                connection,
+                bot_id=bot["bot_id"],
+                session_id=session_id,
+                ref=_REF,
+                kind="check",
+                review_key="a" * 64,
+                now=_STAMP,
+            )
+        assert error.value.code == "card_held"
+        row = connection.execute(
+            "SELECT 1 FROM bot_session_taint WHERE session_id=?", (session_id,)
+        ).fetchone()
+    assert row is None
+
+
+def test_claim_run_replay_keeps_one_taint_row_and_merges_newly_grown_taint(
+    store: SessionStore,
+) -> None:
+    """A replay re-runs the inheritance (claim_run's docstring), so taint that reached the vault
+    between the first claim and the replay still lands in the already-claimed session's row -
+    without ever inserting a second one."""
+    session_id = _id()
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        _taint(connection, workspace_id=bot["workspace_id"], sources="web")
+        run_id1, _ = card_claims.claim_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=session_id,
+            ref=_REF,
+            kind="check",
+            review_key="a" * 64,
+            now=_STAMP,
+        )
+    with store._connection(write=True) as connection:
+        _taint(connection, workspace_id=bot["workspace_id"], sources="mcp")
+        run_id2, replayed = card_claims.claim_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=session_id,
+            ref=_REF,
+            kind="check",
+            review_key="a" * 64,
+            now=_LATER,
+        )
+        (count,) = connection.execute(
+            "SELECT count(*) FROM bot_session_taint WHERE session_id=?", (session_id,)
+        ).fetchone()
+        (sources,) = connection.execute(
+            "SELECT sources FROM bot_session_taint WHERE session_id=?", (session_id,)
+        ).fetchone()
+    assert replayed is True
+    assert run_id1 == run_id2
+    assert count == 1
+    assert sources == "web,mcp"
+
+
+def test_claim_run_untaint_clears_the_inherited_row_itself(store: SessionStore) -> None:
+    new_id = _id()
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        _taint(connection, workspace_id=bot["workspace_id"])
+        card_claims.claim_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=new_id,
+            ref=_REF,
+            kind="check",
+            review_key="a" * 64,
+            now=_STAMP,
+        )
+    episodes = EpisodeStore(store)
+    assert episodes.untaint(new_id) is True
+    assert episodes.tainted(new_id) is False
+
+
+def test_claim_run_clearing_the_original_taint_leaves_the_inherited_row(
+    store: SessionStore,
+) -> None:
+    new_id = _id()
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        original = _taint(connection, workspace_id=bot["workspace_id"])
+        card_claims.claim_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=new_id,
+            ref=_REF,
+            kind="check",
+            review_key="a" * 64,
+            now=_STAMP,
+        )
+    episodes = EpisodeStore(store)
+    assert episodes.untaint(original) is True
+    assert episodes.tainted(new_id) is True
+
+
+def test_claim_run_raises_and_writes_no_card_run_when_the_taint_insert_fails(
+    store: SessionStore,
+) -> None:
+    """A trigger that aborts `_inherit_taint`'s own insert must still roll back the whole claim
+    (its docstring: no try/except, on purpose): the refused session gets no `card_runs` row."""
+    session_id = _id()
+    with pytest.raises(StateError) as error, store._connection(write=True) as connection:
+        bot = _bot(connection)
+        _taint(connection, workspace_id=bot["workspace_id"])
+        connection.execute(
+            "CREATE TEMP TRIGGER abort_taint_insert BEFORE INSERT ON bot_session_taint "
+            "BEGIN SELECT RAISE(ABORT, 'boom'); END"
+        )
+        card_claims.claim_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=session_id,
+            ref=_REF,
+            kind="check",
+            review_key="a" * 64,
+            now=_STAMP,
+        )
+    assert error.value.code == "invalid_input"
+    with store._connection() as connection:
+        row = connection.execute(
+            "SELECT 1 FROM card_runs WHERE session_id=?", (session_id,)
+        ).fetchone()
+    assert row is None
 
 
 # --- the IntegrityError backstop: a race the pre-checks cannot see ---

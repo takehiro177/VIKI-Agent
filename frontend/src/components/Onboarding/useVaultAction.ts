@@ -25,27 +25,74 @@ const MOUNT_POINT_KEY: Readonly<Record<PlatformKind, Key>> = {
 export type SelectOutcome =
   | { kind: "pending" }
   | { kind: "done"; restartRequired: boolean }
-  | { kind: "failed"; error: ShellApiError };
+  | { kind: "failed"; error: ShellApiError }
+  /** A 409 `acknowledgement_required` whose `extra.required` is a string array: the select did
+   * not happen, and `required` names the items a `UseAcknowledgement` checklist must render
+   * before `run` is called again. `acknowledged` is the list the failing call itself sent
+   * (`[]` when it sent none) — the server re-inspects on every select and its 409 names only the
+   * items still missing from what was sent, so a retry must carry `acknowledged` union `required`
+   * (`unionAcknowledgements` below), never `required` alone: a folder gaining a new marker
+   * between one 409 and the next must not drop an item already ticked (R3). */
+  | { kind: "needs_ack"; workspaceId: string; required: string[]; acknowledged: string[] };
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+/** `acknowledged` followed by `required`, deduplicated, each item kept at its first-seen
+ * position: the list a retry after a `needs_ack` outcome must send. The server's 409 names only
+ * the items still missing from what the failing call sent, so dropping `acknowledged` on a retry
+ * (sending only the newest `required`) can alternate forever between two items that each 409
+ * reports the other as missing (R3). */
+export function unionAcknowledgements(
+  acknowledged: readonly string[],
+  required: readonly string[],
+): string[] {
+  const seen = new Set<string>();
+  const union: string[] = [];
+  for (const item of [...acknowledged, ...required]) {
+    if (seen.has(item)) continue;
+    seen.add(item);
+    union.push(item);
+  }
+  return union;
+}
 
 /** Runs after a successful createVault/openVault. The registration already happened by the time
  * this runs, so capabilities and workspaces are refreshed whether the select call lands or not. */
 export function useSelectAfterVaultAction(
   api: ShellApi,
   store: ShellStore,
-): { outcome: SelectOutcome | null; run: (workspaceId: string) => void } {
+): {
+  outcome: SelectOutcome | null;
+  run: (workspaceId: string, acknowledged?: string[]) => void;
+} {
   const [outcome, setOutcome] = useState<SelectOutcome | null>(null);
 
   const run = useCallback(
-    (workspaceId: string) => {
+    (workspaceId: string, acknowledged?: string[]) => {
       setOutcome({ kind: "pending" });
       void (async () => {
         try {
-          const result = await api.selectWorkspace(crypto.randomUUID(), workspaceId);
+          const result = await api.selectWorkspace(crypto.randomUUID(), workspaceId, acknowledged);
           await store.afterMutation(["capabilities", "workspaces"]);
           setOutcome({ kind: "done", restartRequired: result.restart_required });
         } catch (error) {
           // afterMutation is documented as never rejecting (its own refreshes never throw).
           await store.afterMutation(["capabilities", "workspaces"]);
+          if (
+            error instanceof ShellApiError &&
+            error.code === "acknowledgement_required" &&
+            isStringArray(error.extra.required)
+          ) {
+            setOutcome({
+              kind: "needs_ack",
+              workspaceId,
+              required: error.extra.required,
+              acknowledged: acknowledged ?? [],
+            });
+            return;
+          }
           setOutcome({
             kind: "failed",
             error: error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable"),

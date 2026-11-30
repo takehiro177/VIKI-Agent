@@ -1720,24 +1720,148 @@ _UNTRUSTED_OPTIONS = (
 _UNTRUSTED_ENVIRONMENT = {"GIT_ALLOW_PROTOCOL": "none", "GIT_NO_LAZY_FETCH": "1"}
 # The filter drivers one untrusted command switches off, four `-c` options each.
 MAX_FILTER_DRIVERS = 32
+# The most an untrusted read takes from a `.git` pointer, `commondir` or alternates file.
+_MAX_METADATA_BYTES = 4096
+# Every refusal of `_refuse_network_metadata`: fixed, so no path or Git stderr reaches a log.
+_METADATA_REFUSED = "git repository metadata refused"
+# A path that can open another host: two leading slashes or backslashes in any mix (a UNC or
+# device path), or the NT prefix `\??\`, which Git for Windows also reaches from `/??/`.
+_HOST_PATH = re.compile(r"\s*(?:[\\/]{2}|[\\/]\?\?[\\/])")
 
 
 @contextlib.contextmanager
 def untrusted_git() -> Iterator[None]:
     """Run every `git()` this thread or task starts inside the block as a read of a folder whose
     own repository settings nobody has trusted: a vault, at any policy, or a folder before its
-    trust step. Its settings then start no program, write nothing and reach no network.
+    trust step. Its settings then start no program and write nothing.
 
-    Each command runs with `_UNTRUSTED_OPTIONS`, `_UNTRUSTED_ENVIRONMENT` and every filter
-    driver the configuration names switched off, after one `git config` read. A `status` must
-    still pass `--ignore-submodules=all`: a submodule's own settings name drivers this folder's
-    do not. Switched off, a filter cannot vouch for a file whose stat data changed, so `status`
-    lists such a file as modified."""
+    Each command first passes `_refuse_network_metadata`, which refuses a repository whose
+    metadata could make Git open a path on another host, then runs with `_UNTRUSTED_OPTIONS`,
+    `_UNTRUSTED_ENVIRONMENT` and every filter driver the configuration names switched off,
+    after one more `git config` read. That check reads names, not links: a symbolic link
+    inside the folder on the way to its Git directory, such as a `gitdir:` or `commondir`
+    target that is or passes through one, is not checked and can still lead Git to another
+    host. A `status` must still pass `--ignore-submodules=all`: a submodule's own settings name
+    drivers this folder's do not. Switched off, a filter cannot vouch for a file whose stat
+    data changed, so `status` lists such a file as modified."""
     token = _UNTRUSTED_GIT.set(True)
     try:
         yield
     finally:
         _UNTRUSTED_GIT.reset(token)
+
+
+def _names_host(path: str) -> bool:
+    """Whether a path can open another host (`_HOST_PATH`). Leading whitespace is skipped, which
+    can only refuse more."""
+    return _HOST_PATH.match(path) is not None
+
+
+def _metadata_text(path: Path) -> str | None:
+    """A `.git` pointer, `commondir` or alternates file's text, None when it is absent.
+    RuntimeError for a link or any other non-file, more than `_MAX_METADATA_BYTES`, bytes that
+    are not UTF-8, or a NUL, where Git's path would end."""
+    flags = os.O_RDONLY
+    for name in ("O_NONBLOCK", "O_BINARY", "O_NOFOLLOW"):
+        flags |= getattr(os, name, 0)
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise RuntimeError(_METADATA_REFUSED)
+        with os.fdopen(os.open(path, flags), "rb") as opened:
+            if not stat.S_ISREG(os.fstat(opened.fileno()).st_mode):
+                raise RuntimeError(_METADATA_REFUSED)
+            data = opened.read(_MAX_METADATA_BYTES + 1)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise RuntimeError(_METADATA_REFUSED) from None
+    if len(data) > _MAX_METADATA_BYTES:
+        raise RuntimeError(_METADATA_REFUSED)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise RuntimeError(_METADATA_REFUSED) from None
+    if "\0" in text:
+        raise RuntimeError(_METADATA_REFUSED)
+    return text
+
+
+def _common_dir(git_dir: Path) -> Path:
+    """The folder a Git directory's `commondir` file names, as Git reads it (less trailing CR
+    and LF, relative to `git_dir`), or `git_dir` itself when it has none."""
+    text = _metadata_text(git_dir / "commondir")
+    if text is None:
+        return git_dir
+    text = text.rstrip("\r\n")
+    if _names_host(text):
+        raise RuntimeError(_METADATA_REFUSED)
+    return git_dir / text
+
+
+def _refuse_network_metadata(
+    argv: list[str], cwd: str | os.PathLike[str], env: dict[str, str], timeout: float
+) -> bool:
+    """Refuse a repository whose metadata could make Git open a path on another host, where
+    Windows offers the account's credentials: a `.git` link, a `gitdir:` or `commondir` pointer
+    that names a host or nothing, any alternates entry, or in the repository's own settings
+    (scopes `local` and `worktree`) an include or a value that names a host. Each refusal is a
+    RuntimeError with one fixed message.
+
+    It reads small files up from `cwd` to the first `.git`, as Git searches, and no `.git`
+    returns False before any Git starts. It then pins two things in `env` for that read and
+    the command: Git's own search stops at that `.git`'s folder (`GIT_CEILING_DIRECTORIES`),
+    since past an unusable `.git` folder Git would go on up to a repository this check never
+    saw, and that folder is the work tree (`GIT_WORK_TREE`), since Git's setup opens
+    `core.worktree` before the read prints a line. The read runs within `timeout` with
+    `--no-includes` and `--no-pager`: deciding on a pager reads the settings with includes on.
+    True once that read has run."""
+    start = Path(cwd).resolve()
+    for level in (start, *start.parents):
+        # Git reads a bare layout's pointer on its way up, before `safe.bareRepository` says no.
+        _common_dir(level)
+        dot = level / ".git"
+        try:
+            mode = dot.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        except OSError:
+            raise RuntimeError(_METADATA_REFUSED) from None
+        if stat.S_ISDIR(mode) and not dot.is_junction():
+            git_dir = dot
+        elif stat.S_ISREG(mode):
+            # As Git reads it: `gitdir: `, its space included, then the rest less CR and LF.
+            text = (_metadata_text(dot) or "").rstrip("\r\n")
+            target = text.removeprefix("gitdir: ")
+            if target == text or not target.strip() or _names_host(target):
+                raise RuntimeError(_METADATA_REFUSED)
+            git_dir = level / target
+        else:
+            raise RuntimeError(_METADATA_REFUSED)
+        break
+    else:
+        return False
+    env["GIT_WORK_TREE"] = os.fspath(level)
+    if level.parent != level:
+        env["GIT_CEILING_DIRECTORIES"] = os.fspath(level.parent)
+    alternates = _metadata_text(_common_dir(git_dir) / "objects" / "info" / "alternates")
+    if any(line.strip() and not line.startswith("#") for line in (alternates or "").splitlines()):
+        raise RuntimeError(_METADATA_REFUSED)
+    done = run(
+        [*argv, "--no-pager", "config", "--list", "--show-scope", "--no-includes", "-z"],
+        cwd=cwd,
+        timeout=timeout,
+        env=env,
+    )
+    fields = done.stdout.split("\0")  # `scope\0key\nvalue\0` per entry
+    if done.returncode != 0 or len(fields) % 2 == 0 or fields[-1]:
+        raise RuntimeError(_METADATA_REFUSED)
+    for scope, entry in zip(fields[:-1:2], fields[1::2], strict=True):
+        key, _, value = entry.partition("\n")
+        if scope in ("local", "worktree") and (
+            key.lower().startswith(("include.", "includeif.")) or _names_host(value)
+        ):
+            raise RuntimeError(_METADATA_REFUSED)
+    return True
 
 
 def _filters_off(
@@ -1804,7 +1928,7 @@ def git(
     `GIT_ALLOW_PROTOCOL`, which Git would let outrank that refusal.
 
     Inside `untrusted_git()` the command reads a folder nobody has trusted: see there. Its
-    settings read and the command share `timeout`."""
+    metadata check, settings reads and the command share `timeout`."""
     if index is not None and not index.is_absolute():
         raise ValueError(f"index must be an absolute path: {index}")
     argv = [str(_git_exe()), "--no-optional-locks", "-c", "core.quotepath=off"]
@@ -1848,6 +1972,8 @@ def git(
             deadline = time.monotonic() + timeout
             argv += _UNTRUSTED_OPTIONS
             env = {**(os.environ if env is None else env), **_UNTRUSTED_ENVIRONMENT}
+            if _refuse_network_metadata(argv, cwd, env, timeout):
+                timeout = max(deadline - time.monotonic(), 0.0)
             argv += _filters_off(argv, cwd, env, timeout)
             timeout = max(deadline - time.monotonic(), 0.0)
         done = run([*argv, *args], cwd=cwd, timeout=timeout, env=env)

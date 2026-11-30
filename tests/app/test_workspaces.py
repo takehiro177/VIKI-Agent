@@ -680,11 +680,13 @@ def test_existing_root_admission_requires_acknowledgements(tmp_path: Path) -> No
         "hooks": True,
         "git": True,
         "viki_manifest": False,
+        "mcp_json": False,
     }
     assert inspection.acknowledgements_required == [
         "instructions_present",
         "hooks_present",
         "git_present",
+        "claude_config_present",
     ]
     assert inspection.excluded_from_writes == ["CLAUDE.md", ".claude/", ".git/"]
     assert inspection.admissible == {"ordinary": True, "protected": True, "reason": None}
@@ -692,7 +694,11 @@ def test_existing_root_admission_requires_acknowledgements(tmp_path: Path) -> No
     with pytest.raises(WorkspaceError) as missing:
         service.set_policy(COMMAND, workspace.workspace_id, 1, "ordinary", ["git_present"])
     assert missing.value.code == "acknowledgement_required"
-    assert missing.value.extra["required"] == ["instructions_present", "hooks_present"]
+    assert missing.value.extra["required"] == [
+        "instructions_present",
+        "hooks_present",
+        "claude_config_present",
+    ]
 
     with pytest.raises(WorkspaceError) as stale:
         service.set_policy(
@@ -709,10 +715,11 @@ def test_existing_root_admission_requires_acknowledgements(tmp_path: Path) -> No
     assert (relocked.policy, relocked.policy_revision) == ("existing_readonly", 3)
 
 
-def test_a_settings_json_nested_too_deep_reports_no_hooks(tmp_path: Path) -> None:
+def test_a_settings_json_nested_too_deep_reports_hooks_present(tmp_path: Path) -> None:
     """json.loads raises RecursionError, not ValueError, on JSON nested this deep. `_has_hooks`
-    must read that the same way it reads any other unparseable settings.json: no hooks found,
-    never a 500 from the policy inspection."""
+    must read that the same way it reads any other unparseable settings.json: it cannot prove
+    the file holds no hooks, so it fails closed (hooks present), never a 500 from the policy
+    inspection (R2)."""
     root = tmp_path / "vault"
     root.mkdir()
     (root / ".claude").mkdir()
@@ -720,7 +727,129 @@ def test_a_settings_json_nested_too_deep_reports_no_hooks(tmp_path: Path) -> Non
     service = service_at(tmp_path)
     workspace, _ = service.register_existing(COMMAND, str(root))
     inspection = service.inspect_policy(workspace.workspace_id)
+    assert inspection.markers["hooks"] is True
+
+
+def test_an_unreadably_malformed_settings_json_reports_hooks_present(tmp_path: Path) -> None:
+    """Ordinary bad JSON syntax (not just pathological nesting) must fail closed the same way:
+    `_has_hooks` cannot prove the file holds no hooks, so it reports one present (R2)."""
+    root = tmp_path / "vault"
+    root.mkdir()
+    (root / ".claude").mkdir()
+    write_lf(root / ".claude" / "settings.json", '{"hooks": tru')
+    service = service_at(tmp_path)
+    workspace, _ = service.register_existing(COMMAND, str(root))
+    assert service.inspect_policy(workspace.workspace_id).markers["hooks"] is True
+
+
+def test_a_settings_json_with_a_bom_still_reports_its_hooks(tmp_path: Path) -> None:
+    """A UTF-8 BOM must not make an otherwise-ordinary settings.json unparseable: decode with
+    `utf-8-sig` so its own `hooks` key still decides (R2)."""
+    root = tmp_path / "vault"
+    root.mkdir()
+    (root / ".claude").mkdir()
+    (root / ".claude" / "settings.json").write_bytes(
+        b"\xef\xbb\xbf" + b'{"hooks": {"SessionStart": []}}'
+    )
+    service = service_at(tmp_path)
+    workspace, _ = service.register_existing(COMMAND, str(root))
+    assert service.inspect_policy(workspace.workspace_id).markers["hooks"] is True
+
+
+def test_an_oversize_settings_json_reports_hooks_present(tmp_path: Path) -> None:
+    """A settings file larger than `MAX_INSTRUCTION_BYTES` is never read in full, so `_has_hooks`
+    cannot prove it holds no hooks and fails closed (R2)."""
+    root = tmp_path / "vault"
+    root.mkdir()
+    (root / ".claude").mkdir()
+    padding = "x" * (workspaces.MAX_INSTRUCTION_BYTES + 1)
+    write_lf(root / ".claude" / "settings.json", f'"{padding}"')
+    service = service_at(tmp_path)
+    workspace, _ = service.register_existing(COMMAND, str(root))
+    assert service.inspect_policy(workspace.workspace_id).markers["hooks"] is True
+
+
+def test_a_settings_json_with_no_hooks_needs_no_hooks_acknowledgement(tmp_path: Path) -> None:
+    """A readable, ordinary-size, valid settings.json that simply names no hooks must not fail
+    closed; `.claude/` still exists, so `claude_config_present` is required on its own."""
+    root = tmp_path / "vault"
+    root.mkdir()
+    (root / ".claude").mkdir()
+    write_lf(root / ".claude" / "settings.json", '{"theme": "dark"}')
+    service = service_at(tmp_path)
+    workspace, _ = service.register_existing(COMMAND, str(root))
+    inspection = service.inspect_policy(workspace.workspace_id)
     assert inspection.markers["hooks"] is False
+    assert inspection.acknowledgements_required == ["claude_config_present"]
+
+
+def test_claude_local_md_alone_needs_the_instructions_acknowledgement(tmp_path: Path) -> None:
+    """`CLAUDE.local.md` is an instruction file Claude Code loads just as `CLAUDE.md` is; the
+    `claude_md` marker must catch it too, with no change to `INSTRUCTION_FILES` or hashing
+    (R2)."""
+    root = tmp_path / "vault"
+    root.mkdir()
+    (root / "CLAUDE.local.md").write_text("# local rules\n", encoding="utf-8")
+    service = service_at(tmp_path)
+    workspace, _ = service.register_existing(COMMAND, str(root))
+    inspection = service.inspect_policy(workspace.workspace_id)
+    assert inspection.markers["claude_md"] is True
+    assert inspection.acknowledgements_required == ["instructions_present"]
+
+
+@pytest.mark.parametrize("name", ["CLAUDE.md", "CLAUDE.local.md"])
+def test_instructions_in_a_parent_folder_need_the_instructions_acknowledgement(
+    tmp_path: Path, name: str
+) -> None:
+    """Claude Code reads `CLAUDE.md` and `CLAUDE.local.md` from the chat's folder up to the root,
+    so an archive's `download/CLAUDE.md` beside `download/vault/` reaches chats there too."""
+    parent = tmp_path / "download"
+    root = parent / "vault"
+    root.mkdir(parents=True)
+    (parent / name).write_text("# rules from above\n", encoding="utf-8")
+    service = service_at(tmp_path)
+    workspace, _ = service.register_existing(COMMAND, str(root))
+    inspection = service.inspect_policy(workspace.workspace_id)
+    assert inspection.markers["claude_md"] is True
+    assert inspection.acknowledgements_required == ["instructions_present"]
+
+
+def test_a_dot_git_in_a_parent_folder_needs_the_git_acknowledgement(tmp_path: Path) -> None:
+    """Git, Claude Code's own `git status` included, opens a repository at any ancestor of the
+    chosen folder, not only at its own root: an archive's `download/.git` beside
+    `download/vault/` must still set `git_present` for `download/vault` (R1)."""
+    parent = tmp_path / "download"
+    (parent / ".git").mkdir(parents=True)
+    root = parent / "vault"
+    root.mkdir()
+    service = service_at(tmp_path)
+    workspace, _ = service.register_existing(COMMAND, str(root))
+    inspection = service.inspect_policy(workspace.workspace_id)
+    assert inspection.markers["git"] is True
+    assert inspection.acknowledgements_required == ["git_present"]
+    with pytest.raises(WorkspaceError) as refused:
+        service.select(COMMAND, workspace.workspace_id)
+    assert refused.value.code == "acknowledgement_required"
+    assert refused.value.extra["required"] == ["git_present"]
+    service.select(COMMAND, workspace.workspace_id, ["git_present"])
+    assert service.selected_id() == workspace.workspace_id
+
+
+def test_a_bare_layout_in_a_parent_folder_also_needs_the_git_acknowledgement(
+    tmp_path: Path,
+) -> None:
+    """The bare-layout case (no `.git` at all) must be walked up the chain the same way as a
+    `.git` entry (R1)."""
+    parent = tmp_path / "download"
+    parent.mkdir()
+    (parent / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (parent / "objects").mkdir()
+    (parent / "refs").mkdir()
+    root = parent / "vault"
+    root.mkdir()
+    service = service_at(tmp_path)
+    workspace, _ = service.register_existing(COMMAND, str(root))
+    assert service.inspect_policy(workspace.workspace_id).markers["git"] is True
 
 
 def test_instruction_head_is_null_when_previews_are_hidden(tmp_path: Path) -> None:
@@ -940,6 +1069,148 @@ def test_identity_match_binds_protected_and_overlap_is_refused(
     assert {row.workspace_id for row in service.list()} == {protected_id, clone.workspace_id}
 
 
+# --- trusted identity re-probing (R4) ------------------------------------------------------
+
+
+def _committed_repo(path: Path) -> None:
+    """A real one-commit repository at `path`, through real `git`."""
+    winproc.git(path, "init")
+    (path / "note.md").write_text("synthetic\n", encoding="utf-8")
+    winproc.git(path, "add", "note.md")
+    winproc.git(
+        path,
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "-m",
+        "synthetic",
+    )
+
+
+def _shared_clone(tmp_path: Path, name: str) -> Path:
+    """An origin repo and a `git clone --shared` of it (its own `objects/info/alternates`);
+    returns the clone's path. Exceptions (no git on PATH) propagate for the caller to skip on."""
+    origin = tmp_path / f"{name}-origin"
+    origin.mkdir()
+    _committed_repo(origin)
+    clone = tmp_path / f"{name}-clone"
+    winproc.git(tmp_path, "clone", "--shared", str(origin), str(clone))
+    assert (clone / ".git" / "objects" / "info" / "alternates").is_file()
+    return clone
+
+
+def test_an_untrusted_code_folder_with_alternates_registers_with_no_common_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-5, unchanged: a `git clone --shared` folder's alternates fail its untrusted
+    registration probe closed, exactly as before (R4 must not weaken this)."""
+    monkeypatch.setattr(rails, "_has_git_scope_override", lambda: False)
+    try:
+        shared = _shared_clone(tmp_path, "code")
+    except Exception:
+        pytest.skip("git is not available for the identity probe")
+    service = service_at(tmp_path, git=True)
+    workspace, _ = service.register_existing(COMMAND, str(shared), kind="code")
+    assert workspace.policy == "existing_readonly"
+    assert workspace.identity.git_common_dir is None
+    assert workspace.identity.git_root_oids == ()
+    assert workspace.identity.established is False
+
+
+def test_trust_re_probes_a_code_folders_identity_trusted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R4: the untrusted registration probe on a `git clone --shared` folder finds nothing
+    (D-5). Trust admits the row `ordinary`, and `set_policy` must re-probe trusted right then
+    so the stored common dir and root oid exist before the first worktree or checkout lease
+    reads them (`code/worktrees.py` `_lease`, `OrdinaryMutationRoot.from_trusted_code_folder`) —
+    not only on some later, incidental `inspect_policy` call. This test fails without that
+    re-probe: before the fix, Trust leaves the stored identity exactly as empty as it found it.
+    """
+    monkeypatch.setattr(rails, "_has_git_scope_override", lambda: False)
+    try:
+        shared = _shared_clone(tmp_path, "trust")
+    except Exception:
+        pytest.skip("git is not available for the identity probe")
+    service = service_at(tmp_path, git=True)
+    workspace, _ = service.register_existing(COMMAND, str(shared), kind="code")
+    assert workspace.identity.git_common_dir is None  # the untrusted probe found nothing
+
+    inspection = service.inspect_policy(workspace.workspace_id)
+    assert inspection.acknowledgements_required == ["git_present"]
+    trusted = service.set_policy(
+        COMMAND, workspace.workspace_id, 1, "ordinary", inspection.acknowledgements_required
+    )
+    assert trusted.policy == "ordinary"
+    assert trusted.identity.git_common_dir is not None
+    assert trusted.identity.git_root_oids
+    assert trusted.identity.established is True
+    # The store, not only this return value, carries the trusted probe: a worktree or checkout
+    # lease reads the row fresh from the service, never this call's own return value.
+    stored = service.get(workspace.workspace_id, kind=None)
+    assert stored.identity.git_common_dir == trusted.identity.git_common_dir
+    assert stored.identity.git_root_oids == trusted.identity.git_root_oids
+
+
+def test_a_trusted_folder_with_a_local_include_gets_its_identity_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A local `include.path` entry fails every untrusted probe closed on the key alone,
+    whatever it names (`winproc._refuse_network_metadata`) — but it is an ordinary, locally
+    resolvable setting, not a network one, so a trusted probe after Trust must still find the
+    identity (R4): D-5's strictness is for a folder nobody has trusted yet, not for one already
+    admitted `ordinary`."""
+    monkeypatch.setattr(rails, "_has_git_scope_override", lambda: False)
+    repo = tmp_path / "level1" / "level2" / "repo"
+    repo.mkdir(parents=True)
+    # A sibling of the repo folder, reached the same way Git resolves a relative include: from
+    # the directory holding the including config file (`repo/.git/`), two levels up.
+    (repo.parent / "shared.gitconfig").write_text("[core]\n\tfilemode = true\n", encoding="utf-8")
+    try:
+        _committed_repo(repo)
+        winproc.git(repo, "config", "--local", "include.path", "../../shared.gitconfig")
+    except Exception:
+        pytest.skip("git is not available for the identity probe")
+    service = service_at(tmp_path, git=True)
+    workspace, _ = service.register_existing(COMMAND, str(repo), kind="code")
+    assert workspace.identity.git_common_dir is None  # the include key alone fails it closed
+
+    inspection = service.inspect_policy(workspace.workspace_id)
+    trusted = service.set_policy(
+        COMMAND, workspace.workspace_id, 1, "ordinary", inspection.acknowledgements_required
+    )
+    assert trusted.identity.git_common_dir is not None
+    assert trusted.identity.git_root_oids
+
+
+def test_a_vault_with_alternates_stays_without_a_common_dir_at_any_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Vaults are untrusted at every policy — the docs' own promise — so `trusted` must never
+    reach a vault's probe even once it is `ordinary`, unlike a code row's Trust step."""
+    monkeypatch.setattr(rails, "_has_git_scope_override", lambda: False)
+    try:
+        shared = _shared_clone(tmp_path, "vault")
+    except Exception:
+        pytest.skip("git is not available for the identity probe")
+    service = service_at(tmp_path, git=True)
+    workspace, _ = service.register_existing(COMMAND, str(shared))  # kind defaults to "vault"
+    assert workspace.identity.git_common_dir is None
+
+    inspection = service.inspect_policy(workspace.workspace_id)
+    admitted = service.set_policy(
+        COMMAND, workspace.workspace_id, 1, "ordinary", inspection.acknowledgements_required
+    )
+    assert admitted.policy == "ordinary"
+    assert admitted.identity.git_common_dir is None  # unchanged: vaults never probe trusted
+    assert admitted.identity.git_root_oids == ()
+
+    service.inspect_policy(workspace.workspace_id)  # a later look must not switch it either
+    assert service.get(workspace.workspace_id).identity.git_common_dir is None
+
+
 # --- the environment override ---------------------------------------------------------------
 
 
@@ -1026,6 +1297,157 @@ def test_selection_is_recorded_and_the_launch_keeps_its_workspace(tmp_path: Path
     with pytest.raises(WorkspaceError) as unknown:
         service.select(COMMAND, str(uuid.uuid4()))
     assert unknown.value.code == "unknown_workspace"
+
+
+# --- choosing an opened vault -----------------------------------------------------------------
+
+
+def seed_hooks(root: Path) -> None:
+    (root / ".claude").mkdir()
+    write_lf(root / ".claude" / "settings.json", '{"hooks": {"SessionStart": []}}')
+
+
+def test_choosing_an_opened_vault_with_hooks_needs_every_acknowledgement(tmp_path: Path) -> None:
+    """Chats in the chosen folder load its settings and run its hooks, so choosing an opened
+    vault is its trust step: refused until every item is acknowledged, and asked again on
+    every later choice, since nothing stores the acknowledgement."""
+    root = tmp_path / "vault"
+    root.mkdir()
+    seed_hooks(root)
+    store = store_at(tmp_path)
+    service = service_at(tmp_path, store)
+    workspace, _ = service.register_existing(COMMAND, str(root))
+    assert workspace.policy == "existing_readonly"
+    required = ["hooks_present", "claude_config_present"]
+
+    with pytest.raises(WorkspaceError) as refused:
+        service.select(COMMAND, workspace.workspace_id)
+    assert refused.value.code == "acknowledgement_required"
+    assert refused.value.extra["required"] == required
+    with pytest.raises(WorkspaceError) as partial:
+        service.select(COMMAND, workspace.workspace_id, ["hooks_present"])
+    assert partial.value.extra["required"] == ["claude_config_present"]
+    assert service.selected_id() is None
+
+    service.select(COMMAND, workspace.workspace_id, required)
+    assert service.selected_id() == workspace.workspace_id
+    fresh = service_at(tmp_path, store).resolve_active()
+    assert fresh.workspace.workspace_id == workspace.workspace_id
+
+    service.select(OTHER_COMMAND, None)
+    with pytest.raises(WorkspaceError) as again:
+        service.select(OTHER_COMMAND, workspace.workspace_id)
+    assert again.value.code == "acknowledgement_required"
+    assert service.selected_id() is None
+
+
+def test_an_opened_vault_bound_protected_still_needs_its_acknowledgements(tmp_path: Path) -> None:
+    """Protected stops the app writing; it does not stop chats loading the folder's files. A
+    vault made protected, opened protected (as a restored backup is) or bound protected as a
+    copy of a protected vault is still a folder the user has not acknowledged."""
+    service = service_at(tmp_path)
+    governed, restored, copy = tmp_path / "governed", tmp_path / "restored", tmp_path / "copy"
+    for root, text in (
+        (governed, "# governed\n"),
+        (restored, "# restored\n"),
+        (copy, "# governed\n"),
+    ):
+        root.mkdir()
+        write_lf(root / "CLAUDE.md", text)
+    protected_id = protected_at(service, governed)
+    bound, _ = service.register_existing(str(uuid.uuid4()), str(restored), bind_protected=True)
+    copied, _ = service.register_existing(str(uuid.uuid4()), str(copy))
+    assert copied.identity.inherits_from == protected_id
+
+    for workspace_id in (protected_id, bound.workspace_id, copied.workspace_id):
+        assert service.get(workspace_id).policy == "protected"
+        service.select(COMMAND, None)
+        with pytest.raises(WorkspaceError) as refused:
+            service.select(COMMAND, workspace_id)
+        assert refused.value.code == "acknowledgement_required"
+        assert refused.value.extra["required"] == ["instructions_present"]
+        assert service.selected_id() is None
+        service.select(COMMAND, workspace_id, ["instructions_present"])
+        assert service.selected_id() == workspace_id
+
+
+def test_an_mcp_json_alone_asks_for_claude_config_to_choose_or_write(tmp_path: Path) -> None:
+    """`.mcp.json` names MCP servers chats there start, so a vault lists it and asks for
+    `claude_config_present` both to be chosen and to be made writable. Writable (`ordinary`)
+    was that acknowledgement, so the vault is then chosen with none."""
+    root = tmp_path / "vault"
+    root.mkdir()
+    write_lf(root / ".mcp.json", "{}\n")
+    service = service_at(tmp_path)
+    workspace, _ = service.register_existing(COMMAND, str(root))
+    inspection = service.inspect_policy(workspace.workspace_id)
+    assert inspection.markers["mcp_json"] is True and inspection.markers["claude_dir"] is False
+    assert inspection.acknowledgements_required == ["claude_config_present"]
+
+    with pytest.raises(WorkspaceError) as unchosen:
+        service.select(COMMAND, workspace.workspace_id)
+    assert unchosen.value.extra["required"] == ["claude_config_present"]
+    with pytest.raises(WorkspaceError) as unwritable:
+        service.set_policy(COMMAND, workspace.workspace_id, 1, "ordinary", [])
+    assert unwritable.value.code == "acknowledgement_required"
+    assert unwritable.value.extra["required"] == ["claude_config_present"]
+    service.set_policy(COMMAND, workspace.workspace_id, 1, "ordinary", ["claude_config_present"])
+    service.select(OTHER_COMMAND, workspace.workspace_id)
+    assert service.selected_id() == workspace.workspace_id
+
+    # An acknowledgement never stands in for a code folder's Trust.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    write_lf(repo / ".mcp.json", "{}\n")
+    code, _ = service.register_existing(OTHER_COMMAND, str(repo), kind="code")
+    with pytest.raises(WorkspaceError) as untrusted:
+        service.select(COMMAND, code.workspace_id, ["claude_config_present"])
+    assert untrusted.value.code == "trust_required"
+
+
+def test_a_plain_folder_and_a_migrated_vault_are_chosen_with_no_acknowledgement(
+    tmp_path: Path,
+) -> None:
+    """A plain folder has nothing to acknowledge. A row carried over from an earlier version
+    (`migrated`) is a vault chats already ran in: it is chosen with no new step and resolves
+    as the chat folder unchanged, hooks and all."""
+    plain, legacy = tmp_path / "plain", tmp_path / "legacy"
+    plain.mkdir()
+    legacy.mkdir()
+    seed_instructions(legacy)
+    store = store_at(tmp_path)
+    service = service_at(tmp_path, store)
+    opened, _ = service.register_existing(COMMAND, str(plain))
+    assert service.inspect_policy(opened.workspace_id).acknowledgements_required == []
+    service.select(COMMAND, opened.workspace_id)
+    assert service.selected_id() == opened.workspace_id
+
+    carried, _ = service.register_existing(OTHER_COMMAND, str(legacy))
+    with store._connection(write=True) as connection:
+        connection.execute(
+            "UPDATE workspaces SET source='migrated',policy='protected',layout='legacy_para'"
+            " WHERE workspace_id=?",
+            (carried.workspace_id,),
+        )
+    assert service.inspect_policy(carried.workspace_id).acknowledgements_required
+    service.select(OTHER_COMMAND, carried.workspace_id)
+    active = service_at(tmp_path, store).resolve_active()
+    assert active.workspace == service.get(carried.workspace_id)
+    assert (active.workspace.source, active.workspace.policy) == ("migrated", "protected")
+    assert active.selected_by == "registration" and active.chat_only is False
+    assert active.cwd == Path(active.workspace.root.display)
+
+
+def test_choosing_an_opened_vault_that_moved_away_is_root_unavailable(tmp_path: Path) -> None:
+    root = tmp_path / "vault"
+    root.mkdir()
+    service = service_at(tmp_path)
+    workspace, _ = service.register_existing(COMMAND, str(root))
+    root.rename(tmp_path / "moved-away")
+    with pytest.raises(WorkspaceError) as gone:
+        service.select(COMMAND, workspace.workspace_id)
+    assert gone.value.code == "root_unavailable"
+    assert service.selected_id() is None
 
 
 def test_the_claude_home_claude_config_dir_names_is_denied(tmp_path: Path) -> None:

@@ -16,7 +16,8 @@ import { commandFor } from "../../commands";
 import { errorText, t, tf } from "../../i18n/t";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { useFolderPicker } from "../Onboarding/FolderPicker";
-import { useSelectAfterVaultAction } from "../Onboarding/useVaultAction";
+import { UseAcknowledgement } from "../Onboarding/UseAcknowledgement";
+import { unionAcknowledgements, useSelectAfterVaultAction } from "../Onboarding/useVaultAction";
 import "./Pages.css";
 import { PolicyPanel } from "./PolicyPanel";
 import { describedBy, ReasonHint, reasonTitle } from "./ReasonHint";
@@ -108,6 +109,9 @@ export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): 
   const createState = commandFor("workspace.create", snapshot);
   const showPicker = picker?.status.available === true;
   const busy = picking || select.outcome?.kind === "pending";
+  // Bound to a local const so the narrowing holds inside the onUse closure below: a property
+  // access through `select.outcome` would not (the same reason OpenVaultForm does this).
+  const ackOutcome = select.outcome?.kind === "needs_ack" ? select.outcome : null;
 
   async function changeVault(): Promise<void> {
     if (api === null) return;
@@ -226,6 +230,18 @@ export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): 
           <p className="settings-error" role="alert">
             {errorText(select.outcome.error)}
           </p>
+        ) : null}
+        {ackOutcome !== null ? (
+          <UseAcknowledgement
+            required={ackOutcome.required}
+            busy={busy}
+            onUse={() =>
+              select.run(
+                ackOutcome.workspaceId,
+                unionAcknowledgements(ackOutcome.acknowledged, ackOutcome.required),
+              )
+            }
+          />
         ) : null}
         {openError !== null ? (
           <p className="settings-error" role="alert">

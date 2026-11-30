@@ -133,7 +133,8 @@ trusted code folder's open GitHub issues and its branch's pull request, checks a
   **Default**, **Manual** and **Plan** are allowed, and a profile with no pin runs in the
   **Default mode** setting, as a new chat does); it tests only a routine that same chat added
   since VIKI Agent last started (a resumed chat keeps its own), and creates a Bot only for a
-  profile that runs no routine. Anything else is refused with a fix that sends the chat to you
+  profile that runs no routine, has no MCP servers and pins no permission mode that skips
+  asking. Anything else is refused with a fix that sends the chat to you
   (`agent_api.py`'s `plain_profile`, `add_routine`, `run_routine` and `create_bot`). The
   Routines and Agents screens themselves are unchanged.
 - **If it doesn't answer:** a command that times out exits with code 4, and its JSON error code
@@ -208,6 +209,26 @@ skills, hooks and permission rules.
 > [!WARNING]
 > A tool permission is separate from VIKI Agent's own note Save and note actions. Neither is a
 > sandbox for a code folder or content returned by a tool.
+
+### Vaults you open
+
+Choosing a vault you open — **Open a folder**, **Change vault…**, a vault from **Other vaults**,
+or a restored backup — is its trust step, the way trusting a code folder is.
+
+- **What you confirm:** its instructions (`AGENTS.md`, or `CLAUDE.md` or `CLAUDE.local.md` in it
+  or a folder above it), hooks, `.claude/` or `.mcp.json`, and a Git repository it holds or sits
+  inside, whichever apply. A
+  settings file VIKI Agent can't read counts as holding hooks. Chats there start only once you
+  have.
+- **Chosen without asking:** a vault VIKI Agent created, one carried over from an earlier
+  version, a vault already made writable (you confirmed it then), and one named by `VIKI_VAULT`.
+- **Making a vault writable:** asks you to confirm the same list, `.claude/` and `.mcp.json`
+  included.
+
+> [!WARNING]
+> VIKI Agent checks those confirmations only at that moment. So instructions, hooks, `.claude/`
+> or `.mcp.json` a later change adds there load in chats without asking again, and choosing that
+> same vault again asks again, since the confirmation itself is not kept.
 
 ### Folders chats can also work in
 
@@ -290,14 +311,16 @@ CLI (`gh`), found on VIKI Agent's own PATH.
   when Review shows it or you choose **Refresh**; none is stored. `gh`'s own error output is never
   shown or logged; VIKI Agent's log keeps only its exit code.
 - **Issue text is external text:** anyone who can open an issue on that repository can write its
-  title and text. VIKI Agent removes control and text-reordering characters, shows the text as
+  title and text. VIKI Agent removes control, format and other invisible characters — zero-width,
+  text-reordering and tag characters included — keeping line breaks and tabs, shows the text as
   plain text, and keeps only an issue whose link is that repository's own issue page. **Open a
   chat** puts the issue in the message box, marked as text from GitHub, and sends nothing: it
   reaches Claude only when you send it. A chat that runs `viki-agent issues` itself reads issue
   text as that command's output.
 - **Pull request text is external text too:** whoever can comment on the pull request writes its
-  reviews and comments, and a check's name comes from whatever ran it. VIKI Agent removes control
-  and text-reordering characters, cuts each comment at 8,000 characters and keeps at most 200
+  reviews and comments, and a check's name comes from whatever ran it. VIKI Agent removes control,
+  format and other invisible characters — zero-width, text-reordering and tag characters included
+  — keeping line breaks and tabs, cuts each comment at 8,000 characters and keeps at most 200
   (65,536 characters) in all, keeps only a pull request whose link is that repository's own pull request page and a
   comment whose link is on that page, and keeps a check's link only when it is an https link on
   github.com. **Send to chat** puts the review comments and the failed checks into the chat's
@@ -357,8 +380,16 @@ as unknown.
 **Git reads in a vault.** In a vault, at any policy, VIKI Agent's own Git reads (the status bar's
 Git chip and a note's history), and the identity read when a folder is registered or inspected,
 start none of the programs the folder's repository settings name: no fsmonitor hook, no filter
-driver (Git LFS's included), no signature program and no network transport. A missing object
-fetches nothing and no pack is written. The chip's status does not enter submodules. A folder
+driver (Git LFS's included), no signature program and no network transport. These reads check the
+folder's own Git files first and run no Git at all when the `.git` entry is a link or junction,
+when the `.git` pointer or a `commondir` file names a network path (such as `\\server\share` or
+`//server/share`), or when the repository lists object alternates. Next, one settings read that
+follows no included file lists the repository's own configuration, and no Git command runs when
+it includes another file or holds any network-path value, a remote URL on a network share
+included. In each case Git shows as unknown there. These reads also look no higher than the
+folder that holds the first `.git`. A symbolic link inside the folder, on the way to its Git
+files, is not checked. A missing object fetches nothing and no pack is written. The chip's status does not enter
+submodules. A folder
 holding `HEAD`, `objects/` and `refs/` but no `.git` is not a repository to these reads, and the
 trust step lists Git as present for it. Claude Code's own Git, in a chat started in that vault,
 still follows the vault's settings.
@@ -664,6 +695,12 @@ what it leaves out.
 - **What it sends:** each check or send-back is an ordinary Bot task thread that reads the card
   and the notes it names and sends what it reads to the model provider through Claude Code, like
   any Bot chat, with the Bot profile's own tools and permissions.
+- **Fenced after outside text:** in a vault where a Bot session has read web or MCP content and
+  you have not cleared it, a check or send-back from the Checker launcher still starts, but
+  marked the same way: its write fence also refuses a write into `system/memory/`, any `.claude`
+  folder or an instruction file, and its turns are not evidence for a proposal. It is listed
+  under that Bot's **Sessions that read web or MCP content** on its Learning card, where
+  **Clear** removes it like any other.
 
 ## Optional messaging bridges
 

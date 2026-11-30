@@ -780,6 +780,25 @@ def test_bots_create_for_a_profile_that_runs_routines_gets_its_fix() -> None:
     )
 
 
+def test_bots_create_for_a_profile_with_mcp_servers_or_a_skipping_mode_gets_its_fix() -> None:
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        if method == "GET":
+            return 200, {
+                "profiles": [{"profile_id": "p1", "name": "x", "current_revision": 1}],
+                "workspaces": [
+                    {"workspace_id": "w1", "name": "x", "policy": "ordinary", "active": True}
+                ],
+            }
+        return 403, {"error": {"code": "bot_profile_not_allowed", "message": "refused"}}
+
+    code, _out, err = _run(["bots", "create", "--profile", "p1"], send)
+    assert code == 1
+    assert (
+        "fix: That profile has MCP servers or a permission mode that skips asking. "
+        "Ask the owner to create this Bot in Agents.\n" in err
+    )
+
+
 def test_a_setting_too_long_to_review_gets_its_fix() -> None:
     def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
         if method == "GET":

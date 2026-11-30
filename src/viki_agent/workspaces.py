@@ -13,6 +13,7 @@ that creates a new empty folder.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import hashlib
 import json
@@ -606,21 +607,63 @@ def _measure_file(path: Path) -> tuple[int, str | None] | None:
     return len(data), hashlib.sha256(data).hexdigest()
 
 
-def _has_git_metadata(folder: Path) -> bool:
-    """Whether Git opens `folder` as a repository of its own: a `.git` entry, or a bare layout
-    of plain files (`HEAD`, `objects/`, `refs/`) with no `.git` at all, as an unpacked archive
-    can hold. The app's own reads refuse that layout (`winproc.untrusted_git`); Git outside the
-    app, Claude Code's included, does not."""
-    return (folder / ".git").exists() or (
-        (folder / "HEAD").is_file() and (folder / "objects").is_dir() and (folder / "refs").is_dir()
+def _has_dot_git(path: Path) -> bool:
+    """Whether a `.git` entry exists at `path`: a file, a folder, or a link, dangling included
+    (`lstat` succeeds for a broken link where `exists()` would report nothing there)."""
+    try:
+        path.lstat()
+    except OSError:
+        return False
+    return True
+
+
+def _has_claude_md(folder: Path) -> bool:
+    """Whether a `CLAUDE.md` or `CLAUDE.local.md` sits in `folder` or any folder above it:
+    Claude Code reads both from the working folder up to the root, so one in a parent reaches
+    chats here too. `.claude/` is left to `folder` itself: the user's own `~/.claude` sits above
+    every folder under home."""
+    return any(
+        (level / name).is_file()
+        for level in (folder, *folder.parents)
+        for name in ("CLAUDE.md", "CLAUDE.local.md")
     )
 
 
-def probe_identity(root: CanonicalRoot, *, git_available: bool) -> RootIdentity:
+def _has_git_metadata(folder: Path) -> bool:
+    """Whether Git opens `folder`, or any folder above it, as a repository of its own: a `.git`
+    entry, or a bare layout of plain files (`HEAD`, `objects/`, `refs/`) with no `.git` at all,
+    as an unpacked archive can hold. The app's own reads refuse that layout
+    (`winproc.untrusted_git`); Git outside the app, Claude Code's own `git status` included,
+    discovers a repository in any parent folder, so this applies the same per-level test up the
+    chain (`folder, *folder.parents`) rather than to `folder` alone. Plain stat calls only: this
+    never runs Git."""
+    for level in (folder, *folder.parents):
+        if _has_dot_git(level / ".git"):
+            return True
+        if (
+            (level / "HEAD").is_file()
+            and (level / "objects").is_dir()
+            and (level / "refs").is_dir()
+        ):
+            return True
+    return False
+
+
+def probe_identity(
+    root: CanonicalRoot, *, git_available: bool, trusted: bool = False
+) -> RootIdentity:
     """Record what identifies this directory: Git root commits, common dir, instruction hashes.
 
-    Git runs read-only in `winproc.untrusted_git` with two capped calls; an absent Git, a scope
-    override or any failure leaves the physical identity and the hashes to carry the binding.
+    Git runs read-only with two capped calls, inside `winproc.untrusted_git` unless `trusted`
+    is set. Only a code row already admitted `ordinary` passes `trusted=True`, so that its
+    identity survives repository settings the untrusted read refuses (a shared clone's
+    alternates, a local include), as its rail lookups do. Unlike `CodeGit.operation`, this probe
+    does not first compare the folder's Git settings with a Bot-copy baseline
+    (`git_guard.verify`), as it did not before either: an open item. A vault stays
+    untrusted at every policy — that promise is unconditional — and so does every registration
+    probe, trusted code folder included: a folder earns `trusted=True` only once `set_policy`
+    has already admitted it. An absent Git, a scope override or any failure leaves the physical
+    identity and the hashes to carry the binding.
     """
     oids: tuple[str, ...] = ()
     common_dir: str | None = None
@@ -633,7 +676,8 @@ def probe_identity(root: CanonicalRoot, *, git_available: bool) -> RootIdentity:
                 logger.warning("workspace git probe failed: %s (%s)", args[0], type(exc).__name__)
                 return None
 
-        with winproc.untrusted_git():
+        scope = contextlib.nullcontext() if trusted else winproc.untrusted_git()
+        with scope:
             # A missing object would start a lazy promisor fetch, which runs the folder's own
             # `uploadpack` or `sshCommand`: nothing in a folder runs before it is trusted. The
             # closing `--` keeps a top-level entry named `HEAD` (or `head` on a case-insensitive
@@ -871,6 +915,13 @@ def _overlaps(key: str, other: str) -> bool:
 def _untrusted_code(row: WorkspaceRow) -> bool:
     """A code folder is trusted only at `ordinary`; untrusted, it is never selected or run."""
     return row["kind"] == "code" and row["policy"] != "ordinary"
+
+
+def _refuse_unacknowledged(inspection: PolicyInspection, acknowledged: Sequence[str]) -> None:
+    """Refuse, naming exactly the required items `acknowledged` leaves out."""
+    missing = [name for name in inspection.acknowledgements_required if name not in acknowledged]
+    if missing:
+        raise WorkspaceError("acknowledgement_required", required=missing)
 
 
 def _require_bootstrap(row: WorkspaceRow, command_id: str | None) -> None:
@@ -1428,15 +1479,14 @@ class WorkspaceService:
             workspace = self._refresh_identity(workspace, root)
         display = Path(workspace.root.display)
         markers = {
-            "claude_md": (display / "CLAUDE.md").is_file(),
+            "claude_md": _has_claude_md(display),
             "agents_md": (display / "AGENTS.md").is_file(),
             "claude_dir": (display / ".claude").is_dir(),
             "hooks": self._has_hooks(display),
             "git": _has_git_metadata(display),
             "viki_manifest": (display / ".viki" / "vault.json").is_file(),
+            "mcp_json": (display / ".mcp.json").is_file(),
         }
-        if workspace.kind == "code":
-            markers["mcp_json"] = (display / ".mcp.json").is_file()
         hidden = self._hide_previews()
         instructions = []
         for name in INSTRUCTION_FILES:
@@ -1459,7 +1509,7 @@ class WorkspaceService:
             if row["workspace_id"] != workspace_id
             and _overlaps(workspace.root.key, row["canonical_key"])
         ]
-        required = self._acknowledgements(markers, workspace.kind)
+        required = self._acknowledgements(markers)
         protected = workspace.policy == "protected"
         reason = "protected_root" if protected else None if available else "root_unavailable"
         return PolicyInspection(
@@ -1491,11 +1541,19 @@ class WorkspaceService:
     def _refresh_identity(self, workspace: Workspace, root: CanonicalRoot) -> Workspace:
         """Re-probe and store this root's identity, keeping what it was bound from.
 
+        Probes trusted only for a code row already admitted `ordinary`: a vault stays untrusted
+        at every policy, and so does a code row at any other policy (R4). This runs from every
+        `inspect_policy` call, `set_policy`'s own precondition check included, where `workspace`
+        still carries the policy the row has *before* that transition; `set_policy` re-probes
+        again right after committing the row `ordinary`, so this method never has to guess a
+        policy that has not landed yet.
+
         The row `revision` is not touched: observing the same directory again is not a
         change to the registration, and the caller of `set_policy` compares that number.
         Recording is best effort; an inspection answers even when the store cannot be written.
         """
-        observed = probe_identity(root, git_available=self._git_available())
+        trusted = workspace.kind == "code" and workspace.policy == "ordinary"
+        observed = probe_identity(root, git_available=self._git_available(), trusted=trusted)
         probed = RootIdentity(
             git_root_oids=observed.git_root_oids,
             git_common_dir=observed.git_common_dir,
@@ -1526,7 +1584,7 @@ class WorkspaceService:
         return _to_workspace(result["row"])
 
     @staticmethod
-    def _acknowledgements(markers: Mapping[str, bool], kind: WorkspaceKind) -> list[str]:
+    def _acknowledgements(markers: Mapping[str, bool]) -> list[str]:
         required = []
         if markers["claude_md"] or markers["agents_md"]:
             required.append("instructions_present")
@@ -1534,21 +1592,34 @@ class WorkspaceService:
             required.append("hooks_present")
         if markers["git"]:
             required.append("git_present")
-        if kind == "code" and (markers["claude_dir"] or markers["mcp_json"]):
+        if markers["claude_dir"] or markers["mcp_json"]:
             required.append("claude_config_present")
         return required
 
     @staticmethod
     def _has_hooks(display: Path) -> bool:
+        """Whether a hook could run in this folder: the hooks folder, or either settings file
+        naming one. A settings file this cannot read, parse or decode, or that is larger than
+        `MAX_INSTRUCTION_BYTES`, fails closed (hooks present): it cannot prove the opposite. A
+        missing file is skipped, not a failure."""
         if (display / ".claude" / "hooks").is_dir():
             return True
         for name in ("settings.json", "settings.local.json"):
             path = display / ".claude" / name
             try:
-                raw = osfs.read_regular(path, MAX_INSTRUCTION_BYTES).decode("utf-8")
-                document = json.loads(raw)
-            except OSError, ValueError, RecursionError:
+                raw = osfs.read_regular(path, MAX_INSTRUCTION_BYTES + 1)
+            except FileNotFoundError:
                 continue
+            except OSError:
+                return True  # present but unreadable: cannot prove it holds no hooks
+            if len(raw) > MAX_INSTRUCTION_BYTES:
+                return True  # too large to read in full: cannot prove it holds no hooks
+            try:
+                document = json.loads(raw.decode("utf-8-sig"))
+            except ValueError, RecursionError:
+                # ValueError covers UnicodeDecodeError (not valid UTF-8) and json.JSONDecodeError
+                # (not valid JSON); either way this cannot prove the file holds no hooks.
+                return True
             if isinstance(document, dict) and document.get("hooks"):
                 return True
         return False
@@ -1583,11 +1654,7 @@ class WorkspaceService:
         if not inspection.root_available:
             raise WorkspaceError("root_unavailable")
         if policy == "ordinary":
-            missing = [
-                name for name in inspection.acknowledgements_required if name not in acknowledged
-            ]
-            if missing:
-                raise WorkspaceError("acknowledgement_required", required=missing)
+            _refuse_unacknowledged(inspection, acknowledged)
         result: dict[str, WorkspaceRow] = {}
 
         def changed(current: WorkspaceRow | None, rows: list[WorkspaceRow]) -> WorkspaceRow | None:
@@ -1604,18 +1671,44 @@ class WorkspaceService:
             return row
 
         self._update_workspace(workspace_id, changed)
-        return _to_workspace(result["row"])
+        workspace = _to_workspace(result["row"])
+        if workspace.kind == "code" and policy == "ordinary":
+            # The Trust step: an earlier, untrusted registration probe can have found nothing
+            # for a folder `_refuse_network_metadata` fails closed on (D-5) — alternates, a
+            # local include, a network-path config value. Re-probe trusted now that the row
+            # is committed `ordinary`, so the stored common dir exists before the first
+            # worktree or checkout lease reads it (`code/worktrees.py` `_lease`,
+            # `OrdinaryMutationRoot.from_trusted_code_folder`, R4).
+            root = self.current_root(workspace)
+            if root is not None:
+                workspace = self._refresh_identity(workspace, root)
+        return workspace
 
     # --- selection and the active workspace -----------------------------------------------
 
-    def select(self, command_id: str, workspace_id: str | None) -> None:
-        """Record the choice. Selection is idempotent, so `command_id` only names the intent."""
+    def select(
+        self, command_id: str, workspace_id: str | None, acknowledged: Sequence[str] = ()
+    ) -> None:
+        """Record the choice. Selection is idempotent, so `command_id` only names the intent.
+
+        Choosing a vault the user opened is its trust step, as Trust is for a code folder: chats
+        there load its settings, hooks, MCP servers, plugins and Git settings. Unless it is
+        `ordinary` (acknowledged when it was made writable), it is chosen only when
+        `acknowledged` names every item its inspection requires; the acknowledgement is not
+        stored, so choosing it again asks again. A vault the app created and a row carried
+        over from an earlier version (`migrated`) are chosen as before.
+        """
         if workspace_id is not None:
             row = self._store.get_workspace(workspace_id)
             if row is None:
                 raise WorkspaceError("unknown_workspace")
             if _untrusted_code(row):
                 raise WorkspaceError("trust_required")
+            if row["kind"] == "vault" and row["source"] == "opened" and row["policy"] != "ordinary":
+                inspection = self.inspect_policy(workspace_id)
+                if not inspection.root_available:
+                    raise WorkspaceError("root_unavailable")
+                _refuse_unacknowledged(inspection, acknowledged)
         self._store.select_workspace(workspace_id)
 
     def selected_id(self) -> str | None:

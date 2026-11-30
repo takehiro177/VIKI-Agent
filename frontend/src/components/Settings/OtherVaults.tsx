@@ -7,6 +7,8 @@ import { ShellApiError } from "../../clients/app/shellApi";
 import { commandFor } from "../../commands";
 import { errorText, t } from "../../i18n/t";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
+import { UseAcknowledgement } from "../Onboarding/UseAcknowledgement";
+import { unionAcknowledgements } from "../Onboarding/useVaultAction";
 import { describedBy, ReasonHint, reasonTitle } from "./ReasonHint";
 
 export interface OtherVaultsProps {
@@ -20,9 +22,30 @@ interface SelectFeedback {
   restartRequired: boolean;
 }
 
+/** A vault select's own 409 `acknowledgement_required`: the select did not happen, and
+ * `required` names the items the row's own `UseAcknowledgement` checklist must render before
+ * `select` is called again with the union of `acknowledged` (the list the failing call itself
+ * sent, `[]` when it sent none) and `required` (`unionAcknowledgements`, same reasoning as
+ * `useVaultAction.ts`'s own `needs_ack`, R3: the server's 409 names only what is still missing
+ * from what was sent, so dropping `acknowledged` on retry can alternate forever between two
+ * items each 409 reports the other as missing). Same shape as `useVaultAction.ts`'s own
+ * `needs_ack` outcome, kept separate because this row manages its own state rather than going
+ * through `useSelectAfterVaultAction` (there is no preceding create/open call here). */
+interface AckNeeded {
+  workspaceId: string | null;
+  required: string[];
+  acknowledged: string[];
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
 export function OtherVaults({ api, store, snapshot }: OtherVaultsProps) {
   const [feedback, setFeedback] = useState<SelectFeedback | null>(null);
   const [selectError, setSelectError] = useState<ShellApiError | null>(null);
+  const [needsAck, setNeedsAck] = useState<AckNeeded | null>(null);
+  const [acking, setAcking] = useState(false);
   const [cancelling, setCancelling] = useState<string | null>(null);
 
   const activeId = snapshot.capabilities?.workspace.active?.id ?? null;
@@ -35,15 +58,32 @@ export function OtherVaults({ api, store, snapshot }: OtherVaultsProps) {
 
   const selectState = commandFor("workspace.select", snapshot);
 
-  async function select(workspaceId: string | null): Promise<void> {
+  async function select(workspaceId: string | null, acknowledged?: string[]): Promise<void> {
     if (api === null || !selectState.enabled) return;
     setSelectError(null);
+    if (acknowledged !== undefined) setAcking(true);
     try {
-      const result = await api.selectWorkspace(crypto.randomUUID(), workspaceId);
+      const result = await api.selectWorkspace(crypto.randomUUID(), workspaceId, acknowledged);
+      setNeedsAck(null);
       setFeedback({ workspaceId, restartRequired: result.restart_required });
       await store.afterMutation(["capabilities", "workspaces"]);
     } catch (error) {
+      if (
+        error instanceof ShellApiError &&
+        error.code === "acknowledgement_required" &&
+        isStringArray(error.extra.required)
+      ) {
+        setNeedsAck({
+          workspaceId,
+          required: error.extra.required,
+          acknowledged: acknowledged ?? [],
+        });
+        return;
+      }
+      setNeedsAck(null);
       setSelectError(error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable"));
+    } finally {
+      if (acknowledged !== undefined) setAcking(false);
     }
   }
 
@@ -64,6 +104,21 @@ export function OtherVaults({ api, store, snapshot }: OtherVaultsProps) {
   function vaultSelectButton(id: string, workspaceId: string | null) {
     const reasonId = `other-vault-reason-${id}`;
     const rowFeedback = feedback !== null && feedback.workspaceId === workspaceId ? feedback : null;
+    const rowAck = needsAck !== null && needsAck.workspaceId === workspaceId ? needsAck : null;
+    if (rowAck !== null) {
+      return (
+        <UseAcknowledgement
+          required={rowAck.required}
+          busy={acking}
+          onUse={() =>
+            void select(
+              rowAck.workspaceId,
+              unionAcknowledgements(rowAck.acknowledged, rowAck.required),
+            )
+          }
+        />
+      );
+    }
     return (
       <>
         <button

@@ -200,7 +200,9 @@ def test_a_search_goes_to_gh_as_one_argument(tmp_path: Path) -> None:
     assert setup.run.calls[0]["argv"][-2:] == ["--search", query]
 
 
-@pytest.mark.parametrize("query", ["", "a\x00b", "line\nbreak", "\x1b[31m", "x" * 257])
+@pytest.mark.parametrize(
+    "query", ["", "a\x00b", "line\nbreak", "\x1b[31m", "x" * 257, "a" + chr(0x200B) + "b"]
+)
 def test_a_search_out_of_bounds_runs_nothing(tmp_path: Path, query: str) -> None:
     setup = _setup(tmp_path)
     with pytest.raises(ValueError):
@@ -257,6 +259,25 @@ def test_control_and_reordering_characters_are_removed(tmp_path: Path) -> None:
     shown = setup.reader.issue(setup.rig.workspace_id, None, 9)
     assert (shown.title, shown.labels, shown.author) == ("Fix[31m red txt", ("ui",), "octocat")
     assert shown.body == "one[2Jtwo\nthree"
+
+
+def test_the_wider_hidden_and_default_ignorable_characters_are_removed(tmp_path: Path) -> None:
+    # Zero width space, left-to-right mark, word joiner, BOM, variation selector-16, a tag
+    # character pair (U+E0041, U+E007F), a private-use character and a line separator.
+    hidden = "".join(
+        chr(point)
+        for point in (0x200B, 0x200E, 0x2060, 0xFEFF, 0xFE0F, 0xE0041, 0xE007F, 0xE000, 0x2028)
+    )
+    item = _item(
+        10,
+        title=f"Fix{hidden}it",
+        body=f"one{hidden}\ntwo\t{hidden}three",
+        state="OPEN",
+    )
+    setup = _setup(tmp_path, done=Done(stdout=json.dumps(item)))
+    shown = setup.reader.issue(setup.rig.workspace_id, None, 10)
+    assert shown.title == "Fixit"
+    assert shown.body == "one\ntwo\tthree"
 
 
 def test_each_field_is_bounded_and_anything_else_dropped(tmp_path: Path) -> None:

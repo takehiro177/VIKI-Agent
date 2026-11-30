@@ -309,12 +309,13 @@ def test_measure_file_refuses_a_fifo_without_blocking(tmp_path: Path) -> None:
 
 
 @posix_only
-def test_has_hooks_refuses_a_fifo_without_blocking(tmp_path: Path) -> None:
+def test_has_hooks_counts_a_fifo_as_hooks_without_blocking(tmp_path: Path) -> None:
+    """A settings file that can't be read as a regular file fails closed: hooks present."""
     assert sys.platform != "win32"
     (tmp_path / ".claude").mkdir()
     fifo = tmp_path / ".claude" / "settings.json"
     os.mkfifo(fifo)
-    assert _run_without_blocking(lambda: WorkspaceService._has_hooks(tmp_path), fifo) is False
+    assert _run_without_blocking(lambda: WorkspaceService._has_hooks(tmp_path), fifo) is True
 
 
 @posix_only

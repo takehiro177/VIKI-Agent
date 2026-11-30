@@ -23,6 +23,7 @@ from starlette.testclient import TestClient
 from tests.automation.test_routines import _document_raw
 from tests.persistence.test_storage import _workspace
 from tests.profiles.test_profile_document import document
+from tests.profiles.test_profiles_api import with_server
 from tests.vaults.test_vault_storage import RESOURCES
 from tests.voice.test_dictation_setup_api import FakeSetup
 from viki_agent.app import agent_api
@@ -755,6 +756,60 @@ def test_a_bot_for_a_profile_that_runs_routines_gets_409_and_nothing_is_made(rig
     # An archived routine no longer runs, so it no longer counts.
     rig.routines.archive(routine["routine_id"], ident(), routine["state_revision"])
     assert rig.send("POST", "bots", body).status_code == 201
+
+
+def test_a_bot_for_a_profile_with_mcp_servers_gets_403_and_nothing_is_made(rig: Rig) -> None:
+    assert rig.bots is not None
+    with_mcp = ident()
+    rig.profiles.create(with_mcp, ident(), with_server())
+    body = {
+        "bot_id": ident(),
+        "profile_id": with_mcp,
+        "expected_profile_revision": 1,
+        "workspace_id": rig.workspace_id,
+    }
+    refused = rig.send("POST", "bots", body)
+    assert code(refused) == (403, "bot_profile_not_allowed")
+    assert refused.json()["error"]["message"] == (
+        "A chat can't create a Bot for a profile with MCP servers or a permission mode that "
+        "skips asking (Accept edits or Auto)."
+    )
+    assert rig.bots.list() == []
+    assert rig.journal() == []
+
+
+def test_a_bot_for_a_profile_pinned_to_a_mode_that_skips_asking_gets_403(rig: Rig) -> None:
+    """`acceptEdits` and `auto` skip asking; `profile_asks` refuses both, the same as a routine."""
+    assert rig.bots is not None
+    pinned = ident()
+    widened = document()
+    widened["runtime"]["permission_mode"] = "auto"
+    rig.profiles.create(pinned, ident(), widened)
+    body = {
+        "bot_id": ident(),
+        "profile_id": pinned,
+        "expected_profile_revision": 1,
+        "workspace_id": rig.workspace_id,
+    }
+    refused = rig.send("POST", "bots", body)
+    assert code(refused) == (403, "bot_profile_not_allowed")
+    assert rig.bots.list() == []
+    assert rig.journal() == []
+
+
+@pytest.mark.parametrize("profile_id", ["x", 7, None, "z" * 36])
+def test_a_bot_for_a_malformed_profile_id_stays_invalid_input(rig: Rig, profile_id: object) -> None:
+    """`profile_asks` passes an id that names nothing, so `bots.create` refuses it as before."""
+    assert rig.bots is not None
+    body = {
+        "bot_id": ident(),
+        "profile_id": profile_id,
+        "expected_profile_revision": 1,
+        "workspace_id": rig.workspace_id,
+    }
+    assert code(rig.send("POST", "bots", body)) == (400, "invalid_input")
+    assert rig.bots.list() == []
+    assert rig.journal() == []
 
 
 def test_without_bots_creating_one_gets_503(tmp_path: Path) -> None:

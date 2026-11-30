@@ -253,7 +253,10 @@ def main(argv: list[str] | None = None) -> int:
         spaces.select(str(uuid.uuid4()), workspace.workspace_id)
     elif not args.no_vault:
         workspace, _created = spaces.register_existing(str(uuid.uuid4()), str(cfg.vault))
-        spaces.select(str(uuid.uuid4()), workspace.workspace_id)
+        # Choosing an opened vault is its trust step; this harness stands in for the owner who
+        # seeded the folder, so it acknowledges whatever the inspection lists.
+        required = spaces.inspect_policy(workspace.workspace_id).acknowledgements_required
+        spaces.select(str(uuid.uuid4()), workspace.workspace_id, required)
     # Resolved in both modes, exactly as the launcher does it: with a selection this is the
     # registered vault, without one it is the chat-only scratch root the app creates itself.
     active = spaces.resolve_active()

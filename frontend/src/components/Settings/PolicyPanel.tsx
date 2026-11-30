@@ -60,6 +60,7 @@ const MARKER_KEYS = [
   "claude_md",
   "agents_md",
   "claude_dir",
+  "mcp_json",
   "hooks",
   "git",
   "viki_manifest",
@@ -212,9 +213,10 @@ export function PolicyPanel({
     ) : null;
 
   const isCode = workspaces?.find((row) => row.workspace_id === workspaceId)?.kind === "code";
-  const markerKeys = isCode
-    ? [...MARKER_KEYS.slice(0, 3), "mcp_json" as const, ...MARKER_KEYS.slice(3)]
-    : MARKER_KEYS;
+  // `mcp_json` (`.mcp.json` only — `.claude/` is the separate `claude_dir` marker) applies to
+  // every workspace kind: the backend's own inspect_policy lists it for a vault as well as a
+  // code folder, and a vault's own `claude_config_present` acknowledgement reads the same marker.
+  const markerKeys = MARKER_KEYS;
   // A code folder has only the trust pair: Protected is a vault target with no way back.
   const targets = isCode
     ? TRANSITIONS[inspection.policy].filter((kind) => kind !== "protected")

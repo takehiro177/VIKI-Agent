@@ -571,7 +571,7 @@ def test_select_reports_the_selection_the_store_holds(
     workspace_id = opened.json()["workspace"]["workspace_id"]
     # A store that kept its previous selection (the accessor restores it for an unknown id)
     # must not be reported back as though the request had taken effect.
-    monkeypatch.setattr(service, "select", lambda command_id, target: None)
+    monkeypatch.setattr(service, "select", lambda command_id, target, acknowledged: None)
     answer = client.post(
         "/api/v2/workspaces/select",
         headers=MUTATION,
@@ -612,6 +612,63 @@ def test_select_computes_restart_required_the_way_capabilities_does(tmp_path: Pa
         "active_id": SCRATCH_WORKSPACE_ID,
         "restart_required": False,
     }
+
+
+def test_select_names_what_an_opened_vault_needs_acknowledged(tmp_path: Path) -> None:
+    app, service = app_at(tmp_path)
+    client = TestClient(app, base_url=BASE)
+    root = tmp_path / "vault"
+    (root / ".claude").mkdir(parents=True)
+    write_lf(root / "CLAUDE.md", "# synthetic\n")
+    write_lf(root / ".claude" / "settings.json", '{"hooks": {"SessionStart": []}}')
+    opened = client.post(
+        "/api/v2/vaults/open", headers=MUTATION, json={"command_id": COMMAND, "path": str(root)}
+    )
+    required = ["instructions_present", "hooks_present", "claude_config_present"]
+    assert opened.json()["inspection"]["acknowledgements_required"] == required
+    select = {"command_id": COMMAND, "workspace_id": opened.json()["workspace"]["workspace_id"]}
+
+    refused = client.post("/api/v2/workspaces/select", headers=MUTATION, json=select)
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "acknowledgement_required"
+    assert refused.json()["error"]["required"] == required
+    for acknowledged in ("instructions_present", None, [5], ["x" * 65]):
+        malformed = client.post(
+            "/api/v2/workspaces/select",
+            headers=MUTATION,
+            json={**select, "acknowledged": acknowledged},
+        )
+        assert _refusal(malformed) == (400, "invalid_body"), acknowledged
+    assert service.selected_id() is None
+
+    chosen = client.post(
+        "/api/v2/workspaces/select", headers=MUTATION, json={**select, "acknowledged": required}
+    )
+    assert chosen.status_code == 200
+    assert chosen.json()["selected_id"] == select["workspace_id"]
+
+
+def test_select_takes_a_vault_the_app_created_with_no_acknowledgement(tmp_path: Path) -> None:
+    """The app wrote a created vault's first files, so choosing it asks nothing, even once it
+    holds instructions and is protected."""
+    app, service = app_at(tmp_path)
+    client = TestClient(app, base_url=BASE)
+    created = client.post(
+        "/api/v2/vaults/create", headers=MUTATION, json={"command_id": COMMAND, "name": "Vault"}
+    ).json()["workspace"]
+    write_lf(Path(created["root"]) / "CLAUDE.md", "# added later\n")
+    service.set_policy(
+        OTHER_COMMAND, created["workspace_id"], created["policy_revision"], "protected", []
+    )
+    inspection = service.inspect_policy(created["workspace_id"])
+    assert inspection.acknowledgements_required == ["instructions_present"]
+    chosen = client.post(
+        "/api/v2/workspaces/select",
+        headers=MUTATION,
+        json={"command_id": COMMAND, "workspace_id": created["workspace_id"]},
+    )
+    assert chosen.status_code == 200
+    assert chosen.json()["selected_id"] == created["workspace_id"]
 
 
 def test_a_field_of_the_wrong_type_is_a_malformed_body_not_a_domain_refusal(

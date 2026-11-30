@@ -9,7 +9,10 @@ import contextlib
 import os
 import shutil
 import stat
+import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -21,6 +24,13 @@ needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not a
 SIGNATURE = (
     "gpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEzBAABCAAdFiEE\n -----END PGP SIGNATURE-----"
 )
+# A host no test may reach: the guard refuses it before Git starts, and `_recorded` keeps every
+# other command from starting at all.
+HOST = "viki-test.invalid"
+UNC = rf"\\{HOST}\s\x"
+NT_UNC = rf"\??\UNC\{HOST}\s\x"  # the NT prefix: `\??\UNC\` is the network redirector
+REFUSED = "git repository metadata refused"
+LISTING = ["config", "--list", "--show-scope", "--no-includes", "-z"]
 
 
 @pytest.fixture(autouse=True)
@@ -252,3 +262,268 @@ def test_a_folder_without_a_git_entry_is_no_repository_to_the_app(tmp_path: Path
     assert not marker.exists()
     _plain(vault, "log", "-1", "--format=%cI")
     assert marker.exists()
+
+
+# --- metadata that names another host ---------------------------------------------------------
+# Git opens such a path itself, and Windows then offers the account's credentials to that host.
+
+
+def _recorded(
+    monkeypatch: pytest.MonkeyPatch, *, listing: str | None = None, real: bool = False
+) -> list[tuple[list[str], int]]:
+    """A recording wrapper on `winproc.run`: each command's argv and exit code. The guard's
+    settings read answers `listing` when given, or reaches Git with `real`, only for a folder
+    that names no other host. Every other command is answered as failed without starting, so
+    no Git reads a path on another host, whatever the guard does."""
+    native = winproc.run
+    calls: list[tuple[list[str], int]] = []
+
+    def run(argv: list[str], **kwargs: Any) -> Any:
+        if argv[-len(LISTING) :] == LISTING and real:
+            done = native(argv, **kwargs)
+        elif argv[-len(LISTING) :] == LISTING and listing is not None:
+            done = SimpleNamespace(returncode=0, stdout=listing, stderr="")
+        else:
+            done = SimpleNamespace(returncode=1, stdout="", stderr="not started")
+        calls.append((list(argv), done.returncode))
+        return done
+
+    monkeypatch.setattr(winproc, "run", run)
+    return calls
+
+
+def _refused(cwd: Path) -> None:
+    with winproc.untrusted_git(), pytest.raises(RuntimeError) as refused:
+        winproc.git(cwd, "status", "--porcelain")
+    assert str(refused.value) == REFUSED  # fixed text: no path, no Git stderr
+
+
+@needs_git
+@pytest.mark.parametrize(
+    "target",
+    [
+        UNC,
+        f"//{HOST}/s/x",
+        rf"\\?\UNC\{HOST}\s\x",
+        rf"\\.\UNC\{HOST}\s\x",
+        NT_UNC,
+        f"/??/UNC/{HOST}/s/x",
+        "",
+    ],
+    ids=["backslashes", "slashes", "unc-device", "dot-device", "nt", "nt-slashes", "empty"],
+)
+def test_a_git_file_naming_another_host_or_nothing_starts_no_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    vault = tmp_path / "vault"
+    (vault / "notes").mkdir(parents=True)
+    (vault / ".git").write_text(f"gitdir: {target}\r\n", encoding="utf-8", newline="\n")
+    calls = _recorded(monkeypatch)
+
+    _refused(vault / "notes")  # found up the chain, as Git finds it
+
+    assert calls == []
+
+
+@needs_git
+@pytest.mark.parametrize("target", [UNC, NT_UNC], ids=["unc", "nt"])
+@pytest.mark.parametrize("layout", ["git-folder", "worktree", "bare-layout"])
+def test_a_common_dir_on_another_host_starts_no_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str, target: str
+) -> None:
+    if layout == "bare-layout":
+        # No `.git`: Git still reads this `commondir` on its way up, before
+        # `safe.bareRepository` turns the layout down.
+        cwd = tmp_path / "bare"
+        cwd.mkdir()
+        (cwd / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8", newline="\n")
+        pointer = cwd / "commondir"
+    elif layout == "git-folder":
+        cwd = _repo(tmp_path / "vault")
+        pointer = cwd / ".git" / "commondir"
+    else:
+        vault = _repo(tmp_path / "vault")
+        _git(vault, "worktree", "add", "-q", str(tmp_path / "copy"))
+        cwd, pointer = tmp_path / "copy", vault / ".git" / "worktrees" / "copy" / "commondir"
+    pointer.write_text(f"{target}\n", encoding="utf-8", newline="\n")
+    calls = _recorded(monkeypatch)
+
+    _refused(cwd)
+
+    assert calls == []
+
+
+@needs_git
+def test_any_alternates_entry_starts_no_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An entry names another object store, and that store's own alternates name the next."""
+    other = _repo(tmp_path / "other")
+    vault = _repo(tmp_path / "vault")
+    alternates = vault / ".git" / "objects" / "info" / "alternates"
+    alternates.write_text("# none yet\n\n", encoding="utf-8", newline="\n")
+    with winproc.untrusted_git():
+        assert winproc.git(vault, "rev-parse", "--short", "HEAD").strip()
+    entry = (other / ".git" / "objects").as_posix()
+    alternates.write_text(f"# borrowed\n{entry}\n", encoding="utf-8", newline="\n")
+    calls = _recorded(monkeypatch)
+
+    _refused(vault)
+
+    assert calls == []
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("name", "setting"),
+    [
+        ("config", "[include]\n\tpath = bad.cfg\n"),
+        ("config", '[includeIf "gitdir:*"]\n\tpath = bad.cfg\n'),
+        ("config.worktree", "[include]\n\tpath = bad.cfg\n"),
+    ],
+    ids=["include", "include-if", "worktree-scope"],
+)
+def test_a_repository_include_is_refused_and_its_file_never_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, setting: str
+) -> None:
+    """The include names a broken local file, so a Git that opened it would fail: the guard's
+    own settings read too, whose pager check reads the settings with includes on."""
+    vault = _repo(tmp_path / "vault")
+    (vault / ".git" / "bad.cfg").write_text("[broken\n", encoding="utf-8", newline="\n")
+    if name == "config.worktree":
+        _git(vault, "config", "extensions.worktreeConfig", "true")
+    with (vault / ".git" / name).open("a", encoding="utf-8", newline="\n") as written:
+        written.write(setting)
+    calls = _recorded(monkeypatch, real=True)
+
+    _refused(vault)
+
+    assert [(argv[-len(LISTING) :], code) for argv, code in calls] == [(LISTING, 0)]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        f"local\0core.excludesfile\n{UNC}",
+        f"local\0core.worktree\n{UNC}",
+        f"local\0include.path\n{UNC}",
+        f"local\0core.excludesfile\n{NT_UNC}",
+        f"worktree\0core.hookspath\n//{HOST}/s/hooks",
+    ],
+    ids=["excludes-file", "core-worktree", "include-path", "nt-value", "worktree-scope"],
+)
+def test_a_repository_value_naming_another_host_is_refused_from_the_listing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str
+) -> None:
+    """Listing output stands in for Git: a real Git would open some of these values while it
+    sets up, before the guard reads a line."""
+    (tmp_path / "vault" / ".git").mkdir(parents=True)
+    monkeypatch.setattr(winproc, "_git_exe", lambda: tmp_path / "git")
+    calls = _recorded(monkeypatch, listing=f"global\0user.name\nt\0{entry}\0")
+
+    _refused(tmp_path / "vault")
+
+    assert [(argv[-len(LISTING) :], code) for argv, code in calls] == [(LISTING, 0)]
+
+
+@needs_git
+def test_a_core_worktree_setting_is_never_opened(tmp_path: Path) -> None:
+    """Git's setup opens `core.worktree` before the guard reads a line of settings: here a
+    missing local folder, which fails every command that opens it."""
+    vault = _repo(tmp_path / "vault")
+    (vault / "notes").mkdir()
+    _git(vault, "config", "core.worktree", (tmp_path / "missing" / "deeper" / "x").as_posix())
+
+    with winproc.untrusted_git():
+        assert winproc.git(vault, "status", "--porcelain") == ""
+        assert winproc.git(vault / "notes", "rev-parse", "--show-prefix") == "notes/\n"
+
+    with pytest.raises(RuntimeError, match="^git status failed"):
+        winproc.git(vault, "status", "--porcelain")
+
+
+@needs_git
+@pytest.mark.parametrize("kind", ["symlink", "junction"])
+def test_a_git_link_starts_no_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    other = _repo(tmp_path / "other")
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    if kind == "junction":
+        if sys.platform != "win32":
+            pytest.skip("junctions are Windows only")
+        import _winapi
+
+        _winapi.CreateJunction(str(other / ".git"), str(vault / ".git"))
+    else:
+        try:
+            (vault / ".git").symlink_to(other / ".git", target_is_directory=True)
+        except OSError:
+            pytest.skip("creating a symlink needs a privilege here")
+    calls = _recorded(monkeypatch)
+
+    _refused(vault)
+
+    assert calls == []
+
+
+@needs_git
+@pytest.mark.parametrize("pointer", ["absolute", "relative"])
+def test_a_linked_worktree_still_reads(tmp_path: Path, pointer: str) -> None:
+    vault = _repo(tmp_path / "vault")
+    copy = tmp_path / "copy"
+    _git(vault, "worktree", "add", "-q", str(copy))
+    if pointer == "relative":
+        (copy / ".git").unlink()  # Git for Windows hides it, and a hidden file refuses "w"
+        (copy / ".git").write_text(
+            "gitdir: ../vault/.git/worktrees/copy\n", encoding="utf-8", newline="\n"
+        )
+
+    with winproc.untrusted_git():
+        assert winproc.git(copy, "status", "--porcelain") == ""
+        common = winproc.git(copy, "rev-parse", "--git-common-dir").strip()
+
+    assert Path(copy, common).resolve() == (vault / ".git").resolve()
+
+
+@needs_git
+def test_git_looks_no_higher_than_the_guard_did(tmp_path: Path) -> None:
+    """An unusable `.git` folder ends the guard's search, but Git's own would go on up, to a
+    repository the guard never saw: here one that borrows another's objects."""
+    outer = _repo(tmp_path / "outer")
+    other = _repo(tmp_path / "other")
+    alternates = outer / ".git" / "objects" / "info" / "alternates"
+    entry = (other / ".git" / "objects").as_posix()
+    alternates.write_text(f"{entry}\n", encoding="utf-8", newline="\n")
+    inner = outer / "inner"
+    (inner / ".git").mkdir(parents=True)
+
+    with winproc.untrusted_git(), pytest.raises(RuntimeError, match="^git rev-parse failed"):
+        winproc.git(inner, "rev-parse", "--git-dir")
+
+    plain = winproc.git(inner, "rev-parse", "--git-dir").strip()
+    assert Path(inner, plain).resolve() == (outer / ".git").resolve()
+
+
+def test_the_guard_shares_the_command_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rail's worst case counts one cap per lookup: the guard's read takes no cap of its
+    own."""
+    (tmp_path / "vault" / ".git").mkdir(parents=True)
+    monkeypatch.setattr(winproc, "_git_exe", lambda: tmp_path / "git")
+    timeouts: list[float] = []
+
+    def run(argv: list[str], **kwargs: Any) -> Any:
+        timeouts.append(kwargs["timeout"])
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(winproc, "run", run)
+    clock = iter((100.0, 101.0, 103.0))
+    monkeypatch.setattr(winproc, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+
+    with winproc.untrusted_git():
+        winproc.git(tmp_path / "vault", "status", timeout=5.0)
+
+    assert timeouts == [5.0, 4.0, 2.0]

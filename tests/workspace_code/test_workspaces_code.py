@@ -155,15 +155,15 @@ def test_a_code_inspection_shows_mcp_json_and_requires_claude_config(tmp_path: P
     ]
 
 
-def test_a_vault_inspection_keeps_its_markers_and_acknowledgements(tmp_path: Path) -> None:
+def test_a_vault_inspection_shows_mcp_json_and_requires_claude_config(tmp_path: Path) -> None:
     root = folder(tmp_path, "notes")
     (root / ".mcp.json").write_text("{}\n", encoding="utf-8")
     (root / ".claude").mkdir()
     service = service_at(tmp_path)
     vault, _ = service.register_existing(COMMAND, str(root))
     inspection = service.inspect_policy(vault.workspace_id)
-    assert "mcp_json" not in inspection.markers and len(inspection.markers) == 6
-    assert inspection.acknowledgements_required == []
+    assert inspection.markers["mcp_json"] is True and len(inspection.markers) == 7
+    assert inspection.acknowledgements_required == ["claude_config_present"]
 
 
 # --- untrusted runs nothing -----------------------------------------------------------------

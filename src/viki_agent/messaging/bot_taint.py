@@ -8,6 +8,11 @@ session (`bot_session_taint`), reaches every member of the Bot thread a session 
 and only the owner clears it. A tainted session's turns stay out of what reflect and dream runs
 learn from (`bot_learning`), and the write fence (`bot_fence`) refuses its writes to instruction,
 skill and memory files. A shell command can fetch the web too; nothing here judges Bash.
+
+Taint also reaches a check or send-back (fix) run claimed in a vault that already holds any
+`bot_session_taint` row: `card_claims.claim_run` writes the claimed session's own row with the
+claim itself, before its task thread can start, so the fence above sees it tainted from that
+run's first file-tool call.
 """
 
 from __future__ import annotations
