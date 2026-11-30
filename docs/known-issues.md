@@ -37,8 +37,8 @@ model connections.
 ## Vault notes and app data
 
 These rows cover where a vault folder may live, direct note Save and note actions on macOS or
-Linux, a deny rule in some **Start with VIKI** vaults, and opening the app data with an older
-build.
+Linux, choosing a vault again, a vault's Git settings, a deny rule in some **Start with VIKI**
+vaults, and opening the app data with an older build.
 
 | Situation | What to expect |
 |---|---|
@@ -48,7 +48,9 @@ build.
 | Direct note Save or a note action that replaces a note (macOS or Linux) | The replace does not keep extended attributes or Finder tags. |
 | A note save that collides with another program's save (macOS or Linux) | With no file lock from the OS, the save keeps that program's version and says the note changed. A new note's save can wait in recovery instead. |
 | Another program keeps the note open for writing during a save | On macOS or Linux, with no file lock from the OS, that program can lose its own later write. On Windows, the save is refused while another program holds the note open for writing. |
+| An opened vault you choose again, such as with **Change vault…** or from **Other vaults** | VIKI Agent checks its instructions, hooks, `.claude/` and Git repository only at that choice. Instructions, hooks or settings it gains afterward load in chats there without asking again, the same as a trusted code folder. |
 | A vault that uses Git LFS or another Git filter | The status bar's Git chip counts a filtered file as changed when its timestamps changed but its contents did not, for example after the vault was copied. Running `git status` in the vault yourself clears it. |
+| A vault whose Git configuration includes another file, names a network path, or whose repository lists object alternates | The status bar's Git chip shows Git as unknown, and a note's history is empty. |
 | An Ordinary vault whose `AGENTS.md` or `CLAUDE.md` comes to hold the same text as a protected vault's file of that name | Saving that text in **Settings › Instructions and Persona** is refused. Another program's edit, a protected vault's file that changed since VIKI Agent last read it, or a vault made protected later can still bring the files into line; VIKI Agent then refuses every save to this vault. Change the file outside VIKI Agent so the two differ. |
 | A **Start with VIKI** vault whose `.claude/settings.json` denies `Edit(_raw/**)` | Claude Code applies that rule to new files too, so /learn and the researcher can't save originals into `_raw/`. Delete that line from the vault's `.claude/settings.json`. `_raw/` stays create-only through the first prime directive in the vault's `AGENTS.md`. |
 | Updating VIKI Agent | Each update step to `app.sqlite3` leaves a verified copy of the store beside it. VIKI Agent deletes none of them. So an update that crosses several store versions leaves one such copy for each step in the app's data folder. |
@@ -94,6 +96,7 @@ These rows cover saving and Git in code folders, managing folders and previews, 
 | A Bot chat that started before its Bot had a code folder, and a Bot's routine run | It gets no copy. |
 | A Bot code copy's first send | It takes longer while the copy is made. It waits up to 10 seconds for VIKI Agent's other work in that folder. VIKI Agent keeps at most 32 worktrees, so a 33rd copy is refused until you remove one in the **Worktrees** tab. |
 | Git settings of a folder that has had a Bot copy change | Any change does it, including an ordinary `git push -u`, a branch that sets upstream tracking, a changed remote or `git config` for your name or e-mail, run by you or by Claude Code in the copy. VIKI Agent's own Git actions on that folder and its worktrees refuse, and the status bar's Git chip shows an unknown status, until you undo the change or select **Confirm the current settings** in the **Worktrees** tab. The check goes on after the last copy is removed, until you remove the folder from the list. See [Bot code copies](security.md#bot-code-copies) for the limits that remain. |
+| The identity read of a trusted code folder that has had a Bot copy | When you open the folder's trust or policy page, VIKI Agent reads its Git identity (root commits and Git directory) without first comparing its Git settings with the Bot copy's, unlike the actions listed under [Bot code copies](security.md#bot-code-copies), so that read follows the folder's current settings. |
 | A Bot whose code folder's hooks folder holds a subfolder or a hard-linked file (the layout of husky 5 to 8) | Every first message answers "VIKI Agent can't read this folder's Git settings safely." and no copy is made. Change the hooks layout, or clear the Bot's code folder in **Bot settings**. |
 | A released Bot copy cleanup can't handle safely | It stays on disk, marked **Released** in the **Worktrees** tab, and counts toward the 32-worktree limit until you remove it. This happens, for example, with a submodule, a switched branch, a merge in progress, or a changed file under a Git filter other than Git LFS. See [Worktree cleanup](using-the-app.md#worktree-cleanup) to remove one. |
 | A Bot copy in a folder whose Git filter rewrites files on checkout (not Git LFS) | The Code view can list unchanged files as changed, and **Remove** then reports changes. Running `git status` in the copy yourself clears it. |
@@ -125,7 +128,7 @@ These rows cover the chats, runs, drafts and items VIKI starts or offers on its 
 
 | Situation | What to expect |
 |---|---|
-| Letting VIKI prepare drafts, start chats or start Bots | VIKI starts a Bot only through its own tested routine, under **Start Bots' work**. Apart from the notice of a Bot whose delivery you turned on, it does not message other chats or people or send to your phone. |
+| Letting VIKI prepare drafts, start chats or start Bots | Under Decision, VIKI starts a Bot only through its own tested routine, under **Start Bots' work**. Outside Decision, the Checker launcher starts the Checker on a card set to review and the card's Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)). Apart from the notice of a Bot whose delivery you turned on, it does not message other chats or people or send to your phone. |
 | Right after VIKI Agent starts | VIKI starts no chat, Bot run or inbox suggestion run of its own until Claude Code first reports your plan use. This applies whatever **Pause automatic starts at Claude plan usage** says. Your own starts and saved checks are not held. |
 | After **Stop all** | VIKI starts no chat or Bot run of its own for one check interval. What still waits starts at the check after that. |
 | A chat VIKI started that finished without your answer | VIKI closes it once it finishes, fails or reaches its time limit while you have answered none of its cards. It closes even while you are looking at it. Select it in your session list to reopen it from its transcript. |
@@ -160,6 +163,7 @@ like this:
 | A `todo` card synced in after a Bot's run with an older file time | It gets no start or **Start** offer until it changes again. |
 | **Stop** on a Bot run VIKI just started | While Claude Code is still starting, **Stop** can miss the run. Press it again once the run's session shows. |
 | Stopping a Bot run VIKI started | With **Start Bots' work** set to **Allowed**, VIKI starts that seat again on its own only once you add or change one of its `todo` cards. **Run now** and the routine's own times still run it. The Checker launcher is a separate path: it can also start that seat's Bot again, with a failed review sent back to it (see [A team using Kanban](bots.md#a-team-using-kanban)). |
+| A Bot session in the vault read web or MCP content and you have not cleared it, while the vault holds Kanban's Checker seat | Each check or send-back the Checker launcher starts is marked the same way, even though it read nothing itself, and adds its own entry under the Checker's or the reviewed seat's **Sessions that read web or MCP content**. The vault keeps starting marked runs until every listed session there is cleared. |
 | A team with thousands of Bot runs and chats VIKI started | A `todo` card older than the newest 5,000 of them counts as possibly a Bot's. A card a Bot wrote during its run counts the same way. |
 | A card whose `title:` text has a comma, colon or quote, or whose tags are listed on the lines below `tags:` | VIKI reads only simple front matter, so such a card can be left unread. VIKI does not count an unread card, and a routine set to **Only when a card is waiting** runs its time as usual. Put the title in the card's `# ` heading and keep `tags:` on one line, as `/kanban` and the card template do. |
 | Cards kept in a folder other than `kanban/` | They don't show or count until you move them into `kanban/`, or ask a chat in that vault to. |

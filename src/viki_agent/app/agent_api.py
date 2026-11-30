@@ -26,9 +26,10 @@ is made: a chat adds or tests a routine only for a profile with no MCP servers, 
 workspace and no pinned permission mode that skips asking (`plain_profile`), else 403
 `profile_not_allowed`; it tests only a routine its own session added here since launch
 (`AgentChanges.made`, so a resumed chat keeps its own), else 403 `not_added_here`; and it creates
-a Bot only for a profile with no routine that is not archived, else 409 `profile_has_routines`.
-Adding a routine and creating a Bot take one lock, so two chats cannot slip a routine and a Bot
-onto one profile at once.
+a Bot only for a profile with no routine that is not archived (else 409 `profile_has_routines`)
+and no MCP servers or pinned permission mode that skips asking (`profile_asks`), else 403
+`bot_profile_not_allowed`. Adding a routine and creating a Bot take one lock, so two chats cannot
+slip a routine and a Bot onto one profile at once.
 
 The dictation operations read the in-app dictation install (`DictationSetup`) and start or cancel
 it, at change level, journaled.
@@ -233,6 +234,11 @@ _REFUSALS = {
         "permission mode that skips asking (Accept edits or Auto).",
     ),
     "profile_has_routines": (409, "A chat can't create a Bot for a profile that runs routines."),
+    "bot_profile_not_allowed": (
+        403,
+        "A chat can't create a Bot for a profile with MCP servers or a permission mode that "
+        "skips asking (Accept edits or Auto).",
+    ),
     "too_long_to_review": (422, "The value is too long to review on the Apply card."),
     "dictation_busy": (
         409,
@@ -383,26 +389,31 @@ def agent_routes(
     # Held from the check to the write in `add_routine` and `create_bot`.
     binding = asyncio.Lock()
 
-    def plain_profile(profile_id: str) -> bool:
-        """Whether a chat may add or test a routine under `profile_id`: the profile names no MCP
-        servers (`tools.mcp_configuration`), pins no permission mode outside `ASKING_MODES`
-        (`runtime.permission_mode`, which a manual run such as a test uses as pinned), and no Bot,
-        in any workspace, is bound to it. A profile that is not there names and pins nothing. An
-        unpinned profile runs in the app's default chat mode (`chat.default_mode`), as a new chat
-        does; that is left as is here (an open item)."""
+    def profile_asks(profile_id: str) -> bool:
+        """Whether `profile_id` names no MCP servers (`tools.mcp_configuration`) and pins no
+        permission mode outside `ASKING_MODES` (`runtime.permission_mode`, which a manual run
+        such as a test uses as pinned). A profile that is not there names and pins nothing, so it
+        passes. An unpinned profile runs in the app's default chat mode (`chat.default_mode`), as
+        a new chat does; that is left as is here (an open item)."""
         try:
             profile = profiles.get(profile_id)
         except ProfileError as error:
-            if error.code != "not_found":
+            # A malformed id names nothing either; the caller's own validation refuses it.
+            if error.code not in ("not_found", "invalid_id"):
                 raise
-        else:
-            document = profile["document"]
-            if document["tools"]["mcp_configuration"] is not None:
-                return False
-            mode = document["runtime"]["permission_mode"]
-            if mode is not None and mode not in ASKING_MODES:
-                return False
-        return bots is None or all(bot["profile_id"] != profile_id for bot in bots.list())
+            return True
+        document = profile["document"]
+        if document["tools"]["mcp_configuration"] is not None:
+            return False
+        mode = document["runtime"]["permission_mode"]
+        return mode is None or mode in ASKING_MODES
+
+    def plain_profile(profile_id: str) -> bool:
+        """Whether a chat may add or test a routine under `profile_id`: `profile_asks(profile_id)`
+        and no Bot, in any workspace, is bound to it."""
+        return profile_asks(profile_id) and (
+            bots is None or all(bot["profile_id"] != profile_id for bot in bots.list())
+        )
 
     def runs_routines(profile_id: object) -> bool:
         """Whether any routine that is not archived runs under `profile_id`."""
@@ -701,6 +712,10 @@ def agent_routes(
             # A Bot turns its profile's routines, the owner's enabled ones too, into Bot runs.
             if await run_sync(runs_routines, body["profile_id"]):
                 raise _refused("profile_has_routines")
+            # Not `plain_profile`: its no-Bot clause would refuse a replay of this very create,
+            # since the profile now has the Bot this call is replaying.
+            if not await run_sync(profile_asks, body["profile_id"]):
+                raise _refused("bot_profile_not_allowed")
             async with admission_lock:
                 bot, replayed = await storage_call(lambda: create(**body))
         if not replayed:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -126,6 +126,7 @@ class _FakeWorkspaces:
     def __init__(self, active_root: Path) -> None:
         self.registered: list[str] = []
         self.selected: list[str] = []
+        self.acknowledged: list[str] = []
         self._active_root = active_root
 
     def resolve_active(self) -> Any:
@@ -143,9 +144,16 @@ class _FakeWorkspaces:
         self.registered.append(raw_path)
         return SimpleNamespace(workspace_id="ws-1"), True
 
-    def select(self, command_id: str, workspace_id: str | None) -> None:
+    def inspect_policy(self, workspace_id: str) -> Any:
+        del workspace_id
+        return SimpleNamespace(acknowledgements_required=["instructions_present"])
+
+    def select(
+        self, command_id: str, workspace_id: str | None, acknowledged: Sequence[str] = ()
+    ) -> None:
         del command_id
         self.selected.append(str(workspace_id))
+        self.acknowledged = list(acknowledged)
 
 
 def _config(scratch: Path) -> config.Config:
@@ -212,6 +220,7 @@ def test_harness_assembles_the_cli_and_keeps_test_routes(
     # because it happens to hold a CLAUDE.md: config.load does not ask for one.
     assert calls["workspaces"].registered == [str(cfg.vault)]
     assert calls["workspaces"].selected == ["ws-1"]
+    assert calls["workspaces"].acknowledged == ["instructions_present"]
 
 
 def test_voice_flag_installs_fake_pins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

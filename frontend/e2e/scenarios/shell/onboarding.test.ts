@@ -223,6 +223,13 @@ test("open an existing folder lands in the plain chat-only chat, and onboarding 
   await page.getByRole("button", { name: "Open" }).click();
   await page.waitForSelector('[data-region="open-vault-result"]');
   await waitForText(page, '[data-region="open-vault-result"]', "read-only");
+  // Choosing an opened folder is its trust step: the scratch vault holds instructions, so the
+  // owner ticks every item before it becomes the next launch's workspace.
+  const checklist = page.getByRole("group", { name: "Before chats run in this folder" });
+  await checklist.waitFor();
+  for (const item of await checklist.getByRole("checkbox").all()) await item.check();
+  await page.getByRole("button", { name: "Use this folder" }).click();
+  await checklist.waitFor({ state: "detached" });
 
   // A registered workspace means the view is no longer entered automatically; the count below
   // has to be read after both reads the onboarding decision needs (reloadAfterShellReads), not

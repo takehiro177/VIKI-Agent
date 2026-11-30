@@ -71,6 +71,96 @@ test("Use this vault shows the restart sentence", async () => {
   expect(screen.getByText("· Switching vaults applies after a restart.")).toBeTruthy();
 });
 
+test("a 409 acknowledgement_required shows the checklist in that row, gates Use this folder, and the retry carries exactly the required items", async () => {
+  const workspace = workspaceFixture({ name: "My notes" });
+  const listing = listingFixture([workspace]);
+  const capabilities = capabilitiesFixture({ workspace: { chat_only: true } });
+  const api = fakeShellApi({ workspaces: listing });
+  api.fail(
+    "selectWorkspace",
+    new ShellApiError(409, "acknowledgement_required", {
+      extra: { required: ["hooks_present", "git_present"] },
+    }),
+  );
+  // The fake's own `record` drops a third argument, so the retry's acknowledged list is
+  // captured by wrapping the method directly.
+  const originalSelect = api.selectWorkspace;
+  const selectCalls: Array<[string, string | null, string[] | undefined]> = [];
+  api.selectWorkspace = (id, workspaceId, acknowledged) => {
+    selectCalls.push([id, workspaceId, acknowledged]);
+    return originalSelect(id, workspaceId, acknowledged);
+  };
+  render(
+    <OtherVaults api={api} store={fakeStore()} snapshot={snapshotFixture(capabilities, listing)} />,
+  );
+  const row = screen.getByText("My notes").closest(".other-vault-row") as HTMLElement;
+  fireEvent.click(within(row).getByRole("button", { name: "Use this vault" }));
+
+  const use = await within(row).findByRole("button", { name: "Use this folder" });
+  expect(use.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(within(row).getByLabelText(/Claude Code hooks/));
+  expect(use.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(within(row).getByLabelText(/Git repository/));
+  expect(use.getAttribute("aria-disabled")).toBe("false");
+
+  fireEvent.click(use);
+  await waitFor(() => expect(selectCalls).toHaveLength(2));
+  expect(selectCalls[1]?.[2]).toEqual(["hooks_present", "git_present"]);
+  await waitFor(() => expect(within(row).getByText("Switches on the next launch.")).toBeTruthy());
+});
+
+test("a 409 acknowledgement_required carries the union across two rounds, so a newly-missing item never drops one already ticked (R3)", async () => {
+  // The server names a *different* single missing item each round (a folder gaining a new
+  // marker between one 409 and the retry, the reviewer's own failure scenario): a retry that
+  // sent only the latest 409's `required` would alternate between the two forever and never
+  // select, with no way back except leaving the page.
+  const workspace = workspaceFixture({ name: "My notes" });
+  const listing = listingFixture([workspace]);
+  const capabilities = capabilitiesFixture({ workspace: { chat_only: true } });
+  const api = fakeShellApi({ workspaces: listing });
+  const originalSelect = api.selectWorkspace;
+  const selectCalls: Array<[string, string | null, string[] | undefined]> = [];
+  let attempt = 0;
+  api.selectWorkspace = async (id, workspaceId, acknowledged) => {
+    selectCalls.push([id, workspaceId, acknowledged]);
+    attempt += 1;
+    if (attempt === 1)
+      throw new ShellApiError(409, "acknowledgement_required", {
+        extra: { required: ["instructions_present"] },
+      });
+    if (attempt === 2)
+      throw new ShellApiError(409, "acknowledgement_required", {
+        extra: { required: ["claude_config_present"] },
+      });
+    return originalSelect(id, workspaceId, acknowledged);
+  };
+  render(
+    <OtherVaults api={api} store={fakeStore()} snapshot={snapshotFixture(capabilities, listing)} />,
+  );
+  const row = screen.getByText("My notes").closest(".other-vault-row") as HTMLElement;
+  fireEvent.click(within(row).getByRole("button", { name: "Use this vault" }));
+
+  const firstUse = await within(row).findByRole("button", { name: "Use this folder" });
+  expect(firstUse.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(within(row).getByLabelText(/CLAUDE\.local\.md or AGENTS\.md/));
+  expect(firstUse.getAttribute("aria-disabled")).toBe("false");
+  fireEvent.click(firstUse);
+
+  const secondUse = await waitFor(() => {
+    const button = within(row).getByRole("button", { name: "Use this folder" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    return button;
+  });
+  fireEvent.click(within(row).getByLabelText(/Claude Code settings/));
+  expect(secondUse.getAttribute("aria-disabled")).toBe("false");
+  fireEvent.click(secondUse);
+
+  await waitFor(() => expect(selectCalls).toHaveLength(3));
+  expect(selectCalls[1]?.[2]).toEqual(["instructions_present"]);
+  expect(selectCalls[2]?.[2]).toEqual(["instructions_present", "claude_config_present"]);
+  await waitFor(() => expect(within(row).getByText("Switches on the next launch.")).toBeTruthy());
+});
+
 test("an unavailable other vault shows the not-found chip", () => {
   const workspace = workspaceFixture({ name: "Old vault", root_available: false });
   const listing = listingFixture([workspace]);

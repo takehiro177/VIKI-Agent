@@ -120,6 +120,24 @@ export const catalog = defineCatalog({
     "workspaces.ack_item.git_present": "Existing Git repository",
     "workspaces.ack_item.claude_config_present": "Claude Code configuration",
 
+    /* The UseAcknowledgement checklist a vault select's own 409 acknowledgement_required renders
+     * (Onboarding/UseAcknowledgement.tsx) — separate copy from the policy transition's
+     * `workspaces.ack.*` rows above, because this checklist gates making a folder active for
+     * chats, not changing its policy. `unknown_item` is the one generic fallback row for a
+     * future server item this catalog has no specific row for yet: still a translation, never
+     * the raw wire code or the dotted key itself. */
+    "workspaces.use_ack.title": "Before chats run in this folder",
+    "workspaces.use_ack.use": "Use this folder",
+    "workspaces.use_ack.instructions_present":
+      "It has CLAUDE.md, CLAUDE.local.md or AGENTS.md instructions. Chats here follow them.",
+    "workspaces.use_ack.hooks_present":
+      "It has Claude Code hooks. Chats here run them without asking.",
+    "workspaces.use_ack.claude_config_present":
+      "It has Claude Code settings (.claude/ or .mcp.json). Chats here load its helper commands, plugins and MCP servers without asking.",
+    "workspaces.use_ack.git_present":
+      "It is in a Git repository. Claude Code's Git in chats here follows its settings.",
+    "workspaces.use_ack.unknown_item": "This folder has another setting chats here will follow.",
+
     "workspaces.admissible.protected_root": "A protected vault's policy cannot change.",
     "workspaces.admissible.root_unavailable":
       "The folder is not where it was registered, so its policy cannot change now.",

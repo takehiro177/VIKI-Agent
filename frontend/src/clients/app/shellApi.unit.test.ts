@@ -470,6 +470,40 @@ describe("shellApi", () => {
     expect(await api.pickFolders(false, "Pick a folder")).toEqual([]);
   });
 
+  it("selectWorkspace sends acknowledged only when the caller gives it", async () => {
+    const noAck = recorder(() => answer(SELECT_ANSWER));
+    await noAck.api.selectWorkspace(COMMAND_ID, FAKE_WORKSPACE_ID);
+    expect(
+      noAck.calls[0]?.body === undefined ? undefined : JSON.parse(noAck.calls[0].body),
+    ).toEqual({ command_id: COMMAND_ID, workspace_id: FAKE_WORKSPACE_ID });
+
+    const withAck = recorder(() => answer(SELECT_ANSWER));
+    await withAck.api.selectWorkspace(COMMAND_ID, FAKE_WORKSPACE_ID, ["instructions_present"]);
+    expect(
+      withAck.calls[0]?.body === undefined ? undefined : JSON.parse(withAck.calls[0].body),
+    ).toEqual({
+      command_id: COMMAND_ID,
+      workspace_id: FAKE_WORKSPACE_ID,
+      acknowledged: ["instructions_present"],
+    });
+
+    // An explicit empty list is still "given": it is sent, not dropped like `undefined` is.
+    const emptyAck = recorder(() => answer(SELECT_ANSWER));
+    await emptyAck.api.selectWorkspace(COMMAND_ID, FAKE_WORKSPACE_ID, []);
+    expect(
+      emptyAck.calls[0]?.body === undefined ? undefined : JSON.parse(emptyAck.calls[0].body),
+    ).toEqual({ command_id: COMMAND_ID, workspace_id: FAKE_WORKSPACE_ID, acknowledged: [] });
+  });
+
+  it("selectWorkspace's own 409 acknowledgement_required reaches the caller like any other code", async () => {
+    const { api } = recorder(() =>
+      errorAnswer(409, { code: "acknowledgement_required", required: ["hooks_present"] }),
+    );
+    const error = await refusal(api.selectWorkspace(COMMAND_ID, FAKE_WORKSPACE_ID));
+    expect([error.status, error.code]).toEqual([409, "acknowledgement_required"]);
+    expect(error.extra.required).toEqual(["hooks_present"]);
+  });
+
   it("setPolicy carries through an ordinary vault's true note_write", async () => {
     const { api } = recorder(() =>
       answer({ policy: "ordinary", policy_revision: 2, revision: 2, note_write: true }, 200),
@@ -747,6 +781,8 @@ describe("shellApi", () => {
       api.createVault(COMMAND_ID, { name: "n", template: "other" as unknown as "blank" }),
       api.openVault(COMMAND_ID, "x".repeat(4097)),
       api.selectWorkspace(COMMAND_ID, "not-a-uuid"),
+      api.selectWorkspace(COMMAND_ID, FAKE_WORKSPACE_ID, ["x".repeat(65)]),
+      api.selectWorkspace(COMMAND_ID, FAKE_WORKSPACE_ID, "not-an-array" as unknown as string[]),
       api.setPolicy(COMMAND_ID, FAKE_WORKSPACE_ID, 0, "ordinary", []),
       api.setPolicy(COMMAND_ID, FAKE_WORKSPACE_ID, 1, "ordinary", ["x".repeat(65)]),
       api.importPreview("x".repeat(262_145)),

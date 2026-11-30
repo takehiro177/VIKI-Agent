@@ -44,9 +44,11 @@ workflow questions, see:
 | [Mattermost mobile access](mattermost.md) | Chat with VIKI from the Mattermost mobile app, plus optional Bot result notices |
 | [Slack and Discord messaging](messaging.md) | Setup, text chat and approvals for Slack or Discord direct messages |
 
-Messaging is configured separately. VIKI starts a Bot only through its tested routine, under
-**Start Bots' work**. Apart from the notice of a Bot whose delivery you turned on, it does not send
-to your phone or message other chats or people.
+Messaging is configured separately. Under Decision, VIKI starts a Bot only through its tested
+routine, under **Start Bots' work**. Outside Decision, the Checker launcher starts the Checker on a
+card set to review and the card's Bot after a FAIL
+([The Checker launcher](security.md#the-checker-launcher)). Apart from the notice of a Bot whose
+delivery you turned on, it does not send to your phone or message other chats or people.
 
 Keep the desktop host awake and the app running when you use a messaging bridge.
 

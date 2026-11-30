@@ -11,7 +11,7 @@ import threading
 import unicodedata
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, replace
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import anyio
 from anyio.to_thread import run_sync
@@ -138,6 +138,15 @@ def _command_id(raw: dict[str, Any]) -> str:
     if not isinstance(value, str) or len(value) != 36:
         raise _invalid_body()
     return value
+
+
+def _acknowledged(value: object) -> list[str]:
+    """The items the user ticked, as the select and the policy routes both take them."""
+    if not isinstance(value, list) or not all(
+        isinstance(item, str) and len(item) <= 64 for item in value
+    ):
+        raise _invalid_body()
+    return cast(list[str], value)
 
 
 def workspace_routes(
@@ -284,7 +293,7 @@ def workspace_routes(
                 lambda: _json(_workspace_json(workspaces.get(workspace_id, kind=None), workspaces))
             )
         if path.endswith("/select"):
-            raw = await body(request, {"command_id", "workspace_id"}, set())
+            raw = await body(request, {"command_id", "workspace_id"}, {"acknowledged"})
             return await run(lambda: _select(raw))
         if path.endswith("/create"):
             raw = await body(
@@ -344,9 +353,10 @@ def workspace_routes(
         target = raw["workspace_id"]
         if target is not None and not isinstance(target, str):
             raise _invalid_body()
+        acknowledged = _acknowledged(raw.get("acknowledged", []))
         if target is not None and len(target) != 36:
             raise WorkspaceError("unknown_workspace")
-        workspaces.select(command_id, target)
+        workspaces.select(command_id, target, acknowledged)
         # What the store now holds, never what the caller asked for; and the same restart rule
         # `/api/v2/capabilities` applies to it, so re-selecting the running workspace says no.
         active = replace(workspaces.resolve_active(), selected_id=workspaces.selected_id())
@@ -445,11 +455,7 @@ def workspace_routes(
         policy = raw["policy"]
         if policy not in ("ordinary", "existing_readonly", "protected"):
             raise _invalid_body()
-        acknowledged = raw["acknowledged"]
-        if not isinstance(acknowledged, list) or not all(
-            isinstance(item, str) and len(item) <= 64 for item in acknowledged
-        ):
-            raise _invalid_body()
+        acknowledged = _acknowledged(raw["acknowledged"])
         workspace = workspaces.set_policy(command_id, workspace_id, expected, policy, acknowledged)
         return _json(
             {

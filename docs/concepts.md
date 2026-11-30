@@ -298,6 +298,8 @@ The loop reaches you inside the app.
 - It does not choose among your devices or escalate to a messaging bridge after silence.
 - It starts a Bot only through that Bot's tested routine set to
   **Only when a card is waiting**, under **Start Bots' work**.
+- Outside the loop, the Checker launcher starts the Checker on a card set to review and the
+  card's Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)).
 - Messaging connections and Bot routine notices have separate controls.
 
 See the [Decision guide](decision-engine.md).

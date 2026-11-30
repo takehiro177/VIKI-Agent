@@ -250,14 +250,14 @@ export interface PolicyInspection {
   policy_revision: number;
   root_available: boolean;
   aliased: boolean;
-  /** claude_md, agents_md, claude_dir, hooks, git, viki_manifest. */
+  /** claude_md, agents_md, claude_dir, hooks, git, viki_manifest, mcp_json. */
   markers: Readonly<Record<string, boolean>>;
   instructions: InstructionFile[];
   identity: Readonly<Record<string, unknown>>;
   overlaps: string[];
   admissible: { ordinary: boolean; protected: boolean; reason: string | null };
   excluded_from_writes: string[];
-  /** instructions_present, hooks_present, git_present. */
+  /** instructions_present, hooks_present, git_present, claude_config_present. */
   acknowledgements_required: string[];
 }
 
@@ -430,7 +430,14 @@ export interface ShellApi {
     changes: Record<string, unknown>,
   ): Promise<SettingsPatchResult>;
   workspaces(): Promise<WorkspacesListing>;
-  selectWorkspace(commandId: string, workspaceId: string | null): Promise<SelectResult>;
+  /** `acknowledged` (validated like `setPolicy`'s own list: each item 1 to
+   * `MAX_ACKNOWLEDGEMENT_CHARS` characters) is sent only when given; omitting it is a plain
+   * select, exactly as before this parameter existed. */
+  selectWorkspace(
+    commandId: string,
+    workspaceId: string | null,
+    acknowledged?: string[],
+  ): Promise<SelectResult>;
   vaultSuggestion(name: string): Promise<VaultSuggestion>;
   folderPickerStatus(): Promise<FolderPickerStatus>;
   pickFolders(multiple: boolean, title: string): Promise<string[]>;
@@ -1183,11 +1190,18 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
       const { body } = await call("/api/v2/workspaces", "GET", DEFAULT_TIMEOUT_MS);
       return parseListing(body);
     },
-    async selectWorkspace(id, workspaceId) {
+    async selectWorkspace(id, workspaceId, acknowledged) {
       if (workspaceId !== null && !uuid(workspaceId)) invalidInput();
+      if (
+        acknowledged !== undefined &&
+        (!Array.isArray(acknowledged) ||
+          !acknowledged.every((item) => boundedText(item, 1, MAX_ACKNOWLEDGEMENT_CHARS)))
+      )
+        invalidInput();
       const payload = JSON.stringify({
         command_id: commandId(id),
         workspace_id: workspaceId,
+        ...(acknowledged === undefined ? {} : { acknowledged }),
       });
       const { body } = await call("/api/v2/workspaces/select", "POST", DEFAULT_TIMEOUT_MS, payload);
       const row = object(body);

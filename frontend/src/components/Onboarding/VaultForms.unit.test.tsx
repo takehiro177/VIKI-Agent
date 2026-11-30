@@ -840,6 +840,120 @@ describe("a failed select leaves the vault registered and says how to select it"
   });
 });
 
+describe("Open: a vault select's 409 acknowledgement_required shows the checklist", () => {
+  it("gates Use this folder until every item is ticked, retries with exactly the required items, and reaches done", async () => {
+    const api = fakeShellApi({ inspection: inspectionFixture() });
+    const store = makeStore(api);
+    api.fail(
+      "selectWorkspace",
+      new ShellApiError(409, "acknowledgement_required", {
+        extra: { required: ["hooks_present", "git_present"] },
+      }),
+    );
+    // The fake's own `record` only forwards (commandId, workspaceId) to `calls`, dropping a
+    // third argument entirely, so the acknowledged list a retry sends is captured here instead,
+    // the same way this file's own suggestion tests override one method to see what it was
+    // called with.
+    const originalSelect = api.selectWorkspace;
+    const selectCalls: Array<[string, string | null, string[] | undefined]> = [];
+    api.selectWorkspace = (id, workspaceId, acknowledged) => {
+      selectCalls.push([id, workspaceId, acknowledged]);
+      return originalSelect(id, workspaceId, acknowledged);
+    };
+    render(
+      <OpenVaultForm
+        api={api}
+        store={store}
+        onBack={vi.fn()}
+        onDone={vi.fn()}
+        onGoToWorkspaces={vi.fn()}
+        renderInspection={() => null}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Folder path"), { target: { value: "D:\\x" } });
+    fireEvent.click(screen.getByText("Open"));
+    await flush();
+
+    const use = screen.getByRole("button", { name: "Use this folder" });
+    expect(use.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(screen.getByLabelText(/Claude Code hooks/));
+    expect(use.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(screen.getByLabelText(/Git repository/));
+    expect(use.getAttribute("aria-disabled")).toBe("false");
+
+    fireEvent.click(use);
+    await flush();
+
+    expect(selectCalls).toHaveLength(2);
+    expect(selectCalls[1]?.[2]).toEqual(["hooks_present", "git_present"]);
+    screen.getByText("Switches on the next launch."); // the done state, throws if absent
+    screen.getByText("Back to chat"); // throws if absent
+  });
+
+  it("carries the union across two rounds, so a newly-missing item never drops one already ticked (R3)", async () => {
+    const api = fakeShellApi({ inspection: inspectionFixture() });
+    const store = makeStore(api);
+    // The server re-inspects on every select and its 409 names only the items still missing
+    // from what was sent — the reviewer's own failure scenario is a folder that gains a new
+    // marker between one 409 and the retry, so the server's next 409 names a *different* single
+    // item than the one it just named. A retry that sent only the latest 409's `required` would
+    // alternate between the two forever; this scripts exactly that alternation and asserts the
+    // third call carries both. The fake's own `record` drops the third argument, so each call is
+    // captured by overriding the method directly, the same way the test above does.
+    const originalSelect = api.selectWorkspace;
+    const selectCalls: Array<[string, string | null, string[] | undefined]> = [];
+    let attempt = 0;
+    api.selectWorkspace = async (id, workspaceId, acknowledged) => {
+      selectCalls.push([id, workspaceId, acknowledged]);
+      attempt += 1;
+      if (attempt === 1)
+        throw new ShellApiError(409, "acknowledgement_required", {
+          extra: { required: ["instructions_present"] },
+        });
+      if (attempt === 2)
+        throw new ShellApiError(409, "acknowledgement_required", {
+          extra: { required: ["claude_config_present"] },
+        });
+      return originalSelect(id, workspaceId, acknowledged);
+    };
+    render(
+      <OpenVaultForm
+        api={api}
+        store={store}
+        onBack={vi.fn()}
+        onDone={vi.fn()}
+        onGoToWorkspaces={vi.fn()}
+        renderInspection={() => null}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Folder path"), { target: { value: "D:\\x" } });
+    fireEvent.click(screen.getByText("Open"));
+    await flush();
+
+    const firstUse = screen.getByRole("button", { name: "Use this folder" });
+    expect(firstUse.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(screen.getByLabelText(/CLAUDE\.local\.md or AGENTS\.md/));
+    expect(firstUse.getAttribute("aria-disabled")).toBe("false");
+    fireEvent.click(firstUse);
+    await flush();
+
+    // The second round's checklist starts over (only the newly-missing item is required here),
+    // but the retry it gates must still carry the first round's item too.
+    const secondUse = screen.getByRole("button", { name: "Use this folder" });
+    expect(secondUse.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(screen.getByLabelText(/Claude Code settings/));
+    expect(secondUse.getAttribute("aria-disabled")).toBe("false");
+    fireEvent.click(secondUse);
+    await flush();
+
+    expect(selectCalls).toHaveLength(3);
+    expect(selectCalls[1]?.[2]).toEqual(["instructions_present"]);
+    expect(selectCalls[2]?.[2]).toEqual(["instructions_present", "claude_config_present"]);
+    screen.getByText("Switches on the next launch."); // the done state, throws if absent
+    screen.getByText("Back to chat"); // throws if absent
+  });
+});
+
 describe("onCreated fires exactly once per successful create", () => {
   it("calls onCreated once with the create answer, and a rerender does not call it again", async () => {
     const api = fakeShellApi();

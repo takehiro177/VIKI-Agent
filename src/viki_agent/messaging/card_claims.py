@@ -25,6 +25,7 @@ import uuid
 from typing import Literal
 
 from viki_agent.automation.kanban import card_key
+from viki_agent.messaging.bot_taint import join_sources
 from viki_agent.messaging.card_runs import CardRunError, card_ref, prune
 from viki_agent.profiles.service import ProfileError
 from viki_agent.profiles.service import _id as profile_id
@@ -79,6 +80,37 @@ def _review_row(
     ).fetchone()
 
 
+def _inherit_taint(
+    connection: sqlite3.Connection, workspace_id: str, bot_id: str, session_id: str, now: str
+) -> None:
+    """Join the freshly claimed `session_id` into vault `workspace_id`'s own taint: read every
+    `bot_session_taint` row of that vault and return with no write when there are none. Otherwise
+    insert a fresh row for `session_id` holding every source found, or merge those sources into
+    `session_id`'s own existing row (a replay, claimed again after the vault's taint grew since
+    the first claim). No try/except on purpose: a failure here must abort the whole claim with
+    it, never land a card_runs row whose session this call could not taint."""
+    rows = connection.execute(
+        "SELECT sources FROM bot_session_taint WHERE workspace_id=?", (workspace_id,)
+    ).fetchall()
+    if not rows:
+        return
+    parts = {part for (sources,) in rows for part in sources.split(",")}
+    existing = connection.execute(
+        "SELECT sources FROM bot_session_taint WHERE session_id=?", (session_id,)
+    ).fetchone()
+    if existing is None:
+        connection.execute(
+            "INSERT INTO bot_session_taint VALUES (?,?,?,?,?)",
+            (session_id, workspace_id, bot_id, join_sources(parts), now),
+        )
+    else:
+        merged = join_sources({*str(existing[0]).split(","), *parts})
+        connection.execute(
+            "UPDATE bot_session_taint SET sources=? WHERE session_id=?",
+            (merged, session_id),
+        )
+
+
 def claim_run(
     connection: sqlite3.Connection,
     *,
@@ -108,6 +140,10 @@ def claim_run(
     a Bot of the wrong vault does not cross into another vault's card; it only ever computes a
     `card_key` scoped to its own (wrong) vault, so it either finds nothing there or collides with
     that vault's own unrelated run, never the caller's intended card.
+
+    The claimed session also inherits the vault's own taint (`bot_taint`), committed atomically
+    with the claim: the run reads a card any tainted session of the vault may have written, so it
+    starts tainted itself from before its task thread can make a single tool call.
     """
     connection.row_factory = sqlite3.Row
     if kind not in ("check", "fix"):
@@ -139,6 +175,7 @@ def claim_run(
             and existing["kind"] == kind
             and existing["review_key"] == review_key
         ):
+            _inherit_taint(connection, workspace_id, bot_id, session_id, now)
             return existing["run_id"], True
         raise CardRunError("invalid_input")
 
@@ -191,4 +228,5 @@ def claim_run(
             raise CardRunError("card_held") from None
         raise
     prune(connection, workspace_id)
+    _inherit_taint(connection, workspace_id, bot_id, session_id, now)
     return run_id, False

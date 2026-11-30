@@ -50,7 +50,7 @@ test("a code folder's targets, notes and Claude config acknowledgement read as t
   ).toBeTruthy();
 });
 
-test("a vault row keeps its six markers and no mcp_json", () => {
+test("a vault row also gets the mcp_json marker row (the backend reports it for every kind)", () => {
   render(
     <PolicyPanel
       workspaceId={FAKE_WORKSPACE_ID}
@@ -59,8 +59,33 @@ test("a vault row keeps its six markers and no mcp_json", () => {
       workspaces={[workspaceFixture()]}
     />,
   );
-  expect(screen.queryByText(".mcp.json file")).toBeNull();
+  expect(screen.getByText(".mcp.json file")).toBeTruthy();
   expect(screen.getByText(".claude directory")).toBeTruthy();
+});
+
+test("a vault inspection with mcp_json present shows the row and lists claude_config_present as an acknowledgement", () => {
+  const inspection = inspectionFixture({
+    policy: "existing_readonly",
+    markers: { mcp_json: true },
+    acknowledgements_required: ["claude_config_present"],
+  });
+  render(
+    <PolicyPanel
+      workspaceId={FAKE_WORKSPACE_ID}
+      api={fakeShellApi()}
+      inspection={inspection}
+      workspaces={[workspaceFixture({ policy: "existing_readonly" })]}
+    />,
+  );
+  const mcpRow = screen.getByText(".mcp.json file").closest("li");
+  expect(mcpRow?.getAttribute("data-present")).toBe("true");
+
+  fireEvent.click(screen.getByRole("button", { name: "Ordinary" }));
+  expect(
+    screen.getByLabelText(
+      "This folder supplies Claude Code configuration (.claude/ or .mcp.json). VIKI sessions run its hooks and helper commands and connect its MCP servers without asking.",
+    ),
+  ).toBeTruthy();
 });
 
 test("a trusted code folder offers Stop trusting and its own note", () => {
@@ -658,6 +683,7 @@ test("markers render as a data-present checklist, the identity list as settings-
       claude_md: true,
       agents_md: false,
       claude_dir: false,
+      mcp_json: false,
       hooks: false,
       git: false,
       viki_manifest: false,
@@ -667,10 +693,10 @@ test("markers render as a data-present checklist, the identity list as settings-
     <PolicyPanel workspaceId={FAKE_WORKSPACE_ID} api={api} inspection={inspection} />,
   );
   const items = screen.getAllByRole("listitem").filter((li) => li.hasAttribute("data-present"));
-  expect(items.length).toBe(6);
+  expect(items.length).toBe(7);
   const present = items.find((li) => li.getAttribute("data-present") === "true");
   expect(present?.textContent).toContain("CLAUDE.md");
-  expect(items.filter((li) => li.getAttribute("data-present") === "false").length).toBe(5);
+  expect(items.filter((li) => li.getAttribute("data-present") === "false").length).toBe(6);
   expect(container.querySelector("dl.settings-facts")).toBeTruthy();
 });
 

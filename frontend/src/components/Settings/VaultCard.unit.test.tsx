@@ -416,6 +416,151 @@ test("shows the already-active message when Change vault… re-selects the activ
   await waitFor(() => expect(screen.getByText("This workspace is already in use.")).toBeTruthy());
 });
 
+test("Change vault…'s select 409 shows the checklist, gates Use this folder, and the retry carries exactly the required items", async () => {
+  // Same setup as "shows the already-active message…" above: the fake's own capabilities
+  // already name the picked vault active, so the retried select's own "done" state is the
+  // simplest one to assert once the checklist clears.
+  const capabilities = capabilitiesFixture({
+    workspace: {
+      chat_only: false,
+      active: {
+        id: FAKE_WORKSPACE_ID,
+        kind: "vault",
+        name: "My notes",
+        policy: "ordinary",
+        layout: "unknown",
+        source: "created",
+        aliased: false,
+        root_available: true,
+      },
+    },
+  });
+  const api = fakeShellApi({
+    capabilities,
+    picker: { available: true, multiple: false, reason: null },
+    picked: ["D:\\Vaults\\Picked"],
+  });
+  api.fail(
+    "selectWorkspace",
+    new ShellApiError(409, "acknowledgement_required", {
+      extra: { required: ["hooks_present", "git_present"] },
+    }),
+  );
+  // The fake's own `record` drops a third argument, so the retry's acknowledged list is
+  // captured by wrapping the method directly, as this file's own fake overrides do elsewhere.
+  const originalSelect = api.selectWorkspace;
+  const selectCalls: Array<[string, string | null, string[] | undefined]> = [];
+  api.selectWorkspace = (id, workspaceId, acknowledged) => {
+    selectCalls.push([id, workspaceId, acknowledged]);
+    return originalSelect(id, workspaceId, acknowledged);
+  };
+  render(
+    <FolderPickerProvider api={api}>
+      <VaultCard
+        api={api}
+        store={fakeStore()}
+        snapshot={snapshotFixture(
+          capabilities,
+          listingFixture([workspaceFixture({ workspace_id: FAKE_WORKSPACE_ID })]),
+        )}
+        onCommand={onCommand}
+      />
+    </FolderPickerProvider>,
+  );
+  await screen.findByRole("button", { name: "Type a path instead" });
+  fireEvent.click(screen.getByRole("button", { name: "Change vault…" }));
+
+  const use = await screen.findByRole("button", { name: "Use this folder" });
+  expect(use.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(screen.getByLabelText(/Claude Code hooks/));
+  expect(use.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(screen.getByLabelText(/Git repository/));
+  expect(use.getAttribute("aria-disabled")).toBe("false");
+
+  fireEvent.click(use);
+  await waitFor(() => expect(selectCalls).toHaveLength(2));
+  expect(selectCalls[1]?.[2]).toEqual(["hooks_present", "git_present"]);
+  await waitFor(() => expect(screen.getByText("This workspace is already in use.")).toBeTruthy());
+});
+
+test("Change vault…'s select 409 carries the union across two rounds, so a newly-missing item never drops one already ticked (R3)", async () => {
+  // Same setup as the test above, but the server names a *different* single missing item each
+  // round (a folder gaining a new marker between one 409 and the retry, the reviewer's own
+  // failure scenario): a retry that sent only the latest 409's `required` would alternate
+  // between the two forever.
+  const capabilities = capabilitiesFixture({
+    workspace: {
+      chat_only: false,
+      active: {
+        id: FAKE_WORKSPACE_ID,
+        kind: "vault",
+        name: "My notes",
+        policy: "ordinary",
+        layout: "unknown",
+        source: "created",
+        aliased: false,
+        root_available: true,
+      },
+    },
+  });
+  const api = fakeShellApi({
+    capabilities,
+    picker: { available: true, multiple: false, reason: null },
+    picked: ["D:\\Vaults\\Picked"],
+  });
+  const originalSelect = api.selectWorkspace;
+  const selectCalls: Array<[string, string | null, string[] | undefined]> = [];
+  let attempt = 0;
+  api.selectWorkspace = async (id, workspaceId, acknowledged) => {
+    selectCalls.push([id, workspaceId, acknowledged]);
+    attempt += 1;
+    if (attempt === 1)
+      throw new ShellApiError(409, "acknowledgement_required", {
+        extra: { required: ["instructions_present"] },
+      });
+    if (attempt === 2)
+      throw new ShellApiError(409, "acknowledgement_required", {
+        extra: { required: ["claude_config_present"] },
+      });
+    return originalSelect(id, workspaceId, acknowledged);
+  };
+  render(
+    <FolderPickerProvider api={api}>
+      <VaultCard
+        api={api}
+        store={fakeStore()}
+        snapshot={snapshotFixture(
+          capabilities,
+          listingFixture([workspaceFixture({ workspace_id: FAKE_WORKSPACE_ID })]),
+        )}
+        onCommand={onCommand}
+      />
+    </FolderPickerProvider>,
+  );
+  await screen.findByRole("button", { name: "Type a path instead" });
+  fireEvent.click(screen.getByRole("button", { name: "Change vault…" }));
+
+  const firstUse = await screen.findByRole("button", { name: "Use this folder" });
+  expect(firstUse.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(screen.getByLabelText(/CLAUDE\.local\.md or AGENTS\.md/));
+  expect(firstUse.getAttribute("aria-disabled")).toBe("false");
+  fireEvent.click(firstUse);
+
+  const secondUse = await waitFor(() => {
+    const button = screen.getByRole("button", { name: "Use this folder" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    return button;
+  });
+  fireEvent.click(screen.getByLabelText(/Claude Code settings/));
+  expect(secondUse.getAttribute("aria-disabled")).toBe("false");
+  fireEvent.click(secondUse);
+
+  await waitFor(() => expect(selectCalls).toHaveLength(3));
+  expect(selectCalls[1]?.[2]).toEqual(["instructions_present"]);
+  expect(selectCalls[2]?.[2]).toEqual(["instructions_present", "claude_config_present"]);
+  await waitFor(() => expect(screen.getByText("This workspace is already in use.")).toBeTruthy());
+});
+
 test("a failed openVault during Change vault… shows the refusal via errorText", async () => {
   const api = fakeShellApi({
     picker: { available: true, multiple: false, reason: null },

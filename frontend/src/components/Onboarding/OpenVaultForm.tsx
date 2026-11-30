@@ -10,7 +10,13 @@ import { errorText, t } from "../../i18n/t";
 import { EXAMPLE_PATH_KEY, platformKind } from "../../platform";
 import type { ShellStore } from "../../state/shell";
 import { PathForm } from "./PathForm";
-import { ambiguousFailure, fieldMessage, useSelectAfterVaultAction } from "./useVaultAction";
+import { UseAcknowledgement } from "./UseAcknowledgement";
+import {
+  ambiguousFailure,
+  fieldMessage,
+  unionAcknowledgements,
+  useSelectAfterVaultAction,
+} from "./useVaultAction";
 
 export interface OpenVaultFormProps {
   api: ShellApi;
@@ -86,27 +92,39 @@ export function OpenVaultForm({
   }
 
   if (opened !== null) {
+    // Bound to a local const so the narrowing below (`outcome.kind === "needs_ack"`) still holds
+    // inside the onUse closure: a property access through `select.outcome` would not.
+    const outcome = select.outcome;
     return (
       <div className="onboarding-form" data-region="open-vault-result">
         <p>{t("onboarding.open.registered_readonly")}</p>
         {renderInspection(opened.inspection, opened.workspaceId)}
-        {select.outcome === null || select.outcome.kind === "pending" ? (
+        {outcome === null || outcome.kind === "pending" ? (
           <p role="status" aria-live="polite">
             {t("onboarding.select.selecting")}
           </p>
-        ) : select.outcome.kind === "done" ? (
+        ) : outcome.kind === "done" ? (
           <div role="status" aria-live="polite">
-            {select.outcome.restartRequired ? (
-              <p>{t("onboarding.select.restart_required")}</p>
-            ) : null}
+            {outcome.restartRequired ? <p>{t("onboarding.select.restart_required")}</p> : null}
             <button type="button" className="btn go" onClick={onDone}>
               {t("shell.nav.back_to_chat")}
             </button>
           </div>
+        ) : outcome.kind === "needs_ack" ? (
+          <UseAcknowledgement
+            required={outcome.required}
+            busy={false}
+            onUse={() =>
+              select.run(
+                outcome.workspaceId,
+                unionAcknowledgements(outcome.acknowledged, outcome.required),
+              )
+            }
+          />
         ) : (
           <div role="alert">
             <p>{t("onboarding.select.failed_registered")}</p>
-            <p>{errorText(select.outcome.error)}</p>
+            <p>{errorText(outcome.error)}</p>
             <button type="button" className="btn alt" onClick={onGoToWorkspaces}>
               {t("onboarding.select.go_to_workspaces")}
             </button>

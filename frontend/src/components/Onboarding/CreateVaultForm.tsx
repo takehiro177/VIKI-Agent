@@ -253,7 +253,7 @@ export function CreateVaultForm({
               {t("shell.nav.back_to_chat")}
             </button>
           </div>
-        ) : (
+        ) : select.outcome.kind === "failed" ? (
           <div role="alert">
             <p>{t("onboarding.select.failed_registered")}</p>
             <p>{errorText(select.outcome.error)}</p>
@@ -261,7 +261,11 @@ export function CreateVaultForm({
               {t("onboarding.select.go_to_workspaces")}
             </button>
           </div>
-        )}
+        ) : // A freshly created folder is always `ordinary` with nothing pre-existing to
+        // acknowledge, so its own select call does not get the 409 that produces needs_ack
+        // (the backend's own acknowledgement_required). Rendering nothing here is a safe
+        // fallback rather than a checklist this path cannot exercise.
+        null}
       </div>
     );
   }

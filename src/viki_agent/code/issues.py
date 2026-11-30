@@ -32,6 +32,7 @@ from viki_agent.code.code_checkout import checkout
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit
 from viki_agent.code.code_remote import github_repo, select_remote
+from viki_agent.decision_loop.playbook import _HIDDEN, _IGNORABLE
 from viki_agent.storage import SessionStore
 
 GH_TIMEOUT_S = 20.0
@@ -58,8 +59,6 @@ _STATE = re.compile(r"[A-Z_]{1,16}")
 _ISSUE_URL = re.compile(
     r"https://github\.com/([A-Za-z0-9._-]{1,100})/([A-Za-z0-9._-]{1,100})/issues/([1-9][0-9]*)"
 )
-# Text-reordering marks (bidi embeddings, overrides and isolates) go with the control characters.
-_REORDERING = frozenset("‪‫‬‭‮⁦⁧⁨⁩")
 
 
 class _Done(Protocol):
@@ -93,7 +92,8 @@ class IssueDetail:
 
 
 def valid_query(query: object) -> TypeIs[str]:
-    """A search of 1 to `MAX_QUERY_CHARS` characters with no control character."""
+    """A search of 1 to `MAX_QUERY_CHARS` characters with no hidden or default-ignorable
+    character (`_hidden`)."""
     return (
         isinstance(query, str)
         and 0 < len(query) <= MAX_QUERY_CHARS
@@ -106,12 +106,17 @@ def valid_number(number: object) -> TypeIs[int]:
 
 
 def _hidden(char: str) -> bool:
-    return unicodedata.category(char) == "Cc" or char in _REORDERING
+    """Whether `char` is in one of playbook's `_HIDDEN` Unicode categories (control, format,
+    surrogate, line/paragraph separator, private-use or unassigned) or one of its `_IGNORABLE`
+    code point ranges (a default-ignorable character outside those categories)."""
+    return unicodedata.category(char) in _HIDDEN or any(
+        low <= ord(char) <= high for low, high in _IGNORABLE
+    )
 
 
 def _plain(value: object, limit: int, *, lines: bool = False) -> str | None:
-    """`value` without control characters (keeping line breaks and tabs when `lines`), cut to
-    `limit` characters; None when it is not a string."""
+    """`value` with every hidden or default-ignorable character removed (`_hidden`; keeping line
+    breaks and tabs when `lines`), cut to `limit` characters; None when it is not a string."""
     if not isinstance(value, str):
         return None
     if lines:

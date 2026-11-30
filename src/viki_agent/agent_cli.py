@@ -79,6 +79,10 @@ _FIX_BY_CODE = {
     "profile_has_routines": (
         "That profile already runs routines. Ask the owner to create this Bot in Agents."
     ),
+    "bot_profile_not_allowed": (
+        "That profile has MCP servers or a permission mode that skips asking. "
+        "Ask the owner to create this Bot in Agents."
+    ),
     "too_long_to_review": "Too long to review here; change it in Settings.",
     "unknown_workspace": "Pass a code folder's ID from `viki-agent status --json` as --workspace.",
     "gh_missing": "Ask the owner to install the GitHub CLI (gh) and sign in with gh auth login.",

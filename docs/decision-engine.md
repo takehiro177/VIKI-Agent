@@ -681,7 +681,9 @@ none of its own while one is open, so one stays free for yours.
   while proactivity is off or paused or no app window is open, so a change you save while it checks
   holds that start.
 
-**VIKI starts a Bot only through its own tested routine, under Start Bots' work.** Apart from the
+**Under Decision, VIKI starts a Bot only through its own tested routine, under Start Bots' work.
+Outside Decision, the Checker launcher starts the Checker on a card set to review and the card's
+Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)).** Apart from the
 notice of a Bot whose delivery you turned on, it does not message other chats or people or send to
 your phone.
 

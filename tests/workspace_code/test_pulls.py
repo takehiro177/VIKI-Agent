@@ -515,6 +515,25 @@ def test_text_is_bounded_and_loses_control_and_reordering_characters(tmp_path: P
     assert (line.path, line.body, line.author, line.line) == ("src/app.py", "xy", None, 10)
 
 
+def test_a_conversation_comment_loses_the_wider_hidden_character_set_too(tmp_path: Path) -> None:
+    # Same code points as issues.py's own test: zero width space, left-to-right mark, word
+    # joiner, BOM, variation selector-16, a tag character pair, a private-use character and a
+    # line separator. Built from code points, never raw characters or `\u`/`\U` escapes here.
+    hidden = "".join(
+        chr(point)
+        for point in (0x200B, 0x200E, 0x2060, 0xFEFF, 0xFE0F, 0xE0041, 0xE007F, 0xE000, 0x2028)
+    )
+    setup = Setup(tmp_path)
+    setup.answer(
+        _out([_pr(7, headRefOid=setup.head)]),
+        _talk(comments=[_comment(f"before{hidden}\nafter\ttab{hidden}")]),
+        _out([]),
+    )
+    found = setup.pull(comments=True)
+    [comment] = found.comments.comments
+    assert comment.body == "before\nafter\ttab"
+
+
 def test_a_comment_whose_link_is_not_on_its_pull_request_is_dropped(tmp_path: Path) -> None:
     setup = Setup(tmp_path)
     setup.answer(

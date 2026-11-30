@@ -65,11 +65,12 @@ def test_the_inspection_shows_mcp_json_and_requires_claude_config(tmp_path: Path
     assert inspection["markers"]["mcp_json"] is True
     assert inspection["acknowledgements_required"] == ["claude_config_present"]
 
-    # A vault keeps its markers: `.mcp.json` is not one of them and asks for nothing.
+    # A vault lists `.mcp.json` too and asks for the same acknowledgement.
     notes = folder(tmp_path, "notes")
     (notes / ".mcp.json").write_text("{}\n", encoding="utf-8")
     vault = open_vault(client, notes, OTHER_COMMAND).json()["inspection"]
-    assert "mcp_json" not in vault["markers"] and vault["acknowledgements_required"] == []
+    assert vault["markers"]["mcp_json"] is True
+    assert vault["acknowledgements_required"] == ["claude_config_present"]
 
 
 def test_the_listing_and_the_single_get_include_the_code_row(tmp_path: Path) -> None:
