@@ -26,6 +26,7 @@ export const catalog = defineCatalog({
     "worktrees.action.archive": "Will be archived, then removed",
     "worktrees.action.keep": "Stays",
     "worktrees.reason.unknown": "VIKI couldn't read its state.",
+    "worktrees.reason.pinned": "Pinned to keep",
     "worktrees.reason.untrusted": "Its folder isn't trusted now.",
     "worktrees.reason.live": "A session, check or preview is using it.",
     "worktrees.reason.locked": "Git has it locked.",

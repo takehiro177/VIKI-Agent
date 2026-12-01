@@ -503,6 +503,7 @@ def test_version_one_migrates_once_and_preserves_a_valid_metadata_backup(tmp_pat
         "v42",
         "v43",
         "v44",
+        "v45",
         "v5",
         "v6",
         "v7",
@@ -645,6 +646,7 @@ def test_failed_private_leaf_creation_never_publishes_a_database(
 
 def _drop_schema_five(connection: sqlite3.Connection) -> None:
     """Undo every post-v3 object so a current store can pose as a released older one."""
+    _downgrade_work_home(connection)
     for table in (
         *storage.CARD_RUN_SCHEMAS,
         *storage.LEARNING_TABLES,
@@ -947,9 +949,11 @@ _SCHEMA_SIX_NAMES = [
     "workspaces",
     "workspaces_active",
 ]
+# The tables step 46 drops: a store from 6 (or 18) through 45 has them, a current one does not.
+_DROPPED_AT_46 = ("queued_turns", "turn_queues", *storage.TASK_SCHEMAS)
 _CURRENT_SCHEMA_NAMES = sorted(
     [
-        *_SCHEMA_SIX_NAMES,
+        *(name for name in _SCHEMA_SIX_NAMES if name not in _DROPPED_AT_46),
         *storage.PROFILE_SCHEMAS,
         *storage.ROUTINE_SCHEMAS,
         *storage.BOOKMARK_SCHEMAS,
@@ -957,9 +961,9 @@ _CURRENT_SCHEMA_NAMES = sorted(
         *storage.OPERATION_SCHEMAS,
         *storage.MEMORY_SCHEMAS,
         *storage.ROOT_SCHEMAS,
+        *storage.PROJECT_SCHEMAS,
         *storage.CHECK_SCHEMAS,
         *storage.SKILL_SCHEMAS,
-        *storage.TASK_SCHEMAS,
         *storage.DECISION_LOOP_SCHEMAS,
         "task_attempts_active",
         *storage.BOT_MEMORY_SCHEMAS,
@@ -1191,9 +1195,11 @@ def test_fresh_schema_7_ddl_is_frozen(tmp_path: Path) -> None:
     row is hashed in the pre-13 text a schema-7 to 12 store validates against, which pins that
     text to the bytes step 7 shipped. Step 14 widened the kind CHECK of workspaces, so its row is
     likewise hashed in the pre-14 text. Step 21 added label columns, so the metadata row is
-    hashed in its retained schema-20 text."""
+    hashed in its retained schema-20 text. Step 46 dropped turn_queues, so a fresh store is put
+    back on its v45 shape first, which recreates that table with its shipped text."""
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
+        _downgrade_work_home(connection)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema WHERE tbl_name NOT IN "
             f"({_ROUTINE_TABLES},{_BOOKMARK_TABLES},{_DECISION_TABLES},{_OPERATION_TABLES},"
@@ -1267,7 +1273,8 @@ def test_schema_ten_widens_only_the_format_check() -> None:
 def test_fresh_schema_10_format_ddl_is_frozen(tmp_path: Path) -> None:
     """Step 10's three widened tables never change once shipped: a schema-10 store in the wild
     means exactly these objects. The name list is the one _validate compares, still in name
-    order; the version literal moved to the schema-11 pin below."""
+    order; the version literal moved to the schema-11 pin below. Step 46 dropped queued_turns,
+    so its text is read off a store put back on its v45 shape."""
     assert sorted(_CURRENT_SCHEMA_NAMES) == _CURRENT_SCHEMA_NAMES
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
@@ -1278,6 +1285,7 @@ def test_fresh_schema_10_format_ddl_is_frozen(tmp_path: Path) -> None:
                 "SELECT name FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name"
             )
         ] == _CURRENT_SCHEMA_NAMES
+        _downgrade_work_home(connection)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema "
             f"WHERE tbl_name IN ({_FORMAT_TABLES}) ORDER BY type,name"
@@ -1293,9 +1301,11 @@ def test_fresh_schema_10_format_ddl_is_frozen(tmp_path: Path) -> None:
 
 def test_schema_ten_takes_format_three_and_refuses_format_four(tmp_path: Path) -> None:
     """The widened CHECK is what lets a turn carrying excerpt parts persist. Format 4 has no
-    meaning, so each table refuses it, and queued_turns still refuses the legacy format 1."""
+    meaning, so each table refuses it, and queued_turns still refuses the legacy format 1. Step 46
+    dropped queued_turns, so the store is put back on its v45 shape first."""
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
+        _downgrade_work_home(connection)
         for table, row, at, refused in (
             ("drafts", (_SCOPE, SID, 1, b"x", 3, 1, _STAMP), 4, (0, 4)),
             (
@@ -1323,7 +1333,7 @@ def test_validate_expects_the_bookmark_table_where_its_name_sorts(tmp_path: Path
     assert sorted(_CURRENT_SCHEMA_NAMES) == _CURRENT_SCHEMA_NAMES
     at = _CURRENT_SCHEMA_NAMES.index("vault_bookmarks")
     assert _CURRENT_SCHEMA_NAMES[at - 1 : at + 2] == [
-        "turn_queues",
+        "task_attempts_active",
         "vault_bookmarks",
         "vault_operations",
     ]
@@ -1395,7 +1405,7 @@ def test_validate_expects_the_decision_tables_where_their_names_sort(tmp_path: P
     assert sorted(_CURRENT_SCHEMA_NAMES) == _CURRENT_SCHEMA_NAMES
     retro = _CURRENT_SCHEMA_NAMES.index("retro_decisions")
     assert _CURRENT_SCHEMA_NAMES[retro - 1 : retro + 2] == [
-        "queued_turns",
+        "provider_catalogs",
         "retro_decisions",
         "routine_commands",
     ]
@@ -1635,7 +1645,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
     store in the wild means exactly these objects and their autoindexes, so a later change takes
     its own schema step. The version literal is pinned here, so the refusals elsewhere really
     describe a store one version newer than this build's."""
-    assert SCHEMA_VERSION == 45
+    assert SCHEMA_VERSION == 46
     # What the rebuild changes is read off the shipped text rather than retyped: one CHECK each.
     for current, before, widened, narrow in (
         (
@@ -1655,7 +1665,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
         assert current.replace(widened, narrow) == before
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (45,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema "
             f"WHERE tbl_name IN ({_SCHEMA_THIRTEEN_TABLES}) ORDER BY type,name"
@@ -1949,15 +1959,17 @@ def test_migration_chain_from_3_to_current_keeps_every_backup(tmp_path: Path) ->
             "workspaces",
             "settings",
             "setting_commands",
-            # The six tables the 5->6 step creates.
+            # Four of the six tables the 5->6 step creates; step 46 drops the other two.
             "assets",
             "asset_refs",
             "conversation_archives",
-            "queued_turns",
-            "turn_queues",
             "session_metadata",
         ):
             assert connection.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+        for table in _DROPPED_AT_46:
+            assert not connection.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name=?", (table,)
+            ).fetchone()
 
 
 def _build_schema_five(path: Path, objects: tuple[str, ...]) -> None:
@@ -2105,35 +2117,42 @@ def test_schema_six_migration_failure_rolls_back_and_keeps_its_backup(
 
 
 _PROFILE = "00000000-0000-4000-8000-000000000011"
-_SCHEMA_SEVEN_TABLES = [
-    name
-    for name in _CURRENT_SCHEMA_NAMES
-    if name not in {"workspaces_active", "task_attempts_active"}
-    and name not in storage.ROUTINE_SCHEMAS
-    and name not in storage.BOOKMARK_SCHEMAS
-    and name not in storage.DECISION_SCHEMAS
-    and name not in storage.OPERATION_SCHEMAS
-    and name not in storage.MEMORY_SCHEMAS
-    and name not in storage.ROOT_SCHEMAS
-    and name not in storage.CHECK_SCHEMAS
-    and name not in storage.SKILL_SCHEMAS
-    and name not in storage.TASK_SCHEMAS
-    and name not in storage.DECISION_LOOP_SCHEMAS
-    and name not in storage.BOT_MEMORY_SCHEMAS
-    and name not in storage.BOT_THREAD_SCHEMAS
-    and name not in storage.BOT_CODE_SCHEMAS
-    and name not in storage.BOT_CODE_INDEXES
-    and name not in storage.INBOX_SUGGESTION_SCHEMAS
-    and name not in storage.BOT_LEARNING_SCHEMAS
-    and name not in storage.BOT_LEARNING_INDEXES
-    and name not in storage.CARD_RUN_SCHEMAS
-    and name not in storage.CARD_RUN_INDEXES
-    and name not in storage.BOT_USAGE_SCHEMAS
-    and name not in storage.BOT_USAGE_INDEXES
-    and name not in storage.BOT_SCHEMAS
-    and name not in storage.MESSAGING_SCHEMAS
-    and name not in storage.DECISION_PROPOSAL_SCHEMAS
-]
+# The schema-7 tables: the current ones less every later step's, plus the two step 46 dropped.
+_SCHEMA_SEVEN_TABLES = sorted(
+    [
+        "queued_turns",
+        "turn_queues",
+        *(
+            name
+            for name in _CURRENT_SCHEMA_NAMES
+            if name not in storage.PROJECT_SCHEMAS
+            and name not in {"workspaces_active", "task_attempts_active"}
+            and name not in storage.ROUTINE_SCHEMAS
+            and name not in storage.BOOKMARK_SCHEMAS
+            and name not in storage.DECISION_SCHEMAS
+            and name not in storage.OPERATION_SCHEMAS
+            and name not in storage.MEMORY_SCHEMAS
+            and name not in storage.ROOT_SCHEMAS
+            and name not in storage.CHECK_SCHEMAS
+            and name not in storage.SKILL_SCHEMAS
+            and name not in storage.DECISION_LOOP_SCHEMAS
+            and name not in storage.BOT_MEMORY_SCHEMAS
+            and name not in storage.BOT_THREAD_SCHEMAS
+            and name not in storage.BOT_CODE_SCHEMAS
+            and name not in storage.BOT_CODE_INDEXES
+            and name not in storage.INBOX_SUGGESTION_SCHEMAS
+            and name not in storage.BOT_LEARNING_SCHEMAS
+            and name not in storage.BOT_LEARNING_INDEXES
+            and name not in storage.CARD_RUN_SCHEMAS
+            and name not in storage.CARD_RUN_INDEXES
+            and name not in storage.BOT_USAGE_SCHEMAS
+            and name not in storage.BOT_USAGE_INDEXES
+            and name not in storage.BOT_SCHEMAS
+            and name not in storage.MESSAGING_SCHEMAS
+            and name not in storage.DECISION_PROPOSAL_SCHEMAS
+        ),
+    ]
+)
 
 
 _PRE_TEN_FORMAT_TABLES = (
@@ -2200,8 +2219,55 @@ def _downgrade_format_checks(connection: sqlite3.Connection) -> None:
         connection.execute(f"DROP TABLE {table}_wide")
 
 
+_V45_WORKTREE_COLUMNS = "worktree_id,workspace_id,path,branch,base_oid,state,created_at,updated_at"
+
+
+def _downgrade_work_home(connection: sqlite3.Connection) -> None:
+    """Undo step 46 so a fixture lowered from the current store validates at 45: put worktrees
+    back to its step-15 DDL with every row's v45 columns, recreate the three tables the step
+    dropped, empty, and drop projects. A store already lowered is left as it is. The old table
+    is renamed aside under legacy_alter_table, as the step does, so bot_code_copies' foreign
+    key keeps naming worktrees."""
+    if not connection.execute("SELECT 1 FROM sqlite_schema WHERE name='projects'").fetchone():
+        return
+    connection.execute("PRAGMA legacy_alter_table=ON")
+    try:
+        connection.execute("ALTER TABLE worktrees RENAME TO worktrees_v46")
+        connection.execute(storage.ROOT_SCHEMAS["worktrees"])
+        connection.execute(
+            f"INSERT INTO worktrees ({_V45_WORKTREE_COLUMNS}) "
+            f"SELECT {_V45_WORKTREE_COLUMNS} FROM worktrees_v46"
+        )
+        connection.execute("DROP TABLE worktrees_v46")
+    finally:
+        connection.execute("PRAGMA legacy_alter_table=OFF")
+    connection.execute(storage._QUEUED_TURN_SCHEMA_V10)
+    connection.execute(storage._TURN_QUEUE_SCHEMA)
+    for sql in storage.TASK_SCHEMAS.values():
+        connection.execute(sql)
+    for table in storage.PROJECT_SCHEMAS:
+        connection.execute(f"DROP TABLE {table}")
+
+
+def _after_step_46(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
+    """The rows step 46 leaves from `before`, a v45 store's rows read table by table with
+    `SELECT * ... ORDER BY 1`: the three dropped tables go, projects comes empty, and each
+    worktree row gains its name (its id), origin (`bot` for a Bot copy, else `ui`), no owner, an
+    empty purpose and no pin, in the V46 column order."""
+    copies = {row[0] for row in before.get("bot_code_copies", [])}
+    after = {name: rows for name, rows in before.items() if name not in _DROPPED_AT_46}
+    if "worktrees" in before:
+        after["worktrees"] = [
+            (*row[:2], row[0], *row[2:6], "bot" if row[0] in copies else "ui", None, "", 0)
+            + tuple(row[6:])
+            for row in before["worktrees"]
+        ]
+    return {**after, "projects": []}
+
+
 def _downgrade_bot_code(connection: sqlite3.Connection) -> None:
     """Restore the shipped v39 binding DDL before lowering a current fixture's version."""
+    _downgrade_work_home(connection)
     for table in storage.CARD_RUN_SCHEMAS:
         connection.execute(f"DROP TABLE IF EXISTS {table}")
     for table in storage.LEARNING_TABLES:
@@ -2394,6 +2460,7 @@ def _version_seven(tmp_path: Path) -> Path:
     }
     assert sorted([*rows, "session_profile_bindings"]) == _SCHEMA_SEVEN_TABLES
     with contextlib.closing(sqlite3.connect(database)) as connection:
+        _downgrade_work_home(connection)
         for table, row in rows.items():
             columns = (
                 "(scope,session_id,revision,title,pinned,archived)"
@@ -2419,11 +2486,19 @@ def _version_seven(tmp_path: Path) -> Path:
 
 
 def _schema_seven_counts(database: Path) -> dict[str, int]:
+    """Each schema-7 table's row count; a current store has none of the tables step 46 drops."""
     with contextlib.closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as source:
+        current = source.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
         return {
             table: source.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
             for table in _SCHEMA_SEVEN_TABLES
+            if not (current and table in _DROPPED_AT_46)
         }
+
+
+def _current_counts(counts: dict[str, int]) -> dict[str, int]:
+    """The counts of an older store's tables that a current store still has."""
+    return {table: count for table, count in counts.items() if table not in _DROPPED_AT_46}
 
 
 def test_schema_seven_migrates_to_eight_with_a_valid_backup(tmp_path: Path) -> None:
@@ -2458,7 +2533,10 @@ def test_schema_seven_migrates_to_eight_with_a_valid_backup(tmp_path: Path) -> N
             connection.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
             for table in storage.ROUTINE_SCHEMAS
         )
-    assert _schema_seven_counts(database) == before
+    assert _schema_seven_counts(database) == _current_counts(before)
+    # Every row reached 45, the queued turn included; only step 46 dropped its table.
+    (last,) = tmp_path.glob("app.sqlite3.v45-backup-*.sqlite3")
+    assert _schema_seven_counts(last) == before
 
 
 @pytest.mark.parametrize(
@@ -2502,13 +2580,14 @@ def test_schema_seven_migration_failure_rolls_back_and_keeps_its_backup(
     assert state.prefs(SID).model == "preserved-v7-model"
     with contextlib.closing(sqlite3.connect(database)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
-    assert _schema_seven_counts(database) == counts
+    assert _schema_seven_counts(database) == _current_counts(counts)
 
 
 def _version_eight(tmp_path: Path) -> Path:
     """A schema-8 store, as the last schema-8 build left it, with no bookmark table."""
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
+        _downgrade_work_home(connection)
         connection.execute(
             "INSERT INTO sessions VALUES (?,'plan','high','preserved-v8-model','app')", (SID,)
         )
@@ -2608,6 +2687,7 @@ def _version_nine(tmp_path: Path) -> Path:
         _NINE_BODIES[table] for table in ("drafts", "commands", "queued_turns")
     )
     with contextlib.closing(sqlite3.connect(database)) as connection:
+        _downgrade_work_home(connection)
         connection.execute(
             "INSERT INTO sessions VALUES (?,'plan','high','preserved-v9-model','app')", (SID,)
         )
@@ -2634,13 +2714,16 @@ def _version_nine(tmp_path: Path) -> Path:
 
 
 def _format_rows(connection: sqlite3.Connection) -> dict[str, list[tuple[Any, ...]]]:
+    """Each format table's rows; a current store has no queued_turns (step 46 dropped it)."""
     return {
         table: connection.execute(f"SELECT body,format,text_bytes FROM {table}").fetchall()
         for table in ("drafts", "commands", "queued_turns")
+        if connection.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (table,)).fetchone()
     }
 
 
 _NINE_ROWS = {table: [(body, 2, len(body))] for table, body in _NINE_BODIES.items()}
+_NINE_ROWS_NOW = {table: rows for table, rows in _NINE_ROWS.items() if table not in _DROPPED_AT_46}
 
 
 def test_schema_nine_migrates_to_ten_with_a_valid_backup(tmp_path: Path) -> None:
@@ -2659,13 +2742,15 @@ def test_schema_nine_migrates_to_ten_with_a_valid_backup(tmp_path: Path) -> None
                 f"SELECT sql FROM sqlite_schema WHERE name IN ({_FORMAT_TABLES}) ORDER BY name"
             )
         ] == [storage._COMMAND_SCHEMA_V6, storage._DRAFT_SCHEMA_V6, storage._QUEUED_TURN_SCHEMA]
-    with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
-        # Every column, the encrypted body included, comes across unchanged under the new CHECK.
-        assert _format_rows(connection) == _NINE_ROWS
+    # The store as step 10 left it: every column of all three tables, the encrypted body
+    # included, came across unchanged under the new CHECK.
+    (tenth,) = tmp_path.glob("app.sqlite3.v10-backup-*.sqlite3")
+    with contextlib.closing(sqlite3.connect(f"{tenth.as_uri()}?mode=ro", uri=True)) as saved:
+        assert saved.execute("PRAGMA user_version").fetchone() == (10,)
+        assert _format_rows(saved) == _NINE_ROWS
         assert [
             row[0]
-            for row in connection.execute(
+            for row in saved.execute(
                 f"SELECT sql FROM sqlite_schema WHERE name IN ({_FORMAT_TABLES}) ORDER BY name"
             )
         ] == [
@@ -2673,6 +2758,16 @@ def test_schema_nine_migrates_to_ten_with_a_valid_backup(tmp_path: Path) -> None
             storage._DRAFT_SCHEMA_V10,
             storage._QUEUED_TURN_SCHEMA_V10,
         ]
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
+        # Step 46 dropped queued_turns; the other two keep every column.
+        assert _format_rows(connection) == _NINE_ROWS_NOW
+        assert [
+            row[0]
+            for row in connection.execute(
+                f"SELECT sql FROM sqlite_schema WHERE name IN ({_FORMAT_TABLES}) ORDER BY name"
+            )
+        ] == [storage._COMMAND_SCHEMA_V10, storage._DRAFT_SCHEMA_V10]
         assert [
             row[0]
             for row in connection.execute(
@@ -2717,7 +2812,7 @@ def test_schema_nine_migration_failure_rolls_back_and_keeps_its_backup(
     assert state.prefs(SID).model == "preserved-v9-model"
     with contextlib.closing(sqlite3.connect(database)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
-        assert _format_rows(connection) == _NINE_ROWS
+        assert _format_rows(connection) == _NINE_ROWS_NOW
 
 
 def test_schema_ten_compares_the_queued_turn_count_it_copied(

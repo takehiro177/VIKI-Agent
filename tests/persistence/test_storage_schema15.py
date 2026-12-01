@@ -45,10 +45,15 @@ def _worktree(worktree_id: str, **overrides: Any) -> tuple[Any, ...]:
     row = {
         "worktree_id": worktree_id,
         "workspace_id": SID,
+        "name": worktree_id,
         "path": "<repo>/.worktrees/one",
         "branch": "viki/one",
         "base_oid": _OID,
         "state": "ready",
+        "origin": "ui",
+        "owner_session": None,
+        "purpose": "",
+        "pinned": 0,
         "created_at": _STAMP,
         "updated_at": _STAMP,
     }
@@ -75,11 +80,11 @@ def _version_fourteen(tmp_path: Path) -> Path:
 
 
 def test_fresh_store_is_v15_with_both_tables(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 45
+    assert storage.SCHEMA_VERSION == 46
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (45,)
-        assert _ddl(connection) == storage.ROOT_SCHEMAS_V20
+        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
+        assert _ddl(connection) == storage.ROOT_SCHEMAS_V46
 
 
 def test_v14_store_upgrades_to_v15_with_rows_intact(tmp_path: Path) -> None:
@@ -101,8 +106,8 @@ def test_v14_store_upgrades_to_v15_with_rows_intact(tmp_path: Path) -> None:
         assert _ddl(saved) == {}
         state._store._validate(saved, (14,))  # the store's own check, at the version it names
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (45,)
-        assert _ddl(connection) == storage.ROOT_SCHEMAS_V20
+        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
+        assert _ddl(connection) == storage.ROOT_SCHEMAS_V46
         assert _rows(connection) == {**rows, "session_roots": [], "worktrees": []}
 
 
@@ -134,7 +139,7 @@ def test_inserts_outside_the_checks_are_refused(
 
 def test_a_second_worktree_with_the_same_path_is_refused(tmp_path: Path) -> None:
     database = AppState(tmp_path / "state.json", Prefs()).database_path
-    insert = f"INSERT INTO worktrees VALUES ({','.join('?' * 8)})"
+    insert = f"INSERT INTO worktrees VALUES ({','.join('?' * 13)})"
     with contextlib.closing(sqlite3.connect(database)) as connection:
         connection.execute(insert, _worktree(_WORKTREE))
         with pytest.raises(sqlite3.IntegrityError):

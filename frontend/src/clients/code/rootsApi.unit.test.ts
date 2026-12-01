@@ -229,6 +229,11 @@ test("cleanup accepts the bot_chat reason", async () => {
   expect(await createRootsApi("t", reply({ decisions: [kept] })).cleanup(W)).toEqual([kept]);
 });
 
+test("cleanup accepts the pinned reason", async () => {
+  const kept = decision({ action: "keep", reason: "pinned" });
+  expect(await createRootsApi("t", reply({ decisions: [kept] })).cleanup(W)).toEqual([kept]);
+});
+
 test("a 64-hex oid is accepted", async () => {
   const rows = [tree({ base_oid: "b".repeat(64) })];
   expect(

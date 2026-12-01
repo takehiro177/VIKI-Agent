@@ -10,7 +10,12 @@ from typing import Any
 
 import pytest
 
-from tests.persistence.test_storage import _STAMP, _downgrade_bot_code, _workspace
+from tests.persistence.test_storage import (
+    _STAMP,
+    _after_step_46,
+    _downgrade_bot_code,
+    _workspace,
+)
 from viki_agent import storage
 from viki_agent.profiles.profile_launch import MAX_BINDINGS
 from viki_agent.state import AppState, Prefs
@@ -171,7 +176,7 @@ def _schema(connection: sqlite3.Connection) -> list[Any]:
 
 
 def test_fresh_and_migrated_v40_have_identical_sql_and_keep_old_rows(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 45
+    assert storage.SCHEMA_VERSION == 46
     assert MAX_BINDINGS == 4096
     path = version_39(tmp_path)
     with contextlib.closing(sqlite3.connect(path)) as connection:
@@ -180,9 +185,9 @@ def test_fresh_and_migrated_v40_have_identical_sql_and_keep_old_rows(tmp_path: P
     state = AppState(tmp_path / "state.json", Prefs())
     fresh = AppState(tmp_path / "fresh" / "state.json", Prefs())
     with state.store._connection() as connection, fresh.store._connection() as created:
-        assert connection.execute("PRAGMA user_version").fetchone() == (45,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
         assert _schema(connection) == _schema(created)
-        assert _legacy_rows(connection) == before
+        assert _legacy_rows(connection) == _after_step_46(before)
         assert (
             dict(
                 connection.execute(
@@ -234,7 +239,7 @@ def test_cap_sized_legacy_binding_set_stays_bounded_and_unknown(tmp_path: Path) 
         before = _legacy_rows(connection)
     store = AppState(tmp_path / "state.json", Prefs()).store
     with store._connection() as connection:
-        assert _legacy_rows(connection) == before
+        assert _legacy_rows(connection) == _after_step_46(before)
         assert connection.execute(
             "SELECT count(*),count(DISTINCT session_id) FROM session_profile_bindings "
             "WHERE launch_origin='unknown'"
@@ -418,14 +423,19 @@ def test_foreign_keys_and_released_copy_survive_bot_deletion(tmp_path: Path) -> 
         with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
             _insert(connection, "bot_code_copies", _copy(state="released"))
         connection.execute(
-            "INSERT INTO worktrees VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO worktrees VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 _id(1),
                 _id(900),
+                _id(1),
                 "<repo>/.worktrees/copy",
                 "viki/copy",
                 "a" * 40,
                 "ready",
+                "bot",
+                None,
+                "",
+                0,
                 _STAMP,
                 _STAMP,
             ),
@@ -557,7 +567,7 @@ def test_v39_reader_refuses40_then_restores_matching_backup_and_reupgrades(
         ]
     reopened = AppState(tmp_path / "state.json", Prefs())
     with reopened.store._connection() as connection:
-        assert _legacy_rows(connection) == before
+        assert _legacy_rows(connection) == _after_step_46(before)
         assert connection.execute("SELECT * FROM bot_code_copies").fetchall() == []
         assert connection.execute("SELECT * FROM bot_code_baselines").fetchall() == []
         assert connection.execute(

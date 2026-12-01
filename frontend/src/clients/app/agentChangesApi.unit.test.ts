@@ -63,6 +63,35 @@ test("an unrecognized or malformed kind is dropped, not fatal to the rest of the
   expect(result.changes.map((change: AgentChange) => change.change_id)).toEqual(["c1", "c2"]);
 });
 
+const WORKTREE = {
+  change_id: "c7",
+  session_id: "s4",
+  kind: "worktree_done",
+  summary: {
+    worktree_id: "w1",
+    name: "fix-login",
+    project: "app",
+    branch: "viki/fix-login",
+    path: "C:/work/app/fix-login",
+  },
+  expires_in_s: 600,
+};
+
+test("a worktree_done parses with its five strings; a missing or non-string one drops it", async () => {
+  const noPath = { summary: { ...WORKTREE.summary, path: undefined } };
+  const numeric = { summary: { ...WORKTREE.summary, branch: 3 } };
+  const fetchImpl = reply({
+    seq: 1,
+    changes: [
+      WORKTREE,
+      { ...WORKTREE, change_id: "c8", ...noPath },
+      { ...WORKTREE, change_id: "c9", ...numeric },
+    ],
+  });
+  const result = await createAgentChangesApi("tok", fetchImpl).list();
+  expect(result.changes).toEqual([WORKTREE]);
+});
+
 test("a reset carries no `to`, only reset: true, and still parses", async () => {
   const reset = {
     ...SETTING,

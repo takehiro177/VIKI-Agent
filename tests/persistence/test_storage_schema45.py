@@ -11,7 +11,14 @@ from typing import Any
 
 import pytest
 
-from tests.persistence.test_storage import _STAMP, OTHER, SID, _workspace
+from tests.persistence.test_storage import (
+    _STAMP,
+    OTHER,
+    SID,
+    _after_step_46,
+    _downgrade_work_home,
+    _workspace,
+)
 from viki_agent import storage
 from viki_agent.state import AppState, Prefs
 
@@ -65,6 +72,7 @@ def _v44_store(tmp_path: Path, *, populated: bool = False) -> Path:
     if populated:
         state.remember(SID, mode="plan", effort="high", model=None)
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
+        _downgrade_work_home(connection)
         connection.execute("DROP TABLE card_runs")
         connection.execute("PRAGMA user_version=44")
         connection.commit()
@@ -72,11 +80,11 @@ def _v44_store(tmp_path: Path, *, populated: bool = False) -> Path:
 
 
 def test_fresh_store_has_the_card_run_table(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == storage.BOT_CARD_RUN_SCHEMA_STEP == 45
+    assert storage.SCHEMA_VERSION == 46 and storage.BOT_CARD_RUN_SCHEMA_STEP == 45
     assert storage.WORKTREE_ROOTS_SCHEMA_STEP == 44
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (45,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
         assert (
             dict(
                 connection.execute(
@@ -107,7 +115,7 @@ def test_v44_store_upgrades_with_backup(tmp_path: Path) -> None:
 
     store = AppState(tmp_path / "state.json", Prefs()).store
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (45,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
         assert (
             dict(
                 connection.execute(
@@ -116,7 +124,7 @@ def test_v44_store_upgrades_with_backup(tmp_path: Path) -> None:
             )
             == storage.CARD_RUN_SCHEMAS
         )
-        assert _every_row(connection) == {**before, "card_runs": []}
+        assert _every_row(connection) == {**_after_step_46(before), "card_runs": []}
     (backup,) = tmp_path.glob("app.sqlite3.v44-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         store._validate(saved, (44,))  # the store's own check, at the version it names

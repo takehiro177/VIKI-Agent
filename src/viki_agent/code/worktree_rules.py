@@ -20,9 +20,10 @@ MAX_UNTRACKED_TOTAL = 200 * 1024 * 1024
 MAX_WALK_ENTRIES = 1_000_000
 WALK_TIMEOUT_S = 30
 
-# The 18 outcomes `decide` can return, plus the four the act phase (sweep) alone can report.
+# The 19 outcomes `decide` can return, plus the four the act phase (sweep) alone can report.
 REASONS = (
     "unknown",
+    "pinned",
     "untrusted",
     "live",
     "bot_chat",
@@ -112,12 +113,19 @@ def decide(
     facts: Facts | None,
     now: datetime,
     copy: Literal["bound", "released"] | None = None,
+    pinned: bool = False,
+    finishing: bool = False,
 ) -> Decision:
     """The cleanup verdict for one row, by Plan §4's decision order: the first matching check
-    wins. `copy` is the row's Bot-copy binding: a `bound` copy is kept for its chat even when
-    nothing runs in it; a `released` one skips only the idle window (`recent`)."""
+    wins. `in_area` says the row is one the app manages (its own area, or a work-home tree it
+    made); any other row is `unknown`. A `pinned` row is kept right after that. `copy` is the
+    row's Bot-copy binding: a `bound` copy is kept for its chat even when nothing runs in it;
+    a `released` one skips only the idle window (`recent`), and so does a `finishing` row, one
+    its owner is done with."""
     if not in_area:
         return _keep(worktree_id, "unknown")
+    if pinned:
+        return _keep(worktree_id, "pinned")
     if not trusted:
         return _keep(worktree_id, "untrusted")
     if live:
@@ -137,7 +145,7 @@ def decide(
     eligible_at = _stamp(eligible)
     size = facts.bytes
 
-    if eligible > now and copy != "released":
+    if eligible > now and copy != "released" and not finishing:
         return _keep(worktree_id, "recent", idle_since, eligible_at, size)
     if facts.submodule:
         return _keep(worktree_id, "submodule", idle_since, eligible_at, size)

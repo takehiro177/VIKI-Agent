@@ -970,6 +970,11 @@ class WorkspaceService:
         # without keeping a SQLite transaction open. Both acquire it in their worker thread.
         self.registration_lock = threading.RLock()
 
+    @property
+    def home(self) -> Path:
+        """The injected user home the deny set and the default work home are derived from."""
+        return self._home
+
     def _update_workspace(
         self,
         workspace_id: str,

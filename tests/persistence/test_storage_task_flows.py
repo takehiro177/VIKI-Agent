@@ -14,6 +14,7 @@ from tests.persistence.test_storage import (
     _STAMP,
     OTHER,
     SID,
+    _after_step_46,
     _downgrade_task_flows,
     _workspace,
 )
@@ -94,8 +95,22 @@ def _version_older(tmp_path: Path) -> Path:
             (SID, OTHER, _WORKTREE, "<repo>/.worktrees/one", _STAMP),
         )
         connection.execute(
-            "INSERT INTO worktrees VALUES (?,?,?,?,?,?,?,?)",
-            (_WORKTREE, OTHER, "<repo>/.worktrees/one", "viki/one", _OID, "ready", _STAMP, _STAMP),
+            "INSERT INTO worktrees VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                _WORKTREE,
+                OTHER,
+                _WORKTREE,
+                "<repo>/.worktrees/one",
+                "viki/one",
+                _OID,
+                "ready",
+                "ui",
+                None,
+                "",
+                0,
+                _STAMP,
+                _STAMP,
+            ),
         )
         connection.execute(
             "INSERT INTO code_checks VALUES (?,?,?,?,?)", (_CHECK, OTHER, b"sealed", 600, _STAMP)
@@ -111,11 +126,11 @@ def _version_older(tmp_path: Path) -> Path:
 
 
 def test_fresh_store_has_the_task_flows_table(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 45
+    assert storage.SCHEMA_VERSION == 46
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (storage.SCHEMA_VERSION,)
-        assert _ddl(connection) == storage.TASK_SCHEMAS
+        assert _ddl(connection) == {}
 
 
 def test_a_store_one_version_older_upgrades_with_rows_intact(tmp_path: Path) -> None:
@@ -135,8 +150,8 @@ def test_a_store_one_version_older_upgrades_with_rows_intact(tmp_path: Path) -> 
         state._store._validate(saved, (_OLDER,))  # the store's own check, at the version it names
     with contextlib.closing(sqlite3.connect(database)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (storage.SCHEMA_VERSION,)
-        assert _ddl(connection) == storage.TASK_SCHEMAS
-        assert _rows(connection, (*_KEPT, *storage.TASK_SCHEMAS)) == {**rows, "task_flows": []}
+        assert _ddl(connection) == {}
+        assert _rows(connection, (*_KEPT, "projects")) == _after_step_46(rows)
 
 
 def test_a_newer_store_is_refused_unchanged(tmp_path: Path) -> None:
@@ -166,6 +181,9 @@ def test_inserts_outside_the_checks_are_refused(
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     insert = f"INSERT INTO task_flows VALUES ({','.join('?' * len(row))})"
     with contextlib.closing(sqlite3.connect(database)) as connection:
+        connection.execute(
+            storage.TASK_SCHEMAS["task_flows"]
+        )  # step 46 dropped it; the checks stay pinned
         with pytest.raises(sqlite3.IntegrityError):
             connection.execute(insert, row)
         assert connection.execute("SELECT count(*) FROM task_flows").fetchone() == (0,)

@@ -45,7 +45,9 @@ from viki_agent.automation.tasks import Attempt, TaskRunner
 from viki_agent.code import issues_api, pulls_api
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.issues import Issue, IssueDetail, IssueReader
+from viki_agent.code.projects import ProjectService
 from viki_agent.code.pulls import Check, Comments, LineComment, Pull, PullReader, PullStatus
+from viki_agent.code.worktrees import WorktreeService
 from viki_agent.domain import SettingsDocument
 from viki_agent.messaging.bots import BotService
 from viki_agent.profiles.service import ProfileService
@@ -129,6 +131,8 @@ class Rig:
         dictation: bool = True,
         issues: object | None = None,
         pulls: object | None = None,
+        projects: object | None = None,
+        worktrees: object | None = None,
     ) -> None:
         self.state = AppState(tmp_path / "data" / "state.json", Prefs())
         store = self.state.store
@@ -198,6 +202,8 @@ class Rig:
             dictation=cast(DictationSetup, self.dictation) if self.dictation is not None else None,
             issues=lambda: cast(IssueReader | None, issues),
             pulls=lambda: cast(PullReader | None, pulls),
+            projects=lambda: cast(ProjectService | None, projects),
+            worktrees=lambda: cast(WorktreeService | None, worktrees),
         )
         routes += self.changes.routes(
             authorized=lambda request: (
@@ -272,8 +278,17 @@ def test_ops_and_their_levels_are_the_pinned_table() -> None:
         ("GET", "issues/{workspace_id}/{number}"): "read",
         ("GET", "pull/{workspace_id}"): "read",
         ("GET", "pull/{workspace_id}/comments"): "read",
+        ("GET", "projects"): "read",
+        ("GET", "projects/{project}"): "read",
+        ("GET", "worktrees"): "read",
+        ("POST", "worktrees"): "change",
+        ("POST", "worktrees/{id}/set"): "change",
+        ("POST", "worktrees/{id}/done"): "change",
+        ("POST", "worktrees/{id}/restore"): "change",
     }
     assert set(COVERS) == set(OPS)
+    # The window has no route for a purpose or a pin; every other change names the route it does.
+    assert [key for key, pairs in COVERS.items() if not pairs] == [("POST", "worktrees/{id}/set")]
     # The Apply card's list, D-1's additions, then every other `decision.*` key.
     assert {
         "chat.default_mode",
@@ -686,6 +701,11 @@ def test_status_names_the_chat_and_what_its_commands_can_target(rig: Rig) -> Non
     assert response.json() == {
         "chat": {"session_id": SESSION},
         "app": {"version": VERSION},
+        "code_work": (
+            "Code changes go in a worktree: run viki-agent worktree new --project <project> "
+            "--name <name>, then work in the folder it prints. viki-agent project list names "
+            "the projects."
+        ),
         "settings_revision": 0,
         "workspaces": [
             {

@@ -70,6 +70,7 @@ const codeOf = (error: unknown) => (error instanceof RootsApiError ? error.code 
  * is a type error, not a silent blank. */
 const REASON_KEY: Record<DecisionJson["reason"], Key> = {
   unknown: "worktrees.reason.unknown",
+  pinned: "worktrees.reason.pinned",
   untrusted: "worktrees.reason.untrusted",
   live: "worktrees.reason.live",
   bot_chat: "worktrees.reason.bot_chat",

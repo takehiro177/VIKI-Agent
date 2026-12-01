@@ -260,12 +260,20 @@ def test_v7_vault_with_last_v7_texts_is_offered_only_what_changed_since(tmp_path
 
     assert result["state"] == "available"
     assert result["notify"] is True
-    assert result["agents"] is None
+    # v14 added a rules bullet, so the unedited AGENTS.md is offered the current text.
+    agents = result["agents"]
+    assert isinstance(agents, dict)
+    current_agents = starter_update._current_text(RESOURCES, "AGENTS.md", _vault_id)
+    disk_agents = (destination / "AGENTS.md").read_text(encoding="utf-8")
+    persona = starter.persona_split(disk_agents)
+    assert persona is not None
+    assert agents["proposal"] == starter.splice(current_agents, persona[1])
     items = result["items"]
     assert isinstance(items, list)
-    assert {item["path"]: item["action"] for item in items} == dict.fromkeys(
-        CHANGED_SINCE_V7, "replace"
-    )
+    assert {item["path"]: item["action"] for item in items} == {
+        **dict.fromkeys(CHANGED_SINCE_V7, "replace"),
+        "AGENTS.md": "editor",
+    }
 
 
 def test_v7_vault_with_owner_edited_agents_rules_still_gets_no_merge_for_the_bump(
@@ -284,12 +292,13 @@ def test_v7_vault_with_owner_edited_agents_rules_still_gets_no_merge_for_the_bum
     assert snapshot(destination) == before  # starter_plan never writes
 
     assert result["state"] == "available"
-    assert result["agents"] is None
+    # v14 added a rules bullet, so the owner's edited AGENTS.md now takes the merge path.
     items = result["items"]
     assert isinstance(items, list)
-    assert {item["path"]: item["action"] for item in items} == dict.fromkeys(
-        CHANGED_SINCE_V7, "replace"
-    )
+    assert {item["path"]: item["action"] for item in items} == {
+        **dict.fromkeys(CHANGED_SINCE_V7, "replace"),
+        "AGENTS.md": "merge",
+    }
 
 
 def test_v7_vault_with_the_first_v7_skill_text_offers_that_replace_too(tmp_path: Path) -> None:
@@ -310,9 +319,10 @@ def test_v7_vault_with_the_first_v7_skill_text_offers_that_replace_too(tmp_path:
     assert result["notify"] is True
     items = result["items"]
     assert isinstance(items, list)
-    assert {item["path"]: item["action"] for item in items} == dict.fromkeys(
-        CHANGED_SINCE_V7 | {NEW_SKILL}, "replace"
-    )
+    assert {item["path"]: item["action"] for item in items} == {
+        **dict.fromkeys(CHANGED_SINCE_V7 | {NEW_SKILL}, "replace"),
+        "AGENTS.md": "editor",
+    }
 
 
 def test_a_starter_vault_registered_through_open_still_plans(tmp_path: Path) -> None:

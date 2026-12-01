@@ -39,6 +39,7 @@ If `gh` isn't installed, select **Get the GitHub CLI**; if it isn't signed in, r
 Checks and previews are not sandboxes, and VIKI Agent does not require them to pass before you ship.
 Tip: The Code sidebar shows whichever folder you choose — it doesn't automatically switch to a chat's own worktree.
 Idle worktrees VIKI made are archived and removed automatically. Restore one from the **Worktrees** tab.
+A chat can make its own worktree with `viki-agent worktree new`; those go in the work home, a folder per project that **Settings** › **General** › **Work home** sets (default `viki-work` in your home folder). A pinned one is kept.
 
 ## Bot copies
 A Bot you gave a code folder works in a copy of it, and the **Worktrees** tab labels each copy **Bot copy** or **Bot thread copy**. A copy a Bot chat still uses is kept. When its chat, thread or Bot is deleted, VIKI removes the copy when its work is already merged, otherwise archives it with its branch kept, even with cleanup off; **Restore** brings archived changes back from **Archived changes**. A copy VIKI can't clean up safely, such as one with a submodule, a switched branch or a merge in progress, stays in the **Worktrees** tab marked **Released** until you remove it with **Remove**. Removing a copy discards whatever is only in it. If Git refuses, clean the copy up in a terminal or run `git worktree remove --force <copy path>` in the code folder, then select **Remove** again.

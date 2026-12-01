@@ -63,6 +63,20 @@ const ROUTINE_FULL: AgentChange = {
   expires_in_s: 600,
 };
 
+const WORKTREE: AgentChange = {
+  change_id: "c7",
+  session_id: "s1",
+  kind: "worktree_done",
+  summary: {
+    worktree_id: "w1",
+    name: "fix-login",
+    project: "app",
+    branch: "viki/fix-login",
+    path: "C:/work/app/fix-login",
+  },
+  expires_in_s: 600,
+};
+
 function shown(change: AgentChange) {
   return render(
     <AgentChanges
@@ -259,6 +273,21 @@ test("a routine_enable with none of the new fields shows no extra detail block (
   expect(screen.queryByText(/^Runs:/)).toBeNull();
   expect(screen.queryByText(/^Profile:/)).toBeNull();
   expect(screen.queryByText(/^Workspace:/)).toBeNull();
+  expect(document.querySelector("pre")).toBeNull();
+});
+
+test("a worktree_done card shows its title, project, branch, folder and note as text", async () => {
+  shown(WORKTREE);
+  expect(await screen.findByText("Finish worktree fix-login")).toBeTruthy();
+  expect(screen.getByText("Project: app")).toBeTruthy();
+  expect(screen.getByText("Branch: viki/fix-login")).toBeTruthy();
+  expect(screen.getByText("Folder: C:/work/app/fix-login")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "Removes it if its work is merged; otherwise archives it for 30 days and keeps its branch.",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Apply" })).toBeTruthy();
   expect(document.querySelector("pre")).toBeNull();
 });
 

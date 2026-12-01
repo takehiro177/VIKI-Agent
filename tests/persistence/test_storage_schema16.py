@@ -14,6 +14,7 @@ from tests.persistence.test_storage import (
     _STAMP,
     OTHER,
     SID,
+    _after_step_46,
     _downgrade_schema_sixteen,
     _workspace,
 )
@@ -99,8 +100,22 @@ def _version_fifteen(tmp_path: Path) -> Path:
             (SID, OTHER, _WORKTREE, "<repo>/.worktrees/one", _STAMP),
         )
         connection.execute(
-            "INSERT INTO worktrees VALUES (?,?,?,?,?,?,?,?)",
-            (_WORKTREE, OTHER, "<repo>/.worktrees/one", "viki/one", _OID, "ready", _STAMP, _STAMP),
+            f"INSERT INTO worktrees VALUES ({','.join('?' * 13)})",
+            (
+                _WORKTREE,
+                OTHER,
+                _WORKTREE,
+                "<repo>/.worktrees/one",
+                "viki/one",
+                _OID,
+                "ready",
+                "ui",
+                None,
+                "",
+                0,
+                _STAMP,
+                _STAMP,
+            ),
         )
         _downgrade_schema_sixteen(connection)
         connection.execute("PRAGMA user_version=15")
@@ -109,10 +124,10 @@ def _version_fifteen(tmp_path: Path) -> Path:
 
 
 def test_fresh_store_is_v16_with_both_tables(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 45
+    assert storage.SCHEMA_VERSION == 46
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (45,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
         assert _ddl(connection) == storage.CHECK_SCHEMAS
 
 
@@ -132,10 +147,10 @@ def test_v15_store_upgrades_to_v16_with_rows_intact(tmp_path: Path) -> None:
         assert _ddl(saved) == {}
         state._store._validate(saved, (15,))  # the store's own check, at the version it names
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (45,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
         assert _ddl(connection) == storage.CHECK_SCHEMAS
         assert _rows(connection, (*_KEPT, *storage.CHECK_SCHEMAS)) == {
-            **rows,
+            **{name: kept for name, kept in _after_step_46(rows).items() if name in rows},
             "check_runs": [],
             "code_checks": [],
         }

@@ -97,6 +97,11 @@ def _copy(
                 "state": "ready",
                 "created_at": _STAMP,
                 "updated_at": _STAMP,
+                "name": worktree_id,
+                "origin": "bot",
+                "owner_session": None,
+                "purpose": "",
+                "pinned": 0,
             },
         )
         _insert(

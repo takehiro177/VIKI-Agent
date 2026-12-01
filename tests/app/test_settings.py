@@ -2047,6 +2047,58 @@ def test_decision_keys_sit_together_after_voice_speak_while_writing() -> None:
     ]
 
 
+def test_code_work_home_spec_sits_after_folder_groups() -> None:
+    keys = list(KEYS)
+    assert keys.index("code.work_home") == keys.index("code.folder_groups") + 1
+    spec = KEYS["code.work_home"]
+    assert (spec.kind, spec.default, spec.applies, spec.personal) == ("string", "", "now", True)
+    assert spec.max_len == 1024
+
+
+def test_code_work_home_saves_reads_back_and_resets(tmp_path: Path) -> None:
+    service = _service(_store(tmp_path))
+    assert service.work_home() == ""
+    home = str(tmp_path / "work")
+    saved, _replayed = service.patch(ident(), 0, {"code.work_home": home})
+    assert saved.effective["code.work_home"] == home
+    assert service.work_home() == home
+    reset, _replayed = service.patch(ident(), saved.document.revision, {"code.work_home": None})
+    assert reset.effective["code.work_home"] == ""
+    assert service.work_home() == ""
+
+
+_ABS_HOME = str(Path(__file__).resolve().anchor) + "work"
+
+
+@pytest.mark.parametrize(
+    ("value", "code"),
+    [
+        ("work", "not_allowed"),
+        ("C:work", "not_allowed"),
+        (_ABS_HOME + " ", "not_allowed"),
+        (_ABS_HOME + "\x07", "control_characters"),
+        (_ABS_HOME + "a" * 1024, "too_long"),
+    ],
+)
+def test_code_work_home_refusals(tmp_path: Path, value: str, code: str) -> None:
+    service = _service(_store(tmp_path))
+    with pytest.raises(SettingsError) as failure:
+        service.patch(ident(), 0, {"code.work_home": value})
+    assert failure.value.fields == {"code.work_home": code}
+
+
+def test_code_work_home_is_none_when_read_only(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    with sqlite_connection(store) as connection:
+        connection.execute(
+            "INSERT INTO settings (scope,version,revision,document,updated_at) "
+            "VALUES ('app',?,?,?,?)",
+            (2, 1, json.dumps({"code.work_home": "/x"}), "2026-01-01T00:00:00.000Z"),
+        )
+        connection.commit()
+    assert _service(store).work_home() is None
+
+
 def test_decision_plan_brake_sits_after_limit_changes() -> None:
     keys = list(KEYS)
     assert keys.index("decision.plan_brake") == keys.index("decision.limit.changes") + 1

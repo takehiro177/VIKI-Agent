@@ -103,6 +103,9 @@ export const catalog = defineCatalog({
     "settings.key.workbench_worktree_cleanup.label": "Clean up idle worktrees",
     "settings.key.workbench_worktree_cleanup.desc":
       "Archive and remove the worktrees VIKI made once they sit idle: 24 hours for auto-named ones, 72 hours for ones you named. Restore archives from the Worktrees tab for 30 days. Copies in use by a Bot chat are kept, and copies of deleted chats are removed, or archived when they hold changes, even with this off. A copy VIKI Agent can't safely clean up stays in the Worktrees tab, marked Released.",
+    "settings.key.code_work_home.label": "Work home",
+    "settings.key.code_work_home.desc":
+      "The folder that holds the worktrees chats make, one folder per project. Leave it empty to use viki-work in your home folder.",
     "settings.key.layout_left_rail_width.label": "Left sidebar width",
     "settings.key.layout_left_rail_width.desc":
       "Preferred width in pixels, from 220 to 480. Reset uses 272.",

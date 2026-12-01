@@ -8,7 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from tests.persistence.test_storage import _downgrade_bot_code, _insert_profile_binding
+from tests.persistence.test_storage import (
+    _after_step_46,
+    _downgrade_bot_code,
+    _insert_profile_binding,
+)
 from tests.persistence.test_storage_schema_proposals import _every_row
 from viki_agent import storage
 from viki_agent.state import AppState, Prefs
@@ -36,8 +40,8 @@ def test_v38_upgrade_has_a_valid_backup_and_keeps_every_existing_row(tmp_path: P
     reopened = AppState(tmp_path / "state.json", Prefs())
     assert reopened.prefs(ordinary).model == qualified
     with reopened.store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (45,)
-        assert _every_row(connection) == before
+        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
+        assert _every_row(connection) == _after_step_46(before)
         for name, ddl in storage.BOT_THREAD_SCHEMAS.items():
             assert connection.execute(
                 "SELECT sql FROM sqlite_schema WHERE name=?", (name,)

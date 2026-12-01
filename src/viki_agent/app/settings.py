@@ -244,6 +244,9 @@ KEYS: Mapping[str, SettingSpec] = {
     "code.folder_groups": _spec(
         "code.folder_groups", "string", None, "[]", "now", True, max_len=7457
     ),
+    # The folder chats' worktrees live in ("" = the default work home, `work_home()`); an
+    # absolute printable path, machine-local.
+    "code.work_home": _spec("code.work_home", "string", None, "", "now", True, max_len=1024),
     "voice.read_aloud_rate": _spec(
         "voice.read_aloud_rate", "number", (0.75, 1, 1.25, 1.5, 2), 1, "now", False
     ),
@@ -922,6 +925,12 @@ def _validate_change(key: str, value: object) -> object | None:
             return _folder_groups(normalized)
         if key == "decision.never_send":
             return _never_send_list(normalized)
+        if (
+            key == "code.work_home"
+            and normalized != ""
+            and (not os.path.isabs(normalized) or not normalized.isprintable())
+        ):
+            raise _FieldError("not_allowed")
         return normalized
     raise _FieldError("invalid_type")  # pragma: no cover - every KEYS entry has a known kind
 
@@ -1078,6 +1087,20 @@ class SettingsService:
             return ()
         stored = _override(values, "chat.workspace_ids")
         return tuple(json.loads(stored)) if isinstance(stored, str) else ()
+
+    def work_home(self) -> str | None:
+        """The stored `code.work_home` ("" when unset or invalid), or None when the document is
+        read-only or the store fails. Like `workspace_ids`, it never calls `provider_defaults`."""
+        try:
+            with self._access():
+                row = self._store.get_settings()
+        except SettingsError:
+            return None
+        values, read_only, _reason = _parse_row(row)
+        if read_only:
+            return None
+        stored = _override(values, "code.work_home")
+        return stored if isinstance(stored, str) else ""
 
     def claude_account_picks(self) -> dict[str, str]:
         """The stored `chat.claude_account_picks` map, read live at each new chat's spawn; {}

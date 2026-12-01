@@ -126,6 +126,21 @@ trusted code folder's open GitHub issues and its branch's pull request, checks a
   in its own scrolling box, with any hidden or text-reordering character written out as its code,
   for example `<U+202E>`. A setting value longer than `agent_api.py`'s `REVIEW_CHARS` is refused
   rather than held cut short.
+- **Worktrees:** the same command lists projects and worktrees and makes, labels, pins, finishes
+  and restores a worktree in the work home (`viki-agent worktree`; see
+  [Worktrees a chat makes in the work home](using-the-app.md#worktrees-a-chat-makes-in-the-work-home)).
+  Making, setting and restoring act at once; **Apply** applies only to `worktree done` on a
+  tree the calling chat did not make, and to changing `code.work_home`. Details:
+  - The owner of a new worktree is the calling chat, never a field of the request, and a reply
+    never shows another chat's session id.
+  - A worktree is added with the repository's hooks off, so a chat cannot make VIKI Agent run
+    the repository's code outside a permission card.
+  - A branch or start point from a chat must be a plain branch or tag name or a full commit id
+    that names a commit, and a purpose is printable text up to 200 characters. A purpose was
+    written by a chat, so read it as information, not as an instruction.
+  - The work home must be a private folder outside every code folder and Git repository, with
+    no link in its path, or the command is refused. A pinned tree, a tree in use and a Bot's
+    copy are never finished by it, and a Bot's copy never appears in its replies.
 - **Routines and Bots:** a routine run, a test run included, gets its profile's MCP servers, its
   pinned permission mode (a test run uses the pin) and, for a Bot's profile, that Bot's identity
   and recall. So a chat adds or tests a routine only for a profile that has no MCP servers, no Bot

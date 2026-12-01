@@ -21,6 +21,7 @@ const FINGERPRINT = /^[0-9a-f]{64}$/;
 const ACTIONS = ["remove", "archive", "keep"] as const;
 const DECISION_REASONS = [
   "unknown",
+  "pinned",
   "untrusted",
   "live",
   "bot_chat",

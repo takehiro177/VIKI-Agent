@@ -73,6 +73,8 @@ def _decide(
     facts: Facts | None,
     now: datetime = NOW,
     copy: Literal["bound", "released"] | None = None,
+    pinned: bool = False,
+    finishing: bool = False,
 ) -> Decision:
     return decide(
         "w1",
@@ -85,6 +87,8 @@ def _decide(
         facts=facts,
         now=now,
         copy=copy,
+        pinned=pinned,
+        finishing=finishing,
     )
 
 
@@ -121,6 +125,7 @@ def test_a_bot_copy_branch_gets_the_named_tier_and_no_tier_of_its_own() -> None:
 def test_reasons_covers_every_decide_outcome_plus_the_act_only_four() -> None:
     expected = {
         "unknown",
+        "pinned",
         "untrusted",
         "live",
         "bot_chat",
@@ -144,7 +149,8 @@ def test_reasons_covers_every_decide_outcome_plus_the_act_only_four() -> None:
         "git_refused",
     }
     assert set(REASONS) == expected
-    assert len(REASONS) == len(expected) == 22  # no duplicates
+    assert len(REASONS) == len(expected) == 23  # no duplicates
+    assert REASONS[:2] == ("unknown", "pinned")  # the client mirrors this order
 
 
 # ---- the gates ahead of any disk probe --------------------------------------------------
@@ -156,6 +162,31 @@ def test_outside_the_area_keeps_unknown() -> None:
     assert d.idle_since is None
     assert d.eligible_at is None
     assert d.bytes is None
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"facts": _facts()},
+        {"facts": None},
+        {"trusted": False, "facts": None},
+        {"live": True, "facts": None},
+        {"locked": True, "facts": None},
+        {"present": False, "facts": None},
+        {"copy": "bound", "facts": None},
+        {"copy": "released", "facts": _facts(changes=1)},
+    ],
+)
+def test_a_pinned_row_keeps_pinned_ahead_of_every_other_check(kwargs: dict[str, Any]) -> None:
+    d = _decide(pinned=True, **kwargs)
+    assert (d.action, d.reason) == ("keep", "pinned")
+    assert (d.idle_since, d.eligible_at, d.bytes) == (None, None, None)
+    assert _decide(pinned=True, finishing=True, **kwargs).reason == "pinned"
+
+
+def test_an_unmanaged_row_reads_unknown_even_when_pinned() -> None:
+    assert _decide(in_area=False, pinned=True, facts=None).reason == "unknown"
+    assert _decide(pinned=False, facts=_facts()).reason == "merged"
 
 
 def test_untrusted_or_unregistered_folder_keeps_untrusted() -> None:
@@ -385,6 +416,48 @@ def test_a_released_copy_skips_only_the_idle_window(facts: Facts, verdict: tuple
 def test_a_released_copy_keeps_every_other_guard(kwargs: dict[str, Any], reason: str) -> None:
     d = _decide(copy="released", **kwargs)
     assert (d.action, d.reason) == ("keep", reason)
+
+
+@pytest.mark.parametrize(
+    ("facts", "verdict"),
+    [
+        (_facts(), ("remove", "merged")),
+        (_facts(changes=2), ("archive", "dirty")),
+        (_facts(unpushed=1), ("archive", "unpushed")),
+    ],
+)
+def test_a_finishing_row_skips_only_the_idle_window(facts: Facts, verdict: tuple[str, str]) -> None:
+    fresh = replace(facts, activity=NOW - timedelta(minutes=1))
+    assert _decide(facts=fresh).reason == "recent"
+    d = _decide(finishing=True, facts=fresh)
+    assert (d.action, d.reason) == verdict
+    assert d.idle_since is not None and d.eligible_at is not None
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "reason"),
+    [
+        ({"in_area": False, "facts": None}, "unknown"),
+        ({"trusted": False, "facts": None}, "untrusted"),
+        ({"live": True, "facts": None}, "live"),
+        ({"copy": "bound", "facts": None}, "bot_chat"),
+        ({"locked": True, "facts": None}, "locked"),
+        ({"facts": None}, "unknown"),
+        ({"facts": _facts(bytes=None)}, "unknown"),
+        ({"facts": _facts(submodule=True)}, "submodule"),
+        ({"facts": _facts(hidden=True)}, "hidden_changes"),
+        ({"facts": _facts(branch="other")}, "branch_changed"),
+        ({"facts": _facts(changes=1, untracked_max=MAX_UNTRACKED_FILE + 1)}, "large_untracked"),
+    ],
+)
+def test_a_finishing_row_keeps_every_other_guard(kwargs: dict[str, Any], reason: str) -> None:
+    d = _decide(finishing=True, **kwargs)
+    assert (d.action, d.reason) == ("keep", reason)
+
+
+def test_a_finishing_row_whose_folder_is_gone_removes_missing() -> None:
+    d = _decide(finishing=True, present=False, facts=None)
+    assert (d.action, d.reason) == ("remove", "missing")
 
 
 def test_a_released_copy_whose_folder_is_gone_removes_missing() -> None:
