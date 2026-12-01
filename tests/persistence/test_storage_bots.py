@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from tests.persistence.test_storage import _downgrade_decision_loop
+from tests.persistence.test_storage import _after_step_46, _downgrade_decision_loop
 from viki_agent import storage
 
 _STAMP = "2026-10-14T00:00:00.000Z"
@@ -109,9 +109,9 @@ def _insert(connection: sqlite3.Connection, table: str, row: dict[str, Any]) -> 
 
 def test_fresh_store_has_exact_metadata_only_bot_schema(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    assert storage.SCHEMA_VERSION == 45 and storage.BOT_SCHEMA_STEP == 22
+    assert storage.SCHEMA_VERSION == 46 and storage.BOT_SCHEMA_STEP == 22
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (45,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
         for name, ddl in storage.BOT_SCHEMAS.items():
             assert connection.execute(
                 "SELECT sql FROM sqlite_schema WHERE name=?", (name,)
@@ -138,11 +138,15 @@ def test_upgrade_v21_keeps_state_and_backup(tmp_path: Path) -> None:
     store = _store(tmp_path)
     assert store.get(_SID) == {"mode": "plan", "effort": "max", "model": "preserved-v21-model"}
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (45,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
         # Step 24 also moves v21's jev_* rows (none here) into its six decision_* tables, and
         # step 25 adds the proposal table.
         assert _rows(connection) == {
-            **{name: rows for name, rows in before.items() if name not in storage.JEV_SCHEMAS},
+            **{
+                name: rows
+                for name, rows in _after_step_46(before).items()
+                if name not in storage.JEV_SCHEMAS
+            },
             "session_bot_memory": [],
             "bot_threads": [],
             "bot_thread_sessions": [],
@@ -165,7 +169,7 @@ def test_upgrade_v21_keeps_state_and_backup(tmp_path: Path) -> None:
         assert _rows(saved) == before
     _store(tmp_path)
     # Each step from 21 through the current schema backs up its source version.
-    assert len(list(tmp_path.glob("*backup*"))) == 24
+    assert len(list(tmp_path.glob("*backup*"))) == 25
 
 
 @pytest.mark.parametrize("phase", ["backup", "ddl", "row_loss", "commit"])

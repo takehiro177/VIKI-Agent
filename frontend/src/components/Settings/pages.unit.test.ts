@@ -144,6 +144,18 @@ describe("keysOnPage", () => {
     expect(other).toEqual([]);
   });
 
+  it("puts the work home key on General right after the worktree cleanup key", () => {
+    const keys: Record<string, KeySpec> = {};
+    for (const key of ["workbench.worktree_cleanup", "code.work_home"]) keys[key] = {} as KeySpec;
+    const { known, other } = keysOnPage("general", keys);
+    expect(known).toEqual(["workbench.worktree_cleanup", "code.work_home"]);
+    expect(other).toEqual([]);
+    expect(keyLabel("code.work_home")).toBe("Work home");
+    expect(keyDesc("code.work_home")).toBe(
+      "The folder that holds the worktrees chats make, one folder per project. Leave it empty to use viki-work in your home folder.",
+    );
+  });
+
   it("puts the sign-in switch on Chat right after the default model", () => {
     const keys: Record<string, KeySpec> = {};
     for (const key of ["chat.default_model", "chat.other_sign_in", "voice.read_aloud_rate"])

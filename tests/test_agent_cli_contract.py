@@ -347,3 +347,28 @@ def test_pull_reaches_the_app_s_reader_and_its_admission(tmp_path: Path) -> None
         code, out = _run(agent, _ident(), ["pull", "--comments"])
     assert code == agent_cli.EXIT_REFUSED
     assert json.loads(out)["error"]["code"] == "unknown_workspace"
+
+
+# --- project and worktree: the operations exist on the surface --------------------------------
+
+
+def test_project_and_worktree_commands_reach_their_operations(tmp_path: Path) -> None:
+    """The reads answer on a store with no projects; the changes name something that is not
+    there and are refused with the surface's own codes (an unknown operation is 404 not_found)."""
+    agent = _agent_app(tmp_path)
+    tree = _ident()
+    with agent.client:
+        code, out = _run(agent, _ident(), ["project", "list"])
+        assert (code, json.loads(out)["projects"]) == (agent_cli.EXIT_OK, [])
+        code, out = _run(agent, _ident(), ["worktree", "list"])
+        assert (code, json.loads(out)) == (agent_cli.EXIT_OK, {"worktrees": [], "truncated": False})
+        for argv, refused in (
+            (["project", "show", "demo"], "unknown_workspace"),
+            (["worktree", "new", "--project", "demo", "--name", "x"], "unknown_workspace"),
+            (["worktree", "set", tree, "--pin"], "unknown_worktree"),
+            (["worktree", "done", tree], "unknown_worktree"),
+            (["worktree", "restore", tree], "unknown_worktree"),
+        ):
+            code, out = _run(agent, _ident(), argv)
+            assert code == agent_cli.EXIT_REFUSED, argv
+            assert json.loads(out)["error"]["code"] == refused, argv

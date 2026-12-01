@@ -1070,3 +1070,173 @@ def test_pull_refusals_carry_the_gh_fixes() -> None:
     assert code == agent_cli.EXIT_REFUSED
     assert "fix: Ask the owner to run gh auth login in a terminal.\n" in err
     assert _run(["pull", "7", "--workspace", FOLDER])[0] == agent_cli.EXIT_USAGE
+
+
+# --- project and worktree: op paths, bodies, exit codes and fixes -------------------------------
+
+TREE = "33333333-3333-4333-8333-333333333333"
+TREE_PATH = f"/api/agent/{SAMPLE_GRANT}/worktrees"
+
+
+def _replying(calls: list[Any], status: int, reply: dict[str, Any]) -> agent_cli._Call:
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        calls.append((method, path, body))
+        return status, reply
+
+    return send
+
+
+def test_project_list_and_show_send_bodyless_gets() -> None:
+    calls: list[Any] = []
+    reply = {"projects": []}
+    code, out, _err = _run(["project", "list", "--json"], _replying(calls, 200, reply))
+    assert (code, json.loads(out)) == (0, reply)
+    assert _run(["project", "show", "demo-app", "--json"], _replying(calls, 200, reply))[0] == 0
+    assert calls == [
+        ("GET", f"/api/agent/{SAMPLE_GRANT}/projects", None),
+        ("GET", f"/api/agent/{SAMPLE_GRANT}/projects/demo-app", None),
+    ]
+
+
+def test_worktree_list_sends_a_bodyless_get() -> None:
+    calls: list[Any] = []
+    code, _out, _err = _run(["worktree", "list"], _replying(calls, 200, {"worktrees": []}))
+    assert code == 0 and calls == [("GET", TREE_PATH, None)]
+
+
+def test_worktree_new_sends_all_five_keys_and_prints_where_to_work() -> None:
+    calls: list[Any] = []
+    tree = {
+        "worktree_id": TREE,
+        "path": "C:/home/viki-work/demo/proof-1",
+        "scratch": "C:/home/viki-work/demo/.scratch/proof-1",
+        "branch": "viki/proof-1",
+        "base_oid": "a" * 40,
+    }
+    code, out, _err = _run(
+        ["worktree", "new", "--project", "demo", "--name", "proof-1", "--json"],
+        _replying(calls, 201, {"worktree": tree, "mine": True}),
+    )
+    assert code == 0
+    assert calls == [
+        (
+            "POST",
+            TREE_PATH,
+            {"project": "demo", "name": "proof-1", "from": None, "branch": None, "purpose": None},
+        )
+    ]
+    shown = json.loads(out)["worktree"]
+    assert {key: shown[key] for key in tree} == tree
+
+
+def test_worktree_new_passes_from_branch_and_purpose() -> None:
+    calls: list[Any] = []
+    argv = ["worktree", "new", "--project", "demo", "--name", "x", "--from", "main"]
+    argv += ["--branch", "feat/x", "--purpose", "try it"]
+    assert _run(argv, _replying(calls, 201, {"worktree": {}}))[0] == 0
+    assert calls[0][2] == {
+        "project": "demo",
+        "name": "x",
+        "from": "main",
+        "branch": "feat/x",
+        "purpose": "try it",
+    }
+
+
+def test_worktree_new_needs_a_project_and_a_name() -> None:
+    calls: list[Any] = []
+    for argv in (["worktree", "new", "--name", "x"], ["worktree", "new", "--project", "demo"]):
+        assert _run(argv, _unused_send(calls))[0] == agent_cli.EXIT_USAGE
+    assert calls == []
+
+
+def test_worktree_set_sends_purpose_and_pin_as_a_pair() -> None:
+    calls: list[Any] = []
+    send = _replying(calls, 200, {"worktree": {}})
+    assert _run(["worktree", "set", TREE, "--purpose", "p"], send)[0] == 0
+    assert _run(["worktree", "set", TREE, "--pin"], send)[0] == 0
+    assert _run(["worktree", "set", TREE, "--unpin", "--purpose", ""], send)[0] == 0
+    assert calls == [
+        ("POST", f"{TREE_PATH}/{TREE}/set", {"purpose": "p", "pinned": None}),
+        ("POST", f"{TREE_PATH}/{TREE}/set", {"purpose": None, "pinned": True}),
+        ("POST", f"{TREE_PATH}/{TREE}/set", {"purpose": "", "pinned": False}),
+    ]
+
+
+def test_worktree_set_needs_one_change_and_pin_unpin_are_exclusive() -> None:
+    calls: list[Any] = []
+    assert _run(["worktree", "set", TREE], _unused_send(calls))[0] == agent_cli.EXIT_USAGE
+    both = ["worktree", "set", TREE, "--pin", "--unpin"]
+    assert _run(both, _unused_send(calls))[0] == agent_cli.EXIT_USAGE
+    assert calls == []
+
+
+def test_worktree_done_and_restore_send_bodyless_posts() -> None:
+    calls: list[Any] = []
+    done = {"worktree": {}, "outcome": "removed", "reason": "clean"}
+    assert _run(["worktree", "done", TREE], _replying(calls, 200, done))[0] == 0
+    assert _run(["worktree", "restore", TREE], _replying(calls, 200, {"worktree": {}}))[0] == 0
+    assert calls == [
+        ("POST", f"{TREE_PATH}/{TREE}/done", None),
+        ("POST", f"{TREE_PATH}/{TREE}/restore", None),
+    ]
+
+
+def test_worktree_done_of_another_chat_s_tree_is_held_and_exits_3() -> None:
+    pending = {"pending": {"change_id": "c1", "expires_in_s": 600}}
+    code, out, _err = _run(["worktree", "done", TREE, "--json"], _replying([], 202, pending))
+    assert (code, json.loads(out)) == (agent_cli.EXIT_PENDING, pending)
+
+
+def test_worktree_refusals_carry_their_own_fixes() -> None:
+    for code_name, status, fix in (
+        ("name_taken", 409, "Choose another --name."),
+        ("invalid_name", 400, "Use lowercase letters, numbers and . _ - (up to 64 characters)."),
+        (
+            "work_home_unusable",
+            409,
+            "Ask the owner to set a work home in Settings \u203a General.",
+        ),
+        ("low_disk", 507, "Free some disk space, or ask the owner to, then run it again."),
+        ("trust_required", 409, "Ask the owner to trust this code folder in VIKI Agent."),
+        ("ref_not_found", 404, "Check --from with git branch or git log, then run it again."),
+        ("pinned", 409, "Unpin it first: viki-agent worktree set <id> --unpin"),
+        (
+            "worktree_in_use",
+            409,
+            "A chat or task is using this worktree. Finish that first, then try again.",
+        ),
+        (
+            "bot_copy_root",
+            409,
+            "This is an agent's private copy; it can't be changed from a chat.",
+        ),
+    ):
+        reply = {"error": {"code": code_name, "message": "refused"}}
+        code, _out, err = _run(["worktree", "done", TREE], _replying([], status, reply))
+        assert code == agent_cli.EXIT_REFUSED
+        assert f"fix: {fix}\n" in err, code_name
+
+
+def test_unknown_project_and_worktree_name_the_listing_commands() -> None:
+    for argv, code_name, fix in (
+        (
+            ["project", "show", "nope"],
+            "unknown_workspace",
+            "Check the project name with viki-agent project list.",
+        ),
+        (
+            ["worktree", "new", "--project", "nope", "--name", "x"],
+            "unknown_workspace",
+            "Check the project name with viki-agent project list.",
+        ),
+        (
+            ["worktree", "restore", TREE],
+            "unknown_worktree",
+            "Check the ID with viki-agent worktree list.",
+        ),
+    ):
+        reply = {"error": {"code": code_name, "message": "refused"}}
+        code, _out, err = _run(argv, _replying([], 404, reply))
+        assert code == agent_cli.EXIT_REFUSED
+        assert f"fix: {fix}\n" in err

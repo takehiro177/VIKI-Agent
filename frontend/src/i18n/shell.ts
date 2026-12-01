@@ -33,6 +33,12 @@ export const catalog = defineCatalog({
     "shell.agent_changes.change": "Chat “{title}” asks to change {key}.",
     "shell.agent_changes.reset": "Chat “{title}” asks to reset {key} to its default.",
     "shell.agent_changes.routine": "Chat “{title}” asks to turn on routine “{name}”.",
+    "shell.agent_changes.worktree_done": "Finish worktree {name}",
+    "shell.agent_changes.worktree_project": "Project: {value}",
+    "shell.agent_changes.worktree_branch": "Branch: {value}",
+    "shell.agent_changes.worktree_folder": "Folder: {value}",
+    "shell.agent_changes.worktree_note":
+      "Removes it if its work is merged; otherwise archives it for 30 days and keeps its branch.",
     "shell.agent_changes.from": "Current value",
     "shell.agent_changes.to": "New value",
     "shell.agent_changes.discards": "Value the reset discards",

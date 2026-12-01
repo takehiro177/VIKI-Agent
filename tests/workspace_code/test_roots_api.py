@@ -566,7 +566,9 @@ def test_old_active_worktree_survives_more_than_4096_removed_rows(tmp_path: Path
     rig.put_worktree(created_at=EARLY)
     with rig.store._connection(write=True) as connection:
         connection.executemany(
-            "INSERT INTO worktrees VALUES (?,?,?,?,?,'removed',?,?)",
+            "INSERT INTO worktrees (worktree_id,workspace_id,path,branch,base_oid,state,"
+            "created_at,updated_at,name,origin,owner_session,purpose,pinned) "
+            "VALUES (?,?,?,?,?,'removed',?,?,?,'ui',NULL,'',0)",
             (
                 (
                     str(uuid.UUID(int=index)),
@@ -576,6 +578,7 @@ def test_old_active_worktree_survives_more_than_4096_removed_rows(tmp_path: Path
                     OID,
                     LATE,
                     LATE,
+                    str(uuid.UUID(int=index)),
                 )
                 for index in range(4097)
             ),

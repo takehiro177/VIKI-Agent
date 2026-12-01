@@ -499,10 +499,11 @@ def history(store: SessionStore, count: int, state: str) -> None:
     with store._connection(write=True) as connection:
         connection.executemany(
             "INSERT INTO worktrees (worktree_id,workspace_id,path,branch,base_oid,state,"
-            "created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            "created_at,updated_at,name,origin,owner_session,purpose,pinned) "
+            "VALUES (?,?,?,?,?,?,?,?,?,'ui',NULL,'',0)",
             [
                 (
-                    str(uuid.uuid4()),
+                    (worktree_id := str(uuid.uuid4())),
                     "99999999-9999-4999-8999-999999999999",
                     f"C:/Synthetic/history/{state}/{index}",
                     f"history-{index}",
@@ -510,6 +511,7 @@ def history(store: SessionStore, count: int, state: str) -> None:
                     state,
                     stamp,
                     stamp,
+                    worktree_id,
                 )
                 for index in range(count)
             ],

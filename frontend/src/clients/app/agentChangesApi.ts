@@ -43,7 +43,21 @@ export interface RoutineEnableSummary {
   /** The routine's whole prompt. */
   prompt?: string;
 }
+export interface WorktreeDoneSummary {
+  worktree_id: string;
+  name: string;
+  project: string;
+  branch: string;
+  path: string;
+}
 export type AgentChange =
+  | {
+      change_id: string;
+      session_id: string;
+      kind: "worktree_done";
+      summary: WorktreeDoneSummary;
+      expires_in_s: number;
+    }
   | {
       change_id: string;
       session_id: string;
@@ -161,6 +175,28 @@ function parseChange(value: unknown): AgentChange | null {
       session_id: row.session_id,
       kind: "routine_enable",
       summary: routineSummary,
+      expires_in_s: row.expires_in_s,
+    };
+  }
+  if (
+    row.kind === "worktree_done" &&
+    str(summary.worktree_id) &&
+    str(summary.name) &&
+    str(summary.project) &&
+    str(summary.branch) &&
+    str(summary.path)
+  ) {
+    return {
+      change_id: row.change_id,
+      session_id: row.session_id,
+      kind: "worktree_done",
+      summary: {
+        worktree_id: summary.worktree_id,
+        name: summary.name,
+        project: summary.project,
+        branch: summary.branch,
+        path: summary.path,
+      },
       expires_in_s: row.expires_in_s,
     };
   }

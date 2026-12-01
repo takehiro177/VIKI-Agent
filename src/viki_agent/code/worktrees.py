@@ -3,14 +3,25 @@
 Each worktree is one folder `<area>/<worktree_id>` in a private area beside the data folder, made
 by `git worktree add -b` from the folder's last commit under the whole-root lease, so no code save
 or other worktree operation in that folder runs meanwhile; a Bot's copy (`create(hooks=False)`) is
-made with the repository's hooks off. Removal runs `git worktree remove`
+made with the repository's hooks off. A chat's named worktree (`create_named`) is the folder
+`<project folder>/<name>` with an empty private scratch folder `<scratch root>/<name>`, a row of
+origin `cli` owned by that chat, and hooks off too; `views` and `view` read such rows with their
+purpose and pin, `set_detail` changes those two, and `done` finishes a tree its owner is done
+with: the sweep's checks, act and lease at once (no idle window, cleanup setting ignored), the
+tree removed when merged, else archived with its branch kept, and refused for a pinned, live or
+Bot-copy one. Removal runs `git worktree remove`
 (without `--force`) under the same lease, only when `git status` shows no change, and the branch
 stays. The cleanup sweep (`sweep`; `plan` is its dry run) decides each `ready` row by
 `worktree_rules` and acts at once under the same lease: it archives a tree with changes or
-unpushed commits (`worktree_archive`), renames the tree aside to `<area>/.trash-<worktree_id>`,
-unregisters it with `git worktree remove`, deletes its branch unless a remote or another worktree
-holds it, and deletes the renamed folder after the lease; one it could not delete is tried again
-at the start of every sweep, cleanup on or off. A Bot copy still bound to its chat or
+unpushed commits (`worktree_archive`), renames the tree aside to `.trash-<worktree_id>` in the
+tree's own folder (the area, or the project folder of a work-home tree), unregisters it with `git
+worktree remove`, deletes its branch unless a remote or another worktree holds it, and deletes the
+renamed folder after the lease; one it could not delete is tried again at the start of every
+sweep, cleanup on or off (in a project folder only the trash of a row that folder holds). A
+work-home tree's scratch folder is moved into that trash once the tree is unregistered, so it is
+deleted with it and never archived, and stays where it is when it cannot be moved. A pinned row
+and any row the app does not manage (an adopted one, a project folder that is not private) is
+kept. A Bot copy still bound to its chat or
 Bot thread is kept (`bot_chat`). A released one (`release_copies`, at recovery and at the start
 of every sweep, cleanup on or off) goes through the same checks and acts without the idle
 window: removed when merged, else archived with its branch kept; its binding is forgotten only
@@ -18,8 +29,10 @@ once its row is `removed`. A restore (`restore`; `archives` lists
 what it can bring back) adds an archived tree again at its path under the same lease with `git
 worktree add --no-checkout`, on its branch while that still names the archived HEAD and no
 worktree has it checked out, or on that branch made again when the sweep deleted it, then checks
-the archive out into it. A launch reconciles rows a crash left in `creating` or `removing`
-against `git worktree list` (a restore cut short keeps its archive) and deletes nothing on disk.
+the archive out into it; a work-home tree is restored only while the current work home names its
+project folder, and gets an empty private scratch folder again. A launch reconciles rows a crash
+left in `creating` or `removing` against `git worktree list` (a restore cut short keeps its
+archive) and deletes nothing on disk.
 Git runs only in trusted folders and only through `CodeGit.git`, so `HARDENING` applies. Each
 phase opens one `CodeGit.operation` before its own catches (`_guarded`), so a folder whose Git
 settings no longer match its Bot-copy baseline refuses `git_settings_changed` rather than read as
@@ -49,6 +62,7 @@ from typing import Literal
 from viki_agent.code import worktree_archive
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit, parse_status_v2, status_records
+from viki_agent.code.projects import SCRATCH_DIR
 from viki_agent.code.session_roots import SessionRoots
 from viki_agent.code.worktree_probe import has_process_inside, inspect
 from viki_agent.code.worktree_rules import ARCHIVE_DAYS, Decision, Facts, decide
@@ -59,16 +73,17 @@ from viki_agent.protection import (
     require_private_directory,
 )
 from viki_agent.session import now_iso
-from viki_agent.storage import SessionStore, StateError, WorktreeRow
+from viki_agent.storage import SessionStore, StateError, WorktreeDetailRow, WorktreeRow
 from viki_agent.vaults.vault_mutation import (
     MutationCoordinator,
     MutationError,
     OrdinaryMutationRoot,
 )
 from viki_agent.vaults.workspace_mutation import WorkspaceMutationResolver
-from viki_agent.workspaces import WorkspaceError, WorkspaceService, root_key
+from viki_agent.workspaces import RESERVED_NAMES, WorkspaceError, WorkspaceService, root_key
 
 MAX_WORKTREES = 32
+MAX_CHAT_WORKTREES = 16  # the most live `cli` rows, inside MAX_WORKTREES, so chats leave room
 MAX_ARCHIVES = 256  # the most `archives` answers, newest first
 ADD_TIMEOUT_S = 120.0
 REMOVE_TIMEOUT_S = 60.0
@@ -80,6 +95,8 @@ _EVERY_STATE = ("creating", "ready", "removing", "kept", "removed")
 _LOGGER = logging.getLogger(__name__)
 _BRANCH = re.compile(r"[A-Za-z0-9._/-]{1,100}")
 _OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_NAME = re.compile(r"[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9_-])?")
+MAX_PURPOSE = 200
 _TRASH = re.compile(r"\.trash-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 # The resolver's and the lease's codes under the names the routes map.
 _RENAMED = {
@@ -92,6 +109,20 @@ _REVIVE_REFUSED = {
     "capacity": "worktree_limit",
     "conflict": "worktree_busy",
     "not_found": "unknown_worktree",
+}
+# A refused `set_worktree_detail` under the names the routes map; any other code is `unavailable`.
+_DETAIL_REFUSED = {
+    "conflict": "worktree_not_ready",
+    "busy": "worktree_busy",
+    "not_found": "unknown_worktree",
+    "invalid_input": "invalid_purpose",
+}
+# A keep reason of `done`'s verdict under the name it is raised as; any other is raised as is.
+_DONE_REFUSED = {
+    "live": "worktree_in_use",
+    "in_use": "worktree_in_use",
+    "busy": "worktree_busy",
+    "untrusted": "trust_required",
 }
 
 
@@ -117,6 +148,28 @@ class Worktree:
     @classmethod
     def from_row(cls, row: WorktreeRow) -> Worktree:
         return cls(**row)
+
+
+@dataclass(frozen=True)
+class WorktreeView:
+    """One worktree row with its step-46 columns. `project` is the folder's slug, None while it
+    has none; `scratch` is None for a tree in the private area and for an adopted one."""
+
+    worktree_id: str
+    workspace_id: str
+    project: str | None
+    name: str
+    path: str
+    scratch: str | None
+    branch: str
+    base_oid: str
+    state: str
+    origin: str
+    owner_session: str | None
+    purpose: str
+    pinned: bool
+    created_at: str
+    updated_at: str
 
 
 @dataclass(frozen=True)
@@ -215,6 +268,23 @@ def valid_branch(name: str) -> bool:
     )
 
 
+def valid_name(name: str) -> bool:
+    """A worktree's name: 1 to 64 of `a-z0-9._-`, starting with a letter or digit and not ending
+    in a dot, with no `..`, no `.lock` end and no Windows device name (`con`, `com1.x`), so it is
+    one plain folder name on every platform and a valid part of a branch name."""
+    return (
+        _NAME.fullmatch(name) is not None
+        and ".." not in name
+        and not name.endswith(".lock")
+        and name.split(".", 1)[0].upper() not in RESERVED_NAMES
+    )
+
+
+def valid_purpose(purpose: str) -> bool:
+    """A purpose: at most `MAX_PURPOSE` printable characters (so no line break); empty is none."""
+    return len(purpose) <= MAX_PURPOSE and purpose.isprintable()
+
+
 def _git_failed(subcommand: str, exc: Exception) -> WorktreeError:
     # Only the subcommand and exception type: a message may hold a path or git stderr.
     _LOGGER.warning("worktree: git %s failed (%s)", subcommand, type(exc).__name__)
@@ -239,6 +309,27 @@ def _plain_folder(entry: os.DirEntry[str]) -> bool:
     return stat.S_ISDIR(info.st_mode) and not (
         getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
     )
+
+
+def _plain_path(path: Path) -> bool:
+    """A real folder at *path*: not a link, a junction or any other reparse point; False when
+    nothing is there."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and not (
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _private_folder(folder: Path) -> bool:
+    """Whether *folder* is a real folder only this user can use (`require_private_directory`)."""
+    try:
+        require_private_directory(folder)
+    except OSError, ProtectionError:
+        return False
+    return True
 
 
 def _writable_again(function: Callable[..., object], path: str, _exc: BaseException) -> None:
@@ -293,6 +384,7 @@ class WorktreeService:
         in_use: Callable[[str], bool] = lambda _worktree_id: False,
         enabled: Callable[[], bool] = lambda: False,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        project_folder: Callable[[str], tuple[Path, Path] | None] = lambda _workspace_id: None,
     ) -> None:
         self._store = store
         self._workspaces = workspaces
@@ -304,6 +396,8 @@ class WorktreeService:
         self._in_use = in_use  # a live check or terminal in the worktree, asked on the loop
         self._enabled = enabled  # the cleanup setting, asked fresh each sweep (P7 wires it)
         self._now = now
+        # A folder's project folder and scratch root in the work home, None while it has none.
+        self._project_folder = project_folder
         # Ids a removal of this service holds, touched only on the loop: a second removal of
         # one id must not lift the first one's spawn block, since `unblock` is not counted.
         self._removing: set[str] = set()
@@ -484,6 +578,291 @@ class WorktreeService:
         except StateError as exc:
             _LOGGER.warning("worktree: refused create not discarded (%s)", exc.code)
 
+    # --- named worktrees in the work home -------------------------------------------------------
+
+    async def create_named(
+        self,
+        workspace_id: str,
+        policy_revision: int,
+        root_physical_id: str,
+        folder: Path,
+        scratch_root: Path,
+        name: str,
+        *,
+        base: str | None,
+        branch: str | None,
+        purpose: str,
+        owner_session: str,
+    ) -> Worktree:
+        """A chat's worktree: the tree `folder/name` on `branch` (default `viki/<name>`) from
+        `base` (a branch, tag or full object id; default HEAD), an empty private
+        `scratch_root/name`, and a `cli` row owned by `owner_session`. Hooks stay off during the
+        add. Refuses, in this order and before any row, folder or branch is made: `invalid_name`,
+        `invalid_branch`, `invalid_purpose`, `ref_not_found` (a base that is not a plain ref or
+        object id, or names no commit), the repository's own codes, `no_commits`, `name_taken`
+        (any row of the folder holds the name, or the tree or scratch path exists), then with the
+        row made and discarded again: `worktree_limit` (`MAX_WORKTREES` live rows, or
+        `MAX_CHAT_WORKTREES` live `cli` rows), `branch_exists`."""
+        if not valid_name(name):
+            raise WorktreeError("invalid_name")
+        branch = f"viki/{name}" if branch is None else branch
+        if not valid_branch(branch):
+            raise WorktreeError("invalid_branch")
+        if not valid_purpose(purpose):
+            raise WorktreeError("invalid_purpose")
+        if base is not None and not (valid_branch(base) or _OID.fullmatch(base)):
+            raise WorktreeError("ref_not_found")
+        detail: WorktreeDetailRow = {
+            "name": name,
+            "origin": "cli",
+            "owner_session": owner_session,
+            "purpose": purpose,
+            "pinned": False,
+        }
+        root, row, scratch = await asyncio.to_thread(
+            self._prepare_named,
+            workspace_id,
+            policy_revision,
+            root_physical_id,
+            folder,
+            scratch_root,
+            branch,
+            base,
+            detail,
+        )
+        made: list[Path] = []  # the scratch folder, once this call made it
+        adding = False
+        try:
+            async with self._lease(root):
+                await self._require_new_branch(root.path, branch)
+                await asyncio.to_thread(self._make_scratch, row, scratch, made)
+                adding = True  # from here a failure may leave a folder behind
+                return await self._add(root.path, row, hooks=False)
+        except BaseException:
+            if not adding:
+                await asyncio.to_thread(self._discard, row["worktree_id"])
+            if made and not os.path.lexists(row["path"]):  # a tree left behind keeps its scratch
+                with suppress(OSError):
+                    made[0].rmdir()  # empty, so only ever the folder this call made
+            raise
+
+    def _prepare_named(
+        self,
+        workspace_id: str,
+        policy_revision: int,
+        root_physical_id: str,
+        folder: Path,
+        scratch_root: Path,
+        branch: str,
+        base: str | None,
+        detail: WorktreeDetailRow,
+    ) -> tuple[OrdinaryMutationRoot, WorktreeRow, Path]:
+        """The checks before the lease, then the `creating` row that reserves a slot and the
+        name."""
+        try:
+            self._git.repository(workspace_id)
+        except CodeError as exc:
+            raise WorktreeError(exc.code) from None
+        try:
+            root = self._resolve_root(workspace_id, policy_revision, root_physical_id, kind="code")
+        except MutationError as exc:
+            raise WorktreeError(_RENAMED.get(exc.code, exc.code)) from None
+        base_oid = self._base_oid(root.path, base)
+        name = detail["name"]
+        tree, scratch = folder / name, scratch_root / name
+        try:
+            if (
+                not folder.is_absolute()
+                or scratch_root != folder / ".scratch"
+                or tree.parent != folder
+            ):
+                raise ProtectionError
+            require_private_directory(folder)
+            require_private_directory(scratch_root)
+        except OSError, ProtectionError:
+            raise WorktreeError("unavailable") from None
+        try:
+            used = self._store.worktree_name_used(workspace_id, name)
+        except StateError:
+            raise WorktreeError("unavailable") from None
+        if used or os.path.lexists(tree) or os.path.lexists(scratch):
+            raise WorktreeError("name_taken")
+        worktree_id = str(uuid.uuid4())
+        stamp = now_iso()
+        row: WorktreeRow = {
+            "worktree_id": worktree_id,
+            "workspace_id": workspace_id,
+            "path": str(tree),
+            "branch": branch,
+            "base_oid": base_oid,
+            "state": "creating",
+            "created_at": stamp,
+            "updated_at": stamp,
+        }
+        try:
+            self._store.insert_worktree(
+                row, limit=MAX_WORKTREES, chat_limit=MAX_CHAT_WORKTREES, detail=detail
+            )
+        except StateError as exc:
+            raise WorktreeError(
+                {"capacity": "worktree_limit", "name_taken": "name_taken"}.get(
+                    exc.code, "unavailable"
+                )
+            ) from None
+        return root, row, scratch
+
+    def _base_oid(self, root: Path, base: str | None) -> str:
+        """The commit `base` names, or HEAD's without one, as a full object id."""
+        with self._guarded(root):
+            found = self._git.answer(
+                root,
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                f"{'HEAD' if base is None else base}^{{commit}}",
+            )
+        if found is None:
+            raise WorktreeError("no_commits" if base is None else "ref_not_found")
+        oid = found.strip()
+        if not _OID.fullmatch(oid):
+            raise WorktreeError("git_failed")
+        return oid
+
+    def _make_scratch(self, row: WorktreeRow, scratch: Path, made: list[Path]) -> None:
+        """Under the lease: make the empty private scratch folder, recorded in `made`. Whatever
+        sits at the scratch or tree path by now is `name_taken`."""
+        if os.path.lexists(row["path"]):
+            raise WorktreeError("name_taken")
+        try:
+            created = create_private_directory(scratch)
+        except ProtectionError:
+            with suppress(OSError):
+                scratch.rmdir()  # made but not private; `mkdir` on an existing path never raises
+            raise WorktreeError("unavailable") from None
+        except OSError:
+            raise WorktreeError("unavailable") from None
+        if not created:
+            raise WorktreeError("name_taken")
+        made.append(scratch)
+
+    def view(self, worktree_id: str) -> WorktreeView | None:
+        """One row of any state, Bot copies included, with its detail; None for an unknown id."""
+        row = self._store.get_worktree(worktree_id)
+        if row is None:
+            return None
+        detail = self._store.worktree_details([worktree_id]).get(worktree_id)
+        if detail is None:
+            return None
+        return self._view(row, detail, self._slugs())
+
+    def views(
+        self, *, limit: int = 256, workspace_id: str | None = None
+    ) -> tuple[list[WorktreeView], bool]:
+        """The rows not yet `removed`, newest first, Bot copies left out, of one folder when
+        given its id; the bool says rows past `limit` exist."""
+        rows = [
+            row
+            for row in self._store.worktrees_in_states(("creating", "ready", "removing", "kept"))
+            if workspace_id is None or row["workspace_id"] == workspace_id
+        ]
+        details = self._store.worktree_details([row["worktree_id"] for row in rows])
+        slugs = self._slugs()
+        rows.sort(key=lambda row: row["worktree_id"])
+        rows.sort(key=lambda row: row["created_at"], reverse=True)  # stable: ties by id
+        found = [
+            self._view(row, details[row["worktree_id"]], slugs)
+            for row in rows
+            if row["worktree_id"] in details and details[row["worktree_id"]]["origin"] != "bot"
+        ]
+        return found[:limit], len(found) > limit
+
+    # --- set and finish -------------------------------------------------------------------------
+
+    async def set_detail(
+        self, worktree_id: str, *, purpose: str | None = None, pinned: bool | None = None
+    ) -> WorktreeView:
+        """Set a worktree's purpose, its pin or both (None leaves one as it is) and answer its
+        view. Refuses `unknown_worktree`, `worktree_not_ready` (a `removed` row, also one removed
+        between the check and the write), `bot_copy_root` (a Bot copy, by origin or by any
+        binding) and `invalid_purpose` (`valid_purpose`), each before anything is written."""
+        await asyncio.to_thread(self._target, worktree_id, ready=False)
+        if purpose is not None and not valid_purpose(purpose):
+            raise WorktreeError("invalid_purpose")
+        try:
+            await asyncio.to_thread(
+                self._store.set_worktree_detail, worktree_id, purpose=purpose, pinned=pinned
+            )
+        except StateError as exc:
+            raise WorktreeError(_DETAIL_REFUSED.get(exc.code, "unavailable")) from None
+        found = await asyncio.to_thread(self.view, worktree_id)
+        if found is None:
+            raise WorktreeError("unknown_worktree")
+        return found
+
+    async def done(self, worktree_id: str) -> Decision:
+        """Finish a worktree whose owner is done with it, whatever the cleanup setting says and
+        without the idle window: removed when its work is merged (a gone folder is unregistered),
+        else archived with its branch kept (`_sweep_row(..., finishing=True)`, with its guards
+        and the whole-root lease). Answers the verdict it acted on. Refuses `unknown_worktree`,
+        `worktree_not_ready` (any state but `ready`), `bot_copy_root`, and, leaving the tree, its
+        scratch and its row as they are, every keep reason: `pinned`, `worktree_in_use` (`live`,
+        `in_use`), `worktree_busy`, `trust_required` (`untrusted`) and `unknown` (a row the app
+        does not manage, or a state Git or the disk could not show), else the reason itself."""
+        row = await asyncio.to_thread(self._target, worktree_id, ready=True)
+        folder = await asyncio.to_thread(self._load_folder, row["workspace_id"])
+        decision = await self._sweep_row(row, folder, finishing=True)
+        if decision.action == "keep":
+            raise WorktreeError(_DONE_REFUSED.get(decision.reason, decision.reason))
+        return decision
+
+    def _target(self, worktree_id: str, *, ready: bool) -> WorktreeRow:
+        """The row `set_detail` (any state but `removed`) or `done` (`ready` only) works on:
+        `unknown_worktree`, `worktree_not_ready`, `bot_copy_root`, or `unavailable` when the
+        store cannot be read. A row without its detail reads as unknown (fail closed)."""
+        try:
+            row = self._store.get_worktree(worktree_id)
+            detail = self._store.worktree_details([worktree_id]).get(worktree_id)
+            bound = worktree_id in self._store.copy_states([worktree_id])
+        except StateError:
+            raise WorktreeError("unavailable") from None
+        if row is None or detail is None:
+            raise WorktreeError("unknown_worktree")
+        if (row["state"] != "ready") if ready else (row["state"] == "removed"):
+            raise WorktreeError("worktree_not_ready")
+        if detail["origin"] == "bot" or bound:
+            raise WorktreeError("bot_copy_root")
+        return row
+
+    def _slugs(self) -> dict[str, str]:
+        return {project["workspace_id"]: project["slug"] for project in self._store.list_projects()}
+
+    def _view(
+        self, row: WorktreeRow, detail: WorktreeDetailRow, slugs: dict[str, str]
+    ) -> WorktreeView:
+        path = Path(row["path"])
+        homed = (
+            path.parent != self._area
+            and detail["origin"] != "adopted"
+            and path.name == detail["name"]
+        )
+        return WorktreeView(
+            worktree_id=row["worktree_id"],
+            workspace_id=row["workspace_id"],
+            project=slugs.get(row["workspace_id"]),
+            name=detail["name"],
+            path=row["path"],
+            scratch=str(path.parent / ".scratch" / detail["name"]) if homed else None,
+            branch=row["branch"],
+            base_oid=row["base_oid"],
+            state=row["state"],
+            origin=detail["origin"],
+            owner_session=detail["owner_session"],
+            purpose=detail["purpose"],
+            pinned=detail["pinned"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
     # --- remove ---------------------------------------------------------------------------------
 
     async def remove(
@@ -514,14 +893,20 @@ class WorktreeService:
                 code = "unknown_worktree" if exc.code == "not_found" else "worktree_busy"
                 raise WorktreeError(code) from None
             entered = False
+            scratch: Path | None = None
             try:
                 async with self._lease(root):
                     entered = True
-                    return await asyncio.to_thread(self._settle_removal, root.path, row, read)
+                    removal = await asyncio.to_thread(self._settle_removal, root.path, row, read)
+                    if removal.outcome == "removed":  # moved aside under the lease
+                        scratch = await asyncio.to_thread(self._trash_scratch, row, None)
             except BaseException:
                 if not entered:
                     await asyncio.to_thread(self._put_back, worktree_id, read)
                 raise
+            if scratch is not None:
+                await asyncio.to_thread(_delete_trash, scratch)
+            return removal
         finally:
             self._roots.unblock(worktree_id)
             self._removing.discard(worktree_id)
@@ -643,7 +1028,8 @@ class WorktreeService:
 
     async def recover(self) -> None:
         """Settle rows a crash left in `creating` or `removing`, deleting or moving nothing on
-        disk, then `release_copies`. Logs, never raises."""
+        disk but the empty scratch folder of a work-home `creating` row it deletes, then
+        `release_copies`. Logs, never raises."""
         try:
             await asyncio.to_thread(self._recover)
         except Exception as exc:
@@ -693,7 +1079,11 @@ class WorktreeService:
                 # over the archive, and never deleted, so the archive stays listed.
                 state = "kept" if entry is not None or present else "removed"
             elif row["state"] == "creating" and entry is None and not present:
+                scratch = self._home_scratch(row)  # read while the row's detail still exists
                 self._store.delete_worktree(row["worktree_id"], expected_state="creating")
+                if scratch is not None and _plain_path(scratch.parent) and _plain_path(scratch):
+                    with suppress(OSError):
+                        scratch.rmdir()  # only an empty folder; one holding anything stays
                 return
             elif row["state"] == "creating" and entry is not None and not entry.locked:
                 state = "ready"
@@ -784,25 +1174,72 @@ class WorktreeService:
             return _Folder(trusted=True, listing=None)
         return _Folder(trusted=True, listing=listing, root=root)
 
+    def _kind(
+        self, row: WorktreeRow, detail: WorktreeDetailRow | None, slugs: dict[str, str]
+    ) -> Literal["area", "home"] | None:
+        """How the app manages a row, from the store alone: `area` for a tree in the private
+        area, `home` for one in its project's work-home folder (the tree is named as its row and
+        its folder as the project's slug), None for any other row, an adopted one included and
+        one without its detail."""
+        if detail is None or detail["origin"] == "adopted":
+            return None
+        path = Path(row["path"])
+        if path.parent == self._area:
+            return "area"
+        if path.name == detail["name"] and path.parent.name == slugs.get(row["workspace_id"]):
+            return "home"
+        return None
+
+    def _classify(self, row: WorktreeRow) -> tuple[Literal["area", "home"] | None, bool]:
+        """`_kind` of one row, and whether its owner pinned it; a store failure is None."""
+        worktree_id = row["worktree_id"]
+        try:
+            detail = self._store.worktree_details([worktree_id]).get(worktree_id)
+            slugs = self._slugs()
+        except StateError:
+            return None, False
+        return self._kind(row, detail, slugs), detail is not None and detail["pinned"]
+
+    def _standing(self, row: WorktreeRow) -> tuple[bool, bool]:
+        """Whether the sweep manages the row, and whether it is pinned. A work-home tree counts
+        only while its project folder is a private folder, so a folder swapped for a link keeps
+        its trees as they are."""
+        kind, pinned = self._classify(row)
+        if kind == "home" and not _private_folder(Path(row["path"]).parent):
+            return False, pinned
+        return kind is not None, pinned
+
+    def _home_scratch(self, row: WorktreeRow) -> Path | None:
+        """The scratch folder of a work-home tree the sweep manages, None for any other row."""
+        path = Path(row["path"])
+        if path.parent == self._area or not self._standing(row)[0]:
+            return None
+        return path.parent / SCRATCH_DIR / path.name
+
     async def _decide_row(
         self,
         row: WorktreeRow,
         folder: _Folder,
         copy: Literal["bound", "released"] | None = None,
+        *,
+        finishing: bool = False,
     ) -> tuple[Decision, Facts | None]:
         """One row's cleanup verdict: the cheap checks first, `worktree_probe.inspect` in a
-        thread only when the decision order still needs it. A gone folder that Git still lists
+        thread only when the decision order still needs it, and not at all for a row the app
+        does not manage or its owner pinned. A gone folder that Git still lists
         on a detached HEAD or on another branch than the row's keeps `branch_changed`: that
         HEAD and its reflog live only in the registration `missing` would remove. `copy` is
-        the row's Bot-copy binding state (`worktree_rules.decide`). Shared by `plan` and the
-        acting sweep, so it never leases, renames or writes."""
+        the row's Bot-copy binding state and `finishing` says its owner is done with it
+        (`worktree_rules.decide`). Shared by `plan` and the acting sweep, so it never leases,
+        renames or writes."""
         worktree_id = row["worktree_id"]
         path = Path(row["path"])
-        in_area = path.parent == self._area
+        managed, pinned = await asyncio.to_thread(self._standing, row)
+        probe = managed and not pinned
         live = locked = present = False
         entry: WorktreeEntry | None = None
         facts: Facts | None = None
-        if in_area and folder.trusted and folder.listing is not None:
+        if probe and folder.trusted and folder.listing is not None:
             live = await self._roots.live_in(worktree_id) or self._in_use(worktree_id)
             if not live and copy != "bound":
                 resolved, entry = self._listed(folder.listing, path)
@@ -816,12 +1253,12 @@ class WorktreeService:
                             facts = await asyncio.to_thread(inspect, self._git, path)
                         except CodeError as exc:  # its settings changed: `decide` reads unknown
                             _LOGGER.warning("worktree: skipped a row (%s)", exc.code)
-        elif in_area and folder.trusted:
+        elif probe and folder.trusted:
             present = True  # the listing failed: stop here, so `decide` reads it as unknown
         decision = decide(
             worktree_id,
             row["branch"],
-            in_area=in_area,
+            in_area=managed,
             trusted=folder.trusted,
             live=live,
             locked=locked,
@@ -829,6 +1266,8 @@ class WorktreeService:
             facts=facts,
             now=self._now(),
             copy=copy,
+            pinned=pinned,
+            finishing=finishing,
         )
         if (
             decision.reason == "missing"
@@ -940,34 +1379,92 @@ class WorktreeService:
             _LOGGER.warning("worktree: release not finished (%s)", exc.code)
 
     def _purge_trash(self) -> None:
-        """Delete the `<area>/.trash-<uuid>` folders an earlier sweep renamed aside but could not
-        delete; a link, a junction or any other name stays as it is, and so does the folder of
-        a removal still under way."""
+        """Delete the `.trash-<uuid>` folders an earlier sweep renamed aside but could not
+        delete: every one in the private area, and beside each work-home tree the sweep manages
+        the one named for that row (`_home_trash`). A link, a junction or any other name stays
+        as it is, and so does the folder of a removal still under way."""
+        found = [*self._area_trash(), *self._home_trash()]
+        for trash in found:
+            # Another task's act renames its folder back when `git worktree remove` refuses.
+            if trash.name.removeprefix(".trash-") not in self._removing:
+                _delete_trash(trash)
+
+    def _area_trash(self) -> list[Path]:
         try:
             with os.scandir(self._area) as entries:
-                found = [
+                return [
                     Path(entry.path)
                     for entry in entries
                     if _TRASH.fullmatch(entry.name) and _plain_folder(entry)
                 ]
         except FileNotFoundError:
-            return  # no worktree was ever made
+            return []  # no worktree was ever made
         except OSError as exc:
             _LOGGER.warning("worktree: trash not listed (%s)", type(exc).__name__)
-            return
-        for trash in found:
-            # Another task's act renames its folder back when `git worktree remove` refuses.
-            if trash.name.removeprefix(".trash-") not in self._removing:
-                _delete_trash(trash)
+            return []
+
+    def _home_trash(self) -> list[Path]:
+        """`<project folder>/.trash-<worktree_id>`, where a plain folder, for each managed
+        work-home row of any state whose project folder is private. Only the name this service
+        gives a row's trash is looked up, never a listing of the folder."""
+        try:
+            rows = self._store.worktrees_in_states(_EVERY_STATE)
+            details = self._store.worktree_details([row["worktree_id"] for row in rows])
+            slugs = self._slugs()
+        except StateError as exc:
+            _LOGGER.warning("worktree: trash not listed (%s)", exc.code)
+            return []
+        found: list[Path] = []
+        for row in rows:
+            if self._kind(row, details.get(row["worktree_id"]), slugs) != "home":
+                continue
+            trash = Path(row["path"]).parent / f".trash-{row['worktree_id']}"
+            if trash not in found and _plain_path(trash) and _private_folder(trash.parent):
+                found.append(trash)
+        return found
+
+    def _trash_scratch(self, row: WorktreeRow, trash: Path | None) -> Path | None:
+        """For a work-home tree already unregistered: move its scratch folder, when a plain one
+        in a plain `.scratch` folder, aside to be deleted with the trash. With the tree's
+        `trash` the scratch goes inside it, as `.scratch` or, where the tree held a `.scratch`
+        of its own, `.scratch-<id>`; without one it becomes `<project folder>/.trash-<id>`, or
+        goes inside that when it already exists. Answers the folder to delete, None when
+        nothing moved: the scratch stays as it is, never deleted where it could not be moved."""
+        scratch = self._home_scratch(row)
+        if scratch is None or not (_plain_path(scratch.parent) and _plain_path(scratch)):
+            return None
+        worktree_id = row["worktree_id"]
+        holder = trash if trash is not None else scratch.parent.parent / f".trash-{worktree_id}"
+        inside = trash is not None or os.path.lexists(holder)
+        if inside and not _plain_path(holder):
+            return None
+        targets = (
+            [holder / SCRATCH_DIR, holder / f"{SCRATCH_DIR}-{worktree_id}"] if inside else [holder]
+        )
+        for target in targets:
+            if os.path.lexists(target):
+                continue
+            try:
+                os.rename(scratch, target)
+            except OSError as exc:
+                _LOGGER.warning("worktree: scratch not moved (%s)", type(exc).__name__)
+                return None
+            return holder
+        _LOGGER.warning("worktree: scratch not moved (name taken)")
+        return None
 
     async def _sweep_row(
         self,
         row: WorktreeRow,
         folder: _Folder,
         copy: Literal["bound", "released"] | None = None,
+        *,
+        finishing: bool = False,
     ) -> Decision:
-        """One `ready` row: its verdict, acted on at once when it removes or archives."""
-        decision, facts = await self._decide_row(row, folder, copy)
+        """One `ready` row: its verdict, acted on at once when it removes or archives.
+        `finishing` is for a row its owner is done with: no idle window, and an archive keeps
+        the branch."""
+        decision, facts = await self._decide_row(row, folder, copy, finishing=finishing)
         root = folder.root
         if decision.action == "keep" or root is None:
             return decision
@@ -992,7 +1489,7 @@ class WorktreeService:
                 async with self._lease(root):
                     entered = True
                     # A released Bot copy's archive keeps its branch, unintegrated commits and all.
-                    keep_branch = copy == "released" and decision.action == "archive"
+                    keep_branch = (copy == "released" or finishing) and decision.action == "archive"
                     decision, trash = await asyncio.to_thread(
                         self._act, root.path, row, decision, facts, keep_branch
                     )
@@ -1041,8 +1538,16 @@ class WorktreeService:
         facts: Facts | None,
         keep_branch: bool,
     ) -> tuple[Decision, Path | None]:
+        # The verdict read the pin before the row moved to `removing`; a pin set since lands
+        # here, and `set_worktree_detail` refuses any later one.
+        try:
+            detail = self._store.worktree_details([row["worktree_id"]]).get(row["worktree_id"])
+        except StateError:
+            return self._kept(row, decision, "unknown"), None
+        if detail is not None and detail["pinned"]:
+            return self._kept(row, decision, "pinned"), None
         if decision.reason == "missing":
-            return self._remove_missing(code_root, row, decision), None
+            return self._remove_missing(code_root, row, decision)
         tree = Path(row["path"])
         head = facts.head if facts is not None else None
         if (
@@ -1065,7 +1570,7 @@ class WorktreeService:
                 return self._kept(row, decision, "git_refused"), None
         if has_process_inside(tree):
             return self._kept(row, decision, "in_use"), None
-        trash = self._area / f".trash-{row['worktree_id']}"
+        trash = tree.parent / f".trash-{row['worktree_id']}"  # beside the tree, in its folder
         try:
             with _hooks_off() as hooks:  # made before the rename, so its failure renames nothing
                 try:
@@ -1092,12 +1597,16 @@ class WorktreeService:
             with suppress(worktree_archive.ArchiveError):  # logged there; the branch stays
                 worktree_archive.delete_branch(self._git, code_root, row["branch"], head)
         self._removed(row["worktree_id"])
+        self._trash_scratch(row, trash)  # a work-home tree's scratch goes with it
         return decision, trash
 
-    def _remove_missing(self, code_root: Path, row: WorktreeRow, decision: Decision) -> Decision:
-        """A row whose folder is gone: unregister it while Git still lists it; the branch stays."""
+    def _remove_missing(
+        self, code_root: Path, row: WorktreeRow, decision: Decision
+    ) -> tuple[Decision, Path | None]:
+        """A row whose folder is gone: unregister it while Git still lists it; the branch stays.
+        Answers the verdict and, for a work-home tree, its scratch moved aside to delete."""
         if Path(row["path"]).exists(follow_symlinks=False):
-            return self._kept(row, decision, "changed")
+            return self._kept(row, decision, "changed"), None
         if self._still_listed(code_root, row):
             try:
                 with _hooks_off() as hooks:
@@ -1107,9 +1616,9 @@ class WorktreeService:
                     )  # fmt: skip
             except Exception as exc:  # RuntimeError, TimeoutExpired (TID251) or `_hooks_off`'s
                 _git_failed("worktree remove", exc)
-                return self._kept(row, decision, "git_refused")
+                return self._kept(row, decision, "git_refused"), None
         self._removed(row["worktree_id"])
-        return decision
+        return decision, self._trash_scratch(row, None)
 
     def _unchanged(self, tree: Path, row: WorktreeRow, facts: Facts, *, clean: bool) -> bool:
         """Whether a fresh look still matches the inspection: the inspected HEAD on the row's
@@ -1232,7 +1741,8 @@ class WorktreeService:
         """Bring a `removed` row's archived tree back at its path, on its branch, with the
         staged, unstaged and untracked changes the archive holds, as a checkout writes them;
         then drop the archive ref. Refuses `no_archive` without an archive of
-        `worktree_archive.save`'s shape and `worktree_limit` with no slot free; under the
+        `worktree_archive.save`'s shape and `worktree_limit` with no slot free (a chat's tree also
+        needs a place in `MAX_CHAT_WORKTREES`); under the
         lease, `worktree_busy`, `branch_in_use` and `branch_moved` (`_restore_args`) put the
         row back to `removed`."""
         row, root, oid, head = await asyncio.to_thread(
@@ -1240,7 +1750,11 @@ class WorktreeService:
         )
         try:
             await asyncio.to_thread(
-                self._store.revive_worktree, worktree_id, now_iso(), limit=MAX_WORKTREES
+                self._store.revive_worktree,
+                worktree_id,
+                now_iso(),
+                limit=MAX_WORKTREES,
+                chat_limit=MAX_CHAT_WORKTREES,
             )
         except StateError as exc:
             raise WorktreeError(_REVIVE_REFUSED.get(exc.code, "unavailable")) from None
@@ -1259,8 +1773,10 @@ class WorktreeService:
     ) -> tuple[WorktreeRow, OrdinaryMutationRoot, str, str]:
         """The checks before the lease: `_removal_target`'s admission of a `removed` row; its
         archive, resolved once to a commit so the ref cannot move between the checks, with
-        the HEAD it was taken from (its first parent); and the private area, which must hold
-        the row's path (a row recorded before the data folder moved refuses `unavailable`)."""
+        the HEAD it was taken from (its first parent); and the folder that holds the row's path:
+        the private area, or for a work-home tree the project folder the current work home
+        names (`project_folder`), else `unavailable` (a row recorded before the data folder or
+        the work home moved)."""
         row, root = self._removal_target(
             worktree_id, policy_revision, root_physical_id, states=("removed",)
         )
@@ -1283,13 +1799,19 @@ class WorktreeService:
                 raise WorktreeError("git_failed") from None
         if archive is None or shape is None:
             raise WorktreeError("no_archive")
-        if Path(row["path"]).parent != self._area:
-            raise WorktreeError("unavailable")
-        try:
-            create_private_directory(self._area)
-            require_private_directory(self._area)
-        except OSError, ProtectionError:
-            raise WorktreeError("unavailable") from None
+        parent = Path(row["path"]).parent
+        if parent == self._area:
+            try:
+                create_private_directory(self._area)
+                require_private_directory(self._area)
+            except OSError, ProtectionError:
+                raise WorktreeError("unavailable") from None
+        else:
+            # The folder is asked for only once the store calls this a work-home row.
+            home = self._classify(row)[0] == "home"
+            placed = self._project_folder(row["workspace_id"]) if home else None
+            if placed is None or placed[0] != parent:
+                raise WorktreeError("unavailable")
         return row, root, archive.oid, shape[0]
 
     def _settle_restore(self, code_root: Path, row: WorktreeRow, oid: str, head: str) -> Worktree:
@@ -1314,6 +1836,12 @@ class WorktreeService:
         except WorktreeError:
             self._settle_revived(worktree_id, "removed")
             raise
+        made: list[Path] = []  # the scratch folder, once this call made it
+        try:
+            self._restore_scratch(row, made)
+        except WorktreeError:
+            self._settle_revived(worktree_id, "removed")
+            raise
         try:
             with _hooks_off() as hooks:
                 self._git.git(
@@ -1322,10 +1850,13 @@ class WorktreeService:
                 )  # fmt: skip
         except WorktreeError:  # `_hooks_off` made no folder: refused before the add
             self._settle_revived(worktree_id, "removed")
+            self._unmake(made)
             raise
         except Exception as exc:  # RuntimeError, TimeoutExpired (TID251) or OSError
             left = os.path.lexists(row["path"])
             self._settle_revived(worktree_id, "kept" if left else "removed")
+            if not left:  # a tree left behind keeps its scratch
+                self._unmake(made)
             raise _git_failed("worktree add", exc) from None
         try:
             with self._guarded(Path(row["path"])):  # the new tree's own check, before its catch
@@ -1350,6 +1881,39 @@ class WorktreeService:
         except Exception as exc:  # ArchiveError (logged there too) or OSError: the ref stays
             _LOGGER.warning("worktree: archive not dropped (%s)", type(exc).__name__)
         return Worktree.from_row({**row, "state": "ready", "updated_at": stamp})
+
+    def _restore_scratch(self, row: WorktreeRow, made: list[Path]) -> None:
+        """Under the lease, before the add: a work-home tree gets its scratch folder back, made
+        private and empty and recorded in `made`, or an existing private one kept as it is. A
+        work-home row the store no longer calls managed, or a scratch path that is not a private
+        folder, is `unavailable`. A tree in the private area has none."""
+        scratch = self._home_scratch(row)
+        if scratch is None:
+            if Path(row["path"]).parent == self._area:
+                return
+            raise WorktreeError("unavailable")
+        try:
+            created = create_private_directory(scratch)
+        except ProtectionError:
+            with suppress(OSError):
+                scratch.rmdir()  # made but not private; `mkdir` on an existing path never raises
+            raise WorktreeError("unavailable") from None
+        except OSError:
+            raise WorktreeError("unavailable") from None
+        if created:
+            made.append(scratch)
+            return
+        try:
+            require_private_directory(scratch)
+        except OSError, ProtectionError:
+            raise WorktreeError("unavailable") from None
+
+    @staticmethod
+    def _unmake(made: list[Path]) -> None:
+        """Remove the scratch folder a restore made, while it is still empty."""
+        if made:
+            with suppress(OSError):
+                made[0].rmdir()
 
     def _restore_args(self, code_root: Path, row: WorktreeRow, head: str) -> tuple[str, ...]:
         """`worktree add --no-checkout`'s arguments for the row's tree: its branch made again at

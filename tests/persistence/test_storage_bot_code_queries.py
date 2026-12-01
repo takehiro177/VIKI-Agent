@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -90,6 +91,16 @@ def _worktree(number: int, state: str = "creating") -> storage.WorktreeRow:
     }
 
 
+def _insert_worktree(
+    connection: sqlite3.Connection, row: storage.WorktreeRow, origin: str = "bot"
+) -> None:
+    _insert(
+        connection,
+        "worktrees",
+        {**row, "name": row["worktree_id"], "origin": origin, "purpose": "", "pinned": 0},
+    )
+
+
 def _copy(
     number: int, *, session: int | None = None, thread: int | None = None
 ) -> storage.BotCodeCopyRow:
@@ -112,7 +123,7 @@ def _seed_copy(
     thread: int | None = None,
 ) -> None:
     with store._connection(write=True) as connection:
-        _insert(connection, "worktrees", _worktree(number, "ready"))
+        _insert_worktree(connection, _worktree(number, "ready"))
         _insert(connection, "bot_code_copies", dict(_copy(number, session=session, thread=thread)))
 
 
@@ -424,7 +435,7 @@ def test_state_queries_do_not_lose_old_rows_behind_removed_history(
     with store._connection(write=True) as connection:
         for n in range(5000, 9200):
             row = {**_worktree(n, "removed"), "created_at": "2026-11-12T00:00:00.000Z"}
-            _insert(connection, "worktrees", row)
+            _insert_worktree(connection, row, "ui")
     assert store.worktrees_in_states(["ready"]) == [_worktree(200, "ready")]
     assert store.worktrees_in_states([]) == []
     assert store.worktree_by_branch(CODE, "viki/bot/200") == _worktree(200, "ready")
@@ -437,8 +448,8 @@ def test_state_queries_do_not_lose_old_rows_behind_removed_history(
 
 def test_branch_lookup_refuses_ambiguous_active_mapping(store: storage.SessionStore) -> None:
     with store._connection(write=True) as connection:
-        _insert(connection, "worktrees", _worktree(200, "ready"))
-        _insert(connection, "worktrees", {**_worktree(201, "kept"), "branch": "viki/bot/200"})
+        _insert_worktree(connection, _worktree(200, "ready"))
+        _insert_worktree(connection, {**_worktree(201, "kept"), "branch": "viki/bot/200"})
     with pytest.raises(storage.StateError) as failure:
         store.worktree_by_branch(CODE, "viki/bot/200")
     assert failure.value.code == "conflict"

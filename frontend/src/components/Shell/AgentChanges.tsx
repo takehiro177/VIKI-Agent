@@ -17,6 +17,7 @@ import {
   type RoutineEnableSummary,
   type ScheduleSummary,
   type SettingChangeSummary,
+  type WorktreeDoneSummary,
 } from "../../clients/app/agentChangesApi";
 import { t, tf } from "../../i18n/t";
 import { DecisionNotes, DecisionText, useOverflowing } from "../Cards/DecisionText";
@@ -65,6 +66,8 @@ function scheduleText(schedule: ScheduleSummary): string {
  * one-line surface: each hidden character is written out as its code, so a bidi control in a
  * name cannot reorder the sentence around it. */
 function changeText(change: AgentChange, titleOf: (sessionId: string) => string): string {
+  if (change.kind === "worktree_done")
+    return tf("shell.agent_changes.worktree_done", { name: visibleLine(change.summary.name) });
   const title = visibleLine(titleOf(change.session_id) || "Untitled chat");
   if (change.kind === "routine_enable")
     return tf("shell.agent_changes.routine", { title, name: visibleLine(change.summary.name) });
@@ -120,6 +123,18 @@ function settingDetail(summary: SettingChangeSummary): ReactElement {
       {summary.reset ? null : (
         <ValueBox label={t("shell.agent_changes.to")} text={jsonText(summary.to)} />
       )}
+    </div>
+  );
+}
+
+/** A worktree_done hold: project, branch and folder as text, then what Apply does. */
+function worktreeDetail(summary: WorktreeDoneSummary): ReactElement {
+  return (
+    <div className="agent-changes-detail">
+      <p>{tf("shell.agent_changes.worktree_project", { value: visibleLine(summary.project) })}</p>
+      <p>{tf("shell.agent_changes.worktree_branch", { value: visibleLine(summary.branch) })}</p>
+      <p>{tf("shell.agent_changes.worktree_folder", { value: visibleLine(summary.path) })}</p>
+      <p>{t("shell.agent_changes.worktree_note")}</p>
     </div>
   );
 }
@@ -256,9 +271,11 @@ export function AgentChanges({
             return (
               <div key={change.change_id} className="readiness-banner agent-changes-card">
                 <span>{changeText(change, titleOf)}</span>
-                {change.kind === "routine_enable"
-                  ? routineDetail(change.summary)
-                  : settingDetail(change.summary)}
+                {change.kind === "worktree_done"
+                  ? worktreeDetail(change.summary)
+                  : change.kind === "routine_enable"
+                    ? routineDetail(change.summary)
+                    : settingDetail(change.summary)}
                 <div className="chat-only-banner-actions">
                   <button
                     type="button"

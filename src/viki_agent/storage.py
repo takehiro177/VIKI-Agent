@@ -441,8 +441,8 @@ SKILL_SCHEMAS = {
     CHECK(reason IS NULL OR rejected_at IS NOT NULL)
 ) STRICT""",
 }
-# Step 18's task_flows table. Nothing reads or writes it; it stays because _validate expects it
-# from version 18, in this build and in older ones.
+# Step 18's task_flows table. Nothing reads or writes it; _validate expects it from version 18
+# through 45, and step 46 drops it.
 TASK_SCHEMAS = {
     "task_flows": """CREATE TABLE task_flows (
     task_id TEXT PRIMARY KEY NOT NULL CHECK(length(task_id) = 36),
@@ -564,8 +564,51 @@ _PREFERENCES_FROM_STEP_19 = (
 # Step 44: an `additional_roots` entry may name a worktree of its folder (a task across folders).
 # A reader through 43 refuses such an entry as corrupt, so the step fences it out instead.
 WORKTREE_ROOTS_SCHEMA_STEP = 44
+# Step 46: each code folder's project slug, and five worktree columns: a name unique in its folder
+# across every state, who made it (`origin`), the chat that owns a chat-made one, a purpose and a
+# pin. The step rebuilds worktrees and drops queued_turns, turn_queues and task_flows, which
+# nothing reads.
+WORK_HOME_SCHEMA_STEP = 46
+PROJECT_SCHEMAS = {
+    "projects": """CREATE TABLE projects (
+    workspace_id TEXT PRIMARY KEY NOT NULL CHECK(length(workspace_id) = 36),
+    slug TEXT NOT NULL UNIQUE CHECK(length(slug) BETWEEN 1 AND 32
+        AND slug NOT GLOB '*[^a-z0-9-]*'),
+    created_at TEXT NOT NULL CHECK(length(created_at) = 24),
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id)
+) STRICT""",
+}
+WORKTREE_SCHEMA_V46 = """CREATE TABLE worktrees (
+    worktree_id TEXT PRIMARY KEY NOT NULL CHECK(length(worktree_id) = 36),
+    workspace_id TEXT NOT NULL CHECK(length(workspace_id) = 36),
+    name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 64
+        AND name NOT GLOB '*[^a-z0-9._-]*' AND name NOT GLOB '.*'),
+    path TEXT NOT NULL UNIQUE CHECK(length(path) BETWEEN 3 AND 4096),
+    branch TEXT NOT NULL CHECK(length(branch) BETWEEN 1 AND 100),
+    base_oid TEXT NOT NULL CHECK(length(base_oid) IN (40, 64)
+        AND base_oid NOT GLOB '*[^0-9a-f]*'),
+    state TEXT NOT NULL CHECK(state IN ('creating','ready','removing','removed','kept')),
+    origin TEXT NOT NULL CHECK(origin IN ('ui','cli','bot','adopted')),
+    owner_session TEXT CHECK(owner_session IS NULL OR length(owner_session) = 36),
+    purpose TEXT NOT NULL CHECK(length(purpose) <= 200),
+    pinned INTEGER NOT NULL CHECK(pinned IN (0,1)),
+    created_at TEXT NOT NULL CHECK(length(created_at) = 24),
+    updated_at TEXT NOT NULL CHECK(length(updated_at) = 24),
+    UNIQUE (workspace_id, name),
+    CHECK((origin = 'cli') = (owner_session IS NOT NULL))
+) STRICT"""
+ROOT_SCHEMAS_V46 = {**ROOT_SCHEMAS_V20, "worktrees": WORKTREE_SCHEMA_V46}
+# Step 46 names each existing worktree by its id; a Bot copy's origin is `bot`, any other `ui`.
+_WORKTREES_FROM_STEP_45 = """INSERT INTO worktrees (
+    worktree_id, workspace_id, name, path, branch, base_oid, state, origin, owner_session,
+    purpose, pinned, created_at, updated_at)
+SELECT worktree_id, workspace_id, worktree_id, path, branch, base_oid, state,
+    CASE WHEN EXISTS(SELECT 1 FROM bot_code_copies c WHERE c.worktree_id=w.worktree_id)
+        THEN 'bot' ELSE 'ui' END,
+    NULL, '', 0, created_at, updated_at
+FROM worktrees_v45 w"""
 # Qualified model refs must be fenced from subscription-only readers through version 37.
-SCHEMA_VERSION = BOT_CARD_RUN_SCHEMA_STEP
+SCHEMA_VERSION = WORK_HOME_SCHEMA_STEP
 _SETTING_COMMAND_LIMIT = 1024
 _SETTINGS_FIELDS = ("version", "revision", "document", "updated_at")
 _SETTING_COMMAND_FIELDS = ("command_id", "revision", "patch_hash", "applied_at")
@@ -636,6 +679,7 @@ _RECOGNISED_VERSIONS = (
     42,
     BOT_LEARNING_SCHEMA_STEP,
     WORKTREE_ROOTS_SCHEMA_STEP,
+    BOT_CARD_RUN_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -760,6 +804,7 @@ _MESSAGES = {
     "conflict": (
         "The app store was updated by another operation. Check the latest state, then try again."
     ),
+    "name_taken": "A worktree of this project already has that name. Choose another name.",
     "attachment_unavailable": (
         "The attached image is no longer on this PC, so it can't be used. "
         "Remove the attachment, then try again."
@@ -838,6 +883,33 @@ _WORKTREE_FIELDS = (
     "created_at",
     "updated_at",
 )
+
+
+# A worktree's step-46 columns, read and written beside its `_WORKTREE_FIELDS` row.
+class WorktreeDetailRow(TypedDict):
+    name: str
+    origin: Literal["ui", "cli", "bot", "adopted"]
+    owner_session: str | None
+    purpose: str
+    pinned: bool
+
+
+_WORKTREE_DETAIL_FIELDS = ("name", "origin", "owner_session", "purpose", "pinned")
+# The rows a worktree cap counts: an adopted tree was not made by the app and takes no place.
+_COUNTED_WORKTREES = "SELECT count(*) FROM worktrees WHERE state<>'removed' AND origin<>'adopted'"
+_COUNTED_CHAT_WORKTREES = "SELECT count(*) FROM worktrees WHERE state<>'removed' AND origin='cli'"
+
+
+# A code folder's project slug (`PROJECT_SCHEMAS`).
+class ProjectRow(TypedDict):
+    workspace_id: str
+    slug: str
+    created_at: str
+
+
+_PROJECT_FIELDS = ("workspace_id", "slug", "created_at")
+# What the `projects.slug` CHECK admits: 1 to 32 of these.
+_SLUG_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
 
 
 class CheckRow(TypedDict):
@@ -1070,8 +1142,9 @@ class SessionStore:
                 ),
             )
             expected.insert(7, ("table", "session_metadata", "session_metadata", metadata_schema))
-            expected.append(("table", "queued_turns", "queued_turns", queued_turn_schema))
-            expected.append(("table", "turn_queues", "turn_queues", _TURN_QUEUE_SCHEMA))
+            if version < WORK_HOME_SCHEMA_STEP:
+                expected.append(("table", "queued_turns", "queued_turns", queued_turn_schema))
+                expected.append(("table", "turn_queues", "turn_queues", _TURN_QUEUE_SCHEMA))
             expected.sort(key=lambda value: value[1])
         if version >= 7:
             profiles = PROFILE_SCHEMAS_V40 if version >= BOT_CODE_SCHEMA_STEP else PROFILE_SCHEMAS
@@ -1103,7 +1176,10 @@ class SessionStore:
                 for kind, name, table, sql in expected
             ]
         if version >= 15:
-            roots = ROOT_SCHEMAS_V20 if version >= 20 else ROOT_SCHEMAS
+            if version >= WORK_HOME_SCHEMA_STEP:
+                roots = ROOT_SCHEMAS_V46
+            else:
+                roots = ROOT_SCHEMAS_V20 if version >= 20 else ROOT_SCHEMAS
             expected.extend(("table", name, name, sql) for name, sql in roots.items())
             expected.sort(key=lambda value: value[1])
         if version >= 16:
@@ -1112,8 +1188,11 @@ class SessionStore:
         if version >= 17:
             expected.extend(("table", name, name, sql) for name, sql in SKILL_SCHEMAS.items())
             expected.sort(key=lambda value: value[1])
-        if version >= 18:
+        if 18 <= version < WORK_HOME_SCHEMA_STEP:
             expected.extend(("table", name, name, sql) for name, sql in TASK_SCHEMAS.items())
+            expected.sort(key=lambda value: value[1])
+        if version >= WORK_HOME_SCHEMA_STEP:
+            expected.extend(("table", name, name, sql) for name, sql in PROJECT_SCHEMAS.items())
             expected.sort(key=lambda value: value[1])
         if JEV_SCHEMA_STEP <= version < DECISION_LOOP_SCHEMA_STEP:
             expected.extend(("table", name, name, sql) for name, sql in JEV_SCHEMAS.items())
@@ -1266,8 +1345,6 @@ class SessionStore:
             connection.execute(_ASSET_SCHEMA)
             connection.execute(_ASSET_REF_SCHEMA)
             connection.execute(_CONVERSATION_ARCHIVE_SCHEMA)
-            connection.execute(_QUEUED_TURN_SCHEMA_V10)
-            connection.execute(_TURN_QUEUE_SCHEMA)
             connection.execute(_SESSION_METADATA_SCHEMA)
             connection.execute(_LEGACY_BINDING_SCHEMA)
             connection.execute(_WORKSPACE_SCHEMA_V14)
@@ -1287,13 +1364,11 @@ class SessionStore:
                 connection.execute(sql)
             for sql in MEMORY_SCHEMAS.values():
                 connection.execute(sql)
-            for sql in ROOT_SCHEMAS_V20.values():
+            for sql in (*ROOT_SCHEMAS_V46.values(), *PROJECT_SCHEMAS.values()):
                 connection.execute(sql)
             for sql in CHECK_SCHEMAS.values():
                 connection.execute(sql)
             for sql in SKILL_SCHEMAS.values():
-                connection.execute(sql)
-            for sql in TASK_SCHEMAS.values():
                 connection.execute(sql)
             for sql in BOT_SCHEMAS.values():
                 connection.execute(sql)
@@ -1363,24 +1438,25 @@ class SessionStore:
 
     def _migrate_step(self, connection: sqlite3.Connection, version: int) -> None:
         # The writer reservation excludes other migrations and preference commits. Readers
-        # can still inspect v1 while a separate read-only connection makes its backup.
+        # can still inspect v1 while a separate read-only connection makes its backup. Each table
+        # is counted from the version that adds it until the step that drops it.
         counts = {
             table: connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
-            for table, since in (
-                ("sessions", 1),
-                ("drafts", 2),
-                ("commands", 3),
-                ("approvals", 4),
-                ("workspaces", 5),
-                ("queued_turns", 6),
-                ("session_metadata", 6),
-                ("vault_publications", 7),
-                ("vault_proposals", 11),
-                ("session_roots", 15),
-                ("session_profile_bindings", 7),
-                ("session_bot_memory", 37),
+            for table, since, until in (
+                ("sessions", 1, None),
+                ("drafts", 2, None),
+                ("commands", 3, None),
+                ("approvals", 4, None),
+                ("workspaces", 5, None),
+                ("queued_turns", 6, WORK_HOME_SCHEMA_STEP),
+                ("session_metadata", 6, None),
+                ("vault_publications", 7, None),
+                ("vault_proposals", 11, None),
+                ("session_roots", 15, None),
+                ("session_profile_bindings", 7, None),
+                ("session_bot_memory", 37, None),
             )
-            if version >= since
+            if since <= version and (until is None or version + 1 < until)
         }
         self._backup(version)
         if version < 4:
@@ -1765,6 +1841,33 @@ class SessionStore:
             for sql in (*CARD_RUN_SCHEMAS.values(), *CARD_RUN_INDEXES.values()):
                 connection.execute(sql)
             target, added = BOT_CARD_RUN_SCHEMA_STEP, tuple(CARD_RUN_SCHEMAS)
+        elif version == BOT_CARD_RUN_SCHEMA_STEP:
+            # Step 46 rebuilds worktrees with its five new columns and adds projects. _validate
+            # compares exact text, so the old table is renamed aside and the new one created
+            # under its own name; legacy_alter_table keeps that rename from rewriting
+            # bot_code_copies' foreign key to name the old table. The copy is counted against
+            # its source, as the counts above do not cover worktrees. A build through 45 refuses
+            # the store by its header: rollback means reverting to that build and restoring this
+            # step's verified backup (app.sqlite3.v45-backup-<id>.sqlite3), which loses every
+            # change made since the upgrade.
+            connection.execute("PRAGMA legacy_alter_table=ON")
+            try:
+                connection.execute("ALTER TABLE worktrees RENAME TO worktrees_v45")
+                connection.execute(WORKTREE_SCHEMA_V46)
+                connection.execute(_WORKTREES_FROM_STEP_45)
+                if (
+                    connection.execute("SELECT count(*) FROM worktrees").fetchone()
+                    != connection.execute("SELECT count(*) FROM worktrees_v45").fetchone()
+                ):
+                    raise StateError("corrupt")
+                connection.execute("DROP TABLE worktrees_v45")
+            finally:
+                connection.execute("PRAGMA legacy_alter_table=OFF")
+            for table in ("queued_turns", "turn_queues", *TASK_SCHEMAS):
+                connection.execute(f"DROP TABLE {table}")
+            for sql in PROJECT_SCHEMAS.values():
+                connection.execute(sql)
+            target, added = WORK_HOME_SCHEMA_STEP, tuple(PROJECT_SCHEMAS)
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN
@@ -2893,6 +2996,7 @@ class SessionStore:
                     (workspace_id,),
                 )
                 connection.execute("DELETE FROM bot_threads WHERE workspace_id=?", (workspace_id,))
+                connection.execute("DELETE FROM projects WHERE workspace_id=?", (workspace_id,))
                 connection.execute("DELETE FROM workspaces WHERE workspace_id=?", (workspace_id,))
             else:
                 assignments = ",".join(f"{c}=excluded.{c}" for c in _WORKSPACE_COLUMNS[1:])
@@ -2903,6 +3007,50 @@ class SessionStore:
                     tuple(row[column] for column in _WORKSPACE_COLUMNS),
                 )
         return row
+
+    def ensure_project(self, workspace_id: str, candidates: Sequence[str], created_at: str) -> str:
+        """The code folder's project slug: its recorded one, else the first of `candidates` no
+        project holds, recorded now. Once recorded a slug stays until the registration goes.
+
+        A malformed candidate is `invalid_input` before anything is read; a folder without a code
+        registration is `not_found`; every candidate held is `conflict`. The lookups and the
+        insert share one write transaction, so two folders racing for one slug get two.
+        """
+        if not all(
+            isinstance(candidate, str)
+            and 1 <= len(candidate) <= 32
+            and set(candidate) <= _SLUG_CHARS
+            for candidate in candidates
+        ):
+            raise StateError("invalid_input")
+        with self._connection(write=True) as connection:
+            if not connection.execute(
+                "SELECT 1 FROM workspaces WHERE workspace_id=? AND kind='code'", (workspace_id,)
+            ).fetchone():
+                raise StateError("not_found")
+            row = connection.execute(
+                "SELECT slug FROM projects WHERE workspace_id=?", (workspace_id,)
+            ).fetchone()
+            if row:
+                return row[0]
+            for candidate in candidates:
+                if not connection.execute(
+                    "SELECT 1 FROM projects WHERE slug=?", (candidate,)
+                ).fetchone():
+                    connection.execute(
+                        f"INSERT INTO projects ({','.join(_PROJECT_FIELDS)}) VALUES (?,?,?)",
+                        (workspace_id, candidate, created_at),
+                    )
+                    return candidate
+            raise StateError("conflict")
+
+    def list_projects(self) -> list[ProjectRow]:
+        """Every recorded project, by slug."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                f"SELECT {','.join(_PROJECT_FIELDS)} FROM projects ORDER BY slug"
+            ).fetchall()
+        return [cast(ProjectRow, dict(zip(_PROJECT_FIELDS, row, strict=True))) for row in rows]
 
     def select_workspace(self, workspace_id: str | None) -> None:
         """Clear and set in one transaction, so the partial unique index never sees two.
@@ -3328,15 +3476,19 @@ class SessionStore:
             ).fetchone()
             if held or not granted:
                 raise StateError("conflict")
-            (count,) = connection.execute(
-                "SELECT count(*) FROM worktrees WHERE state<>'removed'"
-            ).fetchone()
+            (count,) = connection.execute(_COUNTED_WORKTREES).fetchone()
             if count >= limit:
                 raise StateError("capacity")
-            connection.execute(
-                f"INSERT INTO worktrees ({','.join(_WORKTREE_FIELDS)}) "
-                f"VALUES ({','.join('?' * len(_WORKTREE_FIELDS))})",
-                tuple(worktree[field] for field in _WORKTREE_FIELDS),
+            self._insert_worktree_row(
+                connection,
+                worktree,
+                {
+                    "name": worktree["worktree_id"],
+                    "origin": "bot",
+                    "owner_session": None,
+                    "purpose": "",
+                    "pinned": False,
+                },
             )
             connection.execute(
                 f"INSERT INTO bot_code_copies ({','.join(_BOT_CODE_COPY_FIELDS)}) "
@@ -3498,25 +3650,68 @@ class SessionStore:
             ).fetchall()
         return [dict(zip(_WORKTREE_FIELDS, row, strict=True)) for row in rows]
 
-    def insert_worktree(self, row: WorktreeRow, *, limit: int) -> None:
-        """Record a worktree about to be created, bounded by the rows not yet `removed`.
+    def insert_worktree(
+        self,
+        row: WorktreeRow,
+        *,
+        limit: int,
+        chat_limit: int | None = None,
+        detail: WorktreeDetailRow | None = None,
+    ) -> None:
+        """Record a worktree about to be created, bounded by the rows not yet `removed` that are
+        not adopted (`_COUNTED_WORKTREES`).
 
-        The count and the insert share one write transaction, so two creations racing for the
-        last slot admit exactly one.
+        `detail` holds its step-46 columns; None is a window's tree, named by its id, origin
+        `ui`, with no owner, purpose or pin. A name any worktree of its folder holds, in any
+        state, is `name_taken`. A chat's tree (origin `cli`) is also bounded by `chat_limit`,
+        counting the live `cli` rows of every folder, when given. The name test, the counts and
+        the insert share one write transaction, so two creations racing for the last slot or for
+        one name admit exactly one.
         """
         if set(row) != set(_WORKTREE_FIELDS) or row["state"] != "creating":
             raise StateError("invalid_input")
+        if detail is None:
+            detail = {
+                "name": row["worktree_id"],
+                "origin": "ui",
+                "owner_session": None,
+                "purpose": "",
+                "pinned": False,
+            }
+        elif set(detail) != set(_WORKTREE_DETAIL_FIELDS):
+            raise StateError("invalid_input")
         with self._connection(write=True) as connection:
-            (count,) = connection.execute(
-                "SELECT count(*) FROM worktrees WHERE state<>'removed'"
-            ).fetchone()
+            # A window's tree is named by its id, so a repeated id must stay `invalid_input`.
+            if connection.execute(
+                "SELECT 1 FROM worktrees WHERE worktree_id=?", (row["worktree_id"],)
+            ).fetchone():
+                raise StateError("invalid_input")
+            if connection.execute(
+                "SELECT 1 FROM worktrees WHERE workspace_id=? AND name=?",
+                (row["workspace_id"], detail["name"]),
+            ).fetchone():
+                raise StateError("name_taken")
+            (count,) = connection.execute(_COUNTED_WORKTREES).fetchone()
             if count >= limit:
                 raise StateError("capacity")
-            connection.execute(
-                f"INSERT INTO worktrees ({','.join(_WORKTREE_FIELDS)}) "
-                f"VALUES ({','.join('?' * len(_WORKTREE_FIELDS))})",
-                tuple(row[field] for field in _WORKTREE_FIELDS),
-            )
+            if chat_limit is not None and detail["origin"] == "cli":
+                (chat_count,) = connection.execute(_COUNTED_CHAT_WORKTREES).fetchone()
+                if chat_count >= chat_limit:
+                    raise StateError("capacity")
+            self._insert_worktree_row(connection, row, detail)
+
+    @staticmethod
+    def _insert_worktree_row(
+        connection: sqlite3.Connection, row: WorktreeRow, detail: WorktreeDetailRow
+    ) -> None:
+        columns = (*_WORKTREE_FIELDS, *_WORKTREE_DETAIL_FIELDS)
+        connection.execute(
+            f"INSERT INTO worktrees ({','.join(columns)}) VALUES ({','.join('?' * len(columns))})",
+            (
+                *(row[field] for field in _WORKTREE_FIELDS),
+                *(detail[field] for field in _WORKTREE_DETAIL_FIELDS),
+            ),
+        )
 
     def get_worktree(self, worktree_id: str) -> WorktreeRow | None:
         with self._connection() as connection:
@@ -3537,6 +3732,63 @@ class SessionStore:
         return [dict(zip(_WORKTREE_FIELDS, row, strict=True)) for row in rows[:limit]], len(
             rows
         ) > limit
+
+    def worktree_details(self, worktree_ids: Sequence[str]) -> dict[str, WorktreeDetailRow]:
+        """Each of `worktree_ids` with a row, in any state, to its step-46 columns. One short
+        read statement per ROOT_LOOKUP_CHUNK distinct ids, each on its own connection, as
+        `session_root_paths` does."""
+        found: dict[str, WorktreeDetailRow] = {}
+        unique = sorted(set(worktree_ids))
+        for start in range(0, len(unique), ROOT_LOOKUP_CHUNK):
+            chunk = unique[start : start + ROOT_LOOKUP_CHUNK]
+            with self._connection() as connection:
+                rows = connection.execute(
+                    f"SELECT worktree_id,{','.join(_WORKTREE_DETAIL_FIELDS)} FROM worktrees "
+                    f"WHERE worktree_id IN ({','.join('?' * len(chunk))})",
+                    chunk,
+                ).fetchall()
+            for worktree_id, name, origin, owner_session, purpose, pinned in rows:
+                found[worktree_id] = {
+                    "name": name,
+                    "origin": origin,
+                    "owner_session": owner_session,
+                    "purpose": purpose,
+                    "pinned": bool(pinned),
+                }
+        return found
+
+    def worktree_name_used(self, workspace_id: str, name: str) -> bool:
+        """Whether a worktree of the folder holds `name`, in any state: the test
+        `insert_worktree` refuses as `name_taken`."""
+        with self._connection() as connection:
+            return (
+                connection.execute(
+                    "SELECT 1 FROM worktrees WHERE workspace_id=? AND name=?",
+                    (workspace_id, name),
+                ).fetchone()
+                is not None
+            )
+
+    def set_worktree_detail(
+        self, worktree_id: str, *, purpose: str | None = None, pinned: bool | None = None
+    ) -> None:
+        """Set a worktree's purpose, pin or both; None leaves that column, and `updated_at` is
+        left as it was. A `removed` row is `conflict`, a `removing` row `busy` (a sweep or removal
+        is acting on it and has already read its pin), an absent id `not_found`, a value the
+        table's CHECKs refuse `invalid_input`."""
+        with self._connection(write=True) as connection:
+            changed = connection.execute(
+                "UPDATE worktrees SET purpose=coalesce(?,purpose),pinned=coalesce(?,pinned) "
+                "WHERE worktree_id=? AND state NOT IN ('removed','removing')",
+                (purpose, pinned, worktree_id),
+            ).rowcount
+            if changed != 1:
+                if connection.execute(
+                    "SELECT 1 FROM worktrees WHERE worktree_id=? AND state='removing'",
+                    (worktree_id,),
+                ).fetchone():
+                    raise StateError("busy")
+                raise self._worktree_miss(connection, worktree_id)
 
     def update_worktree_state(
         self, worktree_id: str, expected: str, state: str, stamp: str
@@ -3574,20 +3826,30 @@ class SessionStore:
             (worktree_id,),
         )
 
-    def revive_worktree(self, worktree_id: str, stamp: str, *, limit: int) -> None:
+    def revive_worktree(
+        self, worktree_id: str, stamp: str, *, limit: int, chat_limit: int | None = None
+    ) -> None:
         """Move one `removed` worktree back to `creating` for a restore, bounded as
-        `insert_worktree` is by the rows not `removed`.
+        `insert_worktree` is (`_COUNTED_WORKTREES`, and for a `cli` row `chat_limit` against
+        `_COUNTED_CHAT_WORKTREES`).
 
-        The count and the compare-and-set share one write transaction, so a restore racing a
+        The counts and the compare-and-set share one write transaction, so a restore racing a
         creation or another restore for the last slot admits exactly one. A row in any other
         state is `conflict`, an absent id `not_found`.
         """
         with self._connection(write=True) as connection:
-            (count,) = connection.execute(
-                "SELECT count(*) FROM worktrees WHERE state<>'removed'"
-            ).fetchone()
+            (count,) = connection.execute(_COUNTED_WORKTREES).fetchone()
             if count >= limit:
                 raise StateError("capacity")
+            if (
+                chat_limit is not None
+                and connection.execute(
+                    "SELECT 1 FROM worktrees WHERE worktree_id=? AND origin='cli'", (worktree_id,)
+                ).fetchone()
+            ):
+                (chat_count,) = connection.execute(_COUNTED_CHAT_WORKTREES).fetchone()
+                if chat_count >= chat_limit:
+                    raise StateError("capacity")
             changed = connection.execute(
                 "UPDATE worktrees SET state='creating',updated_at=? "
                 "WHERE worktree_id=? AND state='removed'",

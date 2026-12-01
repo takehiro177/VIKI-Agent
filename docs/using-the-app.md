@@ -962,6 +962,63 @@ could not delete after removing the worktree is deleted at the start of the next
 A copy of a code folder that a Bot chat or Bot thread still uses is kept, and the **Worktrees** tab
 labels it **In use by a Bot chat**. A copy whose chat, thread or Bot was deleted is removed when
 its work is already merged, otherwise archived with its branch kept, even with cleanup off.
+
+A worktree a chat made in the work home ([below](#worktrees-a-chat-makes-in-the-work-home)) goes
+through the same sweep, with two differences: a tree you or the chat **pinned** is kept, and its
+scratch folder is deleted with it, never archived.
+
+### Worktrees a chat makes in the work home
+
+A chat you opened in the VIKI Agent window can make its own worktree for code work, list the
+worktrees, and finish one, by running `viki-agent`
+([The viki-agent command in chats](security.md#the-viki-agent-command-in-chats)). Each trusted
+code folder is a project with a short name (its slug, from the folder's name), and `viki-agent
+project list` shows them.
+
+- **Where they go:** the work home, one folder per project. Its default is a `viki-work` folder
+  in your home folder. **Settings › General › Work home** (`code.work_home`) names another
+  absolute path; leave it empty for the default. A chat's change to this setting waits for your
+  Apply, like any setting that is not about how the window looks.
+- **What the folder must be:** not a code folder or inside one, not inside a Git repository, and
+  with no link in its path. An existing folder must already be private to you, else VIKI Agent
+  refuses to use it; a missing one is created private. If it can't be used, the command says so
+  and points you to **Settings › General**.
+- **What a chat gets:** `<work home>/<project>/<name>`, a worktree on its own branch (default
+  `viki/<name>`, from the folder's last commit unless `--from` names a branch, tag or full commit
+  id), and an empty private scratch folder `<work home>/<project>/.scratch/<name>`. The command
+  replies with the worktree's path, scratch folder, branch and base commit. The name is 1 to 64
+  letters, digits, `.`, `_` or `-` and unique within the project, even after the worktree is
+  removed. A purpose is a line of text up to 200 characters.
+- **Hooks are off:** a worktree a chat makes is added with the repository's hooks switched off,
+  as for a Bot's copy.
+- **Disk space:** a new worktree is refused when less than 5 GiB is free where it would go.
+- **Limit:** chats together can hold at most 16 live worktrees, inside the 32 that VIKI Agent
+  keeps in all, so a new one is refused with `worktree_limit` until one is finished with
+  `worktree done`. Restoring a chat's archived worktree counts the same way. Worktrees made in
+  the window and Bot copies keep the rest.
+- **Commands:**
+
+  ```text
+  viki-agent project list | project show <slug>
+  viki-agent worktree list
+  viki-agent worktree new --project <p> --name <n> [--from REF] [--branch B] [--purpose T]
+  viki-agent worktree set <id> [--purpose T] [--pin|--unpin]
+  viki-agent worktree done <id> | worktree restore <id>
+  ```
+
+- **Finishing:** `worktree done` removes the tree when its work is merged, otherwise archives it
+  with its branch kept (30 days, restorable from the **Worktrees** tab or `worktree restore`). It
+  does not wait for the idle window and works with **Clean up idle worktrees** off. A pinned
+  tree, one a chat or task is using, and a Bot's copy are refused. `done` runs at once only for
+  a worktree the calling chat made. For any other chat's or the window's tree it waits for your
+  Apply, which shows **Finish worktree**, and the command exits with code 3.
+- **Pin:** `worktree set --pin` keeps a tree out of the cleanup sweep until `--unpin`. `set` and
+  `restore` act at once.
+- **Window and Bot trees stay where they were:** worktrees made from the Code workbench, by a
+  task across folders and the copies Bots work in still use VIKI Agent's own private folder.
+- **Upgrade:** the first start with this version moves the database to schema 46 and leaves a
+  backup beside it, `app.sqlite3.v45-backup-<id>.sqlite3`. An older VIKI Agent refuses the
+  upgraded database; going back means restoring the backup, which loses what changed since.
 Archived changes list under **Archived changes** with **Restore**, and a restored copy is no longer
 labeled as a Bot's.
 

@@ -1853,7 +1853,7 @@ async def test_runs_send_instructions_then_prompt_once_and_clear_the_draft(stack
     assert receipts == [receipt] * 101
     assert stack.texts == [sent] * 101 and len(stack.rig.drivers) == 101
     for table in ("queued_turns", "turn_queues"):
-        assert _rows(runner.store, f"SELECT * FROM {table}") == []
+        assert _rows(runner.store, "SELECT name FROM sqlite_schema WHERE name=?", (table,)) == []
 
 
 async def test_a_scheduled_run_needs_an_ordinary_root_and_a_reviewed_mode(

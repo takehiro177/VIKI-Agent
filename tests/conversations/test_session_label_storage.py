@@ -9,7 +9,11 @@ from typing import Any
 
 import pytest
 
-from tests.persistence.test_storage import _downgrade_decision_loop
+from tests.persistence.test_storage import (
+    _DROPPED_AT_46,
+    _downgrade_decision_loop,
+    _downgrade_work_home,
+)
 from viki_agent import storage
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
@@ -33,6 +37,7 @@ LEGACY_SCHEMA = """CREATE TABLE session_metadata (
 def _version_twenty(tmp_path: Path, count: int = 1) -> Path:
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
+        _downgrade_work_home(connection)
         _downgrade_decision_loop(connection)
         for table in (*storage.MESSAGING_SCHEMAS, *storage.BOT_SCHEMAS):
             connection.execute(f"DROP TABLE {table}")
@@ -64,11 +69,11 @@ def _row(session_id: str = SID, **changes: Any) -> dict[str, Any]:
 
 
 def test_fresh_store_has_exact_version_twenty_one_session_labels(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 45
+    assert storage.SCHEMA_VERSION == 46
     assert storage._SESSION_METADATA_SCHEMA_V20 == LEGACY_SCHEMA
     state = AppState(tmp_path / "state.json", Prefs())
     with state.store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (45,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
         assert connection.execute(
             "SELECT sql FROM sqlite_schema WHERE name='session_metadata'"
         ).fetchone() == (storage._SESSION_METADATA_SCHEMA,)
@@ -91,6 +96,9 @@ def test_schema_twenty_labels_migrate_at_cap_with_valid_source_backup(tmp_path: 
             *storage.JEV_SCHEMAS,
             *storage.DECISION_LOOP_SCHEMAS,
             *storage.DECISION_PROPOSAL_SCHEMAS,
+            *_DROPPED_AT_46,
+            *storage.PROJECT_SCHEMAS,
+            "worktrees",
         )
     )
     with contextlib.closing(sqlite3.connect(database)) as connection:
@@ -223,6 +231,7 @@ def test_schema_twenty_version_policy_refuses_new_labels_before_sqlite_opens(
 ) -> None:
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
+        _downgrade_work_home(connection)
         _downgrade_decision_loop(connection)
         for table in (*storage.MESSAGING_SCHEMAS, *storage.BOT_SCHEMAS):
             connection.execute(f"DROP TABLE {table}")

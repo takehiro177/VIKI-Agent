@@ -102,6 +102,7 @@ from viki_agent.code.issues_api import issue_routes
 from viki_agent.code.preview_windows import PreviewWindows
 from viki_agent.code.previews import PreviewService
 from viki_agent.code.previews_api import preview_routes
+from viki_agent.code.projects import ProjectService
 from viki_agent.code.pulls import PullReader
 from viki_agent.code.pulls_api import pull_routes
 from viki_agent.code.roots_api import root_routes
@@ -882,6 +883,7 @@ def create_app(
     publications: VaultPublicationService | None = None
     session_roots: SessionRoots | None = None
     worktree_service: WorktreeService | None = None
+    project_service: ProjectService | None = None
     check_runner: CheckRunner | None = None
     terminals: TerminalService | None = None
     preview_windows: PreviewWindows | None = None
@@ -2821,6 +2823,8 @@ def create_app(
                     dictation=setup,
                     issues=lambda: issue_reader,
                     pulls=lambda: pull_reader,
+                    projects=lambda: project_service,
+                    worktrees=lambda: worktree_service,
                 )
             )
             routes.extend(
@@ -2992,6 +2996,11 @@ def create_app(
             preview_routes(previews, authorized=authorized, origins=origins, workers=vault_workers)
         )
         if coordinator is not None and resolve_root is not None:
+            project_service = ProjectService(
+                manager.app_state.store,
+                workspaces,
+                configured=lambda: settings.work_home() if settings is not None else None,
+            )
             worktree_service = WorktreeService(
                 manager.app_state.store,
                 workspaces,
@@ -3012,6 +3021,7 @@ def create_app(
                 enabled=lambda: (
                     settings is not None and settings.flag("workbench.worktree_cleanup") is True
                 ),
+                project_folder=project_service.place_for,
             )
             # The Bot-copy spawn hook: makes a granted Bot chat's copy on its first send and
             # rechecks a bound copy before every spawn, with this one worktree service.

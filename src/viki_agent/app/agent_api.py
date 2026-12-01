@@ -39,6 +39,17 @@ same `IssueReader` and admission as the window's issues route, at the folder its
 its worktrees) and without a search. The pull operations read the folder's branch pull request
 and its checks, and with `/comments` its review comments, through the same `PullReader` and
 admission as the window's pull route, at the folder itself.
+
+The project and worktree operations read a code folder's project slug, the work home, and the
+worktrees the app tracks (`WorktreeService.views`). A reply never carries `owner_session`: a
+worktree has `mine`, true only for the calling chat's own, and a Bot's copy is left out. Reading a
+project may record its slug, and creates no folder.
+
+The worktree change operations make, set, finish and restore one. A new worktree's owner is the
+calling chat, taken from its grant and never from the body. `done` runs at once only for a
+`cli` tree the calling chat owns; for any other tree (another chat's, the window's) it waits for
+the window's Apply (`worktree_done`) and applies the same `WorktreeService.done` then. A Bot's copy
+is refused everywhere. Every refusal leaves the tree, its scratch and its row as they were.
 """
 
 from __future__ import annotations
@@ -46,8 +57,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections import Counter
 from collections.abc import Callable, Coroutine
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 import anyio
@@ -83,11 +96,21 @@ from viki_agent.automation.routines import (
 from viki_agent.automation.scheduler import Scheduler
 from viki_agent.automation.tasks import TaskRunner
 from viki_agent.catalog import _UUID_RE
-from viki_agent.code import issues_api, pulls_api
+from viki_agent.code import issues_api, pulls_api, roots_api
 from viki_agent.code.code_api import _canonical
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.issues import IssueReader, valid_number
+from viki_agent.code.projects import Project, ProjectError, ProjectService
 from viki_agent.code.pulls import PullReader
+from viki_agent.code.worktree_rules import REASONS
+from viki_agent.code.worktrees import (
+    WorktreeError,
+    WorktreeService,
+    WorktreeView,
+    valid_branch,
+    valid_name,
+    valid_purpose,
+)
 from viki_agent.conversations.command_runtime import storage_call
 from viki_agent.domain import EffectiveSettings
 from viki_agent.messaging import bot_usage_api, bots_api
@@ -113,7 +136,11 @@ REVIEW_CHARS = 64 << 10
 ASKING_MODES = frozenset({"default", "manual", "plan"})
 # A hold's kind -> the summary fields its chat sees in `status`. Never a value: a routine's prompt
 # is sealed from chats, and a setting's `from` and `to` are for the window's Apply card.
-_CHAT_VIEW = {"setting": ("key",), "routine_enable": ("routine_id", "name")}
+_CHAT_VIEW = {
+    "setting": ("key",),
+    "routine_enable": ("routine_id", "name"),
+    "worktree_done": ("worktree_id", "name"),
+}
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +164,13 @@ OPS: dict[tuple[str, str], str] = {
     ("GET", "issues/{workspace_id}/{number}"): "read",
     ("GET", "pull/{workspace_id}"): "read",
     ("GET", "pull/{workspace_id}/comments"): "read",
+    ("GET", "projects"): "read",
+    ("GET", "projects/{project}"): "read",
+    ("GET", "worktrees"): "read",
+    ("POST", "worktrees"): "change",
+    ("POST", "worktrees/{id}/set"): "change",
+    ("POST", "worktrees/{id}/done"): "change",
+    ("POST", "worktrees/{id}/restore"): "change",
 }
 
 # (method, operation) -> the window routes, as (method, route path), whose work it does. A route
@@ -171,6 +205,23 @@ COVERS: dict[tuple[str, str], frozenset[tuple[str, str]]] = {
     ("GET", "pull/{workspace_id}"): frozenset({("GET", "/api/v2/code/{workspace_id}/pull")}),
     ("GET", "pull/{workspace_id}/comments"): frozenset(
         {("GET", "/api/v2/code/{workspace_id}/pull")}
+    ),
+    ("GET", "projects"): frozenset({("GET", "/api/v2/workspaces")}),
+    ("GET", "projects/{project}"): frozenset(
+        {
+            ("GET", "/api/v2/workspaces/{workspace_id}"),
+            ("GET", "/api/v2/code/{workspace_id}/worktree-archives"),
+        }
+    ),
+    ("GET", "worktrees"): frozenset({("GET", "/api/v2/worktrees")}),
+    ("POST", "worktrees"): frozenset({("POST", "/api/v2/code/{workspace_id}/worktrees")}),
+    # The window has no route that sets a purpose or a pin.
+    ("POST", "worktrees/{id}/set"): frozenset(),
+    ("POST", "worktrees/{id}/done"): frozenset(
+        {("POST", "/api/v2/worktrees/{worktree_id}/remove")}
+    ),
+    ("POST", "worktrees/{id}/restore"): frozenset(
+        {("POST", "/api/v2/worktrees/{worktree_id}/restore")}
     ),
 }
 
@@ -216,6 +267,8 @@ _BODIES: dict[tuple[str, str], frozenset[str]] = {
         {"bot_id", "profile_id", "expected_profile_revision", "workspace_id"}
     ),
     ("POST", "dictation/install"): frozenset({"model"}),
+    ("POST", "worktrees"): frozenset({"project", "name", "from", "branch", "purpose"}),
+    ("POST", "worktrees/{id}/set"): frozenset({"purpose", "pinned"}),
 }
 
 _REFUSALS = {
@@ -247,12 +300,62 @@ _REFUSALS = {
     ),
 }
 
+# `status.code_work`: where a chat's code changes go.
+CODE_WORK = (
+    "Code changes go in a worktree: run viki-agent worktree new --project <project> --name <name>, "
+    "then work in the folder it prints. viki-agent project list names the projects."
+)
+# A worktree or project refusal's status and fixed message, by code (never a path or Git's
+# output): the window's own table (`roots_api`) plus the work home's codes, and every cleanup
+# keep reason as a 409 for `done`.
+_TREE_STATUS: dict[str, int] = {
+    **roots_api._STATUS,
+    **{reason: 409 for reason in REASONS if reason not in roots_api._STATUS},
+    "invalid_name": 400,
+    "invalid_purpose": 400,
+    "ref_not_found": 404,
+    "name_taken": 409,
+    "work_home_unusable": 409,
+    "project_unavailable": 409,
+    "pinned": 409,
+    "low_disk": 507,
+}
+_TREE_MESSAGES: dict[str, str] = {
+    **roots_api._MESSAGES,
+    **{
+        reason: "VIKI Agent keeps this worktree for now."
+        for reason in REASONS
+        if reason not in roots_api._STATUS
+    },
+    "invalid_name": "A name uses lowercase letters, numbers and . _ - (up to 64 characters).",
+    "invalid_purpose": "A purpose is printable text of at most 200 characters.",
+    "ref_not_found": "Can't find that branch or commit.",
+    "name_taken": "This project already has a worktree with that name. Choose another name.",
+    "work_home_unusable": "VIKI Agent can't use its work home folder.",
+    "project_unavailable": "VIKI Agent couldn't give this folder a project name.",
+    "pinned": "This worktree is pinned to keep. Unpin it first.",
+    "low_disk": "There isn't enough free disk space for a new worktree.",
+}
+# The most worktrees counted for the project list; the cap per folder is far below it.
+_COUNTED = 1 << 12
+# `done`'s cleanup verdict -> the outcome a chat is told.
+_DONE_OUTCOME = {"remove": "removed", "archive": "archived"}
+
 _Handler = Callable[[AgentGrant, str | None, dict[str, Any]], Coroutine[Any, Any, Response]]
 
 
 def _refused(code: str) -> AgentChangeError:
     status, message = _REFUSALS[code]
     return AgentChangeError(code, status, message)
+
+
+def _tree_refusal(raised: str) -> tuple[str, int, str]:
+    """The code, status and fixed message a project or worktree refusal `raised` is answered
+    with: the window's own renamed codes, and `unavailable` for a code the tables do not know."""
+    code = roots_api._RENAMED.get(raised, raised)
+    if code not in _TREE_STATUS:
+        code = "unavailable"
+    return code, _TREE_STATUS[code], _TREE_MESSAGES[code]
 
 
 def _answer(error: Exception) -> Response:
@@ -279,6 +382,8 @@ def _answer(error: Exception) -> Response:
         # The issues route's own refusal: a fixed message, never `gh`'s output.
         code, status = error.code, issues_api.STATUS[error.code]
         message = issues_api.MESSAGES[error.code]
+    elif isinstance(error, ProjectError | WorktreeError):
+        code, status, message = _tree_refusal(error.code)
     else:
         code, status, message = "unavailable", 503, "VIKI Agent couldn't do that just now."
     if status >= 500:
@@ -290,15 +395,17 @@ def _answer(error: Exception) -> Response:
 def _operation(method: str, path: str) -> tuple[tuple[str, str] | None, str | None]:
     """The `OPS` key a request names, with the routine id a routine action, the day count or
     session id a usage operation, the workspace id (and `/<number>`) an issue operation, or the
-    workspace id a pull operation carries."""
+    workspace id a pull operation carries, or the slug or id a project operation names."""
     parts = path.split("/")
     if len(parts) in (2, 3) and parts[0] == "issues":
         name = "issues/{workspace_id}" + ("/{number}" if len(parts) == 3 else "")
         operation, target = (method, name), "/".join(parts[1:])
     elif len(parts) in (2, 3) and parts[0] == "pull":
         operation, target = (method, "/".join(["pull/{workspace_id}", *parts[2:]])), parts[1]
-    elif len(parts) == 3 and parts[0] == "routines":
-        operation, target = (method, f"routines/{{id}}/{parts[2]}"), parts[1]
+    elif len(parts) == 2 and parts[0] == "projects":
+        operation, target = (method, "projects/{project}"), parts[1]
+    elif len(parts) == 3 and parts[0] in ("routines", "worktrees"):
+        operation, target = (method, f"{parts[0]}/{{id}}/{parts[2]}"), parts[1]
     elif len(parts) == 3 and parts[0] == "usage" and parts[1] == "sessions":
         operation, target = (method, "usage/sessions/{id}"), parts[2]
     elif len(parts) == 2 and parts[0] == "usage":
@@ -379,12 +486,16 @@ def agent_routes(
     dictation: DictationSetup | None = None,
     issues: Callable[[], IssueReader | None] = lambda: None,
     pulls: Callable[[], PullReader | None] = lambda: None,
+    projects: Callable[[], ProjectService | None] = lambda: None,
+    worktrees: Callable[[], WorktreeService | None] = lambda: None,
 ) -> list[Route]:
     """The agent surface's one route; `bots` and `usage` are None when the app has no Bots,
     `status` reports no vault's starter state when `bootstrap` is None, and the dictation
     operations answer 503 `unavailable` when `dictation` is None. `issues` gives the issue
     reader when an operation runs (the app makes it after these routes); without one, the issue
-    operations answer 503 `unavailable`. `pulls` gives the pull request reader the same way."""
+    operations answer 503 `unavailable`. `pulls` gives the pull request reader the same way, and
+    `projects` and `worktrees` the project and worktree services for the project operations
+    (`worktrees` for `GET worktrees`)."""
     capacity = anyio.CapacityLimiter(MAX_IN_FLIGHT)
     # Held from the check to the write in `add_routine` and `create_bot`.
     binding = asyncio.Lock()
@@ -440,6 +551,7 @@ def agent_routes(
         return {
             "chat": {"session_id": grant.session_id},
             "app": {"version": app_version},
+            "code_work": CODE_WORK,
             "settings_revision": settings.import_snapshot().revision,
             "workspaces": [
                 {
@@ -828,6 +940,264 @@ def agent_routes(
     ) -> Response:
         return await get_pull(target, comments=True)
 
+    def project_service() -> ProjectService:
+        service = projects()
+        if service is None:
+            raise AgentChangeError("unavailable", 503, "Code folders aren't available.")
+        return service
+
+    def worktree_service() -> WorktreeService:
+        service = worktrees()
+        if service is None:
+            raise AgentChangeError("unavailable", 503, "Code folders aren't available.")
+        return service
+
+    def tree_view(view: WorktreeView, session_id: str) -> dict[str, Any]:
+        """`view` for a chat: never the owner's session id, only whether it is this chat's."""
+        row = asdict(view)
+        owner = row.pop("owner_session")
+        return {**row, "mine": owner == session_id}
+
+    def visible(found: list[WorktreeView]) -> list[WorktreeView]:
+        """`found` without a Bot's copy, which `views` already leaves out and a chat never sees."""
+        return [view for view in found if view.origin != "bot"]
+
+    def project_list() -> dict[str, Any]:
+        service, trees = project_service(), worktree_service()
+        try:
+            home, home_error = str(service.work_home()), None
+        except ProjectError as refused:
+            home, home_error = None, refused.code
+        found = service.list()
+        counted = Counter(view.workspace_id for view in visible(trees.views(limit=_COUNTED)[0]))
+        return {
+            "work_home": home,
+            "work_home_error": home_error,
+            "projects": [
+                {
+                    "slug": project.slug,
+                    "workspace_id": project.workspace_id,
+                    "name": project.name,
+                    "trusted": project.trusted,
+                    "worktrees": counted[project.workspace_id],
+                }
+                for project in found
+            ],
+        }
+
+    def resolved(service: ProjectService, ref: str) -> Project:
+        """The project `ref` names; a slug is recorded when its folder is first listed, so an
+        unknown one records every folder's, once, and looks again."""
+        try:
+            return service.resolve(ref)
+        except ProjectError as refused:
+            if refused.code != "unknown_workspace":
+                raise
+            service.list()
+            return service.resolve(ref)
+
+    def project_detail(grant: AgentGrant, ref: str) -> dict[str, Any]:
+        service, trees = project_service(), worktree_service()
+        project = resolved(service, ref)
+        try:
+            folder: str | None = str(service.work_home() / project.slug)
+        except ProjectError:
+            folder = None
+        found = visible(trees.views(workspace_id=project.workspace_id)[0])
+        archives = []
+        for archive in trees.archives(project.workspace_id):
+            view = trees.view(archive.worktree_id)
+            if view is None or view.origin == "bot":  # a Bot's copy is never shown to a chat
+                continue
+            archives.append(
+                {
+                    "worktree_id": view.worktree_id,
+                    "name": view.name,
+                    "branch": view.branch,
+                    "archived_at": archive.archived_at,
+                }
+            )
+        return {
+            "project": {
+                "slug": project.slug,
+                "workspace_id": project.workspace_id,
+                "name": project.name,
+                "trusted": project.trusted,
+                "worktrees": len(found),
+                "root": project.root,
+                "folder": folder,
+            },
+            "worktrees": [tree_view(view, grant.session_id) for view in found],
+            "archives": archives,
+        }
+
+    async def get_projects(
+        _grant: AgentGrant, _target: str | None, _body: dict[str, Any]
+    ) -> Response:
+        return json_response(await run_sync(project_list))
+
+    async def get_project(grant: AgentGrant, target: str | None, _body: dict[str, Any]) -> Response:
+        return json_response(await run_sync(lambda: project_detail(grant, target or "")))
+
+    async def get_worktrees(
+        grant: AgentGrant, _target: str | None, _body: dict[str, Any]
+    ) -> Response:
+        found, truncated = await run_sync(worktree_service().views)
+        shown = [tree_view(view, grant.session_id) for view in visible(found)]
+        return json_response({"worktrees": shown, "truncated": truncated})
+
+    def tree_id(target: str | None) -> str:
+        """The worktree id a change operation names; anything but a canonical id names none."""
+        if target is None or not _canonical(target):
+            raise WorktreeError("unknown_worktree")
+        return target
+
+    def code_registration(workspace_id: str) -> tuple[int, str]:
+        """The policy revision and physical id the folder's registration has now, which the
+        mutation resolver pins a worktree operation to."""
+        try:
+            workspace = workspaces.get(workspace_id, kind="code")
+        except WorkspaceError:
+            raise WorktreeError("unknown_workspace") from None
+        return workspace.policy_revision, workspace.root.physical_id
+
+    def not_a_bot_copy(view: WorktreeView | None) -> WorktreeView:
+        """`view` for a chat to act on: a Bot's copy is never one, and an unknown id names none."""
+        if view is None:
+            raise WorktreeError("unknown_worktree")
+        if view.origin == "bot":
+            raise WorktreeError("bot_copy_root")
+        return view
+
+    def placed(ref: str, name: str, branch: str | None, purpose: str) -> tuple[Project, Path, Path]:
+        """The project, its work-home folder and the scratch root for a new worktree, with the
+        folders made private. The request's own fields are checked first, in `create_named`'s
+        order, so a refused request makes no folder."""
+        service = project_service()
+        if not valid_name(name):
+            raise WorktreeError("invalid_name")
+        if not valid_branch(f"viki/{name}" if branch is None else branch):
+            raise WorktreeError("invalid_branch")
+        if not valid_purpose(purpose):
+            raise WorktreeError("invalid_purpose")
+        project = resolved(service, ref)
+        if not project.trusted:
+            raise WorktreeError("trust_required")
+        folder, scratch = service.place(project)
+        service.require_space(folder)
+        return project, folder, scratch
+
+    async def new_worktree(
+        grant: AgentGrant, _target: str | None, body: dict[str, Any]
+    ) -> Response:
+        ref, name = body["project"], body["name"]
+        base, branch, purpose = body["from"], body["branch"], body["purpose"]
+        if (
+            not isinstance(ref, str)
+            or not isinstance(name, str)
+            or not all(value is None or isinstance(value, str) for value in (base, branch, purpose))
+        ):
+            raise _refused("invalid_input")
+        trees = worktree_service()
+        text = purpose or ""
+        project, folder, scratch = await run_sync(placed, ref, name, branch, text)
+        revision, physical_id = await run_sync(code_registration, project.workspace_id)
+        # The owner is this chat's own session, never a field of the request.
+        made = await trees.create_named(
+            project.workspace_id,
+            revision,
+            physical_id,
+            folder,
+            scratch,
+            name,
+            base=base,
+            branch=branch,
+            purpose=text,
+            owner_session=grant.session_id,
+        )
+        changes.record(grant.id, grant.session_id, "worktrees.new", made.worktree_id)
+        found = await run_sync(trees.view, made.worktree_id)
+        if found is None:
+            raise AgentChangeError("unavailable", 503, "VIKI Agent couldn't do that just now.")
+        return json_response({"worktree": tree_view(found, grant.session_id)}, 201)
+
+    async def set_worktree(grant: AgentGrant, target: str | None, body: dict[str, Any]) -> Response:
+        purpose, pinned = body["purpose"], body["pinned"]
+        if (
+            not (purpose is None or isinstance(purpose, str))
+            or not (pinned is None or isinstance(pinned, bool))
+            or (purpose is None and pinned is None)
+        ):
+            raise _refused("invalid_input")
+        worktree_id = tree_id(target)
+        found = await worktree_service().set_detail(worktree_id, purpose=purpose, pinned=pinned)
+        changes.record(grant.id, grant.session_id, "worktrees.set", worktree_id)
+        return json_response({"worktree": tree_view(found, grant.session_id)})
+
+    async def finish_worktree(
+        grant: AgentGrant, target: str | None, _body: dict[str, Any]
+    ) -> Response:
+        worktree_id = tree_id(target)
+        trees = worktree_service()
+        found = not_a_bot_copy(await run_sync(trees.view, worktree_id))
+        if found.state != "ready":
+            raise WorktreeError("worktree_not_ready")
+        if found.origin == "cli" and found.owner_session == grant.session_id:
+            decision = await trees.done(worktree_id)
+            changes.record(grant.id, grant.session_id, "worktrees.done", worktree_id)
+            after = await run_sync(trees.view, worktree_id) or found
+            return json_response(
+                {
+                    "worktree": tree_view(after, grant.session_id),
+                    "outcome": _DONE_OUTCOME[decision.action],
+                    "reason": decision.reason,
+                }
+            )
+
+        async def apply() -> dict[str, Any]:
+            try:
+                decision = await trees.done(worktree_id)
+            except WorktreeError as refused:
+                code, status, message = _tree_refusal(refused.code)
+                raise AgentChangeError(code, status, message) from None
+            return {
+                "worktree_id": worktree_id,
+                "outcome": _DONE_OUTCOME[decision.action],
+                "reason": decision.reason,
+            }
+
+        # Another chat's tree or the window's: the owner decides. Every field a string, as the
+        # Apply card reads it.
+        summary = {
+            "worktree_id": found.worktree_id,
+            "name": found.name,
+            "project": found.project or "",
+            "branch": found.branch,
+            "path": found.path,
+        }
+        pending = changes.hold(
+            grant.id,
+            grant.session_id,
+            "worktrees.done",
+            worktree_id,
+            "worktree_done",
+            summary,
+            apply,
+        )
+        return json_response({"pending": pending}, 202)
+
+    async def restore_worktree(
+        grant: AgentGrant, target: str | None, _body: dict[str, Any]
+    ) -> Response:
+        worktree_id = tree_id(target)
+        trees = worktree_service()
+        found = not_a_bot_copy(await run_sync(trees.view, worktree_id))
+        revision, physical_id = await run_sync(code_registration, found.workspace_id)
+        await trees.restore(worktree_id, revision, physical_id)
+        changes.record(grant.id, grant.session_id, "worktrees.restore", worktree_id)
+        after = await run_sync(trees.view, worktree_id) or found
+        return json_response({"worktree": tree_view(after, grant.session_id)})
+
     handlers: dict[tuple[str, str], _Handler] = {
         ("GET", "status"): get_status,
         ("GET", "settings"): get_settings,
@@ -846,6 +1216,13 @@ def agent_routes(
         ("GET", "issues/{workspace_id}/{number}"): get_issue,
         ("GET", "pull/{workspace_id}"): get_pull_status,
         ("GET", "pull/{workspace_id}/comments"): get_pull_comments,
+        ("GET", "projects"): get_projects,
+        ("GET", "projects/{project}"): get_project,
+        ("GET", "worktrees"): get_worktrees,
+        ("POST", "worktrees"): new_worktree,
+        ("POST", "worktrees/{id}/set"): set_worktree,
+        ("POST", "worktrees/{id}/done"): finish_worktree,
+        ("POST", "worktrees/{id}/restore"): restore_worktree,
     }
 
     async def admitted(request: Request) -> Response:

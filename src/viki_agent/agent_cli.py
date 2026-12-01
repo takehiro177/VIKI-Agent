@@ -24,6 +24,8 @@ COMMANDS = {
     "dictation",
     "issues",
     "pull",
+    "project",
+    "worktree",
     "-h",
     "--help",
 }
@@ -87,7 +89,22 @@ _FIX_BY_CODE = {
     "unknown_workspace": "Pass a code folder's ID from `viki-agent status --json` as --workspace.",
     "gh_missing": "Ask the owner to install the GitHub CLI (gh) and sign in with gh auth login.",
     "gh_signed_out": "Ask the owner to run gh auth login in a terminal.",
+    "name_taken": "Choose another --name.",
+    "invalid_name": "Use lowercase letters, numbers and . _ - (up to 64 characters).",
+    "work_home_unusable": "Ask the owner to set a work home in Settings › General.",
+    "low_disk": "Free some disk space, or ask the owner to, then run it again.",
+    "trust_required": "Ask the owner to trust this code folder in VIKI Agent.",
+    "ref_not_found": "Check --from with git branch or git log, then run it again.",
+    "pinned": "Unpin it first: viki-agent worktree set <id> --unpin",
+    "worktree_in_use": "A chat or task is using this worktree. Finish that first, then try again.",
+    "bot_copy_root": "This is an agent's private copy; it can't be changed from a chat.",
 }
+
+# The top help's closing line; the same sentence as `status.code_work` (agent_api.CODE_WORK).
+_CODE_WORK = (
+    "Code changes go in a worktree: run viki-agent worktree new --project <project> --name <name>, "
+    "then work in the folder it prints. viki-agent project list names the projects."
+)
 _DEFAULT_FIX = "Try again, or use the VIKI Agent window."
 
 # A call to the agent surface: method, "op/path" under the grant, optional JSON body -> (status,
@@ -124,7 +141,7 @@ def _leaf(sub: Any, name: str, *, help: str | None = None) -> argparse.ArgumentP
 
 
 def parser() -> argparse.ArgumentParser:
-    top = argparse.ArgumentParser(prog="viki-agent")
+    top = argparse.ArgumentParser(prog="viki-agent", epilog=_CODE_WORK)
     sub = top.add_subparsers(dest="command", required=True)
 
     _leaf(sub, "status").set_defaults(handler=_cmd_status)
@@ -230,6 +247,50 @@ def parser() -> argparse.ArgumentParser:
     )
     pull.set_defaults(handler=_cmd_pull)
 
+    project_parser = sub.add_parser("project", help="List the code projects and show one.")
+    project_sub = project_parser.add_subparsers(dest="project_command", required=True)
+
+    project_list = _leaf(project_sub, "list", help="List the projects a worktree can be made in.")
+    project_list.set_defaults(handler=_cmd_project_list)
+
+    project_show = _leaf(project_sub, "show", help="Show one project and its worktrees.")
+    project_show.add_argument("project")
+    project_show.set_defaults(handler=_cmd_project_show)
+
+    worktree_parser = sub.add_parser(
+        "worktree", help="Make, list, change, finish and restore worktrees."
+    )
+    worktree_sub = worktree_parser.add_subparsers(dest="worktree_command", required=True)
+
+    worktree_list = _leaf(worktree_sub, "list", help="List the worktrees.")
+    worktree_list.set_defaults(handler=_cmd_worktree_list)
+
+    worktree_new = _leaf(
+        worktree_sub, "new", help="Make a worktree and its scratch folder; prints both paths."
+    )
+    worktree_new.add_argument("--project", required=True)
+    worktree_new.add_argument("--name", required=True)
+    worktree_new.add_argument("--from", dest="base", help="Branch or commit to start from.")
+    worktree_new.add_argument("--branch", help="Branch name (default viki/<name>).")
+    worktree_new.add_argument("--purpose")
+    worktree_new.set_defaults(handler=_cmd_worktree_new)
+
+    worktree_set = _leaf(worktree_sub, "set", help="Change a worktree's purpose or pin.")
+    worktree_set.add_argument("id")
+    worktree_set.add_argument("--purpose")
+    pin_group = worktree_set.add_mutually_exclusive_group()
+    pin_group.add_argument("--pin", action="store_true")
+    pin_group.add_argument("--unpin", action="store_true")
+    worktree_set.set_defaults(handler=_cmd_worktree_set)
+
+    worktree_done = _leaf(worktree_sub, "done", help="Finish a worktree (remove or archive it).")
+    worktree_done.add_argument("id")
+    worktree_done.set_defaults(handler=_cmd_worktree_done)
+
+    worktree_restore = _leaf(worktree_sub, "restore", help="Bring an archived worktree back.")
+    worktree_restore.add_argument("id")
+    worktree_restore.set_defaults(handler=_cmd_worktree_restore)
+
     return top
 
 
@@ -250,6 +311,10 @@ def main(
                 top.error("settings set takes either VALUE or --reset, not both.")
             if not args.reset and args.value is None:
                 top.error("settings set needs VALUE or --reset.")
+        if args.handler is _cmd_worktree_set and (
+            args.purpose is None and not args.pin and not args.unpin
+        ):
+            top.error("worktree set needs --purpose, --pin or --unpin.")
     except SystemExit as exit_signal:
         code = exit_signal.code
         return code if isinstance(code, int) else EXIT_USAGE
@@ -800,3 +865,70 @@ def _cmd_pull(
     operation = f"pull/{_code_workspace(args, call)}" + ("/comments" if args.comments else "")
     status, body = call("GET", operation)
     return _respond(body, status, as_json, out, err)
+
+
+def _tree_fix(code: str) -> str | None:
+    if code == "unknown_workspace":
+        return "Check the project name with viki-agent project list."
+    if code == "unknown_worktree":
+        return "Check the ID with viki-agent worktree list."
+    return None
+
+
+def _cmd_project_list(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", "projects")
+    return _respond(body, status, as_json, out, err)
+
+
+def _cmd_project_show(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", f"projects/{args.project}")
+    return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
+
+
+def _cmd_worktree_list(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", "worktrees")
+    return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
+
+
+def _cmd_worktree_new(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    document = {
+        "project": args.project,
+        "name": args.name,
+        "from": args.base,
+        "branch": args.branch,
+        "purpose": args.purpose,
+    }
+    status, body = call("POST", "worktrees", document)
+    return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
+
+
+def _cmd_worktree_set(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    pinned = True if args.pin else False if args.unpin else None
+    status, body = call(
+        "POST", f"worktrees/{args.id}/set", {"purpose": args.purpose, "pinned": pinned}
+    )
+    return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
+
+
+def _cmd_worktree_done(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("POST", f"worktrees/{args.id}/done")
+    return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
+
+
+def _cmd_worktree_restore(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("POST", f"worktrees/{args.id}/restore")
+    return _respond(body, status, as_json, out, err, fix_for=_tree_fix)

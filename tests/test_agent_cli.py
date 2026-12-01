@@ -390,6 +390,8 @@ def test_commands_and_exit_constants_match_the_design() -> None:
         "dictation",
         "issues",
         "pull",
+        "project",
+        "worktree",
         "-h",
         "--help",
     } == agent_cli.COMMANDS
@@ -401,6 +403,13 @@ def test_commands_and_exit_constants_match_the_design() -> None:
         agent_cli.EXIT_UNREACHABLE,
         agent_cli.EXIT_NO_KEY,
     ) == (0, 1, 2, 3, 4, 5)
+
+
+def test_the_top_help_ends_with_the_code_work_sentence() -> None:
+    from viki_agent.app.agent_api import CODE_WORK
+
+    assert agent_cli.parser().epilog == CODE_WORK
+    assert CODE_WORK in " ".join(agent_cli.parser().format_help().split())
 
 
 def test_help_exits_0() -> None:

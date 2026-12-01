@@ -397,7 +397,17 @@ async def test_only_a_ready_copy_in_its_area_folder_resolves(rig: Rig, case: str
     elif case in {"upper_case_id", "climbing_id"}:
         # A stored id that is not a canonical UUID never names a folder, even one that exists.
         odd = _id().upper() if case == "upper_case_id" else "../" + "x" * 33
-        worktree_id = rig.copy(session=rig.main, worktree_id=odd)
+        # The store names a copy by its id and refuses an odd name, so plant the row as a
+        # valid copy, then rewrite its id in both tables.
+        worktree_id = rig.copy(session=rig.main, make=False)
+        path = str(rig.area / odd)
+        rig.sql("PRAGMA foreign_keys=OFF")
+        rig.sql(
+            "UPDATE worktrees SET worktree_id=?, path=? WHERE worktree_id=?", odd, path, worktree_id
+        )
+        rig.sql("UPDATE bot_code_copies SET worktree_id=? WHERE worktree_id=?", odd, worktree_id)
+        worktree_id = odd
+        (rig.area / odd).mkdir()
     else:
         worktree_id = rig.copy(session=rig.main, state=state, make=case != "no_folder")
     if case == "outside_area":
