@@ -217,7 +217,9 @@ describe("ProfilesView", () => {
     expect(screen.getByRole("group", { name: "Model and permissions" })).toBeTruthy();
     expect(screen.getByRole("group", { name: "What it can use" })).toBeTruthy();
     expect(screen.getByText("Give this profile its role and working guidance.")).toBeTruthy();
-    expect(screen.getByText("These servers are saved with the profile.")).toBeTruthy();
+    expect(
+      screen.getByText("Servers of its own are added and removed in Bot settings."),
+    ).toBeTruthy();
   });
 
   it("shows a selection hint without reading an unselected profile", async () => {
@@ -2100,7 +2102,7 @@ describe("ProfilesView", () => {
     await settle();
     for (const [name, hint] of [
       ["Vaults", "Choose which registered vaults this profile may use."],
-      ["MCP servers", "These servers are saved with the profile."],
+      ["MCP servers", "Servers of its own are added and removed in Bot settings."],
     ] as const) {
       const group = screen.getByRole("group", { name });
       const title = group.parentElement?.querySelector(".field-label");
@@ -2348,165 +2350,120 @@ describe("ProfilesView", () => {
     expect(screen.queryByRole("checkbox", { name: /Unknown workspace/ })).toBeNull();
   });
 
-  it("sends the MCP servers entered in the editor on save", async () => {
-    const revise = vi.fn<ProfileApi["revise"]>(async (id, _command, revision) => ({
-      profile_id: id,
-      revision: revision + 1,
-      state_revision: 1,
-    }));
-    render(<ProfilesView api={api({ revise })} />);
-    await settle();
-    fireEvent.click(screen.getByRole("button", { name: /Alpha .* claude/ }));
-    await settle();
-    const mcpGroup = screen.getByRole("group", { name: "MCP servers" });
-    fireEvent.click(within(mcpGroup).getByRole("button", { name: "Add server" }));
-    fireEvent.change(within(mcpGroup).getByLabelText("Name"), { target: { value: "echo" } });
-    fireEvent.change(within(mcpGroup).getByLabelText("Command"), { target: { value: "npx" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save revision" }));
-    await settle();
-    expect(revise.mock.calls[0]?.[3].tools.mcp_configuration).toEqual({
-      servers: [
-        { name: "echo", transport: "stdio", command: "npx", args: [], url: null, note: null },
-      ],
-    });
-  });
-
-  it("reviews imported MCP entries before saving them in a profile revision", async () => {
-    const configuration = {
-      servers: [
-        {
-          name: "echo",
-          transport: "stdio",
-          command: "example-mcp",
-          args: ["a b", ""],
-          url: null,
-          note: null,
-        },
-      ],
+  describe("MCP servers row in Agents › Profiles", () => {
+    const ECHO = {
+      name: "echo",
+      transport: "stdio",
+      command: "npx",
+      args: [],
+      url: null,
+      note: null,
     };
-    const importMcpConfiguration = vi.fn().mockResolvedValue(configuration);
-    const revise = vi.fn<ProfileApi["revise"]>(async (id, _command, revision) => ({
-      profile_id: id,
-      revision: revision + 1,
-      state_revision: 1,
-    }));
-    render(<ProfilesView api={api({ revise, importMcpConfiguration })} />);
-    await settle();
-    fireEvent.click(screen.getByRole("button", { name: /Alpha .* claude/ }));
-    await settle();
-    fireEvent.click(screen.getByText("Import MCP JSON"));
-    fireEvent.change(screen.getByLabelText("MCP JSON"), {
-      target: { value: '{"mcpServers":{"echo":{"command":"example-mcp"}}}' },
+    const withServers = (value: Record<string, unknown> | null): ProfileDocumentV1 => {
+      const profile = document();
+      profile.tools.mcp_configuration = value;
+      return profile;
+    };
+    async function open(profile: ProfileDocumentV1, overrides: Partial<ProfileApi> = {}) {
+      const revise = vi.fn<ProfileApi["revise"]>(async (id, _command, revision) => ({
+        profile_id: id,
+        revision: revision + 1,
+        state_revision: 1,
+      }));
+      render(
+        <ProfilesView
+          api={api({ get: vi.fn(async () => definitionWith(profile)), revise, ...overrides })}
+        />,
+      );
+      await settle();
+      fireEvent.click(screen.getByRole("button", { name: /Alpha .* claude/ }));
+      await settle();
+      return { revise, group: () => screen.getByRole("group", { name: "MCP servers" }) };
+    }
+
+    it("is one read-only row with none of the old editor's controls", async () => {
+      const { group } = await open(withServers(null));
+      expect(group().textContent).toContain("Every server your Claude Code has.");
+      expect(within(group()).queryAllByRole("button")).toHaveLength(0);
+      expect(window.document.body.textContent).not.toContain("MCP configuration");
+      for (const gone of ["Transport", "Note", "Command", "MCP JSON"]) {
+        expect(screen.queryByLabelText(gone)).toBeNull();
+      }
+      for (const gone of ["Add server", "Import MCP JSON", "Add from JSON"]) {
+        expect(screen.queryByText(gone)).toBeNull();
+      }
     });
-    fireEvent.click(screen.getByRole("button", { name: "Add from JSON" }));
-    await settle();
-    expect(revise).not.toHaveBeenCalled();
-    expect((screen.getByLabelText("Command") as HTMLInputElement).value).toBe("example-mcp");
-    fireEvent.click(screen.getByRole("button", { name: "Save revision" }));
-    await settle();
-    expect(revise.mock.calls[0]?.[3].tools.mcp_configuration).toEqual(configuration);
-  });
 
-  it("shows a 400's field error under the MCP server input that caused it", async () => {
-    const revise = vi.fn<ProfileApi["revise"]>().mockRejectedValue(
-      new ProfileApiError(400, "invalid_document", {
-        field: "tools.mcp_configuration.servers[0].name",
-        reason: "invalid_name",
-      }),
-    );
-    render(<ProfilesView api={api({ revise })} />);
-    await settle();
-    fireEvent.click(screen.getByRole("button", { name: /Alpha .* claude/ }));
-    await settle();
-    const mcpGroup = screen.getByRole("group", { name: "MCP servers" });
-    fireEvent.click(within(mcpGroup).getByRole("button", { name: "Add server" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save revision" }));
-    await settle();
-    const name = within(mcpGroup).getByLabelText("Name");
-    expect(name.getAttribute("aria-invalid")).toBe("true");
-    expect(within(mcpGroup).getByRole("alert").textContent).toBe(
-      "Use 1 to 26 lower-case letters, digits, - or _, starting with a letter.",
-    );
-
-    fireEvent.change(name, { target: { value: "echo" } });
-    expect(within(mcpGroup).queryByRole("alert")).toBeNull();
-  });
-
-  it("shows nothing inside the MCP editor for a 400 outside tools.mcp_configuration", async () => {
-    const revise = vi.fn<ProfileApi["revise"]>().mockRejectedValue(
-      new ProfileApiError(400, "invalid_document", {
-        field: "identity.name",
-        reason: "invalid_length",
-      }),
-    );
-    render(<ProfilesView api={api({ revise })} />);
-    await settle();
-    fireEvent.click(screen.getByRole("button", { name: /Alpha .* claude/ }));
-    await settle();
-    fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "changed" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save revision" }));
-    await settle();
-    expect(screen.getByRole("alert").textContent).toBe("The profile fields are not valid.");
-    const mcpGroup = screen.getByRole("group", { name: "MCP servers" });
-    expect(within(mcpGroup).queryByRole("alert")).toBeNull();
-  });
-
-  it("clears a stale MCP field error on the next failed save", async () => {
-    const revise = vi
-      .fn<ProfileApi["revise"]>()
-      .mockRejectedValueOnce(
-        new ProfileApiError(400, "invalid_document", {
-          field: "tools.mcp_configuration.servers[0].name",
-          reason: "invalid_name",
-        }),
-      )
-      .mockRejectedValueOnce(new ProfileApiError(409, "conflict"));
-    render(<ProfilesView api={api({ revise })} />);
-    await settle();
-    fireEvent.click(screen.getByRole("button", { name: /Alpha .* claude/ }));
-    await settle();
-    const mcpGroup = screen.getByRole("group", { name: "MCP servers" });
-    fireEvent.click(within(mcpGroup).getByRole("button", { name: "Add server" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save revision" }));
-    await settle();
-    expect(within(mcpGroup).getByRole("alert")).not.toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Save revision" }));
-    await settle();
-    expect(within(mcpGroup).queryByRole("alert")).toBeNull();
-    const name = within(mcpGroup).getByLabelText("Name");
-    expect(name.hasAttribute("aria-invalid")).toBe(false);
-  });
-
-  it("clears a stored MCP configuration and saves it as null", async () => {
-    const withMcp = (): ProfileDefinition => ({
-      ...definition(),
-      document: {
-        ...document(),
-        tools: {
-          ...document().tools,
-          mcp_configuration: {
-            servers: [
-              { name: "echo", transport: "stdio", command: "npx", args: [], url: null, note: null },
-            ],
-          },
-        },
-      },
+    it("names the profile's own servers and counts them", async () => {
+      const { group } = await open(withServers({ servers: [ECHO, { ...ECHO, name: "docs" }] }));
+      // A Bot's chats start them in every vault; only a plain profile chat is ordinary-only.
+      expect(group().textContent).toContain(
+        "2 of its own. A Bot's chats start them in any vault, a profile chat only in an ordinary vault.",
+      );
+      expect(
+        within(group())
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual(["echo", "docs"]);
     });
-    const revise = vi.fn<ProfileApi["revise"]>(async (id, _command, revision) => ({
-      profile_id: id,
-      revision: revision + 1,
-      state_revision: 1,
-    }));
-    render(<ProfilesView api={api({ get: vi.fn(async () => withMcp()), revise })} />);
-    await settle();
-    fireEvent.click(screen.getByRole("button", { name: /Alpha .* claude/ }));
-    await settle();
-    const mcpGroup = screen.getByRole("group", { name: "MCP servers" });
-    fireEvent.click(within(mcpGroup).getByRole("button", { name: "Clear" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save revision" }));
-    await settle();
-    expect(revise.mock.calls[0]?.[3].tools.mcp_configuration).toBeNull();
+
+    it("asks first, then Remove all saves one revision with the list cleared", async () => {
+      const value = withServers({ servers: [ECHO] });
+      const { revise, group } = await open(value);
+      fireEvent.click(within(group()).getByRole("button", { name: "Remove all" }));
+      const dialog = screen.getByRole("alertdialog");
+      expect(dialog.textContent).toContain(
+        "Chats that already use them will stop and need a new chat.",
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(revise).not.toHaveBeenCalled();
+      fireEvent.click(within(group()).getByRole("button", { name: "Remove all" }));
+      fireEvent.click(
+        within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove all" }),
+      );
+      await settle();
+      expect(revise).toHaveBeenCalledTimes(1);
+      expect(revise).toHaveBeenCalledWith(A, expect.any(String), 1, {
+        ...value,
+        tools: { ...value.tools, mcp_configuration: null },
+      });
+    });
+
+    it("keeps Remove all off while the form has unsaved edits", async () => {
+      const { group } = await open(withServers({ servers: [ECHO] }));
+      const remove = within(group()).getByRole("button", { name: "Remove all" });
+      expect((remove as HTMLButtonElement).disabled).toBe(false);
+      fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "edited" } });
+      expect((remove as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it("offers Remove all for a stored list this app cannot read", async () => {
+      const { revise, group } = await open(withServers({ servers: "broken" }));
+      expect(group().textContent).toContain("blocks launch");
+      fireEvent.click(within(group()).getByRole("button", { name: "Remove all" }));
+      fireEvent.click(
+        within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove all" }),
+      );
+      await settle();
+      expect(revise.mock.calls[0]?.[3].tools.mcp_configuration).toBeNull();
+    });
+
+    it("shows a failed Remove all as an alert and keeps the list", async () => {
+      const { group } = await open(withServers({ servers: [ECHO] }), {
+        revise: vi
+          .fn<ProfileApi["revise"]>()
+          .mockRejectedValue(new ProfileApiError(409, "conflict")),
+      });
+      fireEvent.click(within(group()).getByRole("button", { name: "Remove all" }));
+      fireEvent.click(
+        within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove all" }),
+      );
+      await settle();
+      expect(screen.getByRole("alert").textContent).toBe(
+        "The profile changed. Reload it before trying again.",
+      );
+      expect(group().textContent).toContain("1 of its own");
+    });
   });
 
   it("shows a blocked start-preview's reasons on their rows", async () => {
@@ -3200,5 +3157,362 @@ describe("ProfilesView code folder", () => {
     await settle();
     await settle();
     expect(field()).toBeNull();
+  });
+});
+
+describe("ProfilesView MCP servers section", () => {
+  const BOT = "00000000-0000-4000-8000-0000000000b0";
+  const FOLDER = "00000000-0000-4000-8000-0000000000f0";
+  const server = (name: string, command = "npx") => ({
+    name,
+    transport: "stdio",
+    command,
+    args: [],
+    url: null,
+    note: null,
+  });
+  const botRow = (): BotRow => ({
+    bot_id: BOT,
+    profile_id: A,
+    workspace_id: WORKSPACE,
+    chat_session_id: B,
+    state_revision: 4,
+    created_at: NOW,
+    updated_at: NOW,
+    profile: null,
+    workspace: null,
+    chat: { profile_revision: null, started: false, archived: false },
+    routine_ids: [],
+    delivery: { enabled: false, available: false, reason: "off" },
+    latest_delivery: null,
+    code_folder: null,
+  });
+  const botsApi = () =>
+    ({
+      list: vi.fn(async () => ({
+        bots: [botRow()],
+        scheduler: { state: "running" as const, attended: true, paused: false },
+      })),
+      // BotCodeFolder draws only for a client that can set a code folder.
+      setCodeFolder: vi.fn(),
+    }) as unknown as BotsApi;
+  const store = () => ({
+    text: undefined,
+    writable: true,
+    save: vi.fn(async () => undefined),
+    reload: vi.fn(async () => undefined),
+  });
+  const codeFolder = (): WorkspaceJson => ({
+    ...vault(FOLDER, "App"),
+    kind: "code",
+    root: "/code/App",
+    bootstrap: "none",
+  });
+  type ViewProps = Parameters<typeof ProfilesView>[0];
+
+  async function settleAll(): Promise<void> {
+    for (let i = 0; i < 6; i += 1) await settle();
+  }
+
+  /** A profile service that keeps what was revised, and refuses a revise against any revision
+   * but the current one, the way the real one does. */
+  function service(initial: ReturnType<typeof server>[], overrides: Partial<ProfileApi> = {}) {
+    let saved: ProfileDefinition = definition();
+    saved.document.tools.mcp_configuration = initial.length > 0 ? { servers: initial } : null;
+    const revise = vi.fn<ProfileApi["revise"]>(async (id, _command, revision, doc) => {
+      if (revision !== saved.revision) throw new ProfileApiError(409, "conflict");
+      saved = { ...saved, revision: revision + 1, current_revision: revision + 1, document: doc };
+      return { profile_id: id, revision: saved.revision, state_revision: 1 };
+    });
+    const get = vi.fn<ProfileApi["get"]>(async (id) =>
+      id === A ? { ...saved } : definition(id, "Beta"),
+    );
+    let fresh = 0;
+    const parseMcpServers = vi.fn(async () => ({ servers: [server(`fresh${++fresh}`)] }));
+    return {
+      revise,
+      get,
+      profiles: api({ get, revise, parseMcpServers, ...overrides }),
+    };
+  }
+
+  async function show(profiles: ProfileApi, extra: Partial<ViewProps> = {}) {
+    render(
+      <ProfilesView
+        api={profiles}
+        bots={botsApi()}
+        botSettings
+        mcpOff={store()}
+        workspaceId={WORKSPACE}
+        workspaces={[vault(WORKSPACE, "Main"), codeFolder()]}
+        initialSelectedId={A}
+        {...extra}
+      />,
+    );
+    await settleAll();
+  }
+
+  async function add(text: string): Promise<void> {
+    fireEvent.change(screen.getByRole("textbox", { name: "Add a server" }), {
+      target: { value: text },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await settleAll();
+  }
+
+  /** Holds the next read of a profile until `release` is called with its answer. */
+  function holdNextRead(run: ReturnType<typeof service>) {
+    const answer = run.get.getMockImplementation() as ProfileApi["get"];
+    let release: (revision: number) => void = () => {};
+    run.get.mockImplementationOnce(
+      () =>
+        new Promise<ProfileDefinition>((resolve) => {
+          release = (revision) => void answer(A, revision).then(resolve);
+        }),
+    );
+    return (revision: number) => release(revision);
+  }
+
+  const profileName = () =>
+    window.document.querySelector(".profile-editor input[required]") as HTMLInputElement;
+  const instructions = () => screen.getByLabelText("Instructions") as HTMLTextAreaElement;
+  const edit = () => fireEvent.change(instructions(), { target: { value: "edited instructions" } });
+  const saveButton = () =>
+    screen.getByRole("button", { name: "Save revision" }) as HTMLButtonElement;
+  const addField = () => screen.getByRole("textbox", { name: "Add a server" }) as HTMLInputElement;
+
+  it("draws the section after the code folder, with its three parts and none of the old field", async () => {
+    await show(service([]).profiles);
+    const folder = screen.getByLabelText(t("bots.code_folder.title"));
+    const heading = screen.getByRole("heading", { name: "MCP servers" });
+    expect(folder.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "From your Claude Code" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Only this Bot" })).toBeTruthy();
+    expect(addField()).toBeTruthy();
+    const body = window.document.body.textContent ?? "";
+    for (const gone of ["MCP configuration", "Transport", "Import MCP JSON", "Add server"]) {
+      expect(body).not.toContain(gone);
+    }
+    expect(screen.queryByLabelText("Note")).toBeNull();
+    expect(screen.queryByRole("group", { name: "MCP servers" })).toBeNull();
+  });
+
+  it("is absent without the switches' store, outside Bot settings and for a new profile", async () => {
+    await show(service([]).profiles, { mcpOff: undefined as never });
+    expect(screen.queryByRole("heading", { name: "MCP servers" })).toBeNull();
+    cleanup();
+    await show(service([]).profiles, { botSettings: false });
+    expect(screen.queryByRole("heading", { name: "MCP servers" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Add a server" })).toBeNull();
+    cleanup();
+    await show(service([]).profiles);
+    expect(screen.getByRole("heading", { name: "MCP servers" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "New profile" }));
+    await settleAll();
+    expect(screen.queryByRole("heading", { name: "MCP servers" })).toBeNull();
+  });
+
+  it("lists the saved profile's own servers", async () => {
+    await show(service([server("alpha")]).profiles);
+    const own = within(screen.getByRole("region", { name: "Only this Bot" }));
+    expect(own.getByText("alpha")).toBeTruthy();
+    expect(own.getByText("Not checked yet")).toBeTruthy();
+  });
+
+  it("keeps unsaved instructions through an Add that saves one revision from the saved profile", async () => {
+    const run = service([]);
+    await show(run.profiles);
+    edit();
+    await add("https://example.com/mcp");
+    expect(run.revise).toHaveBeenCalledTimes(1);
+    const sent = run.revise.mock.calls[0];
+    expect(sent?.[2]).toBe(1);
+    expect(sent?.[3].instructions).toBe("Synthetic instructions");
+    expect(sent?.[3].tools.mcp_configuration).toEqual({ servers: [server("fresh1")] });
+    expect(run.get).toHaveBeenLastCalledWith(A, 2);
+    expect(instructions().value).toBe("edited instructions");
+    expect(saveButton().disabled).toBe(false);
+  });
+
+  it("sends the new revision, the edited instructions and the added server on the next Save revision", async () => {
+    const run = service([]);
+    await show(run.profiles);
+    edit();
+    await add("https://example.com/mcp");
+    fireEvent.click(saveButton());
+    await settleAll();
+    expect(run.revise).toHaveBeenCalledTimes(2);
+    const sent = run.revise.mock.calls[1];
+    expect(sent?.[2]).toBe(2);
+    expect(sent?.[3].instructions).toBe("edited instructions");
+    expect(sent?.[3].tools.mcp_configuration).toEqual({ servers: [server("fresh1")] });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("does the same after a Remove", async () => {
+    const run = service([server("alpha"), server("beta")]);
+    await show(run.profiles);
+    edit();
+    fireEvent.keyDown(screen.getByRole("button", { name: "Actions for alpha" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove" }),
+    );
+    await settleAll();
+    expect(run.revise).toHaveBeenCalledTimes(1);
+    expect(run.revise.mock.calls[0]?.[3].tools.mcp_configuration).toEqual({
+      servers: [server("beta")],
+    });
+    expect(instructions().value).toBe("edited instructions");
+    fireEvent.click(saveButton());
+    await settleAll();
+    const sent = run.revise.mock.calls[1];
+    expect(sent?.[2]).toBe(2);
+    expect(sent?.[3].instructions).toBe("edited instructions");
+    expect(sent?.[3].tools.mcp_configuration).toEqual({ servers: [server("beta")] });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("uses the new revision for a second row save right after the first", async () => {
+    const run = service([]);
+    await show(run.profiles);
+    await add("https://example.com/one");
+    await add("https://example.com/two");
+    expect(run.revise.mock.calls.map((call) => call[2])).toEqual([1, 2]);
+    expect(run.revise.mock.calls[1]?.[3].tools.mcp_configuration).toEqual({
+      servers: [server("fresh1"), server("fresh2")],
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("leaves a form that had no edits reading as unchanged", async () => {
+    const run = service([]);
+    await show(run.profiles);
+    expect(saveButton().disabled).toBe(true);
+    await add("https://example.com/mcp");
+    expect(saveButton().disabled).toBe(true);
+    expect(hasUnsavedWork()).toBe(false);
+  });
+
+  it("turns the form's actions off while the saved revision is read again", async () => {
+    const run = service([]);
+    await show(run.profiles);
+    edit();
+    expect(saveButton().disabled).toBe(false);
+    const release = holdNextRead(run);
+    await add("https://example.com/mcp");
+    expect(saveButton().disabled).toBe(true);
+    expect(addField().getAttribute("aria-disabled")).toBe("true");
+    release(2);
+    await settleAll();
+    expect(saveButton().disabled).toBe(false);
+  });
+
+  it("says so when the saved revision cannot be read again", async () => {
+    const run = service([]);
+    await show(run.profiles);
+    run.get.mockRejectedValueOnce(new ProfileApiError(0, "unavailable"));
+    await add("https://example.com/mcp");
+    expect(screen.getByRole("alert").textContent).toBe("Profiles are unavailable.");
+  });
+
+  /** Holds the next revise until `release` is called; the held call then runs the service's own. */
+  function holdNextRevise(run: ReturnType<typeof service>) {
+    const real = run.revise.getMockImplementation() as ProfileApi["revise"];
+    let release: () => void = () => {};
+    run.revise.mockImplementationOnce(
+      (...args) =>
+        new Promise((resolve) => {
+          release = () => void real(...args).then(resolve);
+        }),
+    );
+    return () => release();
+  }
+
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const startAdd = async (text: string) => {
+    fireEvent.change(addField(), { target: { value: text } });
+    click("Add");
+    await settleAll();
+  };
+
+  it("turns the list, New and Save revision off while a row save runs", async () => {
+    const run = service([], {
+      list: vi.fn(async () => [summary(A, "Alpha"), summary(B, "Beta")]),
+    });
+    await show(run.profiles);
+    const release = holdNextRevise(run);
+    await startAdd("https://example.com/mcp");
+    const beta = screen.getByRole("button", { name: "Beta — claude — revision 1" });
+    expect((beta as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "New profile" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(saveButton().disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Adding…" }).getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(beta);
+    release();
+    await settleAll();
+    expect(profileName().value).toBe("Alpha");
+    edit();
+    fireEvent.click(saveButton());
+    await settleAll();
+    const sent = run.revise.mock.calls[1];
+    expect(sent?.[0]).toBe(A);
+    expect(sent?.[2]).toBe(2);
+    expect(sent?.[3].identity.name).toBe("Alpha");
+    expect(sent?.[3].tools.mcp_configuration).toEqual({ servers: [server("fresh1")] });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps Save revision off during a row save, then one click saves the edits at the new revision", async () => {
+    const run = service([]);
+    await show(run.profiles);
+    edit();
+    const release = holdNextRevise(run);
+    await startAdd("https://example.com/mcp");
+    expect(saveButton().disabled).toBe(true);
+    fireEvent.click(saveButton());
+    await settleAll();
+    expect(run.revise).toHaveBeenCalledTimes(1);
+    release();
+    await settleAll();
+    expect(saveButton().disabled).toBe(false);
+    fireEvent.click(saveButton());
+    await settleAll();
+    expect(run.revise).toHaveBeenCalledTimes(2);
+    const sent = run.revise.mock.calls[1];
+    expect(sent?.[2]).toBe(2);
+    expect(sent?.[3].instructions).toBe("edited instructions");
+    expect(sent?.[3].tools.mcp_configuration).toEqual({ servers: [server("fresh1")] });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("gives the form back after a failed row save", async () => {
+    const run = service([], {
+      list: vi.fn(async () => [summary(A, "Alpha"), summary(B, "Beta")]),
+    });
+    await show(run.profiles);
+    edit();
+    run.revise.mockRejectedValueOnce(new ProfileApiError(409, "conflict"));
+    await startAdd("https://example.com/mcp");
+    expect(saveButton().disabled).toBe(false);
+    expect(addField().disabled).toBe(false);
+    expect(
+      (screen.getByRole("button", { name: "Beta — claude — revision 1" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  });
+
+  it("changes nothing for a receipt of a profile that is not the chosen one", async () => {
+    const run = service([], {
+      revise: vi.fn(async () => ({ profile_id: B, revision: 2, state_revision: 1 })),
+    });
+    await show(run.profiles);
+    await startAdd("https://example.com/mcp");
+    expect(run.get).toHaveBeenCalledTimes(1);
+    expect(saveButton().disabled).toBe(true);
+    expect(screen.getByText("No servers of its own yet.")).toBeTruthy();
+    expect(addField().disabled).toBe(false);
   });
 });

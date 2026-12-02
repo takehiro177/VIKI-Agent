@@ -1,0 +1,100 @@
+.bot-mcp-own-runs {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+/* The trigger's own right padding (base.css .btn.sm) is pulled back out, so the glyph ends where
+   the switches above end. */
+.bot-mcp-own-menu {
+  flex: none;
+  margin-inline-end: -14px;
+}
+
+.bot-mcp-own-add,
+.bot-mcp-own-edit {
+  display: grid;
+  gap: 6px;
+}
+
+.bot-mcp-own-edit {
+  flex-basis: 100%;
+  margin-top: 8px;
+}
+
+/* The same line and padding as a row of the list above it. */
+.bot-mcp-own-add {
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.bot-mcp-own-confirm {
+  flex-basis: 100%;
+}
+
+.bot-mcp-own-command {
+  display: block;
+  margin: 4px 0 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.bot-mcp-own label {
+  display: grid;
+  gap: 2px;
+  color: var(--t1);
+  font-size: 12px;
+}
+
+.bot-mcp-own input[type="text"],
+.bot-mcp-own textarea {
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--s0);
+  color: var(--t0);
+  font: inherit;
+}
+
+.bot-mcp-own input[aria-disabled="true"],
+.bot-mcp-own textarea[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
+.bot-mcp-own-details {
+  display: grid;
+  gap: 4px;
+  color: var(--t1);
+  font-size: 12px;
+}
+
+.bot-mcp-own-details > summary {
+  cursor: pointer;
+}
+
+.bot-mcp-own-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.bot-mcp-own-add .btn {
+  justify-self: start;
+}
+
+.bot-mcp-own input:focus-visible,
+.bot-mcp-own textarea:focus-visible,
+.bot-mcp-own-details > summary:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .bot-mcp-own input:focus-visible,
+  .bot-mcp-own textarea:focus-visible,
+  .bot-mcp-own-details > summary:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}

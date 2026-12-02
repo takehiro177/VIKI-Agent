@@ -1,5 +1,7 @@
 import { type ReactElement, useContext, useEffect, useRef, useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
+import type { InventoryApi } from "../../clients/conversations/inventoryApi";
+import type { McpServersApi } from "../../clients/conversations/mcpServersApi";
 import type { BotsApi } from "../../clients/messaging/botsApi";
 import {
   ACCENTS,
@@ -9,6 +11,7 @@ import {
   type ProfileComparison,
   type ProfileDefinition,
   type ProfileDocumentV1,
+  type ProfileReceipt,
   type ProfileSummary,
 } from "../../clients/profiles/profileApi";
 import {
@@ -37,7 +40,9 @@ import { BotClaudeAccount } from "./BotClaudeAccount";
 import { BotCodeFolder } from "./BotCodeFolder";
 import { BotHueField } from "./BotHueField";
 import { BotLookField } from "./BotLookField";
-import { McpServers, type McpServersError } from "./McpServers";
+import { BotMcpOwn } from "./BotMcpOwn";
+import { type BotMcpOffStore, BotMcpServers } from "./BotMcpServers";
+import { readConfiguration } from "./mcpServersModel";
 import { modelLabel, useConnectionLabels } from "./modelLabel";
 import { ProfileBotLink } from "./ProfileBotLink";
 import { ProfileModelField } from "./ProfileModelField";
@@ -207,6 +212,13 @@ function executionFieldReason(
     .join(" ");
 }
 
+/** The names of a profile's own MCP servers; null when the stored value is not a list this app can
+ * read (it still blocks launch, so Agents › Profiles offers to remove it). */
+function ownServerNames(value: Record<string, unknown> | null): readonly string[] | null {
+  if (value === null) return [];
+  return readConfiguration(value)?.map((draft) => draft.name) ?? null;
+}
+
 // Bounds match src/viki_agent/profiles/profile_document.py's byte limits (UTF-8), not the fields' UTF-16 maxLength.
 const NAME_MAX_BYTES = 128;
 const PURPOSE_MAX_BYTES = 2048;
@@ -249,10 +261,14 @@ export function ProfilesView({
   initialSelectedId,
   bots,
   onOpenBot,
+  onOpenBotChat,
   botSettings = false,
   title = "Profiles",
   defaultModel,
   accountPicking,
+  inventoryApi,
+  mcpServersApi,
+  mcpOff,
 }: {
   api: ProfileApi;
   title?: string;
@@ -266,6 +282,14 @@ export function ProfilesView({
   /** Bot settings' Claude account select; absent while no extra account runs this launch. */
   accountPicking?: AccountPicking | null;
   onOpenBot?(botId: string): void;
+  /** Bot settings' MCP servers section: opens the chat of the Bot with this id. */
+  onOpenBotChat?(botId: string): void;
+  /** Bot settings' MCP servers section: the live read of the Bot's chat. */
+  inventoryApi?: InventoryApi;
+  /** Bot settings' MCP servers section: reconnects a server before it is read again. */
+  mcpServersApi?: McpServersApi;
+  /** Bot settings' per-server switches. Without it the section is not drawn. */
+  mcpOff?: BotMcpOffStore;
   /** The prepared session and the identity it is bound to, from the prepare answer itself. */
   onPrepared?(sessionId: string, identity: ProfileSessionIdentity | null): void;
 }): ReactElement {
@@ -287,7 +311,7 @@ export function ProfilesView({
   const [newId, setNewId] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState("");
   const [lookFailure, setLookFailure] = useState<LookFailure | null>(null);
-  const [mcpFieldError, setMcpFieldError] = useState<McpServersError | null>(null);
+  const [removingMcp, setRemovingMcp] = useState<string | null>(null);
   const [mutating, setMutating] = useState(false);
   const [pendingDiscard, setPendingDiscard] = useState<DiscardAction | null>(null);
   const [leftRevision, setLeftRevision] = useState("1");
@@ -307,6 +331,9 @@ export function ProfilesView({
   const listGeneration = useRef(0);
   const detailGeneration = useRef(0);
   const mutationGeneration = useRef(0);
+  // The generation a running Bot settings row save started in; null when none runs.
+  const rowSave = useRef<number | null>(null);
+  const [rowSaving, setRowSavingState] = useState(false);
   const mutationApi = useRef(api);
   const previewGeneration = useRef(0);
   const previewController = useRef<AbortController | null>(null);
@@ -348,7 +375,6 @@ export function ProfilesView({
     setLookFailure(null);
     setMutating(false);
     setMutationError("");
-    setMcpFieldError(null);
     return () => {
       if (mutationApi.current === owner) {
         ++mutationGeneration.current;
@@ -532,7 +558,6 @@ export function ProfilesView({
     setMutating(false);
     setNewId(null);
     setMutationError("");
-    setMcpFieldError(null);
     setComparison(null);
     command.current = null;
     if (profileId === selectedId) {
@@ -562,7 +587,6 @@ export function ProfilesView({
     setDetailPhase("ready");
     setDetailError("");
     setMutationError("");
-    setMcpFieldError(null);
     setComparison(null);
     command.current = null;
   }
@@ -574,7 +598,6 @@ export function ProfilesView({
     setDocument(next);
     setBaseline(next);
     setMutationError("");
-    setMcpFieldError(null);
   }
 
   function commandId(operation: string, payload: unknown): string {
@@ -596,42 +619,100 @@ export function ProfilesView({
     duplicateTarget.current = null;
   }
 
-  async function save(): Promise<void> {
-    if (!document || (!newId && !definition)) return;
-    const oversized = oversizedField(document);
+  /** `target` is the document to save; the form's own working document by default. */
+  async function save(target: ProfileDocumentV1 | null = document): Promise<void> {
+    if (!target || (!newId && !definition)) return;
+    const oversized = oversizedField(target);
     if (oversized) {
       setMutationError(`${oversized.field} is over ${oversized.limit} bytes.`);
       return;
     }
     const payload = newId
-      ? { profile_id: newId, document }
-      : { profile_id: definition?.profile_id, revision: definition?.revision, document };
+      ? { profile_id: newId, document: target }
+      : { profile_id: definition?.profile_id, revision: definition?.revision, document: target };
     const mine = ++mutationGeneration.current;
     setMutating(true);
     setMutationError("");
-    setMcpFieldError(null);
     try {
       const id = commandId(newId ? "create" : "revise", payload);
       const receipt = newId
-        ? await api.create(newId, id, document)
+        ? await api.create(newId, id, target)
         : definition
-          ? await api.revise(definition.profile_id, id, definition.revision, document)
+          ? await api.revise(definition.profile_id, id, definition.revision, target)
           : null;
       if (!receipt || mine !== mutationGeneration.current || mutationApi.current !== api) return;
       refresh(receipt.profile_id);
     } catch (error) {
       if (mine === mutationGeneration.current && mutationApi.current === api) {
         setMutationError(errorMessage(error));
-        if (
-          error instanceof ProfileApiError &&
-          error.field?.startsWith("tools.mcp_configuration")
-        ) {
-          setMcpFieldError({ field: error.field, reason: error.reason });
-        }
       }
     } finally {
       if (mine === mutationGeneration.current && mutationApi.current === api) setMutating(false);
     }
+  }
+
+  /** A Bot settings row save (Add, Remove, Edit) holds the whole view busy, from its click until
+   * its re-read is over: Save revision, the list, New and the other actions are off, so nothing
+   * else can change the selection or send a revision under it. `mutationGeneration` is bumped once
+   * at the start; a choice, a mutation or another client taking over bumps it again, and the
+   * re-read then answers for nobody. */
+  function setRowSaving(busy: boolean): void {
+    setRowSavingState(busy);
+    if (busy) {
+      rowSave.current = ++mutationGeneration.current;
+      setMutating(true);
+      return;
+    }
+    const mine = rowSave.current;
+    rowSave.current = null;
+    if (mine !== null && mine === mutationGeneration.current && mutationApi.current === api)
+      setMutating(false);
+  }
+
+  /** The row save already saved one revision. The form becomes what it would be had the profile
+   * always carried that server list: the saved definition and the baseline are that revision, and
+   * only the working document's tools.mcp_configuration is replaced, so every other unsaved edit
+   * stays and the next Save revision passes. The receipt carries no document, so the saved
+   * revision is read again. It changes nothing unless the receipt's profile is the one now chosen
+   * (read from a ref, before the read and after it). refresh() is not used: it resets the working
+   * document. The busy state is the row save's own and ends with it. */
+  async function rebaseOnSaved(receipt: ProfileReceipt): Promise<void> {
+    const chosen = (): boolean =>
+      currentProfileRef.current.api === api &&
+      currentProfileRef.current.profileId === receipt.profile_id;
+    if (!chosen()) return;
+    const mine = mutationGeneration.current;
+    setMutationError("");
+    try {
+      const saved = await api.get(receipt.profile_id, receipt.revision);
+      if (mine !== mutationGeneration.current || mutationApi.current !== api || !chosen()) return;
+      setDefinition(saved);
+      setBaseline(saved.document);
+      setDocument((current) =>
+        current
+          ? {
+              ...current,
+              tools: {
+                ...current.tools,
+                mcp_configuration: saved.document.tools.mcp_configuration,
+              },
+            }
+          : current,
+      );
+      setLeftRevision(String(saved.revision));
+      setRightRevision(String(saved.current_revision));
+      setListReload((value) => value + 1);
+      command.current = null;
+    } catch (error) {
+      if (mine === mutationGeneration.current && mutationApi.current === api)
+        setMutationError(errorMessage(error));
+    }
+  }
+
+  async function removeAllMcp(): Promise<void> {
+    setRemovingMcp(null);
+    if (!document) return;
+    await save({ ...document, tools: { ...document.tools, mcp_configuration: null } });
   }
 
   async function toggleArchived(): Promise<void> {
@@ -645,7 +726,6 @@ export function ProfilesView({
     const mine = ++mutationGeneration.current;
     setMutating(true);
     setMutationError("");
-    setMcpFieldError(null);
     try {
       const id = commandId("archive", payload);
       await api.archive(definition.profile_id, id, definition.state_revision, archived);
@@ -674,7 +754,6 @@ export function ProfilesView({
     const mine = ++mutationGeneration.current;
     setMutating(true);
     setMutationError("");
-    setMcpFieldError(null);
     try {
       const id = commandId("duplicate", payload);
       const receipt = await api.duplicate(
@@ -795,6 +874,15 @@ export function ProfilesView({
   const modelsForField =
     evidencePhase === "loading" ? "loading" : evidencePhase === "error" ? "failed" : models;
   const permissionMode = document?.runtime.permission_mode ?? null;
+  const ownServers = document ? ownServerNames(document.tools.mcp_configuration) : [];
+  const hasOwnMcp = ownServers === null || ownServers.length > 0;
+  // The launch review's reason for this field, shown beside the row once a review has one.
+  const mcpReason = preview?.fields.some(
+    (row) =>
+      row.field === "tools.mcp_configuration" || row.field.startsWith("tools.mcp_configuration."),
+  )
+    ? executionFieldReason("tools.mcp_configuration", preview, permissionMode)
+    : null;
   const permissionLabel =
     permissionMode === null
       ? t("profiles.permission.default")
@@ -1000,6 +1088,7 @@ export function ProfilesView({
               <button
                 type="button"
                 className="btn alt sm"
+                disabled={rowSaving}
                 onClick={() => requestDiscard({ kind: "new" })}
               >
                 New profile
@@ -1021,6 +1110,16 @@ export function ProfilesView({
             performDiscard(action);
           }}
           onCancel={() => setPendingDiscard(null)}
+        />
+      ) : null}
+      {removingMcp !== null && removingMcp === profileId ? (
+        <ConfirmDialog
+          label={t("profiles.mcp.removeAllTitle")}
+          body={t("profiles.mcp.removeAllBody")}
+          confirmLabel={t("profiles.mcp.removeAll")}
+          destructive
+          onConfirm={() => void removeAllMcp()}
+          onCancel={() => setRemovingMcp(null)}
         />
       ) : null}
       {botSettings ? (
@@ -1048,6 +1147,7 @@ export function ProfilesView({
               <button
                 type="button"
                 className="btn alt sm"
+                disabled={rowSaving}
                 onClick={() => requestDiscard({ kind: "new" })}
               >
                 New profile
@@ -1083,6 +1183,7 @@ export function ProfilesView({
                     profile.identity.purpose ? `profile-purpose-${profile.profile_id}` : undefined
                   }
                   aria-current={profile.profile_id === selectedId || undefined}
+                  disabled={rowSaving}
                   onClick={() => requestDiscard({ kind: "choose", profileId: profile.profile_id })}
                 >
                   {botSettings ? (
@@ -1143,6 +1244,30 @@ export function ProfilesView({
                   workspaceId={workspaceId}
                   folders={workspaces ?? []}
                   disabled={mutating}
+                />
+              ) : null}
+              {botSettings && bots && workspaceId && definition && !newId && mcpOff ? (
+                <BotMcpServers
+                  bots={bots}
+                  profileId={profileId}
+                  workspaceId={workspaceId}
+                  {...(inventoryApi ? { inventoryApi } : {})}
+                  {...(mcpServersApi ? { mcpServersApi } : {})}
+                  folders={workspaces ?? []}
+                  own={ownServerNames(definition.document.tools.mcp_configuration) ?? []}
+                  mcpOff={mcpOff}
+                  {...(onOpenBotChat ? { onOpenChat: onOpenBotChat } : {})}
+                  disabled={mutating}
+                  renderOwn={(live) => (
+                    <BotMcpOwn
+                      live={live}
+                      api={api}
+                      definition={definition}
+                      disabled={mutating || definition.archived}
+                      onRevised={rebaseOnSaved}
+                      onBusy={setRowSaving}
+                    />
+                  )}
                 />
               ) : null}
               {botSettings && bots && workspaceId && accountPicking && definition && !newId ? (
@@ -1489,33 +1614,37 @@ export function ProfilesView({
                       </fieldset>
                     )}
                   </Field>
-                  <Field label={t("profiles.field.mcp")} hint={t("profiles.hint.mcpSaved")} group>
-                    {(control) => (
-                      <McpServers
-                        groupLabelledBy={control["aria-labelledby"]}
-                        groupDescribedBy={control["aria-describedby"]}
-                        key={`tools.mcp_configuration:${selectedId ?? newId}`}
-                        value={document.tools.mcp_configuration}
-                        onChange={(next) => {
-                          setMcpFieldError(null);
-                          setDocument({
-                            ...document,
-                            tools: { ...document.tools, mcp_configuration: next },
-                          });
-                        }}
-                        disabled={mutating || Boolean(definition?.archived)}
-                        error={mcpFieldError}
-                        evaluation={executionFieldReason(
-                          "tools.mcp_configuration",
-                          preview,
-                          permissionMode,
-                        )}
-                        {...(api.importMcpConfiguration
-                          ? { onImport: api.importMcpConfiguration }
-                          : {})}
-                      />
-                    )}
-                  </Field>
+                  {!botSettings ? (
+                    <Field label={t("profiles.field.mcp")} hint={t("profiles.hint.mcpRow")} group>
+                      {(control) => (
+                        <fieldset {...control}>
+                          <p>{t("profiles.mcp.inherited")}</p>
+                          {ownServers && ownServers.length > 0 ? (
+                            <>
+                              <p>{tf("profiles.mcp.own", { count: ownServers.length })}</p>
+                              <ul>
+                                {ownServers.map((name) => (
+                                  <li key={name}>{name}</li>
+                                ))}
+                              </ul>
+                            </>
+                          ) : null}
+                          {ownServers === null ? <p>{t("profiles.mcp.unreadable")}</p> : null}
+                          {mcpReason ? <p>{mcpReason}</p> : null}
+                          {hasOwnMcp && !newId ? (
+                            <button
+                              type="button"
+                              className="btn alt sm"
+                              disabled={mutating || dirty || Boolean(definition?.archived)}
+                              onClick={() => setRemovingMcp(profileId)}
+                            >
+                              {t("profiles.mcp.removeAll")}
+                            </button>
+                          ) : null}
+                        </fieldset>
+                      )}
+                    </Field>
+                  ) : null}
                 </fieldset>
                 <button
                   type="submit"

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import capture  # noqa: E402
 
-from viki_agent.messaging.bot_fence import TAINT_MATCHER, WRITE_MATCHER  # noqa: E402
+from viki_agent.messaging.bot_fence import MCP_MATCHER, TAINT_MATCHER, WRITE_MATCHER  # noqa: E402
 
 
 def test_44_is_named_only() -> None:
@@ -47,5 +47,9 @@ async def test_44_opens_a_fenced_bot_session_before_any_provider(tmp_path: Path)
     assert kwargs == {"mode": "acceptEdits"}
     settings = json.loads(Path(launch.bot_memory_settings).read_text(encoding="ascii"))
     assert settings["autoMemoryEnabled"] is False
-    assert [m.matcher for m in launch.hooks["PreToolUse"]] == [TAINT_MATCHER, WRITE_MATCHER]
+    assert [m.matcher for m in launch.hooks["PreToolUse"]] == [
+        TAINT_MATCHER,
+        WRITE_MATCHER,
+        MCP_MATCHER,
+    ]
     assert not (root / "memory").exists()

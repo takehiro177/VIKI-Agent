@@ -102,6 +102,7 @@ import {
   parseBotHues,
   parseBotIcons,
 } from "./components/Bots/botHues";
+import { BOT_MCP_OFF_KEY } from "./components/Bots/botMcpOff";
 import type { TeamLive } from "./components/Bots/botStatus";
 import { fillStarterTeam } from "./components/Bots/seatBots";
 import { botName, type SeatId, teamRoster } from "./components/Bots/team";
@@ -194,6 +195,7 @@ import { OnboardingView } from "./components/Onboarding/OnboardingView";
 import { PathForm } from "./components/Onboarding/PathForm";
 import type { DropPayload } from "./components/Panes/paneDrop";
 import { type AgentsSectionId, AgentsView } from "./components/Profiles/AgentsView";
+import type { BotMcpOffStore } from "./components/Profiles/BotMcpServers";
 import {
   type ConnectionLabel,
   modelLabel,
@@ -1870,6 +1872,34 @@ export function App({
         patch: (changes) => shellStore.patch(changes),
       }),
     [shellStore],
+  );
+  // The per-Bot MCP switches in Bot settings. Writable under the pane layout's gate, plus the key
+  // itself: an older server lists no `bots.mcp_off`, and a write there would be refused.
+  const botMcpSettings = shellSnapshot.settings;
+  const botMcpText = botMcpSettings?.effective[BOT_MCP_OFF_KEY];
+  const botMcpOffText = typeof botMcpText === "string" ? botMcpText : undefined;
+  const botMcpOffWritable =
+    typeof shell?.patchSettings === "function" &&
+    botMcpSettings !== null &&
+    botMcpSettings.keys[BOT_MCP_OFF_KEY] !== undefined &&
+    !botMcpSettings.read_only &&
+    botMcpSettings.values !== null &&
+    !shellSnapshot.recovery;
+  const saveBotMcpOff = useCallback(
+    async (text: string): Promise<void> => {
+      await shellStore.patch({ [BOT_MCP_OFF_KEY]: text });
+    },
+    [shellStore],
+  );
+  const reloadBotMcpOff = useCallback(() => shellStore.refreshSettings(), [shellStore]);
+  const botMcpOff = useMemo<BotMcpOffStore>(
+    () => ({
+      text: botMcpOffText,
+      writable: botMcpOffWritable,
+      save: saveBotMcpOff,
+      reload: reloadBotMcpOff,
+    }),
+    [botMcpOffText, botMcpOffWritable, saveBotMcpOff, reloadBotMcpOff],
   );
   const assignHue = useMemo(
     () =>
@@ -4865,6 +4895,49 @@ export function App({
     return true;
   }
 
+  /** Bot settings' "Open chat" (the MCP servers section): that Bot's own chat, opened as its desk
+   * opens it, with no turn started. The Bot is read again first: the section's row may be older
+   * than a change made on the same page (its code folder), and the server refuses a stale
+   * revision. A chat that cannot start, and any failed read, goes to the Bot's desk instead,
+   * which says what blocks it. Leaving asks about unsaved profile edits, as `navigate` does. */
+  async function openBotChatFromSettings(botId: string): Promise<void> {
+    if (!botsApi) return;
+    const origin = currentNavigation.current;
+    const workspaceGeneration = activeWorkspaceGeneration.current;
+    const here = () =>
+      currentNavigation.current === origin &&
+      origin.view === "bots" &&
+      activeWorkspaceGeneration.current === workspaceGeneration;
+    let bot: BotRow | null = null;
+    let preview: Awaited<ReturnType<BotsApi["chat"]>>["preview"] | null = null;
+    try {
+      bot = (await botsApi.get(botId)).bot;
+      if (!here()) return;
+      const answer = await botsApi.chat(bot);
+      if (answer.bot_id === bot.bot_id && answer.state_revision === bot.state_revision)
+        preview = answer.preview;
+    } catch {
+      // The desk reads the Bot again and names the failure.
+    }
+    if (!here()) return;
+    if (
+      !bot ||
+      !preview ||
+      !("session_id" in preview) ||
+      preview.session_id !== bot.chat_session_id ||
+      preview.profile_id !== bot.profile_id ||
+      preview.workspace_id !== bot.workspace_id ||
+      preview.workspace_id !== shellStore.getSnapshot().workspaces?.active_id
+    ) {
+      showBot(botId);
+      return;
+    }
+    if (!navigate({ view: "chat" }, undefined, undefined, botId)) return;
+    handleProfileSession(preview.session_id, preview.identity ?? null);
+    markBotSession(preview.session_id, bot.profile_id);
+    openSession(preview.session_id, true);
+  }
+
   function goBack(): boolean {
     const current = navigationContext();
     const { context } = peekBack(navigationHistory.current, current.navigation.view);
@@ -6593,6 +6666,16 @@ export function App({
           ? { workspaceId: shellSnapshot.workspaces.active_id }
           : {})}
         {...(shellSnapshot.workspaces ? { workspaces: shellSnapshot.workspaces.workspaces } : {})}
+        {...(view === "bots"
+          ? {
+              mcpOff: botMcpOff,
+              ...(inventoryApi ? { inventoryApi } : {}),
+              ...(mcpServersApi ? { mcpServersApi } : {}),
+              ...(botsApi && botsAvailable
+                ? { onOpenBotChat: (id: string) => void openBotChatFromSettings(id) }
+                : {}),
+            }
+          : {})}
         {...(profileFocus ? { initialSelectedId: profileFocus } : {})}
         onPrepared={(sessionId, preparedIdentity) => {
           // Recorded before the chat opens, so it renders bound from its first frame.
@@ -7269,11 +7352,6 @@ export function App({
             chats={runningRows}
             {...(nativeAssetsApi ? { nativeApi: nativeAssetsApi } : {})}
             {...(inventoryApi ? { inventoryApi } : {})}
-            {...(profileApi ? { profileApi, onManageProfiles: openProfiles } : {})}
-            {...(profileLaunchApi ? { launchApi: profileLaunchApi } : {})}
-            {...(shellSnapshot.workspaces && !shellSnapshot.workspaces.chat_only
-              ? { workspaceId: shellSnapshot.workspaces.active_id }
-              : {})}
             nativeVisit={skillsVisit}
             native={
               <>
@@ -7302,11 +7380,6 @@ export function App({
                   onManageNative: openSkills,
                 }
               : {})}
-            onPrepared={(sessionId, preparedIdentity) => {
-              // Keep identity ahead of selection; an admitted handoff opens no turn.
-              handleProfileSession(sessionId, preparedIdentity);
-              if (navigate({ view: "chat" })) openSession(sessionId);
-            }}
           />
         </>
       );
@@ -9314,6 +9387,14 @@ export function App({
                     running={runningComposer}
                   />
                 ),
+                // What Settings › Providers drew before the dialog took over the setup panel.
+                mcpStart: {
+                  path:
+                    shellSnapshot.workspaces?.workspaces.find(
+                      (w) => w.workspace_id === activeWorkspaceId,
+                    )?.root ?? null,
+                  chatOnly: shellSnapshot.capabilities?.workspace.chat_only === true,
+                },
               }
             : {})}
         />

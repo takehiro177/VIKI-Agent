@@ -787,6 +787,14 @@ class SessionActor:
                     fence = await self._bot_fence_resolver(self.session_id)
                     if self._interrupt_revision != interrupt_revision:
                         return False
+                if mcp and bot_memory is not None and fence is None:
+                    # The launch rule lets a Bot session run app MCP servers in any vault only
+                    # because its write fence and MCP gate ride with it; never spawn one without.
+                    raise StartError(
+                        "bad_request",
+                        "This Bot's MCP servers can't start without its write fence. Restart "
+                        "VIKI Agent and try again.",
+                    )
             except StateError as exc:
                 self.report_state_error(exc)
                 return False

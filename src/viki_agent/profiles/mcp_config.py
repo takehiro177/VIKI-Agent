@@ -17,15 +17,18 @@ import json
 import logging
 import os
 import re
+import shlex
 import stat
 import threading
+import unicodedata
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlsplit
 
 from viki_agent import osfs, protection
 from viki_agent.api_json import unique_object
-from viki_agent.app.diagnostics import _looks_secret
+from viki_agent.app.diagnostics import _looks_secret, is_credential_key
 
 logger = logging.getLogger(__name__)
 
@@ -35,9 +38,26 @@ MAX_ARGS = 32
 MAX_TEXT_BYTES = 1024
 MAX_URL_BYTES = 2048
 MAX_IMPORT_BYTES = 64 << 10
+# A line is at most 32 arguments of `MAX_TEXT_BYTES`; the cap bounds the shell-style split.
+MAX_LINE_BYTES = 16 << 10
+MAX_TOKENS = 4 * MAX_ARGS
 MAX_SWEEP_ENTRIES = 1024
 
 _ROOT = "tools.mcp_configuration"
+_SERVERS_PATH = f"{_ROOT}.servers"
+_NAME_MAX = 26
+_KEY_FLAGS = frozenset({"-e", "--env", "-H", "--header", "--client-id", "--client-secret"})
+# Credential words a flag or `NAME=` token may end on beyond `diagnostics.is_credential_key`. The
+# word must follow a separator, so `--token-file` and `--public-key-path` stay accepted.
+_MORE_CREDENTIAL_RE = re.compile(
+    r"(?:^|[._-])(?:auth|bearer|credentials?|key|pat|passphrase|secret|token|password|passwd)$",
+    re.IGNORECASE,
+)
+_OFF_SWITCH_PREFIXES = ("no-", "skip-", "disable-", "without-")
+_SCOPES = frozenset({"local", "user", "project"})
+_SKIPPED_LABELS = frozenset({"www", "mcp", "api"})
+# A command starts like a program or a path, never like punctuation, a flag or a comment.
+_COMMAND_START_RE = re.compile(r"[A-Za-z0-9_./\\~]")
 _CONFIG_KEYS = ("servers",)
 _SERVER_KEYS = ("name", "transport", "command", "args", "url", "note")
 _TRANSPORTS = ("stdio", "http")
@@ -63,22 +83,55 @@ class McpConfigError(Exception):
         self.field = field
 
 
-def import_configuration(source: object) -> dict[str, object]:
-    """Convert Claude or VS Code JSON into a checked profile configuration, without I/O.
+def parse_source(text: object, taken: object, name: object = None) -> dict[str, object]:
+    """Turn one pasted field into a checked profile configuration of the servers to add, without
+    I/O. `taken` lists the names the profile already has and `name` optionally overrides the name
+    of a single server.
 
-    Reject the whole import when any entry is unsupported; dropping an environment or a header
-    would change what the server runs. Duplicate JSON keys are refused before conversion.
+    Four forms are recognised: one URL, a `claude mcp add` line, a bare command line, and a JSON
+    `mcpServers` or `servers` block. Whatever else arrives is refused, and no error carries any
+    part of the text: a code and a field path only. An environment, a header or secret-shaped
+    text is `needs_key` (keys stay in Claude Code), `sse` is `sse_unsupported`, and anything
+    unfamiliar is `unrecognized`. `name` renames a single-server form and is ignored for JSON,
+    which names its own entries.
     """
-    if not isinstance(source, str):
+    if (
+        not isinstance(text, str)
+        or not isinstance(taken, list)
+        or not all(isinstance(item, str) for item in taken)
+        or not (name is None or isinstance(name, str))
+    ):
         raise McpConfigError("invalid_type", _ROOT)
     try:
-        size = len(source.encode("utf-8"))
+        size = len(text.encode("utf-8"))
     except UnicodeEncodeError:
         raise McpConfigError("forbidden_text", _ROOT) from None
     if not 1 <= size <= MAX_IMPORT_BYTES:
         raise McpConfigError("invalid_length", _ROOT)
+    if len(taken) > MAX_SERVERS:
+        raise McpConfigError("invalid_count", _ROOT)
+    if name is not None and not _NAME_RE.fullmatch(name):
+        raise McpConfigError("invalid_name", f"{_SERVERS_PATH}[0].name")
+    body = text.strip()
+    if not body:
+        raise McpConfigError("invalid_length", _ROOT)
+    # Before any parsing, so a secret never decides which form the text is.
+    if "${" in body or _looks_secret(body):
+        raise McpConfigError("needs_key", _ROOT)
+    servers = _json_servers(body) if body.startswith("{") else [_single_server(body, taken, name)]
+    if len(taken) + len(servers) > MAX_SERVERS:
+        raise McpConfigError("invalid_count", _SERVERS_PATH)
+    for index, server in enumerate(servers):
+        if server["name"] in taken:
+            raise McpConfigError("duplicate_name", f"{_SERVERS_PATH}[{index}].name")
+    result: dict[str, object] = {"servers": servers}
+    check_configuration(result)
+    return result
+
+
+def _json_servers(body: str) -> list[dict[str, object]]:
     try:
-        value = json.loads(source, object_pairs_hook=unique_object)
+        value = json.loads(body, object_pairs_hook=unique_object)
     except ValueError, RecursionError:
         raise McpConfigError("invalid_json", _ROOT) from None
     config = _object(value, _ROOT)
@@ -90,28 +143,253 @@ def import_configuration(source: object) -> dict[str, object]:
         raise McpConfigError("unknown_key", _ROOT)
     entries = _object(raw_servers, _ROOT)
     if not 1 <= len(entries) <= MAX_SERVERS:
-        raise McpConfigError("invalid_count", f"{_ROOT}.servers")
+        raise McpConfigError("invalid_count", _SERVERS_PATH)
+    objects = [
+        (name, _object(raw, f"{_SERVERS_PATH}[{i}]"))
+        for i, (name, raw) in enumerate(entries.items())
+    ]
+    # Dropping an environment or a header would change what the server runs, so the whole block
+    # is refused; the key and SSE reasons come before any other, whatever entry holds them.
+    if any(
+        "env" in entry or "headers" in entry or _has_key_arg(entry.get("args"))
+        for _, entry in objects
+    ):
+        raise McpConfigError("needs_key", _ROOT)
+    if any(entry.get("type") == "sse" for _, entry in objects):
+        raise McpConfigError("sse_unsupported", _ROOT)
     servers: list[dict[str, object]] = []
-    for index, (name, raw) in enumerate(entries.items()):
-        path = f"{_ROOT}.servers[{index}]"
-        entry = _object(raw, path)
+    for index, (name, entry) in enumerate(objects):
         if set(entry) - {"type", "command", "args", "url"}:
             # Do not echo an unknown key: source JSON can contain credentials as keys too.
-            raise McpConfigError("unsupported_import", path)
-        transport = entry.get("type", "http" if "url" in entry else "stdio")
+            raise McpConfigError("unsupported_import", f"{_SERVERS_PATH}[{index}]")
         servers.append(
             {
                 "name": name,
-                "transport": transport,
+                "transport": entry.get("type", "http" if "url" in entry else "stdio"),
                 "command": entry.get("command"),
                 "args": entry.get("args", []),
                 "url": entry.get("url"),
                 "note": None,
             }
         )
-    result: dict[str, object] = {"servers": servers}
-    check_configuration(result)
-    return result
+    return servers
+
+
+def _single_server(body: str, taken: list[str], name: str | None) -> dict[str, object]:
+    """The URL, `claude mcp add` or bare command form. The name comes from `name`, else the
+    line's own, else a free one derived from the host or the package."""
+    if "\n" in body or "\r" in body or len(body.encode("utf-8")) > MAX_LINE_BYTES:
+        raise McpConfigError("unrecognized", _ROOT)
+    fixed: str | None = None
+    if len(body.split()) == 1 and _is_url(body):
+        server = _entry(url=body)
+        suggested = _host_name(body)
+    else:
+        tokens = _tokens(body)
+        if tokens[0] == "claude":
+            fixed, server = _claude_add(tokens)
+            suggested = fixed
+        else:
+            server = _command_entry(tokens)
+            suggested = _package_name(tokens[0], tokens[1:])
+    chosen = name or fixed
+    if chosen is None:
+        chosen = _free_name(suggested, taken)
+    server["name"] = chosen
+    return server
+
+
+def _entry(
+    *, url: str | None = None, command: str | None = None, args: list[str] | None = None
+) -> dict[str, object]:
+    return {
+        "name": "",
+        "transport": "http" if url is not None else "stdio",
+        "command": command,
+        "args": args or [],
+        "url": url,
+        "note": None,
+    }
+
+
+def _is_url(token: str) -> bool:
+    return token.lower().startswith(("http://", "https://"))
+
+
+def _tokens(line: str) -> list[str]:
+    """Split one line like a POSIX shell without backslash escapes (so a Windows path survives).
+    An unclosed quote, too many tokens or no token is `unrecognized`."""
+    lex = shlex.shlex(line, posix=True)
+    lex.whitespace_split = True
+    lex.escape = ""
+    lex.commenters = ""
+    tokens: list[str] = []
+    try:
+        for token in lex:
+            if len(tokens) == MAX_TOKENS:
+                raise McpConfigError("unrecognized", _ROOT)
+            tokens.append(token)
+    except ValueError:
+        raise McpConfigError("unrecognized", _ROOT) from None
+    if not tokens:
+        raise McpConfigError("unrecognized", _ROOT)
+    return tokens
+
+
+def _command_entry(tokens: list[str]) -> dict[str, object]:
+    command, args = tokens[0], tokens[1:]
+    if not _COMMAND_START_RE.match(command) or "://" in command:
+        raise McpConfigError("unrecognized", _ROOT)
+    if any(_is_key_token(arg) for arg in args):
+        raise McpConfigError("needs_key", _ROOT)
+    return _entry(command=command, args=args)
+
+
+def _has_key_arg(args: object) -> bool:
+    """Whether a JSON entry's `args` list holds a token `_is_key_token` refuses."""
+    return isinstance(args, list) and any(
+        isinstance(arg, str) and _is_key_token(arg) for arg in cast(list[object], args)
+    )
+
+
+def _is_key_token(token: str) -> bool:
+    """A token that passes a key, wherever it stands: `-e`, `--env`, `-H`, `--header`,
+    `--client-id` or `--client-secret` (also as `--flag=value` or `--flag:value`); an attached
+    `-eKEY=value` or `-H"X: y"`; a flag whose name is or ends in a credential word
+    (`--api-key`, `--secret-key`, `--pat`, `--access_token`, `--auth`, alone or joined to its
+    value); a `NAME=value` whose NAME is (`API_KEY=...`); or a URL with a query or userinfo."""
+    if _is_url(token):
+        return _url_carries_credentials(token)
+    if not token.startswith("-"):
+        name = token.partition("=")[0] if "=" in token else ""
+        return bool(name) and _credential_name(name)
+    # `:` joins a flag to its value like `=` does (`--token:abc`).
+    head = re.split(r"[=:]", token, maxsplit=1)[0]
+    if head in _KEY_FLAGS:
+        return True
+    if not token.startswith("--"):
+        if token.startswith("-e"):
+            return True
+        # The attached header form needs a colon after its name: `-HName:value`, not `-Hostname`.
+        if token.startswith("-H") and ":" in token:
+            return True
+    name = head.lstrip("-")
+    # `--no-auth` and its kin switch a feature off; they carry no value to hide.
+    if name.lower().replace("_", "-").startswith(_OFF_SWITCH_PREFIXES):
+        return False
+    return bool(name) and _credential_name(name)
+
+
+def _credential_name(name: str) -> bool:
+    return is_credential_key(name) or bool(_MORE_CREDENTIAL_RE.search(name))
+
+
+def _url_carries_credentials(url: str) -> bool:
+    """Whether a URL argument has a query or userinfo, the shapes `_check_url` refuses for a
+    server's own URL. A malformed one counts too: it could hide either."""
+    try:
+        netloc = urlsplit(url).netloc
+    except ValueError:
+        return True
+    return "?" in url or "@" in netloc
+
+
+def _claude_add(tokens: list[str]) -> tuple[str, dict[str, object]]:
+    if tokens[1:3] != ["mcp", "add"]:
+        raise McpConfigError("unrecognized", _ROOT)
+    rest = tokens[3:]
+    command: list[str] | None = None
+    if "--" in rest:
+        split = rest.index("--")
+        rest, command = rest[:split], rest[split + 1 :]
+    if any(_is_key_token(token) for token in rest):
+        raise McpConfigError("needs_key", _ROOT)
+    transport: str | None = None
+    positional: list[str] = []
+    pending: str | None = None
+    for token in rest:
+        if pending is not None:
+            value, flag, pending = token, pending, None
+        elif token in {"-t", "--transport", "-s", "--scope"}:
+            pending = token
+            continue
+        elif token.startswith(("--transport=", "--scope=")):
+            flag, _, value = token.partition("=")
+        elif token.startswith("-"):
+            raise McpConfigError("unrecognized", _ROOT)
+        else:
+            positional.append(token)
+            continue
+        if flag in {"-t", "--transport"}:
+            transport = value
+        elif value not in _SCOPES:  # the scope is checked, then ignored
+            raise McpConfigError("unrecognized", _ROOT)
+    if pending is not None:
+        raise McpConfigError("unrecognized", _ROOT)
+    if transport == "sse":
+        raise McpConfigError("sse_unsupported", _ROOT)
+    if transport not in {None, "http", "stdio"}:
+        raise McpConfigError("unrecognized", _ROOT)
+    if command is not None:
+        if len(positional) != 1 or transport == "http" or not command:
+            raise McpConfigError("unrecognized", _ROOT)
+        return positional[0], _command_entry(command)
+    if len(positional) != 2 or transport == "stdio" or not _is_url(positional[1]):
+        raise McpConfigError("unrecognized", _ROOT)
+    return positional[0], _entry(url=positional[1])
+
+
+def _host_name(url: str) -> str:
+    try:
+        host = urlsplit(url).hostname or ""
+    except ValueError:
+        raise McpConfigError("invalid_url", f"{_SERVERS_PATH}[0].url") from None
+    labels = host.split(".")
+    while labels and labels[0] in _SKIPPED_LABELS:
+        labels.pop(0)
+    return _fit_name(labels[0] if labels else "")
+
+
+def _package_name(command: str, args: list[str]) -> str:
+    """The first argument that is not a flag names the package: its last path segment, without a
+    version, a file extension or `server-`/`mcp-` affixes. With none, the command's base name."""
+    package = next((arg for arg in args if arg and not arg.startswith("-")), None)
+    base = re.split(r"[\\/]", package or command)[-1].lower()
+    if package is not None:
+        base = base.split("@")[0] or base
+    if "." in base[1:]:
+        base = base[: base.rindex(".")]
+    return _fit_name(_strip_affixes(base) if package is not None else base)
+
+
+def _strip_affixes(base: str) -> str:
+    changed = True
+    while changed:
+        changed = False
+        for affix in ("server-", "mcp-"):
+            if base.startswith(affix) and len(base) > len(affix):
+                base, changed = base[len(affix) :], True
+        for affix in ("-server", "-mcp"):
+            if base.endswith(affix) and len(base) > len(affix):
+                base, changed = base[: -len(affix)], True
+    return base
+
+
+def _fit_name(raw: str) -> str:
+    """Fit `raw` to `_NAME_RE`: lowercase, other characters to `-`, a leading letter, at most 26
+    characters."""
+    cleaned = re.sub(r"[^a-z0-9_-]+", "-", raw[:256].lower())
+    cleaned = re.sub(r"^[^a-z]+", "", cleaned)[:_NAME_MAX].rstrip("-_")
+    return cleaned or "server"
+
+
+def _free_name(base: str, taken: list[str]) -> str:
+    """`base`, else `base-2`, `base-3`... the first not in `taken`, still within `_NAME_RE`."""
+    candidate, number = base, 2
+    while candidate in taken:
+        suffix = f"-{number}"
+        candidate, number = base[: _NAME_MAX - len(suffix)] + suffix, number + 1
+    return candidate
 
 
 def check_configuration(value: object) -> None:
@@ -344,7 +622,9 @@ def _text(value: object, path: str, min_bytes: int, max_bytes: int) -> str:
 
 
 def _screen(text: str, path: str) -> None:
-    if _FORBIDDEN_RE.search(text):
+    # A format character (Cf: a bidi override or isolate, a zero-width space) would make a saved
+    # row show a different command from the one that runs.
+    if _FORBIDDEN_RE.search(text) or any(unicodedata.category(ch) == "Cf" for ch in text):
         raise McpConfigError("forbidden_text", path)
     if _looks_secret(text):
         raise McpConfigError("secret_value", path)

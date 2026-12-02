@@ -24,7 +24,7 @@ export interface McpStart {
 const WHERE_NOTES = ["code", "added", "new_chat", "switches", "profile"] as const;
 
 /** Setup commands are copied for the user's terminal; this view starts no process. */
-export function McpSetup({ start }: { start?: McpStart }) {
+export function McpSetup({ start }: { start?: McpStart | undefined }) {
   const headingId = useId();
   const whereId = useId();
   const [scope, setScope] = useState("local");

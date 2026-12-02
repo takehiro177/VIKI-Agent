@@ -156,10 +156,10 @@ it("Refresh is disabled with no chat selected", () => {
 
 it.each([
   ["connected", "Connected"],
-  ["failed", "Failed"],
-  ["needs-auth", "Needs authorization"],
-  ["pending", "Pending"],
-  ["disabled", "Disabled"],
+  ["failed", "Won't start"],
+  ["needs-auth", "Needs sign-in"],
+  ["pending", "Starting…"],
+  ["disabled", "Off in this vault"],
 ] as const)("a %s server shows its status chip and text", async (status, text) => {
   const get = vi.fn(() => Promise.resolve(inventory({ mcp_servers: [server({ status })] })));
   render(<ToolsInventory api={fakeApi(get)} chats={[chat()]} />);

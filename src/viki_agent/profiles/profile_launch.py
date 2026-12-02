@@ -238,13 +238,15 @@ class ProfileLaunchService:
                     status="supported" if permitted else "unsupported",
                     reason=None if permitted else "workspace_not_allowed",
                 )
-            # App MCP servers run only in an ordinary workspace; protected and read-only
-            # workspaces never launch them.
+            # A plain profile chat launches app MCP servers only in an ordinary workspace: it has
+            # no write fence and no taint. A Bot-bound session launches them under every policy,
+            # as its fence, taint and permission cards still cover each call (hard rule 4).
             if (
                 field["field"] == "tools.mcp_configuration"
                 and field["status"] == "supported"
                 and field["source"] == "profile"
                 and workspace.policy != "ordinary"
+                and bot_id is None
             ):
                 field.update(status="unsupported", reason="mcp_policy_blocked")
             key = {"runtime.model": "model", "runtime.permission_mode": "mode"}.get(field["field"])
@@ -754,6 +756,24 @@ class ProfileLaunchService:
             return str(write_config(self.mcp_directory, data))
         except OSError, protection.ProtectionError:
             raise ProfileError("mcp_config_unavailable") from None
+
+    def app_server_names(self, session_id: str) -> frozenset[str]:
+        """The names Claude Code knows this session's app MCP servers by (`viki_<name>`, as the
+        generated `--mcp-config` file holds them), read from the pinned revision, so a revoked
+        server stays named for the process it started with. Empty for a session without app
+        servers, an unknown one, or a pinned value outside the schema. Writes nothing, and each
+        store read opens its own connection, so a worker thread may call it."""
+        try:
+            _binding, document, _prefs = self._binding(session_id)
+        except ProfileError:
+            return frozenset()
+        pinned = document["tools"]["mcp_configuration"]
+        if pinned is None:
+            return frozenset()
+        try:
+            return frozenset(json.loads(config_bytes(pinned))["mcpServers"])
+        except McpConfigError:
+            return frozenset()
 
     def _binding(self, session_id: str) -> tuple[dict[str, Any], dict[str, Any], Prefs]:
         require_private_store(self.store)

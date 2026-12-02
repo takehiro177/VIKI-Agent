@@ -15,7 +15,6 @@ import {
   InventoryApiError,
   type InventoryReason,
   type McpServerRow,
-  type McpServerStatus,
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
 import {
@@ -26,18 +25,21 @@ import {
 import { t } from "../../i18n/t";
 import { useModalFocus } from "../Dialog/useModalFocus";
 import { Loading } from "../Loading/Loading";
-import { McpSetup } from "../Mcp/McpSetup";
+import { McpSetup, type McpStart } from "../Mcp/McpSetup";
+import { type BotMcpRowState, botMcpStateText } from "../Profiles/botMcpRows";
 import "./McpServers.css";
 
 const NOT_RUNNING_TEXT =
   "Claude Code is not running for this chat yet. Its MCP servers show here after you send a message.";
 
-const STATUS_TEXT: Record<McpServerStatus, string> = {
-  connected: "Connected",
-  failed: "Failed",
-  "needs-auth": "Needs authorization",
-  pending: "Pending",
-  disabled: "Disabled",
+// A server this chat turned off is simply Off here; Bot settings says "Off in this vault" for the
+// same status because there the switch is the Bot's own.
+const STATUS_STATE: Record<McpServerRow["status"], BotMcpRowState> = {
+  connected: "connected",
+  failed: "failed",
+  "needs-auth": "needs-auth",
+  pending: "pending",
+  disabled: "off",
 };
 
 // src/clients/conversations/inventoryApi.ts's own reason vocabulary (ToolsInventory.tsx's REASON_TEXT, English half only).
@@ -134,10 +136,10 @@ function ServerRow({
     <li className="mcp-server-row">
       <span className="mcp-server-name mono">{row.name}</span>
       <span className="mcp-server-status" data-status={row.status}>
-        {STATUS_TEXT[row.status]}
+        {botMcpStateText(STATUS_STATE[row.status])}
       </span>
       {isAppServer(row) ? (
-        <span className="mcp-server-managed">Managed by its profile</span>
+        <span className="mcp-server-managed">{t("mcp.dialog.managed")}</span>
       ) : (
         <input
           type="checkbox"
@@ -179,6 +181,7 @@ interface McpServersDialogProps {
   api: McpServersApi;
   sessionId: string | null;
   running: boolean;
+  start?: McpStart | undefined;
   onClose: () => void;
 }
 
@@ -187,6 +190,7 @@ function McpServersDialog({
   api,
   sessionId,
   running,
+  start,
   onClose,
 }: McpServersDialogProps): ReactElement {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -401,7 +405,7 @@ function McpServersDialog({
           </button>
         </div>
       ) : null}
-      <div className="mcp-servers-list">{setup ? <McpSetup /> : body()}</div>
+      <div className="mcp-servers-list">{setup ? <McpSetup start={start} /> : body()}</div>
       <button type="button" className="btn alt sm" onClick={() => setSetup(!setup)}>
         {t(setup ? "mcp.setup.back" : "mcp.setup.title")}
       </button>
@@ -421,6 +425,8 @@ export interface McpServersButtonProps {
   api?: McpServersApi;
   sessionId: string | null;
   running: boolean;
+  /** Where new chats start; the setup panel's "Where to put .mcp.json" needs it. */
+  start?: McpStart | undefined;
 }
 
 /** The trigger that sits before the model chip (Composer.tsx wires the position; this owns the
@@ -431,6 +437,7 @@ export function McpServersButton({
   api,
   sessionId,
   running,
+  start,
 }: McpServersButtonProps): ReactElement | null {
   const [open, setOpen] = useState(false);
   if (!inventoryApi || !api) return null;
@@ -451,6 +458,7 @@ export function McpServersButton({
           api={api}
           sessionId={sessionId}
           running={running}
+          start={start}
           onClose={() => setOpen(false)}
         />
       ) : null}

@@ -54,7 +54,7 @@ route. You can save up to eight models or direct connections in VIKI.
 
 ## MCP servers
 
-On **Providers**, **Where to put .mcp.json** names the folder where new chats start, with
+In a chat's **MCP servers** dialog, **Where to put .mcp.json** names the folder where new chats start, with
 **Copy folder path**. Claude Code reads the `.mcp.json` at that folder's top level. A chat in a code
 folder starts there, or in its worktree, and reads the `.mcp.json` there. Code folders ticked for
 new chats and a Bot's code copy add their files, skills, commands, agents and plugin choices, but
@@ -62,8 +62,7 @@ Claude Code does not read their `.mcp.json`. In chat-only mode, chats start in V
 folder: choose **All my folders** in the setup commands, or set a vault in
 **Workspaces and Vault**. A running chat keeps the servers it started with, so start a new chat after you change
 `.mcp.json`. The switches in a chat's **MCP servers** dialog are saved by Claude Code in its own
-`~/.claude.json`; VIKI Agent writes nothing there. Servers named `viki_…` come from an agent
-profile's MCP configuration and reach only that profile's chats in an Ordinary workspace.
+`~/.claude.json`; VIKI Agent writes nothing there. A Bot's own servers, named `viki_…`, are added in **Bots → Bot settings**, then **MCP servers**, where you can also switch off servers from your Claude Code for that Bot. They run for that Bot's chats in any vault.
 
 Use Magpie for cloud APIs and local model servers. To connect to an endpoint without Magpie,
 open **Advanced — Direct connections**. The setup steps for both are below.

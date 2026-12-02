@@ -10,13 +10,16 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from claude_agent_sdk import HookContext, HookInput
 
 from tests.messaging.test_bots import _bind_chat, _bot, _group_member, _owned_chat
 from tests.messaging.test_bots import service as service
 from tests.vaults.test_memory import CREATED, NOON, Harness, _harness
+from viki_agent.app.settings import McpOff
 from viki_agent.automation.routines import stamp
 from viki_agent.messaging import bot_learning
-from viki_agent.messaging.bot_episodes import EpisodeRecorder, EpisodeStore
+from viki_agent.messaging.bot_episodes import EpisodeRecorder, EpisodeStore, SessionInfo
+from viki_agent.messaging.bot_fence import MSG_MCP_ALL
 from viki_agent.messaging.bot_learning import (
     MAX_IMPORT_FILES,
     BotLearning,
@@ -270,6 +273,56 @@ def _learning(harness: Harness, tmp_path: Path) -> BotLearning:
         tasks=set(),
         now=lambda: datetime.fromtimestamp(NOON / 1e9, UTC),  # the memory service's clock
     )
+
+
+def _hook_input(tool: str) -> HookInput:
+    return cast(HookInput, {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": {}})
+
+
+async def test_the_fence_gates_mcp_by_the_sessions_bot_and_its_own_servers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _harness(tmp_path, "protected")  # app servers launch here too, so gated here too
+    learning = _learning(harness, tmp_path)
+    asked: list[str] = []
+    own_reads: list[str] = []
+
+    def mcp_off(bot_id: str) -> McpOff:
+        asked.append(bot_id)
+        return McpOff(all=True, names=frozenset())
+
+    def own(session_id: str) -> frozenset[str]:
+        own_reads.append(session_id)
+        return frozenset({"viki_x"})
+
+    assert learning.fence(SESSION, mcp_off=mcp_off, own=own) is None  # no Bot owns it
+    assert own_reads == []
+
+    info = SessionInfo(BOT, harness.wid, "main")
+    monkeypatch.setattr(learning.episodes, "session", lambda sid: info if sid == SESSION else None)
+    fence = learning.fence(SESSION, mcp_off=mcp_off, own=own)
+    assert fence is not None and own_reads == [SESSION]
+    context = cast(HookContext, {"signal": None})
+    assert await fence.gate(_hook_input("mcp__viki_x__search"), "t1", context) == {}
+    denied = cast(dict[str, Any], await fence.gate(_hook_input("mcp__notes__x"), "t2", context))
+    assert denied["hookSpecificOutput"]["permissionDecisionReason"] == MSG_MCP_ALL
+    assert asked == [BOT]  # by the Bot's id, at the call
+
+
+def test_a_session_whose_own_servers_cannot_be_read_gets_no_fence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    learning = _learning(harness, tmp_path)
+    info = SessionInfo(BOT, harness.wid, "main")
+    monkeypatch.setattr(learning.episodes, "session", lambda _sid: info)
+
+    def broken(_session_id: str) -> frozenset[str]:
+        raise OSError("store")
+
+    with pytest.raises(OSError, match="store"):
+        learning.fence(SESSION, mcp_off=lambda _b: McpOff(all=False, names=frozenset()), own=broken)
+    assert learning.recorder.watching(SESSION) is None
 
 
 def _open(learning: BotLearning, harness: Harness, proposal: Proposal) -> str:

@@ -34,8 +34,7 @@
 }
 
 .native-assets,
-.tools-inventory,
-.mcp-servers {
+.tools-inventory {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -43,8 +42,7 @@
 }
 
 .native-asset,
-.tools-server,
-.mcp-server {
+.tools-server {
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--s0);
@@ -63,10 +61,6 @@
 
 .tools-status[data-status="failed"],
 .tools-status[data-status="needs-auth"] {
-  color: var(--err);
-}
-
-.mcp-field-error {
   color: var(--err);
 }
 

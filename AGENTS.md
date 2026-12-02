@@ -222,6 +222,8 @@ route or control only once it is implemented and tested. The read and wire contr
    provider-home read is open-read-close, and a text read names its `encoding=`.
    An MCP server switch the user flips asks claude.exe (`mcp_toggle`) to save that server's
    on/off for the chat's folder in its own `~/.claude.json`; the app itself writes nothing there.
+   A Bot's MCP switch in Bot settings saves only the app's own setting `bots.mcp_off`; nothing in
+   Claude Code's files changes.
 2. **Every process starts in `winproc`** (`spawn`, `run`, `git`, `open_external`, `start_pty`). ruff
    TID251 bans `subprocess`, `asyncio.create_subprocess_*`, `os.system`, `os.popen` and
    `os.startfile` everywhere else in VIKI runtime code. `start_pty` starts a terminal's shell in a
@@ -233,7 +235,10 @@ route or control only once it is implemented and tested. The read and wire contr
 4. **claude argv** only from `drivers/claude/control.build_argv`. Never add a flag. The first
    exception: a single `--mcp-config=<absolute path>` element, in equals form,
    naming a file the app generated under `<data>/mcp/`, passed only (a) when a profile session's
-   pinned revision lists app MCP servers and its workspace policy is `ordinary`, or (b) by
+   pinned revision lists app MCP servers and either its workspace policy is `ordinary` or it is a
+   Bot-bound session (that Bot's main chat, a task thread, a Bot-thread turn or a routine run of
+   that Bot) in an `ordinary`, `existing_readonly` or `protected` vault, where its write fence and
+   MCP gate run (hard rule 5), or (b) by
    `scripts/capture.py`'s compatibility scenarios on the requester's recorded go. The second:
    `control.login_argv`, `<cli> auth login --claudeai`, started only by `POST
    /api/v2/provider/login` on the user's Sign in click, in a console window of its own
@@ -313,8 +318,10 @@ route or control only once it is implemented and tested. The read and wire contr
    (`messaging/bot_recall.py`, ADR-087), resolved before every spawn, resume included
    (`ProfileLaunchService.bot_system_prompt`, ADR-084, ADR-085). No other session gets a system
    prompt, and no argv element or file carries one. The SDK's own `initialize` names hook
-   callbacks only for a Bot-bound session: the `PreToolUse` matchers of its write fence
-   (`messaging/bot_fence.py`, ADR-089), built from `ClaudeAgentOptions.hooks`. A fence callback
+   callbacks only for a Bot-bound session: the `PreToolUse` matchers of its write fence and MCP gate
+   (`messaging/bot_fence.py`, ADR-089, ADR-094). The MCP gate refuses a call to a server the owner
+   turned off for that Bot in Bot settings (`bots.mcp_off`), read at each call. Both are built from
+   `ClaudeAgentOptions.hooks`. A fence callback
    answers only nothing or `permissionDecision: "deny"`, never `allow` or `ask`, so every other
    call still reaches the permission card; an internal error denies.
 6. **Permissions.** Cards offer only Allow once and Deny. The only permission

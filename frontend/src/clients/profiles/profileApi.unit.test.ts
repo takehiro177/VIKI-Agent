@@ -73,43 +73,74 @@ describe("accent list", () => {
 });
 
 describe("profile API", () => {
-  it("imports MCP JSON with bearer auth without saving a profile", async () => {
+  it("parses one pasted MCP source on the server with the taken names and no save", async () => {
     const configuration = {
       servers: [
         {
-          name: "echo",
-          transport: "stdio",
-          command: "example-mcp",
+          name: "docs",
+          transport: "http",
+          command: null,
           args: [],
-          url: null,
+          url: "https://docs.example.com",
           note: null,
         },
       ],
     };
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(ok(configuration));
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => ok(configuration));
     const api = createProfileApi("token", fetcher);
-    const source = '{"mcpServers":{"echo":{"command":"example-mcp"}}}';
-    expect(await api.importMcpConfiguration?.(source)).toEqual(configuration);
-    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
-      "/api/v2/profiles/mcp/import",
+    expect(await api.parseMcpServers?.("https://docs.example.com", ["echo"])).toEqual(
+      configuration,
+    );
+    expect(await api.parseMcpServers?.("https://docs.example.com", [], "docs")).toEqual(
+      configuration,
+    );
+    expect(fetcher).toHaveBeenNthCalledWith(
+      1,
+      "/api/v2/profiles/mcp/parse",
       expect.objectContaining({
         method: "POST",
         headers: { authorization: "Bearer token", "content-type": "application/json" },
-        body: JSON.stringify({ json: source }),
+        body: JSON.stringify({ text: "https://docs.example.com", taken: ["echo"], name: null }),
       }),
+    );
+    expect(fetcher.mock.calls[1]?.[1]?.body).toBe(
+      JSON.stringify({ text: "https://docs.example.com", taken: [], name: "docs" }),
     );
   });
 
-  it("bounds MCP import input and rejects malformed import responses", async () => {
+  it("surfaces a parse refusal's code and field without echoing the input", async () => {
+    const refusal = {
+      error: {
+        code: "invalid_document",
+        message: "The profile document is invalid.",
+        field: "tools.mcp_configuration",
+        reason: "needs_key",
+      },
+    };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(ok(refusal, 400));
+    await expect(
+      createProfileApi("token", fetcher).parseMcpServers?.("claude mcp add x -e K=v -- npx x", []),
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_document",
+      field: "tools.mcp_configuration",
+      reason: "needs_key",
+    });
+  });
+
+  it("bounds parse input and rejects a malformed parse reply", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(ok({ servers: [{}] }));
     const api = createProfileApi("token", fetcher);
-    for (const source of ["", "x".repeat((64 << 10) + 1)]) {
-      await expect(api.importMcpConfiguration?.(source)).rejects.toMatchObject({
+    for (const text of ["", "x".repeat((64 << 10) + 1)]) {
+      await expect(api.parseMcpServers?.(text, [])).rejects.toMatchObject({
         code: "invalid_input",
       });
     }
+    await expect(api.parseMcpServers?.("npx x", [1] as unknown as string[])).rejects.toMatchObject({
+      code: "invalid_input",
+    });
     expect(fetcher).not.toHaveBeenCalled();
-    await expect(api.importMcpConfiguration?.("{}")).rejects.toMatchObject({
+    await expect(api.parseMcpServers?.("npx x", [])).rejects.toMatchObject({
       code: "invalid_response",
     });
   });

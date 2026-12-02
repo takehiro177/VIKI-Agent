@@ -90,6 +90,15 @@ describe("keysOnPage", () => {
     }
   });
 
+  it("keeps bots.mcp_off hidden from every settings page and out of Other", () => {
+    const keys: Record<string, KeySpec> = { "bots.mcp_off": {} as KeySpec };
+    expect(HIDDEN_KEYS.has("bots.mcp_off")).toBe(true);
+    for (const page of SETTINGS_PAGES) {
+      const { known, other } = keysOnPage(page, keys);
+      expect([...known, ...other]).not.toContain("bots.mcp_off");
+    }
+  });
+
   it("keeps code.folder_groups hidden from every settings page and out of Other", () => {
     const keys: Record<string, KeySpec> = { "code.folder_groups": {} as KeySpec };
     expect(HIDDEN_KEYS.has("code.folder_groups")).toBe(true);

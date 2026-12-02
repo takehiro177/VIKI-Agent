@@ -2035,12 +2035,13 @@ def test_decision_keys_sit_together_after_voice_speak_while_writing() -> None:
     keys = list(KEYS)
     start = keys.index("voice.speak_while_writing") + 1
     assert keys[start] == "decision.enabled"
-    assert keys[-8:] == [
+    assert keys[-9:] == [
         "decision.launcher_session",
         "layout.launcher",
         "layout.launcher_panel",
         "bots.hues",
         "bots.icons",
+        "bots.mcp_off",
         "bots.auto_reflect",
         "bots.auto_dream",
         "bots.max_tasks",
@@ -2163,6 +2164,136 @@ def test_bot_hues_stored_bad_value_reads_as_default(tmp_path: Path) -> None:
         connection.commit()
     service = _service(store)
     assert service.read().effective["bots.hues"] == "{}"
+
+
+def test_bot_mcp_off_spec_is_personal_and_apply_gated() -> None:
+    from viki_agent.app import agent_api
+
+    spec = KEYS["bots.mcp_off"]
+    assert (spec.kind, spec.default, spec.applies, spec.personal) == ("string", "{}", "now", True)
+    assert spec.max_len == 16384
+    assert "bots.mcp_off" in agent_api.SAFETY_SETTINGS
+    assert "bots.mcp_off" not in agent_api.CHANGE_SETTINGS
+
+
+def test_bot_mcp_off_is_stored_canonical_and_resets(tmp_path: Path) -> None:
+    service = _service(_store(tmp_path))
+    raw = (
+        '{ "'
+        + CID_B
+        + '": {"all": false, "off": ["b", "a", "b"]}, "'
+        + CID_A
+        + '": {"off": [], "all": true} }'
+    )
+    saved, _replayed = service.patch(ident(), 0, {"bots.mcp_off": raw})
+    assert saved.effective["bots.mcp_off"] == (
+        f'{{"{CID_A}":{{"all":true,"off":[]}},"{CID_B}":{{"all":false,"off":["a","b"]}}}}'
+    )
+    saved, _replayed = service.patch(ident(), saved.document.revision, {"bots.mcp_off": None})
+    assert saved.effective["bots.mcp_off"] == "{}"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "[]",
+        f'{{"{CID_A}":{{"all":false,"off":[]}},"{CID_A}":{{"all":true,"off":[]}}}}',
+        json.dumps({str(uuid.UUID(int=i)): {"all": False, "off": []} for i in range(65)}),
+        '{"not-a-uuid":{"all":false,"off":[]}}',
+        f'{{"{CID_A.upper()}":{{"all":false,"off":[]}}}}',
+        f'{{"{CID_A}":[]}}',
+        f'{{"{CID_A}":{{"all":"yes","off":[]}}}}',
+        f'{{"{CID_A}":{{"all":false}}}}',
+        f'{{"{CID_A}":{{"all":false,"off":[],"x":1}}}}',
+        f'{{"{CID_A}":{{"all":false,"off":"a"}}}}',
+        f'{{"{CID_A}":{{"all":false,"off":[""]}}}}',
+        f'{{"{CID_A}":{{"all":false,"off":[1]}}}}',
+        f'{{"{CID_A}":{{"all":false,"off":["a\\u0007"]}}}}',
+        json.dumps({CID_A: {"all": False, "off": ["x" * 257]}}),
+        json.dumps({CID_A: {"all": False, "off": [f"s{i}" for i in range(65)]}}),
+        f'{{"{CID_A}":{{"all":false,"off":[]}},"{CID_B}":{{"all":false,"off":[NaN]}}}}',
+    ],
+)
+def test_bot_mcp_off_refusals(tmp_path: Path, value: str) -> None:
+    service = _service(_store(tmp_path))
+    with pytest.raises(SettingsError) as failure:
+        service.patch(ident(), 0, {"bots.mcp_off": value})
+    assert failure.value.fields == {"bots.mcp_off": "not_allowed"}
+
+
+def test_bot_mcp_off_too_long_is_refused(tmp_path: Path) -> None:
+    # 64 Bots x 64 names x 256 chars is over the 16384 cap even though each cap holds.
+    value = json.dumps(
+        {
+            str(uuid.UUID(int=i)): {
+                "all": False,
+                "off": [f"{n:03d}" + "x" * 250 for n in range(64)],
+            }
+            for i in range(2)
+        }
+    )
+    service = _service(_store(tmp_path))
+    with pytest.raises(SettingsError) as failure:
+        service.patch(ident(), 0, {"bots.mcp_off": value})
+    assert failure.value.fields == {"bots.mcp_off": "too_long"}
+
+
+def test_bot_mcp_off_reads_per_bot_and_defaults_to_nothing_off(tmp_path: Path) -> None:
+    service = _service(_store(tmp_path))
+    assert service.bot_mcp_off(CID_A) == settings_module.McpOff(all=False, names=frozenset())
+    service.patch(
+        ident(),
+        0,
+        {"bots.mcp_off": f'{{"{CID_A}":{{"all":true,"off":["Cal","docs"]}}}}'},
+    )
+    assert service.bot_mcp_off(CID_A) == settings_module.McpOff(
+        all=True, names=frozenset({"Cal", "docs"})
+    )
+    assert service.bot_mcp_off(CID_B) == settings_module.McpOff(all=False, names=frozenset())
+
+
+def test_bot_mcp_off_keeps_a_decomposed_server_name_byte_for_byte(tmp_path: Path) -> None:
+    from viki_agent.messaging.bot_fence import mcp_gate_reason, msg_mcp_off
+
+    name = "cafe\u0301"  # NFD, as a Claude Code server may be named
+    service = _service(_store(tmp_path))
+    raw = json.dumps({CID_A: {"all": False, "off": [name]}}, ensure_ascii=False)
+    saved, _replayed = service.patch(ident(), 0, {"bots.mcp_off": raw})
+    stored = saved.effective["bots.mcp_off"]
+    assert isinstance(stored, str)
+    assert json.loads(stored) == {CID_A: {"all": False, "off": [name]}}
+    off = service.bot_mcp_off(CID_A)
+    assert off.names == frozenset({name})
+    # The CLI turns the combining mark into one underscore.
+    assert mcp_gate_reason("mcp__cafe___t", {}, off, frozenset()) == msg_mcp_off(name)
+
+
+def test_bot_mcp_off_raises_on_a_corrupt_stored_value(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    with sqlite_connection(store) as connection:
+        connection.execute(
+            "INSERT INTO settings (scope,version,revision,document,updated_at) "
+            "VALUES ('app',1,1,?,?)",
+            (json.dumps({"bots.mcp_off": "not json"}), "2026-01-01T00:00:00.000Z"),
+        )
+        connection.commit()
+    service = _service(store)
+    assert service.read().effective["bots.mcp_off"] == "{}"
+    with pytest.raises(SettingsError):
+        service.bot_mcp_off(CID_A)
+
+
+def test_bot_mcp_off_raises_on_a_read_only_document(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    with sqlite_connection(store) as connection:
+        connection.execute(
+            "INSERT INTO settings (scope,version,revision,document,updated_at) "
+            "VALUES ('app',?,1,?,?)",
+            (99, json.dumps({}), "2026-01-01T00:00:00.000Z"),
+        )
+        connection.commit()
+    with pytest.raises(SettingsError):
+        _service(store).bot_mcp_off(CID_A)
 
 
 def test_bot_icons_key_and_closed_ids(tmp_path: Path) -> None:
