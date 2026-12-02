@@ -677,6 +677,68 @@ def test_restore_brings_a_removed_tree_back_for_any_non_bot_origin(tmp_path: Pat
     assert [entry["operation"] for entry in rig.journal()] == ["worktrees.restore"] * 2
 
 
+def test_restore_of_an_adopted_tree_is_held_for_apply_as_an_adopt(tmp_path: Path) -> None:
+    rig, fake, workspace_id, _work = trusted_rig(tmp_path)
+    workspace = rig.workspaces.get(workspace_id, kind="code")
+    gone = tree("gone", workspace_id, origin="adopted", state="removed")
+    fake.rows = [gone]
+    response = post(rig, f"worktrees/{gone.worktree_id}/restore")
+    assert response.status_code == 202
+    change_id = response.json()["pending"]["change_id"]
+    assert fake.calls == []  # nothing restored yet, nothing journalled as done
+    [hold] = rig.held()
+    assert (hold["change_id"], hold["kind"], hold["session_id"]) == (
+        change_id,
+        "worktree_change",
+        SESSION,
+    )
+    assert hold["summary"] == {
+        "action": "adopt",
+        "name": "gone",
+        "project": "proj",
+        "branch": "viki/gone",
+        "path": "/work/proj/gone",
+        "ignored": "",
+    }
+    assert rig.journal()[0]["state"] == "pending"
+    applied = rig.decide(change_id)
+    assert applied.status_code == 200
+    assert fake.calls_of("restore") == [
+        ("restore", gone.worktree_id, workspace.policy_revision, workspace.root.physical_id)
+    ]
+    assert fake.rows[0].state == "ready"
+
+
+def test_a_held_restore_of_an_adopted_tree_that_changed_before_apply_is_not_restored(
+    tmp_path: Path,
+) -> None:
+    rig, fake, workspace_id, _work = trusted_rig(tmp_path)
+    gone = tree("gone", workspace_id, origin="adopted", state="removed")
+    fake.rows = [gone]
+    change_id = post(rig, f"worktrees/{gone.worktree_id}/restore").json()["pending"]["change_id"]
+    fake._swap(gone, state="ready")
+    assert code(rig.decide(change_id)) == (409, "worktree_not_ready")
+    assert fake.calls_of("restore") == []
+
+
+def test_restore_of_an_adopted_tree_that_is_not_removed_is_refused_not_held(
+    tmp_path: Path,
+) -> None:
+    rig, fake, workspace_id, _work = trusted_rig(tmp_path)
+    live = tree("live", workspace_id, origin="adopted", state="ready")
+    fake.rows = [live]
+    assert code(post(rig, f"worktrees/{live.worktree_id}/restore")) == (409, "worktree_not_ready")
+    assert fake.calls == [] and rig.held() == [] and rig.journal() == []
+
+
+def test_restore_of_a_bot_copy_is_refused_before_any_hold(tmp_path: Path) -> None:
+    rig, fake, workspace_id, _work = trusted_rig(tmp_path)
+    bot = tree("bot-copy", workspace_id, origin="bot", state="removed")
+    fake.rows = [bot]
+    assert code(post(rig, f"worktrees/{bot.worktree_id}/restore")) == (409, "bot_copy_root")
+    assert fake.calls == [] and rig.held() == [] and rig.journal() == []
+
+
 def test_restore_of_a_tree_whose_folder_is_not_a_registration_is_a_404(tmp_path: Path) -> None:
     lost = tree("lost", ident(), state="removed")
     rig, fake, _workspace_id, _work = trusted_rig(tmp_path, Trees([lost]))

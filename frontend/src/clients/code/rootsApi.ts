@@ -46,6 +46,9 @@ const DECISION_REASONS = [
 ] as const;
 
 export type WorktreeState = (typeof STATES)[number];
+const ORIGINS = ["ui", "cli", "bot", "adopted"] as const;
+/** Who made a worktree; `adopted` ones were made outside VIKI Agent. */
+export type WorktreeOrigin = (typeof ORIGINS)[number];
 export interface SessionRootJson {
   session_id: string;
   workspace_id: string;
@@ -77,6 +80,8 @@ export interface WorktreeJson {
   state: WorktreeState;
   created_at: string;
   updated_at: string;
+  /** Absent in fixtures only: the parser always sets it, and an unknown value reads as `ui`. */
+  origin?: WorktreeOrigin;
   /** Absent when no Bot uses the copy, or when the server describes none. */
   bot_copy?: BotCopyJson;
 }
@@ -217,6 +222,7 @@ function parseWorktree(value: unknown): WorktreeJson {
     state: row.state,
     created_at: row.created_at,
     updated_at: row.updated_at,
+    origin: oneOf(ORIGINS, row.origin) ? row.origin : "ui",
     ...(row.bot_copy === undefined ? {} : { bot_copy: parseBotCopy(row.bot_copy) }),
   };
 }

@@ -927,6 +927,38 @@ test("the Worktrees tab opens the panel for the folder shown", async () => {
   expect(roots.api.worktrees).toHaveBeenCalled();
 });
 
+test("the Worktrees tab shows the outside list when the roots carry an outside client", async () => {
+  const outside = {
+    list: vi.fn().mockResolvedValue({
+      rows: [
+        {
+          path: "C:/outside/one",
+          branch: "feat/one",
+          head: "a".repeat(40),
+          class: "outside",
+          verdict: "clean",
+          count: null,
+          lockReason: "",
+          remove: true,
+          adopt: true,
+          forget: false,
+          unlockNeeded: false,
+        },
+      ],
+      claudeCount: 0,
+      base: ["main"],
+    }),
+    remove: vi.fn(),
+    adopt: vi.fn(),
+    move: vi.fn(),
+  };
+  setup({}, undefined, A, { roots: rootsStub({ outside }) });
+  fireEvent.click(screen.getByRole("tab", { name: "Worktrees" }));
+  await settle();
+  expect(screen.getByText("Worktrees made outside VIKI Agent (1)")).toBeTruthy();
+  expect(outside.list).toHaveBeenCalled();
+});
+
 test("New session in this folder starts in the folder shown, with no worktree", async () => {
   const roots = rootsStub();
   setup({}, undefined, A, { roots });

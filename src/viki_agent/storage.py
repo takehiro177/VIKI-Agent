@@ -3700,6 +3700,31 @@ class SessionStore:
                     raise StateError("capacity")
             self._insert_worktree_row(connection, row, detail)
 
+    def insert_removal(self, row: WorktreeRow, detail: WorktreeDetailRow) -> None:
+        """Record a worktree the app did not make as already `removing`, for its removal
+        (`WorktreeService.remove_outside`), so it is never a `ready` row on the way. Its origin
+        must be `adopted`, which no cap counts. A name any worktree of its folder holds, in any
+        state, is `name_taken`; a repeated id, a path any row holds (`path` is UNIQUE, removed
+        rows too) or any other shape is `invalid_input`."""
+        if (
+            set(row) != set(_WORKTREE_FIELDS)
+            or row["state"] != "removing"
+            or set(detail) != set(_WORKTREE_DETAIL_FIELDS)
+            or detail["origin"] != "adopted"
+        ):
+            raise StateError("invalid_input")
+        with self._connection(write=True) as connection:
+            if connection.execute(
+                "SELECT 1 FROM worktrees WHERE worktree_id=?", (row["worktree_id"],)
+            ).fetchone():
+                raise StateError("invalid_input")
+            if connection.execute(
+                "SELECT 1 FROM worktrees WHERE workspace_id=? AND name=?",
+                (row["workspace_id"], detail["name"]),
+            ).fetchone():
+                raise StateError("name_taken")
+            self._insert_worktree_row(connection, row, detail)
+
     @staticmethod
     def _insert_worktree_row(
         connection: sqlite3.Connection, row: WorktreeRow, detail: WorktreeDetailRow
@@ -3854,6 +3879,35 @@ class SessionStore:
                 "UPDATE worktrees SET state='creating',updated_at=? "
                 "WHERE worktree_id=? AND state='removed'",
                 (stamp, worktree_id),
+            ).rowcount
+            if changed != 1:
+                raise self._worktree_miss(connection, worktree_id)
+
+    def move_worktree(
+        self, worktree_id: str, expected: str, state: str, *, path: str, name: str, stamp: str
+    ) -> None:
+        """Move one adopted worktree from state `expected` to `state` and give it `path` and
+        `name` in the same compare-and-set (`WorktreeService.move`). A name another worktree of
+        its folder holds, in any state, or a path another row holds (`path` is UNIQUE, removed
+        rows too) is `name_taken`; a row in another state or of another origin is `conflict`, an
+        absent id `not_found`. The tests and the update share one write transaction, so two
+        moves racing for one name admit exactly one."""
+        with self._connection(write=True) as connection:
+            found = connection.execute(
+                "SELECT workspace_id FROM worktrees WHERE worktree_id=?", (worktree_id,)
+            ).fetchone()
+            if found is None:
+                raise StateError("not_found")
+            if connection.execute(
+                "SELECT 1 FROM worktrees WHERE worktree_id<>? "
+                "AND (path=? OR (workspace_id=? AND name=?))",
+                (worktree_id, path, found[0], name),
+            ).fetchone():
+                raise StateError("name_taken")
+            changed = connection.execute(
+                "UPDATE worktrees SET state=?,path=?,name=?,updated_at=? "
+                "WHERE worktree_id=? AND state=? AND origin='adopted'",
+                (state, path, name, stamp, worktree_id, expected),
             ).rowcount
             if changed != 1:
                 raise self._worktree_miss(connection, worktree_id)

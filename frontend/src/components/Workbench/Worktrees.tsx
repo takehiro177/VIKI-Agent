@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
+import type { OutsideApi } from "../../clients/code/outsideApi";
 import {
   type ArchiveJson,
   type BotCopyJson,
@@ -14,6 +15,7 @@ import { t, tf } from "../../i18n/t";
 import { noteWorktree, refreshRoots, useRoots } from "../../state/sessionRoots";
 import { formatBytes } from "../Data/formatBytes";
 import { ConfirmDialog } from "../Dialog/ConfirmDialog";
+import { OutsideList, refusalWords } from "./OutsideList";
 import "./Worktrees.css";
 
 const GIT = "Git could not do this. Try again later.";
@@ -113,6 +115,16 @@ function reasonWords(decision: DecisionJson): string {
 
 const SETTINGS_CHANGED = "git_settings_changed";
 
+/** The name rule the server enforces for a worktree name. */
+const NAME_OK = /^[a-z0-9._-]{1,64}$/;
+
+/** A Move in refusal in words: the outside routes' codes first, then the roots routes'. */
+function moveRefusal(code: string): string {
+  if (code === "invalid_name") return t("worktrees.move.invalid_name");
+  const words = refusalWords(code);
+  return words === t("worktrees.outside.other") ? rootRefusal(code) : words;
+}
+
 /** Which Bot or chat uses a copy, in the catalog's words; null when a name it needs is unknown,
  * since an id is no label. A task copy has no chat title, so it names only its Bot. */
 function botCopyLabel(bot: BotCopyJson): string | null {
@@ -176,6 +188,7 @@ export function Worktrees({
   onStartSession,
   onReview,
   onRaiseLimit,
+  outsideApi,
 }: {
   api: RootsApi;
   folder: WorkspaceJson;
@@ -185,6 +198,8 @@ export function Worktrees({
   }): Promise<string | null>;
   onReview?(worktreeId: string): void;
   onRaiseLimit?: () => void;
+  /** The list of trees Git holds outside VIKI Agent; shown only when given. */
+  outsideApi?: OutsideApi;
 }) {
   const alive = useRef<AbortController | null>(null);
   const [branch, setBranch] = useState(defaultBranch);
@@ -195,6 +210,12 @@ export function Worktrees({
   const [startRefusal, setStartRefusal] = useState<{ id: string; code: string } | null>(null);
   const [restoreRefusal, setRestoreRefusal] = useState<{ id: string; code: string } | null>(null);
   const [message, setMessage] = useState("");
+  /** The adopted row whose Move in name prompt is open, its text and the last refusal. */
+  const [moveFor, setMoveFor] = useState<string | null>(null);
+  const [moveName, setMoveName] = useState("");
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const [movingId, setMovingId] = useState<string | null>(null);
+  const moveBox = useRef<HTMLInputElement>(null);
   const [archiveData, setArchiveData] = useState<{
     enabled: boolean;
     archives: ArchiveJson[];
@@ -313,6 +334,33 @@ export function Worktrees({
     void refresh();
   }
 
+  async function moveIn(row: WorktreeJson, event: FormEvent) {
+    event.preventDefault();
+    if (!outsideApi || !rootId || movingId !== null) return;
+    if (!NAME_OK.test(moveName)) {
+      setMoveError(t("worktrees.move.invalid_name"));
+      return;
+    }
+    setMovingId(row.worktree_id);
+    setMoveError(null);
+    setSettingsRefused(false);
+    try {
+      await outsideApi.move(
+        row.worktree_id,
+        { policy_revision: folder.policy_revision, root_physical_id: rootId, name: moveName },
+        alive.current?.signal,
+      );
+      setMoveFor(null);
+      setMoveName("");
+    } catch (error) {
+      const code = codeOf(error);
+      if (settingsChanged(code)) setMoveFor(null);
+      else setMoveError(moveRefusal(code));
+    }
+    setMovingId(null);
+    void refresh();
+  }
+
   async function start(row: WorktreeJson) {
     setActing(row.worktree_id);
     setStartRefusal(null);
@@ -416,6 +464,10 @@ export function Worktrees({
     setSettingsReview(null);
     setSettingsPending(null);
   }
+
+  useEffect(() => {
+    if (moveFor !== null) moveBox.current?.focus();
+  }, [moveFor]);
 
   return (
     <div className="worktrees">
@@ -526,6 +578,7 @@ export function Worktrees({
               ? archiveData?.archives.find((item) => item.worktree_id === row.worktree_id)
               : undefined;
           const bot = row.bot_copy;
+          const adopted = row.origin === "adopted" && row.state !== "removed";
           const botLabel = bot ? botCopyLabel(bot) : null;
           return (
             <li key={row.worktree_id} className="worktree-row" data-state={row.state}>
@@ -533,6 +586,7 @@ export function Worktrees({
                 <strong id={nameId}>{row.branch}</strong>
                 <span className="chip">{copy.states[row.state]}</span>
                 {bot?.released && <span className="chip">{t("worktrees.bot.released")}</span>}
+                {adopted && <span className="chip">{t("worktrees.adopted_chip")}</span>}
                 {archive && (
                   <span className="chip">
                     {tf("worktrees.archived_chip", { date: archivedAt(archive) })}
@@ -540,6 +594,7 @@ export function Worktrees({
                 )}
               </div>
               {botLabel !== null && <span className="code-reason">{botLabel}</span>}
+              {adopted && <span className="code-reason">{t("worktrees.adopted_note")}</span>}
               <span className="worktree-path">{row.path}</span>
               <span className="code-reason">
                 {copy.base} <code>{row.base_oid.slice(0, 12)}</code>
@@ -567,6 +622,21 @@ export function Worktrees({
                       {copy.review}
                     </button>
                   )}
+                  {adopted && row.state === "ready" && outsideApi && (
+                    <button
+                      type="button"
+                      className="btn txt sm"
+                      aria-describedby={nameId}
+                      disabled={acting !== null || movingId !== null || !rootId}
+                      onClick={() => {
+                        setMoveFor(row.worktree_id);
+                        setMoveName("");
+                        setMoveError(null);
+                      }}
+                    >
+                      {t("worktrees.outside.move")}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn txt sm"
@@ -577,6 +647,40 @@ export function Worktrees({
                     {copy.remove}
                   </button>
                 </div>
+              )}
+              {moveFor === row.worktree_id && (
+                <form className="worktrees-form" onSubmit={(event) => void moveIn(row, event)}>
+                  <label>
+                    {t("worktrees.move.name")}
+                    <input
+                      ref={moveBox}
+                      value={moveName}
+                      maxLength={64}
+                      spellCheck={false}
+                      disabled={movingId !== null}
+                      onChange={(event) => setMoveName(event.target.value)}
+                    />
+                  </label>
+                  <span className="code-reason">{t("worktrees.move.hint")}</span>
+                  <button type="submit" className="btn go sm" disabled={movingId !== null}>
+                    {movingId === row.worktree_id
+                      ? t("worktrees.move.moving")
+                      : t("worktrees.move.submit")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn txt sm"
+                    disabled={movingId !== null}
+                    onClick={() => setMoveFor(null)}
+                  >
+                    {t("worktrees.move.cancel")}
+                  </button>
+                  {moveError !== null && (
+                    <p role="alert" className="worktrees-refusal">
+                      {moveError}
+                    </p>
+                  )}
+                </form>
               )}
               {confirming?.worktree_id === row.worktree_id && (
                 <ConfirmDialog
@@ -666,6 +770,7 @@ export function Worktrees({
           </ul>
         </section>
       )}
+      {outsideApi && <OutsideList api={outsideApi} folder={folder} />}
     </div>
   );
 }
