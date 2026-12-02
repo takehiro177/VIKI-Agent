@@ -87,11 +87,11 @@ async function expandRow(name: string): Promise<HTMLElement> {
 test("the rail offers Decision right after Chat, and only with a decisionApi", async () => {
   const first = mount({ decisionApi: createFakeDecisionLoopApi() });
   await settled();
-  expect(destinations()).toEqual(["Chat", "Decision", "Capabilities", "Agents", "At a glance"]);
+  expect(destinations()).toEqual(["Chat", "Decision", "Capabilities", "Agents"]);
   first.unmount();
   mount();
   await settled();
-  expect(destinations()).toEqual(["Chat", "Capabilities", "Agents", "At a glance"]);
+  expect(destinations()).toEqual(["Chat", "Capabilities", "Agents"]);
 });
 
 test("the rail opens the Decision page, which reads the page view, and Back leaves it", async () => {

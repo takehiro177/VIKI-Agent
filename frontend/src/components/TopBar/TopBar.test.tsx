@@ -666,6 +666,45 @@ test("the right rail toggle's aria-label stays 'VIKI panel' when attention chang
   expect(toggle.getAttribute("aria-label")).toBe("VIKI panel");
 });
 
+test("the left rail toggle mirrors the right one: dot, description and title follow attention", () => {
+  const onToggle = vi.fn();
+  const { rerender } = render(
+    <TopBar
+      onNewSession={vi.fn()}
+      rails={{
+        left: { open: false, onToggle, attention: 0 },
+        right: { open: false, onToggle, attention: 2 },
+      }}
+    />,
+  );
+  let left = screen.getByRole("button", { name: "Sessions and agents" });
+  expect(left.getAttribute("aria-describedby")).toBeNull();
+  expect(left.getAttribute("title")).toBeNull();
+  expect(left.querySelector(".rail-toggle-dot")).toBeNull();
+
+  rerender(
+    <TopBar
+      onNewSession={vi.fn()}
+      rails={{
+        left: { open: false, onToggle, attention: 4 },
+        right: { open: false, onToggle, attention: 2 },
+      }}
+    />,
+  );
+  left = screen.getByRole("button", { name: "Sessions and agents" });
+  const right = screen.getByRole("button", { name: "VIKI panel" });
+  const description = screen.getByText("4 waiting for you");
+  expect(description.className).toContain("sr-only");
+  expect(left.getAttribute("aria-describedby")).toBe(description.id);
+  expect(left.getAttribute("title")).toBe("4 waiting for you");
+  expect(left.querySelector(".rail-toggle-dot")?.getAttribute("aria-hidden")).toBe("true");
+  expect(left.getAttribute("aria-label")).toBe("Sessions and agents");
+  // Each button owns its own description element, so the two never share an id.
+  const rightDescription = screen.getByText("2 waiting for you");
+  expect(right.getAttribute("aria-describedby")).toBe(rightDescription.id);
+  expect(rightDescription.id).not.toBe(description.id);
+});
+
 test("the rail toggle dot is styled with position absolute", () => {
   expect(rule(".rail-toggle-dot")).toMatch(/position:\s*absolute/);
   expect(rule(".rail-toggle-dot")).toMatch(/top:\s*5px/);

@@ -1,12 +1,11 @@
 import type { ReactNode } from "react";
-import { t, tf } from "../../i18n/t";
+import { tf } from "../../i18n/t";
 import { isMac } from "../../platform";
 import { Icon, type IconName } from "../Icon/Icon";
 import "./LeftRail.css";
 
 export type RailDestination =
   | "chat"
-  | "glance"
   | "capabilities"
   | "messaging"
   | "bots"
@@ -21,7 +20,6 @@ export type RailDestination =
 
 const DESTINATIONS: Record<RailDestination, { label: string; icon: IconName }> = {
   chat: { label: "Chat", icon: "chat" },
-  glance: { label: t("glance.title"), icon: "glance" },
   capabilities: { label: "Capabilities", icon: "capabilities" },
   messaging: { label: "Messaging", icon: "messaging" },
   bots: { label: "Bots", icon: "bots" },
@@ -47,10 +45,10 @@ export interface LeftRailProps {
   currentView?: string;
   routinesAttention?: number;
   terminalsAttention?: number;
-  /** The Glance's count: its Needs you and Failed cards. */
-  glanceAttention?: number;
   workspace?: { label: string; detail?: string };
   onWorkspace?: (modalOrigin?: HTMLElement) => void;
+  /** Live now, between Search and the list: it stays in view while the list scrolls. */
+  live?: ReactNode;
   /** The existing session list and its controls. */
   children?: ReactNode;
 }
@@ -66,9 +64,9 @@ export function LeftRail({
   currentView,
   routinesAttention = 0,
   terminalsAttention = 0,
-  glanceAttention = 0,
   workspace,
   onWorkspace,
+  live,
   children,
 }: LeftRailProps) {
   return (
@@ -100,9 +98,7 @@ export function LeftRail({
                     ? routinesAttention
                     : destination === "terminals"
                       ? terminalsAttention
-                      : destination === "glance"
-                        ? glanceAttention
-                        : 0;
+                      : 0;
                 return (
                   <button
                     type="button"
@@ -114,9 +110,7 @@ export function LeftRail({
                         ? undefined
                         : destination === "routines"
                           ? `Routines, ${attention} need you`
-                          : destination === "glance"
-                            ? tf("glance.rail_attention", { count: attention })
-                            : tf("terminals.rail_attention", { count: attention })
+                          : tf("terminals.rail_attention", { count: attention })
                     }
                     aria-current={currentView === destination ? "page" : undefined}
                     onClick={(event) =>
@@ -145,7 +139,16 @@ export function LeftRail({
         <span>Search sessions</span>
         <span className="rail-search-hint mono">{isMac() ? "⌘K" : "Ctrl K"}</span>
       </button>
-      <div className="rail-sessions">{children}</div>
+      {live ? (
+        // One box for both lists, so Live now's share is of what the navigation and the footer
+        // leave, never of the whole rail.
+        <div className="rail-lists">
+          <div className="rail-live">{live}</div>
+          <div className="rail-sessions">{children}</div>
+        </div>
+      ) : (
+        <div className="rail-sessions">{children}</div>
+      )}
       {workspace || onWorkspace ? (
         <div className="rail-footer">
           {onWorkspace ? (

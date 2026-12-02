@@ -52,6 +52,8 @@ export interface KanbanViewProps {
    * unread (F11) by `resumeThreadMessage`. `thread` -> `resumed`, `full` -> `resume_full`, else
    * (`failed`; `sent`/`busy` never happen here) -> `resume_failed`. */
   onResume?: (bot: BotRow, ref: string) => Promise<WakeResult>;
+  /** Opens the chat a card run works in; a run without `session_id` shows no button. */
+  onOpenChat?(sessionId: string): void;
   nowMs?: number;
 }
 
@@ -148,6 +150,9 @@ function runNote(
     : null;
 }
 
+/** `botsApi` already refuses a non-uuid `session_id`; this guards the prop for any other caller. */
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 /** A slug naming a seat exactly is that seat's Bot, else the seat's face; any other slug is text. */
 function ownerBot(slug: string, bots: readonly BotRow[], workspaceId: string): ThreadBot | null {
   const entry = teamRoster(bots, workspaceId).seats.find(({ seat }) => seat.seat === slug);
@@ -215,6 +220,7 @@ export function KanbanView({
   write,
   onWake,
   onResume,
+  onOpenChat,
   nowMs,
 }: KanbanViewProps) {
   const id = useId();
@@ -622,11 +628,13 @@ export function KanbanView({
                         const note = cardNote(card, lane.id);
                         const body = ready.bodies.get(card.ref) ?? null;
                         const done = body?.body.done ?? null;
+                        const runView = runs.get(card.ref);
                         const runLabel = runNote(
                           card,
-                          runs.get(card.ref),
+                          runView,
                           ready.listing.modified.get(card.ref),
                         );
+                        const chatId = runView?.run.session_id;
                         return (
                           <li key={card.ref} className="kanban-card">
                             <button
@@ -658,6 +666,22 @@ export function KanbanView({
                                   <span className="kanban-stale">{runLabel}</span>
                                 ) : card.stale ? (
                                   <span className="kanban-stale">{t("kanban.card.stale")}</span>
+                                ) : null}
+                                {runLabel &&
+                                runView &&
+                                chatId &&
+                                onOpenChat &&
+                                SESSION_ID.test(chatId) ? (
+                                  <button
+                                    type="button"
+                                    className="btn txt sm"
+                                    aria-label={tf("kanban.card.open_chat_label", {
+                                      bot: botName(runView.bot),
+                                    })}
+                                    onClick={() => onOpenChat(chatId)}
+                                  >
+                                    {t("kanban.card.open_chat")}
+                                  </button>
                                 ) : null}
                                 {done ? (
                                   <span>

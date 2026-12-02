@@ -166,32 +166,45 @@ In the chat log:
 - **Tool activity:** amber. Tool errors include a red **Error** label.
 - **Links in replies:** blue and underlined.
 
-### At a glance
+### Live now
 
-**At a glance** in the left rail shows every chat with a Claude Code process in this app on one page:
-ordinary chats, Bots' chats, task threads and Bot-thread turns, and routine runs. Its badge counts
-the chats in **Needs you** and **Failed**, and shows nothing at zero. A closed chat leaves the
-view.
+**Live now** sits at the top of the left list, under **Search sessions** and above the dated list. It
+shows only while it has rows. Its header reads **Live now** and the count of rows that need you or
+failed. A chat can be in it when this window holds it with a Claude Code process in this app: your
+chats, Bots' chats, task threads, Bot-thread turns and routine runs. A chat another program holds is
+left out.
 
-Each chat sits in the first of five columns that fits:
+A chat is in Live now by the first rule that fits:
 
 - **Needs you:** a permission, plan or question card is open.
-- **Working:** a reply is running.
+- **Working:** a reply is running, or its background agents still run.
 - **Failed:** the chat could not start, its process stopped with an error, or its last reply ended
-  in an error.
+  in an error you have not seen.
 - **Done:** the last reply finished since you last opened the chat in this window, or the chat is
-  marked unread. The chat on screen is never Done, and opening a Done chat moves it to Idle. The
-  window keeps when you last opened each chat in memory only, so a reload starts fresh.
-- **Idle:** everything else. A chat another program holds shows here as **Live elsewhere**, with
-  no actions.
+  marked unread.
 
-Within a column, a Bot's chats list under its name, then routine runs under their routine, then
-other chats under their folder. A card shows the chat's title, when it entered its column when the
-window knows, and one line worked out from what the window already holds, with nothing written by
-the agent for it: the waiting card, why the chat failed to start or stopped, the running tool and
-its target, **Thinking** or **Writing**, or else the last finished reply text (for a failed reply
-with none, its error), cut at 120 characters. **Open** goes to the chat and **Stop**
-stops its running reply (`frontend/src/state/glance.ts` `glanceOf`).
+Any other chat is not in Live now. While a chat is in it, the chat is not in the list below. It goes
+back to its place there, with its pin, date group and color label, once it has settled and you have
+seen it. The window keeps when you last opened each chat in memory only, so a reload starts fresh.
+
+The chat on screen keeps its place. Opened from the list, it stays in the list while it works.
+Opened from Live now, it stays there until you open another chat or leave Chat. It keeps its own
+state while it works or waits for you, and reads as **Ready** once it has settled. Rows that need
+you and failed rows come first, then the rest, by title and never by time.
+
+A row shows a state mark, a mark for a Bot's chat or a routine run, the title and, when the window
+knows it, the time the chat entered its state. Under it come the Bot's name, the routine's name or
+the folder label, and one line worked out from what the window already holds, with nothing written
+by the agent for it: the waiting request, why the chat failed to start or stopped, the running tool
+and its target, **Thinking** or **Writing**, how many background agents run, or else the last
+finished reply text (for a failed reply with none, its error). The line is cut at 120 characters.
+A row shows as much of that as fits, and pointing at the line shows all of it. Selecting a row opens
+that chat, from another page too, and closes the drawer in a narrow window. A page with unsaved
+edits that you choose to stay on keeps the chat from opening. The row's actions button has **Stop**
+while a reply runs, and **Close session**.
+
+Below 800 px wide, where the list is a drawer, the top bar's button for it shows a dot and how many
+rows wait for you (`frontend/src/state/liveNow.ts` `liveNowOf`).
 
 ### Drafts, attachments and turn actions
 

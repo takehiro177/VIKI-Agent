@@ -1290,6 +1290,128 @@ describe("KanbanView run state: live/stopped tiles, Resume and Needs you", () =>
     expect(within(cardOf("kanban/r.md")).getByText("Checker is checking it")).toBeTruthy();
   });
 
+  describe("Open chat", () => {
+    const SESSION = "11111111-2222-4333-8444-555555555555";
+    const stoppedAt = at(10, 0);
+    function openChatApi(status: string): Api {
+      return {
+        entries: async () => ({
+          entries: [{ ref: "kanban/w.md", modified: seconds(stoppedAt) }],
+          partial: false,
+          partial_reasons: [],
+        }),
+        metadata: async () => batchOf([item("kanban/w.md", { status })]),
+      };
+    }
+    const liveRun = (extra: Partial<BotCardRun> = {}) =>
+      runOf({ ref: "kanban/w.md", state: "live", ended_at: null, ...extra });
+    const stoppedRun = (extra: Partial<BotCardRun> = {}) =>
+      runOf({
+        ref: "kanban/w.md",
+        started_at: iso(at(9, 23)),
+        ended_at: iso(at(10, 0, 5)),
+        ...extra,
+      });
+    const buttonName = "Open Engineer's chat";
+
+    it("opens the run's chat from a live run, beside and not inside the run label", async () => {
+      const onOpenChat = vi.fn();
+      const engineer = botWithRuns("Engineer", "engineer", [liveRun({ session_id: SESSION })]);
+      const { onOpenNote } = setup(openChatApi("working"), {
+        botsApi: botsOf([engineer]),
+        onOpenChat,
+      });
+      const label = await waitFor(() =>
+        within(cardOf("kanban/w.md")).getByText("Engineer is working on it"),
+      );
+      const button = within(cardOf("kanban/w.md")).getByRole("button", { name: buttonName });
+      expect(button.textContent).toBe("Open chat");
+      expect(label.contains(button)).toBe(false);
+      fireEvent.click(button);
+      expect(onOpenChat).toHaveBeenCalledExactlyOnceWith(SESSION);
+      expect(onOpenNote).not.toHaveBeenCalled();
+    });
+
+    it("shows Open chat beside a stopped run too", async () => {
+      const onOpenChat = vi.fn();
+      const engineer = botWithRuns("Engineer", "engineer", [stoppedRun({ session_id: SESSION })]);
+      setup(openChatApi("working"), {
+        botsApi: botsOf([engineer]),
+        onOpenChat,
+        nowMs: at(10, 1),
+      });
+      await waitFor(() =>
+        expect(
+          within(cardOf("kanban/w.md")).getByText("Engineer stopped before finishing"),
+        ).toBeTruthy(),
+      );
+      fireEvent.click(within(cardOf("kanban/w.md")).getByRole("button", { name: buttonName }));
+      expect(onOpenChat).toHaveBeenCalledExactlyOnceWith(SESSION);
+    });
+
+    it("renders no button for a run without session_id, or without the prop", async () => {
+      const bare = botWithRuns("Engineer", "engineer", [liveRun()]);
+      const { unmount } = setup(openChatApi("working"), {
+        botsApi: botsOf([bare]),
+        onOpenChat: vi.fn(),
+      });
+      await waitFor(() =>
+        expect(within(cardOf("kanban/w.md")).getByText("Engineer is working on it")).toBeTruthy(),
+      );
+      expect(within(cardOf("kanban/w.md")).queryByRole("button", { name: /chat/ })).toBeNull();
+      unmount();
+      const withId = botWithRuns("Engineer", "engineer", [liveRun({ session_id: SESSION })]);
+      setup(openChatApi("working"), { botsApi: botsOf([withId]) });
+      await waitFor(() =>
+        expect(within(cardOf("kanban/w.md")).getByText("Engineer is working on it")).toBeTruthy(),
+      );
+      expect(within(cardOf("kanban/w.md")).queryByRole("button", { name: /chat/ })).toBeNull();
+    });
+
+    it("renders no button for a run that ended without stopping early, whatever its session_id", async () => {
+      const finished = botWithRuns("Engineer", "engineer", [
+        runOf({
+          ref: "kanban/w.md",
+          started_at: iso(at(8, 0)),
+          ended_at: iso(at(8, 5)),
+          session_id: SESSION,
+        }),
+      ]);
+      setup(openChatApi("review"), {
+        botsApi: botsOf([finished]),
+        onOpenChat: vi.fn(),
+        nowMs: at(10, 1),
+      });
+      await waitFor(() => expect(cardOf("kanban/w.md")).toBeTruthy());
+      expect(within(cardOf("kanban/w.md")).queryByText(/stopped before finishing/)).toBeNull();
+      expect(within(cardOf("kanban/w.md")).queryByRole("button", { name: /chat/ })).toBeNull();
+    });
+
+    it("opens the chat of a live check run", async () => {
+      const onOpenChat = vi.fn();
+      const checker = botWithRuns("Checker", "checker", [
+        liveRun({ kind: "check", session_id: SESSION }),
+      ]);
+      setup(openChatApi("review"), { botsApi: botsOf([checker]), onOpenChat });
+      await waitFor(() =>
+        expect(within(cardOf("kanban/w.md")).getByText("Checker is checking it")).toBeTruthy(),
+      );
+      fireEvent.click(
+        within(cardOf("kanban/w.md")).getByRole("button", { name: "Open Checker's chat" }),
+      );
+      expect(onOpenChat).toHaveBeenCalledExactlyOnceWith(SESSION);
+    });
+
+    it("renders no button for a session_id that is not a uuid", async () => {
+      const bad = botWithRuns("Engineer", "engineer", [liveRun({ session_id: "not-a-uuid" })]);
+      setup(openChatApi("working"), { botsApi: botsOf([bad]), onOpenChat: vi.fn() });
+      await waitFor(() =>
+        expect(within(cardOf("kanban/w.md")).getByText("Engineer is working on it")).toBeTruthy(),
+      );
+      expect(within(cardOf("kanban/w.md")).queryByRole("button", { name: /chat/ })).toBeNull();
+    });
+  });
+
   it("shows run_stopped in place of Stopped moving once a run ended while the card was still working", async () => {
     const modifiedMs = at(10, 0);
     const engineer = botWithRuns("Engineer", "engineer", [

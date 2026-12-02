@@ -187,6 +187,7 @@ def _group_member(service: bots.BotService, bot: dict[str, Any], session_id: str
 
 
 _CARD_RUN_KEYS = {"ref", "kind", "review_key", "fixes", "state", "started_at", "ended_at"}
+_CARD_RUN_OPTIONAL_KEYS = {"session_id"}
 _REVIEW_KEY = re.compile(r"[0-9a-f]{64}")
 
 
@@ -198,18 +199,29 @@ def _stamped(value: object) -> bool:
     return True
 
 
+def _is_uuid(value: object) -> bool:
+    try:
+        return isinstance(value, str) and str(uuid.UUID(value)) == value
+    except ValueError:
+        return False
+
+
 def client_accepts(runs: object) -> bool:
     """The window client's rules for a Bot row's `card_runs` (botsApi.ts `cardRuns`): at most 16
-    entries of exactly these keys, a `kanban/` ref of at most 200 code points, a known kind, a
-    review key of 64 lowercase hex for a check or fix and null otherwise, `fixes` an integer 0-2,
-    a stamped start, and `ended_at` null exactly while live."""
+    entries of exactly these keys (plus an optional `session_id`, a uuid when present), a
+    `kanban/` ref of at most 200 code points, a known kind, a review key of 64 lowercase hex for
+    a check or fix and null otherwise, `fixes` an integer 0-2, a stamped start, and `ended_at`
+    null exactly while live."""
 
     def accepted(run: object) -> bool:
-        if not isinstance(run, dict) or set(run) != _CARD_RUN_KEYS:
+        if not isinstance(run, dict) or not _CARD_RUN_KEYS <= set(run) <= (
+            _CARD_RUN_KEYS | _CARD_RUN_OPTIONAL_KEYS
+        ):
             return False
         ref, kind, key, fixes = run["ref"], run["kind"], run["review_key"], run["fixes"]
         return (
-            isinstance(ref, str)
+            ("session_id" not in run or _is_uuid(run["session_id"]))
+            and isinstance(ref, str)
             and ref.startswith("kanban/")
             and len(ref) <= 200
             and kind in {"thread", "task", "routine", "check", "fix"}
@@ -712,6 +724,7 @@ def test_rows_carry_each_bots_newest_card_runs_with_review_key_and_card_fix_coun
     member, task = _owned_chat(service, bot), _owned_chat(service, bot)
     thread_id = _group_member(service, bot, member)
     key = "e" * 64
+    check_session = _id()
     with service.store._connection(write=True) as connection:
         card_runs.bind_run(
             connection,
@@ -734,7 +747,7 @@ def test_rows_carry_each_bots_newest_card_runs_with_review_key_and_card_fix_coun
         check, _ = card_claims.claim_run(
             connection,
             bot_id=bot["bot_id"],
-            session_id=_id(),
+            session_id=check_session,
             ref="kanban/c.md",
             kind="check",
             review_key=key,
@@ -761,6 +774,7 @@ def test_rows_carry_each_bots_newest_card_runs_with_review_key_and_card_fix_coun
             "state": "ended",
             "started_at": _at(2),
             "ended_at": _at(3),
+            "session_id": check_session,
         },
         {
             "ref": "kanban/b.md",
@@ -770,6 +784,7 @@ def test_rows_carry_each_bots_newest_card_runs_with_review_key_and_card_fix_coun
             "state": "live",
             "started_at": _at(1),
             "ended_at": None,
+            "session_id": task,
         },
         {
             "ref": "kanban/a.md",
@@ -779,6 +794,7 @@ def test_rows_carry_each_bots_newest_card_runs_with_review_key_and_card_fix_coun
             "state": "live",
             "started_at": _at(0),
             "ended_at": None,
+            "session_id": member,
         },
     ]
     listed = {row["bot_id"]: row["card_runs"] for row in service.list()}
