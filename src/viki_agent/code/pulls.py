@@ -14,18 +14,31 @@ Every field of `gh`'s JSON is checked before it leaves: a pull request whose num
 flag, head commit or link is not usable is dropped, a comment whose link is not on its pull
 request's page is dropped, text loses its control and bidi characters and is cut with a visible
 marker, and a check keeps only fields from fixed sets and a github.com link.
+
+`PullIndex` answers the merge proof's question about a branch: is there a merged pull request of
+that very head commit. Each run (`PullIndex.run`) keeps its answers in memory for that run only:
+`PrRun.fetch` asks `gh pr list` once per distinct github.com repository (waiting up to
+`GH_TIMEOUT_S` for a `gh` slot) and `PrRun.answer` reads only what was fetched. A repository `gh`
+could not list is unknown (`answer` is None), never an empty "no pull requests".
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import re
+import threading
+from collections.abc import Collection
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, TypeIs
 from urllib.parse import urlsplit
 
 from viki_agent.code.code_files import CodeError
+from viki_agent.code.code_git import CodeGit
+from viki_agent.code.code_remote import github_repo, select_remote
 from viki_agent.code.issues import (
+    GH_TIMEOUT_S,
     MAX_TITLE_CHARS,
     GhCli,
     _login,
@@ -33,6 +46,8 @@ from viki_agent.code.issues import (
     _updated,
     valid_number,
 )
+from viki_agent.code.merge_proof import PrAnswer
+from viki_agent.code.worktrees import valid_branch
 
 MAX_PULLS = 20
 # A branch's pull requests with their checks, or a busy one's comments, are larger than an
@@ -53,6 +68,10 @@ LIST_FIELDS = (
     "isCrossRepository,statusCheckRollup"
 )
 VIEW_FIELDS = "reviews,comments"
+# The merge proof's index: a repository's newest pull requests, in any state.
+INDEX_LIMIT = 200
+INDEX_MAX_CHARS = 1 << 20
+INDEX_FIELDS = "number,state,headRefName,headRefOid,isCrossRepository,baseRefName"
 
 STATES = frozenset({"OPEN", "CLOSED", "MERGED"})
 REVIEW_DECISIONS = frozenset({"APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"})
@@ -78,6 +97,7 @@ CONCLUSIONS = frozenset(
     }
 )
 
+_LOGGER = logging.getLogger(__name__)
 _OID = re.compile(r"[0-9a-f]{40}")
 _PULL_URL = re.compile(
     r"https://github\.com/([A-Za-z0-9._-]{1,100})/([A-Za-z0-9._-]{1,100})/pull/([1-9][0-9]*)"
@@ -193,6 +213,142 @@ class PullReader:
             head_matches=chosen is not None and chosen.head_ref_oid == target.head_oid,
             comments=read,
         )
+
+
+@dataclass(frozen=True)
+class _Indexed:
+    number: int
+    state: str
+    head_ref_name: str
+    head_ref_oid: str
+    base_ref_name: str
+    cross: bool
+
+
+class PullIndex:
+    """Makes the per-run indexes (`run`) of a repository's pull requests, read through `gh`
+    (`GhCli`) and Git (`CodeGit`)."""
+
+    def __init__(self, gh: GhCli, git: CodeGit) -> None:
+        self._gh = gh
+        self._git = git
+
+    def run(self) -> PrRun:
+        """A new, empty index for one run (a sweep, a plan, a list)."""
+        return PrRun(self._gh, self._git)
+
+
+class PrRun:
+    """The pull requests one run asked about. `fetch` may run `gh` and waits for a slot, so call
+    it before taking any lease; `answer` reads the cache and runs nothing."""
+
+    def __init__(self, gh: GhCli, git: CodeGit) -> None:
+        self._gh = gh
+        self._git = git
+        self._lock = threading.Lock()
+        # (code root, branch) to its repository's lowercase (owner, name), None when it has none.
+        self._repos: dict[tuple[Path, str], tuple[str, str] | None] = {}
+        # Repository to its pull requests, None when `gh` could not list them.
+        self._pulls: dict[tuple[str, str], tuple[_Indexed, ...] | None] = {}
+        self._gates: dict[tuple[str, str], threading.Lock] = {}
+
+    def fetch(self, code_root: Path, branch: str) -> None:
+        """Make `answer` ready for `branch`: find the github.com repository it pushes to
+        (`select_remote`, `github_repo`) and, once per repository, list its pull requests. Never
+        raises; a failure leaves `answer` None, and only its code is logged."""
+        try:
+            self._fetch(code_root, branch)
+        except (CodeError, ValueError, RuntimeError) as exc:
+            code = exc.code if isinstance(exc, CodeError) else type(exc).__name__
+            _LOGGER.warning("pull index unavailable: %s", code)
+            with self._lock:
+                self._repos.setdefault((code_root, branch), None)
+
+    def answer(
+        self, code_root: Path, branch: str, head: str, names: Collection[str]
+    ) -> PrAnswer | None:
+        """From the cache only: the newest merged pull request whose head commit is `head` and
+        whose base branch is one of `names` (case-folded), and the newest open pull request on
+        `branch` from this repository. None when `fetch` got no listing."""
+        with self._lock:
+            repo = self._repos.get((code_root, branch))
+            pulls = None if repo is None else self._pulls.get(repo)
+        if pulls is None:
+            return None
+        merged = [
+            p.number
+            for p in pulls
+            if p.state == "MERGED"
+            and p.head_ref_oid == head
+            and p.base_ref_name.casefold() in names
+        ]
+        opened = [
+            p.number
+            for p in pulls
+            if p.state == "OPEN" and not p.cross and p.head_ref_name == branch
+        ]
+        return PrAnswer(merged=max(merged, default=None), open=max(opened, default=None))
+
+    def _fetch(self, code_root: Path, branch: str) -> None:
+        key = (code_root, branch)
+        with self._lock:
+            if key in self._repos:
+                return
+        remote, state = select_remote(self._git, code_root, branch)
+        found = github_repo(remote.url) if remote is not None and state == "ready" else None
+        repo = None if found is None else (found[0].lower(), found[1].lower())
+        with self._lock:
+            self._repos[key] = repo
+            if repo is None:
+                return
+            gate = self._gates.setdefault(repo, threading.Lock())
+        # One listing per repository, even when several threads fetch together.
+        with gate:
+            with self._lock:
+                if repo in self._pulls:
+                    return
+            try:
+                pulls = self._list(code_root, repo)
+            except CodeError, ValueError, RuntimeError:
+                with self._lock:
+                    self._pulls[repo] = None
+                raise
+            with self._lock:
+                self._pulls[repo] = pulls
+
+    def _list(self, code_root: Path, repo: tuple[str, str]) -> tuple[_Indexed, ...]:
+        args = ["pr", "list", "--repo", "/".join(repo), "--state", "all"]
+        args += ["--limit", str(INDEX_LIMIT), "--json", INDEX_FIELDS]
+        with self._gh.slot(wait=GH_TIMEOUT_S):
+            found = self._gh.read(code_root, args, INDEX_MAX_CHARS)
+        if not isinstance(found, list):
+            raise CodeError("gh_invalid_output")
+        items = (_indexed(item) for item in found[:INDEX_LIMIT])
+        return tuple(item for item in items if item is not None)
+
+
+def _indexed(item: object) -> _Indexed | None:
+    """The checked fields of one listed pull request, None when one is not usable: a number, a
+    state, a 40-hex head commit, two branch names Git could name and a boolean flag for a pull
+    request from another repository."""
+    if not isinstance(item, dict):
+        return None
+    number, state = item.get("number"), _one_of(item.get("state"), STATES)
+    oid, head, base = item.get("headRefOid"), item.get("headRefName"), item.get("baseRefName")
+    cross = item.get("isCrossRepository")
+    if (
+        not valid_number(number)
+        or state is None
+        or not isinstance(oid, str)
+        or _OID.fullmatch(oid) is None
+        or not isinstance(head, str)
+        or not valid_branch(head)
+        or not isinstance(base, str)
+        or not valid_branch(base)
+        or type(cross) is not bool
+    ):
+        return None
+    return _Indexed(number, state, head, oid, base, cross)
 
 
 def _choose(found: list[tuple[Pull, bool]], head_oid: str) -> tuple[Pull | None, tuple[int, ...]]:

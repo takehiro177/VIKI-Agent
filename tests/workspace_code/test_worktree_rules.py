@@ -9,12 +9,14 @@ from typing import Any, Literal
 import pytest
 
 from viki_agent.code import worktree_rules
+from viki_agent.code.merge_proof import NOT_PROVEN, Proof
 from viki_agent.code.worktree_rules import (
     ARCHIVE_DAYS,
     AUTO_BRANCH,
     MAX_UNTRACKED_FILE,
     MAX_UNTRACKED_TOTAL,
     MAX_WALK_ENTRIES,
+    PROOF_REASONS,
     REASONS,
     SWEEP_INTERVAL_S,
     WALK_TIMEOUT_S,
@@ -27,6 +29,8 @@ from viki_agent.code.worktree_rules import (
 NOW = datetime(2026, 11, 10, 0, 0, 0, tzinfo=UTC)
 AUTO_NAME = "viki/20261101-ab12"
 BASE_ACTIVITY = NOW - timedelta(hours=100)  # past both tiers, so "recent" never fires by default
+PROVEN = Proof(kind="ancestor", base="refs/remotes/origin/main")
+OPEN_PR = Proof(pr_number=7, pr_open=True)  # not proven, its pull request still open
 
 
 def _facts(
@@ -75,6 +79,7 @@ def _decide(
     copy: Literal["bound", "released"] | None = None,
     pinned: bool = False,
     finishing: bool = False,
+    proof: Proof | None = None,
 ) -> Decision:
     return decide(
         "w1",
@@ -89,6 +94,7 @@ def _decide(
         copy=copy,
         pinned=pinned,
         finishing=finishing,
+        proof=proof,
     )
 
 
@@ -139,6 +145,8 @@ def test_reasons_covers_every_decide_outcome_plus_the_act_only_four() -> None:
         "in_progress",
         "branch_changed",
         "merged",
+        "pr_open",
+        "not_merged",
         "filtered",
         "large_untracked",
         "dirty",
@@ -149,8 +157,21 @@ def test_reasons_covers_every_decide_outcome_plus_the_act_only_four() -> None:
         "git_refused",
     }
     assert set(REASONS) == expected
-    assert len(REASONS) == len(expected) == 23  # no duplicates
+    assert len(REASONS) == len(expected) == 25  # no duplicates
     assert REASONS[:2] == ("unknown", "pinned")  # the client mirrors this order
+    assert REASONS[14:17] == ("merged", "pr_open", "not_merged")
+
+
+def test_proof_reasons_are_the_first_pass_outcomes_a_proof_can_change() -> None:
+    assert {"filtered", "large_untracked", "dirty", "unpushed", "not_merged"} == PROOF_REASONS
+    assert set(REASONS) >= PROOF_REASONS
+    for facts in (
+        _facts(),
+        _facts(unpushed=1),
+        _facts(changes=1),
+        replace(_facts(), filtered=True),
+    ):
+        assert _decide(facts=facts).reason in PROOF_REASONS  # no proof asked yet
 
 
 # ---- the gates ahead of any disk probe --------------------------------------------------
@@ -186,7 +207,7 @@ def test_a_pinned_row_keeps_pinned_ahead_of_every_other_check(kwargs: dict[str, 
 
 def test_an_unmanaged_row_reads_unknown_even_when_pinned() -> None:
     assert _decide(in_area=False, pinned=True, facts=None).reason == "unknown"
-    assert _decide(pinned=False, facts=_facts()).reason == "merged"
+    assert _decide(pinned=False, facts=_facts(), proof=PROVEN).reason == "merged"
 
 
 def test_untrusted_or_unregistered_folder_keeps_untrusted() -> None:
@@ -223,7 +244,7 @@ def test_unreadable_facts_keep_unknown() -> None:
 
 
 def test_an_incomplete_walk_keeps_unknown_on_an_otherwise_removable_row() -> None:
-    d = _decide(facts=_facts(bytes=None))  # clean, merged, past its tier otherwise removes it
+    d = _decide(facts=_facts(bytes=None), proof=PROVEN)  # clean and proven: otherwise removed
     assert (d.action, d.reason) == ("keep", "unknown")
 
 
@@ -246,19 +267,20 @@ def test_an_auto_branch_idle_23h59m_stays_recent() -> None:
 
 def test_an_auto_branch_idle_exactly_24h_is_no_longer_recent() -> None:
     activity = NOW - timedelta(hours=24)
-    d = _decide(row_branch=AUTO_NAME, facts=_facts(branch=AUTO_NAME, activity=activity))
+    facts = _facts(branch=AUTO_NAME, activity=activity)
+    d = _decide(row_branch=AUTO_NAME, facts=facts, proof=PROVEN)
     assert (d.action, d.reason) == ("remove", "merged")
 
 
 def test_a_named_branch_idle_71h59m_stays_recent() -> None:
     activity = NOW - timedelta(hours=71, minutes=59)
-    d = _decide(facts=_facts(activity=activity))
+    d = _decide(facts=_facts(activity=activity), proof=PROVEN)
     assert (d.action, d.reason) == ("keep", "recent")
 
 
 def test_a_named_branch_idle_exactly_72h_is_no_longer_recent() -> None:
     activity = NOW - timedelta(hours=72)
-    d = _decide(facts=_facts(activity=activity))
+    d = _decide(facts=_facts(activity=activity), proof=PROVEN)
     assert (d.action, d.reason) == ("remove", "merged")
 
 
@@ -310,9 +332,12 @@ def test_a_detached_head_keeps_branch_changed() -> None:
 # ---- merged, large_untracked (exact caps) and the final archive split -------------------
 
 
-def test_no_changes_and_nothing_unpushed_removes_merged() -> None:
-    d = _decide(facts=_facts())
+def test_no_changes_and_nothing_unpushed_removes_merged_only_with_a_proof() -> None:
+    d = _decide(facts=_facts(), proof=PROVEN)
     assert (d.action, d.reason) == ("remove", "merged")
+    for proof in (None, NOT_PROVEN):  # pushed but not proven merged: archived, never removed
+        d = _decide(facts=_facts(), proof=proof)
+        assert (d.action, d.reason) == ("archive", "not_merged")
 
 
 def test_untracked_file_exactly_at_the_cap_does_not_trigger() -> None:
@@ -346,20 +371,152 @@ def test_unpushed_commits_with_no_changes_archives_unpushed() -> None:
 
 
 @pytest.mark.parametrize(
-    ("facts", "verdict"),
+    ("facts", "proof", "verdict"),
     [
-        (_facts(changes=1), ("keep", "filtered")),
-        (_facts(unpushed=1), ("keep", "filtered")),
-        (_facts(changes=1, untracked_max=MAX_UNTRACKED_FILE + 1), ("keep", "filtered")),
-        (_facts(), ("remove", "merged")),  # a removal stores nothing, so it needs no filter
-        (_facts(changes=1, submodule=True), ("keep", "submodule")),  # an earlier check wins
+        (_facts(changes=1), None, ("keep", "filtered")),
+        (_facts(changes=1), PROVEN, ("keep", "filtered")),  # dirty: a proof removes nothing
+        (_facts(unpushed=1), None, ("keep", "filtered")),
+        (_facts(), None, ("keep", "filtered")),  # clean, not proven: it would be archived
+        (_facts(changes=1, untracked_max=MAX_UNTRACKED_FILE + 1), None, ("keep", "filtered")),
+        (_facts(), PROVEN, ("remove", "merged")),  # a removal stores nothing: needs no filter
+        (_facts(unpushed=1), PROVEN, ("remove", "merged")),
+        (_facts(changes=1, submodule=True), PROVEN, ("keep", "submodule")),  # earlier wins
+    ],
+    ids=[
+        "dirty",
+        "dirty-proven",
+        "unpushed",
+        "clean-unproven",
+        "dirty-large",
+        "clean-proven",
+        "unpushed-proven",
+        "submodule",
     ],
 )
 def test_a_tree_an_archive_could_not_hold_without_its_filter_is_kept(
-    facts: Facts, verdict: tuple[str, str]
+    facts: Facts, proof: Proof | None, verdict: tuple[str, str]
 ) -> None:
-    d = _decide(facts=replace(facts, filtered=True))
+    d = _decide(facts=replace(facts, filtered=True), proof=proof)
     assert (d.action, d.reason) == verdict
+
+
+# ---- the proof: merged (11), pr_open (12), filtered/large_untracked (13), archive (14) ------
+
+
+@pytest.mark.parametrize(
+    ("facts", "proof", "verdict"),
+    [
+        (_facts(), PROVEN, ("remove", "merged")),
+        (_facts(), Proof(kind="tree"), ("remove", "merged")),
+        (_facts(), Proof(kind="pr", pr_number=9, pr_merged=True), ("remove", "merged")),
+        (_facts(unpushed=3), Proof(kind="tree"), ("remove", "merged")),  # squash-merged
+        (_facts(), replace(PROVEN, pr_number=7, pr_open=True), ("remove", "merged")),
+        (_facts(), None, ("archive", "not_merged")),
+        (_facts(), NOT_PROVEN, ("archive", "not_merged")),
+        (_facts(unpushed=2), NOT_PROVEN, ("archive", "unpushed")),
+        (_facts(), OPEN_PR, ("keep", "pr_open")),
+        (_facts(unpushed=2), OPEN_PR, ("keep", "pr_open")),
+        (_facts(changes=1), OPEN_PR, ("keep", "pr_open")),
+        (_facts(changes=1), replace(PROVEN, pr_number=7, pr_open=True), ("keep", "pr_open")),
+        (_facts(changes=1), PROVEN, ("archive", "dirty")),
+        (_facts(changes=1, unpushed=2), PROVEN, ("archive", "dirty")),
+        (replace(_facts(), filtered=True), OPEN_PR, ("keep", "pr_open")),
+        (_facts(changes=1, untracked_max=MAX_UNTRACKED_FILE + 1), OPEN_PR, ("keep", "pr_open")),
+        (
+            _facts(changes=1, untracked_max=MAX_UNTRACKED_FILE + 1),
+            PROVEN,
+            ("keep", "large_untracked"),
+        ),
+    ],
+    ids=[
+        "clean-ancestor",
+        "clean-tree",
+        "clean-pr",
+        "squash-unpushed-tree",
+        "proven-with-open-pr",
+        "clean-no-proof",
+        "clean-not-proven",
+        "unpushed-not-proven",
+        "clean-pr-open",
+        "unpushed-pr-open",
+        "dirty-pr-open",
+        "dirty-proven-pr-open",
+        "dirty-proven",
+        "dirty-unpushed-proven",
+        "filtered-pr-open",
+        "large-pr-open",
+        "large-proven",
+    ],
+)
+def test_a_tree_is_removed_only_when_clean_and_proven_and_kept_while_its_pr_is_open(
+    facts: Facts, proof: Proof | None, verdict: tuple[str, str]
+) -> None:
+    d = _decide(facts=facts, proof=proof)
+    assert (d.action, d.reason) == verdict
+    assert (d.idle_since, d.eligible_at, d.bytes) == (
+        "2026-11-05T20:00:00.000Z",
+        "2026-11-08T20:00:00.000Z",
+        1024,
+    )
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "reason"),
+    [
+        ({"in_area": False, "facts": None}, "unknown"),
+        ({"pinned": True, "facts": _facts()}, "pinned"),
+        ({"trusted": False, "facts": _facts()}, "untrusted"),
+        ({"live": True, "facts": _facts()}, "live"),
+        ({"copy": "bound", "facts": _facts()}, "bot_chat"),
+        ({"locked": True, "facts": _facts()}, "locked"),
+        ({"facts": None}, "unknown"),
+        ({"facts": Facts()}, "unknown"),
+        ({"facts": _facts(bytes=None)}, "unknown"),
+        ({"facts": _facts(activity=NOW - timedelta(hours=1))}, "recent"),
+        ({"facts": _facts(submodule=True)}, "submodule"),
+        ({"facts": _facts(embedded=True)}, "embedded_repo"),
+        ({"facts": _facts(worktree_refs=True)}, "worktree_refs"),
+        ({"facts": _facts(hidden=True)}, "hidden_changes"),
+        ({"facts": _facts(unmerged=True)}, "in_progress"),
+        ({"facts": _facts(branch="other")}, "branch_changed"),
+        ({"facts": _facts(branch=None)}, "branch_changed"),
+    ],
+    ids=[
+        "unknown-area",
+        "pinned",
+        "untrusted",
+        "live",
+        "bot-chat",
+        "locked",
+        "no-facts",
+        "unreadable",
+        "walk-unfinished",
+        "recent",
+        "submodule",
+        "embedded",
+        "worktree-refs",
+        "hidden",
+        "in-progress",
+        "switched",
+        "detached",
+    ],
+)
+@pytest.mark.parametrize(
+    "proof",
+    [PROVEN, replace(PROVEN, pr_number=7, pr_open=True), OPEN_PR],
+    ids=["proven", "proven-pr-open", "pr-open"],
+)
+def test_every_earlier_keep_wins_over_a_proof_and_an_open_pr(
+    kwargs: dict[str, Any], reason: str, proof: Proof
+) -> None:
+    d = _decide(proof=proof, **kwargs)
+    assert (d.action, d.reason) == ("keep", reason)
+
+
+def test_a_gone_folder_removes_missing_whatever_the_proof() -> None:
+    for proof in (None, NOT_PROVEN, PROVEN, OPEN_PR):
+        d = _decide(present=False, facts=None, proof=proof)
+        assert (d.action, d.reason) == ("remove", "missing")
 
 
 # ---- Bot copies: bound kept, released without the idle window ---------------------------
@@ -384,17 +541,23 @@ def test_a_live_bound_copy_reads_live_and_an_untrusted_one_untrusted() -> None:
 
 
 @pytest.mark.parametrize(
-    ("facts", "verdict"),
+    ("facts", "proof", "verdict"),
     [
-        (_facts(), ("remove", "merged")),
-        (_facts(changes=2), ("archive", "dirty")),
-        (_facts(unpushed=1), ("archive", "unpushed")),
+        (_facts(), PROVEN, ("remove", "merged")),
+        (_facts(), None, ("archive", "not_merged")),
+        (_facts(), OPEN_PR, ("keep", "pr_open")),
+        (_facts(changes=2), None, ("archive", "dirty")),
+        (_facts(unpushed=1), None, ("archive", "unpushed")),
     ],
+    ids=["clean-proven", "clean-unproven", "clean-pr-open", "dirty", "unpushed"],
 )
-def test_a_released_copy_skips_only_the_idle_window(facts: Facts, verdict: tuple[str, str]) -> None:
+def test_a_released_copy_skips_only_the_idle_window(
+    facts: Facts, proof: Proof | None, verdict: tuple[str, str]
+) -> None:
     fresh = replace(facts, activity=NOW - timedelta(minutes=1))
-    assert (_decide(facts=fresh).action, _decide(facts=fresh).reason) == ("keep", "recent")
-    d = _decide(copy="released", facts=fresh)
+    kept = _decide(facts=fresh, proof=proof)
+    assert (kept.action, kept.reason) == ("keep", "recent")
+    d = _decide(copy="released", facts=fresh, proof=proof)
     assert (d.action, d.reason) == verdict
     assert d.idle_since is not None and d.eligible_at is not None
 
@@ -419,17 +582,22 @@ def test_a_released_copy_keeps_every_other_guard(kwargs: dict[str, Any], reason:
 
 
 @pytest.mark.parametrize(
-    ("facts", "verdict"),
+    ("facts", "proof", "verdict"),
     [
-        (_facts(), ("remove", "merged")),
-        (_facts(changes=2), ("archive", "dirty")),
-        (_facts(unpushed=1), ("archive", "unpushed")),
+        (_facts(), PROVEN, ("remove", "merged")),
+        (_facts(), None, ("archive", "not_merged")),
+        (_facts(), OPEN_PR, ("keep", "pr_open")),
+        (_facts(changes=2), None, ("archive", "dirty")),
+        (_facts(unpushed=1), None, ("archive", "unpushed")),
     ],
+    ids=["clean-proven", "clean-unproven", "clean-pr-open", "dirty", "unpushed"],
 )
-def test_a_finishing_row_skips_only_the_idle_window(facts: Facts, verdict: tuple[str, str]) -> None:
+def test_a_finishing_row_skips_only_the_idle_window(
+    facts: Facts, proof: Proof | None, verdict: tuple[str, str]
+) -> None:
     fresh = replace(facts, activity=NOW - timedelta(minutes=1))
-    assert _decide(facts=fresh).reason == "recent"
-    d = _decide(finishing=True, facts=fresh)
+    assert _decide(facts=fresh, proof=proof).reason == "recent"
+    d = _decide(finishing=True, facts=fresh, proof=proof)
     assert (d.action, d.reason) == verdict
     assert d.idle_since is not None and d.eligible_at is not None
 

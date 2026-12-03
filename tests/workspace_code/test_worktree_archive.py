@@ -21,6 +21,7 @@ from tests.workspace_code.test_worktrees import (
 )
 from viki_agent import winproc
 from viki_agent.code.code_git import CodeGit
+from viki_agent.code.merge_proof import NoPrIndex, Proof, candidate_bases, prove
 from viki_agent.code.worktree_archive import (
     PREFIX,
     Archive,
@@ -322,6 +323,110 @@ def test_delete_branch_keeps_a_pushed_or_checked_out_branch_and_refuses_a_moved_
 
     assert delete_branch(git, root, "idle", head) is True
     assert _refs(root, "refs/heads/") == [ref for ref in branches if ref != "refs/heads/idle"]
+
+
+@needs_git
+def test_a_proven_branch_goes_despite_a_remote_ref_and_no_remote_ref_is_touched(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "main")
+    _write(root, {"a.txt": "a\n"})
+    _commit(root, "base")
+    head = _git(root, "rev-parse", "HEAD").strip()
+    for name in (BRANCH, "checked-out", "linked", "moved"):
+        _git(root, "branch", name)
+        _git(root, "update-ref", f"refs/remotes/origin/{name}", head)
+    _git(root, "update-ref", f"refs/remotes/upstream/{BRANCH}", head)
+    _git(root, "worktree", "add", "-q", (tmp_path / "linked").as_posix(), "linked")
+    _git(root, "switch", "-q", "checked-out")
+    other = _git(root, "commit-tree", "-m", "other", f"{head}^{{tree}}").strip()
+    git = _code_git(tmp_path)
+    remotes = _refs(root, "refs/remotes/")
+    branches = _refs(root, "refs/heads/")
+
+    assert delete_branch(git, root, "checked-out", head, remote_ok=True) is False
+    assert delete_branch(git, root, "linked", head, remote_ok=True) is False
+    with pytest.raises(ArchiveError):
+        delete_branch(git, root, "moved", other, remote_ok=True)
+    with pytest.raises(ValueError):
+        delete_branch(git, root, BRANCH, "0" * 40, remote_ok=True)
+    assert delete_branch(git, root, BRANCH, head) is False  # the default still keeps it
+    assert _refs(root, "refs/heads/") == branches
+
+    assert delete_branch(git, root, BRANCH, head, remote_ok=True) is True
+    assert _refs(root, "refs/heads/") == [ref for ref in branches if ref != f"refs/heads/{BRANCH}"]
+    assert _refs(root, "refs/remotes/") == remotes
+    assert f"refs/remotes/origin/{BRANCH}" in remotes
+    assert f"refs/remotes/upstream/{BRANCH}" in remotes
+
+
+def _merged_by_ancestor(tmp_path: Path) -> tuple[Path, CodeGit, str, Proof]:
+    """`BRANCH` with a commit of its own that local `main` took by fast-forward only, never
+    pushed, and its proof (`ancestor`, base `refs/heads/main` at the branch's head)."""
+    root = _repo(tmp_path / "main")
+    _write(root, {"a.txt": "a\n"})
+    _commit(root, "base")
+    _git(root, "switch", "-q", "-c", BRANCH)
+    _write(root, {"b.txt": "b\n"})
+    _commit(root, "feature")
+    _git(root, "switch", "-q", "main")
+    _git(root, "merge", "-q", "--ff-only", BRANCH)
+    head = _git(root, "rev-parse", BRANCH).strip()
+    git = _code_git(tmp_path)
+    bases = candidate_bases(git, root, "main", None)
+    proof = prove(git, root, branch=BRANCH, head=head, bases=bases, pr=NoPrIndex(), unpushed=0)
+    assert (proof.kind, proof.base, proof.base_oid) == ("ancestor", "refs/heads/main", head)
+    return root, git, head, proof
+
+
+@needs_git
+def test_a_proven_branch_is_kept_when_its_base_was_rewound_after_the_proof(
+    tmp_path: Path,
+) -> None:
+    root, git, head, proof = _merged_by_ancestor(tmp_path)
+    assert proof.base is not None and proof.base_oid is not None
+    # main rewound: the commit is the branch's alone
+    _git(root, "update-ref", "refs/heads/main", f"{head}~1", head)
+
+    kept = delete_branch(git, root, BRANCH, head, remote_ok=True, base=(proof.base, proof.base_oid))
+
+    assert kept is False
+    assert _git(root, "rev-parse", BRANCH).strip() == head
+
+
+@needs_git
+def test_a_proven_branch_goes_while_its_base_still_names_the_proven_commit(
+    tmp_path: Path,
+) -> None:
+    root, git, head, proof = _merged_by_ancestor(tmp_path)
+    assert proof.base is not None and proof.base_oid is not None
+
+    gone = delete_branch(git, root, BRANCH, head, remote_ok=True, base=(proof.base, proof.base_oid))
+
+    assert gone is True
+    assert f"refs/heads/{BRANCH}" not in _refs(root, "refs/heads/")
+    assert _git(root, "branch", "--contains", head).strip() == "* main"  # nothing lost
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        ("refs/tags/main", OID),
+        ("main", OID),
+        ("refs/heads/main", "0" * 40),
+        ("refs/heads/main", ""),
+    ],
+    ids=["tag", "short-name", "zero-oid", "empty-oid"],
+)
+def test_a_malformed_base_is_refused_before_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: tuple[str, str]
+) -> None:
+    calls: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(CodeGit, "git", lambda *args, **options: calls.append(args) or "")
+
+    with pytest.raises(ValueError):
+        delete_branch(_code_git(tmp_path), tmp_path, BRANCH, OID, remote_ok=True, base=base)
+    assert calls == []
 
 
 @needs_git

@@ -1902,7 +1902,8 @@ def git(
     `worktree remove`, the review services' `add`, `commit`, `merge --ff-only` and
     `push`, the worktree cleanup's `commit-tree` and `update-ref` of `refs/viki/archive/*`
     and of a swept branch, a restore's `worktree add --no-checkout`, `read-tree` and
-    `checkout-index`, and, when `index` is given, a `read-tree`, `write-tree` or `add -A`
+    `checkout-index`, the merge proof's `merge-tree --write-tree` (it writes objects, never a
+    ref or the worktree), and, when `index` is given, a `read-tree`, `write-tree` or `add -A`
     into that private temporary index. `--no-optional-locks` keeps git from taking
     index.lock next to a live agent; `core.quotepath=off` keeps non-ASCII paths readable.
 

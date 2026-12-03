@@ -51,9 +51,14 @@ const row = (over: Partial<OutsideRowJson> = {}): OutsideRowJson => {
     unlockNeeded: false,
     ignoredCount: 0,
     ignored: [],
+    merge: null,
+    prNumber: null,
+    prOpen: false,
     ...over,
   };
 };
+const merged = (over: Partial<OutsideRowJson> = {}) =>
+  row({ verdict: "merged", merge: "git", ...over });
 const holding = (count: number | null, names: string[] = [], over: Partial<OutsideRowJson> = {}) =>
   row({ ignoredCount: count, ignored: names, ...over });
 const locked = (over: Partial<OutsideRowJson> = {}) =>
@@ -214,13 +219,13 @@ test("a row with no action has a disabled checkbox", async () => {
   expect(box(guarded.path).disabled).toBe(true);
 });
 
-test("Select all with nothing to lose selects the clean and gone rows and leaves the others", async () => {
-  const clean = row();
+test("Select all proven merged or gone selects the merged and gone rows and leaves the others", async () => {
+  const clean = merged();
   const dirty = row({ verdict: "has_changes", count: 1 });
   const lock = locked();
   const missing = gone();
   await setup(stub([clean, dirty, lock, missing]));
-  await click("Select all with nothing to lose");
+  await click("Select all proven merged or gone");
   expect(box(clean.path).checked).toBe(true);
   expect(box(missing.path).checked).toBe(true);
   expect(box(dirty.path).checked).toBe(false);
@@ -257,24 +262,94 @@ test("bulk buttons are disabled with nothing selected", async () => {
 });
 
 test("Remove asks once with the counts and cancelling sends nothing", async () => {
-  const clean = row();
+  const proven = merged();
   const dirty = row({ verdict: "has_changes", count: 2 });
   const ahead = row({ verdict: "only_here", count: 1 });
   const missing = gone();
   const lock = locked();
-  const api = stub([clean, dirty, ahead, missing, lock]);
+  const api = stub([proven, dirty, ahead, missing, lock]);
   await setup(api);
-  for (const r of [clean, dirty, ahead, missing, lock]) fireEvent.click(box(r.path));
+  for (const r of [proven, dirty, ahead, missing, lock]) fireEvent.click(box(r.path));
   await click("Remove 4");
   const card = within(dialog());
   expect(dialog().getAttribute("aria-label")).toBe("Remove 4 worktrees?");
-  expect(card.getByText(/1 clean: the folders are deleted\./)).toBeTruthy();
-  expect(card.getByText(/2 with changes or commits only here: archived for 30 days/)).toBeTruthy();
+  expect(card.getByText(/1 proven merged: folders and local branches are deleted\./)).toBeTruthy();
+  expect(card.getByText(/2 not proven merged: archived for 30 days, branches stay\./)).toBeTruthy();
   expect(card.getByText(/1 gone: Git forgets them\./)).toBeTruthy();
   expect(card.getByText(/1 locked: kept\./)).toBeTruthy();
   await click("Cancel");
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(api.remove).not.toHaveBeenCalled();
+});
+
+test("a merged row reads Merged as PR #9 when a pull request proves it and Merged (git proof) otherwise", async () => {
+  const byPr = merged({ merge: "pr", prNumber: 9 });
+  const byGit = merged({ merge: "git" });
+  await setup(stub([byPr, byGit]));
+  expect(rowOf(byPr.path).getByText("Merged as PR #9")).toBeTruthy();
+  expect(rowOf(byGit.path).getByText("Merged (git proof)")).toBeTruthy();
+  expect(rowOf(byGit.path).queryByText(/Merged as PR/)).toBeNull();
+});
+
+test("a locked row that is proven merged keeps its lock words and adds the merge words on their own line", async () => {
+  const lock = locked({ merge: "pr", prNumber: 4 });
+  const lockGit = locked({ merge: "git" });
+  await setup(stub([lock, lockGit]));
+  const mine = rowOf(lock.path);
+  expect(mine.getByText("Locked in Git: held by a script")).toBeTruthy();
+  expect(mine.getByText("Merged as PR #4")).toBeTruthy();
+  expect(rowOf(lockGit.path).getByText("Merged (git proof)")).toBeTruthy();
+  expect(mine.getByRole("button", { name: "Unlock and remove" })).toBeTruthy();
+});
+
+test("a row whose pull request is open says so and a row without one does not", async () => {
+  const open = row({ prOpen: true, prNumber: 12 });
+  const plain = row();
+  await setup(stub([open, plain]));
+  expect(rowOf(open.path).getByText("Pull request #12 is open")).toBeTruthy();
+  expect(rowOf(plain.path).queryByText(/Pull request/)).toBeNull();
+});
+
+test("Select all picks a merged row without ignored entries and skips one that holds or may hold some", async () => {
+  const proven = merged({ merge: "pr", prNumber: 3 });
+  const withIgnored = merged({ ignoredCount: 2, ignored: ["dist/"] });
+  const unread = merged({ ignoredCount: null });
+  const plain = row();
+  await setup(stub([proven, withIgnored, unread, plain]));
+  await click("Select all proven merged or gone");
+  expect(box(proven.path).checked).toBe(true);
+  expect(box(withIgnored.path).checked).toBe(false);
+  expect(box(unread.path).checked).toBe(false);
+  expect(box(plain.path).checked).toBe(false);
+  expect(screen.getByText("1 selected")).toBeTruthy();
+});
+
+test("the confirm counts proven merged, not proven merged, open pull request, gone and locked rows", async () => {
+  const proven = merged();
+  const unproven = row();
+  const open = row({ prOpen: true, prNumber: 8 });
+  const missing = gone();
+  const lock = locked();
+  await setup(stub([proven, unproven, open, missing, lock]));
+  for (const r of [proven, unproven, open, missing, lock]) fireEvent.click(box(r.path));
+  await click("Remove 4");
+  const card = within(dialog());
+  expect(card.getByText(/1 proven merged: folders and local branches are deleted\./)).toBeTruthy();
+  expect(card.getByText(/1 not proven merged: archived for 30 days, branches stay\./)).toBeTruthy();
+  expect(card.getByText(/1 with an open pull request: kept\./)).toBeTruthy();
+  expect(card.getByText(/1 gone: Git forgets them\./)).toBeTruthy();
+  expect(card.getByText(/1 locked: kept\./)).toBeTruthy();
+});
+
+test("a removal kept because its pull request is open says so", async () => {
+  const open = row({ prOpen: true, prNumber: 8 });
+  const remove = vi.fn().mockResolvedValue({ outcome: "kept", reason: "pr_open" });
+  await setup(stub([open], { remove }));
+  fireEvent.click(box(open.path));
+  await click("Remove 1");
+  await click("Remove");
+  expect(screen.getByText(`${open.path}: Kept: its pull request is still open.`)).toBeTruthy();
+  expect(screen.getByText("Removed 0, archived 0, forgot 0, kept 1.")).toBeTruthy();
 });
 
 test("the confirm puts focus on Cancel", async () => {
@@ -286,14 +361,14 @@ test("the confirm puts focus on Cancel", async () => {
 });
 
 test("confirming Remove runs the rows one at a time, shows progress and reloads at the end", async () => {
-  const a = row();
-  const b = row();
+  const a = merged();
+  const b = merged();
   const first = defer<OutsideRemovalJson>();
   const second = defer<OutsideRemovalJson>();
   const remove = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
   const api = stub([a, b], { remove });
   await setup(api);
-  await click("Select all with nothing to lose");
+  await click("Select all proven merged or gone");
   await click("Remove 2");
   await click("Remove");
   expect(remove).toHaveBeenCalledTimes(1);
@@ -354,9 +429,9 @@ test("a kept outcome shows its reason", async () => {
 });
 
 test("a failed row does not stop the others and shows its refusal", async () => {
-  const a = row();
-  const b = row();
-  const c = row();
+  const a = merged();
+  const b = merged();
+  const c = merged();
   const remove = vi
     .fn()
     .mockResolvedValueOnce(removed)
@@ -364,7 +439,7 @@ test("a failed row does not stop the others and shows its refusal", async () => 
     .mockResolvedValueOnce(removed);
   const api = stub([a, b, c], { remove });
   await setup(api);
-  await click("Select all with nothing to lose");
+  await click("Select all proven merged or gone");
   await click("Remove 3");
   await click("Remove");
   expect(remove).toHaveBeenCalledTimes(3);
@@ -446,8 +521,8 @@ test("Unlock and remove sends unlock for that row only", async () => {
 });
 
 test("Adopt runs the selected rows one by one and reports each", async () => {
-  const a = row();
-  const b = row();
+  const a = merged();
+  const b = merged();
   const first = defer<unknown>();
   const adopt = vi
     .fn()
@@ -455,7 +530,7 @@ test("Adopt runs the selected rows one by one and reports each", async () => {
     .mockRejectedValueOnce(new RootsApiError("denied_location"));
   const api = stub([a, b], { adopt });
   await setup(api);
-  await click("Select all with nothing to lose");
+  await click("Select all proven merged or gone");
   await click("Adopt 2");
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(adopt).toHaveBeenCalledTimes(1);
@@ -532,12 +607,12 @@ test("a submodule row says so, offers no action and Select all never picks it", 
     adopt: false,
     forget: false,
   });
-  const clean = row();
+  const clean = merged();
   await setup(stub([sub, clean]));
   const mine = rowOf(sub.path);
   expect(mine.getByText("Holds a submodule. VIKI Agent leaves it alone.")).toBeTruthy();
   expect(mine.queryAllByRole("button")).toHaveLength(0);
-  await click("Select all with nothing to lose");
+  await click("Select all proven merged or gone");
   expect(box(sub.path).checked).toBe(false);
   expect(box(clean.path).checked).toBe(true);
 });
@@ -556,7 +631,7 @@ test("an unknown verdict renders without actions", async () => {
   expect(mine.getByText("Unknown state; no action.")).toBeTruthy();
   expect(mine.queryAllByRole("button")).toHaveLength(0);
   expect(box(odd.path).disabled).toBe(true);
-  await click("Select all with nothing to lose");
+  await click("Select all proven merged or gone");
   expect(box(odd.path).checked).toBe(false);
 });
 
@@ -649,12 +724,12 @@ test("Unlock and remove asks first and names the ignored files it would delete",
 });
 
 test("Select all skips trees that hold ignored files or could not be read, but not gone ones", async () => {
-  const plain = row();
-  const withIgnored = holding(2, ["dist/"]);
-  const unread = holding(null);
+  const plain = merged();
+  const withIgnored = holding(2, ["dist/"], { verdict: "merged", merge: "git" });
+  const unread = holding(null, [], { verdict: "merged", merge: "git" });
   const missing = gone({ ignoredCount: null });
   await setup(stub([plain, withIgnored, unread, missing]));
-  await click("Select all with nothing to lose");
+  await click("Select all proven merged or gone");
   expect(box(plain.path).checked).toBe(true);
   expect(box(missing.path).checked).toBe(true);
   expect(box(withIgnored.path).checked).toBe(false);
@@ -705,7 +780,7 @@ test("the ignored-files words live in the catalog", () => {
     select: EN["worktrees.outside.select_clean"],
     hasChats: EN["worktrees.outside.refusal.has_chats"],
   }).toEqual({
-    select: "Select all with nothing to lose",
+    select: "Select all proven merged or gone",
     hasChats:
       "A chat's history is tied to this folder, so moving it would cut the chat off from it.",
   });
