@@ -22,6 +22,14 @@ Tabs sit in the conversation header. Its menu (⋯) offers **Split right**, **Sp
 
 Press **Search sessions** (`Ctrl`+`K`, or `⌘`+`K` on macOS) to search session titles, your messages and finished replies — not tool output, and not **Other**. Use the arrow keys to move through results, and `Enter` to open one. Opening an old session resumes its conversation.
 
+## Live now
+
+**Live now** sits at the top of the left list, under **Search sessions**. It shows only while it has rows. It holds your chats, Bots' chats, task threads, Bot-thread turns and routine runs that need you, are working (background agents included), have failed, or finished since you last opened them. A chat another program holds is left out. Its header counts the rows that need you or failed.
+
+While a chat is in **Live now**, it is not in the list below. It goes back to its place there, with its pin, date group and color label, once it has settled and you have seen it. The chat on screen keeps its place until you open another chat or leave Chat.
+
+Rows that need you or failed come first, then the rest by title. A row shows a state mark, the title, and the time it entered its state when the window knows it. Under the title you see the Bot's name, the routine's name or the folder, and one line on what the chat is doing or waiting for. Point at the line to read more of it, up to 120 characters. Select a row to open that chat. Its actions button (⋯) offers **Stop** while a reply runs, and **Close session**. Below 800 px wide, where the list is a drawer, the button that opens it shows a dot and how many rows wait for you.
+
 ## Tidy the list
 
 A session's row menu offers **Rename…**, **Pin**, **Color label** and **Mark as unread**. It also offers **Fork**, **Select turns to export**, **Archive** and **Close session**. **Archive** hides a chat from the list but keeps no transcript. **Close session** also closes its tab. The left rail's **Archived** count shows how many chats you have archived.

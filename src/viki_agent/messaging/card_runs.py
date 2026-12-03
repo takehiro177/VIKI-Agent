@@ -304,12 +304,14 @@ def end_live(connection: sqlite3.Connection, now: str) -> list[str]:
 def rows_for_bot(connection: sqlite3.Connection, bot_id: str) -> list[dict[str, Any]]:
     """This Bot's newest run per card, newest first, at most `MAX_BOT_ROWS`: `ref`, `kind`,
     `review_key`, `fixes` (the card's own fix-row count, any Bot), `state`, `started_at`,
-    `ended_at`."""
+    `ended_at`, `session_id` (the run's own chat, never the Bot's main chat, so the window can
+    open it)."""
     connection.row_factory = sqlite3.Row
     newest: dict[str, sqlite3.Row] = {}
     order: list[str] = []
     for row in connection.execute(
-        "SELECT ref,workspace_id,card_key,kind,review_key,state,started_at,ended_at FROM card_runs "
+        "SELECT ref,workspace_id,card_key,kind,review_key,state,started_at,ended_at,session_id "
+        "FROM card_runs "
         "WHERE bot_id=? ORDER BY started_at DESC,run_id DESC",
         (bot_id,),
     ):
@@ -337,6 +339,7 @@ def rows_for_bot(connection: sqlite3.Connection, bot_id: str) -> list[dict[str, 
                 "state": row["state"],
                 "started_at": row["started_at"],
                 "ended_at": row["ended_at"],
+                "session_id": row["session_id"],
             }
         )
     return result

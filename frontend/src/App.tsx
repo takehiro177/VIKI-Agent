@@ -103,6 +103,7 @@ import {
   parseBotHues,
   parseBotIcons,
 } from "./components/Bots/botHues";
+import { BOT_MCP_OFF_KEY } from "./components/Bots/botMcpOff";
 import type { TeamLive } from "./components/Bots/botStatus";
 import { fillStarterTeam } from "./components/Bots/seatBots";
 import { botName, type SeatId, teamRoster } from "./components/Bots/team";
@@ -169,7 +170,6 @@ import { decisionLine } from "./components/Decisions/decisionQueue";
 import { ProposalInspector } from "./components/Decisions/ProposalInspector";
 import { QuestionProposalInspector } from "./components/Decisions/QuestionProposalInspector";
 import { SkillProposalInspector } from "./components/Decisions/SkillProposalInspector";
-import { Glance } from "./components/Glance/Glance";
 import { HeaderMenu } from "./components/Header/HeaderMenu";
 import { HeaderTrail, type ToolsToggle } from "./components/Header/HeaderTrail";
 import { VaultBanner } from "./components/Header/VaultBanner";
@@ -187,6 +187,7 @@ import type { WakeResult } from "./components/Kanban/useCardAnswer";
 import { AgentsSection } from "./components/LeftRail/AgentsSection";
 import { ArchiveBar } from "./components/LeftRail/ArchiveBar";
 import { LeftRail, type RailDestination } from "./components/LeftRail/LeftRail";
+import { LiveNow } from "./components/LeftRail/LiveNow";
 import { elsewhereMap } from "./components/LeftRail/rowState";
 import { SessionList } from "./components/LeftRail/SessionList";
 import { MessagingView } from "./components/Messaging/MessagingView";
@@ -195,6 +196,7 @@ import { OnboardingView } from "./components/Onboarding/OnboardingView";
 import { PathForm } from "./components/Onboarding/PathForm";
 import type { DropPayload } from "./components/Panes/paneDrop";
 import { type AgentsSectionId, AgentsView } from "./components/Profiles/AgentsView";
+import type { BotMcpOffStore } from "./components/Profiles/BotMcpServers";
 import {
   type ConnectionLabel,
   modelLabel,
@@ -324,8 +326,15 @@ import {
 } from "./state/editors";
 import type { ExcerptApi, VaultExcerptPart } from "./state/excerptApi";
 import { observeGit } from "./state/git";
-import { glanceAttention, glanceOf } from "./state/glance";
 import { liveSessionIds, maxLiveFrom } from "./state/live";
+import {
+  type LiveNowLookups,
+  type LiveNowRow,
+  liveNowAttention,
+  liveNowOf,
+  orderLiveNow,
+  type Pin,
+} from "./state/liveNow";
 import {
   commitBack,
   type NavigationContext,
@@ -1857,7 +1866,7 @@ export function App({
       prev.get(sessionId) === profileId ? prev : new Map(prev).set(sessionId, profileId),
     );
   }, []);
-  // Each listed Bot's name by its profile id, from the last `botsApi.list`: At a glance names a
+  // Each listed Bot's name by its profile id, from the last `botsApi.list`: Live now names a
   // Bot's chats with it before this window has inspected them.
   const [botNames, setBotNames] = useState<ReadonlyMap<string, string>>(new Map());
   // Manual Look choices and automatic hue assignment share this settings write queue.
@@ -1874,6 +1883,34 @@ export function App({
         patch: (changes) => shellStore.patch(changes),
       }),
     [shellStore],
+  );
+  // The per-Bot MCP switches in Bot settings. Writable under the pane layout's gate, plus the key
+  // itself: an older server lists no `bots.mcp_off`, and a write there would be refused.
+  const botMcpSettings = shellSnapshot.settings;
+  const botMcpText = botMcpSettings?.effective[BOT_MCP_OFF_KEY];
+  const botMcpOffText = typeof botMcpText === "string" ? botMcpText : undefined;
+  const botMcpOffWritable =
+    typeof shell?.patchSettings === "function" &&
+    botMcpSettings !== null &&
+    botMcpSettings.keys[BOT_MCP_OFF_KEY] !== undefined &&
+    !botMcpSettings.read_only &&
+    botMcpSettings.values !== null &&
+    !shellSnapshot.recovery;
+  const saveBotMcpOff = useCallback(
+    async (text: string): Promise<void> => {
+      await shellStore.patch({ [BOT_MCP_OFF_KEY]: text });
+    },
+    [shellStore],
+  );
+  const reloadBotMcpOff = useCallback(() => shellStore.refreshSettings(), [shellStore]);
+  const botMcpOff = useMemo<BotMcpOffStore>(
+    () => ({
+      text: botMcpOffText,
+      writable: botMcpOffWritable,
+      save: saveBotMcpOff,
+      reload: reloadBotMcpOff,
+    }),
+    [botMcpOffText, botMcpOffWritable, saveBotMcpOff, reloadBotMcpOff],
   );
   const assignHue = useMemo(
     () =>
@@ -2197,7 +2234,6 @@ export function App({
       : storedNavigation([
           "settings",
           "data",
-          "glance",
           ...(vaultApi ? (["vault"] as const) : []),
           ...(profileApi ? (["agents"] as const) : []),
 
@@ -3230,9 +3266,6 @@ export function App({
   const agentsCount = hereNowLabel(online, running);
   // The chip count includes only rows the listing actually holds, as "Other (N)" does below.
   const archivedCount = sidebarSessions.filter((row) => archivedIds.has(row.session_id)).length;
-  const { groups, other } = organization
-    ? organizedSessions(sidebarSessions, metadata.sessions, now, showArchived)
-    : groupSessions(sidebarSessions, now);
 
   const selectedRow = selectedId
     ? restSnapshot.sessions.find((row) => row.session_id === selectedId)
@@ -3834,7 +3867,7 @@ export function App({
     ? (sessionId: string) =>
         folderLabel(sessionId, roots, shellSnapshot.workspaces?.workspaces ?? [], activeWorkspaceId)
     : undefined;
-  // The Glance's lookups. A routine run is known by its routine's open runs and newest attempts;
+  // The lookups Live now reads. A routine run is known by its routine's open runs and newest attempts;
   // a Bot's session by the same ids that keep it off the session list (`botChatIds`), named by
   // its binding, its Bot thread seat, its last listed Bot row or the selected Bot chat.
   const routineOfSession = new Map<string, string>();
@@ -3857,14 +3890,14 @@ export function App({
   }
   // When this window last showed each chat: stamped while it is the selected chat on screen, and
   // again on every change to it there, so a reply that finishes while the user watches is seen.
-  // In memory only, so a reload starts fresh. At a glance's Done reads it.
+  // In memory only, so a reload starts fresh. Live now's Done reads it.
   const chatOnScreen = nav.view === "chat" && !shellSnapshot.recovery ? selectedId : null;
   const lastShown = useRef<Map<string, number>>(new Map());
   // biome-ignore lint/correctness/useExhaustiveDependencies: selectedView is the trigger; every change to the chat on screen restamps it.
   useEffect(() => {
     if (chatOnScreen) lastShown.current.set(chatOnScreen, Date.now());
   }, [chatOnScreen, selectedView]);
-  const glance = glanceOf(appSnapshot, {
+  const lookups: LiveNowLookups = {
     titleOf: (id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions),
     botOf: (id) => {
       if (!botChatIds.has(id) && botChat?.sessionId !== id) return null;
@@ -3885,7 +3918,52 @@ export function App({
     lastShownOf: (id) => lastShown.current.get(id) ?? null,
     onScreen: chatOnScreen,
     requests,
-  });
+  };
+  // Live now's pin: the chat on screen keeps the place it had in the render before it came on
+  // screen (a Live now row, or the list) until another chat comes on screen or none does. Both
+  // refs are written during render, as `lastListingReady` is, so a repeated render reads the same
+  // pin and no effect has to settle it (an effect would show one frame with the row moved).
+  const livePin = useRef<Pin | null>(null);
+  const lastLiveNowIds = useRef<ReadonlySet<string>>(new Set());
+  if (chatOnScreen === null) livePin.current = null;
+  else if (livePin.current?.sessionId !== chatOnScreen)
+    livePin.current = { sessionId: chatOnScreen, live: lastLiveNowIds.current.has(chatOnScreen) };
+  const liveNowSessions = liveNowOf(appSnapshot, lookups, livePin.current);
+  const liveNowIds = new Set(liveNowSessions.map((session) => session.sessionId));
+  lastLiveNowIds.current = liveNowIds;
+  // What SessionList's own colour bar reads (`organization.colorOf`): none without organization.
+  const colorOf = (sessionId: string) =>
+    metadata.sessions.find((row) => row.session_id === sessionId)?.color ?? null;
+  const liveNowRows = orderLiveNow(
+    liveNowSessions.map(
+      (session): LiveNowRow => ({
+        key: `session:${session.sessionId}`,
+        kind: session.kind,
+        state: session.state,
+        title: session.title,
+        caption: session.caption,
+        line: session.line,
+        ...(session.since ? { since: session.since } : {}),
+        color: organization ? colorOf(session.sessionId) : null,
+        selected: session.sessionId === selectedId,
+        onOpen: () => openSidebarSession(session.sessionId),
+        ...(session.stoppable
+          ? { onStop: () => void viki.actions.interrupt(session.sessionId) }
+          : {}),
+        onClose: () => requestClose(session.sessionId),
+      }),
+    ),
+  );
+  // The landing reads every listed chat; only the list itself leaves out Live now's sessions.
+  const grouping = (rows: typeof sidebarSessions) =>
+    organization
+      ? organizedSessions(rows, metadata.sessions, now, showArchived)
+      : groupSessions(rows, now);
+  const allGrouped = grouping(sidebarSessions);
+  const listGrouped =
+    liveNowIds.size === 0
+      ? allGrouped
+      : grouping(sidebarSessions.filter((row) => !liveNowIds.has(row.session_id)));
   // One object identity for as long as both clients live: `VaultBrowser` keys its listing,
   // bookmark and note reads on `api`, so a fresh object per render would re-read on every render.
   const vaultBrowserApi = useMemo(
@@ -4868,6 +4946,49 @@ export function App({
     if (!navigate({ view: "bots" }, undefined, undefined, botId)) return false;
     setBotsSection("team");
     return true;
+  }
+
+  /** Bot settings' "Open chat" (the MCP servers section): that Bot's own chat, opened as its desk
+   * opens it, with no turn started. The Bot is read again first: the section's row may be older
+   * than a change made on the same page (its code folder), and the server refuses a stale
+   * revision. A chat that cannot start, and any failed read, goes to the Bot's desk instead,
+   * which says what blocks it. Leaving asks about unsaved profile edits, as `navigate` does. */
+  async function openBotChatFromSettings(botId: string): Promise<void> {
+    if (!botsApi) return;
+    const origin = currentNavigation.current;
+    const workspaceGeneration = activeWorkspaceGeneration.current;
+    const here = () =>
+      currentNavigation.current === origin &&
+      origin.view === "bots" &&
+      activeWorkspaceGeneration.current === workspaceGeneration;
+    let bot: BotRow | null = null;
+    let preview: Awaited<ReturnType<BotsApi["chat"]>>["preview"] | null = null;
+    try {
+      bot = (await botsApi.get(botId)).bot;
+      if (!here()) return;
+      const answer = await botsApi.chat(bot);
+      if (answer.bot_id === bot.bot_id && answer.state_revision === bot.state_revision)
+        preview = answer.preview;
+    } catch {
+      // The desk reads the Bot again and names the failure.
+    }
+    if (!here()) return;
+    if (
+      !bot ||
+      !preview ||
+      !("session_id" in preview) ||
+      preview.session_id !== bot.chat_session_id ||
+      preview.profile_id !== bot.profile_id ||
+      preview.workspace_id !== bot.workspace_id ||
+      preview.workspace_id !== shellStore.getSnapshot().workspaces?.active_id
+    ) {
+      showBot(botId);
+      return;
+    }
+    if (!navigate({ view: "chat" }, undefined, undefined, botId)) return;
+    handleProfileSession(preview.session_id, preview.identity ?? null);
+    markBotSession(preview.session_id, bot.profile_id);
+    openSession(preview.session_id, true);
   }
 
   function goBack(): boolean {
@@ -6246,7 +6367,7 @@ export function App({
       !runningComposer &&
       (!selectedIdState || selectedId !== null)
         ? {
-            landingSessions: groups
+            landingSessions: allGrouped.groups
               .flatMap((group) => group.rows)
               .slice(0, 6)
               .map((row) => ({
@@ -6598,6 +6719,16 @@ export function App({
           ? { workspaceId: shellSnapshot.workspaces.active_id }
           : {})}
         {...(shellSnapshot.workspaces ? { workspaces: shellSnapshot.workspaces.workspaces } : {})}
+        {...(view === "bots"
+          ? {
+              mcpOff: botMcpOff,
+              ...(inventoryApi ? { inventoryApi } : {}),
+              ...(mcpServersApi ? { mcpServersApi } : {}),
+              ...(botsApi && botsAvailable
+                ? { onOpenBotChat: (id: string) => void openBotChatFromSettings(id) }
+                : {}),
+            }
+          : {})}
         {...(profileFocus ? { initialSelectedId: profileFocus } : {})}
         onPrepared={(sessionId, preparedIdentity) => {
           // Recorded before the chat opens, so it renders bound from its first frame.
@@ -6818,19 +6949,6 @@ export function App({
   }
 
   function renderView(): ReactNode {
-    if (view === "glance")
-      return (
-        <Glance
-          glance={glance}
-          nowMs={now}
-          renderBack={renderBack}
-          onBack={goBack}
-          onOpen={(sessionId) => {
-            if (navigate({ view: "chat" })) openSession(sessionId);
-          }}
-          onStop={(sessionId) => viki.actions.interrupt(sessionId)}
-        />
-      );
     if (view === "bot_threads" && botsApi && botsAvailable)
       return (
         <>
@@ -6882,6 +7000,9 @@ export function App({
               online={online}
               {...(writeScope ? { write: { api: vaultApi, ...writeScope } } : {})}
               {...(botsApi ? { onWake: wakeBot, onResume: resumeCard } : {})}
+              onOpenChat={(sessionId) => {
+                if (navigate({ view: "chat" })) openSession(sessionId, true);
+              }}
             />
           ) : (
             <div className="bots-view">
@@ -7274,11 +7395,6 @@ export function App({
             chats={runningRows}
             {...(nativeAssetsApi ? { nativeApi: nativeAssetsApi } : {})}
             {...(inventoryApi ? { inventoryApi } : {})}
-            {...(profileApi ? { profileApi, onManageProfiles: openProfiles } : {})}
-            {...(profileLaunchApi ? { launchApi: profileLaunchApi } : {})}
-            {...(shellSnapshot.workspaces && !shellSnapshot.workspaces.chat_only
-              ? { workspaceId: shellSnapshot.workspaces.active_id }
-              : {})}
             nativeVisit={skillsVisit}
             native={
               <>
@@ -7307,11 +7423,6 @@ export function App({
                   onManageNative: openSkills,
                 }
               : {})}
-            onPrepared={(sessionId, preparedIdentity) => {
-              // Keep identity ahead of selection; an admitted handoff opens no turn.
-              handleProfileSession(sessionId, preparedIdentity);
-              if (navigate({ view: "chat" })) openSession(sessionId);
-            }}
           />
         </>
       );
@@ -7734,7 +7845,9 @@ export function App({
       rails={
         !recovery
           ? {
-              ...(layout.leftDocked ? {} : { left: railToggle("left") }),
+              ...(layout.leftDocked
+                ? {}
+                : { left: { ...railToggle("left"), attention: liveNowAttention(liveNowRows) } }),
               ...((view !== "chat" && view !== "code") || layout.rightDocked
                 ? {}
                 : { right: { ...railToggle("right"), attention: needs.count } }),
@@ -8180,23 +8293,25 @@ export function App({
       {...(!recovery
         ? {
             currentView: view,
+            // The icon row's order: where work is read and steered first, then what is set up
+            // once. Bots, Bot threads and Terminals come last and wrap to a second row at the
+            // rail's width; without Bots, Agents takes their place.
             destinations: [
               "chat",
+              ...(botsInRail ? ["kanban" as const] : []),
+              ...(vaultApi ? ["vault" as const] : []),
               ...(decisionApi ? ["decision" as const] : []),
-              ...(botsInRail ? ["bot_threads" as const, "kanban" as const, "bots" as const] : []),
+              ...(routinesApi ? ["routines" as const] : []),
               ...(capabilitiesAvailable ? ["capabilities" as const] : []),
               ...(messagingApi ? ["messaging" as const] : []),
-              ...(vaultApi ? ["vault" as const] : []),
               ...(profileApi && !botsInRail ? ["agents" as const] : []),
-
-              ...(routinesApi ? ["routines" as const] : []),
+              ...(botsInRail ? ["bots" as const, "bot_threads" as const] : []),
               ...(terminals &&
               terminalStreams &&
               terminalsSnapshot.ready &&
               terminalsSnapshot.supported
                 ? ["terminals" as const]
                 : []),
-              "glance",
             ] satisfies RailDestination[],
             ...(botsInRail && !botsAvailable
               ? { waiting: ["bots" as const, "kanban" as const, "bot_threads" as const] }
@@ -8219,7 +8334,7 @@ export function App({
             },
             routinesAttention: attentionCount(routinesSnapshot.items, appSnapshot.sessions),
             terminalsAttention,
-            glanceAttention: glanceAttention(glance),
+            live: <LiveNow rows={liveNowRows} nowMs={now} />,
             workspace: {
               label: shellSnapshot.capabilities?.workspace.active?.name ?? "Workspace",
               ...(shellSnapshot.capabilities?.workspace.active
@@ -8278,8 +8393,8 @@ export function App({
         </div>
       ) : null}
       <SessionList
-        groups={groups}
-        other={other}
+        groups={listGrouped.groups}
+        other={listGrouped.other}
         listing={listingNote(restSnapshot)}
         selectedId={selectedId}
         liveIds={heldIds}
@@ -8310,8 +8425,7 @@ export function App({
                   metadata.sessions.some((row) => row.session_id === sessionId && row.pinned),
                 unreadOf: (sessionId: string) =>
                   metadata.sessions.some((row) => row.session_id === sessionId && row.unread),
-                colorOf: (sessionId: string) =>
-                  metadata.sessions.find((row) => row.session_id === sessionId)?.color ?? null,
+                colorOf,
                 pending: metadataPending,
                 onUnread: (sessionId: string) => {
                   if (explicitVisit.current?.id === sessionId) explicitVisit.current = null;
@@ -9319,6 +9433,14 @@ export function App({
                     running={runningComposer}
                   />
                 ),
+                // What Settings › Providers drew before the dialog took over the setup panel.
+                mcpStart: {
+                  path:
+                    shellSnapshot.workspaces?.workspaces.find(
+                      (w) => w.workspace_id === activeWorkspaceId,
+                    )?.root ?? null,
+                  chatOnly: shellSnapshot.capabilities?.workspace.chat_only === true,
+                },
               }
             : {})}
         />

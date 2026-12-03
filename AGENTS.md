@@ -222,6 +222,8 @@ route or control only once it is implemented and tested. The read and wire contr
    provider-home read is open-read-close, and a text read names its `encoding=`.
    An MCP server switch the user flips asks claude.exe (`mcp_toggle`) to save that server's
    on/off for the chat's folder in its own `~/.claude.json`; the app itself writes nothing there.
+   A Bot's MCP switch in Bot settings saves only the app's own setting `bots.mcp_off`; nothing in
+   Claude Code's files changes.
 2. **Every process starts in `winproc`** (`spawn`, `run`, `git`, `open_external`, `start_pty`). ruff
    TID251 bans `subprocess`, `asyncio.create_subprocess_*`, `os.system`, `os.popen` and
    `os.startfile` everywhere else in VIKI runtime code. `start_pty` starts a terminal's shell in a
@@ -233,7 +235,10 @@ route or control only once it is implemented and tested. The read and wire contr
 4. **claude argv** only from `drivers/claude/control.build_argv`. Never add a flag. The first
    exception: a single `--mcp-config=<absolute path>` element, in equals form,
    naming a file the app generated under `<data>/mcp/`, passed only (a) when a profile session's
-   pinned revision lists app MCP servers and its workspace policy is `ordinary`, or (b) by
+   pinned revision lists app MCP servers and either its workspace policy is `ordinary` or it is a
+   Bot-bound session (that Bot's main chat, a task thread, a Bot-thread turn or a routine run of
+   that Bot) in an `ordinary`, `existing_readonly` or `protected` vault, where its write fence and
+   MCP gate run (hard rule 5), or (b) by
    `scripts/capture.py`'s compatibility scenarios on the requester's recorded go. The second:
    `control.login_argv`, `<cli> auth login --claudeai`, started only by `POST
    /api/v2/provider/login` on the user's Sign in click, in a console window of its own
@@ -318,8 +323,10 @@ route or control only once it is implemented and tested. The read and wire contr
    (`messaging/bot_recall.py`, ADR-087), resolved before every spawn, resume included
    (`ProfileLaunchService.bot_system_prompt`, ADR-084, ADR-085). No other session gets a system
    prompt, and no argv element or file carries one. The SDK's own `initialize` names hook
-   callbacks only for a Bot-bound session: the `PreToolUse` matchers of its write fence
-   (`messaging/bot_fence.py`, ADR-089), built from `ClaudeAgentOptions.hooks`. A fence callback
+   callbacks only for a Bot-bound session: the `PreToolUse` matchers of its write fence and MCP gate
+   (`messaging/bot_fence.py`, ADR-089, ADR-094). The MCP gate refuses a call to a server the owner
+   turned off for that Bot in Bot settings (`bots.mcp_off`), read at each call. Both are built from
+   `ClaudeAgentOptions.hooks`. A fence callback
    answers only nothing or `permissionDecision: "deny"`, never `allow` or `ask`, so every other
    call still reaches the permission card; an internal error denies.
 6. **Permissions.** Cards offer only Allow once and Deny. The only permission
@@ -393,11 +400,13 @@ route or control only once it is implemented and tested. The read and wire contr
   `scripts/compiled_smoke_app.py` on Windows for its test stand-ins (ADR-054); it is never a
   runtime import. `electron-builder` 26.17.0, pinned exactly in `desktop/package.json` as a
   build-only devDependency, run only by `desktop/build/dist.mjs` to build the installers
-  (ADR-055); that file's `overrides` give it minimatch 11.0.8 and tar 8.0.2, each the first
-  release with no advisory open against it on 2026-12-03 (the advisories cover minimatch 7 to
-  11.0.7 and tar below 8.0.2). The tar override also reaches node-gyp, whose header download
-  needs tar 7's stream form, so it holds only while `npmRebuild` stays false
-  (`desktop/test/policy.test.mjs`). `electron-updater` 6.8.10, pinned exactly in
+  (ADR-055); that file's `overrides` give it cross-spawn 7.1.1, minimatch 11.0.8 and tar 8.0.2,
+  releases with no advisory open against them on 2026-12-03 (the advisories cover cross-spawn 7
+  below 7.1.0, minimatch 7 to 11.0.7 and tar below 8.0.2). The tar override also reaches
+  node-gyp, whose header download needs tar 7's stream form, and on Windows cross-spawn 7.1.1
+  runs a batch file it finds in PATH with the working folder in `%~dp0` (fixed in 7.1.2),
+  which breaks `npm.cmd` and `node-gyp.cmd`; both overrides hold only while `npmRebuild`
+  stays false (`desktop/test/policy.test.mjs`). `electron-updater` 6.8.10, pinned exactly in
   `desktop/package.json`, imported only by `desktop/updates.mjs`, which checks for a newer
   release with `autoDownload` off and never downloads or installs one; `build.publish` names
   the public GitHub release. `@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0 and

@@ -17,6 +17,7 @@ import time
 import unicodedata
 import uuid
 from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from viki_agent.domain import SETTINGS_VERSION as SETTINGS_VERSION
@@ -61,8 +62,11 @@ _NONEMPTY_STRING_KEYS = frozenset(
 # Stored as a canonical lower-case UUID (an avatar id) or null; checked in `_validate_change`.
 _UUID_KEYS = frozenset({"identity.user_avatar_id", "identity.assistant_avatar_id"})
 # Opaque strings only the frontend parses: kept exactly as sent (no NFC normalisation) so the
-# ids and refs inside them round-trip byte-for-byte; checked in `_validate_change`.
-_KEEP_AS_SENT = frozenset({"voice.read_aloud_voices", "layout.panes", "chat.claude_accounts"})
+# ids and refs inside them round-trip byte-for-byte; checked in `_validate_change`. The MCP
+# server names in `bots.mcp_off` are matched against Claude Code's own spelling, NFD included.
+_KEEP_AS_SENT = frozenset(
+    {"voice.read_aloud_voices", "layout.panes", "chat.claude_accounts", "bots.mcp_off"}
+)
 _CHAT_FIELDS = {
     "chat.default_mode": "mode",
     "chat.default_effort": "effort",
@@ -428,6 +432,9 @@ KEYS: Mapping[str, SettingSpec] = {
     "bots.hues": _spec("bots.hues", "string", None, "{}", "now", True, max_len=4096),
     # Profile id -> Bot emblem; personal, machine-local ids.
     "bots.icons": _spec("bots.icons", "string", None, "{}", "now", True, max_len=4096),
+    # Bot id -> {"all": group switch, "off": MCP server names}; read at every tool call by
+    # the Bot fence. Outside agent_api.CHANGE_SETTINGS, so a chat cannot switch its own back on.
+    "bots.mcp_off": _spec("bots.mcp_off", "string", None, "{}", "now", True, max_len=16384),
     # Bot learning runs VIKI starts on its own (bot_reflect.AutoLearning): off until turned on.
     "bots.auto_reflect": _spec("bots.auto_reflect", "bool", None, False, "now", False),
     "bots.auto_dream": _spec("bots.auto_dream", "bool", None, False, "now", False),
@@ -560,6 +567,67 @@ def _bot_hues(text: str) -> str:
     if len(canonical) > KEYS["bots.hues"].max_len:
         raise _FieldError("too_long")
     return canonical
+
+
+def _bot_mcp_off_map(text: str) -> dict[str, tuple[bool, list[str]]]:
+    """The Bot id -> (all, sorted unique names) map of `text`, or `_FieldError`."""
+    try:
+        parsed = json.loads(
+            text, parse_constant=_refuse_constant, object_pairs_hook=_no_repeated_key
+        )
+    except ValueError, RecursionError:
+        raise _FieldError("not_allowed") from None
+    if not isinstance(parsed, dict) or len(parsed) > 64:
+        raise _FieldError("not_allowed")
+    result: dict[str, tuple[bool, list[str]]] = {}
+    for bot_id, entry in parsed.items():
+        try:
+            canonical = str(uuid.UUID(bot_id)) == bot_id
+        except ValueError:
+            canonical = False
+        if (
+            not canonical
+            or not isinstance(entry, dict)
+            or set(entry) != {"all", "off"}
+            or not isinstance(entry["all"], bool)
+            or not isinstance(entry["off"], list)
+            or len(entry["off"]) > 64
+        ):
+            raise _FieldError("not_allowed")
+        for name in entry["off"]:
+            if (
+                not isinstance(name, str)
+                or not 1 <= len(name) <= 256
+                or any(unicodedata.category(ch) == "Cc" for ch in name)
+            ):
+                raise _FieldError("not_allowed")
+        result[bot_id] = (entry["all"], sorted(set(entry["off"])))
+    return result
+
+
+def _bot_mcp_off(text: str) -> str:
+    """The canonical JSON of a Bot id -> MCP-off map, or `_FieldError`."""
+    canonical = json.dumps(
+        {
+            bot_id: {"all": off_all, "off": names}
+            for bot_id, (off_all, names) in _bot_mcp_off_map(text).items()
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    if len(canonical) > KEYS["bots.mcp_off"].max_len:
+        raise _FieldError("too_long")
+    return canonical
+
+
+@dataclass(frozen=True)
+class McpOff:
+    """What one Bot has switched off: every server from the owner's Claude Code (`all`) and
+    the named servers."""
+
+    all: bool
+    names: frozenset[str]
 
 
 def _bot_icons(text: str) -> str:
@@ -908,6 +976,8 @@ def _validate_change(key: str, value: object) -> object | None:
             return _voice_map(normalized)
         if key == "bots.hues":
             return _bot_hues(normalized)
+        if key == "bots.mcp_off":
+            return _bot_mcp_off(normalized)
         if key == "bots.icons":
             return _bot_icons(normalized)
         if key == "voice.pack_voices":
@@ -1101,6 +1171,28 @@ class SettingsService:
             return None
         stored = _override(values, "code.work_home")
         return stored if isinstance(stored, str) else ""
+
+    def bot_mcp_off(self, bot_id: str) -> McpOff:
+        """What `bot_id` has switched off in `bots.mcp_off`; nothing when the key is unset or the
+        Bot has no entry. Unlike the other readers it raises `SettingsError` when the store
+        fails, the document is read-only or the stored value is unusable, because the fence
+        that calls it must deny rather than guess."""
+        with self._access():
+            row = self._store.get_settings()
+        values, read_only, _reason = _parse_row(row)
+        if read_only or values is None:
+            raise SettingsError("invalid_settings")
+        if "bots.mcp_off" not in values:
+            return McpOff(all=False, names=frozenset())
+        raw = values["bots.mcp_off"]
+        try:
+            parsed = _bot_mcp_off_map(raw) if isinstance(raw, str) else None
+        except _FieldError:
+            parsed = None
+        if parsed is None:
+            raise SettingsError("invalid_settings")
+        off_all, names = parsed.get(bot_id, (False, []))
+        return McpOff(all=off_all, names=frozenset(names))
 
     def claude_account_picks(self) -> dict[str, str]:
         """The stored `chat.claude_account_picks` map, read live at each new chat's spawn; {}

@@ -275,7 +275,7 @@ export function runLine(row: RunRow): string {
 }
 
 /** `runLine`'s words for pending permission requests: the first one's tool and summary, plus
- * how many more are waiting. At a glance (glance.ts) words a chat's own waiting card the same way.
+ * how many more are waiting. Live now (liveNow.ts) words a chat's own waiting card the same way.
  * "" for none. */
 export function approvalLine(requests: readonly PermissionRequestedData[]): string {
   const first = requests.at(0);
@@ -286,7 +286,7 @@ export function approvalLine(requests: readonly PermissionRequestedData[]): stri
 }
 
 /** `runLine`'s words for one tool row: its head and rest, trailing " …" while it is not done.
- * At a glance (glance.ts) words a chat's own newest tool the same way. */
+ * Live now (liveNow.ts) words a chat's own newest tool the same way. */
 export function toolLine(tool: ToolRowView): string {
   const text = tool.row.rest ? `${tool.row.head} ${tool.row.rest}` : tool.row.head;
   return tool.done ? text : `${text} …`;

@@ -105,23 +105,6 @@ it("requires explicit plugin source, not dynamic scope or a plugin-looking name"
   expect(within(detail).getByText("disabled")).toBeTruthy();
 });
 
-it("distinguishes unobserved connections from an observed empty list", async () => {
-  const get = vi
-    .fn()
-    .mockResolvedValueOnce(
-      inventory({ mcp_servers: null, reasons: { mcp_servers: "not_observed" }, observed_at: null }),
-    )
-    .mockResolvedValueOnce(inventory());
-  render(<InventoryCapabilities api={{ get }} chats={chats} category="connectors" />);
-  selectChat();
-  expect(await screen.findByText("No turn has ended yet.")).toBeTruthy();
-  expect(screen.getByText(/Connection count unavailable/)).toBeTruthy();
-  expect(screen.queryByText("No connections reported in this session.")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Refresh inventory" }));
-  expect(await screen.findByText("No connections reported in this session.")).toBeTruthy();
-  expect(screen.getByText(/0 of 0 reported connections/)).toBeTruthy();
-});
-
 it("retains unknown tool-part reasons alongside the known list", async () => {
   const get = vi.fn(() =>
     Promise.resolve(
@@ -137,41 +120,6 @@ it("retains unknown tool-part reasons alongside the known list", async () => {
   expect(await screen.findByRole("button", { name: /Read/ })).toBeTruthy();
   expect(screen.getByText("MCP tools: The reply had an unexpected shape.")).toBeTruthy();
   expect(screen.getByText(/Partial observation/)).toBeTruthy();
-});
-
-it("shows a connection's exact strings as text and preserves omitted tools", async () => {
-  const get = vi.fn(() =>
-    Promise.resolve(
-      inventory({
-        mcp_servers: [
-          server({
-            name: "<img src=x onerror=bad>",
-            source: "<project>",
-            scope: null,
-            tools_omitted: true,
-            server_name: "Example",
-            server_version: "1.2",
-            egress: "remote",
-            tools: ["hidden-tool"],
-          }),
-        ],
-      }),
-    ),
-  );
-  const { container } = render(
-    <InventoryCapabilities api={{ get }} chats={chats} category="connectors" />,
-  );
-  selectChat();
-  fireEvent.click(await screen.findByRole("button", { name: /<img src=x onerror=bad>/ }));
-  const detail = screen.getByRole("article", { name: "<img src=x onerror=bad>" });
-  expect(within(detail).getByText("<project>")).toBeTruthy();
-  expect(within(detail).getByText("Not reported")).toBeTruthy();
-  expect(within(detail).getByText("Tools omitted by provider")).toBeTruthy();
-  expect(within(detail).getByText("Example")).toBeTruthy();
-  expect(within(detail).getByText("1.2")).toBeTruthy();
-  expect(within(detail).getByText("remote")).toBeTruthy();
-  expect(screen.queryByText("hidden-tool")).toBeNull();
-  expect(container.querySelector("img")).toBeNull();
 });
 
 it("aborts old selections and rejects late responses even if the API ignores abort", async () => {
@@ -192,46 +140,6 @@ it("aborts old selections and rejects late responses even if the API ignores abo
   });
   expect(screen.queryByRole("button", { name: /AlphaTool/ })).toBeNull();
   expect(screen.getByRole("button", { name: /BetaTool/ })).toBeTruthy();
-});
-
-it("does not reuse a row selection across chats or refreshes with different source rows", async () => {
-  const get = vi
-    .fn<InventoryApi["get"]>()
-    .mockResolvedValueOnce(
-      inventory({
-        mcp_servers: [
-          server({ name: "AlphaFirst" }),
-          server({ name: "AlphaSecond", source: "plugin" }),
-        ],
-      }),
-    )
-    .mockResolvedValueOnce(
-      inventory({
-        mcp_servers: [
-          server({ name: "BetaFirst", source: "project" }),
-          server({ name: "BetaSecond", source: "user" }),
-        ],
-      }),
-    )
-    .mockResolvedValueOnce(
-      inventory({
-        mcp_servers: [
-          server({ name: "NewFirst", source: "local" }),
-          server({ name: "NewSecond", source: "plugin" }),
-        ],
-      }),
-    );
-  render(<InventoryCapabilities api={{ get }} chats={chats} category="connectors" />);
-  selectChat();
-  fireEvent.click(await screen.findByRole("button", { name: /AlphaSecond/ }));
-  expect(screen.getByRole("article", { name: "AlphaSecond" })).toBeTruthy();
-  selectChat("beta");
-  await screen.findByRole("button", { name: /BetaFirst/ });
-  expect(screen.getByRole("article", { name: "BetaFirst" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /BetaSecond/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Refresh inventory" }));
-  await screen.findByRole("button", { name: /NewFirst/ });
-  expect(screen.getByRole("article", { name: "NewFirst" })).toBeTruthy();
 });
 
 it("clears selected-chat evidence on removal and aborts its request", async () => {

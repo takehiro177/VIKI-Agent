@@ -17,11 +17,13 @@ from tests.profiles.test_profile_launch import ident, native_started
 from tests.profiles.test_profile_launch import setup as setup
 from tests.profiles.test_profile_launch_api import HANG_GUARD_S
 from tests.test_server import EchoDriver
+from viki_agent.app.settings import McpOff
 from viki_agent.automation.routines import RoutineService
 from viki_agent.code.session_roots import SessionRoots
 from viki_agent.drivers.base import StartError, StartFacts
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.events import Event, SessionStarted
+from viki_agent.messaging.bot_fence import FenceResolver, FenceRoots, WriteFence
 from viki_agent.messaging.bot_memory import instruction_excludes
 from viki_agent.messaging.bot_memory_rule import bot_system_prompt
 from viki_agent.messaging.bots import BotService
@@ -32,7 +34,16 @@ from viki_agent.turn_input import TurnInput
 
 
 class Startup:
-    def __init__(self, rig: Any, *, barrier: str = "", resume: bool = False) -> None:
+    def __init__(
+        self,
+        rig: Any,
+        *,
+        barrier: str = "",
+        resume: bool = False,
+        mcp: str | None = None,
+        fence: FenceResolver | None = None,
+        bot_bound: bool = True,
+    ) -> None:
         self.service, self.state, self.vault, pid, self.wid = rig
         self.owner, self.sid = bot(self.service, pid, self.wid), ident()
         assert self.service.prepare(pid, ident(), self.sid, 1, self.wid, self.owner)["launchable"]
@@ -59,11 +70,16 @@ class Startup:
                 raise StartError("bad_request", error.code) from None
 
         async def memory(session_id: str) -> str | None:
+            if not bot_bound:
+                return None  # stands in for a plain profile session: no Bot binding
             try:
                 return await asyncio.to_thread(self.service.bot_memory_settings_path, session_id)
             except ProfileError as error:
                 self.refusals.append(error.code)
                 raise StartError("bad_request", error.code) from None
+
+        async def mcp_config(_session_id: str) -> str | None:
+            return mcp
 
         async def prompt(session_id: str) -> str | None:
             return await asyncio.to_thread(self.service.bot_system_prompt, session_id)
@@ -94,8 +110,9 @@ class Startup:
                 startup.sent.append(text)
 
         def factory(launch: Launch, _prefs: Prefs, emit: Callable[[Event], None]) -> EchoDriver:
-            assert launch.bot_memory_settings is not None
-            assert json.loads(Path(launch.bot_memory_settings).read_text(encoding="ascii")) == {
+            settings = launch.bot_memory_settings
+            assert (settings is not None) == bot_bound
+            assert settings is None or json.loads(Path(settings).read_text(encoding="ascii")) == {
                 "autoMemoryDirectory": str(self.vault / "bot-memory" / self.owner),
                 "autoMemoryEnabled": False,
                 "claudeMdExcludes": instruction_excludes(self.vault),
@@ -118,7 +135,19 @@ class Startup:
             bot_memory_resolver=memory,
             bot_prompt_resolver=prompt,
             root_resolver=root,
+            mcp_resolver=None if mcp is None else mcp_config,
+            bot_fence_resolver=fence,
         )
+        self.envelopes: list[dict[str, Any]] = []
+        self.actor._observer = lambda _actor, envelope: self.envelopes.append(dict(envelope))
+
+    @property
+    def errors(self) -> list[str]:
+        return [
+            str(envelope.get("data", {}).get("message"))
+            for envelope in self.envelopes
+            if envelope.get("type") == "error"
+        ]
 
     async def wait_at(self, name: str) -> None:
         if self.barrier == name:
@@ -208,6 +237,59 @@ async def test_every_start_carries_the_bot_instructions_as_system_prompt(
             bot_system_prompt(document()["instructions"])
         ]
         assert startup.sent == ["Synthetic Bot startup prompt"]
+    finally:
+        await startup.actor.close()
+
+
+def _fenced(owned: Startup) -> FenceResolver:
+    async def resolve(_session_id: str) -> WriteFence | None:
+        return WriteFence(
+            FenceRoots(owned.vault, owned.vault, owned.vault / "data"),
+            tainted=lambda: False,
+            mark=lambda _source: None,
+            mcp_off=lambda: McpOff(all=False, names=frozenset()),
+            own=frozenset({"viki_echo"}),
+        )
+
+    return resolve
+
+
+async def _no_fence(_session_id: str) -> WriteFence | None:
+    return None
+
+
+@pytest.mark.parametrize("fence", [None, _no_fence], ids=["unbound", "resolves-none"])
+async def test_a_bot_session_with_app_mcp_and_no_fence_never_spawns(
+    rig: Any, fence: FenceResolver | None
+) -> None:
+    startup = Startup(rig, mcp=str(Path.cwd() / "mcp" / "x.json"), fence=fence)
+    try:
+        assert (await startup.send()).status == "not_dispatched"
+        assert not startup.drivers and not startup.sent
+        assert any("without its write fence" in message for message in startup.errors)
+    finally:
+        await startup.actor.close()
+
+
+async def test_a_bot_session_with_app_mcp_and_its_fence_spawns_with_the_hooks(rig: Any) -> None:
+    startup = Startup(rig, mcp=str(Path.cwd() / "mcp" / "x.json"))
+    startup.actor._bot_fence_resolver = _fenced(startup)
+    try:
+        assert (await startup.send()).status == "unknown"
+        (launch,) = startup.launches
+        assert launch.mcp_config and launch.hooks is not None
+    finally:
+        await startup.actor.close()
+
+
+async def test_a_plain_profile_session_with_app_mcp_still_starts_without_a_fence(
+    rig: Any,
+) -> None:
+    startup = Startup(rig, mcp=str(Path.cwd() / "mcp" / "x.json"), bot_bound=False)
+    try:
+        assert (await startup.send()).status == "unknown"
+        (launch,) = startup.launches
+        assert launch.mcp_config and launch.hooks is None and launch.bot_memory_settings is None
     finally:
         await startup.actor.close()
 

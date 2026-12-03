@@ -73,7 +73,7 @@ from viki_agent.app.diagnostics_api import diagnostics_routes
 from viki_agent.app.exports import ExportService
 from viki_agent.app.imports import ImportService
 from viki_agent.app.provider_login import provider_login_routes
-from viki_agent.app.settings import SettingsError, SettingsService
+from viki_agent.app.settings import McpOff, SettingsError, SettingsService
 from viki_agent.app.settings_api import settings_routes
 from viki_agent.app.workspace_api import workspace_routes
 from viki_agent.automation.folder_changes import notes_changed
@@ -1203,7 +1203,11 @@ def create_app(
                     "connections_unavailable": "Check model connections in Providers.",
                     "connection_invalid": "Choose a valid model connection in Providers.",
                     "connection_bot_only": "Start this profile from its Bot.",
-                }.get(error.code, "Open the profile in Agents and continue from there.")
+                }.get(
+                    error.code,
+                    "Open the Bot's Bot settings, or Agents › Profiles for a profile chat, and "
+                    "continue from there.",
+                )
                 raise StartError(
                     "bad_request",
                     f"Profile launch refused ({error.code}). {way_on}",
@@ -1220,13 +1224,15 @@ def create_app(
                         "bad_request",
                         f"Profile launch refused ({error.code}). Claude Code did not confirm "
                         "this profile's settings when it started, so nothing was sent. Edit "
-                        "the profile in Agents, then start again.",
+                        "the Bot in its Bot settings, or the profile in Agents › Profiles, "
+                        "then start again.",
                     ) from None
                 if error.code == "capability_changed":
                     raise StartError(
                         "bad_request",
-                        "Profile launch refused (capability_changed). Open the profile in "
-                        "Agents and continue from there.",
+                        "Profile launch refused (capability_changed). Open the Bot's Bot "
+                        "settings, or Agents › Profiles for a profile chat, and continue from "
+                        "there.",
                     ) from None
                 raise StartError("internal", "The profile launch could not be recorded.") from None
             except ProtectionError:
@@ -1569,7 +1575,17 @@ def create_app(
                         "Send again. If it fails again, restart VIKI Agent; if it still fails, "
                         "check that the data folder's mcp folder is private to you."
                     ),
-                }.get(error.code, "Open the profile in Agents and continue from there.")
+                    # The pinned revision cannot bring back a server the user has since
+                    # removed or edited (ProfileLaunchService._require_unrevoked).
+                    "mcp_revoked": (
+                        "This chat started with an MCP server that was since removed or "
+                        "changed. Start a new chat."
+                    ),
+                }.get(
+                    error.code,
+                    "Open the Bot's Bot settings, or Agents › Profiles for a profile chat, and "
+                    "continue from there.",
+                )
                 raise StartError(
                     "bad_request",
                     f"Profile launch refused ({error.code}). {way_on}",
@@ -2882,14 +2898,26 @@ def create_app(
         the automatic runs the two `bots.auto_*` settings turn on."""
         nonlocal auto_learning
 
+        # Without a settings store the owner cannot have switched anything off; without profile
+        # launches no session has app servers of its own.
+        mcp_off: Callable[[str], McpOff] = (
+            settings.bot_mcp_off
+            if settings is not None
+            else lambda _bot_id: McpOff(all=False, names=frozenset())
+        )
+        launches = profile_launch
+        own: Callable[[str], frozenset[str]] = (
+            launches.app_server_names if launches is not None else lambda _sid: frozenset()
+        )
+
         async def resolve_fence(session_id: str) -> WriteFence | None:
             try:
-                return await asyncio.to_thread(learning.fence, session_id)
+                return await asyncio.to_thread(learning.fence, session_id, mcp_off=mcp_off, own=own)
             except LearningError:
                 raise StartError(
                     "bad_request", "This Bot's vault is unavailable. Open it and start again."
                 ) from None
-            except StateError, OSError:
+            except StateError, OSError, ProtectionError:
                 raise StartError("internal", "Bot memory settings are unavailable.") from None
 
         manager.bind_bot_fence(resolve_fence)

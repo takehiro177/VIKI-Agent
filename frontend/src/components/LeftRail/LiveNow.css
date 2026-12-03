@@ -1,0 +1,204 @@
+/* Live now rows. Classes are `live-now-*` only: the session list selects `.sess` and `.lbl`, and
+   this section must not match them. */
+.live-now {
+  display: grid;
+  gap: 2px;
+  padding-bottom: 8px;
+}
+
+/* The heading reads like the list's own group labels (`.lbl`), without matching that selector. */
+.live-now-head {
+  margin: 0;
+  padding: 2px 8px 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--t3);
+}
+
+.live-now-need {
+  color: var(--t0);
+}
+
+.live-now-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+
+/* The colour bar, placed like the list's colour label and drawn from the same --label-* tokens. */
+.live-now-color {
+  position: absolute;
+  left: 1px;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.live-now-row:hover {
+  background: var(--fill-pill);
+}
+
+/* The row on screen looks like the list's selected row: raised, outlined, with the accent bar. */
+.live-now-row[data-selected="true"] {
+  background: var(--g3);
+  border-color: var(--line);
+}
+
+.live-now-row[data-selected="true"]::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  background: var(--or);
+  border-radius: 1px;
+}
+
+.live-now-open {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+  padding: 5px 4px 5px 8px;
+  border: none;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--t1);
+  cursor: pointer;
+}
+
+.live-now-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.live-now-kind {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--t3);
+}
+
+.live-now-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t0);
+}
+
+.live-now-time {
+  flex: none;
+  width: 4.5ch;
+  text-align: right;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.live-now-sub {
+  display: flex;
+  min-width: 0;
+  padding-left: 21px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--t3);
+  white-space: nowrap;
+}
+
+/* A short caption keeps its words; past its share it is cut, and the line takes the rest. */
+.live-now-caption {
+  flex: 0 0 auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The gap is padding: spaces at the edges of a flex item's own text collapse. */
+.live-now-sep {
+  flex: none;
+  padding: 0 4px;
+}
+
+.live-now-line {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.live-now-more {
+  flex: none;
+  margin: 4px 4px 0 0;
+  padding: 0 4px;
+  background: none;
+  border: none;
+  color: var(--t2);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.live-now-more:hover,
+.live-now-more[aria-expanded="true"] {
+  color: var(--t0);
+}
+
+.live-now-open:focus-visible,
+.live-now-more:focus-visible {
+  outline: 2px solid var(--or-hi);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+/* The floating wrapper stays in viewport coordinates while the panel scales with the font. */
+[data-radix-popper-content-wrapper]:has(> .live-now-menu) {
+  zoom: calc(1 / var(--font-scale, 1));
+}
+
+.live-now-menu {
+  zoom: var(--font-scale, 1);
+  min-width: 160px;
+  padding: 4px 0;
+  box-sizing: border-box;
+  z-index: 100;
+}
+
+.live-now-menu .mi[data-highlighted] {
+  background: var(--fill-hi);
+  box-shadow: inset 2px 0 0 var(--or);
+  color: var(--t0);
+}
+
+.live-now-close {
+  color: var(--or-hi);
+}
+
+@media (forced-colors: active) {
+  .live-now-row[data-selected="true"] {
+    border: 1px solid Highlight;
+  }
+
+  .live-now-open:focus-visible,
+  .live-now-more:focus-visible {
+    outline-color: Highlight;
+  }
+
+  .live-now-menu .mi[data-highlighted] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

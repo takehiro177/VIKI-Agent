@@ -28,7 +28,15 @@ export const catalog = defineCatalog({
     "profiles.startSeat": "Start from a seat",
     "profiles.seatStarterNote":
       "Fills the name, purpose and instructions with that seat's job description, ready to edit. Seats work the cards in kanban/ of a vault made with Start with VIKI.",
-    "profiles.hint.mcpSaved": "These servers are saved with the profile.",
+    "profiles.hint.mcpRow": "Servers of its own are added and removed in Bot settings.",
+    "profiles.mcp.inherited": "Every server your Claude Code has.",
+    "profiles.mcp.own":
+      "{count} of its own. A Bot's chats start them in any vault, a profile chat only in an ordinary vault.",
+    "profiles.mcp.unreadable":
+      "Its stored server list is not one this app can read, so it blocks launch. Remove all clears it.",
+    "profiles.mcp.removeAll": "Remove all",
+    "profiles.mcp.removeAllTitle": "Remove all of its own servers?",
+    "profiles.mcp.removeAllBody": "Chats that already use them will stop and need a new chat.",
     "profiles.runtime.useClaudeCode": "Use Claude Code",
     "profiles.execution.context": "Context items",
     "profiles.execution.nativeAssets": "Native assets",
@@ -67,7 +75,6 @@ export const catalog = defineCatalog({
     "profiles.hint.effort": "Choose how much reasoning Claude Code uses.",
     "profiles.hint.permission": "Choose whether Claude Code plans before acting.",
     "profiles.hint.vaults": "Choose which registered vaults this profile may use.",
-    "profiles.hint.mcp": "Configure MCP servers for this profile.",
     "profiles.hint.instructions": "Give this profile its role and working guidance.",
     "profiles.field.permission": "Permission mode",
     "profiles.runtime.runsOn": "Runs on",
@@ -127,7 +134,7 @@ export const catalog = defineCatalog({
     "profiles.reason.protection": "The profile could not be unlocked.",
     "profiles.reason.mcp_revoked":
       "An MCP server permission changed. Review the profile and try again.",
-    "profiles.reason.mcp_config_unavailable": "The MCP configuration is unavailable.",
+    "profiles.reason.mcp_config_unavailable": "The MCP server list is unavailable.",
     "profiles.reason.settings_unavailable": "Claude Code settings are unavailable.",
     "profiles.reason.conflict": "The profile changed elsewhere. Reload it and try again.",
     "profiles.reason.command_conflict": "This profile action conflicts with a recent change.",

@@ -41,8 +41,7 @@ export type View =
   | "code"
   | "terminals"
   | "decision"
-  | "context"
-  | "glance";
+  | "context";
 export type SettingsPage =
   | "general"
   | "appearance"

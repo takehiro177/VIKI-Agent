@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from claude_agent_sdk import HookContext, HookInput
 
+from viki_agent.app.settings import McpOff, SettingsError
 from viki_agent.drivers.claude.control import Launch, build_argv
 from viki_agent.messaging import bot_fence
 from viki_agent.messaging.bot_fence import (
     MSG_BOT_MEMORY,
     MSG_FAILED,
+    MSG_MCP_ALL,
+    MSG_MCP_FAILED,
+    MSG_MCP_NAME_SERVER,
     MSG_RECORDS,
     MSG_SPELLING,
     MSG_TAINTED,
@@ -22,6 +27,8 @@ from viki_agent.messaging.bot_fence import (
     WriteFence,
     _windows_path_problem,
     fence_reason,
+    mcp_gate_reason,
+    msg_mcp_off,
 )
 from viki_agent.messaging.bot_taint import join_sources, taint_source
 
@@ -122,9 +129,12 @@ def test_taint_sources_and_their_stored_spelling() -> None:
         join_sources([])
 
 
-@pytest.mark.parametrize("tool", ["ListMcpResourcesTool", "ReadMcpResourceTool", "mcp__x__y"])
-def test_the_taint_matcher_regex_matches_every_mcp_tool_name(tool: str) -> None:
-    assert re.fullmatch(bot_fence.TAINT_MATCHER, tool) is not None
+def test_the_taint_matcher_regex_matches_the_web_tools_and_leaves_mcp_to_the_gate() -> None:
+    for tool in ("WebFetch", "WebSearch"):
+        assert re.fullmatch(bot_fence.TAINT_MATCHER, tool) is not None
+    for tool in ("ListMcpResourcesTool", "ReadMcpResourceTool", "mcp__x__y"):
+        assert re.fullmatch(bot_fence.TAINT_MATCHER, tool) is None
+        assert re.fullmatch(bot_fence.MCP_MATCHER, tool) is not None
 
 
 @pytest.mark.parametrize(
@@ -231,6 +241,17 @@ def _input(tool: str, tool_input: dict[str, Any]) -> HookInput:
 
 
 _CONTEXT = cast(HookContext, {"signal": None})
+NOTHING_OFF = McpOff(all=False, names=frozenset())
+
+
+def _fence(
+    roots: FenceRoots,
+    taint: _Taint,
+    *,
+    mcp_off: Callable[[], McpOff] = lambda: NOTHING_OFF,
+    own: frozenset[str] = frozenset(),
+) -> WriteFence:
+    return WriteFence(roots, tainted=taint.tainted, mark=taint.mark, mcp_off=mcp_off, own=own)
 
 
 def _decision(output: object) -> dict[str, Any]:
@@ -239,9 +260,14 @@ def _decision(output: object) -> dict[str, Any]:
 
 async def test_the_hooks_record_taint_first_then_fence_on_it(roots: FenceRoots) -> None:
     taint = _Taint()
-    fence = WriteFence(roots, tainted=taint.tainted, mark=taint.mark)
+    fence = _fence(roots, taint)
     hooks = fence.hooks()["PreToolUse"]
-    assert [m.matcher for m in hooks] == [bot_fence.TAINT_MATCHER, bot_fence.WRITE_MATCHER]
+    assert [m.matcher for m in hooks] == [
+        bot_fence.TAINT_MATCHER,
+        bot_fence.WRITE_MATCHER,
+        bot_fence.MCP_MATCHER,
+    ]
+    assert hooks[2].hooks == [fence.gate]
 
     skill = _write(roots.vault / ".claude" / "skills" / "x" / "SKILL.md")
     assert await fence.fence(_input("Write", skill), "t1", _CONTEXT) == {}
@@ -257,12 +283,14 @@ async def test_the_hooks_record_taint_first_then_fence_on_it(roots: FenceRoots) 
 
 async def test_observe_stores_a_source_only_the_first_time_it_is_seen(roots: FenceRoots) -> None:
     taint = _Taint()
-    fence = WriteFence(roots, tainted=taint.tainted, mark=taint.mark)
+    fence = _fence(roots, taint)
     assert await fence.observe(_input("WebFetch", {"url": "https://x"}), "t1", _CONTEXT) == {}
     assert await fence.observe(_input("WebFetch", {"url": "https://y"}), "t2", _CONTEXT) == {}
     assert taint.stored == ["web"]  # same source again: held, but not stored twice
-    assert await fence.observe(_input("mcp__x__y", {}), "t3", _CONTEXT) == {}
+    assert await fence.gate(_input("mcp__x__y", {}), "t3", _CONTEXT) == {}
     assert taint.stored == ["web", "mcp"]  # a different source still stores
+    assert await fence.gate(_input("mcp__x__z", {}), "t4", _CONTEXT) == {}
+    assert taint.stored == ["web", "mcp"]
 
 
 async def test_a_store_fault_keeps_the_taint_in_memory_and_refuses_writes(
@@ -270,10 +298,10 @@ async def test_a_store_fault_keeps_the_taint_in_memory_and_refuses_writes(
 ) -> None:
     taint = _Taint()
     taint.fail = True
-    fence = WriteFence(roots, tainted=taint.tainted, mark=taint.mark)
-    assert await fence.observe(_input("mcp__x__y", {}), "t1", _CONTEXT) == {}
+    fence = _fence(roots, taint)
+    assert await fence.gate(_input("mcp__x__y", {}), "t1", _CONTEXT) == {}
     assert fence.is_tainted()  # held in this process though the store refused it
-    fresh = WriteFence(roots, tainted=taint.tainted, mark=taint.mark)
+    fresh = _fence(roots, taint)
     note = _input("Write", _write(roots.vault / "notes" / "a.md"))
     denied = _decision(await fresh.fence(note, "t", _CONTEXT))
     assert denied["permissionDecisionReason"] == MSG_FAILED
@@ -282,7 +310,11 @@ async def test_a_store_fault_keeps_the_taint_in_memory_and_refuses_writes(
 def test_hooks_ride_only_a_bot_launch(tmp_path: Path) -> None:
     settings = tmp_path / "bot-memory-settings" / ("a" * 64 + ".json")
     hooks = WriteFence(
-        FenceRoots(tmp_path, tmp_path, tmp_path / "m"), tainted=lambda: False, mark=lambda _s: None
+        FenceRoots(tmp_path, tmp_path, tmp_path / "m"),
+        tainted=lambda: False,
+        mark=lambda _s: None,
+        mcp_off=lambda: NOTHING_OFF,
+        own=frozenset(),
     ).hooks()
     sid = "6c1a4f2e-0d6b-4c8b-9b1e-2f3a4b5c6d7e"
     argv = build_argv(
@@ -298,3 +330,334 @@ def test_hooks_ride_only_a_bot_launch(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="app hooks"):
         build_argv(["claude"], Launch(sid, hooks=hooks), mode="default", effort="low")
     assert "hooks" not in repr(Launch(sid, hooks=hooks))
+
+
+# --- the MCP gate
+
+CALENDAR = (
+    "claude.ai Example Calendar"  # paired with its tool name in tests/fixtures/claude/fork.jsonl
+)
+CALENDAR_TOOL = "mcp__claude_ai_Example_Calendar__list_events"
+ALL_OFF = McpOff(all=True, names=frozenset())
+
+
+def _off(*names: str, every: bool = False) -> McpOff:
+    return McpOff(all=every, names=frozenset(names))
+
+
+@pytest.mark.parametrize(
+    "tool", ["mcp__x__y", "mcp__a__b__c", "ListMcpResourcesTool", "ReadMcpResourceTool"]
+)
+def test_the_mcp_matcher_matches_every_mcp_tool_and_no_other(tool: str) -> None:
+    assert re.fullmatch(bot_fence.MCP_MATCHER, tool) is not None
+    assert re.fullmatch(bot_fence.MCP_MATCHER, "WebFetch") is None
+    assert re.fullmatch(bot_fence.MCP_MATCHER, "Write") is None
+
+
+def test_a_server_off_for_one_bot_is_refused_by_the_name_claude_code_gives_its_tools() -> None:
+    assert mcp_gate_reason(CALENDAR_TOOL, {}, _off(CALENDAR), frozenset()) == msg_mcp_off(CALENDAR)
+    assert mcp_gate_reason(CALENDAR_TOOL, {}, NOTHING_OFF, frozenset()) is None  # another Bot
+    assert "'claude.ai Example Calendar'" in msg_mcp_off(CALENDAR)
+
+
+def test_a_name_with_runs_of_punctuation_is_refused_in_both_spellings() -> None:
+    off = _off("Acme.. Docs")
+    for tool in ("mcp__Acme___Docs__search", "mcp__Acme_Docs__search"):
+        assert mcp_gate_reason(tool, {}, off, frozenset()) == msg_mcp_off("Acme.. Docs")
+    assert mcp_gate_reason("mcp__Acme_Docsx__search", {}, off, frozenset()) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "tool"),
+    [
+        ("notes\U0001f4ddv2", "mcp__notes__v2__search"),
+        ("a\U0001f600b", "mcp__a__b__search"),
+        ("\U0001f4c5 calendar", "mcp_____calendar__t"),
+    ],
+    ids=["memo-inside", "face-inside", "calendar-first"],
+)
+def test_a_character_outside_the_bmp_counts_as_two_underscores_as_the_cli_writes_it(
+    name: str, tool: str
+) -> None:
+    # Claude Code replaces per UTF-16 code unit, so an astral character is two underscores.
+    assert mcp_gate_reason(tool, {}, _off(name), frozenset()) == msg_mcp_off(name)
+    assert mcp_gate_reason(tool, {}, NOTHING_OFF, frozenset()) is None
+
+
+def test_reading_a_resource_of_an_off_server_with_an_astral_name_is_refused() -> None:
+    name = "notes\U0001f4ddv2"
+    read = {"server": name, "uri": "u"}
+    assert mcp_gate_reason("ReadMcpResourceTool", read, _off(name), frozenset()) == msg_mcp_off(
+        name
+    )
+
+
+def test_an_off_name_that_prefixes_another_server_leaves_that_server_alone() -> None:
+    off = _off("git")
+    assert mcp_gate_reason("mcp__github__x", {}, off, frozenset()) is None
+    assert mcp_gate_reason("mcp__git__x", {}, off, frozenset()) == msg_mcp_off("git")
+
+
+def test_the_group_switch_refuses_every_server_but_the_sessions_own() -> None:
+    own = frozenset({"viki_x"})
+    assert mcp_gate_reason("mcp__viki_x__search", {}, ALL_OFF, own) is None
+    # Not a prefix test: a Claude Code server named viki_y, or viki_xy, is not this session's.
+    assert mcp_gate_reason("mcp__viki_y__search", {}, ALL_OFF, own) == MSG_MCP_ALL
+    assert mcp_gate_reason("mcp__viki_xy__search", {}, ALL_OFF, own) == MSG_MCP_ALL
+    assert mcp_gate_reason(CALENDAR_TOOL, {}, ALL_OFF, own) == MSG_MCP_ALL
+    assert mcp_gate_reason(CALENDAR_TOOL, {}, _off(CALENDAR, every=True), own) == msg_mcp_off(
+        CALENDAR
+    )
+    # Never gated, even when the owner's list names it.
+    assert mcp_gate_reason("mcp__viki_x__search", {}, _off("viki_x", every=True), own) is None
+
+
+@pytest.mark.parametrize(
+    ("tool", "server"),
+    [("mcp__viki_x__y__t", "viki_x  y"), ("mcp__viki_x___y", "viki_x.")],
+    ids=["double-underscore-server", "trailing-underscore-server"],
+)
+def test_a_claude_code_server_confusable_with_an_own_server_is_not_taken_as_own(
+    tool: str, server: str
+) -> None:
+    own = frozenset({"viki_x"})
+    assert mcp_gate_reason(tool, {}, ALL_OFF, own) == MSG_MCP_ALL
+    assert mcp_gate_reason(tool, {}, _off(server), own) == msg_mcp_off(server)
+    assert mcp_gate_reason(tool, {}, NOTHING_OFF, own) is None
+    for off in (NOTHING_OFF, _off(server), ALL_OFF, _off("viki_x", every=True)):
+        assert mcp_gate_reason("mcp__viki_x__list", {}, off, own) is None
+
+
+def test_an_own_name_holding_a_double_underscore_is_refused_only_under_the_group_switch() -> None:
+    own = frozenset({"viki_a__b"})
+    assert mcp_gate_reason("mcp__viki_a__b__t", {}, ALL_OFF, own) == MSG_MCP_ALL
+    assert mcp_gate_reason("mcp__viki_a__b__t", {}, NOTHING_OFF, own) is None
+
+
+def test_reading_a_resource_follows_its_servers_switch() -> None:
+    read = "ReadMcpResourceTool"
+    off = _off(CALENDAR)
+    assert mcp_gate_reason(read, {"server": CALENDAR, "uri": "u"}, off, frozenset()) == (
+        msg_mcp_off(CALENDAR)
+    )
+    assert mcp_gate_reason(read, {"server": "notes", "uri": "u"}, off, frozenset()) is None
+    assert mcp_gate_reason(read, {"uri": "u"}, off, frozenset()) == MSG_MCP_NAME_SERVER
+    assert mcp_gate_reason(read, {"uri": "u"}, NOTHING_OFF, frozenset()) is None
+    assert mcp_gate_reason(read, {"server": "notes"}, ALL_OFF, frozenset()) == MSG_MCP_ALL
+    assert mcp_gate_reason(read, {"server": "viki_x"}, ALL_OFF, frozenset({"viki_x"})) is None
+
+
+@pytest.mark.parametrize(
+    ("tool_input", "off", "expected"),
+    [
+        ({}, NOTHING_OFF, None),
+        ({}, _off(CALENDAR), MSG_MCP_NAME_SERVER),
+        ({}, ALL_OFF, MSG_MCP_NAME_SERVER),
+        ({"server": ""}, _off(CALENDAR), MSG_MCP_NAME_SERVER),
+        ({"server": CALENDAR}, NOTHING_OFF, None),
+        ({"server": CALENDAR}, _off(CALENDAR), msg_mcp_off(CALENDAR)),
+        ({"server": "notes"}, _off(CALENDAR), None),
+        ({"server": "notes"}, ALL_OFF, MSG_MCP_ALL),
+        ({"server": "viki_x"}, ALL_OFF, None),
+    ],
+    ids=["none-off", "one-off", "all-off", "empty-server", "on", "off", "other", "group", "own"],
+)
+def test_listing_resources_must_name_its_server_while_anything_is_off(
+    tool_input: dict[str, Any], off: McpOff, expected: str | None
+) -> None:
+    own = frozenset({"viki_x"})
+    assert mcp_gate_reason("ListMcpResourcesTool", tool_input, off, own) == expected
+
+
+@pytest.mark.parametrize("tool_input", [None, "server", ["x"], {"server": 3}])
+def test_a_resource_call_the_gate_cannot_parse_is_refused_while_anything_is_off(
+    tool_input: object,
+) -> None:
+    for tool in ("ListMcpResourcesTool", "ReadMcpResourceTool"):
+        assert mcp_gate_reason(tool, tool_input, _off(CALENDAR), frozenset()) == MSG_MCP_FAILED
+        assert mcp_gate_reason(tool, tool_input, NOTHING_OFF, frozenset()) is None
+
+
+def test_a_server_tool_is_judged_by_its_name_whatever_its_input() -> None:
+    assert mcp_gate_reason(CALENDAR_TOOL, None, _off(CALENDAR), frozenset()) == msg_mcp_off(
+        CALENDAR
+    )
+    assert mcp_gate_reason("mcp__notes__x", "text", _off(CALENDAR), frozenset()) is None
+
+
+@pytest.mark.parametrize("tool", ["mcp__", "mcp__x", "mcp__x__", "mcp____x"])
+def test_an_mcp_tool_name_the_gate_cannot_parse_is_refused_while_anything_is_off(
+    tool: str,
+) -> None:
+    assert mcp_gate_reason(tool, {}, _off(CALENDAR), frozenset()) == MSG_MCP_FAILED
+    assert mcp_gate_reason(tool, {}, NOTHING_OFF, frozenset()) is None
+
+
+@pytest.mark.parametrize("tool", [None, 3, "Read", "WebFetch", "Write"])
+def test_a_call_that_is_not_an_mcp_call_passes(tool: object) -> None:
+    assert mcp_gate_reason(tool, {"server": CALENDAR}, _off(CALENDAR, every=True), frozenset()) is (
+        None
+    )
+
+
+class _Reader:
+    """Answers the given outcomes in turn, the last one for every later read."""
+
+    def __init__(self, *outcomes: McpOff | Exception) -> None:
+        self.outcomes = list(outcomes)
+        self.reads = 0
+
+    def __call__(self) -> McpOff:
+        outcome = self.outcomes[min(self.reads, len(self.outcomes) - 1)]
+        self.reads += 1
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def _is_deny_or_nothing(output: object) -> bool:
+    if output == {}:
+        return True
+    decision = _decision(output)
+    return (
+        set(cast(dict[str, Any], output)) == {"hookSpecificOutput"}
+        and set(decision)
+        == {
+            "hookEventName",
+            "permissionDecision",
+            "permissionDecisionReason",
+        }
+        and decision["permissionDecision"] == "deny"
+    )
+
+
+async def test_the_gate_refuses_only_the_bot_that_turned_a_server_off(roots: FenceRoots) -> None:
+    bot_a = _fence(roots, _Taint(), mcp_off=lambda: _off(CALENDAR), own=frozenset({"viki_x"}))
+    bot_b = _fence(roots, _Taint(), mcp_off=lambda: NOTHING_OFF)
+    call = _input(CALENDAR_TOOL, {})
+    assert _decision(await bot_a.gate(call, "t", _CONTEXT)) == {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": msg_mcp_off(CALENDAR),
+    }
+    assert await bot_b.gate(call, "t", _CONTEXT) == {}
+    assert await bot_a.gate(_input("mcp__viki_x__search", {}), "t", _CONTEXT) == {}
+
+
+async def test_the_gate_reads_the_switches_at_every_call(roots: FenceRoots) -> None:
+    reader = _Reader(NOTHING_OFF, _off(CALENDAR), NOTHING_OFF)
+    fence = _fence(roots, _Taint(), mcp_off=reader)
+    call = _input(CALENDAR_TOOL, {})
+    assert await fence.gate(call, "t1", _CONTEXT) == {}
+    assert _decision(await fence.gate(call, "t2", _CONTEXT))["permissionDecision"] == "deny"
+    assert await fence.gate(call, "t3", _CONTEXT) == {}
+    assert reader.reads == 3
+
+
+async def test_the_gate_answers_only_nothing_or_a_deny(roots: FenceRoots) -> None:
+    calls = [
+        _input(CALENDAR_TOOL, {}),
+        _input("mcp__notes__x", {}),
+        _input("mcp__viki_x__y", {}),
+        _input("ListMcpResourcesTool", {}),
+        _input("ReadMcpResourceTool", {"server": "notes"}),
+        _input("mcp__x", {}),
+    ]
+    for off in (NOTHING_OFF, _off(CALENDAR), ALL_OFF):
+        fence = _fence(roots, _Taint(), mcp_off=lambda off=off: off, own=frozenset({"viki_x"}))
+        for call in calls:
+            assert _is_deny_or_nothing(await fence.gate(call, "t", _CONTEXT))
+
+
+async def test_a_busy_store_gets_three_reads_before_the_gate_refuses(roots: FenceRoots) -> None:
+    busy = SettingsError("busy")
+    reader = _Reader(busy, busy, NOTHING_OFF)
+    fence = _fence(roots, _Taint(), mcp_off=reader)
+    assert await fence.gate(_input(CALENDAR_TOOL, {}), "t", _CONTEXT) == {}
+    assert reader.reads == 3
+
+    reader = _Reader(busy, busy, busy, NOTHING_OFF)
+    fence = _fence(roots, _Taint(), mcp_off=reader)
+    denied = _decision(await fence.gate(_input(CALENDAR_TOOL, {}), "t", _CONTEXT))
+    assert denied["permissionDecisionReason"] == MSG_MCP_FAILED
+    assert reader.reads == 3
+
+
+async def test_any_reader_exception_refuses_but_never_the_sessions_own_servers(
+    roots: FenceRoots,
+) -> None:
+    reader = _Reader(RuntimeError("corrupt"))
+    fence = _fence(roots, _Taint(), mcp_off=reader, own=frozenset({"viki_x"}))
+    denied = _decision(await fence.gate(_input("mcp__notes__x", {}), "t", _CONTEXT))
+    assert denied["permissionDecisionReason"] == MSG_MCP_FAILED
+    reads = reader.reads
+    assert await fence.gate(_input("mcp__viki_x__y", {}), "t", _CONTEXT) == {}
+    assert reader.reads == reads  # an own server's call does not even read
+
+
+async def test_a_call_the_gate_refuses_marks_nothing(roots: FenceRoots) -> None:
+    taint = _Taint()
+    fence = _fence(roots, taint, mcp_off=lambda: _off(CALENDAR))
+    assert _decision(await fence.gate(_input(CALENDAR_TOOL, {}), "t1", _CONTEXT))
+    assert _decision(await fence.gate(_input("ListMcpResourcesTool", {}), "t2", _CONTEXT))
+    assert taint.stored == [] and not fence.is_tainted()
+
+
+async def test_an_allowed_call_is_marked_before_the_gate_answers_after_one_read(
+    roots: FenceRoots,
+) -> None:
+    taint = _Taint()
+    reader = _Reader(_off(CALENDAR))
+    fence = _fence(roots, taint, mcp_off=reader)
+    # Stored by the time the gate's own await returns, so before Claude Code runs the call.
+    assert await fence.gate(_input("mcp__notes__x", {}), "t", _CONTEXT) == {}
+    assert taint.stored == ["mcp"] and reader.reads == 1
+
+
+async def test_an_own_call_is_marked_and_reads_nothing(roots: FenceRoots) -> None:
+    taint = _Taint()
+    reader = _Reader(RuntimeError("never read"))
+    fence = _fence(roots, taint, mcp_off=reader, own=frozenset({"viki_x"}))
+    assert await fence.gate(_input("mcp__viki_x__search", {}), "t", _CONTEXT) == {}
+    assert taint.stored == ["mcp"] and reader.reads == 0
+
+
+async def test_three_failed_reads_refuse_and_mark_nothing(roots: FenceRoots) -> None:
+    taint = _Taint()
+    busy = SettingsError("busy")
+    fence = _fence(roots, taint, mcp_off=_Reader(busy, busy, busy, NOTHING_OFF))
+    denied = _decision(await fence.gate(_input(CALENDAR_TOOL, {}), "t", _CONTEXT))
+    assert denied["permissionDecisionReason"] == MSG_MCP_FAILED
+    assert taint.stored == [] and not fence.is_tainted()
+
+
+async def test_two_failed_reads_then_a_value_let_the_call_through_and_mark_it(
+    roots: FenceRoots,
+) -> None:
+    taint = _Taint()
+    busy = SettingsError("busy")
+    fence = _fence(roots, taint, mcp_off=_Reader(busy, busy, NOTHING_OFF))
+    assert await fence.gate(_input(CALENDAR_TOOL, {}), "t", _CONTEXT) == {}
+    assert taint.stored == ["mcp"]
+
+
+async def test_web_calls_still_taint_through_observe(roots: FenceRoots) -> None:
+    taint = _Taint()
+    reader = _Reader(NOTHING_OFF)
+    fence = _fence(roots, taint, mcp_off=reader)
+    assert await fence.observe(_input("WebSearch", {"query": "q"}), "t1", _CONTEXT) == {}
+    assert taint.stored == ["web"] and reader.reads == 0
+    # MCP calls reach only the gate: the taint hook's matcher no longer names them.
+    hooks = fence.hooks()["PreToolUse"]
+    routed = [m.hooks for m in hooks if re.fullmatch(cast(str, m.matcher), CALENDAR_TOOL)]
+    assert routed == [[fence.gate]]
+
+
+async def test_a_tainted_session_still_has_its_mcp_calls_gated(roots: FenceRoots) -> None:
+    taint = _Taint()
+    taint.stored.append("web")  # tainted as stored, before this process
+    fence = _fence(roots, taint, mcp_off=lambda: _off(CALENDAR))
+    assert fence.is_tainted()
+    assert await fence.gate(_input("mcp__notes__x", {}), "t1", _CONTEXT) == {}
+    denied = _decision(await fence.gate(_input(CALENDAR_TOOL, {}), "t2", _CONTEXT))
+    assert denied["permissionDecisionReason"] == msg_mcp_off(CALENDAR)

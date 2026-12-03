@@ -13,9 +13,11 @@ from tests.conversations.test_session import HANG_GUARD_S, watch
 from tests.test_server import EchoDriver
 from tests.workspace_code.test_session_roots_spawn import _manager
 from viki_agent import events
+from viki_agent.app.settings import McpOff
 from viki_agent.drivers.base import StartError, StartFacts
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import DriverConfig
+from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
 from viki_agent.session import SessionActor, SessionManager
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
@@ -35,6 +37,10 @@ class Startup:
         self.settings = str(tmp_path / "bot-memory-settings" / ("a" * 64 + ".json"))
         self.copy_path = str(tmp_path / "project-worktrees" / COPY_ID)
         self.memory: str | None = self.settings
+        # A Bot session with app MCP servers never spawns without its write fence (session.py).
+        self.fenced = True
+        self.vault = tmp_path / "vault"
+        self.data = tmp_path / "data"
         self.root: Path | None = None
         self.open_gate: asyncio.Event | None = None
         self.opened = asyncio.Event()
@@ -61,7 +67,7 @@ class Startup:
             return Driver(launch, emit)
 
         self.manager = SessionManager(
-            config=DriverConfig(cli=("claude.exe",), vault=tmp_path / "vault", env={}),
+            config=DriverConfig(cli=("claude.exe",), vault=self.vault, env={}),
             state=self.state,
             claude_home=tmp_path / "synthetic-home",
             make_driver=factory,
@@ -70,6 +76,7 @@ class Startup:
         self.manager.bind_roots(self.roots)
         self.manager.bind_mcp(self.mcp)
         self.manager.bind_bot_memory(self.resolve_memory)
+        self.manager.bind_bot_fence(self.resolve_fence)
 
     async def roots(self, _session_id: str) -> Path | None:
         self.order.append("root")
@@ -91,6 +98,18 @@ class Startup:
     async def resolve_memory(self, _session_id: str) -> str | None:
         self.order.append("memory")
         return self.memory
+
+    async def resolve_fence(self, _session_id: str) -> WriteFence | None:
+        self.order.append("fence")
+        if not self.fenced:
+            return None
+        return WriteFence(
+            FenceRoots(cwd=self.vault, vault=self.vault, app_memory=self.data / "bot-memory"),
+            tainted=lambda: False,
+            mark=lambda _source: None,
+            mcp_off=lambda: McpOff(all=False, names=frozenset()),
+            own=frozenset(),
+        )
 
     def copy(self) -> events.CodeCopy:
         return events.CodeCopy(path=self.copy_path, folder="project", branch="bot/synthetic")
@@ -131,12 +150,13 @@ async def test_copy_is_last_and_full_named_wire_survives_start(
     seen = watch(actor)
     try:
         await actor.send("synthetic prompt")
-        assert startup.order[:12] == [
+        assert startup.order[:13] == [
             "prefs",
             "root",
             "guard",
             "mcp",
             "memory",
+            "fence",
             "admit",
             "copy",
             "prefs",
@@ -221,7 +241,7 @@ async def test_copy_refusal_reaches_subscriber_without_driver(
     await startup.manager.close_all()
 
 
-@pytest.mark.parametrize("checkpoint", ["guard", "mcp", "memory", "admission"])
+@pytest.mark.parametrize("checkpoint", ["guard", "mcp", "memory", "fence", "admission"])
 async def test_existing_preflight_refusal_does_not_create_copy(
     tmp_path: Path, checkpoint: str
 ) -> None:
@@ -245,6 +265,9 @@ async def test_existing_preflight_refusal_does_not_create_copy(
         startup.manager.bind_mcp(settings)
     elif checkpoint == "memory":
         startup.manager.bind_bot_memory(settings)
+    elif checkpoint == "fence":
+        # App MCP servers and no fence: refused before the copy, like every other preflight.
+        startup.fenced = False
     else:
         startup.manager.bind_max_live(lambda: 3)
         for i in range(3):

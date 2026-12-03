@@ -10,9 +10,9 @@ import {
   InventoryApiError,
   type InventoryReason,
   type McpServerRow,
-  type McpServerStatus,
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
+import { type BotMcpRowState, botMcpStateText } from "./botMcpRows";
 import "./AgentsView.css";
 import "./CapabilityContext.css";
 
@@ -36,12 +36,13 @@ const REASON_TEXT: Record<InventoryReason, string> = {
   unavailable: "This is unavailable.",
 };
 
-const STATUS_TEXT: Record<McpServerStatus, string> = {
-  connected: "Connected",
-  failed: "Failed",
-  "needs-auth": "Needs authorization",
-  pending: "Pending",
-  disabled: "Disabled",
+// "disabled" is a chat's MCP switch turned off for the vault: Bot settings words it "Off in this vault".
+const STATUS_STATE: Record<McpServerRow["status"], BotMcpRowState> = {
+  connected: "connected",
+  failed: "failed",
+  "needs-auth": "needs-auth",
+  pending: "pending",
+  disabled: "disabled",
 };
 
 const WAY_ON = "Run /mcp in a terminal, or claude mcp.";
@@ -63,7 +64,7 @@ function ToolsServerRow({ server }: { server: McpServerRow }): ReactElement {
       <p>{server.name}</p>
       <p>
         <span className="tools-status" data-status={server.status}>
-          {STATUS_TEXT[server.status]}
+          {botMcpStateText(STATUS_STATE[server.status])}
         </span>
         {scope ? ` · ${scope}` : ""}
         {server.egress ? ` · ${server.egress}` : ""}

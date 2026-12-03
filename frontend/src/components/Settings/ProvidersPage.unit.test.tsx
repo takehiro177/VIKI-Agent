@@ -1,9 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { CheckResult } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
-import { capabilitiesFixture, listingFixture, workspaceFixture } from "../../testShell";
+import { capabilitiesFixture } from "../../testShell";
 import { ProvidersPage } from "./ProvidersPage";
 
 afterEach(cleanup);
@@ -223,9 +223,9 @@ test("installation instructions appear when the provider cannot start, and spawn
   ).toBeTruthy();
   expect(screen.getByText(/does not run this for you/)).toBeTruthy();
   // The setup section's own buttons only copy text or open the guide link: the two check
-  // buttons, two Windows install commands' Copy buttons, the guide button and four MCP setup
-  // buttons, none of them the store's runCheck.
-  expect(container.querySelectorAll("button").length).toBe(9);
+  // buttons, two Windows install commands' Copy buttons, and the guide button, none of them
+  // the store's runCheck.
+  expect(container.querySelectorAll("button").length).toBe(5);
   expect(runCheck).not.toHaveBeenCalled();
   restorePlatform();
 });
@@ -257,7 +257,6 @@ test("can_start false for a non-provider reason (storage) shows no empty setup b
   expect(container.querySelector("#provider-setup-title")).toBeNull();
   const claudeCard = screen.getByRole("heading", { name: "Claude Code" }).closest(".settings-card");
   expect(claudeCard?.querySelector("pre")).toBeNull();
-  expect(screen.getByRole("region", { name: "Add an MCP server" })).toBeTruthy();
 });
 
 test("every button is btn plus go, alt or txt, or a settings-pill", () => {
@@ -278,7 +277,7 @@ test("each provider is a card with a title, a pill, a Check button and a facts g
   const { container } = render(
     <ProvidersPage store={fakeStore(vi.fn())} snapshot={snapshot} onOpenUrl={() => {}} />,
   );
-  expect(container.querySelectorAll(".settings-card").length).toBe(3);
+  expect(container.querySelectorAll(".settings-card").length).toBe(2);
 
   const claudeCard = screen.getByRole("heading", { name: "Claude Code" }).closest(".settings-card");
   expect(claudeCard?.querySelector(".settings-pill")?.getAttribute("data-tone")).toBe("ready");
@@ -423,41 +422,10 @@ test("the Installation row shows an em dash when the source is empty", () => {
   expect(screen.getByText("—")).toBeTruthy();
 });
 
-test("the MCP card shows the folder new chats start in", () => {
-  const write = vi.fn().mockResolvedValue(undefined);
-  const restoreClipboard = stubClipboard(write);
-  const workspace = workspaceFixture({ name: "My notes", root: "D:\\vaults\\notes" });
-  const snapshot = snapshotFixture({
-    capabilities: capabilitiesFixture({
-      workspace: {
-        chat_only: false,
-        active: {
-          id: workspace.workspace_id,
-          kind: "vault",
-          name: workspace.name,
-          policy: workspace.policy,
-          layout: "unknown",
-          source: workspace.source,
-          aliased: false,
-          root_available: true,
-        },
-      },
-    }),
-    workspaces: listingFixture([workspace]),
-    workspacesStatus: "ready",
-  });
-  render(<ProvidersPage store={fakeStore(vi.fn())} snapshot={snapshot} onOpenUrl={() => {}} />);
-  const region = screen.getByRole("region", { name: "Where to put .mcp.json" });
-  expect(within(region).getByText("D:\\vaults\\notes")).toBeTruthy();
-  fireEvent.click(within(region).getByRole("button", { name: "Copy folder path" }));
-  expect(write).toHaveBeenCalledWith("D:\\vaults\\notes");
-  restoreClipboard();
-});
-
-test("the MCP card says chat-only when no vault is active", () => {
+test("the page has no Add an MCP server panel; the chat's MCP dialog keeps it", () => {
   render(
     <ProvidersPage store={fakeStore(vi.fn())} snapshot={snapshotFixture()} onOpenUrl={() => {}} />,
   );
-  const region = screen.getByRole("region", { name: "Where to put .mcp.json" });
-  expect(within(region).getByText(/In chat-only mode/)).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Add an MCP server" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Where to put .mcp.json" })).toBeNull();
 });

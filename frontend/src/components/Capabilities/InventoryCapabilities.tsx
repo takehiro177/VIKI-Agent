@@ -13,7 +13,7 @@ import "./InventoryCapabilities.css";
 export interface InventoryCapabilitiesProps {
   api: InventoryApi;
   chats: readonly ToolsInventoryChat[];
-  category: "tools" | "connectors" | "plugins";
+  category: "tools" | "plugins";
 }
 
 type Row = {
@@ -124,7 +124,7 @@ export function InventoryCapabilities({
     return () => controllerRef.current?.abort();
   }, [sessionId, runLoad]);
 
-  const label = category === "tools" ? "Tools" : category === "plugins" ? "Plugins" : "Connectors";
+  const label = category === "tools" ? "Tools" : "Plugins";
   const rows = inventory ? reportedRows(inventory, category) : [];
   const query = search.category === category ? search.value : "";
   const filtered = rows.filter((row) =>
@@ -143,8 +143,7 @@ export function InventoryCapabilities({
         : (["mcp_servers"] as const)
       ).filter((part) => inventory[part] === null)
     : [];
-  const noun =
-    category === "tools" ? "tools" : category === "plugins" ? "plugin sources" : "connections";
+  const noun = category === "tools" ? "tools" : "plugin sources";
   const unreportedSources =
     inventory?.mcp_servers?.filter((server) => server.source === null).length ?? 0;
   const evidence = {
@@ -261,9 +260,7 @@ export function InventoryCapabilities({
             <p>
               {category === "plugins"
                 ? "No plugin sources reported in this session."
-                : category === "tools"
-                  ? "No tools reported in this session."
-                  : "No connections reported in this session."}
+                : "No tools reported in this session."}
             </p>
           ) : null}
           {rows.length > 0 && filtered.length === 0 ? <p>No matching {category}.</p> : null}

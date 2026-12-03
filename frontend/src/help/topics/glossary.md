@@ -54,14 +54,14 @@ An outcome you choose. Decision reads active project overview titles from
 and `status: active`. Chat and Bots can be used without a goal note.
 
 ### MCP server
-A tool server Claude Code can call during a chat. Turn one on or off from the chat bar's **MCP servers** dialog.
+A tool server Claude Code can call during a chat. Turn one on or off from the chat bar's **MCP servers** dialog, or for one Bot in **Bots → Bot settings**, then **MCP servers**.
 
 ### Permission mode
 Controls whether Claude Code asks before acting — Manual, Auto, Accept edits or Plan.
 Set the default under **Default mode** in **Settings** › **Chat**, or in a profile.
 
 ### Profile
-A saved set of launch settings — provider, model, tools and MCP servers — you can start a session from.
+A saved set of launch settings — provider, model, tools and instructions — you can start a session from.
 
 ### Proposal
 A suggested change to a note in a protected vault, or to a skill, shown as a

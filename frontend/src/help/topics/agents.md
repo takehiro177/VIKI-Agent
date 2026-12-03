@@ -64,8 +64,11 @@ Below it, **Recent Skill calls · loaded chat** shows up to three recent calls f
 From a reply, **Make this a skill** drafts a chat request, and **Propose this skill** sends its exact text to Approvals. A skill offer's reason shows as that item's **Why now** line in the launcher, not under the chat reply.
 A vault `SKILL.md` note is just a note — it installs nothing on its own.
 
+## MCP servers for a Bot
+In **Bots → Bot settings**, then **MCP servers**, switch the servers from your Claude Code on or off for that Bot, and add servers that only that Bot uses. A change counts from the Bot's next tool call. **Agents › Profiles** shows a profile's servers read-only.
+
 ## Capabilities
-Open **Capabilities** in the left rail to explore **Skills**, **Tools**, **Connectors** and **Plugins** for your next session.
+Open **Capabilities** in the left rail to explore **Skills**, **Subagents**, **Tools** and **Plugins** for your next session.
 It does not install plugins for you.
 
 ## Context and Decision

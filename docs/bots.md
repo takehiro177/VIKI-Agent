@@ -203,9 +203,9 @@ The Bot's icon changes with its state:
 - **A dashed ring:** while its state is unconfirmed.
 - **Dimmed:** while it is not started.
 
-A Bot's chats, task threads and Bot-thread turns also appear in **At a glance** in the left rail,
-listed under the Bot's name in the column that fits each one (see
-[At a glance](using-the-app.md#at-a-glance)).
+A Bot's chats, task threads and Bot-thread turns also appear in **Live now** at the top of the left
+list while they need you, work, fail or have just finished, each row naming the Bot (see
+[Live now](using-the-app.md#live-now)).
 
 ### Bots in the right panel
 
@@ -387,6 +387,102 @@ Claude Code cannot apply. Save the profile first, select an active workspace, an
 listed blockers before starting a chat. When a launch fails, the message names the problem and
 the next step, such as checking Claude Code setup, choosing an available workspace, refreshing
 Bots, or starting a new chat if its transcript is missing.
+
+### MCP servers for a Bot
+
+**Bots › a Bot › Bot settings › MCP servers** decides which MCP servers that Bot may use. It has two
+groups and one control to add a server (`BotMcpServers.tsx`). These choices are not part of **What
+it can use** and are not drafts: they are saved as you make them.
+
+**From your Claude Code** lists the servers the Bot's running main chat reports. The list is read
+when the section opens and when you select **Check again**. VIKI Agent does not read Claude Code's
+files. With no running chat, the group shows "Open this Bot's chat to see the servers from your
+Claude Code." and **Open chat**. The list is as of when that chat started: a server you add to
+Claude Code later shows in a new chat.
+
+**Only this Bot** lists the servers VIKI Agent starts for this Bot's chats. They are kept in the
+Bot's profile (`tools.mcp_configuration`), and Claude Code sees them as `viki_<name>`. A Bot can
+have at most 8 (`MAX_SERVERS` in `mcp_config.py`).
+
+#### The switches
+
+Each row under **From your Claude Code** has a switch. One group switch, **Use servers from your
+Claude Code**, turns every server in that group off for this Bot. A switch saves only the app's own
+setting `bots.mcp_off`, kept per Bot (`settings.py`); nothing in Claude Code's files changes. A
+server new to Claude Code is on for every Bot unless that Bot's group switch is off. A row under
+**Only this Bot** has no switch: remove the server to stop it.
+
+Off is enforced by the Bot's write fence, which also holds an MCP gate (`WriteFence`,
+`mcp_gate_reason`, `MCP_MATCHER` in `bot_fence.py`). Before each MCP tool call in any of the Bot's
+sessions (its main chat, task threads, Bot-thread turns and routine runs), the gate reads the
+setting and refuses a call to a server that is off. The Bot is told why. So a switch counts from the
+Bot's next tool call, with no restart.
+
+- **Group switch off:** every MCP call is refused except to the Bot's own servers.
+- **Listing resources:** listing MCP resources without naming a server is refused while anything is
+  off, and reading a resource from an off server is refused.
+- **If the gate cannot read the setting:** it refuses the call.
+- **Deny only:** the gate only refuses. It never allows what Claude Code's own permission rules
+  would not.
+- **Skills from a server:** the switch covers a server's tools and resources. A skill that a
+  server provides (Claude Code's MCP skills, a beta) can still load while the server is off, and
+  loading one does not mark the chat as having read outside content, as a tool or resource call
+  does. Reading the skill's other files goes through the resource tool, which the gate does check.
+  To block those skills, add a `Skill(mcp__<server>__*)` deny rule in Claude Code.
+- **Names:** Claude Code writes a server's name into its tool names with every character other
+  than a letter, a digit, `_` or `-` turned into `_`; a character outside the Basic Multilingual
+  Plane, such as an emoji, counts as two `_`, as Claude Code writes it. The gate matches that form
+  and the form with runs of `_` collapsed (`_server_forms`), so two servers whose names collide
+  after that are switched together: the gate refuses too much rather than too little. A Claude
+  Code server whose name becomes the same tool prefix as one of the Bot's own servers is taken as
+  the Bot's own, for example `viki notes` or `viki.notes` beside an own server `notes`.
+
+The off list lives in the app's settings. A settings reset, or going back to an older build, turns
+every server back on.
+
+#### Add a server
+
+Paste one text into **Add a server** and select **Add** (`parse_source` in `mcp_config.py`). It can
+be an `https://` URL (or `http://` to this machine), a `claude mcp add …` line, a bare command
+line, or a JSON `mcpServers` or `servers` block. **Details** sets the name; left empty, the name
+comes from the address or command.
+
+A server is refused when it needs a key, a header, a client secret or an environment value:
+"This server needs a key. Keys stay in Claude Code: add it there instead." When the paste was a
+`claude mcp add` line, the row offers **Copy the line**. SSE servers are not supported ("SSE
+servers aren't supported. Use an HTTP server."), and text it cannot read is refused. A refusal never
+repeats what you pasted.
+
+Each add, remove or edit saves one profile revision at once, apart from **Save revision**, and other
+unsaved edits in the form stay (`rebaseOnSaved` in `ProfilesView`). A new or changed server starts
+in a new chat. **Remove** asks first. Chats that already use the server stop and need a new chat
+(the `mcp_revoked` next step in `server.py`).
+
+#### Row states
+
+- **Connected:** the chat reports the server as running.
+- **Needs sign-in:** the server wants you to sign in. **How to sign in** shows the steps. VIKI Agent
+  cannot sign in for you, because its Agent SDK has no sign-in call.
+- **Won't start:** the server failed to start. **Retry** checks again.
+- **Starting…:** the server is still starting.
+- **Off in this vault:** Claude Code has the server off for this folder. Turn it on in a chat's
+  MCP servers.
+- **Off:** you turned it off for this Bot.
+- **Not checked yet:** no chat has reported on the server.
+- **Starts in a new chat:** a change that a running chat does not have yet (`botMcpStateText` in
+  `botMcpRows.ts`).
+
+#### Vaults
+
+A Bot's own servers start in ordinary, read-only and protected vaults, because a Bot's sessions run
+the write fence and the MCP gate. A plain profile chat (**Agents › Profiles**, no Bot) still starts
+its own servers in ordinary vaults only (`mcp_policy_blocked` in `profile_launch.py`).
+
+**Agents › Profiles** shows one read-only **MCP servers** row. When the profile has servers of its
+own, the row names them and offers **Remove all**. The profile form no longer has Transport, Note,
+Clear or **Import MCP JSON**. The chat's MCP dialog keeps Claude Code's
+own switch per folder, uses the same state words, and marks a Bot's own server **Added in Bot
+settings** (`McpServers.tsx`).
 
 ## Shared Bot threads
 
@@ -893,9 +989,12 @@ carries a spelling NTFS would otherwise rewrite on creation (a stream name such 
 resolved drive is not a plain drive letter: a vault is always rooted at a plain drive letter, so
 a `\\?\`, `\\.\`, UNC (`\\server\share\...`) or `\\?\UNC\...` path can land inside a kept folder
 without its spelling ever matching that folder's own. Any other write goes on to Claude Code's
-usual permission check; the fence never allows anything by itself, and if it fails it refuses. It
-checks only those tools: a shell command still goes to its own permission card, so read what a
-Bash command writes before you allow it.
+usual permission check; the fence never allows anything by itself, and if it fails it refuses. The
+same fence holds the MCP gate: before each MCP tool call it refuses a tool or resource call to a
+server you turned off for that Bot in [MCP servers for a Bot](#mcp-servers-for-a-bot), reading the
+setting at each call, and it refuses when it cannot read it. It checks only those tools: a shell
+command still goes to its own permission card, so read what a Bash command writes before you allow
+it.
 
 ## Create and run routines
 
@@ -1073,7 +1172,10 @@ ago" from the note's file time, counted by the calendar day on this computer. A 
 unchanged for 24 hours or a `todo` card unchanged for 72 hours shows **Stopped moving**, the
 thresholds Decision uses. A card a Bot is working names that on the tile instead: "{bot} is
 working on it"; a card whose run ended while it was still To do or Working shows "{bot} stopped
-before finishing" there in place of **Stopped moving**. Once Kanban has read a `todo`, `working`, `blocked` or `review` card's own
+before finishing" there in place of **Stopped moving**. A tile with either of those lines, or with
+"{bot} is checking it" while the Checker reads the card, also shows **Open chat**, which opens the
+chat that run works in; a card a Bot works in its own main chat has no run, so no button. Once
+Kanban has read a `todo`, `working`, `blocked` or `review` card's own
 text, its tile also shows the Summary's `Now:` line and, when the card has a `## Done when`
 checklist, how many items are checked, as "N of M done"; a Blocked or Ready for review tile also
 shows a **Needs you** badge. A Done or Cancelled card keeps only its title, owners and update time,

@@ -1688,71 +1688,6 @@ test("Capabilities keeps held chats absent from the session catalog stoppable an
   expect(running.queryByRole("listitem")).toBeNull();
 });
 
-test("Running work Open respects a canceled dirty connector selection", async () => {
-  const { socket, profiles } = setup({
-    rest: fakeRest({ sessions: [sessionRow({ session_id: ORDINARY, title: "Ordinary chat" })] }),
-  });
-  const connectorDocument = structuredClone(document);
-  connectorDocument.tools.mcp_configuration = {
-    servers: ["Library", "Calendar"].map((name) => ({
-      name,
-      transport: "stdio" as const,
-      command: "synthetic",
-      args: [],
-      url: null,
-      note: null,
-    })),
-  };
-  profiles.get = vi.fn().mockResolvedValue({
-    profile_id: PROFILE,
-    revision: 1,
-    current_revision: 1,
-    state_revision: 1,
-    created_at: STAMP,
-    updated_at: STAMP,
-    archived: false,
-    document: connectorDocument,
-  });
-  await settled();
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: /^Ordinary chat/ })));
-  for (const seq of [1, 2]) {
-    await act(async () =>
-      socket.receive({
-        v: 2,
-        type: "vault.sessions",
-        session_id: "",
-        generation: "",
-        request_id: "",
-        seq,
-        data: { live: [SESSION], others: [] },
-      }),
-    );
-  }
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Capabilities" })));
-  await act(async () => fireEvent.click(screen.getByRole("tab", { name: "Connectors" })));
-  await settled();
-  await act(async () =>
-    fireEvent.change(screen.getByRole("combobox", { name: "Saved app profile" }), {
-      target: { value: `${PROFILE}:1` },
-    }),
-  );
-  await settled();
-  fireEvent.click(screen.getByRole("checkbox", { name: "Include Calendar in next session" }));
-  await act(async () => fireEvent.click(screen.getByRole("tab", { name: "Subagents" })));
-  await settled();
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-  const running = within(screen.getByRole("region", { name: "Running work" }));
-  await act(async () => fireEvent.click(running.getByRole("button", { name: "Open" })));
-  expect(confirm).toHaveBeenCalledTimes(1);
-  expect(sessionStorage.getItem("viki.selected")).toBe(ORDINARY);
-  expect(screen.getByRole("tab", { name: "Subagents" }).getAttribute("aria-selected")).toBe("true");
-  await act(async () => fireEvent.click(screen.getByRole("tab", { name: "Connectors" })));
-  expect(
-    screen.getByRole<HTMLInputElement>("checkbox", { name: "Include Calendar in next session" })
-      .checked,
-  ).toBe(false);
-});
-
 test("reload restores the exact prepared canonical Bot without a native live listing or a turn", async () => {
   sessionStorage.setItem("viki.selected", SESSION);
   sessionStorage.setItem("viki.bot", BOT);
@@ -3155,16 +3090,16 @@ function pendingCapabilitiesShell() {
   return { shell, release };
 }
 const railDestinations = () =>
-  [...window.document.querySelectorAll(".rail-navigation .rail-nav-button:not(.rail-new)")].map(
-    (button) => button.textContent,
+  [...window.document.querySelectorAll(".rail-icons .rail-nav-button")].map((button) =>
+    button.getAttribute("aria-label"),
   );
 
-test("Bots holds its rail slot after Decision while the capabilities load, so nothing moves", async () => {
+test("Kanban, Bots and Bot threads hold their rail slots while the capabilities load, so nothing moves", async () => {
   const { shell, release } = pendingCapabilitiesShell();
   setup({ shell, decisionApi: createFakeDecisionLoopApi() });
   await settled();
   const before = railDestinations();
-  expect(before.slice(0, 5)).toEqual(["Chat", "Decision", "Bot threads", "Kanban", "Bots"]);
+  expect(before).toEqual(["Chat", "Kanban", "Decision", "Capabilities", "Bots", "Bot threads"]);
   const held = sidebar().getByRole("button", { name: "Bots" }) as HTMLButtonElement;
   expect(held.disabled).toBe(true);
   await act(async () => release());
@@ -3637,18 +3572,25 @@ test("a Bot, then a seat, then Back leaves only the Bot current", async () => {
   expect(screen.getByRole("button", { name: "Chief" }).getAttribute("aria-current")).toBeNull();
 });
 
-test("the rail groups Bot threads, Kanban and Bots after Decision or Chat", async () => {
+test("the rail puts Kanban right after Chat and ends with Bots and Bot threads", async () => {
   const destinations = () =>
-    [...window.document.querySelectorAll(".rail-navigation .rail-nav-button:not(.rail-new)")].map(
-      (button) => button.textContent,
+    [...window.document.querySelectorAll(".rail-icons .rail-nav-button")].map((button) =>
+      button.getAttribute("aria-label"),
     );
   const first = setup({ decisionApi: createFakeDecisionLoopApi() });
   await settled();
-  expect(destinations().slice(0, 5)).toEqual(["Chat", "Decision", "Bot threads", "Kanban", "Bots"]);
+  expect(destinations()).toEqual([
+    "Chat",
+    "Kanban",
+    "Decision",
+    "Capabilities",
+    "Bots",
+    "Bot threads",
+  ]);
   first.unmount();
   setup();
   await settled();
-  expect(destinations().slice(0, 4)).toEqual(["Chat", "Bot threads", "Kanban", "Bots"]);
+  expect(destinations()).toEqual(["Chat", "Kanban", "Capabilities", "Bots", "Bot threads"]);
 });
 
 test("Edit profile selects the Bot profile inside Bot settings", async () => {
@@ -3775,7 +3717,9 @@ test("returning to Team keeps the Bot settings unsaved-work guard", async () => 
   await click("Planner");
   await click("Edit profile");
   await settled();
-  const name = screen.getByRole("textbox", { name: "Name" });
+  // The MCP servers section above the form has a "Name" field of its own.
+  const form = screen.getByRole("heading", { name: "Profile definition" }).closest("form");
+  const name = within(form as HTMLElement).getByRole("textbox", { name: "Name" });
   fireEvent.change(name, { target: { value: "Unsent name" } });
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   await click("Team");
