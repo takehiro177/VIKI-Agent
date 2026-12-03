@@ -16,8 +16,9 @@ import type {
   ProfileLaunchApi,
 } from "../../clients/profiles/profileLaunchApi";
 import { parseLayout, serializeLayout } from "../../state/paneFormat";
-import { groups, openTab, singlePane } from "../../state/panes";
+import { focusedGroup, groups, openTab, singlePane } from "../../state/panes";
 import { noteWorktree, resetRoots } from "../../state/sessionRoots";
+import type { StartTerminalArgs, Terminals } from "../../state/terminals";
 import { PANES_STORAGE_KEY } from "../../state/usePanes";
 import { createViki, type Viki } from "../../state/viki";
 import { fakeDurable } from "../../testDurable";
@@ -33,7 +34,23 @@ const ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const OTHER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const CODE = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const WORKTREE = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const TERMINAL = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const clients: Viki[] = [];
+
+// A terminal tab's screen needs a real browser; what the pane does with it is pinned in
+// code/terminalPanes.unit.test.tsx.
+vi.mock("../../components/Terminals/TerminalScreens", () => ({
+  TerminalScreens: class {
+    mount(): void {}
+    unmount(): void {}
+    focus(): void {}
+    dispose(): void {}
+    fit(): void {}
+    retain(): void {}
+    setFontSize(): void {}
+    applyTheme(): void {}
+  },
+}));
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -565,7 +582,7 @@ test("export reveals existing selected-turn controls without claiming an export 
 });
 
 test.each(["Win32", "MacIntel", "Linux x86_64"])(
-  "terminal on %s uses the pinned worktree and workspace action opens the chooser",
+  "terminal on %s opens a Shell tab in the pinned worktree and workspace action opens the chooser",
   async (platform) => {
     Object.defineProperty(navigator, "platform", { value: platform, configurable: true });
     const code = workspaceFixture({ workspace_id: CODE, kind: "code", name: "Code lab" });
@@ -622,7 +639,26 @@ test.each(["Win32", "MacIntel", "Linux x86_64"])(
         throw new RootsApiError("unavailable");
       }),
     };
+    // The outside-window launcher stays for the Workbench; Open in terminal no longer calls it.
     const terminalApi = { open: vi.fn(async () => {}) };
+    const starts: StartTerminalArgs[] = [];
+    let listener = () => {};
+    const listed = { ready: true, supported: true, windowsBuild: null, rows: [] };
+    const terminals: Terminals = {
+      getSnapshot: () => listed,
+      subscribe(next) {
+        listener = next;
+        return () => {
+          listener = () => {};
+        };
+      },
+      agents: async () => [],
+      start: async (args) => {
+        starts.push(args);
+        return { terminalId: TERMINAL };
+      },
+      close: () => true,
+    };
     const codeApi: CodeApi = {
       tree: vi.fn(() => new Promise<CodeTree>(() => {})),
       file: vi.fn(),
@@ -631,21 +667,41 @@ test.each(["Win32", "MacIntel", "Linux x86_64"])(
       diff: vi.fn(),
       save: vi.fn(),
     };
-    const { container, socket } = await mount({ shell, rootsApi, terminalApi, codeApi });
+    const { container, socket } = await mount({
+      shell,
+      rootsApi,
+      terminalApi,
+      codeApi,
+      terminals,
+      terminalStreams: { attach: () => () => {}, input: () => {}, resize: () => {} },
+    });
+    act(() => listener());
     await click(within(await menu(container)).getByRole("menuitem", { name: "Open in terminal" }));
-    expect(terminalApi.open).toHaveBeenCalledExactlyOnceWith(
-      CODE,
-      WORKTREE,
-      expect.any(AbortSignal),
-    );
-    expect(await screen.findByText("Opened a terminal in this session's folder.")).toBeTruthy();
+    await act(async () => {});
+    expect(starts).toEqual([
+      { workspaceId: CODE, worktreeId: WORKTREE, agent: "shell", cols: 120, rows: 30 },
+    ]);
+    expect(terminalApi.open).not.toHaveBeenCalled();
+    // A Shell tab, active in the chat's pane.
+    const layout = parseLayout(sessionStorage.getItem(PANES_STORAGE_KEY));
+    expect(layout?.terminals).toEqual({ t1: TERMINAL });
+    expect(layout && focusedGroup(layout).active).toBe("t1");
     const worktree = (await rootsApi.worktrees()).worktrees[0];
     if (!worktree) throw new Error("No synthetic worktree");
     await act(async () => {
       noteWorktree({ ...worktree, state: "removed" });
     });
+    // Its worktree gone, the chat's terminal runs in its folder.
+    await click(within(await menu(container)).getByRole("menuitem", { name: "Open in terminal" }));
+    await act(async () => {});
+    expect(starts.at(-1)).toEqual({
+      workspaceId: CODE,
+      worktreeId: null,
+      agent: "shell",
+      cols: 120,
+      rows: 30,
+    });
     const choices = await menu(container);
-    expect(within(choices).queryByRole("menuitem", { name: "Open in terminal" })).toBeNull();
     await click(within(choices).getByRole("menuitem", { name: "New chat in workspace…" }));
     expect(screen.getByRole("combobox", { name: "Code folder" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "New session in this folder" })).toBeTruthy();

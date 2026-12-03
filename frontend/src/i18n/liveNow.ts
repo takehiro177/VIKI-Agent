@@ -17,6 +17,7 @@ export const catalog = defineCatalog({
     "live_now.state.ready": "Ready",
     "live_now.kind.bot": "Bot",
     "live_now.kind.routine": "Routine",
+    "live_now.kind.terminal": "Terminal",
     "live_now.line.plan": "Waiting for plan approval",
     "live_now.line.question": "Waiting for your answer",
     "live_now.line.thinking": "Thinking",

@@ -3,6 +3,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type ReactElement,
+  type ReactNode,
   useCallback,
   useEffect,
   useRef,
@@ -276,10 +277,19 @@ export interface SessionTabFile {
   ref: string;
 }
 
+/** Optional per-row slots: `lead` is drawn before the title inside the tab (what the tab is: a
+ * terminal's icon, a Bot's face) and `mark` after it (its state); `pinnable: false` leaves out
+ * the row's pin control and keeps it from being dropped among the pinned tabs. */
+export interface SessionTabSlots {
+  lead?: ReactNode;
+  mark?: ReactNode;
+  pinnable?: false;
+}
+
 export interface SessionTabsProps {
   /** A row carrying `file` renders as a file tab: its name splits into a shrinking stem and a
    * never-cut extension, shown in its real case. */
-  sessions: readonly (SessionMetadata & { file?: SessionTabFile })[];
+  sessions: readonly (SessionMetadata & { file?: SessionTabFile } & SessionTabSlots)[];
   selectedId: string | null;
   onSelect: (sessionId: string) => void;
   onClose: (sessionId: string) => void;
@@ -376,6 +386,21 @@ function TabMenu({
   );
 }
 
+/** How far the strip has to scroll to show `tab` whole; 0 when it already does. A tab wider than
+ * the strip is shown from its start. Less than a pixel counts as shown, so rounding never nudges
+ * the strip. */
+function revealShift(strip: HTMLElement, tab: HTMLElement): number {
+  const view = strip.getBoundingClientRect();
+  const box = tab.getBoundingClientRect();
+  const shift =
+    box.left < view.left || box.width > view.width
+      ? box.left - view.left
+      : box.right > view.right
+        ? box.right - view.right
+        : 0;
+  return Math.abs(shift) < 1 ? 0 : shift;
+}
+
 export function SessionTabs({
   sessions,
   selectedId,
@@ -392,12 +417,57 @@ export function SessionTabs({
 }: SessionTabsProps): ReactElement {
   const text = LABELS;
   const groupOf = (id: string) => pinned?.has(id) ?? false;
+  // The tab this strip's pane shows: its own active tab, else the selected one.
+  const has = (id: string | null | undefined) =>
+    id != null && sessions.some((item) => item.session_id === id);
+  const shownId = (has(activeId) ? activeId : has(selectedId) ? selectedId : null) ?? null;
+  const shownIndex = sessions.findIndex((item) => item.session_id === shownId);
+  const shownTab = useRef<HTMLDivElement | null>(null);
+  // What the last look found: which tab was shown, and whether it was whole in view.
+  const seen = useRef<{ id: string | null; inView: boolean }>({ id: null, inView: true });
+  const tabCount = sessions.length;
+  // A crowded strip scrolls, so it keeps the shown tab in view. A newly shown tab is always
+  // brought into view. When tabs open, close or move, or the strip or that tab changes size (a
+  // narrower window, a longer title), it is brought back only if it was whole in view before: a
+  // strip the user scrolled away by hand stays where they put it. Only the strip's own scroll
+  // moves; scrollIntoView would also shift a clipped ancestor (the shell, the page), which
+  // nothing scrolls back. jsdom has no ResizeObserver.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the shown tab, its place and the tab count are the triggers; the effect reads only refs
+  useEffect(() => {
+    const tab = shownTab.current;
+    const strip = tab?.parentElement;
+    const last = seen.current;
+    const newlyShown = last.id !== shownId;
+    last.id = shownId;
+    if (!tab || !strip) return;
+    const look = () => {
+      last.inView = revealShift(strip, tab) === 0;
+    };
+    const keep = (always: boolean) => {
+      const shift = always || last.inView ? revealShift(strip, tab) : 0;
+      if (shift !== 0) strip.scrollLeft += shift;
+      look();
+    };
+    keep(newlyShown);
+    strip.addEventListener("scroll", look, { passive: true });
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => keep(false));
+    observer?.observe(strip);
+    observer?.observe(tab);
+    return () => {
+      strip.removeEventListener("scroll", look);
+      observer?.disconnect();
+    };
+  }, [shownId, shownIndex, tabCount]);
   const dropOn = (event: DragEvent<HTMLElement>, beforeId: string | null) => {
     const id = event.dataTransfer.getData(TAB_DRAG_TYPE);
     if (!onMove || !id) return;
     event.preventDefault();
     event.stopPropagation();
     if (id === beforeId) return;
+    // An unpinnable row stays out of the pinned group: a drop on a pinned tab does nothing.
+    const dragged = sessions.find((item) => item.session_id === id);
+    if (dragged?.pinnable === false && beforeId !== null && groupOf(beforeId)) return;
     const from = sessions.findIndex((item) => item.session_id === id);
     const to = sessions.findIndex((item) => item.session_id === beforeId);
     if (beforeId !== null && from >= 0 && from < to && groupOf(id) === groupOf(beforeId)) {
@@ -418,7 +488,8 @@ export function SessionTabs({
     >
       {sessions.map((session) => {
         const folder = folderOf?.(session.session_id) ?? null;
-        const isPinned = pinned?.has(session.session_id) ?? false;
+        const pinnable = session.pinnable !== false;
+        const isPinned = pinnable && (pinned?.has(session.session_id) ?? false);
         const title = session.title || session.session_id;
         const menuItems = menuFor?.(session.session_id) ?? [];
         const file = session.file;
@@ -429,6 +500,7 @@ export function SessionTabs({
             className="session-tab"
             role="presentation"
             key={session.session_id}
+            ref={session.session_id === shownId ? shownTab : undefined}
             data-selected={session.session_id === selectedId}
             data-active={
               (session.session_id === activeId && session.session_id !== selectedId) || undefined
@@ -504,6 +576,7 @@ export function SessionTabs({
                 }
               }}
             >
+              {session.lead ? <span className="session-tab-lead">{session.lead}</span> : null}
               <span
                 className={
                   asTitle && session.session_id === selectedId
@@ -526,6 +599,7 @@ export function SessionTabs({
                   session.title || session.session_id
                 )}
               </span>
+              {session.mark ? <span className="session-tab-mark">{session.mark}</span> : null}
               {folder ? (
                 <>
                   {" "}
@@ -533,7 +607,7 @@ export function SessionTabs({
                 </>
               ) : null}
             </button>
-            {onPin ? (
+            {onPin && pinnable ? (
               <button
                 type="button"
                 className="session-tab-pin"

@@ -16,8 +16,9 @@ The gateway supports Chat Completions, Responses API and Anthropic Messages; Cla
 executes tools and handles permissions. The app never writes a protected vault. Apart from
 bootstrap of a new or empty vault folder and backup restore into a new folder, it writes notes
 only in an admitted ordinary vault through the journalled publication service (hard rule 1). It also
-runs terminals in its window (Terminals): the user's shell in a pseudoterminal in a trusted code
-folder or one of its ready worktrees, alone or running a CLI agent from a fixed list (Scope).
+runs terminals in its window, each a tab beside the chat tabs: the user's shell in a
+pseudoterminal in a trusted code folder or one of its ready worktrees, alone or running a CLI
+agent from a fixed list (Scope).
 
 ## Roles
 
@@ -412,7 +413,7 @@ route or control only once it is implemented and tested. The read and wire contr
   the public GitHub release. `@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0 and
   `@xterm/addon-unicode11` 0.9.0, pinned exactly in `frontend/package.json`, locked in
   `frontend/package-lock.json` and imported only under `frontend/src/components/Terminals/`, for
-  the Terminals view.
+  the terminal tabs.
 - **CLI flags:** only those in `build_argv`, plus `login_argv`. No `--append-system-prompt`,
   `--allowedTools`, `--disallowedTools`, `--strict-mcp-config`, `--max-turns`, `--bare`,
   `--setting-sources`, `--system-prompt`, `--agent`, `--agents`, and no permission-bypass

@@ -33,10 +33,10 @@ import type { AppSnapshot } from "./store";
 import { latestNote } from "./threadPosts";
 import { type Card, presence, type SessionView, type ToolRowView, type Turn } from "./view";
 
-export type LiveNowKind = "chat" | "bot" | "routine"; // the terminals slice adds "terminal"
+export type LiveNowKind = "chat" | "bot" | "routine" | "terminal";
 export type LiveNowState = "needs" | "working" | "failed" | "done" | "ready";
 
-/** What the row component draws; App builds one per session (and, later, per terminal). */
+/** What the row component draws; App builds one per session and one per open terminal. */
 export interface LiveNowRow {
   /** `${source}:${id}`, unique across kinds. */
   key: string;

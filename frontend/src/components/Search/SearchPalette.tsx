@@ -39,6 +39,13 @@
  *   a mousedown on the panel's own chrome (its padding, the note line, the list's gutter) lands
  *   on nothing focusable, so the browser blurs to document.body and a panel-scoped listener
  *   never sees the key again. That would leave a modal that swallows clicks and ignores Escape.
+ * - Open terminals (optional `terminals` and `onOpenTerminal`): a non-blank query is matched
+ *   locally and case-insensitively against each terminal's title, program and caption, and the
+ *   hits fill their own list labelled "Terminals" (`.hit.hit-terminal`, `data-terminal-id`)
+ *   above the session hits. The highlight walks terminals first, then sessions; Enter or a
+ *   click calls onOpenTerminal(id) then onClose(). A terminal's title can come from the program
+ *   it runs, so every terminal string is rendered as a text node only. Without the two props
+ *   the palette is exactly the session search above.
  * - Timers are the window's (tests fake them); nothing sleeps.
  */
 import {
@@ -51,6 +58,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { t } from "../../i18n/t";
 import type { SearchHit, SearchResult } from "../../protocol";
 import { observeSearch, SEARCH_FAILED, SEARCHING, searchNote } from "../../state/catalog";
 import { timeLabel } from "../../state/rows";
@@ -66,6 +74,26 @@ export interface SearchPaletteProps {
   nowMs: number;
   debounceMs?: number;
   archived?: (sessionId: string) => boolean;
+  terminals?: readonly PaletteTerminal[];
+  onOpenTerminal?: (id: string) => void;
+}
+
+export interface PaletteTerminal {
+  id: string;
+  title: string;
+  program: string;
+  caption: string;
+}
+
+function matchTerminals(
+  terminals: readonly PaletteTerminal[],
+  query: string,
+): readonly PaletteTerminal[] {
+  const q = query.trim().toLowerCase();
+  if (q === "") return [];
+  return terminals.filter((x) =>
+    [x.title, x.program, x.caption].some((text) => text.toLowerCase().includes(q)),
+  );
 }
 
 function roleChip(role: SearchHit["role"], assistantName: string): string | null {
@@ -73,6 +101,9 @@ function roleChip(role: SearchHit["role"], assistantName: string): string | null
   if (role === "assistant") return assistantName;
   return null;
 }
+
+/** The complete-and-empty answer's note, as `searchNote` words it (state/catalog.ts). */
+const NO_MATCHES = "no matches";
 
 export function SearchPalette({
   open,
@@ -82,6 +113,8 @@ export function SearchPalette({
   nowMs,
   debounceMs = 150,
   archived,
+  terminals,
+  onOpenTerminal,
 }: SearchPaletteProps): ReactElement | null {
   const { assistantName } = useIdentity();
   const [query, setQuery] = useState("");
@@ -121,14 +154,22 @@ export function SearchPalette({
 
   if (!open) return null;
 
-  const selectedHit = activeIndex === null ? undefined : hits[activeIndex];
-  const selection = selectedHit
-    ? `Result ${(activeIndex ?? 0) + 1} of ${hits.length}: ${selectedHit.title}`
-    : "";
+  const termHits = terminals && onOpenTerminal ? matchTerminals(terminals, query) : [];
+  const total = termHits.length + hits.length;
+  // The session search cannot know the terminals matched: its "no matches" would sit right
+  // above the terminal that did. Its other notes (searching, incomplete, failed) still say
+  // something about the sessions, so they stay.
+  const shownNote = note === NO_MATCHES && termHits.length > 0 ? null : note;
+  const selectedTerminal = activeIndex === null ? undefined : termHits[activeIndex];
+  const selectedHit = activeIndex === null ? undefined : hits[activeIndex - termHits.length];
+  const selectedTitle = selectedTerminal?.title ?? selectedHit?.title;
+  const selection =
+    selectedTitle !== undefined
+      ? `Result ${(activeIndex ?? 0) + 1} of ${total}: ${selectedTitle}`
+      : "";
   const status = [
-    note,
-    selection ||
-      (hits.length > 0 ? `${hits.length} results. Use Up and Down to select, Enter to open.` : ""),
+    shownNote,
+    selection || (total > 0 ? `${total} results. Use Up and Down to select, Enter to open.` : ""),
   ]
     .filter(Boolean)
     .join(". ");
@@ -196,6 +237,11 @@ export function SearchPalette({
     onClose();
   }
 
+  function openTerminal(id: string): void {
+    onOpenTerminal?.(id);
+    onClose();
+  }
+
   // A mousedown directly on the dim backdrop (not on the panel or anything inside it) dismisses
   // the palette, matching the universal click-outside-a-modal gesture.
   function handleBackdropMouseDown(event: MouseEvent<HTMLDivElement>): void {
@@ -218,18 +264,24 @@ export function SearchPalette({
     if (event.target !== inputRef.current) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      if (hits.length === 0) return;
-      setActiveIndex((i) => (i === null ? 0 : (i + 1) % hits.length));
+      if (total === 0) return;
+      setActiveIndex((i) => (i === null ? 0 : (i + 1) % total));
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      if (hits.length === 0) return;
-      setActiveIndex((i) => (i === null ? hits.length - 1 : (i - 1 + hits.length) % hits.length));
+      if (total === 0) return;
+      setActiveIndex((i) => (i === null ? total - 1 : (i - 1 + total) % total));
       return;
     }
     if (event.key === "Enter") {
-      const hit = hits[activeIndex ?? 0];
+      const at = activeIndex ?? 0;
+      const terminal = termHits[at];
+      if (terminal) {
+        openTerminal(terminal.id);
+        return;
+      }
+      const hit = hits[at - termHits.length];
       if (hit) openHit(hit.session_id);
     }
   }
@@ -263,36 +315,65 @@ export function SearchPalette({
           maxLength={256}
           onChange={handleChange}
         />
-        {note ? <div className="palette-note">{note}</div> : null}
+        {shownNote ? <div className="palette-note">{shownNote}</div> : null}
         <div id={statusId} className="sr-only" role="status" aria-atomic="true">
           {status}
         </div>
+        {termHits.length > 0 ? (
+          <ul className="palette-hits palette-terminals" aria-label={t("terminals.title")}>
+            {termHits.map((x, index) => (
+              <li key={x.id}>
+                <button
+                  type="button"
+                  className={
+                    index === activeIndex ? "hit hit-terminal hit-active" : "hit hit-terminal"
+                  }
+                  data-terminal-id={x.id}
+                  aria-current={index === activeIndex ? "true" : undefined}
+                  onClick={() => openTerminal(x.id)}
+                >
+                  <span className="hit-heading">
+                    <span className="hit-title jp">{x.title}</span>
+                    <span className="chip dim">{x.program}</span>
+                  </span>
+                  <span className="hit-snippet">{x.caption}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
         <ul id={resultsId} className="palette-hits" aria-label="Session search results">
-          {hits.map((hit, index) => (
-            // The list is wholly replaced on every query and rows carry no per-row state, so
-            // the index is a fine key; `hit.session_id` is not unique (catalog.py returns up to
-            // HITS_PER_SESSION hits per session).
-            // biome-ignore lint/suspicious/noArrayIndexKey: see above
-            <li key={index}>
-              <button
-                type="button"
-                className={index === activeIndex ? "hit hit-active" : "hit"}
-                data-session-id={hit.session_id}
-                aria-current={index === activeIndex ? "true" : undefined}
-                onClick={() => openHit(hit.session_id)}
-              >
-                <span className="hit-heading">
-                  <span className="hit-title jp">{hit.title}</span>
-                  {archived?.(hit.session_id) ? <span className="hit-badge">Archived</span> : null}
-                  {roleChip(hit.role, assistantName) ? (
-                    <span className="chip dim">{roleChip(hit.role, assistantName)}</span>
-                  ) : null}
-                  {hit.at ? <span className="hit-at mono">{timeLabel(hit.at, nowMs)}</span> : null}
-                </span>
-                <span className="hit-snippet">{hit.snippet}</span>
-              </button>
-            </li>
-          ))}
+          {hits.map((hit, hitIndex) => {
+            const index = hitIndex + termHits.length;
+            return (
+              // The list is wholly replaced on every query and rows carry no per-row state, so
+              // the index is a fine key; `hit.session_id` is not unique (catalog.py returns up to
+              // HITS_PER_SESSION hits per session).
+              <li key={index}>
+                <button
+                  type="button"
+                  className={index === activeIndex ? "hit hit-active" : "hit"}
+                  data-session-id={hit.session_id}
+                  aria-current={index === activeIndex ? "true" : undefined}
+                  onClick={() => openHit(hit.session_id)}
+                >
+                  <span className="hit-heading">
+                    <span className="hit-title jp">{hit.title}</span>
+                    {archived?.(hit.session_id) ? (
+                      <span className="hit-badge">Archived</span>
+                    ) : null}
+                    {roleChip(hit.role, assistantName) ? (
+                      <span className="chip dim">{roleChip(hit.role, assistantName)}</span>
+                    ) : null}
+                    {hit.at ? (
+                      <span className="hit-at mono">{timeLabel(hit.at, nowMs)}</span>
+                    ) : null}
+                  </span>
+                  <span className="hit-snippet">{hit.snippet}</span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
       </div>
     </div>

@@ -59,7 +59,8 @@ export interface Terminals {
 }
 
 const ACTIVITIES: ReadonlySet<string> = new Set(["working", "waiting", "idle"]);
-const REFUSAL_CODES: ReadonlySet<string> = new Set([
+/** Every code the server can refuse a start with; `i18n/terminals.ts` has a row for each. */
+export const REFUSAL_CODES: ReadonlySet<string> = new Set([
   "unsupported_platform",
   "unknown_workspace",
   "trust_required",

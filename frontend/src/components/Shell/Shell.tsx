@@ -43,6 +43,9 @@ export interface ShellPanes {
   pane(groupId: string): {
     header: ReactNode;
     messages: ReactNode;
+    /** When set, replaces the message scroller and the message box; the header stays. It sits in
+     * a flex-1 element with real height, so a child with height 100% fills the pane. */
+    body?: ReactNode;
     /** Omitted uses Shell's fallback in the focused chat; null leaves the slot empty. */
     composer?: ReactNode;
     label: string;
@@ -441,8 +444,9 @@ export function Shell({
       </div>
     );
   }
-  const singleComposer =
-    panes?.root.kind === "group" ? panes.pane(panes.root.id).composer : undefined;
+  const singlePane = panes?.root.kind === "group" ? panes.pane(panes.root.id) : undefined;
+  const singleComposer = singlePane?.composer;
+  const singleBody = singlePane?.body;
   const conversationMain =
     panes && multiMode ? (
       <main
@@ -484,14 +488,18 @@ export function Shell({
           {header}
         </div>
         {banner}
-        <div className="conversation-scroll">
-          <div className="conversation-messages">
-            <div className="message-column" data-region="message-column">
-              {messages}
+        {singleBody ? (
+          <div className="pane-body">{singleBody}</div>
+        ) : (
+          <div className="conversation-scroll">
+            <div className="conversation-messages">
+              <div className="message-column" data-region="message-column">
+                {messages}
+              </div>
             </div>
           </div>
-        </div>
-        {panes?.root.kind === "group" && kindOf(panes.root) === "file" ? null : (
+        )}
+        {singleBody || (panes?.root.kind === "group" && kindOf(panes.root) === "file") ? null : (
           <ComposerSlot>{singleComposer === undefined ? composer : singleComposer}</ComposerSlot>
         )}
         <div className="conversation-overlay">{overlay}</div>
@@ -554,7 +562,7 @@ function PaneSection({
   focused: boolean;
   composerFallback: ReactNode;
 }) {
-  const { header, messages, composer, label, onActivate } = panes.pane(group.id);
+  const { header, messages, body, composer, label, onActivate } = panes.pane(group.id);
   const drop = usePaneDrop({
     // The split must leave this pane its own floor beside the dragged kind's.
     edges: (rect, kind) => {
@@ -580,12 +588,16 @@ function PaneSection({
       onDrop={drop.onDrop}
     >
       <div className="conversation-header">{header}</div>
-      <div className="conversation-scroll">
-        <div className="conversation-messages">
-          <div className="message-column">{messages}</div>
+      {body ? (
+        <div className="pane-body">{body}</div>
+      ) : (
+        <div className="conversation-scroll">
+          <div className="conversation-messages">
+            <div className="message-column">{messages}</div>
+          </div>
         </div>
-      </div>
-      {kindOf(group) === "chat" ? (
+      )}
+      {!body && kindOf(group) === "chat" ? (
         <ComposerSlot>
           {composer === undefined ? (focused ? composerFallback : null) : composer}
         </ComposerSlot>

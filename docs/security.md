@@ -291,7 +291,7 @@ the same checks as a typed path.
 
 ### Terminals
 
-**Terminals** runs your shell, or one coding agent from VIKI Agent's fixed list, in a trusted
+A terminal tab runs your shell, or one coding agent from VIKI Agent's fixed list, in a trusted
 code folder or one of its ready worktrees, the same trust and worktree checks as the Code
 workbench; a vault is refused. It is not a sandbox.
 
@@ -316,8 +316,8 @@ workbench; a vault is refused. It is not a sandbox.
   markup. A link its output makes clickable opens, on click, only for an http or https address,
   through this computer's own browser.
 - **Lifetime:** terminals run only inside VIKI Agent's own server process, at most 16 at a time,
-  each keeping only its most recent output in memory. Closing a tab, or quitting VIKI Agent in
-  the ordinary way, ends its terminal: on Windows through a Job Object set to end its processes
+  each keeping only its most recent output in memory. Closing a tab keeps its terminal running;
+  **End terminal**, or quitting VIKI Agent in the ordinary way, ends it: on Windows through a Job Object set to end its processes
   once the job itself closes, or, on macOS and Linux, by hanging the terminal up and then ending
   its whole process group. Reopening the window reattaches to one still running, and nothing
   starts one again by itself. If VIKI Agent's own process is ended outright instead of quit
@@ -327,7 +327,7 @@ workbench; a vault is refused. It is not a sandbox.
 - **Logs:** VIKI Agent's own logs hold none of a terminal's input, output or title, the same as a
   chat's.
 
-See [Using VIKI Agent](using-the-app.md#terminals) for what the status dot means and how to start
+See [Using VIKI Agent](using-the-app.md#terminals) for what a tab's state mark means and how to start
 one.
 
 ### GitHub issues and pull requests
