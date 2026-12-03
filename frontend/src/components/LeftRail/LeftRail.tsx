@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { tf } from "../../i18n/t";
 import { isMac } from "../../platform";
 import { Icon, type IconName } from "../Icon/Icon";
 import "./LeftRail.css";
@@ -14,7 +13,6 @@ export type RailDestination =
   | "vault"
   | "agents"
   | "routines"
-  | "terminals"
   | "code"
   | "decision";
 
@@ -28,7 +26,6 @@ const DESTINATIONS: Record<RailDestination, { label: string; icon: IconName }> =
   vault: { label: "Vault", icon: "folder" },
   agents: { label: "Agents", icon: "agents" },
   routines: { label: "Routines", icon: "routines" },
-  terminals: { label: "Terminals", icon: "terminal" },
   code: { label: "Code", icon: "code" },
   decision: { label: "Decision", icon: "decision" },
 };
@@ -44,9 +41,10 @@ export interface LeftRailProps {
   waiting?: readonly RailDestination[];
   currentView?: string;
   routinesAttention?: number;
-  terminalsAttention?: number;
   workspace?: { label: string; detail?: string };
   onWorkspace?: (modalOrigin?: HTMLElement) => void;
+  /** The New menu, drawn on New session's row right after it. */
+  newMenu?: ReactNode;
   /** Live now, between the destinations and the list: it stays in view while the list scrolls. */
   live?: ReactNode;
   /** The existing session list and its controls. */
@@ -63,32 +61,43 @@ export function LeftRail({
   waiting = [],
   currentView,
   routinesAttention = 0,
-  terminalsAttention = 0,
   workspace,
   onWorkspace,
+  newMenu,
   live,
   children,
 }: LeftRailProps) {
+  const newButton = onNewConversation ? (
+    <button
+      type="button"
+      className="rail-nav-button rail-new new-session"
+      data-region="new-session"
+      aria-disabled={newSession?.disabled === true ? true : undefined}
+      aria-describedby={newSession?.disabled ? newSession.describedBy : undefined}
+      onClick={(event) => {
+        if (newSession?.disabled) return;
+        onNewConversation(
+          event.currentTarget.closest<HTMLElement>('[aria-modal="true"]') ?? undefined,
+        );
+      }}
+    >
+      <Icon name="plus" />
+      <span>New session</span>
+    </button>
+  ) : null;
   return (
     <nav className="left-rail" data-region="left-rail" aria-label="Navigation and sessions">
       {onNewConversation ? (
         <div className="rail-navigation">
-          <button
-            type="button"
-            className="rail-nav-button rail-new new-session"
-            data-region="new-session"
-            aria-disabled={newSession?.disabled === true ? true : undefined}
-            aria-describedby={newSession?.disabled ? newSession.describedBy : undefined}
-            onClick={(event) => {
-              if (newSession?.disabled) return;
-              onNewConversation(
-                event.currentTarget.closest<HTMLElement>('[aria-modal="true"]') ?? undefined,
-              );
-            }}
-          >
-            <Icon name="plus" />
-            <span>New session</span>
-          </button>
+          {newButton && newMenu ? (
+            // The navigation is a one-column grid, so the button and the menu share one item.
+            <div className="rail-new-split">
+              {newButton}
+              {newMenu}
+            </div>
+          ) : (
+            newButton
+          )}
         </div>
       ) : null}
       <button type="button" className="rail-search" onClick={onSearch}>
@@ -101,18 +110,9 @@ export function LeftRail({
         // accessible name and the tooltip, and a count rides on its corner.
         <nav className="rail-icons" aria-label="Destinations">
           {destinations.map((destination) => {
-            const attention =
-              destination === "routines"
-                ? routinesAttention
-                : destination === "terminals"
-                  ? terminalsAttention
-                  : 0;
+            const attention = destination === "routines" ? routinesAttention : 0;
             const name =
-              attention <= 0
-                ? DESTINATIONS[destination].label
-                : destination === "routines"
-                  ? `Routines, ${attention} need you`
-                  : tf("terminals.rail_attention", { count: attention });
+              attention <= 0 ? DESTINATIONS[destination].label : `Routines, ${attention} need you`;
             return (
               <button
                 type="button"

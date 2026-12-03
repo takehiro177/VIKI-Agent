@@ -1,5 +1,5 @@
 import type { PaneLayout, PaneNode, PaneSplit } from "./panes";
-import { groups, MAX_PANES, MAX_TABS, normalize } from "./panes";
+import { groups, isTerminalTab, MAX_PANES, MAX_TABS, normalize } from "./panes";
 
 /**
  * The wire form of a `PaneLayout`: a versioned JSON string, capped in size so a corrupt or
@@ -13,9 +13,21 @@ import { groups, MAX_PANES, MAX_TABS, normalize } from "./panes";
  * parses. `serializeLayout` only reaches for v2 when there's at least one file tab, so a
  * files-less layout keeps producing byte-identical v1 text. `focusedChat` is window-local
  * and never written; a parse derives it (see `panes.ts`'s `deriveFocusedChat`).
+ *
+ * v3 is v2 plus `terminals`, `{ "tN": terminalId }`, written only when a terminal tab exists, so
+ * a terminal-free layout still writes v1 or v2. Only the window's own sessionStorage holds v3:
+ * the `layout.panes` setting gets `serializeLayout(l, { terminals: false })`, which drops every
+ * terminal tab and writes v1 or v2 (see `withoutTerminals`).
  */
 
 export const MAX_LAYOUT_CHARS = 8192;
+/** v3's own cap. A v3 text is its setting's form (within MAX_LAYOUT_CHARS) plus what terminals
+ * add, well under one more MAX_LAYOUT_CHARS: the map, at most 16 × `"t16":"<36-char uuid>",`
+ * (45) + `,"terminals":{}` (15) = 735; 16 tab ids `"t16",` = 96; and the panes that hold only
+ * terminals, at most 3 groups (`{"group":"g9","tabs":[],"active":"t16"},` ≈ 40 each) and 3
+ * splits (`{"split":"s9","dir":"column","sizes":[…4 sizes],"children":[]},` ≈ 90 each) ≈ 390,
+ * plus a few size digits: about 1,250 in all. */
+export const MAX_V3_LAYOUT_CHARS = 2 * MAX_LAYOUT_CHARS;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const GROUP_ID = /^g[1-9]$/;
@@ -83,12 +95,63 @@ function droppableFileTabs(l: PaneLayout): string[] {
   return out;
 }
 
-export function serializeLayout(l: PaneLayout): string {
+/** `terminals` as `{ "tN": terminalId }`, ordered by ascending tab number for the same reason
+ * `toWireFiles` orders its keys. */
+function toWireTerminals(terminals: PaneLayout["terminals"]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const tab of Object.keys(terminals).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))))
+    out[tab] = terminals[tab] as string;
+  return out;
+}
+
+/** `node` without its terminal tabs; a group whose active tab was a terminal gets no active tab. */
+function stripTerminalTabs(node: PaneNode): PaneNode {
+  if (node.kind === "split") return { ...node, children: node.children.map(stripTerminalTabs) };
+  const active = node.active !== null && isTerminalTab(node.active) ? null : node.active;
+  return { ...node, tabs: node.tabs.filter((t) => !isTerminalTab(t)), active };
+}
+
+/** `l` as the `layout.panes` setting stores it, for writing and comparing only: no terminal tab,
+ * since a terminal does not outlive the app. A group left empty goes the way `normalize` drops
+ * any empty group. Which empty group survives (the chat anchor beside file groups, or the single
+ * group when nothing is left) is picked by tree order, not by focus, so moving focus between
+ * terminal-only panes leaves this form's shape alone; `focused` is then put back when its group
+ * survives. `l` itself when it has no terminal, so a terminal-free layout serializes to the same
+ * bytes either way. */
+export function withoutTerminals(l: PaneLayout): PaneLayout {
+  if (Object.keys(l.terminals).length === 0) return l;
+  const first = groups(l)[0]?.id ?? l.focused;
+  const stripped = normalize({
+    ...l,
+    root: stripTerminalTabs(l.root),
+    terminals: {},
+    focused: first,
+    focusedChat: null,
+  });
+  return groups(stripped).some((g) => g.id === l.focused)
+    ? { ...stripped, focused: l.focused }
+    : stripped;
+}
+
+export interface SerializeOptions {
+  /** False writes the setting's form (see `withoutTerminals`). Default true: the full form. */
+  terminals?: boolean;
+}
+
+/** The v1/v2 text of a terminal-free `l`, and the inactive file tabs dropped to bring it within
+ * MAX_LAYOUT_CHARS (none when it fits, or every candidate when even that does not). */
+function fitTerminalFree(l: PaneLayout): { text: string; dropped: ReadonlySet<string> } {
+  const dropped = new Set<string>();
   if (Object.keys(l.files).length === 0) {
-    return JSON.stringify({ v: 1, focused: l.focused, pinned: l.pinned, root: toWire(l.root) });
+    const text = JSON.stringify({
+      v: 1,
+      focused: l.focused,
+      pinned: l.pinned,
+      root: toWire(l.root),
+    });
+    return { text, dropped };
   }
   const candidates = droppableFileTabs(l);
-  const dropped = new Set<string>();
   for (;;) {
     const text = JSON.stringify({
       v: 2,
@@ -98,9 +161,25 @@ export function serializeLayout(l: PaneLayout): string {
       files: toWireFiles(l.files, dropped),
     });
     const next = candidates.find((tab) => !dropped.has(tab));
-    if (text.length <= MAX_LAYOUT_CHARS || !next) return text;
+    if (text.length <= MAX_LAYOUT_CHARS || !next) return { text, dropped };
     dropped.add(next);
   }
+}
+
+export function serializeLayout(l: PaneLayout, options: SerializeOptions = {}): string {
+  if (Object.keys(l.terminals).length === 0) return fitTerminalFree(l).text;
+  const setting = fitTerminalFree(withoutTerminals(l));
+  if (options.terminals === false) return setting.text;
+  // The full form drops exactly the file tabs the setting's form drops, so a reload restores the
+  // same files the next save writes; MAX_V3_LAYOUT_CHARS leaves room for what terminals add.
+  return JSON.stringify({
+    v: 3,
+    focused: l.focused,
+    pinned: l.pinned,
+    root: toWire(l.root, setting.dropped),
+    files: toWireFiles(l.files, setting.dropped),
+    terminals: toWireTerminals(l.terminals),
+  });
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -160,15 +239,39 @@ function parseFiles(value: unknown): PaneLayout["files"] | null {
   return out;
 }
 
-/** Parses and validates a serialized layout against the `v: 1` or `v: 2` schema: strict JSON,
- * exactly the expected keys at every level, ids and tabs in range and unique, sizes finite and
- * positive, groups homogeneous (a group's tabs are all chat or all file), a chat group present
- * whenever a file group is, and every cross-reference (`active`, `focused`, `pinned`,
- * and v2's `files`) resolving inside the tree. Anything else, including a parse error or an
- * oversized string, returns `null`. `focusedChat` is never read from the wire; `normalize`
- * derives it fresh (see `panes.ts`). */
+/** Validates v3's wire `terminals`: every key a terminal tab id, every value a canonical
+ * lower-case UUID, no terminal named twice. Null on any problem; the tree cross-reference is
+ * `parseLayout`'s job below. */
+function parseTerminals(value: unknown): PaneLayout["terminals"] | null {
+  if (!isPlainObject(value)) return null;
+  const out: Record<string, string> = {};
+  const seen = new Set<string>();
+  for (const [tab, id] of Object.entries(value)) {
+    if (!isTerminalTab(tab) || typeof id !== "string" || !UUID.test(id) || seen.has(id))
+      return null;
+    seen.add(id);
+    out[tab] = id;
+  }
+  return out;
+}
+
+const WIRE_KEYS: Readonly<Record<1 | 2 | 3, readonly string[]>> = {
+  1: ["v", "focused", "pinned", "root"],
+  2: ["v", "focused", "pinned", "root", "files"],
+  3: ["v", "focused", "pinned", "root", "files", "terminals"],
+};
+
+/** Parses and validates a serialized layout against the `v: 1`, `v: 2` or `v: 3` schema: strict
+ * JSON, exactly the expected keys at every level, ids and tabs in range and unique, sizes finite
+ * and positive, groups homogeneous (a group's tabs are all chat or all file; a terminal tab, v3
+ * only, counts as chat), a chat group present whenever a file group is, no terminal tab pinned,
+ * and every cross-reference (`active`, `focused`, `pinned`, v2's `files` and v3's `terminals`)
+ * resolving inside the tree. Anything else, including a parse error or an oversized string (over
+ * MAX_LAYOUT_CHARS for v1 and v2, over MAX_V3_LAYOUT_CHARS for v3),
+ * returns `null`. `focusedChat` is never read from the wire; `normalize` derives it fresh (see
+ * `panes.ts`). */
 export function parseLayout(text: unknown): PaneLayout | null {
-  if (typeof text !== "string" || text.length > MAX_LAYOUT_CHARS) return null;
+  if (typeof text !== "string" || text.length > MAX_V3_LAYOUT_CHARS) return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -177,12 +280,10 @@ export function parseLayout(text: unknown): PaneLayout | null {
   }
   if (!isPlainObject(parsed)) return null;
   const v = parsed.v;
-  if (v !== 1 && v !== 2) return null;
-  const keys =
-    v === 2 ? ["v", "focused", "pinned", "root", "files"] : ["v", "focused", "pinned", "root"];
-  if (!exactKeys(parsed, keys)) return null;
+  if (v !== 1 && v !== 2 && v !== 3) return null;
+  if (v !== 3 && text.length > MAX_LAYOUT_CHARS) return null;
+  if (!exactKeys(parsed, WIRE_KEYS[v])) return null;
   const { focused, pinned, root: rawRoot } = parsed;
-  const rawFiles = v === 2 ? parsed.files : undefined;
   if (typeof focused !== "string" || !isStringArray(pinned)) return null;
 
   const seenIds = new Set<string>();
@@ -209,7 +310,8 @@ export function parseLayout(text: unknown): PaneLayout | null {
       let fileGroup: boolean | null = null;
       for (const tab of groupTabs) {
         const fileLike = FILE_ID.test(tab);
-        if ((!fileLike && !UUID.test(tab)) || tabs.has(tab)) return null;
+        const terminalLike = v === 3 && isTerminalTab(tab);
+        if ((!fileLike && !terminalLike && !UUID.test(tab)) || tabs.has(tab)) return null;
         if (fileGroup === null) fileGroup = fileLike;
         else if (fileGroup !== fileLike) return null;
         tabs.add(tab);
@@ -258,16 +360,19 @@ export function parseLayout(text: unknown): PaneLayout | null {
   // so this is rejected here instead.
   if (sawFileGroup && !sawChatGroup) return null;
   if (new Set(pinned).size !== pinned.length || !pinned.every((tab) => tabs.has(tab))) return null;
+  if (pinned.some(isTerminalTab)) return null;
   if (!groupIds.has(focused)) return null;
 
-  const files = v === 2 ? parseFiles(rawFiles) : {};
-  if (!files) return null;
+  const files = v === 1 ? {} : parseFiles(parsed.files);
+  const terminals = v === 3 ? parseTerminals(parsed.terminals) : {};
+  if (!files || !terminals) return null;
   for (const tab of tabs) {
     if (FILE_ID.test(tab) && !(tab in files)) return null;
+    if (isTerminalTab(tab) && !Object.hasOwn(terminals, tab)) return null;
   }
-  for (const id of Object.keys(files)) {
+  for (const id of [...Object.keys(files), ...Object.keys(terminals)]) {
     if (!tabs.has(id)) return null;
   }
 
-  return normalize({ root, focused, pinned, files, focusedChat: null });
+  return normalize({ root, focused, pinned, files, terminals, focusedChat: null });
 }

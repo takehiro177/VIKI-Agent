@@ -547,6 +547,8 @@ Show up to four chats side by side:
 - **Move:** drag a tab or session onto the middle of a pane to move it there.
 - **Tab menu:** the tab menu's (⋯) actions do the same.
 
+A [terminal tab](#terminal-tabs) splits and moves the same way a chat tab does.
+
 A chat tab's menu (⋯) also offers **New window**, which opens that chat in its own window. If the
 new window cannot open, a message above the chat explains why; dismiss it or retry.
 
@@ -578,6 +580,7 @@ On restart:
 - **Closing a tab:** removes it from the strip and leaves the chat itself alone.
 - **Closing the chat itself:** also closes its tab in this window. That includes **Close session**
   in its row menu, or any other **Close** for that chat.
+- **Closing a terminal tab:** leaves the terminal running. **End terminal** stops it.
 - **A tab whose chat this window no longer holds:** stays in its pane and opens the chat again on
   click.
 
@@ -1267,23 +1270,31 @@ You can add or remove excerpts while a refresh is running; the refresh keeps you
 
 ## Terminals
 
-Select **Terminals** in the left rail to run your shell, or a coding agent, inside VIKI Agent's
-own window. It is separate from the terminal button in the Code workbench, which opens your
-system's own terminal in a window of its own, outside VIKI Agent.
+A terminal runs your shell, or a coding agent, inside VIKI Agent's own window, as a tab beside
+your chat tabs. Open one from the terminal button beside **New session**, or press
+`Alt`+`Shift`+`N`.
+It is separate from the terminal button in the Code workbench, which opens your system's own
+terminal in a window of its own, outside VIKI Agent.
 
 ### Start a terminal
 
-Select **New terminal**, then choose:
+The terminal button opens a menu. Choose a program in it and the terminal starts at once.
+`Alt`+`Shift`+`N` opens the same menu on the program you used last, so `Enter` repeats it. The
+menu offers:
 
-- **Folder:** a trusted code folder you added in **Settings → Workspaces and Vault**. With none
-  added, add one there first.
-- **Run in:** that folder itself, or one of its ready worktrees.
-- **Program:** **Shell** for your own shell alone, or one of the coding agents from VIKI Agent's
-  fixed list of 19 that it found installed on this computer. **More agents** lists the rest of
-  that list, each with a link to get it; install it, then start it here.
+- **Shell:** your own shell alone.
+- **Agents:** each coding agent from VIKI Agent's fixed list of 19 that it found installed on this
+  computer. **More agents** lists the rest of that list, each with a link to get it; install it,
+  then start it here.
+- **Run in:** last in the menu, as "Run in: folder · branch". It is the selected chat's code
+  folder, or its worktree when that is ready. Without a chat, it is the last place you used in
+  this window, else the first trusted folder by name. Select it to choose another trusted folder
+  or one of its ready worktrees. With no trusted code folder, the menu says so and offers **Open
+  Workspaces and Vault**, where you add one in **Settings → Workspaces and Vault**.
 
-Select **Start**. A terminal keeps running while VIKI Agent is open, up to 16 at once; close one
-to start another. Reloading the window keeps your terminals; quitting VIKI Agent ends them.
+A terminal keeps running while VIKI Agent is open, up to 16 at once, ended ones included. At the
+limit, the app asks you to end or close one first. Reloading the window keeps the tabs of the
+terminals that still run; quitting VIKI Agent ends them.
 
 On Windows, an agent runs in Windows PowerShell, which stays open once the agent ends. On macOS
 and Linux, an agent starts through `/bin/sh` with VIKI Agent's own environment, and your login
@@ -1297,26 +1308,49 @@ nothing. Its environment also leaves out VIKI Agent's own session variables and 
 workbench. An agent that expects its API key from one of those, such as `ANTHROPIC_API_KEY`,
 will not find it there.
 
-### The terminal list
+### Terminal tabs
 
-Each open terminal is a tab, with a status dot, its title and a close button.
+A terminal tab shows the terminal icon, its title and, after the title, a state mark: the same
+marks the rows in **Live now** use. It has no pin, and it splits, moves and reorders like a chat
+tab. Its pane has no message box. The right panel and the status bar keep following the last chat
+you chose.
 
-- **Working:** the program is doing something.
-- **Needs input:** the program is waiting on you.
-- **Finished:** the program looks done.
-- **Ended:** the shell itself has ended. Starting an agent leaves the shell open once that agent
-  ends, so a tab can read **Finished** long before it reads **Ended**.
+- **Working:** the program is doing something. The mark is a breathing dot.
+- **Needs input:** the program is waiting on you. The mark is a question mark.
+- **Ready:** the program looks done. The tab has no mark, and its row in **Live now** reads
+  **Ready**.
+- **Ended:** the shell itself has ended: a check mark, or the failed mark when it ended with an
+  error. Starting an agent leaves the shell open once that agent ends, so a tab can read **Ready**
+  long before it reads **Ended**.
 
-The dot comes from the terminal's own output: a status some coding agents report, Claude Code's
+The state comes from the terminal's own output: a status some coding agents report, Claude Code's
 and Gemini CLI's own title, or, lacking either, a guess from output arriving shortly after you
 type. See [Known issues](known-issues.md#terminals) for where that guess can mislead.
 
-A tab shows **New activity** when, off screen, its program needs input, finishes, fails or ends;
-with desktop notices on, it also sends a notice then. Closing a tab
-ends that terminal; an ended one offers **Start again**, with the same folder, worktree and
-program, or **Close**.
+Each open terminal also has a row in **Live now** with its state. A terminal waiting for input and
+a terminal that ended with an error both count in its header, as the rows that need you or failed.
+
+When, off screen, a tab's program needs input, finishes, fails or ends, a screen reader hears
+**New activity** with the tab's state, and a tab that settled as **Ready** meanwhile shows the check
+mark until you open it. With desktop notices on, the app also sends a notice then.
+
+- **Close the tab:** the × or `Alt`+`W` closes the tab and keeps the terminal running.
+- **End terminal:** in the tab's menu, or the menu of its **Live now** row, stops the terminal.
+- **A terminal that ended by itself:** its pane reads "{title} ended (exit code N)." with
+  **Start again**, which restarts it in the same tab with the same folder, worktree and program,
+  and **Close {title}**, for example **Close PowerShell**.
+- **Search:** `Ctrl`+`K` lists open terminals in a list of their own above the sessions when you
+  type part of a title, program or folder.
 
 A link in a terminal's output opens, on click, for an http or https address.
+
+While a terminal has the keyboard, these keys still reach VIKI Agent: `Ctrl` or `Cmd`+`K`,
+`Alt`+`N`, `Ctrl` or `Cmd`+`Shift`+`O`, `Alt`+`Shift`+`N`, `Ctrl` or `Cmd`+`1` to `4`,
+`Alt`+`1` to `9`, `Alt`+`W`, `Ctrl` or `Cmd`+`,` and `Alt`+`V`, `Alt`+`T`. Everything else goes
+to the terminal, `Esc`, `Ctrl`+`C` and `Ctrl`+`\` included.
+
+**Open in terminal** on a chat's menu starts a **Shell** tab in that chat's folder. A chat whose
+worktree is not ready starts in the chat's own folder.
 
 Press `Shift`+`Enter` in a terminal for a line break without sending it: it sends Alt+Enter, the
 chord many coding agents read as a soft newline rather than Enter's submit. `Ctrl`+`J` works the

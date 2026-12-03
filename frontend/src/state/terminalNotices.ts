@@ -1,6 +1,6 @@
 /**
  * Off-screen terminal notices: a transition worth telling the user about, and the unread marks
- * the Terminals rail keeps until they are seen.
+ * terminal tabs and their Live now rows keep until they are seen.
  *
  * Rules:
  * - `terminalNotices` compares one `terminal.list` snapshot's rows against the next, matched by

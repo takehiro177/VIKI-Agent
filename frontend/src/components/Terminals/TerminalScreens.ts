@@ -15,6 +15,7 @@ import { type ITerminalOptions, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { isMac } from "../../platform";
 import type { TerminalStreams } from "../../state/terminalStreams";
+import { isAppChord } from "./appKeys";
 import { readTerminalTheme } from "./terminalTheme";
 
 export interface TerminalScreensOptions {
@@ -214,6 +215,9 @@ export class TerminalScreens {
 
     const mac = isMac();
     term.attachCustomKeyEventHandler((event) => {
+      // Checked for keyup too: xterm sees only the key events this handler lets through, and a
+      // chord whose keydown went to the app must not leave a lone keyup for the shell.
+      if (isAppChord(event, mac)) return false;
       if (event.type !== "keydown") return true;
       const key = event.key.toLowerCase();
       // A soft newline, indistinguishable from plain Enter once xterm reduces both to "\r".

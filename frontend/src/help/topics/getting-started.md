@@ -6,7 +6,7 @@ A walk through the seven parts of the VIKI Agent window, in the order you will u
 Your starting point. **New session** opens a chat, and **Search sessions** finds past chats. Under them, a row of icons opens the areas of the app, such as **Chat**, **Kanban**, **Vault** and **Routines**: hover an icon to read its name, and a number on an icon counts what needs you there. Each icon appears when that part of the app is available. Your chats are listed below the icons, and the workspace name at the bottom opens the workspace settings. In a narrow window the rail becomes a drawer: open it with the button at the top left.
 
 ## Start a chat
-Select **New session**, or press `Alt`+`N`. If Claude Code is not ready, the button does nothing and a note above the chat says why.
+Select **New session**, or press `Alt`+`N`. The terminal button beside it opens a terminal in a new tab: pick **Shell** or an installed coding agent. If Claude Code is not ready, the button does nothing and a note above the chat says why.
 
 ## The message box
 Type and press `Enter` to send; `Shift`+`Enter` adds a line. Type `/` for commands and skills, or press `↑` in an empty box to recall your last message. Paste or drop an image to attach it. While VIKI replies, **Stop** or `Esc` interrupts it. Drag the line just above the box to make it taller; double-click that line, or press Enter on it, to reset its height.

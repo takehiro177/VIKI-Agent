@@ -242,6 +242,21 @@ test.each(["constructor", "__proto__", "f0", "f65", "f1 ", " f1", "F1", "f01", "
   },
 );
 
+test("parseDrop reads a terminal tab's id dragged as a tab, t1 to t16", () => {
+  expect(parseDrop(fakeTransfer(CHAT_DRAG_TYPE, "t1"))).toEqual({ kind: "terminalTab", id: "t1" });
+  expect(parseDrop(fakeTransfer(CHAT_DRAG_TYPE, "t16"))).toEqual({
+    kind: "terminalTab",
+    id: "t16",
+  });
+});
+
+test.each(["t0", "t17", "t01", "t100", "T1", "t1 ", " t1", "t"])(
+  "parseDrop refuses the tab id %j, neither a terminal tab id nor another tab kind",
+  (id) => {
+    expect(parseDrop(fakeTransfer(CHAT_DRAG_TYPE, id))).toBeNull();
+  },
+);
+
 test("parseDrop reads a valid file payload", () => {
   const data = JSON.stringify({ workspace_id: "ws1", ref: "src/a.ts" });
   expect(parseDrop(fileTransfer(data))).toEqual({
@@ -316,6 +331,18 @@ test("a file tab's drop calls onDrop with its tab payload and the hovered zone, 
   fireEvent(pane, drag("drop", { dataTransfer: transfer }));
   expect(onDrop).toHaveBeenCalledTimes(1);
   expect(onDrop).toHaveBeenCalledWith({ kind: "fileTab", id: "f3" }, "right");
+});
+
+test("a terminal tab's drop calls onDrop with its tab payload and the hovered zone, once", () => {
+  const onDrop = vi.fn();
+  const edges = vi.fn(() => BOTH);
+  const { pane } = mount(onDrop, edges);
+  const transfer = fakeTransfer(CHAT_DRAG_TYPE, "t3");
+  fireEvent(pane, drag("dragover", { dataTransfer: transfer, clientX: 90, clientY: 50 }));
+  expect(edges).toHaveBeenLastCalledWith(RECT, "chat"); // a terminal tab is sized like a chat
+  fireEvent(pane, drag("drop", { dataTransfer: transfer }));
+  expect(onDrop).toHaveBeenCalledTimes(1);
+  expect(onDrop).toHaveBeenCalledWith({ kind: "terminalTab", id: "t3" }, "right");
 });
 
 test("a file drop with an invalid payload calls nothing, and clears the zone", () => {

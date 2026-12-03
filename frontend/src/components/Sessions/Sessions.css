@@ -45,10 +45,43 @@
   padding: 0;
   cursor: pointer;
 }
+.session-tab-lead {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 6px;
+}
 .session-tab-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The tab's state, right after its title. It never shrinks: the title gives way first. */
+.session-tab-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+}
+/* The folder caption gives way first: a huge shrink weight takes its width before the title
+   loses a letter, and min-width 0 (RootLabel.css) lets it reach nothing. The weight has to be
+   this large: a share of the shortfall as small as a 64th of a pixel already draws the title's
+   ellipsis (1000 left it about 0.08px). A tab with room is unchanged, since nothing shrinks. */
+.session-tab-select .root-label {
+  flex: 0 1000000 auto;
+}
+/* The selected tab's title is also the header's title, and Conversation.css gives that a zero
+   basis: the caption would take its whole width before the title got any. From its own width
+   the title still fills the tab when there is room and outlasts the caption when there is not. */
+.session-tab-select .session-tab-label.conversation-title {
+  flex: 1 1 auto;
+}
+/* A chat or terminal tab stops shrinking while a few letters of its title still fit beside its
+   buttons (and a terminal's icon and state mark): at the plain 110px nothing of the title is left.
+   The strip scrolls instead. A file tab sizes to its name and keeps the plain floor. */
+.session-tab:not(:has(.session-tab-stem)) {
+  min-width: min(150px, 100%);
 }
 /* A file tab's label: the stem and extension sit side by side so the extension never shrinks. */
 .session-tab-label:has(.session-tab-stem) {

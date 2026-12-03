@@ -8,6 +8,8 @@ Shortcuts do nothing while a dialog is open, or while an IME is composing text �
 `Alt`+`V` and `Alt`+`T`, which also work while VIKI's panel is open. On macOS, ⌘ replaces
 `Ctrl` and ⌥ replaces `Alt` on this page, unless a row says otherwise.
 
+While a terminal has the keyboard, only these reach VIKI Agent: `Ctrl`+`K`, `Alt`+`N`, `Ctrl`+`Shift`+`O`, `Alt`+`Shift`+`N`, `Ctrl`+`1`–`4`, `Alt`+`1`–`9`, `Alt`+`W`, `Ctrl`+`,`, `Alt`+`V` and `Alt`+`T`. Everything else, `Esc`, `Ctrl`+`C` and `Ctrl`+`\` included, goes to the terminal.
+
 ## All shortcuts
 
 | Shortcut | What it does |
@@ -15,6 +17,7 @@ Shortcuts do nothing while a dialog is open, or while an IME is composing text �
 | `Ctrl`+`K` | Open the search palette |
 | `Ctrl`+`F` | Find, select and export in the open chat |
 | `Alt`+`N` or `Ctrl`+`Shift`+`O` | Start a new session |
+| `Alt`+`Shift`+`N` | Open the new terminal menu on the last program, so `Enter` repeats it |
 | `Ctrl`+`,` | Open Settings |
 | `Ctrl`+`\` | Split the tab to the right |
 | `Ctrl`+`1`–`4` | Focus that pane |

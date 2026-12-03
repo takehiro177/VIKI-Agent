@@ -84,6 +84,23 @@
   border-color: transparent;
 }
 
+/* New session and the New menu share one grid item: the button takes what the trigger leaves. */
+.rail-new-split {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rail-new-split > .rail-new {
+  flex: 1;
+  min-width: 0;
+}
+
+.rail-new-split > :not(.rail-new) {
+  flex: none;
+}
+
 /* An icon draws no label: its name is the tooltip and the accessible name. */
 .rail-nav-button.rail-icon {
   position: relative;
@@ -285,6 +302,18 @@ button.rail-workspace {
   font-size: 12px;
   line-height: 18px;
   color: var(--t3);
+}
+
+/* The two status lines App adds under the lists (the chat action note, "Starting Shell in ..."):
+   the same small muted text and side inset as .sess-note, wrapping at spaces. */
+.rail-status-note {
+  margin: 6px 12px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--t3);
+  overflow-wrap: normal;
+  word-break: normal;
+  text-wrap: balance;
 }
 
 .sess-group .lbl {

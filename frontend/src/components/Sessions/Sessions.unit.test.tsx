@@ -934,3 +934,268 @@ test("a file tab sizes to its name with a max width", () => {
   );
   expect(ruleIn(sessionsCss, ".session-tab:has(.session-tab-stem)")).toMatch(/max-width:\s*260px/);
 });
+
+test("in a tab the folder caption gives way before the title, on the selected tab too", () => {
+  // A million, not a thousand: the title's own share of the shortfall must round to nothing, or
+  // its ellipsis shows while the caption still has room to give.
+  expect(ruleIn(sessionsCss, ".session-tab-select .root-label")).toMatch(/flex:\s*0 1000000 auto/);
+  // The selected tab's title is also the header's title, which Conversation.css gives a zero
+  // basis: the caption would take its whole width first. From its own width the title outlasts
+  // the caption and still fills the tab when there is room.
+  expect(ruleIn(sessionsCss, ".session-tab-select .session-tab-label.conversation-title")).toMatch(
+    /flex:\s*1 1 auto/,
+  );
+});
+
+test("a chat or terminal tab stops shrinking while its title has room; a file tab does not", () => {
+  expect(ruleIn(sessionsCss, ".session-tab:not(:has(.session-tab-stem))")).toMatch(
+    /min-width:\s*min\(150px, 100%\)/,
+  );
+  // The plain rule, which is all a file tab gets, keeps the old floor.
+  expect(ruleIn(sessionsCss, ".session-tab")).toMatch(/min-width:\s*110px/);
+});
+
+/** jsdom lays nothing out: the strip gets a view from x=100 to `view.right`, every tab a 150px
+ * box, and a tab's place follows the strip's scroll. */
+function layOutStrip(view: { right: number }) {
+  const boxOf = (left: number, right: number) =>
+    ({ left, right, top: 0, bottom: 30, width: right - left, height: 30 }) as DOMRect;
+  function laidOut(this: Element): DOMRect {
+    if (this.matches(".session-tabs")) return boxOf(100, view.right);
+    const strip = this.parentElement;
+    if (!strip || !this.matches(".session-tab")) return boxOf(0, 0);
+    const left = 100 + [...strip.children].indexOf(this) * 150 - strip.scrollLeft;
+    return boxOf(left, left + 150);
+  }
+  return vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(laidOut);
+}
+
+/** jsdom has no ResizeObserver: this one records what it watches and replays a size change. */
+function stubResizeObserver() {
+  const observers: { run: () => void; seen: Element[]; closed: boolean }[] = [];
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      private readonly entry: (typeof observers)[number];
+      constructor(callback: ResizeObserverCallback) {
+        const run = () => callback([], this as unknown as ResizeObserver);
+        this.entry = { run, seen: [], closed: false };
+        observers.push(this.entry);
+      }
+      observe(target: Element) {
+        this.entry.seen.push(target);
+      }
+      disconnect() {
+        this.entry.closed = true;
+      }
+    },
+  );
+  return { watching: () => observers.filter((item) => !item.closed) };
+}
+
+type Tab = typeof session;
+const tabsNamed = (...digits: string[]): Tab[] =>
+  digits.map((digit) => ({
+    ...session,
+    session_id: `${digit}23e4567-e89b-12d3-a456-426614174000`,
+    title: `Tab ${digit}`,
+  }));
+
+test("a strip scrolls itself, and nothing else, to keep the tab its pane shows in view", () => {
+  const rects = layOutStrip({ right: 400 });
+  // scrollIntoView would also move a clipped ancestor (the shell, the page): never used here.
+  const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
+  const before = proto.scrollIntoView;
+  const outer = vi.fn();
+  proto.scrollIntoView = outer;
+  try {
+    const [b, c, d] = tabsNamed("2", "3", "4") as [Tab, Tab, Tab];
+    const base = { onSelect: vi.fn(), onClose: vi.fn() };
+    const { rerender } = render(
+      <SessionTabs {...base} sessions={[session, b]} selectedId={session.session_id} />,
+    );
+    const strip = screen.getByRole("tablist");
+    expect(strip.scrollLeft).toBe(0);
+    // The third tab sits at 400 to 550, right of the 100 to 400 view.
+    rerender(<SessionTabs {...base} sessions={[session, b, c]} selectedId={c.session_id} />);
+    expect(strip.scrollLeft).toBe(150);
+    // A tab opened before it pushes it out of view: the strip follows.
+    rerender(<SessionTabs {...base} sessions={[d, session, b, c]} selectedId={c.session_id} />);
+    expect(strip.scrollLeft).toBe(300);
+    // So does moving it: dragged to the front, it is left of the view.
+    rerender(<SessionTabs {...base} sessions={[c, d, session, b]} selectedId={c.session_id} />);
+    expect(strip.scrollLeft).toBe(0);
+    // A pane without the focus: its own active tab is the one it shows.
+    rerender(
+      <SessionTabs
+        {...base}
+        sessions={[c, d, session, b]}
+        selectedId={null}
+        activeId={b.session_id}
+      />,
+    );
+    expect(strip.scrollLeft).toBe(300);
+    // An active tab the strip does not draw: the selected one counts.
+    rerender(
+      <SessionTabs
+        {...base}
+        sessions={[c, d, session, b]}
+        selectedId={c.session_id}
+        activeId="t9"
+      />,
+    );
+    expect(strip.scrollLeft).toBe(0);
+    expect(outer).not.toHaveBeenCalled();
+  } finally {
+    rects.mockRestore();
+    if (before === undefined) delete proto.scrollIntoView;
+    else proto.scrollIntoView = before;
+  }
+});
+
+test("a strip the user scrolled away from the shown tab stays put until another tab is shown", () => {
+  const view = { right: 400 };
+  const rects = layOutStrip(view);
+  const { watching } = stubResizeObserver();
+  try {
+    const [b, c, d] = tabsNamed("2", "3", "4") as [Tab, Tab, Tab];
+    const base = { onSelect: vi.fn(), onClose: vi.fn() };
+    const { rerender } = render(
+      <SessionTabs {...base} sessions={[session, b, c]} selectedId={c.session_id} />,
+    );
+    const strip = screen.getByRole("tablist");
+    expect(strip.scrollLeft).toBe(150);
+    // The user scrolls back to the start to look at other tabs: the shown one is out of view.
+    strip.scrollLeft = 0;
+    fireEvent.scroll(strip);
+    // A tab opening in the background and a size change both leave the strip alone.
+    rerender(<SessionTabs {...base} sessions={[session, b, c, d]} selectedId={c.session_id} />);
+    expect(strip.scrollLeft).toBe(0);
+    view.right = 350;
+    watching()[0]?.run();
+    expect(strip.scrollLeft).toBe(0);
+    // Showing another tab is the user's own move: the strip goes to it.
+    rerender(<SessionTabs {...base} sessions={[session, b, c, d]} selectedId={d.session_id} />);
+    expect(strip.scrollLeft).toBe(350);
+    // That tab is whole in view again, so a narrower strip is followed once more.
+    view.right = 250;
+    watching()[0]?.run();
+    expect(strip.scrollLeft).toBe(450);
+  } finally {
+    rects.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a strip brings the shown tab back into view when the strip or that tab changes size", () => {
+  const view = { right: 550 };
+  const rects = layOutStrip(view);
+  const { watching } = stubResizeObserver();
+  try {
+    const [b, c] = tabsNamed("2", "3") as [Tab, Tab];
+    const base = { onSelect: vi.fn(), onClose: vi.fn() };
+    const { rerender, unmount } = render(
+      <SessionTabs {...base} sessions={[session, b, c]} selectedId={c.session_id} />,
+    );
+    const strip = screen.getByRole("tablist");
+    // Three 150px tabs fit the 450px view.
+    expect(strip.scrollLeft).toBe(0);
+    expect(watching()).toHaveLength(1);
+    expect(watching()[0]?.seen).toEqual([strip, strip.children[2]]);
+    // The window narrows: a 300px view cuts the shown tab off.
+    view.right = 400;
+    watching()[0]?.run();
+    expect(strip.scrollLeft).toBe(150);
+    // Narrower than the tab itself: the tab is shown from its start, and stays there.
+    view.right = 200;
+    watching()[0]?.run();
+    expect(strip.scrollLeft).toBe(300);
+    watching()[0]?.run();
+    expect(strip.scrollLeft).toBe(300);
+    // Another tab is shown: the strip and that tab are watched instead.
+    rerender(<SessionTabs {...base} sessions={[session, b, c]} selectedId={session.session_id} />);
+    expect(strip.scrollLeft).toBe(0);
+    expect(watching()).toHaveLength(1);
+    expect(watching()[0]?.seen).toEqual([strip, strip.children[0]]);
+    unmount();
+    expect(watching()).toEqual([]);
+  } finally {
+    rects.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a tab row without lead or pinnable renders exactly as before", () => {
+  const { container } = render(
+    <SessionTabs
+      sessions={[session]}
+      selectedId={session.session_id}
+      onSelect={vi.fn()}
+      onClose={vi.fn()}
+      onPin={vi.fn()}
+    />,
+  );
+  expect(container.querySelector(".session-tab-lead")).toBeNull();
+  expect(container.querySelector(".session-tab-select")?.innerHTML).toBe(
+    '<span class="session-tab-label">Chat</span>',
+  );
+  expect(screen.getByRole("button", { name: "Pin: Chat" })).not.toBeNull();
+});
+
+test("a tab row's lead is drawn before its title inside the tab", () => {
+  const { container } = render(
+    <SessionTabs
+      sessions={[{ ...session, lead: <i data-testid="lead">&gt;_</i> }]}
+      selectedId={session.session_id}
+      onSelect={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  const select = container.querySelector(".session-tab-select");
+  const lead = screen.getByTestId("lead");
+  expect(lead.parentElement?.className).toBe("session-tab-lead");
+  expect(select?.firstElementChild).toBe(lead.parentElement);
+  expect(select?.children[1]?.className).toBe("session-tab-label");
+});
+
+test("a tab row's mark is drawn right after its title, outside the title's own box", () => {
+  const { container } = render(
+    <SessionTabs
+      sessions={[{ ...session, mark: <i data-testid="mark">?</i> }]}
+      selectedId={session.session_id}
+      onSelect={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  const select = container.querySelector(".session-tab-select");
+  const mark = screen.getByTestId("mark");
+  expect(mark.parentElement?.className).toBe("session-tab-mark");
+  expect(select?.children[0]?.className).toBe("session-tab-label");
+  expect(select?.children[1]).toBe(mark.parentElement);
+  expect(container.querySelector(".session-tab-label")?.contains(mark)).toBe(false);
+});
+
+test("pinnable false leaves out the pin control and keeps the row out of drag-to-pin", () => {
+  const other = { ...session, session_id: "223e4567-e89b-12d3-a456-426614174000", title: "Other" };
+  const loose = { ...session, pinnable: false as const };
+  const onMove = vi.fn();
+  const { container } = render(
+    <SessionTabs
+      sessions={[other, loose]}
+      selectedId={session.session_id}
+      onSelect={vi.fn()}
+      onClose={vi.fn()}
+      onPin={vi.fn()}
+      onMove={onMove}
+      pinned={new Set([other.session_id])}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "Pin: Other" })).not.toBeNull();
+  expect(screen.queryByRole("button", { name: "Pin: Chat" })).toBeNull();
+  const tabs = container.querySelectorAll(".session-tab");
+  const dataTransfer = { getData: () => session.session_id, setData: () => {} };
+  fireEvent.drop(tabs[0] as Element, { dataTransfer });
+  expect(onMove).not.toHaveBeenCalled();
+  fireEvent.drop(container.querySelector(".session-tabs") as Element, { dataTransfer });
+  expect(onMove).toHaveBeenCalledWith(session.session_id, null);
+});

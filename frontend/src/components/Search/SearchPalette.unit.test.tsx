@@ -706,3 +706,116 @@ test("archived badge does not render when archived prop is not provided", async 
   });
   expect(container.querySelectorAll(".hit-badge")).toHaveLength(0);
 });
+
+const TERMINALS = [
+  { id: "t1", title: "Claude Code", program: "claude", caption: "viki-agent" },
+  { id: "t2", title: "Shell", program: "pwsh", caption: "notes" },
+  { id: "t3", title: "<b>bold</b> Codex", program: "codex", caption: "viki-agent" },
+];
+
+function mountWithTerminals() {
+  const { search, pending } = scriptedSearch();
+  const onOpen = vi.fn();
+  const onClose = vi.fn();
+  const onOpenTerminal = vi.fn();
+  const utils = render(
+    <SearchPalette
+      open
+      search={search}
+      onOpen={onOpen}
+      onClose={onClose}
+      nowMs={NOW}
+      terminals={TERMINALS}
+      onOpenTerminal={onOpenTerminal}
+    />,
+  );
+  const input = utils.container.querySelector("input") as HTMLInputElement;
+  return { ...utils, pending, onOpen, onClose, onOpenTerminal, input };
+}
+
+function terminalIds(container: HTMLElement): (string | null)[] {
+  return [...container.querySelectorAll(".hit-terminal")].map((r) =>
+    r.getAttribute("data-terminal-id"),
+  );
+}
+
+test("typing part of a terminal's title, program or folder lists it under Terminals", () => {
+  const { input, container } = mountWithTerminals();
+  expect(container.querySelector(".hit-terminal")).toBeNull(); // blank lists none
+  type(input, "CLAUDE");
+  expect(terminalIds(container)).toEqual(["t1"]);
+  expect(container.querySelector('ul[aria-label="Terminals"]')).not.toBeNull();
+  type(input, "pwsh");
+  expect(terminalIds(container)).toEqual(["t2"]);
+  type(input, "viki-agent");
+  expect(terminalIds(container)).toEqual(["t1", "t3"]);
+  type(input, "   ");
+  expect(terminalIds(container)).toEqual([]);
+});
+
+test("a terminal title renders as text, never markup", () => {
+  const { input, container } = mountWithTerminals();
+  type(input, "codex");
+  const row = container.querySelector(".hit-terminal") as HTMLElement;
+  expect(row.querySelector("b")).toBeNull();
+  expect(row.textContent).toContain("<b>bold</b> Codex");
+});
+
+test("Enter opens the first terminal, closes the palette, and walks terminals before sessions", async () => {
+  const { input, container, pending, onOpen, onOpenTerminal, onClose } = mountWithTerminals();
+  type(input, "viki-agent");
+  act(() => void vi.advanceTimersByTime(150));
+  pending[0]?.resolve([{ session_id: "s1", title: "Sess", role: "user", snippet: "", at: "" }]);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  const list = container.querySelector('ul[aria-label="Terminals"]') as HTMLElement;
+  const sessions = container.querySelector(
+    'ul[aria-label="Session search results"]',
+  ) as HTMLElement;
+  expect(list.compareDocumentPosition(sessions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  expect(container.querySelector(".hit-active")?.getAttribute("data-session-id")).toBe("s1");
+  fireEvent.keyDown(input, { key: "ArrowUp" });
+  expect(container.querySelector(".hit-active")?.getAttribute("data-terminal-id")).toBe("t3");
+  fireEvent.keyDown(input, { key: "ArrowUp" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onOpenTerminal).toHaveBeenCalledWith("t1");
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+test("Enter with no highlight opens the first terminal; a click opens that terminal", () => {
+  const { input, container, onOpenTerminal, onClose } = mountWithTerminals();
+  type(input, "shell");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onOpenTerminal).toHaveBeenLastCalledWith("t2");
+  fireEvent.click(container.querySelector(".hit-terminal") as HTMLElement);
+  expect(onOpenTerminal).toHaveBeenCalledTimes(2);
+  expect(onClose).toHaveBeenCalledTimes(2);
+});
+
+test("a query only a terminal matches shows no 'no matches' note above that terminal", async () => {
+  const { input, container, pending } = mountWithTerminals();
+  type(input, "pwsh");
+  act(() => void vi.advanceTimersByTime(150));
+  pending[0]?.resolve([]);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(terminalIds(container)).toEqual(["t2"]);
+  expect(container.querySelector(".palette-note")).toBeNull();
+  expect(container.querySelector('[role="status"]')?.textContent).not.toContain("no matches");
+
+  // Neither list has a hit: the note is back.
+  type(input, "zzz");
+  act(() => void vi.advanceTimersByTime(150));
+  pending[1]?.resolve([]);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(terminalIds(container)).toEqual([]);
+  expect(container.querySelector(".palette-note")?.textContent).toBe("no matches");
+});

@@ -187,18 +187,82 @@ test("only the available Routines destination exposes its positive attention cou
   expect(screen.queryByRole("button", { name: /Routines/ })).toBeNull();
 });
 
-test("the Terminals destination renders its icon label and its own positive attention count", () => {
-  const { rerender } = render(
-    <LeftRail onNavigate={vi.fn()} destinations={["chat", "terminals"]} terminalsAttention={3} />,
+test("the live slot sits between Search and the session list and does not scroll with it", () => {
+  const { container } = render(
+    <LeftRail live={<div data-testid="live">live</div>}>
+      <div>list</div>
+    </LeftRail>,
   );
-  const terminals = screen.getByRole("button", { name: "Terminals, 3 need you" });
-  expect(terminals.querySelector('[aria-hidden="true"].rail-count')?.textContent).toBe("3");
-  rerender(
-    <LeftRail onNavigate={vi.fn()} destinations={["chat", "terminals"]} terminalsAttention={0} />,
+  const live = container.querySelector(".rail-live") as HTMLElement;
+  expect(live.querySelector('[data-testid="live"]')).not.toBeNull();
+  // The two lists share one box, right under Search.
+  const lists = live.parentElement as HTMLElement;
+  expect(lists.classList.contains("rail-lists")).toBe(true);
+  expect(lists.previousElementSibling?.classList.contains("rail-search")).toBe(true);
+  expect(live.nextElementSibling?.classList.contains("rail-sessions")).toBe(true);
+  expect(ruleIn(css, ".rail-live")).toMatch(/overflow-y:\s*auto/);
+});
+
+test("Live now takes at most half of what the two lists share, so the dated list keeps rows (jsdom applies no CSS)", () => {
+  // The share is of the box the two lists have, never of the whole rail: the navigation and
+  // the footer take most of a short rail, and a share of all of it left the list its heading.
+  expect(ruleIn(css, ".rail-lists")).toMatch(/flex:\s*1;/);
+  expect(ruleIn(css, ".rail-lists")).toMatch(/flex-direction:\s*column/);
+  expect(ruleIn(css, ".rail-lists")).toMatch(/min-height:\s*80px/);
+  expect(ruleIn(css, ".rail-live")).toMatch(/max-height:\s*50%/);
+  // It gives way before the rail itself overflows.
+  expect(ruleIn(css, ".rail-live")).toMatch(/flex:\s*0 1 auto/);
+  expect(ruleIn(css, ".rail-lists > .rail-sessions")).toMatch(/min-height:\s*0/);
+});
+
+test("without a live slot the session list sits in the rail as before", () => {
+  const { container } = render(
+    <LeftRail>
+      <div>list</div>
+    </LeftRail>,
   );
-  expect(screen.getByRole("button", { name: "Terminals" }).querySelector(".rail-count")).toBeNull();
-  rerender(<LeftRail onNavigate={vi.fn()} destinations={["chat"]} terminalsAttention={3} />);
-  expect(screen.queryByRole("button", { name: /Terminals/ })).toBeNull();
+  expect(container.querySelector(".rail-lists")).toBeNull();
+  const sessions = container.querySelector(".rail-sessions") as HTMLElement;
+  expect(sessions.previousElementSibling?.classList.contains("rail-search")).toBe(true);
+});
+
+test("no live slot leaves no empty box", () => {
+  const { container } = render(<LeftRail />);
+  expect(container.querySelector(".rail-live")).toBeNull();
+});
+
+test("the New menu sits right after New session in one row, and the button keeps its name", () => {
+  const { container } = render(
+    <LeftRail
+      onNewConversation={vi.fn()}
+      onNavigate={vi.fn()}
+      newMenu={<button type="button">menu</button>}
+    />,
+  );
+  const split = container.querySelector(".rail-navigation > .rail-new-split") as HTMLElement;
+  expect(split).not.toBeNull();
+  const [first, second] = [...split.children];
+  expect(first?.classList.contains("rail-new")).toBe(true);
+  expect(second?.textContent).toBe("menu");
+  expect(screen.getAllByRole("button")[0]?.textContent).toBe("New session");
+  expect(screen.getByRole("button", { name: "New session" })).toBe(first);
+  // The row is all the navigation box holds: the destinations are the icon row after Search.
+  expect(split.nextElementSibling).toBeNull();
+  const search = container.querySelector(".rail-navigation")?.nextElementSibling;
+  expect(search?.classList.contains("rail-search")).toBe(true);
+  expect(search?.nextElementSibling?.classList.contains("rail-icons")).toBe(true);
+});
+
+test("without a New menu the New session button sits in the navigation as before", () => {
+  const { container } = render(<LeftRail onNewConversation={vi.fn()} onNavigate={vi.fn()} />);
+  expect(container.querySelector(".rail-new-split")).toBeNull();
+  expect(container.querySelector(".rail-navigation > .rail-new")).not.toBeNull();
+});
+
+test("New session takes the room its menu's trigger leaves (jsdom applies no CSS)", () => {
+  expect(ruleIn(css, ".rail-new-split")).toMatch(/display:\s*flex/);
+  expect(ruleIn(css, ".rail-new-split > .rail-new")).toMatch(/flex:\s*1/);
+  expect(ruleIn(css, ".rail-new-split > .rail-new")).toMatch(/min-width:\s*0/);
 });
 
 test("a destination is an icon: its name is the accessible name and the tooltip, and no label is drawn", () => {
@@ -274,48 +338,4 @@ test("the icon row is a wrapping grid of 24px buttons, eight to a row at the rai
   // without one, an absolute count lands in the corner of the rail instead.
   expect(ruleIn(css, ".rail-icon > .rail-count")).toMatch(/position:\s*absolute/);
   expect(icon).toMatch(/position:\s*relative/);
-});
-
-test("the live slot sits between Search and the session list and does not scroll with it", () => {
-  const { container } = render(
-    <LeftRail live={<div data-testid="live">live</div>}>
-      <div>list</div>
-    </LeftRail>,
-  );
-  const live = container.querySelector(".rail-live") as HTMLElement;
-  expect(live.querySelector('[data-testid="live"]')).not.toBeNull();
-  // The two lists share one box, right under Search.
-  const lists = live.parentElement as HTMLElement;
-  expect(lists.classList.contains("rail-lists")).toBe(true);
-  expect(lists.previousElementSibling?.classList.contains("rail-search")).toBe(true);
-  expect(live.nextElementSibling?.classList.contains("rail-sessions")).toBe(true);
-  expect(ruleIn(css, ".rail-live")).toMatch(/overflow-y:\s*auto/);
-});
-
-test("Live now takes at most half of what the two lists share, so the dated list keeps rows (jsdom applies no CSS)", () => {
-  // The share is of the box the two lists have, never of the whole rail: the navigation and
-  // the footer take most of a short rail, and a share of all of it left the list its heading.
-  expect(ruleIn(css, ".rail-lists")).toMatch(/flex:\s*1;/);
-  expect(ruleIn(css, ".rail-lists")).toMatch(/flex-direction:\s*column/);
-  expect(ruleIn(css, ".rail-lists")).toMatch(/min-height:\s*80px/);
-  expect(ruleIn(css, ".rail-live")).toMatch(/max-height:\s*50%/);
-  // It gives way before the rail itself overflows.
-  expect(ruleIn(css, ".rail-live")).toMatch(/flex:\s*0 1 auto/);
-  expect(ruleIn(css, ".rail-lists > .rail-sessions")).toMatch(/min-height:\s*0/);
-});
-
-test("without a live slot the session list sits in the rail as before", () => {
-  const { container } = render(
-    <LeftRail>
-      <div>list</div>
-    </LeftRail>,
-  );
-  expect(container.querySelector(".rail-lists")).toBeNull();
-  const sessions = container.querySelector(".rail-sessions") as HTMLElement;
-  expect(sessions.previousElementSibling?.classList.contains("rail-search")).toBe(true);
-});
-
-test("no live slot leaves no empty box", () => {
-  const { container } = render(<LeftRail />);
-  expect(container.querySelector(".rail-live")).toBeNull();
 });
