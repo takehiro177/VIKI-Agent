@@ -10,12 +10,17 @@ Bots that learn only what you approve, a Vault and Kanban that are easier to rea
 - **Bot threads.** A working Bot shows one status line, and a finished Bot shows its message; **Open Bot chat** still shows every step.
 - **More chats at once.** Up to 30 Claude Code sessions run at the same time, up from 8. Change it in **Settings › Chat › Sessions running at once**.
 - **Answer first.** Decision's plans, Kanban cards and Bot messages lead with the answer, and the evidence folds under **Details**.
-- **Bot usage.** **Bots → Usage** shows how many tokens your Bots used, by day, Bot, model and conversation, for the last 7, 30 or 90 days.
+- **Bot usage.** **Usage** on the Bots page shows how many tokens your Bots used, by day, Bot, model and conversation, for the last 7, 30 or 90 days.
 - **Ask a chat to change settings.** It can also add and test routines and create Bots; turning on a routine and safety-list changes wait for your Apply.
 - **Starter updates.** A vault made with **Start with VIKI** can take newer starter files without losing your edits: see **Settings › Instructions and Persona**.
-- **Right panel tabs.** The right panel now has **Home**, **Work**, **Connectors** and **Files** tabs, and a ring beside the model in the message box shows how full the chat's context window is.
+- **Right panel tabs.** The right panel now has **Home**, **Work**, **Connectors** and **Files** tabs, and a ring beside the model in the message box shows how full the chat's context window is. In a Bot's chat, **Connectors** follows that Bot's own MCP switches.
+- **Bots in the left rail.** The **Bots** section lists your Bots; select one to open its main chat, or use its arrow to see its other chats. Chats that need you or are working come first. A Bot's chat shows the Bot's icon on its tab, and every chat tab shows its state mark. The **Bots** icon and the row of Bots in the right panel are gone: open the Bots page from **Manage Bots** under **Add or manage Bots**.
+- **Icons in the left rail.** The areas of the app, such as **Chat**, **Kanban** and **Vault**, are a row of icons under **Search sessions**, so the list of chats gets more room. Hover an icon to read its name.
 - **Inbox suggestions** are kept when VIKI Agent restarts.
+- **Worktrees go only when their work is proven merged.** A clean worktree is removed with its local branch when its commits are already in the main branch, a merge would change nothing there, or GitHub shows a merged pull request with the same last commit; one whose pull request is open is kept, and any other is archived for 30 days with its branch kept. The outside list shows **Merged as PR #n** or **Merged (git proof)**.
 - **See and clean up worktrees made outside VIKI Agent.** The **Worktrees** tab lists them with a verdict; **Remove**, **Adopt**, **Forget** and **Move in** act on the ones you select. A row and the confirm say when a worktree holds git-ignored files, which a removal deletes and never archives.
+
+- **Ticked folders reach their project's worktrees.** Once VIKI Agent has made a project's folder in the work home, a new chat with that code folder ticked gets the project folder too, so it reaches every worktree and scratch folder. You can tick up to 3 code folders now, down from 7; a saved list of more than 3 reads as none ticked, so tick up to three again.
 
 ## VIKI Agent 0.1.0
 

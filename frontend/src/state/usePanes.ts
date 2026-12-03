@@ -17,10 +17,17 @@
  * successful save clears dirty too, but only if nothing has changed the layout since; a `409`
  * `stale_revision` gets one retry, after a `refresh()`, under the same condition, and any other
  * failure leaves the layout dirty for its own next debounce.
+ *
+ * Storage gets the full form, terminal tabs included (v3 while one is open); the setting gets
+ * the form without terminal tabs, and the shape compared above is taken from that form too, so
+ * opening, rebinding or focusing a terminal tab, or moving it within or into an existing pane,
+ * leaves that shape alone (see `paneFormat.ts`'s `withoutTerminals`). A pane that held only
+ * terminals and closes is the exception: the sizes left can differ from the setting's in the
+ * last digit (rounding), which re-saves the same structure.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type SettingsView, ShellApiError } from "../clients/app/shellApi";
-import { parseLayout, serializeLayout } from "./paneFormat";
+import { parseLayout, serializeLayout, withoutTerminals } from "./paneFormat";
 import { groups, type PaneLayout, type PaneNode, singlePane } from "./panes";
 
 export const PANES_STORAGE_KEY = "viki.panes";
@@ -99,12 +106,15 @@ function withoutActive(node: PaneNode): PaneNode {
     : { ...node, children: node.children.map(withoutActive) };
 }
 
-/** `l`'s shape alone: which tabs sit in which group and split, pinned, sized — with `focused`
- * and every group's `active` cleared. Comparing this instead of the full serialized text is
- * what keeps a tab click or a pane focus from ever scheduling a save, while a split, move,
- * close, pin or resize still does. Comparison only: never parsed back or stored. */
+/** The setting's form of `l` (no terminal tabs, see `withoutTerminals`), shape alone: which tabs
+ * sit in which group and split, pinned, sized — with `focused` and every group's `active`
+ * cleared. Comparing this instead of the full serialized text is what keeps a tab click or a
+ * pane focus from ever scheduling a save, and most terminal tab changes too (see the module doc
+ * for the one exception), while a split, move, close, pin or resize of a chat or file tab still
+ * does. Comparison only: never parsed back or stored. */
 function structureOf(l: PaneLayout): string {
-  return serializeLayout({ ...l, focused: "", root: withoutActive(l.root) });
+  const stripped = withoutTerminals(l);
+  return serializeLayout({ ...stripped, focused: "", root: withoutActive(stripped.root) });
 }
 
 export function usePanes(options: UsePanesOptions): UsePanesResult {
@@ -203,7 +213,7 @@ export function usePanes(options: UsePanesOptions): UsePanesResult {
         clearDirty();
         return;
       }
-      const text = serializeLayout(target);
+      const text = serializeLayout(target, { terminals: false });
       runSave(text)
         .then(() => {
           if (layoutRef.current === target) clearDirty();

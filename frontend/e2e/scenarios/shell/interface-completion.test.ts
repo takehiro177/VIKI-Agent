@@ -10,16 +10,10 @@ import {
   blankProfileDocument,
   type ProfileDefinition,
 } from "../../../src/clients/profiles/profileApi";
-import type { PreparedProfilePreview } from "../../../src/clients/profiles/profileLaunchApi";
 import { serializeLayout } from "../../../src/state/paneFormat";
 import { focusGroup, moveTab, openTab, singlePane } from "../../../src/state/panes";
 import { PANES_STORAGE_KEY } from "../../../src/state/usePanes";
-import {
-  capabilitiesFixture,
-  listingFixture,
-  settingsFixture,
-  workspaceFixture,
-} from "../../../src/testShell";
+import { capabilitiesFixture, listingFixture, settingsFixture } from "../../../src/testShell";
 import {
   ACCEPTED_MEDIA_TYPES,
   MAX_ATTACHMENTS,
@@ -33,7 +27,6 @@ const PORT = 5424;
 const ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const OTHER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const PROFILE = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
-const WORKSPACE = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const NOW = "2026-10-12T00:00:00.000Z";
 let browser: Browser | undefined;
 let server: ViteDevServer | undefined;
@@ -54,26 +47,6 @@ afterAll(async () => {
 function profile(): ProfileDefinition {
   const document = blankProfileDocument();
   document.identity.name = "Synthetic profile";
-  document.tools.mcp_configuration = {
-    servers: [
-      {
-        name: "Library",
-        transport: "stdio",
-        command: "synthetic",
-        args: [],
-        url: null,
-        note: null,
-      },
-      {
-        name: "Calendar",
-        transport: "http",
-        command: null,
-        args: [],
-        url: "https://example.invalid/mcp",
-        note: null,
-      },
-    ],
-  };
   return {
     profile_id: PROFILE,
     revision: 3,
@@ -156,8 +129,6 @@ type Options = {
   target?: "refused" | "invalid";
   split?: boolean;
   draft?: string;
-  blocked?: boolean;
-  workspace?: boolean;
 };
 
 async function open(options: Options = {}) {
@@ -182,7 +153,6 @@ async function open(options: Options = {}) {
     ]),
   );
   const drafts = new Map<string, Record<string, unknown>>();
-  let prepared: PreparedProfilePreview | undefined;
   // A two-group layout, ID's own pane focused/selected, OTHER alone in the second pane — a
   // main pane plus a side pane.
   const splitPanes = serializeLayout(
@@ -267,69 +237,6 @@ async function open(options: Options = {}) {
       labels.set(id, next);
       return route.fulfill({ json: next });
     }
-    if (path === "/api/v2/profiles" && request.method() === "POST")
-      return route.fulfill({
-        json: { profile_id: input?.profile_id, revision: 1, state_revision: 1 },
-      });
-    if (path.endsWith("/start-preview") && input) {
-      const profileId = path.split("/")[4] ?? "";
-      if (options.blocked)
-        return route.fulfill({
-          status: 422,
-          json: {
-            launchable: false,
-            profile_id: profileId,
-            profile_revision: input.expected_profile_revision,
-            fields: [
-              {
-                field: "memory.mode",
-                status: "unsupported",
-                preview_class: "unsupported",
-                effective_value: "isolated",
-                source: "profile",
-                reason: "isolation_unproven",
-              },
-            ],
-            blockers: ["memory.mode"],
-          },
-        });
-      prepared = {
-        launchable: true,
-        fields: [],
-        blockers: [],
-        warnings: [],
-        prefs: { mode: "default", effort: "high", model: null },
-        session_id: String(input.session_id),
-        profile_id: profileId,
-        profile_revision: Number(input.expected_profile_revision),
-        generation: GENERATION,
-        workspace_id: String(input.workspace_id),
-        workspace_revision: 1,
-        policy: "ordinary",
-        policy_revision: 1,
-        settings_revision: 1,
-        runtime: "claude",
-        capability_key: "a".repeat(64),
-        draft: {
-          key: String(input.session_id),
-          revision: 1,
-          text: "",
-          saved_at: null,
-          attachments: [],
-        },
-        started: false,
-        identity: {
-          name: "Prepared identity",
-          avatar_asset_id: null,
-          accent: "orange",
-          shape: "rounded",
-          profile_revision: Number(input.expected_profile_revision),
-        },
-      };
-      return route.fulfill({ json: prepared });
-    }
-    if (prepared && path === `/api/v2/profile-sessions/${prepared.session_id}`)
-      return route.fulfill({ json: prepared });
     // The restored ordinary chats have no profile binding.
     if ([ID, OTHER].some((id) => path === `/api/v2/profile-sessions/${id}`))
       return route.fulfill({ status: 404, json: { error: { code: "not_found" } } });
@@ -380,38 +287,13 @@ async function open(options: Options = {}) {
         max_turn_bytes: MAX_TURN_BYTES,
         max_dimension: 8192,
       },
-      "/api/v2/capabilities": options.workspace
-        ? capabilitiesFixture({
-            workspace: {
-              active: {
-                id: WORKSPACE,
-                kind: "vault",
-                name: "Synthetic workspace",
-                policy: "ordinary",
-                layout: "unknown",
-                source: "created",
-                aliased: false,
-                root_available: true,
-              },
-              chat_only: false,
-              shared_scratch: false,
-            },
-          })
-        : capabilitiesFixture(),
+      "/api/v2/capabilities": capabilitiesFixture(),
       "/api/v2/settings": settingsFixture({
         "onboarding.completed": true,
         "appearance.theme": "dark",
         "accessibility.font_scale": options.scale ?? 1,
       }),
-      "/api/v2/workspaces": options.workspace
-        ? {
-            ...listingFixture([
-              workspaceFixture({ workspace_id: WORKSPACE, name: "Synthetic workspace" }),
-            ]),
-            active_id: WORKSPACE,
-            chat_only: false,
-          }
-        : listingFixture(),
+      "/api/v2/workspaces": listingFixture(),
       "/api/v2/session-metadata": { sessions: [...labels.values()] },
       "/api/v2/drafts": { drafts: [], next_after: null },
       "/api/v2/routines": {
@@ -495,7 +377,7 @@ test.each([
   [400, 700, 1],
   [400, 700, 1.5],
   [320, 600, 1.5],
-])("five-tab hub retains navigation and fits %s×%s at scale %s", async (width, height, scale) => {
+])("four-tab hub retains navigation and fits %s×%s at scale %s", async (width, height, scale) => {
   const { page } = await open({ width, height, scale });
   try {
     await primary(page, "capabilities");
@@ -509,7 +391,6 @@ test.each([
       "Skills",
       "Subagents",
       "Tools",
-      "Connectors",
       "Plugins",
     ]);
     for (const locator of [
@@ -588,76 +469,6 @@ test("skills, tools and plugins expose exact evidence and search only returned r
       "disabled",
     );
     expect(await hub.getByText(/plugin membership is unknown/).isVisible()).toBe(true);
-  } finally {
-    await page.close();
-  }
-});
-
-test("connector subset survives tab switches and canceled navigation before reviewed copy preparation", async () => {
-  const { page, requests, frames } = await open({ workspace: true });
-  try {
-    await primary(page, "capabilities");
-    const hub = page.getByRole("region", { name: "Capabilities", exact: true });
-    await hub.getByRole("tab", { name: "Connectors", exact: true }).click();
-    await hub.getByRole("combobox", { name: "Saved app profile" }).selectOption(`${PROFILE}:3`);
-    const calendar = hub.getByRole("checkbox", { name: "Include Calendar in next session" });
-    await calendar.uncheck();
-    await hub.getByRole("tab", { name: "Tools", exact: true }).click();
-    await hub.getByRole("tab", { name: "Connectors", exact: true }).click();
-    expect(await calendar.isChecked()).toBe(false);
-    page.once("dialog", (dialog) => void dialog.dismiss());
-    await hub.getByRole("button", { name: "Manage profiles" }).click();
-    expect(await hub.isVisible()).toBe(true);
-    await hub.getByRole("button", { name: "Review next session" }).click();
-    expect(writes(requests, "/api/v2/profiles")).toHaveLength(0);
-    const review = hub.getByRole("region", { name: "Next session review" });
-    expect(await review.textContent()).toContain("Library");
-    expect(await review.textContent()).not.toContain("Calendar");
-    await review.getByRole("button", { name: "Save new profile copy and prepare draft" }).click();
-    await page
-      .locator("[data-region=conversation-header]")
-      .getByText(/Prepared identity/)
-      .waitFor();
-    const copies = writes(requests, "/api/v2/profiles");
-    expect(copies).toHaveLength(1);
-    expect(copies[0]?.body?.profile_id).not.toBe(PROFILE);
-    const document = copies[0]?.body?.document as ReturnType<typeof blankProfileDocument>;
-    expect(document.tools.mcp_configuration).toMatchObject({ servers: [{ name: "Library" }] });
-    expect(document.runtime).toEqual(profile().document.runtime);
-    expect(writes(requests, `/api/v2/profiles/${PROFILE}`)).toHaveLength(0);
-    expect(frames.some((frame) => frame.type === "turn.send")).toBe(false);
-    expect(
-      requests.some((request) => request.path === "/api/v2/commands" && request.method === "POST"),
-    ).toBe(false);
-  } finally {
-    await page.close();
-  }
-});
-
-test("authoritative blocked connector review keeps selection and does not open a conversation", async () => {
-  const { page, frames } = await open({ blocked: true, workspace: true });
-  try {
-    await primary(page, "capabilities");
-    const hub = page.getByRole("region", { name: "Capabilities", exact: true });
-    await hub.getByRole("tab", { name: "Connectors", exact: true }).click();
-    await hub.getByRole("combobox", { name: "Saved app profile" }).selectOption(`${PROFILE}:3`);
-    await hub.getByRole("button", { name: "Review next session" }).click();
-    await hub.getByRole("button", { name: "Prepare draft from saved revision" }).click();
-    const preview = hub.getByRole("region", { name: "Next session review" }).getByRole("status");
-    await preview.getByText("Draft is blocked.", { exact: true }).waitFor();
-    const blocker = preview.getByRole("listitem").filter({ hasText: /isolation_unproven/ });
-    const field = preview.getByRole("paragraph").filter({ hasText: /isolation_unproven/ });
-    expect(await blocker.count()).toBe(1);
-    expect(await field.count()).toBe(1);
-    expect(await blocker.isVisible()).toBe(true);
-    expect(await field.isVisible()).toBe(true);
-    expect(await blocker.textContent()).toBe(await field.textContent());
-    expect(
-      await hub.getByRole("checkbox", { name: "Include Library in next session" }).isChecked(),
-    ).toBe(true);
-    expect(
-      frames.some((frame) => frame.type === "session.open" || frame.type === "turn.send"),
-    ).toBe(false);
   } finally {
     await page.close();
   }

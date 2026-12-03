@@ -149,12 +149,13 @@ _OUTSIDE_VERDICTS = frozenset(
         "clean",
         "unreadable",
         "not_checked",
+        "merged",
         "submodule",
     ]
 )
 _OUTSIDE_OUTCOMES = frozenset({"removed", "archived", "forgotten", "kept"})
 _OUTSIDE_REASONS = frozenset(
-    {"dirty", "git_refused", "unknown_state", "locked", "changed", "in_use"}
+    {"dirty", "git_refused", "unknown_state", "locked", "changed", "in_use", "pr_open"}
 )
 _ACTIONS = ("remove", "adopt", "forget", "unlock_needed")
 _OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")

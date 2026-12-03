@@ -296,6 +296,10 @@ async def test_session_listing_marks_bot_history_without_opening_it(
     assert response.status_code == 200
     body = response.json()
     assert [row["bot"] for row in body["sessions"]] == [True, False]
+    assert [(row["bot_id"], row["bot_role"]) for row in body["sessions"]] == [
+        (bot["bot_id"], "main"),
+        (None, None),
+    ]
     assert [row["title"] for row in body["sessions"]] == ["Bot history", "Regular chat"]
     assert (body["state"], body["reason"], body["omitted"]) == ("partial", "read_failed", 1)
     assert stack.manager.get(bot["chat_session_id"]) is None

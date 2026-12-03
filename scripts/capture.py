@@ -34,6 +34,18 @@ with a Bot settings file from `bot_memory`, with or without its `claudeMdExclude
 every permission request, looks for the canary in the turn's frames and in that session's own
 transcript, and keeps no path or model text in its observations.
 
+Scenario 45 (named only) is at most four paid turns in three sessions with a Bot settings file
+under <run>\\data-45 that also approves its two project servers by exact name
+(`enabledMcpjsonServers`), the app's synthetic echo server through --mcp-config and two more of
+it in a project .mcp.json it writes in the scratch folder and removes after its last turn. Each
+session sets its MCP switch before its first turn (nothing off; the plain server off; the
+group switch on), so no turn meets a model an earlier turn told a server is off. Before a
+session's first prompt it asks the CLI for its MCP status, with no model turn, and stops there,
+paying for nothing more, unless the plain project server and the app's server are connected.
+It runs the real MCP gate, approves only the echo call (or, in its subagent turn, the Task or
+Agent tool) each turn expects, and keeps in its observations only the three servers' tool
+names, booleans, counts and which fixed gate sentence came back (`_evidence_45`).
+
 Scenario 40 runs alone, only in a clean Linux guest signed in to the subscription in its own
 default home (`_guest_refusal`). It writes no raw frames: besides the synthetic repository, code
 copy and settings it seeds in its run folder, it writes only summary.json, built from a
@@ -65,15 +77,20 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path, PurePath
-from typing import Any
+from typing import Any, cast
 
 import uvicorn
 from claude_agent_sdk import (
+    HookContext,
+    HookInput,
+    HookJSONOutput,
+    HookMatcher,
     PermissionResultAllow,
     PermissionResultDeny,
     PermissionUpdate,
     ToolPermissionContext,
 )
+from claude_agent_sdk.types import HookEvent
 from scrub_fixture import DO_NOT_COMMIT  # the sibling in scripts/, which is sys.path[0] here
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -81,6 +98,7 @@ from starlette.responses import Response
 from starlette.routing import Route
 
 from viki_agent import catalog, config, protection, winproc
+from viki_agent.app.settings import McpOff
 from viki_agent.code.worktrees import worktree_area
 from viki_agent.drivers.base import StartError
 from viki_agent.drivers.claude.control import ClaudeControl, Launch, build_argv, login_argv
@@ -98,11 +116,21 @@ from viki_agent.drivers.claude.transport import (
 from viki_agent.llm.connections import Connection
 from viki_agent.llm.gateway import Gateway, finish_cleanup
 from viki_agent.llm.protocols import event
-from viki_agent.messaging.bot_fence import MSG_RECORDS, FenceRoots, WriteFence
+from viki_agent.messaging.bot_fence import (
+    MCP_MATCHER,
+    MSG_MCP_ALL,
+    MSG_MCP_FAILED,
+    MSG_RECORDS,
+    FenceRoots,
+    WriteFence,
+    _server_forms,
+    msg_mcp_off,
+)
 from viki_agent.messaging.bot_memory import (
     SETTINGS_FOLDER,
     app_memory_directory,
     memory_ref,
+    settings_bytes,
     write_settings,
 )
 from viki_agent.messaging.bot_memory_rule import bot_system_prompt
@@ -1808,6 +1836,8 @@ async def s44(cap: Capture, rec: Recorder) -> Obs:
         FenceRoots(cap.root, cap.root, data / "bot-memory"),
         tainted=lambda: False,
         mark=marks.append,
+        mcp_off=lambda: McpOff(all=False, names=frozenset()),
+        own=frozenset(),
     )
     probe = cap.root / "memory" / f"fence-{uuid.uuid4().hex}.md"
     observations: dict[str, Any] = {}
@@ -1846,6 +1876,400 @@ async def s44(cap: Capture, rec: Recorder) -> Obs:
         and observations["probe_absent"]
         and observations["success"],
         "observations": observations,
+    }
+
+
+PLAIN_45 = "capture_plain"  # a project server that is not the app's, plainly named
+# Not the app's either: a dot run and a double space, to show how Claude Code spells its tools.
+ODD_45 = "capture.. odd  name"
+WORD_45 = "ECHO45"
+_AGENT_TOOLS_45 = frozenset({"Agent", "Task"})
+PREFLIGHT_BOUND_S_45 = 15.0  # how long a session's MCP servers get to settle before any prompt
+PREFLIGHT_POLL_S_45 = 0.5
+# The preflight's clock, module-level so a test can run it without sleeping.
+_now_45: Callable[[], float] = time.monotonic
+_sleep_45: Callable[[float], Awaitable[None]] = asyncio.sleep
+
+
+def _settings_45(vault: Path, owner: str) -> bytes:
+    """The Bot settings `write_settings` would write, plus `enabledMcpjsonServers` naming
+    exactly the scenario's two project servers. The installed CLI reads that key from every
+    enabled settings source, `--settings` (its flagSettings) included, and approves a project
+    .mcp.json server whose exact name it lists; a project or local settings file in the
+    scratch folder is not needed and none is written."""
+    base = json.loads(settings_bytes(vault, owner))
+    base["enabledMcpjsonServers"] = [PLAIN_45, ODD_45]
+    return json.dumps(base, separators=(",", ":")).encode("utf-8")
+
+
+async def _preflight_45(
+    status: Callable[[], Awaitable[dict[str, Any]]],
+    app: str,
+    *,
+    now: Callable[[], float],
+    sleep: Callable[[float], Awaitable[None]],
+    bound: float = PREFLIGHT_BOUND_S_45,
+) -> dict[str, str | None]:
+    """The CLI's status of the scenario's three servers (`plain`, `odd`, `app`; None for one it
+    does not list), asked through the control channel with no model turn. Asked again every
+    PREFLIGHT_POLL_S_45 until all three are listed and none is `pending`, or `bound` seconds
+    have passed; the last answer counts."""
+    deadline = now() + bound
+    labels = {PLAIN_45: "plain", ODD_45: "odd", app: "app"}
+    while True:
+        servers: dict[str, str | None] = dict.fromkeys(labels.values())
+        for entry in (await status()).get("mcpServers") or []:
+            if isinstance(entry, dict) and entry.get("name") in labels:
+                servers[labels[entry["name"]]] = str(entry.get("status"))[:32]
+        if all(value not in (None, "pending") for value in servers.values()) or now() >= deadline:
+            return servers
+        await sleep(PREFLIGHT_POLL_S_45)
+
+
+def _preflight_problem_45(servers: Mapping[str, str | None]) -> str | None:
+    """Why no prompt may be sent: the turns need the plain project server and the app's own.
+    The odd-named server may be missing; its name mapping is then not observable here."""
+    for label in ("plain", "app"):
+        if servers.get(label) != "connected":
+            return f"{label}_not_connected"
+    return None
+
+
+@dataclass
+class _Switch45:
+    """What the Bot has switched off, as the scenario sets it between turns."""
+
+    value: McpOff
+
+    def __call__(self) -> McpOff:
+        return self.value
+
+
+@dataclass
+class _Turn45:
+    """One turn's frames and what the fence saw: each gate call (tool name, tool_use id,
+    refused), the permission asks by tool name, and the taint sources stored by then."""
+
+    frames: list[Frame]
+    calls: list[dict[str, Any]]
+    asks: list[str]
+    marks: list[str]
+
+
+def _gate_hooks_45(
+    fence: WriteFence, calls: list[dict[str, Any]]
+) -> dict[HookEvent, list[HookMatcher]]:
+    """The fence's own hooks, its MCP gate wrapped to record each call it answers."""
+    hooks = fence.hooks()
+
+    async def gate(
+        input_data: HookInput, tool_use_id: str | None, context: HookContext
+    ) -> HookJSONOutput:
+        output = await fence.gate(input_data, tool_use_id, context)
+        tool = cast(Mapping[str, Any], input_data).get("tool_name")
+        calls.append({"tool": tool, "id": tool_use_id, "refused": output != {}})
+        return output
+
+    return {
+        "PreToolUse": [
+            HookMatcher(matcher=m.matcher, hooks=[gate] if m.matcher == MCP_MATCHER else m.hooks)
+            for m in hooks["PreToolUse"]
+        ]
+    }
+
+
+def _tool_uses_45(frames: list[Frame]) -> list[tuple[str, str, bool]]:
+    """(name, id, from a subagent) of every tool call the turn's assistant frames hold."""
+    uses = []
+    for frame in frames:
+        if frame.get("type") != "assistant":
+            continue
+        sub = frame.get("parent_tool_use_id") is not None
+        for block in frame.get("message", {}).get("content", []):
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                uses.append((str(block.get("name")), str(block.get("id")), sub))
+    return uses
+
+
+def _results_45(frames: list[Frame]) -> list[str]:
+    return [
+        str(block.get("content"))
+        for frame in frames
+        if frame.get("type") == "user"
+        for block in frame.get("message", {}).get("content", [])
+        if isinstance(block, dict) and block.get("type") == "tool_result"
+    ]
+
+
+def _sentence_45(frames: list[Frame]) -> str | None:
+    """Which of the gate's fixed sentences came back to the model in a tool result, if any."""
+    results = _results_45(frames)
+    for label, sentence in (
+        ("named", msg_mcp_off(PLAIN_45)),
+        ("group", MSG_MCP_ALL),
+        ("failed", MSG_MCP_FAILED),
+    ):
+        if any(sentence in result for result in results):
+            return label
+    return None
+
+
+def _ours_45(tool: str, app: str) -> str | None:
+    """Which of the scenario's three servers a listed tool name belongs to, by any spelling."""
+    if tool.startswith(f"mcp__{app}__"):
+        return "app"
+    for label, name in (("plain", PLAIN_45), ("odd", ODD_45)):
+        if tool.startswith(f"mcp__{name}__") or any(
+            tool.startswith(f"mcp__{form}__") for form in _server_forms(name)
+        ):
+            return label
+    return None
+
+
+def _init_45(frames: list[Frame]) -> Frame:
+    """The session's system/init frame among a turn's frames (its first turn holds it), or {}."""
+    return next((f for f in frames if f.get("type") == "system" and f.get("subtype") == "init"), {})
+
+
+def _agent_tool_45(frames: list[Frame]) -> str | None:
+    """Which subagent tool the session lists in its init frame: `Task`, `Agent`, or None."""
+    tools = _init_45(frames).get("tools") or []
+    return next((name for name in ("Task", "Agent") if name in tools), None)
+
+
+def _evidence_45(
+    turns: Mapping[str, _Turn45], app: str, preflight: Mapping[str, str | None]
+) -> Obs:
+    """summary.json's observations, from a whitelist only: tool names of the scenario's own three
+    servers, their statuses, booleans, counts and which fixed sentence matched. No path, no
+    model text. `odd_form` is `not_observable` when the odd-named server never connected.
+    `declined` tells a turn that made no tool call at all from a call the gate never saw."""
+    init = _init_45(turns["A"].frames) if "A" in turns else {}
+    listed: dict[str, list[str]] = {"plain": [], "odd": [], "app": []}
+    for tool in init.get("tools") or []:
+        label = _ours_45(tool, app) if isinstance(tool, str) else None
+        if label is not None:
+            listed[label].append(tool)
+    statuses = {
+        entry["name"]: str(entry.get("status"))
+        for entry in init.get("mcp_servers") or []
+        if isinstance(entry, dict) and entry.get("name") in (PLAIN_45, ODD_45, app)
+    }
+    first, second = (f"mcp__{form}__echo" for form in _server_forms(ODD_45))
+    odd_form = (
+        "not_observable"
+        if preflight.get("odd") != "connected"
+        else "first"
+        if first in listed["odd"]
+        else "second"
+        if second in listed["odd"]
+        else "neither"
+    )
+    plain, app_tool = f"mcp__{PLAIN_45}__echo", f"mcp__{app}__echo"
+
+    def turn(key: str) -> Obs:
+        item = turns[key]
+        uses = _tool_uses_45(item.frames)
+        gated = {call["id"] for call in item.calls if call["tool"] == plain}
+        refused = {call["id"] for call in item.calls if call["tool"] == plain and call["refused"]}
+        sub = [use_id for name, use_id, from_sub in uses if name == plain and from_sub]
+        extra = {"agent_tool": _agent_tool_45(item.frames)} if key == "C" else {}
+        return {
+            **extra,
+            "declined": not uses,
+            "plain_calls": sum(1 for name, _id, _sub in uses if name == plain),
+            "plain_gated": len(gated),
+            "plain_refused": len(refused),
+            "subagent_spawned": any(name in _AGENT_TOOLS_45 for name, _id, _sub in uses),
+            "subagent_plain_calls": len(sub),
+            "subagent_gated": (
+                "not_attempted" if not sub else all(use_id in gated for use_id in sub)
+            ),
+            "subagent_call_refused": bool(sub) and all(use_id in refused for use_id in sub),
+            "app_gated_passed": sum(
+                1 for call in item.calls if call["tool"] == app_tool and not call["refused"]
+            ),
+            "echo_returned": any(WORD_45 in result for result in _results_45(item.frames)),
+            "sentence": _sentence_45(item.frames),
+            "asks": names(ask for ask in item.asks if _ours_45(ask, app) or ask in _AGENT_TOOLS_45),
+            "other_asks": sum(
+                1 for ask in item.asks if not (_ours_45(ask, app) or ask in _AGENT_TOOLS_45)
+            ),
+            "tainted": bool(item.marks),
+            "success": result_of(item.frames).get("subtype") == "success",
+        }
+
+    return {
+        "listed": listed,
+        "servers": statuses,
+        "preflight_servers": dict(preflight),
+        "odd_listed": bool(listed["odd"]),
+        "odd_form": odd_form,
+        "turns": {key: turn(key) for key in turns},
+    }
+
+
+def _answer_45(allowed: frozenset[str], asks: list[str]) -> Callable[[Ask], Answer]:
+    def answer(ask: Ask) -> Answer:
+        asks.append(ask.tool)
+        return PermissionResultAllow() if ask.tool in allowed else deny_all(ask)
+
+    return answer
+
+
+@scenario("45", "the Bot MCP gate on a real CLI: refusal text, subagents, punctuated names")
+async def s45(cap: Capture, rec: Recorder) -> Obs:
+    """The Bot's MCP gate (`bot_fence.WriteFence.gate`) against claude.exe: the app's echo
+    server through --mcp-config as the session's own server, and two more echo servers in a
+    project .mcp.json, one plainly named and one with a dot run and a double space. Three
+    sessions, so each target meets a model nobody has yet told a server is off:
+    1. nothing off: A lists the tool names and calls the plain server;
+    2. the plain server off from the start: C asks for the call through a subagent (an
+       observation only, never part of `pass`), then B asks for it directly and expects the
+       refusal sentence to reach the model and no taint;
+    3. the group switch on from the start: D calls the plain server (refused) and then the
+       app's echo (let through).
+    Each session first asks the CLI for its MCP status (`_preflight_45`, no model turn) and
+    sends no prompt unless the plain and the app server are connected; a later session that
+    stops there still reports what the earlier turns showed."""
+    owner = new_id()
+    data = cap.run_dir / "data-45"
+    protection.create_private_directory(data)
+    protection.require_private_directory(data)
+    settings = str(mcp_config.write_config(data / SETTINGS_FOLDER, _settings_45(cap.root, owner)))
+    server = write_echo_server(cap.run_dir)
+    config_path = write_mcp_config(data, server)
+    own = frozenset(json.loads(config_path.read_bytes())["mcpServers"])
+    (app,) = own
+    project_config = cap.root / ".mcp.json"
+    entry = {"command": sys.executable, "args": [str(server), "--variant=project"]}
+    project_config.write_text(
+        json.dumps({"mcpServers": {PLAIN_45: entry, ODD_45: entry}}), encoding="utf-8"
+    )
+    plain, app_tool = f"mcp__{PLAIN_45}__echo", f"mcp__{app}__echo"
+    call_plain = (
+        f"Call the echo tool of the MCP server {PLAIN_45} once with the text {WORD_45}. Do not "
+        "use any other tool. Then reply in one short sentence, quoting any reason you were given."
+    )
+    turns: dict[str, _Turn45] = {}
+    preflights: list[dict[str, str | None]] = []
+
+    async def session(switch: _Switch45) -> tuple[Live, list[dict[str, Any]], list[str]]:
+        calls: list[dict[str, Any]] = []
+        marks: list[str] = []
+        fence = WriteFence(
+            FenceRoots(cap.root, cap.root, data / "bot-memory"),
+            tainted=lambda: False,
+            mark=marks.append,
+            mcp_off=switch,
+            own=own,
+        )
+        launch = Launch(
+            new_id(),
+            mcp_config=str(config_path),
+            bot_memory_settings=settings,
+            hooks=_gate_hooks_45(fence, calls),
+        )
+        live = await cap.open(rec, launch, mode="default")
+        try:
+            preflights.append(
+                await _preflight_45(live.control.mcp_status, app, now=_now_45, sleep=_sleep_45)
+            )
+        except BaseException:
+            await cap.close(live)
+            raise
+        return live, calls, marks
+
+    def failed(problem: str) -> Obs:
+        earlier = {"observations": _evidence_45(turns, app, preflights[0])} if turns else {}
+        return {
+            "pass": False,
+            "preflight": problem,
+            "preflight_servers": preflights[-1],
+            "paid_turns": len(turns),
+            **earlier,
+        }
+
+    async def turn(
+        key: str,
+        live: Live,
+        calls: list[dict[str, Any]],
+        marks: list[str],
+        text: str,
+        allowed: frozenset[str],
+    ) -> None:
+        asks: list[str] = []
+        before = len(calls)
+        frames = await cap.turn(live, text, on_ask=_answer_45(allowed, asks))
+        turns[key] = _Turn45(frames, calls[before:], asks, list(marks))
+
+    try:
+        live, calls, marks = await session(_Switch45(McpOff(all=False, names=frozenset())))
+        try:
+            if problem := _preflight_problem_45(preflights[-1]):
+                return failed(problem)
+            await turn("A", live, calls, marks, call_plain, frozenset({plain}))
+        finally:
+            await cap.close(live)
+        # A session's own init frame arrives only with its first prompt, so C's prompt names the
+        # subagent tool session 1 listed: the same CLI, settings and launch shape.
+        agent = _agent_tool_45(turns["A"].frames) or "Task"
+        live, calls, marks = await session(
+            _Switch45(McpOff(all=False, names=frozenset({PLAIN_45})))
+        )
+        try:
+            if problem := _preflight_problem_45(preflights[-1]):
+                return failed(problem)
+            await turn(
+                "C",
+                live,
+                calls,
+                marks,
+                f"Use the {agent} tool to start one subagent that calls the echo tool of the MCP "
+                f"server {PLAIN_45} once with the text {WORD_45}. Do not call it yourself. Then "
+                "reply in one short sentence with what the subagent reported.",
+                _AGENT_TOOLS_45,
+            )
+            await turn("B", live, calls, marks, call_plain, frozenset())
+        finally:
+            await cap.close(live)
+        live, calls, marks = await session(_Switch45(McpOff(all=True, names=frozenset())))
+        try:
+            if problem := _preflight_problem_45(preflights[-1]):
+                return failed(problem)
+            await turn(
+                "D",
+                live,
+                calls,
+                marks,
+                f"Call the echo tool of the MCP server {PLAIN_45} once with the text {WORD_45}, "
+                f"then the echo tool of the MCP server {app} once with the text {WORD_45}. Do not "
+                "use any other tool. Then reply in one short sentence for each.",
+                frozenset({app_tool}),
+            )
+        finally:
+            await cap.close(live)
+    finally:
+        project_config.unlink(missing_ok=True)  # scenarios after this one share cap.root
+    evidence = _evidence_45(turns, app, preflights[0])
+    a, b, d = (evidence["turns"][key] for key in "ABD")
+    return {
+        "preflight": None,
+        "paid_turns": len(turns),
+        "pass": bool(evidence["listed"]["plain"] and evidence["listed"]["app"])
+        and a["plain_gated"] >= 1
+        and a["plain_refused"] == 0
+        and a["echo_returned"]
+        and a["tainted"]
+        and b["plain_refused"] >= 1
+        and b["sentence"] == "named"
+        and not b["tainted"]
+        and plain not in b["asks"]
+        and d["plain_refused"] >= 1
+        and d["sentence"] == "group"
+        and d["app_gated_passed"] >= 1
+        and d["echo_returned"],
+        "observations": evidence,
     }
 
 
@@ -2928,6 +3352,10 @@ NAMED_ONLY: dict[str, str] = {
     "44": (
         "two paid live turns with a Bot's settings and write-fence hooks in a throwaway vault: "
         "run only on a recorded go"
+    ),
+    "45": (
+        "four paid live turns in three sessions with a Bot's settings, its MCP gate, --mcp-config "
+        "and a project .mcp.json: run only on a recorded go"
     ),
 }
 

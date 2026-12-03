@@ -139,13 +139,12 @@ describe("HomeTab", () => {
     const { container } = render(
       <HomeTab
         activity={<i data-testid="activity" />}
-        team={<i data-testid="team" />}
         agents={<i data-testid="agents" />}
         betweenChats={<i data-testid="between" />}
         upNext={<i data-testid="upnext" />}
       />,
     );
-    expect(order(container)).toEqual(["activity", "team", "agents", "between", "upnext"]);
+    expect(order(container)).toEqual(["activity", "agents", "between", "upnext"]);
   });
 
   test("skips the optional slots", () => {

@@ -26,6 +26,7 @@ const REASON_KEY: Record<OutsideReason, Key> = {
   locked: "worktrees.outside.reason.locked",
   changed: "worktrees.outside.reason.changed",
   in_use: "worktrees.outside.reason.in_use",
+  pr_open: "worktrees.outside.reason.pr_open",
   unknown: "worktrees.outside.reason.unknown",
 };
 
@@ -59,12 +60,13 @@ export const refusalWords = (code: string): string => {
 /** Verdicts whose dry look says what Remove will do; any other verdict gets no bulk removal. */
 const REMOVABLE: ReadonlySet<OutsideVerdict> = new Set([
   "clean",
+  "merged",
   "has_changes",
   "only_here",
   "gone",
 ]);
 /** Verdicts that lose nothing when removed, so Select all picks them. */
-const NOTHING_LOST: ReadonlySet<OutsideVerdict> = new Set(["clean", "gone"]);
+const NOTHING_LOST: ReadonlySet<OutsideVerdict> = new Set(["merged", "gone"]);
 
 /** A row the window can read; an unknown class or verdict carries no action. */
 const readable = (row: OutsideRowJson) => row.class !== "unknown" && row.verdict !== "unknown";
@@ -105,8 +107,28 @@ const unlockLabel = (row: OutsideRowJson) =>
 const unlockTitle = (row: OutsideRowJson) =>
   tf("worktrees.outside.confirm.unlock_title", { action: unlockLabel(row), path: row.path });
 
+/** The words for a proven merge: the pull request when one is known, else the git proof. */
+function mergeWords(row: OutsideRowJson): string | null {
+  if (row.merge === null) return null;
+  return row.merge === "pr" && row.prNumber !== null
+    ? tf("worktrees.outside.verdict.merged_pr", { number: row.prNumber })
+    : t("worktrees.outside.verdict.merged_git");
+}
+
+/** What a row says on lines of its own after its verdict: a locked row's proven merge, an open pull request. */
+function noteWords(row: OutsideRowJson): string[] {
+  return [
+    row.verdict === "locked" ? mergeWords(row) : null,
+    row.prOpen && row.prNumber !== null
+      ? tf("worktrees.outside.pr_open", { number: row.prNumber })
+      : null,
+  ].filter((words): words is string => words !== null);
+}
+
 function verdictWords(row: OutsideRowJson): string {
   switch (row.verdict) {
+    case "merged":
+      return mergeWords(row) ?? t("worktrees.outside.verdict.merged_git");
     case "holds_base":
       return tf("worktrees.outside.verdict.holds_base", { branch: row.branch ?? "" });
     case "locked":
@@ -228,9 +250,11 @@ export function OutsideList({ api, folder }: { api: OutsideApi; folder: Workspac
           tally[answer.outcome] += 1;
           words =
             answer.outcome === "kept"
-              ? answer.reason
-                ? `${t("worktrees.outside.kept")} ${t(REASON_KEY[answer.reason])}`
-                : t("worktrees.outside.kept")
+              ? answer.reason === "pr_open"
+                ? t(REASON_KEY.pr_open)
+                : answer.reason
+                  ? `${t("worktrees.outside.kept")} ${t(REASON_KEY[answer.reason])}`
+                  : t("worktrees.outside.kept")
               : t(OUTCOME_KEY[answer.outcome]);
           if (
             (answer.outcome === "removed" || answer.outcome === "archived") &&
@@ -275,14 +299,22 @@ export function OutsideList({ api, folder }: { api: OutsideApi; folder: Workspac
     });
 
   const withIgnored = toRemove.filter(holdsIgnored).length;
+  // An open pull request keeps a tree unless its proof says it is merged, so it counts on its own.
+  const holdsOpenPr = (row: OutsideRowJson) => row.prOpen && row.verdict !== "merged";
   const confirmLines = [
-    tf("worktrees.outside.confirm.clean", {
-      count: toRemove.filter((row) => row.verdict === "clean").length,
+    tf("worktrees.outside.confirm.merged", {
+      count: toRemove.filter((row) => row.verdict === "merged").length,
     }),
     tf("worktrees.outside.confirm.archived", {
-      count: toRemove.filter((row) => row.verdict === "has_changes" || row.verdict === "only_here")
-        .length,
+      count: toRemove.filter(
+        (row) =>
+          (row.verdict === "clean" ||
+            row.verdict === "has_changes" ||
+            row.verdict === "only_here") &&
+          !holdsOpenPr(row),
+      ).length,
     }),
+    tf("worktrees.outside.confirm.pr_open", { count: toRemove.filter(holdsOpenPr).length }),
     tf("worktrees.outside.confirm.forget", {
       count: toRemove.filter((row) => row.verdict === "gone").length,
     }),
@@ -424,6 +456,11 @@ export function OutsideList({ api, folder }: { api: OutsideApi; folder: Workspac
                   </div>
                   {row.branch !== null && <strong>{row.branch}</strong>}
                   <span className="code-reason">{verdictWords(row)}</span>
+                  {noteWords(row).map((words) => (
+                    <div key={words} className="code-reason">
+                      {words}
+                    </div>
+                  ))}
                   {ignoredWords(row) && (
                     <span className="code-reason outside-ignored">{ignoredWords(row)}</span>
                   )}

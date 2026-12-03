@@ -95,7 +95,7 @@ test("a native launch bypasses cached old HTML and ordinary reload fetches the c
   await navigateSidebar(page, "Capabilities");
   const hub = page.getByRole("region", { name: "Capabilities", exact: true });
   await hub.waitFor();
-  for (const name of ["Skills", "Tools", "Connectors", "Plugins"]) {
+  for (const name of ["Skills", "Tools", "Plugins"]) {
     expect(await hub.getByRole("tab", { name, exact: true }).isVisible()).toBe(true);
   }
 

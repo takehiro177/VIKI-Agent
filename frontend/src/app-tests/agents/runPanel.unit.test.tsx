@@ -530,7 +530,9 @@ test("a Jump the app refuses changes nothing and marks nothing", async () => {
   // `mine` switches back to it for free. That puts a real chat, with a real turn, on screen for
   // the refused Jump below, so its "nothing is outlined or focused" assertions have something to
   // fail against.
-  const mineRow = () => container.querySelector(`.sess[data-session-id="${mine}"]`) as Element;
+  // `mine`'s turn runs while another chat is on screen, so its rail row is in Live now.
+  const mineRow = () =>
+    container.querySelector(`[data-live-key="session:${mine}"] .live-now-open`) as Element;
   await act(async () => {
     fireEvent.click(mineRow());
   });

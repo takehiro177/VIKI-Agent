@@ -33,8 +33,8 @@ import type { OutsideApi } from "./clients/code/outsideApi";
 import type { PreviewsApi } from "./clients/code/previewsApi";
 import type { PullsApi } from "./clients/code/pullsApi";
 import type { ReviewApi } from "./clients/code/reviewApi";
-import { type RootsApi, RootsApiError, type SessionRootJson } from "./clients/code/rootsApi";
-import { type TerminalApi, TerminalApiError } from "./clients/code/terminalApi";
+import { type RootsApi, RootsApiError } from "./clients/code/rootsApi";
+import type { TerminalApi } from "./clients/code/terminalApi";
 import type { BetweenChatsApi } from "./clients/conversations/betweenChatsApi";
 import type { ChatArchivesApi } from "./clients/conversations/chatArchivesApi";
 import type { ContextApi } from "./clients/conversations/contextApi";
@@ -88,6 +88,7 @@ import { createAvatarUrls } from "./components/Avatar/avatarUrls";
 import { type Identity, IdentityContext } from "./components/Avatar/identity";
 import { BotChatActivity, botErrorText } from "./components/Bots/BotChatActivity";
 import { BotChatBar } from "./components/Bots/BotChatBar";
+import { BotFace } from "./components/Bots/BotFace";
 import type { BotRoutinesProps } from "./components/Bots/BotRoutines";
 import { BotsView } from "./components/Bots/BotsView";
 import { BotTaskSplit } from "./components/Bots/BotTaskSplit";
@@ -103,6 +104,7 @@ import {
   parseBotHues,
   parseBotIcons,
 } from "./components/Bots/botHues";
+import { BOT_MCP_OFF_KEY, parseBotMcpOff, readBotMcpOff } from "./components/Bots/botMcpOff";
 import type { TeamLive } from "./components/Bots/botStatus";
 import { fillStarterTeam } from "./components/Bots/seatBots";
 import { botName, type SeatId, teamRoster } from "./components/Bots/team";
@@ -169,12 +171,12 @@ import { decisionLine } from "./components/Decisions/decisionQueue";
 import { ProposalInspector } from "./components/Decisions/ProposalInspector";
 import { QuestionProposalInspector } from "./components/Decisions/QuestionProposalInspector";
 import { SkillProposalInspector } from "./components/Decisions/SkillProposalInspector";
-import { Glance } from "./components/Glance/Glance";
 import { HeaderMenu } from "./components/Header/HeaderMenu";
 import { HeaderTrail, type ToolsToggle } from "./components/Header/HeaderTrail";
 import { VaultBanner } from "./components/Header/VaultBanner";
 import { WRAP_UP_PROMPT } from "./components/Header/wrapUp";
 import { HelpCenter } from "./components/Help/HelpCenter";
+import { Icon } from "./components/Icon/Icon";
 import { CardCheckRunner, type CheckLaunchResult } from "./components/Kanban/CardCheckRunner";
 import type { CheckAction } from "./components/Kanban/cardChecks";
 import { KanbanView } from "./components/Kanban/KanbanView";
@@ -186,15 +188,20 @@ import {
 import type { WakeResult } from "./components/Kanban/useCardAnswer";
 import { AgentsSection } from "./components/LeftRail/AgentsSection";
 import { ArchiveBar } from "./components/LeftRail/ArchiveBar";
+import { BotsSection } from "./components/LeftRail/BotsSection";
 import { LeftRail, type RailDestination } from "./components/LeftRail/LeftRail";
+import { LiveNow } from "./components/LeftRail/LiveNow";
 import { elsewhereMap } from "./components/LeftRail/rowState";
 import { SessionList } from "./components/LeftRail/SessionList";
+import { StateMark } from "./components/LeftRail/StateMark";
+import { useRailBots } from "./components/LeftRail/useRailBots";
 import { MessagingView } from "./components/Messaging/MessagingView";
 import { FolderPickerProvider } from "./components/Onboarding/FolderPicker";
 import { OnboardingView } from "./components/Onboarding/OnboardingView";
 import { PathForm } from "./components/Onboarding/PathForm";
 import type { DropPayload } from "./components/Panes/paneDrop";
 import { type AgentsSectionId, AgentsView } from "./components/Profiles/AgentsView";
+import type { BotMcpOffStore } from "./components/Profiles/BotMcpServers";
 import {
   type ConnectionLabel,
   modelLabel,
@@ -223,7 +230,6 @@ import { railSubject } from "./components/RightRail/railSubject";
 import { useRunRequests } from "./components/RightRail/runRequests";
 import { SkillActivity } from "./components/RightRail/SkillActivity";
 import { SkillsSummary } from "./components/RightRail/SkillsSummary";
-import { TeamStrip } from "./components/RightRail/TeamStrip";
 import { VaultTiles } from "./components/RightRail/VaultTiles";
 import { WorkTab } from "./components/RightRail/WorkTab";
 import { RoutinesRail } from "./components/Routines/RoutinesRail";
@@ -269,8 +275,11 @@ import { GitChip } from "./components/StatusBar/GitChip";
 import { notReadyNotice } from "./components/StatusBar/notReady";
 import { PlanLimitMeter } from "./components/StatusBar/PlanLimitMeter";
 import { StatusBar } from "./components/StatusBar/StatusBar";
+import { isAppChord } from "./components/Terminals/appKeys";
+import { NewTerminalMenu } from "./components/Terminals/NewTerminalMenu";
+import type { RunInPlace } from "./components/Terminals/RunInMenu";
+import { TerminalPane } from "./components/Terminals/TerminalPane";
 import { TerminalScreens } from "./components/Terminals/TerminalScreens";
-import { folderCaption, TerminalsView } from "./components/Terminals/TerminalsView";
 import { type LiveSessionSummary, SessionLimitToast } from "./components/Toast/SessionLimitToast";
 import { AppMenu } from "./components/TopBar/AppMenu";
 import { HelpMenu } from "./components/TopBar/HelpMenu";
@@ -290,7 +299,6 @@ import {
 } from "./components/Workbench/CodeSidebar";
 import { folderGrouping } from "./components/Workbench/groupSettings";
 import type { ReviewPulls } from "./components/Workbench/PullRequest";
-import { terminalRefusal } from "./components/Workbench/TerminalLauncher";
 import type {
   WorkbenchChecks,
   WorkbenchIssues,
@@ -311,6 +319,14 @@ import type { SessionHandoff } from "./sessionHandoff";
 import { type AnswerOutcome, createApprovalStore } from "./state/approvals";
 import { startTaskThreads } from "./state/botTasks";
 import { createBotThreadStore, displayThreadTurn } from "./state/botThreads";
+import {
+  BOTS_FOLD,
+  botFoldKey,
+  botTree,
+  CHATS_FOLD,
+  foldOpen,
+  olderFoldKey,
+} from "./state/botTree";
 import { listingNote } from "./state/catalog";
 import { getBuffer, useCodeBuffers } from "./state/codeBuffers";
 import { applyHistoryAnchorPage } from "./state/conversationSearch";
@@ -329,8 +345,16 @@ import {
 } from "./state/editors";
 import type { ExcerptApi, VaultExcerptPart } from "./state/excerptApi";
 import { observeGit } from "./state/git";
-import { glanceAttention, glanceOf } from "./state/glance";
 import { liveSessionIds, maxLiveFrom } from "./state/live";
+import {
+  chatState,
+  type LiveNowLookups,
+  type LiveNowRow,
+  liveNowAttention,
+  liveNowOf,
+  orderLiveNow,
+  type Pin,
+} from "./state/liveNow";
 import {
   commitBack,
   type NavigationContext,
@@ -347,20 +371,25 @@ import {
   focusedGroup,
   focusGroup,
   groupOf,
+  isTerminalTab,
   kindOf,
   MAX_PANES,
   MAX_TABS,
   moveTab,
   openFile,
   openTab,
+  openTerminal,
   PANE_MIN,
   type PaneGroup,
   type PaneLayout,
   groups as paneGroups,
   pinTab,
+  rebindTerminal,
   resize as resizePane,
   retainTabs,
   splitFile,
+  terminalOf,
+  terminalTabOf,
   type Zone,
 } from "./state/panes";
 import { createRestStore } from "./state/rest";
@@ -400,7 +429,17 @@ import { remainingTasks, taskRoom } from "./state/taskSplit";
 import { useTerminalNotices } from "./state/terminalNotices";
 import type { TerminalRow } from "./state/terminalProtocol";
 import type { TerminalStreams } from "./state/terminalStreams";
-import type { Terminals, TerminalsSnapshot } from "./state/terminals";
+import type { StartTerminalResult, Terminals, TerminalsSnapshot } from "./state/terminals";
+import {
+  folderCaption,
+  readLast,
+  refusalWords,
+  rememberLast,
+  runInDefault,
+  staleTerminalTabs,
+  terminalLiveRows,
+  terminalTabMark,
+} from "./state/terminalTabs";
 import { unsavedWork } from "./state/unload";
 import { hasUnsavedWork, useHasUnsavedWork } from "./state/unsavedWork";
 import { LAYOUT_SETTING, usePanes } from "./state/usePanes";
@@ -527,10 +566,16 @@ function focusOnMount(element: HTMLElement | null): void {
 
 /** True for a keydown target that takes typed text: an input, a textarea or a contenteditable
  * element. macOS Option+N is skipped there so its dead key (ñ, ã, õ) still reaches the
- * field instead of opening a session. */
+ * field instead of opening a session. A terminal's screen is not one (`isTerminalTarget`): its
+ * hidden textarea only carries keys to the terminal, which lets the app's chords through. */
 function isTextEntryTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
+  if (!(target instanceof HTMLElement) || isTerminalTarget(target)) return false;
   return target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable;
+}
+
+/** True for xterm's hidden textarea: the keydown target while a terminal's screen has the keyboard. */
+function isTerminalTarget(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.classList.contains("xterm-helper-textarea");
 }
 
 function rememberNavigation(nav: Navigation): void {
@@ -637,8 +682,8 @@ export interface AppProps {
    * `/api/rails` rows the frozen suites render. */
   routinesApi?: RoutinesApi;
   /** The window's terminals (its own shell, or a listed CLI agent, in a trusted code folder):
-   * the live list behind the Terminals rail destination and its view. Without both this and
-   * `terminalStreams` the destination never lists and the view never renders. */
+   * the live list behind the terminal tabs and the ways into them. Without both this and
+   * `terminalStreams` no way into a terminal is drawn and a restored terminal tab is dropped. */
   terminals?: Terminals;
   /** Terminals' output streaming and its input/resize, over the same socket `terminals`
    * subscribes on. */
@@ -843,8 +888,8 @@ function fileOf(
   return Object.hasOwn(files, id) ? files[id] : undefined;
 }
 
-/** `l` with chat `id` open and active on the chat side, or (null) that side's active tab cleared:
- * in the pane already holding the chat, else in the focused chat pane (`focusedChat`). With only
+/** `l` with chat `id` open and active on the chat side, or (null) that side's active tab cleared
+ * unless it is a terminal tab: in the pane already holding the chat, else in the focused chat pane (`focusedChat`). With only
  * file panes, a chat gets a new pane beside the focused one (a mismatched centre drop splits
  * right), or no tab when none fits. File panes keep their tabs and active files as they are. */
 function openChatIn(l: PaneLayout, id: string | null): PaneLayout {
@@ -855,6 +900,10 @@ function openChatIn(l: PaneLayout, id: string | null): PaneLayout {
     const placed = moveTab(l, id, { group: l.focused, zone: "center" });
     return placed === l ? l : openTab(placed, id);
   }
+  // A terminal on screen in the chat pane stays there when the selection clears: showing a
+  // terminal never depends on the selected chat.
+  const shown = paneGroups(l).find((group) => group.id === chat)?.active ?? null;
+  if (id === null && shown !== null && isTerminalTab(shown)) return l;
   const onChat = chat === l.focused ? l : focusGroup(l, chat);
   return id === null ? clearActive(onChat) : openTab(onChat, id);
 }
@@ -1518,8 +1567,12 @@ export function App({
   const [windowPending, setWindowPending] = useState<ReadonlySet<string>>(new Set());
   const [windowErrors, setWindowErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [tabWindowNote, setTabWindowNote] = useState<string | null>(null);
-  const terminalCall = useRef<AbortController | null>(null);
+  // A terminal start under way (`startTerminal`): its status line while it runs, and a refusal's
+  // banner until dismissed. The New menu's open state lives here so Alt+Shift+N can open it.
   const [sessionActionNote, setSessionActionNote] = useState("");
+  const [terminalStarting, setTerminalStarting] = useState<string | null>(null);
+  const [terminalRefused, setTerminalRefused] = useState<string | null>(null);
+  const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [exportSessionId, setExportSessionId] = useState<string | null>(null);
   const exportTools = useRef<HTMLElement | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -1535,8 +1588,6 @@ export function App({
       windowCalls.current.clear();
     };
   }, [sessionWindowsApi]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A pending terminal request belongs to this API instance.
-  useEffect(() => () => terminalCall.current?.abort(), [terminalApi]);
   const [archiveOpen, setArchiveOpen] = useState<ReadOnlyConversationArchive | null>(null);
   const [historyGap, setHistoryGap] = useState<{
     session: string;
@@ -1609,6 +1660,9 @@ export function App({
     }
     return next;
   }, []);
+  // False until the first `terminal.list` since mount has pruned the terminal tabs a restored
+  // layout names: until then those tabs stay in the layout but nothing shows or counts them.
+  const [terminalsListed, setTerminalsListed] = useState(false);
   // Tab pins are the strip's own, apart from the session metadata pin the rail shows.
   const pinnedTabs = useMemo(() => new Set(panes.layout.pinned), [panes.layout.pinned]);
   // Chats this window opened existing-only on its own account (a restored layout, a dropped
@@ -1631,8 +1685,20 @@ export function App({
   // as it mounts in the commit that shows it. Every commit clears it, so a later mount of that
   // preview (a restore, a layout change, its tab chosen again) leaves the focus alone.
   const freshFileTab = useRef<string | null>(null);
+  // The terminal tab the user just chose (`focusTerminalTab`), the same way: its screen takes the
+  // keyboard in the commit that shows it, and a restore or another pane's change leaves it alone.
+  const freshTerminalTab = useRef<string | null>(null);
   useEffect(() => {
     freshFileTab.current = null;
+    // A tab whose terminal the list does not name yet (a start whose reply beat the list) shows
+    // an empty body, so its wish waits for the screen to mount while the tab stays on show.
+    const tab = freshTerminalTab.current;
+    const id = tab === null ? undefined : terminalOf(newestPanes.current, tab);
+    const waiting =
+      id !== undefined &&
+      paneGroups(newestPanes.current).some((group) => group.active === tab) &&
+      !terminals?.getSnapshot().rows.some((row) => row.terminal_id === id);
+    if (!waiting) freshTerminalTab.current = null;
   });
   // File panes read through this client: the code client itself, except that a first read
   // finding a quiet tab's file gone or private also closes that tab.
@@ -1868,7 +1934,7 @@ export function App({
       prev.get(sessionId) === profileId ? prev : new Map(prev).set(sessionId, profileId),
     );
   }, []);
-  // Each listed Bot's name by its profile id, from the last `botsApi.list`: At a glance names a
+  // Each listed Bot's name by its profile id, from the last `botsApi.list`: Live now names a
   // Bot's chats with it before this window has inspected them.
   const [botNames, setBotNames] = useState<ReadonlyMap<string, string>>(new Map());
   // Manual Look choices and automatic hue assignment share this settings write queue.
@@ -1885,6 +1951,35 @@ export function App({
         patch: (changes) => shellStore.patch(changes),
       }),
     [shellStore],
+  );
+  // The per-Bot MCP switches in Bot settings. Writable under the pane layout's gate, plus the key
+  // itself: an older server lists no `bots.mcp_off`, and a write there would be refused.
+  const botMcpSettings = shellSnapshot.settings;
+  const botMcpText = botMcpSettings?.effective[BOT_MCP_OFF_KEY];
+  const botMcpOffText = typeof botMcpText === "string" ? botMcpText : undefined;
+  const botMcpOffMap = useMemo(() => parseBotMcpOff(botMcpOffText), [botMcpOffText]);
+  const botMcpOffWritable =
+    typeof shell?.patchSettings === "function" &&
+    botMcpSettings !== null &&
+    botMcpSettings.keys[BOT_MCP_OFF_KEY] !== undefined &&
+    !botMcpSettings.read_only &&
+    botMcpSettings.values !== null &&
+    !shellSnapshot.recovery;
+  const saveBotMcpOff = useCallback(
+    async (text: string): Promise<void> => {
+      await shellStore.patch({ [BOT_MCP_OFF_KEY]: text });
+    },
+    [shellStore],
+  );
+  const reloadBotMcpOff = useCallback(() => shellStore.refreshSettings(), [shellStore]);
+  const botMcpOff = useMemo<BotMcpOffStore>(
+    () => ({
+      text: botMcpOffText,
+      writable: botMcpOffWritable,
+      save: saveBotMcpOff,
+      reload: reloadBotMcpOff,
+    }),
+    [botMcpOffText, botMcpOffWritable, saveBotMcpOff, reloadBotMcpOff],
   );
   const assignHue = useMemo(
     () =>
@@ -1941,7 +2036,7 @@ export function App({
   );
   const selectedBotRef = useRef(selectedBot);
   const [botsSection, setBotsSection] = useState<"team" | "profiles" | "usage">("team");
-  // Refresh Bots and opening Kanban check the Kanban skill again; a strip seat and Edit profile
+  // Refresh Bots and opening Kanban check the Kanban skill again; a team seat and Edit profile
   // hand one selection to the view they open, never stored.
   const [teamCheck, setTeamCheck] = useState(0);
   const [seatRequest, setSeatRequest] = useState<SeatId | null>(null);
@@ -2194,8 +2289,8 @@ export function App({
   const botsAvailable =
     Boolean(botsApi && profileApi && profileLaunchApi) &&
     commandFor("bots.open", shellSnapshot).enabled;
-  // Bots keeps its rail slot, held disabled, until the capabilities arrive, so the destinations
-  // below it do not move and an early click cannot be silently refused.
+  // Kanban and Bot threads keep their rail slots, held disabled, until the capabilities arrive, so
+  // the destinations after them do not move and an early click cannot be silently refused.
   const botsInRail =
     botsAvailable ||
     (Boolean(shell && botsApi && profileApi && profileLaunchApi) &&
@@ -2208,12 +2303,10 @@ export function App({
       : storedNavigation([
           "settings",
           "data",
-          "glance",
           ...(vaultApi ? (["vault"] as const) : []),
           ...(profileApi ? (["agents"] as const) : []),
 
           ...(routinesApi ? (["routines"] as const) : []),
-          ...(terminals && terminalStreams ? (["terminals"] as const) : []),
           ...(codeApi ? (["code"] as const) : []),
           ...(contextApi ? (["context"] as const) : []),
           ...(capabilitiesAvailable ? (["capabilities"] as const) : []),
@@ -2411,6 +2504,8 @@ export function App({
   // installed once and this must still call the freshest `handleNewSession`, which closes over
   // `liveIds` and changes identity every render.
   const newSessionRef = useRef<() => void>(() => {});
+  // What Alt+Shift+N calls, the same way: true when the New menu is drawn and opens.
+  const newTerminalRef = useRef<() => boolean>(() => false);
   // `workbenchRoots` below is memoized by `rootsApi` alone, so its `onRaiseLimit` reaches this
   // render's `navigate` and focus-setting the same way `onStartSession` reaches `startSessionInRef`.
   const openLimitSettingRef = useRef<() => void>(() => {});
@@ -2499,6 +2594,9 @@ export function App({
     const mac = isMac();
     function onKeyDown(event: KeyboardEvent): void {
       if (document.querySelector('[aria-modal="true"]')) return;
+      // A focused terminal keeps every key but the chords its screen lets through (`isAppChord`):
+      // Escape, Ctrl+C and Ctrl+\ are the terminal's own.
+      if (isTerminalTarget(event.target) && !isAppChord(event, mac)) return;
       const key = event.key.toLowerCase();
       // Shift or CapsLock resolves event.key to "K", not "k" — the modifier held is still
       // Ctrl either way, so the letter is matched case-insensitively.
@@ -2512,7 +2610,19 @@ export function App({
       // Each chord excludes the OTHER's modifier rather than merely requiring its own. Without
       // that, Ctrl+Alt+Shift+O matches both, and — on the layouts where AltGr reports itself as
       // ctrlKey+altKey — typing an AltGr character containing "n" would open a session.
-      const altN = event.altKey && !event.ctrlKey && key === "n";
+      // Alt+Shift+N opens the New menu, read by physical key like the screen's own rule; Alt+N
+      // needs Shift up, so the two never overlap.
+      if (
+        event.altKey &&
+        event.shiftKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        event.code === "KeyN"
+      ) {
+        if (newTerminalRef.current()) event.preventDefault();
+        return;
+      }
+      const altN = event.altKey && !event.ctrlKey && !event.shiftKey && key === "n";
       // macOS turns Option+N into a dead key, so `event.key` never settles on "n" there; its
       // physical code is matched instead, mac-only so Windows and Linux keep matching the letter.
       // Skipped on a text-entry target: elsewhere Option+N still opens a session, but a
@@ -2522,6 +2632,7 @@ export function App({
         event.altKey &&
         !event.ctrlKey &&
         !event.metaKey &&
+        !event.shiftKey &&
         event.code === "KeyN" &&
         !isTextEntryTarget(event.target);
       const ctrlShiftO =
@@ -2717,6 +2828,34 @@ export function App({
     botChat.workspaceGeneration === activeWorkspaceGeneration.current
       ? botChat
       : null;
+  // The Bot whose MCP switches gate the chat in front, for the Connectors tab. The server gates a
+  // session by its saved Bot identity (`bot_memory` on its binding; `BotLearning.fence`), so that
+  // names the Bot here: a chat that is only listed under a Bot by profile and vault is not gated,
+  // and neither the session list nor `botHere` tells the two apart. Read while the tab is
+  // selected, in the chat view and the Code view alike.
+  const [gateBot, setGateBot] = useState<{ sessionId: string; botId: string } | null>(null);
+  useEffect(() => {
+    if (
+      !profileLaunchApi ||
+      !selectedId ||
+      rightRailPanel !== "connectors" ||
+      (nav.view !== "chat" && nav.view !== "code")
+    )
+      return;
+    const controller = new AbortController();
+    const sessionId = selectedId;
+    profileLaunchApi.inspect(sessionId, controller.signal).then(
+      (binding) => {
+        if (controller.signal.aborted) return;
+        const botId = binding.bot_memory?.bot_id;
+        setGateBot(botId ? { sessionId, botId } : null);
+      },
+      () => {
+        if (!controller.signal.aborted) setGateBot(null);
+      },
+    );
+    return () => controller.abort();
+  }, [profileLaunchApi, selectedId, rightRailPanel, nav.view]);
   useEffect(() => {
     setBotChat(null);
     if (!botsApi || !botsAvailable || nav.view !== "chat" || !selectedId) return;
@@ -2913,7 +3052,8 @@ export function App({
   // check below (`uncheckedFiles`) and close quietly when their first read finds the file gone
   // (`quietFiles`). With nothing selected and no remembered selection to wait for, the focused
   // chat pane's chat is selected the way the effect below restores one: not a visit, so its
-  // unread mark stays.
+  // unread mark stays. A terminal tab is no chat: it neither opens nor selects here, and waits for
+  // the terminal list instead (the pruning effect by `staleTerminalTabs`).
   // File admission runs even while session labels are unavailable.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a restored layout adds file tabs for admission here.
   useEffect(() => {
@@ -2953,6 +3093,7 @@ export function App({
       if (
         kindOf(group) === "file" ||
         active === null ||
+        isTerminalTab(active) ||
         held[active] ||
         archivingNow.current.has(active)
       )
@@ -2964,7 +3105,13 @@ export function App({
       (group) => group.id === restoredLayout.focusedChat,
     );
     const focused = chatPane?.active ?? null;
-    if (focused === null || selectedIdState !== null || restoreRef.current || visitSerial > 0)
+    if (
+      focused === null ||
+      isTerminalTab(focused) ||
+      selectedIdState !== null ||
+      restoreRef.current ||
+      visitSerial > 0
+    )
       return;
     currentCodeRequest.current = null;
     setCodeRequest(null);
@@ -3029,8 +3176,8 @@ export function App({
   }, [appSnapshot.sessions]);
   // A tab drops silently once a complete listing shows its chat is gone: not held here, not
   // listed and not live. A partial or failed listing proves nothing, so nothing drops then.
-  // Only a drop touches the layout, so a pane left with no active tab keeps none. File tabs are
-  // not chats, so this keeps them.
+  // Only a drop touches the layout, so a pane left with no active tab keeps none. File and
+  // terminal tabs are not chats, so this keeps them.
   useEffect(() => {
     if (restSnapshot.sessionsStatus !== "ready") return;
     const keep = new Set([
@@ -3039,9 +3186,13 @@ export function App({
       ...(appSnapshot.live?.ids ?? []),
     ]);
     updatePanes((l) =>
-      paneGroups(l).every((group) => group.tabs.every((id) => keep.has(id) || fileOf(l.files, id)))
+      paneGroups(l).every((group) =>
+        group.tabs.every(
+          (id) => keep.has(id) || fileOf(l.files, id) || terminalOf(l, id) !== undefined,
+        ),
+      )
         ? l
-        : retainTabs(l, [...keep, ...Object.keys(l.files)]),
+        : retainTabs(l, [...keep, ...Object.keys(l.files), ...Object.keys(l.terminals)]),
     );
   }, [
     restSnapshot.sessionsStatus,
@@ -3075,7 +3226,9 @@ export function App({
       currentCodeRequest.current = null;
       setCodeRequest(null);
       setSelectedIdState(wanted);
-      updatePanes((l) => openChatIn(l, wanted));
+      // A chat the restored layout already holds keeps the tab it shows there: the layout says
+      // which tab each pane shows, and a terminal tab on screen must not give way to the chat.
+      updatePanes((l) => (groupOf(l, wanted) ? l : openChatIn(l, wanted)));
     }
   }, [appSnapshot, selectedIdState, updatePanes, archiveMetadataReady, archivedIds]);
 
@@ -3240,9 +3393,6 @@ export function App({
   const agentsCount = hereNowLabel(online, running);
   // The chip count includes only rows the listing actually holds, as "Other (N)" does below.
   const archivedCount = sidebarSessions.filter((row) => archivedIds.has(row.session_id)).length;
-  const { groups, other } = organization
-    ? organizedSessions(sidebarSessions, metadata.sessions, now, showArchived)
-    : groupSessions(sidebarSessions, now);
 
   const selectedRow = selectedId
     ? restSnapshot.sessions.find((row) => row.session_id === selectedId)
@@ -3296,18 +3446,67 @@ export function App({
         }
       : null;
   }
-  const tabRow = (id: string) => ({
-    session_id: id,
-    revision: 0,
-    pinned: false,
-    archived: false,
-    title: sessionLabel(id, restSnapshot.sessions, metadata.sessions),
-  });
-  // Every tab in tree order, whether or not this window holds its chat: a tab whose chat it
-  // does not hold opens existing-only when chosen.
-  const tabs = paneGroups(panes.layout)
-    .flatMap((group) => group.tabs)
-    .map(tabRow);
+  /** A strip row for tab `id`. A terminal tab leads with the terminal icon and carries its state
+   * after the title, as the mark its Live now row shows; it has no pin, and its title is its
+   * terminal's, or "Starting…" while the list does not name it yet (a start whose reply beat the
+   * list). Only called once the render has read the terminals. */
+  const tabRow = (id: string) => {
+    const row = { session_id: id, revision: 0, pinned: false, archived: false };
+    if (!isTerminalTab(id)) {
+      const title = sessionLabel(id, restSnapshot.sessions, metadata.sessions);
+      const held = appSnapshot.sessions[id];
+      const state = held && !held.closed ? chatState(held, lookups) : null;
+      // The Bot this chat belongs to, first fit: its row's owner (a main or chat role: a run draws
+      // no face), a held chat no row names yet, the Bot whose main chat it is. Name and seat come
+      // from the rail's tree, so a Bot of another vault or a removed one draws nothing.
+      const listed = restSnapshot.sessions.find((candidate) => candidate.session_id === id);
+      const owner =
+        listed?.bot_id && (listed.bot_role === "main" || listed.bot_role === "chat")
+          ? listed.bot_id
+          : null;
+      const node =
+        [owner, pendingBotChats.get(id)]
+          .map((botId) => tree.bots.find((candidate) => candidate.bot.bot_id === botId))
+          .find(Boolean) ?? tree.bots.find((candidate) => candidate.bot.chat_session_id === id);
+      return {
+        ...row,
+        title,
+        ...(node
+          ? {
+              lead: (
+                <BotFace
+                  profileId={node.bot.profile_id}
+                  identity={node.bot.profile?.identity ?? null}
+                  name={node.name}
+                  size={18}
+                  frontDoor={node.seat === "chief"}
+                  decorative
+                />
+              ),
+            }
+          : {}),
+        ...(state ? { mark: <StateMark state={state} size={14} /> } : {}),
+      };
+    }
+    const terminal = terminalRowOf(id);
+    const mark = terminal
+      ? terminalTabMark(terminal, terminalNotices.unread.has(terminal.terminal_id))
+      : null;
+    return {
+      ...row,
+      title: terminal?.title ?? t("terminals.starting"),
+      pinnable: false as const,
+      lead: (
+        <span className="terminal-tab-lead">
+          <Icon name="terminal" size={14} />
+        </span>
+      ),
+      ...(mark ? { mark: <StateMark state={mark.state} word={mark.word} /> } : {}),
+    };
+  };
+  /** Whether tab `id` is drawn: a terminal tab only once the first list has pruned the restored
+   * ones (`terminalsListed`), so a tab for a terminal that is gone never shows, not even briefly. */
+  const tabDrawn = (id: string) => terminalsListed || !isTerminalTab(id);
   // Running work's rows: every session the vault's last report says has a claude process. A
   // prepared, unstarted session has none yet, so it is absent until a later report lists it.
   const runningRows: RunningRow[] = Array.from(appSnapshot.live?.ids ?? []).map((id) => {
@@ -3320,11 +3519,107 @@ export function App({
     };
   });
   /** A tab's chat: selected when this window holds it, else opened existing-only. A file tab
-   * shows its file instead (`showFile`). */
+   * shows its file instead (`showFile`), a terminal tab its terminal (`showTerminal`). */
   function showChat(id: string): void {
     if (fileOf(newestPanes.current.files, id)) showFile(id);
-    else if (viki.store.getSnapshot().sessions[id]) select(id);
+    else if (isTerminalTab(id)) {
+      const before = newestPanes.current;
+      showTerminal(id);
+      focusTerminalTab(id, before);
+    } else if (viki.store.getSnapshot().sessions[id]) select(id);
     else openSession(id, true);
+  }
+  /** The keyboard goes to terminal tab `tab`'s screen, which the user just chose: as the screen
+   * mounts or its `autoFocus` turns on when the layout changed since `before`
+   * (`freshTerminalTab`), else at once, since that screen is already on screen. Nothing before
+   * the first list, which draws no terminal tab yet. */
+  function focusTerminalTab(tab: string, before: PaneLayout): void {
+    if (!terminalsListed) return;
+    if (newestPanes.current !== before) {
+      freshTerminalTab.current = tab;
+      return;
+    }
+    const id = terminalOf(before, tab);
+    if (id !== undefined) terminalScreensRef.current?.focus(id);
+  }
+  /** Terminal tab `tab` active in its pane, which takes the focus (with one pane on screen, it is
+   * that pane). The selected chat stays as it is: the rails and the message box keep following
+   * the last chat chosen. */
+  function showTerminal(tab: string): void {
+    if (terminalOf(newestPanes.current, tab) === undefined) return;
+    updatePanes((l) => openTab(l, tab));
+  }
+  /** Terminal `terminalId`'s tab, shown: the tab this window already has for it, else a new one in
+   * the focused chat pane. An open rail drawer closes, as a chat row's does: the drawer would
+   * cover the tab and hold the keyboard, so the screen takes it in the commit that closes the
+   * drawer (`freshTerminalTab`). Its tab id, or null when no tab fits (`openTerminal`). */
+  function openTerminalTab(terminalId: string): string | null {
+    const before = newestPanes.current;
+    const next = updatePanes((l) => openTerminal(l, terminalId) ?? l);
+    const tab = terminalTabOf(next, terminalId);
+    if (tab === undefined) return null;
+    showTerminal(tab);
+    focusTerminalTab(tab, before);
+    if (drawer !== null) {
+      setDrawer(null);
+      freshTerminalTab.current = tab;
+    }
+    return tab;
+  }
+  /** Closes terminal tab `tab` alone: no `terminal.close`, so the terminal keeps running (its
+   * screen parks once no pane shows it). When the tab was the focused pane's active one and a
+   * chat other than the selected one would take its place, the selected chat's tab comes back
+   * instead, so the pane on screen and the keys acting on it still mean the selected chat. With
+   * no chat selected, the neighbour chat tab is shown and selected, as closing a chat tab does. */
+  function closeTerminalTab(tab: string): void {
+    const before = newestPanes.current;
+    if (terminalOf(before, tab) === undefined) return;
+    const next = updatePanes((l) => closeTab(l, tab));
+    if (focusedGroup(before).active !== tab) return;
+    const now = focusedGroup(next).active;
+    const selected = selectionRef.current;
+    if (now === selected || (now !== null && (isTerminalTab(now) || fileOf(next.files, now))))
+      return;
+    if (selected === null) {
+      if (now !== null && !archivingNow.current.has(now)) showChat(now);
+      return;
+    }
+    updatePanes((l) => openChatIn(l, selected));
+  }
+  /** End terminal: the server closes it. Its tab goes once the list drops it (the pruning effect
+   * by `staleTerminalTabs`). False when the request could not be sent. */
+  function endTerminal(terminalId: string): boolean {
+    return terminals?.close(terminalId) ?? false;
+  }
+  /** Start again for an ended terminal's tab: a new terminal in the same folder, worktree and
+   * program, at the same size; on success the same tab shows it (`rebindTerminal`), then the ended
+   * one is closed. The start's result, or null when the tab shows no ended terminal. */
+  async function startAgain(tab: string): Promise<StartTerminalResult | null> {
+    const id = terminalOf(newestPanes.current, tab);
+    const row = terminals?.getSnapshot().rows.find((one) => one.terminal_id === id);
+    if (!terminals || !row?.ended) return null;
+    const result = await terminals.start({
+      workspaceId: row.workspace_id,
+      worktreeId: row.worktree_id,
+      agent: row.agent,
+      cols: row.cols,
+      rows: row.rows,
+    });
+    if (!("terminalId" in result)) return result;
+    // The tab may have closed or moved on while the start ran; only one still on the ended
+    // terminal follows it to the new one.
+    updatePanes((l) =>
+      terminalOf(l, tab) === row.terminal_id ? rebindTerminal(l, tab, result.terminalId) : l,
+    );
+    terminals.close(row.terminal_id);
+    return result;
+  }
+  /** Terminal tab `tab` moved to pane `groupId` at `zone` (in the centre, before tab `before`),
+   * then shown. A centre drop on a file pane splits right, as `moveTab` does. */
+  function placeTerminal(groupId: string, tab: string, zone: Zone, before?: string): void {
+    if (terminalOf(newestPanes.current, tab) === undefined) return;
+    updatePanes((l) => moveTab(l, tab, { group: groupId, zone, ...(before ? { before } : {}) }));
+    showTerminal(tab);
   }
   /** A file tab chosen: active in its pane while the panes sit side by side. Otherwise one pane
    * shows the chat, with every tab in its strip: the file opens in the middle preview and the
@@ -3351,9 +3646,13 @@ export function App({
     }
   }
   /** A tab dropped on pane `groupId`'s strip or moved by its menu: a chat as `placeChat` places
-   * it; one of this window's file tabs moved there (a centre drop on a chat pane splits right, as
-   * `moveTab` does). */
+   * it, a terminal tab as `placeTerminal`; one of this window's file tabs moved there (a centre
+   * drop on a chat pane splits right, as `moveTab` does). */
   function placeTab(groupId: string, id: string, zone: Zone, before?: string): void {
+    if (isTerminalTab(id)) {
+      placeTerminal(groupId, id, zone, before);
+      return;
+    }
     if (!fileOf(newestPanes.current.files, id)) {
       placeChat(groupId, id, zone, before);
       return;
@@ -3375,6 +3674,11 @@ export function App({
       // pane shows the chat alone, where a move would only reshape panes nobody sees.
       if (visibleMultiPanes && fileOf(newestPanes.current.files, payload.id))
         updatePanes((l) => moveTab(l, payload.id, { group: groupId, zone }));
+      return;
+    }
+    if (payload.kind === "terminalTab") {
+      // From a drag payload too: `placeTerminal` moves only a tab this window has.
+      placeTerminal(groupId, payload.id, zone);
       return;
     }
     const file = { workspaceId: payload.workspaceId, ref: payload.ref };
@@ -3410,14 +3714,20 @@ export function App({
       beside ? (before ?? undefined) : undefined,
     );
   }
-  /** Closing a tab never closes its chat. Closing the selected chat's tab shows the focused chat
-   * pane's new active tab instead, or nothing when that pane has none. */
+  /** Closing a tab never closes its chat, nor a terminal tab its terminal (`closeTerminalTab`).
+   * Closing the selected chat's tab shows the focused chat pane's new active tab instead, or
+   * nothing when that pane has none; when that tab is a terminal, it shows and nothing is
+   * selected. */
   function closeChatTab(id: string): void {
+    if (isTerminalTab(id)) {
+      closeTerminalTab(id);
+      return;
+    }
     const next = updatePanes((l) => closeTab(l, id));
     if (selectionRef.current !== id && selectedIdState !== id) return;
     if (kindOf(focusedGroup(next)) === "file") return;
     const active = paneGroups(next).find((group) => group.id === next.focusedChat)?.active ?? null;
-    if (active === null || archivingNow.current.has(active)) select(null);
+    if (active === null || isTerminalTab(active) || archivingNow.current.has(active)) select(null);
     else showChat(active);
   }
   const currentCloseChatTab = useRef(closeChatTab);
@@ -3444,6 +3754,12 @@ export function App({
     if (groupId === newestPanes.current.focused) return;
     const group = paneGroups(newestPanes.current).find((candidate) => candidate.id === groupId);
     if (group?.active && archivingNow.current.has(group.active)) return;
+    // A terminal on screen is no chat: the pane takes the focus, and the selection and the
+    // message box stay with the last chat chosen.
+    if (group?.active && isTerminalTab(group.active)) {
+      updatePanes((l) => focusGroup(l, groupId));
+      return;
+    }
     const emptyKey =
       group && kindOf(group) === "chat" && group.active === null ? emptyPaneEditor(groupId) : null;
     const targetKey =
@@ -3501,7 +3817,8 @@ export function App({
       const before = newestPanes.current;
       updatePanes((l) => splitFile(l, id, zone));
       focusOpenedFile(before);
-    } else placeChat(own.id, id, zone);
+    } else if (isTerminalTab(id)) placeTerminal(own.id, id, zone);
+    else placeChat(own.id, id, zone);
     return true;
   }
   /** Closes every tab in pane `groupId`; their chats keep running. The selected chat's tab
@@ -3513,7 +3830,8 @@ export function App({
     if (selected !== null && closing?.tabs.includes(selected)) closeChatTab(selected);
   }
   /** A tab's actions: split it right or down, move it to another pane holding its kind of tab,
-   * close its pane, or open a chat in a new window. */
+   * close its pane, or open a chat in a new window; a terminal tab ends its terminal instead
+   * (`endTerminal`, whose tab goes once the list drops it), and has no window of its own. */
   function tabMenu(id: string): TabMenuItem[] {
     const all = paneGroups(panes.layout);
     const own = all.find((group) => group.tabs.includes(id));
@@ -3538,6 +3856,12 @@ export function App({
         });
     });
     if (all.length > 1) items.push({ label: "Close pane", onSelect: () => closePane(own.id) });
+    const terminalId = terminalOf(panes.layout, id);
+    if (isTerminalTab(id)) {
+      if (terminalId !== undefined)
+        items.push({ label: t("terminals.end"), onSelect: () => void endTerminal(terminalId) });
+      return items;
+    }
     if (kindOf(own) === "chat" && sessionWindowsApi && !recovery && !staleWindow)
       items.push({
         label: windowPending.has(id) ? "Opening window…" : "New window",
@@ -3556,9 +3880,12 @@ export function App({
     if (!organization || view !== "chat") return false;
     const l = newestPanes.current;
     if (key === "split") {
-      // A focused file pane splits its file; otherwise the selected chat splits.
+      // A focused file pane splits its file and a terminal on screen splits itself; otherwise
+      // the selected chat splits.
       const focused = focusedGroup(l);
-      const tab = kindOf(focused) === "file" ? focused.active : selectionRef.current;
+      const own =
+        kindOf(focused) === "file" || (focused.active !== null && isTerminalTab(focused.active));
+      const tab = own ? focused.active : selectionRef.current;
       return tab !== null && splitTab(tab, "right");
     }
     if (key === "close") {
@@ -3574,16 +3901,19 @@ export function App({
     if (!target || (!visibleMultiPanes && kindOf(target) === "file")) return false;
     activatePane(target.id);
     const active = focusedGroup(newestPanes.current).active;
-    if (active !== null) document.getElementById(`session-tab-${active}`)?.focus();
+    // A pane showing a terminal hands the keyboard to its screen instead.
+    if (active !== null && isTerminalTab(active)) focusTerminalTab(active, l);
+    else if (active !== null) document.getElementById(`session-tab-${active}`)?.focus();
     return true;
   };
   selectTabAtRef.current = (position) => {
     // The strip shows only in the chat, so Alt+digit has no tab to choose anywhere else.
     if (!organization || view !== "chat") return false;
-    // With panes side by side, the digits count the focused pane's own tabs.
-    const shown = visibleMultiPanes
-      ? focusedGroup(panes.layout).tabs
-      : tabs.map((tab) => tab.session_id);
+    // With panes side by side, the digits count the focused pane's own tabs. Terminal tabs
+    // count only once the first list has pruned them (`terminalsListed`).
+    const shown = (
+      visibleMultiPanes ? focusedGroup(panes.layout).tabs : tabs.map((tab) => tab.session_id)
+    ).filter(tabDrawn);
     const id = position === 9 ? shown.at(-1) : shown[position - 1];
     if (!id) return false;
     showChat(id);
@@ -3844,7 +4174,7 @@ export function App({
     ? (sessionId: string) =>
         folderLabel(sessionId, roots, shellSnapshot.workspaces?.workspaces ?? [], activeWorkspaceId)
     : undefined;
-  // The Glance's lookups. A routine run is known by its routine's open runs and newest attempts;
+  // The lookups Live now reads. A routine run is known by its routine's open runs and newest attempts;
   // a Bot's session by the same ids that keep it off the session list (`botChatIds`), named by
   // its binding, its Bot thread seat, its last listed Bot row or the selected Bot chat.
   const routineOfSession = new Map<string, string>();
@@ -3867,14 +4197,27 @@ export function App({
   }
   // When this window last showed each chat: stamped while it is the selected chat on screen, and
   // again on every change to it there, so a reply that finishes while the user watches is seen.
-  // In memory only, so a reload starts fresh. At a glance's Done reads it.
-  const chatOnScreen = nav.view === "chat" && !shellSnapshot.recovery ? selectedId : null;
+  // In memory only, so a reload starts fresh. Live now's Done reads it. With tabs, the selected
+  // chat is on screen only while its own tab is the active tab of a pane drawn (a terminal tab can
+  // cover it); the archive and the stale card draw no panes and keep the chat view's own rule.
+  const panesOnScreen =
+    organization && !staleWindow && !archiveOpen
+      ? visibleMultiPanes
+        ? paneGroups(panes.layout)
+        : [focusedGroup(panes.layout)]
+      : null;
+  const chatOnScreen =
+    nav.view === "chat" &&
+    !shellSnapshot.recovery &&
+    (panesOnScreen === null || panesOnScreen.some((group) => group.active === selectedId))
+      ? selectedId
+      : null;
   const lastShown = useRef<Map<string, number>>(new Map());
   // biome-ignore lint/correctness/useExhaustiveDependencies: selectedView is the trigger; every change to the chat on screen restamps it.
   useEffect(() => {
     if (chatOnScreen) lastShown.current.set(chatOnScreen, Date.now());
   }, [chatOnScreen, selectedView]);
-  const glance = glanceOf(appSnapshot, {
+  const lookups: LiveNowLookups = {
     titleOf: (id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions),
     botOf: (id) => {
       if (!botChatIds.has(id) && botChat?.sessionId !== id) return null;
@@ -3895,7 +4238,222 @@ export function App({
     lastShownOf: (id) => lastShown.current.get(id) ?? null,
     onScreen: chatOnScreen,
     requests,
+  };
+  // The left rail's Bots section. Folds live in this window's memory only; a Bot's default
+  // depends on the selected chat, so a toggle flips what the tree draws, not a fixed default.
+  const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const [createRequest, setCreateRequest] = useState(0);
+  const createSeq = useRef(0);
+  const [botsChanged, setBotsChanged] = useState(0);
+  // Leaving the Bots view or Bot threads reads the rail's list once more: a Bot made by a shared
+  // thread's seat fill, or renamed in Bot settings, was never in a list the Bots page showed.
+  const viewBefore = useRef(nav.view);
+  useEffect(() => {
+    const was = viewBefore.current;
+    viewBefore.current = nav.view;
+    if ((was === "bots" || was === "bot_threads") && nav.view !== was)
+      setBotsChanged((count) => count + 1);
+  }, [nav.view]);
+  const railBotsOn = Boolean(botsApi && botsAvailable);
+  // The refresh key: the Bot-owned rows as one stable string (the list is read again when one
+  // appears or changes owner, whatever order the rows come in), and the count of times the Bots
+  // page showed a list that differs from the rail's own, or changed a Bot without giving one (a Bot
+  // made or changed there, or elsewhere before the page opened, has no session row to move the
+  // first part), plus each leave of the Bots view or Bot threads (above).
+  const ownerKey = restSnapshot.sessions
+    .filter((row) => row.bot_id)
+    .map((row) => `${row.session_id}:${row.bot_id}`)
+    .sort()
+    .join(",");
+  // No read before the vault is known (the capabilities and the workspace listing arrive in
+  // separate renders, so an earlier read would only be read again) and none in a workspace that
+  // is not a vault, where the tree lists nothing and the section says so. The hook keeps its list
+  // for the same client, so coming back to a vault shows the rows at once.
+  const railBots = useRailBots(
+    botsApi && botsAvailable && typeof teamVaultId === "string" ? botsApi : null,
+    teamVaultId,
+    `${ownerKey}|${botsChanged}`,
+  );
+  // Held, sent-to Bot chats that no session row names yet, so a chat started a moment ago shows
+  // under its Bot before the next rows poll. Left out: routine runs and Bot-thread members.
+  const pendingBotChats = new Map<string, string>();
+  if (railBotsOn) {
+    const rowIds = new Set(restSnapshot.sessions.map((row) => row.session_id));
+    for (const [id, held] of Object.entries(appSnapshot.sessions)) {
+      if (held.closed || held.turns.length === 0 || rowIds.has(id)) continue;
+      if (routineOfSession.has(id) || threadBotName.has(id)) continue;
+      const profileId = botSessions.get(id);
+      const botId =
+        botHere?.sessionId === id
+          ? botHere.botId
+          : railBots.bots?.find(
+              (row) => row.profile_id === profileId && row.workspace_id === teamVaultId,
+            )?.bot_id;
+      if (botId) pendingBotChats.set(id, botId);
+    }
+  }
+  const pendingKey = [...pendingBotChats].join(",");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `lookups`, `teamLive` and `pendingBotChats` are rebuilt every render; the data they read, and the minute, are the keys
+  const tree = useMemo(
+    () =>
+      botTree({
+        bots: railBots.bots,
+        activeWorkspaceId: teamVaultId ?? null,
+        rows: restSnapshot.sessions,
+        pending: pendingBotChats,
+        selectedId,
+        folds,
+        nowMs: now,
+        listingComplete: listingReady,
+        archived: archivedIds,
+        live: teamLive,
+        stateOf: (id) => {
+          const held = appSnapshot.sessions[id];
+          return held && !held.closed ? chatState(held, lookups) : null;
+        },
+        titleOf: lookups.titleOf,
+      }),
+    [
+      railBots.bots,
+      teamVaultId,
+      restSnapshot,
+      pendingKey,
+      selectedId,
+      folds,
+      Math.floor(now / 60_000),
+      listingReady,
+      archivedIds,
+      appSnapshot,
+      metadata.sessions,
+      chatOnScreen,
+      online,
+      routinesSnapshot,
+      rails,
+    ],
+  );
+  function toggleFold(key: string): void {
+    const bot = tree.bots.find(
+      (node) => botFoldKey(node.bot.bot_id) === key || olderFoldKey(node.bot.bot_id) === key,
+    );
+    const open =
+      key === BOTS_FOLD
+        ? tree.open
+        : key === CHATS_FOLD
+          ? foldOpen(folds, CHATS_FOLD, true)
+          : bot && botFoldKey(bot.bot.bot_id) === key
+            ? bot.open
+            : (bot?.olderOpen ?? false);
+    setFolds((previous) => new Map(previous).set(key, !open));
+  }
+  // One main-chat request in flight per (client, vault); the effect's cleanup aborts it when
+  // either changes and on unmount.
+  const mainChatRequest = useRef<AbortController | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new client or vault drops the request
+  useEffect(
+    () => () => {
+      mainChatRequest.current?.abort();
+      mainChatRequest.current = null;
+    },
+    [botsApi, teamVaultId],
+  );
+  const selectedAtClick = useRef(selectedId);
+  const railOpen = useRef({ navigate, openSession, showBot });
+  useEffect(() => {
+    selectedAtClick.current = selectedId;
+    railOpen.current = { navigate, openSession, showBot };
   });
+  function openBotMainChat(bot: BotRow, modalOrigin?: HTMLElement): void {
+    const api = botsApi;
+    if (!api) return;
+    if (tree.bots.find((node) => node.bot.bot_id === bot.bot_id)?.status.state === "unavailable") {
+      showBot(bot.bot_id, modalOrigin);
+      return;
+    }
+    if (appSnapshot.sessions[bot.chat_session_id]) {
+      if (navigate({ view: "chat" }, undefined, modalOrigin))
+        openSession(bot.chat_session_id, true);
+      return;
+    }
+    if (mainChatRequest.current) return;
+    const controller = new AbortController();
+    mainChatRequest.current = controller;
+    const clickedFrom = selectedId;
+    api
+      .chat(bot, controller.signal)
+      .then(
+        (result) => result.preview,
+        () => null,
+      )
+      .then((preview) => {
+        if (controller.signal.aborted || selectedAtClick.current !== clickedFrom) return;
+        const open = railOpen.current;
+        // The drawer the click came from may have closed while the chat was prepared, and a modal
+        // that is gone is no origin: the Vault refuses one.
+        const origin =
+          modalOrigin?.isConnected && modalOrigin.getAttribute("aria-modal") === "true"
+            ? modalOrigin
+            : undefined;
+        if (
+          preview &&
+          "session_id" in preview &&
+          preview.workspace_id === shellStore.getSnapshot().workspaces?.active_id &&
+          preview.session_id === bot.chat_session_id &&
+          preview.profile_id === bot.profile_id
+        ) {
+          handleProfileSession(preview.session_id, preview.identity ?? null);
+          markBotSession(preview.session_id, bot.profile_id);
+          if (open.navigate({ view: "chat" }, undefined, origin))
+            open.openSession(preview.session_id, true);
+        } else open.showBot(bot.bot_id, origin);
+      })
+      .finally(() => {
+        if (mainChatRequest.current === controller) mainChatRequest.current = null;
+      });
+  }
+  // Live now's pin: the chat on screen keeps the place it had in the render before it came on
+  // screen (a Live now row, or the list) until another chat comes on screen or none does. Both
+  // refs are written during render, as `lastListingReady` is, so a repeated render reads the same
+  // pin and no effect has to settle it (an effect would show one frame with the row moved).
+  const livePin = useRef<Pin | null>(null);
+  const lastLiveNowIds = useRef<ReadonlySet<string>>(new Set());
+  if (chatOnScreen === null) livePin.current = null;
+  else if (livePin.current?.sessionId !== chatOnScreen)
+    livePin.current = { sessionId: chatOnScreen, live: lastLiveNowIds.current.has(chatOnScreen) };
+  const liveNowSessions = liveNowOf(appSnapshot, lookups, livePin.current);
+  const liveNowIds = new Set(liveNowSessions.map((session) => session.sessionId));
+  lastLiveNowIds.current = liveNowIds;
+  // What SessionList's own colour bar reads (`organization.colorOf`): none without organization.
+  const colorOf = (sessionId: string) =>
+    metadata.sessions.find((row) => row.session_id === sessionId)?.color ?? null;
+  // The chats' rows; the terminals' join them in `liveNowRows`, once the terminal list is read.
+  const chatLiveRows = liveNowSessions.map(
+    (session): LiveNowRow => ({
+      key: `session:${session.sessionId}`,
+      kind: session.kind,
+      state: session.state,
+      title: session.title,
+      caption: session.caption,
+      line: session.line,
+      ...(session.since ? { since: session.since } : {}),
+      color: organization ? colorOf(session.sessionId) : null,
+      selected: session.sessionId === selectedId,
+      onOpen: () => openSidebarSession(session.sessionId),
+      ...(session.stoppable
+        ? { onStop: () => void viki.actions.interrupt(session.sessionId) }
+        : {}),
+      onClose: () => requestClose(session.sessionId),
+    }),
+  );
+  // The landing reads every listed chat; only the list itself leaves out Live now's sessions.
+  const grouping = (rows: typeof sidebarSessions) =>
+    organization
+      ? organizedSessions(rows, metadata.sessions, now, showArchived)
+      : groupSessions(rows, now);
+  const allGrouped = grouping(sidebarSessions);
+  const listGrouped =
+    liveNowIds.size === 0
+      ? allGrouped
+      : grouping(sidebarSessions.filter((row) => !liveNowIds.has(row.session_id)));
   // One object identity for as long as both clients live: `VaultBrowser` keys its listing,
   // bookmark and note reads on `api`, so a fresh object per render would re-read on every render.
   const vaultBrowserApi = useMemo(
@@ -4661,14 +5219,54 @@ export function App({
   useEffect(() => {
     terminalScreensRef.current?.retain(terminalsSnapshot.rows.map((row) => row.terminal_id));
   }, [terminalsSnapshot.rows]);
-  // Which open terminal this window shows; window-local, unlike the view itself (restorable).
-  const [selectedTerminalId, setSelectedTerminalId] = useState<string | null>(null);
+  // Every list prunes the terminal tabs `staleTerminalTabs` names: on the first, each terminal it
+  // does not list; later, only one it listed before, so a tab whose start reply beat the list
+  // stays. Each goes the way its tab's × closes it, so the selected chat stays.
+  const terminalsSeen = useRef<ReadonlySet<string>>(new Set());
+  const terminalsFirstList = useRef(true);
+  useEffect(() => {
+    if (!terminalsSnapshot.ready) return;
+    const listed = new Set(terminalsSnapshot.rows.map((row) => row.terminal_id));
+    const { drop, seen } = staleTerminalTabs(
+      newestPanes.current.terminals,
+      listed,
+      terminalsSeen.current,
+      terminalsFirstList.current,
+    );
+    terminalsSeen.current = seen;
+    terminalsFirstList.current = false;
+    for (const tab of drop) currentCloseChatTab.current(tab);
+    setTerminalsListed(true);
+  }, [terminalsSnapshot.ready, terminalsSnapshot.rows]);
   // This window's trusted, present, persistent code folders: the only ones a terminal can start
-  // or show in (P16's filter). TerminalLaunch does not re-check it.
+  // or show in (P16's filter). The New menu does not re-check it.
   const terminalFolders = (shellSnapshot.workspaces?.workspaces ?? []).filter(tickable);
   /** A notice's `{where}` placeholder: the caption the terminal's own tab shows. */
   function terminalWhere(row: TerminalRow): string {
     return folderCaption(row, terminalFolders, roots.worktrees);
+  }
+  /** Terminal tab `tab`'s list row; undefined while the list does not name its terminal. */
+  function terminalRowOf(tab: string): TerminalRow | undefined {
+    const id = terminalOf(panes.layout, tab);
+    return id === undefined
+      ? undefined
+      : terminalsSnapshot.rows.find((row) => row.terminal_id === id);
+  }
+  // A window without a terminals client never gets a list to prune the restored terminal tabs
+  // by, so they go at mount, the way the first list drops each terminal it does not name.
+  useEffect(() => {
+    if (terminals) return;
+    for (const tab of Object.keys(newestPanes.current.terminals)) currentCloseChatTab.current(tab);
+  }, [terminals]);
+  /** The terminals whose tabs are active in a pane on screen in the chat: every pane while they
+   * sit side by side, else the one pane shown. None before the first list (`terminalsListed`). */
+  function terminalsOnScreen(l: PaneLayout): string[] {
+    if (view !== "chat" || !organization || staleWindow || archiveOpen || !terminalsListed)
+      return [];
+    return (visibleMultiPanes ? paneGroups(l) : [focusedGroup(l)]).flatMap((group) => {
+      const id = group.active === null ? undefined : terminalOf(l, group.active);
+      return id === undefined ? [] : [id];
+    });
   }
   const terminalNotices = useTerminalNotices({
     snapshot: terminalsSnapshot,
@@ -4677,24 +5275,161 @@ export function App({
     quietEnd: routineControls.quietEnd,
     notifier,
     onScreen: (id) =>
-      view === "terminals" &&
-      selectedTerminalId === id &&
+      terminalsOnScreen(newestPanes.current).includes(id) &&
       document.visibilityState === "visible" &&
       document.hasFocus(),
     where: terminalWhere,
+    // The chat shows the terminal's tab; a window without tabs, or with no room for one more,
+    // still lands on the chat and shows nothing more.
     onOpen: (id) => {
-      if (navigate({ view: "terminals" })) setSelectedTerminalId(id);
+      if (!navigate({ view: "chat" })) return;
+      if (organization) openTerminalTab(id);
     },
   });
-  // Whatever terminal this window is now showing is read, however its selection got there (a tab
+  // Whatever terminal this window is now showing is read, however its tab got there (a tab
   // click or a notice's onOpen above).
+  const shownTerminals = terminalsOnScreen(panes.layout).join(" ");
   useEffect(() => {
-    if (view === "terminals" && selectedTerminalId !== null)
-      terminalNotices.seen(selectedTerminalId);
-  }, [view, selectedTerminalId, terminalNotices.seen]);
-  const terminalsAttention = terminalsSnapshot.rows.filter(
-    (row) => row.activity === "waiting",
-  ).length;
+    for (const id of shownTerminals.split(" ").filter(Boolean)) terminalNotices.seen(id);
+  }, [shownTerminals, terminalNotices.seen]);
+  // The ways into a terminal tab (the New menu, Ctrl+K's terminals, Live now's terminal rows,
+  // Open in terminal) need the terminals client present, ready and supported, and the window's
+  // tabs, since each opens a tab.
+  const terminalEntries =
+    Boolean(
+      terminals && terminalStreams && terminalsSnapshot.ready && terminalsSnapshot.supported,
+    ) &&
+    Boolean(organization) &&
+    !recovery &&
+    !staleWindow;
+  // A Live now terminal row is selected while its tab is the one the focused pane shows on Chat.
+  const focusedTab =
+    view === "chat" && !archiveOpen && terminalEntries && terminalsListed
+      ? focusedGroup(panes.layout).active
+      : null;
+  const shownTerminal = focusedTab === null ? undefined : terminalOf(panes.layout, focusedTab);
+  const terminalRows = terminalEntries
+    ? terminalLiveRows(terminalsSnapshot.rows, terminalFolders, roots.worktrees).map(
+        (row): LiveNowRow => ({
+          key: row.key,
+          kind: "terminal",
+          state: row.state,
+          title: row.title,
+          caption: row.caption,
+          line: row.line,
+          color: null,
+          selected: row.terminalId === shownTerminal,
+          onOpen: () => openTerminalInChat(row.terminalId),
+          onClose: () => void endTerminal(row.terminalId),
+        }),
+      )
+    : [];
+  const liveNowRows = orderLiveNow([...chatLiveRows, ...terminalRows]);
+  // The labels the New menu's last agent list gave, so the starting line names the program.
+  const agentLabels = useRef(new Map<string, string>());
+  const menuTerminals = useMemo(
+    () =>
+      terminals
+        ? {
+            agents: async () => {
+              const rows = await terminals.agents();
+              for (const row of rows ?? []) agentLabels.current.set(row.id, row.label);
+              return rows;
+            },
+          }
+        : null,
+    [terminals],
+  );
+  useEffect(() => {
+    if (!terminalEntries) setNewMenuOpen(false);
+  }, [terminalEntries]);
+  newTerminalRef.current = () => {
+    if (!terminalEntries) return false;
+    // A narrow window's rail is a drawer: it opens first, and the menu opens inside it.
+    if (!layout.leftDocked) setDrawer("left");
+    setNewMenuOpen(true);
+    return true;
+  };
+  /** Terminal `terminalId`'s tab shown in the chat from whatever page is on screen: Ctrl+K, a
+   * Live now row and a started terminal come here. Nothing happens when leaving the page is
+   * refused. From another page, or from behind the palette (which holds the keyboard until it
+   * closes), the screen takes the keyboard in the commit that draws it. `askedFrom` is the page a
+   * start was asked for on: when the user has moved to another page since, the tab joins the layout
+   * alone, with no navigation, no question about unsaved work and no keyboard. */
+  function openTerminalInChat(
+    terminalId: string,
+    behindPalette = false,
+    askedFrom: View = view,
+  ): void {
+    if (askedFrom !== view) {
+      updatePanes((l) => openTerminal(l, terminalId) ?? l);
+      return;
+    }
+    const away = view !== "chat";
+    if (away && !navigate({ view: "chat" })) return;
+    const tab = openTerminalTab(terminalId);
+    if (tab !== null && (away || behindPalette)) freshTerminalTab.current = tab;
+  }
+  // A start's reply arrives some renders later, so it opens the tab through the newest render's.
+  const openTerminalInChatRef = useRef(openTerminalInChat);
+  openTerminalInChatRef.current = openTerminalInChat;
+  const startSerial = useRef(0);
+  /** Starts `agent` ("shell" or an agent's id) in `place`; the New menu, its shortcut and Open in
+   * terminal all start here. A status line names it while it starts. On success the place and
+   * program are remembered and its tab opens in the chat; a refusal's words show in a banner above
+   * the chat, and nothing else changes. */
+  async function startTerminal(agent: string, place: RunInPlace): Promise<void> {
+    if (!terminals) return;
+    const askedFrom = view;
+    const serial = ++startSerial.current;
+    const program =
+      agent === "shell" ? t("terminals.shell") : (agentLabels.current.get(agent) ?? agent);
+    const where = folderCaption(
+      { workspace_id: place.workspaceId, worktree_id: place.worktreeId },
+      terminalFolders,
+      roots.worktrees,
+    );
+    setTerminalRefused(null);
+    setTerminalStarting(tf("terminals.starting_in", { program, place: where }));
+    // A starting size only; the screen fits itself once it mounts.
+    const result = await terminals.start({
+      workspaceId: place.workspaceId,
+      worktreeId: place.worktreeId,
+      agent,
+      cols: 120,
+      rows: 30,
+    });
+    if (startSerial.current === serial) setTerminalStarting(null);
+    if (!("terminalId" in result)) {
+      setTerminalRefused(refusalWords(result.code));
+      return;
+    }
+    rememberLast({ ...place, program: agent });
+    openTerminalInChatRef.current(result.terminalId, false, askedFrom);
+  }
+  const lastTerminal = readLast();
+  const newMenu =
+    terminalEntries && menuTerminals ? (
+      <NewTerminalMenu
+        terminals={menuTerminals}
+        folders={terminalFolders}
+        worktrees={roots.worktrees}
+        initial={{
+          place: runInDefault(
+            selectedId ? (roots.roots.get(selectedId) ?? null) : null,
+            lastTerminal,
+            terminalFolders,
+            roots.worktrees,
+          ),
+          program: lastTerminal?.program ?? null,
+        }}
+        open={newMenuOpen}
+        onOpenChange={setNewMenuOpen}
+        onStart={(agent, place) => void startTerminal(agent, place)}
+        onOpenUrl={viki.actions.openUrl}
+        onOpenSettings={() => navigate({ view: "settings", page: "workspaces" })}
+      />
+    ) : null;
   // The selected chat's own code folder (codeFolderOf), the one folder its git chip reports on and
   // its file rows open in; null without a code client or outside the chat view's selected chat.
   const chatCodeFolder =
@@ -4871,7 +5606,9 @@ export function App({
   }
   openLimitSettingRef.current = openLimitSetting;
 
-  function showBot(botId: string | null): boolean {
+  /** `modalOrigin`: the modal the request came from (the rail as a drawer), which `navigate`
+   * hands to a view that refuses to be left under an open modal. */
+  function showBot(botId: string | null, modalOrigin?: HTMLElement): boolean {
     // A profile editor can be replaced without changing the view or selected Bot.
     if (
       currentNavigation.current.view === "bots" &&
@@ -4880,9 +5617,52 @@ export function App({
       !confirmLeaveUnsaved()
     )
       return false;
-    if (!navigate({ view: "bots" }, undefined, undefined, botId)) return false;
+    if (!navigate({ view: "bots" }, undefined, modalOrigin, botId)) return false;
     setBotsSection("team");
     return true;
+  }
+
+  /** Bot settings' "Open chat" (the MCP servers section): that Bot's own chat, opened as its desk
+   * opens it, with no turn started. The Bot is read again first: the section's row may be older
+   * than a change made on the same page (its code folder), and the server refuses a stale
+   * revision. A chat that cannot start, and any failed read, goes to the Bot's desk instead,
+   * which says what blocks it. Leaving asks about unsaved profile edits, as `navigate` does. */
+  async function openBotChatFromSettings(botId: string): Promise<void> {
+    if (!botsApi) return;
+    const origin = currentNavigation.current;
+    const workspaceGeneration = activeWorkspaceGeneration.current;
+    const here = () =>
+      currentNavigation.current === origin &&
+      origin.view === "bots" &&
+      activeWorkspaceGeneration.current === workspaceGeneration;
+    let bot: BotRow | null = null;
+    let preview: Awaited<ReturnType<BotsApi["chat"]>>["preview"] | null = null;
+    try {
+      bot = (await botsApi.get(botId)).bot;
+      if (!here()) return;
+      const answer = await botsApi.chat(bot);
+      if (answer.bot_id === bot.bot_id && answer.state_revision === bot.state_revision)
+        preview = answer.preview;
+    } catch {
+      // The desk reads the Bot again and names the failure.
+    }
+    if (!here()) return;
+    if (
+      !bot ||
+      !preview ||
+      !("session_id" in preview) ||
+      preview.session_id !== bot.chat_session_id ||
+      preview.profile_id !== bot.profile_id ||
+      preview.workspace_id !== bot.workspace_id ||
+      preview.workspace_id !== shellStore.getSnapshot().workspaces?.active_id
+    ) {
+      showBot(botId);
+      return;
+    }
+    if (!navigate({ view: "chat" }, undefined, undefined, botId)) return;
+    handleProfileSession(preview.session_id, preview.identity ?? null);
+    markBotSession(preview.session_id, bot.profile_id);
+    openSession(preview.session_id, true);
   }
 
   function goBack(): boolean {
@@ -5555,50 +6335,20 @@ export function App({
     return message;
   }
 
-  function terminalRoot(sessionId: string): SessionRootJson | null {
-    if (!terminalApi || !rootsApi || recovery || staleWindow) return null;
+  /** Where chat `sessionId`'s terminal runs: its folder while that is a trusted code folder, with
+   * its worktree while that is ready; null without the ways into a terminal or such a root. */
+  function terminalRoot(sessionId: string): RunInPlace | null {
     const root = roots.roots.get(sessionId);
-    if (!root) return null;
-    const folder = shellSnapshot.workspaces?.workspaces.find(
-      (item) => item.workspace_id === root.workspace_id,
-    );
-    if (
-      folder?.kind !== "code" ||
-      folder.policy !== "ordinary" ||
-      !folder.persistent ||
-      !folder.root_available
-    )
-      return null;
-    if (
-      root.worktree_id !== null &&
-      !roots.worktrees.some(
-        (item) =>
-          item.worktree_id === root.worktree_id &&
-          item.workspace_id === root.workspace_id &&
-          item.state === "ready",
-      )
-    )
-      return null;
-    return root;
+    if (!terminalEntries || !rootsApi || !root) return null;
+    // runInDefault falls back to another folder only when this one is not usable.
+    const place = runInDefault(root, null, terminalFolders, roots.worktrees);
+    return place?.workspaceId === root.workspace_id ? place : null;
   }
 
-  async function openSessionTerminal(sessionId: string): Promise<void> {
-    const root = terminalRoot(sessionId);
-    if (!root || !terminalApi || terminalCall.current) return;
-    const controller = new AbortController();
-    terminalCall.current = controller;
-    setSessionActionNote("Opening a terminal in this session's folder…");
-    try {
-      await terminalApi.open(root.workspace_id, root.worktree_id, controller.signal);
-      if (!controller.signal.aborted) setSessionActionNote(t("shell.terminal.opened"));
-    } catch (error) {
-      if (!controller.signal.aborted)
-        setSessionActionNote(
-          terminalRefusal(error instanceof TerminalApiError ? error.code : "unavailable"),
-        );
-    } finally {
-      if (terminalCall.current === controller) terminalCall.current = null;
-    }
+  /** Open in terminal on a chat: a Shell tab in that chat's root. */
+  function openSessionTerminal(sessionId: string): void {
+    const place = terminalRoot(sessionId);
+    if (place) void startTerminal("shell", place);
   }
 
   /** Shows the chat's tools panel at once: its `hidden` DOM property flips synchronously, ahead
@@ -6263,7 +7013,7 @@ export function App({
       !runningComposer &&
       (!selectedIdState || selectedId !== null)
         ? {
-            landingSessions: groups
+            landingSessions: allGrouped.groups
               .flatMap((group) => group.rows)
               .slice(0, 6)
               .map((row) => ({
@@ -6549,6 +7299,15 @@ export function App({
     setBotsSection("profiles");
   }
 
+  /** The Connectors tab's "Change in Bot settings": Bot settings on the profile of the Bot
+   * whose chat is in front, where its MCP switches are. */
+  function openBotSettings(profileId: string): void {
+    if (shellStore.getSnapshot().recovery || !profileApi) return;
+    if (!navigate({ view: "bots" })) return;
+    setBotsSection("profiles");
+    setProfileFocus(profileId);
+  }
+
   function openSidebarSession(sessionId: string): void {
     if (view === "chat" || navigate({ view: "chat" }, undefined, sidebarModalOrigin()))
       openSession(sessionId);
@@ -6615,6 +7374,16 @@ export function App({
           ? { workspaceId: shellSnapshot.workspaces.active_id }
           : {})}
         {...(shellSnapshot.workspaces ? { workspaces: shellSnapshot.workspaces.workspaces } : {})}
+        {...(view === "bots"
+          ? {
+              mcpOff: botMcpOff,
+              ...(inventoryApi ? { inventoryApi } : {}),
+              ...(mcpServersApi ? { mcpServersApi } : {}),
+              ...(botsApi && botsAvailable
+                ? { onOpenBotChat: (id: string) => void openBotChatFromSettings(id) }
+                : {}),
+            }
+          : {})}
         {...(profileFocus ? { initialSelectedId: profileFocus } : {})}
         onPrepared={(sessionId, preparedIdentity) => {
           // Recorded before the chat opens, so it renders bound from its first frame.
@@ -6835,19 +7604,6 @@ export function App({
   }
 
   function renderView(): ReactNode {
-    if (view === "glance")
-      return (
-        <Glance
-          glance={glance}
-          nowMs={now}
-          renderBack={renderBack}
-          onBack={goBack}
-          onOpen={(sessionId) => {
-            if (navigate({ view: "chat" })) openSession(sessionId);
-          }}
-          onStop={(sessionId) => viki.actions.interrupt(sessionId)}
-        />
-      );
     if (view === "bot_threads" && botsApi && botsAvailable)
       return (
         <>
@@ -6899,6 +7655,9 @@ export function App({
               online={online}
               {...(writeScope ? { write: { api: vaultApi, ...writeScope } } : {})}
               {...(botsApi ? { onWake: wakeBot, onResume: resumeCard } : {})}
+              onOpenChat={(sessionId) => {
+                if (navigate({ view: "chat" })) openSession(sessionId, true);
+              }}
             />
           ) : (
             <div className="bots-view">
@@ -6976,6 +7735,12 @@ export function App({
               }}
               team={{ live: teamLive, readiness: teamReadiness }}
               initialSeat={seatRequest}
+              createRequest={createRequest}
+              onCreateRequestHandled={() => setCreateRequest(0)}
+              onBotsChanged={(bots) => {
+                if (!bots || JSON.stringify(bots) !== JSON.stringify(railBots.bots))
+                  setBotsChanged((count) => count + 1);
+              }}
               onEditProfile={(id) => {
                 if (leaveBotsAfterAdmission("bots")) {
                   setBotsSection("profiles");
@@ -7291,11 +8056,6 @@ export function App({
             chats={runningRows}
             {...(nativeAssetsApi ? { nativeApi: nativeAssetsApi } : {})}
             {...(inventoryApi ? { inventoryApi } : {})}
-            {...(profileApi ? { profileApi, onManageProfiles: openProfiles } : {})}
-            {...(profileLaunchApi ? { launchApi: profileLaunchApi } : {})}
-            {...(shellSnapshot.workspaces && !shellSnapshot.workspaces.chat_only
-              ? { workspaceId: shellSnapshot.workspaces.active_id }
-              : {})}
             nativeVisit={skillsVisit}
             native={
               <>
@@ -7324,11 +8084,6 @@ export function App({
                   onManageNative: openSkills,
                 }
               : {})}
-            onPrepared={(sessionId, preparedIdentity) => {
-              // Keep identity ahead of selection; an admitted handoff opens no turn.
-              handleProfileSession(sessionId, preparedIdentity);
-              if (navigate({ view: "chat" })) openSession(sessionId);
-            }}
           />
         </>
       );
@@ -7449,20 +8204,6 @@ export function App({
           chatSessionId={selectedId}
         />
       );
-    if (view === "terminals" && terminals && terminalStreams)
-      return terminalScreensRef.current ? (
-        <TerminalsView
-          terminals={terminals}
-          screens={terminalScreensRef.current}
-          folders={terminalFolders}
-          selectedId={selectedTerminalId}
-          onSelect={setSelectedTerminalId}
-          unread={terminalNotices.unread}
-          renderBack={renderBack}
-          onBack={goBack}
-          onOpenUrl={viki.actions.openUrl}
-        />
-      ) : null;
     if (view === "vault" && vaultApi) {
       const active = shellSnapshot.workspaces;
       return active && !active.chat_only && !codeActive ? (
@@ -7751,7 +8492,9 @@ export function App({
       rails={
         !recovery
           ? {
-              ...(layout.leftDocked ? {} : { left: railToggle("left") }),
+              ...(layout.leftDocked
+                ? {}
+                : { left: { ...railToggle("left"), attention: liveNowAttention(liveNowRows) } }),
               ...((view !== "chat" && view !== "code") || layout.rightDocked
                 ? {}
                 : { right: { ...railToggle("right"), attention: needs.count } }),
@@ -7840,6 +8583,17 @@ export function App({
       onClose={() => setPaletteOpen(false)}
       nowMs={now}
       archived={(sessionId) => archivedIds.has(sessionId)}
+      {...(terminalEntries
+        ? {
+            terminals: terminalsSnapshot.rows.map((row) => ({
+              id: row.terminal_id,
+              title: row.title,
+              program: row.label,
+              caption: terminalWhere(row),
+            })),
+            onOpenTerminal: (terminalId: string) => openTerminalInChat(terminalId, true),
+          }
+        : {})}
     />
   ) : null;
 
@@ -8182,26 +8936,22 @@ export function App({
       {...(!recovery
         ? {
             currentView: view,
+            // The icon row's order: where work is read and steered first, then what is set up
+            // once. Bot threads comes last. The Bots section holds the Bots themselves, so
+            // there is no Bots icon; the Agents icon stays hidden while the team is in the rail.
             destinations: [
               "chat",
+              ...(botsInRail ? ["kanban" as const] : []),
+              ...(vaultApi ? ["vault" as const] : []),
               ...(decisionApi ? ["decision" as const] : []),
-              ...(botsInRail ? ["bot_threads" as const, "kanban" as const, "bots" as const] : []),
+              ...(routinesApi ? ["routines" as const] : []),
               ...(capabilitiesAvailable ? ["capabilities" as const] : []),
               ...(messagingApi ? ["messaging" as const] : []),
-              ...(vaultApi ? ["vault" as const] : []),
               ...(profileApi && !botsInRail ? ["agents" as const] : []),
-
-              ...(routinesApi ? ["routines" as const] : []),
-              ...(terminals &&
-              terminalStreams &&
-              terminalsSnapshot.ready &&
-              terminalsSnapshot.supported
-                ? ["terminals" as const]
-                : []),
-              "glance",
+              ...(botsInRail ? ["bot_threads" as const] : []),
             ] satisfies RailDestination[],
             ...(botsInRail && !botsAvailable
-              ? { waiting: ["bots" as const, "kanban" as const, "bot_threads" as const] }
+              ? { waiting: ["kanban" as const, "bot_threads" as const] }
               : {}),
             onNavigate: (destination: RailDestination, modalOrigin?: HTMLElement) => {
               if (destination === "vault") openVault("", modalOrigin);
@@ -8215,13 +8965,49 @@ export function App({
               } else navigate({ view: destination }, undefined, modalOrigin);
             },
             onNewConversation: handleNewSession,
+            ...(newMenu ? { newMenu } : {}),
             newSession: {
               disabled: sessionsBlocked,
               ...(sessionsBlocked && view === "chat" ? { describedBy: "readiness-reason" } : {}),
             },
             routinesAttention: attentionCount(routinesSnapshot.items, appSnapshot.sessions),
-            terminalsAttention,
-            glanceAttention: glanceAttention(glance),
+            live: <LiveNow rows={liveNowRows} nowMs={now} />,
+            ...(railBotsOn
+              ? {
+                  bots: (
+                    <BotsSection
+                      tree={tree}
+                      read={teamVaultId === null ? "no_vault" : railBots.read}
+                      nowMs={now}
+                      onFold={toggleFold}
+                      // Each passes on the modal its control sits in (the rail as a drawer), as
+                      // `onNavigate` above does: the Vault refuses to be left under an open modal
+                      // that the navigation does not name.
+                      onOpenBot={openBotMainChat}
+                      onOpenChat={(id, modalOrigin) => {
+                        if (navigate({ view: "chat" }, undefined, modalOrigin))
+                          openSession(id, true);
+                      }}
+                      onShowBot={(bot, modalOrigin) => {
+                        showBot(bot.bot_id, modalOrigin);
+                      }}
+                      onNewBot={(modalOrigin) => {
+                        createSeq.current += 1;
+                        setCreateRequest(createSeq.current);
+                        if (!showBot(null, modalOrigin)) setCreateRequest(0);
+                      }}
+                      onManage={(modalOrigin) => {
+                        showBot(null, modalOrigin);
+                      }}
+                      onRetry={railBots.retry}
+                    />
+                  ),
+                  chatsFold: {
+                    open: foldOpen(folds, CHATS_FOLD, true),
+                    onToggle: () => toggleFold(CHATS_FOLD),
+                  },
+                }
+              : {}),
             workspace: {
               label: shellSnapshot.capabilities?.workspace.active?.name ?? "Workspace",
               ...(shellSnapshot.capabilities?.workspace.active
@@ -8280,8 +9066,8 @@ export function App({
         </div>
       ) : null}
       <SessionList
-        groups={groups}
-        other={other}
+        groups={listGrouped.groups}
+        other={listGrouped.other}
         listing={listingNote(restSnapshot)}
         selectedId={selectedId}
         liveIds={heldIds}
@@ -8312,8 +9098,7 @@ export function App({
                   metadata.sessions.some((row) => row.session_id === sessionId && row.pinned),
                 unreadOf: (sessionId: string) =>
                   metadata.sessions.some((row) => row.session_id === sessionId && row.unread),
-                colorOf: (sessionId: string) =>
-                  metadata.sessions.find((row) => row.session_id === sessionId)?.color ?? null,
+                colorOf,
                 pending: metadataPending,
                 onUnread: (sessionId: string) => {
                   if (explicitVisit.current?.id === sessionId) explicitVisit.current = null;
@@ -8333,9 +9118,9 @@ export function App({
                     }
                   : {}),
                 ...(archives && assets && !recovery ? { onExport: revealSessionExport } : {}),
-                ...(terminalApi && rootsApi && !recovery && !staleWindow
+                ...(terminalEntries && rootsApi
                   ? {
-                      onOpenTerminal: (sessionId: string) => void openSessionTerminal(sessionId),
+                      onOpenTerminal: (sessionId: string) => openSessionTerminal(sessionId),
                       canOpenTerminal: (sessionId: string) => terminalRoot(sessionId) !== null,
                     }
                   : {}),
@@ -8360,7 +9145,16 @@ export function App({
             }
           : {})}
       />
-      {sessionActionNote ? <p role="status">{sessionActionNote}</p> : null}
+      {sessionActionNote ? (
+        <p className="rail-status-note" role="status">
+          {sessionActionNote}
+        </p>
+      ) : null}
+      {terminalStarting ? (
+        <p className="rail-status-note" role="status">
+          {terminalStarting}
+        </p>
+      ) : null}
     </LeftRail>
   );
 
@@ -8392,7 +9186,9 @@ export function App({
   const visiblePaneChats = new Set(
     visibleMultiPanes && view === "chat"
       ? paneGroups(panes.layout).flatMap((group) =>
-          group.active && !fileOf(panes.layout.files, group.active) ? [group.active] : [],
+          group.active && !fileOf(panes.layout.files, group.active) && !isTerminalTab(group.active)
+            ? [group.active]
+            : [],
         )
       : [],
   );
@@ -8500,6 +9296,12 @@ export function App({
       }
     />
   );
+  // The Connectors tab's Bot: the one whose MCP switches gate the chat in front (`gateBot`).
+  const frontBotId = gateBot && gateBot.sessionId === selectedId ? gateBot.botId : null;
+  const frontBotProfileId = frontBotId
+    ? (railBots.bots?.find((row) => row.bot_id === frontBotId)?.profile_id ??
+      (botHere?.botId === frontBotId ? botHere.bot.profile_id : null))
+    : null;
   const rightRail = (
     <RightRail pinned={pinnedNeeds}>
       <RailTabs
@@ -8534,39 +9336,6 @@ export function App({
                         onRefresh: routinesStore.refresh,
                       }
                     : {})}
-                />
-              ) : null
-            }
-            team={
-              botsApi && botsAvailable ? (
-                <TeamStrip
-                  api={botsApi}
-                  activeWorkspaceId={teamVaultId}
-                  readiness={teamReadiness}
-                  live={teamLive}
-                  selectedId={selectedId}
-                  currentBotId={botHere?.botId ?? null}
-                  onOpenSession={(id) => {
-                    if (navigate({ view: "chat" })) openSession(id, true);
-                  }}
-                  onOpenPrepared={(preview, bot) => {
-                    if (
-                      preview.workspace_id !== shellStore.getSnapshot().workspaces?.active_id ||
-                      preview.session_id !== bot.chat_session_id ||
-                      preview.profile_id !== bot.profile_id
-                    )
-                      return;
-                    handleProfileSession(preview.session_id, preview.identity ?? null);
-                    markBotSession(preview.session_id, bot.profile_id);
-                    if (navigate({ view: "chat" })) openSession(preview.session_id, true);
-                  }}
-                  onShowBot={(id) => {
-                    showBot(id);
-                  }}
-                  onShowSeat={(seat) => {
-                    if (showBot(null)) setSeatRequest(seat.seat);
-                  }}
-                  onShowAll={() => showBot(null)}
                 />
               ) : null
             }
@@ -8689,6 +9458,16 @@ export function App({
             subject={railSubject(selectedId, botHere?.botId ?? null)}
             inventoryApi={inventoryApi}
             refreshKey={liveTurnKey}
+            {...(frontBotId
+              ? {
+                  bot: {
+                    off: readBotMcpOff(botMcpOffMap, frontBotId),
+                    ...(botsAvailable && !recovery && frontBotProfileId
+                      ? { onOpenSettings: () => openBotSettings(frontBotProfileId) }
+                      : {}),
+                  },
+                }
+              : {})}
             skills={
               nativeAssetsApi ? (
                 <>
@@ -8833,28 +9612,47 @@ export function App({
       </IdentityContext.Provider>,
     );
 
+  // Every drawn tab in tree order, whether or not this window holds its chat: a tab whose chat it
+  // does not hold opens existing-only when chosen.
+  const tabs = paneGroups(panes.layout)
+    .flatMap((group) => group.tabs)
+    .filter(tabDrawn)
+    .map(tabRow);
+  /** The folder text after a tab's title: a chat's (`folderOf`), or a terminal's "folder ·
+   * branch" (`terminalWhere`) once the list names it. */
+  function tabFolderOf(id: string): string | null {
+    if (!isTerminalTab(id)) return folderOf?.(id) ?? null;
+    const row = terminalRowOf(id);
+    return row ? terminalWhere(row) : null;
+  }
   // The tab strip takes the header's title row while the selected chat is one of its tabs, and
   // whenever panes sit side by side (one pane shows only when the layout does not fit); the
-  // selected tab's label then carries the title. Otherwise it stays in the banner.
+  // selected tab's label then carries the title, or a terminal tab active in the one pane shown,
+  // which is then the strip's selected tab. Otherwise it stays in the banner.
+  const shownActive = focusedGroup(panes.layout).active;
+  const shownTerminalTab =
+    shownActive !== null && isTerminalTab(shownActive) && tabDrawn(shownActive)
+      ? shownActive
+      : null;
   const tabsAsTitle =
     Boolean(organization) &&
     tabs.length > 0 &&
     !archiveOpen &&
-    selectedId !== null &&
-    tabs.some((tab) => tab.session_id === selectedId);
+    (shownTerminalTab !== null ||
+      (selectedId !== null && tabs.some((tab) => tab.session_id === selectedId)));
   const stripInHeader = tabsAsTitle || visibleMultiPanes;
   const sessionTabs = (
     <TabStrip
       files={panes.layout.files}
       sessions={tabs}
-      selectedId={selectedId}
+      selectedId={shownTerminalTab ?? selectedId}
       onSelect={showChat}
       onClose={closeChatTab}
       pinned={pinnedTabs}
       onPin={(id, pinned) => updatePanes((l) => pinTab(l, id, pinned))}
       onMove={moveChatTab}
       menuFor={tabMenu}
-      {...(folderOf ? { folderOf } : {})}
+      folderOf={tabFolderOf}
       {...(stripInHeader ? { asTitle: true } : {})}
     />
   );
@@ -9028,6 +9826,60 @@ export function App({
         ) : (
           <p role="status">Loading file…</p>
         ),
+      onActivate: () => activatePane(group.id),
+    };
+  }
+  /** Chat pane `group` while its active tab is a terminal: its strip stays in the header, with
+   * that tab selected while the pane has the focus (as a file pane's is), and the terminal takes
+   * the body with no message box. Until the first list the body stays empty, since the tab may
+   * name a terminal that is gone. The search button stays in the focused chat pane's header. */
+  function terminalPaneSlots(
+    group: PaneGroup,
+    label: string,
+    focused: boolean,
+  ): ReturnType<ShellPanes["pane"]> {
+    const tab = group.active ?? "";
+    const screens = terminalScreensRef.current;
+    const terminalId = terminalOf(panes.layout, tab);
+    return {
+      label,
+      header: (
+        <>
+          <SessionTabs
+            sessions={group.tabs.filter(tabDrawn).map(tabRow)}
+            selectedId={group.id === panes.layout.focused && tabDrawn(tab) ? tab : null}
+            onSelect={showChat}
+            onClose={closeChatTab}
+            pinned={pinnedTabs}
+            onPin={(id, pinned) => updatePanes((l) => pinTab(l, id, pinned))}
+            onMove={(id, before) => placeTab(group.id, id, "center", before ?? undefined)}
+            menuFor={tabMenu}
+            folderOf={tabFolderOf}
+            asTitle
+            paneLabel={label}
+            activeId={tab}
+          />
+          {focused && toolsToggle ? <HeaderTrail tools={toolsToggle} /> : null}
+        </>
+      ),
+      messages: null,
+      body:
+        tabDrawn(tab) && screens ? (
+          <TerminalPane
+            tabId={tab}
+            row={terminalRowOf(tab)}
+            screens={screens}
+            autoFocus={freshTerminalTab.current === tab}
+            onStartAgain={() => startAgain(tab)}
+            onClose={() => {
+              if (terminalId !== undefined) endTerminal(terminalId);
+              closeTerminalTab(tab);
+            }}
+          />
+        ) : (
+          <div className="terminal-pane-empty" data-terminal-tab={tab} />
+        ),
+      composer: null,
       onActivate: () => activatePane(group.id),
     };
   }
@@ -9306,6 +10158,14 @@ export function App({
                     running={runningComposer}
                   />
                 ),
+                // What Settings › Providers drew before the dialog took over the setup panel.
+                mcpStart: {
+                  path:
+                    shellSnapshot.workspaces?.workspaces.find(
+                      (w) => w.workspace_id === activeWorkspaceId,
+                    )?.root ?? null,
+                  chatOnly: shellSnapshot.capabilities?.workspace.chat_only === true,
+                },
               }
             : {})}
           {...(selectedId && selectedView && selectedView.contextPercent !== null
@@ -9443,6 +10303,7 @@ export function App({
     if (group && kindOf(group) === "file") return filePaneSlots(group, label);
     const focused = groupId === (panes.layout.focusedChat ?? panes.layout.focused);
     const id = all[index]?.active ?? null;
+    if (group && id !== null && isTerminalTab(id)) return terminalPaneSlots(group, label, focused);
     const paneView = id === null ? undefined : appSnapshot.sessions[id];
     const key =
       id === forkArmedFrom && forkEditorId ? forkEditorId : (id ?? emptyPaneEditor(groupId));
@@ -9490,7 +10351,7 @@ export function App({
             {...(folderOf && id !== null ? { folder: folderOf(id) } : {})}
             tabs={
               <SessionTabs
-                sessions={(all[index]?.tabs ?? []).map(tabRow)}
+                sessions={(all[index]?.tabs ?? []).filter(tabDrawn).map(tabRow)}
                 selectedId={selectedId}
                 onSelect={showChat}
                 onClose={closeChatTab}
@@ -9498,7 +10359,7 @@ export function App({
                 onPin={(tab, pinned) => updatePanes((l) => pinTab(l, tab, pinned))}
                 onMove={(tab, before) => placeTab(groupId, tab, "center", before ?? undefined)}
                 menuFor={tabMenu}
-                {...(folderOf ? { folderOf } : {})}
+                folderOf={tabFolderOf}
                 asTitle
                 paneLabel={label}
                 activeId={id}
@@ -9678,6 +10539,18 @@ export function App({
               <div className="readiness-banner">
                 <span role="alert">{tabWindowNote}</span>
                 <button type="button" className="btn alt sm" onClick={() => setTabWindowNote(null)}>
+                  Dismiss
+                </button>
+              </div>
+            ) : null}
+            {terminalRefused ? (
+              <div className="readiness-banner">
+                <span role="alert">{terminalRefused}</span>
+                <button
+                  type="button"
+                  className="btn alt sm"
+                  onClick={() => setTerminalRefused(null)}
+                >
                   Dismiss
                 </button>
               </div>

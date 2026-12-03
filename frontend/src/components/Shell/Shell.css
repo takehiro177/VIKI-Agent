@@ -121,6 +121,15 @@
   position: relative;
 }
 
+.pane-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  position: relative;
+  overflow: hidden;
+}
+
 /* Gutters belong to the message content so the scroller can shrink around the composer. */
 .conversation-messages {
   flex: 1;

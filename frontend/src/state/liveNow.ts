@@ -1,0 +1,295 @@
+/**
+ * Live now: the chats, Bot chats and routine runs of this window that need the user or are still
+ * going, each with one line VIKI derives from what the window already holds. Pure and React-free,
+ * with no clock read: `components/LeftRail/LiveNow.tsx` renders the rows App builds from what this
+ * module computes, and App supplies the lookups (titles, Bot and routine identity, folders, unread
+ * marks, when it last showed each chat, open-request times) it already keeps.
+ *
+ * Who is a candidate: a session the server's live list names (or whose `session.started` came
+ * after that list, `LiveReport.startedSince`) and whose view this window holds and has not closed.
+ * A session another process holds is left out; its list row already says it is live elsewhere.
+ *
+ * What shows, the first rule that matches: Needs you (an open permission, plan or question card),
+ * Working (the last turn is running, or the chat's background agents still run), Failed (a start
+ * or crash error, or a last turn that ended in error and has not been seen), Done (the last turn
+ * succeeded and has not been seen). An idle or seen chat does not show. Unseen means the chat is
+ * not the one on screen and either its last turn finished since this window last showed it
+ * (`finishedSinceShown`) or it is marked unread.
+ *
+ * The `Pin` keeps rows from jumping: the chat on screen holds the place it had when it came on
+ * screen. A pin with `live` keeps it in the list (as Ready once it has nothing to say), a pin
+ * without `live` keeps it out.
+ *
+ * The line, the first source that has one: the waiting card (`approvalLine`'s words, a plan
+ * approval, or the question itself), a start or crash error's own message, the running turn's
+ * newest tool as `toolLine` words it, else Thinking or Writing, else the count of background
+ * agents, else the newest finished assistant text (`latestNote`), else a failed last turn's own
+ * error text. Flattened to one line and cut at `LINE_CHARS`. Callers render it as a text node only.
+ */
+import type { SessionColor } from "../clients/conversations/sessionMetadataApi";
+import { t, tf } from "../i18n/t";
+import { approvalLine, type RunRequests, toolLine } from "./runGroups";
+import type { AppSnapshot } from "./store";
+import { latestNote } from "./threadPosts";
+import { type Card, presence, type SessionView, type ToolRowView, type Turn } from "./view";
+
+export type LiveNowKind = "chat" | "bot" | "routine" | "terminal";
+export type LiveNowState = "needs" | "working" | "failed" | "done" | "ready";
+
+/** What the row component draws; App builds one per session and one per open terminal. */
+export interface LiveNowRow {
+  /** `${source}:${id}`, unique across kinds. */
+  key: string;
+  kind: LiveNowKind;
+  state: LiveNowState;
+  title: string;
+  caption: string;
+  line: string;
+  since?: string;
+  color?: SessionColor | null;
+  selected: boolean;
+  onOpen(): void;
+  onStop?(): void;
+  onClose?(): void;
+}
+
+/** One session's place in Live now, before App turns it into a row. */
+export interface LiveNowSession {
+  sessionId: string;
+  kind: LiveNowKind;
+  state: LiveNowState;
+  title: string;
+  /** The Bot's name, the routine's name or the folder label; "" when there is none. */
+  caption: string;
+  line: string;
+  /** When the session entered its state, as an ISO time; absent when the window cannot tell. */
+  since?: string;
+  /** The last turn is running, so Stop has something to stop. */
+  stoppable: boolean;
+}
+
+/** The chat on screen's place: in Live now (`live`) or not when it came on screen. */
+export interface Pin {
+  sessionId: string;
+  live: boolean;
+}
+
+export interface LiveNowLookups {
+  titleOf(sessionId: string): string;
+  /** The Bot a session belongs to, or null for any other session. */
+  botOf(sessionId: string): { name: string } | null;
+  /** The name of the routine whose run this session is, or null. */
+  routineOf(sessionId: string): string | null;
+  folderOf?(sessionId: string): string | null;
+  unreadOf(sessionId: string): boolean;
+  /** When this window last showed the chat to the user (ms since the epoch), or null if never. */
+  lastShownOf(sessionId: string): number | null;
+  /** The chat on screen now, or null when no chat is. */
+  onScreen: string | null;
+  /** Open requests' arrival times, for a Needs you row's `since`. */
+  requests?: RunRequests;
+}
+
+/** The longest line a row shows, in characters, the ellipsis included. */
+export const LINE_CHARS = 120;
+
+/** The sessions that belong in Live now, in the live list's order; `orderLiveNow` fixes the order
+ * shown. The pin overrides the rules for its one session: out when `pin.live` is false, in when
+ * true. */
+export function liveNowOf(
+  snapshot: AppSnapshot,
+  lookups: LiveNowLookups,
+  pin: Pin | null,
+): LiveNowSession[] {
+  const sessions: LiveNowSession[] = [];
+  const ids = new Set([...(snapshot.live?.ids ?? []), ...(snapshot.live?.startedSince ?? [])]);
+  for (const id of ids) {
+    const view = snapshot.sessions[id];
+    if (!view || view.closed) continue;
+    const pinned = pin?.sessionId === id;
+    if (pinned && !pin.live) continue;
+    const state = stateOf(view, lookups, pinned);
+    if (state === null) continue;
+    sessions.push(sessionOf(view, state, lookups));
+  }
+  return sessions;
+}
+
+/** The needs-you-first order: needs and failed, then the rest, each by title and then key. Never
+ * by time, so a row only moves when its group changes. */
+export function orderLiveNow<T extends Pick<LiveNowRow, "key" | "state" | "title">>(
+  rows: readonly T[],
+): T[] {
+  return [...rows].sort(
+    (a, b) =>
+      attentionRank(a.state) - attentionRank(b.state) ||
+      a.title.localeCompare(b.title) ||
+      a.key.localeCompare(b.key),
+  );
+}
+
+/** The header's count: the rows that need the user (Needs you and Failed). */
+export function liveNowAttention(rows: readonly Pick<LiveNowRow, "state">[]): number {
+  return rows.filter((row) => attentionRank(row.state) === 0).length;
+}
+
+function attentionRank(state: LiveNowState): number {
+  return state === "needs" || state === "failed" ? 0 : 1;
+}
+
+/** `text` on one line, whitespace runs collapsed, cut to `LINE_CHARS` with an ellipsis. Counts
+ * code points, so a cut never splits a surrogate pair. */
+export function cutLine(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const chars = Array.from(flat);
+  return chars.length > LINE_CHARS ? `${chars.slice(0, LINE_CHARS - 1).join("")}…` : flat;
+}
+
+function sessionOf(
+  view: SessionView,
+  state: LiveNowState,
+  lookups: LiveNowLookups,
+): LiveNowSession {
+  const id = view.sessionId;
+  const since = sinceOf(view, state, lookups.requests);
+  return {
+    sessionId: id,
+    ...identityOf(id, lookups),
+    state,
+    title: lookups.titleOf(id),
+    line: cutLine(lineOf(view)),
+    ...(since ? { since } : {}),
+    stoppable: view.turns.at(-1)?.status === "running",
+  };
+}
+
+/** A routine run is never a Bot-bound session, so a routine match wins over a Bot one. */
+function identityOf(id: string, lookups: LiveNowLookups): Pick<LiveNowSession, "kind" | "caption"> {
+  const routine = lookups.routineOf(id);
+  if (routine !== null) return { kind: "routine", caption: routine };
+  const bot = lookups.botOf(id);
+  if (bot) return { kind: "bot", caption: bot.name };
+  return { kind: "chat", caption: lookups.folderOf?.(id) || "" };
+}
+
+/** The state a candidate shows, or null when it stays out. A pinned session that would stay out
+ * shows as Ready, so the row the user is looking at does not vanish under them. */
+function stateOf(view: SessionView, lookups: LiveNowLookups, pinned: boolean): LiveNowState | null {
+  return chatState(view, lookups) ?? (pinned ? "ready" : null);
+}
+
+/** What one chat has to say, the one rule Live now, the Bot chat rows and the tabs share: needs,
+ * working, failed, done, or null for a chat with nothing to say (never "ready", which only the pin
+ * gives). Unseen means the chat is not on screen, and its last turn finished since it was last
+ * shown or it is marked unread. */
+export function chatState(
+  view: SessionView,
+  seen: Pick<LiveNowLookups, "onScreen" | "unreadOf" | "lastShownOf">,
+): Exclude<LiveNowState, "ready"> | null {
+  const id = view.sessionId;
+  const unseen =
+    id !== seen.onScreen && (seen.unreadOf(id) || finishedSinceShown(view, seen.lastShownOf(id)));
+  return derivedState(view, unseen);
+}
+
+function derivedState(view: SessionView, unseen: boolean): Exclude<LiveNowState, "ready"> | null {
+  if (view.cards.length > 0) return "needs";
+  const last = view.turns.at(-1);
+  if (last?.status === "running" || (view.background ?? 0) > 0) return "working";
+  if (view.error !== null || (last?.status === "error" && unseen)) return "failed";
+  if (last?.status === "success" && unseen) return "done";
+  return null;
+}
+
+/** True when the last turn finished after `lastShown`, or the chat was never shown in this
+ * window. A turn read from history finished before this window could show it, so it never is;
+ * a live turn whose end is unknown (no prompt time or duration) counts only when never shown. */
+export function finishedSinceShown(view: SessionView, lastShown: number | null): boolean {
+  const last = view.turns.at(-1);
+  if (!last || last.status === "running" || last.history) return false;
+  if (lastShown === null) return true;
+  const ended = turnEnd(last);
+  return ended !== null && ended > lastShown;
+}
+
+/** When a finished turn ended: its prompt's time plus its reported duration; null if unknown. */
+function turnEnd(turn: Turn): number | null {
+  if (!turn.user || turn.durationMs <= 0) return null;
+  const started = Date.parse(turn.user.at);
+  return Number.isFinite(started) ? started + turn.durationMs : null;
+}
+
+function sinceOf(
+  view: SessionView,
+  state: LiveNowState,
+  requests: RunRequests | undefined,
+): string | null {
+  const last = view.turns.at(-1);
+  if (state === "needs") {
+    const known = requests?.get(view.sessionId);
+    const times = view.cards
+      .map((card) => known?.get(card.data.tool_use_id)?.raisedAt)
+      .filter((at): at is number => at !== undefined);
+    return times.length > 0 ? new Date(Math.min(...times)).toISOString() : null;
+  }
+  if (!last?.user || last.history) return null;
+  // A turn that runs began at its prompt; background agents alone began when the turn ended.
+  if (state === "working" && last.status === "running") return last.user.at;
+  // A start or crash error says nothing about when it came; a finished turn ended at its start
+  // plus its reported duration.
+  if (state === "failed" && last.status !== "error") return null;
+  const ended = turnEnd(last);
+  return ended === null ? null : new Date(ended).toISOString();
+}
+
+function lineOf(view: SessionView): string {
+  const first = view.cards.at(0);
+  if (first) return cardLine(first, view.cards);
+  if (view.error?.message.trim()) return view.error.message;
+  const last = view.turns.at(-1);
+  if (last?.status === "running") {
+    const tool = runningTool(last);
+    if (tool) return toolLine(tool);
+    return presence(view) === "thinking" ? t("live_now.line.thinking") : t("live_now.line.writing");
+  }
+  const background = view.background ?? 0;
+  if (background > 0) {
+    return background === 1
+      ? t("live_now.line.background.one")
+      : tf("live_now.line.background.many", { count: background });
+  }
+  for (let index = view.turns.length - 1; index >= 0; index--) {
+    const turn = view.turns[index];
+    const note = turn ? latestNote(turn) : null;
+    if (note) return note;
+  }
+  return last?.status === "error" ? turnError(last) : "";
+}
+
+/** The newest error notice a turn carries: its message, else its code; "" for none. */
+function turnError(turn: Turn): string {
+  const notice = turn.blocks.findLast((block) => block.kind === "notice" && block.tone === "error");
+  return notice?.kind === "notice" ? notice.detail || notice.subject : "";
+}
+
+function cardLine(first: Card, cards: readonly Card[]): string {
+  if (first.kind === "question") {
+    const question = first.data.questions.at(0);
+    return question?.question || question?.header || t("live_now.line.question");
+  }
+  if (first.data.kind === "plan") return t("live_now.line.plan");
+  return approvalLine(
+    cards.flatMap((card) =>
+      card.kind === "permission" && card.data.kind === "tool" ? [card.data] : [],
+    ),
+  );
+}
+
+/** The newest tool row of the turn's last block: a main-thread tool group, or a running
+ * subagent's own newest tool. */
+function runningTool(turn: Turn): ToolRowView | undefined {
+  const block = turn.blocks.at(-1);
+  if (block?.kind === "tools") return block.rows.at(-1);
+  if (block?.kind === "routing" && block.status === "running") return block.tools.at(-1);
+  return undefined;
+}

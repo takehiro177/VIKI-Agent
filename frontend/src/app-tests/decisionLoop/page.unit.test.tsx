@@ -67,8 +67,8 @@ function mount(
 }
 const sidebar = () => within(screen.getByRole("navigation", { name: "Navigation and sessions" }));
 const destinations = () =>
-  [...document.querySelectorAll(".rail-navigation .rail-nav-button:not(.rail-new)")].map(
-    (button) => button.textContent,
+  [...document.querySelectorAll(".rail-icons .rail-nav-button")].map((button) =>
+    button.getAttribute("aria-label"),
   );
 const pageHeading = () => screen.queryByRole("heading", { level: 1, name: "Decision" });
 const click = async (element: Element) => act(async () => void fireEvent.click(element));
@@ -84,14 +84,14 @@ async function expandRow(name: string): Promise<HTMLElement> {
   return row;
 }
 
-test("the rail offers Decision right after Chat, and only with a decisionApi", async () => {
+test("the rail offers Decision, and only with a decisionApi", async () => {
   const first = mount({ decisionApi: createFakeDecisionLoopApi() });
   await settled();
-  expect(destinations()).toEqual(["Chat", "Decision", "Capabilities", "Agents", "At a glance"]);
+  expect(destinations()).toEqual(["Chat", "Decision", "Capabilities", "Agents"]);
   first.unmount();
   mount();
   await settled();
-  expect(destinations()).toEqual(["Chat", "Capabilities", "Agents", "At a glance"]);
+  expect(destinations()).toEqual(["Chat", "Capabilities", "Agents"]);
 });
 
 test("the rail opens the Decision page, which reads the page view, and Back leaves it", async () => {

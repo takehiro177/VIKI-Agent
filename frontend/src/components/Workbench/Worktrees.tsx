@@ -86,6 +86,8 @@ const REASON_KEY: Record<DecisionJson["reason"], Key> = {
   in_progress: "worktrees.reason.in_progress",
   branch_changed: "worktrees.reason.branch_changed",
   merged: "worktrees.reason.merged",
+  not_merged: "worktrees.reason.not_merged",
+  pr_open: "worktrees.reason.pr_open",
   filtered: "worktrees.reason.filtered",
   large_untracked: "worktrees.reason.large_untracked",
   dirty: "worktrees.reason.dirty",

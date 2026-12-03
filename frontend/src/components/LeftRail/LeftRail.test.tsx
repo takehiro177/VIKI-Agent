@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { narrowBlock, readCss, ruleIn } from "../../testing/css";
 import { LeftRail } from "./LeftRail";
@@ -146,15 +146,17 @@ test("the Decision destination renders its label and reports aria-current when s
 
 test("a waiting destination keeps its place but stays disabled until it can be used", () => {
   const onNavigate = vi.fn();
-  render(
+  const { container } = render(
     <LeftRail
       onNavigate={onNavigate}
       destinations={["chat", "bots", "vault"]}
       waiting={["bots"]}
     />,
   );
-  const names = screen.getAllByRole("button").map((button) => button.textContent);
-  expect(names.slice(0, 3)).toEqual(["Chat", "Bots", "Vault"]);
+  const names = [...container.querySelectorAll(".rail-icons button")].map((button) =>
+    button.getAttribute("aria-label"),
+  );
+  expect(names).toEqual(["Chat", "Bots", "Vault"]);
   const bots = screen.getByRole("button", { name: "Bots" }) as HTMLButtonElement;
   expect(bots.disabled).toBe(true);
   fireEvent.click(bots);
@@ -185,16 +187,273 @@ test("only the available Routines destination exposes its positive attention cou
   expect(screen.queryByRole("button", { name: /Routines/ })).toBeNull();
 });
 
-test("the Terminals destination renders its icon label and its own positive attention count", () => {
+test("the live slot sits between Search and the session list and does not scroll with it", () => {
+  const { container } = render(
+    <LeftRail live={<div data-testid="live">live</div>}>
+      <div>list</div>
+    </LeftRail>,
+  );
+  const live = container.querySelector(".rail-live") as HTMLElement;
+  expect(live.querySelector('[data-testid="live"]')).not.toBeNull();
+  // The two lists share one box, right under Search.
+  const lists = live.parentElement as HTMLElement;
+  expect(lists.classList.contains("rail-lists")).toBe(true);
+  expect(lists.previousElementSibling?.classList.contains("rail-search")).toBe(true);
+  expect(live.nextElementSibling?.classList.contains("rail-sessions")).toBe(true);
+  expect(ruleIn(css, ".rail-live")).toMatch(/overflow-y:\s*auto/);
+});
+
+test("Live now takes at most half of what the two lists share, so the dated list keeps rows (jsdom applies no CSS)", () => {
+  // The share is of the box the two lists have, never of the whole rail: the navigation and
+  // the footer take most of a short rail, and a share of all of it left the list its heading.
+  expect(ruleIn(css, ".rail-lists")).toMatch(/flex:\s*1;/);
+  expect(ruleIn(css, ".rail-lists")).toMatch(/flex-direction:\s*column/);
+  expect(ruleIn(css, ".rail-lists")).toMatch(/min-height:\s*80px/);
+  expect(ruleIn(css, ".rail-live")).toMatch(/max-height:\s*50%/);
+  // It gives way before the rail itself overflows.
+  expect(ruleIn(css, ".rail-live")).toMatch(/flex:\s*0 1 auto/);
+  expect(ruleIn(css, ".rail-lists > .rail-sessions")).toMatch(/min-height:\s*0/);
+});
+
+test("without a live slot the session list sits in the rail as before", () => {
+  const { container } = render(
+    <LeftRail>
+      <div>list</div>
+    </LeftRail>,
+  );
+  expect(container.querySelector(".rail-lists")).toBeNull();
+  const sessions = container.querySelector(".rail-sessions") as HTMLElement;
+  expect(sessions.previousElementSibling?.classList.contains("rail-search")).toBe(true);
+});
+
+test("no live slot leaves no empty box", () => {
+  const { container } = render(<LeftRail />);
+  expect(container.querySelector(".rail-live")).toBeNull();
+});
+
+test("the New menu sits right after New session in one row, and the button keeps its name", () => {
+  const { container } = render(
+    <LeftRail
+      onNewConversation={vi.fn()}
+      onNavigate={vi.fn()}
+      newMenu={<button type="button">menu</button>}
+    />,
+  );
+  const split = container.querySelector(".rail-navigation > .rail-new-split") as HTMLElement;
+  expect(split).not.toBeNull();
+  const [first, second] = [...split.children];
+  expect(first?.classList.contains("rail-new")).toBe(true);
+  expect(second?.textContent).toBe("menu");
+  expect(screen.getAllByRole("button")[0]?.textContent).toBe("New session");
+  expect(screen.getByRole("button", { name: "New session" })).toBe(first);
+  // The row is all the navigation box holds: the destinations are the icon row after Search.
+  expect(split.nextElementSibling).toBeNull();
+  const search = container.querySelector(".rail-navigation")?.nextElementSibling;
+  expect(search?.classList.contains("rail-search")).toBe(true);
+  expect(search?.nextElementSibling?.classList.contains("rail-icons")).toBe(true);
+});
+
+test("without a New menu the New session button sits in the navigation as before", () => {
+  const { container } = render(<LeftRail onNewConversation={vi.fn()} onNavigate={vi.fn()} />);
+  expect(container.querySelector(".rail-new-split")).toBeNull();
+  expect(container.querySelector(".rail-navigation > .rail-new")).not.toBeNull();
+});
+
+test("New session takes the room its menu's trigger leaves (jsdom applies no CSS)", () => {
+  expect(ruleIn(css, ".rail-new-split")).toMatch(/display:\s*flex/);
+  expect(ruleIn(css, ".rail-new-split > .rail-new")).toMatch(/flex:\s*1/);
+  expect(ruleIn(css, ".rail-new-split > .rail-new")).toMatch(/min-width:\s*0/);
+});
+
+test("a destination is an icon: its name is the accessible name and the tooltip, and no label is drawn", () => {
+  render(
+    <LeftRail
+      onNavigate={vi.fn()}
+      destinations={["chat", "kanban", "routines"]}
+      routinesAttention={2}
+    />,
+  );
+  const row = screen.getByRole("navigation", { name: "Destinations" });
+  expect(row.classList.contains("rail-icons")).toBe(true);
+  const kanban = within(row).getByRole("button", { name: "Kanban" });
+  expect(kanban.getAttribute("title")).toBe("Kanban");
+  expect(kanban.textContent).toBe("");
+  expect(kanban.querySelector("svg")).not.toBeNull();
+  expect(kanban.classList.contains("rail-nav-button")).toBe(true);
+  expect(kanban.classList.contains("rail-icon")).toBe(true);
+  // A count is the only text on an icon, and the tooltip says what it counts.
+  const routines = within(row).getByRole("button", { name: "Routines, 2 need you" });
+  expect(routines.getAttribute("title")).toBe("Routines, 2 need you");
+  expect(routines.textContent).toBe("2");
+});
+
+test("the icon row sits under Search, with New session above it and the lists below", () => {
+  const { container } = render(
+    <LeftRail onNavigate={vi.fn()} onNewConversation={vi.fn()} live={<div>live</div>}>
+      <div>list</div>
+    </LeftRail>,
+  );
+  const rail = container.querySelector(".left-rail") as HTMLElement;
+  expect([...rail.children].map((child) => child.className)).toEqual([
+    "rail-navigation",
+    "rail-search",
+    "rail-icons",
+    "rail-lists",
+  ]);
+  // New session keeps its own row; the destinations are no longer stacked under it.
+  expect(rail.querySelectorAll(".rail-navigation button")).toHaveLength(1);
+});
+
+test("without navigation there is no icon row, and without New session no empty box above Search", () => {
+  const first = render(<LeftRail onNewConversation={vi.fn()} />);
+  expect(first.container.querySelector(".rail-icons")).toBeNull();
+  first.unmount();
+  const { container } = render(<LeftRail onNavigate={vi.fn()} />);
+  expect(container.querySelector(".rail-navigation")).toBeNull();
+  expect(container.querySelector(".left-rail")?.firstElementChild?.className).toBe("rail-search");
+});
+
+test("the icon row is a wrapping grid of 24px buttons, eight to a row at the rail's width (jsdom applies no CSS)", () => {
+  const track = Number(
+    /grid-template-columns:\s*repeat\(auto-fill, minmax\((\d+)px, 1fr\)\)/.exec(
+      ruleIn(css, ".rail-icons"),
+    )?.[1],
+  );
+  // The rail's inner width is 247px (272 less 12px padding each side and the 1px border). Eight
+  // icons fill a row there and a ninth wraps, and the same holds while the rail itself scrolls:
+  // its scrollbar takes 10px, or up to 17px where the app's own scrollbar styles are off.
+  for (const inner of [247, 237, 230]) expect(Math.floor(inner / track)).toBe(8);
+  // Neighbours stay at least 4px apart, so a focus ring (2px, offset 2px) never reaches the next icon.
+  expect(track - 24).toBeGreaterThanOrEqual(4);
+  expect(ruleIn(css, ".rail-icons")).toMatch(/justify-items:\s*center/);
+  const icon = ruleIn(css, ".rail-nav-button.rail-icon");
+  expect(icon).toMatch(/width:\s*24px/);
+  expect(icon).toMatch(/height:\s*24px/);
+  expect(icon).toMatch(/padding:\s*0;/);
+  // The selected icon carries the accent under it, where a text row carried it at its left.
+  expect(ruleIn(css, '.rail-nav-button.rail-icon[aria-current="page"]')).toMatch(
+    /box-shadow:\s*inset 0 -2px var\(--or\)/,
+  );
+  // The count sits on the icon's corner and takes no room in the row. The icon is its anchor:
+  // without one, an absolute count lands in the corner of the rail instead.
+  expect(ruleIn(css, ".rail-icon > .rail-count")).toMatch(/position:\s*absolute/);
+  expect(icon).toMatch(/position:\s*relative/);
+});
+
+test("the Bots slot is the first thing in the session list, above the Chats heading and the children", () => {
+  const { container } = render(
+    <LeftRail
+      bots={<section data-testid="bots">bots</section>}
+      chatsFold={{ open: true, onToggle: vi.fn() }}
+    >
+      <div data-testid="list">list</div>
+    </LeftRail>,
+  );
+  const sessions = container.querySelector(".rail-sessions") as HTMLElement;
+  expect(
+    [...sessions.children].map((child) => child.getAttribute("data-testid") ?? child.className),
+  ).toEqual(["bots", "rail-fold-head", "list"]);
+  // Beside Live now the slot stays inside the scrolling list, not in the pinned box above it.
+  const withLive = render(
+    <LeftRail live={<div>live</div>} bots={<section data-testid="bots2">bots</section>}>
+      <div>list</div>
+    </LeftRail>,
+  );
+  const live = withLive.container.querySelector(".rail-live") as HTMLElement;
+  expect(live.querySelector('[data-testid="bots2"]')).toBeNull();
+  expect(withLive.container.querySelector('.rail-sessions > [data-testid="bots2"]')).not.toBeNull();
+});
+
+test("the Chats heading is drawn only with a Bots slot and a fold, as a labelled toggle that is not a day label", () => {
+  const onToggle = vi.fn();
+  const first = render(
+    <LeftRail chatsFold={{ open: true, onToggle }}>
+      <div>list</div>
+    </LeftRail>,
+  );
+  expect(first.container.querySelector(".rail-fold-head")).toBeNull();
+  first.unmount();
+  const second = render(
+    <LeftRail bots={<div>bots</div>}>
+      <div>list</div>
+    </LeftRail>,
+  );
+  expect(second.container.querySelector(".rail-fold-head")).toBeNull();
+  second.unmount();
+  const { container } = render(
+    <LeftRail bots={<div>bots</div>} chatsFold={{ open: true, onToggle }}>
+      <div>list</div>
+    </LeftRail>,
+  );
+  const button = screen.getByRole("button", { name: "Chats" });
+  expect(button.classList.contains("rail-fold")).toBe(true);
+  expect(button.getAttribute("type")).toBe("button");
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  expect(button.parentElement?.className).toBe("rail-fold-head");
+  // The frozen rail test counts `.lbl` inside the list as day labels only.
+  expect(container.querySelector(".rail-sessions .lbl")).toBeNull();
+});
+
+test("the Chats heading holds a 12 px chevron, then its text in a label span", () => {
+  render(
+    <LeftRail bots={<div>bots</div>} chatsFold={{ open: true, onToggle: vi.fn() }}>
+      <div>list</div>
+    </LeftRail>,
+  );
+  const button = screen.getByRole("button", { name: "Chats" });
+  expect([...button.children].map((child) => child.tagName.toLowerCase())).toEqual(["svg", "span"]);
+  expect(button.querySelector('svg[data-icon="chevron"]')?.getAttribute("width")).toBe("12");
+  const label = button.querySelector("span.rail-fold-label");
+  expect(label?.textContent).toBe("Chats");
+  expect(label?.classList.contains("lbl")).toBe(false);
+  expect(ruleIn(css, '.rail-fold[aria-expanded="true"] .ico')).toMatch(/rotate\(90deg\)/);
+  expect(ruleIn(css, ".rail-fold-label")).toMatch(/text-transform:\s*uppercase/);
+});
+
+test("the Chats fold hides the children, keeps the Bots slot, and reports each click", () => {
+  const onToggle = vi.fn();
   const { rerender } = render(
-    <LeftRail onNavigate={vi.fn()} destinations={["chat", "terminals"]} terminalsAttention={3} />,
+    <LeftRail bots={<div>bots</div>} chatsFold={{ open: false, onToggle }}>
+      <div>list</div>
+    </LeftRail>,
   );
-  const terminals = screen.getByRole("button", { name: "Terminals, 3 need you" });
-  expect(terminals.querySelector('[aria-hidden="true"].rail-count')?.textContent).toBe("3");
+  expect(screen.queryByText("list")).toBeNull();
+  expect(screen.getByText("bots")).toBeTruthy();
+  const button = screen.getByRole("button", { name: "Chats" });
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(button);
+  expect(onToggle).toHaveBeenCalledTimes(1);
   rerender(
-    <LeftRail onNavigate={vi.fn()} destinations={["chat", "terminals"]} terminalsAttention={0} />,
+    <LeftRail bots={<div>bots</div>} chatsFold={{ open: true, onToggle }}>
+      <div>list</div>
+    </LeftRail>,
   );
-  expect(screen.getByRole("button", { name: "Terminals" }).querySelector(".rail-count")).toBeNull();
-  rerender(<LeftRail onNavigate={vi.fn()} destinations={["chat"]} terminalsAttention={3} />);
-  expect(screen.queryByRole("button", { name: /Terminals/ })).toBeNull();
+  expect(screen.getByText("list")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Chats" }).getAttribute("aria-expanded")).toBe("true");
+});
+
+test("without a Bots slot the session list is exactly today's: only the children", () => {
+  const { container } = render(
+    <LeftRail chatsFold={{ open: false, onToggle: vi.fn() }}>
+      <div data-testid="list">list</div>
+    </LeftRail>,
+  );
+  const sessions = container.querySelector(".rail-sessions") as HTMLElement;
+  expect(sessions.innerHTML).toBe('<div data-testid="list">list</div>');
+});
+
+test("the fold heading is a plain dim text button with a visible focus ring, also under forced colours (jsdom applies no CSS)", () => {
+  expect(ruleIn(css, ".rail-fold")).toMatch(/color:\s*var\(--t3\)/);
+  expect(ruleIn(css, ".rail-fold")).toMatch(/text-align:\s*left/);
+  expect(ruleIn(css, ".rail-fold:focus-visible")).toMatch(/outline:\s*2px solid var\(--or\)/);
+  expect(
+    ruleIn(narrowBlock(css, "@media (forced-colors: active)"), ".rail-fold:focus-visible"),
+  ).toMatch(/outline:\s*2px solid Highlight/);
+  // The class `lbl` belongs to the day labels alone.
+  const selectors = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{/g)].map(
+    (match) => match[1] ?? "",
+  );
+  expect(
+    selectors.filter((selector) => /\.rail-fold/.test(selector) && /\.lbl\b/.test(selector)),
+  ).toEqual([]);
 });

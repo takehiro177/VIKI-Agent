@@ -30,6 +30,7 @@ from typing import Any
 
 from anyio.to_thread import run_sync
 
+from viki_agent.app.settings import McpOff
 from viki_agent.automation.routines import stamp
 from viki_agent.decision_loop.improve import match_tokens
 from viki_agent.domain import CanonicalRoot
@@ -120,8 +121,16 @@ class BotLearning:
 
     # --- sessions
 
-    def fence(self, session_id: str) -> WriteFence | None:
-        """Blocks. None for a session no Bot owns."""
+    def fence(
+        self,
+        session_id: str,
+        *,
+        mcp_off: Callable[[str], McpOff],
+        own: Callable[[str], frozenset[str]],
+    ) -> WriteFence | None:
+        """Blocks. None for a session no Bot owns. `mcp_off` reads what a Bot (by its id) has
+        switched off, at every MCP call; `own` reads a session's own app server names, here,
+        once, and an error from it propagates so the session does not start ungated."""
         info = self.episodes.session(session_id)
         if info is None:
             return None
@@ -130,6 +139,7 @@ class BotLearning:
         except WorkspaceError:
             raise LearningError("workspace_missing") from None
         vault = Path(workspace.root.display)
+        names = own(session_id)
         with self._lock:
             lessons = self._recalled.get(session_id, ())
         self.recorder.watch(session_id, info, lessons)
@@ -137,6 +147,8 @@ class BotLearning:
             FenceRoots(cwd=vault, vault=vault, app_memory=self.data_dir / BOT_MEMORY_FOLDER),
             tainted=lambda: self.episodes.tainted(session_id),
             mark=lambda source: self._mark(session_id, info, source),
+            mcp_off=lambda: mcp_off(info.bot_id),
+            own=names,
         )
 
     def _mark(self, session_id: str, info: SessionInfo, source: str) -> None:

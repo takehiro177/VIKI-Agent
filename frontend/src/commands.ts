@@ -39,10 +39,8 @@ export type View =
   | "agents"
   | "routines"
   | "code"
-  | "terminals"
   | "decision"
-  | "context"
-  | "glance";
+  | "context";
 export type SettingsPage =
   | "general"
   | "appearance"

@@ -28,7 +28,6 @@ export const ICONS = {
   bots: "M3 4h10v9H3z M8 1v3 M6 7v1 M10 7v1 M6 10h4 M1 7v3 M15 7v3",
   kanban: "M1 2h14v12H1z M6 2v12 M11 2v12 M3 5h1 M8 5h1 M13 5h0 M3 8h1 M8 8h1",
   threads: "M1 2h10v8H5l-3 3v-3H1z M11 5h4v8h-2v2l-3-2H7v-3",
-  glance: "M1 2h14v12H1z M1 5h14 M5.5 5v9 M10.5 5v9",
   people:
     "M5.5 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4 M10.5 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4 M1.5 13v-1a4 4 0 0 1 8 0v1z M9 9a3.5 3.5 0 0 1 5.5 2.8v1.2h-4",
   agents:
@@ -38,6 +37,9 @@ export const ICONS = {
   decision: "M8 2a4 4 0 0 1 2.5 7.1V11h-5V9.1A4 4 0 0 1 8 2 M6 13h4 M7 15h2",
   folder: "M2 3h5l2 2h5v9H2z",
   plus: "M8 2v12 M2 8h12",
+  home: "M2.5 7.5 8 3l5.5 4.5 M4 6.5V13h8V6.5 M6.5 13V9.5h3V13",
+  // Points right; a list turns it 90 degrees when it opens.
+  chevron: "M6 3.5 10.5 8 6 12.5",
   search: "M11.5 7a4.5 4.5 0 1 1-9 0a4.5 4.5 0 1 1 9 0 M10.5 10.5 14 14",
   trash: "M3 4.5h10 M6.5 4.5V3h3v1.5 M4.5 4.5l.7 9h5.6l.7-9 M7 7v4.5 M9 7v4.5",
   statusTodo: "M8 2.5a5.5 5.5 0 1 1 0 11a5.5 5.5 0 1 1 0-11z",
@@ -47,6 +49,8 @@ export const ICONS = {
     "M1.5 8s2.5-4.5 6.5-4.5 6.5 4.5 6.5 4.5-2.5 4.5-6.5 4.5S1.5 8 1.5 8z M8 6.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3z",
   statusDone: "M8 2.5a5.5 5.5 0 1 1 0 11a5.5 5.5 0 1 1 0-11z M5.5 8.2l1.8 1.8 3.2-3.6",
   statusOther: "M8 2.5a5.5 5.5 0 1 1 0 11a5.5 5.5 0 1 1 0-11z M5.5 8h5",
+  question:
+    "M8 2.5a5.5 5.5 0 1 1 0 11a5.5 5.5 0 1 1 0-11z M6.3 6.6a1.8 1.8 0 1 1 2.6 1.6c-.6.3-.9.7-.9 1.3 M8 11.3h.01",
   statusUnread: "M8 2l6.5 11.5h-13z M8 6.5v3 M8 11.5h.01",
   shield:
     "M8 1.5 13.5 4v3.5c0 3.5-2.3 5.7-5.5 7-3.2-1.3-5.5-3.5-5.5-7V4z M5.5 7.5 7.3 9.3 10.8 5.8",
@@ -56,7 +60,7 @@ export type IconName = keyof typeof ICONS;
 
 export interface IconProps {
   name: IconName;
-  size?: 14 | 16 | 20;
+  size?: 12 | 14 | 16 | 20;
 }
 
 export function Icon({ name, size = 16 }: IconProps): ReactElement {

@@ -246,7 +246,7 @@ from the notice of a Bot whose delivery you turned on.
 | Turn notes into a next step | Browse the Vault view and quote a note into chat | The source note, its exact ref and a proposed draft |
 | Reuse a working setup | Create an agent profile and test a routine | The profile, workspace, first message and schedule before enabling it |
 | Investigate a code change | Open a code folder in the Code view | Files, changes and the conversation beside them |
-| Hand an outcome to your Bot team | Open Chief from **Bots**, or start a **Bot thread** | The card or task brief, each Bot's replies and handoffs, and Checker's verdict |
+| Hand an outcome to your Bot team | Open Chief on the Bots page (or in the left sidebar's **Bots** section once Chief has a Bot), or start a **Bot thread** | The card or task brief, each Bot's replies and handoffs, and Checker's verdict |
 | Pick up earlier work | Search sessions with `Ctrl`+`K` (`⌘`+`K` on macOS) | Matching conversation text and its original session |
 
 [Chat and approve work](docs/using-the-app.md#chat-and-approve-work) walks you through your first

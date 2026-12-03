@@ -68,7 +68,6 @@ export const catalog = defineCatalog({
 
     "shell.menu.label": "App menu",
     "shell.nav.back_to_chat": "Back to chat",
-    "shell.terminal.opened": "Opened a terminal in this session's folder.",
 
     "shell.signin.line":
       "Sign in to Claude Code to keep chatting: VIKI Agent opens Claude Code's own sign-in in a PowerShell window, and your browser shows the Claude sign-in page.",

@@ -57,6 +57,10 @@ export interface OtherSession {
   title: string;
 }
 
+/** How a Bot owns a session: its main chat, one of its chats (a task thread, a Kanban card's
+ * thread included), or a run (a routine run, a shared-thread member). */
+export type BotRole = "main" | "chat" | "run";
+
 /** One transcript in the sessions list (REST). Live state comes from the socket, not here. */
 export interface SessionRow {
   session_id: string;
@@ -67,6 +71,8 @@ export interface SessionRow {
   cli_version: string;
   other: boolean;
   bot?: boolean;
+  bot_id?: string | null;
+  bot_role?: BotRole | null;
 }
 
 /** One search result (REST). `at` is "" for a title match. */

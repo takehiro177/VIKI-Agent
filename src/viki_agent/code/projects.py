@@ -46,6 +46,11 @@ MAX_HOME_CHARS = 1024  # the setting's own bound
 MAX_SLUG = 32
 _NOT_SLUG = re.compile(r"[^a-z0-9]+")
 _SLUG = re.compile(r"[a-z0-9-]{1,32}")
+# What Claude Code loads from the top of an `--add-dir` folder: skills, commands, agents and the
+# plugin keys of `.claude/settings.json`, and the CLAUDE.md files under
+# CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD. The app never makes them in a project folder, so
+# one there was written by someone else and would reach every chat the project is shared with.
+_LOADED_BY_CLAUDE = (".claude", "CLAUDE.md", "CLAUDE.local.md")
 _SEPARATORS = re.compile(r"[\\/]")
 _MAX_SUFFIX = 99
 
@@ -102,12 +107,14 @@ class ProjectService:
         configured: Callable[[], str | None],
         free_bytes: Callable[[Path], int] = lambda path: shutil.disk_usage(path).free,
         min_free: int = MIN_FREE_BYTES,
+        fenced: tuple[Path, ...] = (),
     ) -> None:
         self._store = store
         self._workspaces = workspaces
         self._configured = configured
         self._free_bytes = free_bytes
         self._min_free = min_free
+        self._fenced = fenced
 
     # --- projects -------------------------------------------------------------------------
 
@@ -199,6 +206,34 @@ class ProjectService:
         except ProjectError:
             return None
 
+    def shared_folder(self, workspace_id: str) -> Path | None:
+        """`<work home>/<slug>` of a registration's recorded project, for a vault chat's
+        `--add-dir`; None on any doubt. Read-only: it records no slug and makes no folder. The
+        folder must exist, be private, have no link in its chain and hold nothing Claude Code
+        loads from an added folder's top (`_LOADED_BY_CLAUDE`). The `fenced` paths are kept out
+        by the work home's own admission: a home that is, holds or lies inside one is unusable,
+        and so is every folder in it."""
+        try:
+            slug = next(
+                (
+                    row["slug"]
+                    for row in self._store.list_projects()
+                    if row["workspace_id"] == workspace_id
+                ),
+                None,
+            )
+            if slug is None or not _SLUG.fullmatch(slug):
+                return None
+            folder = self.work_home() / slug
+            if not os.path.lexists(folder) or chain_has_reparse(folder, strict=True):
+                return None
+            require_private_directory(folder)
+            if any(os.path.lexists(folder / name) for name in _LOADED_BY_CLAUDE):
+                return None
+        except ProjectError, ProtectionError, WorkspaceError, StateError, OSError, ValueError:
+            return None
+        return folder
+
     def require_space(self, path: Path) -> None:
         """`low_disk` when the volume holding `path` has less than the floor free."""
         try:
@@ -263,6 +298,12 @@ class ProjectService:
         key = self._workspaces.planned_key(path)
         for workspace in self._workspaces.list(kind=None):
             other = workspace.root.key
+            if key == other or _under(key, other) or _under(other, key):
+                raise _unusable()
+        # The data folder and the Bot copy area (`fenced`): no worktree is placed among Bot
+        # copies, and no folder a vault chat is given reaches them. Either may not exist yet.
+        for fenced in self._fenced:
+            other = root_key(os.path.realpath(fenced))
             if key == other or _under(key, other) or _under(other, key):
                 raise _unusable()
         # The existing part of the chain must hold no link: a Windows junction would pass

@@ -38,6 +38,8 @@ export const catalog = defineCatalog({
     "kanban.card.run_live": "{bot} is working on it",
     "kanban.card.run_stopped": "{bot} stopped before finishing",
     "kanban.card.run_checking": "{bot} is checking it",
+    "kanban.card.open_chat": "Open chat",
+    "kanban.card.open_chat_label": "Open {bot}'s chat",
     "kanban.card.needs_you": "Needs you",
     "kanban.card.done_of": "{done} of {total} done",
     "kanban.card.checker_pass": "Checker passed",

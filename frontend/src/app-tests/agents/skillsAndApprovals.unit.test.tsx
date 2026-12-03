@@ -186,8 +186,8 @@ test("compact Skills uses one reader in the Connectors tab and opens the actual 
         (button) =>
           button.classList.contains("rail-nav-button") && !button.classList.contains("rail-new"),
       )
-      .map((tab) => tab.textContent),
-  ).toEqual(["Chat", "Capabilities", "Agents", "At a glance"]);
+      .map((tab) => tab.getAttribute("aria-label")),
+  ).toEqual(["Chat", "Capabilities", "Agents"]);
   const opener = screen.getByRole("button", { name: "Open Skills" });
   opener.focus();
   fireEvent.click(opener);

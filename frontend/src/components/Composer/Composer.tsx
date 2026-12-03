@@ -4,6 +4,8 @@
  */
 import {
   type ChangeEvent,
+  cloneElement,
+  isValidElement,
   type KeyboardEvent,
   type ReactElement,
   type ReactNode,
@@ -26,6 +28,7 @@ import { useDictation } from "../../voice/useDictation";
 import { ActivityOrb, type ActivityState } from "../ActivityOrb/ActivityOrb";
 import { useActivityPresentation } from "../ActivityOrb/useActivityPresentation";
 import { useIdentity } from "../Avatar/identity";
+import type { McpStart } from "../Mcp/McpSetup";
 import { ComposerBeam } from "./ComposerBeam";
 import { ExcerptChips } from "./ExcerptChips";
 import { isComposingKeydown } from "./ime";
@@ -108,6 +111,9 @@ export interface ComposerProps {
    * given) — the MCP servers trigger (McpServersButton) is App's only current use. Omitted, it
    * renders nothing. */
   mcpControl?: ReactNode;
+  /** Handed to `mcpControl` as its `start` when that is an element (McpServersButton), so the
+   * MCP dialog can say where new chats start. Omitted, the control keeps its own. */
+  mcpStart?: McpStart;
   /** Rendered after `mcpControl`, ahead of the model chip: App's Claude account select for a
    * new chat. Omitted, it renders nothing. */
   accountControl?: ReactNode;
@@ -229,6 +235,7 @@ export function Composer({
   commands,
   recipient,
   mcpControl,
+  mcpStart,
   accountControl,
   contextControl,
   models,
@@ -1032,7 +1039,9 @@ export function Composer({
           />
           <div className="composer-actions">
             {recipient}
-            {mcpControl}
+            {mcpStart && isValidElement<{ start?: McpStart }>(mcpControl)
+              ? cloneElement(mcpControl, { start: mcpStart })
+              : mcpControl}
             {accountControl}
             {hasModels && models && (
               <ModelChip

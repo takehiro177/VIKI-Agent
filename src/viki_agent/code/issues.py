@@ -157,10 +157,14 @@ class GhCli:
         self._runs = threading.BoundedSemaphore(MAX_GH_RUNS)
 
     @contextmanager
-    def slot(self) -> Iterator[None]:
+    def slot(self, wait: float = 0.0) -> Iterator[None]:
         """One of `MAX_GH_RUNS` reads at once, from its Git admission to `gh`'s last exit; none
-        free is `overloaded`, without waiting."""
-        if not self._runs.acquire(blocking=False):
+        free is `overloaded`, at once, or after waiting up to `wait` seconds for one."""
+        if wait > 0:
+            acquired = self._runs.acquire(timeout=min(wait, threading.TIMEOUT_MAX))
+        else:
+            acquired = self._runs.acquire(blocking=False)
+        if not acquired:
             raise CodeError("overloaded")
         try:
             yield

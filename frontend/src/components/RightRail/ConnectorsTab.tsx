@@ -1,7 +1,8 @@
 /**
- * The right rail's Connectors tab: the chat's MCP servers (read-only; the Composer's dialog in
- * src/components/Composer/McpServers.tsx owns the switches), then whatever `skills` the caller
- * passes in.
+ * The right rail's Connectors tab: the chat's MCP servers, then whatever `skills` the caller
+ * passes in. The tab is read-only: the Composer's dialog (src/components/Composer/McpServers.tsx)
+ * owns a chat's switches and Bot settings owns a Bot's. For a Bot's chat the rows follow the Bot's
+ * own switches over the live servers, so the tab says what Bot settings says.
  *
  * The inventory is read only while the tab is active: the effect below starts no read when the
  * tab is hidden, and its cleanup aborts the read in flight when the tab is deselected, the chat
@@ -15,7 +16,15 @@ import {
   type McpServerRow,
   type McpServerStatus,
 } from "../../clients/conversations/inventoryApi";
+import type { BotMcpOff } from "../Bots/botMcpOff";
 import { Loading } from "../Loading/Loading";
+import {
+  type BotMcpRowState,
+  botMcpStateText,
+  claudeCodeRows,
+  liveOwnNames,
+  ownRows,
+} from "../Profiles/botMcpRows";
 import "./ConnectorsTab.css";
 import { RailSection } from "./RailSection";
 import type { RailSubject } from "./railSubject";
@@ -24,13 +33,39 @@ import type { RailSubject } from "./railSubject";
 const NOT_RUNNING_TEXT =
   "Claude Code is not running for this chat yet. Its MCP servers show here after you send a message.";
 
-const STATUS_TEXT: Record<McpServerStatus, string> = {
-  connected: "Connected",
-  failed: "Failed",
-  "needs-auth": "Needs authorization",
-  pending: "Pending",
-  disabled: "Disabled",
+// A plain chat's own status words, the Composer dialog's STATUS_STATE: a server this chat turned
+// off is simply Off.
+const STATUS_STATE: Record<McpServerStatus, BotMcpRowState> = {
+  connected: "connected",
+  failed: "failed",
+  "needs-auth": "needs-auth",
+  pending: "pending",
+  disabled: "off",
 };
+
+interface ConnectorRow {
+  name: string;
+  state: BotMcpRowState;
+}
+
+/** The rows to draw, derived from the live servers on every render so a switch changed elsewhere
+ * redraws with no new read. A Bot's chat uses the Bot's rows as Bot settings draws them. */
+function connectorRows(
+  servers: readonly McpServerRow[],
+  bot: ConnectorsBot | undefined,
+): ConnectorRow[] {
+  if (!bot)
+    return servers.map((server) => ({ name: server.name, state: STATUS_STATE[server.status] }));
+  const own = liveOwnNames(servers);
+  const mine = ownRows(servers, own);
+  // The server's gate never refuses a Bot's own server (`mcp_gate_reason` in
+  // src/viki_agent/messaging/bot_fence.py), so a stored switch that names one draws no second row.
+  const ownNames = new Set(mine.map((row) => row.name));
+  return [
+    ...claudeCodeRows(servers, bot.off, own).filter((row) => !ownNames.has(row.name)),
+    ...mine,
+  ].map((row) => ({ name: row.name, state: row.state }));
+}
 
 type McpRead =
   | { kind: "idle" }
@@ -39,6 +74,13 @@ type McpRead =
   | { kind: "not-started" }
   | { kind: "failed" };
 
+export interface ConnectorsBot {
+  /** This Bot's stored switches (`bots.mcp_off`). */
+  off: BotMcpOff;
+  /** Opens Bot settings on this Bot. Without it the link is not drawn. */
+  onOpenSettings?: (() => void) | undefined;
+}
+
 export interface ConnectorsTabProps {
   active: boolean;
   subject: RailSubject;
@@ -46,9 +88,19 @@ export interface ConnectorsTabProps {
   skills: ReactNode;
   /** Changes when the chat in front starts or finishes a turn; while the tab is selected it reads again. */
   refreshKey?: string;
+  /** Set only when the chat in front is a Bot's. */
+  bot?: ConnectorsBot | undefined;
 }
 
-function McpBody({ read, onRetry }: { read: McpRead; onRetry: () => void }) {
+function McpBody({
+  read,
+  rows,
+  onRetry,
+}: {
+  read: McpRead;
+  rows: readonly ConnectorRow[] | null;
+  onRetry: () => void;
+}) {
   switch (read.kind) {
     case "idle":
       return null;
@@ -66,15 +118,15 @@ function McpBody({ read, onRetry }: { read: McpRead; onRetry: () => void }) {
         </>
       );
     case "ready":
-      if (read.rows.length === 0)
+      if (!rows || rows.length === 0)
         return <p className="rail-empty">This chat uses no MCP servers.</p>;
       return (
         <ul className="rail-mcp-list">
-          {read.rows.map((row) => (
+          {rows.map((row) => (
             <li key={row.name} className="rail-mcp-row">
               <span className="rail-mcp-name mono">{row.name}</span>
-              <span className="rail-mcp-status" data-status={row.status}>
-                {STATUS_TEXT[row.status]}
+              <span className="rail-mcp-status" data-status={row.state}>
+                {botMcpStateText(row.state)}
               </span>
             </li>
           ))}
@@ -89,6 +141,7 @@ export function ConnectorsTab({
   inventoryApi,
   skills,
   refreshKey,
+  bot,
 }: ConnectorsTabProps) {
   const [read, setRead] = useState<McpRead>({ kind: "idle" });
   const [attempt, setAttempt] = useState(0);
@@ -135,16 +188,27 @@ export function ConnectorsTab({
     return () => controller.abort();
   }, [active, sessionId, inventoryApi, attempt, refreshKey]);
 
+  const rows = read.kind === "ready" ? connectorRows(read.rows, bot) : null;
+
   return (
     <>
       {inventoryApi ? (
         <RailSection
           title="MCP servers"
           className="rail-mcp"
-          count={read.kind === "ready" ? read.rows.length : undefined}
+          count={rows ? rows.length : undefined}
           dim
         >
-          <McpBody read={read} onRetry={() => setAttempt((n) => n + 1)} />
+          <McpBody read={read} rows={rows} onRetry={() => setAttempt((n) => n + 1)} />
+          {bot?.onOpenSettings && read.kind !== "idle" ? (
+            <button
+              type="button"
+              className="btn txt sm rail-mcp-settings"
+              onClick={bot.onOpenSettings}
+            >
+              Change in Bot settings
+            </button>
+          ) : null}
         </RailSection>
       ) : null}
       {skills}

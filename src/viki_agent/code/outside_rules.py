@@ -34,6 +34,7 @@ Code = Literal[
     "gone_unique",
     "has_changes",
     "only_here",
+    "merged",
     "clean",
     "unreadable",
     "not_checked",
@@ -44,7 +45,7 @@ _GUARDS: frozenset[str] = frozenset({"protected", "holds_base", "detached"})
 # The codes under which a tree may still be removed (present) or forgotten (gone). A whitelist,
 # so a code this module does not know allows nothing.
 _REMOVABLE: frozenset[str] = frozenset(
-    {"clean", "has_changes", "only_here", "locked", "not_checked"}
+    {"clean", "merged", "has_changes", "only_here", "locked", "not_checked"}
 )
 _FORGETTABLE: frozenset[str] = frozenset({"gone", "locked"})
 
@@ -168,14 +169,18 @@ def verdict(
     *,
     timed_out: bool,
     guard: str | None = None,
+    merged: bool = False,
 ) -> tuple[Code, int]:
     """The dry answer for a tree and the count it carries (`has_changes`, `only_here`, else 0).
     A `guard` wins; a class other than `outside` and `missing` answers `none`. Any tree needs a
     probe (`unreadable` without one, `not_checked` when the list ran out of time); for a gone tree
     the probe is finding its admin folder, which a Forget needs. A present tree needs a whole probe
     before its lock or its changes count, and one whose index holds a gitlink answers `submodule`
-    before either. A gone tree with no branch is `gone_unique` when its HEAD is reachable from
-    nothing else, and `unreadable` or `not_checked` when that is not known."""
+    before either. `merged` (the caller's proof that the tree's work is merged into a base) turns
+    `clean` and `only_here` into `merged`; a lock, changes, a submodule or a missing fact answer as
+    before, and a gone tree never reads `merged`. A gone tree with no branch is `gone_unique` when
+    its HEAD is reachable from nothing else, and `unreadable` or `not_checked` when that is not
+    known."""
     if row.kind not in ("outside", "missing"):
         return "none", 0
     if guard in _GUARDS:
@@ -200,6 +205,8 @@ def verdict(
         return "locked", 0
     if changes:
         return "has_changes", changes
+    if merged:
+        return "merged", 0
     if unpushed:
         return "only_here", unpushed
     return "clean", 0

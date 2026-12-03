@@ -196,6 +196,26 @@ def test_a_chat_reads_the_outside_list_of_a_project(
     assert rig.journal() == [] and rig.held() == []
 
 
+def test_a_chat_reads_the_merge_proof_of_a_row_and_a_merged_row_goes_out_as_merged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = FakeOutside(
+        [
+            listed(verdict="merged", merge="pr", pr_number=9),
+            listed("/outside/open", verdict="has_changes", count=1, pr_number=4, pr_open=True),
+            listed("/outside/plain"),
+        ]
+    )
+    rig, _trees, _workspace_id = outside_rig(tmp_path, monkeypatch, outside)
+    rows = rig.send("GET", "projects/demo-app/outside").json()["rows"]
+    assert [(r["verdict"], r["merge"], r["pr_number"], r["pr_open"]) for r in rows] == [
+        ("merged", "pr", 9, False),
+        ("has_changes", None, 4, True),
+        ("clean", None, None, False),
+    ]
+    assert rows[0]["remove"] is True
+
+
 def test_lock_reasons_paths_and_branches_are_data_the_read_never_acts_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -846,6 +866,8 @@ SERVICE_CODES = [
     ("submodule", 409),
     ("embedded_repo", 409),
     ("in_progress", 409),
+    ("pr_open", 409),
+    ("not_merged", 409),
     ("unavailable", 503),
 ]
 

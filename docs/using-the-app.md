@@ -166,32 +166,45 @@ In the chat log:
 - **Tool activity:** amber. Tool errors include a red **Error** label.
 - **Links in replies:** blue and underlined.
 
-### At a glance
+### Live now
 
-**At a glance** in the left rail shows every chat with a Claude Code process in this app on one page:
-ordinary chats, Bots' chats, task threads and Bot-thread turns, and routine runs. Its badge counts
-the chats in **Needs you** and **Failed**, and shows nothing at zero. A closed chat leaves the
-view.
+**Live now** sits at the top of the left list, under **Search sessions** and above the dated list. It
+shows only while it has rows. Its header reads **Live now** and the count of rows that need you or
+failed. A chat can be in it when this window holds it with a Claude Code process in this app: your
+chats, Bots' chats, task threads, Bot-thread turns and routine runs. A chat another program holds is
+left out.
 
-Each chat sits in the first of five columns that fits:
+A chat is in Live now by the first rule that fits:
 
 - **Needs you:** a permission, plan or question card is open.
-- **Working:** a reply is running.
+- **Working:** a reply is running, or its background agents still run.
 - **Failed:** the chat could not start, its process stopped with an error, or its last reply ended
-  in an error.
+  in an error you have not seen.
 - **Done:** the last reply finished since you last opened the chat in this window, or the chat is
-  marked unread. The chat on screen is never Done, and opening a Done chat moves it to Idle. The
-  window keeps when you last opened each chat in memory only, so a reload starts fresh.
-- **Idle:** everything else. A chat another program holds shows here as **Live elsewhere**, with
-  no actions.
+  marked unread.
 
-Within a column, a Bot's chats list under its name, then routine runs under their routine, then
-other chats under their folder. A card shows the chat's title, when it entered its column when the
-window knows, and one line worked out from what the window already holds, with nothing written by
-the agent for it: the waiting card, why the chat failed to start or stopped, the running tool and
-its target, **Thinking** or **Writing**, or else the last finished reply text (for a failed reply
-with none, its error), cut at 120 characters. **Open** goes to the chat and **Stop**
-stops its running reply (`frontend/src/state/glance.ts` `glanceOf`).
+Any other chat is not in Live now. While a chat is in it, the chat is not in the list below. It goes
+back to its place there, with its pin, date group and color label, once it has settled and you have
+seen it. The window keeps when you last opened each chat in memory only, so a reload starts fresh.
+
+The chat on screen keeps its place. Opened from the list, it stays in the list while it works.
+Opened from Live now, it stays there until you open another chat or leave Chat. It keeps its own
+state while it works or waits for you, and reads as **Ready** once it has settled. Rows that need
+you and failed rows come first, then the rest, by title and never by time.
+
+A row shows a state mark, a mark for a Bot's chat or a routine run, the title and, when the window
+knows it, the time the chat entered its state. Under it come the Bot's name, the routine's name or
+the folder label, and one line worked out from what the window already holds, with nothing written
+by the agent for it: the waiting request, why the chat failed to start or stopped, the running tool
+and its target, **Thinking** or **Writing**, how many background agents run, or else the last
+finished reply text (for a failed reply with none, its error). The line is cut at 120 characters.
+A row shows as much of that as fits, and pointing at the line shows all of it. Selecting a row opens
+that chat, from another page too, and closes the drawer in a narrow window. A page with unsaved
+edits that you choose to stay on keeps the chat from opening. The row's actions button has **Stop**
+while a reply runs, and **Close session**.
+
+Below 800 px wide, where the list is a drawer, the top bar's button for it shows a dot and how many
+rows wait for you (`frontend/src/state/liveNow.ts` `liveNowOf`).
 
 ### Drafts, attachments and turn actions
 
@@ -425,7 +438,7 @@ Retros run in a chat: ask VIKI for `/retro` and answer its proposals there.
 The chat bar's **MCP** button opens the **MCP servers** dialog for the current chat. The dialog
 opens above the chat bar; press **Esc** or click outside it to close it.
 
-- **On or off:** switch a server on or off there. A server shown as **Failed** offers **Retry**.
+- **On or off:** switch a server on or off there. A server shown as **Won't start** offers **Retry**.
 - **Where a choice applies:** Claude Code saves each choice for this chat's folder. New chats
   there, and `/mcp` in a terminal there, follow it. Other open chats on that folder keep their
   connection until they reconnect.
@@ -434,16 +447,18 @@ opens above the chat bar; press **Esc** or click outside it to close it.
 - **In the right panel:** the **Connectors** tab lists this chat's MCP servers and each one's
   state. It reads them when you select the tab, and again when the chat starts or finishes a
   reply while the tab is selected; **Retry** reads again after a failed read. Switching a server
-  on or off stays in the dialog.
+  on or off stays in the dialog. In a Bot's chat the tab follows that Bot's own switches: a server
+  you turned off for the Bot reads **Off**, as it does in Bot settings, and **Change in Bot
+  settings** opens them (see [MCP servers for a Bot](bots.md#mcp-servers-for-a-bot)).
 
 #### Add an MCP server
 
-Select **Add an MCP server** in that dialog, or open **Settings → Providers**, for setup commands
-and JSON examples. VIKI Agent uses your own Claude Code's MCP configuration and authentication.
+Select **Add an MCP server** in that dialog for setup commands and JSON examples. VIKI Agent uses
+your own Claude Code's MCP configuration and authentication.
 
 - **Project configuration:** named `.mcp.json`, with the leading dot, at the top level of the
   folder where the chat starts. Its top-level object is `mcpServers`. **Where to put .mcp.json**
-  in **Settings → Providers** shows that folder for the active workspace, with **Copy folder
+  in that dialog shows that folder for the active workspace, with **Copy folder
   path**. With no active workspace path, it points to the folder under **Your vault** in
   **Settings → Workspaces and Vault**. In chat-only mode, chats start in VIKI Agent's own folder:
   choose **All my folders** below, or set a vault.
@@ -453,9 +468,9 @@ and JSON examples. VIKI Agent uses your own Claude Code's MCP configuration and 
   `.mcp.json`.
 - **New chats:** a running chat keeps the servers it started with. After you add or change
   `.mcp.json`, start a new chat.
-- **Profile servers:** servers named `viki_…` come from an agent profile's MCP configuration in
-  **Bots → Bot settings**. VIKI Agent adds them only to that profile's chats in an Ordinary
-  workspace.
+- **Profile servers:** servers named `viki_…` are added in **Bot settings → MCP servers** on the
+  Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar) and run for that
+  Bot's sessions in any vault. The dialog marks them **Added in Bot settings**.
 - **VS Code's `.vscode/mcp.json`:** uses a different format, and is not Claude Code's project
   configuration.
 
@@ -486,30 +501,8 @@ options and server requirements.
 
 #### MCP servers for one agent profile
 
-To attach servers to one agent profile:
-
-1. Open **Bots → Bot settings** and select the profile.
-2. Expand **Import MCP JSON** under **MCP configuration**.
-3. Paste a Claude `mcpServers` object or a VS Code `servers` object.
-4. Select **Add from JSON**. Import adds checked entries to the draft without starting or
-   connecting to them.
-5. Review the fields and save the profile.
-
-Import details:
-
-- **Imports that add nothing:** an import with an unsupported entry, a duplicate name or more than
-  eight servers adds nothing. Existing entries stay in the draft.
-- **Size:** the JSON is limited to 64 KiB.
-- **Entries:** profile entries accept stdio commands and arguments or HTTP URLs, with the
-  profile's existing value limits.
-- **Live names:** start with `viki_`.
-- **Workspace:** app-profile servers require an **Ordinary** workspace.
-
-For OAuth, environment variables, headers or other configuration fields, configure the server in
-Claude Code instead. Profiles inherit those servers too.
-
-> [!IMPORTANT]
-> Keep credentials out of profile definitions.
+A Bot's own servers are added and removed in **Bot settings → MCP servers** on the Bots page. See
+[MCP servers for a Bot](bots.md#mcp-servers-for-a-bot).
 
 ### Ask a chat to change settings
 
@@ -545,18 +538,33 @@ request: **status**, **settings**, **routines** and **bots**.
 
 ## Read and organize conversations
 
-The left rail lists sessions; opening an old session resumes its conversation.
+The left rail lists sessions; opening an old session resumes its conversation. Above the list,
+**New session** and **Search sessions** come first, then a row of icons for the app's areas, such
+as **Chat**, **Kanban** and **Vault**. Hover an icon to read its name; a number on an icon counts
+what needs you there.
+
+Below the icons, and below **Live now** while it shows, comes a **Bots** section: one row for each
+Bot of the active vault, each unfolding to that Bot's chats (see [Bots](#bots) and
+[Bots in the left sidebar](bots.md#bots-in-the-left-sidebar)). The dated list under it sits under
+a **Chats** heading; select the heading to fold the list. Bots are not in the row of icons; the
+Bots page opens from **Manage Bots** under the section's **Add or manage Bots** button.
 
 ### Tabs and panes
 
 With chats open in tabs, the tabs sit in the conversation header, and the selected tab is the
 chat's title.
 
+A chat's tab shows a state mark after its title while the chat needs you, is working, has failed,
+or finished since you last opened it: the same mark as in [Live now](#live-now). The tab of a
+Bot's chat or task thread shows that Bot's icon before the title; a routine run's tab does not.
+
 Show up to four chats side by side:
 
 - **Split:** drag a tab or session onto a pane's edge to split it.
 - **Move:** drag a tab or session onto the middle of a pane to move it there.
 - **Tab menu:** the tab menu's (⋯) actions do the same.
+
+A [terminal tab](#terminal-tabs) splits and moves the same way a chat tab does.
 
 A chat tab's menu (⋯) also offers **New window**, which opens that chat in its own window. If the
 new window cannot open, a message above the chat explains why; dismiss it or retry.
@@ -589,6 +597,7 @@ On restart:
 - **Closing a tab:** removes it from the strip and leaves the chat itself alone.
 - **Closing the chat itself:** also closes its tab in this window. That includes **Close session**
   in its row menu, or any other **Close** for that chat.
+- **Closing a terminal tab:** leaves the terminal running. **End terminal** stops it.
 - **A tab whose chat this window no longer holds:** stays in its pane and opens the chat again on
   click.
 
@@ -771,8 +780,12 @@ Add a code folder, and manage the ones you have, from **Settings → Workspaces 
   an export, backup or restore destination.
 
 Each folder shows **Trusted** or **Not trusted**. Ticking a trusted folder lets each new chat from
-**New session** read and edit it too, up to 7 at a time, with no restart. A chat already open
-keeps the folders it started with.
+**New session** read and edit it too, up to 3 at a time, with no restart. A chat already open
+keeps the folders it started with. Once VIKI Agent has made that project's folder in the work home
+(`<work home>/<slug>`, made when the first worktree is created there), a new chat gets that folder
+too, so it reaches every worktree and scratch folder of the project (see
+[Worktrees a chat makes in the work home](#worktrees-a-chat-makes-in-the-work-home)). A folder made
+after a chat started reaches it at its next start.
 
 Chats started from the Code workbench, Bot conversations and routine runs don't get ticked
 folders. A chat with extra folders names them in a chip on its header. A Bot can instead work in a
@@ -948,15 +961,50 @@ command ([The viki-agent command in chats](security.md#the-viki-agent-command-in
 VIKI cleans up the worktrees it made in the `viki-agent-worktrees` folder beside VIKI Agent's data folder. A sweep runs at launch, after recovery,
 and every 6 hours.
 
-- **Removed:** a clean worktree, idle 24 hours since its last change (72 hours for one you named)
-  and with every commit on another branch, tag or remote.
-- **Archived, then removed:** one with uncommitted changes or commits nowhere else.
-- **The worktree's branch:** deleted unless it is on a remote or checked out elsewhere.
+- **Removed:** a clean worktree, idle 24 hours since its last change (72 hours for one you named),
+  whose work is **proven merged** ([below](#how-a-merge-is-proven)). Its folder, its scratch folder
+  and its local branch go. The reason reads "No changes, and its work is proven merged."
+- **Kept while its pull request is open:** a worktree whose branch has an open pull request on
+  GitHub stays, changes or not ("Its pull request is still open."), unless its work is already
+  proven merged.
+- **Archived for 30 days, its branch kept:** any other worktree: one with uncommitted changes, or
+  a clean one whose work is not proven merged ("Its commits aren't proven merged; its branch
+  stays."), pushed or not. The sweep never deletes the branch of an archived worktree.
+- **The worktree's branch:** deleted with a proven-merged worktree even when a remote has a branch
+  of that name, since the merge is on the base branch. It is never deleted while another worktree
+  has it checked out, and VIKI Agent never deletes a branch on a remote.
 - **Ignored files:** such as build output, `node_modules` and `.venv`, are not archived. They go
   with the tree.
 
+#### How a merge is proven
+
+A worktree counts as merged only when one of three checks proves it, and any doubt reads "not
+proven". The checks compare its last commit with the base branches of the code folder: its main
+checkout's branch, the remote's default branch, `main` and `master`, each local and remote-tracking
+(a worktree's own branch, local or remote, is never its own base).
+
+1. **Already in the base:** the last commit is part of a base branch's history.
+2. **Same content in the base:** merging the branch into a base branch would give exactly the
+   base's own files, as after a squash merge. This uses `git merge-tree --write-tree`, which needs
+   Git 2.38 or later; older Git reads "not proven". A conflict, a timeout or any error also reads
+   "not proven". The command may leave a few unreferenced objects in the repository's object
+   store; it changes no branch and no file.
+3. **A merged pull request:** GitHub lists a merged pull request into a base branch whose last
+   commit is the worktree's last commit. A merged pull request into another branch, or with a
+   different last commit, proves nothing.
+
+The pull request check reads GitHub through your own GitHub CLI (`gh`): one call per repository
+for each cleanup run, which lists the repository's newest 200 pull requests, and only for
+github.com repositories. A sweep waits up to 20 seconds for `gh` if another read is using it.
+Without `gh` (not installed, signed out, busy or too slow), the pull request check proves nothing
+and cannot see an open pull request. A worktree only that check could prove is then archived,
+never removed. The two Git checks still work.
+
 **Restore** an archived worktree from the **Worktrees** tab for 30 days. **Preview cleanup** there
-shows what the next sweep would do for each worktree and why, without changing anything.
+shows what the next sweep would do for each worktree and why, without changing a branch, a
+file or a worktree. It asks
+the same way and skips the GitHub call when too little time is left, so such a worktree reads "not
+proven" there.
 
 A chat whose worktree was archived says so when you send to it, and points to the **Worktrees**
 tab. **Settings › General › Clean up idle worktrees** turns this off. A worktree folder VIKI Agent
@@ -965,7 +1013,8 @@ could not delete after removing the worktree is deleted at the start of the next
 
 A copy of a code folder that a Bot chat or Bot thread still uses is kept, and the **Worktrees** tab
 labels it **In use by a Bot chat**. A copy whose chat, thread or Bot was deleted is removed when
-its work is already merged, otherwise archived with its branch kept, even with cleanup off.
+its work is proven merged, kept while its pull request is open, and otherwise archived with its
+branch kept, even with cleanup off.
 
 A worktree a chat made in the work home ([below](#worktrees-a-chat-makes-in-the-work-home)) goes
 through the same sweep, with two differences: a tree you or the chat **pinned** is kept, and its
@@ -983,7 +1032,8 @@ project list` shows them.
   in your home folder. **Settings › General › Work home** (`code.work_home`) names another
   absolute path; leave it empty for the default. A chat's change to this setting waits for your
   Apply, like any setting that is not about how the window looks.
-- **What the folder must be:** not a code folder or inside one, not inside a Git repository, and
+- **What the folder must be:** not a code folder or inside one, not inside a Git repository, not
+  VIKI Agent's data folder or the folder of Bot copies beside it, nor inside or around either, and
   with no link in its path. An existing folder must already be private to you, else VIKI Agent
   refuses to use it; a missing one is created private. If it can't be used, the command says so
   and points you to **Settings › General**.
@@ -1010,10 +1060,13 @@ project list` shows them.
   viki-agent worktree done <id> | worktree restore <id>
   ```
 
-- **Finishing:** `worktree done` removes the tree when its work is merged, otherwise archives it
+- **Finishing:** `worktree done` removes the tree when its work is proven merged
+  ([how](#how-a-merge-is-proven)), otherwise archives it
   with its branch kept (30 days, restorable from the **Worktrees** tab or `worktree restore`). It
   does not wait for the idle window and works with **Clean up idle worktrees** off. A pinned
-  tree, one a chat or task is using, and a Bot's copy are refused. `done` runs at once only for
+  tree, one a chat or task is using, a Bot's copy and one whose pull request is still open are
+  refused (`pr_open`, status 409: "Its pull request is still open. VIKI Agent removes it after the
+  PR merges."). `done` runs at once only for
   a worktree the calling chat made. For any other chat's or the window's tree it waits for your
   Apply, which shows **Finish worktree**, and the command exits with code 3.
 - **Pin:** `worktree set --pin` keeps a tree out of the cleanup sweep until `--unpin`. `set` and
@@ -1047,17 +1100,25 @@ Git can list worktrees that VIKI Agent did not make: ones you added with `git wo
 that another tool made. In the Code workbench, open the **Worktrees** tab. Below the worktrees VIKI
 Agent manages, **Worktrees made outside VIKI Agent** lists them for the selected code folder, with
 a count, and **Review** opens the list. Each row shows its folder, its branch and a verdict. Nothing
-here runs by itself: reading the list changes nothing, and every action waits for your selection.
+here runs by itself: reading the list changes no branch, file or worktree, and every action waits for your selection.
 
 - **What is listed:** every worktree Git lists for the project except its main checkout, a folder
   you registered in VIKI Agent, a worktree VIKI Agent already manages and a worktree Claude Code
   made under `.claude/worktrees`. The last kind is only counted: "n worktrees made by Claude Code
   are not listed."
 - **The verdicts:**
-  - **Clean:** no uncommitted changes and every commit is on another branch, tag or remote.
+  - **Clean:** no uncommitted changes and every commit is on another branch, tag or remote, but
+    its work is not proven merged ([how](#how-a-merge-is-proven)).
+  - **Merged as PR #n** or **Merged (git proof)**: no uncommitted changes and its work is proven
+    merged, by a merged pull request or by one of the two Git checks. A tree still at its base
+    branch's commit reads **Merged (git proof)**. The pull request number shows when GitHub's
+    answer is known, even if Git proved the merge first.
+  - **Pull request #n is open:** an extra line on a row whose branch has an open pull request.
+    Remove keeps that tree ("Kept: its pull request is still open.") unless it is proven merged.
   - **n uncommitted changes:** changed or new files; **n commits on no other branch or remote:**
     commits that exist only in this worktree.
-  - **Locked in Git** (with Git's reason, when there is one): the worktree is locked.
+  - **Locked in Git** (with Git's reason, when there is one): the worktree is locked. A locked
+    row that is proven merged adds the merge words on a line of its own.
   - **Its folder is gone.** Git still lists a folder that no longer exists.
   - **Its folder is gone and its commit is on no branch, tag or remote; kept.** Git's record is
     all that holds that commit, so it has no action.
@@ -1081,17 +1142,27 @@ here runs by itself: reading the list changes nothing, and every action waits fo
   files, and an archive never holds them. Copy anything you want to keep out of those folders
   first. The confirm repeats this when any selected worktree holds some, and the result line says
   how many "ignored files or folders went with it".
-- **Remove:** select rows, or **Select all with nothing to lose**, then **Remove** and confirm
-  once. That button picks clean worktrees and ones whose folder is gone, but not a worktree with
-  ignored files or whose ignored files could not be read: select those by hand. The window
+- **Remove:** select rows, or **Select all proven merged or gone**, then **Remove** and confirm
+  once. That button picks proven-merged worktrees and ones whose folder is gone, but not a
+  worktree with ignored files or whose ignored files could not be read: select any other row by
+  hand. The window
   sends the rows one at a time ("Removing 3 of 10…") and ends with a count of removed, archived,
-  forgotten and kept. Before a worktree goes, VIKI Agent looks at it again in full. A clean one
-  is removed, and its branch is deleted unless a remote has a branch of that name or another
-  worktree has it checked out. A worktree that is not provably safe is first saved as an archive,
+  forgotten and kept. Before a worktree goes, VIKI Agent looks at it again in full and asks the merge
+  proof again. A clean one proven merged is removed, and its local branch is deleted, even when a
+  remote has a branch of that name (a remote branch is never deleted), unless another worktree has
+  it checked out. A tree whose branch has an open pull request is kept. Any other worktree, one not
+  proven merged included, is first saved as an archive,
   **archived for 30 days; its branch stays**, and then removed: restore it from **Archived
   changes** in the **Worktrees** tab. The archive holds the committed work, the uncommitted
   changes to tracked files and the untracked files, within the archive's size limits; it never
   holds git-ignored files (see **Ignored files**).
+  The confirm counts the rows by outcome: "n proven merged: folders and local branches are
+  deleted.", "n not proven merged: archived for 30 days, branches stay.", "n with an open pull
+  request: kept.", "n gone: Git forgets them." and "n locked: kept."
+  The list reads GitHub once, before any row is probed, through your GitHub CLI (`gh`), and only
+  while at least 20 seconds of its 40-second budget remain; a Remove reads it once for its own
+  tree. Git proofs run only for a tree with no uncommitted changes; a tree with changes is asked
+  only about its pull request. If the proof or `gh` fails, a row reads as it would without them.
   A worktree that changed after the list was read, or has files open, is kept with the reason.
   Each Remove also sends the number of ignored files or folders its row showed, and a tree with
   more of them now is kept ("It changed after the list was read; refresh and try again.").
@@ -1216,23 +1287,31 @@ You can add or remove excerpts while a refresh is running; the refresh keeps you
 
 ## Terminals
 
-Select **Terminals** in the left rail to run your shell, or a coding agent, inside VIKI Agent's
-own window. It is separate from the terminal button in the Code workbench, which opens your
-system's own terminal in a window of its own, outside VIKI Agent.
+A terminal runs your shell, or a coding agent, inside VIKI Agent's own window, as a tab beside
+your chat tabs. Open one from the terminal button beside **New session**, or press
+`Alt`+`Shift`+`N`.
+It is separate from the terminal button in the Code workbench, which opens your system's own
+terminal in a window of its own, outside VIKI Agent.
 
 ### Start a terminal
 
-Select **New terminal**, then choose:
+The terminal button opens a menu. Choose a program in it and the terminal starts at once.
+`Alt`+`Shift`+`N` opens the same menu on the program you used last, so `Enter` repeats it. The
+menu offers:
 
-- **Folder:** a trusted code folder you added in **Settings → Workspaces and Vault**. With none
-  added, add one there first.
-- **Run in:** that folder itself, or one of its ready worktrees.
-- **Program:** **Shell** for your own shell alone, or one of the coding agents from VIKI Agent's
-  fixed list of 19 that it found installed on this computer. **More agents** lists the rest of
-  that list, each with a link to get it; install it, then start it here.
+- **Shell:** your own shell alone.
+- **Agents:** each coding agent from VIKI Agent's fixed list of 19 that it found installed on this
+  computer. **More agents** lists the rest of that list, each with a link to get it; install it,
+  then start it here.
+- **Run in:** last in the menu, as "Run in: folder · branch". It is the selected chat's code
+  folder, or its worktree when that is ready. Without a chat, it is the last place you used in
+  this window, else the first trusted folder by name. Select it to choose another trusted folder
+  or one of its ready worktrees. With no trusted code folder, the menu says so and offers **Open
+  Workspaces and Vault**, where you add one in **Settings → Workspaces and Vault**.
 
-Select **Start**. A terminal keeps running while VIKI Agent is open, up to 16 at once; close one
-to start another. Reloading the window keeps your terminals; quitting VIKI Agent ends them.
+A terminal keeps running while VIKI Agent is open, up to 16 at once, ended ones included. At the
+limit, the app asks you to end or close one first. Reloading the window keeps the tabs of the
+terminals that still run; quitting VIKI Agent ends them.
 
 On Windows, an agent runs in Windows PowerShell, which stays open once the agent ends. On macOS
 and Linux, an agent starts through `/bin/sh` with VIKI Agent's own environment, and your login
@@ -1246,26 +1325,49 @@ nothing. Its environment also leaves out VIKI Agent's own session variables and 
 workbench. An agent that expects its API key from one of those, such as `ANTHROPIC_API_KEY`,
 will not find it there.
 
-### The terminal list
+### Terminal tabs
 
-Each open terminal is a tab, with a status dot, its title and a close button.
+A terminal tab shows the terminal icon, its title and, after the title, a state mark: the same
+marks the rows in **Live now** use. It has no pin, and it splits, moves and reorders like a chat
+tab. Its pane has no message box. The right panel and the status bar keep following the last chat
+you chose.
 
-- **Working:** the program is doing something.
-- **Needs input:** the program is waiting on you.
-- **Finished:** the program looks done.
-- **Ended:** the shell itself has ended. Starting an agent leaves the shell open once that agent
-  ends, so a tab can read **Finished** long before it reads **Ended**.
+- **Working:** the program is doing something. The mark is a breathing dot.
+- **Needs input:** the program is waiting on you. The mark is a question mark.
+- **Ready:** the program looks done. The tab has no mark, and its row in **Live now** reads
+  **Ready**.
+- **Ended:** the shell itself has ended: a check mark, or the failed mark when it ended with an
+  error. Starting an agent leaves the shell open once that agent ends, so a tab can read **Ready**
+  long before it reads **Ended**.
 
-The dot comes from the terminal's own output: a status some coding agents report, Claude Code's
+The state comes from the terminal's own output: a status some coding agents report, Claude Code's
 and Gemini CLI's own title, or, lacking either, a guess from output arriving shortly after you
 type. See [Known issues](known-issues.md#terminals) for where that guess can mislead.
 
-A tab shows **New activity** when, off screen, its program needs input, finishes, fails or ends;
-with desktop notices on, it also sends a notice then. Closing a tab
-ends that terminal; an ended one offers **Start again**, with the same folder, worktree and
-program, or **Close**.
+Each open terminal also has a row in **Live now** with its state. A terminal waiting for input and
+a terminal that ended with an error both count in its header, as the rows that need you or failed.
+
+When, off screen, a tab's program needs input, finishes, fails or ends, a screen reader hears
+**New activity** with the tab's state, and a tab that settled as **Ready** meanwhile shows the check
+mark until you open it. With desktop notices on, the app also sends a notice then.
+
+- **Close the tab:** the × or `Alt`+`W` closes the tab and keeps the terminal running.
+- **End terminal:** in the tab's menu, or the menu of its **Live now** row, stops the terminal.
+- **A terminal that ended by itself:** its pane reads "{title} ended (exit code N)." with
+  **Start again**, which restarts it in the same tab with the same folder, worktree and program,
+  and **Close {title}**, for example **Close PowerShell**.
+- **Search:** `Ctrl`+`K` lists open terminals in a list of their own above the sessions when you
+  type part of a title, program or folder.
 
 A link in a terminal's output opens, on click, for an http or https address.
+
+While a terminal has the keyboard, these keys still reach VIKI Agent: `Ctrl` or `Cmd`+`K`,
+`Alt`+`N`, `Ctrl` or `Cmd`+`Shift`+`O`, `Alt`+`Shift`+`N`, `Ctrl` or `Cmd`+`1` to `4`,
+`Alt`+`1` to `9`, `Alt`+`W`, `Ctrl` or `Cmd`+`,` and `Alt`+`V`, `Alt`+`T`. Everything else goes
+to the terminal, `Esc`, `Ctrl`+`C` and `Ctrl`+`\` included.
+
+**Open in terminal** on a chat's menu starts a **Shell** tab in that chat's folder. A chat whose
+worktree is not ready starts in the chat's own folder.
 
 Press `Shift`+`Enter` in a terminal for a line break without sending it: it sends Alt+Enter, the
 chord many coding agents read as a soft newline rather than Enter's submit. `Ctrl`+`J` works the
@@ -1276,14 +1378,16 @@ one.
 
 ## Bots
 
-**Bots** lists your team first: Chief, Ops, Research, Writer, Engineer, Desk and Checker.
+The Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar) lists your team
+first: Chief, Ops, Research, Writer, Engineer, Desk and Checker. The sidebar's **Bots** section
+lists each Bot with its chats; selecting a Bot's row there opens its main chat as a tab.
 
 - **A Start with VIKI vault:** already has the seven Bots.
 - **Another persistent vault:** **Open conversation** on a seat makes its profile and Bot if
   missing, and opens its chat without sending anything. **Add missing Bots** under **Core team**
   makes every missing seat's profile and Bot in one step and sends nothing.
-- **Any other profile:** create it in **Bots → Bot settings**, then choose **Team → New Bot**. This
-  gives it a dedicated conversation and access to its routines.
+- **Any other profile:** create it in **Bot settings** on the Bots page, then choose **Team → New
+  Bot**. This gives it a dedicated conversation and access to its routines.
 
 **Open conversation** returns to that Bot's chat; routine runs have separate chats.
 
@@ -1292,12 +1396,10 @@ Bot's name, its seat's role, **Main Bot chat** or **Task thread** with the revis
 prepared with, and **Chats & routines**, which returns to that Bot. The right panel shows
 **Needs you** first, then **Bot activity**: **Refresh activity**, **This Bot's routines** with
 **Run now**, and the latest run with **Open latest run chat**; **Show all** opens the Bot.
-**Context & loadout** opens from the context ring in the message box. The **Bots** strip rings the Bot whose chat or
-task thread is open, and **All Bots** opens the roster on **Team**.
+**Context & loadout** opens from the context ring in the message box.
 
-Each row says what its Bot is doing. The right panel's **Bots** section lists them too, and shows
-the same status when you point at one. See [Bots](bots.md) for profile revisions, context limits,
-routine controls and removal.
+Each row says what its Bot is doing, and shows the same status when you point at one. See
+[Bots](bots.md) for profile revisions, context limits, routine controls and removal.
 
 ### Regular chat or Chief
 
@@ -1322,7 +1424,7 @@ See [Shared Bot threads](bots.md#shared-bot-threads) for its limits.
 
 ### Code copies for a Bot
 
-In **Bots → Bot settings**, **Code folder** gives a Bot one trusted code folder; the default is
+In **Bot settings** on the Bots page, **Code folder** gives a Bot one trusted code folder; the default is
 **None**. Its main chat and each task thread then work in their own copy of that folder, made
 when you send the chat's first message, and a Bot thread's Bots share one copy. Routine runs get
 none.
@@ -1658,7 +1760,7 @@ In **Approvals**, it shows both wordings and how the trial compared. From there:
 ## Messaging
 
 Open **Messaging** from the sidebar for separate Mattermost, Slack and Discord cards, with their
-official logos beside the provider names. **Open Capabilities** leads to skills, tools, connectors
+official logos beside the provider names. **Open Capabilities** leads to skills, subagents, tools
 and observed plugins; it does not install plugins.
 
 ### Save provider settings

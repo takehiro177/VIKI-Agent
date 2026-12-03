@@ -1197,9 +1197,19 @@ def test_rows_for_bot_is_scoped_to_the_bot(store: SessionStore) -> None:
 def test_rows_for_bot_keys_match_exactly(store: SessionStore) -> None:
     with store._connection(write=True) as connection:
         bot = _bot(connection)
-        _seed(connection, bot_id=bot["bot_id"], card_key="a" * 64)
+        seeded = _seed(connection, bot_id=bot["bot_id"], card_key="a" * 64)
         rows = card_runs.rows_for_bot(connection, bot["bot_id"])
-    assert set(rows[0]) == {"ref", "kind", "review_key", "fixes", "state", "started_at", "ended_at"}
+    assert set(rows[0]) == {
+        "ref",
+        "kind",
+        "review_key",
+        "fixes",
+        "state",
+        "started_at",
+        "ended_at",
+        "session_id",
+    }
+    assert rows[0]["session_id"] == seeded["session_id"]
 
 
 def test_rows_for_bot_per_bot_read_searches_the_bot_index(store: SessionStore) -> None:

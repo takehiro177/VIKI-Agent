@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -106,7 +106,11 @@ class Stack:
     """An ordinary vault, a trusted committed code folder whose post-checkout hook leaves a
     marker, two profiles and the whole app, with Worktree cleanup off."""
 
-    def __init__(self, tmp_path: Path) -> None:
+    def __init__(
+        self, tmp_path: Path, *, denied_roots: Callable[[], Sequence[Path]] | None = None
+    ) -> None:
+        """`denied_roots`, which the real entry point always passes, also makes the app build
+        Bot learning: every Bot session then gets its write fence and MCP gate."""
         # A short folder: transcript and worktree paths must stay under Windows MAX_PATH.
         short = Path(tempfile.mkdtemp(dir=tmp_path.parent, prefix="c"))
         self.data = short / "data"
@@ -174,6 +178,7 @@ class Stack:
             vault_poll_s=60,
             data=self.data_services(),
             owner=OWNER,
+            denied_roots=denied_roots,
         )
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url=BASE)
 

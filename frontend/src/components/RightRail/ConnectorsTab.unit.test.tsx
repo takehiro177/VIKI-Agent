@@ -8,7 +8,8 @@ import {
   type McpServerStatus,
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
-import { ConnectorsTab } from "./ConnectorsTab";
+import type { BotMcpOff } from "../Bots/botMcpOff";
+import { type ConnectorsBot, ConnectorsTab } from "./ConnectorsTab";
 import { type RailSubject, railSubject } from "./railSubject";
 
 afterEach(cleanup);
@@ -17,12 +18,16 @@ const CHAT: RailSubject = { kind: "chat", sessionId: "s-1" };
 const OTHER: RailSubject = { kind: "chat", sessionId: "s-2" };
 const NONE: RailSubject = { kind: "none" };
 
-function server(name: string, status: McpServerStatus = "connected"): McpServerRow {
+function server(
+  name: string,
+  status: McpServerStatus = "connected",
+  source: string | null = null,
+): McpServerRow {
   return {
     name,
     status,
     scope: null,
-    source: null,
+    source,
     server_name: null,
     server_version: null,
     egress: null,
@@ -82,6 +87,7 @@ function tab(props: {
   subject?: RailSubject;
   inventoryApi?: InventoryApi;
   refreshKey?: string;
+  bot?: ConnectorsBot;
 }) {
   return (
     <ConnectorsTab
@@ -90,9 +96,12 @@ function tab(props: {
       inventoryApi={props.inventoryApi}
       skills={<p>skills-slot</p>}
       {...(props.refreshKey === undefined ? {} : { refreshKey: props.refreshKey })}
+      {...(props.bot === undefined ? {} : { bot: props.bot })}
     />
   );
 }
+
+const NO_SWITCHES: BotMcpOff = { all: false, off: [] };
 
 async function settle(): Promise<void> {
   await act(async () => {
@@ -140,10 +149,11 @@ describe("ConnectorsTab reading", () => {
     });
     expect(screen.getByText("alpha")).toBeTruthy();
     expect(screen.getByText("Connected")).toBeTruthy();
-    expect(screen.getByText("Failed").getAttribute("data-status")).toBe("failed");
-    expect(screen.getByText("Needs authorization").getAttribute("data-status")).toBe("needs-auth");
-    expect(screen.getByText("Pending")).toBeTruthy();
-    expect(screen.getByText("Disabled")).toBeTruthy();
+    // The Composer dialog's words, with a disabled server read as Off.
+    expect(screen.getByText("Won't start").getAttribute("data-status")).toBe("failed");
+    expect(screen.getByText("Needs sign-in").getAttribute("data-status")).toBe("needs-auth");
+    expect(screen.getByText("Starting…")).toBeTruthy();
+    expect(screen.getByText("Off")).toBeTruthy();
     expect(screen.getByText("5")).toBeTruthy();
     expect(screen.queryByText("Reading MCP servers…")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -382,5 +392,130 @@ describe("ConnectorsTab refreshKey", () => {
     expect(get).toHaveBeenCalledTimes(2);
     expect(calls[0]?.signal?.aborted).toBe(true);
     expect(calls[1]?.signal?.aborted).toBe(false);
+  });
+});
+
+describe("ConnectorsTab for a Bot's chat", () => {
+  const rowOf = (name: string) => screen.getByText(name).closest("li") as HTMLElement;
+  const statusOf = (name: string) => rowOf(name).querySelector(".rail-mcp-status") as HTMLElement;
+  const botWith = (off: BotMcpOff, onOpenSettings?: () => void): ConnectorsBot => ({
+    off,
+    ...(onOpenSettings ? { onOpenSettings } : {}),
+  });
+
+  test("a Bot chat whose switch turns a connected server off shows Off", async () => {
+    const { api } = answering(inventory([server("alpha"), server("beta")]));
+    render(tab({ inventoryApi: api, bot: botWith({ all: false, off: ["alpha"] }) }));
+    await settle();
+    expect(statusOf("alpha").textContent).toBe("Off");
+    expect(statusOf("alpha").getAttribute("data-status")).toBe("off");
+    expect(statusOf("beta").textContent).toBe("Connected");
+  });
+
+  test("with the whole group off every Claude Code server reads Off and an own server stays connected after them", async () => {
+    const { api } = answering(
+      inventory([server("viki_notes", "connected", "dynamic"), server("alpha"), server("beta")]),
+    );
+    const { container } = render(tab({ inventoryApi: api, bot: botWith({ all: true, off: [] }) }));
+    await settle();
+    expect(statusOf("alpha").textContent).toBe("Off");
+    expect(statusOf("beta").textContent).toBe("Off");
+    expect(statusOf("viki_notes").textContent).toBe("Connected");
+    const names = [...container.querySelectorAll(".rail-mcp-name")].map((node) => node.textContent);
+    expect(names).toEqual(["alpha", "beta", "viki_notes"]);
+  });
+
+  test("a disabled server reads Off in this vault in a Bot chat and Off in a plain chat", async () => {
+    const { api } = answering(inventory([server("eps", "disabled")]));
+    const view = render(tab({ inventoryApi: api, bot: botWith(NO_SWITCHES) }));
+    await settle();
+    expect(statusOf("eps").textContent).toBe("Off in this vault");
+    view.unmount();
+    render(tab({ inventoryApi: api }));
+    await settle();
+    expect(statusOf("eps").textContent).toBe("Off");
+  });
+
+  test("a name the Bot switched off that the live chat does not list shows Off and is counted", async () => {
+    const { api } = answering(inventory([server("alpha")]));
+    render(tab({ inventoryApi: api, bot: botWith({ all: false, off: ["gone"] }) }));
+    await settle();
+    expect(statusOf("gone").textContent).toBe("Off");
+    expect(statusOf("alpha").textContent).toBe("Connected");
+    expect(screen.getByText("2")).toBeTruthy();
+  });
+
+  test("a stored name that is the Bot's own live server draws one row, the own server's", async () => {
+    // The server's gate never refuses a Bot's own server, whatever the stored switches name
+    // (`mcp_gate_reason` in src/viki_agent/messaging/bot_fence.py).
+    const { api } = answering(
+      inventory([server("viki_notes", "connected", "dynamic"), server("alpha")]),
+    );
+    const { container } = render(
+      tab({ inventoryApi: api, bot: botWith({ all: false, off: ["viki_notes"] }) }),
+    );
+    await settle();
+    const names = [...container.querySelectorAll(".rail-mcp-name")].map((node) => node.textContent);
+    expect(names).toEqual(["alpha", "viki_notes"]);
+    expect(statusOf("viki_notes").textContent).toBe("Connected");
+    expect(screen.getByText("2")).toBeTruthy();
+  });
+
+  test("the settings link is not drawn before the tab has been selected", () => {
+    const { api, get } = pendingApi();
+    render(tab({ active: false, inventoryApi: api, bot: botWith(NO_SWITCHES, vi.fn()) }));
+    expect(get).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Change in Bot settings" })).toBeNull();
+  });
+
+  test("the settings link is not drawn for a plain chat or for a Bot chat without a handler", async () => {
+    const { api } = answering(inventory([server("alpha")]));
+    const view = render(tab({ inventoryApi: api }));
+    await settle();
+    expect(screen.queryByRole("button", { name: "Change in Bot settings" })).toBeNull();
+    view.unmount();
+    render(tab({ inventoryApi: api, bot: botWith(NO_SWITCHES) }));
+    await settle();
+    expect(screen.queryByRole("button", { name: "Change in Bot settings" })).toBeNull();
+  });
+
+  test("the settings link shows while loading, when ready, when not started and when failed, and a click calls the handler once", async () => {
+    const link = () => screen.queryByRole("button", { name: "Change in Bot settings" });
+    const onOpenSettings = vi.fn();
+    const bot = botWith(NO_SWITCHES, onOpenSettings);
+
+    const pending = pendingApi();
+    const loading = render(tab({ inventoryApi: pending.api, bot }));
+    expect(screen.getByText("Reading MCP servers…")).toBeTruthy();
+    expect(link()).not.toBeNull();
+    loading.unmount();
+
+    const ready = render(tab({ inventoryApi: answering(inventory([server("alpha")])).api, bot }));
+    await settle();
+    expect(link()).not.toBeNull();
+    ready.unmount();
+
+    const notStarted = render(
+      tab({ inventoryApi: answering(new InventoryApiError(409, "not_running")).api, bot }),
+    );
+    await settle();
+    expect(link()).not.toBeNull();
+    notStarted.unmount();
+
+    render(tab({ inventoryApi: answering(new InventoryApiError(500, "unavailable")).api, bot }));
+    await settle();
+    expect(screen.getByText("Could not read this chat's MCP servers.")).toBeTruthy();
+    fireEvent.click(link() as HTMLElement);
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+
+  test("a new bot.off redraws the words from the same rows with no new read", async () => {
+    const { api, get } = answering(inventory([server("alpha")]));
+    const view = render(tab({ inventoryApi: api, bot: botWith(NO_SWITCHES) }));
+    await settle();
+    expect(statusOf("alpha").textContent).toBe("Connected");
+    view.rerender(tab({ inventoryApi: api, bot: botWith({ all: false, off: ["alpha"] }) }));
+    expect(statusOf("alpha").textContent).toBe("Off");
+    expect(get).toHaveBeenCalledTimes(1);
   });
 });

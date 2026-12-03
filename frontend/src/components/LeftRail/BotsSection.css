@@ -1,0 +1,322 @@
+/* The Bots section of the left rail. Classes are `rail-bot*` only: the dated list selects `.sess`
+   and `.lbl`, and nothing in this section may carry either. The heading's own rules (`.rail-fold*`)
+   live in LeftRail.css because the "Chats" heading shares them. Hover, selected and focus read like
+   the dated list's rows so a Bot's chat and a dated row look like one family. The section's 8px
+   side inset puts a Bot row's 12px chevron on the heading's chevron (8px margin + 4px padding) and
+   on the dated list's label line. */
+.rail-bots {
+  padding-inline: 8px;
+}
+
+/* The heading row sits in the section, which already carries the inset. */
+.rail-bots > .rail-fold-head {
+  margin-inline: 0;
+}
+
+.rail-bots-add {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--t3);
+  cursor: pointer;
+}
+
+.rail-bots-add:hover,
+.rail-bots-add[aria-expanded="true"] {
+  color: var(--t1);
+}
+
+.rail-bot-list,
+.rail-bot-chats {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rail-bots-note {
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--t3);
+}
+
+.rail-bots-note p {
+  margin: 0;
+}
+
+.rail-bots-link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--t1);
+  cursor: pointer;
+}
+
+.rail-bots-link:hover {
+  color: var(--t0);
+  text-decoration: underline;
+}
+
+.rail-bots-link:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* One line per Bot: the chevron folds, the rest of the row opens the Bot. */
+.rail-bot-row {
+  display: flex;
+  align-items: stretch;
+  min-height: 28px;
+  margin-top: 1px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.rail-bot-row:hover {
+  background: var(--fill-pill);
+}
+
+.rail-bot-chevron {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--t3);
+  cursor: pointer;
+}
+
+.rail-bot-chevron:hover {
+  color: var(--t1);
+}
+
+.rail-bot-chevron[aria-expanded="true"] .ico {
+  transform: rotate(90deg);
+}
+
+.rail-bot-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 8px 4px 2px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rail-bot-open .bot-face {
+  flex: none;
+}
+
+.rail-bot-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--t0);
+}
+
+.rail-bot-meta {
+  flex: none;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--t3);
+}
+
+.rail-bot-chat {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 8px 3px 30px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rail-bot-chat:hover:not([aria-current="true"]) {
+  background: var(--fill-pill);
+}
+
+.rail-bot-chat[aria-current="true"] {
+  background: var(--g3);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.rail-bot-chat[aria-current="true"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--or);
+}
+
+/* Dimmed the way the rail dims a navigation button it cannot use. The children dim, not the
+   button, so a focused blocked row keeps its focus ring at full strength. */
+.rail-bot-chat[data-blocked] > * {
+  opacity: 0.5;
+}
+
+.rail-bot-glyph {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  color: var(--t3);
+}
+
+.rail-bot-chat-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--t1);
+}
+
+.rail-bot-chat-aside {
+  flex: none;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--t3);
+}
+
+.rail-bot-older {
+  display: block;
+  width: 100%;
+  padding: 3px 8px 3px 52px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  color: var(--t3);
+  cursor: pointer;
+}
+
+.rail-bot-older:hover {
+  background: var(--fill-pill);
+}
+
+.rail-bots-add:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+.rail-bot-chevron:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: -2px;
+}
+
+.rail-bot-open:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: -2px;
+}
+
+.rail-bot-chat:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: -2px;
+}
+
+.rail-bot-older:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: -2px;
+}
+
+/* The floating wrapper stays in viewport coordinates while the panel scales with the font. */
+[data-radix-popper-content-wrapper]:has(> .rail-bots-menu) {
+  zoom: calc(1 / var(--font-scale, 1));
+}
+
+.rail-bots-menu {
+  zoom: var(--font-scale, 1);
+  min-width: 160px;
+  padding: 4px 0;
+  box-sizing: border-box;
+  z-index: 100;
+}
+
+.rail-bots-menu .mi[data-highlighted] {
+  background: var(--fill-hi);
+  box-shadow: inset 2px 0 0 var(--or);
+  color: var(--t0);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rail-bot-chevron .ico {
+    transition: transform 0.12s ease;
+  }
+}
+
+html[data-motion="reduce"] .rail-bot-chevron .ico {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .rail-bots-add:focus-visible {
+    outline: 2px solid Highlight;
+  }
+
+  .rail-bot-chevron:focus-visible {
+    outline: 2px solid Highlight;
+  }
+
+  .rail-bot-open:focus-visible {
+    outline: 2px solid Highlight;
+  }
+
+  .rail-bot-chat:focus-visible {
+    outline: 2px solid Highlight;
+  }
+
+  .rail-bot-older:focus-visible {
+    outline: 2px solid Highlight;
+  }
+
+  .rail-bots-link:focus-visible {
+    outline: 2px solid Highlight;
+  }
+
+  /* Not while focused: the focus ring above is the stronger signal and must not be overruled. */
+  .rail-bot-chat[aria-current="true"]:not(:focus-visible) {
+    outline: 1px solid Highlight;
+  }
+
+  .rail-bots-menu .mi[data-highlighted] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

@@ -53,6 +53,38 @@ test("observeSessions passes a well-formed listing through, partial count includ
   ).toEqual(botRows);
 });
 
+test("observeSessions keeps the owner fields when present, null or absent", () => {
+  const owned = [
+    sessionRow({ session_id: "a", bot: true, bot_id: "b1", bot_role: "main" }),
+    sessionRow({ session_id: "b", bot: true, bot_id: "b1", bot_role: "chat" }),
+    sessionRow({ session_id: "c", bot: true, bot_id: "b2", bot_role: "run" }),
+    sessionRow({ session_id: "d", bot: false, bot_id: null, bot_role: null }),
+    sessionRow({ session_id: "e" }), // an older server sends neither field
+  ];
+  const observed = observeSessions({ sessions: owned, state: "ready", reason: "", omitted: 0 });
+  expect(observed.status).toBe("ready");
+  expect(observed.sessions).toEqual(owned);
+  expect(observed.sessions[4]).not.toHaveProperty("bot_id");
+});
+
+test("observeSessions rejects a non-string bot_id and an unknown bot_role", () => {
+  const good = { sessions: rows, state: "ready", reason: "", omitted: 0 };
+  for (const extra of [
+    { bot_id: 7 },
+    { bot_id: false },
+    { bot_id: {} },
+    { bot_role: "owner" },
+    { bot_role: "" },
+    { bot_role: 1 },
+    { bot_role: "Main" },
+  ]) {
+    const observed = observeSessions({ ...good, sessions: [{ ...rows[0], ...extra }] });
+    expect(observed.status).toBe("error");
+    expect(observed.reason).toBe("malformed");
+    expect(observed.sessions).toEqual([]);
+  }
+});
+
 test("observeSessions rejects malformed bodies", () => {
   const good = { sessions: rows, state: "ready", reason: "", omitted: 0 };
   for (const body of [

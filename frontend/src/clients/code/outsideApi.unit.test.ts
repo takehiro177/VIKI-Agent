@@ -135,6 +135,91 @@ test("list refuses a malformed ignored count or ignored names", async () => {
     ).toBe("unavailable");
 });
 
+test("list reads the merge proof fields; absent ones are null, null and false", async () => {
+  const fetchImpl = reply({
+    rows: [
+      row({ verdict: "merged", merge: "pr", pr_number: 42, pr_open: false }),
+      row({ verdict: "merged", merge: "git", pr_number: null, pr_open: false }),
+      row({ verdict: "clean", merge: null, pr_number: 7, pr_open: true }),
+      row({ verdict: "locked", merge: "pr", pr_number: 9 }),
+      row(),
+    ],
+    claude_count: 0,
+    base: [],
+  });
+  const { rows } = await createOutsideApi("t", fetchImpl).list(W);
+  expect(rows[0]).toMatchObject({ verdict: "merged", merge: "pr", prNumber: 42, prOpen: false });
+  expect(rows[0]?.remove).toBe(true);
+  expect(rows[1]).toMatchObject({ verdict: "merged", merge: "git", prNumber: null });
+  expect(rows[2]).toMatchObject({ merge: null, prNumber: 7, prOpen: true });
+  expect(rows[3]).toMatchObject({ verdict: "locked", merge: "pr", prNumber: 9, prOpen: false });
+  expect(rows[4]).toMatchObject({ merge: null, prNumber: null, prOpen: false });
+});
+
+test("list reads an unknown merge kind as null and keeps the row", async () => {
+  const fetchImpl = reply({
+    rows: [row({ merge: "svn", pr_number: 3 })],
+    claude_count: 0,
+    base: [],
+  });
+  const { rows } = await createOutsideApi("t", fetchImpl).list(W);
+  expect(rows[0]).toMatchObject({ merge: null, prNumber: 3, verdict: "clean", remove: true });
+});
+
+test("list reads a pr_number that is not a positive integer as null", async () => {
+  for (const bad of [0, -4, 1.5, "7", [], {}, Number.MAX_SAFE_INTEGER + 2]) {
+    const fetchImpl = reply({ rows: [row({ pr_number: bad })], claude_count: 0, base: [] });
+    const { rows } = await createOutsideApi("t", fetchImpl).list(W);
+    expect(rows[0]?.prNumber).toBeNull();
+  }
+});
+
+test("list refuses a merge or pr_open of the wrong type", async () => {
+  for (const over of [
+    { merge: 1 },
+    { merge: [] },
+    { merge: true },
+    { pr_open: "yes" },
+    { pr_open: null },
+  ])
+    expect(
+      await code(
+        createOutsideApi("t", reply({ rows: [row(over)], claude_count: 0, base: [] })).list(W),
+      ),
+    ).toBe("unavailable");
+});
+
+test("list reads a new verdict as unknown with no actions, even beside a merge proof", async () => {
+  const fetchImpl = reply({
+    rows: [row({ verdict: "merged_later", merge: "pr", pr_number: 5, pr_open: true })],
+    claude_count: 0,
+    base: [],
+  });
+  const { rows } = await createOutsideApi("t", fetchImpl).list(W);
+  expect(rows[0]).toMatchObject({
+    verdict: "unknown",
+    remove: false,
+    adopt: false,
+    forget: false,
+    unlockNeeded: false,
+    merge: "pr",
+    prNumber: 5,
+  });
+});
+
+test("remove reads the pr_open reason", async () => {
+  const api = createOutsideApi("t", reply({ outcome: "kept", reason: "pr_open" }));
+  expect(
+    await api.remove(W, {
+      ...admission,
+      path: "p",
+      head: OID,
+      unlock: false,
+      ignoredCount: null,
+    }),
+  ).toEqual({ outcome: "kept", reason: "pr_open", ignoredCount: null });
+});
+
 test("list rejects a bad workspace id", async () => {
   expect(await code(createOutsideApi("t", reply({})).list("nope"))).toBe("invalid_workspace");
 });

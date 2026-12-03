@@ -45,6 +45,15 @@ export async function navigateSidebar(page: Page, view: string) {
     return;
   }
   const navigation = await sidebarNavigation(page);
+  if (view === "Bots") {
+    // No icon opens the Bots page any more: it sits in the Bots section's "+" menu, and the
+    // section's own fold button starts with "Bots" too, so the name match below must not run.
+    // The menu is portalled to the body, or into the drawer when the rail is one; the page
+    // finds it either way.
+    await navigation.getByRole("button", { name: "Add or manage Bots", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Manage Bots", exact: true }).click();
+    return;
+  }
   await navigation.getByRole("button", { name: new RegExp(`^${view}(?:[\\s,]|$)`) }).click();
 }
 

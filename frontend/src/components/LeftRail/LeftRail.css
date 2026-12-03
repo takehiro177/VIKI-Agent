@@ -24,7 +24,19 @@
   flex: none;
   display: grid;
   gap: 3px;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
+}
+
+/* The destinations, one row of icons under Search. Eight 28px tracks fit the rail's 247px inner
+   width and a ninth does not, and eight still fit when the rail's own scrollbar takes up to 17px
+   of it. Further icons wrap; a narrower rail wraps sooner. */
+.rail-icons {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(28px, 1fr));
+  justify-items: center;
+  row-gap: 6px;
+  margin-top: 10px;
 }
 
 .rail-nav-button {
@@ -72,12 +84,55 @@
   border-color: transparent;
 }
 
-.rail-new + .rail-nav-button {
-  margin-top: 8px;
+/* New session and the New menu share one grid item: the button takes what the trigger leaves. */
+.rail-new-split {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
-.rail-count {
-  margin-left: auto;
+.rail-new-split > .rail-new {
+  flex: 1;
+  min-width: 0;
+}
+
+.rail-new-split > :not(.rail-new) {
+  flex: none;
+}
+
+/* An icon draws no label: its name is the tooltip and the accessible name. */
+.rail-nav-button.rail-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 6px;
+}
+
+/* The accent sits under the selected icon, where a text row carried it at its left. */
+.rail-nav-button.rail-icon[aria-current="page"] {
+  box-shadow: inset 0 -2px var(--or);
+}
+
+/* What needs the owner there, on the icon's corner: it takes no room in the row. */
+.rail-icon > .rail-count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--or);
+  color: var(--on-or);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 13px;
+  text-align: center;
 }
 
 .rail-nav-button[aria-disabled="true"],
@@ -191,6 +246,35 @@ button.rail-workspace {
   line-height: 16px;
 }
 
+/* Live now and the dated list share what the navigation and the footer leave. */
+.rail-lists {
+  flex: 1;
+  /* Navigation and the workspace footer must not collapse the two lists. */
+  min-height: 80px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Live now keeps its place while the list scrolls. It takes what its rows need, up to half of
+   the two lists' box, and past that it scrolls inside itself, so the list below keeps rows. */
+.rail-live {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 50%;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.rail-live:empty {
+  display: none;
+}
+
+/* Live now starts a clear step under the icons; the dated list brings its own label margin. */
+.rail-icons + .rail-lists > .rail-live {
+  margin-top: 12px;
+}
+
 .rail-sessions {
   flex: 1;
   /* Navigation and the workspace footer must not collapse the session scroll area. */
@@ -199,6 +283,82 @@ button.rail-workspace {
   min-width: 0;
   padding-inline: 4px;
   margin-inline: -4px;
+}
+
+/* Beside Live now the floor belongs to the two lists' box, and the list takes the rest of it. */
+.rail-lists > .rail-sessions {
+  min-height: 0;
+}
+
+/* A fold heading: the "Chats" row under the Bots section, and the Bots section's own heading. It
+   is a plain text button, never a `.lbl`, which belongs to the day labels; its label copies that
+   look instead. It takes the row's width less whatever sits beside it, so a button next to it in
+   the same row keeps its place. The 8px side margin puts the 12px chevron on the dated list's
+   label line (12px) and on the Bot rows' chevrons, whose section is inset by the same 8px. */
+.rail-fold-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 12px 8px 4px;
+}
+
+.rail-fold {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--t3);
+  cursor: pointer;
+}
+
+.rail-fold:hover {
+  color: var(--t1);
+}
+
+.rail-fold .ico {
+  flex: none;
+}
+
+.rail-fold[aria-expanded="true"] .ico {
+  transform: rotate(90deg);
+}
+
+.rail-fold-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: inherit;
+}
+
+.rail-fold-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: uppercase;
+  color: inherit;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rail-fold .ico {
+    transition: transform 0.12s ease;
+  }
+}
+
+html[data-motion="reduce"] .rail-fold .ico {
+  transition: none;
+}
+
+.rail-fold:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
 }
 
 /* SessionList: groups, rows and the collapsed Other toggle. */
@@ -213,6 +373,18 @@ button.rail-workspace {
   font-size: 12px;
   line-height: 18px;
   color: var(--t3);
+}
+
+/* The two status lines App adds under the lists (the chat action note, "Starting Shell in ..."):
+   the same small muted text and side inset as .sess-note, wrapping at spaces. */
+.rail-status-note {
+  margin: 6px 12px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--t3);
+  overflow-wrap: normal;
+  word-break: normal;
+  text-wrap: balance;
 }
 
 .sess-group .lbl {
@@ -332,6 +504,10 @@ button.rail-workspace {
   .sess:focus-visible,
   .sess-other:focus-visible {
     outline-color: Highlight;
+  }
+
+  .rail-fold:focus-visible {
+    outline: 2px solid Highlight;
   }
 
   .left-rail {

@@ -73,7 +73,7 @@ from viki_agent.app.diagnostics_api import diagnostics_routes
 from viki_agent.app.exports import ExportService
 from viki_agent.app.imports import ImportService
 from viki_agent.app.provider_login import provider_login_routes
-from viki_agent.app.settings import SettingsError, SettingsService
+from viki_agent.app.settings import McpOff, SettingsError, SettingsService
 from viki_agent.app.settings_api import settings_routes
 from viki_agent.app.workspace_api import workspace_routes
 from viki_agent.automation.folder_changes import notes_changed
@@ -104,7 +104,7 @@ from viki_agent.code.preview_windows import PreviewWindows
 from viki_agent.code.previews import PreviewService
 from viki_agent.code.previews_api import preview_routes
 from viki_agent.code.projects import ProjectService
-from viki_agent.code.pulls import PullReader
+from viki_agent.code.pulls import PullIndex, PullReader
 from viki_agent.code.pulls_api import pull_routes
 from viki_agent.code.roots_api import root_routes
 from viki_agent.code.session_roots import RootError, SessionRoots
@@ -1201,7 +1201,11 @@ def create_app(
                     "connections_unavailable": "Check model connections in Providers.",
                     "connection_invalid": "Choose a valid model connection in Providers.",
                     "connection_bot_only": "Start this profile from its Bot.",
-                }.get(error.code, "Open the profile in Agents and continue from there.")
+                }.get(
+                    error.code,
+                    "Open the Bot's Bot settings, or Agents › Profiles for a profile chat, and "
+                    "continue from there.",
+                )
                 raise StartError(
                     "bad_request",
                     f"Profile launch refused ({error.code}). {way_on}",
@@ -1218,13 +1222,15 @@ def create_app(
                         "bad_request",
                         f"Profile launch refused ({error.code}). Claude Code did not confirm "
                         "this profile's settings when it started, so nothing was sent. Edit "
-                        "the profile in Agents, then start again.",
+                        "the Bot in its Bot settings, or the profile in Agents › Profiles, "
+                        "then start again.",
                     ) from None
                 if error.code == "capability_changed":
                     raise StartError(
                         "bad_request",
-                        "Profile launch refused (capability_changed). Open the profile in "
-                        "Agents and continue from there.",
+                        "Profile launch refused (capability_changed). Open the Bot's Bot "
+                        "settings, or Agents › Profiles for a profile chat, and continue from "
+                        "there.",
                     ) from None
                 raise StartError("internal", "The profile launch could not be recorded.") from None
             except ProtectionError:
@@ -1567,7 +1573,17 @@ def create_app(
                         "Send again. If it fails again, restart VIKI Agent; if it still fails, "
                         "check that the data folder's mcp folder is private to you."
                     ),
-                }.get(error.code, "Open the profile in Agents and continue from there.")
+                    # The pinned revision cannot bring back a server the user has since
+                    # removed or edited (ProfileLaunchService._require_unrevoked).
+                    "mcp_revoked": (
+                        "This chat started with an MCP server that was since removed or "
+                        "changed. Start a new chat."
+                    ),
+                }.get(
+                    error.code,
+                    "Open the Bot's Bot settings, or Agents › Profiles for a profile chat, and "
+                    "continue from there.",
+                )
                 raise StartError(
                     "bad_request",
                     f"Profile launch refused ({error.code}). {way_on}",
@@ -1674,12 +1690,18 @@ def create_app(
             return _unauthorized()
         listing = await asyncio.to_thread(catalog.list_sessions)
         if bots is not None:
-            bot_sessions = await storage_call(bots.chat_session_ids)
+            owners = await storage_call(bots.session_owners)
             listing = dataclasses.replace(
                 listing,
                 sessions=[
-                    dataclasses.replace(row, bot=row.session_id in bot_sessions)
+                    dataclasses.replace(
+                        row,
+                        bot=owner is not None,
+                        bot_id=owner[0] if owner else None,
+                        bot_role=owner[1] if owner else None,
+                    )
                     for row in listing.sessions
+                    for owner in [owners.get(row.session_id)]
                 ],
             )
         return Response(
@@ -2879,14 +2901,26 @@ def create_app(
         the automatic runs the two `bots.auto_*` settings turn on."""
         nonlocal auto_learning
 
+        # Without a settings store the owner cannot have switched anything off; without profile
+        # launches no session has app servers of its own.
+        mcp_off: Callable[[str], McpOff] = (
+            settings.bot_mcp_off
+            if settings is not None
+            else lambda _bot_id: McpOff(all=False, names=frozenset())
+        )
+        launches = profile_launch
+        own: Callable[[str], frozenset[str]] = (
+            launches.app_server_names if launches is not None else lambda _sid: frozenset()
+        )
+
         async def resolve_fence(session_id: str) -> WriteFence | None:
             try:
-                return await asyncio.to_thread(learning.fence, session_id)
+                return await asyncio.to_thread(learning.fence, session_id, mcp_off=mcp_off, own=own)
             except LearningError:
                 raise StartError(
                     "bad_request", "This Bot's vault is unavailable. Open it and start again."
                 ) from None
-            except StateError, OSError:
+            except StateError, OSError, ProtectionError:
                 raise StartError("internal", "Bot memory settings are unavailable.") from None
 
         manager.bind_bot_fence(resolve_fence)
@@ -2989,12 +3023,22 @@ def create_app(
                 code_files, code_git, authorized=authorized, origins=origins, workers=vault_workers
             )
         )
+        # The one ProjectService: a vault chat's spawn asks it for each ticked project's work-home
+        # folder, and the worktree and outside services below place and adopt through it. It
+        # fences the data folder and the Bot copy area out of the folders it shares.
+        project_service = ProjectService(
+            manager.app_state.store,
+            workspaces,
+            configured=lambda: settings.work_home() if settings is not None else None,
+            fenced=(config.data_dir, worktree_area(config.data_dir)),
+        )
         session_roots = SessionRoots(
             manager.app_state.store,
             workspaces,
             exists=catalog.exists,
             actor=manager.get,
             ticked=settings.workspace_ids if settings is not None else tuple,
+            shared_folder=project_service.shared_folder,
         )
         manager.bind_roots(
             session_roots.resolve, context=session_roots.context, folders=session_roots.folders
@@ -3039,11 +3083,10 @@ def create_app(
             preview_routes(previews, authorized=authorized, origins=origins, workers=vault_workers)
         )
         if coordinator is not None and resolve_root is not None:
-            project_service = ProjectService(
-                manager.app_state.store,
-                workspaces,
-                configured=lambda: settings.work_home() if settings is not None else None,
-            )
+            issue_reader = IssueReader(manager.app_state.store, code_git)
+            # One pull request index over the issue reader's `gh` (one run limit for all reads):
+            # each sweep, done, list or outside removal makes its own run from it.
+            pull_index = PullIndex(issue_reader.gh, code_git)
             worktree_service = WorktreeService(
                 manager.app_state.store,
                 workspaces,
@@ -3061,6 +3104,7 @@ def create_app(
                     or manager.code_copy_in_use(worktree_id)
                     or terminals.in_worktree(worktree_id)
                 ),
+                pr_index=pull_index.run,
                 enabled=lambda: (
                     settings is not None and settings.flag("workbench.worktree_cleanup") is True
                 ),
@@ -3075,6 +3119,7 @@ def create_app(
                 workspaces,
                 code_git,
                 admit_adopt=admitting(project_service.admit_adopt),
+                pr_index=pull_index.run,
             )
             # The Bot-copy spawn hook: makes a granted Bot chat's copy on its first send and
             # rechecks a bound copy before every spawn, with this one worktree service.
@@ -3114,7 +3159,6 @@ def create_app(
                 )
             )
             review = CodeReview(manager.app_state.store, code_git)
-            issue_reader = IssueReader(manager.app_state.store, code_git)
             # Trust first, as the review route (`checkout`), before any Git call or `gh` run.
             routes.extend(issue_routes(issue_reader, authorized=authorized, origins=origins))
             # The issue reader's `gh`, so issue and pull request reads share one run limit.

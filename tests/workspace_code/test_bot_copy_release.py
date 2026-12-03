@@ -1,12 +1,12 @@
 """`WorktreeService.release_copies`: a Bot copy released by deleting its owner (the Bot, its Bot
 thread, its chat's label, a command reset or the code folder's registration) is removed when
-merged, else archived with its branch kept, at recovery and at the start of every sweep, cleanup
-on or off. Anything locked, kept, live, changed since its inspection, holding a nested
-repository or under changed Git settings stays pending, logged by code only; the release
-finishes once the row is `removed`, its binding kept as `former` (AC-5, AC-6). Real services on
-one store, with the one CodeGit the server builds and the folder's baseline (`_rig`), real Git in
-synthetic folders; E13's server wiring is absent, so each test calls `release_copies` where the
-server would."""
+merged, else archived with its branch kept, at the start of every sweep, cleanup on or off
+(launch recovery releases none: it never waits on `gh`). Anything locked, kept, live, changed
+since its inspection, holding a nested repository or under changed Git settings stays pending,
+logged by code only; the release finishes once the row is `removed`, its binding kept as `former`
+(AC-5, AC-6). Real services on one store, with the one CodeGit the server builds and the folder's
+baseline (`_rig`), real Git in synthetic folders; E13's server wiring is absent, so each test calls
+`release_copies` where the server would."""
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from tests.workspace_code.test_code_git_nested import _nested, _plant
 from tests.workspace_code.test_worktree_sweep import (
     HANG_GUARD_S,
     PAST,
+    Prs,
     Rig,
     _age,
     _archive,
@@ -35,6 +36,7 @@ from tests.workspace_code.test_worktree_sweep import (
     _verdicts,
     baseline,
     change_settings,
+    push_commit,
 )
 from tests.workspace_code.test_worktree_sweep import _rig as _sweep_rig
 from tests.workspace_code.test_worktrees import (
@@ -45,6 +47,7 @@ from viki_agent.app.data_api import ResetService
 from viki_agent.automation.routines import RoutineService
 from viki_agent.code import worktrees
 from viki_agent.code.code_git import CodeGit
+from viki_agent.code.merge_proof import PrAnswer
 from viki_agent.code.worktree_rules import Facts
 from viki_agent.code.worktrees import Worktree, WorktreeError
 from viki_agent.conversations.session_metadata import SessionMetadataService
@@ -384,6 +387,51 @@ async def test_a_live_released_copy_stays_pending_and_goes_on_a_later_round(
 
 
 @needs_git
+async def test_a_released_copy_with_an_open_pr_stays_pending_until_its_pr_merges(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """AC-9: an open pull request keeps a released copy pending each round (its reason logged
+    as a code); once the PR merged with the same head, the next round removes the copy and its
+    pushed branch, and the release finishes. One index run per round."""
+    prs = Prs({COPY_BRANCH: PrAnswer(open=8)})
+    rig = _rig(tmp_path, pr_index=prs)
+    worktree = await _released(rig)
+    push_commit(rig, worktree)
+    caplog.set_level(logging.WARNING)
+
+    assert _verdicts(await rig.service.release_copies()) == {
+        worktree.worktree_id: ("keep", "pr_open")
+    }
+    _assert_pending(rig, worktree)
+    assert "worktree: release kept a copy (pr_open)" in caplog.text
+    _assert_code_only(caplog, worktree, tmp_path)
+
+    prs.answers[COPY_BRANCH] = PrAnswer(merged=8)
+    assert _verdicts(await rig.service.release_copies()) == {
+        worktree.worktree_id: ("remove", "merged")
+    }
+    assert worktree.branch not in _branches(rig)
+    assert _binding_state(rig, worktree) == "former"
+    assert prs.runs == 2
+
+
+@needs_git
+async def test_a_released_copy_pushed_but_not_merged_is_archived_with_its_branch(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    worktree = await _released(rig)
+    head = push_commit(rig, worktree)
+
+    decisions = await rig.service.release_copies()
+
+    assert _verdicts(decisions) == {worktree.worktree_id: ("archive", "not_merged")}
+    assert _git(rig.repo, "rev-parse", f"refs/heads/{worktree.branch}").strip() == head
+    assert _archive(rig, worktree.worktree_id) != ""
+    assert _binding_state(rig, worktree) == "former"
+
+
+@needs_git
 @pytest.mark.parametrize("hold", ["locked", "kept", "branch_changed"])
 async def test_a_locked_kept_or_switched_copy_stays_pending_until_it_can_go(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, hold: str
@@ -478,7 +526,7 @@ async def test_changed_git_settings_keep_the_copy_pending_until_confirmed(
 
 
 @needs_git
-async def test_a_cancelled_release_puts_the_row_back_and_recovery_releases_it(
+async def test_a_cancelled_release_puts_the_row_back_and_the_next_round_releases_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rig = _rig(tmp_path)
@@ -502,6 +550,8 @@ async def test_a_cancelled_release_puts_the_row_back_and_recovery_releases_it(
     _assert_pending(rig, worktree)
 
     await rig.service.recover()
+    _assert_pending(rig, worktree)  # launch recovery releases nothing
+    await rig.service.release_copies()
 
     assert rig.state(worktree.worktree_id) == "removed" and not Path(worktree.path).exists()
     assert _binding_state(rig, worktree) == "former"
@@ -510,16 +560,36 @@ async def test_a_cancelled_release_puts_the_row_back_and_recovery_releases_it(
 @needs_git
 async def test_recovery_settles_a_release_cut_short_after_the_unregister(tmp_path: Path) -> None:
     """A crash after the tree was unregistered and deleted, before its row was recorded:
-    recovery marks the row `removed`, then its release finishes."""
+    recovery marks the row `removed`, then the next round's release finishes."""
     rig = _rig(tmp_path)
     worktree = await _released(rig)
     _git(rig.repo, "worktree", "remove", "--force", worktree.path)
     rig.store.update_worktree_state(worktree.worktree_id, "ready", "removing", now_iso())
 
     await rig.service.recover()
-
     assert rig.state(worktree.worktree_id) == "removed"
+    await rig.service.release_copies()
+
     assert _binding_state(rig, worktree) == "former"
+
+
+@needs_git
+async def test_launch_recovery_takes_no_pr_index_run_and_never_fetches(tmp_path: Path) -> None:
+    """The launch awaits recovery: a released copy whose pull request is open waits for the
+    sweep's round, which asks `gh` and keeps it (`pr_open`), never archived at launch."""
+    prs = Prs({COPY_BRANCH: PrAnswer(open=8)})
+    rig = _rig(tmp_path, pr_index=prs)
+    worktree = await _released(rig)
+    push_commit(rig, worktree)
+
+    await rig.service.recover()
+
+    assert (prs.runs, prs.fetched) == (0, [])
+    _assert_pending(rig, worktree)
+    assert _verdicts(await rig.service.release_copies()) == {
+        worktree.worktree_id: ("keep", "pr_open")
+    }
+    assert prs.runs == 1
 
 
 # ---- a nested repository: kept, with no Git started inside it -----------------------------------

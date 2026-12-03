@@ -16,11 +16,21 @@ VIKI's reply streams into the conversation as it is written; **Stop** or `Esc` i
 
 ## Tabs and panes
 
-Tabs sit in the conversation header. Its menu (⋯) offers **Split right**, **Split down**, **Move to pane**, **Close pane**, and **New window**. Drag a tab or session onto a pane's edge to split it, or onto its middle to move it. VIKI Agent supports up to four panes side by side. Below 1280 px wide, one pane shows every tab; your layout returns after a restart.
+Tabs sit in the conversation header. A tab shows a state mark after its title while its chat needs you, is working, has failed, or finished since you last opened it; a Bot's chat also shows the Bot's icon before the title. Its menu (⋯) offers **Split right**, **Split down**, **Move to pane**, **Close pane**, and **New window**. Drag a tab or session onto a pane's edge to split it, or onto its middle to move it. VIKI Agent supports up to four panes side by side. Below 1280 px wide, one pane shows every tab; your layout returns after a restart.
+
+A terminal opens as a tab beside your chats, from the terminal button next to **New session** or with `Alt`+`Shift`+`N`. Its tab has no pin, and it splits and moves like a chat tab. Closing the tab keeps the terminal running; **End terminal** in the tab's menu stops it. **Open in terminal** on a chat's menu starts a shell in that chat's folder.
 
 ## Find a past chat
 
 Press **Search sessions** (`Ctrl`+`K`, or `⌘`+`K` on macOS) to search session titles, your messages and finished replies — not tool output, and not **Other**. Use the arrow keys to move through results, and `Enter` to open one. Opening an old session resumes its conversation.
+
+## Live now
+
+**Live now** sits at the top of the left list, under **Search sessions**. It shows only while it has rows. It holds your chats, Bots' chats (also listed under their Bot in the **Bots** section), task threads, Bot-thread turns and routine runs that need you, are working (background agents included), have failed, or finished since you last opened them. A chat another program holds is left out. Its header counts the rows that need you or failed.
+
+While a chat is in **Live now**, it is not in the list below. It goes back to its place there, with its pin, date group and color label, once it has settled and you have seen it. The chat on screen keeps its place until you open another chat or leave Chat.
+
+Rows that need you or failed come first, then the rest by title. A row shows a state mark, the title, and the time it entered its state when the window knows it. Under the title you see the Bot's name, the routine's name or the folder, and one line on what the chat is doing or waiting for. Point at the line to read more of it, up to 120 characters. Select a row to open that chat. Its actions button (⋯) offers **Stop** while a reply runs, and **Close session**. Below 800 px wide, where the list is a drawer, the button that opens it shows a dot and how many rows wait for you.
 
 ## Tidy the list
 
@@ -32,4 +42,4 @@ In the right panel's **Home** tab, **Between chats** starts folded and reads not
 
 ## Good to know
 
-When you close the last window, a turn that is still running may finish first, for up to five minutes. The chat bar's **MCP** button opens **MCP servers** for the current chat's connections. The right panel's **Connectors** tab lists this chat's MCP servers and their state.
+When you close the last window, a turn that is still running may finish first, for up to five minutes. The chat bar's **MCP** button opens **MCP servers** for the current chat's connections. The right panel's **Connectors** tab lists this chat's MCP servers and their state. In a Bot's chat it follows that Bot's own switches: a server turned off for the Bot reads **Off**, and **Change in Bot settings** opens the switches.

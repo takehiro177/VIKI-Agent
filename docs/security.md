@@ -265,7 +265,7 @@ or a restored backup — is its trust step, the way trusting a code folder is.
 ### Folders chats can also work in
 
 A tick in Settings gives every new ordinary chat that folder too. Only a trusted code folder can
-be ticked.
+be ticked, and up to 3 at a time.
 
 - **Access:** Claude Code reads the folder without asking. It edits it following the chat's own
   permission mode.
@@ -273,6 +273,13 @@ be ticked.
   plugin choices. A plugin those choices enable may bring its own hooks and MCP servers. The
   folder's `CLAUDE.md` loads only when your own Claude Code setting turns that on, and its
   `AGENTS.md` does not load ([Whose instructions a chat reads](using-the-app.md#code-folders)).
+- **Worktrees:** the project's folder in the work home (`<work home>/<slug>`) comes too when it
+  exists, is private, has no link or junction in its path, and neither holds nor lies inside VIKI
+  Agent's data folder or Bot copy area. It must also hold no `.claude` folder, `CLAUDE.md` or
+  `CLAUDE.local.md` at its top: Claude Code loads skills, commands, agents and plugin settings from
+  there, and VIKI Agent never puts them in a project folder. Otherwise the chat gets the code folder
+  alone. A folder
+  made after a chat started reaches it at its next start.
 - **Chats left out:** profile chats, routines, Bots, the suggestion run and Workbench chats gain
   no folder this way. A Bot's own code folder works differently
   ([Bot code copies](#bot-code-copies)).
@@ -284,7 +291,7 @@ the same checks as a typed path.
 
 ### Terminals
 
-**Terminals** runs your shell, or one coding agent from VIKI Agent's fixed list, in a trusted
+A terminal tab runs your shell, or one coding agent from VIKI Agent's fixed list, in a trusted
 code folder or one of its ready worktrees, the same trust and worktree checks as the Code
 workbench; a vault is refused. It is not a sandbox.
 
@@ -309,8 +316,8 @@ workbench; a vault is refused. It is not a sandbox.
   markup. A link its output makes clickable opens, on click, only for an http or https address,
   through this computer's own browser.
 - **Lifetime:** terminals run only inside VIKI Agent's own server process, at most 16 at a time,
-  each keeping only its most recent output in memory. Closing a tab, or quitting VIKI Agent in
-  the ordinary way, ends its terminal: on Windows through a Job Object set to end its processes
+  each keeping only its most recent output in memory. Closing a tab keeps its terminal running;
+  **End terminal**, or quitting VIKI Agent in the ordinary way, ends it: on Windows through a Job Object set to end its processes
   once the job itself closes, or, on macOS and Linux, by hanging the terminal up and then ending
   its whole process group. Reopening the window reattaches to one still running, and nothing
   starts one again by itself. If VIKI Agent's own process is ended outright instead of quit
@@ -320,7 +327,7 @@ workbench; a vault is refused. It is not a sandbox.
 - **Logs:** VIKI Agent's own logs hold none of a terminal's input, output or title, the same as a
   chat's.
 
-See [Using VIKI Agent](using-the-app.md#terminals) for what the status dot means and how to start
+See [Using VIKI Agent](using-the-app.md#terminals) for what a tab's state mark means and how to start
 one.
 
 ### GitHub issues and pull requests
@@ -1048,6 +1055,13 @@ Claude Code's effective settings.
   without its spelling ever matching that folder's own. It never allows a call by itself:
   everything else still meets Claude Code's permission check, and an error refuses. It does not
   inspect shell commands.
+- **MCP gate:** the same hook also runs before each MCP tool call. It refuses a tool or resource
+  call to a server you turned off for that Bot in Bot settings (`bots.mcp_off`), reading the
+  setting at each call, and refuses the call when it cannot read it. It only refuses: it never
+  allows a call that Claude Code's own permission rules would not (`bot_fence.py`'s
+  `mcp_gate_reason`). Skills that a server provides (Claude Code's MCP skills, a beta) are not
+  covered: one can load while its server is off, and loading it leaves the chat untainted. A
+  `Skill(mcp__<server>__*)` deny rule in Claude Code blocks them.
 - **Controls:** the Bot page's memory card contains the Ask controls (review, forget and
   change) for the earlier notes; its **View memory** opens the file dialog. A Bot chat's
   **Memory** header button and **View memory** in Bot activity open the same dialog when the
@@ -1097,7 +1111,7 @@ This prepares no conversation and sends no message.
   Bot and prepares a conversation without sending a message.
 - **Sending in a shared Bot thread:** sending to an empty seat in a shared Bot thread also creates
   its missing profile and Bot, then prepares the thread's source conversation for that send.
-- **Add missing Bots:** in **Bots** under **Core team**, it creates each missing seat's profile and
+- **Add missing Bots:** on the Bots page under **Core team**, it creates each missing seat's profile and
   Bot the same way, one seat at a time, and prepares no conversation and sends no message.
 - **Kanban and routines:** these actions need no Kanban skill and create no routine.
 - **Removing a Bot:** leaves its seat empty until you use it again.

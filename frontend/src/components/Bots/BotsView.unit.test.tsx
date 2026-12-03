@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { useState } from "react";
+import { type ReactElement, StrictMode, useState } from "react";
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { RoutinesApi } from "../../clients/automation/routinesApi";
@@ -21,6 +21,7 @@ import type {
 import { t } from "../../i18n/t";
 import { setUnsavedWork } from "../../state/unsavedWork";
 import type { SessionView } from "../../state/view";
+import { botErrorText } from "./BotChatActivity";
 import type { BotRoutinesProps } from "./BotRoutines";
 import { BotsView, type BotsViewProps } from "./BotsView";
 import type { TeamLive } from "./botStatus";
@@ -956,6 +957,383 @@ describe("BotsView", () => {
     await click("Create profile");
     expect(all.onCreateProfile).toHaveBeenCalled();
     expect(api.create).not.toHaveBeenCalled();
+  });
+
+  describe("createRequest", () => {
+    const form = () => screen.queryByRole("region", { name: "New Bot" });
+
+    it("opens the New Bot form when it mounts above 0", async () => {
+      setup({ createRequest: 1 });
+      await act(async () => {});
+      expect(form()).toBeTruthy();
+    });
+
+    it.each([0, undefined])("keeps the form closed when it mounts with %s", async (value) => {
+      setup(value === undefined ? {} : { createRequest: value });
+      await act(async () => {});
+      expect(form()).toBeNull();
+    });
+
+    it("opens the form again for a new value after it was closed", async () => {
+      const { rerender } = setup({ createRequest: 1 });
+      await act(async () => {});
+      await click("Cancel");
+      expect(form()).toBeNull();
+      await act(async () => rerender({ createRequest: 2 }));
+      expect(form()).toBeTruthy();
+    });
+
+    it("does not reopen a closed form for the same value", async () => {
+      const { rerender } = setup({ createRequest: 1 });
+      await act(async () => {});
+      await click("Cancel");
+      await act(async () => rerender({ createRequest: 1 }));
+      expect(form()).toBeNull();
+    });
+
+    it("opens nothing when the value goes from 1 to 0", async () => {
+      const { rerender } = setup({ createRequest: 1 });
+      await act(async () => {});
+      await click("Cancel");
+      await act(async () => rerender({ createRequest: 0 }));
+      expect(form()).toBeNull();
+    });
+
+    it("asks the leave guard first and stays closed when the owner declines", async () => {
+      const { all, rerender } = setup({ selectedId: "b1" });
+      await act(async () => {});
+      setUnsavedWork("routine", true);
+      try {
+        (all.confirm as Mock).mockReturnValueOnce(false);
+        await act(async () => rerender({ createRequest: 1 }));
+        expect(all.confirm).toHaveBeenCalledWith("Discard the unsaved routine draft?");
+        expect(form()).toBeNull();
+      } finally {
+        setUnsavedWork("routine", false);
+      }
+    });
+
+    it("tells the caller once per handled value, and not again for the same value", async () => {
+      const onCreateRequestHandled = vi.fn();
+      const { rerender } = setup({ createRequest: 1, onCreateRequestHandled });
+      await act(async () => {});
+      expect(onCreateRequestHandled).toHaveBeenCalledTimes(1);
+      await act(async () => rerender({ createRequest: 1 }));
+      expect(onCreateRequestHandled).toHaveBeenCalledTimes(1);
+      await act(async () => rerender({ createRequest: 2 }));
+      expect(onCreateRequestHandled).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([0, undefined])("does not tell the caller when it mounts with %s", async (value) => {
+      const onCreateRequestHandled = vi.fn();
+      setup({
+        onCreateRequestHandled,
+        ...(value === undefined ? {} : { createRequest: value }),
+      });
+      await act(async () => {});
+      expect(onCreateRequestHandled).not.toHaveBeenCalled();
+    });
+
+    it("tells the caller even when the leave guard is declined", async () => {
+      const onCreateRequestHandled = vi.fn();
+      const { all, rerender } = setup({ selectedId: "b1", onCreateRequestHandled });
+      await act(async () => {});
+      setUnsavedWork("routine", true);
+      try {
+        (all.confirm as Mock).mockReturnValueOnce(false);
+        await act(async () => rerender({ createRequest: 1 }));
+        expect(onCreateRequestHandled).toHaveBeenCalledTimes(1);
+        expect(form()).toBeNull();
+      } finally {
+        setUnsavedWork("routine", false);
+      }
+    });
+
+    // A parent that owns the request number and clears it once the page has taken it up.
+    async function replayScenario(wrap: (page: ReactElement) => ReactElement) {
+      const { all, view } = setup();
+      view.unmount();
+      let control!: { show(on: boolean): void; ask(value: number): void };
+      function Parent() {
+        const [request, setRequest] = useState(1);
+        const [shown, setShown] = useState(true);
+        control = { show: setShown, ask: setRequest };
+        return shown
+          ? wrap(
+              <BotsView
+                {...all}
+                createRequest={request}
+                onCreateRequestHandled={() => setRequest(0)}
+              />,
+            )
+          : null;
+      }
+      render(<Parent />);
+      await act(async () => {});
+      expect(form()).toBeTruthy();
+      await click("Cancel");
+      await act(async () => control.show(false));
+      await act(async () => control.show(true));
+      expect(form()).toBeNull();
+      await act(async () => control.ask(2));
+      expect(form()).toBeTruthy();
+    }
+
+    it("does not replay a handled request when the page mounts again", async () => {
+      await replayScenario((page) => page);
+    });
+
+    it("keeps the same behaviour under StrictMode's double effect", async () => {
+      await replayScenario((page) => <StrictMode>{page}</StrictMode>);
+    });
+
+    it("opens the form and tells the caller when mounted inside StrictMode", async () => {
+      const onCreateRequestHandled = vi.fn();
+      const { all, view } = setup();
+      view.unmount();
+      render(
+        <StrictMode>
+          <BotsView {...all} createRequest={1} onCreateRequestHandled={onCreateRequestHandled} />
+        </StrictMode>,
+      );
+      await act(async () => {});
+      expect(form()).toBeTruthy();
+      expect(onCreateRequestHandled).toHaveBeenCalled();
+    });
+  });
+
+  describe("onBotsChanged", () => {
+    // The shared mock resolves to one object; the app's client returns a fresh object for every
+    // read, so later reads here do the same, with the content the test names.
+    function freshReads(api: ReturnType<typeof setup>["api"], bots: BotRow[] = [bot]) {
+      (api.list as Mock).mockImplementation(() =>
+        Promise.resolve({
+          bots: structuredClone(bots),
+          scheduler: { state: "running", attended: true, paused: false },
+        }),
+      );
+    }
+    async function settled(onBotsChanged: Mock, over: Partial<BotsViewProps> = {}) {
+      const made = setup({ onBotsChanged, ...over });
+      await act(async () => {});
+      onBotsChanged.mockClear();
+      return made;
+    }
+
+    it("is called once after the first list read, with the list it read", async () => {
+      const onBotsChanged = vi.fn();
+      setup({ onBotsChanged });
+      expect(onBotsChanged).not.toHaveBeenCalled();
+      await act(async () => {});
+      expect(onBotsChanged).toHaveBeenCalledTimes(1);
+      expect(onBotsChanged).toHaveBeenCalledWith([bot]);
+    });
+
+    it("makes no call on a re-render, even with a new callback", async () => {
+      const onBotsChanged = vi.fn();
+      const { rerender } = await settled(onBotsChanged);
+      await act(async () => rerender({}));
+      await act(async () => rerender({ onBotsChanged: () => onBotsChanged() }));
+      expect(onBotsChanged).not.toHaveBeenCalled();
+    });
+
+    it("makes no call when a re-read returns an equal list", async () => {
+      const onBotsChanged = vi.fn();
+      const { api } = await settled(onBotsChanged);
+      freshReads(api);
+      await click("Refresh Bots");
+      await act(async () => {});
+      expect(api.list).toHaveBeenCalledTimes(2);
+      expect(onBotsChanged).not.toHaveBeenCalled();
+    });
+
+    it("is called once when a re-read returns a different list, with that list", async () => {
+      const onBotsChanged = vi.fn();
+      const { api } = await settled(onBotsChanged);
+      freshReads(api, []);
+      await click("Refresh Bots");
+      await act(async () => {});
+      expect(onBotsChanged).toHaveBeenCalledTimes(1);
+      expect(onBotsChanged).toHaveBeenCalledWith([]);
+    });
+
+    it("makes no call when a Bot is selected and its detail read patches the list", async () => {
+      const onBotsChanged = vi.fn();
+      const { all, api, view } = setup({ onBotsChanged });
+      view.unmount();
+      const page = render(<BotsView {...all} />);
+      await act(async () => {});
+      onBotsChanged.mockClear();
+      page.rerender(<BotsView {...all} selectedId="b1" />);
+      await act(async () => {});
+      expect(api.get).toHaveBeenCalledWith("b1", expect.any(AbortSignal));
+      expect(onBotsChanged).not.toHaveBeenCalled();
+    });
+
+    it("is called once after a Bot is created through the New Bot form", async () => {
+      const onBotsChanged = vi.fn();
+      const { api } = await settled(onBotsChanged);
+      freshReads(api, []);
+      await click("Refresh Bots");
+      await act(async () => {});
+      await click("New Bot");
+      freshReads(api, [bot]);
+      onBotsChanged.mockClear();
+      await click("Create Bot");
+      await act(async () => {});
+      expect(api.create).toHaveBeenCalled();
+      expect(onBotsChanged).toHaveBeenCalledTimes(1);
+      expect(onBotsChanged).toHaveBeenCalledWith([bot]);
+    });
+
+    it("is called once after a Bot is removed", async () => {
+      const onBotsChanged = vi.fn();
+      const { api } = await settled(onBotsChanged, { selectedId: "b1" });
+      freshReads(api, []);
+      await confirmAfter("Remove Bot", "Remove");
+      await act(async () => {});
+      expect(api.remove).toHaveBeenCalled();
+      expect(onBotsChanged).toHaveBeenCalledTimes(1);
+      expect(onBotsChanged).toHaveBeenCalledWith([]);
+    });
+
+    it("is called once after New conversation changes the Bot's chat", async () => {
+      const onBotsChanged = vi.fn();
+      const { api } = await settled(onBotsChanged, { selectedId: "b1" });
+      await confirmAfter("New conversation", "New conversation");
+      await act(async () => {});
+      expect(api.newChat).toHaveBeenCalled();
+      expect(onBotsChanged).toHaveBeenCalledTimes(1);
+      expect(onBotsChanged).toHaveBeenCalledWith([
+        expect.objectContaining({ bot_id: "b1", chat_session_id: "s-new", state_revision: 2 }),
+      ]);
+    });
+
+    it("is called once when a seat's prepared Open conversation leaves the page", async () => {
+      const onBotsChanged = vi.fn();
+      const profiles = seatProfiles();
+      // Not through Controlled: its selection would start a detail read whose patch hides the call.
+      const { all, api, view } = setup({
+        onBotsChanged,
+        team: team(),
+        profiles,
+        initialSeat: "chief",
+      });
+      view.unmount();
+      render(<BotsView {...all} />);
+      await act(async () => {});
+      onBotsChanged.mockClear();
+      api.create.mockResolvedValue({ bot: chiefBot, replayed: false });
+      api.chat.mockResolvedValue({ bot_id: "bc", state_revision: 1, preview: chiefPrepared });
+      await click("Open conversation");
+      await act(async () => {});
+      expect(all.onOpenChat).toHaveBeenCalledWith(chiefPrepared, chiefBot);
+      expect(onBotsChanged).toHaveBeenCalledTimes(1);
+      expect(onBotsChanged).toHaveBeenCalledWith();
+    });
+
+    describe("a seat's open that made a Bot", () => {
+      const seatPage = (onBotsChanged: Mock) => {
+        const profiles = seatProfiles([{ ...profile, profile_id: CHIEF_ID }]);
+        const made = setup({ onBotsChanged, team: team(), profiles, initialSeat: "chief" });
+        made.api.create.mockResolvedValue({ bot: chiefBot, replayed: false });
+        return made;
+      };
+
+      it("shows the error, reads the list again and reports the list that holds the Bot", async () => {
+        const onBotsChanged = vi.fn();
+        const { api, all } = seatPage(onBotsChanged);
+        await act(async () => {});
+        api.chat.mockRejectedValue(new Error("offline"));
+        // The seat's open reads the list first and must not find its Bot there; the page's
+        // reload after the failure then does.
+        freshReads(api, [bot, chiefBot]);
+        api.list.mockResolvedValueOnce({
+          bots: [bot],
+          scheduler: { state: "running", attended: true, paused: false },
+        });
+        onBotsChanged.mockClear();
+        const reads = api.list.mock.calls.length;
+        await click("Open conversation");
+        await act(async () => {});
+        expect(api.create).toHaveBeenCalled();
+        expect(screen.getByRole("alert").textContent).toBe(botErrorText(new Error("offline")));
+        // One read by the seat's open, one by the page's reload.
+        expect(api.list.mock.calls.length).toBe(reads + 2);
+        expect(onBotsChanged).toHaveBeenCalledTimes(1);
+        expect(onBotsChanged).toHaveBeenCalledWith([bot, chiefBot]);
+        expect(all.onOpenChat).not.toHaveBeenCalled();
+      });
+
+      it("reports with no list, and sets no error, when the scope changed before the failure", async () => {
+        const onBotsChanged = vi.fn();
+        const { api } = seatPage(onBotsChanged);
+        await act(async () => {});
+        let fail!: (reason: Error) => void;
+        api.chat.mockImplementation(
+          () =>
+            new Promise((_ready, reject) => {
+              fail = reject;
+            }),
+        );
+        await click("Open conversation");
+        await act(async () => {});
+        await click("Ops");
+        onBotsChanged.mockClear();
+        const reads = api.list.mock.calls.length;
+        await act(async () => fail(new Error("offline")));
+        expect(onBotsChanged).toHaveBeenCalledTimes(1);
+        expect(onBotsChanged).toHaveBeenCalledWith();
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(api.list.mock.calls.length).toBe(reads);
+      });
+
+      it("reports with no list, and does not open the chat, when the scope changed before it resolved", async () => {
+        const onBotsChanged = vi.fn();
+        const { api, all } = seatPage(onBotsChanged);
+        await act(async () => {});
+        let resolve!: (value: unknown) => void;
+        api.chat.mockImplementation(
+          () =>
+            new Promise((ready) => {
+              resolve = ready;
+            }),
+        );
+        await click("Open conversation");
+        await act(async () => {});
+        await click("Ops");
+        onBotsChanged.mockClear();
+        await act(async () => resolve({ bot_id: "bc", state_revision: 1, preview: chiefPrepared }));
+        expect(onBotsChanged).toHaveBeenCalledTimes(1);
+        expect(onBotsChanged).toHaveBeenCalledWith();
+        expect(all.onOpenChat).not.toHaveBeenCalled();
+      });
+    });
+
+    it("does not loop when the caller sets state in the callback", async () => {
+      const { all, api, view } = setup();
+      view.unmount();
+      function Parent() {
+        const [count, setCount] = useState(0);
+        return (
+          <>
+            <p data-testid="count">{count}</p>
+            <BotsView {...all} onBotsChanged={() => setCount((n) => n + 1)} />
+          </>
+        );
+      }
+      render(<Parent />);
+      await act(async () => {});
+      // The parent counts the first list too.
+      expect(screen.getByTestId("count").textContent).toBe("1");
+      freshReads(api, []);
+      await click("Refresh Bots");
+      await act(async () => {});
+      expect(screen.getByTestId("count").textContent).toBe("2");
+      await act(async () => {});
+      await act(async () => {});
+      expect(screen.getByTestId("count").textContent).toBe("2");
+    });
   });
 
   it("requires explicit launch-only delivery consent and uses CAS revision", async () => {

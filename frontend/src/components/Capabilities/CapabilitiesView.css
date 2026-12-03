@@ -36,19 +36,6 @@
   outline: 2px solid var(--or);
   outline-offset: -3px;
 }
-.capabilities-view [role="tabpanel"][hidden] {
-  display: none;
-}
-.capabilities-observed {
-  margin-top: 32px;
-  padding-top: 24px;
-  border-top: 1px solid var(--line);
-}
-.capabilities-observed h2 {
-  font-size: 18px;
-  margin: 0 0 16px;
-  color: var(--t0);
-}
 .capabilities-view :is(select, input[type="search"]) {
   padding: 8px 10px;
   border: 1px solid var(--line);

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { MAX_LAYOUT_CHARS, parseLayout, serializeLayout } from "./paneFormat";
+import { MAX_LAYOUT_CHARS, MAX_V3_LAYOUT_CHARS, parseLayout, serializeLayout } from "./paneFormat";
 import {
   closeTab,
   groups,
@@ -7,6 +7,7 @@ import {
   moveTab,
   openFile,
   openTab,
+  openTerminal,
   type PaneGroup,
   type PaneLayout,
   pinTab,
@@ -351,4 +352,208 @@ test("splitFile's eviction keeps a 64-tab layout parseable; a bad ref never ente
   expect(openFile(l, { workspaceId: "w1", ref: "a\u0000b" }, () => true)).toBeNull();
   expect(openFile(l, { workspaceId: "w1", ref: "/abs.md" }, () => true)).toBeNull();
   expect(Object.keys(l.files)).toEqual(["f1", "f2"]); // untouched by the three refusals above
+});
+
+// -- v3: terminal tabs, kept out of the setting's form ------------------------------------------
+
+const TERM_1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const TERM_2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+test("a terminal-free layout writes the same bytes in both forms", () => {
+  const v1 = openTab(singlePane(), TAB_A);
+  expect(serializeLayout(v1)).toBe(
+    `{"v":1,"focused":"g1","pinned":[],"root":{"group":"g1","tabs":["${TAB_A}"],"active":"${TAB_A}"}}`,
+  );
+  expect(serializeLayout(v1, { terminals: false })).toBe(serializeLayout(v1));
+  const v2 = openFile(v1, FILE_A, () => true) as PaneLayout;
+  expect(serializeLayout(v2, { terminals: false })).toBe(serializeLayout(v2));
+});
+
+test("round trips a layout with terminal tabs as v3", () => {
+  let l = openTab(singlePane(), TAB_A);
+  l = openTerminal(l, TERM_1) as PaneLayout;
+  l = openTerminal(l, TERM_2) as PaneLayout;
+  const text = serializeLayout(l);
+  const wire = JSON.parse(text);
+  expect(wire.v).toBe(3);
+  expect(wire.terminals).toEqual({ t1: TERM_1, t2: TERM_2 });
+  expect(wire.files).toEqual({});
+  expect(parseLayout(text)).toEqual(l);
+});
+
+test("round trips terminal tabs beside file tabs as v3", () => {
+  let l = openTerminal(openTab(singlePane(), TAB_A), TERM_1) as PaneLayout;
+  l = openFile(l, FILE_A, () => true) as PaneLayout;
+  const text = serializeLayout(l);
+  expect(JSON.parse(text).v).toBe(3);
+  expect(parseLayout(text)).toEqual(l);
+});
+
+test("the setting's form drops terminal tabs; an active terminal leaves its group with no active tab", () => {
+  const l = openTerminal(openTab(singlePane(), TAB_A), TERM_1) as PaneLayout;
+  expect(groups(l)[0]?.active).toBe("t1");
+  const text = serializeLayout(l, { terminals: false });
+  expect(text).toBe(
+    `{"v":1,"focused":"g1","pinned":[],"root":{"group":"g1","tabs":["${TAB_A}"],"active":null}}`,
+  );
+  const withFile = openFile(l, FILE_A, () => true) as PaneLayout;
+  const v2 = serializeLayout(withFile, { terminals: false });
+  expect(JSON.parse(v2).v).toBe(2);
+  expect(v2).not.toMatch(/"t1"|terminals/);
+  expect(parseLayout(v2)).not.toBeNull();
+});
+
+test("the setting's form drops a group that held only terminal tabs", () => {
+  let l = openTab(singlePane(), TAB_A);
+  l = openTerminal(l, TERM_1) as PaneLayout;
+  l = moveTab(l, "t1", { group: "g1", zone: "right" });
+  expect(groups(l)).toHaveLength(2);
+  expect(serializeLayout(l, { terminals: false })).toBe(
+    serializeLayout(openTab(singlePane(), TAB_A)),
+  );
+});
+
+/** A v3 text: TAB_A and `tabs` in g1, which is active on TAB_A. */
+function v3Text(
+  tabs: readonly string[],
+  terminals: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+): string {
+  return JSON.stringify({
+    v: 3,
+    focused: "g1",
+    pinned: [],
+    root: { group: "g1", tabs: [TAB_A, ...tabs], active: TAB_A },
+    files: {},
+    terminals,
+    ...extra,
+  });
+}
+
+test("accepts a well-formed v3 text", () => {
+  expect(parseLayout(v3Text(["t1"], { t1: TERM_1 }))).not.toBeNull();
+});
+
+test("rejects a terminal tab in a file group", () => {
+  const text = JSON.stringify({
+    v: 3,
+    focused: "g1",
+    pinned: [],
+    root: {
+      split: "s1",
+      dir: "row",
+      sizes: [0.5, 0.5],
+      children: [BASE_ROOT, { group: "g2", tabs: ["f1", "t1"], active: "f1" }],
+    },
+    files: { f1: ["w1", "a.md"] },
+    terminals: { t1: TERM_1 },
+  });
+  expect(parseLayout(text)).toBeNull();
+});
+
+test("rejects a pinned terminal tab", () => {
+  expect(parseLayout(v3Text(["t1"], { t1: TERM_1 }, { pinned: ["t1"] }))).toBeNull();
+});
+
+test("rejects a terminal id that is not a canonical lower-case UUID", () => {
+  expect(parseLayout(v3Text(["t1"], { t1: TERM_1.toUpperCase() }))).toBeNull();
+});
+
+test("rejects a terminals key outside t1..t16", () => {
+  expect(parseLayout(v3Text(["t17"], { t17: TERM_1 }))).toBeNull();
+});
+
+test("rejects two tabs for one terminal", () => {
+  expect(parseLayout(v3Text(["t1", "t2"], { t1: TERM_1, t2: TERM_1 }))).toBeNull();
+});
+
+test("rejects a terminals entry with no tab", () => {
+  expect(parseLayout(v3Text(["t1"], { t1: TERM_1, t2: TERM_2 }))).toBeNull();
+});
+
+test("rejects a terminal tab with no terminals entry", () => {
+  expect(parseLayout(v3Text(["t1", "t2"], { t1: TERM_1 }))).toBeNull();
+});
+
+test("rejects a terminals map under v1", () => {
+  const text = JSON.stringify({
+    v: 1,
+    focused: "g1",
+    pinned: [],
+    root: BASE_ROOT,
+    terminals: {},
+  });
+  expect(parseLayout(text)).toBeNull();
+});
+
+test("rejects a terminals map under v2", () => {
+  const text = JSON.stringify({
+    v: 2,
+    focused: "g1",
+    pinned: [],
+    root: BASE_ROOT,
+    files: {},
+    terminals: {},
+  });
+  expect(parseLayout(text)).toBeNull();
+});
+
+test("rejects a terminal tab under v1", () => {
+  const text = JSON.stringify({
+    v: 1,
+    focused: "g1",
+    pinned: [],
+    root: { group: "g1", tabs: [TAB_A, "t1"], active: TAB_A },
+  });
+  expect(parseLayout(text)).toBeNull();
+});
+
+test("rejects a terminal tab under v2", () => {
+  const text = JSON.stringify({
+    v: 2,
+    focused: "g1",
+    pinned: [],
+    root: { group: "g1", tabs: [TAB_A, "t1"], active: TAB_A },
+    files: {},
+  });
+  expect(parseLayout(text)).toBeNull();
+});
+
+// JSON allows trailing whitespace, so padding changes only the length.
+test("caps a v3 text at MAX_V3_LAYOUT_CHARS", () => {
+  const text = v3Text(["t1"], { t1: TERM_1 });
+  expect(parseLayout(text.padEnd(MAX_V3_LAYOUT_CHARS, " "))).not.toBeNull();
+  expect(parseLayout(text.padEnd(MAX_V3_LAYOUT_CHARS + 1, " "))).toBeNull();
+});
+
+test("still caps a v1 or v2 text at MAX_LAYOUT_CHARS", () => {
+  const v1 = JSON.stringify({ v: 1, focused: "g1", pinned: [], root: BASE_ROOT });
+  const v2 = JSON.stringify({ v: 2, focused: "g1", pinned: [], root: BASE_ROOT, files: {} });
+  for (const text of [v1, v2]) {
+    expect(parseLayout(text.padEnd(MAX_LAYOUT_CHARS, " "))).not.toBeNull();
+    expect(parseLayout(text.padEnd(MAX_LAYOUT_CHARS + 1, " "))).toBeNull();
+  }
+});
+
+test("the full form drops the same file tabs as the setting's form", () => {
+  let l = openTab(singlePane(), TAB_A);
+  for (let i = 1; i <= 9; i += 1) {
+    l = openFile(
+      l,
+      { workspaceId: "w1", ref: `${i}-${"x".repeat(818)}` },
+      () => true,
+    ) as PaneLayout;
+  }
+  for (let i = 1; i <= 16; i += 1) l = openTerminal(l, uuid(1000 + i)) as PaneLayout;
+  expect(Object.keys(l.terminals)).toHaveLength(16);
+
+  const setting = serializeLayout(l, { terminals: false });
+  const full = serializeLayout(l);
+  expect(setting.length).toBeLessThanOrEqual(MAX_LAYOUT_CHARS);
+  expect(Object.keys(JSON.parse(setting).files)).toHaveLength(9); // the setting's form fits whole
+  expect(full.length).toBeGreaterThan(MAX_LAYOUT_CHARS); // only v3's own cap lets it keep them all
+  expect(Object.keys(JSON.parse(full).files)).toEqual(Object.keys(JSON.parse(setting).files));
+  const parsed = parseLayout(full);
+  expect(parsed).toEqual(l);
+  expect(serializeLayout(parsed as PaneLayout, { terminals: false })).toBe(setting);
 });

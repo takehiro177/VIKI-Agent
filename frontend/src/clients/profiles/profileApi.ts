@@ -169,7 +169,14 @@ export interface ProfileComparison {
 }
 
 export interface ProfileApi {
-  importMcpConfiguration?(json: string, signal?: AbortSignal): Promise<Record<string, unknown>>;
+  /** One pasted source (URL, `claude mcp add` line, command line or JSON block) turned into the
+   * servers to add. `taken` is the profile's current server names; nothing is saved. */
+  parseMcpServers?(
+    text: string,
+    taken: readonly string[],
+    name?: string | null,
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>>;
   list(archived?: boolean, signal?: AbortSignal): Promise<ProfileSummary[]>;
   get(profileId: string, revision?: number, signal?: AbortSignal): Promise<ProfileDefinition>;
   create(
@@ -649,12 +656,21 @@ export function createProfileApi(token: string, fetchImpl: typeof fetch = fetch)
   }
 
   return {
-    async importMcpConfiguration(json, signal) {
-      if (!inByteRange(json, 1, 64 << 10)) return badInput();
+    async parseMcpServers(text, taken, name, signal) {
+      if (
+        !inByteRange(text, 1, 64 << 10) ||
+        !Array.isArray(taken) ||
+        taken.length > 8 ||
+        !taken.every((item) => typeof item === "string" && item.isWellFormed()) ||
+        !(name === undefined || name === null || inByteRange(name, 1, 26))
+      )
+        return badInput();
+      // The server's refusal (a code in `reason`, a path in `field`) arrives through
+      // serverError as invalid_document, the way an import refusal does.
       const body = await request(
-        "/api/v2/profiles/mcp/import",
+        "/api/v2/profiles/mcp/parse",
         "POST",
-        JSON.stringify({ json }),
+        JSON.stringify({ text, taken, name: name ?? null }),
         signal,
       );
       if (

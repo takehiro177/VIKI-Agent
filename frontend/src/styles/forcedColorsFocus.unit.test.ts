@@ -45,7 +45,7 @@ function bodiesNaming(css: string, selector: string): string[] {
 // The right rail's rings are pinned in both modes, a 2px accent outline normally and 2px Highlight
 // under forced colours, and a grouped rule counts for each selector it names.
 const RAIL_RINGS: [string, string, string][] = [
-  ["../components/RightRail/TeamStrip.css", ".rail-team-member:focus-visible", "team member"],
+  ["../components/LeftRail/BotsSection.css", ".rail-bot-open:focus-visible", "Bot row"],
   ["../components/RightRail/NeedsYou.css", ".need-open:focus-visible", "needs you"],
   ["../components/RightRail/RunStop.css", ".run-stop:focus-visible", "run stop"],
   ["../components/RightRail/RunStop.css", ".run-stop-send:focus-visible", "run stop send"],
