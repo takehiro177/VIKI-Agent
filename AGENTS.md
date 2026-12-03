@@ -393,8 +393,11 @@ route or control only once it is implemented and tested. The read and wire contr
   `scripts/compiled_smoke_app.py` on Windows for its test stand-ins (ADR-054); it is never a
   runtime import. `electron-builder` 26.17.0, pinned exactly in `desktop/package.json` as a
   build-only devDependency, run only by `desktop/build/dist.mjs` to build the installers
-  (ADR-055); that file's `overrides` give it minimatch 11.0.1, the first release fixing the
-  advisory open against minimatch 7 to 11.0.0. `electron-updater` 6.8.10, pinned exactly in
+  (ADR-055); that file's `overrides` give it minimatch 11.0.8 and tar 8.0.2, each the first
+  release with no advisory open against it on 2026-12-03 (the advisories cover minimatch 7 to
+  11.0.7 and tar below 8.0.2). The tar override also reaches node-gyp, whose header download
+  needs tar 7's stream form, so it holds only while `npmRebuild` stays false
+  (`desktop/test/policy.test.mjs`). `electron-updater` 6.8.10, pinned exactly in
   `desktop/package.json`, imported only by `desktop/updates.mjs`, which checks for a newer
   release with `autoDownload` off and never downloads or installs one; `build.publish` names
   the public GitHub release. `@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0 and
