@@ -198,3 +198,47 @@ test("the Terminals destination renders its icon label and its own positive atte
   rerender(<LeftRail onNavigate={vi.fn()} destinations={["chat"]} terminalsAttention={3} />);
   expect(screen.queryByRole("button", { name: /Terminals/ })).toBeNull();
 });
+
+test("the live slot sits between Search and the session list and does not scroll with it", () => {
+  const { container } = render(
+    <LeftRail live={<div data-testid="live">live</div>}>
+      <div>list</div>
+    </LeftRail>,
+  );
+  const live = container.querySelector(".rail-live") as HTMLElement;
+  expect(live.querySelector('[data-testid="live"]')).not.toBeNull();
+  // The two lists share one box, right under Search.
+  const lists = live.parentElement as HTMLElement;
+  expect(lists.classList.contains("rail-lists")).toBe(true);
+  expect(lists.previousElementSibling?.classList.contains("rail-search")).toBe(true);
+  expect(live.nextElementSibling?.classList.contains("rail-sessions")).toBe(true);
+  expect(ruleIn(css, ".rail-live")).toMatch(/overflow-y:\s*auto/);
+});
+
+test("Live now takes at most half of what the two lists share, so the dated list keeps rows (jsdom applies no CSS)", () => {
+  // The share is of the box the two lists have, never of the whole rail: the navigation and
+  // the footer take most of a short rail, and a share of all of it left the list its heading.
+  expect(ruleIn(css, ".rail-lists")).toMatch(/flex:\s*1;/);
+  expect(ruleIn(css, ".rail-lists")).toMatch(/flex-direction:\s*column/);
+  expect(ruleIn(css, ".rail-lists")).toMatch(/min-height:\s*80px/);
+  expect(ruleIn(css, ".rail-live")).toMatch(/max-height:\s*50%/);
+  // It gives way before the rail itself overflows.
+  expect(ruleIn(css, ".rail-live")).toMatch(/flex:\s*0 1 auto/);
+  expect(ruleIn(css, ".rail-lists > .rail-sessions")).toMatch(/min-height:\s*0/);
+});
+
+test("without a live slot the session list sits in the rail as before", () => {
+  const { container } = render(
+    <LeftRail>
+      <div>list</div>
+    </LeftRail>,
+  );
+  expect(container.querySelector(".rail-lists")).toBeNull();
+  const sessions = container.querySelector(".rail-sessions") as HTMLElement;
+  expect(sessions.previousElementSibling?.classList.contains("rail-search")).toBe(true);
+});
+
+test("no live slot leaves no empty box", () => {
+  const { container } = render(<LeftRail />);
+  expect(container.querySelector(".rail-live")).toBeNull();
+});

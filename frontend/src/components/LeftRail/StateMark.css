@@ -1,0 +1,41 @@
+/* A state's mark. Needs you, failed and working take the accent; finished and ready are quieter. */
+.state-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--t2);
+}
+
+.state-mark[data-state="needs"],
+.state-mark[data-state="failed"] {
+  color: var(--or);
+}
+
+.state-mark[data-state="ready"] {
+  color: var(--t3);
+}
+
+.state-mark-dot {
+  width: 7px;
+  height: 7px;
+  margin: 0 3.5px;
+  border-radius: 50%;
+  background: var(--or);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .state-mark-dot {
+    animation: none;
+  }
+}
+
+html[data-motion="reduce"] .state-mark-dot {
+  animation: none;
+}
+
+@media (forced-colors: active) {
+  .state-mark-dot {
+    background: CanvasText;
+  }
+}

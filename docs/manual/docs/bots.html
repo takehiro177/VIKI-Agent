@@ -164,9 +164,9 @@ mean idle.</p>
 <li><strong class="label-term">A dashed ring</strong><div class="label-body">while its state is unconfirmed.</div></li>
 <li><strong class="label-term">Dimmed</strong><div class="label-body">while it is not started.</div></li>
 </ul>
-<p>A Bot&#x27;s chats, task threads and Bot-thread turns also appear in <strong>At a glance</strong> in the left rail,
-listed under the Bot&#x27;s name in the column that fits each one (see
-<a href="using-the-app.html#at-a-glance">At a glance</a>).</p>
+<p>A Bot&#x27;s chats, task threads and Bot-thread turns also appear in <strong>Live now</strong> at the top of the left
+list while they need you, work, fail or have just finished, each row naming the Bot (see
+<a href="using-the-app.html#live-now">Live now</a>).</p>
 <h3 id="bots-in-the-right-panel">Bots in the right panel</h3>
 <p>In a Bot&#x27;s chat or task thread, <strong>Bot activity</strong> sits between <strong>Needs you</strong> and <strong>Bots</strong>.
 The right panel&#x27;s <strong>Bots</strong> section sits under <strong>Needs you</strong>. It shows the seats Chief, Ops,
@@ -1024,7 +1024,10 @@ ago&quot; from the note&#x27;s file time, counted by the calendar day on this co
 unchanged for 24 hours or a <code>todo</code> card unchanged for 72 hours shows <strong>Stopped moving</strong>, the
 thresholds Decision uses. A card a Bot is working names that on the tile instead: &quot;{bot} is
 working on it&quot;; a card whose run ended while it was still To do or Working shows &quot;{bot} stopped
-before finishing&quot; there in place of <strong>Stopped moving</strong>. Once Kanban has read a <code>todo</code>, <code>working</code>, <code>blocked</code> or <code>review</code> card&#x27;s own
+before finishing&quot; there in place of <strong>Stopped moving</strong>. A tile with either of those lines, or with
+&quot;{bot} is checking it&quot; while the Checker reads the card, also shows <strong>Open chat</strong>, which opens the
+chat that run works in; a card a Bot works in its own main chat has no run, so no button. Once
+Kanban has read a <code>todo</code>, <code>working</code>, <code>blocked</code> or <code>review</code> card&#x27;s own
 text, its tile also shows the Summary&#x27;s <code>Now:</code> line and, when the card has a <code>## Done when</code>
 checklist, how many items are checked, as &quot;N of M done&quot;; a Blocked or Ready for review tile also
 shows a <strong>Needs you</strong> badge. A Done or Cancelled card keeps only its title, owners and update time,

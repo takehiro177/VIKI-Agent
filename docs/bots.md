@@ -203,9 +203,9 @@ The Bot's icon changes with its state:
 - **A dashed ring:** while its state is unconfirmed.
 - **Dimmed:** while it is not started.
 
-A Bot's chats, task threads and Bot-thread turns also appear in **At a glance** in the left rail,
-listed under the Bot's name in the column that fits each one (see
-[At a glance](using-the-app.md#at-a-glance)).
+A Bot's chats, task threads and Bot-thread turns also appear in **Live now** at the top of the left
+list while they need you, work, fail or have just finished, each row naming the Bot (see
+[Live now](using-the-app.md#live-now)).
 
 ### Bots in the right panel
 
@@ -1172,7 +1172,10 @@ ago" from the note's file time, counted by the calendar day on this computer. A 
 unchanged for 24 hours or a `todo` card unchanged for 72 hours shows **Stopped moving**, the
 thresholds Decision uses. A card a Bot is working names that on the tile instead: "{bot} is
 working on it"; a card whose run ended while it was still To do or Working shows "{bot} stopped
-before finishing" there in place of **Stopped moving**. Once Kanban has read a `todo`, `working`, `blocked` or `review` card's own
+before finishing" there in place of **Stopped moving**. A tile with either of those lines, or with
+"{bot} is checking it" while the Checker reads the card, also shows **Open chat**, which opens the
+chat that run works in; a card a Bot works in its own main chat has no run, so no button. Once
+Kanban has read a `todo`, `working`, `blocked` or `review` card's own
 text, its tile also shows the Summary's `Now:` line and, when the card has a `## Done when`
 checklist, how many items are checked, as "N of M done"; a Blocked or Ready for review tile also
 shows a **Needs you** badge. A Done or Cancelled card keeps only its title, owners and update time,
