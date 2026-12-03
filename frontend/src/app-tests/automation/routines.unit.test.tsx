@@ -190,7 +190,7 @@ async function waitingTransition(notificationsEnabled: boolean): Promise<FakeNot
   await settled();
   expect(shown).toHaveLength(0);
   await openCard(fake);
-  expect(routinesTab().textContent).toBe("Routines1");
+  expect(routinesTab().textContent).toBe("1");
   expect(routinesTab().getAttribute("aria-label")).toBe("Routines, 1 need you");
   return shown;
 }
@@ -241,9 +241,10 @@ test("the tab counts a routine whose run session holds an open card", async () =
   );
   act(() => socket.open());
   await screen.findByText("Morning digest");
-  expect(routinesTab().textContent).toBe("Routines");
+  expect(routinesTab().getAttribute("aria-label")).toBe("Routines");
+  expect(routinesTab().textContent).toBe("");
   await openCard({ viki, socket });
-  expect(routinesTab().textContent).toBe("Routines1");
+  expect(routinesTab().textContent).toBe("1");
   expect(routinesTab().getAttribute("aria-label")).toBe("Routines, 1 need you");
 });
 

@@ -8293,16 +8293,19 @@ export function App({
       {...(!recovery
         ? {
             currentView: view,
+            // The icon row's order: where work is read and steered first, then what is set up
+            // once. Bots, Bot threads and Terminals come last and wrap to a second row at the
+            // rail's width; without Bots, Agents takes their place.
             destinations: [
               "chat",
+              ...(botsInRail ? ["kanban" as const] : []),
+              ...(vaultApi ? ["vault" as const] : []),
               ...(decisionApi ? ["decision" as const] : []),
-              ...(botsInRail ? ["bot_threads" as const, "kanban" as const, "bots" as const] : []),
+              ...(routinesApi ? ["routines" as const] : []),
               ...(capabilitiesAvailable ? ["capabilities" as const] : []),
               ...(messagingApi ? ["messaging" as const] : []),
-              ...(vaultApi ? ["vault" as const] : []),
               ...(profileApi && !botsInRail ? ["agents" as const] : []),
-
-              ...(routinesApi ? ["routines" as const] : []),
+              ...(botsInRail ? ["bots" as const, "bot_threads" as const] : []),
               ...(terminals &&
               terminalStreams &&
               terminalsSnapshot.ready &&

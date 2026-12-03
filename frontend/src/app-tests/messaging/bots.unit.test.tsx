@@ -3090,16 +3090,16 @@ function pendingCapabilitiesShell() {
   return { shell, release };
 }
 const railDestinations = () =>
-  [...window.document.querySelectorAll(".rail-navigation .rail-nav-button:not(.rail-new)")].map(
-    (button) => button.textContent,
+  [...window.document.querySelectorAll(".rail-icons .rail-nav-button")].map((button) =>
+    button.getAttribute("aria-label"),
   );
 
-test("Bots holds its rail slot after Decision while the capabilities load, so nothing moves", async () => {
+test("Kanban, Bots and Bot threads hold their rail slots while the capabilities load, so nothing moves", async () => {
   const { shell, release } = pendingCapabilitiesShell();
   setup({ shell, decisionApi: createFakeDecisionLoopApi() });
   await settled();
   const before = railDestinations();
-  expect(before.slice(0, 5)).toEqual(["Chat", "Decision", "Bot threads", "Kanban", "Bots"]);
+  expect(before).toEqual(["Chat", "Kanban", "Decision", "Capabilities", "Bots", "Bot threads"]);
   const held = sidebar().getByRole("button", { name: "Bots" }) as HTMLButtonElement;
   expect(held.disabled).toBe(true);
   await act(async () => release());
@@ -3572,18 +3572,25 @@ test("a Bot, then a seat, then Back leaves only the Bot current", async () => {
   expect(screen.getByRole("button", { name: "Chief" }).getAttribute("aria-current")).toBeNull();
 });
 
-test("the rail groups Bot threads, Kanban and Bots after Decision or Chat", async () => {
+test("the rail puts Kanban right after Chat and ends with Bots and Bot threads", async () => {
   const destinations = () =>
-    [...window.document.querySelectorAll(".rail-navigation .rail-nav-button:not(.rail-new)")].map(
-      (button) => button.textContent,
+    [...window.document.querySelectorAll(".rail-icons .rail-nav-button")].map((button) =>
+      button.getAttribute("aria-label"),
     );
   const first = setup({ decisionApi: createFakeDecisionLoopApi() });
   await settled();
-  expect(destinations().slice(0, 5)).toEqual(["Chat", "Decision", "Bot threads", "Kanban", "Bots"]);
+  expect(destinations()).toEqual([
+    "Chat",
+    "Kanban",
+    "Decision",
+    "Capabilities",
+    "Bots",
+    "Bot threads",
+  ]);
   first.unmount();
   setup();
   await settled();
-  expect(destinations().slice(0, 4)).toEqual(["Chat", "Bot threads", "Kanban", "Bots"]);
+  expect(destinations()).toEqual(["Chat", "Kanban", "Capabilities", "Bots", "Bot threads"]);
 });
 
 test("Edit profile selects the Bot profile inside Bot settings", async () => {

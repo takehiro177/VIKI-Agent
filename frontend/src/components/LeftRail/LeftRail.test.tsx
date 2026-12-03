@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { narrowBlock, readCss, ruleIn } from "../../testing/css";
 import { LeftRail } from "./LeftRail";
@@ -146,15 +146,17 @@ test("the Decision destination renders its label and reports aria-current when s
 
 test("a waiting destination keeps its place but stays disabled until it can be used", () => {
   const onNavigate = vi.fn();
-  render(
+  const { container } = render(
     <LeftRail
       onNavigate={onNavigate}
       destinations={["chat", "bots", "vault"]}
       waiting={["bots"]}
     />,
   );
-  const names = screen.getAllByRole("button").map((button) => button.textContent);
-  expect(names.slice(0, 3)).toEqual(["Chat", "Bots", "Vault"]);
+  const names = [...container.querySelectorAll(".rail-icons button")].map((button) =>
+    button.getAttribute("aria-label"),
+  );
+  expect(names).toEqual(["Chat", "Bots", "Vault"]);
   const bots = screen.getByRole("button", { name: "Bots" }) as HTMLButtonElement;
   expect(bots.disabled).toBe(true);
   fireEvent.click(bots);
@@ -197,6 +199,81 @@ test("the Terminals destination renders its icon label and its own positive atte
   expect(screen.getByRole("button", { name: "Terminals" }).querySelector(".rail-count")).toBeNull();
   rerender(<LeftRail onNavigate={vi.fn()} destinations={["chat"]} terminalsAttention={3} />);
   expect(screen.queryByRole("button", { name: /Terminals/ })).toBeNull();
+});
+
+test("a destination is an icon: its name is the accessible name and the tooltip, and no label is drawn", () => {
+  render(
+    <LeftRail
+      onNavigate={vi.fn()}
+      destinations={["chat", "kanban", "routines"]}
+      routinesAttention={2}
+    />,
+  );
+  const row = screen.getByRole("navigation", { name: "Destinations" });
+  expect(row.classList.contains("rail-icons")).toBe(true);
+  const kanban = within(row).getByRole("button", { name: "Kanban" });
+  expect(kanban.getAttribute("title")).toBe("Kanban");
+  expect(kanban.textContent).toBe("");
+  expect(kanban.querySelector("svg")).not.toBeNull();
+  expect(kanban.classList.contains("rail-nav-button")).toBe(true);
+  expect(kanban.classList.contains("rail-icon")).toBe(true);
+  // A count is the only text on an icon, and the tooltip says what it counts.
+  const routines = within(row).getByRole("button", { name: "Routines, 2 need you" });
+  expect(routines.getAttribute("title")).toBe("Routines, 2 need you");
+  expect(routines.textContent).toBe("2");
+});
+
+test("the icon row sits under Search, with New session above it and the lists below", () => {
+  const { container } = render(
+    <LeftRail onNavigate={vi.fn()} onNewConversation={vi.fn()} live={<div>live</div>}>
+      <div>list</div>
+    </LeftRail>,
+  );
+  const rail = container.querySelector(".left-rail") as HTMLElement;
+  expect([...rail.children].map((child) => child.className)).toEqual([
+    "rail-navigation",
+    "rail-search",
+    "rail-icons",
+    "rail-lists",
+  ]);
+  // New session keeps its own row; the destinations are no longer stacked under it.
+  expect(rail.querySelectorAll(".rail-navigation button")).toHaveLength(1);
+});
+
+test("without navigation there is no icon row, and without New session no empty box above Search", () => {
+  const first = render(<LeftRail onNewConversation={vi.fn()} />);
+  expect(first.container.querySelector(".rail-icons")).toBeNull();
+  first.unmount();
+  const { container } = render(<LeftRail onNavigate={vi.fn()} />);
+  expect(container.querySelector(".rail-navigation")).toBeNull();
+  expect(container.querySelector(".left-rail")?.firstElementChild?.className).toBe("rail-search");
+});
+
+test("the icon row is a wrapping grid of 24px buttons, eight to a row at the rail's width (jsdom applies no CSS)", () => {
+  const track = Number(
+    /grid-template-columns:\s*repeat\(auto-fill, minmax\((\d+)px, 1fr\)\)/.exec(
+      ruleIn(css, ".rail-icons"),
+    )?.[1],
+  );
+  // The rail's inner width is 247px (272 less 12px padding each side and the 1px border). Eight
+  // icons fill a row there and a ninth wraps, and the same holds while the rail itself scrolls:
+  // its scrollbar takes 10px, or up to 17px where the app's own scrollbar styles are off.
+  for (const inner of [247, 237, 230]) expect(Math.floor(inner / track)).toBe(8);
+  // Neighbours stay at least 4px apart, so a focus ring (2px, offset 2px) never reaches the next icon.
+  expect(track - 24).toBeGreaterThanOrEqual(4);
+  expect(ruleIn(css, ".rail-icons")).toMatch(/justify-items:\s*center/);
+  const icon = ruleIn(css, ".rail-nav-button.rail-icon");
+  expect(icon).toMatch(/width:\s*24px/);
+  expect(icon).toMatch(/height:\s*24px/);
+  expect(icon).toMatch(/padding:\s*0;/);
+  // The selected icon carries the accent under it, where a text row carried it at its left.
+  expect(ruleIn(css, '.rail-nav-button.rail-icon[aria-current="page"]')).toMatch(
+    /box-shadow:\s*inset 0 -2px var\(--or\)/,
+  );
+  // The count sits on the icon's corner and takes no room in the row. The icon is its anchor:
+  // without one, an absolute count lands in the corner of the rail instead.
+  expect(ruleIn(css, ".rail-icon > .rail-count")).toMatch(/position:\s*absolute/);
+  expect(icon).toMatch(/position:\s*relative/);
 });
 
 test("the live slot sits between Search and the session list and does not scroll with it", () => {

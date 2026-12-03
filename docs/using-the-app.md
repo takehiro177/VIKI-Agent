@@ -531,7 +531,10 @@ request: **status**, **settings**, **routines** and **bots**.
 
 ## Read and organize conversations
 
-The left rail lists sessions; opening an old session resumes its conversation.
+The left rail lists sessions; opening an old session resumes its conversation. Above the list,
+**New session** and **Search sessions** come first, then a row of icons for the app's areas, such
+as **Chat**, **Kanban** and **Vault**. Hover an icon to read its name; a number on an icon counts
+what needs you there.
 
 ### Tabs and panes
 
