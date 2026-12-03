@@ -82,6 +82,8 @@ export interface BotCardRun {
   state: "live" | "ended";
   started_at: string;
   ended_at: string | null;
+  /** Absent from an older server's runs; the chat this run works in. */
+  session_id?: string;
 }
 export interface BotRow {
   bot_id: string;
@@ -449,7 +451,18 @@ function reviewKey(value: unknown, kind: unknown): boolean {
 }
 function cardRunEntry(value: unknown): value is BotCardRun {
   if (
-    !exact(value, ["ref", "kind", "review_key", "fixes", "state", "started_at", "ended_at"]) ||
+    !exact(value, [
+      "ref",
+      "kind",
+      "review_key",
+      "fixes",
+      "state",
+      "started_at",
+      "ended_at",
+      // Additive: runs from an older server carry no session_id key at all.
+      ...(object(value) && "session_id" in value ? ["session_id"] : []),
+    ]) ||
+    ("session_id" in value && !uuid(value.session_id)) ||
     !kanbanRef(value.ref) ||
     !member(value.kind, CARD_RUN_KINDS) ||
     !reviewKey(value.review_key, value.kind) ||

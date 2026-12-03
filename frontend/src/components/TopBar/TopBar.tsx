@@ -105,7 +105,9 @@ export function TopBar({
     buttons[next]?.focus();
   }
   const { assistantName, profile } = useIdentity();
+  const leftRailDescriptionId = useId();
   const rightRailDescriptionId = useId();
+  const leftAttention = rails?.left?.attention ?? 0;
   return (
     <header className="topbar" data-region="topbar">
       {rails?.left ? (
@@ -116,12 +118,24 @@ export function TopBar({
           aria-label="Sessions and agents"
           aria-expanded={rails.left.open}
           aria-haspopup="dialog"
+          {...(leftAttention > 0
+            ? {
+                "aria-describedby": leftRailDescriptionId,
+                title: `${leftAttention} waiting for you`,
+              }
+            : {})}
           onClick={rails.left.onToggle}
         >
           <svg className="ico" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
           </svg>
+          {leftAttention > 0 ? <span className="rail-toggle-dot" aria-hidden="true" /> : null}
         </button>
+      ) : null}
+      {rails?.left && leftAttention > 0 ? (
+        <span id={leftRailDescriptionId} className="sr-only">
+          {tf("shell.rail.waiting", { n: leftAttention })}
+        </span>
       ) : null}
       <div className="wordmark" data-region="wordmark">
         {assistantName === "VIKI" && !profile ? (

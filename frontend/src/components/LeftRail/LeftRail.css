@@ -191,6 +191,30 @@ button.rail-workspace {
   line-height: 16px;
 }
 
+/* Live now and the dated list share what the navigation and the footer leave. */
+.rail-lists {
+  flex: 1;
+  /* Navigation and the workspace footer must not collapse the two lists. */
+  min-height: 80px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Live now keeps its place while the list scrolls. It takes what its rows need, up to half of
+   the two lists' box, and past that it scrolls inside itself, so the list below keeps rows. */
+.rail-live {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 50%;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.rail-live:empty {
+  display: none;
+}
+
 .rail-sessions {
   flex: 1;
   /* Navigation and the workspace footer must not collapse the session scroll area. */
@@ -199,6 +223,11 @@ button.rail-workspace {
   min-width: 0;
   padding-inline: 4px;
   margin-inline: -4px;
+}
+
+/* Beside Live now the floor belongs to the two lists' box, and the list takes the rest of it. */
+.rail-lists > .rail-sessions {
+  min-height: 0;
 }
 
 /* SessionList: groups, rows and the collapsed Other toggle. */

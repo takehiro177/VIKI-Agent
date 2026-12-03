@@ -657,6 +657,30 @@ describe("Bots API", () => {
         expect(await api(row).list()).toEqual(listing(row));
     });
 
+    it("accepts a run with a uuid session_id and with the key absent", async () => {
+      const sessionId = "11111111-2222-4333-8444-555555555555";
+      const withSession = { ...liveThread, session_id: sessionId };
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(ok(listing({ ...bot, card_runs: [withSession, endedCheck] })));
+      const rows = await createBotsApi("secret", fetcher).list();
+      expect(rows).toEqual(listing({ ...bot, card_runs: [withSession, endedCheck] }));
+    });
+
+    it.each([
+      "not-a-uuid",
+      "",
+      "11111111-2222-4333-8444-55555555555",
+      "11111111-2222-4333-8444-55555555555G",
+      42,
+      null,
+    ])("rejects a card run whose session_id is %j", async (sessionId) => {
+      const row = { ...bot, card_runs: [{ ...liveThread, session_id: sessionId }] };
+      await expect(
+        createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row)))).list(),
+      ).rejects.toMatchObject({ code: "invalid_response" });
+    });
+
     it("accepts a 200-code-point 4-byte ref and rejects one code point over", async () => {
       const emoji = "\u{1f4dd}";
       const atCap = { ...liveThread, ref: `kanban/${emoji.repeat(190)}.md` };
