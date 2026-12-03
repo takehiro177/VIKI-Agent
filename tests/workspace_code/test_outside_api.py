@@ -67,11 +67,21 @@ CLIENT_VERDICTS = {
     "clean",
     "unreadable",
     "not_checked",
+    "merged",
     "submodule",
     "unknown",
 }
 CLIENT_OUTCOMES = {"removed", "archived", "forgotten", "kept"}
-CLIENT_REASONS = {"dirty", "git_refused", "unknown_state", "locked", "changed", "in_use", "unknown"}
+CLIENT_REASONS = {
+    "dirty",
+    "git_refused",
+    "unknown_state",
+    "locked",
+    "changed",
+    "in_use",
+    "pr_open",
+    "unknown",
+}
 
 
 class Spy:
@@ -185,12 +195,40 @@ def test_list_answers_the_listing_as_the_client_reads_it() -> None:
                 "unlock_needed": False,
                 "ignored_count": 6,
                 "ignored": [".env", "docs/work/"],
+                "merge": None,
+                "pr_number": None,
+                "pr_open": False,
             }
         ],
         "claude_count": 2,
         "base": ["main", "master"],
     }
     assert spy.calls == [("list", (WS,), {})]
+
+
+def test_list_sends_a_merged_row_with_its_proof_and_a_locked_row_keeps_its_verdict() -> None:
+    spy = Spy()
+    spy.listing = OutsideListing(
+        (
+            _row(verdict="merged", merge="pr", pr_number=9),
+            _row(path="/outside/git", verdict="merged", merge="git"),
+            _row(path="/outside/held", verdict="locked", merge="git", unlock_needed=True),
+            _row(path="/outside/open", verdict="has_changes", count=2, pr_number=4, pr_open=True),
+        ),
+        0,
+        ("main",),
+    )
+    with TestClient(_app(spy)) as client:
+        rows = _call(client, "list").json()["rows"]
+    assert [row["verdict"] for row in rows] == ["merged", "merged", "locked", "has_changes"]
+    assert {row["verdict"] for row in rows} <= CLIENT_VERDICTS
+    assert [(row["merge"], row["pr_number"], row["pr_open"]) for row in rows] == [
+        ("pr", 9, False),
+        ("git", None, False),
+        ("git", None, False),
+        (None, 4, True),
+    ]
+    assert rows[0]["remove"] is True and rows[2]["unlock_needed"] is True
 
 
 def test_list_sends_a_null_ignored_count_when_the_probe_did_not_read_it() -> None:
@@ -268,6 +306,15 @@ def test_remove_answers_outcome_and_reason(outcome: str) -> None:
         "reason": "locked" if outcome == "kept" else None,
         "ignored_count": went,
     }
+
+
+@pytest.mark.parametrize("reason", sorted(CLIENT_REASONS - {"unknown"}))
+def test_remove_keeps_every_reason_the_client_lists_as_it_is(reason: str) -> None:
+    spy = Spy()
+    spy.removal = OutsideRemoval("kept", reason)  # type: ignore[arg-type]
+    with TestClient(_app(spy)) as client:
+        answered = _call(client, "remove").json()
+    assert answered == {"outcome": "kept", "reason": reason, "ignored_count": None}
 
 
 def test_remove_maps_a_reason_the_client_lacks_to_unknown() -> None:

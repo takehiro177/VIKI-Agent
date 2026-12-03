@@ -39,7 +39,9 @@ export const catalog = defineCatalog({
     "worktrees.reason.hidden_changes": "Some files are marked assume-unchanged or skip-worktree.",
     "worktrees.reason.in_progress": "A merge, rebase, cherry-pick or revert is in progress.",
     "worktrees.reason.branch_changed": "Its checked-out branch isn't the one VIKI made.",
-    "worktrees.reason.merged": "No changes, and every commit is on another branch, tag or remote.",
+    "worktrees.reason.merged": "No changes, and its work is proven merged.",
+    "worktrees.reason.not_merged": "Its commits aren't proven merged; its branch stays.",
+    "worktrees.reason.pr_open": "Its pull request is still open.",
     "worktrees.reason.filtered":
       "Its changes are under a Git filter that VIKI doesn't run in a Bot copy, so it can't archive them.",
     "worktrees.reason.large_untracked": "Its untracked files are too large to archive.",
@@ -98,7 +100,7 @@ export const catalog = defineCatalog({
     "worktrees.outside.refused":
       "This project's folder isn't trusted now, so the list can't be read.",
     "worktrees.outside.claude_count": "{count} worktrees made by Claude Code are not listed.",
-    "worktrees.outside.select_clean": "Select all with nothing to lose",
+    "worktrees.outside.select_clean": "Select all proven merged or gone",
     "worktrees.outside.selected": "{count} selected",
     "worktrees.outside.remove": "Remove",
     "worktrees.outside.adopt": "Adopt",
@@ -108,9 +110,11 @@ export const catalog = defineCatalog({
     "worktrees.outside.unlock_forget": "Unlock and forget",
     "worktrees.outside.progress": "Removing {done} of {total}…",
     "worktrees.outside.confirm.title": "Remove {count} worktrees?",
-    "worktrees.outside.confirm.clean": "{count} clean: the folders are deleted.",
+    "worktrees.outside.confirm.merged":
+      "{count} proven merged: folders and local branches are deleted.",
     "worktrees.outside.confirm.archived":
-      "{count} with changes or commits only here: archived for 30 days, branches stay.",
+      "{count} not proven merged: archived for 30 days, branches stay.",
+    "worktrees.outside.confirm.pr_open": "{count} with an open pull request: kept.",
     "worktrees.outside.confirm.forget": "{count} gone: Git forgets them.",
     "worktrees.outside.confirm.kept": "{count} locked: kept.",
     "worktrees.outside.confirm.ignored":
@@ -135,6 +139,9 @@ export const catalog = defineCatalog({
     "worktrees.outside.verdict.has_changes": "{count} uncommitted changes",
     "worktrees.outside.verdict.only_here": "{count} commits on no other branch or remote",
     "worktrees.outside.verdict.clean": "Clean",
+    "worktrees.outside.verdict.merged_pr": "Merged as PR #{number}",
+    "worktrees.outside.verdict.merged_git": "Merged (git proof)",
+    "worktrees.outside.pr_open": "Pull request #{number} is open",
     "worktrees.outside.ignored":
       "Also holds {count} ignored files or folders that are not archived.",
     "worktrees.outside.ignored_names":
@@ -153,6 +160,7 @@ export const catalog = defineCatalog({
     "worktrees.outside.reason.changed":
       "It changed after the list was read; refresh and try again.",
     "worktrees.outside.reason.in_use": "A program has a file or folder open inside it.",
+    "worktrees.outside.reason.pr_open": "Kept: its pull request is still open.",
     "worktrees.outside.reason.unknown": "It was kept for a reason this version can't name.",
     "worktrees.outside.refusal.not_listed": "Git no longer lists this worktree.",
     "worktrees.outside.refusal.git_failed": "Git couldn't list the worktrees.",

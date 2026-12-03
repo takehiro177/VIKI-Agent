@@ -305,17 +305,41 @@ def drop(git: CodeGit, code_root: Path, ref: str, oid: str) -> None:
 
 
 @git_operation
-def delete_branch(git: CodeGit, code_root: Path, branch: str, head: str) -> bool:
+def delete_branch(
+    git: CodeGit,
+    code_root: Path,
+    branch: str,
+    head: str,
+    *,
+    remote_ok: bool = False,
+    base: tuple[str, str] | None = None,
+) -> bool:
     """Delete the branch `branch` only while it names `head`. False, with nothing written, while
     a `refs/remotes/*/<branch>` exists or a worktree, the main folder included, has it checked
-    out: `update-ref` itself deletes a branch checked out elsewhere."""
+    out: `update-ref` itself deletes a branch checked out elsewhere. `remote_ok`, for a branch
+    proven merged, skips only the remote-tracking refusal; no remote-tracking ref is written.
+    `base`, a git proof's base (`merge_proof.Proof.base` and `base_oid`), is read again just
+    before the delete: False, with nothing written, unless that ref still names that commit.
+    A malformed `base` (not under `refs/heads/` or `refs/remotes/`, or no commit id) is
+    `ValueError` before any Git call."""
     _old_value(head)
-    remote = _run(git, code_root, "for-each-ref", "--format=%(refname)", f"refs/remotes/*/{branch}")
-    if remote.strip():
-        return False
+    if base is not None:
+        _old_value(base[1])
+        if not base[0].startswith(("refs/heads/", "refs/remotes/")):
+            raise ValueError("not a base ref")
+    if not remote_ok:
+        remote = _run(
+            git, code_root, "for-each-ref", "--format=%(refname)", f"refs/remotes/*/{branch}"
+        )
+        if remote.strip():
+            return False
     held = _run(git, code_root, "for-each-ref", "--format=%(worktreepath)", f"refs/heads/{branch}")
     if held.strip():
         return False
+    if base is not None:
+        found = _run(git, code_root, "for-each-ref", "--format=%(refname)%00%(objectname)", base[0])
+        if found != f"{base[0]}\0{base[1]}\n":
+            return False  # the base moved since the proof: its commits may be the branch's alone
     with _hooks_off() as hooks:
         _run(
             git,

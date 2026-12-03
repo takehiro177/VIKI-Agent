@@ -133,7 +133,8 @@ async def test_a_swept_dirty_tree_comes_back_at_its_path_on_its_branch(tmp_path:
     worktree, status = await _swept(rig, chat=True)
     tree = Path(worktree.path)
     archive = _archive(rig, worktree.worktree_id)
-    assert BRANCH not in _branches(rig)  # the sweep deleted it: no remote holds it
+    assert BRANCH in _branches(rig)  # an archive keeps its branch
+    _git(rig.repo, "branch", "-q", "-D", BRANCH)  # gone by hand: the restore makes it again
     assert await _start_refusal(rig) == MSG_WORKTREE_UNAVAILABLE
     assert "restore it from the Code view's Worktrees tab" in MSG_WORKTREE_UNAVAILABLE
     hooks, marker = tmp_path / "hooks", tmp_path / "hook-ran"
@@ -462,6 +463,7 @@ async def test_a_restore_cut_short_keeps_its_archive_through_recovery(
     rig.store.revive_worktree(worktree.worktree_id, now_iso(), limit=MAX_WORKTREES)
     if added:
         head = f"{archive}^1"
+        _git(rig.repo, "branch", "-q", "-D", BRANCH)  # the archive kept it; the add makes it anew
         _git(rig.repo, "worktree", "add", "--no-checkout", "-b", BRANCH, worktree.path, head)
 
     await rig.service.recover()

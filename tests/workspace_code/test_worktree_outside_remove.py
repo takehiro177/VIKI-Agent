@@ -1,5 +1,6 @@
 """Remove and Forget a worktree the app did not make (`WorktreeService.remove_outside`), against
-real Git: a clean tree's folder goes, a tree with work is archived first with its branch kept, a
+real Git: a clean tree proven merged goes with its local branch (a pushed one too), one whose pull
+request is open is kept, any other tree is archived first with its branch kept, a
 locked one needs `unlock`, every guard refuses before anything is written, a kept removal never
 leaves a `ready` row, and a gone folder is forgotten (Git's record of that one tree only)."""
 
@@ -9,6 +10,8 @@ import asyncio
 import os
 import shutil
 import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -17,14 +20,17 @@ import pytest
 
 from tests.workspace_code.test_code_git import _commit, _git, _repo
 from tests.workspace_code.test_outside_adopt import EVERY, Case, _case
+from tests.workspace_code.test_worktree_sweep import Prs
 from tests.workspace_code.test_worktrees import (
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
     needs_git,
 )
 from viki_agent import winproc
 from viki_agent.code import worktree_archive
+from viki_agent.code.merge_proof import PrAnswer
 from viki_agent.code.worktrees import OutsideRemoval, WorktreeError, WorktreeService
 from viki_agent.storage import WorktreeDetailRow, WorktreeRow
+from viki_agent.vaults.vault_mutation import OrdinaryMutationRoot
 
 pytestmark = needs_git
 STAMP = "2026-12-02T00:00:00.000Z"
@@ -110,18 +116,42 @@ async def _refused(case: Case, path: Path | str, **kwargs: object) -> str:
 # --- remove -------------------------------------------------------------------------------------
 
 
-async def test_a_clean_tree_is_removed_and_a_branch_a_remote_holds_stays(tmp_path: Path) -> None:
+def _commit_here(tree: Path, text: str = "pushed\n") -> str:
+    """A commit on the tree's branch that no base holds; answers its id."""
+    (tree / "a.txt").write_text(text, encoding="utf-8")
+    _git(tree, "commit", "-q", "-am", "work")
+    return _git(tree, "rev-parse", "HEAD").strip()
+
+
+def _push(case: Case, head: str) -> None:
+    """A remote-tracking ref of `feat/one` at `head`: pushed, not merged."""
+    _git(case.root, "update-ref", "refs/remotes/origin/feat/one", head)
+
+
+def _remote(case: Case) -> str:
+    raw = _git(case.root, "for-each-ref", "--format=%(objectname)", "refs/remotes/origin/feat/one")
+    return raw.strip()
+
+
+def _prs(case: Case, monkeypatch: pytest.MonkeyPatch, prs: Prs) -> Prs:
+    """`prs` as the service's pull request index (every removal's run is this one)."""
+    monkeypatch.setattr(case.service, "_pr_index", prs)
+    return prs
+
+
+async def test_a_proven_tree_is_removed_with_a_branch_a_remote_holds(tmp_path: Path) -> None:
     case = _case(tmp_path)
     tree = case.tree()
     tip = _branch(case, "feat/one")
-    _git(case.root, "update-ref", "refs/remotes/origin/feat/one", tip)
+    _push(case, tip)
 
     removal = await _remove(case, tree)
 
     assert removal == REMOVED
     assert removal.as_json() == {"outcome": "removed", "reason": None, "ignored_count": 0}
     assert not tree.exists() and not _listed(case, tree)
-    assert _branch(case, "feat/one") == tip
+    assert _branch(case, "feat/one") == ""  # compare-and-delete, though a remote has the branch
+    assert _remote(case) == tip  # never a remote-tracking ref touched
     assert _archives(case) == []
     [row] = case.rows()
     assert (row["state"], row["path"], row["branch"]) == ("removed", str(tree), "feat/one")
@@ -135,6 +165,143 @@ async def test_a_clean_tree_whose_branch_only_names_merged_work_loses_it(tmp_pat
 
     assert await _remove(case, tree) == REMOVED
     assert _branch(case, "feat/one") == ""  # its every commit is on `main`
+
+
+async def test_a_squash_merged_tree_is_removed_with_its_pushed_branch(tmp_path: Path) -> None:
+    """AC-12: no ancestor, but `main` holds the branch's whole change (the tree proof)."""
+    case = _case(tmp_path)
+    tree = case.tree()
+    head = _commit_here(tree)
+    _push(case, head)
+    _git(case.root, "merge", "--squash", "feat/one")
+    _git(case.root, "commit", "-q", "-m", "squashed")
+
+    assert await _remove(case, tree) == REMOVED
+
+    assert not tree.exists() and _branch(case, "feat/one") == ""
+    assert _remote(case) == head and _archives(case) == []
+
+
+async def test_an_unpushed_squash_merged_tree_is_archived_with_its_branch(tmp_path: Path) -> None:
+    """Its commit is on no other ref: the tree proof does not hold, so nothing is lost."""
+    case = _case(tmp_path)
+    tree = case.tree()
+    head = _commit_here(tree)
+    _git(case.root, "merge", "--squash", "feat/one")
+    _git(case.root, "commit", "-q", "-m", "squashed")
+
+    assert await _remove(case, tree) == ARCHIVED
+
+    assert not tree.exists() and _branch(case, "feat/one") == head
+    assert len(_archives(case)) == 1
+
+
+async def test_a_reverted_experiment_is_archived_with_its_branch(tmp_path: Path) -> None:
+    """Its net diff is empty, so merge-tree gives main's tree, but its two commits live only
+    on the branch."""
+    case = _case(tmp_path)
+    tree = case.tree()
+    _commit_here(tree, "an experiment\n")
+    head = _commit_here(tree, (case.root / "a.txt").read_text(encoding="utf-8"))
+    (case.root / "z.txt").write_text("unrelated\n", encoding="utf-8")
+    _git(case.root, "add", "z.txt")
+    _git(case.root, "commit", "-q", "-m", "main moves on")
+
+    assert await _remove(case, tree) == ARCHIVED
+
+    assert not tree.exists() and _branch(case, "feat/one") == head
+    assert len(_archives(case)) == 1
+
+
+@pytest.mark.parametrize(
+    ("answers", "fail", "wired"),
+    [
+        pytest.param(True, False, True, id="merged-pr"),
+        pytest.param(False, False, True, id="no-answer"),
+        pytest.param(True, True, True, id="gh-failed"),
+        pytest.param(True, False, False, id="no-index"),
+    ],
+)
+async def test_only_a_merged_pr_with_the_same_head_proves_a_pushed_tree_git_cannot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: bool, fail: bool, wired: bool
+) -> None:
+    """AC-12: a pushed commit no base holds goes only on the PR rule; with no answer (no index,
+    `gh` missing, signed out, timed out or busy) it is archived and its branch stays."""
+    case = _case(tmp_path)
+    tree = case.tree()
+    head = _commit_here(tree)
+    _push(case, head)
+    if wired:
+        found = {"feat/one": PrAnswer(merged=7)} if answers else {}
+        _prs(case, monkeypatch, Prs(found, fail=fail))
+    proven = wired and answers and not fail
+
+    assert await _remove(case, tree) == (REMOVED if proven else ARCHIVED)
+
+    assert not tree.exists() and not _listed(case, tree)
+    assert (_branch(case, "feat/one") == "") is proven
+    assert (_archives(case) == []) is proven
+    assert _remote(case) == head
+
+
+@pytest.mark.parametrize("dirty", [False, True], ids=["clean", "dirty"])
+async def test_a_tree_whose_pr_is_open_is_kept_pr_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dirty: bool
+) -> None:
+    case = _case(tmp_path)
+    tree = case.tree()
+    head = _commit_here(tree)
+    _push(case, head)
+    if dirty:
+        (tree / "new.txt").write_text("new\n", encoding="utf-8")
+    _prs(case, monkeypatch, Prs({"feat/one": PrAnswer(open=5)}))
+
+    removal = await _remove(case, tree)
+
+    assert removal == OutsideRemoval("kept", "pr_open")
+    assert removal.as_json() == {"outcome": "kept", "reason": "pr_open", "ignored_count": None}
+    assert tree.is_dir() and _listed(case, tree)
+    assert case.rows() == [] and _archives(case) == []
+    assert _branch(case, "feat/one") == head and (tree / "a.txt").is_file()
+
+
+async def test_the_pr_index_is_fetched_once_before_the_lease_never_under_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-12: `fetch` (it may wait for `gh`) runs before the lease is taken, once per removal and
+    for the branch listed at the path; the decision under the lease only reads the cache."""
+    case = _case(tmp_path)
+    tree = case.tree()
+    head = _commit_here(tree)
+    _push(case, head)
+    prs = _prs(case, monkeypatch, Prs({"feat/one": PrAnswer(merged=7)}))
+    leases = {"held": 0, "taken": 0}
+    real = case.service._lease
+
+    @asynccontextmanager
+    async def watched(root: OrdinaryMutationRoot) -> AsyncIterator[None]:
+        async with real(root):
+            leases["held"] += 1
+            leases["taken"] += 1
+            try:
+                yield
+            finally:
+                leases["held"] -= 1
+
+    monkeypatch.setattr(case.service, "_lease", watched)
+    fetch = prs.fetch
+    held_at_fetch: list[int] = []
+
+    def recording(code_root: Path, branch: str) -> None:
+        held_at_fetch.append(leases["held"])
+        fetch(code_root, branch)
+
+    monkeypatch.setattr(prs, "fetch", recording)
+
+    assert await _remove(case, tree) == REMOVED  # the merged PR answered from the cache
+
+    assert (prs.runs, [branch for branch, _held, _seen in prs.fetched]) == (1, ["feat/one"])
+    assert held_at_fetch == [0] and leases["taken"] == 1
 
 
 async def test_a_dirty_tree_is_archived_restorably_and_keeps_its_branch(tmp_path: Path) -> None:

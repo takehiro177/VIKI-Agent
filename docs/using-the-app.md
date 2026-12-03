@@ -957,15 +957,50 @@ command ([The viki-agent command in chats](security.md#the-viki-agent-command-in
 VIKI cleans up the worktrees it made in the `viki-agent-worktrees` folder beside VIKI Agent's data folder. A sweep runs at launch, after recovery,
 and every 6 hours.
 
-- **Removed:** a clean worktree, idle 24 hours since its last change (72 hours for one you named)
-  and with every commit on another branch, tag or remote.
-- **Archived, then removed:** one with uncommitted changes or commits nowhere else.
-- **The worktree's branch:** deleted unless it is on a remote or checked out elsewhere.
+- **Removed:** a clean worktree, idle 24 hours since its last change (72 hours for one you named),
+  whose work is **proven merged** ([below](#how-a-merge-is-proven)). Its folder, its scratch folder
+  and its local branch go. The reason reads "No changes, and its work is proven merged."
+- **Kept while its pull request is open:** a worktree whose branch has an open pull request on
+  GitHub stays, changes or not ("Its pull request is still open."), unless its work is already
+  proven merged.
+- **Archived for 30 days, its branch kept:** any other worktree: one with uncommitted changes, or
+  a clean one whose work is not proven merged ("Its commits aren't proven merged; its branch
+  stays."), pushed or not. The sweep never deletes the branch of an archived worktree.
+- **The worktree's branch:** deleted with a proven-merged worktree even when a remote has a branch
+  of that name, since the merge is on the base branch. It is never deleted while another worktree
+  has it checked out, and VIKI Agent never deletes a branch on a remote.
 - **Ignored files:** such as build output, `node_modules` and `.venv`, are not archived. They go
   with the tree.
 
+#### How a merge is proven
+
+A worktree counts as merged only when one of three checks proves it, and any doubt reads "not
+proven". The checks compare its last commit with the base branches of the code folder: its main
+checkout's branch, the remote's default branch, `main` and `master`, each local and remote-tracking
+(a worktree's own branch, local or remote, is never its own base).
+
+1. **Already in the base:** the last commit is part of a base branch's history.
+2. **Same content in the base:** merging the branch into a base branch would give exactly the
+   base's own files, as after a squash merge. This uses `git merge-tree --write-tree`, which needs
+   Git 2.38 or later; older Git reads "not proven". A conflict, a timeout or any error also reads
+   "not proven". The command may leave a few unreferenced objects in the repository's object
+   store; it changes no branch and no file.
+3. **A merged pull request:** GitHub lists a merged pull request into a base branch whose last
+   commit is the worktree's last commit. A merged pull request into another branch, or with a
+   different last commit, proves nothing.
+
+The pull request check reads GitHub through your own GitHub CLI (`gh`): one call per repository
+for each cleanup run, which lists the repository's newest 200 pull requests, and only for
+github.com repositories. A sweep waits up to 20 seconds for `gh` if another read is using it.
+Without `gh` (not installed, signed out, busy or too slow), the pull request check proves nothing
+and cannot see an open pull request. A worktree only that check could prove is then archived,
+never removed. The two Git checks still work.
+
 **Restore** an archived worktree from the **Worktrees** tab for 30 days. **Preview cleanup** there
-shows what the next sweep would do for each worktree and why, without changing anything.
+shows what the next sweep would do for each worktree and why, without changing a branch, a
+file or a worktree. It asks
+the same way and skips the GitHub call when too little time is left, so such a worktree reads "not
+proven" there.
 
 A chat whose worktree was archived says so when you send to it, and points to the **Worktrees**
 tab. **Settings › General › Clean up idle worktrees** turns this off. A worktree folder VIKI Agent
@@ -974,7 +1009,8 @@ could not delete after removing the worktree is deleted at the start of the next
 
 A copy of a code folder that a Bot chat or Bot thread still uses is kept, and the **Worktrees** tab
 labels it **In use by a Bot chat**. A copy whose chat, thread or Bot was deleted is removed when
-its work is already merged, otherwise archived with its branch kept, even with cleanup off.
+its work is proven merged, kept while its pull request is open, and otherwise archived with its
+branch kept, even with cleanup off.
 
 A worktree a chat made in the work home ([below](#worktrees-a-chat-makes-in-the-work-home)) goes
 through the same sweep, with two differences: a tree you or the chat **pinned** is kept, and its
@@ -1019,10 +1055,13 @@ project list` shows them.
   viki-agent worktree done <id> | worktree restore <id>
   ```
 
-- **Finishing:** `worktree done` removes the tree when its work is merged, otherwise archives it
+- **Finishing:** `worktree done` removes the tree when its work is proven merged
+  ([how](#how-a-merge-is-proven)), otherwise archives it
   with its branch kept (30 days, restorable from the **Worktrees** tab or `worktree restore`). It
   does not wait for the idle window and works with **Clean up idle worktrees** off. A pinned
-  tree, one a chat or task is using, and a Bot's copy are refused. `done` runs at once only for
+  tree, one a chat or task is using, a Bot's copy and one whose pull request is still open are
+  refused (`pr_open`, status 409: "Its pull request is still open. VIKI Agent removes it after the
+  PR merges."). `done` runs at once only for
   a worktree the calling chat made. For any other chat's or the window's tree it waits for your
   Apply, which shows **Finish worktree**, and the command exits with code 3.
 - **Pin:** `worktree set --pin` keeps a tree out of the cleanup sweep until `--unpin`. `set` and
@@ -1056,17 +1095,25 @@ Git can list worktrees that VIKI Agent did not make: ones you added with `git wo
 that another tool made. In the Code workbench, open the **Worktrees** tab. Below the worktrees VIKI
 Agent manages, **Worktrees made outside VIKI Agent** lists them for the selected code folder, with
 a count, and **Review** opens the list. Each row shows its folder, its branch and a verdict. Nothing
-here runs by itself: reading the list changes nothing, and every action waits for your selection.
+here runs by itself: reading the list changes no branch, file or worktree, and every action waits for your selection.
 
 - **What is listed:** every worktree Git lists for the project except its main checkout, a folder
   you registered in VIKI Agent, a worktree VIKI Agent already manages and a worktree Claude Code
   made under `.claude/worktrees`. The last kind is only counted: "n worktrees made by Claude Code
   are not listed."
 - **The verdicts:**
-  - **Clean:** no uncommitted changes and every commit is on another branch, tag or remote.
+  - **Clean:** no uncommitted changes and every commit is on another branch, tag or remote, but
+    its work is not proven merged ([how](#how-a-merge-is-proven)).
+  - **Merged as PR #n** or **Merged (git proof)**: no uncommitted changes and its work is proven
+    merged, by a merged pull request or by one of the two Git checks. A tree still at its base
+    branch's commit reads **Merged (git proof)**. The pull request number shows when GitHub's
+    answer is known, even if Git proved the merge first.
+  - **Pull request #n is open:** an extra line on a row whose branch has an open pull request.
+    Remove keeps that tree ("Kept: its pull request is still open.") unless it is proven merged.
   - **n uncommitted changes:** changed or new files; **n commits on no other branch or remote:**
     commits that exist only in this worktree.
-  - **Locked in Git** (with Git's reason, when there is one): the worktree is locked.
+  - **Locked in Git** (with Git's reason, when there is one): the worktree is locked. A locked
+    row that is proven merged adds the merge words on a line of its own.
   - **Its folder is gone.** Git still lists a folder that no longer exists.
   - **Its folder is gone and its commit is on no branch, tag or remote; kept.** Git's record is
     all that holds that commit, so it has no action.
@@ -1090,17 +1137,27 @@ here runs by itself: reading the list changes nothing, and every action waits fo
   files, and an archive never holds them. Copy anything you want to keep out of those folders
   first. The confirm repeats this when any selected worktree holds some, and the result line says
   how many "ignored files or folders went with it".
-- **Remove:** select rows, or **Select all with nothing to lose**, then **Remove** and confirm
-  once. That button picks clean worktrees and ones whose folder is gone, but not a worktree with
-  ignored files or whose ignored files could not be read: select those by hand. The window
+- **Remove:** select rows, or **Select all proven merged or gone**, then **Remove** and confirm
+  once. That button picks proven-merged worktrees and ones whose folder is gone, but not a
+  worktree with ignored files or whose ignored files could not be read: select any other row by
+  hand. The window
   sends the rows one at a time ("Removing 3 of 10…") and ends with a count of removed, archived,
-  forgotten and kept. Before a worktree goes, VIKI Agent looks at it again in full. A clean one
-  is removed, and its branch is deleted unless a remote has a branch of that name or another
-  worktree has it checked out. A worktree that is not provably safe is first saved as an archive,
+  forgotten and kept. Before a worktree goes, VIKI Agent looks at it again in full and asks the merge
+  proof again. A clean one proven merged is removed, and its local branch is deleted, even when a
+  remote has a branch of that name (a remote branch is never deleted), unless another worktree has
+  it checked out. A tree whose branch has an open pull request is kept. Any other worktree, one not
+  proven merged included, is first saved as an archive,
   **archived for 30 days; its branch stays**, and then removed: restore it from **Archived
   changes** in the **Worktrees** tab. The archive holds the committed work, the uncommitted
   changes to tracked files and the untracked files, within the archive's size limits; it never
   holds git-ignored files (see **Ignored files**).
+  The confirm counts the rows by outcome: "n proven merged: folders and local branches are
+  deleted.", "n not proven merged: archived for 30 days, branches stay.", "n with an open pull
+  request: kept.", "n gone: Git forgets them." and "n locked: kept."
+  The list reads GitHub once, before any row is probed, through your GitHub CLI (`gh`), and only
+  while at least 20 seconds of its 40-second budget remain; a Remove reads it once for its own
+  tree. Git proofs run only for a tree with no uncommitted changes; a tree with changes is asked
+  only about its pull request. If the proof or `gh` fails, a row reads as it would without them.
   A worktree that changed after the list was read, or has files open, is kept with the reason.
   Each Remove also sends the number of ignored files or folders its row showed, and a tree with
   more of them now is kept ("It changed after the list was read; refresh and try again.").
