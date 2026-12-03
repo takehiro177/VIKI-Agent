@@ -637,8 +637,12 @@ selects several at once.</div></li>
 an export, backup or restore destination.</div></li>
 </ul>
 <p>Each folder shows <strong>Trusted</strong> or <strong>Not trusted</strong>. Ticking a trusted folder lets each new chat from
-<strong>New session</strong> read and edit it too, up to 7 at a time, with no restart. A chat already open
-keeps the folders it started with.</p>
+<strong>New session</strong> read and edit it too, up to 3 at a time, with no restart. A chat already open
+keeps the folders it started with. Once VIKI Agent has made that project&#x27;s folder in the work home
+(<code>&lt;work home&gt;/&lt;slug&gt;</code>, made when the first worktree is created there), a new chat gets that folder
+too, so it reaches every worktree and scratch folder of the project (see
+<a href="#worktrees-a-chat-makes-in-the-work-home">Worktrees a chat makes in the work home</a>). A folder made
+after a chat started reaches it at its next start.</p>
 <p>Chats started from the Code workbench, Bot conversations and routine runs don&#x27;t get ticked
 folders. A chat with extra folders names them in a chip on its header. A Bot can instead work in a
 copy of one folder you give it (see <a href="#code-copies-for-a-bot">Code copies for a Bot</a>).</p>
@@ -861,7 +865,8 @@ absolute path; leave it empty for the default. A chat&#x27;s change to this sett
 Apply, like any setting that is not about how the window looks.</p>
 </div></li>
 <li><strong class="label-term">What the folder must be</strong><div class="label-body">
-<p>not a code folder or inside one, not inside a Git repository, and
+<p>not a code folder or inside one, not inside a Git repository, not
+VIKI Agent&#x27;s data folder or the folder of Bot copies beside it, nor inside or around either, and
 with no link in its path. An existing folder must already be private to you, else VIKI Agent
 refuses to use it; a missing one is created private. If it can&#x27;t be used, the command says so
 and points you to <strong>Settings › General</strong>.</p>

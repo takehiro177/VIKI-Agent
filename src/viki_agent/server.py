@@ -3017,12 +3017,22 @@ def create_app(
                 code_files, code_git, authorized=authorized, origins=origins, workers=vault_workers
             )
         )
+        # The one ProjectService: a vault chat's spawn asks it for each ticked project's work-home
+        # folder, and the worktree and outside services below place and adopt through it. It
+        # fences the data folder and the Bot copy area out of the folders it shares.
+        project_service = ProjectService(
+            manager.app_state.store,
+            workspaces,
+            configured=lambda: settings.work_home() if settings is not None else None,
+            fenced=(config.data_dir, worktree_area(config.data_dir)),
+        )
         session_roots = SessionRoots(
             manager.app_state.store,
             workspaces,
             exists=catalog.exists,
             actor=manager.get,
             ticked=settings.workspace_ids if settings is not None else tuple,
+            shared_folder=project_service.shared_folder,
         )
         manager.bind_roots(
             session_roots.resolve, context=session_roots.context, folders=session_roots.folders
@@ -3067,11 +3077,6 @@ def create_app(
             preview_routes(previews, authorized=authorized, origins=origins, workers=vault_workers)
         )
         if coordinator is not None and resolve_root is not None:
-            project_service = ProjectService(
-                manager.app_state.store,
-                workspaces,
-                configured=lambda: settings.work_home() if settings is not None else None,
-            )
             issue_reader = IssueReader(manager.app_state.store, code_git)
             # One pull request index over the issue reader's `gh` (one run limit for all reads):
             # each sweep, done, list or outside removal makes its own run from it.

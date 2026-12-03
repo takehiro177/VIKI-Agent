@@ -131,12 +131,21 @@ def test_chat_workspace_ids_saves_sorted_canonical_and_reads_back(tmp_path: Path
     assert service.workspace_ids() == ()
 
 
+def test_chat_workspace_ids_takes_three_sorted(tmp_path: Path) -> None:
+    service = _service(_store(tmp_path))
+    ids = [str(uuid.UUID(int=i)) for i in (3, 1, 2)]
+    saved, _replayed = service.patch(CID_A, 0, {"chat.workspace_ids": json.dumps(ids)})
+    ordered = tuple(sorted(ids))
+    assert saved.effective["chat.workspace_ids"] == json.dumps(list(ordered), separators=(",", ":"))
+    assert service.workspace_ids() == ordered
+
+
 @pytest.mark.parametrize(
     "value",
     [
         "not json",
         "{}",
-        json.dumps([str(uuid.UUID(int=i)) for i in range(8)]),
+        json.dumps([str(uuid.UUID(int=i)) for i in range(4)]),
         json.dumps([CID_A, CID_A]),
         json.dumps([CID_A.upper()]),
         json.dumps(["not-a-uuid"]),
@@ -171,7 +180,7 @@ def test_workspace_ids_is_empty_on_a_read_only_document(tmp_path: Path) -> None:
     [
         "not json",
         "{}",
-        json.dumps(sorted(str(uuid.UUID(int=i)) for i in range(8)), separators=(",", ":")),
+        json.dumps(sorted(str(uuid.UUID(int=i)) for i in range(4)), separators=(",", ":")),
         json.dumps(["A" * 36]),
     ],
 )

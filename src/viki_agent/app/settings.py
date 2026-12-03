@@ -30,7 +30,7 @@ from viki_agent.voice import pack_voices, voice_models
 from viki_agent.voice.voicebox_http import DEFAULT_URL, MODEL_SIZES, loopback
 
 MAX_DOCUMENT_BYTES = 65536  # matches storage._SETTINGS_SCHEMA's `document` CHECK upper bound
-MAX_CHAT_WORKSPACES = 7  # chat.workspace_ids: ADR-050's cap on ticked workspaces per chat
+MAX_CHAT_WORKSPACES = 3  # chat.workspace_ids: ADR-050's cap on projects shared with vault chats
 MAX_CLAUDE_ACCOUNTS = 8  # chat.claude_accounts: the Claude homes the user adds besides the default
 MAX_ACCOUNT_PICKS = 128  # chat.claude_account_picks: folder and Bot picks kept at once
 MAX_ACCOUNT_LABEL = 40

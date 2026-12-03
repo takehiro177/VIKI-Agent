@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,7 +32,7 @@ from viki_agent.code.projects import (
     slug_candidates,
 )
 from viki_agent.protection import ProtectionError, create_private_directory
-from viki_agent.storage import SessionStore, StateError
+from viki_agent.storage import ProjectRow, SessionStore, StateError
 from viki_agent.workspaces import WorkspaceService
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits")
@@ -609,6 +610,198 @@ def test_asking_for_the_home_creates_no_slug_and_no_folder(rig: Rig) -> None:
 
     assert rig.store.list_projects() == []
     assert not (rig.tmp / "home" / "viki-work").exists()
+
+
+# --- shared_folder ----------------------------------------------------------------------------
+
+
+def test_shared_folder_is_the_placed_project_folder(rig: Rig) -> None:
+    project = rig.project("app")
+    folder, _ = rig.service.place(project)
+
+    assert rig.service.shared_folder(project.workspace_id) == folder
+    assert folder == rig.tmp / "home" / "viki-work" / "app"
+
+
+def test_shared_folder_of_a_folder_with_no_slug_row_is_none_and_records_nothing(rig: Rig) -> None:
+    workspace_id = rig.code("app")
+    rig.private("home", "viki-work", "app")
+
+    assert rig.service.shared_folder(workspace_id) is None
+    assert rig.store.list_projects() == []
+    assert rig.service.shared_folder(str(uuid.uuid4())) is None
+
+
+def test_shared_folder_without_a_folder_is_none_and_makes_nothing(rig: Rig) -> None:
+    project = rig.project("app")
+
+    assert rig.service.shared_folder(project.workspace_id) is None
+    assert not (rig.tmp / "home" / "viki-work").exists()
+
+    rig.private("home", "viki-work")
+    assert rig.service.shared_folder(project.workspace_id) is None
+    assert not (rig.tmp / "home" / "viki-work" / "app").exists()
+
+
+def test_shared_folder_is_none_when_the_home_is_unusable(rig: Rig) -> None:
+    project = rig.project("app")
+    home = rig.service.place(project)[0].parent
+    assert rig.service.shared_folder(project.workspace_id) == home / "app"
+
+    rig.configured["value"] = None
+    assert rig.service.shared_folder(project.workspace_id) is None
+
+    rig.configured["value"] = ""
+    assert rig.service.shared_folder(project.workspace_id) == home / "app"
+    rig.workspaces.register_existing(COMMAND, str(home / "app"), kind="code")
+    assert rig.service.shared_folder(project.workspace_id) is None
+
+
+def test_shared_folder_is_none_when_the_project_folder_is_a_link(rig: Rig) -> None:
+    project = rig.project("app")
+    home = rig.private("home", "viki-work")
+    target = rig.private("target")
+    link(home / "app", target)
+
+    assert rig.service.shared_folder(project.workspace_id) is None
+    assert list(target.iterdir()) == []
+
+
+@posix_only
+def test_shared_folder_is_none_when_the_project_folder_is_open_to_others(rig: Rig) -> None:
+    project = rig.project("app")
+    folder, _ = rig.service.place(project)
+    folder.chmod(0o755)
+
+    assert rig.service.shared_folder(project.workspace_id) is None
+    folder.chmod(0o700)
+    assert rig.service.shared_folder(project.workspace_id) == folder
+
+
+@pytest.mark.parametrize(
+    "fence",
+    [
+        pytest.param(lambda folder: folder, id="itself"),
+        pytest.param(lambda folder: folder.parent, id="parent"),
+        pytest.param(lambda folder: folder / "inside" / "deeper", id="child"),
+    ],
+)
+def test_shared_folder_is_none_around_a_fenced_path(
+    rig: Rig, fence: Callable[[Path], Path]
+) -> None:
+    project = rig.project("app")
+    folder, _ = rig.service.place(project)
+
+    fenced = ProjectService(
+        rig.store,
+        rig.workspaces,
+        configured=lambda: rig.configured["value"],
+        fenced=(fence(folder),),
+    )
+
+    assert fenced.shared_folder(project.workspace_id) is None
+    assert rig.service.shared_folder(project.workspace_id) == folder
+
+
+@pytest.mark.parametrize(
+    ("name", "is_dir"),
+    [
+        pytest.param(".claude", True, id="dot-claude-folder"),
+        pytest.param(".claude", False, id="dot-claude-file"),
+        pytest.param("CLAUDE.md", False, id="claude-md"),
+        pytest.param("CLAUDE.local.md", False, id="claude-local-md"),
+    ],
+)
+def test_shared_folder_is_none_when_it_holds_what_claude_code_loads(
+    rig: Rig, name: str, is_dir: bool
+) -> None:
+    """Claude Code loads skills, commands, agents and plugin settings from an added folder's top
+    `.claude` (and its CLAUDE.md files under a variable): the app never makes them there."""
+    project = rig.project("app")
+    folder, _ = rig.service.place(project)
+    entry = folder / name
+    if is_dir:
+        entry.mkdir()
+    else:
+        entry.write_text("x", encoding="utf-8")
+
+    assert rig.service.shared_folder(project.workspace_id) is None
+    (entry.rmdir if is_dir else entry.unlink)()
+    assert rig.service.shared_folder(project.workspace_id) == folder
+
+
+@pytest.mark.parametrize(
+    "fence",
+    [
+        pytest.param(lambda home: home, id="itself"),
+        pytest.param(lambda home: home.parent, id="parent"),
+        pytest.param(lambda home: home / "inside" / "deeper", id="child"),
+    ],
+)
+def test_a_work_home_around_a_fenced_path_is_unusable_and_gets_no_folder(
+    rig: Rig, fence: Callable[[Path], Path]
+) -> None:
+    """The Bot copy area and the data folder are fenced at the work home itself, so no worktree
+    is ever placed among Bot copies and no shared folder reaches them."""
+    project = rig.project("app")
+    home = rig.tmp / "home" / "viki-work"
+    service = ProjectService(
+        rig.store,
+        rig.workspaces,
+        configured=lambda: rig.configured["value"],
+        fenced=(fence(home),),
+    )
+
+    with pytest.raises(ProjectError) as refused:
+        service.place(project)
+    assert refused.value.code == "work_home_unusable"
+    assert not home.exists()
+    rig.service.place(project)
+    assert service.shared_folder(project.workspace_id) is None
+
+
+def test_shared_folder_is_none_when_the_home_became_a_link_after_its_admission(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A home swapped for a link after `work_home()` admitted it passes the private check through
+    the link; only the chain check stops the folder."""
+    project = rig.project("app")
+    folder, _ = rig.service.place(project)
+    home = folder.parent
+    real = home.with_name("real-home")
+    home.rename(real)
+    link(home, real)
+    monkeypatch.setattr(rig.service, "work_home", lambda: home)
+
+    assert rig.service.shared_folder(project.workspace_id) is None
+
+
+def test_shared_folder_ignores_an_unrelated_fenced_path(rig: Rig) -> None:
+    project = rig.project("app")
+    folder, _ = rig.service.place(project)
+    elsewhere = rig.folder("data")
+    service = ProjectService(
+        rig.store,
+        rig.workspaces,
+        configured=lambda: rig.configured["value"],
+        fenced=(elsewhere, rig.tmp / "data-worktrees"),
+    )
+
+    assert service.shared_folder(project.workspace_id) == folder
+
+
+def test_shared_folder_is_none_when_the_store_fails(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = rig.project("app")
+    rig.service.place(project)
+
+    def broken() -> list[ProjectRow]:
+        raise StateError("unavailable")
+
+    monkeypatch.setattr(rig.store, "list_projects", broken)
+
+    assert rig.service.shared_folder(project.workspace_id) is None
 
 
 # --- free space -------------------------------------------------------------------------------
