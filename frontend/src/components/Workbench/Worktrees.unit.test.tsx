@@ -581,6 +581,40 @@ test("Preview cleanup shows Checking…, then the folder's decisions in words", 
   ).toBeTruthy();
 });
 
+test("Preview cleanup words the proven, not proven and open pull request reasons", async () => {
+  const proven = worktree({ branch: "viki/m" });
+  const unproven = worktree({ branch: "viki/n" });
+  const open = worktree({ branch: "viki/o" });
+  const decision = (
+    row: WorktreeJson,
+    action: DecisionJson["action"],
+    reason: DecisionJson["reason"],
+  ) => ({
+    worktree_id: row.worktree_id,
+    action,
+    reason,
+    idle_since: "2026-10-01T00:00:00Z",
+    eligible_at: null,
+    bytes: null,
+  });
+  const api = stub([proven, unproven, open], {
+    cleanup: vi
+      .fn()
+      .mockResolvedValue([
+        decision(proven, "remove", "merged"),
+        decision(unproven, "archive", "not_merged"),
+        decision(open, "keep", "pr_open"),
+      ]),
+  });
+  await setup(api);
+  fireEvent.click(screen.getByRole("button", { name: "Preview cleanup" }));
+  await settle();
+  const decisions = within(document.querySelector(".worktrees-decisions") as HTMLElement);
+  expect(decisions.getByText(/No changes, and its work is proven merged\./)).toBeTruthy();
+  expect(decisions.getByText(/Its commits aren't proven merged; its branch stays\./)).toBeTruthy();
+  expect(decisions.getByText(/Its pull request is still open\./)).toBeTruthy();
+});
+
 test("Preview cleanup says there is nothing to clean up when the list is empty", async () => {
   const api = stub([], { cleanup: vi.fn().mockResolvedValue([]) });
   await setup(api);

@@ -22,6 +22,8 @@ from tests.workspace_code.test_worktrees import (
 from viki_agent import winproc
 from viki_agent.code import outside_worktrees, worktrees
 from viki_agent.code.code_files import CodeError
+from viki_agent.code.issues import GH_TIMEOUT_S
+from viki_agent.code.merge_proof import NOT_PROVEN, PrAnswer, PrIndex
 from viki_agent.code.outside_worktrees import OutsideListing, OutsideRow, OutsideService
 from viki_agent.session import now_iso
 
@@ -45,8 +47,11 @@ def _service(
     *,
     clock: Callable[[], float] | None = None,
     admit: Callable[[Path], bool] = lambda _path: False,
+    pr_index: Callable[[], PrIndex] | None = None,
 ) -> OutsideService:
     extra: dict[str, Any] = {} if clock is None else {"clock": clock}
+    if pr_index is not None:
+        extra["pr_index"] = pr_index
     return OutsideService(rig.store, rig.workspaces, rig.git, admit_adopt=admit, **extra)
 
 
@@ -120,7 +125,7 @@ def test_list_names_every_class_and_verdict(tmp_path: Path) -> None:
     assert listing.claude_count == 1
     assert {"main", "master"} <= set(listing.base)
     expected = {
-        "clean": ("outside", "clean", None, _head(clean)),
+        "clean": ("outside", "merged", None, _head(clean)),
         "dirty": ("outside", "has_changes", 2, _head(dirty)),
         "here": ("outside", "only_here", 1, _head(here)),
         "holds": ("outside", "holds_base", None, _head(holds)),
@@ -245,7 +250,7 @@ def test_a_tree_with_a_submodule_reads_submodule_with_no_action_and_runs_nothing
     row = rows["with-sub"]
     assert (row.verdict, row.count) == ("submodule", None)
     assert not (row.remove or row.adopt or row.forget or row.unlock_needed)
-    assert rows["plain"].verdict == "clean"
+    assert rows["plain"].verdict == "merged"
     assert not marker.exists()
 
 
@@ -275,7 +280,7 @@ def test_a_row_names_its_ignored_entries_collapsed_and_counts_them_all(tmp_path:
     rows = _by_name(_list(rig))
     row = rows["keeps"]
 
-    assert (row.verdict, row.count, row.remove) == ("clean", None, True)  # not changes
+    assert (row.verdict, row.count, row.remove) == ("merged", None, True)  # not changes
     assert row.ignored_count == 7  # `docs/work/` is one entry, never walked into
     # `.env` is dot-prefixed, so it comes after the rest; each group keeps Git's order.
     assert row.ignored == ("a1.pyc", "a2.pyc", "a3.pyc", "a4.pyc", "a5.pyc")
@@ -412,7 +417,7 @@ def test_a_planted_git_pointer_starts_no_program(tmp_path: Path) -> None:
 
     row = _by_name(_list(rig))["planted"]
 
-    assert row.verdict == "clean"
+    assert row.verdict == "merged"
     assert not marker.exists()
 
 
@@ -496,14 +501,16 @@ def test_slow_probe_reads_not_checked(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     _tree(rig, "one")
     _tree(rig, "two")
-    ticks = iter([0.0, 0.0])  # the start, then the first row; later reads are past the deadline
+    # The start, the gate before each tree's PR index fetch, then the first row; later reads are
+    # past the deadline.
+    ticks = iter([0.0, 0.0, 0.0, 0.0])
 
     def clock() -> float:
         return next(ticks, outside_worktrees.LIST_DEADLINE_S + 1)
 
     rows = _by_name(_list(rig, _service(rig, clock=clock)))
 
-    assert sorted(row.verdict for row in rows.values()) == ["clean", "not_checked"]
+    assert sorted(row.verdict for row in rows.values()) == ["merged", "not_checked"]
 
 
 def test_a_gone_detached_tree_not_reached_in_time_is_not_forgotten(tmp_path: Path) -> None:
@@ -553,3 +560,456 @@ def test_an_untrusted_folder_is_refused_before_any_listing(tmp_path: Path) -> No
         _list(rig)
 
     assert refused.value.code == "trust_required"
+
+
+# --- the merge proof --------------------------------------------------------------------------
+
+
+class FakeIndex:
+    """A `PrIndex` over fixed answers by branch. `events` is shared with a Git spy so a test can
+    see when `fetch` ran; `on_fetch` runs inside it (a slow `gh`)."""
+
+    def __init__(
+        self,
+        answers: dict[str, PrAnswer] | None = None,
+        *,
+        events: list[str] | None = None,
+        on_fetch: Callable[[], None] | None = None,
+        fail: str | None = None,
+    ) -> None:
+        self.answers = answers or {}
+        self.events = events if events is not None else []
+        self.on_fetch = on_fetch
+        self.fail = fail
+        self.fetched: list[tuple[Path, str]] = []
+        self.asked: list[tuple[str, str]] = []
+        self.runs = 0
+
+    def factory(self) -> PrIndex:
+        self.runs += 1
+        return self
+
+    def fetch(self, code_root: Path, branch: str) -> None:
+        self.events.append("fetch")
+        self.fetched.append((code_root, branch))
+        if self.on_fetch is not None:
+            self.on_fetch()
+        if self.fail == "fetch":
+            raise RuntimeError("gh is down")
+
+    def answer(
+        self, code_root: Path, branch: str, head: str, names: frozenset[str]
+    ) -> PrAnswer | None:
+        self.asked.append((branch, head))
+        if self.fail == "answer":
+            raise RuntimeError("the cache is broken")
+        return self.answers.get(branch)
+
+
+def _squash_merged(rig: Rig, name: str = "feat") -> Path:
+    """A tree on `name` with two commits that `main` took as one squash commit."""
+    tree = _tree(rig, name)
+    (tree / "b.txt").write_text("feature\n", encoding="utf-8")
+    _commit(tree, "feature one")
+    (tree / "a.txt").write_text("feature\n", encoding="utf-8")
+    _commit(tree, "feature two")
+    _git(rig.repo, "merge", "--squash", name)
+    _commit(rig.repo, f"squash {name}")
+    return tree
+
+
+def _conflict_on_main(rig: Rig) -> None:
+    (rig.repo / "a.txt").write_text("main\n", encoding="utf-8")
+    _commit(rig.repo, "main changes a.txt another way")
+
+
+def _pushed(rig: Rig, name: str) -> None:
+    """A remote-tracking ref for `name`, so its tree has no unpushed commit."""
+    _git(rig.repo, "update-ref", f"refs/remotes/origin/{name}", name)
+
+
+def _unmerged(rig: Rig, name: str = "side") -> Path:
+    """A clean, pushed tree whose commit conflicts with `main`: no git proof can hold."""
+    tree = _tree(rig, name)
+    (tree / "a.txt").write_text("side\n", encoding="utf-8")
+    _commit(tree, f"{name} changes a.txt")
+    _conflict_on_main(rig)
+    _pushed(rig, name)
+    return tree
+
+
+def _spy_git(monkeypatch: pytest.MonkeyPatch, events: list[str] | None = None) -> list[Any]:
+    """Every Git call as (resolved cwd, args); a `status` goes into `events` too."""
+    calls: list[Any] = []
+    real = winproc.git
+
+    def spy(cwd: Any, *args: str, **kwargs: Any) -> str:
+        calls.append((os.path.normcase(os.path.realpath(cwd)), args))
+        if events is not None and "status" in args:
+            events.append("status")
+        return real(cwd, *args, **kwargs)
+
+    monkeypatch.setattr(winproc, "git", spy)
+    return calls
+
+
+def _proves(args: tuple[str, ...]) -> bool:
+    """Whether a Git call is one of the merge proof's (the global options come first)."""
+    return "merge-base" in args or "merge-tree" in args
+
+
+def _proof_json(row: OutsideRow) -> tuple[object, object, object]:
+    wire = row.as_json()
+    return wire["merge"], wire["pr_number"], wire["pr_open"]
+
+
+def test_a_tree_at_the_base_commit_reads_merged_by_git_proof(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    _tree(rig, "clean")
+
+    row = _by_name(_list(rig))["clean"]
+
+    assert (row.verdict, row.count, row.remove) == ("merged", None, True)
+    assert (row.merge, row.pr_number, row.pr_open) == ("git", None, False)
+    assert _proof_json(row) == ("git", None, False)
+
+
+def test_a_squash_merged_tree_reads_merged_until_the_base_conflicts(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    _squash_merged(rig)
+    _pushed(rig, "feat")
+
+    merged = _by_name(_list(rig))["feat"]
+    _conflict_on_main(rig)
+    later = _by_name(_list(rig))["feat"]
+
+    assert (merged.verdict, merged.merge, merged.remove) == ("merged", "git", True)
+    assert (later.verdict, later.count, later.merge) == ("clean", None, None)
+    assert later.remove
+
+
+def test_an_unpushed_squash_merged_tree_reads_only_here(tmp_path: Path) -> None:
+    """Its two commits are on no other ref, so the tree proof does not hold: Remove would
+    archive it, and the list does not call it merged."""
+    rig = _rig(tmp_path)
+    _squash_merged(rig)
+
+    row = _by_name(_list(rig))["feat"]
+
+    assert (row.verdict, row.count, row.merge) == ("only_here", 2, None)
+
+
+def test_a_reverted_experiment_on_no_other_ref_reads_only_here(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    tree = _tree(rig, "exp")
+    (tree / "exp.py").write_text("an experiment\n", encoding="utf-8")
+    _commit(tree, "experiment")
+    (tree / "exp.py").unlink()
+    _commit(tree, "revert experiment")
+    (rig.repo / "z.txt").write_text("unrelated\n", encoding="utf-8")
+    _commit(rig.repo, "main moves on")
+
+    row = _by_name(_list(rig))["exp"]
+
+    assert (row.verdict, row.count, row.merge) == ("only_here", 2, None)
+
+
+def test_a_pushed_tree_that_is_not_proven_reads_clean_as_before(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    _unmerged(rig)
+
+    row = _by_name(_list(rig))["side"]
+
+    assert (row.verdict, row.count, row.remove) == ("clean", None, True)
+    assert (row.merge, row.pr_number, row.pr_open) == (None, None, False)
+    assert _proof_json(row) == (None, None, False)
+
+
+def test_a_merged_pull_request_proves_a_tree_git_cannot(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    _unmerged(rig)
+    index = FakeIndex({"side": PrAnswer(merged=7)})
+
+    row = _by_name(_list(rig, _service(rig, pr_index=index.factory)))["side"]
+
+    assert (row.verdict, row.merge, row.pr_number, row.pr_open) == ("merged", "pr", 7, False)
+    assert row.remove
+    assert _proof_json(row) == ("pr", 7, False)
+
+
+def test_a_merged_pull_request_is_named_even_when_git_proved_first(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    _tree(rig, "clean")
+    index = FakeIndex({"clean": PrAnswer(merged=3)})
+
+    row = _by_name(_list(rig, _service(rig, pr_index=index.factory)))["clean"]
+
+    assert (row.verdict, row.merge, row.pr_number) == ("merged", "pr", 3)
+
+
+def test_an_open_pull_request_shows_on_a_tree_that_is_not_proven(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    _unmerged(rig)
+    index = FakeIndex({"side": PrAnswer(open=5)})
+
+    row = _by_name(_list(rig, _service(rig, pr_index=index.factory)))["side"]
+
+    assert (row.verdict, row.merge, row.pr_number, row.pr_open) == ("clean", None, 5, True)
+    assert _proof_json(row) == (None, 5, True)
+
+
+def test_a_tree_with_changes_shows_its_open_pull_request_and_runs_no_git_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    tree = _tree(rig, "dirty")
+    (tree / "a.txt").write_text("changed\n", encoding="utf-8")
+    index = FakeIndex({"dirty": PrAnswer(open=4)})
+    calls = _spy_git(monkeypatch)
+
+    row = _by_name(_list(rig, _service(rig, pr_index=index.factory)))["dirty"]
+
+    assert (row.verdict, row.count) == ("has_changes", 1)
+    assert (row.merge, row.pr_number, row.pr_open) == (None, 4, True)
+    assert not any(_proves(args) for _cwd, args in calls)
+    assert not any("%(tree)" in part for _cwd, args in calls for part in args)
+
+
+def test_a_tree_with_changes_is_never_merged_even_when_its_pull_request_is(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    tree = _tree(rig, "dirty")
+    (tree / "a.txt").write_text("changed\n", encoding="utf-8")
+    index = FakeIndex({"dirty": PrAnswer(merged=6)})
+
+    row = _by_name(_list(rig, _service(rig, pr_index=index.factory)))["dirty"]
+
+    assert row.verdict == "has_changes"
+    assert (row.merge, row.pr_number, row.pr_open) == (None, None, False)
+    assert row.remove
+
+
+def test_a_locked_tree_keeps_locked_and_carries_the_proof(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    tree = _tree(rig, "locked")
+    _git(rig.repo, "worktree", "lock", "--reason", "keep me", str(tree))
+    plain = _by_name(_list(rig))["locked"]
+    index = FakeIndex({"locked": PrAnswer(merged=9)})
+
+    row = _by_name(_list(rig, _service(rig, pr_index=index.factory)))["locked"]
+
+    assert (plain.verdict, plain.merge, plain.pr_number) == ("locked", "git", None)
+    assert (row.verdict, row.merge, row.pr_number, row.pr_open) == ("locked", "pr", 9, False)
+    assert row.remove and row.unlock_needed
+    assert _proof_json(row) == ("pr", 9, False)
+
+
+def test_a_tree_the_list_cannot_judge_carries_no_proof(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    tree = _tree(rig, "stray")
+    shutil.copytree(_admin(tree), _admin(tree).parent / "copy")  # an unreadable admin folder
+    _tree(rig, "holds", branch="master")
+    gone = _tree(rig, "gone")
+    shutil.rmtree(gone)
+    index = FakeIndex({name: PrAnswer(merged=1, open=2) for name in ("stray", "holds", "gone")})
+
+    rows = _by_name(_list(rig, _service(rig, pr_index=index.factory)))
+
+    assert rows["stray"].verdict == "unreadable"
+    assert rows["holds"].verdict == "holds_base"
+    assert rows["gone"].verdict == "gone"
+    for row in rows.values():
+        assert (row.merge, row.pr_number, row.pr_open) == (None, None, False), row.path
+    assert [branch for _root, branch in index.fetched] == ["stray"]
+
+
+def test_bases_are_read_once_and_the_index_runs_once_before_any_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    for name in ("one", "two", "three"):
+        _tree(rig, name)
+    _tree(rig, "holds", branch="master")
+    events: list[str] = []
+    index = FakeIndex(events=events)
+    calls = _spy_git(monkeypatch, events)
+
+    listing = _list(rig, _service(rig, pr_index=index.factory))
+
+    assert index.runs == 1
+    assert sorted(branch for _root, branch in index.fetched) == ["one", "three", "two"]
+    assert {root for root, _branch in index.fetched} == {rig.repo}
+    assert events[:3] == ["fetch"] * 3  # every fetch precedes the first probe
+    assert "status" in events[3:]
+    bases = [args for _cwd, args in calls if any("%(tree)" in part for part in args)]
+    assert len(bases) == 1
+    assert sorted(branch for branch, _head in index.asked) == ["one", "three", "two"]
+    assert len(listing.rows) == 4
+
+
+def test_the_proof_runs_at_the_code_root_never_in_a_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    tree = _tree(rig, "clean")
+    calls = _spy_git(monkeypatch)
+
+    row = _by_name(_list(rig))["clean"]
+
+    assert row.verdict == "merged"
+    proof = [(cwd, args) for cwd, args in calls if _proves(args)]
+    assert proof
+    root = os.path.normcase(os.path.realpath(rig.repo))
+    assert {cwd for cwd, _args in proof} == {root}
+    assert os.path.normcase(os.path.realpath(tree)) not in {cwd for cwd, _args in proof}
+    assert not any(
+        "--git-dir" in part or "--work-tree" in part for _cwd, args in proof for part in args
+    )
+
+
+def test_the_index_is_fetched_only_while_a_gh_wait_still_fits_the_deadline(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    _tree(rig, "clean")
+    fits = FakeIndex()
+    late = FakeIndex()
+    edge = outside_worktrees.LIST_DEADLINE_S - GH_TIMEOUT_S
+
+    def clock_at(elapsed: float) -> Callable[[], float]:
+        ticks = iter([0.0])
+        return lambda: next(ticks, elapsed)
+
+    on_time = _by_name(_list(rig, _service(rig, clock=clock_at(edge), pr_index=fits.factory)))
+    too_late = _by_name(_list(rig, _service(rig, clock=clock_at(edge + 1), pr_index=late.factory)))
+
+    assert [branch for _root, branch in fits.fetched] == ["clean"]
+    assert late.fetched == []
+    assert on_time["clean"].verdict == "merged"
+    # A proof by git still runs inside the deadline when the index was skipped.
+    assert (too_late["clean"].verdict, too_late["clean"].merge) == ("merged", "git")
+
+
+def test_a_wait_for_a_gh_slot_counts_against_the_deadline(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    _tree(rig, "one")
+    now = [0.0]
+    waits = FakeIndex(on_fetch=lambda: now.__setitem__(0, GH_TIMEOUT_S + 1))
+    row = _by_name(_list(rig, _service(rig, clock=lambda: now[0], pr_index=waits.factory)))["one"]
+
+    # The fetch waited, yet the 40 s budget had room left, so the row is still probed.
+    assert (row.verdict, now[0]) == ("merged", GH_TIMEOUT_S + 1)
+
+    now[0] = 0.0
+    spent = FakeIndex(on_fetch=lambda: now.__setitem__(0, outside_worktrees.LIST_DEADLINE_S + 1))
+    row = _by_name(_list(rig, _service(rig, clock=lambda: now[0], pr_index=spent.factory)))["one"]
+
+    assert row.verdict == "not_checked"
+    assert row.remove
+
+
+def test_each_fetch_checks_the_deadline_and_the_rest_are_skipped(tmp_path: Path) -> None:
+    """Every fetch costs more than `GH_TIMEOUT_S` here: the first fits, a second would pass the
+    deadline, so no other runs, and every row is still probed inside it."""
+    rig = _rig(tmp_path)
+    for name in ("a", "b", "c"):
+        _tree(rig, name)
+    now = [0.0]
+
+    def slow() -> None:
+        now[0] += GH_TIMEOUT_S + 1
+
+    index = FakeIndex(on_fetch=slow)
+    rows = _by_name(_list(rig, _service(rig, clock=lambda: now[0], pr_index=index.factory)))
+
+    assert len(index.fetched) == 1
+    assert now[0] == GH_TIMEOUT_S + 1
+    assert [rows[name].verdict for name in ("a", "b", "c")] == ["merged"] * 3
+
+
+@pytest.mark.parametrize("fail", ["fetch", "answer"], ids=["fetch-fails", "answer-fails"])
+def test_a_failing_index_leaves_the_rows_as_they_were(tmp_path: Path, fail: str) -> None:
+    rig = _rig(tmp_path)
+    _tree(rig, "clean")
+    _unmerged(rig)
+    plain = _list(rig)
+
+    listing = _list(rig, _service(rig, pr_index=FakeIndex(fail=fail).factory))
+
+    rows = _by_name(listing)
+    assert (rows["side"].verdict, rows["side"].merge, rows["side"].pr_number) == (
+        "clean",
+        None,
+        None,
+    )
+    assert rows["clean"].verdict == "merged"  # git still proves it
+    assert listing == plain
+
+
+def test_a_proof_that_fails_leaves_the_row_as_the_old_list_showed_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    _tree(rig, "clean")
+
+    def failing(*_args: Any, **_kwargs: Any) -> Any:
+        raise CodeError("git_failed")
+
+    monkeypatch.setattr(outside_worktrees, "prove", failing)
+
+    row = _by_name(_list(rig))["clean"]
+
+    assert (row.verdict, row.merge, row.pr_number, row.pr_open) == ("clean", None, None, False)
+    assert row.remove
+
+
+def test_a_settings_refusal_from_the_proof_is_not_swallowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    _tree(rig, "clean")
+
+    def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise CodeError("git_settings_changed")
+
+    monkeypatch.setattr(outside_worktrees, "prove", refused)
+
+    with pytest.raises(CodeError) as raised:
+        _list(rig)
+
+    assert raised.value.code == "git_settings_changed"
+
+
+def test_row_gives_the_same_answer_for_its_one_tree_and_fetches_only_for_it(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    _squash_merged(rig)
+    _unmerged(rig)
+    _tree(rig, "other")
+    answers = {"side": PrAnswer(merged=7), "feat": PrAnswer(open=2), "other": PrAnswer(open=8)}
+    expected = _by_name(_list(rig, _service(rig, pr_index=FakeIndex(answers).factory)))
+    one = FakeIndex(answers)
+
+    for name in ("side", "feat", "other"):
+        service = _service(rig, pr_index=one.factory)
+        found = service.row(rig.workspace_id, str(rig.repo.parent / "trees" / name))
+        assert found == expected[name], name
+
+    assert [branch for _root, branch in one.fetched] == ["side", "feat", "other"]
+    assert one.runs == 3
+    assert (expected["side"].verdict, expected["side"].merge) == ("merged", "pr")
+    assert (expected["feat"].verdict, expected["feat"].pr_open) == ("only_here", True)
+
+
+def test_the_default_index_answers_nothing_so_the_list_runs_without_one(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    _squash_merged(rig)
+    _unmerged(rig)
+
+    service = OutsideService(rig.store, rig.workspaces, rig.git)
+    rows = _by_name(service.list(rig.workspace_id))
+
+    assert (rows["side"].verdict, rows["side"].merge) == ("clean", None)
+    assert NOT_PROVEN.merge is None

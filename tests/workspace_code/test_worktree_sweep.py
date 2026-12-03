@@ -14,7 +14,8 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -35,6 +36,7 @@ from viki_agent import winproc
 from viki_agent.code import worktree_archive, worktrees
 from viki_agent.code.code_files import CodeFiles
 from viki_agent.code.code_git import CodeGit
+from viki_agent.code.merge_proof import NoPrIndex, PrAnswer, PrIndex
 from viki_agent.code.session_roots import LiveActor, SessionRoots
 from viki_agent.code.worktree_archive import PREFIX, Snapshot
 from viki_agent.code.worktree_rules import ARCHIVE_DAYS, MAX_UNTRACKED_FILE, Decision, Facts
@@ -123,6 +125,7 @@ def _rig(
     in_use: Callable[[str], bool] = lambda _worktree_id: False,
     enabled: Callable[[], bool] = lambda: True,
     actor: Callable[[str], LiveActor | None] = lambda _session_id: None,
+    pr_index: Callable[[], PrIndex] = NoPrIndex,
 ) -> Rig:
     repo = _committed(tmp_path)
     store = store_at(tmp_path)
@@ -139,7 +142,7 @@ def _rig(
     area = worktree_area(tmp_path / "data")
     service = WorktreeService(
         store, workspaces, git, coordinator, resolver, roots,
-        area=area, now=now, in_use=in_use, enabled=enabled,
+        area=area, now=now, in_use=in_use, enabled=enabled, pr_index=pr_index,
     )  # fmt: skip
     return Rig(
         store, workspaces, git, coordinator, resolver, roots, service, workspace_id, repo, area
@@ -595,11 +598,85 @@ async def test_a_sweep_removes_an_idle_merged_tree_and_archives_an_idle_dirty_on
     assert _git(rig.repo, "show", f"{archive}:a.txt") == "edited\n"
     assert _git(rig.repo, "show", f"{archive}:new.txt") == "new\n"
     assert _archive(rig, merged.worktree_id) == ""
-    assert _branches(rig) == {"main"}
+    assert _branches(rig) == {"main", dirty.branch}  # an archive keeps its branch (AC-11)
+
+
+# ---- the merge proof (AC-7 to AC-11) ---------------------------------------------------
+
+
+class Prs:
+    """A `pr_index` factory whose every run is this one index: `answer` gives `answers[branch]`
+    only for a branch fetched before (as `PrRun` answers from its cache), and every `fetch`
+    is recorded with whether a lease was held then (`watch_lease`) and what `look` saw."""
+
+    def __init__(
+        self,
+        answers: dict[str, PrAnswer] | None = None,
+        *,
+        fail: bool = False,
+        look: Callable[[str], object] = lambda _branch: None,
+    ) -> None:
+        self.answers = answers if answers is not None else {}
+        self.fail = fail
+        self.look = look
+        self.runs = 0
+        self.held = 0
+        self.fetched: list[tuple[str, bool, object]] = []
+
+    def __call__(self) -> Prs:
+        self.runs += 1
+        return self
+
+    def fetch(self, code_root: Path, branch: str) -> None:
+        self.fetched.append((branch, self.held > 0, self.look(branch)))
+        if self.fail:  # as a `gh` that is missing, signed out or timed out, were it to raise
+            raise RuntimeError("gh failed")
+
+    def answer(
+        self, code_root: Path, branch: str, head: str, names: frozenset[str]
+    ) -> PrAnswer | None:
+        if self.fail or branch not in {found for found, _held, _look in self.fetched}:
+            return None
+        return self.answers.get(branch)
+
+
+def watch_lease(rig: Rig, prs: Prs, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Count `prs.held` up while the service holds a folder's lease."""
+    real = rig.service._lease
+
+    @asynccontextmanager
+    async def watched(root: OrdinaryMutationRoot) -> AsyncIterator[None]:
+        async with real(root):
+            prs.held += 1
+            try:
+                yield
+            finally:
+                prs.held -= 1
+
+    monkeypatch.setattr(rig.service, "_lease", watched)
+
+
+def push_commit(rig: Rig, worktree: Worktree) -> str:
+    """A commit on the tree's branch that a remote also has (`refs/remotes/origin/<branch>`)
+    and no base does: pushed, not merged. Answers its id."""
+    tree = Path(worktree.path)
+    (tree / "a.txt").write_text("pushed\n", encoding="utf-8")
+    _commit(tree, "pushed")
+    head = _git(tree, "rev-parse", "HEAD").strip()
+    _git(rig.repo, "update-ref", f"refs/remotes/origin/{worktree.branch}", head)
+    return head
+
+
+def _remote_ref(rig: Rig, branch: str) -> str:
+    return _git(rig.repo, "for-each-ref", "--format=%(objectname)", f"refs/remotes/origin/{branch}")
 
 
 @needs_git
-async def test_a_branch_also_on_a_remote_stays_when_its_tree_goes(tmp_path: Path) -> None:
+async def test_a_proven_tree_goes_with_its_local_branch_and_leaves_the_remote_ref(
+    tmp_path: Path,
+) -> None:
+    """AC-7: a tree at the base's commit is proven merged (ancestor); its local branch goes by
+    compare-and-delete even though a remote has it, and the remote-tracking ref stays."""
     rig = _rig(tmp_path)
     worktree = await rig.create()
     _git(rig.repo, "update-ref", f"refs/remotes/origin/{BRANCH}", worktree.base_oid)
@@ -610,7 +687,236 @@ async def test_a_branch_also_on_a_remote_stays_when_its_tree_goes(tmp_path: Path
     assert _verdicts(decisions) == {worktree.worktree_id: ("remove", "merged")}
     assert not Path(worktree.path).exists()
     assert rig.state(worktree.worktree_id) == "removed"
+    assert BRANCH not in _branches(rig)
+    assert _remote_ref(rig, BRANCH).strip() == worktree.base_oid
+
+
+def _squash_into_main(rig: Rig, worktree: Worktree) -> str:
+    """A commit on the tree's branch that `main` then takes as one squash commit. Answers the
+    branch's head."""
+    tree = Path(worktree.path)
+    (tree / "a.txt").write_text("squashed\n", encoding="utf-8")
+    _commit(tree, "work")
+    _git(rig.repo, "merge", "-q", "--squash", worktree.branch)
+    _git(rig.repo, "commit", "-q", "-m", "squash")
+    return _git(tree, "rev-parse", "HEAD").strip()
+
+
+@needs_git
+@pytest.mark.parametrize("pushed", [True, False], ids=["pushed", "unpushed"])
+async def test_a_squash_merged_tree_goes_with_its_branch_only_once_pushed(
+    tmp_path: Path, pushed: bool
+) -> None:
+    """The tree proof holds only for a branch whose commits another ref has: an unpushed one
+    is archived with its branch kept, never deleted with its only copy of the commit."""
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    head = _squash_into_main(rig, worktree)
+    if pushed:
+        _git(rig.repo, "update-ref", f"refs/remotes/origin/{BRANCH}", head)
+    _age(Path(worktree.path), PAST)
+
+    decisions = await rig.service.sweep()
+
+    expected = ("remove", "merged") if pushed else ("archive", "unpushed")
+    assert _verdicts(decisions) == {worktree.worktree_id: expected}
+    assert not Path(worktree.path).exists()
+    assert (BRANCH in _branches(rig)) is not pushed
+    assert (_archive(rig, worktree.worktree_id) != "") is not pushed
+
+
+@needs_git
+async def test_a_reverted_experiment_is_archived_with_its_branch(tmp_path: Path) -> None:
+    """Its net diff is empty, so merge-tree gives main's tree, but its two commits live only
+    on the branch."""
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    (tree / "exp.py").write_text("an experiment\n", encoding="utf-8")
+    _commit(tree, "experiment")
+    (tree / "exp.py").unlink()
+    _commit(tree, "revert experiment")
+    head = _git(tree, "rev-parse", "HEAD").strip()
+    (rig.repo / "z.txt").write_text("unrelated\n", encoding="utf-8")
+    _commit(rig.repo, "main moves on")
+    _age(tree, PAST)
+
+    decisions = await rig.service.sweep()
+
+    assert _verdicts(decisions) == {worktree.worktree_id: ("archive", "unpushed")}
+    assert _git(rig.repo, "rev-parse", f"refs/heads/{BRANCH}").strip() == head
+
+
+@needs_git
+@pytest.mark.parametrize("rewound", [True, False], ids=["rewound", "unchanged"])
+async def test_a_base_rewound_between_proof_and_act_keeps_the_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rewound: bool
+) -> None:
+    """Local `main` took the branch's commit by fast-forward (an ancestor proof), then is
+    rewound after the proof and before the act: the commit is the branch's alone again, so the
+    branch stays though the clean tree goes. An unchanged base lets it go."""
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    (tree / "a.txt").write_text("feature\n", encoding="utf-8")
+    _commit(tree, "feature")
+    head = _git(tree, "rev-parse", "HEAD").strip()
+    _git(rig.repo, "merge", "-q", "--ff-only", BRANCH)
+    _age(tree, PAST)
+    real_act = WorktreeService._act
+
+    def act(self: WorktreeService, *args: Any) -> Any:
+        if rewound:
+            _git(rig.repo, "update-ref", "refs/heads/main", worktree.base_oid, head)
+        return real_act(self, *args)
+
+    monkeypatch.setattr(WorktreeService, "_act", act)
+
+    decisions = await rig.service.sweep()
+
+    assert _verdicts(decisions) == {worktree.worktree_id: ("remove", "merged")}
+    assert not tree.exists()
+    assert (BRANCH in _branches(rig)) is rewound
+
+
+@needs_git
+async def test_a_pushed_unmerged_clean_tree_is_archived_not_merged_and_keeps_its_branch(
+    tmp_path: Path,
+) -> None:
+    """AC-7: nothing only on the branch (a remote has its commit) no longer reads as merged."""
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    head = push_commit(rig, worktree)
+    _age(Path(worktree.path), PAST)
+
+    assert _verdicts(await rig.service.plan()) == {worktree.worktree_id: ("archive", "not_merged")}
+    decisions = await rig.service.sweep()
+
+    assert _verdicts(decisions) == {worktree.worktree_id: ("archive", "not_merged")}
+    assert not Path(worktree.path).exists()
+    assert rig.state(worktree.worktree_id) == "removed"
+    assert _archive(rig, worktree.worktree_id) != ""
     assert BRANCH in _branches(rig)
+    assert _git(rig.repo, "rev-parse", f"refs/heads/{BRANCH}").strip() == head
+    assert _remote_ref(rig, BRANCH).strip() == head
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("answer", "fail"),
+    [(PrAnswer(merged=7), False), (None, False), (PrAnswer(merged=7), True)],
+    ids=["merged-pr", "no-answer", "gh-failed"],
+)
+async def test_only_a_merged_pr_with_the_same_head_proves_a_tree_git_cannot(
+    tmp_path: Path, answer: PrAnswer | None, fail: bool
+) -> None:
+    """AC-8: a pushed commit no base holds goes only on the PR rule; with no answer (no index,
+    `gh` missing, signed out, timed out or busy) it is archived and keeps its branch."""
+    prs = Prs({} if answer is None else {BRANCH: answer}, fail=fail)
+    rig = _rig(tmp_path, pr_index=prs)
+    worktree = await rig.create()
+    head = push_commit(rig, worktree)
+    _age(Path(worktree.path), PAST)
+
+    decisions = await rig.service.sweep()
+
+    proven = answer is not None and not fail
+    assert _verdicts(decisions) == {
+        worktree.worktree_id: ("remove", "merged") if proven else ("archive", "not_merged")
+    }
+    assert rig.state(worktree.worktree_id) == "removed"
+    assert (BRANCH in _branches(rig)) is not proven
+    assert (_archive(rig, worktree.worktree_id) == "") is proven
+    assert _remote_ref(rig, BRANCH).strip() == head  # never a remote-tracking ref written
+
+
+@needs_git
+@pytest.mark.parametrize("dirty", [False, True], ids=["clean", "dirty"])
+async def test_an_open_pr_keeps_the_tree_pr_open(tmp_path: Path, dirty: bool) -> None:
+    """AC-9: an unproven tree whose pull request is open stays as it is, changes or none."""
+    rig = _rig(tmp_path, pr_index=Prs({BRANCH: PrAnswer(open=5)}))
+    worktree = await rig.create()
+    push_commit(rig, worktree)
+    if dirty:
+        (Path(worktree.path) / "new.txt").write_text("new\n", encoding="utf-8")
+    _age(Path(worktree.path), PAST)
+    kept = {worktree.worktree_id: ("keep", "pr_open")}
+
+    assert _verdicts(await rig.service.plan()) == kept
+    assert _verdicts(await rig.service.sweep()) == kept
+
+    _assert_untouched(rig, worktree)
+    assert _archive(rig, worktree.worktree_id) == ""
+
+
+@needs_git
+async def test_one_pr_run_per_round_fetched_before_the_lease_and_bases_read_once_per_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-10: a sweep (its release round included) and a plan each make one index run; every
+    fetch happens while the row is still `ready` and no lease is held, so `_act_checked` never
+    reaches GitHub; the base commits are read once per folder per run."""
+    prs = Prs()
+    rig = _rig(tmp_path, pr_index=prs)
+    baseline(rig)  # the CodeGit the server builds, which knows a Bot copy
+    one = await rig.create("viki/20261003-aa11")
+    two = await rig.create("viki/20261003-bb22")
+    copy = await rig.create("viki/bot-20261003-cc3333")
+    for worktree in (one, two, copy):
+        push_commit(rig, worktree)
+        _age(Path(worktree.path), PAST)
+    bind_copy(rig, copy.worktree_id, "released")
+    ids = (one.worktree_id, two.worktree_id, copy.worktree_id)
+    by_branch = {worktree.branch: worktree.worktree_id for worktree in (one, two, copy)}
+    prs.look = lambda branch: rig.state(by_branch[branch])
+    watch_lease(rig, prs, monkeypatch)
+    real_bases = worktrees.candidate_bases
+    reads: list[Path] = []
+
+    def counted(git: CodeGit, code_root: Path, main: str | None, branch: str | None) -> Any:
+        reads.append(code_root)
+        return real_bases(git, code_root, main, branch)
+
+    monkeypatch.setattr(worktrees, "candidate_bases", counted)
+
+    assert {d.action for d in await rig.service.plan()} == {"archive"}
+    assert (prs.runs, len(reads)) == (1, 1)
+    prs.fetched.clear()
+    decisions = await rig.service.sweep()
+
+    assert _verdicts(decisions) == {worktree_id: ("archive", "not_merged") for worktree_id in ids}
+    assert (prs.runs, len(reads)) == (2, 2)  # the release round shared the sweep's run
+    assert sorted(branch for branch, _held, _look in prs.fetched) == sorted(
+        [one.branch, two.branch, copy.branch]
+    )
+    # Before each row's `ready` to `removing` change, and never under a lease.
+    assert all(not held and seen == "ready" for _branch, held, seen in prs.fetched)
+
+
+@needs_git
+async def test_a_plan_without_time_for_a_gh_wait_proves_by_git_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dry run starts no `gh` wait that would not fit in `PLAN_DEADLINE_S`; the git proofs of
+    a row it reached still run."""
+    prs = Prs({"viki/20261003-bb22": PrAnswer(merged=3)})
+    rig = _rig(tmp_path, pr_index=prs)
+    proven = await rig.create("viki/20261003-aa11")
+    by_pr = await rig.create("viki/20261003-bb22")
+    push_commit(rig, by_pr)
+    _age(Path(proven.path), PAST)
+    _age(Path(by_pr.path), PAST)
+    monkeypatch.setattr(worktrees, "PLAN_DEADLINE_S", 5)
+
+    short = _verdicts(await rig.service.plan())
+
+    assert prs.fetched == []
+    assert short == {
+        proven.worktree_id: ("remove", "merged"),
+        by_pr.worktree_id: ("archive", "not_merged"),
+    }
+    monkeypatch.setattr(worktrees, "PLAN_DEADLINE_S", 50)
+    assert _verdicts(await rig.service.plan())[by_pr.worktree_id] == ("remove", "merged")
 
 
 @needs_git

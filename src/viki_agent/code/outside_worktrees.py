@@ -10,6 +10,14 @@ were not read. `row` is the same answer for one tree, probing no other. The prob
 all trees shares one deadline (`LIST_DEADLINE_S`); a tree not reached reads `not_checked`. Each
 probe is two Git commands under the Git timeout, so one tree costs at most about 10 seconds.
 
+A tree whose probe found no changes is also asked whether its work is proven merged
+(`merge_proof`): the base commits are read once per list, the pull request index (a fresh one per
+list, from the `pr_index` factory) is fetched before any tree is probed and only while
+`GH_TIMEOUT_S` of the deadline remains, and each tree is then proven through the index's cache. The
+proof runs at the code folder, never inside a tree the app did not make. A tree proven merged reads
+`merged`; a locked one keeps `locked` and carries the proof; a tree with an open pull request says
+so. Any failure of the proof or the index leaves the row as it would read without them.
+
 A tree the app did not make is not trusted: every Git command in it runs inside `CodeGit.pinned`,
 with the repository's own admin folder, on the calling thread (a pin binds the thread that opened
 it, so `list` is synchronous and a caller moves the whole call to a worker thread). A tree whose
@@ -20,6 +28,7 @@ Git's text is untrusted; a path or a lock reason is only ever shown, never read 
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import time
@@ -30,6 +39,15 @@ from typing import Literal
 
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit, admin_dir, status_records
+from viki_agent.code.merge_proof import (
+    NOT_PROVEN,
+    Bases,
+    NoPrIndex,
+    PrIndex,
+    Proof,
+    candidate_bases,
+    prove,
+)
 from viki_agent.code.outside_rules import (
     Code,
     OutsideEntry,
@@ -45,6 +63,7 @@ from viki_agent.code.worktree_probe import _unpushed
 from viki_agent.storage import SessionStore
 from viki_agent.workspaces import DenyEntry, WorkspaceService, root_key
 
+_LOGGER = logging.getLogger(__name__)
 LIST_DEADLINE_S = 40.0  # the whole probe's budget, so the list fits under the client's 120 s
 IGNORED_SHOWN = 5  # the ignored entries a row names; its count covers them all
 _OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -71,7 +90,10 @@ class OutsideRow:
     `count` is the changed files of `has_changes` or the unpushed commits of `only_here`.
     `ignored_count` is how many ignored entries the probe found (None when it did not read them)
     and `ignored` the first `IGNORED_SHOWN` of them, relative paths as Git printed them: untrusted
-    text, only ever shown."""
+    text, only ever shown. `merge` is how a `merged` or `locked` tree's work was proven merged,
+    `"pr"` when `pr_number` is a merged pull request and `"git"` for a git proof, else None;
+    `pr_number` is that merged pull request or, for a tree not proven by one, its open one;
+    `pr_open` is whether the tree's branch has an open pull request."""
 
     path: str
     branch: str | None
@@ -86,6 +108,9 @@ class OutsideRow:
     unlock_needed: bool
     ignored_count: int | None = None
     ignored: tuple[str, ...] = ()
+    merge: Literal["pr", "git"] | None = None
+    pr_number: int | None = None
+    pr_open: bool = False
 
     def as_json(self) -> dict[str, object]:
         """The wire row, snake_case, with `kind` as `class`."""
@@ -103,6 +128,9 @@ class OutsideRow:
             "unlock_needed": self.unlock_needed,
             "ignored_count": self.ignored_count,
             "ignored": list(self.ignored),
+            "merge": self.merge,
+            "pr_number": self.pr_number,
+            "pr_open": self.pr_open,
         }
 
 
@@ -145,6 +173,27 @@ def _heads(raw: str) -> dict[str, str]:
         elif field.startswith("HEAD ") and key is not None:
             heads[key] = field[len("HEAD ") :]
     return heads
+
+
+def _short(branch: str) -> str:
+    return branch.removeprefix("refs/heads/")
+
+
+def _provable(row: OutsideEntry, reason: str | None) -> bool:
+    """Whether the list asks about a pull request and a merge for `row`: a present tree on a
+    branch that no guard holds back."""
+    return row.kind == "outside" and reason is None and row.entry.branch is not None
+
+
+def _readable(probe: OutsideProbe) -> bool:
+    """Whether `probe` is a whole one: counts that are not negative and no gitlink."""
+    return (
+        probe.changes is not None
+        and probe.changes >= 0
+        and probe.unpushed is not None
+        and probe.unpushed >= 0
+        and not probe.submodule
+    )
 
 
 def _count(raw: str) -> int:
@@ -229,7 +278,8 @@ def read_status(git: CodeGit, tree: Path) -> tuple[int, tuple[str, ...]]:
 class OutsideService:
     """Read-only; takes no lease. `admit_adopt(path)` is the caller's path-admission answer for
     Adopt (True only for a path that may be adopted, False for any refusal, never raising); the
-    default admits none."""
+    default admits none. `pr_index` makes one pull request index (`PrIndex`) per list or row call,
+    so no call reads another's cache; the default answers nothing, and only git proofs count."""
 
     def __init__(
         self,
@@ -239,12 +289,14 @@ class OutsideService:
         *,
         clock: Callable[[], float] = time.monotonic,
         admit_adopt: Callable[[Path], bool] = lambda _path: False,
+        pr_index: Callable[[], PrIndex] = NoPrIndex,
     ) -> None:
         self._store = store
         self._workspaces = workspaces
         self._git = git
         self._clock = clock
         self._admit_adopt = admit_adopt
+        self._pr_index = pr_index
 
     def list(self, workspace_id: str) -> OutsideListing:
         """Every outside tree of the trusted code folder `workspace_id`, with verdicts. Runs on
@@ -296,7 +348,7 @@ class OutsideService:
             base = base_names(main_branch, self._remote_heads(root))
             protected, exact = self._protected(registered)
             common = self.common_dir(root)
-            rows: list[OutsideRow] = []
+            todo: list[tuple[OutsideEntry, str, str | None]] = []
             for row in entries:
                 if row.kind not in ("outside", "missing") or only not in (None, row.key):
                     continue
@@ -304,14 +356,34 @@ class OutsideService:
                 if not _OID.fullmatch(head):
                     continue  # Git prints a HEAD for every tree but a bare one
                 reason = guard(row, protected_keys=protected, base_names=base, exact_keys=exact)
+                todo.append((row, head, reason))
+            index = self._pr_index()
+            self._fetch(
+                root, index, [row for row, _head, reason in todo if _provable(row, reason)], started
+            )
+            bases: Bases | None = None
+            rows: list[OutsideRow] = []
+            for row, head, reason in todo:
                 probe, ignored, timed_out = None, None, False
                 if reason is None:
                     if self._clock() - started >= LIST_DEADLINE_S:
                         timed_out = True
                     else:
                         probe, ignored = self._probe(root, common, row, head)
-                answer = verdict(row, probe, timed_out=timed_out, guard=reason)
-                rows.append(self._row(row, head, answer, ignored))
+                proof = NOT_PROVEN
+                if probe is not None and _provable(row, reason) and _readable(probe):
+                    if probe.changes == 0:
+                        if bases is None:  # the base commits are read once per list
+                            bases = candidate_bases(self._git, root, main_branch, None)
+                        known = bases
+                    else:
+                        known = Bases(base)  # only its pull request is asked: no git proof runs
+                    branch = None if row.entry.branch is None else _short(row.entry.branch)
+                    proof = self._prove(root, branch, head, known, index, probe.unpushed)
+                answer = verdict(
+                    row, probe, timed_out=timed_out, guard=reason, merged=proof.kind is not None
+                )
+                rows.append(self._row(row, head, answer, ignored, proof))
             claude = sum(1 for row in entries if row.kind == "claude")
         return rows, claude, base
 
@@ -335,8 +407,10 @@ class OutsideService:
         head: str,
         answer: tuple[Code, int],
         ignored: tuple[str, ...] | None,
+        proof: Proof = NOT_PROVEN,
     ) -> OutsideRow:
         code, count = answer
+        shown = code in ("merged", "locked")
         entry = row.entry
         allowed = actions(row, code, admit_adopt=False)
         if allowed.remove:
@@ -355,7 +429,52 @@ class OutsideService:
             unlock_needed=allowed.unlock_needed,
             ignored_count=None if ignored is None else len(ignored),
             ignored=() if ignored is None else _by_weight(ignored)[:IGNORED_SHOWN],
+            merge=proof.merge if shown else None,
+            pr_number=proof.pr_number if shown or not proof.pr_merged else None,
+            pr_open=proof.pr_open,
         )
+
+    def _fetch(self, root: Path, index: PrIndex, rows: list[OutsideEntry], started: float) -> None:
+        """Make `index` ready for each tree's branch, before any tree is probed, each fetch only
+        while a wait for a `gh` slot and its listing (`GH_TIMEOUT_S`) still fits the deadline;
+        once one does not, the rest are skipped. The waits are part of the list's own clock. A
+        failure or a skipped fetch leaves that tree without an answer."""
+        # issues imports code_remote, which imports worktrees, which may import this module
+        from viki_agent.code.issues import GH_TIMEOUT_S
+
+        for row in rows:
+            if self._clock() - started > LIST_DEADLINE_S - GH_TIMEOUT_S:
+                return
+            branch = None if row.entry.branch is None else _short(row.entry.branch)
+            if branch is None:
+                continue
+            try:
+                index.fetch(root, branch)
+            except Exception as exc:  # the protocol never raises; one that does answers nothing
+                _LOGGER.warning("code: outside list PR index failed (%s)", type(exc).__name__)
+
+    def _prove(
+        self,
+        root: Path,
+        branch: str | None,
+        head: str,
+        bases: Bases,
+        index: PrIndex,
+        unpushed: int | None,
+    ) -> Proof:
+        """`merge_proof.prove` at the code folder, never in the tree, with the probe's unpushed
+        count, as a Remove proves it; NOT_PROVEN when it cannot say. A `git_settings_changed`
+        refusal propagates, as it does from `_probe`."""
+        try:
+            return prove(
+                self._git, root, branch=branch, head=head, bases=bases, pr=index, unpushed=unpushed
+            )
+        except CodeError as exc:
+            if exc.code == "git_settings_changed":
+                raise
+        except ValueError, OSError, RuntimeError:
+            pass
+        return NOT_PROVEN
 
     def _remote_heads(self, root: Path) -> list[str]:
         """The targets of every `refs/remotes/<remote>/HEAD`, as full refs."""

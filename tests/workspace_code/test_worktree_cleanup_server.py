@@ -6,11 +6,13 @@ from __future__ import annotations
 import os
 import queue
 import shutil
+import sys
 import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from starlette.testclient import TestClient
@@ -28,7 +30,10 @@ from viki_agent import server
 from viki_agent.app.diagnostics import Readiness
 from viki_agent.app.settings import SettingsService
 from viki_agent.catalog import Catalog
-from viki_agent.code.worktrees import SWEEP_INTERVAL_S
+from viki_agent.code.merge_proof import NoPrIndex, PrIndex
+from viki_agent.code.outside_worktrees import OutsideService
+from viki_agent.code.pulls import PrRun, PullIndex
+from viki_agent.code.worktrees import SWEEP_INTERVAL_S, WorktreeService
 from viki_agent.config import Config
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import DriverConfig
@@ -185,3 +190,56 @@ def test_the_same_idle_dirty_worktree_stays_with_a_read_only_settings_document(
             state = _worktree_state(client, worktree["worktree_id"])
     assert state == "ready"
     assert Path(worktree["path"]).exists()
+
+
+@needs_git
+def test_the_app_wires_one_pull_index_into_the_sweep_and_the_outside_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-15: the real `create_app` gives both services the one `PullIndex.run` (not
+    `NoPrIndex`); the launch sweep's round and an outside list each take one fresh `PrRun`, and
+    launch recovery, which the launch awaits, takes none (it never waits on `gh`)."""
+    runs: list[PrRun] = []
+    callers: list[str] = []
+    owners: list[PullIndex] = []
+    real_run = PullIndex.run
+
+    def counting_run(self: PullIndex) -> PrRun:
+        run = real_run(self)
+        runs.append(run)
+        callers.append(sys._getframe(2).f_code.co_name)  # past `_proof_run`, for launch
+        owners.append(self)
+        return run
+
+    monkeypatch.setattr(PullIndex, "run", counting_run)
+    wired: dict[str, Callable[[], PrIndex]] = {}
+
+    class SpyWorktreeService(WorktreeService):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            wired["worktree"] = kwargs.get("pr_index", NoPrIndex)
+            super().__init__(*args, **kwargs)
+
+    class SpyOutsideService(OutsideService):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            wired["outside"] = kwargs.get("pr_index", NoPrIndex)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(server, "WorktreeService", SpyWorktreeService)
+    monkeypatch.setattr(server, "OutsideService", SpyOutsideService)
+
+    folders = _folders(tmp_path, git=True)
+    built = _build(folders, worktree_sweep_s=SWEEP_INTERVAL_S)
+    with running(built) as client:
+        deadline = time.monotonic() + HANG_GUARD_S
+        while len(runs) < 1 and time.monotonic() < deadline:
+            time.sleep(0.05)  # the sweep's first round
+        at_launch = list(callers)
+        listed = client.get(f"/api/v2/code/{folders.code_id}/outside-worktrees", headers=BEARER)
+    assert listed.status_code == 200, listed.text
+    assert wired["worktree"] == wired["outside"]
+    assert wired["worktree"] is not NoPrIndex
+    assert isinstance(getattr(wired["worktree"], "__self__", None), PullIndex)
+    assert at_launch == ["sweep"]
+    assert len(callers) == 2  # then the list's own
+    assert len({id(run) for run in runs}) == 2
+    assert len({id(owner) for owner in owners}) == 1

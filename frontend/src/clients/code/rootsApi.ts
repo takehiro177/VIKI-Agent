@@ -35,6 +35,8 @@ const DECISION_REASONS = [
   "in_progress",
   "branch_changed",
   "merged",
+  "pr_open",
+  "not_merged",
   "filtered",
   "large_untracked",
   "dirty",

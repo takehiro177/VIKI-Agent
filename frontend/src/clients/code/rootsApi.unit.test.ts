@@ -230,6 +230,15 @@ test("cleanup accepts the bot_chat reason", async () => {
   expect(await createRootsApi("t", reply({ decisions: [kept] })).cleanup(W)).toEqual([kept]);
 });
 
+test("cleanup accepts the pr_open and not_merged reasons", async () => {
+  const open = decision({ action: "keep", reason: "pr_open" });
+  const archive = decision({ action: "archive", reason: "not_merged" });
+  expect(await createRootsApi("t", reply({ decisions: [open, archive] })).cleanup(W)).toEqual([
+    open,
+    archive,
+  ]);
+});
+
 test("cleanup accepts the pinned reason", async () => {
   const kept = decision({ action: "keep", reason: "pinned" });
   expect(await createRootsApi("t", reply({ decisions: [kept] })).cleanup(W)).toEqual([kept]);

@@ -494,6 +494,41 @@ def test_verdict(
     assert verdict(row, probe, timed_out=timed_out) == expected
 
 
+@pytest.mark.parametrize(
+    ("row", "probe", "expected"),
+    [
+        pytest.param(_entry("outside"), CLEAN, ("merged", 0), id="clean"),
+        pytest.param(_entry("outside"), OutsideProbe(0, 2), ("merged", 0), id="only-here"),
+        pytest.param(_entry("outside"), OutsideProbe(3, 0), ("has_changes", 3), id="has-changes"),
+        pytest.param(_entry("outside"), OutsideProbe(3, 2), ("has_changes", 3), id="changes-first"),
+        pytest.param(_entry("outside", locked=True), CLEAN, ("locked", 0), id="locked"),
+        pytest.param(
+            _entry("outside"), OutsideProbe(0, 0, submodule=True), ("submodule", 0), id="submodule"
+        ),
+        pytest.param(_entry("outside"), OutsideProbe(0, None), ("unreadable", 0), id="unpushed"),
+        pytest.param(_entry("outside"), OutsideProbe(None, 0), ("unreadable", 0), id="status"),
+        pytest.param(_entry("outside"), None, ("unreadable", 0), id="no-probe"),
+        pytest.param(
+            _entry("missing", prunable=True), OutsideProbe(None, None), ("gone", 0), id="gone"
+        ),
+    ],
+)
+def test_verdict_merged_replaces_only_clean_and_only_here(
+    row: OutsideEntry, probe: OutsideProbe | None, expected: tuple[str, int]
+) -> None:
+    assert verdict(row, probe, timed_out=False, merged=True) == expected
+
+
+@pytest.mark.parametrize("code", ["protected", "holds_base", "detached"])
+def test_verdict_a_guard_wins_over_merged(code: str) -> None:
+    row = _entry("outside")
+    assert verdict(row, CLEAN, timed_out=False, guard=code, merged=True) == (code, 0)
+
+
+def test_verdict_is_not_merged_unless_told() -> None:
+    assert verdict(_entry("outside"), CLEAN, timed_out=False) == ("clean", 0)
+
+
 @pytest.mark.parametrize("code", ["protected", "holds_base", "detached"])
 def test_verdict_a_guard_wins_over_every_other_fact(code: str) -> None:
     row = _entry("outside", locked=True)
@@ -516,6 +551,9 @@ def _acts(remove: bool = False, adopt: bool = False, forget: bool = False, unloc
     [
         pytest.param(_entry("outside"), "clean", True, _acts(True, True), id="clean"),
         pytest.param(_entry("outside"), "clean", False, _acts(True), id="clean-not-admissible"),
+        pytest.param(_entry("outside"), "merged", True, _acts(True, True), id="merged"),
+        pytest.param(_entry("outside"), "merged", False, _acts(True), id="merged-not-admissible"),
+        pytest.param(_entry("missing"), "merged", True, _acts(), id="merged-on-a-gone-tree"),
         pytest.param(_entry("outside"), "has_changes", True, _acts(True, True), id="has-changes"),
         pytest.param(_entry("outside"), "only_here", True, _acts(True, True), id="only-here"),
         pytest.param(_entry("outside"), "not_checked", True, _acts(True, True), id="not-checked"),
