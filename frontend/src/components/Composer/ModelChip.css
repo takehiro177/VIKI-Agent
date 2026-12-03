@@ -193,6 +193,17 @@
   }
 }
 
+/* Narrower still: a message box of 300px or less (a 400px window at font scale 1.5 is 267px) puts
+   its controls on a second row of 213px. The MCP chip, this chip at 110px and Send leave about
+   21px of it, and the context ring with its gap takes 26, so Send wrapped out of the pill. The
+   chip gives up 30px here, because the ring is the one control that shows the context percentage
+   and opens its breakdown. After the S block on purpose: at equal weight the later rule applies. */
+@container conversation (max-width: 300px) {
+  .model-chip {
+    max-width: 80px;
+  }
+}
+
 @media (forced-colors: active) {
   .chip-menu .mi.on {
     outline: 2px dashed Highlight;

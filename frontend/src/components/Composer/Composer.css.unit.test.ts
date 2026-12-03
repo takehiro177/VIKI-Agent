@@ -40,6 +40,18 @@ test("at S the model chip truncates at 110px and keeps its whole label", () => {
   expect(narrow).not.toMatch(/content:/);
 });
 
+test("a message box of 300px or less caps the model chip at 80px, so the context ring fits", () => {
+  // A 400px window at font scale 1.5 is a 267px message box whose controls get a second row of
+  // 213px: the MCP chip, the model chip at 110px and Send leave about 21px, and the context ring
+  // with its gap takes 26 (e2e/scenarios/shell/narrow-app.test.ts measures Send inside the pill).
+  const narrowest = narrowBlock(chip, "@container conversation (max-width: 300px)");
+  expect(ruleIn(narrowest, ".model-chip")).toMatch(/max-width:\s*80px/);
+  // The S block's 110px comes first in the file: at equal weight the later rule is the one applied.
+  expect(chip.indexOf("@container conversation (max-width: 300px)")).toBeGreaterThan(
+    chip.indexOf("max-width: 110px"),
+  );
+});
+
 test("the design's own pill metrics are untouched above 800px", () => {
   expect(ruleIn(composer, ".composer")).toMatch(/max-width:\s*760px/);
   expect(ruleIn(composer, ".composer")).toMatch(/min-height:\s*56px/);

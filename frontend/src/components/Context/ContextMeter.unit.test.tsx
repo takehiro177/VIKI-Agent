@@ -431,6 +431,14 @@ test("a narrow message box hides the ring's number through a conversation contai
   expect(ruleIn(block, ".context-ring-value")).toMatch(/display:\s*none/);
 });
 
+test("no width hides the ring itself, only its number", () => {
+  // The ring is the message box's one control that shows the context percentage and opens its
+  // breakdown, so a narrow box makes room for it another way (the model chip's cap in
+  // ../Composer/ModelChip.css) and never by dropping it.
+  const css = readCss(import.meta.url, "ContextMeter.css");
+  expect(css).not.toMatch(/\.context-ring(-wrap)?\s*\{[^}]*display:\s*none/);
+});
+
 test("both ring forms start their title with the label, so the number stays on hover", () => {
   const { unmount } = render(
     <ContextMeter percent={42} sessionId={SESSION} api={{ get: vi.fn() }} onOpenPage={vi.fn()} />,
