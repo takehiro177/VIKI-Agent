@@ -280,11 +280,17 @@ def test_ops_and_their_levels_are_the_pinned_table() -> None:
         ("GET", "pull/{workspace_id}/comments"): "read",
         ("GET", "projects"): "read",
         ("GET", "projects/{project}"): "read",
+        ("GET", "projects/{project}/outside"): "read",
         ("GET", "worktrees"): "read",
         ("POST", "worktrees"): "change",
         ("POST", "worktrees/{id}/set"): "change",
         ("POST", "worktrees/{id}/done"): "change",
         ("POST", "worktrees/{id}/restore"): "change",
+        # Adopt, move and remove all wait for the window's Apply: a chat never touches a tree
+        # the app did not make by itself.
+        ("POST", "worktrees/adopt"): "safety",
+        ("POST", "worktrees/{id}/move"): "safety",
+        ("POST", "worktrees/outside-remove"): "safety",
     }
     assert set(COVERS) == set(OPS)
     # The window has no route for a purpose or a pin; every other change names the route it does.

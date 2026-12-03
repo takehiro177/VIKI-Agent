@@ -575,3 +575,105 @@ test("the poll's own list() call reuses the mount's abort signal, aborted on unm
   unmount();
   expect(mountSignal?.aborted).toBe(true);
 });
+
+function outside(
+  action: string,
+  name = "fix-login",
+  path = "C:/code/fix-login",
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    change_id: `o-${action}`,
+    session_id: "s1",
+    kind: "worktree_change",
+    summary: { action, name, project: "app", branch: "fix/login", path, ...extra },
+    expires_in_s: 600,
+  } as AgentChange;
+}
+
+test.each([
+  [
+    "adopt",
+    "Adopt worktree fix-login",
+    "Brings the folder under VIKI Agent's care; it is not deleted or changed.",
+  ],
+  [
+    "move",
+    "Move worktree fix-login into the work home",
+    "Moves the folder into the work home under this name.",
+  ],
+  [
+    "remove",
+    "Remove outside worktree fix-login",
+    "Removes it if it is clean; otherwise archives it for 30 days and keeps its branch.",
+  ],
+])(
+  "a worktree_change %s card shows its title, details and note as text",
+  async (action, title, note) => {
+    shown(outside(action));
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.getByText("Project: app")).toBeTruthy();
+    expect(screen.getByText("Branch: fix/login")).toBeTruthy();
+    expect(screen.getByText("Folder: C:/code/fix-login")).toBeTruthy();
+    expect(screen.getByText(note)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeTruthy();
+  },
+);
+
+test("a worktree_change shows a name or path with markup as plain text", async () => {
+  shown(outside("adopt", "<b>x</b>", "C:/a/<img src=x onerror=alert(1)>"));
+  expect(await screen.findByText("Adopt worktree <b>x</b>")).toBeTruthy();
+  expect(screen.getByText("Folder: C:/a/<img src=x onerror=alert(1)>")).toBeTruthy();
+  expect(document.querySelector("b, img")).toBeNull();
+});
+
+const HOLDS = (n: string) =>
+  `It holds ${n} git-ignored files or folders (for example build output, local notes). They are deleted with the worktree and are not archived.`;
+const UNCHECKED =
+  "Its git-ignored files were not checked. Any it holds are deleted with the worktree and are not archived.";
+
+test("a remove card with ignored files says how many are deleted and not archived", async () => {
+  shown(outside("remove", "fix-login", "C:/a", { ignored: "7" }));
+  expect(await screen.findByText(HOLDS("7"))).toBeTruthy();
+  expect(screen.queryByText(UNCHECKED)).toBeNull();
+});
+
+test("a remove card with one ignored entry uses the singular", async () => {
+  shown(outside("remove", "fix-login", "C:/a", { ignored: "1" }));
+  expect(
+    await screen.findByText(
+      "It holds 1 git-ignored file or folder (for example build output, local notes). It is deleted with the worktree and is not archived.",
+    ),
+  ).toBeTruthy();
+});
+
+test("a remove card whose ignored files were not read says so", async () => {
+  shown(outside("remove", "fix-login", "C:/a", { ignored: "unknown" }));
+  expect(await screen.findByText(UNCHECKED)).toBeTruthy();
+});
+
+test("a remove card with no ignored field reads as not checked", async () => {
+  shown(outside("remove"));
+  expect(await screen.findByText(UNCHECKED)).toBeTruthy();
+});
+
+test("a remove card with no ignored files adds no line about them", async () => {
+  shown(outside("remove", "fix-login", "C:/a", { ignored: "" }));
+  await screen.findByText("Remove outside worktree fix-login");
+  expect(screen.queryByText(/git-ignored/)).toBeNull();
+});
+
+test("a remove card with hostile ignored text shows the not-checked words and no markup", async () => {
+  shown(
+    outside("remove", "fix-login", "C:/a", { ignored: "<b>3</b><img src=x onerror=alert(1)>" }),
+  );
+  expect(await screen.findByText(UNCHECKED)).toBeTruthy();
+  expect(document.querySelector("b, img")).toBeNull();
+  expect(screen.queryByText(/<b>/)).toBeNull();
+});
+
+test("an adopt or move card never mentions ignored files", async () => {
+  shown(outside("adopt", "fix-login", "C:/a", { ignored: "7" }));
+  await screen.findByText("Adopt worktree fix-login");
+  expect(screen.queryByText(/git-ignored/)).toBeNull();
+});

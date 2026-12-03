@@ -18,6 +18,7 @@ const tree = (worktree_id: string, workspace_id: string) => ({
   state: "ready",
   created_at: "2026-11-29T00:00:00Z",
   updated_at: "2026-11-29T00:00:00Z",
+  origin: "ui",
 });
 const task = {
   session_id: S,

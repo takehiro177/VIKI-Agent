@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import asdict
 from typing import Any
@@ -29,6 +30,7 @@ from viki_agent.api_json import json_response, unique_object
 from viki_agent.code.code_api import _HASH, _PHYSICAL_ID, GIT_SETTINGS_CHANGED, _canonical
 from viki_agent.code.code_checkout import GitSettings
 from viki_agent.code.code_files import CodeError
+from viki_agent.code.outside_worktrees import OutsideService
 from viki_agent.code.session_roots import (
     MAX_ROOT_ROWS,
     FolderError,
@@ -37,7 +39,7 @@ from viki_agent.code.session_roots import (
     SessionRoots,
 )
 from viki_agent.code.task_roots import MAX_TASK_FOLDERS, MIN_TASK_FOLDERS, TaskFolder, start_task
-from viki_agent.code.worktrees import WorktreeError, WorktreeService
+from viki_agent.code.worktrees import Worktree, WorktreeError, WorktreeService
 from viki_agent.storage import StateError
 from viki_agent.vaults.vault_mutation import MutationError
 
@@ -54,7 +56,7 @@ _RENAMED = {
 _STATUS = {
     code: status
     for status, codes in {
-        400: "invalid_body invalid_query invalid_branch disconnected",
+        400: "invalid_body invalid_query invalid_branch invalid_name disconnected",
         401: "unauthorized",
         403: "forbidden_origin",
         404: "unknown_workspace unknown_worktree",
@@ -63,11 +65,14 @@ _STATUS = {
         "not_repository_root no_commits branch_exists worktree_limit worktree_not_ready "
         "worktree_busy worktree_in_use session_exists unsupported_filesystem "
         "git_common_unavailable no_archive branch_moved branch_in_use bot_copy_root "
-        "git_settings_changed baseline_changed too_many_sessions",
+        "git_settings_changed baseline_changed too_many_sessions "
+        "name_taken denied_location main_worktree already_managed not_listed holds_base "
+        "detached_head not_adopted other_volume has_chats locked submodule embedded_repo "
+        "in_progress",
         413: "too_large",
         423: "vault_locked",
         429: "overloaded",
-        503: "git_unavailable git_failed git_settings_unavailable unavailable",
+        503: "git_unavailable git_failed git_settings_unavailable unavailable work_home_unusable",
     }.items()
     for code in codes.split()
 }
@@ -111,7 +116,50 @@ _MESSAGES = {
     "overloaded": "Busy right now. Wait a moment, then try again.",
     "too_many_sessions": "Too many sessions are running. Close one, then try again.",
     "unavailable": "Couldn't complete the operation. Try again.",
+    "invalid_name": "Names can use lowercase letters, numbers, and . _ - (up to 64 characters).",
+    "name_taken": "A worktree with this name already exists. Choose a different name.",
+    "denied_location": "VIKI Agent can't use this worktree's location.",
+    "main_worktree": "This is the project's main folder, not a linked worktree.",
+    "already_managed": "VIKI Agent already manages this worktree.",
+    "not_listed": "Git doesn't list this worktree any more. Refresh the list.",
+    "holds_base": "This worktree holds the project's main branch.",
+    "detached_head": "This worktree isn't on a branch.",
+    "not_adopted": "Only a worktree you adopted can move in.",
+    "work_home_unusable": "Can't use the work folder. Check its location in Settings.",
+    "other_volume": "The worktree and the work folder are on different drives.",
+    "has_chats": "Chats are tied to this folder, so it can't move.",
+    "locked": "This worktree is locked. Unlock it first.",
+    "submodule": "This worktree has a submodule, which Git can't move.",
+    "embedded_repo": "This worktree holds another Git repository, which Git can't move.",
+    "in_progress": "Finish the merge, rebase, or similar step in this worktree first.",
 }
+# What the window's client reads (`OUTSIDE_*` in `frontend/src/clients/code/outsideApi.ts`): a
+# later value goes out as `unknown`, with no action on a row.
+_OUTSIDE_CLASSES = frozenset({"outside", "missing"})
+_OUTSIDE_VERDICTS = frozenset(
+    [
+        "holds_base",
+        "protected",
+        "detached",
+        "locked",
+        "gone",
+        "gone_unique",
+        "has_changes",
+        "only_here",
+        "clean",
+        "unreadable",
+        "not_checked",
+        "submodule",
+    ]
+)
+_OUTSIDE_OUTCOMES = frozenset({"removed", "archived", "forgotten", "kept"})
+_OUTSIDE_REASONS = frozenset(
+    {"dirty", "git_refused", "unknown_state", "locked", "changed", "in_use"}
+)
+_ACTIONS = ("remove", "adopt", "forget", "unlock_needed")
+_OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+MAX_PATH_CHARS = 1024
+MAX_NAME_CHARS = 200
 
 
 def _refusal(code: str, workspace_id: str | None = None) -> Response:
@@ -184,11 +232,75 @@ def _projected(root: SessionRoot) -> dict[str, Any]:
     }
 
 
+def _path(value: object) -> bool:
+    """A folder path as text: 1 to `MAX_PATH_CHARS` characters, no control character, and
+    encodable (no lone surrogate). Which paths may be used is the service's decision."""
+    if not isinstance(value, str) or not 1 <= len(value) <= MAX_PATH_CHARS:
+        return False
+    if any(ord(char) < 32 for char in value):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _oid(value: object) -> bool:
+    return isinstance(value, str) and _OID.fullmatch(value) is not None
+
+
+def _flag(value: object) -> bool:
+    return type(value) is bool
+
+
+def _count_or_null(value: object) -> bool:
+    """A count the window listed (0 or more, never a bool), or null for one it did not read."""
+    return value is None or (type(value) is int and 0 <= value <= 9_007_199_254_740_991)
+
+
+def _name(value: object) -> bool:
+    """A worktree name as text; the service refuses a bad one as `invalid_name`."""
+    return isinstance(value, str) and len(value) <= MAX_NAME_CHARS
+
+
+def _name_or_null(value: object) -> bool:
+    return value is None or _name(value)
+
+
 _ROOT_BODY = {"session_id": _uuid, "workspace_id": _uuid, "worktree_id": _uuid_or_null}
 _TASK_BODY = {"session_id": _uuid, "branch": _branch, "folders": _task_folders}
 _CREATE_BODY = {"policy_revision": _revision, "root_physical_id": _physical_id, "branch": _branch}
 _REMOVE_BODY = {"policy_revision": _revision, "root_physical_id": _physical_id}
 _CONFIRM_BODY = {**_REMOVE_BODY, "expected_fingerprint": _fingerprint}
+_OUTSIDE_REMOVE_BODY = {
+    **_REMOVE_BODY,
+    "path": _path,
+    "head": _oid,
+    "ignored_count": _count_or_null,
+    "unlock": _flag,
+}
+_ADOPT_BODY = {**_REMOVE_BODY, "path": _path, "name": _name_or_null}
+_MOVE_BODY = {**_REMOVE_BODY, "name": _name}
+
+
+def _wire_listing(listing: dict[str, Any]) -> dict[str, Any]:
+    """The listing with only the values the window's client lists: a class or verdict it does
+    not know goes out `unknown`, and its row offers no action."""
+    rows = []
+    for row in listing["rows"]:
+        if row["class"] in _OUTSIDE_CLASSES and row["verdict"] in _OUTSIDE_VERDICTS:
+            rows.append(row)
+            continue
+        rows.append(
+            {
+                **row,
+                "class": row["class"] if row["class"] in _OUTSIDE_CLASSES else "unknown",
+                "verdict": "unknown",
+                **dict.fromkeys(_ACTIONS, False),
+            }
+        )
+    return {**listing, "rows": rows}
 
 
 async def _body(
@@ -251,10 +363,16 @@ def root_routes(
     describe: Callable[[Sequence[str]], Mapping[str, Mapping[str, object]]] | None = None,
     git_settings: GitSettings | None = None,
     can_start: Callable[[], bool] = lambda: True,
+    outside: OutsideService | None = None,
+    origin_of: Callable[[Sequence[str]], Mapping[str, str]] | None = None,
 ) -> list[Route]:
     """`git_settings`, when given, adds the folder's Git-settings baseline read and confirm.
     `can_start`, asked on the loop, says whether the live-session limit admits one more session
-    now, so a task across folders refuses before it makes any worktree."""
+    now, so a task across folders refuses before it makes any worktree. `outside`, when given,
+    adds the list of worktrees the app did not make; its remove, adopt and move-in routes are
+    the worktree service's. `origin_of`, asked off the loop, says each worktree id's origin
+    (`ui`, `cli`, `bot` or `adopted`): a worktree on the wire then carries it as `origin`, so
+    the window can tell an adopted one, and without it the row has no `origin`."""
     capacity = anyio.CapacityLimiter(MAX_ROOT_REQUESTS)
 
     async def list_roots(_: Request) -> Response:
@@ -280,9 +398,21 @@ def root_routes(
         root, made = await start_task(
             roots, worktrees, body["session_id"], body["branch"], folders, can_start=can_start
         )
-        return json_response(
-            {"root": _projected(root), "worktrees": [asdict(worktree) for worktree in made]}, 201
-        )
+        return json_response({"root": _projected(root), "worktrees": await wired(*made)}, 201)
+
+    def with_origins(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """`rows` with each one's `origin` when `origin_of` knows it. Blocking: off the loop."""
+        if origin_of is not None and rows:
+            known = origin_of([row["worktree_id"] for row in rows])
+            for row in rows:
+                if (origin := known.get(row["worktree_id"])) is not None:
+                    row["origin"] = origin
+        return rows
+
+    async def wired(*found: Worktree) -> list[dict[str, Any]]:
+        """Worktrees on the wire."""
+        rows = [asdict(worktree) for worktree in found]
+        return rows if origin_of is None else await run_sync(with_origins, rows)
 
     def project_worktrees() -> dict[str, Any]:
         found, truncated = worktrees.list(MAX_WORKTREE_ROWS)
@@ -293,7 +423,7 @@ def root_routes(
             if (description := descriptions.get(worktree.worktree_id)) is not None:
                 row["bot_copy"] = dict(description)
             projected.append(row)
-        return {"worktrees": projected, "truncated": truncated}
+        return {"worktrees": with_origins(projected), "truncated": truncated}
 
     async def list_worktrees(_: Request) -> Response:
         return json_response(await run_sync(project_worktrees))
@@ -306,7 +436,7 @@ def root_routes(
             body["root_physical_id"],
             body["branch"],
         )
-        return json_response({"worktree": asdict(worktree)}, 201)
+        return json_response({"worktree": (await wired(worktree))[0]}, 201)
 
     async def remove_worktree(request: Request) -> Response:
         body = await _body(request, _REMOVE_BODY)
@@ -315,7 +445,7 @@ def root_routes(
         )
         return json_response(
             {
-                "worktree": asdict(removal.worktree),
+                "worktree": (await wired(removal.worktree))[0],
                 "outcome": removal.outcome,
                 "reason": removal.reason,
                 "changes": removal.changes,
@@ -339,7 +469,52 @@ def root_routes(
         worktree = await worktrees.restore(
             request.path_params["worktree_id"], body["policy_revision"], body["root_physical_id"]
         )
-        return json_response({"worktree": asdict(worktree)})
+        return json_response({"worktree": (await wired(worktree))[0]})
+
+    async def list_outside(request: Request) -> Response:
+        assert outside is not None
+        # One unit on one worker thread: a Git pin binds the thread that opened it.
+        listing = await asyncio.to_thread(outside.list, request.path_params["workspace_id"])
+        return json_response(_wire_listing(listing.as_json()))
+
+    async def remove_outside(request: Request) -> Response:
+        body = await _body(request, _OUTSIDE_REMOVE_BODY)
+        removal = await worktrees.remove_outside(
+            request.path_params["workspace_id"],
+            body["policy_revision"],
+            body["root_physical_id"],
+            body["path"],
+            head=body["head"],
+            ignored_count=body["ignored_count"],
+            unlock=body["unlock"],
+        )
+        answer = removal.as_json()
+        if answer["outcome"] not in _OUTSIDE_OUTCOMES:
+            raise CodeError("unavailable")
+        if answer["reason"] is not None and answer["reason"] not in _OUTSIDE_REASONS:
+            answer["reason"] = "unknown"
+        return json_response(answer)
+
+    async def adopt_outside(request: Request) -> Response:
+        body = await _body(request, _ADOPT_BODY)
+        worktree = await worktrees.adopt(
+            request.path_params["workspace_id"],
+            body["policy_revision"],
+            body["root_physical_id"],
+            body["path"],
+            body["name"],
+        )
+        return json_response({"worktree": (await wired(worktree))[0]})
+
+    async def move_worktree(request: Request) -> Response:
+        body = await _body(request, _MOVE_BODY)
+        worktree = await worktrees.move(
+            request.path_params["worktree_id"],
+            body["name"],
+            body["policy_revision"],
+            body["root_physical_id"],
+        )
+        return json_response({"worktree": (await wired(worktree))[0]})
 
     async def read_git_settings(request: Request) -> Response:
         assert git_settings is not None
@@ -427,8 +602,20 @@ def root_routes(
             ),
         ]
     )
+    outside_routes = (
+        []
+        if outside is None
+        else [
+            Route(
+                "/api/v2/code/{workspace_id}/outside-worktrees",
+                endpoint(list_outside, post=False, path_id=workspace),
+                methods=["GET"],
+            )
+        ]
+    )
     return [
         *settings_routes,
+        *outside_routes,
         Route("/api/v2/session-roots", endpoint(list_roots, post=False), methods=["GET"]),
         Route("/api/v2/session-roots", endpoint(record_root, post=True), methods=["POST"]),
         Route("/api/v2/worktrees", endpoint(list_worktrees, post=False), methods=["GET"]),
@@ -455,6 +642,21 @@ def root_routes(
         Route(
             "/api/v2/worktrees/{worktree_id}/restore",
             endpoint(restore_worktree, post=True, path_id=("worktree_id", "unknown_worktree")),
+            methods=["POST"],
+        ),
+        Route(
+            "/api/v2/worktrees/{worktree_id}/move",
+            endpoint(move_worktree, post=True, path_id=("worktree_id", "unknown_worktree")),
+            methods=["POST"],
+        ),
+        Route(
+            "/api/v2/code/{workspace_id}/outside-worktrees/remove",
+            endpoint(remove_outside, post=True, path_id=workspace),
+            methods=["POST"],
+        ),
+        Route(
+            "/api/v2/code/{workspace_id}/outside-worktrees/adopt",
+            endpoint(adopt_outside, post=True, path_id=workspace),
             methods=["POST"],
         ),
     ]

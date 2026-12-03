@@ -29,6 +29,7 @@ import { openRuns, type RoutineItem, type RoutinesApi } from "./clients/automati
 import type { ChecksApi } from "./clients/code/checksApi";
 import { type CodeApi, CodeApiError } from "./clients/code/codeApi";
 import type { IssuesApi } from "./clients/code/issuesApi";
+import type { OutsideApi } from "./clients/code/outsideApi";
 import type { PreviewsApi } from "./clients/code/previewsApi";
 import type { PullsApi } from "./clients/code/pullsApi";
 import type { ReviewApi } from "./clients/code/reviewApi";
@@ -643,6 +644,8 @@ export interface AppProps {
   /** Sessions in code folders and their worktrees: the Workbench's start button and the folder
    * labels on the rail, the tabs and the header. Without it neither shows. */
   rootsApi?: RootsApi;
+  /** Worktrees Git holds outside VIKI Agent, listed in the Workbench's Worktrees tab. */
+  outsideApi?: OutsideApi;
   /** Review of a worktree's changes in the Workbench. Without it the Review tab is absent. */
   reviewApi?: ReviewApi;
   checksApi?: ChecksApi;
@@ -1472,6 +1475,7 @@ export function App({
   terminalStreams,
   codeApi,
   rootsApi,
+  outsideApi,
   reviewApi,
   checksApi,
   issuesApi,
@@ -2034,12 +2038,13 @@ export function App({
       rootsApi
         ? {
             api: rootsApi,
+            ...(outsideApi ? { outside: outsideApi } : {}),
             onStartSession: (root, draft) => startSessionInRef.current(root, draft),
             ...(rootsApi.startTask ? { onStartTask: (task) => startTaskInRef.current(task) } : {}),
             onRaiseLimit: () => openLimitSettingRef.current(),
           }
         : undefined,
-    [rootsApi],
+    [rootsApi, outsideApi],
   );
   // Review's Send to chat reads this render's roots, listing and drafts, so the one memoized
   // object reaches them through refs assigned every render, as `startSessionInRef` does.
