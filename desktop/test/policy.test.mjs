@@ -404,8 +404,19 @@ test("package.json pins exactly two devDependencies and one dependency", () => {
   assert.deepEqual(pkg.dependencies, { "electron-updater": "6.8.10" });
 });
 
-test("package.json overrides only minimatch's vulnerable range, with its first fixed release", () => {
-  assert.deepEqual(pkg.overrides, { "minimatch@>=7.0.0 <11.0.1": "11.0.1" });
+test("package.json overrides only the vulnerable ranges of minimatch and tar, each with its first release with no open advisory", () => {
+  assert.deepEqual(pkg.overrides, {
+    "minimatch@>=7.0.0 <11.0.8": "11.0.8",
+    "tar@>=7.0.0 <8.0.2": "8.0.2",
+  });
+});
+
+test("the tar override holds only while native rebuilds stay off", () => {
+  // The override also reaches node-gyp, whose header download (node-gyp/lib/install.js) pipes
+  // into tar.extract() as a stream, the form tar 8 does not have. Neither switch below lets
+  // electron-builder run it.
+  assert.equal(pkg.build.npmRebuild, false);
+  assert.equal("nodeGypRebuild" in pkg.build, false);
 });
 
 test("package.json has no install hooks", () => {
@@ -431,5 +442,5 @@ const npmrc = readFileSync(join(DESKTOP_ROOT, ".npmrc"), "utf8");
 test(".npmrc pins the supply-chain gates", () => {
   assert.match(npmrc, /^ignore-scripts=true$/m);
   assert.match(npmrc, /^save-exact=true$/m);
-  assert.match(npmrc, /^before=2026-10-28T00:00:00Z$/m);
+  assert.match(npmrc, /^before=2026-11-29T00:00:00Z$/m);
 });
