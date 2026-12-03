@@ -17,7 +17,7 @@ import "./Settings.css";
 import "./WorkspaceList.css";
 import { RemoveConfirm, WorkspaceRowMenu } from "./WorkspaceRowMenu";
 
-export const MAX_TICKS = 7;
+export const MAX_TICKS = 3;
 
 /** A row chats can be given as an extra working folder: a trusted, present, persistent code
  * registration. Scratch and vault rows, and an untrusted or missing code folder, never qualify. */

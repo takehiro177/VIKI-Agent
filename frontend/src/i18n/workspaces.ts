@@ -76,12 +76,12 @@ export const catalog = defineCatalog({
     "workspaces.row.hint_untrusted": "Trust this folder to let chats work in it.",
     "workspaces.row.hint_missing":
       "This folder is gone from disk. Remove it, or put the folder back.",
-    "workspaces.row.tick_cap": "Up to 7 folders. Untick one first.",
+    "workspaces.row.tick_cap": "Up to 3 folders. Untick one first.",
     "workspaces.summary.prefix": "New chats:",
     "workspaces.summary.one": "{vault} + 1 workspace",
     "workspaces.summary.many": "{vault} + {n} workspaces",
     "workspaces.summary.rule":
-      "· up to 7 ticked code folders · applies to chats you start from now on; open chats keep their folders.",
+      "· up to 3 ticked code folders · applies to chats you start from now on; open chats keep their folders.",
 
     "workspaces.identity.established": "Git identity",
     "workspaces.identity.git_root_oids": "Git root commits found",

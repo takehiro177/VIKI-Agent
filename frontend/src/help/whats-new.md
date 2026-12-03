@@ -17,6 +17,8 @@ Bots that learn only what you approve, a Vault and Kanban that are easier to rea
 - **Worktrees go only when their work is proven merged.** A clean worktree is removed with its local branch when its commits are already in the main branch, a merge would change nothing there, or GitHub shows a merged pull request with the same last commit; one whose pull request is open is kept, and any other is archived for 30 days with its branch kept. The outside list shows **Merged as PR #n** or **Merged (git proof)**.
 - **See and clean up worktrees made outside VIKI Agent.** The **Worktrees** tab lists them with a verdict; **Remove**, **Adopt**, **Forget** and **Move in** act on the ones you select. A row and the confirm say when a worktree holds git-ignored files, which a removal deletes and never archives.
 
+- **Ticked folders reach their project's worktrees.** Once VIKI Agent has made a project's folder in the work home, a new chat with that code folder ticked gets the project folder too, so it reaches every worktree and scratch folder. You can tick up to 3 code folders now, down from 7; a saved list of more than 3 reads as none ticked, so tick up to three again.
+
 ## VIKI Agent 0.1.0
 
 The first public release of VIKI Agent.

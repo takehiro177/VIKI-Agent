@@ -7,7 +7,7 @@ Select **Add folders…** on **Settings** › **Workspaces and Vault** to regist
 VIKI then shows each as **Trusted** or **Not trusted**.
 Until you trust a folder, VIKI starts no session there and runs no Git command on it; you can still browse its files.
 To trust one, select **Trust…** on its row in **Workspaces and Vault**, then **Trust this folder**. Trust a folder only if you're willing to run its commands yourself.
-Tick a trusted folder's row to let each new chat from **New session** read and edit it too, up to 7 at a time, with no restart; a chat already open keeps the folders it started with. Chats started from the Code workbench, Bot conversations and routine runs don't get ticked folders. A chat with extra folders names them in a chip on its header.
+Tick a trusted folder's row to let each new chat from **New session** read and edit it too, up to 3 at a time, with no restart; a chat already open keeps the folders it started with. Once VIKI Agent has made that project's folder in the work home, a new chat gets it too, so it reaches every worktree of the project; a folder made later reaches a chat at its next start. Chats started from the Code workbench, Bot conversations and routine runs don't get ticked folders. A chat with extra folders names them in a chip on its header.
 Each row's menu offers **Details and trust**, **Open in Code** and, except on a protected folder or the folder chats start in, **Remove from list…**, which asks you to confirm **Remove** and leaves nothing on disk changed.
 **Browse…** beside a folder field, such as a new vault's parent folder, opens the same system picker.
 

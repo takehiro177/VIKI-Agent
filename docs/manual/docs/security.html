@@ -250,7 +250,7 @@ same vault again asks again, since the confirmation itself is not kept.</p>
 </div>
 <h3 id="folders-chats-can-also-work-in">Folders chats can also work in</h3>
 <p>A tick in Settings gives every new ordinary chat that folder too. Only a trusted code folder can
-be ticked.</p>
+be ticked, and up to 3 at a time.</p>
 <ul class="label-list">
 <li><strong class="label-term">Access</strong><div class="label-body">Claude Code reads the folder without asking. It edits it following the chat&#x27;s own
 permission mode.</div></li>
@@ -258,6 +258,13 @@ permission mode.</div></li>
 plugin choices. A plugin those choices enable may bring its own hooks and MCP servers. The
 folder&#x27;s <code>CLAUDE.md</code> loads only when your own Claude Code setting turns that on, and its
 <code>AGENTS.md</code> does not load (<a href="using-the-app.html#code-folders">Whose instructions a chat reads</a>).</div></li>
+<li><strong class="label-term">Worktrees</strong><div class="label-body">the project&#x27;s folder in the work home (<code>&lt;work home&gt;/&lt;slug&gt;</code>) comes too when it
+exists, is private, has no link or junction in its path, and neither holds nor lies inside VIKI
+Agent&#x27;s data folder or Bot copy area. It must also hold no <code>.claude</code> folder, <code>CLAUDE.md</code> or
+<code>CLAUDE.local.md</code> at its top: Claude Code loads skills, commands, agents and plugin settings from
+there, and VIKI Agent never puts them in a project folder. Otherwise the chat gets the code folder
+alone. A folder
+made after a chat started reaches it at its next start.</div></li>
 <li><strong class="label-term">Chats left out</strong><div class="label-body">profile chats, routines, Bots, the suggestion run and Workbench chats gain
 no folder this way. A Bot&#x27;s own code folder works differently
 (<a href="#bot-code-copies">Bot code copies</a>).</div></li>

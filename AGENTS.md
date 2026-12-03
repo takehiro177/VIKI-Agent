@@ -245,11 +245,16 @@ route or control only once it is implemented and tested. The read and wire contr
    run (`Launch.read_only_tools`; `messaging/bot_reflect.py`, ADR-090). Neither is a Bot-bound
    session: it gets no `--settings`, no system prompt and no hooks. Never a JSON-string value, a
    relative path, a second `--mcp-config`, or `--strict-mcp-config` outside those sessions. The fourth: one `--add-dir=<absolute path>` element per entry of
-   `Launch.add_dirs`, in equals form, at most 7, each a trusted (`ordinary`), persistent
-   code-folder registration at its registered identity that the user ticked in Settings ›
-   Workspaces and Vault (`chat.workspace_ids`), passed only to an ordinary chat that runs in the
-   launch's own folder; never beside `--mcp-config` or `--tools`, and never for a profile chat, a
-   bot, the inbox suggestion run or a chat with a session root (ADR-050). The one other
+   `Launch.add_dirs`, in equals form, at most 7, for at most 3 projects the user shares with vault
+   chats (`chat.workspace_ids`; a chat's own change to it waits for Apply): for each, its root, a
+   trusted (`ordinary`), persistent code-folder registration at its registered identity, and, when
+   that folder exists, its folder in the work home, `<work home>/<slug>` (`projects.slug`), a
+   private directory with no link, junction or other reparse point in its chain, holding no
+   `.claude`, `CLAUDE.md` or `CLAUDE.local.md` at its top (what Claude Code loads from an added
+   folder), in a work home that is, holds and lies inside neither the data folder nor the Bot
+   copy area (`worktree_area`). Passed only to an ordinary chat that runs in the launch's own
+   folder; never beside `--mcp-config` or `--tools`, and never for a profile chat, a bot, the
+   inbox suggestion run or a chat with a session root (ADR-050). The one other
    `--add-dir` use is a Bot code copy: one `--add-dir=<absolute path>` element, in equals form,
    naming `Launch.code_worktree`, a worktree the app made with repository hooks off in its
    private worktree area (`code/worktrees.py` `worktree_area`) from the one trusted
@@ -388,11 +393,13 @@ route or control only once it is implemented and tested. The read and wire contr
   `scripts/compiled_smoke_app.py` on Windows for its test stand-ins (ADR-054); it is never a
   runtime import. `electron-builder` 26.17.0, pinned exactly in `desktop/package.json` as a
   build-only devDependency, run only by `desktop/build/dist.mjs` to build the installers
-  (ADR-055); that file's `overrides` give it minimatch 11.0.8 and tar 8.0.2, each the first
-  release with no advisory open against it on 2026-12-03 (the advisories cover minimatch 7 to
-  11.0.7 and tar below 8.0.2). The tar override also reaches node-gyp, whose header download
-  needs tar 7's stream form, so it holds only while `npmRebuild` stays false
-  (`desktop/test/policy.test.mjs`). `electron-updater` 6.8.10, pinned exactly in
+  (ADR-055); that file's `overrides` give it cross-spawn 7.1.1, minimatch 11.0.8 and tar 8.0.2,
+  releases with no advisory open against them on 2026-12-03 (the advisories cover cross-spawn 7
+  below 7.1.0, minimatch 7 to 11.0.7 and tar below 8.0.2). The tar override also reaches
+  node-gyp, whose header download needs tar 7's stream form, and on Windows cross-spawn 7.1.1
+  runs a batch file it finds in PATH with the working folder in `%~dp0` (fixed in 7.1.2),
+  which breaks `npm.cmd` and `node-gyp.cmd`; both overrides hold only while `npmRebuild`
+  stays false (`desktop/test/policy.test.mjs`). `electron-updater` 6.8.10, pinned exactly in
   `desktop/package.json`, imported only by `desktop/updates.mjs`, which checks for a newer
   release with `autoDownload` off and never downloads or installs one; `build.publish` names
   the public GitHub release. `@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0 and
