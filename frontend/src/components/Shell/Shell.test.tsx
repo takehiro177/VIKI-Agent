@@ -1698,3 +1698,62 @@ test("a pane's edge offers a split only where the pane keeps its own floor besid
   expect(zoneAt("g3", chatAndFile, 2000, "right", chatTransfer)).toBe("right");
   expect(zoneAt("g3", 2000, chatAndFileTall, "bottom", chatTransfer)).toBe("bottom");
 });
+
+test("a pane body replaces the scroller and the message box in a multi-pane layout", () => {
+  const panes = stubPanes({
+    root: rowSplit("s1", [group("g1"), group("g2")]),
+    focused: "g1",
+    pane: (groupId) => ({
+      header: <span>head-{groupId}</span>,
+      messages: <p>msgs-{groupId}</p>,
+      body: groupId === "g2" ? <div data-testid="body" style={{ height: "100%" }} /> : undefined,
+      label: groupId,
+      onActivate: () => {},
+    }),
+  });
+  const { container } = renderShell({ panes });
+  const second = container.querySelector('[data-pane="g2"]') as HTMLElement;
+  expect(second.querySelector(".pane-body")?.firstElementChild).toBe(screen.getByTestId("body"));
+  expect(second.textContent).toContain("head-g2");
+  expect(second.querySelector(".conversation-scroll")).toBeNull();
+  expect(second.querySelector(".composer-slot")).toBeNull();
+  const first = container.querySelector('[data-pane="g1"]') as HTMLElement;
+  expect(first.querySelector(".pane-body")).toBeNull();
+  expect(first.querySelector(".conversation-scroll")).not.toBeNull();
+});
+
+test("a pane body replaces the scroller and the message box in the single-pane branch", () => {
+  const panes = stubPanes({
+    root: group("g1"),
+    focused: "g1",
+    pane: (groupId) => ({
+      header: null,
+      messages: null,
+      body: <div data-testid="body" />,
+      label: groupId,
+      onActivate: () => {},
+    }),
+  });
+  const { container } = renderShell({ panes });
+  const main = container.querySelector('[data-region="conversation"]') as HTMLElement;
+  expect(main.querySelector(".pane-body > [data-testid='body']")).not.toBeNull();
+  expect(main.querySelector('[data-region="conversation-header"]')).not.toBeNull();
+  expect(main.querySelector(".conversation-scroll")).toBeNull();
+  expect(main.querySelector(".composer-slot")).toBeNull();
+  expect(screen.queryByLabelText("Message")).toBeNull();
+});
+
+test("with no pane body the single-pane conversation keeps its scroller and composer", () => {
+  const panes = stubPanes({ root: group("g1"), focused: "g1" });
+  const { container } = renderShell({ panes });
+  expect(container.querySelector(".pane-body")).toBeNull();
+  expect(container.querySelector(".conversation-scroll")).not.toBeNull();
+  expect(container.querySelector(".composer-slot")).not.toBeNull();
+});
+
+test("the pane body takes the remaining height and may shrink", () => {
+  const body = rule(".pane-body");
+  expect(body).toMatch(/flex:\s*1/);
+  expect(body).toMatch(/min-height:\s*0/);
+  expect(body).toMatch(/padding:\s*0/);
+});

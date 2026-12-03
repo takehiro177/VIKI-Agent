@@ -1,0 +1,199 @@
+import * as Dropdown from "@radix-ui/react-dropdown-menu";
+import { useEffect, useRef, useState } from "react";
+import type { WorkspaceJson } from "../../clients/app/shellApi";
+import type { WorktreeJson } from "../../clients/code/rootsApi";
+import { t, tf } from "../../i18n/t";
+import { isMac } from "../../platform";
+import type { AgentRow } from "../../state/terminalProtocol";
+import type { Terminals } from "../../state/terminals";
+import { runInDefault } from "../../state/terminalTabs";
+import { Icon } from "../Icon/Icon";
+import { RunInMenu, type RunInPlace } from "./RunInMenu";
+import "./NewTerminalMenu.css";
+
+export interface NewTerminalMenuProps {
+  /** The client the menu lists agents with (`agents()`); starting is the caller's job. */
+  terminals: Pick<Terminals, "agents">;
+  /** Trusted code folders only; the caller filters. Empty shows the no-folder note. */
+  folders: readonly WorkspaceJson[];
+  worktrees: readonly WorktreeJson[];
+  /** The place and program the menu offers first; an invalid place falls back to a folder. */
+  initial: { place: RunInPlace | null; program: string | null };
+  /** Both given: the caller holds the open state. Neither: the menu holds its own. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onStart: (agent: string, place: RunInPlace) => void;
+  onOpenUrl: (url: string) => void;
+  onOpenSettings: () => void;
+}
+
+const SHELL = "shell";
+
+/** The terminal button beside New session (the terminal icon and a caret): Shell, each installed agent, More agents, and Run in.
+ * Opening it focuses the item for `initial.program`, so Enter repeats the last choice. */
+export function NewTerminalMenu({
+  terminals,
+  folders,
+  worktrees,
+  initial,
+  open,
+  onOpenChange,
+  onStart,
+  onOpenUrl,
+  onOpenSettings,
+}: NewTerminalMenuProps) {
+  const [ownOpen, setOwnOpen] = useState(false);
+  const isOpen = open ?? ownOpen;
+  const setOpen = (next: boolean) => {
+    if (open === undefined) setOwnOpen(next);
+    onOpenChange?.(next);
+  };
+
+  // State, not a ref: the drawer is found after the trigger mounts, and a read on the first
+  // render would see nothing and portal to the body, outside the drawer's focus trap.
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
+  const drawer = trigger?.closest<HTMLElement>(".rail-drawer") ?? undefined;
+
+  const [agents, setAgents] = useState<readonly AgentRow[] | null>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    let live = true;
+    void terminals.agents().then((rows) => {
+      if (live) setAgents(rows ?? []);
+    });
+    return () => {
+      live = false;
+    };
+  }, [isOpen, terminals]);
+  const installed = agents?.filter((agent) => agent.installed) ?? [];
+  const missing = agents?.filter((agent) => !agent.installed) ?? [];
+
+  // A choice made in Run in lasts until the menu closes; the next open starts from `initial`.
+  const [chosen, setChosen] = useState<RunInPlace | null>(null);
+  useEffect(() => {
+    if (!isOpen) setChosen(null);
+  }, [isOpen]);
+  const place = runInDefault(null, chosen ?? initial.place, folders, worktrees);
+
+  const items = useRef(new Map<string, HTMLDivElement>());
+  const itemRef = (program: string) => (node: HTMLDivElement | null) => {
+    if (node) items.current.set(program, node);
+    else items.current.delete(program);
+  };
+
+  // Radix's DropdownMenu.Content has no open-focus hook, so move focus once the items exist: on
+  // open, and again when the agent list arrives, so an agent chosen last time is found. Focus
+  // that is still on the menu itself or on Shell has not been placed by the owner yet.
+  const loaded = agents !== null;
+  useEffect(() => {
+    if (!isOpen) return;
+    const target = loaded ? (initial.program ?? SHELL) : SHELL;
+    const wanted = items.current.get(target) ?? items.current.get(SHELL);
+    const active = document.activeElement;
+    const unplaced =
+      active === null ||
+      active === document.body ||
+      active.getAttribute("role") === "menu" ||
+      active === items.current.get(SHELL) ||
+      active === trigger;
+    if (wanted && unplaced) wanted.focus();
+  }, [isOpen, loaded, initial.program, trigger]);
+
+  const shortcut = isMac() ? "⌥⇧N" : "Alt+Shift+N";
+
+  return (
+    <Dropdown.Root open={isOpen} onOpenChange={setOpen} modal={false}>
+      <Dropdown.Trigger
+        ref={setTrigger}
+        className="new-terminal-trigger"
+        aria-label={t("terminals.new")}
+        aria-keyshortcuts="Alt+Shift+N"
+        title={`${t("terminals.new")} (${shortcut})`}
+      >
+        <Icon name="terminal" size={16} />
+        <span className="new-terminal-caret" aria-hidden="true">
+          ▾
+        </span>
+      </Dropdown.Trigger>
+      <Dropdown.Portal container={drawer}>
+        <Dropdown.Content
+          className="new-terminal-menu menu-panel"
+          align="start"
+          sideOffset={6}
+          collisionPadding={8}
+        >
+          {place === null ? (
+            <>
+              <p className="new-terminal-note">{t("terminals.no_folders")}</p>
+              <Dropdown.Item
+                ref={itemRef("settings")}
+                className="mi"
+                onSelect={() => onOpenSettings()}
+              >
+                {t("terminals.open_workspaces")}
+              </Dropdown.Item>
+            </>
+          ) : (
+            <>
+              <Dropdown.Item
+                ref={itemRef(SHELL)}
+                className="mi"
+                onSelect={() => onStart(SHELL, place)}
+              >
+                {t("terminals.shell")}
+              </Dropdown.Item>
+              {installed.map((agent) => (
+                <Dropdown.Item
+                  key={agent.id}
+                  ref={itemRef(agent.id)}
+                  className="mi"
+                  onSelect={() => onStart(agent.id, place)}
+                >
+                  {agent.label}
+                </Dropdown.Item>
+              ))}
+              {agents === null && (
+                <p className="new-terminal-note" role="status">
+                  {t("terminals.loading_agents")}
+                </p>
+              )}
+              {missing.length > 0 && (
+                <Dropdown.Sub>
+                  <Dropdown.SubTrigger className="mi">
+                    {t("terminals.more_agents")}
+                  </Dropdown.SubTrigger>
+                  <Dropdown.Portal container={drawer}>
+                    <Dropdown.SubContent
+                      className="new-terminal-menu menu-panel"
+                      sideOffset={6}
+                      collisionPadding={8}
+                    >
+                      <p className="new-terminal-note">{t("terminals.more_agents_note")}</p>
+                      {missing.map((agent) => (
+                        <Dropdown.Item
+                          key={agent.id}
+                          className="mi"
+                          onSelect={() => onOpenUrl(agent.url)}
+                        >
+                          {tf("terminals.get", { label: agent.label })}
+                        </Dropdown.Item>
+                      ))}
+                    </Dropdown.SubContent>
+                  </Dropdown.Portal>
+                </Dropdown.Sub>
+              )}
+              <Dropdown.Separator className="new-terminal-sep" />
+              <RunInMenu
+                folders={folders}
+                worktrees={worktrees}
+                place={place}
+                onChange={setChosen}
+                portalContainer={drawer ?? null}
+              />
+            </>
+          )}
+        </Dropdown.Content>
+      </Dropdown.Portal>
+    </Dropdown.Root>
+  );
+}

@@ -542,7 +542,11 @@ test("the Bots summary shows a held delivery with no jev or System 1", async () 
   );
   act(() => socket.open());
   await settled();
-  await act(async () => void fireEvent.click(sidebar().getByRole("button", { name: "Bots" })));
+  const trigger = screen.getByRole("button", { name: "Add or manage Bots" });
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const manage = await screen.findByRole("menuitem", { name: "Manage Bots" });
+  await act(async () => void fireEvent.click(manage));
   await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Planner" })));
   await act(
     async () => void fireEvent.click(screen.getByRole("button", { name: "Open conversation" })),

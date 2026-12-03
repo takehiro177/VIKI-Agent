@@ -1,5 +1,5 @@
 /** The Live now section of the left rail: one row per chat, Bot chat or routine run that needs
- * the user or is still going. App builds and orders the rows (`state/liveNow.ts`); this draws them
+ * the user or is still going, and one per open terminal. App builds and orders the rows (`state/liveNow.ts`); this draws them
  * in the order it gets them, with no clock of its own. Session text renders as text nodes only. */
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { type ReactElement, useId, useRef, useState } from "react";
@@ -24,6 +24,11 @@ const KIND_MARK: Record<LiveNowKind, { icon: IconName | null; word: string; clos
     icon: "routines",
     word: t("live_now.kind.routine"),
     closeWord: t("live_now.close"),
+  },
+  terminal: {
+    icon: "terminal",
+    word: t("live_now.kind.terminal"),
+    closeWord: t("terminals.end"),
   },
 };
 

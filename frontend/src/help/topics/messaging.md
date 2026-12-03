@@ -33,19 +33,26 @@ Slack and Discord only take plain new top-level text: no files, and no thread re
 ## Bots
 
 A Bot gives one agent profile its own reopenable conversation, separate from your regular chats.
-Bot chats stay out of the left sidebar's regular chat history. Open them from the right panel
-or **Bots**. Starting the app lists your Bots without preparing conversations.
+Bot chats are listed in the **Bots** section of the left sidebar, above the dated **Chats** list. Starting the app lists your Bots without preparing conversations.
 
-1. Open **Bots**. **Core team** lists Chief, Ops, Research, Writer, Engineer, Desk and Checker in every registered vault, including existing folders. They also appear in the right panel at startup. **Not started** means a conversation has no message yet.
+The **Bots** section shows each Bot of the active vault on one row, in team order: an arrow, the Bot's face, its name, and at the right either how many of its chats are working or when its newest chat last changed (a time for today, a date for an earlier day). Select the row to open the Bot's main chat as a tab. The arrow folds and unfolds the Bot's chats; selecting the row does not. The Bot whose chat is in front starts unfolded.
+
+Under an unfolded Bot, **Main chat** comes first. Chats that need you or have failed follow, then chats that are working, then the rest, newest first. A chat with a state shows that state's mark; the main chat otherwise shows a home symbol. Once a Bot has two or more chats that settled more than a day ago, they fold under a row such as “Show 3 older”, and **Hide older** folds them again. The chat in front stays in the list. A chat that cannot be opened, because its Bot chat is archived or its transcript is missing, is dimmed with the reason; selecting it opens that Bot on the Bots page.
+
+The heading of the section folds it and shows how many Bots there are. Its “+” button, **Add or manage Bots**, holds **New Bot**, which opens the Bots page with its New Bot form, and **Manage Bots**, which opens the Bots page. With no Bots the section says “No Bots yet.” with **Add your team**; when the active workspace is not a vault, it says “Open a vault to start your team.”; if the list cannot be read, it says “Bots could not be read.” with **Retry**.
+
+Routine runs and the turns of a shared Bot thread are not listed under a Bot. While one is live it shows in **Live now**.
+
+1. Open the Bots page. **Core team** lists Chief, Ops, Research, Writer, Engineer, Desk and Checker in every registered vault, including existing folders. Those that have a Bot also appear in the **Bots** section of the left sidebar. **Not started** means a conversation has no message yet.
 2. Select a seat or its Bot, then **Open conversation**. On a seat with no Bot yet, this first makes the seat's profile and Bot. The conversation opens without sending anything. A vault made with **Start with VIKI** comes with those seven Bots already added. **Add missing Bots** under **Core team** adds every missing one in one step and sends nothing.
-3. For any other profile, create it in **Bots** → **Bot settings**, then select **New Bot** in **Bots**, choose the profile and a workspace, and select **Create Bot**.
+3. For any other profile, create it in **Bot settings** on the Bots page, then select **New Bot** there, choose the profile and a workspace, and select **Create Bot**.
 
 Each routine the Bot runs opens in its own separate chat. Select **Remove Bot** once you no longer need it; if it filled a seat, the seat shows **Not started** again. Opening that seat or sending to it in a shared thread creates its missing Bot.
 
 ### Chat or Chief?
 
 Use a regular chat for questions, discussion or work you want to guide directly. Use Chief
-when you want a task routed to a team seat. Open **Bots**, select Chief under **Core team**,
+when you want a task routed to a team seat. Open the Bots page, select Chief under **Core team**,
 then choose **Open conversation**. Type your request and send it; Chief's instructions go to Claude Code as part of its system
 prompt, and opening it alone sends nothing.
 
@@ -143,7 +150,7 @@ To use the Kanban workflow, take these from a vault made with **Start with VIKI*
 Create `kanban/`, `60-calendar/` and `system/` folders if missing. Create `system/log.md` with a
 `# Operation log` heading if it does not exist; keep an existing log. Have Claude Code load the
 merged instructions, for example with an `@AGENTS.md` import in `CLAUDE.md`. You can do this
-by hand, or ask VIKI in a chat in that vault. Afterward, choose **Refresh Bots** in **Bots**.
+by hand, or ask VIKI in a chat in that vault. Afterward, choose **Refresh Bots** on the Bots page.
 Use `/kanban` for cards.
 
 ## Privacy

@@ -60,6 +60,8 @@
   width: 2px;
   background: var(--or);
   border-radius: 1px;
+  /* Drawn over the row's button: a click on the bar still opens the row. */
+  pointer-events: none;
 }
 
 .live-now-open {

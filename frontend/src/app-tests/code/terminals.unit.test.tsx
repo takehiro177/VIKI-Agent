@@ -1,20 +1,35 @@
 /**
- * How App wires the Terminals rail destination into the window: `terminals`/`terminalStreams`
- * gate the rail button and the view, a notice's `onOpen` navigates and selects, and the view
- * itself is restorable. The client (state/terminals.ts, state/terminalStreams.ts), the screens
- * (TerminalScreens.ts) and the view (TerminalsView.tsx) each have their own suite; this one pins
- * only App's own glue, so `useTerminalNotices` is stubbed rather than driven through a real
- * desktop notification (jsdom has no Notification API; state/terminalNotices.unit.test.ts already
- * covers that hook's own detection, throttling and permission rules).
+ * How App wires terminals into the window now that the Terminals page is gone: a stored
+ * `viki.view` of "terminals" opens Chat and the rail lists no Terminals entry (AC12), a notice's
+ * `onOpen` goes to Chat and shows the terminal's tab (and does nothing more without tabs), and a
+ * terminal's screen is disposed, so `terminal.detach` goes out, only when the terminal is ended
+ * here or closed in another window. The client (state/terminals.ts, state/terminalStreams.ts), the
+ * screens (TerminalScreens.ts) and the tab routing (terminalTabs.unit.test.tsx) have their own
+ * suites; this one pins only App's own glue, so `useTerminalNotices` is stubbed rather than driven
+ * through a real desktop notification (jsdom has no Notification API;
+ * state/terminalNotices.unit.test.ts already covers that hook's own detection, throttling and
+ * permission rules). The New terminal trigger's gating (no client, list not ready, not supported)
+ * is pinned by terminalEntry.unit.test.tsx.
  */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
-import { fakeRest, fakeViki } from "../../accept/m3b/fakes";
+import { fakeRest, fakeViki, sessionRow } from "../../accept/m3b/fakes";
+import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
+import type { ProfileApi } from "../../clients/profiles/profileApi";
+import { parseLayout, serializeLayout } from "../../state/paneFormat";
+import {
+  focusedGroup,
+  openTab,
+  openTerminal,
+  type PaneLayout,
+  singlePane,
+} from "../../state/panes";
 import type { TerminalNoticeOptions } from "../../state/terminalNotices";
 import type { TerminalRow } from "../../state/terminalProtocol";
 import { createTerminalStreams, type TerminalStreams } from "../../state/terminalStreams";
 import type { Terminals, TerminalsSnapshot } from "../../state/terminals";
+import { PANES_STORAGE_KEY } from "../../state/usePanes";
 import { fakeDurable } from "../../testDurable";
 
 const notice: { onOpen: ((id: string) => void) | null } = { onOpen: null };
@@ -41,6 +56,7 @@ afterEach(() => {
 });
 
 const CODE_ID = "55555555-5555-4555-8555-555555555555";
+const CHAT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
 function row(overrides: Partial<TerminalRow> = {}): TerminalRow {
   return {
@@ -61,7 +77,7 @@ function row(overrides: Partial<TerminalRow> = {}): TerminalRow {
   };
 }
 
-/** A static client: none of this file's scenarios need a snapshot that changes after mount. */
+/** A static client: the scenarios using it need no snapshot that changes after mount. */
 function fakeTerminals(snapshot: TerminalsSnapshot): Terminals {
   return {
     getSnapshot: () => snapshot,
@@ -72,11 +88,34 @@ function fakeTerminals(snapshot: TerminalsSnapshot): Terminals {
   };
 }
 
+const READY: TerminalsSnapshot = { ready: true, supported: true, windowsBuild: null, rows: [] };
+
 const terminalStreams: TerminalStreams = {
   attach: () => () => {},
   input: () => {},
   resize: () => {},
 };
+
+function organization(): SessionMetadataApi {
+  return {
+    list: async () => [],
+    patch: async () => {
+      throw new Error("unused");
+    },
+    remove: async () => true,
+  };
+}
+
+/** A profile client gives the rail an Agents destination: a page other than Chat to go to. */
+const profileApi = (): ProfileApi => ({
+  list: vi.fn().mockResolvedValue([]),
+  get: vi.fn(),
+  create: vi.fn(),
+  revise: vi.fn(),
+  archive: vi.fn(),
+  duplicate: vi.fn(),
+  compare: vi.fn(),
+});
 
 async function settled(): Promise<void> {
   await act(async () => {
@@ -84,77 +123,58 @@ async function settled(): Promise<void> {
   });
 }
 
-test("without terminals and terminalStreams the rail shows no Terminals button", async () => {
+function must(l: PaneLayout | null): PaneLayout {
+  if (!l) throw new Error("no room for the terminal tab");
+  return l;
+}
+
+/** The chat's tab, then a tab per terminal, with the chat active. */
+function chatAnd(...ids: string[]): PaneLayout {
+  const withTerminals = ids.reduce(
+    (l, id) => must(openTerminal(l, id)),
+    openTab(singlePane(), CHAT),
+  );
+  return openTab(withTerminals, CHAT);
+}
+
+function seed(l: PaneLayout): void {
+  window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(l));
+}
+
+function stored(): PaneLayout | null {
+  return parseLayout(window.sessionStorage.getItem(PANES_STORAGE_KEY));
+}
+
+const chatSessions = () => [sessionRow({ session_id: CHAT, title: "Planning" })];
+const onChat = () =>
+  screen.getByRole("button", { name: "Chat" }).getAttribute("aria-current") === "page";
+
+test("AC12: a stored Terminals view opens Chat, the rail lists no Terminals entry, and the terminal tabs survive the reload", async () => {
+  const target = "22222222-2222-4222-8222-222222222222";
+  seed(chatAnd(target));
+  window.sessionStorage.setItem("viki.view", JSON.stringify({ view: "terminals" }));
   const { viki, socket } = fakeViki();
-  render(<App viki={viki} rest={fakeRest()} durable={fakeDurable()} />);
+  render(
+    <App
+      viki={viki}
+      rest={fakeRest({ sessions: chatSessions() })}
+      durable={fakeDurable()}
+      organization={organization()}
+      terminals={fakeTerminals({ ...READY, rows: [row({ terminal_id: target, ended: true })] })}
+      terminalStreams={terminalStreams}
+    />,
+  );
   act(() => socket.open());
   await settled();
+
+  expect(onChat()).toBe(true);
   expect(screen.queryByRole("button", { name: /Terminals/ })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Terminals" })).toBeNull();
+  expect(JSON.parse(window.sessionStorage.getItem("viki.view") ?? "null").view).toBe("chat");
+  expect(stored()?.terminals).toEqual({ t1: target });
 });
 
-test.each<[string, TerminalsSnapshot]>([
-  ["not ready", { ready: false, supported: true, windowsBuild: null, rows: [] }],
-  ["not supported", { ready: true, supported: false, windowsBuild: null, rows: [] }],
-])("with the client, a list that is %s shows no Terminals button", async (_case, snapshot) => {
-  const { viki, socket } = fakeViki();
-  render(
-    <App
-      viki={viki}
-      rest={fakeRest()}
-      durable={fakeDurable()}
-      terminals={fakeTerminals(snapshot)}
-      terminalStreams={terminalStreams}
-    />,
-  );
-  act(() => socket.open());
-  await settled();
-  expect(screen.queryByRole("button", { name: /Terminals/ })).toBeNull();
-});
-
-test("a ready, supported list shows the Terminals button with its waiting count", async () => {
-  const { viki, socket } = fakeViki();
-  render(
-    <App
-      viki={viki}
-      rest={fakeRest()}
-      durable={fakeDurable()}
-      terminals={fakeTerminals({
-        ready: true,
-        supported: true,
-        windowsBuild: null,
-        rows: [row({ activity: "waiting" }), row({ terminal_id: "ok", activity: "idle" })],
-      })}
-      terminalStreams={terminalStreams}
-    />,
-  );
-  act(() => socket.open());
-  await settled();
-  const button = screen.getByRole("button", { name: "Terminals, 1 need you" });
-  expect(button.querySelector(".rail-count")?.textContent).toBe("1");
-});
-
-test("clicking Terminals navigates to its view", async () => {
-  const { viki, socket } = fakeViki();
-  render(
-    <App
-      viki={viki}
-      rest={fakeRest()}
-      durable={fakeDurable()}
-      terminals={fakeTerminals({ ready: true, supported: true, windowsBuild: null, rows: [] })}
-      terminalStreams={terminalStreams}
-    />,
-  );
-  act(() => socket.open());
-  await settled();
-
-  fireEvent.click(screen.getByRole("button", { name: "Terminals" }));
-  await settled();
-
-  expect(screen.getByRole("heading", { name: "Terminals" })).toBeTruthy();
-});
-
-test("opening a terminal notice navigates to the view, selects that terminal and marks it read", async () => {
-  const { viki, socket } = fakeViki();
+test("a terminal notice opens Chat from another page, shows that terminal's tab and marks it read", async () => {
   const target = row({
     terminal_id: "22222222-2222-4222-8222-222222222222",
     title: "Claude Code",
@@ -163,67 +183,63 @@ test("opening a terminal notice navigates to the view, selects that terminal and
     ended: true,
     exit_code: 0,
   });
+  seed(chatAnd());
+  const { viki, socket } = fakeViki();
   render(
     <App
       viki={viki}
-      rest={fakeRest()}
+      rest={fakeRest({ sessions: chatSessions() })}
       durable={fakeDurable()}
-      terminals={fakeTerminals({
-        ready: true,
-        supported: true,
-        windowsBuild: null,
-        rows: [row(), target],
-      })}
+      organization={organization()}
+      profileApi={profileApi()}
+      terminals={fakeTerminals({ ...READY, rows: [row(), target] })}
       terminalStreams={terminalStreams}
     />,
   );
   act(() => socket.open());
   await settled();
+  fireEvent.click(screen.getByRole("button", { name: /^Agents/ }));
+  await settled();
+  expect(onChat()).toBe(false);
 
   if (!notice.onOpen) throw new Error("App did not pass onOpen to useTerminalNotices");
   act(() => notice.onOpen?.(target.terminal_id));
   await settled();
 
-  expect(screen.getByRole("heading", { name: "Terminals" })).toBeTruthy();
+  expect(onChat()).toBe(true);
+  expect(stored()?.terminals).toEqual({ t1: target.terminal_id });
+  const layout = stored();
+  expect(layout && focusedGroup(layout).active).toBe("t1");
   const tab = screen.getAllByRole("tab").find((el) => el.textContent?.includes("Claude Code"));
-  if (!tab) throw new Error("no tab rendered for the notice's terminal");
-  expect(tab.getAttribute("aria-selected")).toBe("true");
+  expect(tab?.getAttribute("aria-selected")).toBe("true");
   expect(seenCalls).toContain(target.terminal_id);
 });
 
-test("a reload restores the Terminals view", async () => {
-  const { viki: firstViki, socket: firstSocket } = fakeViki();
-  const { unmount } = render(
-    <App
-      viki={firstViki}
-      rest={fakeRest()}
-      durable={fakeDurable()}
-      terminals={fakeTerminals({ ready: true, supported: true, windowsBuild: null, rows: [] })}
-      terminalStreams={terminalStreams}
-    />,
-  );
-  act(() => firstSocket.open());
-  await settled();
-  fireEvent.click(screen.getByRole("button", { name: "Terminals" }));
-  await settled();
-  unmount();
-
-  // A fresh mount, as a reload starts: its own viki and terminals client, the same
-  // sessionStorage (cleared only by this file's afterEach, not by the unmount above).
-  const { viki: secondViki, socket: secondSocket } = fakeViki();
+test("in a window without tabs a terminal notice opens Chat and does nothing more", async () => {
+  const target = row({ terminal_id: "22222222-2222-4222-8222-222222222222", ended: true });
+  const { viki, socket } = fakeViki();
   render(
     <App
-      viki={secondViki}
-      rest={fakeRest()}
+      viki={viki}
+      rest={fakeRest({ sessions: chatSessions() })}
       durable={fakeDurable()}
-      terminals={fakeTerminals({ ready: true, supported: true, windowsBuild: null, rows: [] })}
+      profileApi={profileApi()}
+      terminals={fakeTerminals({ ...READY, rows: [target] })}
       terminalStreams={terminalStreams}
     />,
   );
-  act(() => secondSocket.open());
+  act(() => socket.open());
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: /^Agents/ }));
+  await settled();
+  expect(onChat()).toBe(false);
+
+  act(() => notice.onOpen?.(target.terminal_id));
   await settled();
 
-  expect(screen.getByRole("heading", { name: "Terminals" })).toBeTruthy();
+  expect(onChat()).toBe(true);
+  expect(stored()?.terminals ?? {}).toEqual({});
+  expect(screen.queryByRole("heading", { name: "Terminals" })).toBeNull();
 });
 
 const ALPHA = "33333333-3333-4333-8333-333333333333";
@@ -254,10 +270,11 @@ function liveTerminals(rows: readonly TerminalRow[]) {
   return { terminals, publish };
 }
 
-/** App on the Terminals view with Alpha and Beta, each shown once so each has a screen (Alpha
- * parked, Beta on screen): the real TerminalScreens (xterm runs in jsdom, unpainted) and the real
- * streams, whose messages land in the fake socket's `sent`. */
+/** App with the chat and the tabs of Alpha (t1) and Beta (t2), each shown once so each has a
+ * screen (Alpha parked, Beta on screen): the real TerminalScreens (xterm runs in jsdom,
+ * unpainted) and the real streams, whose messages land in the fake socket's `sent`. */
 async function showAlphaAndBeta() {
+  seed(chatAnd(ALPHA, BETA));
   const { viki, socket } = fakeViki();
   const live = liveTerminals([
     row({ terminal_id: ALPHA, title: "Alpha" }),
@@ -266,18 +283,17 @@ async function showAlphaAndBeta() {
   render(
     <App
       viki={viki}
-      rest={fakeRest()}
+      rest={fakeRest({ sessions: chatSessions() })}
       durable={fakeDurable()}
+      organization={organization()}
       terminals={live.terminals}
       terminalStreams={createTerminalStreams(viki.client)}
     />,
   );
   act(() => socket.open());
   await settled();
-  fireEvent.click(screen.getByRole("button", { name: "Terminals" }));
-  await settled();
-  for (const title of ["Alpha", "Beta"]) {
-    fireEvent.click(screen.getByRole("tab", { name: new RegExp(title) }));
+  for (const tab of ["t1", "t2"]) {
+    fireEvent.click(document.getElementById(`session-tab-${tab}`) as Element);
     await settled();
   }
   const sent = (type: string) =>
@@ -287,16 +303,22 @@ async function showAlphaAndBeta() {
   return { publish: live.publish, detached: () => sent("terminal.detach") };
 }
 
-test("closing a terminal's tab disposes its screen, so terminal.detach goes out", async () => {
+test("ending a terminal disposes its screen, so terminal.detach goes out; closing its tab alone does not", async () => {
   const { detached } = await showAlphaAndBeta();
-  fireEvent.click(screen.getByRole("button", { name: "Close Beta" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close: Beta" }));
   await settled();
-  expect(detached()).toEqual([BETA]);
+  expect(detached()).toEqual([]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Tab actions: Alpha" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "End terminal" }));
+  await settled();
+  expect(detached()).toEqual([ALPHA]);
 });
 
-test("a terminal another window closed is disposed here too", async () => {
+test("a terminal another window closed is disposed here too, and its tab goes", async () => {
   const { publish, detached } = await showAlphaAndBeta();
   act(() => publish([row({ terminal_id: BETA, title: "Beta" })]));
   await settled();
   expect(detached()).toEqual([ALPHA]);
+  expect(stored()?.terminals).toEqual({ t2: BETA });
 });

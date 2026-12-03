@@ -33,10 +33,10 @@ import type { AppSnapshot } from "./store";
 import { latestNote } from "./threadPosts";
 import { type Card, presence, type SessionView, type ToolRowView, type Turn } from "./view";
 
-export type LiveNowKind = "chat" | "bot" | "routine"; // the terminals slice adds "terminal"
+export type LiveNowKind = "chat" | "bot" | "routine" | "terminal";
 export type LiveNowState = "needs" | "working" | "failed" | "done" | "ready";
 
-/** What the row component draws; App builds one per session (and, later, per terminal). */
+/** What the row component draws; App builds one per session and one per open terminal. */
 export interface LiveNowRow {
   /** `${source}:${id}`, unique across kinds. */
   key: string;
@@ -175,17 +175,24 @@ function identityOf(id: string, lookups: LiveNowLookups): Pick<LiveNowSession, "
 /** The state a candidate shows, or null when it stays out. A pinned session that would stay out
  * shows as Ready, so the row the user is looking at does not vanish under them. */
 function stateOf(view: SessionView, lookups: LiveNowLookups, pinned: boolean): LiveNowState | null {
-  const id = view.sessionId;
-  const unseen =
-    id !== lookups.onScreen &&
-    (lookups.unreadOf(id) || finishedSinceShown(view, lookups.lastShownOf(id)));
-  const state = derivedState(view, unseen);
-  return state ?? (pinned ? "ready" : null);
+  return chatState(view, lookups) ?? (pinned ? "ready" : null);
 }
 
-/** `unseen`: the chat is not on screen, and its last turn finished since it was last shown or the
- * chat is marked unread. */
-function derivedState(view: SessionView, unseen: boolean): LiveNowState | null {
+/** What one chat has to say, the one rule Live now, the Bot chat rows and the tabs share: needs,
+ * working, failed, done, or null for a chat with nothing to say (never "ready", which only the pin
+ * gives). Unseen means the chat is not on screen, and its last turn finished since it was last
+ * shown or it is marked unread. */
+export function chatState(
+  view: SessionView,
+  seen: Pick<LiveNowLookups, "onScreen" | "unreadOf" | "lastShownOf">,
+): Exclude<LiveNowState, "ready"> | null {
+  const id = view.sessionId;
+  const unseen =
+    id !== seen.onScreen && (seen.unreadOf(id) || finishedSinceShown(view, seen.lastShownOf(id)));
+  return derivedState(view, unseen);
+}
+
+function derivedState(view: SessionView, unseen: boolean): Exclude<LiveNowState, "ready"> | null {
   if (view.cards.length > 0) return "needs";
   const last = view.turns.at(-1);
   if (last?.status === "running" || (view.background ?? 0) > 0) return "working";

@@ -6,14 +6,16 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { type SettingsView, ShellApiError } from "../clients/app/shellApi";
-import { serializeLayout } from "./paneFormat";
+import { parseLayout, serializeLayout } from "./paneFormat";
 import {
   closeTab,
   focusGroup,
   moveTab,
   openTab,
+  openTerminal,
   type PaneLayout,
   pinTab,
+  rebindTerminal,
   resize,
   singlePane,
 } from "./panes";
@@ -732,4 +734,153 @@ test("a window whose setting has moved to another window's newer shape still sav
   const finalLayout = result.current.layout;
   await advance(1000);
   expect(calls).toEqual([serializeLayout(finalLayout)]);
+});
+
+// -- terminal tabs live in sessionStorage only, never in the setting ---------------------------
+
+const TERM_1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const TERM_2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const opened = (l: PaneLayout) => openTerminal(l, TERM_1) ?? l;
+
+const TERMINAL_STEPS: ReadonlyArray<[string, ReadonlyArray<(l: PaneLayout) => PaneLayout>]> = [
+  ["opening a terminal tab", [opened]],
+  ["making it active", [opened, (l) => openTab(l, TAB_1), opened]],
+  [
+    "moving it within its pane",
+    [opened, (l) => moveTab(l, "t1", { group: "g1", zone: "center", before: TAB_1 })],
+  ],
+  ["moving it to another pane", [opened, (l) => moveTab(l, "t1", { group: "g2", zone: "center" })]],
+  ["rebinding it", [opened, (l) => rebindTerminal(l, "t1", TERM_2)]],
+  ["closing it", [opened, (l) => closeTab(l, "t1")]],
+];
+
+test.each(TERMINAL_STEPS)(
+  "%s schedules no setting save, but each step updates sessionStorage",
+  async (_label, steps) => {
+    const { save, calls } = fakeSave();
+    // TAB_1 alone in g1, TAB_2 alone in g2, focused g1.
+    const base = focusGroup(CHURN_S0, "g1");
+    const settingText = serializeLayout(base);
+    const { result } = renderHook(() =>
+      usePanes(baseOptions({ save, settings: settingsView({ [LAYOUT_SETTING]: settingText }) })),
+    );
+    expect(result.current.layout).toEqual(base);
+    await advance(1000);
+
+    for (const step of steps) {
+      const before = result.current.layout;
+      act(() => {
+        result.current.update(step);
+      });
+      expect(result.current.layout).not.toBe(before);
+      expect(window.sessionStorage.getItem(PANES_STORAGE_KEY)).toBe(
+        serializeLayout(result.current.layout),
+      );
+      expect(window.sessionStorage.getItem(PANES_PENDING_KEY)).toBeNull();
+    }
+    await advance(5000);
+    expect(calls).toHaveLength(0);
+  },
+);
+
+const terminalGroup = (id: string, tab: string) => ({ group: id, tabs: [tab], active: tab });
+
+/** No chat tab open: row [g1(t1) .2, g2(f1) .3, g3(t2) .5], focused g1. Stripped, one of the two
+ * terminal panes survives as the empty chat pane. */
+const TERMINALS_BESIDE_FILE = JSON.stringify({
+  v: 3,
+  focused: "g1",
+  pinned: [],
+  root: {
+    split: "s1",
+    dir: "row",
+    sizes: [0.2, 0.3, 0.5],
+    children: [
+      terminalGroup("g1", "t1"),
+      { group: "g2", tabs: ["f1"], active: "f1" },
+      terminalGroup("g3", "t2"),
+    ],
+  },
+  files: { f1: ["w1", "a.md"] },
+  terminals: { t1: TERM_1, t2: TERM_2 },
+});
+
+/** Only terminal panes: row [g1(t1) .5, g2(t2) .5], focused g1. Stripped, nothing is left. */
+const TERMINALS_ONLY = JSON.stringify({
+  v: 3,
+  focused: "g1",
+  pinned: [],
+  root: {
+    split: "s1",
+    dir: "row",
+    sizes: [0.5, 0.5],
+    children: [terminalGroup("g1", "t1"), terminalGroup("g2", "t2")],
+  },
+  files: {},
+  terminals: { t1: TERM_1, t2: TERM_2 },
+});
+
+const FOCUS_STEPS: ReadonlyArray<[string, string, (l: PaneLayout) => PaneLayout]> = [
+  [
+    "focus moving between terminal panes beside a file pane",
+    TERMINALS_BESIDE_FILE,
+    (l) => focusGroup(l, "g3"),
+  ],
+  [
+    "opening an already open terminal beside a file pane",
+    TERMINALS_BESIDE_FILE,
+    (l) => openTerminal(l, TERM_2) ?? l,
+  ],
+  ["focus moving between terminal-only panes", TERMINALS_ONLY, (l) => focusGroup(l, "g2")],
+];
+
+test.each(FOCUS_STEPS)(
+  "%s schedules no setting save and leaves the setting's text alone",
+  async (_label, stored, step) => {
+    window.sessionStorage.setItem(PANES_STORAGE_KEY, stored);
+    const settingText = serializeLayout(parseLayout(stored) as PaneLayout, { terminals: false });
+    const { save, calls } = fakeSave();
+    const { result } = renderHook(() =>
+      usePanes(baseOptions({ save, settings: settingsView({ [LAYOUT_SETTING]: settingText }) })),
+    );
+    expect(result.current.restored).toBe(1);
+    const before = result.current.layout;
+    act(() => {
+      result.current.update(step);
+    });
+    expect(result.current.layout).not.toBe(before);
+    expect(window.sessionStorage.getItem(PANES_PENDING_KEY)).toBeNull();
+    await advance(5000);
+    expect(calls).toHaveLength(0);
+    // What a save would write now is still the setting's text, byte for byte.
+    expect(serializeLayout(result.current.layout, { terminals: false })).toBe(settingText);
+  },
+);
+
+test("with a terminal open, sessionStorage holds v3 and a structural save writes no terminal tab", async () => {
+  const { save, calls } = fakeSave();
+  const { result } = renderHook(() => usePanes(baseOptions({ save })));
+  act(() => {
+    result.current.update((l) => openTerminal(openTab(l, TAB_1), TERM_1) ?? l);
+  });
+  const stored = window.sessionStorage.getItem(PANES_STORAGE_KEY) as string;
+  expect(JSON.parse(stored).v).toBe(3);
+  expect(JSON.parse(stored).terminals).toEqual({ t1: TERM_1 });
+
+  await advance(1000);
+  expect(calls).toEqual([serializeLayout(result.current.layout, { terminals: false })]);
+  expect(calls[0]).not.toMatch(/"t1"|terminals/);
+  expect(JSON.parse(calls[0] as string).v).toBe(1);
+});
+
+test("a v3 layout in sessionStorage is restored with its terminal tabs, and not saved when its stripped shape matches the setting", async () => {
+  const seeded = openTerminal(openTab(singlePane(), TAB_1), TERM_1) as PaneLayout;
+  window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(seeded));
+  const sv = settingsView({ [LAYOUT_SETTING]: serializeLayout(openTab(singlePane(), TAB_1)) });
+  const { save, calls } = fakeSave();
+  const { result } = renderHook(() => usePanes(baseOptions({ settings: sv, save })));
+  expect(result.current.layout).toEqual(seeded);
+  expect(result.current.restored).toBe(1);
+  await advance(5000);
+  expect(calls).toHaveLength(0);
 });

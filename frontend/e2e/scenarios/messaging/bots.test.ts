@@ -322,16 +322,32 @@ test("reopens the same unstarted prepared conversation after page reload", async
     expect(avatarBox.y).toBeGreaterThanOrEqual(faceBox.y);
     expect(avatarBox.x + avatarBox.width).toBeLessThanOrEqual(faceBox.x + faceBox.width + 1);
     expect(avatarBox.y + avatarBox.height).toBeLessThanOrEqual(faceBox.y + faceBox.height + 1);
-    const preparedTile = page.locator(".rail-team").getByRole("button", {
-      name: "Prepared Bot",
-      exact: true,
-    });
-    await preparedTile.waitFor();
-    expect(await preparedTile.getAttribute("aria-current")).toBe("true");
+    // The vault holds earlier tests' Bots, so every locator names this Bot or sits inside its item.
+    const railBots = page.locator("section.rail-bots");
+    const preparedRow = railBots.getByRole("button", { name: "Open Prepared Bot", exact: true });
+    await preparedRow.waitFor();
     expect(
-      await page
-        .locator('[data-region="right-rail"]')
-        .getByText("Prepared Bot", { exact: true })
+      await preparedRow.locator(".bot-face").evaluate((n) => n.getBoundingClientRect().width),
+    ).toBe(24);
+    // The Bot whose chat is in front is unfolded, and its main chat is the row in front.
+    await expect
+      .poll(() =>
+        railBots
+          .getByRole("button", { name: "Prepared Bot chats", exact: true })
+          .getAttribute("aria-expanded"),
+      )
+      .toBe("true");
+    // `has` is read from the item down, so it names the row from the page, not from the section.
+    const preparedItem = railBots.locator("li").filter({
+      has: page.getByRole("button", { name: "Open Prepared Bot", exact: true }),
+    });
+    expect(
+      await preparedItem.getByRole("button", { name: /^Main chat/ }).getAttribute("aria-current"),
+    ).toBe("true");
+    expect(
+      await railBots
+        .locator(".rail-bot-name")
+        .filter({ hasText: /^Prepared Bot$/ })
         .count(),
     ).toBe(1);
     expect(await page.evaluate(() => sessionStorage.getItem("viki.selected"))).toBe(sessionId);

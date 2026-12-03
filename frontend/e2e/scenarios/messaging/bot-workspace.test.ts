@@ -2,6 +2,7 @@ import type { Browser } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge } from "../../harness";
 import { type Server, startServer } from "../../server";
+import { navigateSidebar } from "../../sidebar-navigation";
 
 /** A Bot-thread message row as a thread save sends it. */
 type SavedRow = { member_key: string | null; session_id: string };
@@ -17,20 +18,13 @@ afterAll(async () => {
   await server?.stop();
 });
 
-test("Bots search keeps its size beside Chief, faces fill the rail, and Kanban has status lanes", async () => {
+test("Bots search keeps its size beside Chief, and Kanban has status lanes", async () => {
   if (!browser) throw new Error("Browser did not launch");
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   try {
     await page.goto(appUrl());
     const rail = page.getByRole("navigation", { name: "Navigation and sessions" });
-    await page.locator(".rail-team-member .bot-face").first().waitFor();
-    expect(
-      await page
-        .locator(".rail-team-member .bot-face")
-        .first()
-        .evaluate((node) => node.getBoundingClientRect().width),
-    ).toBe(56);
-    await rail.getByRole("button", { name: "Bots", exact: true }).click();
+    await navigateSidebar(page, "Bots");
     const search = page.getByRole("searchbox", { name: "Find a Bot" });
     await page.getByText("Not started", { exact: true }).first().waitFor();
     const before = await search.boundingBox();
@@ -128,7 +122,7 @@ test("a standalone thread starts a core Bot without settings and shows the real 
     await page
       .getByRole("textbox", { name: "Message the thread", exact: true })
       .fill("Keep this unsent message.");
-    await rail.getByRole("button", { name: "Bots", exact: true }).click();
+    await navigateSidebar(page, "Bots");
     await rail.getByRole("button", { name: "Bot threads", exact: true }).click();
     expect(
       await page.getByRole("textbox", { name: "Message the thread", exact: true }).inputValue(),

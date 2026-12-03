@@ -55,6 +55,13 @@ test("the full line is the title attribute and the open button's description", (
   expect(described?.querySelector("b")).toBeNull();
 });
 
+test("the selected row's accent bar is drawn beside the content and takes no clicks", () => {
+  const bar = ruleIn(css, '.live-now-row[data-selected="true"]::before');
+  expect(bar).toMatch(/position:\s*absolute/);
+  // It lies over the row's button, so without this a click on it would open nothing.
+  expect(bar).toMatch(/pointer-events:\s*none/);
+});
+
 test("the caption and the line are set apart by a dot whose spacing a flex row cannot swallow", () => {
   const { container, rerender } = render(<LiveNow rows={[row()]} nowMs={NOW} />);
   const dot = container.querySelector(".live-now-sep") as HTMLElement;
@@ -92,6 +99,24 @@ test("glyph and kind mark follow state and kind", () => {
   expect(icons("b")).toEqual(["statusBlocked", "routines"]);
   expect(icons("c")).toEqual(["check"]);
   expect(icons("d")).toEqual(["statusTodo"]);
+});
+
+test("a terminal's row carries the rail's terminal mark, names its kind and ends the terminal", () => {
+  const onClose = vi.fn();
+  const { container } = render(
+    <LiveNow
+      rows={[row({ key: "terminal:t", kind: "terminal", state: "needs", onClose })]}
+      nowMs={NOW}
+    />,
+  );
+  const icons = [...container.querySelectorAll('[data-live-key="terminal:t"] [data-icon]')].map(
+    (n) => n.getAttribute("data-icon"),
+  );
+  expect(icons).toEqual(["question", "terminal"]);
+  expect(container.querySelector(".live-now-kind .sr-only")?.textContent).toBe("Terminal");
+  openMenu();
+  fireEvent.click(screen.getByRole("menuitem", { name: "End terminal" }));
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 test("the header counts rows that need the user, and only then", () => {

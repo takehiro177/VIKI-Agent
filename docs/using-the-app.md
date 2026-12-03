@@ -462,8 +462,9 @@ your own Claude Code's MCP configuration and authentication.
   `.mcp.json`.
 - **New chats:** a running chat keeps the servers it started with. After you add or change
   `.mcp.json`, start a new chat.
-- **Profile servers:** servers named `viki_…` are added in **Bots → Bot settings → MCP servers**
-  and run for that Bot's sessions in any vault. The dialog marks them **Added in Bot settings**.
+- **Profile servers:** servers named `viki_…` are added in **Bot settings → MCP servers** on the
+  Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar) and run for that
+  Bot's sessions in any vault. The dialog marks them **Added in Bot settings**.
 - **VS Code's `.vscode/mcp.json`:** uses a different format, and is not Claude Code's project
   configuration.
 
@@ -494,7 +495,7 @@ options and server requirements.
 
 #### MCP servers for one agent profile
 
-A Bot's own servers are added and removed in **Bots → Bot settings → MCP servers**. See
+A Bot's own servers are added and removed in **Bot settings → MCP servers** on the Bots page. See
 [MCP servers for a Bot](bots.md#mcp-servers-for-a-bot).
 
 ### Ask a chat to change settings
@@ -536,16 +537,28 @@ The left rail lists sessions; opening an old session resumes its conversation. A
 as **Chat**, **Kanban** and **Vault**. Hover an icon to read its name; a number on an icon counts
 what needs you there.
 
+Below the icons, and below **Live now** while it shows, comes a **Bots** section: one row for each
+Bot of the active vault, each unfolding to that Bot's chats (see [Bots](#bots) and
+[Bots in the left sidebar](bots.md#bots-in-the-left-sidebar)). The dated list under it sits under
+a **Chats** heading; select the heading to fold the list. Bots are not in the row of icons; the
+Bots page opens from **Manage Bots** under the section's **Add or manage Bots** button.
+
 ### Tabs and panes
 
 With chats open in tabs, the tabs sit in the conversation header, and the selected tab is the
 chat's title.
+
+A chat's tab shows a state mark after its title while the chat needs you, is working, has failed,
+or finished since you last opened it: the same mark as in [Live now](#live-now). The tab of a
+Bot's chat or task thread shows that Bot's icon before the title; a routine run's tab does not.
 
 Show up to four chats side by side:
 
 - **Split:** drag a tab or session onto a pane's edge to split it.
 - **Move:** drag a tab or session onto the middle of a pane to move it there.
 - **Tab menu:** the tab menu's (⋯) actions do the same.
+
+A [terminal tab](#terminal-tabs) splits and moves the same way a chat tab does.
 
 A chat tab's menu (⋯) also offers **New window**, which opens that chat in its own window. If the
 new window cannot open, a message above the chat explains why; dismiss it or retry.
@@ -578,6 +591,7 @@ On restart:
 - **Closing a tab:** removes it from the strip and leaves the chat itself alone.
 - **Closing the chat itself:** also closes its tab in this window. That includes **Close session**
   in its row menu, or any other **Close** for that chat.
+- **Closing a terminal tab:** leaves the terminal running. **End terminal** stops it.
 - **A tab whose chat this window no longer holds:** stays in its pane and opens the chat again on
   click.
 
@@ -1288,23 +1302,31 @@ You can add or remove excerpts while a refresh is running; the refresh keeps you
 
 ## Terminals
 
-Select **Terminals** in the left rail to run your shell, or a coding agent, inside VIKI Agent's
-own window. It is separate from the terminal button in the Code workbench, which opens your
-system's own terminal in a window of its own, outside VIKI Agent.
+A terminal runs your shell, or a coding agent, inside VIKI Agent's own window, as a tab beside
+your chat tabs. Open one from the terminal button beside **New session**, or press
+`Alt`+`Shift`+`N`.
+It is separate from the terminal button in the Code workbench, which opens your system's own
+terminal in a window of its own, outside VIKI Agent.
 
 ### Start a terminal
 
-Select **New terminal**, then choose:
+The terminal button opens a menu. Choose a program in it and the terminal starts at once.
+`Alt`+`Shift`+`N` opens the same menu on the program you used last, so `Enter` repeats it. The
+menu offers:
 
-- **Folder:** a trusted code folder you added in **Settings → Workspaces and Vault**. With none
-  added, add one there first.
-- **Run in:** that folder itself, or one of its ready worktrees.
-- **Program:** **Shell** for your own shell alone, or one of the coding agents from VIKI Agent's
-  fixed list of 19 that it found installed on this computer. **More agents** lists the rest of
-  that list, each with a link to get it; install it, then start it here.
+- **Shell:** your own shell alone.
+- **Agents:** each coding agent from VIKI Agent's fixed list of 19 that it found installed on this
+  computer. **More agents** lists the rest of that list, each with a link to get it; install it,
+  then start it here.
+- **Run in:** last in the menu, as "Run in: folder · branch". It is the selected chat's code
+  folder, or its worktree when that is ready. Without a chat, it is the last place you used in
+  this window, else the first trusted folder by name. Select it to choose another trusted folder
+  or one of its ready worktrees. With no trusted code folder, the menu says so and offers **Open
+  Workspaces and Vault**, where you add one in **Settings → Workspaces and Vault**.
 
-Select **Start**. A terminal keeps running while VIKI Agent is open, up to 16 at once; close one
-to start another. Reloading the window keeps your terminals; quitting VIKI Agent ends them.
+A terminal keeps running while VIKI Agent is open, up to 16 at once, ended ones included. At the
+limit, the app asks you to end or close one first. Reloading the window keeps the tabs of the
+terminals that still run; quitting VIKI Agent ends them.
 
 On Windows, an agent runs in Windows PowerShell, which stays open once the agent ends. On macOS
 and Linux, an agent starts through `/bin/sh` with VIKI Agent's own environment, and your login
@@ -1318,26 +1340,49 @@ nothing. Its environment also leaves out VIKI Agent's own session variables and 
 workbench. An agent that expects its API key from one of those, such as `ANTHROPIC_API_KEY`,
 will not find it there.
 
-### The terminal list
+### Terminal tabs
 
-Each open terminal is a tab, with a status dot, its title and a close button.
+A terminal tab shows the terminal icon, its title and, after the title, a state mark: the same
+marks the rows in **Live now** use. It has no pin, and it splits, moves and reorders like a chat
+tab. Its pane has no message box. The right panel and the status bar keep following the last chat
+you chose.
 
-- **Working:** the program is doing something.
-- **Needs input:** the program is waiting on you.
-- **Finished:** the program looks done.
-- **Ended:** the shell itself has ended. Starting an agent leaves the shell open once that agent
-  ends, so a tab can read **Finished** long before it reads **Ended**.
+- **Working:** the program is doing something. The mark is a breathing dot.
+- **Needs input:** the program is waiting on you. The mark is a question mark.
+- **Ready:** the program looks done. The tab has no mark, and its row in **Live now** reads
+  **Ready**.
+- **Ended:** the shell itself has ended: a check mark, or the failed mark when it ended with an
+  error. Starting an agent leaves the shell open once that agent ends, so a tab can read **Ready**
+  long before it reads **Ended**.
 
-The dot comes from the terminal's own output: a status some coding agents report, Claude Code's
+The state comes from the terminal's own output: a status some coding agents report, Claude Code's
 and Gemini CLI's own title, or, lacking either, a guess from output arriving shortly after you
 type. See [Known issues](known-issues.md#terminals) for where that guess can mislead.
 
-A tab shows **New activity** when, off screen, its program needs input, finishes, fails or ends;
-with desktop notices on, it also sends a notice then. Closing a tab
-ends that terminal; an ended one offers **Start again**, with the same folder, worktree and
-program, or **Close**.
+Each open terminal also has a row in **Live now** with its state. A terminal waiting for input and
+a terminal that ended with an error both count in its header, as the rows that need you or failed.
+
+When, off screen, a tab's program needs input, finishes, fails or ends, a screen reader hears
+**New activity** with the tab's state, and a tab that settled as **Ready** meanwhile shows the check
+mark until you open it. With desktop notices on, the app also sends a notice then.
+
+- **Close the tab:** the × or `Alt`+`W` closes the tab and keeps the terminal running.
+- **End terminal:** in the tab's menu, or the menu of its **Live now** row, stops the terminal.
+- **A terminal that ended by itself:** its pane reads "{title} ended (exit code N)." with
+  **Start again**, which restarts it in the same tab with the same folder, worktree and program,
+  and **Close {title}**, for example **Close PowerShell**.
+- **Search:** `Ctrl`+`K` lists open terminals in a list of their own above the sessions when you
+  type part of a title, program or folder.
 
 A link in a terminal's output opens, on click, for an http or https address.
+
+While a terminal has the keyboard, these keys still reach VIKI Agent: `Ctrl` or `Cmd`+`K`,
+`Alt`+`N`, `Ctrl` or `Cmd`+`Shift`+`O`, `Alt`+`Shift`+`N`, `Ctrl` or `Cmd`+`1` to `4`,
+`Alt`+`1` to `9`, `Alt`+`W`, `Ctrl` or `Cmd`+`,` and `Alt`+`V`, `Alt`+`T`. Everything else goes
+to the terminal, `Esc`, `Ctrl`+`C` and `Ctrl`+`\` included.
+
+**Open in terminal** on a chat's menu starts a **Shell** tab in that chat's folder. A chat whose
+worktree is not ready starts in the chat's own folder.
 
 Press `Shift`+`Enter` in a terminal for a line break without sending it: it sends Alt+Enter, the
 chord many coding agents read as a soft newline rather than Enter's submit. `Ctrl`+`J` works the
@@ -1348,14 +1393,16 @@ one.
 
 ## Bots
 
-**Bots** lists your team first: Chief, Ops, Research, Writer, Engineer, Desk and Checker.
+The Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar) lists your team
+first: Chief, Ops, Research, Writer, Engineer, Desk and Checker. The sidebar's **Bots** section
+lists each Bot with its chats; selecting a Bot's row there opens its main chat as a tab.
 
 - **A Start with VIKI vault:** already has the seven Bots.
 - **Another persistent vault:** **Open conversation** on a seat makes its profile and Bot if
   missing, and opens its chat without sending anything. **Add missing Bots** under **Core team**
   makes every missing seat's profile and Bot in one step and sends nothing.
-- **Any other profile:** create it in **Bots → Bot settings**, then choose **Team → New Bot**. This
-  gives it a dedicated conversation and access to its routines.
+- **Any other profile:** create it in **Bot settings** on the Bots page, then choose **Team → New
+  Bot**. This gives it a dedicated conversation and access to its routines.
 
 **Open conversation** returns to that Bot's chat; routine runs have separate chats.
 
@@ -1364,12 +1411,10 @@ Bot's name, its seat's role, **Main Bot chat** or **Task thread** with the revis
 prepared with, and **Chats & routines**, which returns to that Bot. The right panel shows
 **Needs you** first, then **Bot activity**: **Refresh activity**, **This Bot's routines** with
 **Run now**, and the latest run with **Open latest run chat**; **Show all** opens the Bot, and
-**Context & loadout** stays in the panel's footer. The **Bots** strip rings the Bot whose chat or
-task thread is open, and **All Bots** opens the roster on **Team**.
+**Context & loadout** stays in the panel's footer.
 
-Each row says what its Bot is doing. The right panel's **Bots** section lists them too, and shows
-the same status when you point at one. See [Bots](bots.md) for profile revisions, context limits,
-routine controls and removal.
+Each row says what its Bot is doing, and shows the same status when you point at one. See
+[Bots](bots.md) for profile revisions, context limits, routine controls and removal.
 
 ### Regular chat or Chief
 
@@ -1394,7 +1439,7 @@ See [Shared Bot threads](bots.md#shared-bot-threads) for its limits.
 
 ### Code copies for a Bot
 
-In **Bots → Bot settings**, **Code folder** gives a Bot one trusted code folder; the default is
+In **Bot settings** on the Bots page, **Code folder** gives a Bot one trusted code folder; the default is
 **None**. Its main chat and each task thread then work in their own copy of that folder, made
 when you send the chat's first message, and a Bot thread's Bots share one copy. Routine runs get
 none.

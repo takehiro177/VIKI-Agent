@@ -187,18 +187,82 @@ test("only the available Routines destination exposes its positive attention cou
   expect(screen.queryByRole("button", { name: /Routines/ })).toBeNull();
 });
 
-test("the Terminals destination renders its icon label and its own positive attention count", () => {
-  const { rerender } = render(
-    <LeftRail onNavigate={vi.fn()} destinations={["chat", "terminals"]} terminalsAttention={3} />,
+test("the live slot sits between Search and the session list and does not scroll with it", () => {
+  const { container } = render(
+    <LeftRail live={<div data-testid="live">live</div>}>
+      <div>list</div>
+    </LeftRail>,
   );
-  const terminals = screen.getByRole("button", { name: "Terminals, 3 need you" });
-  expect(terminals.querySelector('[aria-hidden="true"].rail-count')?.textContent).toBe("3");
-  rerender(
-    <LeftRail onNavigate={vi.fn()} destinations={["chat", "terminals"]} terminalsAttention={0} />,
+  const live = container.querySelector(".rail-live") as HTMLElement;
+  expect(live.querySelector('[data-testid="live"]')).not.toBeNull();
+  // The two lists share one box, right under Search.
+  const lists = live.parentElement as HTMLElement;
+  expect(lists.classList.contains("rail-lists")).toBe(true);
+  expect(lists.previousElementSibling?.classList.contains("rail-search")).toBe(true);
+  expect(live.nextElementSibling?.classList.contains("rail-sessions")).toBe(true);
+  expect(ruleIn(css, ".rail-live")).toMatch(/overflow-y:\s*auto/);
+});
+
+test("Live now takes at most half of what the two lists share, so the dated list keeps rows (jsdom applies no CSS)", () => {
+  // The share is of the box the two lists have, never of the whole rail: the navigation and
+  // the footer take most of a short rail, and a share of all of it left the list its heading.
+  expect(ruleIn(css, ".rail-lists")).toMatch(/flex:\s*1;/);
+  expect(ruleIn(css, ".rail-lists")).toMatch(/flex-direction:\s*column/);
+  expect(ruleIn(css, ".rail-lists")).toMatch(/min-height:\s*80px/);
+  expect(ruleIn(css, ".rail-live")).toMatch(/max-height:\s*50%/);
+  // It gives way before the rail itself overflows.
+  expect(ruleIn(css, ".rail-live")).toMatch(/flex:\s*0 1 auto/);
+  expect(ruleIn(css, ".rail-lists > .rail-sessions")).toMatch(/min-height:\s*0/);
+});
+
+test("without a live slot the session list sits in the rail as before", () => {
+  const { container } = render(
+    <LeftRail>
+      <div>list</div>
+    </LeftRail>,
   );
-  expect(screen.getByRole("button", { name: "Terminals" }).querySelector(".rail-count")).toBeNull();
-  rerender(<LeftRail onNavigate={vi.fn()} destinations={["chat"]} terminalsAttention={3} />);
-  expect(screen.queryByRole("button", { name: /Terminals/ })).toBeNull();
+  expect(container.querySelector(".rail-lists")).toBeNull();
+  const sessions = container.querySelector(".rail-sessions") as HTMLElement;
+  expect(sessions.previousElementSibling?.classList.contains("rail-search")).toBe(true);
+});
+
+test("no live slot leaves no empty box", () => {
+  const { container } = render(<LeftRail />);
+  expect(container.querySelector(".rail-live")).toBeNull();
+});
+
+test("the New menu sits right after New session in one row, and the button keeps its name", () => {
+  const { container } = render(
+    <LeftRail
+      onNewConversation={vi.fn()}
+      onNavigate={vi.fn()}
+      newMenu={<button type="button">menu</button>}
+    />,
+  );
+  const split = container.querySelector(".rail-navigation > .rail-new-split") as HTMLElement;
+  expect(split).not.toBeNull();
+  const [first, second] = [...split.children];
+  expect(first?.classList.contains("rail-new")).toBe(true);
+  expect(second?.textContent).toBe("menu");
+  expect(screen.getAllByRole("button")[0]?.textContent).toBe("New session");
+  expect(screen.getByRole("button", { name: "New session" })).toBe(first);
+  // The row is all the navigation box holds: the destinations are the icon row after Search.
+  expect(split.nextElementSibling).toBeNull();
+  const search = container.querySelector(".rail-navigation")?.nextElementSibling;
+  expect(search?.classList.contains("rail-search")).toBe(true);
+  expect(search?.nextElementSibling?.classList.contains("rail-icons")).toBe(true);
+});
+
+test("without a New menu the New session button sits in the navigation as before", () => {
+  const { container } = render(<LeftRail onNewConversation={vi.fn()} onNavigate={vi.fn()} />);
+  expect(container.querySelector(".rail-new-split")).toBeNull();
+  expect(container.querySelector(".rail-navigation > .rail-new")).not.toBeNull();
+});
+
+test("New session takes the room its menu's trigger leaves (jsdom applies no CSS)", () => {
+  expect(ruleIn(css, ".rail-new-split")).toMatch(/display:\s*flex/);
+  expect(ruleIn(css, ".rail-new-split > .rail-new")).toMatch(/flex:\s*1/);
+  expect(ruleIn(css, ".rail-new-split > .rail-new")).toMatch(/min-width:\s*0/);
 });
 
 test("a destination is an icon: its name is the accessible name and the tooltip, and no label is drawn", () => {
@@ -276,46 +340,120 @@ test("the icon row is a wrapping grid of 24px buttons, eight to a row at the rai
   expect(icon).toMatch(/position:\s*relative/);
 });
 
-test("the live slot sits between Search and the session list and does not scroll with it", () => {
+test("the Bots slot is the first thing in the session list, above the Chats heading and the children", () => {
   const { container } = render(
-    <LeftRail live={<div data-testid="live">live</div>}>
-      <div>list</div>
+    <LeftRail
+      bots={<section data-testid="bots">bots</section>}
+      chatsFold={{ open: true, onToggle: vi.fn() }}
+    >
+      <div data-testid="list">list</div>
     </LeftRail>,
   );
-  const live = container.querySelector(".rail-live") as HTMLElement;
-  expect(live.querySelector('[data-testid="live"]')).not.toBeNull();
-  // The two lists share one box, right under Search.
-  const lists = live.parentElement as HTMLElement;
-  expect(lists.classList.contains("rail-lists")).toBe(true);
-  expect(lists.previousElementSibling?.classList.contains("rail-search")).toBe(true);
-  expect(live.nextElementSibling?.classList.contains("rail-sessions")).toBe(true);
-  expect(ruleIn(css, ".rail-live")).toMatch(/overflow-y:\s*auto/);
-});
-
-test("Live now takes at most half of what the two lists share, so the dated list keeps rows (jsdom applies no CSS)", () => {
-  // The share is of the box the two lists have, never of the whole rail: the navigation and
-  // the footer take most of a short rail, and a share of all of it left the list its heading.
-  expect(ruleIn(css, ".rail-lists")).toMatch(/flex:\s*1;/);
-  expect(ruleIn(css, ".rail-lists")).toMatch(/flex-direction:\s*column/);
-  expect(ruleIn(css, ".rail-lists")).toMatch(/min-height:\s*80px/);
-  expect(ruleIn(css, ".rail-live")).toMatch(/max-height:\s*50%/);
-  // It gives way before the rail itself overflows.
-  expect(ruleIn(css, ".rail-live")).toMatch(/flex:\s*0 1 auto/);
-  expect(ruleIn(css, ".rail-lists > .rail-sessions")).toMatch(/min-height:\s*0/);
-});
-
-test("without a live slot the session list sits in the rail as before", () => {
-  const { container } = render(
-    <LeftRail>
-      <div>list</div>
-    </LeftRail>,
-  );
-  expect(container.querySelector(".rail-lists")).toBeNull();
   const sessions = container.querySelector(".rail-sessions") as HTMLElement;
-  expect(sessions.previousElementSibling?.classList.contains("rail-search")).toBe(true);
+  expect(
+    [...sessions.children].map((child) => child.getAttribute("data-testid") ?? child.className),
+  ).toEqual(["bots", "rail-fold-head", "list"]);
+  // Beside Live now the slot stays inside the scrolling list, not in the pinned box above it.
+  const withLive = render(
+    <LeftRail live={<div>live</div>} bots={<section data-testid="bots2">bots</section>}>
+      <div>list</div>
+    </LeftRail>,
+  );
+  const live = withLive.container.querySelector(".rail-live") as HTMLElement;
+  expect(live.querySelector('[data-testid="bots2"]')).toBeNull();
+  expect(withLive.container.querySelector('.rail-sessions > [data-testid="bots2"]')).not.toBeNull();
 });
 
-test("no live slot leaves no empty box", () => {
-  const { container } = render(<LeftRail />);
-  expect(container.querySelector(".rail-live")).toBeNull();
+test("the Chats heading is drawn only with a Bots slot and a fold, as a labelled toggle that is not a day label", () => {
+  const onToggle = vi.fn();
+  const first = render(
+    <LeftRail chatsFold={{ open: true, onToggle }}>
+      <div>list</div>
+    </LeftRail>,
+  );
+  expect(first.container.querySelector(".rail-fold-head")).toBeNull();
+  first.unmount();
+  const second = render(
+    <LeftRail bots={<div>bots</div>}>
+      <div>list</div>
+    </LeftRail>,
+  );
+  expect(second.container.querySelector(".rail-fold-head")).toBeNull();
+  second.unmount();
+  const { container } = render(
+    <LeftRail bots={<div>bots</div>} chatsFold={{ open: true, onToggle }}>
+      <div>list</div>
+    </LeftRail>,
+  );
+  const button = screen.getByRole("button", { name: "Chats" });
+  expect(button.classList.contains("rail-fold")).toBe(true);
+  expect(button.getAttribute("type")).toBe("button");
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  expect(button.parentElement?.className).toBe("rail-fold-head");
+  // The frozen rail test counts `.lbl` inside the list as day labels only.
+  expect(container.querySelector(".rail-sessions .lbl")).toBeNull();
+});
+
+test("the Chats heading holds a 12 px chevron, then its text in a label span", () => {
+  render(
+    <LeftRail bots={<div>bots</div>} chatsFold={{ open: true, onToggle: vi.fn() }}>
+      <div>list</div>
+    </LeftRail>,
+  );
+  const button = screen.getByRole("button", { name: "Chats" });
+  expect([...button.children].map((child) => child.tagName.toLowerCase())).toEqual(["svg", "span"]);
+  expect(button.querySelector('svg[data-icon="chevron"]')?.getAttribute("width")).toBe("12");
+  const label = button.querySelector("span.rail-fold-label");
+  expect(label?.textContent).toBe("Chats");
+  expect(label?.classList.contains("lbl")).toBe(false);
+  expect(ruleIn(css, '.rail-fold[aria-expanded="true"] .ico')).toMatch(/rotate\(90deg\)/);
+  expect(ruleIn(css, ".rail-fold-label")).toMatch(/text-transform:\s*uppercase/);
+});
+
+test("the Chats fold hides the children, keeps the Bots slot, and reports each click", () => {
+  const onToggle = vi.fn();
+  const { rerender } = render(
+    <LeftRail bots={<div>bots</div>} chatsFold={{ open: false, onToggle }}>
+      <div>list</div>
+    </LeftRail>,
+  );
+  expect(screen.queryByText("list")).toBeNull();
+  expect(screen.getByText("bots")).toBeTruthy();
+  const button = screen.getByRole("button", { name: "Chats" });
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(button);
+  expect(onToggle).toHaveBeenCalledTimes(1);
+  rerender(
+    <LeftRail bots={<div>bots</div>} chatsFold={{ open: true, onToggle }}>
+      <div>list</div>
+    </LeftRail>,
+  );
+  expect(screen.getByText("list")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Chats" }).getAttribute("aria-expanded")).toBe("true");
+});
+
+test("without a Bots slot the session list is exactly today's: only the children", () => {
+  const { container } = render(
+    <LeftRail chatsFold={{ open: false, onToggle: vi.fn() }}>
+      <div data-testid="list">list</div>
+    </LeftRail>,
+  );
+  const sessions = container.querySelector(".rail-sessions") as HTMLElement;
+  expect(sessions.innerHTML).toBe('<div data-testid="list">list</div>');
+});
+
+test("the fold heading is a plain dim text button with a visible focus ring, also under forced colours (jsdom applies no CSS)", () => {
+  expect(ruleIn(css, ".rail-fold")).toMatch(/color:\s*var\(--t3\)/);
+  expect(ruleIn(css, ".rail-fold")).toMatch(/text-align:\s*left/);
+  expect(ruleIn(css, ".rail-fold:focus-visible")).toMatch(/outline:\s*2px solid var\(--or\)/);
+  expect(
+    ruleIn(narrowBlock(css, "@media (forced-colors: active)"), ".rail-fold:focus-visible"),
+  ).toMatch(/outline:\s*2px solid Highlight/);
+  // The class `lbl` belongs to the day labels alone.
+  const selectors = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{/g)].map(
+    (match) => match[1] ?? "",
+  );
+  expect(
+    selectors.filter((selector) => /\.rail-fold/.test(selector) && /\.lbl\b/.test(selector)),
+  ).toEqual([]);
 });

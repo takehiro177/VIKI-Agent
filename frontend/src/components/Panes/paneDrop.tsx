@@ -18,27 +18,32 @@ export const EDGE_BAND = 0.25;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A file tab's id, `f1`–`f64`, as `state/panes.ts` gives them. */
 const FILE_TAB = /^f([1-9]|[1-5][0-9]|6[0-4])$/;
+/** A terminal tab's id, `t1`–`t16`, as `state/panes.ts` gives them. */
+const TERMINAL_TAB = /^t([1-9]|1[0-6])$/;
 
-/** What a drag over a pane carries: an existing chat or file tab by id, or a file not yet open
- * anywhere. */
+/** What a drag over a pane carries: an existing chat, file or terminal tab by id, or a file not
+ * yet open anywhere. */
 export type DropPayload =
   | { kind: "chat"; id: string }
   | { kind: "fileTab"; id: string }
+  | { kind: "terminalTab"; id: string }
   | { kind: "file"; workspaceId: string; ref: string };
 
 /**
- * Reads the dragged payload off `dataTransfer`: for `CHAT_DRAG_TYPE` a canonical UUID (a chat) or
- * exactly `f1`–`f64` (a file tab), or for `FILE_DRAG_TYPE` an exact `{ workspace_id, ref }` JSON
- * object within `paneFormat.ts`'s own bounds. Drag payloads are untrusted input (any page or app
- * can start a drag carrying these types) — anything else (wrong shape, extra or missing keys, an
- * out-of-bounds field, a parse error, or neither type present) fails closed to `null`. Never
- * throws. A file tab id names no file: the caller moves it only when its own layout holds it.
+ * Reads the dragged payload off `dataTransfer`: for `CHAT_DRAG_TYPE` a canonical UUID (a chat),
+ * exactly `f1`–`f64` (a file tab) or exactly `t1`–`t16` (a terminal tab), or for `FILE_DRAG_TYPE`
+ * an exact `{ workspace_id, ref }` JSON object within `paneFormat.ts`'s own bounds. Drag payloads
+ * are untrusted input (any page or app can start a drag carrying these types) — anything else
+ * (wrong shape, extra or missing keys, an out-of-bounds field, a parse error, or neither type
+ * present) fails closed to `null`. Never throws. A tab id names no file or terminal: the caller
+ * moves it only when its own layout holds it.
  */
 export function parseDrop(dataTransfer: DataTransfer): DropPayload | null {
   if (dataTransfer.types.includes(CHAT_DRAG_TYPE)) {
     const id = dataTransfer.getData(CHAT_DRAG_TYPE);
     if (UUID.test(id)) return { kind: "chat", id };
-    return FILE_TAB.test(id) ? { kind: "fileTab", id } : null;
+    if (FILE_TAB.test(id)) return { kind: "fileTab", id };
+    return TERMINAL_TAB.test(id) ? { kind: "terminalTab", id } : null;
   }
   if (dataTransfer.types.includes(FILE_DRAG_TYPE)) {
     let parsed: unknown;
@@ -92,7 +97,8 @@ export interface UsePaneDropOptions {
   /** Which edges a drop over this element's own `getBoundingClientRect()` may land on, for the
    * kind of item currently dragged over it (a split's new group needs room for that kind's own
    * floor — chat and file panes have different minimums). The kind comes from the drag type
-   * alone, since a drag's data is unreadable until the drop: a dragged file tab counts as a chat. */
+   * alone, since a drag's data is unreadable until the drop: a dragged file tab or terminal tab
+   * counts as a chat. */
   edges: (rect: DOMRect, kind: "chat" | "file") => { row: boolean; column: boolean };
   onDrop: (payload: DropPayload, zone: Zone) => void;
 }

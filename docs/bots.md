@@ -32,8 +32,9 @@ require a card. Neither opening Chief nor creating a card sets up a routine for 
 ### Send a request to Chief
 
 1. Activate the persistent vault you want the team to use.
-2. Open **Bots → Core team → Chief → Open conversation**. This prepares the seat's profile and
-   Bot if needed.
+2. Open the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar), then
+   choose **Core team → Chief → Open conversation**. This prepares the seat's profile and Bot if
+   needed.
 3. On the first conversation, type your request and send it; Chief's instructions, the memory
    rule and the Bot rules go to Claude Code as part of its system prompt. Opening the
    conversation alone sends nothing.
@@ -130,7 +131,8 @@ A Bot can work in a copy of one code folder you give it instead (see
 a Bot can read or change. Engineer's starter changes code only in the copy its chat names: it
 commits on the copy's branch, never pushes, and leaves review and integration to you in **Code**.
 
-With a persistent vault active, **Bots** lists these groups:
+With a persistent vault active, the Bots page (**Manage Bots** under **Add or manage Bots** in
+the left sidebar) lists these groups:
 
 - **Core team:** the team's seats Chief, Ops, Research, Writer, Engineer, Desk and Checker, listed
   before any profile or Bot exists. Each seat reads **Not started** until you send the first
@@ -139,13 +141,13 @@ With a persistent vault active, **Bots** lists these groups:
 - **In other vaults:** Bots in other vaults.
 
 Chief, Ops, Research, Writer, Engineer, Desk and Checker are available in every registered vault,
-including an existing folder opened in VIKI Agent. They also appear in the right panel at startup.
-Their conversations do not require the optional Kanban skills.
+including an existing folder opened in VIKI Agent. Once a seat has a Bot, it also appears in the
+left sidebar's **Bots** section. Their conversations do not require the optional Kanban skills.
 
-Bot conversations stay in the Bot views, separate from the left sidebar's regular chat history.
-Open a Bot from the right panel or **Bots**, or open **Bot threads** for teamwork. Starting the
-app lists your Bots without preparing their conversations; saved thread history loads when you
-open **Bot threads**.
+Bot conversations stay out of the left sidebar's dated chat history. The **Bots** section above it
+lists each Bot with its chats (see [Bots in the left sidebar](#bots-in-the-left-sidebar)). Open a
+Bot there, or open **Bot threads** for teamwork. Starting the app lists your Bots without
+preparing their conversations; saved thread history loads when you open **Bot threads**.
 
 ### Seats and their Bots
 
@@ -207,25 +209,62 @@ A Bot's chats, task threads and Bot-thread turns also appear in **Live now** at 
 list while they need you, work, fail or have just finished, each row naming the Bot (see
 [Live now](using-the-app.md#live-now)).
 
-### Bots in the right panel
+### Bots in the left sidebar
 
-In a Bot's chat or task thread, **Bot activity** sits between **Needs you** and **Bots**.
-The right panel's **Bots** section sits under **Needs you**. It shows the seats Chief, Ops,
-Research, Writer, Engineer, Desk and Checker with their Bots, then every other Bot in the active
-vault. Scroll the panel to see the rest of a larger team. The list refreshes when the app window
-regains focus.
+The left sidebar's **Bots** section sits above the dated chat list. It lists the active vault's
+Bots in team order: the seats Chief, Ops, Research, Writer, Engineer, Desk and Checker that have a
+Bot, then every other Bot. The heading folds the section and shows how many Bots it lists. The
+list is read again when the app window regains focus, when the active vault changes, when a Bot
+gains or loses a chat, when a Bot is made, removed or changed on the Bots page, and when you leave
+the Bots page or Bot threads.
 
-- A seat no Bot fills shows as **Not started** once the Bot list loads.
-- Select a Bot to open its conversation, or a seat to see it in Bots, and point at one to see
-  its status.
-- With none to show, it reads "No Bots in this vault yet."
-- The **Bots** strip rings the Bot whose chat or task thread is open.
-- **All Bots** opens the roster on **Team**. The roster shows each Bot's status; opening it does
-  not broadcast a request to the team.
+Each Bot is one row:
+
+- **Arrow:** folds and unfolds the Bot's chats.
+- **Icon:** the Bot's icon with its status marks (see [Bot status](#bot-status)). Point at the row
+  to see the status in words.
+- **Name:** the Bot's name.
+- **Right side:** how many of its chats are working, or else when its newest chat last changed: a
+  time for today, a date for an earlier day.
+
+Select a Bot's row to open its main chat as a tab. The tab of a Bot's chat or task thread shows
+the Bot's icon before its title (see [Tabs and panes](using-the-app.md#tabs-and-panes)). Selecting
+the row does not fold or unfold it; use the arrow for that. The Bot whose chat is in front starts unfolded. The window keeps the folds
+you set in memory only, so a reload starts fresh.
+
+Under an unfolded Bot, **Main chat** comes first. Chats that need you or failed come next, then
+chats that are working, then the rest, each group with the newest first. A chat with a state shows
+that state's mark, the same mark as in **Live now**. The main chat shows a home symbol when it has
+no state. Chats that settled more than a day ago fold under **Show N older** when there are two or
+more of them; a chat that is in front stays in the list. **Hide older** folds them again.
+
+A chat that cannot be opened, because its Bot chat is archived or its transcript is missing, is
+dimmed and gives the reason. Selecting it opens that Bot on the Bots page. So does the row of a
+Bot that cannot open its chat at all, for example because its profile or its conversation is
+archived: the Bots page says what blocks it.
+
+Routine runs and the turns of a shared Bot thread are not listed under a Bot. They show in
+**Live now** while they are live. A task thread that a Bot works a Kanban card in is one of its
+chats and is listed with them.
+
+The **Add or manage Bots** button (+) in the section's heading holds two items:
+
+- **New Bot:** opens the Bots page with its **New Bot** form.
+- **Manage Bots:** opens the Bots page. The page shows each Bot's status, and opening it does not
+  broadcast a request to the team.
+
+With no Bots, the section reads "No Bots yet." with **Add your team**, which opens the Bots page.
+When the active workspace is not a vault, the section lists nothing and reads "Open a vault to
+start your team." When the list cannot be read, the rows stay and the section adds "Bots could not
+be read." with **Retry**.
+
+The dated chat list sits under a **Chats** heading in the same sidebar; select the heading to fold
+it. In a Bot's chat or task thread, the right panel shows **Needs you** and **Bot activity** (see
+[Task threads](#task-threads)).
 
 ### Token usage
 
-Open **Bots → Usage** to see token usage for the active vault's Bots. It counts every call from
+Open **Usage** on the Bots page to see token usage for the active vault's Bots. It counts every call from
 a Bot's main chat, task threads, Bot thread turns and routine runs, and the subagents each one
 calls, on whichever model connection carried it. A model connection that uses Chat Completions
 or Responses reports input and output tokens only, so its calls show no cache reads or writes.
@@ -240,19 +279,20 @@ counts, not a dollar estimate.
 
 A Bot pairs a profile with a registered, persistent vault workspace.
 
-1. In **Bots → Bot settings**, create a profile with the name, role, avatar, instructions and
+1. On the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar), open
+   **Bot settings** and create a profile with the name, role, avatar, instructions and
    configuration you want. Or start it from a seat in **New profile** (see
    [Seat starters](#seat-starters)).
-2. Open **Bots → New Bot**, choose that profile and a registered, persistent vault workspace,
-   then select **Create Bot**. If you have no profiles, **Create profile** opens Bot settings;
-   choose **Team** after saving.
+2. Choose **New Bot** under **Add or manage Bots** in the left sidebar, or on the Bots page. Choose
+   that profile and a registered, persistent vault workspace, then select **Create Bot**. If you
+   have no profiles, **Create profile** opens Bot settings; choose **Team** after saving.
 3. Select the Bot and choose **Open conversation** to go directly to its chat.
 4. Type your request and send it. The profile instructions and VIKI Agent's memory rule and Bot
    rules go to Claude Code as its system prompt, so you don't send them. Creating or opening a
    Bot does not send a message for you.
 
-To change an existing profile, edit it in **Bots → Bot settings**, or select **Edit profile** in
-a Bot's details.
+To change an existing profile, edit it in **Bot settings** on the Bots page, or select
+**Edit profile** in a Bot's details.
 
 Each profile and workspace pair can have one Bot. If its workspace differs from this launch's
 workspace, select that workspace and restart VIKI Agent before opening the conversation.
@@ -264,7 +304,8 @@ workspace, select that workspace and restart VIKI Agent before opening the conve
 **Open conversation** returns to the same chat while its saved Claude Code transcript is
 available. To open an archived chat:
 
-1. Select the Bot in **Bots**.
+1. Select the Bot on the Bots page. A dimmed chat in the left sidebar's **Bots** section opens it
+   there.
 2. Choose **Unarchive conversation**.
 3. Choose **Open conversation** after its status refreshes.
 
@@ -273,8 +314,9 @@ fresh chat.
 
 ## Profiles and conversations
 
-A profile is the Bot's saved configuration, not a second teammate. Edit it in
-**Bots → Bot settings**, or through **Edit profile** in the Bot.
+A profile is the Bot's saved configuration, not a second teammate. Edit it in **Bot settings** on
+the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar), or through
+**Edit profile** in the Bot.
 
 **Capabilities → Subagents** and **Skills** list native helpers used inside a chat: Research Bot
 can call the `researcher` subagent through the vault's installed research skills. A subagent has
@@ -305,11 +347,12 @@ Mattermost delivery off until you enable it again.
 
 ### Avatars and colors
 
-Bot avatars show in color in Bots, Bot chat headers, the right panel, and the replies and faces
-of Bot chats and Bot threads; other views keep them in grayscale. A profile without an avatar
+Bot avatars show in color on the Bots page, in the left sidebar's **Bots** section, in Bot chat
+headers, and in the replies and faces of Bot chats and Bot threads; other views keep them in
+grayscale. A profile without an avatar
 shows a bot icon there: a pixel-tile head with LED eyes and an emblem.
 
-In **Bots → Bot settings**, a saved profile's **Look** controls its emblem and color. **Choose
+In **Bot settings** on the Bots page, a saved profile's **Look** controls its emblem and color. **Choose
 icon** opens the gallery with **Automatic** and the available emblems; choose one and select
 **Use icon** to save it. **Bot color** offers eight named colors and saves a choice immediately.
 These choices apply to every Bot using the profile. **Upload image** opens the image editor, and
@@ -339,9 +382,9 @@ the wordmark.
   the same each time.
 - **Existing and new Bots:** other existing Bots keep their colors. A new Bot gets the least-used
   of eight colors: blue, green, orange, purple, red, teal, amber and pink.
-- **Bot color:** in **Bots → Bot settings**, choose **Bot color** to change the color for every
-  Bot on that profile. All eight colors are available. A color stored for a profile, picked here
-  or given when its first Bot was made, wins over its fixed design's color.
+- **Bot color:** in **Bot settings** on the Bots page, choose **Bot color** to change the color
+  for every Bot on that profile. All eight colors are available. A color stored for a profile,
+  picked here or given when its first Bot was made, wins over its fixed design's color.
 - **After a settings reset:** resetting settings clears every stored color. A Bot with a fixed
   design (Chief, Ops, Checker, Research, Writer, Engineer, Desk or Builder) returns to its fixed
   color. Any other Bot returns to the color drawn from its profile, not the least-used color it
@@ -390,8 +433,8 @@ Bots, or starting a new chat if its transcript is missing.
 
 ### MCP servers for a Bot
 
-**Bots › a Bot › Bot settings › MCP servers** decides which MCP servers that Bot may use. It has two
-groups and one control to add a server (`BotMcpServers.tsx`). These choices are not part of **What
+On the Bots page, **a Bot › Bot settings › MCP servers** decides which MCP servers that Bot may use.
+It has two groups and one control to add a server (`BotMcpServers.tsx`). These choices are not part of **What
 it can use** and are not drafts: they are saved as you make them.
 
 **From your Claude Code** lists the servers the Bot's running main chat reports. The list is read
@@ -671,7 +714,7 @@ Other chats are not copied into it; it recalls the same approved memory records 
 
 **Task threads** lists up to 50 other interactive chats with the same profile in the same vault,
 newest by creation time. It includes earlier main chats and chats prepared from Bot settings.
-Routine runs are separate.
+Routine runs and the turns of a shared Bot thread are separate.
 
 - **Bot identity:** chats with a saved Bot identity must belong to that Bot. A replacement does
   not inherit another Bot's bound chats. Chats without a saved Bot identity, such as ones prepared from Bot settings, are listed by
@@ -704,11 +747,12 @@ or 2.1.332; on any other version, newer ones included, the message stays in the 
 
 ## Code copies for a Bot
 
-A Bot has no code folder until you give it one. In **Bots → Bot settings**, open **Code folder**
-and choose a folder. The default is **None**. The folder must be a trusted, persistent code
-folder that is a Git repository's top-level folder with at least one commit, and the Bot's vault
-must be an ordinary vault. Settings refuses anything else and says why. Changing or clearing the
-folder asks you to confirm first.
+A Bot has no code folder until you give it one. In **Bot settings** on the Bots page
+(**Manage Bots** under **Add or manage Bots** in the left sidebar), open **Code folder** and
+choose a folder. The default is **None**. The folder must be a trusted, persistent code folder
+that is a Git repository's top-level folder with at least one commit, and the Bot's vault must be
+an ordinary vault. Settings refuses anything else and says why. Changing or clearing the folder
+asks you to confirm first.
 
 With a folder given, VIKI Agent makes a copy of it for the chat: a Git worktree on a new
 `viki/bot-` branch from the folder's last commit. It gives Claude Code only that copy, and
@@ -1134,12 +1178,13 @@ Open the Bot or the individual run in VIKI Agent to continue its conversation.
 Open **Kanban** in the left sidebar for the active vault's Kanban view. It lists the notes directly
 in the vault's `kanban/` folder, lowercase and one level deep. With no cards, Kanban says so and
 names the `kanban/` folder, then offers **Open Chief** when the vault has the Kanban skill (it
-opens Chief in Bots and sends nothing) or says the vault has no Kanban skill. Kanban updates on its
+opens Chief on the Bots page and sends nothing) or says the vault has no Kanban skill. Kanban updates on its
 own: VIKI Agent checks the folder about once a second, and when a note directly in it is added,
 changed, renamed or removed, Kanban reads the cards and the Bots again. It also reads them again
 when the window reconnects. While it reads, the lanes, **Needs you**, an answer you are typing and
 the control you are on stay where they are. Kanban checks for the Kanban skill each time you open
-it, and **Refresh Bots** in **Bots** checks too. Kanban saves a card only when you answer it under
+it, and **Refresh Bots** on the Bots page (**Manage Bots** under **Add or manage Bots** in the
+left sidebar) checks too. Kanban saves a card only when you answer it under
 **Needs you**; otherwise Bots move cards with `/kanban`, and you can open a card from Kanban, or ask
 a Bot, to change it another way.
 
@@ -1353,7 +1398,7 @@ window is open on that vault (a card set to review while none is open is checked
 vault with more cards in `kanban/` than Kanban can read at once (see [Kanban](#kanban) above) gets
 no automatic checks; and taking the Checker Bot off its seat turns it off.
 
-Bots lists the team's seats, and **Open conversation** on one opens its Bot's conversation (see
+The Bots page lists the team's seats, and **Open conversation** on one opens its Bot's conversation (see
 [Your team](#your-team)). On Kanban, a seat is a Bot's role, such as `research`, named in its
 profile's instructions and in its cards' `owner/<seat>` tag.
 
@@ -1372,7 +1417,7 @@ instructions, VIKI Agent's Bot rules and the `/kanban` skill guide it.
 
 To give a seat work that starts when a card waits for it:
 
-1. For one of the team's seats, open it in Bots. For any other seat,
+1. For one of the team's seats, open it on the Bots page. For any other seat,
    [create a Bot](#create-and-open-a-bot) for it in the vault from a profile whose instructions
    name the seat.
 2. Select the Bot and choose **New routine**.
@@ -1417,7 +1462,7 @@ merging these additions:
 
 ### Seat starters
 
-**New profile** in **Bots → Bot settings** offers **Start from a seat**: **Chief**, **Ops**,
+**New profile** in **Bot settings** on the Bots page offers **Start from a seat**: **Chief**, **Ops**,
 **Research**, **Writer**, **Engineer**, **Desk** and **Checker**. Each fills the profile's name,
 purpose, color and instructions with that seat's job: its role, inputs, output, when it is done,
 and its rules.
@@ -1442,7 +1487,7 @@ your vault's permission rules decide what a Bot can do.
 
 Edit the text before you save; Chief's team list names the seats it hands cards to, and tells
 you to run Ops' routine rather than make Ops a card. When you have no profile for a seat yet,
-**Open conversation** on it in Bots creates one from the same text, and **Bot settings** shows a
+**Open conversation** on it on the Bots page creates one from the same text, and **Bot settings** shows a
 note while a team seat has no profile.
 
 Saved profiles keep their text. A seat's own profile, the one the seat makes when you open it, use

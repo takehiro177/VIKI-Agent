@@ -3,10 +3,10 @@
 A walk through the seven parts of the VIKI Agent window, in the order you will use them.
 
 ## The left rail
-Your starting point. **New session** opens a chat, and **Search sessions** finds past chats. Under them, a row of icons opens the areas of the app, such as **Chat**, **Kanban**, **Vault** and **Routines**: hover an icon to read its name, and a number on an icon counts what needs you there. Each icon appears when that part of the app is available. Your chats are listed below the icons, and the workspace name at the bottom opens the workspace settings. In a narrow window the rail becomes a drawer: open it with the button at the top left.
+Your starting point. **New session** opens a chat, and **Search sessions** finds past chats. Under them, a row of icons opens the areas of the app, such as **Chat**, **Kanban**, **Vault** and **Routines**: hover an icon to read its name, and a number on an icon counts what needs you there. Each icon appears when that part of the app is available. Below the icons, the **Bots** section lists your Bots; select one to open its main chat, or use its arrow to see its other chats. The “+” button there, **Add or manage Bots**, offers **New Bot** and **Manage Bots**. Your other chats are listed under **Chats**, and the workspace name at the bottom opens the workspace settings. In a narrow window the rail becomes a drawer: open it with the button at the top left.
 
 ## Start a chat
-Select **New session**, or press `Alt`+`N`. If Claude Code is not ready, the button does nothing and a note above the chat says why.
+Select **New session**, or press `Alt`+`N`. The terminal button beside it opens a terminal in a new tab: pick **Shell** or an installed coding agent. If Claude Code is not ready, the button does nothing and a note above the chat says why.
 
 ## The message box
 Type and press `Enter` to send; `Shift`+`Enter` adds a line. Type `/` for commands and skills, or press `↑` in an empty box to recall your last message. Paste or drop an image to attach it. While VIKI replies, **Stop** or `Esc` interrupts it. Drag the line just above the box to make it taller; double-click that line, or press Enter on it, to reset its height.
@@ -15,7 +15,7 @@ Type and press `Enter` to send; `Shift`+`Enter` adds a line. Type `/` for comman
 VIKI's replies appear here, with tool steps folded into groups you can expand. A request that needs you shows a card with **Allow once** and **Deny**. Under a finished reply, chips show what VIKI read. Open chats are tabs in the conversation header; in a wide window, drag a tab to a pane's edge to see up to four chats side by side.
 
 ## The right panel
-The right panel shows what needs you, your Bots, what subagents are doing, the files used in this chat, your skills, your note counts and how full the chat's context window is. In a narrow window it becomes a drawer: open it with the panel button near the top right.
+The right panel shows what needs you, what subagents are doing, the files used in this chat, your skills, your note counts and how full the chat's context window is. In a narrow window it becomes a drawer: open it with the panel button near the top right.
 
 ## The top bar
 At the top right, `?` opens this help, and the gear (**App menu**) holds **Settings**, **Switch workspace**, **Diagnostics** and your data tools.

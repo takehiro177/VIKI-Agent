@@ -288,7 +288,7 @@ folders it started with until its process stops.</div></li>
 <p>The folder picker returns the chosen paths only. Registering one as a vault or a code folder runs
 the same checks as a typed path.</p>
 <h3 id="terminals">Terminals</h3>
-<p><strong>Terminals</strong> runs your shell, or one coding agent from VIKI Agent&#x27;s fixed list, in a trusted
+<p>A terminal tab runs your shell, or one coding agent from VIKI Agent&#x27;s fixed list, in a trusted
 code folder or one of its ready worktrees, the same trust and worktree checks as the Code
 workbench; a vault is refused. It is not a sandbox.</p>
 <ul class="label-list">
@@ -313,8 +313,8 @@ system clipboard.</div></li>
 markup. A link its output makes clickable opens, on click, only for an http or https address,
 through this computer&#x27;s own browser.</div></li>
 <li><strong class="label-term">Lifetime</strong><div class="label-body">terminals run only inside VIKI Agent&#x27;s own server process, at most 16 at a time,
-each keeping only its most recent output in memory. Closing a tab, or quitting VIKI Agent in
-the ordinary way, ends its terminal: on Windows through a Job Object set to end its processes
+each keeping only its most recent output in memory. Closing a tab keeps its terminal running;
+<strong>End terminal</strong>, or quitting VIKI Agent in the ordinary way, ends it: on Windows through a Job Object set to end its processes
 once the job itself closes, or, on macOS and Linux, by hanging the terminal up and then ending
 its whole process group. Reopening the window reattaches to one still running, and nothing
 starts one again by itself. If VIKI Agent&#x27;s own process is ended outright instead of quit
@@ -324,7 +324,7 @@ that ignores the hang-up can keep running on its own.</div></li>
 <li><strong class="label-term">Logs</strong><div class="label-body">VIKI Agent&#x27;s own logs hold none of a terminal&#x27;s input, output or title, the same as a
 chat&#x27;s.</div></li>
 </ul>
-<p>See <a href="using-the-app.html#terminals">Using VIKI Agent</a> for what the status dot means and how to start
+<p>See <a href="using-the-app.html#terminals">Using VIKI Agent</a> for what a tab&#x27;s state mark means and how to start
 one.</p>
 <h3 id="github-issues-and-pull-requests">GitHub issues and pull requests</h3>
 <p>The Code workbench&#x27;s <strong>Issues</strong> tab and its Review pull request line, and a chat&#x27;s
@@ -1039,7 +1039,7 @@ This prepares no conversation and sends no message.</p>
 Bot and prepares a conversation without sending a message.</div></li>
 <li><strong class="label-term">Sending in a shared Bot thread</strong><div class="label-body">sending to an empty seat in a shared Bot thread also creates
 its missing profile and Bot, then prepares the thread&#x27;s source conversation for that send.</div></li>
-<li><strong class="label-term">Add missing Bots</strong><div class="label-body">in <strong>Bots</strong> under <strong>Core team</strong>, it creates each missing seat&#x27;s profile and
+<li><strong class="label-term">Add missing Bots</strong><div class="label-body">on the Bots page under <strong>Core team</strong>, it creates each missing seat&#x27;s profile and
 Bot the same way, one seat at a time, and prepares no conversation and sends no message.</div></li>
 <li><strong class="label-term">Kanban and routines</strong><div class="label-body">these actions need no Kanban skill and create no routine.</div></li>
 <li><strong class="label-term">Removing a Bot</strong><div class="label-body">leaves its seat empty until you use it again.</div></li>

@@ -642,3 +642,54 @@ test("no file outside components/Terminals/ imports @xterm/", () => {
   }
   expect(offenders).toEqual([]);
 });
+
+test.each([
+  ["Ctrl+K", { key: "k", code: "KeyK", ctrlKey: true }],
+  ["Alt+N", { key: "n", code: "KeyN", altKey: true }],
+  ["Alt+Shift+N", { key: "N", code: "KeyN", altKey: true, shiftKey: true }],
+  ["Alt+3", { key: "3", code: "Digit3", altKey: true }],
+  ["Ctrl+2", { key: "2", code: "Digit2", ctrlKey: true }],
+  ["Alt+W", { key: "w", code: "KeyW", altKey: true }],
+])("%s is left to the app on keydown and keyup, with nothing sent to the shell", (_name, init) => {
+  const host = document.createElement("div");
+  stubComputedStyle("mono", {});
+  const { mountFake } = setup();
+  const fake = mountFake("t1", host);
+  const onKey = keyHandlerOf(fake);
+  const down = new KeyboardEvent("keydown", init);
+  const preventDefault = vi.spyOn(down, "preventDefault");
+
+  expect(onKey(down)).toBe(false);
+  expect(onKey(new KeyboardEvent("keyup", init))).toBe(false);
+  expect(preventDefault).not.toHaveBeenCalled();
+  expect(fake.input).not.toHaveBeenCalled();
+});
+
+test("Cmd+K is an app chord only on macOS", () => {
+  const host = document.createElement("div");
+  stubComputedStyle("mono", {});
+  const { mountFake } = setup();
+  const onWindows = keyHandlerOf(mountFake("t1", host));
+  const cmdK = { key: "k", code: "KeyK", metaKey: true };
+  expect(onWindows(new KeyboardEvent("keydown", cmdK))).toBe(true);
+
+  vi.stubGlobal("navigator", { platform: "MacIntel" });
+  const onMac = keyHandlerOf(mountFake("t2", host));
+  expect(onMac(new KeyboardEvent("keydown", cmdK))).toBe(false);
+});
+
+test.each([
+  ["Escape", { key: "Escape", code: "Escape" }],
+  ["Ctrl+backslash", { key: "\\", code: "Backslash", ctrlKey: true }],
+  ["Ctrl+F", { key: "f", code: "KeyF", ctrlKey: true }],
+  ["Ctrl+Shift+K", { key: "K", code: "KeyK", ctrlKey: true, shiftKey: true }],
+  ["a plain letter", { key: "a", code: "KeyA" }],
+  ["Alt+X", { key: "x", code: "KeyX", altKey: true }],
+])("%s stays with the terminal on keydown and keyup", (_name, init) => {
+  const host = document.createElement("div");
+  stubComputedStyle("mono", {});
+  const { mountFake } = setup();
+  const onKey = keyHandlerOf(mountFake("t1", host));
+  expect(onKey(new KeyboardEvent("keydown", init))).toBe(true);
+  expect(onKey(new KeyboardEvent("keyup", init))).toBe(true);
+});

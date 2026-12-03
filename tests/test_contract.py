@@ -137,6 +137,7 @@ def test_literal_unions_match() -> None:
     aliases = _ts_aliases()
     assert aliases["TurnStatus"] == set(get_args(events.TurnStatus))
     assert aliases["ErrorCode"] == set(get_args(events.ErrorCode))
+    assert aliases["BotRole"] == set(get_args(events.BotRole))
     literal_fields = _ts_literal_fields()
     event_map = _ts_event_map()
     for event_type, cls in events.EVENTS.items():
