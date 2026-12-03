@@ -3,10 +3,11 @@
 A row in `session_roots` ties a session to a trusted code folder, or to a worktree of one, by
 the exact path its spawn uses as its cwd. `prepare` records a chosen root (advisory: it only
 records), `resolve` is the spawn check that decides, and the catalog reads the same rows to find
-each session's transcripts. `folders` names the ticked code folders a spawn without a row adds
-(ADR-050). A task across folders (`code/task_roots.py`) records a worktree as the root and, as
-each additional entry, a worktree of another folder: each turn's folder text names those
-worktrees' paths, and a spawn or turn refuses once one of them is no longer ready.
+each session's transcripts. `folders` names the ticked code folders a spawn without a row adds,
+each with its project's work-home folder when that is admitted (ADR-050). A task across folders
+(`code/task_roots.py`) records a worktree as the root and, as each additional entry, a worktree
+of another folder: each turn's folder text names those worktrees' paths, and a spawn or turn
+refuses once one of them is no longer ready.
 """
 
 from __future__ import annotations
@@ -99,12 +100,16 @@ class SessionRoots:
         exists: Callable[[str], bool],
         actor: Callable[[str], LiveActor | None],
         ticked: Callable[[], tuple[str, ...]] = tuple,
+        shared_folder: Callable[[str], Path | None] = lambda _workspace_id: None,
     ) -> None:
         self._store = store
         self._workspaces = workspaces
         self._exists = exists
         self._actor = actor
         self._ticked = ticked  # the user's `chat.workspace_ids`, read in a worker at each spawn
+        # A ticked project's work-home folder (`ProjectService.shared_folder`), asked in the same
+        # worker after its root was admitted; it reads and creates nothing.
+        self._shared_folder = shared_folder
         self._blocked: set[str] = set()  # worktree ids a removal holds; touched only on the loop
 
     # --- recording ---------------------------------------------------------------------------
@@ -338,9 +343,10 @@ class SessionRoots:
         return context
 
     async def folders(self, session_id: str) -> tuple[Path, ...]:
-        """The ticked code folders this spawn adds (`--add-dir`): () for a session with a root
-        or a launch in a code folder, and a ticked id that is not a trusted code folder still
-        at its root is skipped."""
+        """The folders this spawn adds (`--add-dir`): each ticked trusted code folder and, right
+        after it, its project's folder in the work home when that exists and is admitted. () for
+        a session with a root or a launch in a code folder; a ticked id that is not a trusted
+        code folder still at its root is skipped, with its work-home folder."""
         return await asyncio.to_thread(self._folders, session_id)
 
     def _folders(self, session_id: str) -> tuple[Path, ...]:
@@ -357,6 +363,9 @@ class SessionRoots:
                 continue  # unknown, removed, or a vault
             if _trusted(workspace) and self._workspaces.current_root(workspace) == workspace.root:
                 folders.append(Path(workspace.root.display))
+                shared = self._shared_folder(workspace_id)
+                if shared is not None:
+                    folders.append(shared)
         return tuple(folders)
 
     def _check(self, session_id: str) -> SessionRootRow | None:

@@ -6,7 +6,9 @@ from __future__ import annotations
 import functools
 import json
 import uuid
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -18,9 +20,11 @@ from tests.workspace_code.test_session_roots import REVOKE, SESSION, Env
 from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent import server
 from viki_agent.app.settings import SettingsService
+from viki_agent.code.projects import ProjectService
 from viki_agent.code.session_roots import SessionRoots
+from viki_agent.code.worktrees import worktree_area
 from viki_agent.drivers.base import StartError
-from viki_agent.drivers.claude.control import build_argv
+from viki_agent.drivers.claude.control import Launch, build_argv
 from viki_agent.session import SessionManager
 from viki_agent.state import AppState, Prefs
 from viki_agent.workspaces import WorkspaceService
@@ -36,13 +40,16 @@ def env(tmp_path: Path) -> Env:
     return Env(tmp_path, store, service_at(tmp_path, store))
 
 
-def _roots(env: Env, ticked: list[str]) -> SessionRoots:
+def _roots(
+    env: Env, ticked: list[str], shared: Callable[[str], Path | None] | None = None
+) -> SessionRoots:
     return SessionRoots(
         env.store,
         env.service,
         exists=env.known.__contains__,
         actor=env.actors.get,
         ticked=lambda: tuple(ticked),
+        shared_folder=shared or (lambda _workspace_id: None),
     )
 
 
@@ -54,7 +61,11 @@ def _code(spaces: WorkspaceService, tmp_path: Path, name: str) -> tuple[str, str
     return workspace_id, spaces.get(workspace_id, kind="code").root.display
 
 
-def _chats(tmp_path: Path, ticked: list[str]) -> tuple[SessionManager, Drivers, WorkspaceService]:
+def _chats(
+    tmp_path: Path,
+    ticked: list[str],
+    shared: Callable[[str], Path | None] | None = None,
+) -> tuple[SessionManager, Drivers, WorkspaceService]:
     """A manager bound to real session roots on its own store; `ticked` is the user's setting."""
     drivers = Drivers()
     manager = gated(tmp_path, drivers)
@@ -65,6 +76,7 @@ def _chats(tmp_path: Path, ticked: list[str]) -> tuple[SessionManager, Drivers, 
         exists=lambda _session_id: False,
         actor=manager.get,
         ticked=lambda: tuple(ticked),
+        shared_folder=shared or (lambda _workspace_id: None),
     )
     manager.bind_roots(roots.resolve, context=roots.context, folders=roots.folders)
     return manager, drivers, spaces
@@ -202,6 +214,59 @@ def test_create_app_gives_a_new_chat_the_ticked_folders(
     assert snapshot["data"]["state"]["info"]["additional_folders"] == [display]
 
 
+def _first_chat_with_a_shared_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, work_home: Path | None
+) -> tuple[list[Launch], dict[str, Any], str, str]:
+    """`create_app` over one ticked code folder whose project folder was placed first in
+    `work_home` (None: the default one); a new chat's launches, its snapshot, the folder's root
+    and the project folder (empty when `place_for` refused)."""
+    folders = _folders(tmp_path)
+    (tmp_path / "home").mkdir(exist_ok=True)
+    state = AppState(tmp_path / "data" / "state.json", Prefs())
+    configured = "" if work_home is None else str(work_home)
+    placed = ProjectService(
+        state.store, folders.spaces(state), configured=lambda: configured
+    ).place_for(folders.code_id)
+    settings = SettingsService(
+        state.store, provider_defaults=Prefs, on_chat_defaults=lambda _prefs: None
+    )
+    values = {"chat.workspace_ids": json.dumps([folders.code_id])}
+    if work_home is not None:
+        values["code.work_home"] = configured
+    settings.patch(str(uuid.uuid4()), 0, values)
+    monkeypatch.setattr(
+        server, "create_app", functools.partial(server.create_app, settings=settings)
+    )
+    built = _build(folders)
+    display = built.spaces.get(folders.code_id, kind="code").root.display
+    with running(built) as client, authed(client) as ws:
+        snapshot, _ = _open_v2(ws, SESSION)
+    return built.launches, snapshot, display, "" if placed is None else str(placed[0])
+
+
+def test_create_app_gives_a_new_chat_the_shared_projects_work_home_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launches, snapshot, display, folder = _first_chat_with_a_shared_project(
+        tmp_path, monkeypatch, None
+    )
+    assert folder != ""
+    assert [launch.add_dirs for launch in launches] == [(display, folder)]
+    assert snapshot["data"]["state"]["info"]["additional_folders"] == [display, folder]
+
+
+def test_create_app_fences_the_bot_copy_area_out_of_the_shared_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    area = worktree_area(tmp_path / "data")
+    launches, snapshot, display, folder = _first_chat_with_a_shared_project(
+        tmp_path, monkeypatch, area
+    )
+    assert folder != "" and Path(folder).parent == area  # the folder is made, and still refused
+    assert [launch.add_dirs for launch in launches] == [(display,)]
+    assert snapshot["data"]["state"]["info"]["additional_folders"] == [display]
+
+
 # --- which folders ------------------------------------------------------------------------------
 
 
@@ -244,6 +309,106 @@ async def test_a_launch_in_a_code_folder_adds_no_folders(env: Env) -> None:
     env.service.select(COMMAND, active)
     assert await _roots(env, [ticked]).folders(SESSION) == ()
     assert env.store.get_session_root(SESSION) is None  # the launch decides, not a row
+
+
+# --- a shared project's work-home folder --------------------------------------------------------
+
+
+async def test_a_ticked_root_is_followed_by_its_shared_folder(env: Env) -> None:
+    workspace_id = env.code()
+    shared = env.tmp_path / "work" / "repo"
+    asked: list[str] = []
+
+    def stub(asked_id: str) -> Path | None:
+        asked.append(asked_id)
+        return shared
+
+    folders = await _roots(env, [workspace_id], stub).folders(SESSION)
+    assert folders == (Path(env.display(workspace_id)), shared)
+    assert asked == [workspace_id]
+
+
+@pytest.mark.parametrize("bad", ["untrusted", "unknown"])
+async def test_a_skipped_tick_asks_for_no_shared_folder(env: Env, bad: str) -> None:
+    good = env.code()
+    bad_id = env.code("bad", trust=False) if bad == "untrusted" else str(uuid.uuid4())
+    asked: list[str] = []
+
+    def stub(asked_id: str) -> Path | None:
+        asked.append(asked_id)
+        return env.tmp_path / "work" / "shared"
+
+    folders = await _roots(env, [bad_id, good], stub).folders(SESSION)
+    assert folders == (Path(env.display(good)), env.tmp_path / "work" / "shared")
+    assert asked == [good]
+
+
+async def test_three_shared_projects_give_six_folders_the_argv_accepts(env: Env) -> None:
+    ids = [env.code(name) for name in ("one", "two", "three")]
+    shared = {workspace_id: env.tmp_path / "work" / f"p{n}" for n, workspace_id in enumerate(ids)}
+    folders = await _roots(env, ids, shared.get).folders(SESSION)
+    assert folders == tuple(
+        path
+        for workspace_id in ids
+        for path in (Path(env.display(workspace_id)), shared[workspace_id])
+    )
+    assert len(folders) == 6
+    add_dirs = tuple(str(path) for path in folders)
+    argv = build_argv(["claude.exe"], Launch(SESSION, add_dirs=add_dirs), mode="auto", effort="low")
+    assert [item for item in argv if item.startswith("--add-dir=")] == [
+        f"--add-dir={path}" for path in add_dirs
+    ]
+
+
+async def test_a_session_with_a_root_asks_for_no_shared_folder(env: Env) -> None:
+    workspace_id, ticked = env.code(), env.code("other")
+    asked: list[str] = []
+
+    def stub(asked_id: str) -> Path | None:
+        asked.append(asked_id)
+        return env.tmp_path / "work" / "shared"
+
+    roots = _roots(env, [ticked], stub)
+    await roots.prepare(SESSION, workspace_id, None)
+    assert await roots.folders(SESSION) == ()
+    assert asked == []
+
+
+async def test_the_shared_folder_is_read_again_at_every_spawn_and_made_by_nothing_here(
+    tmp_path: Path,
+) -> None:
+    ticked: list[str] = []
+    (tmp_path / "home").mkdir()
+    manager, drivers, spaces = _chats(tmp_path, ticked)
+    service = ProjectService(manager.app_state.store, spaces, configured=lambda: "")
+    roots = SessionRoots(
+        manager.app_state.store,
+        spaces,
+        exists=lambda _session_id: False,
+        actor=manager.get,
+        ticked=lambda: tuple(ticked),
+        shared_folder=service.shared_folder,
+    )
+    manager.bind_roots(roots.resolve, context=roots.context, folders=roots.folders)
+    workspace_id, display = _code(spaces, tmp_path, "repo")
+    ticked.append(workspace_id)
+    actor = manager.create(SESSION)
+    assert await actor.start()
+    assert drivers.made[0][1].add_dirs == (display,)
+    assert manager.app_state.store.list_projects() == []
+    assert not (tmp_path / "home" / "viki-work").exists()
+
+    placed = service.place_for(workspace_id)
+    assert placed is not None
+    await manager.close(SESSION)
+    again = manager.open(SESSION)
+    assert await again.start()
+    assert drivers.made[1][1].add_dirs == (display, str(placed[0]))
+    assert again.started is not None and again.started.additional_folders == [
+        display,
+        str(placed[0]),
+    ]
+    await again.close()
 
 
 # --- a removed folder -----------------------------------------------------------------------------

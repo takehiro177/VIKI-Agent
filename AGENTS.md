@@ -245,11 +245,16 @@ route or control only once it is implemented and tested. The read and wire contr
    run (`Launch.read_only_tools`; `messaging/bot_reflect.py`, ADR-090). Neither is a Bot-bound
    session: it gets no `--settings`, no system prompt and no hooks. Never a JSON-string value, a
    relative path, a second `--mcp-config`, or `--strict-mcp-config` outside those sessions. The fourth: one `--add-dir=<absolute path>` element per entry of
-   `Launch.add_dirs`, in equals form, at most 7, each a trusted (`ordinary`), persistent
-   code-folder registration at its registered identity that the user ticked in Settings ›
-   Workspaces and Vault (`chat.workspace_ids`), passed only to an ordinary chat that runs in the
-   launch's own folder; never beside `--mcp-config` or `--tools`, and never for a profile chat, a
-   bot, the inbox suggestion run or a chat with a session root (ADR-050). The one other
+   `Launch.add_dirs`, in equals form, at most 7, for at most 3 projects the user shares with vault
+   chats (`chat.workspace_ids`; a chat's own change to it waits for Apply): for each, its root, a
+   trusted (`ordinary`), persistent code-folder registration at its registered identity, and, when
+   that folder exists, its folder in the work home, `<work home>/<slug>` (`projects.slug`), a
+   private directory with no link, junction or other reparse point in its chain, holding no
+   `.claude`, `CLAUDE.md` or `CLAUDE.local.md` at its top (what Claude Code loads from an added
+   folder), in a work home that is, holds and lies inside neither the data folder nor the Bot
+   copy area (`worktree_area`). Passed only to an ordinary chat that runs in the launch's own
+   folder; never beside `--mcp-config` or `--tools`, and never for a profile chat, a bot, the
+   inbox suggestion run or a chat with a session root (ADR-050). The one other
    `--add-dir` use is a Bot code copy: one `--add-dir=<absolute path>` element, in equals form,
    naming `Launch.code_worktree`, a worktree the app made with repository hooks off in its
    private worktree area (`code/worktrees.py` `worktree_area`) from the one trusted
