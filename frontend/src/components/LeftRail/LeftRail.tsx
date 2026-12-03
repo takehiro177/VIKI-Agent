@@ -47,7 +47,7 @@ export interface LeftRailProps {
   terminalsAttention?: number;
   workspace?: { label: string; detail?: string };
   onWorkspace?: (modalOrigin?: HTMLElement) => void;
-  /** Live now, between Search and the list: it stays in view while the list scrolls. */
+  /** Live now, between the destinations and the list: it stays in view while the list scrolls. */
   live?: ReactNode;
   /** The existing session list and its controls. */
   children?: ReactNode;
@@ -71,67 +71,24 @@ export function LeftRail({
 }: LeftRailProps) {
   return (
     <nav className="left-rail" data-region="left-rail" aria-label="Navigation and sessions">
-      {onNewConversation || onNavigate ? (
+      {onNewConversation ? (
         <div className="rail-navigation">
-          {onNewConversation ? (
-            <button
-              type="button"
-              className="rail-nav-button rail-new new-session"
-              data-region="new-session"
-              aria-disabled={newSession?.disabled === true ? true : undefined}
-              aria-describedby={newSession?.disabled ? newSession.describedBy : undefined}
-              onClick={(event) => {
-                if (newSession?.disabled) return;
-                onNewConversation(
-                  event.currentTarget.closest<HTMLElement>('[aria-modal="true"]') ?? undefined,
-                );
-              }}
-            >
-              <Icon name="plus" />
-              <span>New session</span>
-            </button>
-          ) : null}
-          {onNavigate
-            ? destinations.map((destination) => {
-                const attention =
-                  destination === "routines"
-                    ? routinesAttention
-                    : destination === "terminals"
-                      ? terminalsAttention
-                      : 0;
-                return (
-                  <button
-                    type="button"
-                    key={destination}
-                    className="rail-nav-button"
-                    disabled={waiting.includes(destination)}
-                    aria-label={
-                      attention <= 0
-                        ? undefined
-                        : destination === "routines"
-                          ? `Routines, ${attention} need you`
-                          : tf("terminals.rail_attention", { count: attention })
-                    }
-                    aria-current={currentView === destination ? "page" : undefined}
-                    onClick={(event) =>
-                      onNavigate(
-                        destination,
-                        event.currentTarget.closest<HTMLElement>('[aria-modal="true"]') ??
-                          undefined,
-                      )
-                    }
-                  >
-                    <Icon name={DESTINATIONS[destination].icon} />
-                    <span>{DESTINATIONS[destination].label}</span>
-                    {attention > 0 ? (
-                      <span className="decisions-count rail-count" aria-hidden="true">
-                        {attention}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })
-            : null}
+          <button
+            type="button"
+            className="rail-nav-button rail-new new-session"
+            data-region="new-session"
+            aria-disabled={newSession?.disabled === true ? true : undefined}
+            aria-describedby={newSession?.disabled ? newSession.describedBy : undefined}
+            onClick={(event) => {
+              if (newSession?.disabled) return;
+              onNewConversation(
+                event.currentTarget.closest<HTMLElement>('[aria-modal="true"]') ?? undefined,
+              );
+            }}
+          >
+            <Icon name="plus" />
+            <span>New session</span>
+          </button>
         </div>
       ) : null}
       <button type="button" className="rail-search" onClick={onSearch}>
@@ -139,6 +96,50 @@ export function LeftRail({
         <span>Search sessions</span>
         <span className="rail-search-hint mono">{isMac() ? "⌘K" : "Ctrl K"}</span>
       </button>
+      {onNavigate ? (
+        // One row of icons under Search. An icon draws no label, so its name is both the
+        // accessible name and the tooltip, and a count rides on its corner.
+        <nav className="rail-icons" aria-label="Destinations">
+          {destinations.map((destination) => {
+            const attention =
+              destination === "routines"
+                ? routinesAttention
+                : destination === "terminals"
+                  ? terminalsAttention
+                  : 0;
+            const name =
+              attention <= 0
+                ? DESTINATIONS[destination].label
+                : destination === "routines"
+                  ? `Routines, ${attention} need you`
+                  : tf("terminals.rail_attention", { count: attention });
+            return (
+              <button
+                type="button"
+                key={destination}
+                className="rail-nav-button rail-icon"
+                disabled={waiting.includes(destination)}
+                aria-label={name}
+                title={name}
+                aria-current={currentView === destination ? "page" : undefined}
+                onClick={(event) =>
+                  onNavigate(
+                    destination,
+                    event.currentTarget.closest<HTMLElement>('[aria-modal="true"]') ?? undefined,
+                  )
+                }
+              >
+                <Icon name={DESTINATIONS[destination].icon} />
+                {attention > 0 ? (
+                  <span className="rail-count" aria-hidden="true">
+                    {attention}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </nav>
+      ) : null}
       {live ? (
         // One box for both lists, so Live now's share is of what the navigation and the footer
         // leave, never of the whole rail.

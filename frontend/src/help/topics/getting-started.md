@@ -3,7 +3,7 @@
 A walk through the seven parts of the VIKI Agent window, in the order you will use them.
 
 ## The left rail
-Your starting point. **New session** opens a chat. Below it sit the areas of the app, such as **Chat**, **Vault**, **Agents** and **Routines**; each appears when that part of the app is available. **Search sessions** finds past chats, your chats are listed under it, and the workspace name at the bottom opens the workspace settings. In a narrow window the rail becomes a drawer: open it with the button at the top left.
+Your starting point. **New session** opens a chat, and **Search sessions** finds past chats. Under them, a row of icons opens the areas of the app, such as **Chat**, **Kanban**, **Vault** and **Routines**: hover an icon to read its name, and a number on an icon counts what needs you there. Each icon appears when that part of the app is available. Your chats are listed below the icons, and the workspace name at the bottom opens the workspace settings. In a narrow window the rail becomes a drawer: open it with the button at the top left.
 
 ## Start a chat
 Select **New session**, or press `Alt`+`N`. If Claude Code is not ready, the button does nothing and a note above the chat says why.
