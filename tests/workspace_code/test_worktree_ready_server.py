@@ -259,12 +259,16 @@ def _dirty_and_idle(path: Path) -> None:
 
 
 def _wait_archived(client: TestClient, folders: Folders, worktree_id: str) -> None:
-    """Wait for the launch sweep to archive the idle dirty tree."""
+    """Wait for the launch sweep to archive the idle dirty tree. A read that meets the sweep's
+    own Git work or a busy store answers 503 and is asked again: it is a poll, not the check."""
     deadline = time.monotonic() + HANG_GUARD_S
     url = f"/api/v2/code/{folders.code_id}/worktree-archives"
-    while worktree_id not in [
-        archive["worktree_id"] for archive in _answer(client.get(url, headers=BEARER))["archives"]
-    ]:
+    while True:
+        response = client.get(url, headers=BEARER)
+        if response.status_code != 503 and worktree_id in [
+            archive["worktree_id"] for archive in _answer(response)["archives"]
+        ]:
+            return
         assert time.monotonic() < deadline, "the sweep did not archive the worktree"
         time.sleep(0.05)
 
