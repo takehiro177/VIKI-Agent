@@ -404,17 +404,21 @@ test("package.json pins exactly two devDependencies and one dependency", () => {
   assert.deepEqual(pkg.dependencies, { "electron-updater": "6.8.10" });
 });
 
-test("package.json overrides only the vulnerable ranges of minimatch and tar, each with its first release with no open advisory", () => {
+test("package.json overrides only the vulnerable ranges of cross-spawn, minimatch and tar, each with a release that has no open advisory", () => {
   assert.deepEqual(pkg.overrides, {
+    "cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
     "minimatch@>=7.0.0 <11.0.8": "11.0.8",
     "tar@>=7.0.0 <8.0.2": "8.0.2",
   });
 });
 
-test("the tar override holds only while native rebuilds stay off", () => {
-  // The override also reaches node-gyp, whose header download (node-gyp/lib/install.js) pipes
-  // into tar.extract() as a stream, the form tar 8 does not have. Neither switch below lets
-  // electron-builder run it.
+test("the tar and cross-spawn overrides hold only while native rebuilds stay off", () => {
+  // The tar override also reaches node-gyp, whose header download (node-gyp/lib/install.js) pipes
+  // into tar.extract() as a stream, the form tar 8 does not have. On Windows, cross-spawn 7.1.1
+  // runs a batch file it finds in PATH with the working folder in %~dp0 (fixed in 7.1.2), which
+  // breaks npm.cmd and node-gyp.cmd; the builder spawns those for a native rebuild, and otherwise
+  // only for a workspace lookup that falls back when npm fails. Neither switch below lets
+  // electron-builder run a rebuild.
   assert.equal(pkg.build.npmRebuild, false);
   assert.equal("nodeGypRebuild" in pkg.build, false);
 });
