@@ -10,12 +10,16 @@ filter drivers the configuration defines (Git LFS's own commands, which Git star
 stay, and download nothing), without a signing program named by a path inside the copy, with
 every transport refused (no fetch of a missing object) but for a push and its remote check,
 and, for `status` and `diff`, outside nested repositories (`CodeGit.operation`, `CodeGit.git`).
+
+A worktree the app did not make is not trusted either: `CodeGit.pinned` runs every command there
+with the repository's own admin folder (`admin_dir`), so the folder's `.git` file is never read.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import sys
 import threading
@@ -40,6 +44,8 @@ ARGV_PATH_CHARS = 16_000
 # The filter drivers and named transports one Bot copy's commands can switch off: each is a few
 # `-c` options on every command line there.
 MAX_BOT_COPY_SETTINGS = 32
+# The most entries of a repository's `worktrees/` folder `admin_dir` reads.
+MAX_ADMIN_ENTRIES = 256
 
 _LOGGER = logging.getLogger(__name__)
 # The query's own setting: an answer without it is a failed read, never "nothing is set".
@@ -222,10 +228,11 @@ def _subcommand_at(args: tuple[str, ...]) -> int:
 
 
 def _outside_nested(args: tuple[str, ...]) -> tuple[str, ...]:
-    """A Bot copy's `status` or `diff` with `--ignore-submodules=dirty`, unless it already
-    names `all`. To tell whether a gitlink is modified, both otherwise start Git inside its
-    folder, a nested repository whose own config (a filter, a remote's command) is Bot-writable
-    and outside the guarded settings. `dirty` still reports a gitlink whose commit moved or was
+    """A Bot copy's or a pinned outside tree's `status` or `diff` with
+    `--ignore-submodules=dirty`, unless it already names `all`. To tell whether a gitlink is
+    modified, both otherwise start Git inside its folder, a nested repository whose own config
+    (a filter, a remote's command) is writable by the tree's writer and outside the guarded
+    settings. `dirty` still reports a gitlink whose commit moved or was
     staged, so a review keeps its row. It is an option because a copy's `.gitmodules` overrides
     the config default; options end at `--`, since a path after it can be spelled like one."""
     at = _subcommand_at(args)
@@ -248,6 +255,7 @@ class _Verified:
     pointer: str | None = None  # what a Bot copy's own `.git` said when it was verified
     unfiltered: tuple[str, ...] = ()  # the filter drivers its commands run without
     rewrites: bool = False  # whether one of them also changes a file on checkout
+    pinned: bool = False  # `options` name the admin folder; `CodeGit.pinned` made it
 
 
 @dataclass
@@ -266,6 +274,45 @@ def _pointer(root: Path) -> str:
         return git_guard._pointer(root / ".git")
     except OSError, ValueError, CodeError:  # missing, a folder or a link, or not text
         return ""
+
+
+def _names(admin: Path, tree: Path) -> bool:
+    """Whether `admin` is a linked worktree's admin folder (a plain folder with a `HEAD` and a
+    `commondir`) whose `gitdir` file names `<tree>/.git`, compared by real path. A folder with
+    a `config.worktree` (a sparse checkout writes one) names nothing: Git reads that file
+    under `--git-dir`, and `GitGuard.verify` does not check it."""
+    try:
+        if admin.is_symlink() or admin.is_junction() or not admin.is_dir():
+            return False
+        if not (admin / "HEAD").is_file() or not (admin / "commondir").is_file():
+            return False
+        if os.path.lexists(admin / "config.worktree"):  # read under `--git-dir`, never verified
+            return False
+        named = Path(admin, git_guard._pointer(admin / "gitdir"))  # an absolute text stays as is
+        if named.name != ".git":
+            return False
+        return os.path.normcase(os.path.realpath(named.parent)) == os.path.normcase(
+            os.path.realpath(tree)
+        )
+    except OSError, ValueError, CodeError:  # missing, not text, too long, or not a file
+        return False
+
+
+def admin_dir(common: Path, tree: Path) -> Path | None:
+    """The one `<common>/worktrees/<name>` folder whose `gitdir` file names `<tree>/.git`, the
+    admin folder Git itself made for that worktree; None when no folder or more than one
+    matches (a `config.worktree` counts as none), or when `worktrees/` holds more than
+    `MAX_ADMIN_ENTRIES` entries. It reads only
+    those small files and starts no Git, so a tree's own `.git` is never consulted."""
+    try:
+        names = sorted(os.listdir(common / "worktrees"))
+    except OSError:
+        return None
+    if len(names) > MAX_ADMIN_ENTRIES:
+        return None
+    found = [common / "worktrees" / name for name in names]
+    found = [admin for admin in found if _names(admin, tree)]
+    return found[0] if len(found) == 1 else None
 
 
 def _asked(raw: str) -> dict[str, str]:
@@ -396,9 +443,41 @@ class CodeGit:
                 self._operation.reset(token)
 
     @contextmanager
+    def pinned(self, tree: Path, admin: Path) -> Iterator[None]:
+        """Run every command in `tree` with the repository's own admin folder `admin`
+        (`admin_dir`) and `tree` as its work tree, whatever the folder's own `.git` says: an
+        outside worktree's folder is not trusted, and its `.git` file could name a planted
+        folder with hostile config. It lasts until this block ends, for this thread and task
+        (`scope`; a child thread or task opens a scope of its own, unpinned), and binds only
+        `tree`, which later `operation` and `git` calls on that exact path reuse, a `fresh` one
+        too. Hooks are off at a private empty folder, as for a Bot copy; filters, signing and
+        transports are as the repository set them. `git_unavailable` for a relative path, a
+        Bot copy, or an `admin` that is not a linked worktree's folder naming `tree`."""
+        if not (admin.is_absolute() and tree.is_absolute()) or not _names(admin, tree):
+            raise CodeError("git_unavailable")
+        if self._guard is not None and self._guard.bot_copy(tree):
+            raise CodeError("git_unavailable")
+        from viki_agent.code.code_checkout import hooks_off  # it imports this module
+
+        with self.scope() as scope:
+            hooks = scope.folders.enter_context(hooks_off(True))
+            options = (*hooks, f"--git-dir={admin}", f"--work-tree={tree}")
+            before = scope.verified.get(tree)
+            scope.verified[tree] = _Verified(options, options, pinned=True)
+            try:
+                yield
+            finally:
+                if before is None:
+                    scope.verified.pop(tree, None)
+                else:
+                    scope.verified[tree] = before
+
+    @contextmanager
     def _verified(self, root: Path, fresh: bool) -> Iterator[_Verified]:
         with self.scope() as scope:
-            found = None if fresh else scope.verified.get(root)
+            found = scope.verified.get(root)
+            if fresh and (found is None or not found.pinned):  # a pin is not a verification
+                found = None
             # A Bot can rewrite its copy's own `.git` without a permission prompt, and Git
             # follows it to another configuration: read again before each later command, so a
             # change is verified again (and refused) rather than used by the rest of the
@@ -485,9 +564,12 @@ class CodeGit:
         stand-in for `winproc.git` without it still answers every other call."""
         with self._verified(root, False) as verified:
             options = verified.options
-            if options:  # only a Bot copy's operation has any
+            if options:  # only a Bot copy's or a pinned operation has any
                 args = _outside_nested(args)
-                if "".join(args[_subcommand_at(args) :][:1]) in _USES_A_REMOTE:
+                if (
+                    not verified.pinned  # a pinned tree keeps the repository's transports
+                    and "".join(args[_subcommand_at(args) :][:1]) in _USES_A_REMOTE
+                ):
                     options = verified.local
             if index is None:
                 return winproc.git(root, *HARDENING, *options, *args, timeout=timeout)

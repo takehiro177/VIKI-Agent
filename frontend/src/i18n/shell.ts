@@ -39,6 +39,21 @@ export const catalog = defineCatalog({
     "shell.agent_changes.worktree_folder": "Folder: {value}",
     "shell.agent_changes.worktree_note":
       "Removes it if its work is merged; otherwise archives it for 30 days and keeps its branch.",
+    "shell.agent_changes.worktree_adopt": "Adopt worktree {name}",
+    "shell.agent_changes.worktree_adopt_note":
+      "Brings the folder under VIKI Agent's care; it is not deleted or changed.",
+    "shell.agent_changes.worktree_move": "Move worktree {name} into the work home",
+    "shell.agent_changes.worktree_move_note":
+      "Moves the folder into the work home under this name.",
+    "shell.agent_changes.worktree_remove": "Remove outside worktree {name}",
+    "shell.agent_changes.worktree_remove_note":
+      "Removes it if it is clean; otherwise archives it for 30 days and keeps its branch.",
+    "shell.agent_changes.worktree_ignored":
+      "It holds {count} git-ignored files or folders (for example build output, local notes). They are deleted with the worktree and are not archived.",
+    "shell.agent_changes.worktree_ignored_one":
+      "It holds 1 git-ignored file or folder (for example build output, local notes). It is deleted with the worktree and is not archived.",
+    "shell.agent_changes.worktree_ignored_unknown":
+      "Its git-ignored files were not checked. Any it holds are deleted with the worktree and are not archived.",
     "shell.agent_changes.from": "Current value",
     "shell.agent_changes.to": "New value",
     "shell.agent_changes.discards": "Value the reset discards",

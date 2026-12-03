@@ -98,6 +98,12 @@ _FIX_BY_CODE = {
     "pinned": "Unpin it first: viki-agent worktree set <id> --unpin",
     "worktree_in_use": "A chat or task is using this worktree. Finish that first, then try again.",
     "bot_copy_root": "This is an agent's private copy; it can't be changed from a chat.",
+    "locked": "It is locked; add --unlock and the owner still decides in the window.",
+    "not_listed": "List the folders again with viki-agent worktree outside.",
+    "holds_base": "That folder holds the base branch; it cannot be removed or adopted.",
+    "denied_location": "VIKI Agent cannot adopt a folder in that place.",
+    "detached_head": "It has no branch (detached HEAD); leave it where it is.",
+    "not_adopted": "Only an adopted folder can be moved in.",
 }
 
 # The top help's closing line; the same sentence as `status.code_work` (agent_api.CODE_WORK).
@@ -290,6 +296,41 @@ def parser() -> argparse.ArgumentParser:
     worktree_restore = _leaf(worktree_sub, "restore", help="Bring an archived worktree back.")
     worktree_restore.add_argument("id")
     worktree_restore.set_defaults(handler=_cmd_worktree_restore)
+
+    worktree_outside = _leaf(
+        worktree_sub,
+        "outside",
+        help="List the worktrees of a project that VIKI Agent did not make.",
+    )
+    worktree_outside.add_argument("--project", required=True)
+    worktree_outside.set_defaults(handler=_cmd_worktree_outside)
+
+    worktree_adopt = _leaf(
+        worktree_sub, "adopt", help="Adopt an outside worktree (waits for the owner's Apply)."
+    )
+    worktree_adopt.add_argument("path")
+    worktree_adopt.add_argument("--project", required=True)
+    worktree_adopt.add_argument("--name")
+    worktree_adopt.set_defaults(handler=_cmd_worktree_adopt)
+
+    worktree_outside_remove = _leaf(
+        worktree_sub,
+        "outside-remove",
+        help="Remove or forget an outside worktree (waits for the owner's Apply).",
+    )
+    worktree_outside_remove.add_argument("path")
+    worktree_outside_remove.add_argument("--project", required=True)
+    worktree_outside_remove.add_argument(
+        "--unlock", action="store_true", help="Also unlock it; the owner still decides."
+    )
+    worktree_outside_remove.set_defaults(handler=_cmd_worktree_outside_remove)
+
+    worktree_move = _leaf(
+        worktree_sub, "move", help="Move an adopted worktree into the work home (waits for Apply)."
+    )
+    worktree_move.add_argument("id")
+    worktree_move.add_argument("--name", required=True)
+    worktree_move.set_defaults(handler=_cmd_worktree_move)
 
     return top
 
@@ -931,4 +972,34 @@ def _cmd_worktree_restore(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
     status, body = call("POST", f"worktrees/{args.id}/restore")
+    return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
+
+
+def _cmd_worktree_outside(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", f"projects/{args.project}/outside")
+    return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
+
+
+def _cmd_worktree_adopt(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    document = {"project": args.project, "path": args.path, "name": args.name}
+    status, body = call("POST", "worktrees/adopt", document)
+    return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
+
+
+def _cmd_worktree_outside_remove(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    document = {"project": args.project, "path": args.path, "unlock": args.unlock}
+    status, body = call("POST", "worktrees/outside-remove", document)
+    return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
+
+
+def _cmd_worktree_move(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("POST", f"worktrees/{args.id}/move", {"name": args.name})
     return _respond(body, status, as_json, out, err, fix_for=_tree_fix)

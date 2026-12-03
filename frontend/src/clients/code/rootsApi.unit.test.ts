@@ -19,6 +19,7 @@ const tree = (over: Record<string, unknown> = {}) => ({
   state: "ready",
   created_at: "2026-10-03T00:00:00Z",
   updated_at: "2026-10-03T00:00:00Z",
+  origin: "ui",
   ...over,
 });
 const archive = (over: Record<string, unknown> = {}) => ({
@@ -525,4 +526,18 @@ test("worktree reads and root POST answers keep the 1 MiB budget before parsing"
   } finally {
     parse.mockRestore();
   }
+});
+
+test("a worktree's origin is kept when known and reads as ui otherwise", async () => {
+  const rows = [
+    tree({ origin: "adopted" }),
+    tree({ origin: "cli" }),
+    tree({ origin: "bot" }),
+    tree({ origin: "elsewhere" }),
+    tree({ origin: 7 }),
+    (({ origin: _o, ...rest }) => rest)(tree()),
+  ];
+  const got = (await createRootsApi("t", reply({ worktrees: rows, truncated: false })).worktrees())
+    .worktrees;
+  expect(got.map((row) => row.origin)).toEqual(["adopted", "cli", "bot", "ui", "ui", "ui"]);
 });

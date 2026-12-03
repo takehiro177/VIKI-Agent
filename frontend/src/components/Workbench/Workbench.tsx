@@ -18,6 +18,7 @@ import {
   type CodeFile,
 } from "../../clients/code/codeApi";
 import type { IssuesApi } from "../../clients/code/issuesApi";
+import type { OutsideApi } from "../../clients/code/outsideApi";
 import type { PreviewsApi } from "../../clients/code/previewsApi";
 import type { ReviewApi } from "../../clients/code/reviewApi";
 import type { RootsApi } from "../../clients/code/rootsApi";
@@ -53,6 +54,8 @@ import "./Workbench.css";
  * is put in the new chat's message box, unsent. */
 export interface WorkbenchRoots {
   api: RootsApi;
+  /** Trees Git holds outside VIKI Agent; the Worktrees tab shows that list only when given. */
+  outside?: OutsideApi;
   onStartSession(
     root: {
       workspace_id: string;
@@ -1016,6 +1019,7 @@ export function Workbench({
                   api={roots.api}
                   folder={folder}
                   onStartSession={roots.onStartSession}
+                  {...(roots.outside ? { outsideApi: roots.outside } : {})}
                   {...(roots.onRaiseLimit ? { onRaiseLimit: roots.onRaiseLimit } : {})}
                   {...(review
                     ? {

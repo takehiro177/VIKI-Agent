@@ -17,6 +17,7 @@ import {
   type RoutineEnableSummary,
   type ScheduleSummary,
   type SettingChangeSummary,
+  type WorktreeChangeSummary,
   type WorktreeDoneSummary,
 } from "../../clients/app/agentChangesApi";
 import { t, tf } from "../../i18n/t";
@@ -68,6 +69,10 @@ function scheduleText(schedule: ScheduleSummary): string {
 function changeText(change: AgentChange, titleOf: (sessionId: string) => string): string {
   if (change.kind === "worktree_done")
     return tf("shell.agent_changes.worktree_done", { name: visibleLine(change.summary.name) });
+  if (change.kind === "worktree_change")
+    return tf(`shell.agent_changes.worktree_${change.summary.action}`, {
+      name: visibleLine(change.summary.name),
+    });
   const title = visibleLine(titleOf(change.session_id) || "Untitled chat");
   if (change.kind === "routine_enable")
     return tf("shell.agent_changes.routine", { title, name: visibleLine(change.summary.name) });
@@ -135,6 +140,34 @@ function worktreeDetail(summary: WorktreeDoneSummary): ReactElement {
       <p>{tf("shell.agent_changes.worktree_branch", { value: visibleLine(summary.branch) })}</p>
       <p>{tf("shell.agent_changes.worktree_folder", { value: visibleLine(summary.path) })}</p>
       <p>{t("shell.agent_changes.worktree_note")}</p>
+    </div>
+  );
+}
+
+/** What a remove hold says about git-ignored files: nothing for none, a count, or "not checked" for
+ * a missing, "unknown" or odd value. The count is digits only, so it is shown as text. */
+function ignoredLine(ignored: string | undefined): ReactElement | null {
+  if (ignored === "" || ignored === "0") return null;
+  return (
+    <p>
+      {ignored === "1"
+        ? t("shell.agent_changes.worktree_ignored_one")
+        : ignored && /^[1-9][0-9]{0,8}$/.test(ignored)
+          ? tf("shell.agent_changes.worktree_ignored", { count: ignored })
+          : t("shell.agent_changes.worktree_ignored_unknown")}
+    </p>
+  );
+}
+
+/** A worktree_change hold: project, branch and folder as text, then what Apply does. */
+function worktreeChangeDetail(summary: WorktreeChangeSummary): ReactElement {
+  return (
+    <div className="agent-changes-detail">
+      <p>{tf("shell.agent_changes.worktree_project", { value: visibleLine(summary.project) })}</p>
+      <p>{tf("shell.agent_changes.worktree_branch", { value: visibleLine(summary.branch) })}</p>
+      <p>{tf("shell.agent_changes.worktree_folder", { value: visibleLine(summary.path) })}</p>
+      <p>{t(`shell.agent_changes.worktree_${summary.action}_note`)}</p>
+      {summary.action === "remove" && ignoredLine(summary.ignored)}
     </div>
   );
 }
@@ -273,9 +306,11 @@ export function AgentChanges({
                 <span>{changeText(change, titleOf)}</span>
                 {change.kind === "worktree_done"
                   ? worktreeDetail(change.summary)
-                  : change.kind === "routine_enable"
-                    ? routineDetail(change.summary)
-                    : settingDetail(change.summary)}
+                  : change.kind === "worktree_change"
+                    ? worktreeChangeDetail(change.summary)
+                    : change.kind === "routine_enable"
+                      ? routineDetail(change.summary)
+                      : settingDetail(change.summary)}
                 <div className="chat-only-banner-actions">
                   <button
                     type="button"
