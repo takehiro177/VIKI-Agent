@@ -261,7 +261,13 @@ async function click(name: string) {
 }
 async function openBotSettings() {
   await settled();
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Bots" })));
+  // The Bots page opens from the Bots section's "+" menu in the left rail.
+  const trigger = sidebar().getByRole("button", { name: "Add or manage Bots" });
+  trigger.focus();
+  await act(async () => {
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  });
+  await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Manage Bots" })));
   await click("Planner");
   await click("Edit profile");
   await settled();

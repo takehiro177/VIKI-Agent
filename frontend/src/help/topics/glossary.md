@@ -23,7 +23,7 @@ cards that need you while **Kanban** is on.
 
 ### Bot
 A saved profile wired to its own Claude Code conversation, so a routine can run it
-and optionally deliver results to **Messaging**. **Bots** lists Chief, Ops, Research, Writer, Engineer, Desk and Checker under **Core team** in every registered vault, before you create any Bot. Their conversations work without the optional Kanban skills.
+and optionally deliver results to **Messaging**. The Bots page lists Chief, Ops, Research, Writer, Engineer, Desk and Checker under **Core team** in every registered vault, before you create any Bot. Their conversations work without the optional Kanban skills.
 
 ### Card
 A note directly in `kanban/`. Its lowercase `status` (`todo`, `working`, `blocked`, `review`,
@@ -54,7 +54,7 @@ An outcome you choose. Decision reads active project overview titles from
 and `status: active`. Chat and Bots can be used without a goal note.
 
 ### MCP server
-A tool server Claude Code can call during a chat. Turn one on or off from the chat bar's **MCP servers** dialog, or for one Bot in **Bots → Bot settings**, then **MCP servers**.
+A tool server Claude Code can call during a chat. Turn one on or off from the chat bar's **MCP servers** dialog, or for one Bot in **Bot settings** on the Bots page, then **MCP servers**.
 
 ### Permission mode
 Controls whether Claude Code asks before acting — Manual, Auto, Accept edits or Plan.

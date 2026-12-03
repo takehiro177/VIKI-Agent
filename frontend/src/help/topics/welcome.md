@@ -52,7 +52,7 @@ Not from VIKI Agent. Chats use the sign-in your Claude Code is set up with: your
 Choose **Set up later**. You can keep chatting and pick a workspace another time.
 
 ### Where are my Bots?
-Bots need an active vault. **Start with VIKI (recommended)** adds the team when you create the vault. The Bots appear under **Bots** after the restart that starts using the vault.
+Bots need an active vault. **Start with VIKI (recommended)** adds the team when you create the vault. The Bots appear in the **Bots** section of the left rail after the restart that starts using the vault.
 
 ### Is anything VIKI Agent does sandboxed?
 No. Read every **Waiting for approval** card before choosing **Allow once**.

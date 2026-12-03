@@ -1111,7 +1111,7 @@ This prepares no conversation and sends no message.
   Bot and prepares a conversation without sending a message.
 - **Sending in a shared Bot thread:** sending to an empty seat in a shared Bot thread also creates
   its missing profile and Bot, then prepares the thread's source conversation for that send.
-- **Add missing Bots:** in **Bots** under **Core team**, it creates each missing seat's profile and
+- **Add missing Bots:** on the Bots page under **Core team**, it creates each missing seat's profile and
   Bot the same way, one seat at a time, and prepares no conversation and sends no message.
 - **Kanban and routines:** these actions need no Kanban skill and create no routine.
 - **Removing a Bot:** leaves its seat empty until you use it again.

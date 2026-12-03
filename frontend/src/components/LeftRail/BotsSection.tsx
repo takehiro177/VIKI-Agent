@@ -1,0 +1,312 @@
+/** The Bots section of the left rail: one line per Bot of the active vault, and under an open Bot
+ * its chats. `state/botTree.ts` decides which Bots and chats there are and in what order; this draws
+ * them with no clock of its own (`nowMs` comes in) and no request. Names, titles and reasons render
+ * as text nodes only. */
+import * as Dropdown from "@radix-ui/react-dropdown-menu";
+import { type ReactElement, useRef, useState } from "react";
+import type { BotRow } from "../../clients/messaging/botsApi";
+import { t } from "../../i18n/t";
+import {
+  BOTS_FOLD,
+  type BotTree,
+  type BotTreeBot,
+  type BotTreeChat,
+  botFoldKey,
+  olderFoldKey,
+} from "../../state/botTree";
+import { timeLabel } from "../../state/rows";
+import { BotFace } from "../Bots/BotFace";
+import { READINESS_TEXT } from "../Bots/teamReadiness";
+import { Icon } from "../Icon/Icon";
+import { StateMark } from "./StateMark";
+import "./BotsSection.css";
+
+/** `no_vault`: the active workspace is not a vault, so the list is not read and none is drawn. */
+export type BotsSectionRead = "loading" | "ready" | "failed" | "no_vault";
+
+export interface BotsSectionProps {
+  tree: BotTree;
+  read: BotsSectionRead;
+  nowMs: number;
+  onFold(key: string): void;
+  /** The five that navigate get the modal their control sits in, when there is one (see
+   * `modalArgs`), as the rail's own destinations do. */
+  onOpenBot(bot: BotRow, modalOrigin?: HTMLElement): void;
+  onOpenChat(sessionId: string, modalOrigin?: HTMLElement): void;
+  onShowBot(bot: BotRow, modalOrigin?: HTMLElement): void;
+  onNewBot(modalOrigin?: HTMLElement): void;
+  onManage(modalOrigin?: HTMLElement): void;
+  onRetry(): void;
+}
+
+/** The modal a control sits in, as the trailing argument of its callback: the rail is a modal
+ * drawer below 800 px, and a view that refuses to be left under an open modal (the Vault) lets a
+ * navigation through only when it names that modal as its origin. Docked, there is none, and the
+ * callback gets no extra argument. */
+function modalArgs(element: Element | null): [] | [HTMLElement] {
+  const modal = element?.closest<HTMLElement>('[aria-modal="true"]');
+  return modal ? [modal] : [];
+}
+
+/** The full sentence is the row's `title`; the short word is what a narrow row can show whole. */
+const BLOCKED_REASON = {
+  archived: { word: "Archived", sentence: t("profiles.reason.profile_blocked") },
+  transcript_missing: {
+    word: "No transcript",
+    sentence: t("profiles.reason.transcript_missing"),
+  },
+} as const;
+
+export function BotsSection({
+  tree,
+  read,
+  nowMs,
+  onFold,
+  onOpenBot,
+  onOpenChat,
+  onShowBot,
+  onNewBot,
+  onManage,
+  onRetry,
+}: BotsSectionProps): ReactElement {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  // Held here, not inside Radix, so opening renders again: the portal target is read from the
+  // trigger, which does not exist yet on the first render.
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  let body: ReactElement | null = null;
+  if (tree.open && read === "no_vault") {
+    // No vault, so no list was read and nothing here can be acted on: one sentence, no rows.
+    body = (
+      <div className="rail-bots-note">
+        <p>{READINESS_TEXT.no_vault}</p>
+      </div>
+    );
+  } else if (tree.open) {
+    const empty = tree.bots.length === 0;
+    body = (
+      <>
+        {empty && read === "loading" ? (
+          <ul className="rail-bot-list" aria-busy="true" aria-label="Loading Bots" />
+        ) : null}
+        {empty && read === "ready" ? (
+          <div className="rail-bots-note">
+            <p>No Bots yet.</p>
+            <button
+              type="button"
+              className="rail-bots-link"
+              onClick={(event) => onManage(...modalArgs(event.currentTarget))}
+            >
+              Add your team
+            </button>
+          </div>
+        ) : null}
+        {empty ? null : (
+          <ul className="rail-bot-list">
+            {tree.bots.map((node) => (
+              <li key={node.bot.bot_id}>
+                <BotItem
+                  node={node}
+                  nowMs={nowMs}
+                  onFold={onFold}
+                  onOpenBot={onOpenBot}
+                  onOpenChat={onOpenChat}
+                  onShowBot={onShowBot}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+        {read === "failed" ? (
+          <div className="rail-bots-note">
+            <p role="status">Bots could not be read.</p>
+            <button type="button" className="rail-bots-link" onClick={onRetry}>
+              Retry
+            </button>
+          </div>
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    <section className="rail-bots" aria-label="Bots and their chats">
+      <div className="rail-fold-head">
+        <button
+          type="button"
+          className="rail-fold"
+          aria-expanded={tree.open}
+          onClick={() => onFold(BOTS_FOLD)}
+        >
+          <Icon name="chevron" size={12} />
+          <span className="rail-fold-label">Bots</span>
+          {tree.count !== null ? (
+            <>
+              {" "}
+              <span className="rail-fold-count">{tree.count}</span>
+            </>
+          ) : null}
+        </button>
+        <Dropdown.Root open={menuOpen} onOpenChange={setMenuOpen} modal={false}>
+          <Dropdown.Trigger
+            ref={triggerRef}
+            className="rail-bots-add"
+            aria-label="Add or manage Bots"
+          >
+            <Icon name="plus" size={14} />
+          </Dropdown.Trigger>
+          {/* Portalled so the rail's scroll box cannot clip it; into the drawer when the rail is
+              one, because the drawer is modal and owns focus and Escape. */}
+          <Dropdown.Portal container={triggerRef.current?.closest<HTMLElement>(".rail-drawer")}>
+            <Dropdown.Content
+              className="rail-bots-menu menu-panel"
+              align="end"
+              sideOffset={6}
+              collisionPadding={8}
+            >
+              {/* The trigger, not the item: the menu is portalled, into the drawer only when the
+                  trigger is in one. */}
+              <Dropdown.Item
+                className="mi"
+                onSelect={() => onNewBot(...modalArgs(triggerRef.current))}
+              >
+                New Bot
+              </Dropdown.Item>
+              <Dropdown.Item
+                className="mi"
+                onSelect={() => onManage(...modalArgs(triggerRef.current))}
+              >
+                Manage Bots
+              </Dropdown.Item>
+            </Dropdown.Content>
+          </Dropdown.Portal>
+        </Dropdown.Root>
+      </div>
+      {body}
+    </section>
+  );
+}
+
+interface BotItemProps {
+  node: BotTreeBot;
+  nowMs: number;
+  onFold(key: string): void;
+  onOpenBot(bot: BotRow, modalOrigin?: HTMLElement): void;
+  onOpenChat(sessionId: string, modalOrigin?: HTMLElement): void;
+  onShowBot(bot: BotRow, modalOrigin?: HTMLElement): void;
+}
+
+function BotItem({
+  node,
+  nowMs,
+  onFold,
+  onOpenBot,
+  onOpenChat,
+  onShowBot,
+}: BotItemProps): ReactElement {
+  const { bot, name } = node;
+  const meta =
+    node.working > 0 ? `${node.working} working` : node.newest ? timeLabel(node.newest, nowMs) : "";
+  const chatRow = (chat: BotTreeChat): ReactElement => (
+    <li key={chat.sessionId}>
+      <ChatItem
+        chat={chat}
+        nowMs={nowMs}
+        // The main chat is the Bot's own front door: it opens through the Bot, which can start it.
+        onClick={(row) => {
+          const modal = modalArgs(row);
+          if (chat.blocked) onShowBot(bot, ...modal);
+          else if (chat.main) onOpenBot(bot, ...modal);
+          else onOpenChat(chat.sessionId, ...modal);
+        }}
+      />
+    </li>
+  );
+
+  return (
+    <>
+      <div className="rail-bot-row">
+        <button
+          type="button"
+          className="rail-bot-chevron"
+          aria-label={`${name} chats`}
+          aria-expanded={node.open}
+          onClick={() => onFold(botFoldKey(bot.bot_id))}
+        >
+          <Icon name="chevron" size={12} />
+        </button>
+        <button
+          type="button"
+          className="rail-bot-open"
+          aria-label={`Open ${name}`}
+          title={node.status.text}
+          onClick={(event) => onOpenBot(bot, ...modalArgs(event.currentTarget))}
+        >
+          <BotFace
+            profileId={bot.profile_id}
+            identity={bot.profile?.identity ?? null}
+            name={name}
+            size={24}
+            state={node.status.state}
+            frontDoor={node.seat === "chief"}
+            decorative
+          />
+          <span className="rail-bot-name">{name}</span>
+          {meta ? <span className="rail-bot-meta">{meta}</span> : null}
+        </button>
+      </div>
+      {node.open ? (
+        <ul className="rail-bot-chats">
+          {node.chats.map(chatRow)}
+          {node.olderOpen ? node.older.map(chatRow) : null}
+          {node.older.length > 0 ? (
+            <li>
+              <button
+                type="button"
+                className="rail-bot-older"
+                aria-expanded={node.olderOpen}
+                onClick={() => onFold(olderFoldKey(bot.bot_id))}
+              >
+                {node.olderOpen ? "Hide older" : `Show ${node.older.length} older`}
+              </button>
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
+    </>
+  );
+}
+
+function ChatItem({
+  chat,
+  nowMs,
+  onClick,
+}: {
+  chat: BotTreeChat;
+  nowMs: number;
+  /** Gets the row's own button, from which the caller reads the modal it sits in. */
+  onClick(row: HTMLElement): void;
+}): ReactElement {
+  const reason = chat.blocked ? BLOCKED_REASON[chat.blocked] : null;
+  const aside = reason?.word ?? (chat.modified ? timeLabel(chat.modified, nowMs) : "");
+  return (
+    <button
+      type="button"
+      className="rail-bot-chat"
+      aria-current={chat.selected ? "true" : undefined}
+      data-blocked={chat.blocked ? "true" : undefined}
+      title={reason?.sentence}
+      onClick={(event) => onClick(event.currentTarget)}
+    >
+      <span className="rail-bot-glyph">
+        {chat.state ? (
+          <StateMark state={chat.state} size={14} />
+        ) : chat.main ? (
+          <Icon name="home" size={14} />
+        ) : null}
+      </span>
+      <span className="rail-bot-chat-title">{chat.main ? "Main chat" : chat.title}</span>
+      {aside ? <span className="rail-bot-chat-aside">{aside}</span> : null}
+    </button>
+  );
+}

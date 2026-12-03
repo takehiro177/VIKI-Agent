@@ -47,6 +47,10 @@ export interface LeftRailProps {
   newMenu?: ReactNode;
   /** Live now, between the destinations and the list: it stays in view while the list scrolls. */
   live?: ReactNode;
+  /** The Bots section: the first thing inside the scrolling list, above the session list. */
+  bots?: ReactNode;
+  /** Folds the session list under a "Chats" heading; drawn only beside `bots`. */
+  chatsFold?: { open: boolean; onToggle(): void };
   /** The existing session list and its controls. */
   children?: ReactNode;
 }
@@ -65,8 +69,33 @@ export function LeftRail({
   onWorkspace,
   newMenu,
   live,
+  bots,
+  chatsFold,
   children,
 }: LeftRailProps) {
+  // Without `bots` the list is exactly the children, so callers that never pass it keep their DOM.
+  const sessions = bots ? (
+    <>
+      {bots}
+      {chatsFold ? (
+        // Not a `.lbl`: the day labels are the only `.lbl` inside the list.
+        <div className="rail-fold-head">
+          <button
+            type="button"
+            className="rail-fold"
+            aria-expanded={chatsFold.open}
+            onClick={chatsFold.onToggle}
+          >
+            <Icon name="chevron" size={12} />
+            <span className="rail-fold-label">Chats</span>
+          </button>
+        </div>
+      ) : null}
+      {chatsFold && !chatsFold.open ? null : children}
+    </>
+  ) : (
+    children
+  );
   const newButton = onNewConversation ? (
     <button
       type="button"
@@ -145,10 +174,10 @@ export function LeftRail({
         // leave, never of the whole rail.
         <div className="rail-lists">
           <div className="rail-live">{live}</div>
-          <div className="rail-sessions">{children}</div>
+          <div className="rail-sessions">{sessions}</div>
         </div>
       ) : (
-        <div className="rail-sessions">{children}</div>
+        <div className="rail-sessions">{sessions}</div>
       )}
       {workspace || onWorkspace ? (
         <div className="rail-footer">

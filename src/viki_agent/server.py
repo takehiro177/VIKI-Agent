@@ -1690,12 +1690,18 @@ def create_app(
             return _unauthorized()
         listing = await asyncio.to_thread(catalog.list_sessions)
         if bots is not None:
-            bot_sessions = await storage_call(bots.chat_session_ids)
+            owners = await storage_call(bots.session_owners)
             listing = dataclasses.replace(
                 listing,
                 sessions=[
-                    dataclasses.replace(row, bot=row.session_id in bot_sessions)
+                    dataclasses.replace(
+                        row,
+                        bot=owner is not None,
+                        bot_id=owner[0] if owner else None,
+                        bot_role=owner[1] if owner else None,
+                    )
                     for row in listing.sessions
+                    for owner in [owners.get(row.session_id)]
                 ],
             )
         return Response(

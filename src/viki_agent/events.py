@@ -19,6 +19,8 @@ from viki_agent.turn_input import Attachment
 VERSION = 2
 
 TurnStatus = Literal["success", "cancelled", "error"]
+# A Bot-owned session's part: the Bot's own chat, a chat opened with it, or anything else it owns.
+BotRole = Literal["main", "chat", "run"]
 ErrorCode = Literal[
     "cli_missing",
     "not_logged_in",
@@ -140,6 +142,8 @@ class SessionRow:
     cli_version: str  # of the newest entry
     other: bool  # not VS Code, CLI or this app: listed under "Other (N)", never searched
     bot: bool = False  # Bot ownership recorded by the app; the sessions route adds it
+    bot_id: str | None = None  # the owning Bot; the sessions route sets it with bot_role
+    bot_role: BotRole | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -37,6 +37,9 @@ export const ICONS = {
   decision: "M8 2a4 4 0 0 1 2.5 7.1V11h-5V9.1A4 4 0 0 1 8 2 M6 13h4 M7 15h2",
   folder: "M2 3h5l2 2h5v9H2z",
   plus: "M8 2v12 M2 8h12",
+  home: "M2.5 7.5 8 3l5.5 4.5 M4 6.5V13h8V6.5 M6.5 13V9.5h3V13",
+  // Points right; a list turns it 90 degrees when it opens.
+  chevron: "M6 3.5 10.5 8 6 12.5",
   search: "M11.5 7a4.5 4.5 0 1 1-9 0a4.5 4.5 0 1 1 9 0 M10.5 10.5 14 14",
   trash: "M3 4.5h10 M6.5 4.5V3h3v1.5 M4.5 4.5l.7 9h5.6l.7-9 M7 7v4.5 M9 7v4.5",
   statusTodo: "M8 2.5a5.5 5.5 0 1 1 0 11a5.5 5.5 0 1 1 0-11z",
@@ -57,7 +60,7 @@ export type IconName = keyof typeof ICONS;
 
 export interface IconProps {
   name: IconName;
-  size?: 14 | 16 | 20;
+  size?: 12 | 14 | 16 | 20;
 }
 
 export function Icon({ name, size = 16 }: IconProps): ReactElement {

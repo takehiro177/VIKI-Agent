@@ -80,6 +80,22 @@ export interface BotsViewProps {
   confirm?(message: string): boolean;
   team?: { live: TeamLive; readiness: TeamReadiness };
   initialSeat?: SeatId | null;
+  /**
+   * Asks the page to open its New Bot form. A number rather than a boolean so each request is
+   * distinct: the same page is asked again by raising the value, and one value opens it once.
+   */
+  createRequest?: number;
+  /**
+   * Called once for each request value the page has taken up. The caller uses it to clear its
+   * pending request, so a remount of the page does not replay it.
+   */
+  onCreateRequestHandled?(): void;
+  /**
+   * Called whenever the list of Bots this page shows changes in content, the first list after a
+   * mount included, with that list; so another view of the same list can compare and read again.
+   * A change the page makes without a list (a seat's Bot opened as the page leaves) passes none.
+   */
+  onBotsChanged?(bots?: readonly BotRow[]): void;
   onEditProfile?(profileId: string): void;
   onRecheckTeam?(): void;
 }
@@ -145,6 +161,9 @@ export function BotsView({
   confirm = (message) => window.confirm(message),
   team,
   initialSeat = null,
+  createRequest = 0,
+  onCreateRequestHandled,
+  onBotsChanged,
   onEditProfile,
   onRecheckTeam,
 }: BotsViewProps) {
@@ -189,6 +208,21 @@ export function BotsView({
   const scope = `${selectedId ?? (shownSeat ? `seat:${shownSeat}` : "")}:${activeWorkspaceId}`;
   const current = useRef(scope);
   current.current = scope;
+  // The caller passes a new arrow each render; reading it through a ref keeps the effect keyed on
+  // the list alone, so a caller that sets state in the callback cannot loop.
+  const botsChanged = useRef(onBotsChanged);
+  botsChanged.current = onBotsChanged;
+  // Reports a change of content, not a read: the page re-reads and patches its list on every visit
+  // and selection, and an equal list tells the caller nothing. The first list after a mount counts
+  // as a change (null differs), because a Bot can be made while this page is not mounted.
+  const lastBots = useRef<string | null>(null);
+  useEffect(() => {
+    if (!listing) return;
+    const content = JSON.stringify(listing.bots);
+    if (content === lastBots.current) return;
+    lastBots.current = content;
+    botsChanged.current?.(listing.bots);
+  }, [listing]);
   const currentBot = useRef<{
     scope: string;
     bot: BotRow;
@@ -285,6 +319,22 @@ export function BotsView({
       action.current = null;
     };
   }, [scope, api]);
+  const handledCreateRequest = useRef(0);
+  // Declared after the reset effect above so a request that arrives together with a scope change
+  // still leaves the form open. leave and the callback come from this same render, so neither is
+  // stale.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new request value opens the form, not a new leave
+  useEffect(() => {
+    if (createRequest <= 0 || createRequest === handledCreateRequest.current) return;
+    handledCreateRequest.current = createRequest;
+    leave(() => setCreating(true));
+    onCreateRequestHandled?.();
+    // StrictMode replays this effect after its cleanups; the reset effect has just closed the form,
+    // so the replay must handle the value again. A re-render with the same value never re-runs it.
+    return () => {
+      handledCreateRequest.current = 0;
+    };
+  }, [createRequest]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a vault or client change stops Add missing Bots; a selection change does not
   useEffect(() => {
     setAdding(false);
@@ -533,16 +583,28 @@ export function BotsView({
       try {
         opened = await openSeat(api, client, target, activeWorkspaceId, signal);
       } catch (error) {
-        if (valid(signal, captured)) setActionError(seatErrorText(error, target));
+        // The Bot may exist already (the chat prepare is the step that can throw). A page still in
+        // scope reads again and its list effect reports; otherwise the rail is told with no list.
+        if (valid(signal, captured)) {
+          setActionError(seatErrorText(error, target));
+          reload();
+        } else botsChanged.current?.();
         return;
       }
-      if (!valid(signal, captured)) return;
+      if (!valid(signal, captured)) {
+        botsChanged.current?.();
+        return;
+      }
       const { bot, chat } = opened;
       setSeat(null);
       onSelect(bot.bot_id);
       // A blocked chat leaves the Bot selected so its desk shows the blockers.
       if (!("session_id" in chat.preview)) reload();
-      else leave(() => onOpenChat(chat.preview as PreparedProfilePreview, bot));
+      else {
+        // The page leaves without a list read, so the list effect never hears of the Bot made here.
+        botsChanged.current?.();
+        leave(() => onOpenChat(chat.preview as PreparedProfilePreview, bot));
+      }
     });
   }
   async function addMissing() {

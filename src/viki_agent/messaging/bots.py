@@ -8,7 +8,7 @@ import sqlite3
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, get_args
 
 from viki_agent.automation.routines import (
     MAX_ROUTINES,
@@ -22,6 +22,7 @@ from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit
 from viki_agent.conversations.drafts import require_private_store
 from viki_agent.decision_loop.rules import ELIGIBLE, REASONS
+from viki_agent.events import BotRole
 from viki_agent.messaging.card_runs import rows_for_bot
 from viki_agent.persistence.bot_schemas import LEARNING_TABLES
 from viki_agent.profiles.service import MAX_INTEGER, ProfileError, ProfileService
@@ -60,6 +61,57 @@ _CODE_FOLDER_ERRORS = {
     "git_unavailable": "code_folder_git_unavailable",
     "git_settings_changed": "git_settings_changed",
 }
+
+
+# The owner rule: a current Bot owns its own chat, every session its memory names, and every bound
+# chat on its profile and vault that no other Bot's memory claims.
+_OWNED = (
+    "owned(session_id,bot_id) AS (SELECT chat_session_id,bot_id FROM bots "
+    "UNION SELECT m.session_id,m.bot_id FROM session_bot_memory m "
+    "JOIN bots bot ON bot.bot_id=m.bot_id "
+    "UNION SELECT b.session_id,bot.bot_id FROM session_profile_bindings b "
+    "JOIN bots bot ON bot.profile_id=b.profile_id AND bot.workspace_id=b.workspace_id "
+    "WHERE NOT EXISTS (SELECT 1 FROM session_bot_memory owner "
+    "WHERE owner.session_id=b.session_id AND owner.bot_id!=bot.bot_id))"
+)
+# The "interactive chat" rule, once, over the aliases b (session_profile_bindings), s (sessions)
+# and bot (bots): shared by `threads` and `session_owners`, so a role "chat" is exactly a listed
+# thread. A known routine origin stays excluded after its attempts are pruned; a Bot thread's
+# member is a run, not a chat of its own.
+_INTERACTIVE = (
+    "b.profile_id=bot.profile_id AND b.workspace_id=bot.workspace_id AND s.origin='profile' "
+    "AND b.session_id<>bot.chat_session_id AND b.launch_origin<>'routine' "
+    "AND NOT EXISTS (SELECT 1 FROM task_attempts t WHERE t.session_id=b.session_id) "
+    "AND NOT EXISTS (SELECT 1 FROM session_bot_memory owner "
+    "WHERE owner.session_id=b.session_id AND owner.bot_id<>bot.bot_id) "
+    # `NOT IN`, not a correlated `NOT EXISTS`: the member list does not depend on the row, so
+    # SQLite reads it once per statement instead of scanning the table for every owned session
+    # (its only index starts with `thread_id`). The column is NOT NULL, so `NOT IN` cannot turn
+    # unknown.
+    "AND b.session_id NOT IN (SELECT session_id FROM bot_thread_sessions)"
+)
+# Kept as module constants so a test can ask SQLite for each statement's query plan.
+_OWNERS_SQL = (
+    "WITH " + _OWNED + " SELECT o.session_id,o.bot_id,"
+    "CASE WHEN o.session_id=bot.chat_session_id THEN 'main' "
+    "WHEN EXISTS (SELECT 1 FROM session_profile_bindings b "
+    "JOIN sessions s ON s.session_id=b.session_id "
+    "WHERE b.session_id=o.session_id AND " + _INTERACTIVE + ") THEN 'chat' "
+    "ELSE 'run' END "
+    "FROM owned o JOIN bots bot ON bot.bot_id=o.bot_id "
+    # The main chat sorts first, so it wins if a corrupt store names two owners.
+    "ORDER BY o.session_id,(o.session_id=bot.chat_session_id) DESC,o.bot_id"
+)
+_THREADS_SQL = (
+    "SELECT b.session_id,b.profile_revision,b.created_at,b.native_started,"
+    "coalesce(m.title,'') AS title,coalesce(m.archived,0) AS archived "
+    "FROM bots bot JOIN session_profile_bindings b "
+    "ON b.profile_id=bot.profile_id AND b.workspace_id=bot.workspace_id "
+    "JOIN sessions s ON s.session_id=b.session_id "
+    "LEFT JOIN session_metadata m ON m.session_id=b.session_id AND m.scope=? "
+    "WHERE bot.bot_id=? AND " + _INTERACTIVE + " "
+    "ORDER BY b.created_at DESC,b.session_id DESC LIMIT ?"
+)
 
 
 class BotError(ValueError):
@@ -330,27 +382,38 @@ class BotService:
             rows = self._registry(connection)
         return self._project(rows)
 
+    def session_owners(self) -> dict[str, tuple[str, BotRole]]:
+        """Every session a current Bot owns, as session id -> (bot id, role), older profile-pair
+        chats included. A removed Bot's chats are not Bot chats, even when a new Bot takes its seat.
+
+        The role is "main" for the Bot's own chat, "chat" for a session `threads` lists, and "run"
+        for anything else it owns: a routine run, a shared-thread member, or a session owned by
+        memory without an interactive binding on the Bot's profile and vault. A task thread of a
+        Kanban card is a "chat".
+        """
+        require_private_store(self.store)
+        with self.store._connection() as connection:
+            rows = connection.execute(_OWNERS_SQL).fetchall()
+        owners: dict[str, tuple[str, BotRole]] = {}
+        for session_id, bot_id, role in rows:
+            session_id = _id(session_id, code="corrupt")
+            bot_id = _id(bot_id, code="corrupt")
+            if role not in get_args(BotRole):
+                raise BotError("corrupt")
+            owners.setdefault(session_id, (bot_id, role))
+        return owners
+
     def chat_session_ids(self) -> set[str]:
         """Chats a current Bot owns, by the owner rule `threads` uses, older profile-pair chats
         included. A removed Bot's chats are not Bot chats, even when a new Bot takes its seat.
 
         A Bot thread's member sessions are bound chats, so the memory and pair arms cover them.
         """
-        require_private_store(self.store)
-        with self.store._connection() as connection:
-            rows = connection.execute(
-                "SELECT chat_session_id FROM bots "
-                "UNION SELECT m.session_id FROM session_bot_memory m "
-                "JOIN bots bot ON bot.bot_id=m.bot_id "
-                "UNION SELECT b.session_id FROM session_profile_bindings b "
-                "JOIN bots bot ON bot.profile_id=b.profile_id AND bot.workspace_id=b.workspace_id "
-                "WHERE NOT EXISTS (SELECT 1 FROM session_bot_memory owner "
-                "WHERE owner.session_id=b.session_id AND owner.bot_id!=bot.bot_id)"
-            ).fetchall()
-        return {_id(row[0], code="corrupt") for row in rows}
+        return set(self.session_owners())
 
     def threads(self, bot_id: str) -> dict[str, Any]:
-        """Chats for this Bot's profile and vault, unless owned by another Bot or a routine.
+        """Chats for this Bot's profile and vault, unless owned by another Bot, a routine or a
+        shared Bot thread.
 
         A known routine origin stays excluded after its attempts are pruned; an older binding
         of unknown origin keeps the attempt and owner filters without being called interactive.
@@ -367,24 +430,7 @@ class BotService:
                 raise BotError("workspace_missing")
             scope = hashlib.sha256(workspace["canonical_key"].encode("utf-8")).hexdigest()
             rows = connection.execute(
-                "SELECT b.session_id,b.profile_revision,b.created_at,b.native_started,"
-                "coalesce(m.title,'') AS title,coalesce(m.archived,0) AS archived "
-                "FROM session_profile_bindings b JOIN sessions s ON s.session_id=b.session_id "
-                "LEFT JOIN session_metadata m ON m.session_id=b.session_id AND m.scope=? "
-                "WHERE b.profile_id=? AND b.workspace_id=? AND s.origin='profile' "
-                "AND b.session_id!=? AND b.launch_origin<>'routine' AND NOT EXISTS "
-                "(SELECT 1 FROM task_attempts t WHERE t.session_id=b.session_id) "
-                "AND NOT EXISTS (SELECT 1 FROM session_bot_memory owner "
-                "WHERE owner.session_id=b.session_id AND owner.bot_id!=?) "
-                "ORDER BY b.created_at DESC,b.session_id DESC LIMIT ?",
-                (
-                    scope,
-                    bot["profile_id"],
-                    bot["workspace_id"],
-                    bot["chat_session_id"],
-                    bot["bot_id"],
-                    MAX_BOT_THREADS + 1,
-                ),
+                _THREADS_SQL, (scope, bot["bot_id"], MAX_BOT_THREADS + 1)
             ).fetchall()
         threads = []
         for row in rows[:MAX_BOT_THREADS]:
