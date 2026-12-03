@@ -99,6 +99,7 @@ from viki_agent.code.code_save import CodeSaver
 from viki_agent.code.integration_api import integration_routes
 from viki_agent.code.issues import IssueReader
 from viki_agent.code.issues_api import issue_routes
+from viki_agent.code.outside_worktrees import OutsideService
 from viki_agent.code.preview_windows import PreviewWindows
 from viki_agent.code.previews import PreviewService
 from viki_agent.code.previews_api import preview_routes
@@ -740,6 +741,46 @@ async def _watch_kanban_loop(
 # --- app -----------------------------------------------------------------------------------------
 
 
+def transcripts_in(homes: Callable[[], Sequence[Path]]) -> Callable[[Path], bool]:
+    """`WorktreeService`'s `has_transcripts`: whether any Claude account home, in `homes()`, has
+    a transcript folder keyed to `path` (`catalog.project_dir`). A folder that cannot be read
+    counts as having one, and nothing raises; blocking, so the service asks it off the loop."""
+
+    def has_transcripts(path: Path) -> bool:
+        try:
+            return any(project_dir(home, path).exists() for home in homes())
+        except OSError, ValueError:
+            return True
+
+    return has_transcripts
+
+
+def admitting(admit: Callable[[str], object]) -> Callable[[Path], bool]:
+    """`OutsideService`'s `admit_adopt` from `ProjectService.admit_adopt`: True when it admits the
+    path, False for any refusal or failure, never raising."""
+
+    def admits(path: Path) -> bool:
+        try:
+            admit(str(path))
+        except Exception:
+            return False
+        return True
+
+    return admits
+
+
+def worktree_origins(store: SessionStore) -> Callable[[Sequence[str]], dict[str, str]]:
+    """`root_routes`' `origin_of`: each known worktree id's origin, in one store read."""
+
+    def origins(worktree_ids: Sequence[str]) -> dict[str, str]:
+        return {
+            worktree_id: detail["origin"]
+            for worktree_id, detail in store.worktree_details(worktree_ids).items()
+        }
+
+    return origins
+
+
 def storage_readiness(
     store: SessionStore | None, data_dir: Path, *, refusal: str = "recovery_required"
 ) -> StorageReadiness:
@@ -883,6 +924,7 @@ def create_app(
     publications: VaultPublicationService | None = None
     session_roots: SessionRoots | None = None
     worktree_service: WorktreeService | None = None
+    outside_service: OutsideService | None = None
     project_service: ProjectService | None = None
     check_runner: CheckRunner | None = None
     terminals: TerminalService | None = None
@@ -2841,6 +2883,7 @@ def create_app(
                     pulls=lambda: pull_reader,
                     projects=lambda: project_service,
                     worktrees=lambda: worktree_service,
+                    outside=lambda: outside_service,
                 )
             )
             routes.extend(
@@ -3050,6 +3093,16 @@ def create_app(
                     settings is not None and settings.flag("workbench.worktree_cleanup") is True
                 ),
                 project_folder=project_service.place_for,
+                admit_adopt=project_service.admit_adopt,
+                has_transcripts=transcripts_in(
+                    lambda: (config.claude_home, *(accounts.extra_homes if accounts else ()))
+                ),
+            )
+            outside_service = OutsideService(
+                manager.app_state.store,
+                workspaces,
+                code_git,
+                admit_adopt=admitting(project_service.admit_adopt),
             )
             # The Bot-copy spawn hook: makes a granted Bot chat's copy on its first send and
             # rechecks a bound copy before every spawn, with this one worktree service.
@@ -3084,6 +3137,8 @@ def create_app(
                     ),
                     # As a spawn admits (`SessionManager`'s `admit`): one more live session.
                     can_start=lambda: len(manager.live()) < manager.max_live(),
+                    outside=outside_service,
+                    origin_of=worktree_origins(manager.app_state.store),
                 )
             )
             review = CodeReview(manager.app_state.store, code_git)

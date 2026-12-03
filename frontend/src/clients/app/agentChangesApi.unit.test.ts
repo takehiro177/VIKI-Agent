@@ -240,3 +240,83 @@ test("decide with no `state` in the answer is unavailable", async () => {
     "unavailable",
   );
 });
+
+const OUTSIDE = {
+  change_id: "c10",
+  session_id: "s4",
+  kind: "worktree_change",
+  summary: {
+    action: "adopt",
+    name: "fix-login",
+    project: "app",
+    branch: "fix/login",
+    path: "C:/code/fix-login",
+  },
+  expires_in_s: 600,
+};
+
+test("a worktree_change parses with action adopt, move or remove; any other action or a missing string drops it", async () => {
+  const withSummary = (id: string, patch: Record<string, unknown>) => ({
+    ...OUTSIDE,
+    change_id: id,
+    summary: { ...OUTSIDE.summary, ...patch },
+  });
+  const fetchImpl = reply({
+    seq: 1,
+    changes: [
+      OUTSIDE,
+      withSummary("m", { action: "move" }),
+      withSummary("r", { action: "remove" }),
+      withSummary("x", { action: "format" }),
+      withSummary("n", { action: 3 }),
+      withSummary("p", { path: undefined }),
+      withSummary("b", { branch: 3 }),
+    ],
+  });
+  const result = await createAgentChangesApi("tok", fetchImpl).list();
+  expect(result.changes.map((change: AgentChange) => change.change_id)).toEqual(["c10", "m", "r"]);
+});
+
+test("a remove card reads the ignored field as nothing, a count or unknown; a missing or odd one is unknown", async () => {
+  const card = (id: string, action: string, patch: Record<string, unknown>) => ({
+    ...OUTSIDE,
+    change_id: id,
+    summary: { ...OUTSIDE.summary, action, ...patch },
+  });
+  const fetchImpl = reply({
+    seq: 1,
+    changes: [
+      card("empty", "remove", { ignored: "" }),
+      card("zero", "remove", { ignored: "0" }),
+      card("n", "remove", { ignored: "12" }),
+      card("unk", "remove", { ignored: "unknown" }),
+      card("missing", "remove", {}),
+      card("num", "remove", { ignored: 5 }),
+      card("neg", "remove", { ignored: "-3" }),
+      card("big", "remove", { ignored: "99999999999999999999" }),
+      card("hostile", "remove", { ignored: "<b>7</b> files" }),
+      card("adopt", "adopt", { ignored: "9" }),
+      card("move", "move", { ignored: "unknown" }),
+    ],
+  });
+  const result = await createAgentChangesApi("tok", fetchImpl).list();
+  const ignored = Object.fromEntries(
+    result.changes.map((change: AgentChange) => [
+      change.change_id,
+      change.kind === "worktree_change" ? change.summary.ignored : null,
+    ]),
+  );
+  expect(ignored).toEqual({
+    empty: "",
+    zero: "",
+    n: "12",
+    unk: "unknown",
+    missing: "unknown",
+    num: "unknown",
+    neg: "unknown",
+    big: "unknown",
+    hostile: "unknown",
+    adopt: "",
+    move: "",
+  });
+});

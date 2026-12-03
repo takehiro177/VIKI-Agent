@@ -16,6 +16,7 @@ import { createRoutinesApi } from "./clients/automation/routinesApi";
 import { createChecksApi } from "./clients/code/checksApi";
 import { createCodeApi } from "./clients/code/codeApi";
 import { createIssuesApi } from "./clients/code/issuesApi";
+import { createOutsideApi } from "./clients/code/outsideApi";
 import { createPreviewsApi } from "./clients/code/previewsApi";
 import { createPullsApi } from "./clients/code/pullsApi";
 import { createReviewApi } from "./clients/code/reviewApi";
@@ -109,6 +110,7 @@ const excerpts = createExcerptApi(token);
 const routinesApi = createRoutinesApi(token);
 const codeApi = createCodeApi(token);
 const rootsApi = createRootsApi(token);
+const outsideApi = createOutsideApi(token);
 const reviewApi = createReviewApi(token);
 const checksApi = createChecksApi(token);
 const issuesApi = createIssuesApi(token);
@@ -188,6 +190,7 @@ createRoot(root).render(
                   terminalStreams={terminalStreams}
                   codeApi={codeApi}
                   rootsApi={rootsApi}
+                  outsideApi={outsideApi}
                   reviewApi={reviewApi}
                   checksApi={checksApi}
                   issuesApi={issuesApi}

@@ -50,7 +50,27 @@ export interface WorktreeDoneSummary {
   branch: string;
   path: string;
 }
+/** A held adopt, move or remove of a worktree the app did not make. `name` is the row's name
+ * (for a move, the new one); `path` the tree's folder. */
+export type WorktreeChangeAction = "adopt" | "move" | "remove";
+export interface WorktreeChangeSummary {
+  action: WorktreeChangeAction;
+  name: string;
+  project: string;
+  branch: string;
+  path: string;
+  /** Remove only: git-ignored entries the tree held when the hold was made. `""` is none, digits a count
+   * above zero, `"unknown"` not read (also any missing or odd text); always `""` for adopt and move. */
+  ignored: string;
+}
 export type AgentChange =
+  | {
+      change_id: string;
+      session_id: string;
+      kind: "worktree_change";
+      summary: WorktreeChangeSummary;
+      expires_in_s: number;
+    }
   | {
       change_id: string;
       session_id: string;
@@ -98,6 +118,15 @@ const finite = (value: unknown): value is number =>
 const stringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every(str);
 const numberArray = (value: unknown): value is number[] =>
   Array.isArray(value) && value.every(finite);
+const WORKTREE_ACTIONS = new Set(["adopt", "move", "remove"]);
+const IGNORED_COUNT = /^[1-9][0-9]{0,8}$/;
+
+/** What a remove hold says of the tree's git-ignored files: `""`, a count above zero, or `"unknown"`. */
+function ignoredOf(action: string, value: unknown): string {
+  if (action !== "remove") return "";
+  if (value === "" || value === "0") return "";
+  return str(value) && IGNORED_COUNT.test(value) ? value : "unknown";
+}
 const SCHEDULE_KINDS = new Set(["manual", "daily", "weekly"]);
 
 /** Dropped (undefined) rather than thrown on: an older server sends no `schedule` at all, and a
@@ -196,6 +225,30 @@ function parseChange(value: unknown): AgentChange | null {
         project: summary.project,
         branch: summary.branch,
         path: summary.path,
+      },
+      expires_in_s: row.expires_in_s,
+    };
+  }
+  if (
+    row.kind === "worktree_change" &&
+    str(summary.action) &&
+    WORKTREE_ACTIONS.has(summary.action) &&
+    str(summary.name) &&
+    str(summary.project) &&
+    str(summary.branch) &&
+    str(summary.path)
+  ) {
+    return {
+      change_id: row.change_id,
+      session_id: row.session_id,
+      kind: "worktree_change",
+      summary: {
+        action: summary.action as WorktreeChangeAction,
+        name: summary.name,
+        project: summary.project,
+        branch: summary.branch,
+        path: summary.path,
+        ignored: ignoredOf(summary.action, summary.ignored),
       },
       expires_in_s: row.expires_in_s,
     };

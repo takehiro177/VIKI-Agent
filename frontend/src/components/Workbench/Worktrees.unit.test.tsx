@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
+import type { OutsideApi } from "../../clients/code/outsideApi";
 import {
   type ArchiveJson,
   type DecisionJson,
@@ -78,6 +79,7 @@ async function setup(
     start?: () => Promise<string | null>;
     onReview?: (worktreeId: string) => void;
     onRaiseLimit?: () => void;
+    outsideApi?: OutsideApi;
   } = {},
 ) {
   const onStartSession = vi.fn(props.start ?? (async () => null));
@@ -88,6 +90,7 @@ async function setup(
       onStartSession={onStartSession}
       {...(props.onReview ? { onReview: props.onReview } : {})}
       {...(props.onRaiseLimit ? { onRaiseLimit: props.onRaiseLimit } : {})}
+      {...(props.outsideApi ? { outsideApi: props.outsideApi } : {})}
     />,
   );
   await settle();
@@ -1270,4 +1273,96 @@ test("an archive date is text even beside markup in a listed branch", async () =
   await setup(api);
   expect(screen.getByText(evil)).toBeTruthy();
   expect(document.querySelector("script")).toBeNull();
+});
+
+const moveStub = (over: Partial<OutsideApi> = {}): OutsideApi => ({
+  list: vi.fn().mockResolvedValue({ rows: [], claudeCount: 0, base: ["main"] }),
+  remove: vi.fn(),
+  adopt: vi.fn(),
+  move: vi.fn().mockResolvedValue({}),
+  ...over,
+});
+const moveIn = () => screen.getByRole("button", { name: "Move in" });
+const nameBox = () => screen.getByLabelText("Name for the worktree") as HTMLInputElement;
+const submitMove = async (name: string) => {
+  fireEvent.click(moveIn());
+  fireEvent.change(nameBox(), { target: { value: name } });
+  fireEvent.click(screen.getByRole("button", { name: "Move" }));
+  await settle();
+};
+
+test("an adopted ready row says Adopted, offers Move in and no cleanup wording", async () => {
+  const adopted = worktree({ branch: "feat/adopted", origin: "adopted" });
+  const plain = worktree({ branch: "feat/plain" });
+  await setup(stub([adopted, plain]), { outsideApi: moveStub() });
+  expect(rowOf("feat/adopted").getByText("Adopted")).toBeTruthy();
+  expect(rowOf("feat/adopted").getByRole("button", { name: "Move in" })).toBeTruthy();
+  expect(
+    rowOf("feat/adopted").getByText("VIKI Agent never cleans up an adopted worktree by itself."),
+  ).toBeTruthy();
+  expect(rowOf("feat/plain").queryByRole("button", { name: "Move in" })).toBeNull();
+  expect(rowOf("feat/plain").queryByText("Adopted")).toBeNull();
+  expect(rowOf("feat/plain").queryByText(/never cleans up/)).toBeNull();
+});
+
+test("a kept adopted row and a row without the outside client offer no Move in", async () => {
+  await setup(stub([worktree({ branch: "feat/k", origin: "adopted", state: "kept" })]), {
+    outsideApi: moveStub(),
+  });
+  expect(screen.queryByRole("button", { name: "Move in" })).toBeNull();
+  cleanup();
+  await setup(stub([worktree({ branch: "feat/k2", origin: "adopted" })]));
+  expect(screen.queryByRole("button", { name: "Move in" })).toBeNull();
+});
+
+test("Move in refuses a bad name without a request", async () => {
+  const outsideApi = moveStub();
+  await setup(stub([worktree({ branch: "feat/a", origin: "adopted" })]), { outsideApi });
+  for (const bad of ["", "Upper", "has space", "a".repeat(65), "a/b"]) {
+    await submitMove(bad);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "A name uses lowercase letters, numbers and . _ - (up to 64 characters).",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  }
+  expect(outsideApi.move).not.toHaveBeenCalled();
+});
+
+test("Move in sends the row's admission values, shows Moving… and reloads the list", async () => {
+  let release: (value: unknown) => void = () => {};
+  const move = vi.fn().mockImplementation(() => new Promise((resolve) => (release = resolve)));
+  const row = worktree({ branch: "feat/a", origin: "adopted" });
+  const api = stub([row]);
+  await setup(api, { outsideApi: moveStub({ move }) });
+  const before = vi.mocked(api.worktrees).mock.calls.length;
+  await submitMove("my-tree_1.x");
+  expect(move).toHaveBeenCalledWith(
+    row.worktree_id,
+    { policy_revision: 3, root_physical_id: "1:2", name: "my-tree_1.x" },
+    expect.anything(),
+  );
+  expect(screen.getByText("Moving…")).toBeTruthy();
+  await act(async () => release({}));
+  expect(vi.mocked(api.worktrees).mock.calls.length).toBeGreaterThan(before);
+  expect(screen.queryByText("Moving…")).toBeNull();
+  expect(screen.queryByLabelText("Name for the worktree")).toBeNull();
+});
+
+test.each([
+  ["name_taken", "Another worktree already has that name."],
+  [
+    "has_chats",
+    "A chat's history is tied to this folder, so moving it would cut the chat off from it.",
+  ],
+  ["other_volume", "It is on another drive, so it can't be moved."],
+  ["locked", "Git has it locked. Unlock it first."],
+  ["worktree_in_use", "A chat, check or preview is using it."],
+  ["surprise", "That did not work. Try again."],
+])("Move in words the refusal %s plainly", async (code, words) => {
+  const move = vi.fn().mockRejectedValue(new RootsApiError(code));
+  await setup(stub([worktree({ branch: "feat/a", origin: "adopted" })]), {
+    outsideApi: moveStub({ move }),
+  });
+  await submitMove("fine");
+  expect(screen.getByRole("alert").textContent).toBe(words);
 });

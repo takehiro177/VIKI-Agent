@@ -1240,3 +1240,94 @@ def test_unknown_project_and_worktree_name_the_listing_commands() -> None:
         code, _out, err = _run(argv, _replying([], 404, reply))
         assert code == agent_cli.EXIT_REFUSED
         assert f"fix: {fix}\n" in err
+
+
+# --- outside worktrees: list, adopt, move, outside-remove ---------------------------------------
+
+OUTSIDE_PENDING = {"pending": {"change_id": "c1", "expires_in_s": 600}}
+
+
+def test_worktree_outside_sends_a_bodyless_get_for_the_project() -> None:
+    calls: list[Any] = []
+    reply = {"rows": [], "claude_count": 0, "base": ["main"]}
+    code, out, _err = _run(
+        ["worktree", "outside", "--project", "demo", "--json"], _replying(calls, 200, reply)
+    )
+    assert (code, json.loads(out)) == (0, reply)
+    assert calls == [("GET", f"/api/agent/{SAMPLE_GRANT}/projects/demo/outside", None)]
+
+
+def test_worktree_adopt_sends_project_path_and_name() -> None:
+    calls: list[Any] = []
+    send = _replying(calls, 202, OUTSIDE_PENDING)
+    assert _run(["worktree", "adopt", "C:/home/x/feat", "--project", "demo"], send)[0] == 3
+    argv = ["worktree", "adopt", "C:/home/x/feat", "--project", "demo", "--name", "feat"]
+    assert _run(argv, send)[0] == agent_cli.EXIT_PENDING
+    assert calls == [
+        (
+            "POST",
+            f"{TREE_PATH}/adopt",
+            {"project": "demo", "path": "C:/home/x/feat", "name": None},
+        ),
+        (
+            "POST",
+            f"{TREE_PATH}/adopt",
+            {"project": "demo", "path": "C:/home/x/feat", "name": "feat"},
+        ),
+    ]
+
+
+def test_worktree_outside_remove_sends_unlock_only_when_asked() -> None:
+    calls: list[Any] = []
+    send = _replying(calls, 202, OUTSIDE_PENDING)
+    base = ["worktree", "outside-remove", "C:/old/tree", "--project", "demo"]
+    assert _run(base, send)[0] == agent_cli.EXIT_PENDING
+    assert _run([*base, "--unlock"], send)[0] == agent_cli.EXIT_PENDING
+    assert [call[2] for call in calls] == [
+        {"project": "demo", "path": "C:/old/tree", "unlock": False},
+        {"project": "demo", "path": "C:/old/tree", "unlock": True},
+    ]
+    assert all(call[1] == f"{TREE_PATH}/outside-remove" for call in calls)
+
+
+def test_worktree_move_sends_the_name_and_a_held_change_exits_3() -> None:
+    calls: list[Any] = []
+    code, out, _err = _run(
+        ["worktree", "move", TREE, "--name", "feat", "--json"],
+        _replying(calls, 202, OUTSIDE_PENDING),
+    )
+    assert (code, json.loads(out)) == (agent_cli.EXIT_PENDING, OUTSIDE_PENDING)
+    assert calls == [("POST", f"{TREE_PATH}/{TREE}/move", {"name": "feat"})]
+
+
+def test_outside_commands_need_their_arguments() -> None:
+    calls: list[Any] = []
+    for argv in (
+        ["worktree", "outside"],
+        ["worktree", "adopt", "C:/x"],
+        ["worktree", "adopt", "--project", "demo"],
+        ["worktree", "outside-remove", "C:/x"],
+        ["worktree", "move", TREE],
+    ):
+        assert _run(argv, _unused_send(calls))[0] == agent_cli.EXIT_USAGE, argv
+    assert calls == []
+
+
+def test_outside_refusals_carry_their_own_fixes() -> None:
+    for code_name, status, fix in (
+        (
+            "locked",
+            409,
+            "It is locked; add --unlock and the owner still decides in the window.",
+        ),
+        ("not_listed", 409, "List the folders again with viki-agent worktree outside."),
+        ("holds_base", 409, "That folder holds the base branch; it cannot be removed or adopted."),
+        ("denied_location", 409, "VIKI Agent cannot adopt a folder in that place."),
+        ("detached_head", 409, "It has no branch (detached HEAD); leave it where it is."),
+        ("not_adopted", 409, "Only an adopted folder can be moved in."),
+    ):
+        reply = {"error": {"code": code_name, "message": "refused"}}
+        argv = ["worktree", "outside-remove", "C:/x", "--project", "demo"]
+        code, _out, err = _run(argv, _replying([], status, reply))
+        assert code == agent_cli.EXIT_REFUSED
+        assert f"fix: {fix}\n" in err, code_name

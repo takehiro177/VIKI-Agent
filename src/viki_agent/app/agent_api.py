@@ -50,6 +50,22 @@ calling chat, taken from its grant and never from the body. `done` runs at once 
 `cli` tree the calling chat owns; for any other tree (another chat's, the window's) it waits for
 the window's Apply (`worktree_done`) and applies the same `WorktreeService.done` then. A Bot's copy
 is refused everywhere. Every refusal leaves the tree, its scratch and its row as they were.
+
+The outside operations read the worktrees a project's repository lists that the app did not make
+(`OutsideService.list`, as the window's route does, whole on one worker thread and one listing at
+a time across chats, a second answering `overloaded`; a lock reason, a path and a branch name in
+its reply are data) and ask to adopt, move in or remove one, each reading its one tree through
+`OutsideService.row` and never the whole listing. None of the
+three acts at once: each waits for the window's Apply (`worktree_change`, whose summary is the
+`action` `adopt`, `move` or `remove`, as strings, and `ignored`: a removal's ignored entries as
+`""` for none, the count, or `unknown`; a forget is a `remove`) and applies the same
+`WorktreeService` method the window's route calls. The registration, the listed path, the listed
+HEAD and the listed ignored count are taken when the chat asks, so a tree whose HEAD moved or
+that gained ignored entries since is kept by the service,
+and a moved row whose path or state changed is refused. A chat may ask for an unlock only inside
+the held removal, whose card then says the tree is locked; a locked tree without it is refused
+`locked`. A restore of a removed tree whose origin is `adopted` is held the same way, as an
+`adopt`; a `cli` or `ui` tree restores at once.
 """
 
 from __future__ import annotations
@@ -100,6 +116,7 @@ from viki_agent.code import issues_api, pulls_api, roots_api
 from viki_agent.code.code_api import _canonical
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.issues import IssueReader, valid_number
+from viki_agent.code.outside_worktrees import OutsideService
 from viki_agent.code.projects import Project, ProjectError, ProjectService
 from viki_agent.code.pulls import PullReader
 from viki_agent.code.worktree_rules import REASONS
@@ -140,6 +157,7 @@ _CHAT_VIEW = {
     "setting": ("key",),
     "routine_enable": ("routine_id", "name"),
     "worktree_done": ("worktree_id", "name"),
+    "worktree_change": ("action", "name"),
 }
 
 logger = logging.getLogger(__name__)
@@ -166,11 +184,17 @@ OPS: dict[tuple[str, str], str] = {
     ("GET", "pull/{workspace_id}/comments"): "read",
     ("GET", "projects"): "read",
     ("GET", "projects/{project}"): "read",
+    ("GET", "projects/{project}/outside"): "read",
     ("GET", "worktrees"): "read",
     ("POST", "worktrees"): "change",
     ("POST", "worktrees/{id}/set"): "change",
     ("POST", "worktrees/{id}/done"): "change",
     ("POST", "worktrees/{id}/restore"): "change",
+    # A tree the app did not make: each waits for Apply, adopt too (it lets chats and terminals
+    # run in a folder the owner made).
+    ("POST", "worktrees/adopt"): "safety",
+    ("POST", "worktrees/{id}/move"): "safety",
+    ("POST", "worktrees/outside-remove"): "safety",
 }
 
 # (method, operation) -> the window routes, as (method, route path), whose work it does. A route
@@ -213,6 +237,9 @@ COVERS: dict[tuple[str, str], frozenset[tuple[str, str]]] = {
             ("GET", "/api/v2/code/{workspace_id}/worktree-archives"),
         }
     ),
+    ("GET", "projects/{project}/outside"): frozenset(
+        {("GET", "/api/v2/code/{workspace_id}/outside-worktrees")}
+    ),
     ("GET", "worktrees"): frozenset({("GET", "/api/v2/worktrees")}),
     ("POST", "worktrees"): frozenset({("POST", "/api/v2/code/{workspace_id}/worktrees")}),
     # The window has no route that sets a purpose or a pin.
@@ -222,6 +249,13 @@ COVERS: dict[tuple[str, str], frozenset[tuple[str, str]]] = {
     ),
     ("POST", "worktrees/{id}/restore"): frozenset(
         {("POST", "/api/v2/worktrees/{worktree_id}/restore")}
+    ),
+    ("POST", "worktrees/adopt"): frozenset(
+        {("POST", "/api/v2/code/{workspace_id}/outside-worktrees/adopt")}
+    ),
+    ("POST", "worktrees/{id}/move"): frozenset({("POST", "/api/v2/worktrees/{worktree_id}/move")}),
+    ("POST", "worktrees/outside-remove"): frozenset(
+        {("POST", "/api/v2/code/{workspace_id}/outside-worktrees/remove")}
     ),
 }
 
@@ -269,6 +303,9 @@ _BODIES: dict[tuple[str, str], frozenset[str]] = {
     ("POST", "dictation/install"): frozenset({"model"}),
     ("POST", "worktrees"): frozenset({"project", "name", "from", "branch", "purpose"}),
     ("POST", "worktrees/{id}/set"): frozenset({"purpose", "pinned"}),
+    ("POST", "worktrees/adopt"): frozenset({"project", "path", "name"}),
+    ("POST", "worktrees/{id}/move"): frozenset({"name"}),
+    ("POST", "worktrees/outside-remove"): frozenset({"project", "path", "unlock"}),
 }
 
 _REFUSALS = {
@@ -335,6 +372,18 @@ _TREE_MESSAGES: dict[str, str] = {
     "project_unavailable": "VIKI Agent couldn't give this folder a project name.",
     "pinned": "This worktree is pinned to keep. Unpin it first.",
     "low_disk": "There isn't enough free disk space for a new worktree.",
+}
+# What a held removal's card adds to the name when Apply will unlock the tree first.
+_LOCKED_NOTE = " (locked; Apply unlocks it first)"
+# An outside row's verdict -> the code a request for an action it does not offer is refused with.
+_NO_ACTION = {
+    "holds_base": "holds_base",
+    "protected": "denied_location",
+    "detached": "detached_head",
+    "gone_unique": "detached_head",
+    "unreadable": "git_failed",
+    "not_checked": "git_failed",
+    "submodule": "submodule",
 }
 # The most worktrees counted for the project list; the cap per folder is far below it.
 _COUNTED = 1 << 12
@@ -404,6 +453,8 @@ def _operation(method: str, path: str) -> tuple[tuple[str, str] | None, str | No
         operation, target = (method, "/".join(["pull/{workspace_id}", *parts[2:]])), parts[1]
     elif len(parts) == 2 and parts[0] == "projects":
         operation, target = (method, "projects/{project}"), parts[1]
+    elif len(parts) == 3 and parts[0] == "projects" and parts[2] == "outside":
+        operation, target = (method, "projects/{project}/outside"), parts[1]
     elif len(parts) == 3 and parts[0] in ("routines", "worktrees"):
         operation, target = (method, f"{parts[0]}/{{id}}/{parts[2]}"), parts[1]
     elif len(parts) == 3 and parts[0] == "usage" and parts[1] == "sessions":
@@ -488,6 +539,7 @@ def agent_routes(
     pulls: Callable[[], PullReader | None] = lambda: None,
     projects: Callable[[], ProjectService | None] = lambda: None,
     worktrees: Callable[[], WorktreeService | None] = lambda: None,
+    outside: Callable[[], OutsideService | None] = lambda: None,
 ) -> list[Route]:
     """The agent surface's one route; `bots` and `usage` are None when the app has no Bots,
     `status` reports no vault's starter state when `bootstrap` is None, and the dictation
@@ -495,7 +547,8 @@ def agent_routes(
     reader when an operation runs (the app makes it after these routes); without one, the issue
     operations answer 503 `unavailable`. `pulls` gives the pull request reader the same way, and
     `projects` and `worktrees` the project and worktree services for the project operations
-    (`worktrees` for `GET worktrees`)."""
+    (`worktrees` for `GET worktrees`). `outside` gives the outside-worktree service the same way;
+    without one, the outside operations answer 503 `unavailable`."""
     capacity = anyio.CapacityLimiter(MAX_IN_FLIGHT)
     # Held from the check to the write in `add_routine` and `create_bot`.
     binding = asyncio.Lock()
@@ -1193,10 +1246,227 @@ def agent_routes(
         trees = worktree_service()
         found = not_a_bot_copy(await run_sync(trees.view, worktree_id))
         revision, physical_id = await run_sync(code_registration, found.workspace_id)
+        if found.origin == "adopted":
+            # Restoring an adopted tree puts a folder the app did not make back to work, which
+            # adopting holds for Apply: so does this, calling the same restore when applied.
+            if found.state != "removed":
+                raise WorktreeError("worktree_not_ready")
+
+            async def apply() -> dict[str, Any]:
+                now = await run_sync(trees.view, worktree_id)
+                if (
+                    now is None
+                    or now.origin != "adopted"
+                    or now.state != "removed"
+                    or now.path != found.path
+                ):
+                    raise AgentChangeError(*_tree_refusal("worktree_not_ready"))
+                try:
+                    await trees.restore(worktree_id, revision, physical_id)
+                except WorktreeError as refused:
+                    raise AgentChangeError(*_tree_refusal(refused.code)) from None
+                return {"worktree_id": worktree_id}
+
+            summary = change_summary(
+                "adopt", found.name, found.project or "", found.branch, found.path
+            )
+            return hold_change(grant, "worktrees.restore", worktree_id, summary, apply)
         await trees.restore(worktree_id, revision, physical_id)
         changes.record(grant.id, grant.session_id, "worktrees.restore", worktree_id)
         after = await run_sync(trees.view, worktree_id) or found
         return json_response({"worktree": tree_view(after, grant.session_id)})
+
+    def outside_service() -> OutsideService:
+        service = outside()
+        if service is None:
+            raise AgentChangeError("unavailable", 503, "Code folders aren't available.")
+        return service
+
+    listing_running = False  # the one outside listing in flight, across every chat
+
+    def release_listing(_work: asyncio.Future[Any]) -> None:
+        nonlocal listing_running
+        listing_running = False
+        if not _work.cancelled():
+            _work.exception()  # read, so a cancelled request's failure is not logged unretrieved
+
+    async def outside_listing(ref: str) -> tuple[Project, dict[str, Any]]:
+        """The project `ref` names and its outside list as the window reads it, listed whole on
+        one worker thread (a Git pin binds the thread that opened it). It probes every tree, so
+        one listing runs at a time across all chats: another answers `overloaded` at once."""
+        nonlocal listing_running
+        finder = outside_service()
+        project = await run_sync(resolved, project_service(), ref)
+        if listing_running:
+            raise _refused("overloaded")
+        listing_running = True
+        work = asyncio.ensure_future(asyncio.to_thread(finder.list, project.workspace_id))
+        # The slot is the worker thread's, not the request's: a request cancelled while the
+        # thread still lists leaves it held until the thread is done.
+        work.add_done_callback(release_listing)
+        try:
+            listing = await asyncio.shield(work)
+        except CodeError as refused:
+            raise WorktreeError(refused.code) from None
+        return project, roots_api._wire_listing(listing.as_json())
+
+    async def outside_row(
+        ref: object, path: object
+    ) -> tuple[Project, tuple[int, str], dict[str, Any]]:
+        """The project, its registration now and the one outside row `OutsideService.row` reads
+        at `path`, probing that one tree alone, as it is now; the request's own text is never
+        sent on, only the row's. The registration is read first, so a change after it refuses at
+        Apply."""
+        if not isinstance(ref, str) or not isinstance(path, str) or not roots_api._path(path):
+            raise _refused("invalid_input")
+        found = await run_sync(resolved, project_service(), ref)
+        registration = await run_sync(code_registration, found.workspace_id)
+        finder = outside_service()
+        try:
+            row = await asyncio.to_thread(finder.row, found.workspace_id, path)
+        except CodeError as refused:
+            raise WorktreeError(refused.code) from None
+        if row is None:
+            raise WorktreeError("not_listed")
+        [wired] = roots_api._wire_listing({"rows": [row.as_json()]})["rows"]
+        return found, registration, wired
+
+    def folder_name(path: str) -> str:
+        return path.replace(chr(92), "/").rstrip("/").rsplit("/", 1)[-1]
+
+    def change_summary(
+        action: str, name: str, project: str, branch: str | None, path: str, ignored: str = ""
+    ) -> dict[str, str]:
+        """An Apply card's summary: every field a string, as the card reads it. `ignored` is what
+        a removal's card says about the ignored entries that go with the folder: empty for
+        none, the count, or `unknown` when it was not read."""
+        return {
+            "action": action,
+            "name": name,
+            "project": project,
+            "branch": branch or "",
+            "path": path,
+            "ignored": ignored,
+        }
+
+    def hold_change(
+        grant: AgentGrant,
+        operation: str,
+        target: str,
+        summary: dict[str, str],
+        apply: Callable[[], Coroutine[Any, Any, dict[str, Any]]],
+    ) -> Response:
+        pending = changes.hold(
+            grant.id, grant.session_id, operation, target, "worktree_change", summary, apply
+        )
+        return json_response({"pending": pending}, 202)
+
+    async def get_outside(
+        _grant: AgentGrant, target: str | None, _body: dict[str, Any]
+    ) -> Response:
+        _project, listing = await outside_listing(target or "")
+        return json_response(listing)
+
+    async def adopt_outside(
+        grant: AgentGrant, _target: str | None, body: dict[str, Any]
+    ) -> Response:
+        name = body["name"]
+        if not (name is None or isinstance(name, str)):
+            raise _refused("invalid_input")
+        if name is not None and not valid_name(name):
+            raise WorktreeError("invalid_name")
+        trees = worktree_service()
+        project, (revision, physical_id), row = await outside_row(body["project"], body["path"])
+        if not row["adopt"]:
+            refusal = _NO_ACTION.get(row["verdict"])
+            raise WorktreeError(refusal or ("denied_location" if row["remove"] else "not_listed"))
+        path, branch = row["path"], row["branch"]
+
+        async def apply() -> dict[str, Any]:
+            try:
+                made = await trees.adopt(project.workspace_id, revision, physical_id, path, name)
+            except WorktreeError as refused:
+                raise AgentChangeError(*_tree_refusal(refused.code)) from None
+            return {"worktree_id": made.worktree_id}
+
+        shown = name or (branch.rsplit("/", 1)[-1] if branch else folder_name(path))
+        summary = change_summary("adopt", shown, project.slug, branch, path)
+        return hold_change(grant, "worktrees.adopt", path, summary, apply)
+
+    async def remove_outside(
+        grant: AgentGrant, _target: str | None, body: dict[str, Any]
+    ) -> Response:
+        unlock = body["unlock"]
+        if type(unlock) is not bool:
+            raise _refused("invalid_input")
+        trees = worktree_service()
+        project, (revision, physical_id), row = await outside_row(body["project"], body["path"])
+        if not (row["remove"] or row["forget"]):
+            raise WorktreeError(_NO_ACTION.get(row["verdict"], "not_listed"))
+        if row["unlock_needed"] and not unlock:
+            raise WorktreeError("locked")
+        # Sent as asked only for a tree that is locked, and the card says so.
+        unlocking = unlock and row["unlock_needed"]
+        path, head, listed = row["path"], row["head"], row["ignored_count"]
+
+        async def apply() -> dict[str, Any]:
+            try:
+                removal = await trees.remove_outside(
+                    project.workspace_id,
+                    revision,
+                    physical_id,
+                    path,
+                    head=head,
+                    ignored_count=listed,
+                    unlock=unlocking,
+                )
+            except WorktreeError as refused:
+                raise AgentChangeError(*_tree_refusal(refused.code)) from None
+            return removal.as_json()
+
+        shown = folder_name(path) + (_LOCKED_NOTE if unlocking else "")
+        if row["class"] == "missing" or listed == 0:  # a forget deletes no folder
+            said = ""
+        else:
+            said = "unknown" if listed is None else str(listed)
+        summary = change_summary("remove", shown, project.slug, row["branch"], path, said)
+        return hold_change(grant, "worktrees.outside_remove", path, summary, apply)
+
+    async def move_worktree(
+        grant: AgentGrant, target: str | None, body: dict[str, Any]
+    ) -> Response:
+        name = body["name"]
+        if not isinstance(name, str):
+            raise _refused("invalid_input")
+        if not valid_name(name):
+            raise WorktreeError("invalid_name")
+        worktree_id = tree_id(target)
+        trees = worktree_service()
+        found = not_a_bot_copy(await run_sync(trees.view, worktree_id))
+        if found.origin != "adopted":
+            raise WorktreeError("not_adopted")
+        if found.state != "ready":
+            raise WorktreeError("worktree_not_ready")
+        revision, physical_id = await run_sync(code_registration, found.workspace_id)
+
+        async def apply() -> dict[str, Any]:
+            # The row the owner approved: the same folder, still adopted and ready.
+            now = await run_sync(trees.view, worktree_id)
+            if (
+                now is None
+                or now.origin != "adopted"
+                or now.state != "ready"
+                or now.path != found.path
+            ):
+                raise AgentChangeError(*_tree_refusal("worktree_not_ready"))
+            try:
+                moved = await trees.move(worktree_id, name, revision, physical_id)
+            except WorktreeError as refused:
+                raise AgentChangeError(*_tree_refusal(refused.code)) from None
+            return {"worktree_id": moved.worktree_id}
+
+        summary = change_summary("move", name, found.project or "", found.branch, found.path)
+        return hold_change(grant, "worktrees.move", worktree_id, summary, apply)
 
     handlers: dict[tuple[str, str], _Handler] = {
         ("GET", "status"): get_status,
@@ -1223,6 +1493,10 @@ def agent_routes(
         ("POST", "worktrees/{id}/set"): set_worktree,
         ("POST", "worktrees/{id}/done"): finish_worktree,
         ("POST", "worktrees/{id}/restore"): restore_worktree,
+        ("GET", "projects/{project}/outside"): get_outside,
+        ("POST", "worktrees/adopt"): adopt_outside,
+        ("POST", "worktrees/{id}/move"): move_worktree,
+        ("POST", "worktrees/outside-remove"): remove_outside,
     }
 
     async def admitted(request: Request) -> Response:

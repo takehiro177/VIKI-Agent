@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki, sessionRow, snapshotData } from "../../accept/m3b/fakes";
 import type { CodeApi } from "../../clients/code/codeApi";
+import type { OutsideApi } from "../../clients/code/outsideApi";
 import {
   type RootsApi,
   RootsApiError,
@@ -165,7 +166,10 @@ async function settled(): Promise<void> {
   });
 }
 
-function mount(roots: RootsApi | undefined, options: { listed?: boolean } = {}) {
+function mount(
+  roots: RootsApi | undefined,
+  options: { listed?: boolean; outside?: OutsideApi } = {},
+) {
   const fake = fakeViki();
   const rest = fakeRest(
     options.listed
@@ -186,6 +190,7 @@ function mount(roots: RootsApi | undefined, options: { listed?: boolean } = {}) 
       organization={organization()}
       codeApi={codeApi()}
       {...(roots ? { rootsApi: roots } : {})}
+      {...(options.outside ? { outsideApi: options.outside } : {})}
     />,
   );
   act(() => fake.socket.open());
@@ -205,6 +210,26 @@ async function startIn(workspaceId: string, worktreeId: string | null = null) {
 }
 
 const inCodeView = () => screen.queryByText("Workbench stub") !== null;
+
+test("the outside client App is given reaches the Workbench's roots", async () => {
+  const outside: OutsideApi = {
+    list: vi.fn(),
+    remove: vi.fn(),
+    adopt: vi.fn(),
+    move: vi.fn(),
+  };
+  mount(rootsApi(), { outside });
+  await settled();
+  await openWorkbench();
+  expect(shown.roots?.outside).toBe(outside);
+});
+
+test("without an outside client the roots carry none", async () => {
+  mount(rootsApi());
+  await settled();
+  await openWorkbench();
+  expect(shown.roots?.outside).toBeUndefined();
+});
 
 test("starting in a folder records the root before opening the session", async () => {
   let settle: (root: SessionRootJson) => void = () => {};

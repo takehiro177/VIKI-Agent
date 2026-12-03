@@ -129,8 +129,9 @@ trusted code folder's open GitHub issues and its branch's pull request, checks a
 - **Worktrees:** the same command lists projects and worktrees and makes, labels, pins, finishes
   and restores a worktree in the work home (`viki-agent worktree`; see
   [Worktrees a chat makes in the work home](using-the-app.md#worktrees-a-chat-makes-in-the-work-home)).
-  Making, setting and restoring act at once; **Apply** applies only to `worktree done` on a
-  tree the calling chat did not make, and to changing `code.work_home`. Details:
+  Making, setting and restoring act at once; **Apply** applies to `worktree done` on a
+  tree the calling chat did not make, to changing `code.work_home`, and to the outside
+  operations below. Details:
   - The owner of a new worktree is the calling chat, never a field of the request, and a reply
     never shows another chat's session id.
   - A worktree is added with the repository's hooks off, so a chat cannot make VIKI Agent run
@@ -141,6 +142,22 @@ trusted code folder's open GitHub issues and its branch's pull request, checks a
   - The work home must be a private folder outside every code folder and Git repository, with
     no link in its path, or the command is refused. A pinned tree, a tree in use and a Bot's
     copy are never finished by it, and a Bot's copy never appears in its replies.
+  - A worktree VIKI Agent did not make is listed, adopted, moved in and removed through
+    `viki-agent worktree outside`, `adopt`, `move` and `outside-remove` (see
+    [Worktrees made outside VIKI Agent](using-the-app.md#worktrees-made-outside-viki-agent)).
+    The list is read at once; adopt, move and outside-remove each wait for **Apply**, and a chat's
+    unlock is asked for inside the held removal, which says the worktree is locked.
+  - Git in such a worktree runs with the repository's own admin folder
+    (`CodeGit.pinned`, `admin_dir`): `--git-dir` names the one `worktrees/<name>` folder whose
+    `gitdir` file names that worktree, and `--work-tree` is the worktree. The worktree's own
+    `.git` file is not read, so one that points at another folder with hostile settings (a
+    filter program, for example) does not run anything for the list, a removal or an archive.
+    A worktree with no single matching admin folder reads as unreadable and gets no action; a
+    worktree whose admin folder holds a `config.worktree` file (a sparse checkout makes one)
+    counts as having none, because Git reads that file under `--git-dir` and nothing verifies it.
+    A removal deletes the worktree's git-ignored files (build output, virtual environments, local
+    notes): the archive a removal may first make never holds them, so the list, the confirm and
+    the result name how many a worktree holds.
 - **Routines and Bots:** a routine run, a test run included, gets its profile's MCP servers, its
   pinned permission mode (a test run uses the pin) and, for a Bot's profile, that Bot's identity
   and recall. So a chat adds or tests a routine only for a profile that has no MCP servers, no Bot

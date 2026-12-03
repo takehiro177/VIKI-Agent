@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 import sys
 import uuid
 from collections.abc import Callable
@@ -53,7 +54,7 @@ class ProjectError(Exception):
     """A refused project operation: only `.code`, never a path.
 
     Codes: `unknown_workspace`, `work_home_unusable`, `low_disk`, `project_unavailable` (the
-    store could not record a slug).
+    store could not record a slug), `denied_location` (`admit_adopt`).
     """
 
     def __init__(self, code: str) -> None:
@@ -207,13 +208,46 @@ class ProjectService:
         if free < self._min_free:
             raise ProjectError("low_disk")
 
+    def admit_adopt(self, raw: str, present: bool = True) -> Path:
+        """The path of a worktree the app did not make, admitted for adoption (or, with `present`
+        False, for the restore of an adopted tree that is no longer there). It must lie strictly
+        under the user's home and pass the registration deny set (`WorkspaceService.planned_key`:
+        temp, local and roaming app data, OneDrive, the data and install folders, provider
+        homes, the home and every drive root), with no link in its chain, not be, lie inside or
+        around any registration (vaults included) or the admitted work home, and, when present,
+        be a real folder. Every doubt, an unusable work home included, is `denied_location`; no
+        path, native error or storage message leaves this method."""
+        try:
+            return self._adoptable(raw, present)
+        except WorkspaceError, ProtectionError, ProjectError, OSError, ValueError:
+            raise ProjectError("denied_location") from None
+
+    def _adoptable(self, raw: str, present: bool) -> Path:
+        path = self._shaped(raw)
+        key = self._workspaces.planned_key(path)
+        home = root_key(os.path.realpath(self._workspaces.home))
+        if not _under(key, home):
+            raise _unusable()
+        # `list(kind=None)` holds every registration, vaults included.
+        others = [workspace.root.key for workspace in self._workspaces.list(kind=None)]
+        others.append(root_key(self.work_home()))
+        if any(key == other or _under(key, other) or _under(other, key) for other in others):
+            raise _unusable()
+        if chain_has_reparse(_nearest_existing(path), strict=True) or root_key(path) != key:
+            raise _unusable()
+        if present and not stat.S_ISDIR(path.lstat().st_mode):
+            raise _unusable()
+        return path
+
     def _admit(self, raw: str) -> Path:
         try:
             return self._admitted(raw)
         except WorkspaceError, ProtectionError, OSError, ValueError:
             raise _unusable() from None
 
-    def _admitted(self, raw: str) -> Path:
+    @staticmethod
+    def _shaped(raw: str) -> Path:
+        """`raw` as an absolute path of the platform's plain grammar, else `work_home_unusable`."""
         if not isinstance(raw, str) or not raw.isprintable() or not 1 <= len(raw) <= MAX_HOME_CHARS:
             raise _unusable()
         if any(part in {".", ".."} for part in _SEPARATORS.split(raw)):
@@ -222,6 +256,10 @@ class ProjectService:
         gate = _syntax_ok if sys.platform == "win32" else _syntax_ok_posix
         if not path.is_absolute() or not gate(str(path)):
             raise _unusable()
+        return path
+
+    def _admitted(self, raw: str) -> Path:
+        path = self._shaped(raw)
         key = self._workspaces.planned_key(path)
         for workspace in self._workspaces.list(kind=None):
             other = workspace.root.key

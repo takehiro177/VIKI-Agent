@@ -1014,6 +1014,103 @@ commit or delete the files), or run `git worktree remove --force <copy path>` in
 then select **Remove** to clear the row. Removing a copy discards whatever is only in it,
 including changes hidden from Git status.
 
+### Worktrees made outside VIKI Agent
+
+Git can list worktrees that VIKI Agent did not make: ones you added with `git worktree add`, or
+that another tool made. In the Code workbench, open the **Worktrees** tab. Below the worktrees VIKI
+Agent manages, **Worktrees made outside VIKI Agent** lists them for the selected code folder, with
+a count, and **Review** opens the list. Each row shows its folder, its branch and a verdict. Nothing
+here runs by itself: reading the list changes nothing, and every action waits for your selection.
+
+- **What is listed:** every worktree Git lists for the project except its main checkout, a folder
+  you registered in VIKI Agent, a worktree VIKI Agent already manages and a worktree Claude Code
+  made under `.claude/worktrees`. The last kind is only counted: "n worktrees made by Claude Code
+  are not listed."
+- **The verdicts:**
+  - **Clean:** no uncommitted changes and every commit is on another branch, tag or remote.
+  - **n uncommitted changes:** changed or new files; **n commits on no other branch or remote:**
+    commits that exist only in this worktree.
+  - **Locked in Git** (with Git's reason, when there is one): the worktree is locked.
+  - **Its folder is gone.** Git still lists a folder that no longer exists.
+  - **Its folder is gone and its commit is on no branch, tag or remote; kept.** Git's record is
+    all that holds that commit, so it has no action.
+  - **Holds *branch*:** it has the main checkout's branch, a remote's default branch, `main` or
+    `master` checked out. No action.
+  - **VIKI Agent or a project folder needs this location.** It is, or lies in or around, a
+    registered folder or one of VIKI Agent's own folders. No action.
+  - **Detached HEAD; VIKI Agent leaves it alone.** No action.
+  - **Holds a submodule. VIKI Agent leaves it alone.** The tree is listed but gets no actions.
+  - **VIKI couldn't read this worktree.** It has no action. That includes a worktree that has
+    its own Git config file (`config.worktree`, which a sparse checkout creates): VIKI Agent
+    does not run Git against it.
+  - **Not checked yet; the list ran out of time.** The rows share one 40-second budget. A row not
+    reached in time can still be removed, and is looked at in full then.
+- **Ignored files:** under its verdict a row says when its folder holds git-ignored files, such as
+  build output, virtual environments, a plan under an ignored `docs/work/` folder or a local
+  settings file: "Also holds *n* ignored files or folders that are not archived", with up to five
+  names (a trailing `/` marks a folder) and "and *m* more" for the rest. The five names put
+  ordinary files and folders before caches and dependency folders. "Ignored files were not
+  checked." means the folder could not be read for them. Removing the worktree deletes these
+  files, and an archive never holds them. Copy anything you want to keep out of those folders
+  first. The confirm repeats this when any selected worktree holds some, and the result line says
+  how many "ignored files or folders went with it".
+- **Remove:** select rows, or **Select all with nothing to lose**, then **Remove** and confirm
+  once. That button picks clean worktrees and ones whose folder is gone, but not a worktree with
+  ignored files or whose ignored files could not be read: select those by hand. The window
+  sends the rows one at a time ("Removing 3 of 10…") and ends with a count of removed, archived,
+  forgotten and kept. Before a worktree goes, VIKI Agent looks at it again in full. A clean one
+  is removed, and its branch is deleted unless a remote has a branch of that name or another
+  worktree has it checked out. A worktree that is not provably safe is first saved as an archive,
+  **archived for 30 days; its branch stays**, and then removed: restore it from **Archived
+  changes** in the **Worktrees** tab. The archive holds the committed work, the uncommitted
+  changes to tracked files and the untracked files, within the archive's size limits; it never
+  holds git-ignored files (see **Ignored files**).
+  A worktree that changed after the list was read, or has files open, is kept with the reason.
+  Each Remove also sends the number of ignored files or folders its row showed, and a tree with
+  more of them now is kept ("It changed after the list was read; refresh and try again.").
+  Git is never forced and nothing is pruned.
+- **Locked worktrees:** **Remove** skips them. Each locked row has its own **Unlock and remove**
+  (**Unlock and forget** when its folder is gone), which asks you to confirm first. If the worktree is kept after all, it is locked
+  again with its reason.
+- **Forget:** for a worktree whose folder is gone, the removal asks Git to drop its record of that
+  one worktree and nothing else. Its branch stays.
+- **Adopt:** **Adopt** *n* tracks the selected worktrees where they are, as worktrees VIKI Agent
+  knows, marked **Adopted**: a chat or terminal can then use them. VIKI Agent does not move,
+  change or clean them up by itself ("VIKI Agent never cleans up an adopted worktree by itself"),
+  and they do not count toward the 32-worktree limit. A worktree can be adopted only when it is
+  inside your home folder and not in a temp, app-data, OneDrive or drive-root place, has no link
+  in its path, is not in or around a registered folder, is on a branch, is not a main checkout
+  or a base-branch holder, and VIKI Agent has no record of the folder, a removed one included.
+  Otherwise it can be removed but not adopted.
+- **Move in:** an adopted worktree has **Move in** in the managed list. Enter a name (lowercase
+  letters, numbers and `. _ -`, up to 64 characters): Git moves the folder to
+  `<work home>/<project>/<name>`. It is refused when the worktree is locked, has submodules, was
+  used by a chat ("A chat's history is tied to this folder, so moving it would cut the chat off
+  from it"), is in use by a chat, check or preview, is on another drive, has a merge, rebase
+  or similar in progress, or the name is taken. It stays adopted, so cleanup still leaves it alone.
+- **Git runs inside the repository's own folder:** in a worktree VIKI Agent did not make, every
+  Git command uses the admin folder the repository made for it, not the worktree's own `.git`
+  file ([security](security.md#the-viki-agent-command-in-chats)).
+- **From a chat:** a chat opened in the window can use the same actions. The four commands are:
+
+  ```text
+  viki-agent worktree outside --project P
+  viki-agent worktree adopt PATH --project P [--name N]
+  viki-agent worktree outside-remove PATH --project P [--unlock]
+  viki-agent worktree move ID --name N
+  ```
+
+  `outside` reads the list at once. `adopt`, `outside-remove` and `move` wait for your Apply,
+  which shows the action, name, project, branch and path, and exit with code 3. For a removal the
+  card also says whether the tree holds git-ignored files: "It holds *n* git-ignored files or
+  folders", or "Its git-ignored files were not checked" when they were not read, and in both
+  cases they are deleted with the worktree and are not archived. `--unlock` only
+  asks: the card says the worktree is locked, and a locked one without `--unlock` is refused.
+  `move` takes the id of an adopted worktree from `viki-agent worktree list`. A chat's adopt,
+  remove and move always wait for Apply, and so does restoring an adopted worktree from a chat:
+  that puts a folder VIKI Agent did not make back to work. Removing from a chat deletes
+  git-ignored files with the worktree, as the window's Remove does.
+
 ### Code preview from a chat
 
 To inspect code from a chat:

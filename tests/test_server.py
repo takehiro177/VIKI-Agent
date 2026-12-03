@@ -1665,6 +1665,26 @@ def _p1_app(
     )
 
 
+def test_the_agent_outside_list_is_wired_to_the_outside_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real app factory hands `agent_routes` the outside service: a read of a project's
+    outside list is refused for the project, not `unavailable` for a missing service."""
+    bound: list[Any] = []
+    monkeypatch.setattr(
+        SessionManager, "bind_agent_cli", lambda _self, grants: bound.append(grants)
+    )
+    app = _p1_app(tmp_path, agent_cli=tmp_path / "viki-agent")
+    grant = bound[0].issue(str(uuid.uuid4()))
+    assert grant is not None
+    with TestClient(app, base_url=BASE) as client:
+        response = client.get(
+            f"/api/agent/{grant.id}/projects/nothing/outside",
+            headers={"authorization": f"Bearer {grant.token}"},
+        )
+        assert response.json()["error"]["code"] != "unavailable"
+
+
 def test_a_note_save_waits_for_the_vault_lease_as_long_as_every_other_writer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
