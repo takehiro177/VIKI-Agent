@@ -152,14 +152,19 @@ class CheckView:
     timeout_s: int
     created_at: str
     readable: bool
+    setup: bool = False  # runs in every new worktree of the folder
 
 
-def _view(row: CheckRow) -> CheckView:
+def _view(row: CheckRow, setup: bool = False) -> CheckView:
     try:
         name, command = unseal(row)
     except CodeRunError:
-        return CheckView(row["check_id"], None, None, row["timeout_s"], row["created_at"], False)
-    return CheckView(row["check_id"], name, command, row["timeout_s"], row["created_at"], True)
+        return CheckView(
+            row["check_id"], None, None, row["timeout_s"], row["created_at"], False, setup
+        )
+    return CheckView(
+        row["check_id"], name, command, row["timeout_s"], row["created_at"], True, setup
+    )
 
 
 class CheckService:
@@ -178,9 +183,14 @@ class CheckService:
         trusted_root(self._store, self._workspaces, workspace_id, worktree_id)
         rows = self._store.list_checks(workspace_id)
         last = self._store.last_check_runs(workspace_id, worktree_id)
-        return [(_view(row), last.get(row["check_id"])) for row in rows]
+        setup_id = self._store.setup_check_id(workspace_id)
+        return [
+            (_view(row, row["check_id"] == setup_id), last.get(row["check_id"])) for row in rows
+        ]
 
-    def add_check(self, workspace_id: str, name: str, command: str, timeout_s: int) -> CheckView:
+    def add_check(
+        self, workspace_id: str, name: str, command: str, timeout_s: int, setup: bool = False
+    ) -> CheckView:
         if not CHECKS_SUPPORTED:
             raise CodeRunError("unsupported_platform")
         if not valid_name(name):
@@ -199,9 +209,11 @@ class CheckService:
             "created_at": now_iso(),
         }
         try:
-            self._store.insert_check(row, limit=MAX_CHECKS)
+            self._store.insert_check(row, limit=MAX_CHECKS, setup=setup)
         except StateError as exc:
             if exc.code == "capacity":
                 raise CodeRunError("check_limit") from None
+            if exc.code == "conflict" and setup:
+                raise CodeRunError("setup_taken") from None
             raise
-        return CheckView(check_id, name, command, timeout_s, row["created_at"], True)
+        return CheckView(check_id, name, command, timeout_s, row["created_at"], True, setup)

@@ -63,7 +63,7 @@ def _shells(monkeypatch: pytest.MonkeyPatch) -> list[winproc.ShellRun]:
 
 
 def _add(client: TestClient, folders: Folders, name: str, command: str) -> dict[str, Any]:
-    body = {"name": name, "command": command, "timeout_s": 600}
+    body = {"name": name, "command": command, "timeout_s": 600, "setup": False}
     return _answer(_post(client, f"/api/v2/code/{folders.code_id}/checks", body), 201)["check"]
 
 

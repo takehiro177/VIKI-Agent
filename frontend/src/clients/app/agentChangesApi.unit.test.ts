@@ -320,3 +320,27 @@ test("a remove card reads the ignored field as nothing, a count or unknown; a mi
     move: "",
   });
 });
+
+test("a setup worktree_change parses with check, start and reason; a missing one drops it; other actions carry none", async () => {
+  const card = (id: string, action: string, patch: Record<string, unknown>) => ({
+    ...OUTSIDE,
+    change_id: id,
+    summary: { ...OUTSIDE.summary, action, ...patch },
+  });
+  const full = { check: "Install", start: "0123456789abcdef0123", reason: "chat_made" };
+  const fetchImpl = reply({
+    seq: 1,
+    changes: [
+      card("s", "setup", full),
+      card("nocheck", "setup", { ...full, check: undefined }),
+      card("nostart", "setup", { ...full, start: 4 }),
+      card("noreason", "setup", { ...full, reason: undefined }),
+      card("adopt", "adopt", full),
+    ],
+  });
+  const result = await createAgentChangesApi("tok", fetchImpl).list();
+  expect(result.changes.map((change: AgentChange) => change.change_id)).toEqual(["s", "adopt"]);
+  const [setup, adopt] = result.changes as [AgentChange, AgentChange];
+  expect(setup.kind === "worktree_change" && setup.summary).toMatchObject(full);
+  expect(adopt.kind === "worktree_change" && "check" in adopt.summary).toBe(false);
+});

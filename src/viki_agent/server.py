@@ -111,6 +111,7 @@ from viki_agent.code.session_roots import RootError, SessionRoots
 from viki_agent.code.terminal_launch import terminal_launch_routes
 from viki_agent.code.terminal_socket import TerminalSocket
 from viki_agent.code.terminals import TerminalService
+from viki_agent.code.worktree_ready import WorktreeReady
 from viki_agent.code.worktrees import SWEEP_INTERVAL_S, WorktreeService, worktree_area
 from viki_agent.config import Config
 from viki_agent.conversations.approval_api import approval_routes
@@ -924,6 +925,7 @@ def create_app(
     publications: VaultPublicationService | None = None
     session_roots: SessionRoots | None = None
     worktree_service: WorktreeService | None = None
+    worktree_ready: WorktreeReady | None = None
     outside_service: OutsideService | None = None
     project_service: ProjectService | None = None
     check_runner: CheckRunner | None = None
@@ -2867,6 +2869,7 @@ def create_app(
                     pulls=lambda: pull_reader,
                     projects=lambda: project_service,
                     worktrees=lambda: worktree_service,
+                    ready=lambda: worktree_ready,
                     outside=lambda: outside_service,
                 )
             )
@@ -3080,6 +3083,11 @@ def create_app(
                     lambda: (config.claude_home, *(accounts.extra_homes if accounts else ()))
                 ),
             )
+            # The one setup service for a new worktree: the window's create and restore (below)
+            # and a chat's `worktree new` and restore (`agent_routes`' `ready`) share it.
+            worktree_ready = WorktreeReady(
+                manager.app_state.store, workspaces, code_git, check_runner
+            )
             outside_service = OutsideService(
                 manager.app_state.store,
                 workspaces,
@@ -3122,6 +3130,7 @@ def create_app(
                     can_start=lambda: len(manager.live()) < manager.max_live(),
                     outside=outside_service,
                     origin_of=worktree_origins(manager.app_state.store),
+                    ready=worktree_ready,
                 )
             )
             review = CodeReview(manager.app_state.store, code_git)

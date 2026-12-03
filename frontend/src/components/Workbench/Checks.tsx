@@ -30,6 +30,8 @@ const copy = {
   name: "Name",
   command: "Command",
   minutes: "Time limit (minutes)",
+  setup: "Run in every new worktree",
+  setupRow: "Runs in every new worktree",
   submit: "Add",
   submitting: "Adding…",
   limit: (n: number) => `Time limit: ${n} min`,
@@ -105,6 +107,7 @@ function ChecksPanel({ api, folder }: { api: ChecksApi; folder: WorkspaceJson })
   const [name, setName] = useState("");
   const [command, setCommand] = useState("");
   const [minutes, setMinutes] = useState("10");
+  const [setup, setSetup] = useState(false);
   const [adding, setAdding] = useState(false);
   const listCall = useRef<AbortController | null>(null);
   const viewCall = useRef<AbortController | null>(null);
@@ -284,9 +287,11 @@ function ChecksPanel({ api, folder }: { api: ChecksApi; folder: WorkspaceJson })
         name,
         command,
         timeout_s: Number.isFinite(limit) ? limit * 60 : 0,
+        setup,
       });
       setName("");
       setCommand("");
+      setSetup(false);
       load();
     } catch (error) {
       setRefusal(codeOf(error));
@@ -352,6 +357,7 @@ function ChecksPanel({ api, folder }: { api: ChecksApi; folder: WorkspaceJson })
                       {check.readable ? (
                         <>
                           <span className="checks-reason">{copy.limit(check.timeout_s / 60)}</span>
+                          {check.setup && <span className="checks-reason">{copy.setupRow}</span>}
                           <span className="checks-reason">{run ? runLine(run) : copy.notRun}</span>
                         </>
                       ) : (
@@ -490,6 +496,14 @@ function ChecksPanel({ api, folder }: { api: ChecksApi; folder: WorkspaceJson })
                 value={minutes}
                 onChange={(event) => setMinutes(event.target.value)}
               />
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={setup}
+                onChange={(event) => setSetup(event.target.checked)}
+              />
+              {copy.setup}
             </label>
             <button type="submit" className="btn go sm" disabled={adding || blank}>
               {adding ? copy.submitting : copy.submit}

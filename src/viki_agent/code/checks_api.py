@@ -47,7 +47,7 @@ _STATUS = {
         404: "unknown_workspace unknown_worktree unknown_check unknown_run",
         408: "intake_timeout",
         409: "trust_required root_unavailable worktree_not_ready check_limit check_running "
-        "run_limit check_unreadable unsupported_platform",
+        "run_limit check_unreadable unsupported_platform setup_taken",
         413: "too_large",
         429: "overloaded",
         503: "start_failed unavailable",
@@ -64,6 +64,7 @@ _MESSAGES = {
     "check_limit": "A folder keeps at most 32 checks. Delete one first.",
     "check_running": "This check is running. Cancel it or wait until it ends.",
     "run_limit": "Four checks are running. Wait until one ends.",
+    "setup_taken": "Another check already runs in every new worktree. Delete it first.",
     "check_unreadable": "This check can't be read on this computer. Delete it and add it again.",
     "unsupported_platform": "Checks are unavailable on this platform.",
     "start_failed": "The command could not start. Check that the folder still exists.",
@@ -84,7 +85,11 @@ def _integer(value: object) -> bool:
     return type(value) is int
 
 
-_CREATE_BODY = {"name": _string, "command": _string, "timeout_s": _integer}
+def _boolean(value: object) -> bool:
+    return type(value) is bool
+
+
+_CREATE_BODY = {"name": _string, "command": _string, "timeout_s": _integer, "setup": _boolean}
 _START_BODY = {"worktree_id": _uuid_or_null}
 _EMPTY_BODY: dict[str, Callable[[Any], bool]] = {}
 _LIST_KEYS = frozenset({b"worktree"})
@@ -145,6 +150,7 @@ def check_routes(
             body["name"],
             body["command"],
             body["timeout_s"],
+            body["setup"],
         )
         return json_response({"check": _check(view, None)}, 201)
 

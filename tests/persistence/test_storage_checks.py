@@ -1,4 +1,4 @@
-"""Store accessors for checks and their runs (schema step 16)."""
+"""Store accessors for checks and their runs (schema step 16) and the setup flag (step 47)."""
 
 from __future__ import annotations
 
@@ -143,6 +143,46 @@ def test_check_cap_holds_under_racing_writers(tmp_path: Path) -> None:
     )
     assert outcomes == ["None", "capacity"]
     assert len(store.list_checks(_FOLDER)) == 32
+
+
+def test_a_folder_has_at_most_one_setup_check(tmp_path: Path) -> None:
+    """A second flagged check in the folder is a conflict and is not recorded; unflagged checks
+    and another folder's flag are not affected; deleting the flagged check frees the place."""
+    store = _store(tmp_path)
+    assert store.setup_check_id(_FOLDER) is None
+    store.insert_check(_check(_id(1)), limit=32)
+    store.insert_check(_check(_id(2)), limit=32, setup=True)
+    assert store.setup_check_id(_FOLDER) == _id(2)
+    assert _code(lambda: store.insert_check(_check(_id(3)), limit=32, setup=True)) == "conflict"
+    assert store.get_check(_id(3)) is None
+    store.insert_check(_check(_id(4)), limit=32, setup=False)
+    store.insert_check(_check(_id(5), folder=_OTHER_FOLDER), limit=32, setup=True)
+    assert store.setup_check_id(_OTHER_FOLDER) == _id(5)
+    # The row shape is unchanged: the flag is read only through setup_check_id.
+    assert store.get_check(_id(2)) == _check(_id(2))
+    assert [row["check_id"] for row in store.list_checks(_FOLDER)] == [_id(1), _id(2), _id(4)]
+    assert store.delete_check(_id(2)) is True
+    assert store.setup_check_id(_FOLDER) is None
+    store.insert_check(_check(_id(3)), limit=32, setup=True)
+    assert store.setup_check_id(_FOLDER) == _id(3)
+
+
+def test_a_full_folder_answers_capacity_before_conflict(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.insert_check(_check(_id(1)), limit=2, setup=True)
+    store.insert_check(_check(_id(2)), limit=2)
+    assert _code(lambda: store.insert_check(_check(_id(3)), limit=2, setup=True)) == "capacity"
+
+
+def test_one_setup_check_under_racing_writers(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    outcomes = _race(
+        lambda: store.insert_check(_check(_id(1)), limit=32, setup=True),
+        lambda: store.insert_check(_check(_id(2)), limit=32, setup=True),
+    )
+    assert outcomes == ["None", "conflict"]
+    assert store.setup_check_id(_FOLDER) in {_id(1), _id(2)}
+    assert len(store.list_checks(_FOLDER)) == 1
 
 
 def test_delete_check_removes_its_runs_and_answers_false_the_second_time(tmp_path: Path) -> None:

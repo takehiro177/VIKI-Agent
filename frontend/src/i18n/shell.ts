@@ -48,6 +48,14 @@ export const catalog = defineCatalog({
     "shell.agent_changes.worktree_remove": "Remove outside worktree {name}",
     "shell.agent_changes.worktree_remove_note":
       "Removes it if it is clean; otherwise archives it for 30 days and keeps its branch.",
+    "shell.agent_changes.worktree_setup": "Set up worktree {name}",
+    "shell.agent_changes.worktree_setup_note":
+      "Apply runs your check in this worktree as it is now, with your account's rights.",
+    "shell.agent_changes.worktree_check": "Check: {value}",
+    "shell.agent_changes.worktree_start": "Start: {value}",
+    "shell.agent_changes.worktree_setup_chat_made":
+      "A chat made this worktree; setup runs only when you apply it.",
+    "shell.agent_changes.worktree_setup_restored": "It was restored with its uncommitted changes.",
     "shell.agent_changes.worktree_ignored":
       "It holds {count} git-ignored files or folders (for example build output, local notes). They are deleted with the worktree and are not archived.",
     "shell.agent_changes.worktree_ignored_one":

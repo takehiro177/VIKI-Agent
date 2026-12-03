@@ -148,7 +148,7 @@ def _read(database: Path) -> dict[str, list[Any]]:
 
 
 def test_fresh_store_is_46(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == storage.WORK_HOME_SCHEMA_STEP == 46
+    assert storage.SCHEMA_VERSION == 47 and storage.WORK_HOME_SCHEMA_STEP == 46
     assert storage.BOT_CARD_RUN_SCHEMA_STEP == 45
     assert storage.ROOT_SCHEMAS_V46 == {
         **storage.ROOT_SCHEMAS_V20,
@@ -156,7 +156,7 @@ def test_fresh_store_is_46(tmp_path: Path) -> None:
     }
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (47,)
         schema = dict(
             connection.execute("SELECT name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")
         )
@@ -188,7 +188,7 @@ def test_v45_store_upgrades_with_backup(tmp_path: Path) -> None:
 
     store = AppState(tmp_path / "state.json", Prefs()).store
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (47,)
         assert connection.execute(
             "SELECT sql FROM sqlite_schema WHERE name='bot_code_copies'"
         ).fetchone() == (storage.BOT_CODE_SCHEMAS["bot_code_copies"],)

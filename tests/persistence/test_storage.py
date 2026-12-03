@@ -504,6 +504,7 @@ def test_version_one_migrates_once_and_preserves_a_valid_metadata_backup(tmp_pat
         "v43",
         "v44",
         "v45",
+        "v46",
         "v5",
         "v6",
         "v7",
@@ -963,6 +964,7 @@ _CURRENT_SCHEMA_NAMES = sorted(
         *storage.ROOT_SCHEMAS,
         *storage.PROJECT_SCHEMAS,
         *storage.CHECK_SCHEMAS,
+        *storage.CHECK_INDEXES_V47,
         *storage.SKILL_SCHEMAS,
         *storage.DECISION_LOOP_SCHEMAS,
         "task_attempts_active",
@@ -1645,7 +1647,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
     store in the wild means exactly these objects and their autoindexes, so a later change takes
     its own schema step. The version literal is pinned here, so the refusals elsewhere really
     describe a store one version newer than this build's."""
-    assert SCHEMA_VERSION == 46
+    assert SCHEMA_VERSION == 47
     # What the rebuild changes is read off the shipped text rather than retyped: one CHECK each.
     for current, before, widened, narrow in (
         (
@@ -1665,7 +1667,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
         assert current.replace(widened, narrow) == before
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (47,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema "
             f"WHERE tbl_name IN ({_SCHEMA_THIRTEEN_TABLES}) ORDER BY type,name"
@@ -2134,6 +2136,7 @@ _SCHEMA_SEVEN_TABLES = sorted(
             and name not in storage.MEMORY_SCHEMAS
             and name not in storage.ROOT_SCHEMAS
             and name not in storage.CHECK_SCHEMAS
+            and name not in storage.CHECK_INDEXES_V47
             and name not in storage.SKILL_SCHEMAS
             and name not in storage.DECISION_LOOP_SCHEMAS
             and name not in storage.BOT_MEMORY_SCHEMAS
@@ -2220,14 +2223,33 @@ def _downgrade_format_checks(connection: sqlite3.Connection) -> None:
 
 
 _V45_WORKTREE_COLUMNS = "worktree_id,workspace_id,path,branch,base_oid,state,created_at,updated_at"
+_V46_CHECK_COLUMNS = "check_id,workspace_id,body,timeout_s,created_at"
+
+
+def _downgrade_setup(connection: sqlite3.Connection) -> None:
+    """Undo step 47 so a fixture lowered from the current store validates at 46: put code_checks
+    back to its step-16 DDL with every row's five v46 columns; the setup index goes with the
+    renamed table. A store already lowered (no setup column, or no code_checks) is left as it
+    is."""
+    columns = [row[1] for row in connection.execute("PRAGMA table_info(code_checks)")]
+    if "setup" not in columns:
+        return
+    connection.execute("ALTER TABLE code_checks RENAME TO code_checks_v47")
+    connection.execute(storage.CHECK_SCHEMAS["code_checks"])
+    connection.execute(
+        f"INSERT INTO code_checks ({_V46_CHECK_COLUMNS}) "
+        f"SELECT {_V46_CHECK_COLUMNS} FROM code_checks_v47"
+    )
+    connection.execute("DROP TABLE code_checks_v47")
 
 
 def _downgrade_work_home(connection: sqlite3.Connection) -> None:
-    """Undo step 46 so a fixture lowered from the current store validates at 45: put worktrees
-    back to its step-15 DDL with every row's v45 columns, recreate the three tables the step
-    dropped, empty, and drop projects. A store already lowered is left as it is. The old table
-    is renamed aside under legacy_alter_table, as the step does, so bot_code_copies' foreign
-    key keeps naming worktrees."""
+    """Undo steps 47 and 46 so a fixture lowered from the current store validates at 45: undo
+    step 47, then put worktrees back to its step-15 DDL with every row's v45 columns, recreate
+    the three tables step 46 dropped, empty, and drop projects. A store already lowered is left
+    as it is. The old table is renamed aside under legacy_alter_table, as the step does, so
+    bot_code_copies' foreign key keeps naming worktrees."""
+    _downgrade_setup(connection)
     if not connection.execute("SELECT 1 FROM sqlite_schema WHERE name='projects'").fetchone():
         return
     connection.execute("PRAGMA legacy_alter_table=ON")
@@ -2263,6 +2285,14 @@ def _after_step_46(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
             for row in before["worktrees"]
         ]
     return {**after, "projects": []}
+
+
+def _after_step_47(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
+    """The rows step 47 leaves from `before`, read the same way: each check gains `setup` 0 as
+    its last column; nothing else moves."""
+    if "code_checks" not in before:
+        return before
+    return {**before, "code_checks": [(*row, 0) for row in before["code_checks"]]}
 
 
 def _downgrade_bot_code(connection: sqlite3.Connection) -> None:

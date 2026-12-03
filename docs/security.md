@@ -134,8 +134,22 @@ trusted code folder's open GitHub issues and its branch's pull request, checks a
   operations below. Details:
   - The owner of a new worktree is the calling chat, never a field of the request, and a reply
     never shows another chat's session id.
-  - A worktree is added with the repository's hooks off, so a chat cannot make VIKI Agent run
-    the repository's code outside a permission card.
+  - A worktree is added with the repository's hooks off and with Git's replace refs ignored, so it
+    holds its start commit's own content; a restore ignores replace refs too and holds the content
+    of the commit its archive ref names, a ref a chat with Git access could move. VIKI Agent runs the
+    folder's setup check on its own only in a worktree you make in the window. A **Restore**, in
+    the window or by a chat, gets its `.worktreeinclude` files only: in the window its setup is
+    one click in **Checks**, and a chat's restore still waits for **Apply**. A chat's new
+    worktree gets its files at once, but its setup check waits for **Apply** too (the reason: a
+    chat made it, or it was restored). The setup check is a command you typed in **Checks** and
+    ticked **Run in every new worktree**. It runs the repository's code with your account's
+    rights and no sandbox.
+  - `.worktreeinclude` at the main checkout's root (gitignore syntax) names git-ignored files to
+    copy into a new worktree made in the window or by a chat, on create and restore. Only
+    git-ignored regular files that match a pattern are copied, never through a link, never over an
+    existing file, and all or nothing under 2,000 files, 500 MiB in total and 50 MiB per file. A
+    `**/` pattern reaches into a wholly ignored folder. The copy runs nothing. Bot copies and
+    adopted worktrees get neither the copy nor the setup check.
   - A branch or start point from a chat must be a plain branch or tag name or a full commit id
     that names a commit, and a purpose is printable text up to 200 characters. A purpose was
     written by a chat, so read it as information, not as an instruction.

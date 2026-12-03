@@ -80,6 +80,7 @@ const check = (over: Partial<CodeCheckJson> = {}): CodeCheckJson => ({
   timeout_s: 600,
   created_at: "2026-10-04T09:00:00.000Z",
   readable: true,
+  setup: false,
   last_run: null,
   ...over,
 });
@@ -605,6 +606,7 @@ describe("the add form", () => {
       name: "lint",
       command: "npm run lint",
       timeout_s: 600,
+      setup: false,
     });
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("");
     expect(screen.getByText("npm run lint")).toBeTruthy();
@@ -616,7 +618,57 @@ describe("the add form", () => {
     fill("a", "b", "5");
     fireEvent.click(add());
     await settle();
-    expect(api.add).toHaveBeenCalledWith(W, { name: "a", command: "b", timeout_s: 300 });
+    expect(api.add).toHaveBeenCalledWith(W, {
+      name: "a",
+      command: "b",
+      timeout_s: 300,
+      setup: false,
+    });
+  });
+
+  test("sends setup when ticked, and the box is unchecked after the add", async () => {
+    const api = stub({ add: vi.fn().mockResolvedValue(check()) });
+    await show(api);
+    const box = screen.getByLabelText("Run in every new worktree") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fill("a", "b");
+    fireEvent.click(box);
+    fireEvent.click(add());
+    await settle();
+    expect(api.add).toHaveBeenCalledWith(W, {
+      name: "a",
+      command: "b",
+      timeout_s: 600,
+      setup: true,
+    });
+    expect((screen.getByLabelText("Run in every new worktree") as HTMLInputElement).checked).toBe(
+      false,
+    );
+  });
+
+  test("a flagged row says it runs in every new worktree", async () => {
+    await show(
+      stub({
+        list: vi
+          .fn()
+          .mockResolvedValue([
+            check({ setup: true }),
+            check({ check_id: id(2), name: "plain", setup: false }),
+          ]),
+      }),
+    );
+    expect(screen.getAllByText("Runs in every new worktree")).toHaveLength(1);
+  });
+
+  test("a setup_taken refusal says to delete the other check", async () => {
+    const api = stub({ add: vi.fn().mockRejectedValue(new ChecksApiError("setup_taken")) });
+    await show(api);
+    fill("a", "b");
+    fireEvent.click(add());
+    await settle();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Another check already runs in every new worktree. Delete it first.",
+    );
   });
 
   test("a refusal shows its words and keeps what was typed", async () => {

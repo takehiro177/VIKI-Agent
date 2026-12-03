@@ -607,8 +607,20 @@ SELECT worktree_id, workspace_id, worktree_id, path, branch, base_oid, state,
         THEN 'bot' ELSE 'ui' END,
     NULL, '', 0, created_at, updated_at
 FROM worktrees_v45 w"""
+# Step 47: a saved check may be flagged to run in every new worktree of its folder, at most one
+# per folder (the partial unique index). The step adds the column by ALTER TABLE, which writes it
+# into the step-16 text just before the closing parenthesis; a fresh store is created with that
+# same text, so both validate against one string.
+SETUP_SCHEMA_STEP = 47
+SETUP_COLUMN = "setup INTEGER NOT NULL DEFAULT 0 CHECK(setup IN (0,1))"
+CHECK_SCHEMA_V47 = CHECK_SCHEMAS["code_checks"].replace("\n) STRICT", f"\n, {SETUP_COLUMN}) STRICT")
+CHECK_SCHEMAS_V47 = {**CHECK_SCHEMAS, "code_checks": CHECK_SCHEMA_V47}
+CHECK_INDEXES_V47 = {
+    "code_checks_setup": "CREATE UNIQUE INDEX code_checks_setup "
+    "ON code_checks(workspace_id) WHERE setup=1",
+}
 # Qualified model refs must be fenced from subscription-only readers through version 37.
-SCHEMA_VERSION = WORK_HOME_SCHEMA_STEP
+SCHEMA_VERSION = SETUP_SCHEMA_STEP
 _SETTING_COMMAND_LIMIT = 1024
 _SETTINGS_FIELDS = ("version", "revision", "document", "updated_at")
 _SETTING_COMMAND_FIELDS = ("command_id", "revision", "patch_hash", "applied_at")
@@ -680,6 +692,7 @@ _RECOGNISED_VERSIONS = (
     BOT_LEARNING_SCHEMA_STEP,
     WORKTREE_ROOTS_SCHEMA_STEP,
     BOT_CARD_RUN_SCHEMA_STEP,
+    WORK_HOME_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -1182,7 +1195,13 @@ class SessionStore:
                 roots = ROOT_SCHEMAS_V20 if version >= 20 else ROOT_SCHEMAS
             expected.extend(("table", name, name, sql) for name, sql in roots.items())
             expected.sort(key=lambda value: value[1])
-        if version >= 16:
+        if version >= SETUP_SCHEMA_STEP:
+            expected.extend(("table", name, name, sql) for name, sql in CHECK_SCHEMAS_V47.items())
+            expected.extend(
+                ("index", name, "code_checks", sql) for name, sql in CHECK_INDEXES_V47.items()
+            )
+            expected.sort(key=lambda value: value[1])
+        elif version >= 16:
             expected.extend(("table", name, name, sql) for name, sql in CHECK_SCHEMAS.items())
             expected.sort(key=lambda value: value[1])
         if version >= 17:
@@ -1366,7 +1385,7 @@ class SessionStore:
                 connection.execute(sql)
             for sql in (*ROOT_SCHEMAS_V46.values(), *PROJECT_SCHEMAS.values()):
                 connection.execute(sql)
-            for sql in CHECK_SCHEMAS.values():
+            for sql in (*CHECK_SCHEMAS_V47.values(), *CHECK_INDEXES_V47.values()):
                 connection.execute(sql)
             for sql in SKILL_SCHEMAS.values():
                 connection.execute(sql)
@@ -1868,6 +1887,16 @@ class SessionStore:
             for sql in PROJECT_SCHEMAS.values():
                 connection.execute(sql)
             target, added = WORK_HOME_SCHEMA_STEP, tuple(PROJECT_SCHEMAS)
+        elif version == WORK_HOME_SCHEMA_STEP:
+            # Step 47 adds code_checks.setup (every existing check gets 0) and the partial unique
+            # index that admits one flagged check per folder; no row moves. A build through 46
+            # refuses the store by its header: rollback means reverting to that build and
+            # restoring this step's verified backup (app.sqlite3.v46-backup-<id>.sqlite3), which
+            # loses every change made since the upgrade.
+            connection.execute("ALTER TABLE code_checks ADD COLUMN " + SETUP_COLUMN)
+            for sql in CHECK_INDEXES_V47.values():
+                connection.execute(sql)
+            target, added = SETUP_SCHEMA_STEP, ()
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN
@@ -3938,11 +3967,12 @@ class SessionStore:
         ).fetchone()
         return StateError("conflict" if present else "not_found")
 
-    def insert_check(self, row: CheckRow, *, limit: int) -> None:
-        """Record one check, bounded per folder.
+    def insert_check(self, row: CheckRow, *, limit: int, setup: bool = False) -> None:
+        """Record one check, bounded per folder; `setup` flags it to run in every new worktree.
 
-        The count and the insert share one write transaction, so two additions racing for the
-        last place admit exactly one.
+        The count, the flag test and the insert share one write transaction, so two additions
+        racing for the last place admit exactly one, and so do two racing flagged additions: a
+        folder that already has a flagged check answers `conflict`.
         """
         if set(row) != set(_CHECK_FIELDS):
             raise StateError("invalid_input")
@@ -3952,11 +3982,28 @@ class SessionStore:
             ).fetchone()
             if count >= limit:
                 raise StateError("capacity")
+            if (
+                setup
+                and connection.execute(
+                    "SELECT 1 FROM code_checks WHERE workspace_id=? AND setup=1",
+                    (row["workspace_id"],),
+                ).fetchone()
+            ):
+                raise StateError("conflict")
             connection.execute(
-                f"INSERT INTO code_checks ({','.join(_CHECK_FIELDS)}) "
-                f"VALUES ({','.join('?' * len(_CHECK_FIELDS))})",
-                tuple(row[field] for field in _CHECK_FIELDS),
+                f"INSERT INTO code_checks ({','.join(_CHECK_FIELDS)},setup) "
+                f"VALUES ({','.join('?' * len(_CHECK_FIELDS))},?)",
+                (*(row[field] for field in _CHECK_FIELDS), int(setup)),
             )
+
+    def setup_check_id(self, workspace_id: str) -> str | None:
+        """The id of the folder's check flagged to run in every new worktree, if any."""
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT check_id FROM code_checks WHERE workspace_id=? AND setup=1",
+                (workspace_id,),
+            ).fetchone()
+        return row[0] if row else None
 
     def get_check(self, check_id: str) -> CheckRow | None:
         with self._connection() as connection:

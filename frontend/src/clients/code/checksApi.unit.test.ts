@@ -32,6 +32,7 @@ const check = (over: Record<string, unknown> = {}) => ({
   timeout_s: 600,
   created_at: TIME,
   readable: true,
+  setup: false,
   last_run: run(),
   ...over,
 });
@@ -71,7 +72,7 @@ test("list without a worktree sends no query", async () => {
 
 test("add posts the body and parses the check", async () => {
   const fetchImpl = reply({ check: check({ last_run: null }) }, 201);
-  const body = { name: "tests", command: "npm test", timeout_s: 600 };
+  const body = { name: "tests", command: "npm test", timeout_s: 600, setup: true };
   expect(await createChecksApi("tok", fetchImpl).add(W, body)).toEqual(check({ last_run: null }));
   const [url, init] = call(fetchImpl);
   expect(url).toBe(`/api/v2/code/${W}/checks`);
@@ -163,6 +164,8 @@ test.each([
   ["a timeout below 60", check({ timeout_s: 59 })],
   ["a timeout above 3600", check({ timeout_s: 3601 })],
   ["a non-boolean readable", check({ readable: 1 })],
+  ["a non-boolean setup", check({ setup: "yes" })],
+  ["a missing setup", check({ setup: undefined })],
 ])("%s is unavailable", async (_name, bad) => {
   expect(await code(createChecksApi("tok", reply({ checks: [bad] })).list(W, null))).toBe(
     "unavailable",

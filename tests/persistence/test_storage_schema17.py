@@ -15,6 +15,7 @@ from tests.persistence.test_storage import (
     _STAMP,
     OTHER,
     SID,
+    _after_step_47,
     _downgrade_schema_seventeen,
     _workspace,
 )
@@ -84,7 +85,9 @@ def _version_sixteen(tmp_path: Path) -> Path:
             "INSERT INTO drafts VALUES (?,?,?,?,?,?,?)", (_SCOPE, SID, 1, b"x", 2, 1, _STAMP)
         )
         connection.execute(
-            "INSERT INTO code_checks VALUES (?,?,?,?,?)", (_CHECK, OTHER, b"sealed", 600, _STAMP)
+            "INSERT INTO code_checks (check_id,workspace_id,body,timeout_s,created_at) "
+            "VALUES (?,?,?,?,?)",
+            (_CHECK, OTHER, b"sealed", 600, _STAMP),
         )
         connection.execute(
             f"INSERT INTO check_runs VALUES ({','.join('?' * 13)})",
@@ -97,10 +100,10 @@ def _version_sixteen(tmp_path: Path) -> Path:
 
 
 def test_fresh_store_is_v17_with_the_table(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 46
+    assert storage.SCHEMA_VERSION == 47
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (47,)
         assert _ddl(connection) == storage.SKILL_SCHEMAS
 
 
@@ -121,10 +124,10 @@ def test_v16_store_upgrades_to_v17_with_rows_intact(tmp_path: Path) -> None:
         assert _rows(saved, _KEPT) == rows
         state._store._validate(saved, (16,))  # the store's own check, at the version it names
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (47,)
         assert _ddl(connection) == storage.SKILL_SCHEMAS
         assert _rows(connection, (*_KEPT, *storage.SKILL_SCHEMAS)) == {
-            **rows,
+            **_after_step_47(rows),
             "skill_proposals": [],
         }
 

@@ -37,6 +37,8 @@ export interface CodeCheckJson {
   timeout_s: number;
   created_at: string;
   readable: boolean;
+  /** True for the folder's one check that runs in every new worktree. */
+  setup: boolean;
   last_run: CheckRunJson | null;
 }
 export interface CheckOutputJson {
@@ -51,6 +53,7 @@ export interface NewCheckBody {
   name: string;
   command: string;
   timeout_s: number;
+  setup: boolean;
 }
 /** The server's typed code, or "unavailable" when the answer carries none. */
 export class ChecksApiError extends Error {
@@ -127,6 +130,7 @@ function parseCheck(value: unknown): CodeCheckJson {
     !row ||
     !uuid(row.check_id) ||
     typeof row.readable !== "boolean" ||
+    typeof row.setup !== "boolean" ||
     !Number.isSafeInteger(row.timeout_s) ||
     (row.timeout_s as number) < 60 ||
     (row.timeout_s as number) > 3600 ||
@@ -144,6 +148,7 @@ function parseCheck(value: unknown): CodeCheckJson {
     timeout_s: row.timeout_s as number,
     created_at: row.created_at,
     readable: row.readable,
+    setup: row.setup,
     last_run: row.last_run === null ? null : parseRun(row.last_run),
   };
 }

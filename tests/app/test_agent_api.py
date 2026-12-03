@@ -47,6 +47,7 @@ from viki_agent.code.code_files import CodeError
 from viki_agent.code.issues import Issue, IssueDetail, IssueReader
 from viki_agent.code.projects import ProjectService
 from viki_agent.code.pulls import Check, Comments, LineComment, Pull, PullReader, PullStatus
+from viki_agent.code.worktree_ready import WorktreeReady
 from viki_agent.code.worktrees import WorktreeService
 from viki_agent.domain import SettingsDocument
 from viki_agent.messaging.bots import BotService
@@ -133,6 +134,7 @@ class Rig:
         pulls: object | None = None,
         projects: object | None = None,
         worktrees: object | None = None,
+        ready: object | None = None,
     ) -> None:
         self.state = AppState(tmp_path / "data" / "state.json", Prefs())
         store = self.state.store
@@ -204,6 +206,7 @@ class Rig:
             pulls=lambda: cast(PullReader | None, pulls),
             projects=lambda: cast(ProjectService | None, projects),
             worktrees=lambda: cast(WorktreeService | None, worktrees),
+            ready=lambda: cast(WorktreeReady | None, ready),
         )
         routes += self.changes.routes(
             authorized=lambda request: (

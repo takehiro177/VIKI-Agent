@@ -45,7 +45,7 @@ GETS = {
     "output": f"/api/v2/check-runs/{RUN}/output?after=10",
 }
 POSTS: dict[str, tuple[str, dict[str, Any]]] = {
-    "create": (CHECKS, {"name": NAME, "command": COMMAND, "timeout_s": 600}),
+    "create": (CHECKS, {"name": NAME, "command": COMMAND, "timeout_s": 600, "setup": False}),
     "delete": (f"/api/v2/checks/{CHECK}/delete", {}),
     "start": (RUNS, {"worktree_id": WT}),
     "cancel": (f"/api/v2/check-runs/{RUN}/cancel", {}),
@@ -75,7 +75,16 @@ R_KEYS = [
     "started_at",
     "ended_at",
 ]
-C_KEYS = ["check_id", "name", "command", "timeout_s", "created_at", "readable", "last_run"]
+C_KEYS = [
+    "check_id",
+    "name",
+    "command",
+    "timeout_s",
+    "created_at",
+    "readable",
+    "setup",
+    "last_run",
+]
 
 
 def _row(run_id: str, *, outcome: str, dirty: int | None) -> CheckRunRow:
@@ -243,6 +252,7 @@ def test_checks_list_answers_the_contract() -> None:
                 "timeout_s": 600,
                 "created_at": CREATED,
                 "readable": True,
+                "setup": False,
                 "last_run": _r(RUNNING, True),
             },
             {
@@ -252,6 +262,7 @@ def test_checks_list_answers_the_contract() -> None:
                 "timeout_s": 60,
                 "created_at": ENDED,
                 "readable": False,
+                "setup": False,
                 "last_run": None,
             },
         ]
@@ -266,7 +277,9 @@ def test_create_answers_201_with_the_check_and_leaves_its_content_to_the_service
     with TestClient(_app(stub)) as client:
         body = _answer(post(client, url, fields), 201)
         # The content rules (blank, a line break, the time limit's range) are add_check's.
-        _answer(post(client, url, {"name": "", "command": "a\nb", "timeout_s": 5}), 201)
+        _answer(
+            post(client, url, {"name": "", "command": "a\nb", "timeout_s": 5, "setup": True}), 201
+        )
     assert body == {
         "check": {
             "check_id": CHECK,
@@ -275,14 +288,23 @@ def test_create_answers_201_with_the_check_and_leaves_its_content_to_the_service
             "timeout_s": 600,
             "created_at": CREATED,
             "readable": True,
+            "setup": False,
             "last_run": None,
         }
     }
     assert list(body["check"]) == C_KEYS
     assert stub.calls == [
-        ("add_check", (WS, NAME, COMMAND, 600)),
-        ("add_check", (WS, "", "a\nb", 5)),
+        ("add_check", (WS, NAME, COMMAND, 600, False)),
+        ("add_check", (WS, "", "a\nb", 5, True)),
     ]
+
+
+def test_a_second_setup_check_is_refused_with_409_setup_taken() -> None:
+    stub = Stub(CodeRunError("setup_taken"))
+    url, fields = POSTS["create"]
+    with TestClient(_app(stub)) as client:
+        error = _refused(post(client, url, {**fields, "setup": True}), 409, "setup_taken")
+    assert error["message"] == "Another check already runs in every new worktree. Delete it first."
 
 
 def test_the_run_routes_answer_the_contract() -> None:
@@ -485,6 +507,7 @@ BAD_VALUES: dict[str, list[Any]] = {
     "name": [5, None, ["x"], True],
     "command": [5, None, ["x"], {"x": 1}],
     "timeout_s": ["600", True, False, 600.0, None, [600]],
+    "setup": [0, 1, "true", None, [True]],
     "worktree_id": ["", "x", ALPHA.upper(), ALPHA.replace("-", ""), 5, True],
 }
 
@@ -582,7 +605,7 @@ STATUS = {
         404: "unknown_workspace unknown_worktree unknown_check unknown_run",
         408: "intake_timeout",
         409: "trust_required root_unavailable worktree_not_ready check_limit check_running "
-        "run_limit check_unreadable unsupported_platform",
+        "run_limit check_unreadable unsupported_platform setup_taken",
         413: "too_large",
         429: "overloaded",
         503: "start_failed unavailable",
@@ -598,6 +621,7 @@ MESSAGES = {
     "check_limit": "A folder keeps at most 32 checks. Delete one first.",
     "check_running": "This check is running. Cancel it or wait until it ends.",
     "run_limit": "Four checks are running. Wait until one ends.",
+    "setup_taken": "Another check already runs in every new worktree. Delete it first.",
     "check_unreadable": "This check can't be read on this computer. Delete it and add it again.",
     "unsupported_platform": "Checks are unavailable on this platform.",
     "start_failed": "The command could not start. Check that the folder still exists.",

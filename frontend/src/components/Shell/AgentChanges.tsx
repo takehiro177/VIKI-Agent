@@ -159,13 +159,35 @@ function ignoredLine(ignored: string | undefined): ReactElement | null {
   );
 }
 
+/** Why a held setup waits; a reason this build does not know is shown as plain text. */
+function setupReason(reason: string): string {
+  if (reason === "chat_made" || reason === "restored")
+    return t(`shell.agent_changes.worktree_setup_${reason}`);
+  return visibleLine(reason);
+}
+
 /** A worktree_change hold: project, branch and folder as text, then what Apply does. */
 function worktreeChangeDetail(summary: WorktreeChangeSummary): ReactElement {
   return (
     <div className="agent-changes-detail">
+      {summary.action === "setup" && (
+        <>
+          <p>
+            {tf("shell.agent_changes.worktree_check", { value: visibleLine(summary.check ?? "") })}
+          </p>
+          <p>
+            {tf("shell.agent_changes.worktree_start", {
+              value: visibleLine((summary.start ?? "").slice(0, 12)),
+            })}
+          </p>
+        </>
+      )}
       <p>{tf("shell.agent_changes.worktree_project", { value: visibleLine(summary.project) })}</p>
       <p>{tf("shell.agent_changes.worktree_branch", { value: visibleLine(summary.branch) })}</p>
       <p>{tf("shell.agent_changes.worktree_folder", { value: visibleLine(summary.path) })}</p>
+      {summary.action === "setup" && summary.reason !== undefined && (
+        <p>{setupReason(summary.reason)}</p>
+      )}
       <p>{t(`shell.agent_changes.worktree_${summary.action}_note`)}</p>
       {summary.action === "remove" && ignoredLine(summary.ignored)}
     </div>
