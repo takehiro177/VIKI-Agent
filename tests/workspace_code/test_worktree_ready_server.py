@@ -149,6 +149,18 @@ def _run_in(client: TestClient, check_id: str, worktree_id: str, *, nth: int = 1
         time.sleep(0.02)  # a run settles when its real process ends; poll it
 
 
+def _listed(client: TestClient) -> list[dict[str, Any]]:
+    """The window's worktree list. A read that meets the setup run's own store writes answers 503
+    and is asked again: the list is what this test checks, not the busy answer."""
+    deadline = time.monotonic() + HANG_GUARD_S
+    while True:
+        response = client.get("/api/v2/worktrees", headers=BEARER)
+        if response.status_code != 503:
+            return _answer(response)["worktrees"]
+        assert time.monotonic() < deadline, "the worktree list stayed busy"
+        time.sleep(0.05)
+
+
 def _chat_grant(app: App) -> Any:
     grants = app.manager._agent_grants  # pyright: ignore[reportPrivateUsage]
     grant = grants.issue(str(uuid.uuid4()))  # pyright: ignore[reportOptionalMemberAccess]
@@ -185,7 +197,7 @@ def test_window_create_copies_and_runs_the_setup_check(tmp_path: Path) -> None:
     with running(app.built) as client:
         check_id = _flag_setup(client, folders)
         worktree = _create_worktree(client, app.built, folders)
-        listed = client.get("/api/v2/worktrees", headers=BEARER).json()["worktrees"]
+        listed = _listed(client)
         run = _run_in(client, check_id, worktree["worktree_id"])
     tree = Path(worktree["path"])
     assert (tree / ".env.local").read_bytes() == LOCAL
