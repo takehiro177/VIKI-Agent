@@ -364,6 +364,8 @@ _TREE_MESSAGES: dict[str, str] = {
         for reason in REASONS
         if reason not in roots_api._STATUS
     },
+    "pr_open": "Its pull request is still open. VIKI Agent removes it after the PR merges.",
+    "not_merged": "Its commits aren't proven merged, so VIKI Agent keeps its branch.",
     "invalid_name": "A name uses lowercase letters, numbers and . _ - (up to 64 characters).",
     "invalid_purpose": "A purpose is printable text of at most 200 characters.",
     "ref_not_found": "Can't find that branch or commit.",

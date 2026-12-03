@@ -104,7 +104,7 @@ from viki_agent.code.preview_windows import PreviewWindows
 from viki_agent.code.previews import PreviewService
 from viki_agent.code.previews_api import preview_routes
 from viki_agent.code.projects import ProjectService
-from viki_agent.code.pulls import PullReader
+from viki_agent.code.pulls import PullIndex, PullReader
 from viki_agent.code.pulls_api import pull_routes
 from viki_agent.code.roots_api import root_routes
 from viki_agent.code.session_roots import RootError, SessionRoots
@@ -3044,6 +3044,10 @@ def create_app(
                 workspaces,
                 configured=lambda: settings.work_home() if settings is not None else None,
             )
+            issue_reader = IssueReader(manager.app_state.store, code_git)
+            # One pull request index over the issue reader's `gh` (one run limit for all reads):
+            # each sweep, done, list or outside removal makes its own run from it.
+            pull_index = PullIndex(issue_reader.gh, code_git)
             worktree_service = WorktreeService(
                 manager.app_state.store,
                 workspaces,
@@ -3061,6 +3065,7 @@ def create_app(
                     or manager.code_copy_in_use(worktree_id)
                     or terminals.in_worktree(worktree_id)
                 ),
+                pr_index=pull_index.run,
                 enabled=lambda: (
                     settings is not None and settings.flag("workbench.worktree_cleanup") is True
                 ),
@@ -3075,6 +3080,7 @@ def create_app(
                 workspaces,
                 code_git,
                 admit_adopt=admitting(project_service.admit_adopt),
+                pr_index=pull_index.run,
             )
             # The Bot-copy spawn hook: makes a granted Bot chat's copy on its first send and
             # rechecks a bound copy before every spawn, with this one worktree service.
@@ -3114,7 +3120,6 @@ def create_app(
                 )
             )
             review = CodeReview(manager.app_state.store, code_git)
-            issue_reader = IssueReader(manager.app_state.store, code_git)
             # Trust first, as the review route (`checkout`), before any Git call or `gh` run.
             routes.extend(issue_routes(issue_reader, authorized=authorized, origins=origins))
             # The issue reader's `gh`, so issue and pull request reads share one run limit.

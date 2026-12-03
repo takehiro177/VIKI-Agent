@@ -10,7 +10,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from viki_agent.code.merge_proof import Proof
 
 AUTO_BRANCH = re.compile(r"viki/\d{8}-[0-9a-f]{4}")
 SWEEP_INTERVAL_S = 21600
@@ -20,7 +23,10 @@ MAX_UNTRACKED_TOTAL = 200 * 1024 * 1024
 MAX_WALK_ENTRIES = 1_000_000
 WALK_TIMEOUT_S = 30
 
-# The 19 outcomes `decide` can return, plus the four the act phase (sweep) alone can report.
+# The 21 outcomes `decide` can return, plus the four the act phase (sweep) alone can report.
+# `merged` means proven merged (a `merge_proof.Proof`); `not_merged` archives a clean tree
+# with nothing only on its branch that is not proven merged; `pr_open` keeps one whose pull
+# request is open.
 REASONS = (
     "unknown",
     "pinned",
@@ -37,6 +43,8 @@ REASONS = (
     "in_progress",
     "branch_changed",
     "merged",
+    "pr_open",
+    "not_merged",
     "filtered",
     "large_untracked",
     "dirty",
@@ -46,6 +54,10 @@ REASONS = (
     "in_use",
     "git_refused",
 )
+
+# The outcomes of a `decide` without a proof that a proof can change (to `merged` or
+# `pr_open`): a caller computes the proof, and decides again, only for these.
+PROOF_REASONS = frozenset({"filtered", "large_untracked", "dirty", "unpushed", "not_merged"})
 
 
 def tier(branch: str) -> timedelta:
@@ -115,13 +127,19 @@ def decide(
     copy: Literal["bound", "released"] | None = None,
     pinned: bool = False,
     finishing: bool = False,
+    proof: Proof | None = None,
 ) -> Decision:
     """The cleanup verdict for one row, by Plan §4's decision order: the first matching check
     wins. `in_area` says the row is one the app manages (its own area, or a work-home tree it
     made); any other row is `unknown`. A `pinned` row is kept right after that. `copy` is the
     row's Bot-copy binding: a `bound` copy is kept for its chat even when nothing runs in it;
     a `released` one skips only the idle window (`recent`), and so does a `finishing` row, one
-    its owner is done with."""
+    its owner is done with.
+
+    Past every keep check, `proof` (None reads as not proven) decides: a tree with no changes
+    whose work is proven merged is removed (`merged`), else one whose pull request is open is
+    kept (`pr_open`); what is left is kept as `filtered` or `large_untracked`, or archived as
+    `dirty`, `unpushed` or `not_merged` (no changes, nothing only on its branch, not proven)."""
     if not in_area:
         return _keep(worktree_id, "unknown")
     if pinned:
@@ -159,14 +177,18 @@ def decide(
         return _keep(worktree_id, "in_progress", idle_since, eligible_at, size)
     if facts.branch is None or facts.branch != row_branch:
         return _keep(worktree_id, "branch_changed", idle_since, eligible_at, size)
-    if facts.changes == 0 and facts.unpushed == 0:
+    if facts.changes == 0 and proof is not None and proof.kind is not None:
         return Decision(worktree_id, "remove", "merged", idle_since, eligible_at, size)
+    if proof is not None and proof.pr_open:
+        return _keep(worktree_id, "pr_open", idle_since, eligible_at, size)
     if facts.filtered:
         # Past `merged`: a removal stores nothing, so only an archive needs the filter.
         return _keep(worktree_id, "filtered", idle_since, eligible_at, size)
     if facts.untracked_max > MAX_UNTRACKED_FILE or facts.untracked_total > MAX_UNTRACKED_TOTAL:
         return _keep(worktree_id, "large_untracked", idle_since, eligible_at, size)
-    reason = "dirty" if facts.changes > 0 else "unpushed"
+    if facts.changes > 0:
+        return Decision(worktree_id, "archive", "dirty", idle_since, eligible_at, size)
+    reason = "unpushed" if facts.unpushed > 0 else "not_merged"
     return Decision(worktree_id, "archive", reason, idle_since, eligible_at, size)
 
 

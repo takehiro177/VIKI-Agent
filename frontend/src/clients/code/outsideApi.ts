@@ -29,6 +29,7 @@ export const OUTSIDE_VERDICTS = [
   "clean",
   "unreadable",
   "not_checked",
+  "merged",
   "submodule",
   "unknown",
 ] as const;
@@ -40,13 +41,17 @@ export const OUTSIDE_REASONS = [
   "locked",
   "changed",
   "in_use",
+  "pr_open",
   "unknown",
 ] as const;
+/** How a branch was proven merged: `pr` is a merged pull request, `git` is git alone. */
+export const OUTSIDE_MERGES = ["pr", "git"] as const;
 
 export type OutsideClass = (typeof OUTSIDE_CLASSES)[number];
 export type OutsideVerdict = (typeof OUTSIDE_VERDICTS)[number];
 export type OutsideOutcome = (typeof OUTSIDE_OUTCOMES)[number];
 export type OutsideReason = (typeof OUTSIDE_REASONS)[number];
+export type OutsideMerge = (typeof OUTSIDE_MERGES)[number];
 
 export interface OutsideRowJson {
   path: string;
@@ -67,6 +72,12 @@ export interface OutsideRowJson {
   adopt: boolean;
   forget: boolean;
   unlockNeeded: boolean;
+  /** The merge proof; null when none, absent, or a kind this client does not know. */
+  merge: OutsideMerge | null;
+  /** The pull request number, a positive integer; null when none or unreadable. */
+  prNumber: number | null;
+  /** A pull request for the branch is still open. */
+  prOpen: boolean;
 }
 export interface OutsideListingJson {
   rows: OutsideRowJson[];
@@ -146,7 +157,9 @@ function parseRow(value: unknown): OutsideRowJson {
     typeof row.remove !== "boolean" ||
     typeof row.adopt !== "boolean" ||
     typeof row.forget !== "boolean" ||
-    typeof row.unlock_needed !== "boolean"
+    typeof row.unlock_needed !== "boolean" ||
+    !(row.merge === undefined || row.merge === null || str(row.merge)) ||
+    !(row.pr_open === undefined || typeof row.pr_open === "boolean")
   )
     throw unavailable();
   // A row the window cannot read, or one that holds a submodule, offers no action.
@@ -173,6 +186,12 @@ function parseRow(value: unknown): OutsideRowJson {
     adopt: known && row.adopt,
     forget: known && row.forget,
     unlockNeeded: known && row.unlock_needed,
+    merge: oneOf(OUTSIDE_MERGES, row.merge) ? row.merge : null,
+    prNumber:
+      Number.isSafeInteger(row.pr_number) && (row.pr_number as number) > 0
+        ? (row.pr_number as number)
+        : null,
+    prOpen: row.pr_open === true,
   };
 }
 

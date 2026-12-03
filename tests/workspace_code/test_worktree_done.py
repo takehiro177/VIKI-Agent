@@ -16,12 +16,19 @@ import pytest
 
 from tests.workspace_code.test_code_git import _commit, _git
 from tests.workspace_code.test_worktree_home_cleanup import Home, _home, _insert
-from tests.workspace_code.test_worktree_sweep import _archive, _branches, bind_copy
+from tests.workspace_code.test_worktree_sweep import (
+    Prs,
+    _archive,
+    _branches,
+    bind_copy,
+    push_commit,
+)
 from tests.workspace_code.test_worktrees import (
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
     needs_git,
 )
 from viki_agent.code import worktrees
+from viki_agent.code.merge_proof import PrAnswer
 from viki_agent.code.worktree_rules import Decision
 from viki_agent.code.worktrees import MAX_PURPOSE, Worktree, WorktreeError, WorktreeView
 from viki_agent.storage import StateError
@@ -493,3 +500,57 @@ async def test_done_keeps_a_tree_of_an_untrusted_folder(tmp_path: Path) -> None:
     assert await _refusal(home, worktree.worktree_id) == "trust_required"
 
     assert Path(worktree.path).is_dir() and home.rig.state(worktree.worktree_id) == "ready"
+
+
+# --- the merge proof (AC-9, AC-10) ----------------------------------------------------------
+
+
+@needs_git
+@pytest.mark.parametrize("dirty", [False, True], ids=["clean", "dirty"])
+async def test_done_refuses_a_tree_whose_pull_request_is_open(tmp_path: Path, dirty: bool) -> None:
+    prs = Prs({"viki/proof-1": PrAnswer(open=4)})
+    home = _home(tmp_path, pr_index=prs)
+    worktree = await home.make()
+    push_commit(home.rig, worktree)
+    if dirty:
+        (Path(worktree.path) / "new.txt").write_text("new\n", encoding="utf-8")
+    note = home.write_scratch("proof-1")
+
+    assert await _refusal(home, worktree.worktree_id) == "pr_open"
+
+    _unchanged(home, worktree)
+    assert note.exists()
+    assert prs.runs == 1 and [branch for branch, _held, _look in prs.fetched] == ["viki/proof-1"]
+
+
+@needs_git
+async def test_done_archives_a_pushed_unmerged_clean_tree_and_keeps_its_branch(
+    tmp_path: Path,
+) -> None:
+    home = _home(tmp_path)
+    worktree = await home.make()
+    head = push_commit(home.rig, worktree)
+
+    decision = await _done(home, worktree.worktree_id)
+
+    assert (decision.action, decision.reason) == ("archive", "not_merged")
+    assert _archive(home.rig, worktree.worktree_id) != ""
+    assert _git(home.rig.repo, "rev-parse", "refs/heads/viki/proof-1").strip() == head
+    assert not Path(worktree.path).exists()
+    assert home.rig.state(worktree.worktree_id) == "removed"
+
+
+@needs_git
+async def test_done_removes_a_tree_its_merged_pr_proves_and_deletes_its_pushed_branch(
+    tmp_path: Path,
+) -> None:
+    home = _home(tmp_path, pr_index=Prs({"viki/proof-1": PrAnswer(merged=12)}))
+    worktree = await home.make()
+    push_commit(home.rig, worktree)
+
+    decision = await _done(home, worktree.worktree_id)
+
+    assert (decision.action, decision.reason) == ("remove", "merged")
+    assert _branches(home.rig) == {"main"}
+    assert _archive(home.rig, worktree.worktree_id) == ""
+    assert home.rig.state(worktree.worktree_id) == "removed"

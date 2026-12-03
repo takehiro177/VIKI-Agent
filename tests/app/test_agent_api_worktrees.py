@@ -38,6 +38,7 @@ KEEP_CODES = [
     "hidden_changes",
     "in_progress",
     "branch_changed",
+    "pr_open",
     "filtered",
     "large_untracked",
     "changed",
@@ -632,11 +633,26 @@ def test_every_keep_reason_of_done_is_a_409_with_a_plain_message_never_a_503(
     assert fake.rows == [mine] and rig.journal() == [] and rig.held() == []
 
 
+def test_done_of_a_tree_whose_pull_request_is_open_is_told_it_waits_for_the_merge(
+    tmp_path: Path,
+) -> None:
+    mine = tree("mine", ident(), owner=SESSION)
+    fake = Trees([mine])
+    fake.failing["done"] = WorktreeError("pr_open")
+    rig, _fake, _workspace_id, _work = trusted_rig(tmp_path, fake)
+    error = post(rig, f"worktrees/{mine.worktree_id}/done").json()["error"]
+    assert error == {
+        "code": "pr_open",
+        "message": "Its pull request is still open. VIKI Agent removes it after the PR merges.",
+    }
+
+
 def test_the_tables_hold_every_cleanup_reason_as_a_409_with_a_message() -> None:
     """A reason `done` never raises (it acts on `merged`, `missing`, `dirty` and `unpushed`) is
     still a plain 409 here, so a reason added to `REASONS` is never a 503."""
     assert [r for r in REASONS if agent_api._TREE_STATUS.get(r) != 409] == []
     assert all(agent_api._TREE_MESSAGES[reason] for reason in REASONS)
+    assert {"pr_open", "not_merged"} <= set(REASONS)
 
 
 @pytest.mark.parametrize(("raised", "status"), [("unavailable", 503), ("git_failed", 503)])
