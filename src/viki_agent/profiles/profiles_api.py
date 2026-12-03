@@ -15,7 +15,7 @@ from starlette.routing import Route
 
 from viki_agent.api_json import failure, json_response, unique_object
 from viki_agent.app.settings import SettingsError
-from viki_agent.profiles.mcp_config import McpConfigError, import_configuration
+from viki_agent.profiles.mcp_config import McpConfigError, parse_source
 from viki_agent.profiles.profile_document import ProfileDocumentError
 from viki_agent.profiles.service import ProfileError, ProfileService
 from viki_agent.protection import ProtectionError
@@ -120,10 +120,12 @@ def profile_routes(
                 value = json.loads(body.decode("utf-8"), object_pairs_hook=unique_object)
             except ValueError, RecursionError:
                 raise ProfileError("invalid_input") from None
-            if profile_id == "mcp" and action == "import" and request.method == "POST":
-                raw = _keys(value, {"json"})
+            if profile_id == "mcp" and action == "parse" and request.method == "POST":
+                raw = _keys(value, {"text", "taken", "name"})
                 try:
-                    result = await run_sync(lambda: import_configuration(raw["json"]))
+                    result = await run_sync(
+                        lambda: parse_source(raw["text"], raw["taken"], raw["name"])
+                    )
                 except McpConfigError as error:
                     raise ProfileDocumentError(error.code, error.field) from None
             elif profile_id is None and request.method == "POST":

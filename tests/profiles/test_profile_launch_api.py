@@ -853,8 +853,16 @@ def test_bound_send_refuses_before_any_driver_or_file(
         assert f"({code})" in message
         if code == "mcp_config_unavailable":
             assert "Send again." in message
-        elif change == "server_removed":
-            assert "Open the profile in Agents and continue from there." in message
+        elif code == "mcp_revoked":
+            assert message.endswith(
+                "This chat started with an MCP server that was since removed or changed. "
+                "Start a new chat."
+            )
+        else:
+            assert message.endswith(
+                "Open the Bot's Bot settings, or Agents › Profiles for a profile chat, and "
+                "continue from there."
+            )
     assert rig.drivers == []
     assert not (rig.data / "mcp").exists()
 
@@ -983,8 +991,8 @@ def test_a_plan_profile_not_confirmed_by_the_start_report_is_refused(
         assert errors[-1]["data"]["code"] == "bad_request"
         assert errors[-1]["data"]["message"] == (
             "Profile launch refused (plan_mode_unconfirmed). Claude Code did not confirm this "
-            "profile's settings when it started, so nothing was sent. Edit the profile in "
-            "Agents, then start again."
+            "profile's settings when it started, so nothing was sent. Edit the Bot in its Bot "
+            "settings, or the profile in Agents › Profiles, then start again."
         )
     assert len(rig.drivers) == 1 and not rig.drivers[0].sent.is_set()
 
@@ -1046,7 +1054,7 @@ def test_a_reported_fixture_version_on_a_2x_binding_is_capability_changed(
         errors = [event for event in actor.events_after(0) if event["type"] == "error"]
         assert errors[-1]["data"]["code"] == "bad_request"
         assert errors[-1]["data"]["message"] == (
-            "Profile launch refused (capability_changed). Open the profile in Agents and "
-            "continue from there."
+            "Profile launch refused (capability_changed). Open the Bot's Bot settings, or "
+            "Agents › Profiles for a profile chat, and continue from there."
         )
     assert len(rig.drivers) == 1 and not rig.drivers[0].sent.is_set()

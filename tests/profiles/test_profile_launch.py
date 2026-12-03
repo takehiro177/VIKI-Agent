@@ -541,12 +541,33 @@ def mcp_row(result: dict[str, Any]) -> dict[str, Any]:
     return next(row for row in result["fields"] if row["field"] == "tools.mcp_configuration")
 
 
+def seed_bot(service: ProfileLaunchService, profile_id: str, workspace_id: str) -> str:
+    bot_id = ident()
+    with service.store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO bots VALUES (?,?,?,?,?,1,?,?)",
+            (
+                bot_id,
+                profile_id,
+                workspace_id,
+                ident(),
+                "a" * 64,
+                "2026-12-03T00:00:00.000Z",
+                "2026-12-03T00:00:00.000Z",
+            ),
+        )
+    return bot_id
+
+
 @pytest.mark.parametrize("policy", ["protected", "existing_readonly"])
-def test_app_servers_are_blocked_outside_an_ordinary_workspace(setup: Any, policy: str) -> None:
+def test_a_plain_profile_keeps_app_servers_blocked_outside_an_ordinary_workspace(
+    setup: Any, policy: str
+) -> None:
     service, state, _vault, pid, wid = setup
     service.profiles.revise(pid, ident(), 1, with_servers(_server()))
     if policy == "protected":
         service.workspaces.set_policy(ident(), wid, 1, "protected", [])
+    assert service.workspaces.get(wid).policy == policy
     sid = ident()
     result = service.prepare(pid, ident(), sid, 2, wid)
     assert (mcp_row(result)["status"], mcp_row(result)["reason"]) == (
@@ -555,6 +576,52 @@ def test_app_servers_are_blocked_outside_an_ordinary_workspace(setup: Any, polic
     )
     assert result["blockers"] == ["tools.mcp_configuration"] and not result["launchable"]
     assert state.store.session_origin(sid) is None
+
+
+@pytest.mark.parametrize("policy", ["protected", "existing_readonly"])
+def test_a_bot_launches_its_app_servers_outside_an_ordinary_workspace(
+    setup: Any, tmp_path: Path, policy: str
+) -> None:
+    service, state, _vault, pid, wid = setup
+    service.profiles.revise(pid, ident(), 1, with_servers(_server()))
+    if policy == "protected":
+        service.workspaces.set_policy(ident(), wid, 1, "protected", [])
+    assert service.workspaces.get(wid).policy == policy
+    service.bind_mcp_directory(tmp_path / "data" / "mcp")
+    owner, sid, cid = seed_bot(service, pid, wid), ident(), ident()
+    prepared = service.prepare(pid, cid, sid, 2, wid, owner)
+    assert prepared["launchable"] and prepared["blockers"] == []
+    assert (mcp_row(prepared)["status"], mcp_row(prepared)["reason"]) == ("supported", None)
+    assert prepared["policy"] == policy and prepared["mcp_config"] is not None
+    # A retry, the review and every spawn's guard (resume included) agree with the first launch.
+    assert service.prepare(pid, cid, sid, 2, wid, owner) == prepared
+    service.validate_launch(sid, state.prefs(sid))
+    path = service.mcp_config_path(sid)
+    assert path is not None
+    assert prepared["mcp_config"]["argv_element"] == f"--mcp-config={path}"
+    service.native_initialized(sid)
+    service.validate_launch(sid, state.prefs(sid))
+    assert service.inspect_session(sid)["launchable"]
+    assert service.app_server_names(sid) == frozenset({"viki_echo"})
+
+
+def test_app_server_names_are_the_pinned_revisions_prefixed_names(mcp_setup: Any) -> None:
+    service, _state, _vault, pid, wid = mcp_setup
+    other = {**_server(), "name": "other"}
+    service.profiles.revise(pid, ident(), 2, with_servers(_server(), other))
+    sid = ident()
+    assert service.prepare(pid, ident(), sid, 3, wid)["launchable"]
+    service.profiles.revise(pid, ident(), 3, with_servers(_server()))
+    assert service.app_server_names(sid) == frozenset({"viki_echo", "viki_other"})
+
+
+def test_app_server_names_are_empty_without_servers_or_a_known_session(setup: Any) -> None:
+    service, _state, _vault, pid, wid = setup
+    sid = ident()
+    assert service.prepare(pid, ident(), sid, 1, wid)["launchable"]
+    assert service.app_server_names(sid) == frozenset()
+    assert service.app_server_names(ident()) == frozenset()
+    assert service.app_server_names("not an id") == frozenset()
 
 
 def test_ordinary_workspace_launches_and_the_preview_names_the_written_file(

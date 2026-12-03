@@ -203,7 +203,7 @@ test("turning a connected server off sends enabled:false, and the re-read shows 
   fireEvent.click(screen.getByRole("switch", { name: "alpha" }));
 
   expect(setEnabled).toHaveBeenCalledExactlyOnceWith("s1", "alpha", false);
-  expect(await screen.findByText("Disabled")).toBeTruthy();
+  expect(await screen.findByText("Off")).toBeTruthy();
   expect(get).toHaveBeenCalledTimes(2);
 });
 
@@ -317,7 +317,7 @@ test("a needs-auth row reads the sign-in line", async () => {
   expect(await screen.findByText("Sign in with /mcp in a terminal.")).toBeTruthy();
 });
 
-test("an app-server row is grouped under Profile, shows 'Managed by its profile', and has no switch", async () => {
+test("an app-server row is grouped under Profile, shows 'Added in Bot settings', and has no switch", async () => {
   const get = vi.fn(() =>
     Promise.resolve(
       inventory({
@@ -335,7 +335,7 @@ test("an app-server row is grouped under Profile, shows 'Managed by its profile'
   );
   openDialog();
   expect(await screen.findByText("Profile (1)")).toBeTruthy();
-  expect(screen.getByText("Managed by its profile")).toBeTruthy();
+  expect(screen.getByText("Added in Bot settings")).toBeTruthy();
   expect(screen.queryByRole("switch")).toBeNull();
 });
 
@@ -516,7 +516,7 @@ test("under StrictMode's development remount, turning a server off still re-read
 
   fireEvent.click(screen.getByRole("switch", { name: "alpha" }));
 
-  expect(await screen.findByText("Disabled")).toBeTruthy();
+  expect(await screen.findByText("Off")).toBeTruthy();
   const toggle = screen.getByRole("switch", { name: "alpha" }) as HTMLInputElement;
   expect(toggle.disabled).toBe(false);
 });
@@ -641,4 +641,70 @@ test("a mousedown inside the dialog leaves it open", async () => {
   fireEvent.mouseDown(panel);
 
   expect(screen.queryByRole("dialog")).toBeTruthy();
+});
+
+// Wording --------------------------------------------------------------------------------------
+
+test.each([
+  ["connected", "Connected"],
+  ["failed", "Won't start"],
+  ["needs-auth", "Needs sign-in"],
+  ["pending", "Starting…"],
+  ["disabled", "Off"],
+] as const)("a %s server reads %s", async (status, text) => {
+  const get = vi.fn(() => Promise.resolve(inventory({ mcp_servers: [server({ status })] })));
+  render(
+    <McpServersButton
+      inventoryApi={fakeInventoryApi(get)}
+      api={fakeMcpApi()}
+      sessionId="s1"
+      running={false}
+    />,
+  );
+  openDialog();
+  const chip = await screen.findByText(text);
+  expect(chip.getAttribute("data-status")).toBe(status);
+});
+
+// Where to put .mcp.json ------------------------------------------------------------------------
+
+function openSetup(start: { path: string | null; chatOnly: boolean } | undefined): void {
+  render(
+    <McpServersButton
+      inventoryApi={fakeInventoryApi(vi.fn(() => Promise.resolve(inventory())))}
+      api={fakeMcpApi()}
+      sessionId={null}
+      running={false}
+      {...(start ? { start } : {})}
+    />,
+  );
+  openDialog();
+  fireEvent.click(screen.getByRole("button", { name: "Add an MCP server" }));
+}
+
+test("the setup panel shows the folder new chats start in and copies it", () => {
+  const write = vi.fn().mockResolvedValue(undefined);
+  const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: write },
+    configurable: true,
+  });
+  openSetup({ path: "/work/vaults/notes", chatOnly: false });
+  const region = screen.getByRole("region", { name: "Where to put .mcp.json" });
+  expect(within(region).getByText("/work/vaults/notes")).toBeTruthy();
+  fireEvent.click(within(region).getByRole("button", { name: "Copy folder path" }));
+  expect(write).toHaveBeenCalledWith("/work/vaults/notes");
+  if (original) Object.defineProperty(navigator, "clipboard", original);
+  else Reflect.deleteProperty(navigator, "clipboard");
+});
+
+test("the setup panel says chat-only when no vault is active", () => {
+  openSetup({ path: null, chatOnly: true });
+  const region = screen.getByRole("region", { name: "Where to put .mcp.json" });
+  expect(within(region).getByText(/In chat-only mode/)).toBeTruthy();
+});
+
+test("the setup panel has no folder section without a start", () => {
+  openSetup(undefined);
+  expect(screen.queryByRole("region", { name: "Where to put .mcp.json" })).toBeNull();
 });

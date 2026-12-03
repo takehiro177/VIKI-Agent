@@ -30,10 +30,12 @@ from tests.profiles.test_profile_launch_api import (
     terminal_signal,
 )
 from tests.test_driver_reports import initialize
+from viki_agent.app.settings import McpOff
 from viki_agent.drivers.claude import driver as claude_driver
 from viki_agent.drivers.claude.control import Launch, build_argv
 from viki_agent.drivers.claude.driver import DriverConfig
 from viki_agent.llm.connections import Connections, parse_connection
+from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
 from viki_agent.messaging.bot_memory import instruction_excludes
 from viki_agent.profiles.profile_capabilities import ADAPTER_VERSION, FIXTURE_VERSION, baseline
 from viki_agent.profiles.provider_catalogs import ProviderCatalogService
@@ -111,6 +113,9 @@ class ConnectionRig(Rig):
             readiness=self.readiness,
         )
         self.application = self.app(self.manager_instance)
+        # This rig's app has no Bot learning, which is what binds a Bot's write fence, and its
+        # profile has an app MCP server: such a Bot session never spawns unfenced (session.py).
+        self.manager_instance.bind_bot_fence(self.fence)
         self.turn_done = threading.Event()
         app_observer = self.manager_instance._observer
         assert app_observer is not None
@@ -126,6 +131,15 @@ class ConnectionRig(Rig):
     async def spawn(self, argv: Sequence[str], cwd: Path, env: Mapping[str, str]) -> Any:
         self.spawns.append((list(argv), cwd, dict(env)))
         return await self.spawner(argv, cwd, env)
+
+    async def fence(self, _session_id: str) -> WriteFence | None:
+        return WriteFence(
+            FenceRoots(cwd=self.vault, vault=self.vault, app_memory=self.data / "bot-memory"),
+            tainted=lambda: False,
+            mark=lambda _source: None,
+            mcp_off=lambda: McpOff(all=False, names=frozenset()),
+            own=frozenset(),
+        )
 
     def bot(self, client: TestClient) -> dict[str, Any]:
         response = client.post(

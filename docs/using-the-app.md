@@ -447,12 +447,12 @@ opens above the chat bar; press **Esc** or click outside it to close it.
 
 #### Add an MCP server
 
-Select **Add an MCP server** in that dialog, or open **Settings → Providers**, for setup commands
-and JSON examples. VIKI Agent uses your own Claude Code's MCP configuration and authentication.
+Select **Add an MCP server** in that dialog for setup commands and JSON examples. VIKI Agent uses
+your own Claude Code's MCP configuration and authentication.
 
 - **Project configuration:** named `.mcp.json`, with the leading dot, at the top level of the
   folder where the chat starts. Its top-level object is `mcpServers`. **Where to put .mcp.json**
-  in **Settings → Providers** shows that folder for the active workspace, with **Copy folder
+  in that dialog shows that folder for the active workspace, with **Copy folder
   path**. With no active workspace path, it points to the folder under **Your vault** in
   **Settings → Workspaces and Vault**. In chat-only mode, chats start in VIKI Agent's own folder:
   choose **All my folders** below, or set a vault.
@@ -462,9 +462,8 @@ and JSON examples. VIKI Agent uses your own Claude Code's MCP configuration and 
   `.mcp.json`.
 - **New chats:** a running chat keeps the servers it started with. After you add or change
   `.mcp.json`, start a new chat.
-- **Profile servers:** servers named `viki_…` come from an agent profile's MCP configuration in
-  **Bots → Bot settings**. VIKI Agent adds them only to that profile's chats in an Ordinary
-  workspace.
+- **Profile servers:** servers named `viki_…` are added in **Bots → Bot settings → MCP servers**
+  and run for that Bot's sessions in any vault. The dialog marks them **Added in Bot settings**.
 - **VS Code's `.vscode/mcp.json`:** uses a different format, and is not Claude Code's project
   configuration.
 
@@ -495,30 +494,8 @@ options and server requirements.
 
 #### MCP servers for one agent profile
 
-To attach servers to one agent profile:
-
-1. Open **Bots → Bot settings** and select the profile.
-2. Expand **Import MCP JSON** under **MCP configuration**.
-3. Paste a Claude `mcpServers` object or a VS Code `servers` object.
-4. Select **Add from JSON**. Import adds checked entries to the draft without starting or
-   connecting to them.
-5. Review the fields and save the profile.
-
-Import details:
-
-- **Imports that add nothing:** an import with an unsupported entry, a duplicate name or more than
-  eight servers adds nothing. Existing entries stay in the draft.
-- **Size:** the JSON is limited to 64 KiB.
-- **Entries:** profile entries accept stdio commands and arguments or HTTP URLs, with the
-  profile's existing value limits.
-- **Live names:** start with `viki_`.
-- **Workspace:** app-profile servers require an **Ordinary** workspace.
-
-For OAuth, environment variables, headers or other configuration fields, configure the server in
-Claude Code instead. Profiles inherit those servers too.
-
-> [!IMPORTANT]
-> Keep credentials out of profile definitions.
+A Bot's own servers are added and removed in **Bots → Bot settings → MCP servers**. See
+[MCP servers for a Bot](bots.md#mcp-servers-for-a-bot).
 
 ### Ask a chat to change settings
 
@@ -1731,7 +1708,7 @@ In **Approvals**, it shows both wordings and how the trial compared. From there:
 ## Messaging
 
 Open **Messaging** from the sidebar for separate Mattermost, Slack and Discord cards, with their
-official logos beside the provider names. **Open Capabilities** leads to skills, tools, connectors
+official logos beside the provider names. **Open Capabilities** leads to skills, subagents, tools
 and observed plugins; it does not install plugins.
 
 ### Save provider settings

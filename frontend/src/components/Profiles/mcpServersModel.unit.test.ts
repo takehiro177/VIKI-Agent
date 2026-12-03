@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  emptyDraft,
-  fieldIndex,
   MAX_MCP_SERVERS,
   type McpConfigurationV1,
   type McpServerV1,
@@ -39,20 +37,6 @@ function nonNull<T>(value: T | null): T {
 describe("mcpServersModel", () => {
   it("admits at most eight mcp servers per profile", () => {
     expect(MAX_MCP_SERVERS).toBe(8);
-  });
-
-  it("starts each draft as stdio with every text field empty", () => {
-    const first = emptyDraft();
-    const second = emptyDraft();
-    expect(first).toEqual({
-      name: "",
-      transport: "stdio",
-      command: "",
-      args: "",
-      url: "",
-      note: "",
-    });
-    expect(first).not.toBe(second);
   });
 
   it("reads records into drafts, null fields as empty strings", () => {
@@ -287,26 +271,6 @@ describe("mcpServersModel", () => {
     expect(Object.keys(first)).toEqual(["name", "transport", "command", "args", "url", "note"]);
   });
 
-  it("finds the server index and field of an element path", () => {
-    expect(fieldIndex("tools.mcp_configuration.servers[0].name")).toEqual({
-      index: 0,
-      key: "name",
-    });
-  });
-
-  it("keeps the server index for a nested args path", () => {
-    expect(fieldIndex("tools.mcp_configuration.servers[2].args[3]")).toEqual({
-      index: 2,
-      key: "args",
-    });
-  });
-
-  it("returns null for paths that are not an element field", () => {
-    expect(fieldIndex("tools.mcp_configuration")).toBeNull();
-    expect(fieldIndex("tools.mcp_configuration.servers")).toBeNull();
-    expect(fieldIndex("tools.mcp_configuration.servers[1]")).toBeNull();
-  });
-
   it("round-trips one stdio and one http server exactly", () => {
     expect(writeConfiguration(nonNull(readConfiguration(CONFIGURATION)))).toEqual(CONFIGURATION);
   });
@@ -391,6 +355,14 @@ describe("mcpServersModel", () => {
   });
 
   it("keeps an untouched server when another is renamed or a server is added", () => {
+    const added = {
+      name: "added",
+      transport: "stdio" as const,
+      command: "node",
+      args: "",
+      url: "",
+      note: "",
+    };
     const kept: McpServerV1 = {
       name: "kept",
       transport: "stdio",
@@ -412,7 +384,7 @@ describe("mcpServersModel", () => {
     expect(writeConfiguration([keptDraft, { ...otherDraft, name: "renamed" }])?.servers[0]).toEqual(
       kept,
     );
-    expect(writeConfiguration([keptDraft, otherDraft, emptyDraft()])?.servers[0]).toEqual(kept);
+    expect(writeConfiguration([keptDraft, otherDraft, added])?.servers[0]).toEqual(kept);
   });
 
   const STDIO_SERVER: McpServerV1 = {

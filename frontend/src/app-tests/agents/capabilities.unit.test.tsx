@@ -9,10 +9,6 @@ import {
   type ProfileApi,
   type ProfileDefinition,
 } from "../../clients/profiles/profileApi";
-import type {
-  PreparedProfilePreview,
-  ProfileLaunchApi,
-} from "../../clients/profiles/profileLaunchApi";
 import { Shell } from "../../components/Shell/Shell";
 import { TopBar } from "../../components/TopBar/TopBar";
 import { fakeDurable } from "../../testDurable";
@@ -109,15 +105,7 @@ async function click(element: HTMLElement) {
     fireEvent.click(element);
   });
 }
-async function pickProfile() {
-  await act(async () => {
-    fireEvent.change(screen.getByRole("combobox", { name: "Saved app profile" }), {
-      target: { value: `${PROFILE}:1` },
-    });
-  });
-}
-
-test("available Capabilities navigation renders five tabs and preserves the existing shell", async () => {
+test("available Capabilities navigation renders four tabs and preserves the existing shell", async () => {
   const inventory = inventoryApi();
   const { container } = await mount({ inventoryApi: inventory });
   await click(
@@ -131,7 +119,7 @@ test("available Capabilities navigation renders five tabs and preserves the exis
     within(hub)
       .getAllByRole("tab")
       .map((tab) => tab.textContent),
-  ).toEqual(["Skills", "Subagents", "Tools", "Connectors", "Plugins"]);
+  ).toEqual(["Skills", "Subagents", "Tools", "Plugins"]);
   expect(
     within(screen.getByRole("navigation", { name: "Navigation and sessions" }))
       .getByRole("button", { name: "Capabilities" })
@@ -173,50 +161,6 @@ test("restoration requires a capability client and the sidebar includes the hub"
   expect(container.querySelector('[data-region="conversation"]')).not.toBeNull();
 });
 
-test("connector edits survive category switches and refuse management navigation until admitted", async () => {
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-  await mount({ profileApi: profileApi() });
-  await click(
-    within(screen.getByRole("navigation", { name: "Navigation and sessions" })).getByRole(
-      "button",
-      { name: "Capabilities" },
-    ),
-  );
-  await click(screen.getByRole("tab", { name: "Connectors" }));
-  await pickProfile();
-  await click(screen.getByRole("checkbox", { name: "Include Library in next session" }));
-  await click(screen.getByRole("tab", { name: "Tools" }));
-  await click(screen.getByRole("tab", { name: "Connectors" }));
-  expect(
-    (screen.getByRole("checkbox", { name: "Include Library in next session" }) as HTMLInputElement)
-      .checked,
-  ).toBe(false);
-  await click(screen.getByRole("button", { name: "Manage profiles" }));
-  expect(confirm).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("region", { name: "Capabilities" })).toBeTruthy();
-  confirm.mockReturnValue(true);
-  await click(screen.getByRole("button", { name: "Manage profiles" }));
-  expect(screen.getByRole("tab", { name: "Profiles" }).getAttribute("aria-selected")).toBe("true");
-  expect(screen.queryByRole("region", { name: "Capabilities" })).toBeNull();
-  await click(
-    within(screen.getByRole("navigation", { name: "Navigation and sessions" })).getByRole(
-      "button",
-      { name: "Capabilities" },
-    ),
-  );
-  await click(screen.getByRole("tab", { name: "Connectors" }));
-  await pickProfile();
-  await click(screen.getByRole("checkbox", { name: "Include Library in next session" }));
-  confirm.mockReturnValue(false);
-  await click(
-    within(screen.getByRole("navigation", { name: "Navigation and sessions" })).getByRole(
-      "button",
-      { name: "Chat" },
-    ),
-  );
-  expect(screen.getByRole("region", { name: "Capabilities" })).toBeTruthy();
-});
-
 test("native management opens Subagents inside Capabilities", async () => {
   await mount({ profileApi: profileApi(), nativeAssetsApi: nativeApi });
   await click(
@@ -227,69 +171,6 @@ test("native management opens Subagents inside Capabilities", async () => {
   );
   await click(screen.getByRole("button", { name: "Manage native capabilities" }));
   expect(screen.getByRole("tab", { name: "Subagents" }).getAttribute("aria-selected")).toBe("true");
-});
-
-test("prepared connector copy opens bound from its first frame without discarding saved inclusion", async () => {
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-  let preview!: PreparedProfilePreview;
-  let inspected = false;
-  const launch: ProfileLaunchApi = {
-    capabilities: vi.fn(),
-    models: vi.fn(),
-    prepare: vi.fn(async (profile, _command, session, revision, workspace) => {
-      preview = {
-        launchable: true,
-        fields: [],
-        blockers: [],
-        warnings: [],
-        prefs: { mode: "default", effort: "high", model: null },
-        session_id: session,
-        profile_id: profile,
-        profile_revision: revision,
-        generation: null,
-        workspace_id: workspace,
-        workspace_revision: 1,
-        policy: "ordinary",
-        policy_revision: 1,
-        settings_revision: 1,
-        runtime: "claude",
-        capability_key: "a".repeat(64),
-        started: false,
-        draft: { key: session, revision: 1, text: "", saved_at: null, attachments: [] },
-        identity: {
-          name: "Prepared identity",
-          avatar_asset_id: null,
-          accent: "orange",
-          shape: "rounded",
-          profile_revision: revision,
-        },
-      };
-      return preview;
-    }),
-    inspect: vi.fn(() => {
-      if (inspected) return new Promise<PreparedProfilePreview>(() => {});
-      inspected = true;
-      return Promise.resolve(preview);
-    }),
-  };
-  const { container, socket } = await mount({ profileApi: profileApi(), profileLaunchApi: launch });
-  await click(
-    within(screen.getByRole("navigation", { name: "Navigation and sessions" })).getByRole(
-      "button",
-      { name: "Capabilities" },
-    ),
-  );
-  await click(screen.getByRole("tab", { name: "Connectors" }));
-  await pickProfile();
-  await click(screen.getByRole("checkbox", { name: "Include Library in next session" }));
-  await click(screen.getByRole("button", { name: "Review next session" }));
-  await click(screen.getByRole("button", { name: "Save new profile copy and prepare draft" }));
-  expect(confirm).not.toHaveBeenCalled();
-  expect(container.querySelector('[data-region="conversation-header"]')?.textContent).toContain(
-    "Prepared identity · r1",
-  );
-  expect(container.querySelector(".face-neutral")).toBeNull();
-  expect(socket.sent.some((frame) => frame.type === "turn.send")).toBe(false);
 });
 
 test("optional view sidebar uses docked resize controls or the same narrow drawer", () => {

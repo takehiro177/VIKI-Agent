@@ -1,0 +1,134 @@
+.bot-mcp {
+  min-width: 0;
+  margin: 12px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.bot-mcp h3 {
+  margin: 0 0 4px;
+  color: var(--t1);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.bot-mcp-group {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--s0);
+}
+
+.bot-mcp-head,
+.bot-mcp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.bot-mcp-head h4 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--t1);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.bot-mcp-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bot-mcp-row {
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.bot-mcp-name {
+  flex: 1 1 8em;
+  min-width: 0;
+  color: var(--t1);
+  font-size: 13px;
+}
+
+.bot-mcp-state {
+  flex: none;
+  color: var(--t2);
+  font-size: 12px;
+}
+
+.bot-mcp-row[data-state="failed"] .bot-mcp-state,
+.bot-mcp-row[data-state="needs-auth"] .bot-mcp-state {
+  color: var(--err);
+}
+
+.bot-mcp-switch {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--or);
+}
+
+/* Only aria-disabled is dimmed here: the browser already dims a really disabled checkbox, and a
+   second halving left an off one nearly invisible in the light theme. */
+.bot-mcp-switch[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
+.bot-mcp-note {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--t2);
+  font-size: 12px;
+}
+
+.bot-mcp-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.bot-mcp-signin {
+  color: var(--t1);
+  font-size: 13px;
+}
+
+.bot-mcp-signin > summary {
+  cursor: pointer;
+}
+
+.bot-mcp-signin ol {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+
+.bot-mcp-error {
+  margin: 0;
+  color: var(--err);
+  font-size: 12px;
+}
+
+.bot-mcp-switch:focus-visible,
+.bot-mcp-signin > summary:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .bot-mcp-switch:focus-visible,
+  .bot-mcp-signin > summary:focus-visible {
+    outline: 2px solid Highlight;
+  }
+
+  .bot-mcp-switch {
+    accent-color: Highlight;
+  }
+}

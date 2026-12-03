@@ -1,6 +1,6 @@
-// The pure model behind the profile editor's MCP server list: it turns the
-// profile document's records into the line-oriented drafts the form edits,
-// and turns them back, both directions strict. No React.
+// The pure model behind a Bot's own MCP server list: it turns the profile
+// document's records into the line-oriented drafts Bot settings edits, and
+// turns them back, both directions strict. No React.
 
 export const MAX_MCP_SERVERS = 8;
 
@@ -34,17 +34,6 @@ export type McpServerDraft = {
   note: string;
   original?: McpServerV1;
 };
-
-export function emptyDraft(): McpServerDraft {
-  return {
-    name: "",
-    transport: "stdio",
-    command: "",
-    args: "",
-    url: "",
-    note: "",
-  };
-}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -141,17 +130,4 @@ export function writeConfiguration(drafts: McpServerDraft[]): McpConfigurationV1
     };
   });
   return { servers };
-}
-
-// Maps a changed-path string to the row and field the form must touch. The
-// optional element index (args[3]) belongs to the field, not to the row.
-const FIELD_PATH = /^tools\.mcp_configuration\.servers\[(\d+)\]\.([a-z_]+)(\[\d+\])?$/;
-
-export function fieldIndex(field: string): { index: number; key: string } | null {
-  const match = FIELD_PATH.exec(field);
-  if (match === null) return null;
-  const index = match[1];
-  const key = match[2];
-  if (index === undefined || key === undefined) return null;
-  return { index: Number(index), key };
 }

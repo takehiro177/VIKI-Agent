@@ -18,7 +18,6 @@ import { errorText, t, tf } from "../../i18n/t";
 import { type PlatformKind, platformKind } from "../../platform";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { CopyButton } from "../Conversation/Copy";
-import { McpSetup, type McpStart } from "../Mcp/McpSetup";
 import { CLAUDE_SETUP_URL } from "../Onboarding/setupSteps";
 import { ModelConnectionsPanel } from "./ModelConnectionsPanel";
 import "./Settings.css";
@@ -187,11 +186,6 @@ export function ProvidersPage({ store, snapshot, onOpenUrl }: ProvidersPageProps
 
   const provider = snapshot.capabilities?.provider.claude ?? null;
   const git = snapshot.capabilities?.git ?? null;
-  const activeId = snapshot.capabilities?.workspace.active?.id;
-  const mcpStart: McpStart = {
-    path: snapshot.workspaces?.workspaces.find((w) => w.workspace_id === activeId)?.root ?? null,
-    chatOnly: snapshot.capabilities?.workspace.chat_only === true,
-  };
 
   async function run(check: CheckName): Promise<void> {
     const state = commandFor("diagnostics.check", snapshot, undefined, { check });
@@ -377,9 +371,6 @@ export function ProvidersPage({ store, snapshot, onOpenUrl }: ProvidersPageProps
         );
       })}
       <ModelConnectionsPanel store={store} snapshot={snapshot} />
-      <div className="settings-card">
-        <McpSetup start={mcpStart} />
-      </div>
     </section>
   );
 }

@@ -764,7 +764,7 @@ export function MessagingView({
       })}
       {onCapabilities ? (
         <section className="messaging-capabilities" aria-label="Other capabilities">
-          <p>Find skills, tools, connectors and observed plugins in Capabilities.</p>
+          <p>Find skills, subagents, tools and observed plugins in Capabilities.</p>
           <button type="button" className="btn alt" onClick={onCapabilities}>
             Open Capabilities
           </button>

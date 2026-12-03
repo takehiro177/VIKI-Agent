@@ -1055,6 +1055,13 @@ Claude Code's effective settings.
   without its spelling ever matching that folder's own. It never allows a call by itself:
   everything else still meets Claude Code's permission check, and an error refuses. It does not
   inspect shell commands.
+- **MCP gate:** the same hook also runs before each MCP tool call. It refuses a tool or resource
+  call to a server you turned off for that Bot in Bot settings (`bots.mcp_off`), reading the
+  setting at each call, and refuses the call when it cannot read it. It only refuses: it never
+  allows a call that Claude Code's own permission rules would not (`bot_fence.py`'s
+  `mcp_gate_reason`). Skills that a server provides (Claude Code's MCP skills, a beta) are not
+  covered: one can load while its server is off, and loading it leaves the chat untainted. A
+  `Skill(mcp__<server>__*)` deny rule in Claude Code blocks them.
 - **Controls:** the Bot page's memory card contains the Ask controls (review, forget and
   change) for the earlier notes; its **View memory** opens the file dialog. A Bot chat's
   **Memory** header button and **View memory** in Bot activity open the same dialog when the

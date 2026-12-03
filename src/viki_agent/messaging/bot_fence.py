@@ -1,15 +1,21 @@
 r"""The write fence: PreToolUse hooks every Bot-bound session runs with (ADR-089).
 
-Claude Code calls two hooks of the app's before a Bot session's tool runs, through the SDK's
+Claude Code calls three hooks of the app's before a Bot session's tool runs, through the SDK's
 initialize request, so they hold in every permission mode a Bot runs in:
 
 - The taint hook (`TAINT_MATCHER`) records a session as tainted (`bot_taint`) before its first
-  WebFetch, WebSearch or MCP tool call runs, and lets the call go on to its permission card.
+  WebFetch or WebSearch call runs, and lets the call go on to its permission card.
 - The fence hook (`WRITE_MATCHER`) refuses a Write, Edit, MultiEdit or NotebookEdit whose target
   is Bot memory (`<vault>/bot-memory/`, `<data>/bot-memory/`) or the owner's memory records
   (`<vault>/memory/`) in any session, and, in a tainted one, also the vault's learned memory
   (`system/memory/`), anything under a `.claude` folder and an instruction file (`CLAUDE.md`,
   `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`) at any depth.
+- The MCP gate (`MCP_MATCHER`) refuses a call to an MCP server the owner turned off for this Bot
+  (`bots.mcp_off`, read at every call), or to any server from the owner's Claude Code while the
+  Bot's group switch is off. The session's own app servers (`viki_<name>`) are never gated. A
+  call it lets go on (an own server's included) is recorded as `mcp` taint first, exactly as the
+  taint hook records a web call; a refused call never reaches a server and records nothing. So
+  each MCP call gets one decision, from one read of the switches.
 
 A path is compared after resolving links and with letter case folded. On Windows, that
 comparison alone is not enough, two ways:
@@ -28,10 +34,11 @@ hooks see only the file tools: a Bash command that writes a file is not stopped 
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any, cast
@@ -40,13 +47,18 @@ from anyio.to_thread import run_sync
 from claude_agent_sdk import HookContext, HookInput, HookJSONOutput, HookMatcher
 from claude_agent_sdk.types import HookEvent
 
-from viki_agent.messaging.bot_taint import taint_source
+from viki_agent.app.settings import McpOff
+from viki_agent.messaging.bot_taint import MCP_RESOURCE_TOOLS, taint_source
 
 log = logging.getLogger(__name__)
 
 WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 WRITE_MATCHER = "Write|Edit|MultiEdit|NotebookEdit"
-TAINT_MATCHER = "WebFetch|WebSearch|mcp__.*|ListMcpResourcesTool|ReadMcpResourceTool"
+TAINT_MATCHER = "WebFetch|WebSearch"
+MCP_MATCHER = "mcp__.*|ListMcpResourcesTool|ReadMcpResourceTool"
+# The settings store can be busy for a moment while the app writes it; a read that fails this
+# many times in a row refuses the call.
+MCP_READS = 3
 INSTRUCTION_NAMES = frozenset(
     {"claude.md", "claude.local.md", "agents.md", "agents.override.md", "gemini.md"}
 )
@@ -68,6 +80,16 @@ MSG_SPELLING = (
     "\\\\?\\, device or network path. Use the plain path."
 )
 MSG_FAILED = "VIKI Agent couldn't check this write, so it was refused. Try again."
+MSG_MCP_ALL = "The owner turned off the servers from their Claude Code for this Bot."
+MSG_MCP_NAME_SERVER = "Name the server: some servers are off for this Bot."
+MSG_MCP_FAILED = "VIKI Agent couldn't check this MCP call, so it was refused. Try again."
+
+
+def msg_mcp_off(name: str) -> str:
+    return (
+        f"The owner turned off the MCP server '{name}' for this Bot. Don't call its tools; if "
+        "you need it, say so in your reply."
+    )
 
 
 @dataclass(frozen=True)
@@ -146,6 +168,98 @@ def fence_reason(
     return None
 
 
+def _server_forms(name: str) -> tuple[str, str]:
+    """The server part Claude Code may give `name`'s tools: every character outside
+    `[A-Za-z0-9_-]` made an underscore, and that with runs of underscores collapsed and trimmed.
+    The CLI does the first in JavaScript (`name.replace(/[^a-zA-Z0-9_-]/g, "_")`, no `u` flag),
+    so it replaces one UTF-16 code unit at a time: a character above U+FFFF (an emoji, say) is
+    a surrogate pair and becomes two underscores, where a per-code-point `re.sub` would give one.
+    Only the first form is evidenced (`tests/fixtures/claude/fork.jsonl`, and
+    `scripts/capture.py` scenario 45 on CLI 2.1.332: a dot run and a double space each kept one
+    underscore per character); the second refuses more."""
+    n1 = "".join(
+        ch if ch.isascii() and (ch.isalnum() or ch in "_-") else "__" if ord(ch) > 0xFFFF else "_"
+        for ch in name
+    )
+    return n1, re.sub("_+", "_", n1).strip("_")
+
+
+def _named(tool: str, names: Iterable[str]) -> str | None:
+    """The off name whose tools `tool` belongs to, by `_server_forms`."""
+    for name in sorted(names):
+        if any(tool.startswith(f"mcp__{form}__") for form in _server_forms(name)):
+            return name
+    return None
+
+
+def _same_server(server: str, name: str) -> bool:
+    return server == name or bool(set(_server_forms(server)) & set(_server_forms(name)))
+
+
+def _own_call(tool: object, tool_input: object, own: frozenset[str]) -> bool:
+    """Whether the call goes to one of the session's own app servers. Exact, so no Claude Code
+    server can pass for one: an `mcp__` name is own only when it splits at `__` into exactly
+    `mcp`, a name in `own` and a non-empty tool, with no underscore touching the second split.
+    `viki_x` is not `viki_xy`, and `mcp__viki_x__y__t` or `mcp__viki_x___y` may be a Claude Code
+    server's (`viki_x  y`, `viki_x_`). This over-refuses one way only: an own server whose name
+    holds `__` or ends in `_`, or an own tool whose name holds `__` or starts with `_`, is
+    treated as a Claude Code server's, so it is refused while the group switch is off (never
+    while nothing is off)."""
+    if not isinstance(tool, str):
+        return False
+    if tool.startswith("mcp__"):
+        parts = tool.split("__")
+        return (
+            len(parts) == 3
+            and parts[1] in own
+            and bool(parts[2])
+            and not parts[1].endswith("_")
+            and not parts[2].startswith("_")
+        )
+    if tool in MCP_RESOURCE_TOOLS and isinstance(tool_input, Mapping):
+        server = cast(Mapping[str, Any], tool_input).get("server")
+        return isinstance(server, str) and server in own
+    return False
+
+
+def mcp_gate_reason(
+    tool: object, tool_input: object, off: McpOff, own: frozenset[str]
+) -> str | None:
+    """Why the MCP gate refuses this call, or None to let it go on. Pure: `off` is what the Bot
+    has switched off, `own` the session's own app server names, which are never gated. A call
+    that is not an MCP call passes; an MCP call the gate cannot parse is refused while anything
+    is off."""
+    if not isinstance(tool, str) or _own_call(tool, tool_input, own):
+        return None
+    if not off.all and not off.names:
+        return None
+    if tool.startswith("mcp__"):
+        # The name test first: a server part that starts with underscores (an emoji, a space
+        # and `calendar` is `mcp_____calendar__t`) does not split cleanly, yet it is the off
+        # server's own.
+        name = _named(tool, off.names)
+        if name is not None:
+            return msg_mcp_off(name)
+        server, sep, rest = tool.removeprefix("mcp__").partition("__")
+        if not server or not sep or not rest:
+            return MSG_MCP_FAILED
+        return MSG_MCP_ALL if off.all else None
+    if tool not in MCP_RESOURCE_TOOLS:
+        return None
+    if not isinstance(tool_input, Mapping):
+        return MSG_MCP_FAILED
+    server = cast(Mapping[str, Any], tool_input).get("server")
+    if server is None or server == "":
+        # A listing of every server would include the off ones; a read must name its server.
+        return MSG_MCP_NAME_SERVER
+    if not isinstance(server, str):
+        return MSG_MCP_FAILED
+    name = next((n for n in sorted(off.names) if _same_server(server, n)), None)
+    if name is not None:
+        return msg_mcp_off(name)
+    return MSG_MCP_ALL if off.all else None
+
+
 def _deny(reason: str) -> HookJSONOutput:
     return {
         "hookSpecificOutput": {
@@ -158,7 +272,9 @@ def _deny(reason: str) -> HookJSONOutput:
 
 class WriteFence:
     """One Bot session's hooks. `tainted` reads the session's taint as stored (its Bot thread's
-    included); `mark` stores a new source. Both block, so the hooks call them in a thread."""
+    included); `mark` stores a new source; `mcp_off` reads what the Bot has switched off. All
+    three block, so the hooks call them in a thread. `own` holds the session's own app server
+    names."""
 
     def __init__(
         self,
@@ -166,10 +282,14 @@ class WriteFence:
         *,
         tainted: Callable[[], bool],
         mark: Callable[[str], None],
+        mcp_off: Callable[[], McpOff],
+        own: frozenset[str],
     ) -> None:
         self.roots = roots
         self._tainted = tainted
         self._mark = mark
+        self._mcp_off = mcp_off
+        self._own = own
         self._seen: set[str] = set()
 
     def hooks(self) -> dict[HookEvent, list[HookMatcher]]:
@@ -178,24 +298,33 @@ class WriteFence:
             "PreToolUse": [
                 HookMatcher(matcher=TAINT_MATCHER, hooks=[self.observe]),
                 HookMatcher(matcher=WRITE_MATCHER, hooks=[self.fence]),
+                HookMatcher(matcher=MCP_MATCHER, hooks=[self.gate]),
             ]
         }
 
     def is_tainted(self) -> bool:
         return bool(self._seen) or self._tainted()
 
-    async def observe(
-        self, input_data: HookInput, tool_use_id: str | None, context: HookContext
-    ) -> HookJSONOutput:
-        source = taint_source(cast(Mapping[str, Any], input_data).get("tool_name"))
+    async def _read_mcp_off(self) -> McpOff:
+        for _ in range(MCP_READS - 1):
+            with contextlib.suppress(Exception):
+                return await run_sync(self._mcp_off)
+        return await run_sync(self._mcp_off)
+
+    async def _record(self, source: str | None) -> None:
         if source is None or source in self._seen:
-            return {}
+            return
         # Held here first, so a write later in this process is fenced even if storing fails.
         self._seen.add(source)
         try:
             await run_sync(self._mark, source)
         except Exception as error:
             log.warning("Bot taint was not stored: %s", type(error).__name__)
+
+    async def observe(
+        self, input_data: HookInput, tool_use_id: str | None, context: HookContext
+    ) -> HookJSONOutput:
+        await self._record(taint_source(cast(Mapping[str, Any], input_data).get("tool_name")))
         return {}
 
     async def fence(
@@ -217,6 +346,27 @@ class WriteFence:
             log.warning("Bot write fence failed: %s", type(error).__name__)
             return _deny(MSG_FAILED)
         return {} if reason is None else _deny(reason)
+
+    async def gate(
+        self, input_data: HookInput, tool_use_id: str | None, context: HookContext
+    ) -> HookJSONOutput:
+        """Deny-only: `{}` lets the call go on to its permission card, never allows it. The one
+        decision on this call: a call it lets go on is recorded as taint before `{}` returns; a
+        refused one never reaches its server, so it records nothing."""
+        data = cast(Mapping[str, Any], input_data)
+        tool, tool_input = data.get("tool_name"), data.get("tool_input")
+        # An own server is never gated, so it reads nothing: a broken settings document leaves
+        # it working.
+        if not _own_call(tool, tool_input, self._own):
+            try:
+                reason = mcp_gate_reason(tool, tool_input, await self._read_mcp_off(), self._own)
+            except Exception as error:
+                log.warning("Bot MCP gate failed: %s", type(error).__name__)
+                return _deny(MSG_MCP_FAILED)
+            if reason is not None:
+                return _deny(reason)
+        await self._record(taint_source(tool))
+        return {}
 
 
 FenceResolver = Callable[[str], Awaitable[WriteFence | None]]
