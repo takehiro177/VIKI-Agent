@@ -599,15 +599,18 @@ test("Code view right drawer closes with focus on its heading after the toggle l
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Code" }));
 });
 
-test("rail hosts add no separator layout space and the roster has local scrolling bounds", () => {
+test("rail hosts add no separator layout space and the roster scrolls in its tab panel", () => {
   expect(rule(".shell-rail-host")).toMatch(/flex:\s*none/);
   expect(rule(".shell-rail-host")).toMatch(/position:\s*relative/);
   expect(rule(".shell-rail-content")).toMatch(/min-height:\s*0/);
   const left = readCss(import.meta.url, "../LeftRail/AgentsSection.css");
   const roster = left.match(/\.rail-agents\s*\{[^}]*\}/)?.[0];
-  expect(roster).toMatch(/max-height:\s*40%/);
-  expect(roster).toMatch(/overflow-y:\s*auto/);
+  expect(roster).not.toMatch(/max-height/);
+  expect(roster).not.toMatch(/overflow-y/);
   expect(roster).not.toMatch(/vh/);
+  const right = readCss(import.meta.url, "../RightRail/RightRail.css");
+  const panel = right.match(/\.right-rail-panel\s*\{[^}]*\}/)?.[0];
+  expect(panel).toMatch(/overflow:\s*auto/);
 });
 
 function withSizedShell(

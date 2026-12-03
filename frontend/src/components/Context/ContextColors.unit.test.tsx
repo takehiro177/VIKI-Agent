@@ -119,7 +119,7 @@ test("the popover uses the same category tones and keeps partial totals unknown"
   );
   render(<ContextMeter percent={5} sessionId="chat" api={{ get }} onOpenPage={vi.fn()} />);
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "context 5%" }));
+    fireEvent.click(screen.getByRole("button", { name: "Context window: 5% used" }));
   });
   const dialog = screen.getByRole("dialog", { name: "Context" });
   within(dialog).getByText("— of — tokens");

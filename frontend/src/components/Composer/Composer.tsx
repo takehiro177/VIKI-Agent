@@ -117,6 +117,9 @@ export interface ComposerProps {
   /** Rendered after `mcpControl`, ahead of the model chip: App's Claude account select for a
    * new chat. Omitted, it renders nothing. */
   accountControl?: ReactNode;
+  /** The context ring, rendered right after the model chip and before the mic; omitted, nothing
+   * renders. */
+  contextControl?: ReactNode;
   /** The chip renders only with a non-empty `models`. Omit it, alone or with all four related props
    * below (as tests that skip the chip do, and as App does for a profile session, which still
    * passes the four related props, inert, so Model/Effort stay display-only), and the chip does
@@ -234,6 +237,7 @@ export function Composer({
   mcpControl,
   mcpStart,
   accountControl,
+  contextControl,
   models,
   modelDisabledReason,
   model,
@@ -1051,6 +1055,7 @@ export function Composer({
                 disabledReason={modelDisabledReason}
               />
             )}
+            {contextControl}
             {dictationApi ? (
               <MicButton view={dictation} controls={micControls} />
             ) : (

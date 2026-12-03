@@ -187,7 +187,7 @@ async function open(width: number, height = 900): Promise<Page> {
   await page.locator('[data-region="shell"]').waitFor({ timeout: 10_000 });
   if (width >= 1280) {
     // the right rail (and its tiles) hides below 1280 px
-    await page.locator(".tile").first().waitFor({ timeout: 10_000 });
+    await page.locator(".tile").first().waitFor({ state: "attached", timeout: 10_000 });
   }
   await page.locator('[data-session-id="s1"]').waitFor({ timeout: 10_000 });
   await page.evaluate(() => document.fonts.ready);

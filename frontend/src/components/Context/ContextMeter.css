@@ -1,33 +1,65 @@
-/* The status bar's context meter trigger and its popover.
-   `.context-meter` restates `.statusbar-context`'s flex row (StatusBar.css) on the button
-   that carries it, so the trigger reads as plain status-bar text; the track and fill
-   (`.statusbar-context-track` / `.statusbar-context-fill`) are styled in StatusBar.css.
+/* The context ring and its popover.
+   `.context-ring` is the 16px progress ring plus its percent; it is a button when it opens the
+   popover and a plain span (role="img") when it only reports. The track and fill circles draw with
+   stroke tokens, and the fill uses pathLength 100 so its dash length is the percent itself.
    `.context-popover` wears `.menu-panel` (styles/base.css) for its chrome and adds its own fixed
    position: it is the same kind of dismissible, toggle-anchored panel as the session row menu,
-   the header menu and the app menu (tokens.css's stacking-order note — tier 5), just anchored to
-   a status-bar icon near the screen edge instead of tucked under a local toggle, hence `fixed`
-   rather than `absolute`. The action button reuses `.btn.alt.sm` (base.css) rather than inventing
-   a footer-button style of its own. */
-.context-meter {
-  display: flex;
+   the header menu and the app menu (tokens.css's stacking-order note — tier 5). ContextMeter.tsx
+   sets its inline right and bottom from the ring's box; the values here are the fallback. The
+   action button reuses `.btn.alt.sm` (base.css) rather than inventing a footer-button style of
+   its own. */
+.context-ring-wrap {
+  display: inline-flex;
+}
+
+.context-ring {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   margin: 0;
   padding: 0;
   border: none;
   background: none;
   font: inherit;
-  color: inherit;
+  font-size: 11.5px;
+  color: var(--t2);
+}
+
+button.context-ring {
   cursor: pointer;
 }
 
-.context-meter:hover {
+button.context-ring:hover {
   color: var(--t0);
 }
 
-.context-meter:focus-visible {
+.context-ring:focus-visible {
   outline: 1px solid var(--or);
   outline-offset: 2px;
+}
+
+.context-ring-track {
+  fill: none;
+  stroke: var(--track);
+  stroke-width: 2;
+}
+
+.context-ring-fill {
+  fill: none;
+  stroke: var(--or);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.context-ring-value {
+  font-family: var(--font-mono);
+}
+
+/* A split pane's message box has no room for the number; the ring, its label and the popover still carry it. */
+@container conversation (max-width: 520px) {
+  .context-ring-value {
+    display: none;
+  }
 }
 
 .context-popover {
@@ -66,6 +98,14 @@
 }
 
 @media (forced-colors: active) {
+  .context-ring-fill {
+    stroke: Highlight;
+  }
+
+  .context-ring-track {
+    stroke: GrayText;
+  }
+
   .context-popover-swatch {
     outline: 1px solid CanvasText;
   }

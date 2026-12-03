@@ -14,7 +14,7 @@ default still decides how long the original is kept.
 
 ### Between chats
 
-The right panel's read-only list of messages your chats received from other Claude Code sessions.
+A folded section of the right panel's **Home** tab, a read-only list of messages your chats received from other Claude Code sessions.
 
 ### Kanban
 The notes directly in a vault's `kanban/` folder, each one a card. **Kanban** groups them by
@@ -34,7 +34,7 @@ pick it up; the card template also sets `type: card`.
 What you see as a tab in VIKI Agent's window. Opening an old session's chat resumes it; closing the tab leaves its record untouched.
 
 ### Context window
-How much of a session's Claude Code context budget is used, shown as a percentage next to **Context window** at the foot of the right panel. Select it to open **Context & loadout** for the full report.
+How much of a session's Claude Code context budget is used, shown as a percentage in a ring beside the model in the message box. Select it, then **Open Context & loadout** for the full report.
 
 ### Decision
 VIKI Agent's proactive loop: it observes supported signals, evaluates attention and checks
@@ -81,10 +81,10 @@ A single conversation with Claude Code, the CLI — its turns, tool use and runn
 process all track to one session, whether or not a chat tab is open for it.
 
 ### Skill
-Packaged instructions Claude Code can load for a task. See what is installed under **Browse Skills** in the right panel.
+Packaged instructions Claude Code can load for a task. See what is installed under **Browse Skills** in the right panel's **Connectors** tab.
 
 ### Subagent
-An agent a chat calls for one task, such as the checker in your vault's `.claude/agents/`. The right panel lists them under VIKI and subagents (your **Assistant name** in place of VIKI, if you changed it), and the header counts the ones running.
+An agent a chat calls for one task, such as the checker in your vault's `.claude/agents/`. The right panel's **Home** tab lists them under VIKI and subagents (your **Assistant name** in place of VIKI, if you changed it), and the header counts the ones running.
 
 ### Vault
 Your plain-markdown second brain. An ordinary vault allows direct note saves; a vault with the

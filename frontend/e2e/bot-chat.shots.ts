@@ -217,10 +217,10 @@ async function expectPanelIntersection(page: Page): Promise<void> {
 async function expectDrawerScroll(page: Page): Promise<void> {
   const drawer = page.getByRole("dialog", { name: "VIKI panel", exact: true });
   await drawer
-    .locator(".right-rail-summary")
+    .locator(".rail-tabs")
     .evaluate((summary) => summary.scrollIntoView({ block: "start" }));
   const summaryVisible = await drawer.evaluate((element) => {
-    const summary = element.querySelector(".right-rail-summary");
+    const summary = element.querySelector(".rail-tabs");
     if (!summary) return false;
     const outer = element.getBoundingClientRect();
     const inner = summary.getBoundingClientRect();
@@ -228,10 +228,10 @@ async function expectDrawerScroll(page: Page): Promise<void> {
   });
   expect(summaryVisible).toBe(true);
   await drawer
-    .locator(".right-rail-footer")
+    .locator(".right-rail-panel:not([hidden]) > :last-child")
     .evaluate((footer) => footer.scrollIntoView({ block: "end" }));
   const footer = await drawer.evaluate((element) => {
-    const footer = element.querySelector(".right-rail-footer");
+    const footer = element.querySelector(".right-rail-panel:not([hidden]) > :last-child");
     if (!footer) return { scrollTop: element.scrollTop, visible: false };
     const outer = element.getBoundingClientRect();
     const inner = footer.getBoundingClientRect();

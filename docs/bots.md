@@ -455,6 +455,14 @@ setting `bots.mcp_off`, kept per Bot (`settings.py`); nothing in Claude Code's f
 server new to Claude Code is on for every Bot unless that Bot's group switch is off. A row under
 **Only this Bot** has no switch: remove the server to stop it.
 
+In a chat with a saved Bot identity (the Bot's main chat, a task thread, or a routine run or
+Bot-thread turn opened as a chat), the right panel's **Connectors** tab shows the same states
+(`ConnectorsTab.tsx`, from the same row model, `botMcpRows.ts`): a server switched off here reads
+**Off** there, and **Change in Bot settings** leads back to this section. The tab lists the Bot's
+own servers only while they run in that chat. A chat without a saved Bot identity keeps its plain
+list: the gate below belongs to the fence that identity brings, so the switches do not apply to
+that chat.
+
 Off is enforced by the Bot's write fence, which also holds an MCP gate (`WriteFence`,
 `mcp_gate_reason`, `MCP_MATCHER` in `bot_fence.py`). Before each MCP tool call in any of the Bot's
 sessions (its main chat, task threads, Bot-thread turns and routine runs), the gate reads the
@@ -734,8 +742,8 @@ In a Bot's chat or task thread, the right panel shows **Needs you** first, then 
 **Refresh activity**; in the main chat, a line when the Bot now uses a different conversation;
 **This Bot's routines** with **Run now**, and **Show all** opens the Bot, while the **Routines**
 section leaves them out; and the latest run's outcome with **Open latest run chat**, plus its
-Mattermost delivery unless delivery was off for that run. **Context & loadout** stays in the
-panel's footer.
+Mattermost delivery unless delivery was off for that run. **Context & loadout** opens from the
+context ring in the message box.
 
 - **Find a Bot:** filters the roster by name, purpose or role.
 
@@ -813,7 +821,7 @@ Claude Code controls compaction. When auto-compaction is enabled, it can clear o
 and summarize a conversation as context fills; early details and instructions may be lost. See
 [Claude Code's context guide](https://code.claude.com/docs/en/how-claude-code-works#when-context-fills-up).
 
-- **Context & loadout:** open it from the right panel's footer to inspect the latest report from
+- **Context & loadout:** open it from the context ring in the message box to inspect the latest report from
   Claude Code. It shows auto-compaction as on, off or not reported.
 - **Requesting compaction:** if `/compact` appears among this chat's available slash commands,
   use it in the message box to request compaction with the focus you need.

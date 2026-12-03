@@ -12,7 +12,7 @@ Each row's menu offers **Details and trust**, **Open in Code** and, except on a 
 **Browse…** beside a folder field, such as a new vault's parent folder, opens the same system picker.
 
 ## Look at code from a chat
-In an open chat, the right panel's **Overview** and **Code** tabs switch between your usual chat tools and this chat's code.
+In an open chat, the right panel's **Work** tab shows this chat's code below your note counts.
 Pick a **Code folder**, then open an item from **Files** or **Changes**.
 The file opens read-only, beside the chat when there's room, or in the middle pane otherwise.
 Select some lines and choose **Quote in chat** to add the exact reference to your draft, without sending it.

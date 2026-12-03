@@ -1639,3 +1639,28 @@ test("opening a focused drafts panel preserves its position during content growt
   expect(slot.scrollTop).toBe(400);
   expect(document.activeElement).toBe(summary);
 });
+
+// --- the context ring's slot ---
+
+test("contextControl renders right after the model chip, outside it, before the send control", () => {
+  const { container } = mount({
+    models: [{ value: "sonnet", label: "Sonnet 5", description: "routine tasks" }],
+    model: "sonnet",
+    effort: "high",
+    onModel: vi.fn(),
+    onEffort: vi.fn(),
+    contextControl: <span data-testid="ring" />,
+  });
+  const ring = screen.getByTestId("ring");
+  const chip = container.querySelector(".model-chip") as HTMLElement;
+  const send = container.querySelector(".composer-submit") as HTMLElement;
+  expect(chip).not.toBeNull();
+  expect(chip.contains(ring)).toBe(false);
+  expect(chip.compareDocumentPosition(ring) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(ring.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test("without contextControl nothing extra renders", () => {
+  mount();
+  expect(screen.queryByTestId("ring")).toBeNull();
+});

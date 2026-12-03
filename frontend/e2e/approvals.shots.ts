@@ -173,70 +173,6 @@ async function verifyNoticeFooterDocked(page: Page, name: string): Promise<void>
   await capture(page, name);
 }
 
-async function verifyContextFooterInDrawer(page: Page): Promise<void> {
-  const drawer = page.getByRole("dialog", { name: "VIKI panel", exact: true });
-  const context = drawer.locator(".right-rail-footer .context-summary");
-  await context.waitFor();
-  await context.evaluate((element) => element.scrollIntoView({ block: "end" }));
-  const measured = await drawer.evaluate((element) => {
-    const contextElement = element.querySelector<HTMLElement>(
-      ".right-rail-footer .context-summary",
-    );
-    if (!contextElement) return null;
-    const clip = element.getBoundingClientRect();
-    const box = contextElement.getBoundingClientRect();
-    return {
-      scrollTop: element.scrollTop,
-      overflows: element.scrollHeight > element.clientHeight,
-      visible: box.height > 0 && box.top >= clip.top - 1 && box.bottom <= clip.bottom + 1,
-    };
-  });
-  expect(measured).not.toBeNull();
-  if (!measured) throw new Error("Context footer is missing from the drawer");
-  expect(measured.overflows).toBe(true);
-  expect(measured.scrollTop).toBeGreaterThan(0);
-  expect(measured.visible).toBe(true);
-
-  const tabCount = await drawer
-    .locator(
-      'a[href], area[href], button, input, select, textarea, [contenteditable="true"], details > summary, [tabindex]',
-    )
-    .count();
-  const contextControl = await context.evaluate((element) => ({
-    tag: element.tagName,
-    name: element.getAttribute("aria-label") ?? element.textContent?.trim(),
-    disabled: element.matches(":disabled"),
-    tabIndex: element.tabIndex,
-  }));
-  expect(contextControl.tag).toBe("BUTTON");
-  expect(contextControl.name).toMatch(/^Context & loadout:/);
-  expect(contextControl.disabled).toBe(false);
-  expect(contextControl.tabIndex).toBeGreaterThanOrEqual(0);
-
-  await drawer.getByRole("button", { name: "Close", exact: true }).focus();
-  for (let step = 0; step <= tabCount; step++) {
-    if (await context.evaluate((element) => element === document.activeElement)) break;
-    await page.keyboard.press("Tab");
-  }
-  const focus = await drawer.evaluate((element) => {
-    const contextElement = element.querySelector<HTMLElement>(
-      ".right-rail-footer .context-summary",
-    );
-    const active = element.contains(document.activeElement) ? document.activeElement : null;
-    const label = (target: Element | null) =>
-      target?.getAttribute("aria-label") ?? target?.textContent?.trim() ?? null;
-    return {
-      context: contextElement ? label(contextElement) : null,
-      focused: document.activeElement === contextElement,
-      activeTag: active?.tagName ?? null,
-      activeClass: active instanceof HTMLElement ? active.className : null,
-      activeLabel: label(active),
-    };
-  });
-  if (!focus.focused) await capture(page, "keyboard-focus-failure");
-  expect(focus.focused, JSON.stringify({ tabCount, focus })).toBe(true);
-}
-
 test("Needs you and targeted approval captures at both sizes and themes", async () => {
   for (const theme of THEMES) {
     for (const size of SIZES) {
@@ -266,7 +202,6 @@ test("Needs you and targeted approval captures at both sizes and themes", async 
           await capture(page, `${prefix}-drawer-open`);
           await verifyFooterInDrawer(page);
           await capture(page, `${prefix}-drawer-footer`);
-          await verifyContextFooterInDrawer(page);
           await captureTarget(page, `${prefix}-target`, drawer);
           expect(
             await page.locator('[data-region="right-rail-toggle"] .rail-toggle-dot').count(),

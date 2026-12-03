@@ -1,5 +1,5 @@
-/** The chrome's name sites read `identity.assistantName`: the top bar wordmark, the right rail
- * name, the agents section row, the search palette's assistant chip and the composer's
+/** The chrome's name sites read `identity.assistantName`: the top bar wordmark, the agents
+ * section row, the search palette's assistant chip and the composer's
  * placeholder. With DEFAULT_IDENTITY the top bar names the app "VIKI Agent"; the other sites
  * say "VIKI". A custom assistant's name stays "Aoi" at every site. */
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
@@ -8,7 +8,6 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { SearchHit, SearchResult } from "../../protocol";
 import { Composer } from "../Composer/Composer";
 import { AgentsSection } from "../LeftRail/AgentsSection";
-import { RightRail } from "../RightRail/RightRail";
 import { SearchPalette } from "../Search/SearchPalette";
 import { TopBar } from "../TopBar/TopBar";
 import { DEFAULT_IDENTITY, type Identity, IdentityContext } from "./identity";
@@ -46,13 +45,6 @@ test("TopBar wordmark: VIKI Agent's tile lettering by default, custom and profil
   );
   expect(wordmark()?.textContent).toBe("VIKI");
   expect(wordmark()?.querySelector("svg")).toBeNull();
-});
-
-test("RightRail name: VIKI with no provider, the assistant name under one", () => {
-  const { container, rerender } = render(<RightRail />);
-  expect(container.querySelector(".identity-name")?.textContent).toBe("VIKI");
-  rerender(withIdentity(AOI, <RightRail />));
-  expect(container.querySelector(".identity-name")?.textContent).toBe("Aoi");
 });
 
 test("AgentsSection row: VIKI with no provider, the assistant name under one; data-agent stays VIKI", () => {

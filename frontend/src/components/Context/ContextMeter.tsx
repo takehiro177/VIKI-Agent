@@ -1,6 +1,7 @@
 /**
- * The status bar's context meter: the "context {percent}%" trigger from the design, a disclosure
- * button that opens a popover with the live breakdown. Opening fetches the full report once;
+ * The context ring: a small progress ring with the percent beside it. With `api` and `onOpenPage`
+ * the ring is a disclosure button that opens a popover with the live breakdown; without them it is
+ * a read-only image and never reads the report. Opening fetches the full report once;
  * the fetch is aborted on close, unmount or a session change, one AbortController per request
  * (ArtifactInspector's own pattern). Escape/outside-click/Tab closing mirrors AppMenu.tsx,
  * trimmed to this panel's single always-present action instead of a row list.
@@ -25,9 +26,12 @@ export interface ContextMeterProps {
   /** 0-100, already computed by the caller. */
   percent: number;
   sessionId: string;
-  api: ContextApi;
-  onOpenPage: () => void;
+  api?: ContextApi;
+  onOpenPage?: () => void;
 }
+
+const POPOVER_WIDTH = 328;
+const POPOVER_EDGE = 8;
 
 type Status =
   | { kind: "loading" }
@@ -89,6 +93,7 @@ function autoCompactLine(report: ContextReport): string {
 
 export function ContextMeter({ percent, sessionId, api, onOpenPage }: ContextMeterProps) {
   const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState<{ right: number; bottom: number } | null>(null);
   const [status, setStatus] = useState<Status>({ kind: "loading" });
   const wrapRef = useRef<HTMLSpanElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -97,7 +102,7 @@ export function ContextMeter({ percent, sessionId, api, onOpenPage }: ContextMet
   // Fetch exactly once per opening; close, unmount or a session change all run this cleanup,
   // which is the only place the request is aborted.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !api) return;
     setStatus({ kind: "loading" });
     const controller = new AbortController();
     (async () => {
@@ -113,8 +118,26 @@ export function ContextMeter({ percent, sessionId, api, onOpenPage }: ContextMet
     return () => controller.abort();
   }, [open, sessionId, api]);
 
-  // Escape, outside mousedown and Tab-out, same shape as AppMenu.tsx's own effect: attach while
-  // open, move focus onto the panel's one constant control, detach on close.
+  // The popover is fixed to the window, so its offsets come from the ring's own box. One
+  // function serves the opening click and every window resize while it is open.
+  function placePopover(): void {
+    if (!wrapRef.current) return;
+    const rect = wrapRef.current.getBoundingClientRect();
+    const maxRight = Math.max(POPOVER_EDGE, window.innerWidth - POPOVER_WIDTH);
+    setAnchor({
+      right: Math.min(maxRight, Math.max(POPOVER_EDGE, window.innerWidth - rect.right)),
+      bottom: window.innerHeight - rect.top + POPOVER_EDGE,
+    });
+  }
+
+  // Escape, outside pointerdown, Tab-out and window resize, same shape as AppMenu.tsx's own
+  // effect: attach while open, move focus onto the panel's one constant control, detach on close.
+  // The outside press is a capture-phase pointerdown because a pane or rail resize handle calls
+  // preventDefault() on pointerdown, which suppresses the mousedown a bubble listener would wait
+  // for. Resize re-anchors the popover to its ring (a zoom or window resize moves the ring).
+  // placePopover reads only refs, window and a state setter, so the copy from the opening stays
+  // correct and the effect need not re-attach on every render.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: placePopover is stable in effect
   useEffect(() => {
     if (!open) return;
     function onKeyDown(event: globalThis.KeyboardEvent): void {
@@ -128,7 +151,7 @@ export function ContextMeter({ percent, sessionId, api, onOpenPage }: ContextMet
       if (!wrapRef.current?.contains(event.target as Node)) return;
       if (event.key === "Tab") setOpen(false);
     }
-    function onOutside(event: MouseEvent): void {
+    function onOutside(event: PointerEvent): void {
       if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false);
     }
     // Capture phase: App's own window keydown listener (bubble phase, added once at mount) must
@@ -136,11 +159,13 @@ export function ContextMeter({ percent, sessionId, api, onOpenPage }: ContextMet
     // before bubbling runs target-up-to-window, so this fires first regardless of which of the
     // two listeners was added to window first.
     window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("mousedown", onOutside);
+    window.addEventListener("pointerdown", onOutside, true);
+    window.addEventListener("resize", placePopover);
     actionRef.current?.focus();
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("mousedown", onOutside);
+      window.removeEventListener("pointerdown", onOutside, true);
+      window.removeEventListener("resize", placePopover);
     };
   }, [open]);
 
@@ -149,25 +174,73 @@ export function ContextMeter({ percent, sessionId, api, onOpenPage }: ContextMet
     ? `${loaded.total_tokens === null ? "—" : fmt(loaded.total_tokens)} of ${loaded.max_tokens === null ? "—" : fmt(loaded.max_tokens)} tokens`
     : "";
   const topCategories = loaded ? topUsedCategories(loaded) : [];
+  const label = `Context window: ${percent}% used`;
+  const clamped = Math.min(100, Math.max(0, percent));
+  const ring = (
+    <>
+      <svg
+        className="context-ring-svg"
+        width="16"
+        height="16"
+        viewBox="0 0 16 16"
+        aria-hidden="true"
+      >
+        <circle className="context-ring-track" cx="8" cy="8" r="6.5" />
+        <circle
+          className="context-ring-fill"
+          cx="8"
+          cy="8"
+          r="6.5"
+          pathLength={100}
+          strokeDasharray={`${clamped} 100`}
+          transform="rotate(-90 8 8)"
+        />
+      </svg>
+      <span className="context-ring-value" aria-hidden="true">
+        {percent}%
+      </span>
+    </>
+  );
+
+  if (!api || !onOpenPage) {
+    return (
+      <span
+        className="context-ring"
+        role="img"
+        aria-label={label}
+        title={`${label}. Reported by Claude Code after the last reply.`}
+      >
+        {ring}
+      </span>
+    );
+  }
+
+  function toggle(): void {
+    if (!open) placePopover();
+    setOpen((shown) => !shown);
+  }
 
   return (
-    <span className="statusbar-context" ref={wrapRef}>
+    <span className="context-ring-wrap" ref={wrapRef}>
       <button
         type="button"
         ref={toggleRef}
-        className="context-meter"
+        className="context-ring"
+        aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title="Reported by Claude Code after the last reply. Show the breakdown."
-        onClick={() => setOpen((shown) => !shown)}
+        title={`${label}. Reported by Claude Code after the last reply. Show the breakdown.`}
+        onClick={toggle}
       >
-        context {percent}%
-        <span className="statusbar-context-track">
-          <span className="statusbar-context-fill" style={{ width: `${(percent / 100) * 64}px` }} />
-        </span>
+        {ring}
       </button>
       {open ? (
-        <div role="dialog" aria-label="Context" className="context-popover menu-panel">
+        <div
+          role="dialog"
+          aria-label="Context"
+          className="context-popover menu-panel"
+          style={anchor ?? undefined}
+        >
           {status.kind === "loading" ? (
             <Loading announce={false}>Reading the context…</Loading>
           ) : null}

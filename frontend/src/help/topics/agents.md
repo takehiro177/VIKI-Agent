@@ -58,7 +58,7 @@ The first send takes longer while the copy is made. VIKI keeps at most 32 worktr
 VIKI gives Claude Code only that copy, and Claude Code's permissions decide the rest. A copy shares its repository's branches, tags and config with the folder and its other worktrees, and Claude Code loads the copy's `.claude` skills, commands, agents and plugin settings. Telling a Bot not to push is a request, not something VIKI enforces.
 
 ## Skills
-The right panel's **Skills** section lists up to three of your Skills, and shows whether it could read all of them.
+Under **Connectors** in the right panel, the **Skills** section lists up to three of your Skills, and shows whether it could read all of them.
 Select **Browse Skills** for a searchable list showing each one's exact ref and source.
 Below it, **Recent Skill calls · loaded chat** shows up to three recent calls for this chat. Each one is marked **Calling**, **Invoked**, **Failed** or **Result unknown**.
 From a reply, **Make this a skill** drafts a chat request, and **Propose this skill** sends its exact text to Approvals. A skill offer's reason shows as that item's **Why now** line in the launcher, not under the chat reply.
@@ -72,5 +72,5 @@ Open **Capabilities** in the left rail to explore **Skills**, **Subagents**, **T
 It does not install plugins for you.
 
 ## Context and Decision
-The right panel's footer shows **Context window**, or **Not reported** until a measurement arrives, and **Context & loadout** for the full report.
+A ring beside the model in the message box shows how full the context window is, labelled "Context window: N% used". Select it, then **Open Context & loadout** for the full report.
 Its **Decision** tab shows the **Decision model context window**: the request and largest-question bars, the version and timing, the questions with answers, and what was sent.

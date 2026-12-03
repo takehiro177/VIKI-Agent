@@ -1,0 +1,33 @@
+.rail-mcp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rail-mcp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 12.5px;
+}
+
+.rail-mcp-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rail-mcp-status {
+  flex: none;
+  color: var(--t2);
+}
+
+.rail-mcp-status[data-status="failed"],
+.rail-mcp-status[data-status="needs-auth"] {
+  color: var(--or);
+}
+
+.rail-mcp-settings {
+  margin-top: 8px;
+}

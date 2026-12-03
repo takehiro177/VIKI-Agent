@@ -1,9 +1,8 @@
-import { cleanup, fireEvent, render } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
 import { readCss } from "../../testing/css";
 import { RailSection } from "./RailSection";
 import { RightRail } from "./RightRail";
-import { VaultTiles } from "./VaultTiles";
 
 afterEach(cleanup);
 
@@ -20,18 +19,21 @@ test("the rail keeps the shell's --g0 under the presence ring (the design's #0B0
   expect(css).not.toMatch(/--face-ring/);
 });
 
-test("100 plain rows retain summary semantics outside the detail scroller", () => {
-  const onOpen = vi.fn();
+test("no header: no .right-rail-header, no .identity-name, no .chip", () => {
+  const { container } = render(
+    <RightRail>
+      <p>Details</p>
+    </RightRail>,
+  );
+  expect(container.querySelector(".right-rail-header")).toBeNull();
+  expect(container.querySelector(".identity-name")).toBeNull();
+  expect(container.querySelector(".chip")).toBeNull();
+});
+
+test("100 rows scroll in the details", () => {
   const rows = Array.from({ length: 100 }, (_, index) => `Row ${index}`);
   const { container } = render(
-    <RightRail
-      summary={
-        <>
-          <VaultTiles counts={{ knowledge: 7, sources: 8, inbox: 9 }} onOpen={onOpen} />
-          <p>3 native skills · partial catalog</p>
-        </>
-      }
-    >
+    <RightRail>
       <RailSection title="Needs you" count={100}>
         {rows.map((row) => (
           <div className="row" key={row}>
@@ -41,32 +43,22 @@ test("100 plain rows retain summary semantics outside the detail scroller", () =
       </RailSection>
     </RightRail>,
   );
-  const summary = container.querySelector(".right-rail-summary");
   const details = container.querySelector(".right-rail-details");
-  expect(summary).not.toBeNull();
   expect(details).not.toBeNull();
   expect(details?.querySelectorAll(".row")).toHaveLength(100);
   expect(details?.querySelector(".rail-section-count")?.textContent).toBe("100");
-  expect(details?.contains(summary)).toBe(false);
-  expect(summary?.textContent).toContain("3 native skills · partial catalog");
-  const tiles = [...(summary?.querySelectorAll<HTMLElement>("[data-tile]") ?? [])];
-  expect(tiles.map((tile) => tile.dataset.tile)).toEqual(["knowledge", "sources", "inbox"]);
-  expect(tiles.map((tile) => tile.querySelector(".tile-n")?.textContent)).toEqual(["7", "8", "9"]);
-  for (const tile of tiles) fireEvent.click(tile);
-  expect(onOpen.mock.calls.map(([ref]) => ref)).toEqual(["30-knowledge", "40-sources", "00-inbox"]);
 });
 
-test("pinned content sits between the header and detail scroller", () => {
+test("pinned content is the first child and precedes the detail scroller", () => {
   const { container } = render(
     <RightRail pinned={<button type="button">Pinned</button>}>
       <p>Details</p>
     </RightRail>,
   );
   const rail = container.querySelector(".right-rail");
-  const header = rail?.querySelector(".right-rail-header");
   const pinned = rail?.querySelector(".right-rail-pinned");
   const details = rail?.querySelector(".right-rail-details");
-  expect(header?.nextElementSibling ?? null).toBe(pinned ?? null);
+  expect(rail?.firstElementChild).toBe(pinned);
   expect(pinned?.nextElementSibling ?? null).toBe(details ?? null);
   expect(details?.contains(pinned ?? null)).toBe(false);
   const pinnedRule = css.match(/\.right-rail-pinned\s*\{[^}]*\}/)?.[0];
@@ -74,18 +66,14 @@ test("pinned content sits between the header and detail scroller", () => {
   expect(pinnedRule).toMatch(/overflow-y:\s*auto/);
 });
 
-test("details and the footer summary can scroll within the rail", () => {
+test("details can scroll within the rail", () => {
   const rail = css.match(/\.right-rail\s*\{[^}]*\}/)?.[0];
   const details = css.match(/\.right-rail-details\s*\{[^}]*\}/)?.[0];
-  const summary = css.match(/\.right-rail-summary\s*\{[^}]*\}/)?.[0];
   expect(rail).toMatch(/min-height:\s*0/);
   expect(rail).toMatch(/overflow:\s*hidden/);
   expect(details).toMatch(/flex:\s*1/);
   expect(details).toMatch(/min-height:\s*0/);
   expect(details).toMatch(/overflow-y:\s*auto/);
-  expect(summary).toMatch(/flex:\s*0\s+1\s+auto/);
-  expect(summary).toMatch(/min-height:\s*0/);
-  expect(summary).toMatch(/overflow-y:\s*auto/);
 });
 
 test("the mobile drawer scrolls the right rail at its natural height", () => {

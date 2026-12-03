@@ -155,11 +155,26 @@ async function mount({
   return { ...view, props, client };
 }
 
-test("compact Skills uses one reader in the pinned summary and opens the actual skill filter", async () => {
+/** The right sidebar's tab with this name; its panel stays mounted while another tab is selected,
+ * but `*ByRole` queries skip a hidden panel, so a test selects the tab before using its controls. */
+function selectRailTab(name: "Home" | "Work" | "Connectors" | "Files"): void {
+  fireEvent.click(
+    within(screen.getByRole("tablist", { name: "Right sidebar" })).getByRole("tab", { name }),
+  );
+}
+
+function railPanel(tab: "home" | "work" | "connectors" | "files"): HTMLElement {
+  const found = document.querySelector<HTMLElement>(`section[role="tabpanel"][data-tab="${tab}"]`);
+  if (!found) throw new Error(`missing ${tab} rail panel`);
+  return found;
+}
+
+test("compact Skills uses one reader in the Connectors tab and opens the actual skill filter", async () => {
   const native = nativeApi();
   await mount({ native });
   const count = screen.getByText("Skills returned: 1");
-  expect(count.closest(".right-rail-summary")).toBeTruthy();
+  expect(count.closest('section[role="tabpanel"][data-tab="connectors"]')).toBeTruthy();
+  selectRailTab("Connectors");
   expect(count.closest("details")).toBeNull();
   expect(screen.getByText("Catalog coverage: complete")).toBeTruthy();
   expect(native.sources).toHaveBeenCalledTimes(1);
@@ -196,6 +211,7 @@ test("compact Skills uses one reader in the pinned summary and opens the actual 
 test("manual native filters survive App renders; an explicit Skills request deliberately remounts", async () => {
   const native = nativeApi();
   const { rerender, props } = await mount({ native });
+  selectRailTab("Connectors");
   fireEvent.click(screen.getByRole("button", { name: "Open Skills" }));
   await settled();
   const kinds = screen.getByRole("group", { name: "Asset kind" });
@@ -259,6 +275,7 @@ test.each(["native", "profile"] as const)(
   "missing %s client is unavailable without a zero claim or an enabled entry",
   async (missing) => {
     await mount(missing === "native" ? { native: null } : { profile: null });
+    selectRailTab("Connectors");
     if (missing === "native") {
       expect(screen.getByText("Skills catalog unavailable.")).toBeTruthy();
       expect(screen.queryByText("Skills returned: 0")).toBeNull();
@@ -275,6 +292,7 @@ test.each(["native", "profile"] as const)(
 
 test("Back restores the current Open Skills opener after the Native page unmounts", async () => {
   await mount();
+  selectRailTab("Connectors");
   const opener = screen.getByRole("button", { name: "Open Skills" });
   opener.focus();
   fireEvent.click(opener);
@@ -620,11 +638,12 @@ test("a native row names its agent and leads to its run; a proposal row opens Ap
     container.querySelector('.routing[data-routing-id="a1"]')?.classList.contains("routing-target"),
   ).toBe(false);
   expect(container.querySelector(".card-column")?.textContent).toContain("notes/draft.md");
-  // The context now shows in the right rail's own footer once the chat on screen reports it.
+  // The context now shows as the composer's ring once the chat on screen reports it.
   expect(screen.queryByText("This chat")).toBeNull();
+  expect(screen.queryByLabelText(/^Context window:/)).toBeNull();
   act(() => client.socket.receive(turnDone(4, 42)));
   expect(container.querySelector(".rail-context")).toBeNull();
-  expect(container.querySelector(".context-summary")?.textContent).toContain("42% used");
+  expect(screen.getByRole("img", { name: "Context window: 42% used" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /^Proposal 0/ }));
   await settled();
   const approvals = screen.getByRole("dialog", { name: "Approvals" });
@@ -743,23 +762,22 @@ test("closing Approvals reads the proposals again, and the rail follows the answ
   expect(needsCount()).toBe("1");
 });
 
-test("the footer holds the tiles, the uncommitted count and Skills, and nothing more", async () => {
-  const { container } = await mount({
+test("the Work tab holds the tiles and the uncommitted count, and Connectors holds Skills, nothing more", async () => {
+  await mount({
     shell: vaultShell(),
     decisions: proposalApi(),
     rest: vaultRest(),
   });
-  const summary = container.querySelector<HTMLElement>(".right-rail-summary");
-  if (!summary) throw new Error("missing rail footer");
-  expect([...summary.children].map((child) => child.className)).toEqual([
-    "tiles",
-    "rail-uncommitted",
-    "rail-section skills-summary",
-  ]);
-  expect(within(summary).getByText("2 uncommitted").getAttribute("title")).toBe(
+  const work = railPanel("work");
+  expect([...work.children].map((child) => child.className)).toEqual(["tiles", "rail-uncommitted"]);
+  expect(within(work).getByText("2 uncommitted").getAttribute("title")).toBe(
     "Vault changes not yet committed to git",
   );
-  expect(within(summary).getByText("Skills returned: 1")).toBeTruthy();
+  const connectors = railPanel("connectors");
+  expect([...connectors.children].map((child) => child.className)).toEqual([
+    "rail-section skills-summary",
+  ]);
+  expect(within(connectors).getByText("Skills returned: 1")).toBeTruthy();
   // This chat waits for a chat that reports its context.
   expect(screen.queryByText("This chat")).toBeNull();
 });
