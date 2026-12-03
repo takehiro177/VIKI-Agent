@@ -74,6 +74,7 @@ const SEARCH_REASONS: readonly string[] = [
   "project_unreadable",
 ];
 const SEARCH_ROLES: readonly string[] = ["title", "user", "assistant"];
+const BOT_ROLES: readonly string[] = ["main", "chat", "run"];
 
 function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -91,7 +92,9 @@ function isSessionRow(value: unknown): boolean {
     typeof row.modified === "string" &&
     typeof row.cli_version === "string" &&
     typeof row.other === "boolean" &&
-    (row.bot === undefined || typeof row.bot === "boolean")
+    (row.bot === undefined || typeof row.bot === "boolean") &&
+    (row.bot_id === undefined || row.bot_id === null || typeof row.bot_id === "string") &&
+    (row.bot_role === undefined || row.bot_role === null || BOT_ROLES.includes(row.bot_role))
   );
 }
 

@@ -62,7 +62,7 @@ Claude Code does not read their `.mcp.json`. In chat-only mode, chats start in V
 folder: choose **All my folders** in the setup commands, or set a vault in
 **Workspaces and Vault**. A running chat keeps the servers it started with, so start a new chat after you change
 `.mcp.json`. The switches in a chat's **MCP servers** dialog are saved by Claude Code in its own
-`~/.claude.json`; VIKI Agent writes nothing there. A Bot's own servers, named `viki_…`, are added in **Bots → Bot settings**, then **MCP servers**, where you can also switch off servers from your Claude Code for that Bot. They run for that Bot's chats in any vault.
+`~/.claude.json`; VIKI Agent writes nothing there. A Bot's own servers, named `viki_…`, are added in **Bot settings** on the Bots page, then **MCP servers**, where you can also switch off servers from your Claude Code for that Bot. They run for that Bot's chats in any vault.
 
 Use Magpie for cloud APIs and local model servers. To connect to an endpoint without Magpie,
 open **Advanced — Direct connections**. The setup steps for both are below.
@@ -84,7 +84,7 @@ or choose it under **Default model** on **Chat**. New chats use that default, in
 started by automation.
 Before starting a chat, its model menu also offers saved connections for that chat alone.
 Inbox suggestions and Agents › Profiles chats use Claude Code's native models. In
-**Bots → Bot settings**, a Bot can pin a saved connection for its chats, task threads and
+**Bot settings** on the Bots page (**Manage Bots** under **Add or manage Bots** in the left rail), a Bot can pin a saved connection for its chats, task threads and
 Bot-thread turns; its routine runs use the native default. The endpoint can receive the prompts, attachments, earlier
 replies, recalled Bot memory records, project instructions, skills, tool results and files a chat reads. Changing
 the default does not retarget saved chats or a Bot that pins a connection. When an existing terminal conversation has no saved VIKI model choice,
@@ -218,7 +218,7 @@ is selected for the next launch.
 For code folders, **Files the Code editor won't save** lists protected paths such as
 `.git/`, `.claude/`, `.codex/`, `.viki/`, `.env` and credential or key files. Trust
 controls which code folders chats can use, and which folder you can give a Bot in
-**Bots → Bot settings**. Claude Code still applies its own permissions to actions in a trusted
+**Bot settings** on the Bots page. Claude Code still applies its own permissions to actions in a trusted
 folder, Bot code copies included.
 
 ## Diagnostics and About

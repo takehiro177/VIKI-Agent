@@ -83,6 +83,14 @@
 .session-tab:not(:has(.session-tab-stem)) {
   min-width: min(150px, 100%);
 }
+/* A Bot's chat leads with the Bot's face and may carry a state mark, beside a chat tab's three
+   buttons: at the plain basis its title keeps four letters, at the floor one. Such a tab asks for
+   more and stops shrinking sooner; the strip scrolls instead. */
+.session-tab:has(.session-tab-lead .bot-face) {
+  flex-basis: 230px;
+  max-width: 260px;
+  min-width: min(190px, 100%);
+}
 /* A file tab's label: the stem and extension sit side by side so the extension never shrinks. */
 .session-tab-label:has(.session-tab-stem) {
   display: flex;

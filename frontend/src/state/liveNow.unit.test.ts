@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import type { OtherSession, PermissionRequestedData } from "../protocol";
 import {
+  chatState,
   cutLine,
   LINE_CHARS,
   type LiveNowLookups,
@@ -594,6 +595,52 @@ describe("since", () => {
       const sessions = liveNowOf(snapshot([v]), lookups({ unreadOf: () => true }), null);
       expect(only(sessions)).not.toHaveProperty("since");
     }
+  });
+});
+
+describe("chatState", () => {
+  const seen = (overrides: Partial<Parameters<typeof chatState>[1]> = {}) => ({
+    onScreen: null,
+    unreadOf: () => false,
+    lastShownOf: () => SHOWN_LATER,
+    ...overrides,
+  });
+  const never = seen({ lastShownOf: () => null });
+
+  it("says needs for an open card, ahead of every other state", () => {
+    const running = turn({ status: "running" });
+    expect(chatState(view(A, { cards: [permission("p1")], turns: [running] }), seen())).toBe(
+      "needs",
+    );
+  });
+
+  it("says working for a running turn and for background agents alone", () => {
+    expect(chatState(view(A, { turns: [turn({ status: "running" })] }), seen())).toBe("working");
+    expect(chatState(view(A, { turns: [turn()], background: 2 }), seen())).toBe("working");
+  });
+
+  it("says failed for a start or crash error and for an unseen error turn only", () => {
+    expect(chatState(view(A, { error: ERROR }), seen())).toBe("failed");
+    const errored = view(A, { turns: [turn({ status: "error" })] });
+    expect(chatState(errored, never)).toBe("failed");
+    expect(chatState(errored, seen())).toBeNull();
+  });
+
+  it("says done for an unseen success and null for a seen one", () => {
+    const finished = view(A, { turns: [turn()] });
+    expect(chatState(finished, never)).toBe("done");
+    expect(chatState(finished, seen({ unreadOf: () => true }))).toBe("done");
+    expect(chatState(finished, seen())).toBeNull();
+  });
+
+  it("says null for the chat on screen, however its last turn ended", () => {
+    const onScreen = seen({ onScreen: A, lastShownOf: () => null, unreadOf: () => true });
+    expect(chatState(view(A, { turns: [turn()] }), onScreen)).toBeNull();
+    expect(chatState(view(A, { turns: [turn({ status: "error" })] }), onScreen)).toBeNull();
+  });
+
+  it("never says ready, which only the pin gives", () => {
+    expect(chatState(view(A), seen())).toBeNull();
   });
 });
 

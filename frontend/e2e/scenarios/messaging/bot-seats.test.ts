@@ -67,7 +67,10 @@ test("opening the Chief seat makes one profile and one Bot, and a reopen reuses 
     const session = await privateJson(`/api/v2/profile-sessions/${selected}`);
     expect(session.started).toBe(false);
     expect((await privateJson("/api/v2/routines")).routines).toEqual([]);
-    await page.locator(".rail-team").getByRole("button", { name: "Chief", exact: true }).waitFor();
+    await page
+      .locator("section.rail-bots")
+      .getByRole("button", { name: "Open Chief", exact: true })
+      .waitFor();
 
     await navigateSidebar(page, "Bots");
     await roster.getByRole("button", { name: "Chief", exact: true }).click();

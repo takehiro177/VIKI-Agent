@@ -234,7 +234,8 @@ Named [Bots](bots.md) can send routine results to the same verified owner/bot di
 is a separate opt-in for each Bot:
 
 1. Complete the setup above and wait for **Messaging** to show **Connected**.
-2. Select the Bot in **Bots**. It must use the Messaging bridge's startup workspace.
+2. Select the Bot on the Bots page (**Manage Bots** under **Add or manage Bots** in the left
+   sidebar). It must use the Messaging bridge's startup workspace.
 3. Choose **Enable Mattermost delivery for this launch** before starting a routine.
 
 Delivery starts off at each launch. A run started while delivery was off is not sent when you enable

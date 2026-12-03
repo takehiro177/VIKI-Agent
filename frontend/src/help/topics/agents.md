@@ -3,7 +3,7 @@
 See your agent profiles, what they're running, the Skills and tools available, and how much context a chat has left.
 
 ## Bots and capabilities
-Open **Bots → Bot settings** to create or edit a Bot's profile. **Team** shows the Bots in your vault. **Usage** shows how many tokens your Bots used: choose **Last 7 days**, **Last 30 days** or **Last 90 days**, then **Trace** or **Open** a conversation.
+Open **Bot settings** on the Bots page (**Manage Bots** under **Add or manage Bots** in the left rail) to create or edit a Bot's profile. **Team** shows the Bots in your vault. **Usage** shows how many tokens your Bots used: choose **Last 7 days**, **Last 30 days** or **Last 90 days**, then **Trace** or **Open** a conversation.
 Open **Capabilities**, then choose **Subagents** or **Skills** to browse the native helpers available to your chats.
 The right panel shows running subagents for the loaded chat.
 Under **Subagents**, **Running work** lists chats open in VIKI, including idle ones. Use **Open**, **Stop** or **Close** on a chat; work shown as **Running elsewhere** is read-only.
@@ -16,7 +16,7 @@ To build a team, pick a seat under **Start from a seat** first: it fills in that
 Select **Create profile** for a new one, or **Save revision** once you've changed an existing one.
 Once a profile is running, watch it in the right panel: **Working** while it runs, **Ready for review** once it's done.
 
-In **Bots → Bot settings**, **Choose icon** opens the emblem gallery. Choose **Automatic** or an emblem, then select **Use icon**; this saves right away. **Bot color** offers eight colors and also saves right away. Both apply to every Bot on that profile. An uploaded picture stays in the profile draft until **Save revision**. **Reset** clears the custom emblem immediately and stages picture removal; save the revision to finish removing the picture.
+On the Bots page, in **Bot settings**, **Choose icon** opens the emblem gallery. Choose **Automatic** or an emblem, then select **Use icon**; this saves right away. **Bot color** offers eight colors and also saves right away. Both apply to every Bot on that profile. An uploaded picture stays in the profile draft until **Save revision**. **Reset** clears the custom emblem immediately and stages picture removal; save the revision to finish removing the picture.
 
 Under **Model and permissions**, **Model** lists Claude Code's available models. **App default** uses the app's native model choice, or Claude Code's default when the app default is a connection. In Bot settings, **Your connections** lists saved connections; a Bot that pins one uses it for its chats, task threads and Bot-thread turns, and the endpoint can receive what those chats send, including prompts, attachments, earlier replies, the Bot's instructions and rules, its recalled memory records, the instruction files Claude Code loads and files read. Routine runs use the native default, and a chat on that profile in Agents is refused. A Bot thread can chain up to 24 turns per message. A saved model that is no longer listed stays visible as unavailable. **Effort** offers **Low**, **Medium**, **High**, **Extra high** and **Maximum**. **Permission mode** offers **Use my default** or **Plan first**.
 
@@ -47,13 +47,13 @@ check Claude Code's effective memory settings.
 
 ## Bot chats and task threads
 Open a Bot's **Open conversation** for its main chat, or **New task thread** for a separate topic. A new thread uses the current profile without copying other chats; it recalls the same approved memory records. Opening either sends no message.
-The Bot's **Task threads** list includes other interactive chats with the same profile in the same vault, up to 50, newest by creation time. Routine runs are separate.
+The Bot's **Task threads** list includes other interactive chats with the same profile in the same vault, up to 50, newest by creation time. Routine runs and the turns of a shared Bot thread are separate.
 A new Bot chat or task thread opens with the Bot's icon in place of the VIKI AGENT mark. Its header shows the Bot's name, its seat's role, **Main Bot chat** or **Task thread** with the revision the chat was prepared with, and **Chats & routines**, which returns to that Bot.
-In a Bot chat the right panel shows **Needs you** first, then **Bot activity**: **Refresh activity**, **This Bot's routines** with **Run now**, and the latest run with **Open latest run chat**. The **Bots** strip rings the Bot whose chat is open, and its **All Bots** opens the roster.
+In a Bot chat the right panel shows **Needs you** first, then **Bot activity**: **Refresh activity**, **This Bot's routines** with **Run now**, and the latest run with **Open latest run chat**. The Bots themselves are in the left rail's **Bots** section.
 In a Bot's chat or task thread, a message that is one list of two or more items offers to send it as task threads: each item, after any text above the list, starts its own task thread at once, up to **Tasks at once per Bot** less the Bot's chats with a reply running and its routine runs. A longer list starts nothing and says how many places are free.
 
 ## Code folder for a Bot
-In **Bots → Bot settings**, **Code folder** gives a Bot one trusted code folder; the default is **None**. The Bot's main chat and each task thread then work in their own copy of it, made when you send the first message, and the Bots of a Bot thread share one copy. Routine runs get none.
+On the Bots page, in **Bot settings**, **Code folder** gives a Bot one trusted code folder; the default is **None**. The Bot's main chat and each task thread then work in their own copy of it, made when you send the first message, and the Bots of a Bot thread share one copy. Routine runs get none.
 The first send takes longer while the copy is made. VIKI keeps at most 32 worktrees. The chat's review says **Gets a copy of** the folder **when you send**, then **Works in a copy of** it with its branch.
 VIKI gives Claude Code only that copy, and Claude Code's permissions decide the rest. A copy shares its repository's branches, tags and config with the folder and its other worktrees, and Claude Code loads the copy's `.claude` skills, commands, agents and plugin settings. Telling a Bot not to push is a request, not something VIKI enforces.
 
@@ -65,7 +65,7 @@ From a reply, **Make this a skill** drafts a chat request, and **Propose this sk
 A vault `SKILL.md` note is just a note — it installs nothing on its own.
 
 ## MCP servers for a Bot
-In **Bots → Bot settings**, then **MCP servers**, switch the servers from your Claude Code on or off for that Bot, and add servers that only that Bot uses. A change counts from the Bot's next tool call. **Agents › Profiles** shows a profile's servers read-only.
+In **Bot settings** on the Bots page, then **MCP servers**, switch the servers from your Claude Code on or off for that Bot, and add servers that only that Bot uses. A change counts from the Bot's next tool call. **Agents › Profiles** shows a profile's servers read-only.
 
 ## Capabilities
 Open **Capabilities** in the left rail to explore **Skills**, **Subagents**, **Tools** and **Plugins** for your next session.

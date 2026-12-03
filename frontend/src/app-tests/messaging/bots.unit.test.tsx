@@ -359,8 +359,15 @@ async function click(name: string) {
   });
 }
 async function openBots() {
+  const trigger = screen.getByRole("button", { name: "Add or manage Bots" });
+  trigger.focus();
+  // A synchronous lookup: several callers run under vi fake timers, where a polling find hangs.
   await act(async () => {
-    fireEvent.click(sidebar().getByRole("button", { name: "Bots" }));
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  });
+  const entry = screen.getByRole("menuitem", { name: "Manage Bots" });
+  await act(async () => {
+    fireEvent.click(entry);
   });
 }
 
@@ -463,7 +470,9 @@ test("Bot main chats and earlier task chats stay out of general sidebar history 
   expect(sidebar().queryByRole("button", { name: /^Bot task history/ })).toBeNull();
   await act(async () =>
     fireEvent.click(
-      within(screen.getByRole("region", { name: "Bots" })).getByRole("button", { name: "Planner" }),
+      within(screen.getByRole("region", { name: "Bots and their chats" })).getByRole("button", {
+        name: "Open Planner",
+      }),
     ),
   );
   await settled();
@@ -2186,7 +2195,7 @@ test("a decided blocked card saves the owner's answer and wakes its seat Bot's c
   expect(app.socket.sent.some((message) => message.type === "turn.send")).toBe(false);
   // D-3: leaving Kanban unmounts useCardAnswer, which wakes the seat Bot at once rather than
   // waiting out the rest of the 10 s undo window.
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Bots" })));
+  await openBots();
   await settled();
   const sent = app.socket.sent.filter((message) => message.type === "turn.send");
   expect(sent).toEqual([
@@ -2212,7 +2221,7 @@ test("the wake text is the fixed catalog sentence, never the card's ref, even a 
     expect.any(String),
     DECIDE_READ_SHA,
   );
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Bots" })));
+  await openBots();
   await settled();
   const sent = app.socket.sent.filter((message) => message.type === "turn.send");
   expect(sent).toEqual([
@@ -3071,7 +3080,8 @@ test("a store that is not ready cannot open or read Bots", async () => {
     }),
   });
   await settled();
-  expect(sidebar().queryByRole("button", { name: "Bots" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Bots" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add or manage Bots" })).toBeNull();
   expect(bots.list).not.toHaveBeenCalled();
 });
 
@@ -3094,31 +3104,39 @@ const railDestinations = () =>
     button.getAttribute("aria-label"),
   );
 
-test("Kanban, Bots and Bot threads hold their rail slots while the capabilities load, so nothing moves", async () => {
+test("Kanban and Bot threads hold their rail slots while the capabilities load, so nothing moves", async () => {
   const { shell, release } = pendingCapabilitiesShell();
   setup({ shell, decisionApi: createFakeDecisionLoopApi() });
   await settled();
   const before = railDestinations();
-  expect(before).toEqual(["Chat", "Kanban", "Decision", "Capabilities", "Bots", "Bot threads"]);
-  const held = sidebar().getByRole("button", { name: "Bots" }) as HTMLButtonElement;
-  expect(held.disabled).toBe(true);
+  expect(before).toEqual(["Chat", "Kanban", "Decision", "Capabilities", "Bot threads"]);
+  expect(sidebar().queryByRole("button", { name: "Agents" })).toBeNull();
+  const held = ["Kanban", "Bot threads"].map(
+    (name) => sidebar().getByRole("button", { name }) as HTMLButtonElement,
+  );
+  expect(held.map((button) => button.disabled)).toEqual([true, true]);
   await act(async () => release());
   await settled();
   expect(shell.calls.some((call) => call.method === "capabilities")).toBe(true);
   expect(railDestinations()).toEqual(before);
-  expect(sidebar().getByRole("button", { name: "Bots" })).toBe(held);
-  expect(held.disabled).toBe(false);
+  expect(sidebar().getByRole("button", { name: "Kanban" })).toBe(held[0]);
+  expect(sidebar().getByRole("button", { name: "Bot threads" })).toBe(held[1]);
+  expect(held.map((button) => button.disabled)).toEqual([false, false]);
 });
 
-test("the Bots button is disabled before the capabilities arrive, so activating it neither opens nor reads Bots", async () => {
+test("the Bot threads button is disabled before the capabilities arrive, so activating it neither opens nor reads Bots", async () => {
   const { shell } = pendingCapabilitiesShell();
   const { bots } = setup({ shell });
   await settled();
-  const held = sidebar().getByRole("button", { name: "Bots" }) as HTMLButtonElement;
+  const held = sidebar().getByRole("button", { name: "Bot threads" }) as HTMLButtonElement;
   expect(held.disabled).toBe(true);
-  await openBots();
+  await act(async () => {
+    fireEvent.click(held);
+  });
   await settled();
   expect(screen.queryByRole("heading", { name: "Bots" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Bot threads" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add or manage Bots" })).toBeNull();
   expect(bots.list).not.toHaveBeenCalled();
 });
 
@@ -3153,7 +3171,7 @@ test("leaf-approved Bot selection prompts once for a dirty routine and does not 
 const CHIEF_PROFILE = "6a0d02f9-f8dc-4034-941d-03cedde6c839";
 const CHIEF_BOT = "00000000-0000-4000-8000-000000000006";
 const CHIEF_SESSION = "00000000-0000-4000-8000-000000000007";
-const strip = () => within(screen.getByRole("region", { name: "Bots" }));
+const railBots = () => within(screen.getByRole("region", { name: "Bots and their chats" }));
 function routineItem(routine_id: string, name: string): RoutineItem {
   return {
     routine_id,
@@ -3213,11 +3231,11 @@ function kanbanCatalog(
 const noTurn = (sent: readonly Record<string, unknown>[]) =>
   sent.some((message) => message.type === "turn.send" || message.type === "session.new");
 
-test("the team strip opens a Bot's prepared chat without starting a turn", async () => {
+test("a Bot row in the rail opens the Bot's prepared chat without starting a turn", async () => {
   const { bots, socket } = setup();
   await settled();
   await act(async () => {
-    fireEvent.click(strip().getByRole("button", { name: "Planner" }));
+    fireEvent.click(railBots().getByRole("button", { name: "Open Planner" }));
   });
   await settled();
   expect(bots.chat).toHaveBeenCalledTimes(1);
@@ -3232,56 +3250,6 @@ test("the team strip opens a Bot's prepared chat without starting a turn", async
     ),
   ).toBe(true);
   expect(noTurn(socket.sent)).toBe(false);
-});
-
-test("a strip seat opens Bots at that seat's desk without creating or storing anything", async () => {
-  const { bots, profiles } = setup({ nativeAssetsApi: kanbanCatalog() });
-  await settled();
-  await act(async () => {
-    fireEvent.click(strip().getByRole("button", { name: "Chief" }));
-  });
-  await settled();
-  expect(screen.getByRole("heading", { level: 1, name: "Bots" })).toBeTruthy();
-  expect(window.document.activeElement).toBe(
-    screen.getByRole("heading", { level: 2, name: "Chief" }),
-  );
-  expect(bots.create).not.toHaveBeenCalled();
-  expect(profiles.create).not.toHaveBeenCalled();
-  expect(sessionStorage.getItem("viki.bot")).toBeNull();
-});
-
-test("a strip seat is not remembered after leaving Bots", async () => {
-  const { container } = setup({ nativeAssetsApi: kanbanCatalog() });
-  await settled();
-  await act(async () => {
-    fireEvent.click(strip().getByRole("button", { name: "Chief" }));
-  });
-  await settled();
-  expect(screen.getByRole("heading", { level: 2, name: "Chief" })).toBeTruthy();
-  await act(async () => {
-    fireEvent.click(sidebar().getByRole("button", { name: "Chat" }));
-  });
-  await openBots();
-  await settled();
-  expect(screen.queryByRole("heading", { level: 2, name: "Chief" })).toBeNull();
-  expect(container.querySelectorAll(".bots-row-selected")).toHaveLength(0);
-  for (const seat of screen.getAllByRole("button", { name: "Chief" })) {
-    expect(seat.getAttribute("aria-current")).toBeNull();
-  }
-});
-
-test("a strip seat opens its desk even with a remembered Bot", async () => {
-  sessionStorage.setItem("viki.bot", BOT);
-  setup({ nativeAssetsApi: kanbanCatalog() });
-  await settled();
-  await act(async () => {
-    fireEvent.click(strip().getByRole("button", { name: "Chief" }));
-  });
-  await settled();
-  expect(window.document.activeElement).toBe(
-    screen.getByRole("heading", { level: 2, name: "Chief" }),
-  );
-  expect(sessionStorage.getItem("viki.bot")).toBeNull();
 });
 
 const emptyKanbanVault = () =>
@@ -3443,7 +3411,7 @@ test("leaving Kanban while a protected vault's message preview is open sends not
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "A · Ship now" })));
   await settled();
   expect(window.document.querySelector(".kanban-needs-preview pre")).toBeTruthy();
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Bots" })));
+  await openBots();
   await settled();
   expect(app.socket.sent.some((message) => message.type === "turn.send")).toBe(false);
   expect(app.bots.chat).not.toHaveBeenCalled();
@@ -3509,7 +3477,7 @@ test("Send on a protected vault's preview while the seat Bot's chat is mid-reply
 });
 
 test.each(["none", "ready", "missing", "partial", "failed", "loading"] as const)(
-  "the default team is available at startup and opens Chief without a turn with %s kanban catalog",
+  "the default team's Chief opens from the Bots page without a turn with %s kanban catalog",
   async (readiness) => {
     const chief: BotRow = {
       ...bot,
@@ -3518,11 +3486,16 @@ test.each(["none", "ready", "missing", "partial", "failed", "loading"] as const)
       chat_session_id: CHIEF_SESSION,
       profile: { revision: 1, archived: false, identity: { ...document.identity, name: "Chief" } },
     };
+    const scheduler = { state: "running" as const, attended: true, paused: false };
     const { bots, profiles, socket } = setup(
       readiness === "none" ? {} : { nativeAssetsApi: kanbanCatalog(readiness) },
     );
+    bots.list.mockResolvedValue({ bots: [], scheduler });
     profiles.create = vi.fn().mockResolvedValue(undefined);
-    bots.create.mockResolvedValue({ bot: chief, replayed: false });
+    bots.create.mockImplementation(async () => {
+      bots.list.mockResolvedValue({ bots: [chief], scheduler });
+      return { bot: chief, replayed: false };
+    });
     bots.chat.mockImplementation((row: BotRow) =>
       Promise.resolve({
         bot_id: row.bot_id,
@@ -3534,13 +3507,15 @@ test.each(["none", "ready", "missing", "partial", "failed", "loading"] as const)
       }),
     );
     await settled();
-    for (const name of ["Chief", "Ops", "Research", "Writer", "Engineer", "Desk"])
-      expect(strip().getByRole("button", { name })).toBeTruthy();
+    // At startup the rail's Bots section is on screen with no Bot row, and nothing was created.
+    expect(railBots().queryAllByRole("button", { name: /^Open / })).toHaveLength(0);
+    expect(railBots().getByText("No Bots yet.")).toBeTruthy();
+    expect(railBots().getByRole("button", { name: "Add your team" })).toBeTruthy();
     expect(profiles.create).not.toHaveBeenCalled();
     expect(bots.create).not.toHaveBeenCalled();
-    await act(async () => {
-      fireEvent.click(strip().getByRole("button", { name: "Chief" }));
-    });
+    await openBots();
+    await settled();
+    await click("Chief");
     await settled();
     await click("Open conversation");
     await settled();
@@ -3556,6 +3531,9 @@ test.each(["none", "ready", "missing", "partial", "failed", "loading"] as const)
       ),
     ).toBe(true);
     expect(noTurn(socket.sent)).toBe(false);
+    // The rail lists the new Bot with no window focus event.
+    expect(railBots().getByRole("button", { name: "Open Chief" })).toBeTruthy();
+    expect(railBots().queryByText("No Bots yet.")).toBeNull();
   },
 );
 
@@ -3572,25 +3550,20 @@ test("a Bot, then a seat, then Back leaves only the Bot current", async () => {
   expect(screen.getByRole("button", { name: "Chief" }).getAttribute("aria-current")).toBeNull();
 });
 
-test("the rail puts Kanban right after Chat and ends with Bots and Bot threads", async () => {
+test("the rail puts Kanban right after Chat and ends with Bot threads, with no Bots or Agents icon", async () => {
   const destinations = () =>
     [...window.document.querySelectorAll(".rail-icons .rail-nav-button")].map((button) =>
       button.getAttribute("aria-label"),
     );
   const first = setup({ decisionApi: createFakeDecisionLoopApi() });
   await settled();
-  expect(destinations()).toEqual([
-    "Chat",
-    "Kanban",
-    "Decision",
-    "Capabilities",
-    "Bots",
-    "Bot threads",
-  ]);
+  expect(destinations()).toEqual(["Chat", "Kanban", "Decision", "Capabilities", "Bot threads"]);
+  expect(sidebar().queryByRole("button", { name: "Agents" })).toBeNull();
   first.unmount();
   setup();
   await settled();
-  expect(destinations()).toEqual(["Chat", "Kanban", "Capabilities", "Bots", "Bot threads"]);
+  expect(destinations()).toEqual(["Chat", "Kanban", "Capabilities", "Bot threads"]);
+  expect(sidebar().queryByRole("button", { name: "Agents" })).toBeNull();
 });
 
 test("Edit profile selects the Bot profile inside Bot settings", async () => {
@@ -3679,24 +3652,9 @@ test("Use as Bot opens the created Bot on Team and includes it in a larger sideb
   );
   expect(screen.getByRole("button", { name: "Team" }).getAttribute("aria-current")).toBe("page");
   expect(screen.getByRole("region", { name: "Selected Bot" }).textContent).toContain("Planner");
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Chat" })));
   await settled();
   for (const name of ["Engineer 1", "Engineer 2", "Engineer 3", "Planner"])
-    expect(strip().getByRole("button", { name })).toBeTruthy();
-});
-
-test("a rail seat opens Team after Bot settings was the last Bots section", async () => {
-  const { profiles } = setup();
-  profiles.get = vi.fn(() => new Promise<never>(() => {}));
-  await settled();
-  await openBots();
-  await click("Planner");
-  await click("Edit profile");
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Chat" })));
-  await act(async () => fireEvent.click(strip().getByRole("button", { name: "Chief" })));
-  await settled();
-  expect(screen.getByRole("button", { name: "Team" }).getAttribute("aria-current")).toBe("page");
-  expect(screen.getByRole("button", { name: "Chief" }).getAttribute("aria-current")).toBe("true");
+    expect(railBots().getByRole("button", { name: `Open ${name}` })).toBeTruthy();
 });
 
 test("returning to Team keeps the Bot settings unsaved-work guard", async () => {
@@ -3749,7 +3707,12 @@ test("Usage opens the Bot usage dashboard and its Open button sends session.open
   ).toBe("page");
   expect(screen.getByRole("heading", { level: 1, name: "Bot usage" })).toBeTruthy();
   expect(botUsageApi.summary).toHaveBeenCalledWith(30, expect.any(AbortSignal));
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: /^Open\b/ })));
+  // The rail's Bot rows are also named "Open …", so only the dashboard's own button counts.
+  const dashboardOpen = screen
+    .getAllByRole("button", { name: /^Open\b/ })
+    .filter((button) => !button.closest(".rail-bots"));
+  expect(dashboardOpen).toHaveLength(1);
+  await act(async () => fireEvent.click(dashboardOpen[0] as HTMLElement));
   await settled();
   expect(sessionStorage.getItem("viki.selected")).toBe(SESSION);
   expect(
@@ -3817,9 +3780,27 @@ test("a fresh task thread opens with its Bot identity and leaves the main chat a
   expect(sessionStorage.getItem("viki.selected")).toBe(threadId);
   expect(screen.getByRole("region", { name: "Bot activity" })).toBeTruthy();
   expect(screen.queryByText("This Bot now uses a different conversation.")).toBeNull();
-  expect(strip().getByRole("button", { name: "Planner" }).getAttribute("aria-current")).toBe(
-    "true",
+  // The rail lists a held task thread once it has a turn, so give this one its first message.
+  await act(async () =>
+    socket.receive({
+      v: 2,
+      type: "user.message",
+      session_id: threadId,
+      generation: GENERATION,
+      request_id: "",
+      seq: 1,
+      data: { text: "Plan it", command: "", at: STAMP },
+    }),
   );
+  await settled();
+  expect(
+    railBots().getByRole("button", { name: "Planner chats" }).getAttribute("aria-expanded"),
+  ).toBe("true");
+  const current = railBots()
+    .getAllByRole("button")
+    .filter((button) => button.getAttribute("aria-current") === "true");
+  expect(current).toHaveLength(1);
+  expect(current[0]?.classList.contains("rail-bot-chat")).toBe(true);
   const botChat = screen.getByRole("navigation", { name: "Bot chat" });
   expect(botChat.textContent).toContain("Task thread");
   expect(botChat.textContent).not.toContain("Shared team task");
@@ -3935,11 +3916,11 @@ test("fresh Bot chat opening puts its face in the empty brand without chips", as
   expect(container.querySelector(".empty")?.querySelector(".chip")).toBeNull();
 });
 
-test("All Bots on the strip clears the remembered Bot selection", async () => {
+test("Manage Bots in the rail clears the remembered Bot selection", async () => {
   sessionStorage.setItem("viki.bot", BOT);
   const { container } = setup();
   await settled();
-  await act(async () => fireEvent.click(strip().getByRole("button", { name: /^All Bots/ })));
+  await openBots();
   await settled();
   expect(screen.getByRole("heading", { name: "Bots" })).toBeTruthy();
   expect(sessionStorage.getItem("viki.bot")).toBeNull();
@@ -3965,7 +3946,7 @@ test("Bot chat bar shows a seat role only for a seat Bot and has no All Bots but
     preview: { ...prepared, session_id: CHIEF_SESSION, profile_id: CHIEF_PROFILE },
   });
   await settled();
-  await act(async () => fireEvent.click(strip().getByRole("button", { name: "Chief" })));
+  await act(async () => fireEvent.click(railBots().getByRole("button", { name: "Open Chief" })));
   await settled();
   expect(chiefApp.container.querySelector(".bots-role")?.textContent).toBe("Front door");
   expect(
@@ -4951,10 +4932,10 @@ test("asking a protected vault's Bot to change memory appends its absolute folde
 const TASK_LIST = "- one\n- two\n- three";
 const messageBox = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 
-/** Opens the Bot's main chat from the team strip, one click. */
+/** Opens the Bot's main chat from its row in the left rail, one click. */
 async function openStripBotChat() {
   await settled();
-  await act(async () => fireEvent.click(strip().getByRole("button", { name: "Planner" })));
+  await act(async () => fireEvent.click(railBots().getByRole("button", { name: "Open Planner" })));
   await settled();
 }
 

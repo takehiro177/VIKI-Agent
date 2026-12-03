@@ -27,7 +27,7 @@ export function botErrorText(error: unknown): string {
     case "transcript_missing":
       return "The saved conversation source is unavailable. Start a new conversation to continue.";
     case "profile_archived":
-      return "This Bot's profile is archived. Restore it in Bots → Bot settings to continue.";
+      return "This Bot's profile is archived. Restore it in Bot settings on the Bots page to continue.";
     case "profile_missing":
       return "This Bot's profile is unavailable. Refresh Bots or choose another profile.";
     case "delivery_unavailable":

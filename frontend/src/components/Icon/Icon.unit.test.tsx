@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { ICONS, Icon, type IconName } from "./Icon";
 
 test.each(Object.keys(ICONS) as IconName[])("%s renders one aria-hidden svg.ico", (name) => {
-  for (const size of [14, 20] as const) {
+  for (const size of [12, 14, 20] as const) {
     const { container, unmount } = render(<Icon name={name} size={size} />);
     const svgs = container.querySelectorAll('svg.ico[aria-hidden="true"]');
     expect(svgs).toHaveLength(1);

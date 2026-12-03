@@ -88,6 +88,7 @@ import { createAvatarUrls } from "./components/Avatar/avatarUrls";
 import { type Identity, IdentityContext } from "./components/Avatar/identity";
 import { BotChatActivity, botErrorText } from "./components/Bots/BotChatActivity";
 import { BotChatBar } from "./components/Bots/BotChatBar";
+import { BotFace } from "./components/Bots/BotFace";
 import type { BotRoutinesProps } from "./components/Bots/BotRoutines";
 import { BotsView } from "./components/Bots/BotsView";
 import { BotTaskSplit } from "./components/Bots/BotTaskSplit";
@@ -187,11 +188,13 @@ import {
 import type { WakeResult } from "./components/Kanban/useCardAnswer";
 import { AgentsSection } from "./components/LeftRail/AgentsSection";
 import { ArchiveBar } from "./components/LeftRail/ArchiveBar";
+import { BotsSection } from "./components/LeftRail/BotsSection";
 import { LeftRail, type RailDestination } from "./components/LeftRail/LeftRail";
 import { LiveNow } from "./components/LeftRail/LiveNow";
 import { elsewhereMap } from "./components/LeftRail/rowState";
 import { SessionList } from "./components/LeftRail/SessionList";
 import { StateMark } from "./components/LeftRail/StateMark";
+import { useRailBots } from "./components/LeftRail/useRailBots";
 import { MessagingView } from "./components/Messaging/MessagingView";
 import { FolderPickerProvider } from "./components/Onboarding/FolderPicker";
 import { OnboardingView } from "./components/Onboarding/OnboardingView";
@@ -223,7 +226,6 @@ import { useRunStops } from "./components/RightRail/RunStop";
 import { useRunRequests } from "./components/RightRail/runRequests";
 import { SkillActivity } from "./components/RightRail/SkillActivity";
 import { SkillsSummary } from "./components/RightRail/SkillsSummary";
-import { TeamStrip } from "./components/RightRail/TeamStrip";
 import { VaultTiles } from "./components/RightRail/VaultTiles";
 import { RoutinesRail } from "./components/Routines/RoutinesRail";
 import { RoutinesView } from "./components/Routines/RoutinesView";
@@ -312,6 +314,14 @@ import type { SessionHandoff } from "./sessionHandoff";
 import { type AnswerOutcome, createApprovalStore } from "./state/approvals";
 import { startTaskThreads } from "./state/botTasks";
 import { createBotThreadStore, displayThreadTurn } from "./state/botThreads";
+import {
+  BOTS_FOLD,
+  botFoldKey,
+  botTree,
+  CHATS_FOLD,
+  foldOpen,
+  olderFoldKey,
+} from "./state/botTree";
 import { listingNote } from "./state/catalog";
 import { getBuffer, useCodeBuffers } from "./state/codeBuffers";
 import { applyHistoryAnchorPage } from "./state/conversationSearch";
@@ -332,6 +342,7 @@ import type { ExcerptApi, VaultExcerptPart } from "./state/excerptApi";
 import { observeGit } from "./state/git";
 import { liveSessionIds, maxLiveFrom } from "./state/live";
 import {
+  chatState,
   type LiveNowLookups,
   type LiveNowRow,
   liveNowAttention,
@@ -2013,7 +2024,7 @@ export function App({
   );
   const selectedBotRef = useRef(selectedBot);
   const [botsSection, setBotsSection] = useState<"team" | "profiles" | "usage">("team");
-  // Refresh Bots and opening Kanban check the Kanban skill again; a strip seat and Edit profile
+  // Refresh Bots and opening Kanban check the Kanban skill again; a team seat and Edit profile
   // hand one selection to the view they open, never stored.
   const [teamCheck, setTeamCheck] = useState(0);
   const [seatRequest, setSeatRequest] = useState<SeatId | null>(null);
@@ -2266,8 +2277,8 @@ export function App({
   const botsAvailable =
     Boolean(botsApi && profileApi && profileLaunchApi) &&
     commandFor("bots.open", shellSnapshot).enabled;
-  // Bots keeps its rail slot, held disabled, until the capabilities arrive, so the destinations
-  // below it do not move and an early click cannot be silently refused.
+  // Kanban and Bot threads keep their rail slots, held disabled, until the capabilities arrive, so
+  // the destinations after them do not move and an early click cannot be silently refused.
   const botsInRail =
     botsAvailable ||
     (Boolean(shell && botsApi && profileApi && profileLaunchApi) &&
@@ -3402,8 +3413,42 @@ export function App({
    * list). Only called once the render has read the terminals. */
   const tabRow = (id: string) => {
     const row = { session_id: id, revision: 0, pinned: false, archived: false };
-    if (!isTerminalTab(id))
-      return { ...row, title: sessionLabel(id, restSnapshot.sessions, metadata.sessions) };
+    if (!isTerminalTab(id)) {
+      const title = sessionLabel(id, restSnapshot.sessions, metadata.sessions);
+      const held = appSnapshot.sessions[id];
+      const state = held && !held.closed ? chatState(held, lookups) : null;
+      // The Bot this chat belongs to, first fit: its row's owner (a main or chat role: a run draws
+      // no face), a held chat no row names yet, the Bot whose main chat it is. Name and seat come
+      // from the rail's tree, so a Bot of another vault or a removed one draws nothing.
+      const listed = restSnapshot.sessions.find((candidate) => candidate.session_id === id);
+      const owner =
+        listed?.bot_id && (listed.bot_role === "main" || listed.bot_role === "chat")
+          ? listed.bot_id
+          : null;
+      const node =
+        [owner, pendingBotChats.get(id)]
+          .map((botId) => tree.bots.find((candidate) => candidate.bot.bot_id === botId))
+          .find(Boolean) ?? tree.bots.find((candidate) => candidate.bot.chat_session_id === id);
+      return {
+        ...row,
+        title,
+        ...(node
+          ? {
+              lead: (
+                <BotFace
+                  profileId={node.bot.profile_id}
+                  identity={node.bot.profile?.identity ?? null}
+                  name={node.name}
+                  size={18}
+                  frontDoor={node.seat === "chief"}
+                  decorative
+                />
+              ),
+            }
+          : {}),
+        ...(state ? { mark: <StateMark state={state} size={14} /> } : {}),
+      };
+    }
     const terminal = terminalRowOf(id);
     const mark = terminal
       ? terminalTabMark(terminal, terminalNotices.unread.has(terminal.terminal_id))
@@ -4155,6 +4200,177 @@ export function App({
     onScreen: chatOnScreen,
     requests,
   };
+  // The left rail's Bots section. Folds live in this window's memory only; a Bot's default
+  // depends on the selected chat, so a toggle flips what the tree draws, not a fixed default.
+  const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const [createRequest, setCreateRequest] = useState(0);
+  const createSeq = useRef(0);
+  const [botsChanged, setBotsChanged] = useState(0);
+  // Leaving the Bots view or Bot threads reads the rail's list once more: a Bot made by a shared
+  // thread's seat fill, or renamed in Bot settings, was never in a list the Bots page showed.
+  const viewBefore = useRef(nav.view);
+  useEffect(() => {
+    const was = viewBefore.current;
+    viewBefore.current = nav.view;
+    if ((was === "bots" || was === "bot_threads") && nav.view !== was)
+      setBotsChanged((count) => count + 1);
+  }, [nav.view]);
+  const railBotsOn = Boolean(botsApi && botsAvailable);
+  // The refresh key: the Bot-owned rows as one stable string (the list is read again when one
+  // appears or changes owner, whatever order the rows come in), and the count of times the Bots
+  // page showed a list that differs from the rail's own, or changed a Bot without giving one (a Bot
+  // made or changed there, or elsewhere before the page opened, has no session row to move the
+  // first part), plus each leave of the Bots view or Bot threads (above).
+  const ownerKey = restSnapshot.sessions
+    .filter((row) => row.bot_id)
+    .map((row) => `${row.session_id}:${row.bot_id}`)
+    .sort()
+    .join(",");
+  // No read before the vault is known (the capabilities and the workspace listing arrive in
+  // separate renders, so an earlier read would only be read again) and none in a workspace that
+  // is not a vault, where the tree lists nothing and the section says so. The hook keeps its list
+  // for the same client, so coming back to a vault shows the rows at once.
+  const railBots = useRailBots(
+    botsApi && botsAvailable && typeof teamVaultId === "string" ? botsApi : null,
+    teamVaultId,
+    `${ownerKey}|${botsChanged}`,
+  );
+  // Held, sent-to Bot chats that no session row names yet, so a chat started a moment ago shows
+  // under its Bot before the next rows poll. Left out: routine runs and Bot-thread members.
+  const pendingBotChats = new Map<string, string>();
+  if (railBotsOn) {
+    const rowIds = new Set(restSnapshot.sessions.map((row) => row.session_id));
+    for (const [id, held] of Object.entries(appSnapshot.sessions)) {
+      if (held.closed || held.turns.length === 0 || rowIds.has(id)) continue;
+      if (routineOfSession.has(id) || threadBotName.has(id)) continue;
+      const profileId = botSessions.get(id);
+      const botId =
+        botHere?.sessionId === id
+          ? botHere.botId
+          : railBots.bots?.find(
+              (row) => row.profile_id === profileId && row.workspace_id === teamVaultId,
+            )?.bot_id;
+      if (botId) pendingBotChats.set(id, botId);
+    }
+  }
+  const pendingKey = [...pendingBotChats].join(",");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `lookups`, `teamLive` and `pendingBotChats` are rebuilt every render; the data they read, and the minute, are the keys
+  const tree = useMemo(
+    () =>
+      botTree({
+        bots: railBots.bots,
+        activeWorkspaceId: teamVaultId ?? null,
+        rows: restSnapshot.sessions,
+        pending: pendingBotChats,
+        selectedId,
+        folds,
+        nowMs: now,
+        listingComplete: listingReady,
+        archived: archivedIds,
+        live: teamLive,
+        stateOf: (id) => {
+          const held = appSnapshot.sessions[id];
+          return held && !held.closed ? chatState(held, lookups) : null;
+        },
+        titleOf: lookups.titleOf,
+      }),
+    [
+      railBots.bots,
+      teamVaultId,
+      restSnapshot,
+      pendingKey,
+      selectedId,
+      folds,
+      Math.floor(now / 60_000),
+      listingReady,
+      archivedIds,
+      appSnapshot,
+      metadata.sessions,
+      chatOnScreen,
+      online,
+      routinesSnapshot,
+      rails,
+    ],
+  );
+  function toggleFold(key: string): void {
+    const bot = tree.bots.find(
+      (node) => botFoldKey(node.bot.bot_id) === key || olderFoldKey(node.bot.bot_id) === key,
+    );
+    const open =
+      key === BOTS_FOLD
+        ? tree.open
+        : key === CHATS_FOLD
+          ? foldOpen(folds, CHATS_FOLD, true)
+          : bot && botFoldKey(bot.bot.bot_id) === key
+            ? bot.open
+            : (bot?.olderOpen ?? false);
+    setFolds((previous) => new Map(previous).set(key, !open));
+  }
+  // One main-chat request in flight per (client, vault); the effect's cleanup aborts it when
+  // either changes and on unmount.
+  const mainChatRequest = useRef<AbortController | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new client or vault drops the request
+  useEffect(
+    () => () => {
+      mainChatRequest.current?.abort();
+      mainChatRequest.current = null;
+    },
+    [botsApi, teamVaultId],
+  );
+  const selectedAtClick = useRef(selectedId);
+  const railOpen = useRef({ navigate, openSession, showBot });
+  useEffect(() => {
+    selectedAtClick.current = selectedId;
+    railOpen.current = { navigate, openSession, showBot };
+  });
+  function openBotMainChat(bot: BotRow, modalOrigin?: HTMLElement): void {
+    const api = botsApi;
+    if (!api) return;
+    if (tree.bots.find((node) => node.bot.bot_id === bot.bot_id)?.status.state === "unavailable") {
+      showBot(bot.bot_id, modalOrigin);
+      return;
+    }
+    if (appSnapshot.sessions[bot.chat_session_id]) {
+      if (navigate({ view: "chat" }, undefined, modalOrigin))
+        openSession(bot.chat_session_id, true);
+      return;
+    }
+    if (mainChatRequest.current) return;
+    const controller = new AbortController();
+    mainChatRequest.current = controller;
+    const clickedFrom = selectedId;
+    api
+      .chat(bot, controller.signal)
+      .then(
+        (result) => result.preview,
+        () => null,
+      )
+      .then((preview) => {
+        if (controller.signal.aborted || selectedAtClick.current !== clickedFrom) return;
+        const open = railOpen.current;
+        // The drawer the click came from may have closed while the chat was prepared, and a modal
+        // that is gone is no origin: the Vault refuses one.
+        const origin =
+          modalOrigin?.isConnected && modalOrigin.getAttribute("aria-modal") === "true"
+            ? modalOrigin
+            : undefined;
+        if (
+          preview &&
+          "session_id" in preview &&
+          preview.workspace_id === shellStore.getSnapshot().workspaces?.active_id &&
+          preview.session_id === bot.chat_session_id &&
+          preview.profile_id === bot.profile_id
+        ) {
+          handleProfileSession(preview.session_id, preview.identity ?? null);
+          markBotSession(preview.session_id, bot.profile_id);
+          if (open.navigate({ view: "chat" }, undefined, origin))
+            open.openSession(preview.session_id, true);
+        } else open.showBot(bot.bot_id, origin);
+      })
+      .finally(() => {
+        if (mainChatRequest.current === controller) mainChatRequest.current = null;
+      });
+  }
   // Live now's pin: the chat on screen keeps the place it had in the render before it came on
   // screen (a Live now row, or the list) until another chat comes on screen or none does. Both
   // refs are written during render, as `lastListingReady` is, so a repeated render reads the same
@@ -5346,7 +5562,9 @@ export function App({
   }
   openLimitSettingRef.current = openLimitSetting;
 
-  function showBot(botId: string | null): boolean {
+  /** `modalOrigin`: the modal the request came from (the rail as a drawer), which `navigate`
+   * hands to a view that refuses to be left under an open modal. */
+  function showBot(botId: string | null, modalOrigin?: HTMLElement): boolean {
     // A profile editor can be replaced without changing the view or selected Bot.
     if (
       currentNavigation.current.view === "bots" &&
@@ -5355,7 +5573,7 @@ export function App({
       !confirmLeaveUnsaved()
     )
       return false;
-    if (!navigate({ view: "bots" }, undefined, undefined, botId)) return false;
+    if (!navigate({ view: "bots" }, undefined, modalOrigin, botId)) return false;
     setBotsSection("team");
     return true;
   }
@@ -7462,6 +7680,12 @@ export function App({
               }}
               team={{ live: teamLive, readiness: teamReadiness }}
               initialSeat={seatRequest}
+              createRequest={createRequest}
+              onCreateRequestHandled={() => setCreateRequest(0)}
+              onBotsChanged={(bots) => {
+                if (!bots || JSON.stringify(bots) !== JSON.stringify(railBots.bots))
+                  setBotsChanged((count) => count + 1);
+              }}
               onEditProfile={(id) => {
                 if (leaveBotsAfterAdmission("bots")) {
                   setBotsSection("profiles");
@@ -8673,8 +8897,8 @@ export function App({
         ? {
             currentView: view,
             // The icon row's order: where work is read and steered first, then what is set up
-            // once. Bots and Bot threads come last and wrap to a second row at the rail's
-            // width; without Bots, Agents takes their place.
+            // once. Bot threads comes last. The Bots section holds the Bots themselves, so
+            // there is no Bots icon; the Agents icon stays hidden while the team is in the rail.
             destinations: [
               "chat",
               ...(botsInRail ? ["kanban" as const] : []),
@@ -8684,10 +8908,10 @@ export function App({
               ...(capabilitiesAvailable ? ["capabilities" as const] : []),
               ...(messagingApi ? ["messaging" as const] : []),
               ...(profileApi && !botsInRail ? ["agents" as const] : []),
-              ...(botsInRail ? ["bots" as const, "bot_threads" as const] : []),
+              ...(botsInRail ? ["bot_threads" as const] : []),
             ] satisfies RailDestination[],
             ...(botsInRail && !botsAvailable
-              ? { waiting: ["bots" as const, "kanban" as const, "bot_threads" as const] }
+              ? { waiting: ["kanban" as const, "bot_threads" as const] }
               : {}),
             onNavigate: (destination: RailDestination, modalOrigin?: HTMLElement) => {
               if (destination === "vault") openVault("", modalOrigin);
@@ -8708,6 +8932,42 @@ export function App({
             },
             routinesAttention: attentionCount(routinesSnapshot.items, appSnapshot.sessions),
             live: <LiveNow rows={liveNowRows} nowMs={now} />,
+            ...(railBotsOn
+              ? {
+                  bots: (
+                    <BotsSection
+                      tree={tree}
+                      read={teamVaultId === null ? "no_vault" : railBots.read}
+                      nowMs={now}
+                      onFold={toggleFold}
+                      // Each passes on the modal its control sits in (the rail as a drawer), as
+                      // `onNavigate` above does: the Vault refuses to be left under an open modal
+                      // that the navigation does not name.
+                      onOpenBot={openBotMainChat}
+                      onOpenChat={(id, modalOrigin) => {
+                        if (navigate({ view: "chat" }, undefined, modalOrigin))
+                          openSession(id, true);
+                      }}
+                      onShowBot={(bot, modalOrigin) => {
+                        showBot(bot.bot_id, modalOrigin);
+                      }}
+                      onNewBot={(modalOrigin) => {
+                        createSeq.current += 1;
+                        setCreateRequest(createSeq.current);
+                        if (!showBot(null, modalOrigin)) setCreateRequest(0);
+                      }}
+                      onManage={(modalOrigin) => {
+                        showBot(null, modalOrigin);
+                      }}
+                      onRetry={railBots.retry}
+                    />
+                  ),
+                  chatsFold: {
+                    open: foldOpen(folds, CHATS_FOLD, true),
+                    onToggle: () => toggleFold(CHATS_FOLD),
+                  },
+                }
+              : {}),
             workspace: {
               label: shellSnapshot.capabilities?.workspace.active?.name ?? "Workspace",
               ...(shellSnapshot.capabilities?.workspace.active
@@ -9117,37 +9377,6 @@ export function App({
                     onRefresh: routinesStore.refresh,
                   }
                 : {})}
-            />
-          ) : null}
-          {botsApi && botsAvailable ? (
-            <TeamStrip
-              api={botsApi}
-              activeWorkspaceId={teamVaultId}
-              readiness={teamReadiness}
-              live={teamLive}
-              selectedId={selectedId}
-              currentBotId={botHere?.botId ?? null}
-              onOpenSession={(id) => {
-                if (navigate({ view: "chat" })) openSession(id, true);
-              }}
-              onOpenPrepared={(preview, bot) => {
-                if (
-                  preview.workspace_id !== shellStore.getSnapshot().workspaces?.active_id ||
-                  preview.session_id !== bot.chat_session_id ||
-                  preview.profile_id !== bot.profile_id
-                )
-                  return;
-                handleProfileSession(preview.session_id, preview.identity ?? null);
-                markBotSession(preview.session_id, bot.profile_id);
-                if (navigate({ view: "chat" })) openSession(preview.session_id, true);
-              }}
-              onShowBot={(id) => {
-                showBot(id);
-              }}
-              onShowSeat={(seat) => {
-                if (showBot(null)) setSeatRequest(seat.seat);
-              }}
-              onShowAll={() => showBot(null)}
             />
           ) : null}
           <section

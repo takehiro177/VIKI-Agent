@@ -462,8 +462,9 @@ your own Claude Code's MCP configuration and authentication.
   `.mcp.json`.
 - **New chats:** a running chat keeps the servers it started with. After you add or change
   `.mcp.json`, start a new chat.
-- **Profile servers:** servers named `viki_…` are added in **Bots → Bot settings → MCP servers**
-  and run for that Bot's sessions in any vault. The dialog marks them **Added in Bot settings**.
+- **Profile servers:** servers named `viki_…` are added in **Bot settings → MCP servers** on the
+  Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar) and run for that
+  Bot's sessions in any vault. The dialog marks them **Added in Bot settings**.
 - **VS Code's `.vscode/mcp.json`:** uses a different format, and is not Claude Code's project
   configuration.
 
@@ -494,7 +495,7 @@ options and server requirements.
 
 #### MCP servers for one agent profile
 
-A Bot's own servers are added and removed in **Bots → Bot settings → MCP servers**. See
+A Bot's own servers are added and removed in **Bot settings → MCP servers** on the Bots page. See
 [MCP servers for a Bot](bots.md#mcp-servers-for-a-bot).
 
 ### Ask a chat to change settings
@@ -536,10 +537,20 @@ The left rail lists sessions; opening an old session resumes its conversation. A
 as **Chat**, **Kanban** and **Vault**. Hover an icon to read its name; a number on an icon counts
 what needs you there.
 
+Below the icons, and below **Live now** while it shows, comes a **Bots** section: one row for each
+Bot of the active vault, each unfolding to that Bot's chats (see [Bots](#bots) and
+[Bots in the left sidebar](bots.md#bots-in-the-left-sidebar)). The dated list under it sits under
+a **Chats** heading; select the heading to fold the list. Bots are not in the row of icons; the
+Bots page opens from **Manage Bots** under the section's **Add or manage Bots** button.
+
 ### Tabs and panes
 
 With chats open in tabs, the tabs sit in the conversation header, and the selected tab is the
 chat's title.
+
+A chat's tab shows a state mark after its title while the chat needs you, is working, has failed,
+or finished since you last opened it: the same mark as in [Live now](#live-now). The tab of a
+Bot's chat or task thread shows that Bot's icon before the title; a routine run's tab does not.
 
 Show up to four chats side by side:
 
@@ -1361,14 +1372,16 @@ one.
 
 ## Bots
 
-**Bots** lists your team first: Chief, Ops, Research, Writer, Engineer, Desk and Checker.
+The Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar) lists your team
+first: Chief, Ops, Research, Writer, Engineer, Desk and Checker. The sidebar's **Bots** section
+lists each Bot with its chats; selecting a Bot's row there opens its main chat as a tab.
 
 - **A Start with VIKI vault:** already has the seven Bots.
 - **Another persistent vault:** **Open conversation** on a seat makes its profile and Bot if
   missing, and opens its chat without sending anything. **Add missing Bots** under **Core team**
   makes every missing seat's profile and Bot in one step and sends nothing.
-- **Any other profile:** create it in **Bots → Bot settings**, then choose **Team → New Bot**. This
-  gives it a dedicated conversation and access to its routines.
+- **Any other profile:** create it in **Bot settings** on the Bots page, then choose **Team → New
+  Bot**. This gives it a dedicated conversation and access to its routines.
 
 **Open conversation** returns to that Bot's chat; routine runs have separate chats.
 
@@ -1377,12 +1390,10 @@ Bot's name, its seat's role, **Main Bot chat** or **Task thread** with the revis
 prepared with, and **Chats & routines**, which returns to that Bot. The right panel shows
 **Needs you** first, then **Bot activity**: **Refresh activity**, **This Bot's routines** with
 **Run now**, and the latest run with **Open latest run chat**; **Show all** opens the Bot, and
-**Context & loadout** stays in the panel's footer. The **Bots** strip rings the Bot whose chat or
-task thread is open, and **All Bots** opens the roster on **Team**.
+**Context & loadout** stays in the panel's footer.
 
-Each row says what its Bot is doing. The right panel's **Bots** section lists them too, and shows
-the same status when you point at one. See [Bots](bots.md) for profile revisions, context limits,
-routine controls and removal.
+Each row says what its Bot is doing, and shows the same status when you point at one. See
+[Bots](bots.md) for profile revisions, context limits, routine controls and removal.
 
 ### Regular chat or Chief
 
@@ -1407,7 +1418,7 @@ See [Shared Bot threads](bots.md#shared-bot-threads) for its limits.
 
 ### Code copies for a Bot
 
-In **Bots → Bot settings**, **Code folder** gives a Bot one trusted code folder; the default is
+In **Bot settings** on the Bots page, **Code folder** gives a Bot one trusted code folder; the default is
 **None**. Its main chat and each task thread then work in their own copy of that folder, made
 when you send the chat's first message, and a Bot thread's Bots share one copy. Routine runs get
 none.
