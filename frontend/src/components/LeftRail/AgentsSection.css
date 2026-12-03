@@ -2,14 +2,11 @@
  * AgentsSection: the roster rows (VIKI's plain row, the vault agents' expandable buttons)
  * and the summary of App's Library fold around them. `.rail-agents`, `.rail-agents-head`,
  * `.rail-agents-count`, `.agent`, `.agent .s` and `.agent .s-on` are defined only here: this
- * section sits in the right rail (after Needs review, before Routines, inside the right
- * drawer below 1280 px).
+ * section sits in the Home tab of the right rail (also inside the right drawer below 1280 px).
+ * The list has no bound of its own: its tab panel (`.right-rail-panel` in RightRail.css)
+ * scrolls.
  */
 .rail-agents {
-  flex: 0 1 auto;
-  min-height: 0;
-  max-height: 40%;
-  overflow-y: auto;
   border-top: 1px solid var(--hair);
   padding-top: 10px;
 }

@@ -595,8 +595,8 @@ In a Bot's chat or task thread, the right panel shows **Needs you** first, then 
 **Refresh activity**; in the main chat, a line when the Bot now uses a different conversation;
 **This Bot's routines** with **Run now**, and **Show all** opens the Bot, while the **Routines**
 section leaves them out; and the latest run's outcome with **Open latest run chat**, plus its
-Mattermost delivery unless delivery was off for that run. **Context & loadout** stays in the
-panel's footer.
+Mattermost delivery unless delivery was off for that run. **Context & loadout** opens from the
+context ring in the message box.
 
 - **Find a Bot:** filters the roster by name, purpose or role.
 
@@ -673,7 +673,7 @@ Claude Code controls compaction. When auto-compaction is enabled, it can clear o
 and summarize a conversation as context fills; early details and instructions may be lost. See
 [Claude Code's context guide](https://code.claude.com/docs/en/how-claude-code-works#when-context-fills-up).
 
-- **Context & loadout:** open it from the right panel's footer to inspect the latest report from
+- **Context & loadout:** open it from the context ring in the message box to inspect the latest report from
   Claude Code. It shows auto-compaction as on, off or not reported.
 - **Requesting compaction:** if `/compact` appears among this chat's available slash commands,
   use it in the message box to request compaction with the focus you need.

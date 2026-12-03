@@ -53,8 +53,8 @@ test("VIKI answers from the vault's own CLAUDE.md, in the user's own environment
   // is the one run where the rail can be checked at all.
   await page.locator("[data-session-id]").first().waitFor({ timeout: 20_000 });
   // The user's own vault: the counts come from rails.py reading it. The right rail is docked at
-  // this width, so its tiles carry the counts and the status bar does not duplicate them
-  // (App.tsx).
+  // this width and its tiles sit in the Work tab, which stays mounted while Home is selected, so
+  // the count is read from the tile's own text (App.tsx).
   const knowledgeCount = await textOf(page, '[data-tile="knowledge"] .tile-n');
   expect(knowledgeCount).toMatch(/^\d+$/);
 

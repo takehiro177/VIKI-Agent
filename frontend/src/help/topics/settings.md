@@ -206,7 +206,7 @@ On the **Workspaces and Vault** page, **Change vault…** opens your system's fo
 
 On **General**, **Names and avatars** sets your name, the assistant name and their
 avatars. **Your avatar** appears beside your messages. **Assistant avatar** appears
-beside replies and at the top of the right panel in ordinary chats. Bots and profiles
+beside replies and on its row in the right panel's subagent library. Bots and profiles
 use their own pictures.
 
 ## Workspace details

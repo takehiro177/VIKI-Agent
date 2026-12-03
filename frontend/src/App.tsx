@@ -208,19 +208,24 @@ import { ToolsInventory } from "./components/Profiles/ToolsInventory";
 import { RecoveryView } from "./components/Recovery/RecoveryView";
 import { AgentRuns } from "./components/RightRail/AgentRuns";
 import { BetweenChats } from "./components/RightRail/BetweenChats";
-import { ContextSummary } from "./components/RightRail/ContextSummary";
+import { ConnectorsTab } from "./components/RightRail/ConnectorsTab";
+import { FilesTab } from "./components/RightRail/FilesTab";
+import { HomeTab } from "./components/RightRail/HomeTab";
 import { NeedsYou } from "./components/RightRail/NeedsYou";
 import { useProposalAttention } from "./components/RightRail/proposalAttention";
 import { RailSection } from "./components/RightRail/RailSection";
-import { RailFooter, UpNextSection } from "./components/RightRail/RailSections";
+import { UpNextSection } from "./components/RightRail/RailSections";
+import { type RailTabId, RailTabs } from "./components/RightRail/RailTabs";
 import { RequestActions } from "./components/RightRail/RequestActions";
 import { RightRail } from "./components/RightRail/RightRail";
 import { useRunStops } from "./components/RightRail/RunStop";
+import { railSubject } from "./components/RightRail/railSubject";
 import { useRunRequests } from "./components/RightRail/runRequests";
 import { SkillActivity } from "./components/RightRail/SkillActivity";
 import { SkillsSummary } from "./components/RightRail/SkillsSummary";
 import { TeamStrip } from "./components/RightRail/TeamStrip";
 import { VaultTiles } from "./components/RightRail/VaultTiles";
+import { WorkTab } from "./components/RightRail/WorkTab";
 import { RoutinesRail } from "./components/Routines/RoutinesRail";
 import { RoutinesView } from "./components/Routines/RoutinesView";
 import { SearchPalette } from "./components/Search/SearchPalette";
@@ -776,7 +781,8 @@ function lastUserText(view: SessionView): string {
 type NavigationOpenerIdentity = (
   | { attribute: "id" | "data-page" | "data-region"; value: string }
   | { tag: string; role: string | null; name: string }
-) & { scope: "view" | "right-rail-summary" | "code-sidebar" };
+) &
+  ({ scope: "view" | "code-sidebar" } | { scope: "right-rail-panel"; tab: string });
 
 const navigationControls =
   "button,input,textarea,select,a[href],summary,[tabindex],[contenteditable=true]";
@@ -791,17 +797,22 @@ function navigationControlName(element: HTMLElement): string | null {
 
 function navigationOpenerIdentity(element: HTMLElement): NavigationOpenerIdentity | null {
   if (!element.matches(navigationControls)) return null;
-  const scope = element.closest(".right-rail-summary")
-    ? "right-rail-summary"
-    : element.closest(".code-sidebar")
-      ? "code-sidebar"
-      : "view";
+  // The Code sidebar sits inside the Work panel and keeps its own scope.
+  const panel = element.closest<HTMLElement>(
+    '[data-region="right-rail"] [role="tabpanel"][data-tab]',
+  );
+  const scope: { scope: "view" | "code-sidebar" } | { scope: "right-rail-panel"; tab: string } =
+    element.closest(".code-sidebar")
+      ? { scope: "code-sidebar" }
+      : panel
+        ? { scope: "right-rail-panel", tab: panel.dataset.tab ?? "" }
+        : { scope: "view" };
   for (const attribute of ["id", "data-page", "data-region"] as const) {
     const value = element.getAttribute(attribute);
-    if (value) return { attribute, value, scope };
+    if (value) return { attribute, value, ...scope };
   }
   const name = navigationControlName(element);
-  return name ? { tag: element.tagName, role: element.getAttribute("role"), name, scope } : null;
+  return name ? { tag: element.tagName, role: element.getAttribute("role"), name, ...scope } : null;
 }
 
 function eligibleNavigationOpener(element: HTMLElement): boolean {
@@ -2262,10 +2273,9 @@ export function App({
   const [runsFocus, setRunsFocus] = useState(0);
   // Local refusal or an unconfirmed control result leaves the editor text available for review.
   const [sendRefusals, setSendRefusals] = useState<Readonly<Record<string, string | null>>>({});
-  const [rightRailPanel, setRightRailPanel] = useState<"overview" | "code">("overview");
+  const [rightRailPanel, setRightRailPanel] = useState<RailTabId>("home");
   const [codeRailVisited, setCodeRailVisited] = useState(false);
   const codeRailId = useId();
-  const codeRailVisible = Boolean(codeApi && rightRailPanel === "code");
   const [codeRequest, setCodeRequest] = useState<CodeOpenRequest | null>(null);
   const currentCodeRequest = useRef(codeRequest);
   const currentCodeApi = useRef(codeApi);
@@ -2289,7 +2299,7 @@ export function App({
         : [
             codeOpener.current,
             document.querySelector<HTMLElement>('button[aria-label="VIKI panel"]'),
-            document.getElementById(`${codeRailId}-tab-code`),
+            document.getElementById(`${codeRailId}-tab-work`),
             composer,
           ];
     candidates
@@ -4228,6 +4238,11 @@ export function App({
   // Bumped whenever the turn count or the last turn's status changes, so the context page and
   // the plan-limit meter silently reload once a reply lands, without tracking turn ids themselves.
   const contextKey = `${selectedView?.turns.length ?? 0}:${lastTurn?.status ?? ""}`;
+  // The Connectors tab's cue to read the chat's MCP servers again: it flips when the chat in front
+  // starts or finishes a live turn. contextKey would also move with every older history page
+  // (sessionReducer.ts's applyHistoryPage prepends turns), reading again with nothing new to read.
+  const liveTurnKey =
+    lastTurn && !lastTurn.history && lastTurn.status === "running" ? "running" : "idle";
   // The newest finished turn's id, which changes when a reply lands: the git chip's cue to re-read
   // the chat's code folder.
   const lastFinishedTurnId =
@@ -4939,8 +4954,10 @@ export function App({
     let target = opener && eligibleNavigationOpener(opener) ? opener : null;
     const identity = opener ? openerIdentities.current.get(opener) : undefined;
     const identityScope =
-      identity?.scope === "right-rail-summary"
-        ? document.querySelector<HTMLElement>('[data-region="right-rail"] .right-rail-summary')
+      identity?.scope === "right-rail-panel"
+        ? document.querySelector<HTMLElement>(
+            `[data-region="right-rail"] [role="tabpanel"][data-tab="${CSS.escape(identity.tab)}"]`,
+          )
         : identity?.scope === "code-sidebar"
           ? document.querySelector<HTMLElement>('[data-region="right-rail"] .code-sidebar')
           : scope;
@@ -5218,9 +5235,9 @@ export function App({
     if (quoteInDraft(quote, request, currentFileApi.current)) focusedMessageBox()?.focus();
   }
 
-  function selectRightRail(panel: "overview" | "code"): void {
+  function selectRightRail(panel: RailTabId): void {
     setRightRailPanel(panel);
-    if (panel !== "code" || !codeApi) return;
+    if (panel !== "work" || !codeApi) return;
     setCodeRailVisited(true);
     const current = shellStore.getSnapshot();
     if (!current.workspaces && current.workspacesStatus !== "loading")
@@ -5230,7 +5247,7 @@ export function App({
   /** The header pill's click: the right rail's own Agents list, docked or (below 1280px) in its
    * drawer. */
   function showRuns(): void {
-    selectRightRail("overview");
+    selectRightRail("home");
     if (layout.rightDocked) setRunsFocus((n) => n + 1);
     else setDrawer("right");
   }
@@ -7768,9 +7785,9 @@ export function App({
       </section>
     ) : null;
 
-  // The right panel (docked, or open as the drawer) already shows the counts and the context
-  // meter in its tiles and footer; the status bar carries them only while that panel is off
-  // screen, so neither place duplicates the other.
+  // The right panel (docked, or open as the drawer) shows the vault counts in its Work tab's
+  // tiles; the status bar carries them unless that tab is on screen, so neither place
+  // duplicates the other. The context ring lives in the composer, not here.
   const rightPanelShown =
     (view === "chat" || view === "code") && (layout.rightDocked || drawer === "right");
 
@@ -7799,24 +7816,9 @@ export function App({
           refreshKey={lastFinishedTurnId}
         />
       }
-      {...(rails && vaultSurfaces(shellSnapshot) && !rightPanelShown
+      {...(rails && vaultSurfaces(shellSnapshot) && (!rightPanelShown || rightRailPanel !== "work")
         ? { vaultCounts: rails.counts }
         : {})}
-      {...(!rightPanelShown && contextApi && selectedId && contextPercent !== undefined
-        ? {
-            contextMeter: (
-              <ContextMeter
-                key={selectedId}
-                percent={contextPercent}
-                sessionId={selectedId}
-                api={contextApi}
-                onOpenPage={() => navigate({ view: "context" })}
-              />
-            ),
-          }
-        : !rightPanelShown && contextPercent !== undefined
-          ? { contextPercent }
-          : {})}
       {...(notice !== undefined ? { notice } : {})}
       planLimit={
         limitsApi && normalMode ? (
@@ -8499,247 +8501,232 @@ export function App({
     />
   );
   const rightRail = (
-    <RightRail
-      online={online}
-      pinned={pinnedNeeds}
-      summaryHidden={codeRailVisible}
-      footer={
-        <ContextSummary
-          {...(contextPercent !== undefined ? { percent: contextPercent } : {})}
-          {...(contextApi ? { onOpen: () => navigate({ view: "context" }) } : {})}
-        />
-      }
-      summary={
-        <RailFooter
-          {...(rails && vaultSurfaces(shellSnapshot)
-            ? {
-                tiles: (
-                  <VaultTiles
-                    counts={rails.counts}
-                    {...(vaultApi && !recovery && shellSnapshot.workspaces?.chat_only === false
-                      ? {
-                          onOpen: (folder: string) =>
-                            folder === "00-inbox" && capturesApi ? openTriage() : openVault(folder),
-                        }
-                      : {})}
-                  />
-                ),
-              }
-            : {})}
-          {...(vaultSurfaces(shellSnapshot) && gitObservation.dirty !== null
-            ? { uncommitted: gitObservation.dirty }
-            : {})}
-          skills={
-            nativeAssetsApi ? (
-              <>
-                <SkillsSummary
-                  compact
-                  api={nativeAssetsApi}
-                  contextKey={activeWorkspaceId ?? "none"}
-                  {...(profileApi && !recovery ? { onOpen: openSkills } : {})}
-                  activity={<SkillActivity view={nav.view === "chat" ? selectedView : undefined} />}
-                />
-                {!profileApi ? <p>Profile client is not connected.</p> : null}
-              </>
-            ) : (
-              <RailSection title="Skills" className="skills-summary">
-                <p>Skills catalog unavailable.</p>
-                <SkillActivity view={nav.view === "chat" ? selectedView : undefined} />
-              </RailSection>
-            )
-          }
-        />
-      }
-    >
-      <div className="right-rail-workspace">
-        {codeApi ? (
-          <div role="tablist" aria-label="Right sidebar" className="workbench-tabs">
-            {(["overview", "code"] as const).map((panel) => (
-              <button
-                type="button"
-                role="tab"
-                key={panel}
-                id={`${codeRailId}-tab-${panel}`}
-                aria-controls={`${codeRailId}-panel-${panel}`}
-                aria-selected={rightRailPanel === panel}
-                tabIndex={rightRailPanel === panel ? 0 : -1}
-                className="btn txt sm"
-                onClick={() => selectRightRail(panel)}
-                onKeyDown={(event) => {
-                  const next =
-                    event.key === "Home"
-                      ? "overview"
-                      : event.key === "End"
-                        ? "code"
-                        : event.key === "ArrowLeft" || event.key === "ArrowRight"
-                          ? panel === "overview"
-                            ? "code"
-                            : "overview"
-                          : null;
-                  if (!next) return;
-                  event.preventDefault();
-                  selectRightRail(next);
-                  document.getElementById(`${codeRailId}-tab-${next}`)?.focus();
-                }}
-              >
-                {panel === "overview" ? "Overview" : "Code"}
-              </button>
-            ))}
-          </div>
-        ) : null}
-        <section
-          className="right-rail-panel"
-          role={codeApi ? "tabpanel" : undefined}
-          id={`${codeRailId}-panel-overview`}
-          aria-labelledby={codeApi ? `${codeRailId}-tab-overview` : undefined}
-          hidden={codeRailVisible}
-        >
-          {botsApi && botHere && selectedId ? (
-            <BotChatActivity
-              key={`${botHere.botId}:${selectedId}`}
-              api={botsApi}
-              botId={botHere.botId}
-              sessionId={selectedId}
-              main={botHere.main}
-              {...(botActivityMemory ? { memory: botActivityMemory } : {})}
-              onOpenSession={(id) => {
-                if (navigate({ view: "chat" })) openSession(id, true);
-              }}
-              {...(routinesStore
-                ? {
-                    routines: (
-                      <RoutinesRail
-                        title={t("bots.activity.routines")}
-                        snapshot={{ ...routinesSnapshot, items: botRoutineItems }}
-                        {...routineRailProps}
-                        onShowAll={() => showBot(botHere.botId)}
-                      />
-                    ),
-                    refreshKey: botRoutineRefreshKey,
-                    onRefresh: routinesStore.refresh,
-                  }
-                : {})}
-            />
-          ) : null}
-          {botsApi && botsAvailable ? (
-            <TeamStrip
-              api={botsApi}
-              activeWorkspaceId={teamVaultId}
-              readiness={teamReadiness}
-              live={teamLive}
-              selectedId={selectedId}
-              currentBotId={botHere?.botId ?? null}
-              onOpenSession={(id) => {
-                if (navigate({ view: "chat" })) openSession(id, true);
-              }}
-              onOpenPrepared={(preview, bot) => {
-                if (
-                  preview.workspace_id !== shellStore.getSnapshot().workspaces?.active_id ||
-                  preview.session_id !== bot.chat_session_id ||
-                  preview.profile_id !== bot.profile_id
-                )
-                  return;
-                handleProfileSession(preview.session_id, preview.identity ?? null);
-                markBotSession(preview.session_id, bot.profile_id);
-                if (navigate({ view: "chat" })) openSession(preview.session_id, true);
-              }}
-              onShowBot={(id) => {
-                showBot(id);
-              }}
-              onShowSeat={(seat) => {
-                if (showBot(null)) setSeatRequest(seat.seat);
-              }}
-              onShowAll={() => showBot(null)}
-            />
-          ) : null}
-          <section
-            className="rail-agents"
-            ref={agentsList}
-            tabIndex={-1}
-            aria-label={`${identity.assistantName} and subagents`}
-          >
-            <div className="rail-agents-head">
-              <span className="lbl">{`${identity.assistantName} and subagents`}</span>
-              {agentsCount ? <span className="rail-agents-count">{agentsCount}</span> : null}
-            </div>
-            <AgentRuns
-              sessions={appSnapshot.sessions}
-              selectedId={selectedId}
-              labelOf={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
-              nowMs={now}
-              reviewed={reviewedRuns}
-              onReviewed={markReviewed}
-              onJump={jumpToRun}
-              api={subagentsApi}
-              hideNeeds
-              runs={runsApi}
-              stops={stops}
-              requests={requests}
-              onDecide={decideRequest}
-            />
-            <details className="agents-library">
-              <summary className="lbl">
-                {`Library · ${agents.length} subagent${agents.length === 1 ? "" : "s"}`}
-              </summary>
-              <AgentsSection agents={agents} running={running} vikiOnline={online} nowMs={now} />
-            </details>
-          </section>
-          {betweenChatsApi && !recovery ? (
-            <BetweenChats
-              api={betweenChatsApi}
-              labelOf={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
-              onOpen={(id) => {
-                if (navigate({ view: "chat" })) openSession(id, true);
-              }}
-              nowMs={now}
-            />
-          ) : null}
-          <UpNextSection
-            routines={
-              routinesStore ? (
-                <RoutinesRail
-                  snapshot={{
-                    ...routinesSnapshot,
-                    items: botHere
-                      ? routinesSnapshot.items.filter(
-                          (item) => !botHere.bot.routine_ids.includes(item.routine_id),
-                        )
-                      : routinesSnapshot.items,
+    <RightRail pinned={pinnedNeeds}>
+      <RailTabs
+        id={codeRailId}
+        selected={rightRailPanel}
+        onSelect={selectRightRail}
+        home={
+          <HomeTab
+            activity={
+              botsApi && botHere && selectedId ? (
+                <BotChatActivity
+                  key={`${botHere.botId}:${selectedId}`}
+                  api={botsApi}
+                  botId={botHere.botId}
+                  sessionId={selectedId}
+                  main={botHere.main}
+                  {...(botActivityMemory ? { memory: botActivityMemory } : {})}
+                  onOpenSession={(id) => {
+                    if (navigate({ view: "chat" })) openSession(id, true);
                   }}
-                  {...routineRailProps}
-                  onShowAll={() => navigate({ view: "routines" })}
+                  {...(routinesStore
+                    ? {
+                        routines: (
+                          <RoutinesRail
+                            title={t("bots.activity.routines")}
+                            snapshot={{ ...routinesSnapshot, items: botRoutineItems }}
+                            {...routineRailProps}
+                            onShowAll={() => showBot(botHere.botId)}
+                          />
+                        ),
+                        refreshKey: botRoutineRefreshKey,
+                        onRefresh: routinesStore.refresh,
+                      }
+                    : {})}
                 />
               ) : null
             }
+            team={
+              botsApi && botsAvailable ? (
+                <TeamStrip
+                  api={botsApi}
+                  activeWorkspaceId={teamVaultId}
+                  readiness={teamReadiness}
+                  live={teamLive}
+                  selectedId={selectedId}
+                  currentBotId={botHere?.botId ?? null}
+                  onOpenSession={(id) => {
+                    if (navigate({ view: "chat" })) openSession(id, true);
+                  }}
+                  onOpenPrepared={(preview, bot) => {
+                    if (
+                      preview.workspace_id !== shellStore.getSnapshot().workspaces?.active_id ||
+                      preview.session_id !== bot.chat_session_id ||
+                      preview.profile_id !== bot.profile_id
+                    )
+                      return;
+                    handleProfileSession(preview.session_id, preview.identity ?? null);
+                    markBotSession(preview.session_id, bot.profile_id);
+                    if (navigate({ view: "chat" })) openSession(preview.session_id, true);
+                  }}
+                  onShowBot={(id) => {
+                    showBot(id);
+                  }}
+                  onShowSeat={(seat) => {
+                    if (showBot(null)) setSeatRequest(seat.seat);
+                  }}
+                  onShowAll={() => showBot(null)}
+                />
+              ) : null
+            }
+            agents={
+              <section
+                className="rail-agents"
+                ref={agentsList}
+                tabIndex={-1}
+                aria-label={`${identity.assistantName} and subagents`}
+              >
+                <div className="rail-agents-head">
+                  <span className="lbl">{`${identity.assistantName} and subagents`}</span>
+                  {agentsCount ? <span className="rail-agents-count">{agentsCount}</span> : null}
+                </div>
+                <AgentRuns
+                  sessions={appSnapshot.sessions}
+                  selectedId={selectedId}
+                  labelOf={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
+                  nowMs={now}
+                  reviewed={reviewedRuns}
+                  onReviewed={markReviewed}
+                  onJump={jumpToRun}
+                  api={subagentsApi}
+                  hideNeeds
+                  runs={runsApi}
+                  stops={stops}
+                  requests={requests}
+                  onDecide={decideRequest}
+                />
+                <details className="agents-library">
+                  <summary className="lbl">
+                    {`Library · ${agents.length} subagent${agents.length === 1 ? "" : "s"}`}
+                  </summary>
+                  <AgentsSection
+                    agents={agents}
+                    running={running}
+                    vikiOnline={online}
+                    nowMs={now}
+                  />
+                </details>
+              </section>
+            }
+            betweenChats={
+              betweenChatsApi && !recovery ? (
+                <BetweenChats
+                  api={betweenChatsApi}
+                  labelOf={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
+                  onOpen={(id) => {
+                    if (navigate({ view: "chat" })) openSession(id, true);
+                  }}
+                  nowMs={now}
+                />
+              ) : null
+            }
+            upNext={
+              <UpNextSection
+                routines={
+                  routinesStore ? (
+                    <RoutinesRail
+                      snapshot={{
+                        ...routinesSnapshot,
+                        items: botHere
+                          ? routinesSnapshot.items.filter(
+                              (item) => !botHere.bot.routine_ids.includes(item.routine_id),
+                            )
+                          : routinesSnapshot.items,
+                      }}
+                      {...routineRailProps}
+                      onShowAll={() => navigate({ view: "routines" })}
+                    />
+                  ) : null
+                }
+              />
+            }
           />
-          {selectedView && (contextPercent !== undefined || hasChatFiles) ? (
-            <ChatSources
-              view={selectedView}
-              {...(chatCodeFolder ? { onOpenCode: openChatCode } : {})}
-            />
-          ) : null}
-        </section>
-        {codeApi && codeRailVisited ? (
-          <div
-            className="right-rail-panel"
-            role="tabpanel"
-            id={`${codeRailId}-panel-code`}
-            aria-labelledby={`${codeRailId}-tab-code`}
-            hidden={!codeRailVisible}
-          >
-            <CodeSidebar
-              api={codeApi}
-              folders={(shellSnapshot.workspaces?.workspaces ?? []).filter(
-                (folder) => folder.kind === "code",
-              )}
-              activeId={codeActive ? activeWorkspaceId : null}
-              selected={codeRequest}
-              onOpen={openCodeFile}
-              onOpenWorkbench={() => navigate({ view: "code" })}
-            />
-          </div>
-        ) : null}
-      </div>
+        }
+        work={
+          <WorkTab
+            {...(rails && vaultSurfaces(shellSnapshot)
+              ? {
+                  tiles: (
+                    <VaultTiles
+                      counts={rails.counts}
+                      {...(vaultApi && !recovery && shellSnapshot.workspaces?.chat_only === false
+                        ? {
+                            onOpen: (folder: string) =>
+                              folder === "00-inbox" && capturesApi
+                                ? openTriage()
+                                : openVault(folder),
+                          }
+                        : {})}
+                    />
+                  ),
+                }
+              : {})}
+            {...(vaultSurfaces(shellSnapshot) && gitObservation.dirty !== null
+              ? { uncommitted: gitObservation.dirty }
+              : {})}
+            {...(codeApi && codeRailVisited
+              ? {
+                  code: (
+                    <CodeSidebar
+                      api={codeApi}
+                      folders={(shellSnapshot.workspaces?.workspaces ?? []).filter(
+                        (folder) => folder.kind === "code",
+                      )}
+                      activeId={codeActive ? activeWorkspaceId : null}
+                      selected={codeRequest}
+                      onOpen={openCodeFile}
+                      onOpenWorkbench={() => navigate({ view: "code" })}
+                    />
+                  ),
+                }
+              : {})}
+          />
+        }
+        connectors={
+          <ConnectorsTab
+            active={rightRailPanel === "connectors"}
+            subject={railSubject(selectedId, botHere?.botId ?? null)}
+            inventoryApi={inventoryApi}
+            refreshKey={liveTurnKey}
+            skills={
+              nativeAssetsApi ? (
+                <>
+                  <SkillsSummary
+                    compact
+                    api={nativeAssetsApi}
+                    contextKey={activeWorkspaceId ?? "none"}
+                    {...(profileApi && !recovery ? { onOpen: openSkills } : {})}
+                    activity={
+                      <SkillActivity view={nav.view === "chat" ? selectedView : undefined} />
+                    }
+                  />
+                  {!profileApi ? <p>Profile client is not connected.</p> : null}
+                </>
+              ) : (
+                <RailSection title="Skills" className="skills-summary">
+                  <p>Skills catalog unavailable.</p>
+                  <SkillActivity view={nav.view === "chat" ? selectedView : undefined} />
+                </RailSection>
+              )
+            }
+          />
+        }
+        files={
+          <FilesTab
+            {...(selectedView && (contextPercent !== undefined || hasChatFiles)
+              ? {
+                  sources: (
+                    <ChatSources
+                      view={selectedView}
+                      {...(chatCodeFolder ? { onOpenCode: openChatCode } : {})}
+                    />
+                  ),
+                }
+              : {})}
+          />
+        }
+      />
     </RightRail>
   );
 
@@ -9317,6 +9304,20 @@ export function App({
                     api={mcpServersApi}
                     sessionId={selectedId ?? null}
                     running={runningComposer}
+                  />
+                ),
+              }
+            : {})}
+          {...(selectedId && selectedView && selectedView.contextPercent !== null
+            ? {
+                contextControl: (
+                  <ContextMeter
+                    key={selectedId}
+                    percent={selectedView.contextPercent}
+                    sessionId={selectedId}
+                    {...(contextApi
+                      ? { api: contextApi, onOpenPage: () => navigate({ view: "context" }) }
+                      : {})}
                   />
                 ),
               }

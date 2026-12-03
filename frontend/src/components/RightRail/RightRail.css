@@ -31,18 +31,6 @@
   overflow: visible;
 }
 
-.right-rail-summary {
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.right-rail-footer {
-  flex: none;
-  min-width: 0;
-  padding-top: 12px;
-}
-
 .right-rail-workspace {
   display: flex;
   flex-direction: column;
@@ -63,37 +51,6 @@
 
 .right-rail-panel[hidden] {
   display: none;
-}
-
-.right-rail-header {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 2px 0 16px;
-  border-bottom: 1px solid var(--hair);
-}
-
-.right-rail-id {
-  flex: 1;
-  min-width: 0;
-}
-
-.right-rail-name {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.right-rail-name .identity-name {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  color: var(--t0);
 }
 
 .rail-section {

@@ -796,49 +796,48 @@ test("composer activity persists with the actual libraries and respects motion p
   }
 });
 
-test("context usage stays in the rail footer and opens a color-matched reported breakdown", async () => {
+test("context usage shows as a ring in the message box and opens a color-matched reported breakdown", async () => {
   const { page, update, contextReads } = await open(TOOLS, [], 60);
   try {
-    const footer = page.locator(".right-rail-footer");
-    await footer.getByRole("button", { name: "Context & loadout: Not reported" }).waitFor();
+    // Nothing renders until the chat reports a percent, and the ring never reads the report on
+    // its own: only opening its popover does.
+    const actions = page.locator(".composer-actions");
+    await actions.waitFor();
+    expect(await actions.getByRole("button", { name: /^Context window:/ }).count()).toBe(0);
     expect(contextReads()).toBe(0);
-    expect(await footer.getByRole("meter", { name: "Context window used" }).count()).toBe(0);
     update([...TOOLS, events.toolDone("read"), events.turnDone()], { context_percent: 30 });
-    await footer.getByRole("button", { name: "Context & loadout: 30% used" }).waitFor();
-    expect(
-      await footer
-        .getByRole("meter", { name: "Context window used" })
-        .getAttribute("aria-valuenow"),
-    ).toBe("30");
+    await actions.getByRole("button", { name: "Context window: 30% used" }).waitFor();
+    expect(await actions.locator(".context-ring-fill").getAttribute("stroke-dasharray")).toMatch(
+      /^30(\s|$)/,
+    );
     expect(contextReads()).toBe(0);
     // The opened agent library is the long list: the planned routines are gone (96832932);
     // the count is VIKI's own row plus the 60 synthetic agents.
     await page.locator(".right-rail-panel .agents-library > summary").click();
     await page.locator(".right-rail-panel .agent", { hasText: "Synthetic agent 59" }).waitFor();
     expect(await page.locator(".right-rail-panel .agent").count()).toBe(61);
-    const before = await footer.boundingBox();
-    // AgentsSection mounts inside .rail-agents (App.tsx), which caps itself at 40%
-    // height with its own overflow-y: auto (AgentsSection.css) — the 61 rows scroll there, not
-    // in .right-rail-panel, which never grows past its own bounds.
-    const scroll = await page
-      .locator(".right-rail-panel .rail-agents")
-      .first()
-      .evaluate((node) => {
-        node.scrollTop = node.scrollHeight;
-        return node.scrollTop;
-      });
+    const before = await page.locator(".rail-tabs").boundingBox();
+    // AgentsSection mounts inside .rail-agents in the Home tab (App.tsx) and has no scroll of
+    // its own (AgentsSection.css): the 61 rows scroll in the Home tab panel, which
+    // .right-rail-panel (RightRail.css) bounds with overflow: auto.
+    const scroll = await page.locator('.right-rail-panel[data-tab="home"]').evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+      return node.scrollTop;
+    });
     expect(scroll).toBeGreaterThan(0);
-    expect(await footer.boundingBox()).toEqual(before);
-    expect(await page.locator(".right-rail-summary .skills-summary").count()).toBe(1);
+    expect(await page.locator(".rail-tabs").boundingBox()).toEqual(before);
+    expect(
+      await page.locator('.right-rail-panel[data-tab="connectors"] .skills-summary').count(),
+    ).toBe(1);
     await page.setViewportSize({ width: 400, height: 500 });
     await page.getByRole("button", { name: "VIKI panel", exact: true }).click();
-    const drawerFooter = page.locator(".rail-drawer .right-rail-footer");
-    await drawerFooter.waitFor();
-    // At mobile width the whole panel scrolls, so its footer stays reachable below the rail.
+    const drawerTabs = page.locator(".rail-drawer .rail-tabs");
+    await drawerTabs.waitFor();
+    // At mobile width the whole panel scrolls, so the tab row stays reachable above the content.
     const drawerMotion = await page.locator(".rail-drawer").evaluate(async (drawer) => {
       const geometry = () => ({
         transform: getComputedStyle(drawer).transform,
-        footer: drawer.querySelector(".right-rail-footer")?.getBoundingClientRect().toJSON(),
+        tabs: drawer.querySelector(".rail-tabs")?.getBoundingClientRect().toJSON(),
       });
       const before = geometry();
       const entrance = drawer
@@ -850,6 +849,10 @@ test("context usage stays in the rail footer and opens a color-matched reported 
       await Promise.all(entrance.map((animation) => animation.finished));
       return { before, settled: geometry() };
     });
+    // The drawer mounts the rail afresh (Shell.tsx), so the Library fold is closed again and the
+    // Home tab is shorter than the drawer; opening it gives the drawer its 61 rows to scroll.
+    await page.locator(".rail-drawer .agents-library > summary").click();
+    await page.locator(".rail-drawer .agent", { hasText: "Synthetic agent 59" }).waitFor();
     const drawerScroll = await page.locator(".rail-drawer").evaluate((drawer) => {
       const before = drawer.scrollTop;
       const hasOverflow = drawer.scrollHeight > drawer.clientHeight;
@@ -858,6 +861,8 @@ test("context usage stays in the rail footer and opens a color-matched reported 
     });
     expect(drawerScroll.hasOverflow).toBe(true);
     expect(drawerScroll.after).toBeGreaterThan(drawerScroll.before);
+    // The scroll above left the tab row behind; bring it back before checking it fits.
+    await drawerTabs.evaluate((tabs) => tabs.scrollIntoView({ block: "start" }));
     const drawerViewport = await page.locator(".rail-drawer").evaluate((drawer) => {
       const bounds = drawer.getBoundingClientRect();
       return {
@@ -867,18 +872,29 @@ test("context usage stays in the rail footer and opens a color-matched reported 
         bottom: bounds.top + drawer.clientTop + drawer.clientHeight,
       };
     });
-    const box = await drawerFooter.boundingBox();
+    const box = await drawerTabs.boundingBox();
     const geometry = JSON.stringify({ drawerMotion, drawerScroll, drawerViewport });
     expect(box, geometry).not.toBeNull();
     expect(box?.x, geometry).toBeGreaterThanOrEqual(drawerViewport.left);
     expect(box?.y, geometry).toBeGreaterThanOrEqual(drawerViewport.top);
     expect((box?.x ?? 0) + (box?.width ?? 0), geometry).toBeLessThanOrEqual(drawerViewport.right);
     expect((box?.y ?? 0) + (box?.height ?? 0), geometry).toBeLessThanOrEqual(drawerViewport.bottom);
-    await drawerFooter.getByRole("button", { name: "Context & loadout: 30% used" }).click();
+    await page
+      .getByRole("dialog", { name: "VIKI panel", exact: true })
+      .getByRole("button", { name: "Close", exact: true })
+      .click();
+    await page.locator(".rail-drawer").waitFor({ state: "detached" });
+    await actions.getByRole("button", { name: "Context window: 30% used" }).click();
+    await page.getByRole("dialog", { name: "Context", exact: true }).waitFor();
+    // The breakdown text appears once the popover's own read has landed.
+    await page.locator(".context-popover-meta").waitFor();
+    const afterPopover = contextReads();
+    expect(afterPopover).toBeGreaterThanOrEqual(1);
+    await page.getByRole("button", { name: "Open Context & loadout", exact: true }).click();
     await page.getByRole("heading", { name: "Context & loadout", exact: true }).waitFor();
     await page.locator(".context-bar-segment").first().waitFor();
     // This Vite development page mounts ContextView under main.tsx's StrictMode effect replay.
-    expect(contextReads()).toBe(2);
+    expect(contextReads()).toBe(afterPopover + 2);
     const colors = await page.locator(".context-view-report").evaluate((node) => {
       const segments = [...node.querySelectorAll<HTMLElement>(".context-bar-segment")];
       const used = [...node.querySelectorAll<HTMLElement>('.context-items tr[data-kind="used"]')];

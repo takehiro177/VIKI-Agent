@@ -141,7 +141,7 @@ async function open(): Promise<{ page: Page; offOrigin: string[] }> {
   await page.goto(`${ORIGIN}/#token=hostile`);
   await page.locator('[data-region="shell"]').waitFor({ timeout: 10_000 });
   await page.locator('[data-session-id="s1"]').waitFor({ timeout: 10_000 });
-  await page.locator(".tile").first().waitFor({ timeout: 10_000 });
+  await page.locator(".tile").first().waitFor({ state: "attached", timeout: 10_000 });
   return { page, offOrigin };
 }
 

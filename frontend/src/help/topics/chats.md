@@ -28,8 +28,8 @@ A session's row menu offers **Rename…**, **Pin**, **Color label** and **Mark a
 
 ## Between chats
 
-The right panel's **Between chats** shows the messages your recent chats received from other Claude Code sessions, newest first. Select one to open the chat it went to. It only reads; it sends nothing.
+In the right panel's **Home** tab, **Between chats** starts folded and reads nothing until you open it. It shows the messages your recent chats received from other Claude Code sessions, newest first. Select one to open the chat it went to. It only reads; it sends nothing.
 
 ## Good to know
 
-When you close the last window, a turn that is still running may finish first, for up to five minutes. The chat bar's **MCP** button opens **MCP servers** for the current chat's connections.
+When you close the last window, a turn that is still running may finish first, for up to five minutes. The chat bar's **MCP** button opens **MCP servers** for the current chat's connections. The right panel's **Connectors** tab lists this chat's MCP servers and their state.

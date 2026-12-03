@@ -318,7 +318,8 @@ test("without a code client the Code destination is absent and the view does not
       { name: "Code" },
     ),
   ).toBeNull();
-  expect(screen.queryByRole("tablist", { name: "Right sidebar" })).toBeNull();
+  expect(screen.getByRole("tablist", { name: "Right sidebar" })).toBeTruthy();
+  expect(screen.queryByRole("tab", { name: "Code" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Open workbench" })).toBeNull();
   expect(screen.queryByText("Workbench stub")).toBeNull();
 });

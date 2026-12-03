@@ -11,25 +11,14 @@ export interface StatusBarProps {
   vaultCounts?: VaultCounts;
   /** The git chip (components/StatusBar/GitChip.tsx), rendered first. */
   git?: ReactNode;
-  /** 0-100. Renders the 64x3 usage bar from the design. */
-  contextPercent?: number;
   notice?: string;
   /** The plan-limit meter (`components/StatusBar/PlanLimitMeter.tsx`), after the notice. */
   planLimit?: ReactNode;
-  /** The context meter + popover. Falls back to the static context span below when absent. */
-  contextMeter?: ReactNode;
 }
 
 /** The bottom status bar. Every field is optional; anything absent is simply omitted
  * (no placeholder dashes) rather than guessed at. */
-export function StatusBar({
-  vaultCounts,
-  git,
-  contextPercent,
-  notice,
-  planLimit,
-  contextMeter,
-}: StatusBarProps) {
+export function StatusBar({ vaultCounts, git, notice, planLimit }: StatusBarProps) {
   return (
     <footer className="statusbar mono" data-region="statusbar">
       {git}
@@ -41,18 +30,6 @@ export function StatusBar({
       ) : null}
       {notice ? <span>{notice}</span> : null}
       {planLimit}
-      {contextMeter ??
-        (contextPercent !== undefined ? (
-          <span className="statusbar-context" title="Estimated from the last reply's token usage">
-            context {contextPercent}%
-            <span className="statusbar-context-track">
-              <span
-                className="statusbar-context-fill"
-                style={{ width: `${(contextPercent / 100) * 64}px` }}
-              />
-            </span>
-          </span>
-        ) : null)}
     </footer>
   );
 }

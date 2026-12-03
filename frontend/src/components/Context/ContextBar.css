@@ -11,9 +11,8 @@
 }
 
 /* The segmented context-usage meter. `.context-bar` is itself the track (var(--track),
-   border-radius 2px — the same fill and radius as StatusBar.css's `.statusbar-context-track`),
-   sized small (64x3, that same status-bar meter's own footprint) or large (12px tall at full
-   width, for the composer/rail placements). The used segments, the reserved block and the mark
+   border-radius 2px), sized small (64x3) or large (12px tall at full
+   width, for the Context page and the Decision tab). The used segments, the reserved block and the mark
    are children laid on top of that track; their widths and the mark's offset are percentages of
    `max` set inline by ContextBar.tsx, since only it knows the live token counts. */
 .context-bar {

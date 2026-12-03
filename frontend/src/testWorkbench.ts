@@ -15,7 +15,7 @@ export async function openWorkbench(): Promise<void> {
   await act(async () => {
     fireEvent.click(
       within(screen.getByRole("tablist", { name: "Right sidebar" })).getByRole("tab", {
-        name: "Code",
+        name: "Work",
       }),
     );
   });
