@@ -254,7 +254,7 @@ test("at the cap, an unticked row is disabled with the cap reason but a ticked o
 
   const extra = screen.getByRole("checkbox", { name: "Row Extra" });
   expect(extra.getAttribute("aria-disabled")).toBe("true");
-  expect(extra.getAttribute("title")).toBe("Up to 7 folders. Untick one first.");
+  expect(extra.getAttribute("title")).toBe("Up to 3 folders. Untick one first.");
 
   const first = screen.getByRole("checkbox", { name: "Row 0" }) as HTMLInputElement;
   expect(first.getAttribute("aria-disabled")).toBe("false");
@@ -367,7 +367,7 @@ test("the summary counts only ticked, tickable rows and uses the singular form f
     />,
   );
   expect(screen.getByRole("status").textContent).toBe(
-    "New chats: VIKI + 1 workspace · up to 7 ticked code folders · applies to chats you start from now on; open chats keep their folders.",
+    "New chats: VIKI + 1 workspace · up to 3 ticked code folders · applies to chats you start from now on; open chats keep their folders.",
   );
 });
 

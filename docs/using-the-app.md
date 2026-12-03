@@ -767,8 +767,12 @@ Add a code folder, and manage the ones you have, from **Settings → Workspaces 
   an export, backup or restore destination.
 
 Each folder shows **Trusted** or **Not trusted**. Ticking a trusted folder lets each new chat from
-**New session** read and edit it too, up to 7 at a time, with no restart. A chat already open
-keeps the folders it started with.
+**New session** read and edit it too, up to 3 at a time, with no restart. A chat already open
+keeps the folders it started with. Once VIKI Agent has made that project's folder in the work home
+(`<work home>/<slug>`, made when the first worktree is created there), a new chat gets that folder
+too, so it reaches every worktree and scratch folder of the project (see
+[Worktrees a chat makes in the work home](#worktrees-a-chat-makes-in-the-work-home)). A folder made
+after a chat started reaches it at its next start.
 
 Chats started from the Code workbench, Bot conversations and routine runs don't get ticked
 folders. A chat with extra folders names them in a chip on its header. A Bot can instead work in a
@@ -1015,7 +1019,8 @@ project list` shows them.
   in your home folder. **Settings › General › Work home** (`code.work_home`) names another
   absolute path; leave it empty for the default. A chat's change to this setting waits for your
   Apply, like any setting that is not about how the window looks.
-- **What the folder must be:** not a code folder or inside one, not inside a Git repository, and
+- **What the folder must be:** not a code folder or inside one, not inside a Git repository, not
+  VIKI Agent's data folder or the folder of Bot copies beside it, nor inside or around either, and
   with no link in its path. An existing folder must already be private to you, else VIKI Agent
   refuses to use it; a missing one is created private. If it can't be used, the command says so
   and points you to **Settings › General**.

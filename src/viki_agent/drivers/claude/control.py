@@ -32,8 +32,8 @@ from viki_agent.turn_input import (
 # which it accepts.
 PERMISSION_MODES = frozenset({"default", "manual", "acceptEdits", "auto", "plan"})
 EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
-# Mirrors settings.MAX_CHAT_WORKSPACES; this module can't import settings.py (settings.py
-# already imports PERMISSION_MODES/EFFORTS from here, so the reverse import would cycle).
+# Two per shared project (root and work-home folder), at most settings.MAX_CHAT_WORKSPACES = 3
+# projects; this module can't import settings.py (cycle).
 MAX_ADD_DIRS = 7
 CONTROL_TIMEOUT_S = 5.0
 # An enable or a reconnect replies only once the server has connected or failed to. This bounds
@@ -54,10 +54,10 @@ class Launch:
     `read_only_tools` asks for the read-only file tools only: `build_argv` adds
     `--tools=Read,Glob,Grep` and `--strict-mcp-config`, and refuses an `mcp_config` beside it.
     Only the inbox suggestion run sets it (hard rule 4's third exception).
-    `add_dirs` is up to MAX_ADD_DIRS absolute paths, the user's ticked `chat.workspace_ids`
-    resolved by the caller: `build_argv` turns each into its own `--add-dir=<path>` element and
-    refuses more than MAX_ADD_DIRS, a non-absolute entry, or either beside `mcp_config` or
-    `read_only_tools` (hard rule 4's fourth exception, ADR-050).
+    `add_dirs` is up to MAX_ADD_DIRS absolute paths: each shared project's root and, when it
+    exists, its work-home folder, resolved by the caller: `build_argv` turns each into its own
+    `--add-dir=<path>` element and refuses more than MAX_ADD_DIRS, a non-absolute entry, or either
+    beside `mcp_config` or `read_only_tools` (hard rule 4's fourth exception, ADR-050).
     `bot_memory_settings` is the private, generated settings file for a Bot's native auto-memory
     directory and the vault instruction files it skips. It is resolved again before each spawn,
     including resume.

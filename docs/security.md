@@ -265,7 +265,7 @@ or a restored backup — is its trust step, the way trusting a code folder is.
 ### Folders chats can also work in
 
 A tick in Settings gives every new ordinary chat that folder too. Only a trusted code folder can
-be ticked.
+be ticked, and up to 3 at a time.
 
 - **Access:** Claude Code reads the folder without asking. It edits it following the chat's own
   permission mode.
@@ -273,6 +273,13 @@ be ticked.
   plugin choices. A plugin those choices enable may bring its own hooks and MCP servers. The
   folder's `CLAUDE.md` loads only when your own Claude Code setting turns that on, and its
   `AGENTS.md` does not load ([Whose instructions a chat reads](using-the-app.md#code-folders)).
+- **Worktrees:** the project's folder in the work home (`<work home>/<slug>`) comes too when it
+  exists, is private, has no link or junction in its path, and neither holds nor lies inside VIKI
+  Agent's data folder or Bot copy area. It must also hold no `.claude` folder, `CLAUDE.md` or
+  `CLAUDE.local.md` at its top: Claude Code loads skills, commands, agents and plugin settings from
+  there, and VIKI Agent never puts them in a project folder. Otherwise the chat gets the code folder
+  alone. A folder
+  made after a chat started reaches it at its next start.
 - **Chats left out:** profile chats, routines, Bots, the suggestion run and Workbench chats gain
   no folder this way. A Bot's own code folder works differently
   ([Bot code copies](#bot-code-copies)).
