@@ -8,6 +8,7 @@ import { SESSION_COLOR_LABELS } from "../../state/accentLabels";
 import { type LiveNowKind, type LiveNowRow, liveNowAttention } from "../../state/liveNow";
 import { timeLabel } from "../../state/rows";
 import { Icon, type IconName } from "../Icon/Icon";
+import { StateMark } from "./StateMark";
 import "./LiveNow.css";
 
 export interface LiveNowProps {
@@ -26,22 +27,6 @@ const KIND_MARK: Record<LiveNowKind, { icon: IconName | null; word: string; clos
   },
 };
 
-const STATE_WORD = {
-  needs: t("live_now.state.needs"),
-  working: t("live_now.state.working"),
-  failed: t("live_now.state.failed"),
-  done: t("live_now.state.done"),
-  ready: t("live_now.state.ready"),
-} as const;
-
-/** The state's shape, since the palette is monochrome. Working is a dot, not an icon. */
-const STATE_ICON = {
-  needs: "question",
-  failed: "statusBlocked",
-  done: "check",
-  ready: "statusTodo",
-} as const satisfies Partial<Record<LiveNowRow["state"], IconName>>;
-
 export function LiveNow({ rows, nowMs }: LiveNowProps): ReactElement | null {
   if (rows.length === 0) return null;
   const attention = liveNowAttention(rows);
@@ -52,7 +37,10 @@ export function LiveNow({ rows, nowMs }: LiveNowProps): ReactElement | null {
 
   return (
     <section className="live-now" aria-label={t("live_now.title")}>
-      <h2 className="live-now-head">{`${t("live_now.title")}${need}`}</h2>
+      <h2 className="live-now-head">
+        {t("live_now.title")}
+        {need ? <span className="live-now-need">{need}</span> : null}
+      </h2>
       {rows.map((row) => (
         <LiveNowItem key={row.key} row={row} nowMs={nowMs} />
       ))}
@@ -101,14 +89,7 @@ function LiveNowItem({ row, nowMs }: LiveNowItemProps): ReactElement {
         onClick={row.onOpen}
       >
         <span className="live-now-top">
-          <span className="live-now-state">
-            {row.state === "working" ? (
-              <span className="live-now-dot breathe" aria-hidden="true" />
-            ) : (
-              <Icon name={STATE_ICON[row.state]} size={14} />
-            )}
-            <span className="sr-only">{STATE_WORD[row.state]}</span>
-          </span>
+          <StateMark state={row.state} />
           {mark.icon ? (
             <span className="live-now-kind">
               <Icon name={mark.icon} size={14} />

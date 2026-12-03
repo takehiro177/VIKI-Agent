@@ -6,18 +6,27 @@
   padding-bottom: 8px;
 }
 
+/* The heading reads like the list's own group labels (`.lbl`), without matching that selector. */
 .live-now-head {
   margin: 0;
   padding: 2px 8px 4px;
+  font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--t3);
+}
+
+.live-now-need {
+  color: var(--t0);
 }
 
 .live-now-row {
   position: relative;
   display: flex;
   align-items: flex-start;
+  border: 1px solid transparent;
   border-radius: 8px;
 }
 
@@ -32,9 +41,25 @@
   pointer-events: none;
 }
 
-.live-now-row:hover,
-.live-now-row[data-selected="true"] {
+.live-now-row:hover {
   background: var(--fill-pill);
+}
+
+/* The row on screen looks like the list's selected row: raised, outlined, with the accent bar. */
+.live-now-row[data-selected="true"] {
+  background: var(--g3);
+  border-color: var(--line);
+}
+
+.live-now-row[data-selected="true"]::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  background: var(--or);
+  border-radius: 1px;
 }
 
 .live-now-open {
@@ -54,30 +79,17 @@
 .live-now-top {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
-  font-size: 13px;
+  font-size: 13.5px;
+  line-height: 20px;
 }
 
-.live-now-state,
 .live-now-kind {
   flex: none;
   display: inline-flex;
   align-items: center;
-  color: var(--t2);
-}
-
-.live-now-row[data-state="needs"] .live-now-state,
-.live-now-row[data-state="failed"] .live-now-state {
-  color: var(--or-hi);
-}
-
-.live-now-dot {
-  width: 8px;
-  height: 8px;
-  margin: 0 3px;
-  border-radius: 50%;
-  background: var(--or);
+  color: var(--t3);
 }
 
 .live-now-title {
@@ -93,15 +105,16 @@
   flex: none;
   width: 4.5ch;
   text-align: right;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--t3);
 }
 
 .live-now-sub {
   display: flex;
   min-width: 0;
-  padding-left: 20px;
-  font-size: 11.5px;
+  padding-left: 21px;
+  font-size: 12px;
+  line-height: 18px;
   color: var(--t3);
   white-space: nowrap;
 }
@@ -174,21 +187,7 @@
   color: var(--or-hi);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .live-now-dot {
-    animation: none;
-  }
-}
-
-html[data-motion="reduce"] .live-now-dot {
-  animation: none;
-}
-
 @media (forced-colors: active) {
-  .live-now-dot {
-    background: CanvasText;
-  }
-
   .live-now-row[data-selected="true"] {
     border: 1px solid Highlight;
   }
