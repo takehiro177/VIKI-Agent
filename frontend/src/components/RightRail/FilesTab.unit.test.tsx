@@ -38,6 +38,20 @@ describe("FilesTab", () => {
     expect(line.compareDocumentPosition(written) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  test("the code folder alone shows without the empty line", () => {
+    render(<FilesTab folder={<i data-testid="folder" />} />);
+    expect(screen.getByTestId("folder")).toBeTruthy();
+    expect(screen.queryByText("No files in this chat yet.")).toBeNull();
+  });
+
+  test("a Bot chat in a worktree shows its code folder, then the written section", () => {
+    render(<FilesTab folder={<i data-testid="folder" />} written={<b data-testid="written" />} />);
+    const folder = screen.getByTestId("folder");
+    const written = screen.getByTestId("written");
+    expect(folder.compareDocumentPosition(written) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText("No files in this chat yet.")).toBeNull();
+  });
+
   test("a shared thread in front never draws the written section", () => {
     render(<FilesTab thread written={<b data-testid="written" />} />);
     expect(screen.queryByTestId("written")).toBeNull();
