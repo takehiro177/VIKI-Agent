@@ -1,0 +1,163 @@
+/* A Bot's cards by state in its Home. The fold head reads like the rail's other fold heads
+   (`.lbl` on a summary: mono, small caps, dim); the rows follow ThreadParticipants.css. At the
+   narrowest rail the content is 208 px: titles truncate on one line and Open chat keeps the
+   row's right edge. */
+/* Card titles, questions, options and notices are Bot-written: a long path or URL with no spaces
+   breaks anywhere instead of making the whole panel scroll sideways (one-line rows still
+   truncate, since `white-space: nowrap` keeps them on one line). */
+.bot-home :is(h3, p, button, li) {
+  overflow-wrap: anywhere;
+}
+
+.bot-home-groups {
+  display: grid;
+  min-width: 0;
+}
+
+.bot-home-group {
+  min-width: 0;
+  padding-top: 10px;
+}
+
+.bot-home-group + .bot-home-group {
+  margin-top: 4px;
+  border-top: 1px solid var(--hair);
+}
+
+.bot-home-group-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: calc(100% - 16px);
+  min-height: 28px;
+  margin: 0 8px 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bot-home-group-head:hover {
+  color: var(--t1);
+}
+
+.bot-home-group-head:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+.bot-home-group-caret {
+  flex: none;
+  display: inline-flex;
+}
+
+.bot-home-group-head[aria-expanded="true"] .bot-home-group-caret {
+  transform: rotate(90deg);
+}
+
+.bot-home-group-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-home-group-count {
+  flex: none;
+  color: var(--t3);
+}
+
+.bot-home-group-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bot-home-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px;
+  font-size: 13px;
+  color: var(--t1);
+}
+
+/* The mark's gutter is always there so titles align whether or not a row draws a mark. */
+.bot-home-row-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+}
+
+.bot-home-row-title {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bot-home-row-title:hover {
+  text-decoration: underline;
+}
+
+.bot-home-row-chat {
+  flex: none;
+  min-height: 28px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--t3);
+  cursor: pointer;
+}
+
+.bot-home-row-chat:hover {
+  color: var(--t1);
+}
+
+.bot-home-more {
+  display: block;
+  min-height: 28px;
+  margin: 2px 8px 0;
+  padding: 4px 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--or);
+  cursor: pointer;
+}
+
+.bot-home-more:hover {
+  color: var(--or-hi);
+}
+
+.bot-home-row-title:focus-visible,
+.bot-home-row-chat:focus-visible,
+.bot-home-more:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .bot-home-row-title:focus-visible,
+  .bot-home-row-chat:focus-visible,
+  .bot-home-more:focus-visible,
+  .bot-home-group-head:focus-visible {
+    outline-color: Highlight;
+  }
+}

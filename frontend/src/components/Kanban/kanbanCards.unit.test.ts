@@ -15,6 +15,7 @@ import {
   kanbanNeedsYou,
   kanbanReadRefs,
   kanbanStopped,
+  needsYouSet,
   runStopped,
   wakeTarget,
 } from "./kanbanCards";
@@ -670,5 +671,96 @@ describe("kanbanStopped", () => {
       ["kanban/fresh.md", { bot: engineer, run: run("kanban/fresh.md", { ended_at: endedAt(2) }) }],
     ]);
     expect(kanbanStopped(lanes, listing, runs)).toEqual([]);
+  });
+});
+
+describe("needsYouSet", () => {
+  const checker = bot("c", "pc", "Checker");
+  const live = (ref: string, kind: BotCardRun["kind"]): [string, CardRunView] => [
+    ref,
+    { bot: checker, run: run(ref, { kind, state: "live", ended_at: null }) },
+  ];
+  const lanesOf = (statuses: Record<string, string>, over: Partial<KanbanListing> = {}) => {
+    const entries = Object.entries(statuses).map(([ref, status]) => item(ref, {}, { status }));
+    const listing = listingOf(
+      entries.map((e) => e.ref),
+      over,
+    );
+    return { listing, lanes: kanbanLanes(listing, new Map(entries.map((e) => [e.ref, e])), NOW) };
+  };
+  const refs = (cards: KanbanCard[]) => cards.map((c) => c.ref);
+
+  it("holds a review card whose newest run is a live check or a live fix", () => {
+    const { listing, lanes } = lanesOf({
+      "kanban/checked.md": "review",
+      "kanban/fixed.md": "review",
+      "kanban/plain.md": "review",
+    });
+    const runs = new Map([live("kanban/checked.md", "check"), live("kanban/fixed.md", "fix")]);
+    const set = needsYouSet(lanes, listing, runs);
+    expect(refs(set.cards)).toEqual(["kanban/plain.md"]);
+    expect(refs(set.held)).toEqual(["kanban/checked.md", "kanban/fixed.md"]);
+    expect(set.stopped).toEqual([]);
+  });
+
+  it("keeps a review card whose newest run is a kept verdict, a live task, or absent", () => {
+    const { listing, lanes } = lanesOf({
+      "kanban/ended.md": "review",
+      "kanban/task.md": "review",
+      "kanban/none.md": "review",
+    });
+    const runs = new Map<string, CardRunView>([
+      ["kanban/ended.md", { bot: checker, run: run("kanban/ended.md", { kind: "check" }) }],
+      live("kanban/task.md", "task"),
+    ]);
+    const set = needsYouSet(lanes, listing, runs);
+    expect(refs(set.cards).sort()).toEqual(["kanban/ended.md", "kanban/none.md", "kanban/task.md"]);
+    expect(set.held).toEqual([]);
+  });
+
+  it("never holds a blocked card, even with a live check on it", () => {
+    const { listing, lanes } = lanesOf({ "kanban/b.md": "blocked" });
+    const set = needsYouSet(lanes, listing, new Map([live("kanban/b.md", "check")]));
+    expect(refs(set.cards)).toEqual(["kanban/b.md"]);
+    expect(set.held).toEqual([]);
+  });
+
+  it("puts stopped cards in stopped, counted with cards as the one number", () => {
+    const endedAt = new Date(NOW - 2 * H).toISOString();
+    const { listing, lanes } = lanesOf(
+      { "kanban/s.md": "working", "kanban/r.md": "review" },
+      { modified: new Map([["kanban/s.md", (NOW - 2 * H) / 1000 - 60]]) },
+    );
+    const runs = new Map<string, CardRunView>([
+      ["kanban/s.md", { bot: checker, run: run("kanban/s.md", { ended_at: endedAt }) }],
+    ]);
+    const set = needsYouSet(lanes, listing, runs);
+    expect(refs(set.stopped)).toEqual(["kanban/s.md"]);
+    expect(refs(set.cards)).toEqual(["kanban/r.md"]);
+    expect(set.cards.length + set.stopped.length).toBe(2);
+  });
+
+  it("orders by waitingSince when given, else by the listing's modified time", () => {
+    const { listing, lanes } = lanesOf(
+      { "kanban/a.md": "review", "kanban/b.md": "review" },
+      {
+        modified: new Map([
+          ["kanban/a.md", 500],
+          ["kanban/b.md", 100],
+        ]),
+      },
+    );
+    expect(refs(needsYouSet(lanes, listing, new Map()).cards)).toEqual([
+      "kanban/b.md",
+      "kanban/a.md",
+    ]);
+    const waiting = new Map([
+      ["kanban/a.md", 10],
+      ["kanban/b.md", 100],
+    ]);
+    expect(refs(needsYouSet(lanes, listing, new Map(), waiting).cards)).toEqual([
+      "kanban/a.md",
+      "kanban/b.md",
+    ]);
   });
 });

@@ -1,0 +1,70 @@
+/* The Bot's header at the top of its Home. Sized for the narrowest rail: 240 px wide leaves 208 px
+   of content, so text truncates with an ellipsis and the three controls share one line. */
+.bot-home-header {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 8px 10px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.bot-home-header-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bot-home-header-text {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+
+.bot-home-header-name,
+.bot-home-header-role,
+.bot-home-header-status {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-home-header-name {
+  font-size: 13px;
+  color: var(--t1);
+}
+
+.bot-home-header-role {
+  font-size: 11.5px;
+  color: var(--t2);
+}
+
+.bot-home-header-status {
+  font-size: 11.5px;
+  color: var(--t3);
+}
+
+.bot-home-header-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bot-home-header-btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+
+.bot-home-header-more {
+  margin-left: auto;
+}
+
+.bot-home-header-btn:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}

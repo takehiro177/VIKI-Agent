@@ -1422,10 +1422,12 @@ lists each Bot with its chats; selecting a Bot's row there opens its main chat a
 
 A new Bot chat or task thread opens with the Bot's icon above the wordmark. Its header shows the
 Bot's name, its seat's role, **Main Bot chat** or **Task thread** with the revision the chat was
-prepared with, and **Chats & routines**, which returns to that Bot. The right panel shows
-**Needs you** first, then **Bot activity**: **Refresh activity**, **This Bot's routines** with
-**Run now**, and the latest run with **Open latest run chat**; **Show all** opens the Bot.
-**Context & loadout** opens from the context ring in the message box.
+prepared with. The right panel shows **Needs you** first; its **Home** tab starts with the Bot's
+header (**Memory**, **Settings** and a **⋯** menu), then the Bot's Kanban cards by state, answered
+in place, then **Automations**: the Bot's routines with **Run now**, and the latest run with
+**Open latest run chat**. **Context & loadout** opens from the context ring in the message box.
+The Kanban icon in the left rail shows how many cards wait for you, and its name reads "Kanban, N
+need you". See [Bots](bots.md#task-threads) for the groups and the header menu.
 
 Each row says what its Bot is doing, and shows the same status when you point at one. See
 [Bots](bots.md) for profile revisions, context limits, routine controls and removal.
@@ -1528,7 +1530,7 @@ See [Create and run routines](bots.md#create-and-run-routines) and
 ### Subagents and running work
 
 **Capabilities → Subagents** and **Skills** show the available native helpers. Running subagents
-appear in the activity panel.
+appear on the right panel's **Home** tab.
 
 Under **Capabilities**, choose **Subagents** for **Running work**. It lists chats open in VIKI,
 including idle ones, with **Open**, **Stop** and **Close** controls. Work shown as running

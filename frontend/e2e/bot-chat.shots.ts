@@ -155,13 +155,13 @@ async function expectPanelIntersection(page: Page): Promise<void> {
     .getByRole("dialog", { name: "VIKI panel", exact: true })
     .evaluate((drawer) => {
       const needs = drawer.querySelector(".right-rail-panel .rail-section:has(.need-open)");
-      const activity = drawer.querySelector(".right-rail-panel .bot-chat-activity");
+      const activity = drawer.querySelector(".right-rail-panel .bot-home");
       const panel = drawer.querySelector<HTMLElement>(".right-rail-panel:not([hidden])");
       const details = drawer.querySelector<HTMLElement>(".right-rail-details");
       const targets = [
         ["Needs you", needs?.querySelector(".rail-section-head .lbl")],
         ["waiting card", needs?.querySelector(".rail-section-body .need")],
-        ["Bot activity", activity?.querySelector(".bot-chat-activity-head h2")],
+        ["Bot activity", activity?.querySelector(".bot-home-header-name")],
         [
           "Morning brief",
           [...(activity?.querySelectorAll(".routines-rail-row") ?? [])].find((row) =>
@@ -260,7 +260,7 @@ test("Chief's Bot, one manual routine and one waiting card", async () => {
   await conversation.click();
   const activity = page.getByRole("region", { name: "Bot activity", exact: true });
   await activity.waitFor();
-  await page.getByRole("button", { name: "Chats & routines", exact: true }).click();
+  await activity.getByRole("button", { name: "Settings for Chief", exact: true }).click();
   await page.getByRole("button", { name: "New routine", exact: true }).click();
   const editor = page.getByRole("region", { name: "New routine", exact: true });
   await editor.getByLabel("Name", { exact: true }).fill("Morning brief");

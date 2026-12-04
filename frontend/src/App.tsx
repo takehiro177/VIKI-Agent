@@ -86,7 +86,7 @@ import type { CapturesApi } from "./clients/vaults/capturesApi";
 import { type CommandId, commandFor, type Navigation, type View } from "./commands";
 import { createAvatarUrls } from "./components/Avatar/avatarUrls";
 import { type Identity, IdentityContext } from "./components/Avatar/identity";
-import { BotChatActivity, botErrorText } from "./components/Bots/BotChatActivity";
+import { botErrorText } from "./components/Bots/BotChatActivity";
 import { BotChatBar } from "./components/Bots/BotChatBar";
 import { BotFace } from "./components/Bots/BotFace";
 import type { BotRoutinesProps } from "./components/Bots/BotRoutines";
@@ -105,7 +105,7 @@ import {
   parseBotIcons,
 } from "./components/Bots/botHues";
 import { BOT_MCP_OFF_KEY, parseBotMcpOff, readBotMcpOff } from "./components/Bots/botMcpOff";
-import type { TeamLive } from "./components/Bots/botStatus";
+import { botStatus, type TeamLive } from "./components/Bots/botStatus";
 import { fillStarterTeam } from "./components/Bots/seatBots";
 import { ThreadParticipants } from "./components/Bots/ThreadParticipants";
 import { botName, type SeatId, teamRoster } from "./components/Bots/team";
@@ -181,6 +181,7 @@ import { HelpCenter } from "./components/Help/HelpCenter";
 import { Icon } from "./components/Icon/Icon";
 import { CardCheckRunner, type CheckLaunchResult } from "./components/Kanban/CardCheckRunner";
 import type { CheckAction } from "./components/Kanban/cardChecks";
+import { KanbanNeedsCount } from "./components/Kanban/KanbanNeedsCount";
 import { KanbanView } from "./components/Kanban/KanbanView";
 import {
   checkThreadMessage,
@@ -217,6 +218,7 @@ import { ToolsInventory } from "./components/Profiles/ToolsInventory";
 import { RecoveryView } from "./components/Recovery/RecoveryView";
 import { AgentRuns } from "./components/RightRail/AgentRuns";
 import { BetweenChats } from "./components/RightRail/BetweenChats";
+import { BotHome } from "./components/RightRail/BotHome";
 import { ConnectorsTab } from "./components/RightRail/ConnectorsTab";
 import { FilesTab } from "./components/RightRail/FilesTab";
 import { HomeTab } from "./components/RightRail/HomeTab";
@@ -4459,6 +4461,8 @@ export function App({
   // The left rail's Bots section. Folds live in this window's memory only; a Bot's default
   // depends on the selected chat, so a toggle flips what the tree draws, not a fixed default.
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  // The Kanban icon's count of cards waiting for the owner, reported by `kanbanCount` below.
+  const [kanbanNeeds, setKanbanNeeds] = useState(0);
   const [createRequest, setCreateRequest] = useState(0);
   const createSeq = useRef(0);
   const [botsChanged, setBotsChanged] = useState(0);
@@ -9328,6 +9332,7 @@ export function App({
               ...(sessionsBlocked && view === "chat" ? { describedBy: "readiness-reason" } : {}),
             },
             routinesAttention: attentionCount(routinesSnapshot.items, appSnapshot.sessions),
+            kanbanNeeds,
             live: <LiveNow rows={liveNowRows} nowMs={now} />,
             ...(railBotsOn
               ? {
@@ -9546,6 +9551,27 @@ export function App({
       item.last_attempt,
     ]),
   );
+  // A Bot's chat (main or task thread) with no thread tab in front has the Bot's Home; a thread
+  // keeps its Participants and a plain chat keeps Up next.
+  const botHomeShown = Boolean(botsApi && botHere && selectedId && railThreadId === null);
+  // Home's cards come from the active vault only, as the Kanban view's own condition.
+  const homeVault = vaultApi && activeVault?.kind === "vault" && !codeActive ? activeVault : null;
+  // Renderless and rendered beside `{palette}` in both returns, not in a sidebar slot some views
+  // drop, so a view switch does not restart its read. Its key is prefixed: `cardCheckRunner`, a
+  // sibling there, is keyed by the bare workspace id, and two siblings with one key remount each
+  // other in a loop.
+  const kanbanCount =
+    botsAvailable && vaultApi && homeVault ? (
+      <KanbanNeedsCount
+        key={`needs-count:${homeVault.workspace_id}`}
+        api={vaultApi}
+        workspaceId={homeVault.workspace_id}
+        bots={railBots.bots ?? []}
+        changes={appSnapshot.kanban?.[homeVault.workspace_id] ?? 0}
+        online={online}
+        onCount={(n) => setKanbanNeeds(n ?? 0)}
+      />
+    ) : null;
   const visiblePaneChats = new Set(
     visibleMultiPanes && view === "chat"
       ? paneGroups(panes.layout).flatMap((group) =>
@@ -9702,18 +9728,28 @@ export function App({
                     }}
                   />
                 ) : null
-              ) : botsApi && botHere && selectedId ? (
-                <BotChatActivity
-                  key={`${botHere.botId}:${selectedId}`}
-                  api={botsApi}
-                  botId={botHere.botId}
-                  sessionId={selectedId}
-                  main={botHere.main}
+              ) : botHere && botHomeShown && rightRailPanel === "home" ? (
+                // RailTabs keeps every panel mounted, so the selected-panel test is what stops
+                // Home's read while Work, Connectors or Files is in front.
+                <BotHome
+                  key={botHere.botId}
+                  bot={botHere.bot}
+                  role={botHere.role ?? ""}
+                  status={botStatus(botHere.bot, teamLive, teamVaultId ?? null)}
+                  {...(homeVault && vaultApi ? { api: vaultApi } : {})}
+                  workspaceId={homeVault?.workspace_id ?? activeWorkspaceId ?? ""}
+                  {...(botsApi ? { botsApi } : {})}
+                  changes={appSnapshot.kanban?.[homeVault?.workspace_id ?? ""] ?? 0}
+                  online={online}
+                  refreshKey={botRoutineRefreshKey}
+                  write={writeScope && vaultApi ? { api: vaultApi, ...writeScope } : null}
+                  onWake={wakeBot}
+                  onResume={resumeCard}
                   {...(botActivityMemory ? { memory: botActivityMemory } : {})}
-                  onOpenSession={(id) => {
-                    if (navigate({ view: "chat" })) openSession(id, true);
-                  }}
-                  {...(routinesStore
+                  usage={Boolean(botUsageApi)}
+                  folds={folds}
+                  onFold={(key, open) => setFolds((previous) => new Map(previous).set(key, open))}
+                  {...(routinesStore && botRoutineItems.length > 0
                     ? {
                         routines: (
                           <RoutinesRail
@@ -9723,10 +9759,25 @@ export function App({
                             onShowAll={() => showBot(botHere.botId)}
                           />
                         ),
-                        refreshKey: botRoutineRefreshKey,
-                        onRefresh: routinesStore.refresh,
                       }
                     : {})}
+                  onShowBot={(section, origin) => {
+                    if (showBot(botHere.botId, origin) && section === "usage")
+                      setBotsSection("usage");
+                  }}
+                  // Both go through `navigate` and `openSession`, the guarded path Kanban's Open
+                  // chat uses, never a chat sink directly.
+                  onOpenChat={(id) => {
+                    if (navigate({ view: "chat" })) openSession(id, true);
+                  }}
+                  onOpenSession={(id) => {
+                    if (navigate({ view: "chat" })) openSession(id, true);
+                  }}
+                  onOpenNote={openVaultNote}
+                  onOpenKanban={() => {
+                    if (commandFor("bots.open", shellSnapshot, view).enabled)
+                      navigate({ view: "kanban" });
+                  }}
                 />
               ) : null
             }
@@ -9782,24 +9833,26 @@ export function App({
               ) : null
             }
             upNext={
-              <UpNextSection
-                routines={
-                  routinesStore ? (
-                    <RoutinesRail
-                      snapshot={{
-                        ...routinesSnapshot,
-                        items: botHere
-                          ? routinesSnapshot.items.filter(
-                              (item) => !botHere.bot.routine_ids.includes(item.routine_id),
-                            )
-                          : routinesSnapshot.items,
-                      }}
-                      {...routineRailProps}
-                      onShowAll={() => navigate({ view: "routines" })}
-                    />
-                  ) : null
-                }
-              />
+              botHomeShown ? null : (
+                <UpNextSection
+                  routines={
+                    routinesStore ? (
+                      <RoutinesRail
+                        snapshot={{
+                          ...routinesSnapshot,
+                          items: botHere
+                            ? routinesSnapshot.items.filter(
+                                (item) => !botHere.bot.routine_ids.includes(item.routine_id),
+                              )
+                            : routinesSnapshot.items,
+                        }}
+                        {...routineRailProps}
+                        onShowAll={() => navigate({ view: "routines" })}
+                      />
+                    ) : null
+                  }
+                />
+              )
             }
           />
         }
@@ -10001,6 +10054,7 @@ export function App({
           rightRail={view === "code" ? rightRail : null}
         />
         {palette}
+        {kanbanCount}
         {inbox}
         {arrivalStatus}
         {captureTriage}
@@ -10838,8 +10892,6 @@ export function App({
               bot={botChat.bot}
               main={botChat.main}
               {...(botChat.role ? { role: botChat.role } : {})}
-              {...(botActivityMemory?.sessionId === id ? { memory: botActivityMemory } : {})}
-              onManage={() => showBot(botChat.botId)}
             />
           ) : null}
         </IdentityContext.Provider>
@@ -10884,10 +10936,6 @@ export function App({
                     bot={botChat.bot}
                     main={botChat.main}
                     {...(botChat.role ? { role: botChat.role } : {})}
-                    {...(botActivityMemory?.sessionId === selectedId
-                      ? { memory: botActivityMemory }
-                      : {})}
-                    onManage={() => showBot(botChat.botId)}
                   />
                 ) : null}
               </>
@@ -11097,6 +11145,7 @@ export function App({
         statusBar={statusBar}
       />
       {palette}
+      {kanbanCount}
       {inbox}
       {arrivalStatus}
       {captureTriage}

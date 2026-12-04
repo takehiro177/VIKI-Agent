@@ -22,8 +22,8 @@ import {
   type KanbanNotice,
   kanbanAttention,
   kanbanLanes,
-  kanbanNeedsYou,
-  kanbanStopped,
+  type NeedsYouSet,
+  needsYouSet,
   runStopped,
   type UnreadCode,
   wakeTarget,
@@ -312,18 +312,13 @@ export function KanbanView({
     };
   }
 
-  // Section 4: a review card whose newest run is a live check or fix is the Checker's or its
-  // worker's to finish right now, not the owner's — left out of Needs you until it needs the
-  // owner again (a kept PASS/FAIL verdict, or no run at all, still shows as usual).
-  const needsYouCards = ready
-    ? kanbanNeedsYou(lanes, { ...ready.listing, modified: ready.waitingSince })
-    : [];
-  const needsYouBase = needsYouCards.filter((card) => {
-    if (card.status !== "review") return true;
-    const view = runs.get(card.ref);
-    return !(view?.run.state === "live" && (view.run.kind === "check" || view.run.kind === "fix"));
-  });
-  const stoppedCards = ready ? kanbanStopped(lanes, ready.listing, runs) : [];
+  // Section 4: `needsYouSet` leaves a review card whose newest run is a live check or fix out of
+  // Needs you (the Checker's or its worker's to finish) until it needs the owner again.
+  const set: NeedsYouSet = ready
+    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince)
+    : { cards: [], held: [], stopped: [] };
+  const needsYouBase = set.cards;
+  const stoppedCards = set.stopped;
   const needsYouItems: NeedsYouItem[] = [
     ...needsYouBase.map((card) => buildNeedsYouItem(card)),
     ...stoppedCards.map((card) => buildNeedsYouItem(card, runs.get(card.ref)?.bot)),
@@ -332,9 +327,7 @@ export function KanbanView({
   // keeps today's wording) — `kanbanAttention` itself (P11, frozen) knows nothing of runs. The
   // review count leaves out the review cards hidden above (A-12), so the heading counts the items.
   const attention = ready ? kanbanAttention(ready.listing, lanes) : null;
-  const listed = attention
-    ? { ...attention, review: attention.review - (needsYouCards.length - needsYouBase.length) }
-    : null;
+  const listed = attention ? { ...attention, review: attention.review - set.held.length } : null;
   const counts =
     listed && stoppedCards.length > 0 ? { ...listed, stopped: stoppedCards.length } : listed;
 

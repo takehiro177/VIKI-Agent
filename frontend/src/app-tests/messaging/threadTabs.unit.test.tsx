@@ -1128,7 +1128,7 @@ test("the thread in front is shown to the store only while the chat is on screen
   const rail = within(screen.getByRole("navigation", { name: "Navigation and sessions" }));
   expect(reads()).toBe(1);
 
-  await click(rail.getByRole("button", { name: "Kanban" }));
+  await click(rail.getByRole("button", { name: /^Kanban/ }));
   await click(rail.getByRole("button", { name: "Chat" }));
 
   expect(reads()).toBe(2);
@@ -1301,7 +1301,7 @@ test("a view change away and back with two thread panes keeps the box with the f
   await click(tabButton(TAB2));
   const rail = within(screen.getByRole("navigation", { name: "Navigation and sessions" }));
 
-  await click(rail.getByRole("button", { name: "Kanban" }));
+  await click(rail.getByRole("button", { name: /^Kanban/ }));
   await click(rail.getByRole("button", { name: "Chat" }));
 
   expect(threadBoxes(pane(0))).toHaveLength(0);

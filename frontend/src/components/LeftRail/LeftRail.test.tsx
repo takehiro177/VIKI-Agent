@@ -187,6 +187,27 @@ test("only the available Routines destination exposes its positive attention cou
   expect(screen.queryByRole("button", { name: /Routines/ })).toBeNull();
 });
 
+test("the Kanban destination exposes its positive needs-you count and Routines is unchanged", () => {
+  const { rerender } = render(
+    <LeftRail
+      onNavigate={vi.fn()}
+      destinations={["chat", "kanban", "routines"]}
+      kanbanNeeds={2}
+      routinesAttention={3}
+    />,
+  );
+  const kanban = screen.getByRole("button", { name: "Kanban, 2 need you" });
+  expect(kanban.querySelector('[aria-hidden="true"].rail-count')?.textContent).toBe("2");
+  const routines = screen.getByRole("button", { name: "Routines, 3 need you" });
+  expect(routines.querySelector(".rail-count")?.textContent).toBe("3");
+  rerender(
+    <LeftRail onNavigate={vi.fn()} destinations={["chat", "kanban", "routines"]} kanbanNeeds={0} />,
+  );
+  expect(screen.getByRole("button", { name: "Kanban" }).querySelector(".rail-count")).toBeNull();
+  rerender(<LeftRail onNavigate={vi.fn()} destinations={["chat", "kanban", "routines"]} />);
+  expect(screen.getByRole("button", { name: "Kanban" }).querySelector(".rail-count")).toBeNull();
+});
+
 test("the live slot sits between Search and the session list and does not scroll with it", () => {
   const { container } = render(
     <LeftRail live={<div data-testid="live">live</div>}>
