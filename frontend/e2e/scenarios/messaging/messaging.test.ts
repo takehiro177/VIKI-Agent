@@ -375,7 +375,7 @@ test("stopped bots connect explicitly and failures or cooldown do not affect sib
     wire.set("slack", "stopped", true);
     await messaging.getByRole("button", { name: "Refresh status", exact: true }).click();
     const restartNote = slack.getByText(
-      "Restart VIKI Agent to use this bot again with the current workspace.",
+      "Restart VIKI Agent to use this bot again with the current vault.",
     );
     await restartNote.waitFor();
     const restartId = await restartNote.getAttribute("id");
