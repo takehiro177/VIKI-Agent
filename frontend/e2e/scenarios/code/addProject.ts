@@ -54,7 +54,7 @@ export async function addProject(
   const dialog = page.getByRole("dialog", { name: "Add project…", exact: true });
   if (available)
     await dialog.getByRole("button", { name: "Type a path instead", exact: true }).click();
-  await dialog.getByLabel("Code folder path").fill(folder);
+  await dialog.getByLabel("Project folder path").fill(folder);
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
   await dialog.getByRole("button", { name: "Trust…", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });

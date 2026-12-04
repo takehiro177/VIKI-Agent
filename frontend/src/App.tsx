@@ -9750,7 +9750,13 @@ export function App({
             workspace: {
               label: shellSnapshot.capabilities?.workspace.active?.name ?? "Vault",
               ...(shellSnapshot.capabilities?.workspace.active
-                ? { detail: `${shellSnapshot.capabilities.workspace.active.policy} vault` }
+                ? {
+                    detail: `${shellSnapshot.capabilities.workspace.active.policy} ${
+                      shellSnapshot.capabilities.workspace.active.kind === "code"
+                        ? "project"
+                        : "vault"
+                    }`,
+                  }
                 : {}),
             },
             ...(shell

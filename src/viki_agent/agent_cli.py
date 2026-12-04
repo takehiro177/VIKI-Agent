@@ -86,7 +86,10 @@ _FIX_BY_CODE = {
         "Ask the owner to create this Bot in Agents."
     ),
     "too_long_to_review": "Too long to review here; change it in Settings.",
-    "unknown_workspace": "Pass a project's ID from `viki-agent status --json` as --workspace.",
+    "unknown_workspace": (
+        "Pass the ID of a vault (routines, Bots) or a project (issues, pull) as --workspace; "
+        "vault IDs are in `viki-agent status --json`, project IDs in `viki-agent project list`."
+    ),
     "gh_missing": "Ask the owner to install the GitHub CLI (gh) and sign in with gh auth login.",
     "gh_signed_out": "Ask the owner to run gh auth login in a terminal.",
     "name_taken": "Choose another --name.",
@@ -606,9 +609,7 @@ def _active_workspace(status_body: dict[str, Any]) -> str:
             workspace_id = workspace.get("workspace_id")
             if isinstance(workspace_id, str):
                 return workspace_id
-    raise _CliError(
-        "no_active_workspace", "No active project.", "Open VIKI Agent and pick a project."
-    )
+    raise _CliError("no_active_workspace", "No active vault.", "Open VIKI Agent and pick a vault.")
 
 
 def _profile_revision(status_body: dict[str, Any], profile_id: str) -> int:
@@ -812,7 +813,7 @@ def _cmd_routines_enable(
         if code == "not_ready":
             return (
                 "Change what the blockers name in VIKI Agent (for example a profile's "
-                "permission mode or the project), then try again."
+                "permission mode or the vault), then try again."
             )
         return None
 
@@ -838,7 +839,7 @@ def _cmd_bots_create(
 
     def fix_for(code: str) -> str | None:
         return (
-            "A Bot already exists for that profile and project; check `viki-agent status --json`."
+            "A Bot already exists for that profile and vault; check `viki-agent status --json`."
             if code == "conflict"
             else None
         )

@@ -95,7 +95,7 @@ const PAGE_OF_KEY: Readonly<Record<string, SettingsPage>> = {
  * shows it either. `bots.auto_reflect` and `bots.auto_dream` are switched on a Bot's Learning
  * card, so no settings page shows them either. `updates.check` is switched on Diagnostics and
  * About's Updates card, so no settings page shows it either. `chat.claude_account_picks` is
- * written by the per-folder select on Workspaces and Vault, Bot settings' select and the new
+ * written by the per-folder select on the Vault settings page, Bot settings' select and the new
  * chat's select, so no settings page shows it as a row either. */
 export const HIDDEN_KEYS: ReadonlySet<string> = new Set([
   "chat.llm_connections",

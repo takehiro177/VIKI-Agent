@@ -65,9 +65,8 @@ Keep the desktop host awake and VIKI Agent running:
 - **macOS:** in a browser window, keep that browser running; in VIKI Agent's own window,
   keep a window open.
 
-A project used as the startup folder must be persistent and ordinary. Selecting another vault or project in the app
-does not move a bridge: it keeps working in the folder VIKI Agent started with. VIKI Agent checks
-that folder again before the bridge starts a conversation.
+Selecting another vault in the app does not move a bridge: it keeps working in the vault VIKI Agent started with.
+VIKI Agent checks that vault again before the bridge starts a conversation.
 
 > [!IMPORTANT]
 > Prompts, final replies, complete operation requests and, after you send `!viki questions on`,

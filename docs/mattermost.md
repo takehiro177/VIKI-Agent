@@ -123,9 +123,8 @@ Keep the desktop host awake and VIKI Agent running:
 - **macOS:** in a browser window, keep that browser running; in VIKI Agent's own window,
   keep a window open.
 
-The bridge works in the vault or project selected when VIKI Agent started. A project used as the startup
-folder must be persistent and ordinary. Changing the desktop's selected vault or project does not move
-the bridge conversation.
+The bridge works in the vault selected when VIKI Agent started. Changing the desktop's selected vault does
+not move the bridge conversation.
 
 If the startup folder moves, or its registration or policy changes, the bridge refuses to start a
 conversation there. Fix the problem, then restart VIKI Agent.

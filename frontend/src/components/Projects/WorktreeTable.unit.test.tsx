@@ -971,8 +971,8 @@ const botCopy = (over: Partial<NonNullable<WorktreeJson["bot_copy"]>> = {}) => (
 });
 
 test.each([
-  ["session", botCopy(), "Bot copy: Ada · Fix tests"],
-  ["task", botCopy({ kind: "task", title: null }), "Bot copy: Ada"],
+  ["session", botCopy(), "Bot worktree: Ada · Fix tests"],
+  ["task", botCopy({ kind: "task", title: null }), "Bot worktree: Ada"],
   ["thread", botCopy({ kind: "thread", title: "Review plan" }), "Bot thread copy: Review plan"],
 ])("a %s copy names its Bot or thread, hides Start chat and says why", async (_, bot, words) => {
   const row = worktree({ branch: "viki/bot", bot_copy: bot });
@@ -1014,7 +1014,7 @@ test("Bot and chat names with markup stay text", async () => {
     bot_copy: botCopy({ bot_name: evil, title: "<b>x</b>" }),
   });
   await setup(stub([row]));
-  expect(screen.getByText(`Bot copy: ${evil} · <b>x</b>`)).toBeTruthy();
+  expect(screen.getByText(`Bot worktree: ${evil} · <b>x</b>`)).toBeTruthy();
   expect(document.querySelector("img, b")).toBeNull();
 });
 

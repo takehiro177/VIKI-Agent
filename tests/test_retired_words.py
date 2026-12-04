@@ -2,15 +2,19 @@
 
 The window, the CLI and the docs say Vault, Project, Main checkout, Worktree, Work home, Stage and
 Bot worktree. The eight retired words below must not come back in the CLI's help and messages,
-the server's string constants, `docs/*.md` or the root README. A hit is a failure that lists
-every place, grouped by file, so a sweep can fix them; the window's side is
-`frontend/src/retiredWords.unit.test.ts`.
+the server's string constants, `docs/*.md`, the root README or the Markdown the starter vault
+ships (`src/viki_agent/resources/starter/**/*.md`, text Claude reads in people's vaults). A hit
+is a failure that lists every place, grouped by file, so a sweep can fix them; the window's side
+is `frontend/src/retiredWords.unit.test.ts`.
 
 What is not scanned: code spans, fenced blocks, link targets and URLs in Markdown; docstrings,
 logger calls and string constants without a space in Python (they are ids, keys and flag names);
-`docs/manual` (generated) and the other folders under `docs/`. A word inside an identifier
-(`workspace_id`, `workspaces.add.button`, `/api/v2/workspaces`) is not a hit. `ALLOW` lists the
-rest: file -> exact text -> why it stays; a hit is allowed when it begins inside that text.
+`docs/manual` (generated) and the other folders under `docs/`. Exempt on purpose, because they
+are not scanned (HTML and TypeScript): `docs/showcase/**` and `frontend/e2e/shell.shots.ts`
+(both re-made in the public video re-shoot task) and `docs/blog/*.html` (dated posts, history).
+A word inside an identifier (`workspace_id`, `workspaces.add.button`, `/api/v2/workspaces`) is
+not a hit. `ALLOW` lists the rest: file -> exact text -> why it stays; a hit is allowed when it
+begins inside that text.
 """
 
 from __future__ import annotations
@@ -195,7 +199,8 @@ def python_hits(rel: str, source: str) -> list[str]:
 
 
 def _markdown_files() -> list[Path]:
-    return sorted([*(REPO / "docs").glob("*.md"), REPO / "README.md"])
+    starter = (SRC / "resources" / "starter").rglob("*.md")
+    return sorted([*(REPO / "docs").glob("*.md"), REPO / "README.md", *starter])
 
 
 def _python_files() -> list[Path]:
@@ -288,6 +293,15 @@ def test_a_planted_word_is_caught_in_docs_prose_and_a_python_constant() -> None:
     assert hits[0].startswith("src/viki_agent/x.py:1:")
 
 
+def test_a_planted_word_is_caught_in_a_starter_markdown_resource() -> None:
+    starter = SRC / "resources" / "starter"
+    rel = (starter / "dot-claude" / "skills" / "viki-agent" / "SKILL.md").relative_to(REPO)
+    assert rel in {path.relative_to(REPO) for path in _markdown_files()}
+    text = "Read a code folder's issues with `--workspace <id>`."
+    hits = prose_hits(rel.as_posix(), text, mask_markdown(text))
+    assert [hit.rsplit("[", 1)[1] for hit in hits] == ["code folder]"]
+
+
 def test_python_skips_docstrings_logger_calls_and_space_free_constants() -> None:
     source = '''"""Module docs about a workspace."""
 
@@ -320,6 +334,7 @@ def test_scans_the_cli_the_server_the_docs_and_the_readme() -> None:
     assert SRC / "agent_cli.py" in _python_files()
     names = {path.name for path in _markdown_files()}
     assert {"README.md", "using-the-app.md", "security.md"} <= names
+    assert {"AGENTS.template.md", "SKILL.md"} <= names
     assert not any("manual" in path.parts for path in _markdown_files())
 
 

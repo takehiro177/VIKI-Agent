@@ -188,7 +188,7 @@ like this:
 |---|---|
 | A project whose uncommitted changes you keep on purpose | VIKI looks at each state of those changes once. Set **Look on my behalf** to **Ask first** or **Off** to stop these chats. |
 | A project with only new, untracked files | VIKI checks changes to files Git already tracks, so such a folder gets no look. |
-| A launch that opened a project instead of a vault | VIKI checks projects for **Look on my behalf** only while a vault is the active one. |
+| A project selection stored by an earlier version | VIKI Agent starts with Chat only. **Look on my behalf** checks projects only while a vault is the active one. |
 | A project's look item that closes and comes back | VIKI lists a project only from a check in the last half hour that found its changes idle for a day. It checks one folder at a time. So an item can close until that folder's next check. This can happen after VIKI Agent starts, after a failed check, or with more trusted folders than checks in half an hour. |
 | A project that uses Git LFS or another Git filter | VIKI's check runs `git status` there, as the Code tab does. So the folder's own Git filters run and may update their cache under `.git`. In a Bot copy, only Git LFS's own commands run. |
 | A trusted project whose `.claude` settings or `.mcp.json` change after you trusted it | Chats there, VIKI's looks included, run the new hooks and servers without asking again. Set **Look on my behalf** to **Ask first** to start every look yourself. |

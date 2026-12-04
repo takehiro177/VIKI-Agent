@@ -36,7 +36,7 @@ const PROFILE_NAME = `Synthetic assistant ${"W".repeat(80)}`;
 const ROUTINE_NAME = `Synthetic scheduled review ${"W".repeat(80)}`;
 const ROUTINE_PURPOSE = "Review synthetic notes before the daily meeting.";
 const MODEL = "synthetic-model";
-const INACTIVE_WARNING = "This workspace is not currently active, so a run cannot start.";
+const INACTIVE_WARNING = "This vault is not currently active, so a run cannot start.";
 const workspace = workspaceFixture({
   root: "/synthetic/vault",
   name: "Synthetic library",
@@ -769,7 +769,7 @@ test.each([
     const routineFacts = page.locator(".routine-preview-facts");
     expect(await routineFacts.locator("dt").allTextContents()).toEqual([
       "Profile",
-      "Workspace",
+      "Vault",
       "Schedule zone",
       "Time limit",
     ]);

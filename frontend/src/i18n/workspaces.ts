@@ -1,5 +1,5 @@
 /**
- * The Workspaces and Vault page, `PolicyPanel`, `ProvidersPage`, and `DiagnosticsPage`/About.
+ * The Vault settings page (page id `workspaces`), the project page, `PolicyPanel`, `ProvidersPage`, and `DiagnosticsPage`/About.
  * Backend refusal codes for these screens render through `errors.workspaces.ts` /
  * `errors.settings.ts` (`stale_revision`) / `errors.diagnostics.ts`, not from here; this file
  * holds only the screens' own labels and the readiness facts that are not errors.
@@ -53,7 +53,7 @@ export const catalog = defineCatalog({
     "workspaces.other.use": "Use this vault",
     "workspaces.other.restart_note": "· Switching vaults applies after a restart.",
     "workspaces.add.button": "Add project…",
-    "workspaces.add.pick_title": "Add project to VIKI Agent",
+    "workspaces.add.pick_title": "Add projects to VIKI Agent",
     "workspaces.add.submit": "Add",
     "workspaces.add.result": "Added {added} of {total} projects",
     "workspaces.add.result_one": "Added {added} of 1 project",

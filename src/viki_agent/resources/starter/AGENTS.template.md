@@ -115,7 +115,7 @@ Writing conventions:
 ## Session protocol
 
 - "note this" means /capture.
-- Before you read or change files in a folder outside this vault, such as a code folder added to this chat, read the instruction files at that folder's top level (`CLAUDE.md`, `AGENTS.md`) and follow them for work there. This vault's rules still apply to the vault.
+- Before you read or change files in a folder outside this vault, such as a project added to this chat, read the instruction files at that folder's top level (`CLAUDE.md`, `AGENTS.md`) and follow them for work there. This vault's rules still apply to the vault.
 - Code work goes in a worktree VIKI Agent makes: run `viki-agent worktree new --project <project> --name <name>` (see `/viki-agent`) and work in the folder it prints, not in the project's own folder. When the work is merged, run `viki-agent worktree done <id>`. Don't run `git worktree add` yourself.
 - At session end, append to `system/log.md`; if the vault is a Git repository, commit with a conventional message such as `viki(capture): …`; push only when asked.
 - Reply in the Persona's reply language. Note titles follow it, and bodies may be bilingual (keep the templates' headings as they are). Add cross-language `aliases:`; when the reply language is not English, always include an English alias so search still finds the note.

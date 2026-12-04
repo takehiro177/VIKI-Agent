@@ -455,9 +455,9 @@ test("an owned manual routine uses locked setup, rehearsal and Test-before-Enabl
     expect(await editor.getByRole("combobox", { name: "Profile", exact: true }).inputValue()).toBe(
       profileId,
     );
-    expect(
-      await editor.getByRole("combobox", { name: "Workspace", exact: true }).isDisabled(),
-    ).toBe(true);
+    expect(await editor.getByRole("combobox", { name: "Vault", exact: true }).isDisabled()).toBe(
+      true,
+    );
     await editor.getByLabel("Name", { exact: true }).fill("Bot owned check");
     await editor.getByLabel("Prompt", { exact: true }).fill("Say hello once.");
     await editor.getByLabel("Manual only", { exact: true }).check();
