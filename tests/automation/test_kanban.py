@@ -15,7 +15,13 @@ import pytest
 
 from tests.automation.test_brief import WID, service, spy_reads, write
 from viki_agent.automation import kanban
-from viki_agent.automation.kanban import MAX_KANBAN_NOTES, card_key, read_kanban, waiting_cards
+from viki_agent.automation.kanban import (
+    MAX_KANBAN_NOTES,
+    card_key,
+    card_refusal,
+    read_kanban,
+    waiting_cards,
+)
 from viki_agent.vaults.vault import MetadataBatch, ScanResult, VaultError, VaultService
 
 SEAT = "research"
@@ -348,3 +354,289 @@ def test_a_first_batch_match_still_reads_every_batch_for_the_rest(
     assert waiting_cards(reader, WID, SEAT) == ("kanban/n040.md", "kanban/n000.md")
     assert [len(refs) for refs in metadata_calls] == [32, 32]
     assert reads == []
+
+
+PROJECT = "viki-agent"
+REF = "kanban/a.md"
+
+
+def refusal(tmp_path: Path, ref: str = REF, project: str = PROJECT) -> str | None:
+    return card_refusal(service(tmp_path), WID, ref, project)
+
+
+def test_a_card_without_project_tags_passes(tmp_path: Path) -> None:
+    write(tmp_path / REF, card())
+    assert refusal(tmp_path) is None
+
+
+def test_a_card_without_frontmatter_passes(tmp_path: Path) -> None:
+    write(tmp_path / REF, "# No frontmatter\n")
+    assert refusal(tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        "[project/viki-agent]",
+        "[owner/research, project/viki-agent]",
+        "[project/other, project/viki-agent]",
+        "[Project/other]",
+        "[project]",
+        '["#project/other"]',
+    ],
+)
+def test_a_card_whose_project_tags_name_the_project_or_none_passes(
+    tmp_path: Path, tags: str
+) -> None:
+    write(tmp_path / REF, card(tags=tags))
+    assert refusal(tmp_path) is None
+
+
+def test_block_list_project_tags_count(tmp_path: Path) -> None:
+    write(tmp_path / REF, "---\nstatus: todo\ntags:\n  - project/viki-agent\n---\n")
+    assert refusal(tmp_path) is None
+    write(tmp_path / REF, "---\nstatus: todo\ntags:\n  - project/other\n---\n")
+    assert refusal(tmp_path) == "card_other_project"
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        "[project/other]",
+        "[project/viki-agent-x]",
+        "[project/viki]",
+        "[project/Viki-Agent]",
+        "[owner/research, project/other, project/third]",
+    ],
+)
+def test_project_tags_that_do_not_name_the_project_are_refused(tmp_path: Path, tags: str) -> None:
+    write(tmp_path / REF, card(tags=tags))
+    assert refusal(tmp_path) == "card_other_project"
+
+
+def test_a_markdown_suffix_is_a_note_suffix(tmp_path: Path) -> None:
+    write(tmp_path / "kanban" / "a.markdown", card())
+    assert refusal(tmp_path, "kanban/a.markdown") is None
+
+
+def test_a_card_that_is_not_there_is_not_found(tmp_path: Path) -> None:
+    write(tmp_path / "kanban" / "b.md", card())
+    assert refusal(tmp_path) == "card_not_found"
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "x.md",
+        "cards/x.md",
+        "Kanban/x.md",
+        "kanban/sub/x.md",
+        "kanban/x.txt",
+        "kanban/x",
+        "kanban/",
+        "kanban",
+        "",
+        "../kanban/x.md",
+    ],
+)
+def test_a_ref_that_is_not_a_kanban_note_is_not_found_without_a_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ref: str
+) -> None:
+    for name in ("x.md", "cards/x.md", "Kanban/x.md", "kanban/sub/x.md", "kanban/x.txt"):
+        write(tmp_path / name, card())
+    reader = service(tmp_path)
+
+    def no_scan(workspace_id: str) -> ScanResult:
+        raise AssertionError("scanned")
+
+    monkeypatch.setattr(reader, "scan", no_scan)
+    assert card_refusal(reader, WID, ref, PROJECT) == "card_not_found"
+
+
+def test_a_card_with_unreadable_frontmatter_is_not_found(tmp_path: Path) -> None:
+    write(tmp_path / REF, "---\nstatus: todo\nstatus: todo\n---\n")
+    assert refusal(tmp_path) == "card_not_found"
+
+
+def test_a_scan_error_is_vault_unavailable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(tmp_path / REF, card())
+    reader = service(tmp_path)
+
+    def failing(workspace_id: str) -> ScanResult:
+        raise VaultError("root_unavailable")
+
+    monkeypatch.setattr(reader, "scan", failing)
+    assert card_refusal(reader, WID, REF, PROJECT) == "vault_unavailable"
+
+
+def test_a_partial_scan_without_the_card_is_vault_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(tmp_path / "kanban" / "b.md", card())
+    reader = service(tmp_path)
+    original = reader.scan
+    monkeypatch.setattr(
+        reader, "scan", lambda wid: dataclasses.replace(original(wid), partial=True)
+    )
+    assert card_refusal(reader, WID, REF, PROJECT) == "vault_unavailable"
+
+
+def test_a_partial_scan_that_lists_the_card_still_checks_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(tmp_path / REF, card(tags="[project/other]"))
+    reader = service(tmp_path)
+    original = reader.scan
+    monkeypatch.setattr(
+        reader, "scan", lambda wid: dataclasses.replace(original(wid), partial=True)
+    )
+    assert card_refusal(reader, WID, REF, PROJECT) == "card_other_project"
+
+
+def test_an_invalid_metadata_request_is_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(tmp_path / REF, card())
+    reader = service(tmp_path)
+
+    def invalid(workspace_id: str, refs: list[str]) -> MetadataBatch:
+        raise VaultError("invalid_metadata_request")
+
+    monkeypatch.setattr(reader, "metadata", invalid)
+    assert card_refusal(reader, WID, REF, PROJECT) == "card_not_found"
+
+
+@pytest.mark.parametrize("code", ["root_changed", "root_unavailable", "unknown_workspace"])
+def test_another_metadata_error_is_vault_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str
+) -> None:
+    write(tmp_path / REF, card())
+    reader = service(tmp_path)
+
+    def failing(workspace_id: str, refs: list[str]) -> MetadataBatch:
+        raise VaultError(code)
+
+    monkeypatch.setattr(reader, "metadata", failing)
+    assert card_refusal(reader, WID, REF, PROJECT) == "vault_unavailable"
+
+
+def with_item(
+    reader: VaultService,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+    reason: str | None,
+    display: bool = False,
+) -> None:
+    """Make `reader.metadata` report the card's item with this `state` and `reason`, and no
+    display unless `display` keeps the real one."""
+    original = reader.metadata
+
+    def changed(workspace_id: str, refs: list[str]) -> MetadataBatch:
+        batch = original(workspace_id, refs)
+        items = tuple(
+            dataclasses.replace(
+                item,
+                state=state,
+                reason=reason,
+                display_metadata=item.display_metadata if display else None,
+            )
+            for item in batch.items
+        )
+        return dataclasses.replace(batch, items=items)
+
+    monkeypatch.setattr(reader, "metadata", changed)
+
+
+@pytest.mark.parametrize(
+    ("state", "reason"),
+    [
+        ("unknown", "deadline"),
+        ("unknown", "byte_limit"),
+        ("unknown", None),
+        ("changed", "changed"),
+        ("unreadable", "target_busy"),
+        ("unreadable", "read_failed"),
+    ],
+)
+def test_a_card_that_cannot_be_read_right_now_is_vault_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str, reason: str | None
+) -> None:
+    write(tmp_path / REF, card())
+    reader = service(tmp_path)
+    with_item(reader, monkeypatch, state, reason)
+    assert card_refusal(reader, WID, REF, PROJECT) == "vault_unavailable"
+
+
+@pytest.mark.parametrize(
+    ("state", "reason"),
+    [
+        ("unreadable", "missing_note"),
+        ("unreadable", "private_path"),
+        ("unreadable", "unsafe_path"),
+        ("unreadable", "note_too_large"),
+        ("unreadable", "invalid_encoding"),
+        ("unsupported", "unsupported_metadata"),
+        ("truncated", "prefix_limit"),
+        ("unreadable", None),
+    ],
+)
+def test_a_card_whose_note_is_wrong_is_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str, reason: str | None
+) -> None:
+    write(tmp_path / REF, card())
+    reader = service(tmp_path)
+    with_item(reader, monkeypatch, state, reason)
+    assert card_refusal(reader, WID, REF, PROJECT) == "card_not_found"
+
+
+def test_a_missing_display_is_not_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(tmp_path / REF, card())
+    reader = service(tmp_path)
+    with_item(reader, monkeypatch, "ready", None)
+    assert card_refusal(reader, WID, REF, PROJECT) == "card_not_found"
+
+
+def test_a_batch_without_the_card_is_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(tmp_path / REF, card())
+    reader = service(tmp_path)
+    original = reader.metadata
+    monkeypatch.setattr(
+        reader,
+        "metadata",
+        lambda wid, refs: dataclasses.replace(original(wid, refs), items=()),
+    )
+    assert card_refusal(reader, WID, REF, PROJECT) == "card_not_found"
+
+
+@pytest.mark.parametrize("tags", ["[owner/research]", "[project/other]"])
+def test_the_check_makes_one_scan_and_one_metadata_call_and_no_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tags: str
+) -> None:
+    for number in range(40):
+        write(tmp_path / "kanban" / f"n{number:03}.md", card())
+    write(tmp_path / REF, card(tags=tags))
+    reader = service(tmp_path)
+    scans: list[str] = []
+    original = reader.scan
+
+    def counting(workspace_id: str) -> ScanResult:
+        scans.append(workspace_id)
+        return original(workspace_id)
+
+    monkeypatch.setattr(reader, "scan", counting)
+    metadata_calls = spy_metadata(reader, monkeypatch)
+    reads = spy_reads(reader, monkeypatch)
+    card_refusal(reader, WID, REF, PROJECT)
+    assert scans == [WID]
+    assert metadata_calls == [[REF]]
+    assert reads == []
+
+
+def test_the_check_leaves_the_card_file_unchanged(tmp_path: Path) -> None:
+    path = tmp_path / REF
+    write(path, card(tags="[project/viki-agent]"))
+    before = (path.read_bytes(), path.stat().st_mtime_ns)
+    assert refusal(tmp_path) is None
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before

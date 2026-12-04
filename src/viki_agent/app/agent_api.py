@@ -51,6 +51,14 @@ calling chat, taken from its grant and never from the body. `done` runs at once 
 the window's Apply (`worktree_done`) and applies the same `WorktreeService.done` then. A Bot's copy
 is refused everywhere. Every refusal leaves the tree, its scratch and its row as they were.
 
+A new worktree may name the Kanban card it serves (`card`, a ref in the launch's active vault,
+`WorkspaceService.resolve_active`). The card is checked after the request's own fields and the
+folder's trust and before any folder is made: `routines.card_nameable`, an active workspace that is
+a registered vault, then `kanban.card_refusal` (one scan and one card's front matter, never a note
+read or a write). A refusal is `card_not_found`, `card_other_project` or `vault_unavailable`. The
+tree records the card in its row's own write (`WorktreeService.create_named`), and every worktree
+row a chat reads carries `card` (`vault_id` and `ref`, or null).
+
 With the setup service (`ready`), a `cli` or `ui` tree a chat makes or restores gets, once it is
 made, the project's `.worktreeinclude` files copied in (`WorktreeReady.include`, which runs
 nothing) and then its folder's setup check, a saved check the user flagged in the window. The
@@ -110,13 +118,14 @@ from viki_agent.app.settings import (
     check_change,
     to_view,
 )
-from viki_agent.automation import routines_api
+from viki_agent.automation import kanban, routines_api
 from viki_agent.automation.routines import (
     _TRANSITIONS,
     RoutineError,
     RoutineService,
     _integer,
     _uuid,
+    card_nameable,
     parse_document,
 )
 from viki_agent.automation.scheduler import Scheduler
@@ -132,6 +141,7 @@ from viki_agent.code.pulls import PullReader
 from viki_agent.code.worktree_ready import Included, WorktreeReady
 from viki_agent.code.worktree_rules import REASONS
 from viki_agent.code.worktrees import (
+    CardLink,
     WorktreeError,
     WorktreeService,
     WorktreeView,
@@ -146,6 +156,7 @@ from viki_agent.messaging.bot_usage import BotUsageError
 from viki_agent.messaging.bots import BotError, BotService
 from viki_agent.profiles.service import ProfileError, ProfileService
 from viki_agent.vault_storage import VaultBootstrap
+from viki_agent.vaults.vault import VaultService
 from viki_agent.voice.dictation_setup import DictationSetup
 from viki_agent.voice.voice_api import _in_app_model
 from viki_agent.voice.voice_pack_install import PackRefused
@@ -312,7 +323,7 @@ _BODIES: dict[tuple[str, str], frozenset[str]] = {
         {"bot_id", "profile_id", "expected_profile_revision", "workspace_id"}
     ),
     ("POST", "dictation/install"): frozenset({"model"}),
-    ("POST", "worktrees"): frozenset({"project", "name", "from", "branch", "purpose"}),
+    ("POST", "worktrees"): frozenset({"project", "name", "from", "branch", "purpose", "card"}),
     ("POST", "worktrees/{id}/set"): frozenset({"purpose", "pinned"}),
     ("POST", "worktrees/adopt"): frozenset({"project", "path", "name"}),
     ("POST", "worktrees/{id}/move"): frozenset({"name"}),
@@ -346,6 +357,9 @@ _REFUSALS = {
         "Dictation files are being installed. Check `viki-agent dictation status --json` and try "
         "again when it finishes.",
     ),
+    "card_not_found": (404, "That isn't a card on Kanban in this vault."),
+    "card_other_project": (409, "That card's project tags name another project."),
+    "vault_unavailable": (409, "VIKI Agent can't read the vault's Kanban just now."),
 }
 
 # `status.code_work`: where a chat's code changes go.
@@ -591,6 +605,8 @@ def agent_routes(
     new or restored worktree the same way; without one, no tree is copied into or set up and
     every worktree reply is as it was before setup existed."""
     capacity = anyio.CapacityLimiter(MAX_IN_FLIGHT)
+    # Reads the active vault's Kanban to check a new worktree's card.
+    vault = VaultService(workspaces)
     # Held from the check to the write in `add_routine` and `create_bot`.
     binding = asyncio.Lock()
 
@@ -1179,10 +1195,27 @@ def agent_routes(
             raise WorktreeError("bot_copy_root")
         return view
 
-    def placed(ref: str, name: str, branch: str | None, purpose: str) -> tuple[Project, Path, Path]:
-        """The project, its work-home folder and the scratch root for a new worktree, with the
-        folders made private. The request's own fields are checked first, in `create_named`'s
-        order, so a refused request makes no folder."""
+    def card_link(card: str, project: Project) -> CardLink:
+        """The link to the Kanban card `card` (chat data) names in the active vault, once
+        `card_nameable` and `kanban.card_refusal` pass it for `project`."""
+        if not card_nameable(card):
+            raise _refused("card_not_found")
+        active = workspaces.resolve_active()
+        if active.chat_only or active.workspace.kind != "vault":
+            raise _refused("vault_unavailable")
+        vault_id = active.workspace.workspace_id
+        refusal = kanban.card_refusal(vault, vault_id, card, project.slug)
+        if refusal is not None:
+            raise _refused(refusal)
+        return CardLink(vault_id, card)
+
+    def placed(
+        ref: str, name: str, branch: str | None, purpose: str, card: str | None
+    ) -> tuple[Project, Path, Path, CardLink | None]:
+        """The project, its work-home folder, the scratch root and the card link for a new
+        worktree, with the folders made private. The request's own fields are checked first, in
+        `create_named`'s order, then the folder's trust and the card, so a refused request makes
+        no folder."""
         service = project_service()
         if not valid_name(name):
             raise WorktreeError("invalid_name")
@@ -1193,24 +1226,28 @@ def agent_routes(
         project = resolved(service, ref)
         if not project.trusted:
             raise WorktreeError("trust_required")
+        link = None if card is None else card_link(card, project)
         folder, scratch = service.place(project)
         service.require_space(folder)
-        return project, folder, scratch
+        return project, folder, scratch, link
 
     async def new_worktree(
         grant: AgentGrant, _target: str | None, body: dict[str, Any]
     ) -> Response:
         ref, name = body["project"], body["name"]
         base, branch, purpose = body["from"], body["branch"], body["purpose"]
+        card = body["card"]
         if (
             not isinstance(ref, str)
             or not isinstance(name, str)
-            or not all(value is None or isinstance(value, str) for value in (base, branch, purpose))
+            or not all(
+                value is None or isinstance(value, str) for value in (base, branch, purpose, card)
+            )
         ):
             raise _refused("invalid_input")
         trees = worktree_service()
         text = purpose or ""
-        project, folder, scratch = await run_sync(placed, ref, name, branch, text)
+        project, folder, scratch, link = await run_sync(placed, ref, name, branch, text, card)
         revision, physical_id = await run_sync(code_registration, project.workspace_id)
         # The owner is this chat's own session, never a field of the request.
         made = await trees.create_named(
@@ -1224,6 +1261,7 @@ def agent_routes(
             branch=branch,
             purpose=text,
             owner_session=grant.session_id,
+            card=link,
         )
         changes.record(grant.id, grant.session_id, "worktrees.new", made.worktree_id)
         found = await run_sync(trees.view, made.worktree_id)

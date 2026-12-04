@@ -505,6 +505,7 @@ def test_version_one_migrates_once_and_preserves_a_valid_metadata_backup(tmp_pat
         "v44",
         "v45",
         "v46",
+        "v47",
         "v5",
         "v6",
         "v7",
@@ -982,6 +983,7 @@ _CURRENT_SCHEMA_NAMES = sorted(
         *storage.BOT_LEARNING_INDEXES,
         *storage.CARD_RUN_SCHEMAS,
         *storage.CARD_RUN_INDEXES,
+        *storage.CARD_LINK_SCHEMAS,
     ]
 )
 _ROUTINE_TABLES = ",".join(f"'{name}'" for name in storage.ROUTINE_SCHEMAS)
@@ -1647,7 +1649,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
     store in the wild means exactly these objects and their autoindexes, so a later change takes
     its own schema step. The version literal is pinned here, so the refusals elsewhere really
     describe a store one version newer than this build's."""
-    assert SCHEMA_VERSION == 47
+    assert SCHEMA_VERSION == 48
     # What the rebuild changes is read off the shipped text rather than retyped: one CHECK each.
     for current, before, widened, narrow in (
         (
@@ -1667,7 +1669,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
         assert current.replace(widened, narrow) == before
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (47,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (48,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema "
             f"WHERE tbl_name IN ({_SCHEMA_THIRTEEN_TABLES}) ORDER BY type,name"
@@ -2148,6 +2150,7 @@ _SCHEMA_SEVEN_TABLES = sorted(
             and name not in storage.BOT_LEARNING_INDEXES
             and name not in storage.CARD_RUN_SCHEMAS
             and name not in storage.CARD_RUN_INDEXES
+            and name not in storage.CARD_LINK_SCHEMAS
             and name not in storage.BOT_USAGE_SCHEMAS
             and name not in storage.BOT_USAGE_INDEXES
             and name not in storage.BOT_SCHEMAS
@@ -2226,11 +2229,19 @@ _V45_WORKTREE_COLUMNS = "worktree_id,workspace_id,path,branch,base_oid,state,cre
 _V46_CHECK_COLUMNS = "check_id,workspace_id,body,timeout_s,created_at"
 
 
+def _downgrade_card_link(connection: sqlite3.Connection) -> None:
+    """Undo step 48 so a fixture lowered from the current store validates at 47: drop
+    worktree_cards. A store already lowered is left as it is."""
+    for table in storage.CARD_LINK_SCHEMAS:
+        connection.execute(f"DROP TABLE IF EXISTS {table}")
+
+
 def _downgrade_setup(connection: sqlite3.Connection) -> None:
-    """Undo step 47 so a fixture lowered from the current store validates at 46: put code_checks
-    back to its step-16 DDL with every row's five v46 columns; the setup index goes with the
-    renamed table. A store already lowered (no setup column, or no code_checks) is left as it
-    is."""
+    """Undo steps 48 and 47 so a fixture lowered from the current store validates at 46: undo
+    step 48, then put code_checks back to its step-16 DDL with every row's five v46 columns; the
+    setup index goes with the renamed table. A store already lowered (no setup column, or no
+    code_checks) is left as it is."""
+    _downgrade_card_link(connection)
     columns = [row[1] for row in connection.execute("PRAGMA table_info(code_checks)")]
     if "setup" not in columns:
         return
@@ -2293,6 +2304,12 @@ def _after_step_47(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
     if "code_checks" not in before:
         return before
     return {**before, "code_checks": [(*row, 0) for row in before["code_checks"]]}
+
+
+def _after_step_48(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
+    """The rows step 48 leaves from `before`, read the same way: worktree_cards comes empty;
+    nothing else moves."""
+    return {**before, "worktree_cards": []}
 
 
 def _downgrade_bot_code(connection: sqlite3.Connection) -> None:

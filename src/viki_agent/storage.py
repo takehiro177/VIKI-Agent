@@ -619,8 +619,26 @@ CHECK_INDEXES_V47 = {
     "code_checks_setup": "CREATE UNIQUE INDEX code_checks_setup "
     "ON code_checks(workspace_id) WHERE setup=1",
 }
+# Step 48: a worktree may serve one Kanban card, a note of the vault `vault_id`, by its
+# vault-relative ref and its `card_key`; one card may have trees in several folders. The link is
+# written with the worktree row, goes when that row is deleted or either workspace is removed,
+# and stays while the row is `removed`. Its foreign key names worktrees, so a later rebuild of
+# worktrees must rename the old table aside under legacy_alter_table, as step 46 does for
+# bot_code_copies.
+CARD_LINK_SCHEMA_STEP = 48
+CARD_LINK_SCHEMAS = {
+    "worktree_cards": """CREATE TABLE worktree_cards (
+    worktree_id TEXT PRIMARY KEY NOT NULL CHECK(length(worktree_id) = 36),
+    vault_id TEXT NOT NULL CHECK(length(vault_id) = 36),
+    card_ref TEXT NOT NULL CHECK(length(card_ref) BETWEEN 1 AND 200),
+    card_key TEXT NOT NULL CHECK(length(card_key) = 64 AND card_key NOT GLOB '*[^0-9a-f]*'),
+    linked_at TEXT NOT NULL CHECK(length(linked_at) = 24),
+    FOREIGN KEY (worktree_id) REFERENCES worktrees(worktree_id),
+    FOREIGN KEY (vault_id) REFERENCES workspaces(workspace_id)
+) STRICT""",
+}
 # Qualified model refs must be fenced from subscription-only readers through version 37.
-SCHEMA_VERSION = SETUP_SCHEMA_STEP
+SCHEMA_VERSION = CARD_LINK_SCHEMA_STEP
 _SETTING_COMMAND_LIMIT = 1024
 _SETTINGS_FIELDS = ("version", "revision", "document", "updated_at")
 _SETTING_COMMAND_FIELDS = ("command_id", "revision", "patch_hash", "applied_at")
@@ -693,6 +711,7 @@ _RECOGNISED_VERSIONS = (
     WORKTREE_ROOTS_SCHEMA_STEP,
     BOT_CARD_RUN_SCHEMA_STEP,
     WORK_HOME_SCHEMA_STEP,
+    SETUP_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -908,6 +927,17 @@ class WorktreeDetailRow(TypedDict):
 
 
 _WORKTREE_DETAIL_FIELDS = ("name", "origin", "owner_session", "purpose", "pinned")
+
+
+# The Kanban card a worktree serves (`CARD_LINK_SCHEMAS`); its `linked_at` is the row's
+# `created_at`.
+class WorktreeCardRow(TypedDict):
+    vault_id: str
+    card_ref: str
+    card_key: str
+
+
+_WORKTREE_CARD_FIELDS = ("vault_id", "card_ref", "card_key")
 # The rows a worktree cap counts: an adopted tree was not made by the app and takes no place.
 _COUNTED_WORKTREES = "SELECT count(*) FROM worktrees WHERE state<>'removed' AND origin<>'adopted'"
 _COUNTED_CHAT_WORKTREES = "SELECT count(*) FROM worktrees WHERE state<>'removed' AND origin='cli'"
@@ -1213,6 +1243,9 @@ class SessionStore:
         if version >= WORK_HOME_SCHEMA_STEP:
             expected.extend(("table", name, name, sql) for name, sql in PROJECT_SCHEMAS.items())
             expected.sort(key=lambda value: value[1])
+        if version >= CARD_LINK_SCHEMA_STEP:
+            expected.extend(("table", name, name, sql) for name, sql in CARD_LINK_SCHEMAS.items())
+            expected.sort(key=lambda value: value[1])
         if JEV_SCHEMA_STEP <= version < DECISION_LOOP_SCHEMA_STEP:
             expected.extend(("table", name, name, sql) for name, sql in JEV_SCHEMAS.items())
             expected.sort(key=lambda value: value[1])
@@ -1383,7 +1416,11 @@ class SessionStore:
                 connection.execute(sql)
             for sql in MEMORY_SCHEMAS.values():
                 connection.execute(sql)
-            for sql in (*ROOT_SCHEMAS_V46.values(), *PROJECT_SCHEMAS.values()):
+            for sql in (
+                *ROOT_SCHEMAS_V46.values(),
+                *PROJECT_SCHEMAS.values(),
+                *CARD_LINK_SCHEMAS.values(),
+            ):
                 connection.execute(sql)
             for sql in (*CHECK_SCHEMAS_V47.values(), *CHECK_INDEXES_V47.values()):
                 connection.execute(sql)
@@ -1897,6 +1934,14 @@ class SessionStore:
             for sql in CHECK_INDEXES_V47.values():
                 connection.execute(sql)
             target, added = SETUP_SCHEMA_STEP, ()
+        elif version == SETUP_SCHEMA_STEP:
+            # Step 48 adds worktree_cards, empty; no row moves. A build through 47 refuses the
+            # store by its header: rollback means reverting to that build and restoring this
+            # step's verified backup (app.sqlite3.v47-backup-<id>.sqlite3), which loses every
+            # change made since the upgrade.
+            for sql in CARD_LINK_SCHEMAS.values():
+                connection.execute(sql)
+            target, added = CARD_LINK_SCHEMA_STEP, tuple(CARD_LINK_SCHEMAS)
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN
@@ -3017,6 +3062,12 @@ class SessionStore:
                     "DELETE FROM inbox_suggestions WHERE workspace_id=?", (workspace_id,)
                 )
                 connection.execute("DELETE FROM card_runs WHERE workspace_id=?", (workspace_id,))
+                # A card link goes with its vault, and with the folder its tree belongs to.
+                connection.execute(
+                    "DELETE FROM worktree_cards WHERE vault_id=? OR worktree_id IN "
+                    "(SELECT worktree_id FROM worktrees WHERE workspace_id=?)",
+                    (workspace_id, workspace_id),
+                )
                 for table in LEARNING_TABLES:
                     connection.execute(f"DELETE FROM {table} WHERE workspace_id=?", (workspace_id,))
                 connection.execute(
@@ -3686,18 +3737,27 @@ class SessionStore:
         limit: int,
         chat_limit: int | None = None,
         detail: WorktreeDetailRow | None = None,
+        card: WorktreeCardRow | None = None,
     ) -> None:
         """Record a worktree about to be created, bounded by the rows not yet `removed` that are
         not adopted (`_COUNTED_WORKTREES`).
 
         `detail` holds its step-46 columns; None is a window's tree, named by its id, origin
-        `ui`, with no owner, purpose or pin. A name any worktree of its folder holds, in any
-        state, is `name_taken`. A chat's tree (origin `cli`) is also bounded by `chat_limit`,
-        counting the live `cli` rows of every folder, when given. The name test, the counts and
-        the insert share one write transaction, so two creations racing for the last slot or for
-        one name admit exactly one.
+        `ui`, with no owner, purpose or pin. `card` is the Kanban card it serves, linked in the
+        same transaction with `linked_at` the row's `created_at`; a card that is not exactly its
+        three text fields, or that the table's CHECKs refuse, is `invalid_input` and writes
+        neither. A name any worktree of its folder holds, in any state, is `name_taken`. A chat's
+        tree (origin `cli`) is also bounded by `chat_limit`, counting the live `cli` rows of every
+        folder, when given. The name test, the counts and the insert share one write transaction,
+        so two creations racing for the last slot or for one name admit exactly one.
         """
         if set(row) != set(_WORKTREE_FIELDS) or row["state"] != "creating":
+            raise StateError("invalid_input")
+        if card is not None and (
+            not isinstance(card, dict)
+            or set(card) != set(_WORKTREE_CARD_FIELDS)
+            or not all(isinstance(card[field], str) for field in _WORKTREE_CARD_FIELDS)
+        ):
             raise StateError("invalid_input")
         if detail is None:
             detail = {
@@ -3728,6 +3788,16 @@ class SessionStore:
                 if chat_count >= chat_limit:
                     raise StateError("capacity")
             self._insert_worktree_row(connection, row, detail)
+            if card is not None:
+                connection.execute(
+                    "INSERT INTO worktree_cards "
+                    "(worktree_id,vault_id,card_ref,card_key,linked_at) VALUES (?,?,?,?,?)",
+                    (
+                        row["worktree_id"],
+                        *(card[field] for field in _WORKTREE_CARD_FIELDS),
+                        row["created_at"],
+                    ),
+                )
 
     def insert_removal(self, row: WorktreeRow, detail: WorktreeDetailRow) -> None:
         """Record a worktree the app did not make as already `removing`, for its removal
@@ -3808,6 +3878,28 @@ class SessionStore:
                     "owner_session": owner_session,
                     "purpose": purpose,
                     "pinned": bool(pinned),
+                }
+        return found
+
+    def worktree_cards(self, worktree_ids: Sequence[str]) -> dict[str, WorktreeCardRow]:
+        """Each of `worktree_ids` with a card link, in any state, to that link. One short read
+        statement per ROOT_LOOKUP_CHUNK distinct ids, each on its own connection, as
+        `worktree_details` does."""
+        found: dict[str, WorktreeCardRow] = {}
+        unique = sorted(set(worktree_ids))
+        for start in range(0, len(unique), ROOT_LOOKUP_CHUNK):
+            chunk = unique[start : start + ROOT_LOOKUP_CHUNK]
+            with self._connection() as connection:
+                rows = connection.execute(
+                    f"SELECT worktree_id,{','.join(_WORKTREE_CARD_FIELDS)} FROM worktree_cards "
+                    f"WHERE worktree_id IN ({','.join('?' * len(chunk))})",
+                    chunk,
+                ).fetchall()
+            for worktree_id, vault_id, card_ref, card_key in rows:
+                found[worktree_id] = {
+                    "vault_id": vault_id,
+                    "card_ref": card_ref,
+                    "card_key": card_key,
                 }
         return found
 
@@ -3944,7 +4036,8 @@ class SessionStore:
     def delete_worktree(self, worktree_id: str, *, expected_state: str) -> None:
         """Drop one worktree row only while it is still in `expected_state`. A `creating` row
         was never `ready`, so no session ran in it: its `bound` Bot-copy binding goes in the
-        same transaction, and its chat's or Bot thread's next first send makes a new copy."""
+        same transaction, and its chat's or Bot thread's next first send makes a new copy. Its
+        card link, if any, goes with the row."""
         with self._connection(write=True) as connection:
             changed = connection.execute(
                 "DELETE FROM worktrees WHERE worktree_id=? AND state=?",
@@ -3952,6 +4045,7 @@ class SessionStore:
             ).rowcount
             if changed != 1:
                 raise self._worktree_miss(connection, worktree_id)
+            connection.execute("DELETE FROM worktree_cards WHERE worktree_id=?", (worktree_id,))
             if expected_state == "creating":
                 connection.execute(
                     "DELETE FROM bot_code_copies WHERE worktree_id=? AND state='bound'",

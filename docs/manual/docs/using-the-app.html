@@ -947,6 +947,19 @@ sandbox. The run is an ordinary run of that check: see its output and history in
 <code>not_started</code> appears only in the <code>worktree new</code> and restore replies, when the hold itself was
 refused.</p>
 </div></li>
+<li><strong class="label-term">Card link</strong><div class="label-body">
+<p><code>worktree new --card kanban/&lt;card&gt;.md</code> ties the new worktree to one Kanban card
+of the vault that is active in this launch. The card must be a note directly in <code>kanban/</code>
+whose front matter VIKI Agent can read. If the card has <code>project/&lt;slug&gt;</code> tags, one of them must
+name the <code>--project</code>&#x27;s slug; a card without front matter or without such tags passes. Otherwise
+the command is refused before any folder is made: <code>card_not_found</code> (status 404, not a card on
+Kanban in this vault), <code>card_other_project</code> (409, the card&#x27;s project tags name another project)
+or <code>vault_unavailable</code> (409, no vault is open, or VIKI Agent can&#x27;t read the vault&#x27;s Kanban just
+now; run it again). Every worktree row in <code>worktree new</code>, <code>worktree list</code> and the window&#x27;s
+worktree list shows <code>card</code> as <code>{&quot;vault_id&quot;, &quot;ref&quot;}</code>, or <code>null</code> for a worktree with no card. The
+check writes nothing to the card, and the link is kept with an archived worktree and shown again
+after a restore. A worktree has at most one card.</p>
+</div></li>
 <li><strong class="label-term">Disk space</strong><div class="label-body">
 <p>a new worktree is refused when less than 5 GiB is free where it would go.</p>
 </div></li>
@@ -960,7 +973,7 @@ the window and Bot copies keep the rest.</p>
 
 <pre><code class="language-text">viki-agent project list | project show &lt;slug&gt;
 viki-agent worktree list
-viki-agent worktree new --project &lt;p&gt; --name &lt;n&gt; [--from REF] [--branch B] [--purpose T]
+viki-agent worktree new --project &lt;p&gt; --name &lt;n&gt; [--from REF] [--branch B] [--purpose T] [--card REF]
 viki-agent worktree set &lt;id&gt; [--purpose T] [--pin|--unpin]
 viki-agent worktree done &lt;id&gt; | worktree restore &lt;id&gt;
 </code></pre>
@@ -985,8 +998,8 @@ Apply, which shows <strong>Finish worktree</strong>, and the command exits with 
 task across folders and the copies Bots work in still use VIKI Agent&#x27;s own private folder.</p>
 </div></li>
 <li><strong class="label-term">Upgrade</strong><div class="label-body">
-<p>the first start with this version moves the database to schema 46 and leaves a
-backup beside it, <code>app.sqlite3.v45-backup-&lt;id&gt;.sqlite3</code>. An older VIKI Agent refuses the
+<p>the first start with this version moves the database to schema 48 and leaves a
+backup beside it, <code>app.sqlite3.v47-backup-&lt;id&gt;.sqlite3</code>. An older VIKI Agent refuses the
 upgraded database; going back means restoring the backup, which loses what changed since.
 Archived changes list under <strong>Archived changes</strong> with <strong>Restore</strong>, and a restored copy is no longer
 labeled as a Bot&#x27;s.</p>

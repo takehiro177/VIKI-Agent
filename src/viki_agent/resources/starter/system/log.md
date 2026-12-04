@@ -2,4 +2,4 @@
 
 <!-- Append-only, chronological (newest last): date · actor · action · files touched -->
 
-- {{viki.date}} · VIKI Agent (setup) · Created this vault from the VIKI starter v15 · AGENTS.md, CLAUDE.md, Home.md, 50-maps, _templates, system, .claude
+- {{viki.date}} · VIKI Agent (setup) · Created this vault from the VIKI starter v16 · AGENTS.md, CLAUDE.md, Home.md, 50-maps, _templates, system, .claude

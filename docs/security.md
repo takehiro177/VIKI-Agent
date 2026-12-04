@@ -134,6 +134,11 @@ trusted code folder's open GitHub issues and its branch's pull request, checks a
   operations below. Details:
   - The owner of a new worktree is the calling chat, never a field of the request, and a reply
     never shows another chat's session id.
+  - `worktree new --card` takes a card path the chat chose, so it is checked as data before any
+    folder is made: the path must name a note directly in `kanban/` of the active vault. To check
+    it VIKI Agent makes one scan that reads no note content and reads the front matter prefix of
+    that one card; it writes nothing to the card. The chat's text is stored and shown only as
+    data, in the worktree's `card` field.
   - A worktree is added with the repository's hooks off and with Git's replace refs ignored, so it
     holds its start commit's own content; a restore ignores replace refs too and holds the content
     of the commit its archive ref names, a ref a chat with Git access could move. VIKI Agent runs the

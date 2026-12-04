@@ -18,6 +18,7 @@ from tests.persistence.test_storage import (
     OTHER,
     SID,
     _after_step_46,
+    _after_step_48,
     _downgrade_work_home,
     _workspace,
 )
@@ -148,7 +149,7 @@ def _read(database: Path) -> dict[str, list[Any]]:
 
 
 def test_fresh_store_is_46(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 47 and storage.WORK_HOME_SCHEMA_STEP == 46
+    assert storage.SCHEMA_VERSION == 48 and storage.WORK_HOME_SCHEMA_STEP == 46
     assert storage.BOT_CARD_RUN_SCHEMA_STEP == 45
     assert storage.ROOT_SCHEMAS_V46 == {
         **storage.ROOT_SCHEMAS_V20,
@@ -156,7 +157,7 @@ def test_fresh_store_is_46(tmp_path: Path) -> None:
     }
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (47,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (48,)
         schema = dict(
             connection.execute("SELECT name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")
         )
@@ -188,7 +189,7 @@ def test_v45_store_upgrades_with_backup(tmp_path: Path) -> None:
 
     store = AppState(tmp_path / "state.json", Prefs()).store
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (47,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (48,)
         assert connection.execute(
             "SELECT sql FROM sqlite_schema WHERE name='bot_code_copies'"
         ).fetchone() == (storage.BOT_CODE_SCHEMAS["bot_code_copies"],)
@@ -203,7 +204,7 @@ def test_v45_store_upgrades_with_backup(tmp_path: Path) -> None:
             (_id(2), _id(2), "ui", None, "", 0),
             (_id(3), _id(3), "bot", None, "", 0),
         ]
-        assert _every_row(connection) == _after_step_46(before)
+        assert _every_row(connection) == _after_step_48(_after_step_46(before))
     (backup,) = tmp_path.glob("app.sqlite3.v45-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         store._validate(saved, (45,))  # the store's own check, at the version it names
@@ -276,7 +277,7 @@ def test_an_interrupted_migration_leaves_v45_untouched(
         assert connection.execute("PRAGMA user_version").fetchone() == (45,)
     assert not list(tmp_path.glob(".viki-migration-*"))
     AppState(tmp_path / "state.json", Prefs())  # the next open migrates cleanly
-    assert _read(database) == _after_step_46(rows)
+    assert _read(database) == _after_step_48(_after_step_46(rows))
 
 
 def test_the_step_compares_the_worktree_count_it_copied(

@@ -1074,6 +1074,17 @@ project list` shows them.
   `none`, `held`, `running`, `passed`, `failed`, `timed_out`, `cancelled` or `interrupted`.
   `not_started` appears only in the `worktree new` and restore replies, when the hold itself was
   refused.
+- **Card link:** `worktree new --card kanban/<card>.md` ties the new worktree to one Kanban card
+  of the vault that is active in this launch. The card must be a note directly in `kanban/`
+  whose front matter VIKI Agent can read. If the card has `project/<slug>` tags, one of them must
+  name the `--project`'s slug; a card without front matter or without such tags passes. Otherwise
+  the command is refused before any folder is made: `card_not_found` (status 404, not a card on
+  Kanban in this vault), `card_other_project` (409, the card's project tags name another project)
+  or `vault_unavailable` (409, no vault is open, or VIKI Agent can't read the vault's Kanban just
+  now; run it again). Every worktree row in `worktree new`, `worktree list` and the window's
+  worktree list shows `card` as `{"vault_id", "ref"}`, or `null` for a worktree with no card. The
+  check writes nothing to the card, and the link is kept with an archived worktree and shown again
+  after a restore. A worktree has at most one card.
 - **Disk space:** a new worktree is refused when less than 5 GiB is free where it would go.
 - **Limit:** chats together can hold at most 16 live worktrees, inside the 32 that VIKI Agent
   keeps in all, so a new one is refused with `worktree_limit` until one is finished with
@@ -1084,7 +1095,7 @@ project list` shows them.
   ```text
   viki-agent project list | project show <slug>
   viki-agent worktree list
-  viki-agent worktree new --project <p> --name <n> [--from REF] [--branch B] [--purpose T]
+  viki-agent worktree new --project <p> --name <n> [--from REF] [--branch B] [--purpose T] [--card REF]
   viki-agent worktree set <id> [--purpose T] [--pin|--unpin]
   viki-agent worktree done <id> | worktree restore <id>
   ```
@@ -1102,8 +1113,8 @@ project list` shows them.
   `restore` act at once.
 - **Window and Bot trees stay where they were:** worktrees made from the Code workbench, by a
   task across folders and the copies Bots work in still use VIKI Agent's own private folder.
-- **Upgrade:** the first start with this version moves the database to schema 46 and leaves a
-  backup beside it, `app.sqlite3.v45-backup-<id>.sqlite3`. An older VIKI Agent refuses the
+- **Upgrade:** the first start with this version moves the database to schema 48 and leaves a
+  backup beside it, `app.sqlite3.v47-backup-<id>.sqlite3`. An older VIKI Agent refuses the
   upgraded database; going back means restoring the backup, which loses what changed since.
 Archived changes list under **Archived changes** with **Restore**, and a restored copy is no longer
 labeled as a Bot's.

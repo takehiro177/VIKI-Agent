@@ -29,7 +29,7 @@ Change, one command at a time:
 - `"$VIKI_AGENT_CLI" bots create --profile <profile-id> --json`
 - `"$VIKI_AGENT_CLI" dictation install small-q8_0 --json` — downloads the small dictation model (about 265 MB; English and six other languages); `large-v3-turbo-q8_0` is the larger model, for 14 languages including Chinese and Korean (about 875 MB; on a PC without a GPU it shows text only after you stop speaking).
 - `"$VIKI_AGENT_CLI" dictation cancel --json` — pauses that download (installing again resumes it).
-- `"$VIKI_AGENT_CLI" worktree new --project <project> --name <name> --from <ref> --purpose "..." --json` — makes a worktree for code work and prints its folder; work there (`--from` and `--purpose` are optional).
+- `"$VIKI_AGENT_CLI" worktree new --project <project> --name <name> --from <ref> --purpose "..." --card "<card ref>" --json` — makes a worktree for code work and prints its folder; work there (`--from`, `--purpose` and `--card` are optional; `--card` names the Kanban card it serves, like `kanban/<card>.md`).
 - `"$VIKI_AGENT_CLI" worktree set <id> --purpose "..." --json` — change a worktree's purpose; `--pin` or `--unpin` in its place pins or unpins it.
 - `"$VIKI_AGENT_CLI" worktree done <id> --json` — finish a worktree; another chat's or a window tree waits for Apply (exit 3).
 - `"$VIKI_AGENT_CLI" worktree restore <id> --json` — bring a finished worktree back.

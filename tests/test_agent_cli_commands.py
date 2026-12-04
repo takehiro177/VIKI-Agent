@@ -1104,7 +1104,7 @@ def test_worktree_list_sends_a_bodyless_get() -> None:
     assert code == 0 and calls == [("GET", TREE_PATH, None)]
 
 
-def test_worktree_new_sends_all_five_keys_and_prints_where_to_work() -> None:
+def test_worktree_new_sends_all_six_keys_and_prints_where_to_work() -> None:
     calls: list[Any] = []
     tree = {
         "worktree_id": TREE,
@@ -1122,7 +1122,14 @@ def test_worktree_new_sends_all_five_keys_and_prints_where_to_work() -> None:
         (
             "POST",
             TREE_PATH,
-            {"project": "demo", "name": "proof-1", "from": None, "branch": None, "purpose": None},
+            {
+                "project": "demo",
+                "name": "proof-1",
+                "from": None,
+                "branch": None,
+                "purpose": None,
+                "card": None,
+            },
         )
     ]
     shown = json.loads(out)["worktree"]
@@ -1140,7 +1147,38 @@ def test_worktree_new_passes_from_branch_and_purpose() -> None:
         "from": "main",
         "branch": "feat/x",
         "purpose": "try it",
+        "card": None,
     }
+
+
+def test_worktree_new_sends_the_card_it_names() -> None:
+    calls: list[Any] = []
+    argv = ["worktree", "new", "--project", "demo", "--name", "x"]
+    argv += ["--card", "kanban/Fix login loop.md"]
+    assert _run(argv, _replying(calls, 201, {"worktree": {}}))[0] == 0
+    assert calls[0][2]["card"] == "kanban/Fix login loop.md"
+
+
+def test_worktree_new_card_refusals_carry_their_own_fixes() -> None:
+    argv = ["worktree", "new", "--project", "demo", "--name", "x", "--card", "kanban/a.md"]
+    for code_name, status, fix in (
+        (
+            "card_not_found",
+            404,
+            "Pass the card's path as Kanban lists it, such as `kanban/<card>.md`.",
+        ),
+        ("card_other_project", 409, "Use a --project its project/ tags name, or fix its tags."),
+        (
+            "vault_unavailable",
+            409,
+            "Run it again in a moment; if VIKI Agent has no vault open, ask the owner to open one "
+            "and restart the app.",
+        ),
+    ):
+        reply = {"error": {"code": code_name, "message": "refused"}}
+        code, _out, err = _run(argv, _replying([], status, reply))
+        assert code == agent_cli.EXIT_REFUSED
+        assert f"fix: {fix}\n" in err, code_name
 
 
 def test_worktree_new_needs_a_project_and_a_name() -> None:

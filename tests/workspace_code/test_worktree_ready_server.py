@@ -177,6 +177,7 @@ def _chat_new(client: TestClient, app: App, folders: Folders, name: str) -> dict
         "from": None,
         "branch": None,
         "purpose": None,
+        "card": None,
     }
     response = client.post(
         f"/api/agent/{grant.id}/worktrees",

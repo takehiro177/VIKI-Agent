@@ -23,6 +23,8 @@ Bots that learn only what you approve, a Vault and Kanban that are easier to rea
 - **See and clean up worktrees made outside VIKI Agent.** The **Worktrees** tab lists them with a verdict; **Remove**, **Adopt**, **Forget** and **Move in** act on the ones you select. A row and the confirm say when a worktree holds git-ignored files, which a removal deletes and never archives.
 - **New worktrees are ready to run.** A `.worktreeinclude` file copies your git-ignored local files into a new worktree, and a saved check ticked **Run in every new worktree** sets it up. The setup runs on its own only in a worktree you make in the window. A worktree a chat makes or restores gets its files at once, and its setup waits for your **Apply**. A worktree you restore in the window gets its files only; its setup is one click in **Checks**.
 
+- **A worktree can name its Kanban card.** `viki-agent worktree new --card kanban/<card>.md` ties a chat's new worktree to one card of the open vault, and worktree lists show it as `card`. The card's `project/<slug>` tags, when it has any, must name the project; nothing is written to the card.
+
 - **Ticked folders reach their project's worktrees.** Once VIKI Agent has made a project's folder in the work home, a new chat with that code folder ticked gets the project folder too, so it reaches every worktree and scratch folder. You can tick up to 3 code folders now, down from 7; a saved list of more than 3 reads as none ticked, so tick up to three again.
 
 ## VIKI Agent 0.1.0

@@ -8,7 +8,8 @@ answer unknown (`None`), so the caller runs the slot rather than skip a card.
 
 `read_kanban` is the second reader over the same walk (`kanban_notes`, `batches`): every card the
 Decision loop can see, with the refs it could not read listed apart and never guessed, and the
-moment it read them.
+moment it read them. `card_refusal` is the third: one scan and one metadata call to check that a
+chat-named ref is a readable card of a project.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
 
 from viki_agent.vaults.vault import (
+    NOTE_SUFFIXES,
     UNIX_EPOCH,
     MetadataItem,
     NoteEntry,
@@ -116,6 +118,56 @@ def card_key(workspace_id: str, ref: str) -> str:
     """The key a run bound to the card at `ref` stores as its `request_hash` in place of the ref:
     the SHA-256 hex of the workspace id and the ref, joined by a NUL."""
     return hashlib.sha256(f"{workspace_id}\0{ref}".encode()).hexdigest()
+
+
+# Metadata states and reasons that say the read failed this time, not that the note is wrong.
+_TRANSIENT_STATES = frozenset({"unknown", "changed"})
+_TRANSIENT_REASONS = frozenset({"target_busy", "read_failed"})
+
+
+def card_refusal(reader: VaultService, vault_id: str, ref: str, project: str) -> str | None:
+    """Why `ref` cannot serve as a card of `project` in the vault `vault_id`, or None when it can.
+    `ref` is chat data and the caller has already checked `routines.card_nameable`. One scan and
+    one metadata call of `[ref]`, never a note read or a write. The answers:
+    `card_not_found` (`ref` is not `kanban/<name>` with a note suffix, the scan does not list it,
+    or the note itself cannot serve: its metadata item is absent, unsupported, truncated, not
+    valid text, a private path or a missing file, or its frontmatter is not ready),
+    `card_other_project` (it has `project/` tags and none is `project/<project>`, spelled exactly)
+    and `vault_unavailable` (the scan or the metadata call failed, the scan was partial without
+    `ref`, or the card cannot be read right now: its metadata state is `unknown` or `changed`, or
+    `unreadable` with reason `target_busy` or `read_failed`); a card without frontmatter or
+    without `project/` tags passes."""
+    path = PurePosixPath(ref)
+    if (
+        ref.count("/") != 1
+        or path.parts[0] != KANBAN_FOLDER
+        or path.suffix.casefold() not in NOTE_SUFFIXES
+    ):
+        return "card_not_found"
+    try:
+        scan = reader.scan(vault_id)
+    except VaultError:
+        return "vault_unavailable"
+    if ref not in {entry.ref for entry in kanban_notes(scan)}:
+        return "vault_unavailable" if scan.partial else "card_not_found"
+    try:
+        items = reader.metadata(vault_id, [ref]).items
+    except VaultError as exc:
+        return "card_not_found" if exc.code == "invalid_metadata_request" else "vault_unavailable"
+    item = next((item for item in items if item.ref == ref), None)
+    if item is None:
+        return "card_not_found"
+    if item.state in _TRANSIENT_STATES or (
+        item.state == "unreadable" and item.reason in _TRANSIENT_REASONS
+    ):
+        return "vault_unavailable"
+    display = item.display_metadata
+    if display is None or display.frontmatter_state not in ("ready", "absent"):
+        return "card_not_found"
+    tags = [tag for tag in display.tags or () if tag.startswith("project/")]
+    if tags and f"project/{project}" not in tags:
+        return "card_other_project"
+    return None
 
 
 def read_kanban(reader: VaultService, workspace_id: str, scan: ScanResult) -> KanbanRead:

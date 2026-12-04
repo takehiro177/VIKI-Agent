@@ -587,6 +587,7 @@ async def test_view_and_views_read_a_named_tree(tmp_path: Path) -> None:
         "pinned": False,
         "created_at": made.created_at,
         "updated_at": made.updated_at,
+        "card": None,
     }
 
     view = home.rig.service.view(made.worktree_id)

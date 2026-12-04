@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from tests.persistence.test_storage import _after_step_46, _downgrade_work_home
+from tests.persistence.test_storage import _after_step_46, _after_step_48, _downgrade_work_home
 from tests.persistence.test_storage_roots import _WORKSPACE, _code, _id, _root, _store
 from tests.persistence.test_storage_roots_multi import _extra
 from tests.persistence.test_storage_schema_proposals import _every_row
@@ -56,13 +56,13 @@ def test_upgrade_from_43_keeps_rows_behind_a_verified_backup(tmp_path: Path) -> 
     database = _v43_store(tmp_path)
     with contextlib.closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as source:
         before = _every_row(source)
-    assert storage.SCHEMA_VERSION == 47 and storage.BOT_CARD_RUN_SCHEMA_STEP == 45
+    assert storage.SCHEMA_VERSION == 48 and storage.BOT_CARD_RUN_SCHEMA_STEP == 45
     assert storage.WORKTREE_ROOTS_SCHEMA_STEP == 44
     store = _store(tmp_path)
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (47,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (48,)
         assert connection.execute("PRAGMA quick_check").fetchall() == [("ok",)]
-        assert _every_row(connection) == _after_step_46(before)
+        assert _every_row(connection) == _after_step_48(_after_step_46(before))
     assert store.get_session_root(_id(1)) == _root(1, additional_roots=[_extra()])
     (backup,) = tmp_path.glob("app.sqlite3.v43-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:

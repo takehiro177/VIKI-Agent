@@ -782,6 +782,21 @@ def worktree_origins(store: SessionStore) -> Callable[[Sequence[str]], dict[str,
     return origins
 
 
+def worktree_cards(
+    store: SessionStore,
+) -> Callable[[Sequence[str]], dict[str, dict[str, str]]]:
+    """`root_routes`' `card_of`: each linked worktree id's card (`vault_id`, `ref`), in one
+    store read."""
+
+    def cards(worktree_ids: Sequence[str]) -> dict[str, dict[str, str]]:
+        return {
+            worktree_id: {"vault_id": link["vault_id"], "ref": link["card_ref"]}
+            for worktree_id, link in store.worktree_cards(worktree_ids).items()
+        }
+
+    return cards
+
+
 def storage_readiness(
     store: SessionStore | None, data_dir: Path, *, refusal: str = "recovery_required"
 ) -> StorageReadiness:
@@ -3165,6 +3180,7 @@ def create_app(
                     outside=outside_service,
                     origin_of=worktree_origins(manager.app_state.store),
                     ready=worktree_ready,
+                    card_of=worktree_cards(manager.app_state.store),
                 )
             )
             review = CodeReview(manager.app_state.store, code_git)
