@@ -37,6 +37,7 @@ from tests.workspace_code.test_roots_server import (
     running,
 )
 from viki_agent import winproc
+from viki_agent.app.settings import SettingsService
 from viki_agent.code import terminal_launch
 from viki_agent.code.session_roots import SessionRoots
 from viki_agent.code.terminal_launch import terminal_launch_routes
@@ -282,6 +283,8 @@ def test_a_worktree_that_is_not_ready_is_refused_without_a_launch(
     launches: list[tuple[Path, dict[str, str]]],
     state: str,
 ) -> None:
+    # The launch sweep would read these rows' Git state; the setting off keeps Git quiet.
+    monkeypatch.setattr(SettingsService, "flag", lambda self, key: None)
     folders = _folders(tmp_path)
     built = _build(folders)
     path = _worktree(built, folders, "ready" if state == "missing" else state)
