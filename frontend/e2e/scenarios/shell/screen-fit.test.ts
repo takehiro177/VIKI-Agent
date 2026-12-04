@@ -240,9 +240,7 @@ async function geometry(page: Page) {
       ".composer",
       ".composer-actions",
       ".right-rail",
-      ".right-rail-header",
-      ".right-rail-id",
-      ".right-rail-name",
+      ".rail-tabs",
     ].flatMap((selector) =>
       [...document.querySelectorAll<HTMLElement>(selector)]
         .filter((el) => el.getClientRects().length > 0)
@@ -256,12 +254,12 @@ async function geometry(page: Page) {
     );
     const content = [
       ...document.querySelectorAll<HTMLElement>(
-        ".topbar button, .compact-navigation, .wordmark, .composer button, .composer textarea, .right-rail-name .identity-name",
+        ".topbar button, .compact-navigation, .wordmark, .composer button, .composer textarea, .rail-tabs [role='tab']",
       ),
     ]
       .filter((el) => el.getClientRects().length > 0)
       .map((el) => {
-        const host = el.closest(".topbar, .composer, .right-rail-header");
+        const host = el.closest(".topbar, .composer, .rail-tabs");
         if (!host) throw new Error("Content host is missing");
         const range = document.createRange();
         range.selectNodeContents(el);
@@ -392,7 +390,9 @@ test("the admitted assistant name fits its top bar and rail", async () => {
           await page.getByRole("button", { name: "VIKI panel", exact: true }).click();
           await page.getByRole("dialog", { name: "VIKI panel" }).waitFor();
         }
-        expect(await page.locator(".right-rail-name .identity-name").textContent()).toBe(LONG_NAME);
+        expect(await page.locator(".right-rail .rail-agents-head .lbl").textContent()).toBe(
+          `${LONG_NAME} and subagents`,
+        );
         await expectFit(page);
         if (height < 900) {
           if (await page.getByRole("dialog", { name: "VIKI panel" }).count()) {

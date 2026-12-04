@@ -35,7 +35,7 @@ export async function navigateSidebar(page: Page, view: string) {
       await toggle.click();
     await page
       .getByRole("tablist", { name: "Right sidebar", exact: true })
-      .getByRole("tab", { name: "Code", exact: true })
+      .getByRole("tab", { name: "Work", exact: true })
       .click();
     await page
       .getByRole("region", { name: "Code sidebar", exact: true })

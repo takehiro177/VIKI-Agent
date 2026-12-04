@@ -191,12 +191,13 @@ button.run-open:focus-visible {
   outline-offset: 1px;
 }
 
-/* Peek stands in for the whole runs list and needs the rail's usual 40% cap relaxed: its own
-   transcript lines run much longer than a run row's three. No vh: Electron's frameless window
-   makes that unit answer the OS display, not this pane (AgentsSection.css's 40% has the same
-   constraint). */
+/* Peek stands in for the whole runs list: its own transcript lines run much longer than a run
+   row's three, so it keeps within 70% of its tab and scrolls there instead of pushing the rest
+   of the tab away. No vh: Electron's frameless window makes that unit answer the OS display,
+   not this pane. */
 .rail-agents:has(.run-peek) {
   max-height: 70%;
+  overflow-y: auto;
 }
 
 .run > .run-stop {

@@ -187,7 +187,7 @@ const fileTexts = (root: ParentNode = document.body) =>
   [...root.querySelectorAll(".code-text")].map((line) => line.textContent);
 
 async function openCodeFile() {
-  await click(railTab("Code"));
+  await click(railTab("Work"));
   await settled();
   await click(screen.getByRole("button", { name: "a.ts" }));
   await settled();
@@ -311,9 +311,9 @@ test("eligible Escape closes code but composition and modal ownership retain it"
 test("a new chat clears code selection while right rail tab changes retain it", async () => {
   const { socket } = await mount();
   await openCodeFile();
-  await click(railTab("Overview"));
+  await click(railTab("Home"));
   expect(codeContent()).toBeTruthy();
-  await click(railTab("Code"));
+  await click(railTab("Work"));
   socket.sent.length = 0;
   await click(screen.getByRole("button", { name: "New session" }));
   expect(screen.queryByRole("region", { name: "Code content" })).toBeNull();
@@ -339,7 +339,7 @@ test("test_chat_remains_mounted_while_code_rail_opens", async () => {
   fireEvent.change(box, { target: { value: "keep this draft" } });
   expect(code.tree).not.toHaveBeenCalled();
   const overview = container.querySelector(".rail-agents");
-  const footer = container.querySelector(".right-rail-summary");
+  const connectors = container.querySelector('[role="tabpanel"][data-tab="connectors"]');
   const persisted = sessionStorage.getItem("viki.view");
   await openCodeFile();
   expect(container.querySelector('[data-region="conversation"]')).toBe(chat);
@@ -356,12 +356,13 @@ test("test_chat_remains_mounted_while_code_rail_opens", async () => {
   expect(box.value).toBe("keep this draft");
   expect(fileTexts(codeContent())).toContain("first line");
   expect(container.querySelector(".rail-agents")).toBe(overview);
-  expect(container.querySelector(".right-rail-summary")).toBe(footer);
-  await click(railTab("Overview"));
+  expect(container.querySelector('[role="tabpanel"][data-tab="connectors"]')).toBe(connectors);
+  await click(railTab("Home"));
   expect(container.querySelector(".rail-agents")).toBe(overview);
+  expect(container.querySelector('[role="tabpanel"][data-tab="connectors"]')).toBe(connectors);
   expect(container.querySelector('[data-region="conversation"]')).toBe(chat);
   expect(sessionStorage.getItem("viki.view")).toBe(persisted);
-  await click(railTab("Code"));
+  await click(railTab("Work"));
   expect(fileTexts(codeContent())).toContain("first line");
   expect(code.tree).toHaveBeenCalledTimes(1);
   expect(shell.calls.filter((call) => call.method === "workspaces")).toHaveLength(1);
@@ -375,24 +376,25 @@ test("test_chat_remains_mounted_while_code_rail_opens", async () => {
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "a.ts" }));
 });
 
-test("the existing footer and its direct children stay mounted while Code hides and restores it", async () => {
+test("the Connectors panel and its Skills stay mounted while Work is shown", async () => {
   const { container } = await mount();
-  const summary = container.querySelector<HTMLDivElement>(".right-rail-summary");
-  if (!summary) throw new Error("missing rail footer");
+  const summary = container.querySelector<HTMLElement>('[role="tabpanel"][data-tab="connectors"]');
+  if (!summary) throw new Error("missing Connectors panel");
   const children = [...summary.children];
-  expect(children).toHaveLength(1);
   const skills = summary.querySelector<HTMLElement>(".skills-summary");
   if (!skills) throw new Error("missing Skills summary");
-  expect(children[0]).toBe(skills);
+  expect(children).toContain(skills);
   expect(within(skills).getByText("Skills catalog unavailable.")).toBeTruthy();
+  expect(summary.hidden).toBe(true);
+  await click(railTab("Connectors"));
   expect(summary.hidden).toBe(false);
   await openCodeFile();
-  expect(container.querySelector(".right-rail-summary")).toBe(summary);
+  expect(container.querySelector('[role="tabpanel"][data-tab="connectors"]')).toBe(summary);
   expect(summary.hidden).toBe(true);
   expect([...summary.children]).toEqual(children);
   expect(children.every((child) => child.isConnected)).toBe(true);
-  await click(railTab("Overview"));
-  expect(container.querySelector(".right-rail-summary")).toBe(summary);
+  await click(railTab("Connectors"));
+  expect(container.querySelector('[role="tabpanel"][data-tab="connectors"]')).toBe(summary);
   expect(summary.hidden).toBe(false);
   expect([...summary.children]).toEqual(children);
   expect(children.every((child) => child.isConnected)).toBe(true);
@@ -401,7 +403,7 @@ test("the existing footer and its direct children stay mounted while Code hides 
 test("browsing another folder neither changes the active workspace nor quotes into its draft", async () => {
   const { shell, socket } = await mount();
   fireEvent.change(composer(), { target: { value: "original draft" } });
-  await click(railTab("Code"));
+  await click(railTab("Work"));
   fireEvent.change(screen.getByLabelText("Code folder"), { target: { value: B } });
   await settled();
   await click(screen.getByRole("button", { name: "a.ts" }));
@@ -526,9 +528,12 @@ test.each([false, true])(
 test("the Code rail is absent without a client and an empty registration set explains Settings", async () => {
   await mount({ client: false });
   expect(screen.queryByRole("tab", { name: "Code" })).toBeNull();
+  await click(railTab("Work"));
+  expect(screen.getByRole("tab", { name: "Work" }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.queryByRole("region", { name: "Code sidebar" })).toBeNull();
   cleanup();
   const { code } = await mount({ empty: true });
-  await click(railTab("Code"));
+  await click(railTab("Work"));
   expect(screen.getByText("No code folders yet. Open one in Settings → Workspaces.")).toBeTruthy();
   expect(code.tree).not.toHaveBeenCalled();
   expect(composer()).toBeTruthy();
@@ -544,14 +549,14 @@ test("opening Code retries an unavailable listing once and reuses the existing s
   expect(shell.calls.filter((call) => call.method === "settings")).toHaveLength(1);
   expect(observedPreview().fontSize).toBe(17);
   expect(observedPreview().lineWrap).toBe(true);
-  await click(railTab("Overview"));
-  await click(railTab("Code"));
+  await click(railTab("Home"));
+  await click(railTab("Work"));
   expect(shell.calls.filter((call) => call.method === "workspaces")).toHaveLength(2);
 });
 
 test("changes open in center and the explicit full workbench remains reachable", async () => {
   await mount();
-  await click(railTab("Code"));
+  await click(railTab("Work"));
   await click(screen.getByRole("tab", { name: "Changes" }));
   await settled();
   await click(screen.getByRole("button", { name: ".M a.ts" }));
@@ -574,15 +579,17 @@ test("the same Code panel works through the existing drawer and rail tabs suppor
   const chat = container.querySelector('[data-region="conversation"]');
   await click(screen.getByRole("button", { name: "VIKI panel" }));
   const dialog = screen.getByRole("dialog", { name: "VIKI panel" });
-  const overview = railTab("Overview");
-  overview.focus();
-  fireEvent.keyDown(overview, { key: "End" });
+  const home = railTab("Home");
+  home.focus();
+  fireEvent.keyDown(home, { key: "ArrowRight" });
   await settled();
-  expect(document.activeElement).toBe(railTab("Code"));
-  expect(railTab("Code").getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(railTab("Work"));
+  expect(railTab("Work").getAttribute("aria-selected")).toBe("true");
   expect(within(dialog).getByRole("region", { name: "Code sidebar" })).toBeTruthy();
-  fireEvent.keyDown(railTab("Code"), { key: "Home" });
-  expect(document.activeElement).toBe(overview);
+  fireEvent.keyDown(railTab("Work"), { key: "End" });
+  expect(document.activeElement).toBe(railTab("Files"));
+  fireEvent.keyDown(railTab("Files"), { key: "Home" });
+  expect(document.activeElement).toBe(home);
   await click(within(dialog).getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog", { name: "VIKI panel" })).toBeNull();
   expect(container.querySelector('[data-region="conversation"]')).toBe(chat);

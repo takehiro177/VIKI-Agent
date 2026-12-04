@@ -1,8 +1,10 @@
 /**
- * App-level wiring for the context clients, the status bar's two meters and the Context & loadout
- * page: a turn.done's context_percent swaps the status bar's plain span for the live ContextMeter;
- * opening that meter fetches the report once, and its own Open button reaches the Context &
- * loadout page; a limits reading shows the plan meter beside it.
+ * App-level wiring for the context clients, the composer's context ring, the status bar's vault
+ * counts and the Context & loadout page: a turn.done's context_percent puts the ring in the
+ * composer (a button with a context client, a read-only image without one); opening the ring
+ * fetches the report once, and its own Open button reaches the Context & loadout page; a limits
+ * reading shows the plan meter; the status bar never carries a context field and shows the counts
+ * unless the right panel's Work tab is on screen.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -134,10 +136,14 @@ function openSession(socket: {
   return opened.session_id;
 }
 
-test("a turn.done with context_percent shows the context meter", async () => {
-  // The context meter is a status-bar field: it shows only while the right panel is off
-  // screen, so this needs a narrower-than-1280px viewport to find it there at all.
-  stubViewport(1100);
+/** The composer's action row, where the context ring sits right after the model chip. */
+function composerActions(): HTMLElement {
+  const found = document.querySelector<HTMLElement>(".composer-actions");
+  if (!found) throw new Error("no composer actions");
+  return found;
+}
+
+test("a turn.done with context_percent puts the context ring in the composer", async () => {
   const rest = fakeRest();
   const { viki, socket } = fakeViki();
   const contextApi: ContextApi = { get: vi.fn() };
@@ -146,37 +152,44 @@ test("a turn.done with context_percent shows the context meter", async () => {
   await waitFor(() => expect(rest.calls).toContain("rails"));
   const sessionId = openSession(socket);
   act(() => socket.receive(turnDone(sessionId, 2, 37)));
-  expect(await screen.findByRole("button", { name: /context 37%/ })).toBeTruthy();
+  expect(
+    await within(composerActions()).findByRole("button", { name: "Context window: 37% used" }),
+  ).toBeTruthy();
   viki.client.close();
 });
 
-test("the rail context footer is available before a measurement and uses only the selected chat", async () => {
+test("the context ring is absent before a measurement and follows only the selected chat", async () => {
   const rest = fakeRest();
   const { viki, socket } = fakeViki();
   const get = vi.fn().mockResolvedValue(contextReport());
   render(<App viki={viki} rest={rest} durable={fakeDurable()} contextApi={{ get }} />);
   act(() => socket.open());
   await waitFor(() => expect(rest.calls).toContain("rails"));
-  expect(screen.getByRole("button", { name: "Context & loadout: Not reported" })).toBeTruthy();
+  expect(screen.queryByLabelText(/^Context window:/)).toBeNull();
   const sessionId = openSession(socket);
+  expect(screen.queryByLabelText(/^Context window:/)).toBeNull();
   act(() => socket.receive(turnDone(sessionId, 2, 37)));
-  expect(screen.getByRole("button", { name: "Context & loadout: 37% used" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Context window: 37% used" })).toBeTruthy();
   expect(get).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("New session"));
   const next = socket.sent.findLast((item) => item.type === "session.open") as {
     session_id: string;
   };
   act(() => socket.receive(started(next.session_id, 1)));
-  expect(screen.getByRole("button", { name: "Context & loadout: Not reported" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Context & loadout: 37% used" })).toBeNull();
+  // The new chat has no measurement of its own: the first chat's ring does not carry over.
+  expect(screen.queryByLabelText(/^Context window:/)).toBeNull();
   expect(get).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Context & loadout: Not reported" }));
+  act(() => socket.receive(turnDone(next.session_id, 2, 12)));
+  expect(screen.getByRole("button", { name: "Context window: 12% used" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Context window: 37% used" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Context window: 12% used" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open Context & loadout" }));
   expect(await screen.findByRole("heading", { name: "Context & loadout" })).toBeTruthy();
   expect(get).toHaveBeenCalledWith(next.session_id, expect.any(AbortSignal));
   viki.client.close();
 });
 
-test("the left rail leaves Context & loadout to the right panel footer", async () => {
+test("the left rail has no Context entry, and no ring shows before a measurement", async () => {
   const rest = fakeRest();
   const { viki, socket } = fakeViki();
   const get = vi.fn().mockResolvedValue(contextReport());
@@ -186,13 +199,26 @@ test("the left rail leaves Context & loadout to the right panel footer", async (
   const nav = screen.getByRole("navigation", { name: "Navigation and sessions" });
   expect(within(nav).getByRole("button", { name: "Chat" })).toBeTruthy();
   expect(within(nav).queryByRole("button", { name: "Context" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Context & loadout: Not reported" })).toBeTruthy();
+  expect(screen.queryByLabelText(/^Context window:/)).toBeNull();
   viki.client.close();
 });
 
-test("opening the context meter fetches once, and Open shows the Context & loadout page", async () => {
-  // Same as above: the status bar only carries the meter while the right panel is off screen.
-  stubViewport(1100);
+test("without a context client the ring is a read-only image", async () => {
+  const rest = fakeRest();
+  const { viki, socket } = fakeViki();
+  render(<App viki={viki} rest={rest} durable={fakeDurable()} />);
+  act(() => socket.open());
+  await waitFor(() => expect(rest.calls).toContain("rails"));
+  const sessionId = openSession(socket);
+  act(() => socket.receive(turnDone(sessionId, 2, 37)));
+  expect(
+    within(composerActions()).getByRole("img", { name: "Context window: 37% used" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Context window: 37% used" })).toBeNull();
+  viki.client.close();
+});
+
+test("opening the context ring fetches once, and Open shows the Context & loadout page", async () => {
   const rest = fakeRest();
   const { viki, socket } = fakeViki();
   const get = vi.fn().mockResolvedValue(contextReport());
@@ -202,7 +228,9 @@ test("opening the context meter fetches once, and Open shows the Context & loado
   await waitFor(() => expect(rest.calls).toContain("rails"));
   const sessionId = openSession(socket);
   act(() => socket.receive(turnDone(sessionId, 2, 10)));
-  const toggle = await screen.findByRole("button", { name: /context 10%/ });
+  const toggle = await within(composerActions()).findByRole("button", {
+    name: "Context window: 10% used",
+  });
   fireEvent.click(toggle);
   expect(get).toHaveBeenCalledTimes(1);
   expect(get).toHaveBeenCalledWith(sessionId, expect.any(AbortSignal));
@@ -232,17 +260,20 @@ test("a limits reading shows the plan meter", async () => {
   viki.client.close();
 });
 
-/** The status bar carries the vault counts and the context reading only while the
- * right panel (the "VIKI panel") is off screen — narrower than the 1280px dock, and its drawer
- * closed. Docked or drawer-open, that data lives in the right panel's own tiles and footer
- * instead, never both places at once. */
+/** The status bar carries the vault counts unless the right panel's Work tab is on screen (docked,
+ * or open as the drawer): the Work tab shows them in its own tiles, never both places at once.
+ * It never carries a context field: the ring lives in the composer. */
 function statusbar(): HTMLElement {
   const found = document.querySelector<HTMLElement>('[data-region="statusbar"]');
   if (!found) throw new Error("no status bar");
   return found;
 }
 
-test("at 1100, with no context client, the status bar carries the counts and the plain percent", async () => {
+function rightSidebarTab(name: string): HTMLElement {
+  return within(screen.getByRole("tablist", { name: "Right sidebar" })).getByRole("tab", { name });
+}
+
+test("at 1100, with no context client, the status bar carries the counts and no context field", async () => {
   stubViewport(1100);
   const rest = fakeRest();
   const { viki, socket } = fakeViki();
@@ -252,11 +283,13 @@ test("at 1100, with no context client, the status bar carries the counts and the
   const sessionId = openSession(socket);
   act(() => socket.receive(turnDone(sessionId, 2, 37)));
   expect(statusbar().textContent).toContain("knowledge");
-  expect(statusbar().querySelector(".statusbar-context")?.textContent).toContain("context 37%");
+  expect(statusbar().querySelector(".statusbar-context")).toBeNull();
+  expect(within(statusbar()).queryByLabelText(/^Context window:/)).toBeNull();
+  expect(statusbar().textContent).not.toContain("context");
   viki.client.close();
 });
 
-test("at 1100, a context client's meter lands in the status bar beside the counts", async () => {
+test("at 1100, a context client's ring stays in the composer and the status bar keeps the counts", async () => {
   stubViewport(1100);
   const rest = fakeRest();
   const { viki, socket } = fakeViki();
@@ -267,11 +300,14 @@ test("at 1100, a context client's meter lands in the status bar beside the count
   const sessionId = openSession(socket);
   act(() => socket.receive(turnDone(sessionId, 2, 37)));
   expect(statusbar().textContent).toContain("knowledge");
-  expect(within(statusbar()).getByRole("button", { name: /context 37%/ })).toBeTruthy();
+  expect(within(statusbar()).queryByLabelText(/^Context window:/)).toBeNull();
+  expect(
+    within(composerActions()).getByRole("button", { name: "Context window: 37% used" }),
+  ).toBeTruthy();
   viki.client.close();
 });
 
-test("opening the VIKI panel drawer at 1100 moves the counts and the meter out of the status bar", async () => {
+test("with the VIKI panel drawer open at 1100, the counts leave the status bar only on the Work tab", async () => {
   stubViewport(1100);
   const rest = fakeRest();
   const { viki, socket } = fakeViki();
@@ -283,12 +319,16 @@ test("opening the VIKI panel drawer at 1100 moves the counts and the meter out o
   act(() => socket.receive(turnDone(sessionId, 2, 37)));
   expect(statusbar().textContent).toContain("knowledge");
   fireEvent.click(screen.getByRole("button", { name: "VIKI panel" }));
+  // The drawer opens on Home, which does not show the counts.
+  expect(rightSidebarTab("Home").getAttribute("aria-selected")).toBe("true");
+  expect(statusbar().textContent).toContain("knowledge");
+  fireEvent.click(rightSidebarTab("Work"));
   expect(statusbar().textContent).not.toContain("knowledge");
-  expect(within(statusbar()).queryByRole("button", { name: /context 37%/ })).toBeNull();
+  expect(within(statusbar()).queryByLabelText(/^Context window:/)).toBeNull();
   viki.client.close();
 });
 
-test("docked (the default width), neither the counts nor the meter reach the status bar, and the footer keeps the percent", async () => {
+test("docked (the default width), the counts show on Home and leave the status bar on the Work tab", async () => {
   const rest = fakeRest();
   const { viki, socket } = fakeViki();
   const get = vi.fn().mockResolvedValue(contextReport());
@@ -297,8 +337,13 @@ test("docked (the default width), neither the counts nor the meter reach the sta
   await waitFor(() => expect(rest.calls).toContain("rails"));
   const sessionId = openSession(socket);
   act(() => socket.receive(turnDone(sessionId, 2, 37)));
+  expect(rightSidebarTab("Home").getAttribute("aria-selected")).toBe("true");
+  expect(statusbar().textContent).toContain("knowledge");
+  fireEvent.click(rightSidebarTab("Work"));
   expect(statusbar().textContent).not.toContain("knowledge");
-  expect(within(statusbar()).queryByRole("button", { name: /context 37%/ })).toBeNull();
-  expect(screen.getByRole("button", { name: "Context & loadout: 37% used" })).toBeTruthy();
+  expect(within(statusbar()).queryByLabelText(/^Context window:/)).toBeNull();
+  expect(
+    within(composerActions()).getByRole("button", { name: "Context window: 37% used" }),
+  ).toBeTruthy();
   viki.client.close();
 });

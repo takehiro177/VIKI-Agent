@@ -5,6 +5,7 @@ import {
   type ContextReason,
   type ContextReport,
 } from "../../clients/conversations/contextApi";
+import { narrowBlock, readCss, ruleIn } from "../../testing/css";
 import { ContextMeter } from "./ContextMeter";
 
 afterEach(cleanup);
@@ -66,7 +67,7 @@ function pendingApi() {
 }
 
 function openToggle(percent: number): void {
-  fireEvent.click(screen.getByRole("button", { name: `context ${percent}%` }));
+  fireEvent.click(screen.getByRole("button", { name: `Context window: ${percent}% used` }));
 }
 
 // --- opens and fetches once ---
@@ -74,7 +75,7 @@ function openToggle(percent: number): void {
 test("closed by default; opening fetches the report exactly once", () => {
   const { get } = pendingApi();
   render(<ContextMeter percent={42} sessionId={SESSION} api={{ get }} onOpenPage={vi.fn()} />);
-  const toggle = screen.getByRole("button", { name: "context 42%" });
+  const toggle = screen.getByRole("button", { name: "Context window: 42% used" });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(get).not.toHaveBeenCalled();
@@ -96,13 +97,13 @@ test("re-rendering while open (e.g. a new percent) does not refetch", () => {
   expect(get).toHaveBeenCalledTimes(1);
   rerender(<ContextMeter percent={55} sessionId={SESSION} api={api} onOpenPage={vi.fn()} />);
   expect(get).toHaveBeenCalledTimes(1);
-  screen.getByRole("button", { name: "context 55%" });
+  screen.getByRole("button", { name: "Context window: 55% used" });
 });
 
 test("closing aborts the in-flight request", () => {
   const { get, calls } = pendingApi();
   render(<ContextMeter percent={1} sessionId={SESSION} api={{ get }} onOpenPage={vi.fn()} />);
-  const toggle = screen.getByRole("button", { name: "context 1%" });
+  const toggle = screen.getByRole("button", { name: "Context window: 1% used" });
   fireEvent.click(toggle);
   fireEvent.click(toggle);
   expect(calls[0]?.aborted).toBe(true);
@@ -215,7 +216,7 @@ test("an unobserved report shows the not-observed reason, not zeros, while the t
   const paragraphs = [...dialog.querySelectorAll("p")].map((p) => p.textContent);
   expect(paragraphs).toEqual(["No reply has ended yet in this Claude Code process."]);
   expect(dialog.querySelector(".context-bar")).toBeNull();
-  screen.getByRole("button", { name: "context 42%" });
+  screen.getByRole("button", { name: "Context window: 42% used" });
 });
 
 test.each([
@@ -316,7 +317,7 @@ test("a non-ContextApiError rejection also reads as unavailable", async () => {
 test("Escape closes the popover and returns focus to the toggle", () => {
   const { get } = pendingApi();
   render(<ContextMeter percent={1} sessionId={SESSION} api={{ get }} onOpenPage={vi.fn()} />);
-  const toggle = screen.getByRole("button", { name: "context 1%" });
+  const toggle = screen.getByRole("button", { name: "Context window: 1% used" });
   fireEvent.click(toggle);
   expect(document.activeElement).not.toBe(toggle);
   fireEvent.keyDown(window, { key: "Escape" });
@@ -345,7 +346,7 @@ test("Escape reaches only the popover: a bubble-phase window listener (e.g. App'
   try {
     const { get } = pendingApi();
     render(<ContextMeter percent={1} sessionId={SESSION} api={{ get }} onOpenPage={vi.fn()} />);
-    const toggle = screen.getByRole("button", { name: "context 1%" });
+    const toggle = screen.getByRole("button", { name: "Context window: 1% used" });
     fireEvent.click(toggle);
     const action = screen.getByRole("button", { name: "Open Context & loadout" });
     expect(document.activeElement).toBe(action);
@@ -364,7 +365,7 @@ test("Escape reaches only the popover: a bubble-phase window listener (e.g. App'
 
 // --- outside click ---
 
-test("a mousedown outside the popover closes it", () => {
+test("a pointerdown outside the popover closes it", () => {
   const { get } = pendingApi();
   render(
     <div>
@@ -373,8 +374,16 @@ test("a mousedown outside the popover closes it", () => {
     </div>,
   );
   openToggle(1);
-  fireEvent.mouseDown(screen.getByText("elsewhere"));
+  fireEvent.pointerDown(screen.getByText("elsewhere"));
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a pointerdown inside the popover leaves it open", () => {
+  const { get } = pendingApi();
+  render(<ContextMeter percent={1} sessionId={SESSION} api={{ get }} onOpenPage={vi.fn()} />);
+  openToggle(1);
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Open Context & loadout" }));
+  screen.getByRole("dialog", { name: "Context" });
 });
 
 test("Tab while focus is inside the popover closes it", () => {
@@ -397,4 +406,155 @@ test("Open Context & loadout calls onOpenPage and closes, even while still loadi
   fireEvent.click(screen.getByRole("button", { name: "Open Context & loadout" }));
   expect(onOpenPage).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+// --- the ring ---
+
+test("without an api the ring is a labelled image, not a button, and reads nothing", () => {
+  const get = vi.fn();
+  const { container } = render(<ContextMeter percent={42} sessionId={SESSION} />);
+  screen.getByRole("img", { name: "Context window: 42% used" });
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(container.querySelector(".context-ring-value")?.textContent).toBe("42%");
+  expect(get).not.toHaveBeenCalled();
+});
+
+test("the ring fill is clamped to 100", () => {
+  const { container } = render(<ContextMeter percent={120} sessionId={SESSION} />);
+  const fill = container.querySelector(".context-ring-fill");
+  expect(fill?.getAttribute("stroke-dasharray")?.startsWith("100 100")).toBe(true);
+});
+
+test("a narrow message box hides the ring's number through a conversation container rule", () => {
+  const css = readCss(import.meta.url, "ContextMeter.css");
+  const block = narrowBlock(css, "@container conversation (max-width: 520px)");
+  expect(ruleIn(block, ".context-ring-value")).toMatch(/display:\s*none/);
+});
+
+test("no width hides the ring itself, only its number", () => {
+  // The ring is the message box's one control that shows the context percentage and opens its
+  // breakdown, so a narrow box makes room for it another way (the model chip's cap in
+  // ../Composer/ModelChip.css) and never by dropping it.
+  const css = readCss(import.meta.url, "ContextMeter.css");
+  expect(css).not.toMatch(/\.context-ring(-wrap)?\s*\{[^}]*display:\s*none/);
+});
+
+test("both ring forms start their title with the label, so the number stays on hover", () => {
+  const { unmount } = render(
+    <ContextMeter percent={42} sessionId={SESSION} api={{ get: vi.fn() }} onOpenPage={vi.fn()} />,
+  );
+  const button = screen.getByRole("button", { name: "Context window: 42% used" });
+  expect(button.getAttribute("title")?.startsWith("Context window: 42% used.")).toBe(true);
+  unmount();
+  render(<ContextMeter percent={42} sessionId={SESSION} />);
+  const image = screen.getByRole("img", { name: "Context window: 42% used" });
+  expect(image.getAttribute("title")?.startsWith("Context window: 42% used.")).toBe(true);
+});
+
+test("opening places the popover with inline right and bottom", () => {
+  const { get } = pendingApi();
+  render(<ContextMeter percent={1} sessionId={SESSION} api={{ get }} onOpenPage={vi.fn()} />);
+  openToggle(1);
+  const dialog = screen.getByRole("dialog", { name: "Context" });
+  expect(dialog.style.right).not.toBe("");
+  expect(dialog.style.bottom).not.toBe("");
+});
+
+// --- placement: jsdom boxes are all zeros, so the ring's box and the window are stubbed ---
+
+const realInner = { width: window.innerWidth, height: window.innerHeight };
+
+afterEach(() => {
+  window.innerWidth = realInner.width;
+  window.innerHeight = realInner.height;
+});
+
+function ringBox(right: number, top: number): DOMRect {
+  return { right, top, left: right - 20, bottom: top + 20, width: 20, height: 20 } as DOMRect;
+}
+
+/** Renders the meter with its wrap's box under the test's control; the returned setter moves it. */
+function renderWithBox(initial: DOMRect) {
+  const { get } = pendingApi();
+  const { container } = render(
+    <ContextMeter percent={1} sessionId={SESSION} api={{ get }} onOpenPage={vi.fn()} />,
+  );
+  const wrap = container.querySelector(".context-ring-wrap") as HTMLElement;
+  let box = initial;
+  wrap.getBoundingClientRect = () => box;
+  return {
+    move(next: DOMRect) {
+      box = next;
+    },
+  };
+}
+
+function popoverStyle(): { right: string; bottom: string } {
+  const { style } = screen.getByRole("dialog", { name: "Context" });
+  return { right: style.right, bottom: style.bottom };
+}
+
+test("in a wide window the popover sits under the ring's right edge, 8px above its top", () => {
+  window.innerWidth = 1200;
+  window.innerHeight = 800;
+  renderWithBox(ringBox(900, 700));
+  openToggle(1);
+  expect(popoverStyle()).toEqual({ right: "300px", bottom: "108px" });
+});
+
+test("a ring near the left edge of a narrow window keeps the popover's left edge on screen", () => {
+  window.innerWidth = 400;
+  window.innerHeight = 800;
+  renderWithBox(ringBox(60, 700));
+  openToggle(1);
+  expect(popoverStyle().right).toBe(`${400 - 328}px`);
+});
+
+test("a window narrower than the popover leaves the minimum edge of 8", () => {
+  window.innerWidth = 300;
+  window.innerHeight = 800;
+  renderWithBox(ringBox(100, 700));
+  openToggle(1);
+  expect(popoverStyle().right).toBe("8px");
+});
+
+test("a resize while open places the popover again from the ring's new box", () => {
+  window.innerWidth = 1200;
+  window.innerHeight = 800;
+  const box = renderWithBox(ringBox(900, 700));
+  openToggle(1);
+  expect(popoverStyle()).toEqual({ right: "300px", bottom: "108px" });
+
+  window.innerWidth = 1000;
+  window.innerHeight = 600;
+  box.move(ringBox(700, 500));
+  fireEvent(window, new Event("resize"));
+  expect(popoverStyle()).toEqual({ right: "300px", bottom: "108px" });
+
+  box.move(ringBox(800, 450));
+  fireEvent(window, new Event("resize"));
+  expect(popoverStyle()).toEqual({ right: "200px", bottom: "158px" });
+});
+
+test("after the popover closes a resize listens to nothing", () => {
+  window.innerWidth = 1200;
+  window.innerHeight = 800;
+  const added = vi.spyOn(window, "addEventListener");
+  const removed = vi.spyOn(window, "removeEventListener");
+  try {
+    renderWithBox(ringBox(900, 700));
+    openToggle(1);
+    const resizeAdds = added.mock.calls.filter(([type]) => type === "resize");
+    expect(resizeAdds).toHaveLength(1);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const resizeRemoves = removed.mock.calls.filter(([type]) => type === "resize");
+    expect(resizeRemoves).toHaveLength(1);
+    expect(resizeRemoves[0]?.[1]).toBe(resizeAdds[0]?.[1]);
+    fireEvent(window, new Event("resize"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  } finally {
+    added.mockRestore();
+    removed.mockRestore();
+  }
 });

@@ -388,7 +388,7 @@ it and send it yourself.
 
 ### Needs you and Approvals
 
-In the Chat and Code views, **Needs you** stays at the top of the right panel's **Overview** and **Code** tabs and shows the number of waiting items.
+In the Chat and Code views, **Needs you** stays at the top of the right panel, above its tabs, and shows the number of waiting items.
 
 A tool permission from a chat that's off screen can be answered in the list with **Allow once** or **Deny**. The row shows the whole command beside the buttons, on the lines it was written on. A long command scrolls, and a line under it says when part of it is out of view. For half a second after the buttons appear or move, a mouse click on **Allow once** or **Deny** is ignored and the buttons look dimmed; the keyboard still works. An agent run opened from the VIKI panel lists its waiting tool requests the same way, with the same buttons. Other tool permissions, plans and questions open their chat; selecting a plan or question focuses its exact card. New requests are announced once per batch: a single request gets a short description, while several get a count.
 
@@ -438,12 +438,18 @@ Retros run in a chat: ask VIKI for `/retro` and answer its proposals there.
 The chat bar's **MCP** button opens the **MCP servers** dialog for the current chat. The dialog
 opens above the chat bar; press **Esc** or click outside it to close it.
 
-- **On or off:** switch a server on or off there. A server shown as **Failed** offers **Retry**.
+- **On or off:** switch a server on or off there. A server shown as **Won't start** offers **Retry**.
 - **Where a choice applies:** Claude Code saves each choice for this chat's folder. New chats
   there, and `/mcp` in a terminal there, follow it. Other open chats on that folder keep their
   connection until they reconnect.
 - **Before Claude Code starts:** if this chat's Claude Code has not started yet, the dialog says so
   and does not start it.
+- **In the right panel:** the **Connectors** tab lists this chat's MCP servers and each one's
+  state. It reads them when you select the tab, and again when the chat starts or finishes a
+  reply while the tab is selected; **Retry** reads again after a failed read. Switching a server
+  on or off stays in the dialog. In a Bot's chat the tab follows that Bot's own switches: a server
+  you turned off for the Bot reads **Off**, as it does in Bot settings, and **Change in Bot
+  settings** opens them (see [MCP servers for a Bot](bots.md#mcp-servers-for-a-bot)).
 
 #### Add an MCP server
 
@@ -628,7 +634,7 @@ bookmark does not follow it.
 
 ### Between chats
 
-**Between chats**, in the right panel, lists the newest messages your recent chats received from
+**Between chats**, folded in the right panel's **Home** tab, lists the newest messages your recent chats received from
 other Claude Code sessions. Each shows who sent it, which chat it went to, when, and its first
 line.
 
@@ -646,7 +652,7 @@ inspect its target.
 - **+N more:** expands the remaining sources.
 - **Show fewer:** collapses them.
 
-**Files in this chat**, in the right panel, groups these for this chat:
+**Files in this chat**, in the right panel's **Files** tab, groups these for this chat:
 
 - the files Claude Code changed and read
 - the pages it fetched
@@ -813,7 +819,7 @@ Each row's menu offers:
 
 ### The Code workbench
 
-Open the full **Code** view from the right sidebar's **Code → Open workbench** control for command
+Open the full **Code** view from the right panel's **Work** tab → **Open workbench** control for command
 tools.
 
 Trusted folders use worktrees and offer review, integration, push, checks and terminal controls
@@ -1228,7 +1234,7 @@ here runs by itself: reading the list changes no branch, file or worktree, and e
 
 To inspect code from a chat:
 
-1. Select **Code** in the right sidebar's **Overview / Code** tabs.
+1. Select **Work** in the right panel's tabs.
 2. Choose a registered **Code folder**.
 3. Open a file from **Files**, or a change from **Changes**.
 
@@ -1410,8 +1416,8 @@ A new Bot chat or task thread opens with the Bot's icon above the wordmark. Its 
 Bot's name, its seat's role, **Main Bot chat** or **Task thread** with the revision the chat was
 prepared with, and **Chats & routines**, which returns to that Bot. The right panel shows
 **Needs you** first, then **Bot activity**: **Refresh activity**, **This Bot's routines** with
-**Run now**, and the latest run with **Open latest run chat**; **Show all** opens the Bot, and
-**Context & loadout** stays in the panel's footer.
+**Run now**, and the latest run with **Open latest run chat**; **Show all** opens the Bot.
+**Context & loadout** opens from the context ring in the message box.
 
 Each row says what its Bot is doing, and shows the same status when you point at one. See
 [Bots](bots.md) for profile revisions, context limits, routine controls and removal.
@@ -1537,7 +1543,7 @@ A vault `SKILL.md` note is just a note; it installs nothing on its own.
 A memory takes effect only once you approve its exact content. A note that says
 `status: approved` is not enough.
 
-The right-rail footer previews up to three returned native Skills.
+The right panel's **Connectors** tab previews up to three returned native Skills.
 
 - **Browse Skills:** opens a searchable list with each Skill's exact ref and source, plus the
   catalog's coverage.
@@ -1557,17 +1563,15 @@ the open chat runs in.
 - **After the chip:** a plan-limit meter and short notices follow, including a warning when Claude
   Code is signed out or Git is missing.
 
+While the right panel is off screen or its **Work** tab is not selected, the status bar also shows the note counts.
+
 App readiness and the Claude Code version are in **Settings › Diagnostics**.
 
 ### Context window and loadout
 
-The right panel's footer keeps **Context window** visible below its scrolling sections. It shows
-the selected chat's last reported percentage, or **Not reported** until a measurement arrives.
-**Context & loadout** opens the full report.
-
-The right panel is hidden in a window narrower than 1280 px with the VIKI panel closed, or on a
-page without the panel. Then the status bar shows the note counts and a context meter with a
-breakdown instead.
+A ring beside the model in the message box shows how full the context window is, labelled
+**Context window** with the percentage used. It appears once the chat has a reported percentage.
+Select the ring to open the breakdown, and **Open Context & loadout** in it opens the full report.
 
 **Context & loadout** includes skills and memory when the CLI reports them.
 

@@ -218,7 +218,7 @@ async function mount({ narrow = false, recovery = false } = {}) {
 async function openFile() {
   await click(
     within(screen.getByRole("tablist", { name: "Right sidebar" })).getByRole("tab", {
-      name: "Code",
+      name: "Work",
     }),
   );
   await click(within(sidebar()).getByRole("button", { name: "a.ts" }));
@@ -386,7 +386,7 @@ test.each([
     expect(unload()).toBe(true);
     await click(
       within(screen.getByRole("tablist", { name: "Right sidebar" })).getByRole("tab", {
-        name: "Code",
+        name: "Work",
       }),
     );
     fireEvent.change(screen.getByLabelText("Code folder"), { target: { value: A } });

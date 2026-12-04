@@ -138,7 +138,10 @@ test("New session starts one, selects it, and the rail reports VIKI here now", a
   expect(frame.type).toBe("session.open");
   expect(frame.session_id).toMatch(/^[0-9a-f-]{36}$/);
   expect(container.querySelector(".conversation-title")?.textContent).toBe("Untitled session");
-  expect(container.querySelector(".right-rail .chip")?.textContent).toBe("here now");
+  /* AMENDMENT (2026-12-03). The right rail's character header is deleted (the face, the
+     name and its "here now" chip): the rail opens with its Home, Work, Connectors and Files
+     tabs instead. The assertion this drove, `.right-rail .chip` reading "here now", is retired
+     outright; the count below is the presence signal the rail keeps. */
   expect(container.querySelector(".rail-agents-count")?.textContent).toBe("1 here now");
   const envelope = (
     seq: number,

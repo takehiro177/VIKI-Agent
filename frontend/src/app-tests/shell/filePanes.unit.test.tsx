@@ -384,7 +384,7 @@ const layoutPatches = (shell: FakeShellApi) =>
 async function openTree(): Promise<void> {
   await click(
     within(screen.getByRole("tablist", { name: "Right sidebar" })).getByRole("tab", {
-      name: "Code",
+      name: "Work",
     }),
   );
 }

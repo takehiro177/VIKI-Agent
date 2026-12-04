@@ -1,0 +1,22 @@
+.rail-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.rail-tab {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rail-tab[aria-selected="true"] {
+  color: var(--or);
+}
+
+.rail-empty {
+  margin: 18px 0 0;
+  font-size: 12.5px;
+  color: var(--t3);
+}

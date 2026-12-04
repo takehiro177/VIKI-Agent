@@ -306,7 +306,7 @@ async function explorer(page: Page) {
   if ((await toggle.isVisible()) && (await toggle.getAttribute("aria-expanded")) !== "true")
     await toggle.click();
   const tabs = page.getByRole("tablist", { name: "Right sidebar", exact: true });
-  await tabs.getByRole("tab", { name: "Code", exact: true }).click();
+  await tabs.getByRole("tab", { name: "Work", exact: true }).click();
   const sidebar = page.getByRole("region", { name: "Code sidebar", exact: true });
   await sidebar.waitFor();
   return sidebar;
@@ -435,7 +435,7 @@ async function walk(width: number) {
         .getAttribute("aria-current"),
     ).toBe("true");
     const tabs = page.getByRole("tablist", { name: "Right sidebar", exact: true });
-    await tabs.getByRole("tab", { name: "Overview", exact: true }).click();
+    await tabs.getByRole("tab", { name: "Home", exact: true }).click();
     expect(await preview?.evaluate((node) => node.isConnected)).toBe(true);
     if (width < 1280) {
       await page
@@ -461,7 +461,7 @@ async function walk(width: number) {
     ).toBe(true);
     expect(
       await tabs
-        .getByRole("tab", { name: "Code", exact: true })
+        .getByRole("tab", { name: "Work", exact: true })
         .evaluate((node) => node === document.activeElement),
     ).toBe(true);
     expect(await composer.inputValue()).toBe(expectedDraft);

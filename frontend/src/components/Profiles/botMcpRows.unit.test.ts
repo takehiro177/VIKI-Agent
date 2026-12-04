@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { McpServerRow, McpServerStatus } from "../../clients/conversations/inventoryApi";
-import { botMcpStateText, claudeCodeRows, ownRows } from "./botMcpRows";
+import { botMcpStateText, claudeCodeRows, liveOwnNames, ownRows } from "./botMcpRows";
 
 const server = (name: string, status: McpServerStatus = "connected"): McpServerRow => ({
   name,
@@ -92,6 +92,34 @@ describe("ownRows", () => {
 
   it("does not take an ordinary server with the same name for an own one", () => {
     expect(ownRows([server("mine")], ["mine"])[0]?.state).toBe("new-chat");
+  });
+});
+
+describe("liveOwnNames", () => {
+  const withSource = (name: string, source: string | null): McpServerRow => ({
+    ...server(name),
+    source,
+  });
+
+  it("names, without the prefix, the live servers that are dynamic and start with viki_", () => {
+    expect(
+      liveOwnNames([withSource("viki_notes", "dynamic"), withSource("viki_tasks", "dynamic")]),
+    ).toEqual(["notes", "tasks"]);
+  });
+
+  it("leaves out a viki_ server with another source and a dynamic server without the prefix", () => {
+    expect(
+      liveOwnNames([
+        withSource("viki_user", "user"),
+        withSource("viki_none", null),
+        withSource("plugin", "dynamic"),
+        withSource("viki_mine", "dynamic"),
+      ]),
+    ).toEqual(["mine"]);
+  });
+
+  it("is empty for no servers", () => {
+    expect(liveOwnNames([])).toEqual([]);
   });
 });
 

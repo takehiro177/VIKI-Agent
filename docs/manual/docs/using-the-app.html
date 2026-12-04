@@ -335,7 +335,7 @@ with an <strong>Open Windows voice settings</strong> button on Windows.</div></l
 <p>If you edit the message box while voice input is finishing, the edited draft stays unsent. Review
 it and send it yourself.</p>
 <h3 id="needs-you-and-approvals">Needs you and Approvals</h3>
-<p>In the Chat and Code views, <strong>Needs you</strong> stays at the top of the right panel&#x27;s <strong>Overview</strong> and <strong>Code</strong> tabs and shows the number of waiting items.</p>
+<p>In the Chat and Code views, <strong>Needs you</strong> stays at the top of the right panel, above its tabs, and shows the number of waiting items.</p>
 <p>A tool permission from a chat that&#x27;s off screen can be answered in the list with <strong>Allow once</strong> or <strong>Deny</strong>. The row shows the whole command beside the buttons, on the lines it was written on. A long command scrolls, and a line under it says when part of it is out of view. For half a second after the buttons appear or move, a mouse click on <strong>Allow once</strong> or <strong>Deny</strong> is ignored and the buttons look dimmed; the keyboard still works. An agent run opened from the VIKI panel lists its waiting tool requests the same way, with the same buttons. Other tool permissions, plans and questions open their chat; selecting a plan or question focuses its exact card. New requests are announced once per batch: a single request gets a short description, while several get a count.</p>
 <p>When the window is too narrow to dock the right panel, the <strong>VIKI panel</strong> toggle shows a dot when something needs you. Its accessible description and tooltip give the waiting count.</p>
 <p>The <strong>Turn on desktop notices</strong> button in <strong>Needs you</strong> enables the same notification setting used for routine notices. VIKI Agent offers desktop notices only while it is in the background. Browser notification permission and quiet hours still apply.</p>
@@ -374,12 +374,18 @@ without an app card.</p>
 <p>The chat bar&#x27;s <strong>MCP</strong> button opens the <strong>MCP servers</strong> dialog for the current chat. The dialog
 opens above the chat bar; press <strong>Esc</strong> or click outside it to close it.</p>
 <ul class="label-list">
-<li><strong class="label-term">On or off</strong><div class="label-body">switch a server on or off there. A server shown as <strong>Failed</strong> offers <strong>Retry</strong>.</div></li>
+<li><strong class="label-term">On or off</strong><div class="label-body">switch a server on or off there. A server shown as <strong>Won&#x27;t start</strong> offers <strong>Retry</strong>.</div></li>
 <li><strong class="label-term">Where a choice applies</strong><div class="label-body">Claude Code saves each choice for this chat&#x27;s folder. New chats
 there, and <code>/mcp</code> in a terminal there, follow it. Other open chats on that folder keep their
 connection until they reconnect.</div></li>
 <li><strong class="label-term">Before Claude Code starts</strong><div class="label-body">if this chat&#x27;s Claude Code has not started yet, the dialog says so
 and does not start it.</div></li>
+<li><strong class="label-term">In the right panel</strong><div class="label-body">the <strong>Connectors</strong> tab lists this chat&#x27;s MCP servers and each one&#x27;s
+state. It reads them when you select the tab, and again when the chat starts or finishes a
+reply while the tab is selected; <strong>Retry</strong> reads again after a failed read. Switching a server
+on or off stays in the dialog. In a Bot&#x27;s chat the tab follows that Bot&#x27;s own switches: a server
+you turned off for the Bot reads <strong>Off</strong>, as it does in Bot settings, and <strong>Change in Bot
+settings</strong> opens them (see <a href="bots.html#mcp-servers-for-a-bot">MCP servers for a Bot</a>).</div></li>
 </ul>
 <h4 id="add-an-mcp-server">Add an MCP server</h4>
 <p>Select <strong>Add an MCP server</strong> in that dialog for setup commands and JSON examples. VIKI Agent uses
@@ -539,7 +545,7 @@ under the header. <code>Esc</code> closes them. With them you can:</p>
 <p>Bookmarks in the Vault view keep a note&#x27;s exact reference. If you move or delete the note, the
 bookmark does not follow it.</p>
 <h3 id="between-chats">Between chats</h3>
-<p><strong>Between chats</strong>, in the right panel, lists the newest messages your recent chats received from
+<p><strong>Between chats</strong>, folded in the right panel&#x27;s <strong>Home</strong> tab, lists the newest messages your recent chats received from
 other Claude Code sessions. Each shows who sent it, which chat it went to, when, and its first
 line.</p>
 <ul>
@@ -556,7 +562,7 @@ other source of an answer.</div></li>
 <li><strong class="label-term">+N more</strong><div class="label-body">expands the remaining sources.</div></li>
 <li><strong class="label-term">Show fewer</strong><div class="label-body">collapses them.</div></li>
 </ul>
-<p><strong>Files in this chat</strong>, in the right panel, groups these for this chat:</p>
+<p><strong>Files in this chat</strong>, in the right panel&#x27;s <strong>Files</strong> tab, groups these for this chat:</p>
 <ul>
 <li>the files Claude Code changed and read</li>
 <li>the pages it fetched</li>
@@ -697,7 +703,7 @@ your instructions, or ask Claude to read them.</li>
 confirm <strong>Remove</strong> and leaves nothing on disk changed.</li>
 </ul>
 <h3 id="the-code-workbench">The Code workbench</h3>
-<p>Open the full <strong>Code</strong> view from the right sidebar&#x27;s <strong>Code → Open workbench</strong> control for command
+<p>Open the full <strong>Code</strong> view from the right panel&#x27;s <strong>Work</strong> tab → <strong>Open workbench</strong> control for command
 tools.</p>
 <p>Trusted folders use worktrees and offer review, integration, push, checks and terminal controls
 on Windows, macOS and Linux. Previews run on Windows. Checks use cmd.exe on Windows and /bin/sh
@@ -1129,7 +1135,7 @@ git-ignored files with the worktree, as the window&#x27;s Remove does.</p>
 <h3 id="code-preview-from-a-chat">Code preview from a chat</h3>
 <p>To inspect code from a chat:</p>
 <ol>
-<li>Select <strong>Code</strong> in the right sidebar&#x27;s <strong>Overview / Code</strong> tabs.</li>
+<li>Select <strong>Work</strong> in the right panel&#x27;s tabs.</li>
 <li>Choose a registered <strong>Code folder</strong>.</li>
 <li>Open a file from <strong>Files</strong>, or a change from <strong>Changes</strong>.</li>
 </ol>
@@ -1289,8 +1295,8 @@ Bot</strong>. This gives it a dedicated conversation and access to its routines.
 Bot&#x27;s name, its seat&#x27;s role, <strong>Main Bot chat</strong> or <strong>Task thread</strong> with the revision the chat was
 prepared with, and <strong>Chats &amp; routines</strong>, which returns to that Bot. The right panel shows
 <strong>Needs you</strong> first, then <strong>Bot activity</strong>: <strong>Refresh activity</strong>, <strong>This Bot&#x27;s routines</strong> with
-<strong>Run now</strong>, and the latest run with <strong>Open latest run chat</strong>; <strong>Show all</strong> opens the Bot, and
-<strong>Context &amp; loadout</strong> stays in the panel&#x27;s footer.</p>
+<strong>Run now</strong>, and the latest run with <strong>Open latest run chat</strong>; <strong>Show all</strong> opens the Bot.
+<strong>Context &amp; loadout</strong> opens from the context ring in the message box.</p>
 <p>Each row says what its Bot is doing, and shows the same status when you point at one. See
 <a href="bots.html">Bots</a> for profile revisions, context limits, routine controls and removal.</p>
 <h3 id="regular-chat-or-chief">Regular chat or Chief</h3>
@@ -1397,7 +1403,7 @@ chat draft asking VIKI to apply the skill, rather than writing it silently.</div
 </ul>
 <p>A memory takes effect only once you approve its exact content. A note that says
 <code>status: approved</code> is not enough.</p>
-<p>The right-rail footer previews up to three returned native Skills.</p>
+<p>The right panel&#x27;s <strong>Connectors</strong> tab previews up to three returned native Skills.</p>
 <ul class="label-list">
 <li><strong class="label-term">Browse Skills</strong><div class="label-body">opens a searchable list with each Skill&#x27;s exact ref and source, plus the
 catalog&#x27;s coverage.</div></li>
@@ -1415,14 +1421,12 @@ lists up to 10 changed files, each opening in the middle pane.</div></li>
 <li><strong class="label-term">After the chip</strong><div class="label-body">a plan-limit meter and short notices follow, including a warning when Claude
 Code is signed out or Git is missing.</div></li>
 </ul>
+<p>While the right panel is off screen or its <strong>Work</strong> tab is not selected, the status bar also shows the note counts.</p>
 <p>App readiness and the Claude Code version are in <strong>Settings › Diagnostics</strong>.</p>
 <h3 id="context-window-and-loadout">Context window and loadout</h3>
-<p>The right panel&#x27;s footer keeps <strong>Context window</strong> visible below its scrolling sections. It shows
-the selected chat&#x27;s last reported percentage, or <strong>Not reported</strong> until a measurement arrives.
-<strong>Context &amp; loadout</strong> opens the full report.</p>
-<p>The right panel is hidden in a window narrower than 1280 px with the VIKI panel closed, or on a
-page without the panel. Then the status bar shows the note counts and a context meter with a
-breakdown instead.</p>
+<p>A ring beside the model in the message box shows how full the context window is, labelled
+<strong>Context window</strong> with the percentage used. It appears once the chat has a reported percentage.
+Select the ring to open the breakdown, and <strong>Open Context &amp; loadout</strong> in it opens the full report.</p>
 <p><strong>Context &amp; loadout</strong> includes skills and memory when the CLI reports them.</p>
 <ul class="label-list">
 <li><strong class="label-term">Breakdown</strong><div class="label-body">each row&#x27;s small bar shows its share of the reported window.</div></li>

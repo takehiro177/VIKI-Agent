@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow, snapshotData } from "../../accept/m3b/fakes";
+import type { ContextApi, ContextReport } from "../../clients/conversations/contextApi";
 import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
 import { createFakeDecisionLoopApi } from "../../clients/decisionLoop/fake";
 import type { DecisionLoopApi } from "../../clients/decisionLoop/types";
@@ -92,7 +93,9 @@ function storeTwoPanes(): void {
   window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(layout));
 }
 
-function mount(options: { width?: number; decisionApi?: DecisionLoopApi } = {}) {
+function mount(
+  options: { width?: number; decisionApi?: DecisionLoopApi; contextApi?: ContextApi } = {},
+) {
   const viewport = stubViewport(options.width ?? 1440);
   const fake = fakeViki();
   const durable = fakeDurable();
@@ -106,6 +109,7 @@ function mount(options: { width?: number; decisionApi?: DecisionLoopApi } = {}) 
       durable={durable}
       organization={organization()}
       {...(options.decisionApi ? { decisionApi: options.decisionApi } : {})}
+      {...(options.contextApi ? { contextApi: options.contextApi } : {})}
     />,
   );
   act(() => fake.socket.open());
@@ -283,7 +287,9 @@ test("pointerdown changes shared rails while both original composers stay mounte
   const left = within(pane(0)).getByLabelText("Message");
   const right = within(pane(1)).getByLabelText("Message");
   expect(selectedRow()).toBe(B);
-  expect(screen.getByText("34% used")).toBeTruthy();
+  // Each pane keeps its own context ring, whichever pane has the focus.
+  expect(within(pane(0)).getByLabelText("Context window: 12% used")).toBeTruthy();
+  expect(within(pane(1)).getByLabelText("Context window: 34% used")).toBeTruthy();
 
   await pointerDown(pane(0));
 
@@ -291,8 +297,46 @@ test("pointerdown changes shared rails while both original composers stay mounte
   expect(within(pane(1)).getByLabelText("Message")).toBe(right);
   expect(pane(0).hasAttribute("data-focused")).toBe(true);
   expect(selectedRow()).toBe(A);
-  expect(screen.getByText("12% used")).toBeTruthy();
-  expect(screen.queryByText("34% used")).toBeNull();
+  expect(within(pane(0)).getByLabelText("Context window: 12% used")).toBeTruthy();
+  expect(within(pane(1)).getByLabelText("Context window: 34% used")).toBeTruthy();
+});
+
+test("the ring of the pane that is not focused opens the Context page for that pane's chat", async () => {
+  storeTwoPanes();
+  const get = vi.fn().mockResolvedValue({
+    observed_at: "2026-10-09T02:00:00.000Z",
+    total_tokens: 1200,
+    max_tokens: 200000,
+    raw_max_tokens: 200000,
+    percentage: 0.6,
+    auto_compact: { enabled: true, threshold: 180000, source: "cli" },
+    categories: [{ name: "Messages", tokens: 1200, kind: "used" }],
+    memory_files: [],
+    mcp_servers: [],
+    skills: { total: 0, included: 0, tokens: 0, items: [] },
+    agents: [],
+    reasons: {},
+    hidden: { categories: 0, memory_files: 0, mcp_servers: 0, skills: 0, agents: 0 },
+  } satisfies ContextReport);
+  const contextApi: ContextApi = { get };
+  const { socket } = mount({ contextApi });
+  await settled();
+  act(() => {
+    socket.synchronize(A, GENERATION, 0, withContext(12));
+    socket.synchronize(B, GENERATION, 0, withContext(34));
+  });
+  // Beta's pane has the focus; the ring clicked belongs to Alpha's pane. A click on a pane's
+  // control starts with the pane's pointerdown, which is what moves the focus.
+  expect(pane(1).hasAttribute("data-focused")).toBe(true);
+  const ring = within(pane(0)).getByRole("button", { name: "Context window: 12% used" });
+  await pointerDown(ring);
+  await click(ring);
+  await click(await screen.findByRole("button", { name: "Open Context & loadout" }));
+  await settled();
+
+  expect(await screen.findByRole("heading", { name: "Context & loadout" })).toBeTruthy();
+  expect(document.querySelector(".context-view-chat-title")?.textContent).toBe("Alpha");
+  expect(get.mock.lastCall?.[0]).toBe(A);
 });
 
 test("pointerdown in the focused pane leaves its new chat's editor in place", async () => {

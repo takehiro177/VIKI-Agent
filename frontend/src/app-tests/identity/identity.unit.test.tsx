@@ -1,6 +1,6 @@
 /**
  * The App-level identity provider: the settings document's two identity keys reach the top bar,
- * the right rail, a reply and configured portraits through one IdentityContext, and a fake
+ * the rail's agents heading, a reply and configured portraits through one IdentityContext, and a fake
  * `avatars` client resolves a portrait to an object URL.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -119,7 +119,7 @@ function textDelta(sessionId: string, seq: number): Envelope {
   };
 }
 
-test("identity.assistant_name renders at the top bar, the right rail and a reply", async () => {
+test("identity.assistant_name renders at the top bar, the rail's agents heading and a reply", async () => {
   const { container, socket } = mount({ settings: { "identity.assistant_name": "Aoi" } });
   await settled();
   act(() => socket.open());
@@ -130,7 +130,9 @@ test("identity.assistant_name renders at the top bar, the right rail and a reply
   act(() => socket.receive(textDelta(opened.session_id, 2)));
 
   expect(container.querySelector('[data-region="wordmark"]')?.textContent).toBe("Aoi");
-  expect(container.querySelector(".right-rail-name")?.textContent).toContain("Aoi");
+  expect(container.querySelector(".right-rail .rail-agents-head .lbl")?.textContent).toBe(
+    "Aoi and subagents",
+  );
   expect(container.querySelector(".reply-name")?.textContent).toBe("Aoi");
 });
 

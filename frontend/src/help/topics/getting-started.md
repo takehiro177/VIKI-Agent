@@ -15,10 +15,10 @@ Type and press `Enter` to send; `Shift`+`Enter` adds a line. Type `/` for comman
 VIKI's replies appear here, with tool steps folded into groups you can expand. A request that needs you shows a card with **Allow once** and **Deny**. Under a finished reply, chips show what VIKI read. Open chats are tabs in the conversation header; in a wide window, drag a tab to a pane's edge to see up to four chats side by side.
 
 ## The right panel
-The right panel shows what needs you, what subagents are doing, the files used in this chat, your skills, your note counts and how full the chat's context window is. In a narrow window it becomes a drawer: open it with the panel button near the top right.
+The right panel keeps **Needs you** above four tabs. **Home** shows Bot activity, what subagents are doing, **Between chats** and your routines. **Work** shows your note counts and this chat's code. **Connectors** lists the chat's **MCP servers** and your skills. **Files** shows **Files in this chat**. How full the chat's context window is shows as a ring beside the model in the message box. In a narrow window it becomes a drawer: open it with the panel button near the top right.
 
 ## The top bar
 At the top right, `?` opens this help, and the gear (**App menu**) holds **Settings**, **Switch workspace**, **Diagnostics** and your data tools.
 
 ## The status bar
-Along the bottom, the Git chip shows the branch and state of your vault or code folder; click it for details. A plan-limit meter and short notices follow when there is something to report, such as Claude Code being signed out or Git missing. While the right panel is hidden, your note counts and how full the context window is show here instead. App readiness and Claude Code's version are in **Diagnostics**.
+Along the bottom, the Git chip shows the branch and state of your vault or code folder; click it for details. A plan-limit meter and short notices follow when there is something to report, such as Claude Code being signed out or Git missing. While the right panel is hidden, or a tab other than **Work** is showing, your note counts show here instead. App readiness and Claude Code's version are in **Diagnostics**.

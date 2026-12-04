@@ -61,6 +61,15 @@ const STATUS_STATES: Readonly<Record<McpServerStatus, BotMcpRowState>> = {
   disabled: "disabled",
 };
 
+/** The Bot's own servers as the live chat lists them, without the prefix: every server whose
+ * `source` is "dynamic" and whose name starts with `viki_`. For a caller that has the live chat but
+ * not the Bot's profile; the Composer dialog's `isAppServer` is the same check. */
+export function liveOwnNames(servers: readonly McpServerRow[]): string[] {
+  return servers
+    .filter((server) => server.source === "dynamic" && server.name.startsWith(OWN_PREFIX))
+    .map((server) => server.name.slice(OWN_PREFIX.length));
+}
+
 /** The "From your Claude Code" rows. `servers` is null when no live chat was read: then only the
  * names the Bot switched off show, so a switch is never hidden. A live `viki_<name>` server whose
  * `<name>` is in `own` is the Bot's own and not listed here; any other `viki_` server is an

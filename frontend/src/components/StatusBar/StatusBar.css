@@ -11,33 +11,8 @@
   color: var(--t3);
 }
 
-.statusbar-context {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.statusbar-context-track {
-  width: 64px;
-  height: 3px;
-  background: var(--track);
-  border-radius: 2px;
-  display: flex;
-}
-
-.statusbar-context-fill {
-  height: 3px;
-  background: var(--or);
-  border-radius: 2px;
-}
-
 .statusbar-limit {
   margin-left: auto;
-}
-
-.statusbar-limit + .statusbar-context {
-  margin-left: 0;
 }
 
 .statusbar-limit[data-status="allowed_warning"] {
@@ -49,7 +24,7 @@
 }
 
 /* The git chip — a disclosure button plus its popover, styled like
-   `.context-meter`/`.context-popover` (ContextMeter.css) so every
+   `.context-popover` (ContextMeter.css) so every
    status-bar disclosure shares one look. */
 .statusbar-git {
   display: flex;
@@ -134,8 +109,8 @@
   overflow-y: auto;
 }
 
-/* S (below 800px). Every field stays — the counts, the last commit, a notice, the CLI
-   version and the context bar are all short, and dropping one would be the app deciding which
+/* S (below 800px). Every field stays — the counts, the last commit, a notice, and the CLI
+   version are all short, and dropping one would be the app deciding which
    truth the user may have. They wrap instead, so the bar grows by a line rather than clipping,
    and its 27px stays the minimum rather than the height. */
 @media not all and (min-width: 800px) {

@@ -13,6 +13,7 @@ Bots that learn only what you approve, a Vault and Kanban that are easier to rea
 - **Bot usage.** **Usage** on the Bots page shows how many tokens your Bots used, by day, Bot, model and conversation, for the last 7, 30 or 90 days.
 - **Ask a chat to change settings.** It can also add and test routines and create Bots; turning on a routine and safety-list changes wait for your Apply.
 - **Starter updates.** A vault made with **Start with VIKI** can take newer starter files without losing your edits: see **Settings › Instructions and Persona**.
+- **Right panel tabs.** The right panel now has **Home**, **Work**, **Connectors** and **Files** tabs, and a ring beside the model in the message box shows how full the chat's context window is. In a Bot's chat, **Connectors** follows that Bot's own MCP switches.
 - **Bots in the left rail.** The **Bots** section lists your Bots; select one to open its main chat, or use its arrow to see its other chats. Chats that need you or are working come first. A Bot's chat shows the Bot's icon on its tab, and every chat tab shows its state mark. The **Bots** icon and the row of Bots in the right panel are gone: open the Bots page from **Manage Bots** under **Add or manage Bots**.
 - **Icons in the left rail.** The areas of the app, such as **Chat**, **Kanban** and **Vault**, are a row of icons under **Search sessions**, so the list of chats gets more room. Hover an icon to read its name.
 - **Inbox suggestions** are kept when VIKI Agent restarts.

@@ -25,10 +25,13 @@ test("shows only the fields it is given", () => {
   expect(bar?.textContent).not.toContain("last commit");
 });
 
-test("renders the context bar width proportionally", () => {
-  const { container } = render(<StatusBar contextPercent={50} />);
-  const fill = container.querySelector(".statusbar-context-fill") as HTMLElement;
-  expect(fill.style.width).toBe("32px");
+test("renders no context field", () => {
+  const { container } = render(
+    <StatusBar vaultCounts={{ knowledge: 1, sources: 2, inbox: 0 }} notice="offline" />,
+  );
+  const bar = container.querySelector('[data-region="statusbar"]');
+  expect(bar?.querySelector(".statusbar-context")).toBeNull();
+  expect(bar?.textContent?.toLowerCase()).not.toContain("context");
 });
 
 test("below 800px the bar wraps instead of clipping, and keeps 27px as its minimum", () => {
@@ -40,13 +43,7 @@ test("below 800px the bar wraps instead of clipping, and keeps 27px as its minim
   expect(narrow).not.toMatch(/display:\s*none/);
 });
 
-test("the context field carries a title explaining the estimate", () => {
-  const { container } = render(<StatusBar contextPercent={50} />);
-  const context = container.querySelector(".statusbar-context");
-  expect(context?.getAttribute("title")).toBe("Estimated from the last reply's token usage");
-});
-
-test("the plan-limit slot renders right after the notice, before the context fallback", () => {
+test("the plan-limit slot renders right after the notice", () => {
   const { container } = render(
     <StatusBar notice="offline · retrying" planLimit={<span data-region="limit">limit</span>} />,
   );
@@ -54,25 +51,10 @@ test("the plan-limit slot renders right after the notice, before the context fal
   expect(spans.map((node) => node.textContent)).toEqual(["offline · retrying", "limit"]);
 });
 
-test("a given contextMeter replaces the static context span", () => {
-  const { container } = render(
-    <StatusBar contextPercent={50} contextMeter={<span data-region="meter">custom</span>} />,
-  );
-  expect(container.querySelector('[data-region="meter"]')?.textContent).toBe("custom");
-  expect(container.querySelector(".statusbar-context")).toBeNull();
-});
-
-test("an absent contextMeter still falls back to the static context span", () => {
-  const { container } = render(<StatusBar contextPercent={50} />);
-  expect(container.querySelector(".statusbar-context")).not.toBeNull();
-});
-
-test("the limit span pushes right and cancels the fallback span's own margin", () => {
+test("the limit span pushes right", () => {
   const css = readCss(import.meta.url, "StatusBar.css");
   const limitRule = css.match(/\.statusbar-limit\s*\{[^}]*\}/)?.[0];
   expect(limitRule).toMatch(/margin-left:\s*auto/);
-  const adjacentRule = css.match(/\.statusbar-limit \+ \.statusbar-context\s*\{[^}]*\}/)?.[0];
-  expect(adjacentRule).toMatch(/margin-left:\s*0/);
 });
 
 test("the limit span is colored for its warning and rejected statuses", () => {
