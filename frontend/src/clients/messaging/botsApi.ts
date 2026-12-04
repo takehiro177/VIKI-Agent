@@ -167,6 +167,34 @@ export interface BotThreads {
   threads: BotThread[];
   has_more: boolean;
 }
+export type BotFilePlace = "vault" | "folder" | "outside";
+export interface BotWrittenFile {
+  place: BotFilePlace;
+  path: string;
+  folder: string | null;
+  at: string;
+  session_id: string;
+  title: string | null;
+  writes: number;
+}
+export type BotFilesReason =
+  | ""
+  | "cancelled"
+  | "time_budget"
+  | "scan_budget"
+  | "chat_cap"
+  | "file_budget"
+  | "row_cap"
+  | "response_budget"
+  | "read_failed";
+export interface BotFiles {
+  bot_id: string;
+  files: BotWrittenFile[];
+  state: "ready" | "partial";
+  reason: BotFilesReason;
+  scanned: number;
+  total: number;
+}
 export type BotsErrorCode =
   | ProfileLaunchErrorCode
   | "busy"
@@ -211,6 +239,7 @@ export interface BotsApi {
   list(signal?: AbortSignal): Promise<BotsList>;
   get(botId: string, signal?: AbortSignal): Promise<BotDetail>;
   threads?(botId: string, signal?: AbortSignal): Promise<BotThreads>;
+  files?(botId: string, signal?: AbortSignal): Promise<BotFiles>;
   create(
     botId: string,
     profileId: string,
@@ -555,6 +584,49 @@ function row(value: unknown): value is BotRow {
     (value.latest_delivery === null || receipt(value.latest_delivery))
   );
 }
+const FILE_REASONS: readonly string[] = [
+  "cancelled",
+  "time_budget",
+  "scan_budget",
+  "chat_cap",
+  "file_budget",
+  "row_cap",
+  "response_budget",
+  "read_failed",
+];
+function plain(value: string, maximumPoints: number, minimumPoints: number): boolean {
+  const points = [...value];
+  return (
+    points.length >= minimumPoints &&
+    points.length <= maximumPoints &&
+    !points.some((character) => (character.codePointAt(0) ?? 0) < 32)
+  );
+}
+function count(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+function writtenFile(value: unknown): boolean {
+  if (
+    !exact(value, ["place", "path", "folder", "at", "session_id", "title", "writes"]) ||
+    !member(value.place, ["vault", "folder", "outside"]) ||
+    !text(value.path, 2048) ||
+    !plain(value.path as string, 512, 1) ||
+    !stamp(value.at) ||
+    !uuid(value.session_id) ||
+    !Number.isSafeInteger(value.writes) ||
+    (value.writes as number) < 1
+  )
+    return false;
+  if (value.place === "folder") {
+    if (!text(value.folder, 1020) || !plain(value.folder as string, 255, 1)) return false;
+  } else if (value.folder !== null) return false;
+  if (value.place !== "outside") {
+    const path = value.path as string;
+    if (path.startsWith("/") || path.split("/").some((part) => part === "" || part === ".."))
+      return false;
+  }
+  return value.title === null || (text(value.title, 1024, 0) && plain(value.title, 256, 0));
+}
 function invalid(code: "invalid_input" | "invalid_response"): never {
   throw new BotsApiError(0, code);
 }
@@ -761,6 +833,27 @@ export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): B
       )
         return invalid("invalid_response");
       return body as unknown as BotThreads;
+    },
+    async files(botId, signal) {
+      if (!uuid(botId)) return invalid("invalid_input");
+      const { body, status } = await request(`${base}/${botId}/files`, "GET", undefined, signal);
+      if (
+        status !== 200 ||
+        !exact(body, ["bot_id", "files", "state", "reason", "scanned", "total"]) ||
+        body.bot_id !== botId ||
+        !Array.isArray(body.files) ||
+        body.files.length > 100 ||
+        !body.files.every(writtenFile) ||
+        !member(body.state, ["ready", "partial"]) ||
+        (body.state === "ready") !== (body.reason === "") ||
+        (body.reason !== "" && !member(body.reason, FILE_REASONS)) ||
+        !count(body.scanned) ||
+        !count(body.total) ||
+        body.scanned > body.total ||
+        body.total > 51
+      )
+        return invalid("invalid_response");
+      return body as unknown as BotFiles;
     },
     async create(botId, profileId, expectedProfileRevision, workspaceId, signal) {
       if (![botId, profileId, workspaceId].every(uuid) || !revision(expectedProfileRevision))

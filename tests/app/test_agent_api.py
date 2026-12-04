@@ -50,7 +50,7 @@ from viki_agent.code.pulls import Check, Comments, LineComment, Pull, PullReader
 from viki_agent.code.worktree_ready import WorktreeReady
 from viki_agent.code.worktrees import WorktreeService
 from viki_agent.domain import SettingsDocument
-from viki_agent.messaging.bots import BotService
+from viki_agent.messaging.bots import BotError, BotService
 from viki_agent.profiles.service import ProfileService
 from viki_agent.state import AppState, Prefs
 from viki_agent.vault_storage import VaultBootstrap
@@ -135,6 +135,7 @@ class Rig:
         projects: object | None = None,
         worktrees: object | None = None,
         ready: object | None = None,
+        bot_files: object | None = None,
     ) -> None:
         self.state = AppState(tmp_path / "data" / "state.json", Prefs())
         store = self.state.store
@@ -207,6 +208,7 @@ class Rig:
             projects=lambda: cast(ProjectService | None, projects),
             worktrees=lambda: cast(WorktreeService | None, worktrees),
             ready=lambda: cast(WorktreeReady | None, ready),
+            bot_files=cast(Callable[[str, Callable[[], bool]], dict[str, Any]] | None, bot_files),
         )
         routes += self.changes.routes(
             authorized=lambda request: (
@@ -274,6 +276,7 @@ def test_ops_and_their_levels_are_the_pinned_table() -> None:
         ("POST", "bots"): "change",
         ("GET", "usage/{days}"): "read",
         ("GET", "usage/sessions/{id}"): "read",
+        ("GET", "bots/{id}/files"): "read",
         ("GET", "dictation"): "read",
         ("POST", "dictation/install"): "change",
         ("POST", "dictation/cancel"): "change",
@@ -853,6 +856,79 @@ def test_without_bots_creating_one_gets_503(tmp_path: Path) -> None:
         assert code(rig.send("POST", "bots", body)) == (503, "unavailable")
         assert rig.send("GET", "status").json()["bots"] == []
     assert rig.journal() == []
+
+
+class StubBotFiles:
+    """`bot_files` as the app wires it: the Bot id and a `cancelled` that stays false for an
+    agent read (no client to leave)."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, bool]] = []
+        self.error: Exception | None = None
+
+    def __call__(self, bot_id: str, cancelled: Callable[[], bool]) -> dict[str, Any]:
+        self.calls.append((bot_id, cancelled()))
+        if self.error is not None:
+            raise self.error
+        return {
+            "bot_id": bot_id,
+            "files": [],
+            "state": "ready",
+            "reason": "",
+            "scanned": 0,
+            "total": 1,
+        }
+
+
+def test_a_bot_s_written_files_are_read_and_nothing_is_journaled(tmp_path: Path) -> None:
+    stub = StubBotFiles()
+    rig = Rig(tmp_path, bot_files=stub)
+    bot_id = ident()
+    with rig.client:
+        response = rig.send("GET", f"bots/{bot_id}/files")
+        assert response.status_code == 200
+        assert response.json() == {
+            "bot_id": bot_id,
+            "files": [],
+            "state": "ready",
+            "reason": "",
+            "scanned": 0,
+            "total": 1,
+        }
+        assert response.headers["cache-control"] == "no-store"
+    assert stub.calls == [(bot_id, False)]
+    assert rig.held() == [] and rig.journal() == []
+
+
+@pytest.mark.parametrize(
+    "target", ["not-a-uuid", "A" * 8 + "-" + "1" * 4 + "-4111-8111-" + "1" * 12]
+)
+def test_a_bot_files_read_takes_only_a_canonical_id(tmp_path: Path, target: str) -> None:
+    stub = StubBotFiles()
+    rig = Rig(tmp_path, bot_files=stub)
+    with rig.client:
+        assert code(rig.send("GET", f"bots/{target}/files")) == (400, "invalid_input")
+    assert stub.calls == []
+
+
+@pytest.mark.parametrize(
+    ("raised", "status"), [("not_found", 404), ("workspace_restart_required", 409)]
+)
+def test_a_bot_files_refusal_keeps_the_window_route_s_code(
+    tmp_path: Path, raised: str, status: int
+) -> None:
+    stub = StubBotFiles()
+    stub.error = BotError(raised)
+    rig = Rig(tmp_path, bot_files=stub)
+    with rig.client:
+        assert code(rig.send("GET", f"bots/{ident()}/files")) == (status, raised)
+
+
+def test_without_bot_files_the_operation_gets_503(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    with rig.client:
+        assert code(rig.send("GET", f"bots/{ident()}/files")) == (503, "unavailable")
+        assert code(rig.send("POST", f"bots/{ident()}/files", {})) == (404, "not_found")
 
 
 def test_dictation_reads_the_in_app_install_and_changes_nothing(rig: Rig) -> None:

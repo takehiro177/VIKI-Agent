@@ -793,6 +793,18 @@ that run. The general **Up next** list is not shown beside a Bot's chat; the **R
 keeps the full list. A plain chat's Home is unchanged, and a shared thread tab's Home shows its
 participants. **Context & loadout** opens from the context ring in the message box.
 
+In a Bot's main chat or task thread, the right panel's **Files** tab adds **Written by** and the
+Bot's name (for Chief, **Written by Chief**) under **Files in this chat**, for a Bot of the open
+vault. It lists the files the Bot wrote with
+Write, Edit, MultiEdit or NotebookEdit in its main chat and its newest 50 threads, newest first,
+at most 100, in groups by day. Routine runs and shared-thread turns are not read, a write the
+Bot was refused is not listed, and files its subagents wrote are not listed. Each row shows the
+file name, its folder, the chat it was written in and the time. A note in the open vault opens in
+the Vault view, and the chat name opens that chat. The section reads while **Files** is selected
+and again once each time the chat in front finishes a reply. One read stops at 2 seconds or
+2 GiB and says so in the section; **Retry** reads again. `viki-agent bots files <bot-id>` gives
+the same list from the command line.
+
 - **Find a Bot:** filters the roster by name, purpose or role.
 
 Use a [shared Bot thread](#shared-bot-threads) for a shared conversation or the Kanban workflow

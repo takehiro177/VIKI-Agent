@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+import threading
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 import anyio
+from anyio.to_thread import run_sync
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
@@ -199,11 +202,15 @@ def bot_routes(
     wake: Callable[[], None],
     copies_released: Callable[[], None] | None = None,
     card_run: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
+    files: Callable[[str, Callable[[], bool]], dict[str, Any]] | None = None,
 ) -> list[Route]:
     """`copies_released` runs on the loop after a committed Bot or Bot-thread deletion, so
     the copies it released can be cleaned up outside the transaction. `card_run` serves the
     `card-run` action: it binds a chat of the Bot to a Kanban card, or claims a check or fix
-    run on one, and answers `{"run_id", "replayed"}`; without it the action is not found."""
+    run on one, and answers `{"run_id", "replayed"}`; without it the action is not found.
+    `files` serves `GET /{bot_id}/files`: it reads on a worker thread, gets the Bot id and a
+    `cancelled` that turns true when the client leaves, and answers the files the Bot wrote;
+    without it the route is not found."""
     capacity = anyio.CapacityLimiter(MAX_REQUESTS)
     threads = BotThreadService(service.store, service.workspaces)
 
@@ -213,6 +220,28 @@ def bot_routes(
     def released() -> None:
         if copies_released is not None:
             copies_released()
+
+    async def read_files(
+        request: Request, read: Callable[[str, Callable[[], bool]], dict[str, Any]], bot_id: str
+    ) -> dict[str, Any]:
+        # The same watcher as `conversation_search_api.routes.read_work`: the scan stops between
+        # chats once the client has left.
+        cancelled = threading.Event()
+
+        async def watch_disconnect() -> None:
+            while True:
+                if (await request.receive())["type"] == "http.disconnect":
+                    cancelled.set()
+                    return
+
+        watcher = asyncio.create_task(watch_disconnect())
+        try:
+            return await run_sync(lambda: read(bot_id, cancelled.is_set))
+        finally:
+            cancelled.set()
+            watcher.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watcher
 
     async def perform(request: Request) -> Response:
         if request.url.path.startswith(THREAD_BASE + "/"):
@@ -247,6 +276,10 @@ def bot_routes(
         if request.method in {"GET", "HEAD"}:
             if bot_id is not None and request.url.path.endswith("/threads"):
                 return _response(await storage_call(lambda: service.threads(bot_id)))
+            if bot_id is not None and request.url.path.endswith("/files"):
+                if files is None:
+                    raise BotError("not_found")
+                return _response(await read_files(request, files, bot_id), budget=MAX_RESPONSE)
             if bot_id is None:
                 rows = await storage_call(service.list)
                 scheduler = await storage_call(scheduler_status)
@@ -395,5 +428,6 @@ def bot_routes(
         Route(BASE + "/reset", endpoint, methods=["POST"]),
         Route(BASE + "/{bot_id}", endpoint, methods=["GET", "DELETE"]),
         Route(BASE + "/{bot_id}/threads", endpoint, methods=["GET"]),
+        Route(BASE + "/{bot_id}/files", endpoint, methods=["GET"]),
         Route(BASE + "/{bot_id}/{action}", endpoint, methods=["POST"]),
     ]

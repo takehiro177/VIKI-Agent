@@ -215,6 +215,10 @@ def parser() -> argparse.ArgumentParser:
     bots_trace.add_argument("id")
     bots_trace.set_defaults(handler=_cmd_bots_trace)
 
+    bots_files = _leaf(bots_sub, "files")
+    bots_files.add_argument("id")
+    bots_files.set_defaults(handler=_cmd_bots_files)
+
     dictation_parser = sub.add_parser(
         "dictation", help="Show, start or cancel the in-app dictation install."
     )
@@ -853,6 +857,13 @@ def _cmd_bots_trace(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
     status, body = call("GET", f"usage/sessions/{args.id}")
+    return _respond(body, status, as_json, out, err)
+
+
+def _cmd_bots_files(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", f"bots/{args.id}/files")
     return _respond(body, status, as_json, out, err)
 
 

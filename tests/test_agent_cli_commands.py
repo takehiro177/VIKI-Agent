@@ -893,6 +893,46 @@ def test_bots_trace_not_found_exits_1() -> None:
     assert "fix: Try again, or use the VIKI Agent window.\n" in err
 
 
+def test_bots_files_sends_the_bot_id_in_the_op_path_and_prints_the_body_compact() -> None:
+    sent: dict[str, Any] = {}
+    bot_id = "11111111-1111-4111-8111-111111111111"
+    answer = {
+        "bot_id": bot_id,
+        "files": [],
+        "state": "ready",
+        "reason": "",
+        "scanned": 1,
+        "total": 1,
+    }
+
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        sent["method"], sent["path"], sent["body"] = method, path, body
+        return 200, answer
+
+    code, out, _err = _run(["bots", "files", bot_id, "--json"], send)
+    assert code == 0
+    assert sent["method"] == "GET" and sent["body"] is None
+    assert sent["path"].endswith(f"/bots/{bot_id}/files")
+    assert json.loads(out) == answer
+    assert out.strip() == json.dumps(answer, separators=(",", ":"))
+
+
+def test_bots_files_without_an_id_exits_2() -> None:
+    calls: list[Any] = []
+    code, _out, _err = _run(["bots", "files"], _unused_send(calls))
+    assert code == 2
+    assert calls == []
+
+
+def test_bots_files_for_an_unknown_bot_exits_1() -> None:
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        return 404, {"error": {"code": "not_found", "message": "not found"}}
+
+    code, _out, err = _run(["bots", "files", "11111111-1111-4111-8111-111111111111"], send)
+    assert code == 1
+    assert "fix: Try again, or use the VIKI Agent window.\n" in err
+
+
 # --- dictation: status/install/cancel op names and bodies, and install's own fixes -----------
 
 

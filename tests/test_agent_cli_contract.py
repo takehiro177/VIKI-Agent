@@ -308,6 +308,51 @@ def test_bots_usage_matches_the_summary_window_route(tmp_path: Path) -> None:
     assert json.loads(out) == window.json()
 
 
+def test_bots_files_matches_the_files_window_route(tmp_path: Path) -> None:
+    """A new Bot's main chat has no transcript yet, so it is skipped and both answer the same
+    empty, ready body: the window route and the CLI operation share `BotFiles.read`."""
+    agent = _agent_app(tmp_path)
+    with agent.client:
+        profile_id = _profiled(agent)
+        code, out = _run(
+            agent,
+            _ident(),
+            ["bots", "create", "--profile", profile_id, "--workspace", agent.workspace_id],
+        )
+        assert code == 0
+        bot_id = json.loads(out)["bot"]["bot_id"]
+        code, out = _run(agent, _ident(), ["bots", "files", bot_id])
+        window = agent.client.get(
+            f"/api/v2/bots/{bot_id}/files", headers={"authorization": f"Bearer {TOKEN}"}
+        )
+    assert code == 0
+    assert window.status_code == 200
+    assert json.loads(out) == window.json()
+    assert window.json() == {
+        "bot_id": bot_id,
+        "files": [],
+        "state": "ready",
+        "reason": "",
+        "scanned": 0,
+        "total": 1,
+    }
+
+
+def test_bots_files_of_an_unknown_bot_is_the_same_not_found_on_both(tmp_path: Path) -> None:
+    agent = _agent_app(tmp_path)
+    bot_id = _ident()
+    with agent.client:
+        code, out = _run(agent, _ident(), ["bots", "files", bot_id])
+        window = agent.client.get(
+            f"/api/v2/bots/{bot_id}/files", headers={"authorization": f"Bearer {TOKEN}"}
+        )
+    assert code == 1
+    assert window.status_code == 404
+    cli_error, window_error = json.loads(out)["error"], window.json()["error"]
+    assert cli_error["code"] == window_error["code"] == "not_found"
+    assert cli_error["message"] == window_error["message"]
+
+
 def test_bots_trace_matches_the_sessions_window_route(tmp_path: Path) -> None:
     """Neither route has ever captured this session, so both answer the same `not_found` --
     proving the agent surface maps `BotUsageError` the way the window route does."""
