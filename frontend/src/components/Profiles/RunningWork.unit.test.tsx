@@ -136,7 +136,7 @@ it("a 200 inspection makes the row a profile row: name, revision chip, Profile c
   expect(chips).toContain("r2");
   expect(chips).toContain("Profile");
   expect(within(li).getByRole("img", { name: "Helper" })).toBeTruthy();
-  const details = within(li).getByText(/Workspace workspace-1/);
+  const details = within(li).getByText(/Vault workspace-1/);
   expect(details.textContent).toContain("Revision r2");
   expect(within(li).getByText(/Policy: ordinary/).textContent).toContain("Effort: high");
 });

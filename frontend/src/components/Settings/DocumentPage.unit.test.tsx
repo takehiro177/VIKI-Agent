@@ -648,7 +648,7 @@ test("renders the natural voice row", () => {
   expect(selects?.length).toBe(10);
 });
 
-test("General groups its rows into cards titled Names and avatars, Code view and Setup", () => {
+test("General groups its rows into cards titled Names and avatars, Projects and Setup", () => {
   const settings = settingsFixture();
   const withCodeView: SettingsView = {
     ...settings,
@@ -668,7 +668,7 @@ test("General groups its rows into cards titled Names and avatars, Code view and
   };
   renderPage("general", { settings: withCodeView });
   const titles = screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
-  expect(titles).toEqual(["Names and avatars", "Code view", "Setup"]);
+  expect(titles).toEqual(["Names and avatars", "Projects", "Setup"]);
 });
 
 test("every button the page renders carries a btn variant class, or is a settings-pill", () => {

@@ -223,7 +223,7 @@ def test_type_words_name_the_look_items() -> None:
 
 
 def test_type_words_name_the_code_look() -> None:
-    assert type_words("code_look") == "code folder with changes left uncommitted"
+    assert type_words("code_look") == "project with changes left uncommitted"
 
 
 def test_type_words_name_the_second_looks() -> None:
@@ -249,7 +249,7 @@ def test_type_words_name_the_message_drafts() -> None:
 
 def test_type_words_name_the_saved_checks() -> None:
     assert [type_words(name) for name in contracts.SAVED_CHECKS] == [
-        "saved checks on a code folder's new commit"
+        "saved checks on a project's new commit"
     ]
 
 

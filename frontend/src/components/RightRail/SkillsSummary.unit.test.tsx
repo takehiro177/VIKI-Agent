@@ -67,7 +67,7 @@ async function read(client: NativeAssetsApi, onOpen = vi.fn()) {
 }
 
 test.each([
-  { sources: [user, workspace], selected: workspace, label: "Workspace" },
+  { sources: [user, workspace], selected: workspace, label: "Folder" },
   { sources: [user], selected: user, label: "User" },
 ])("counts only Skills from the preferred $label source and opens once", async (input) => {
   const onOpen = vi.fn();
@@ -208,7 +208,7 @@ test("partial catalog Retry retains last-read truth through failure and clears i
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect((screen.getByRole("button", { name: "Retry" }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByText("Skills returned: 1")).toBeTruthy();
-  expect(screen.getByText("Workspace source: workspace:a")).toBeTruthy();
+  expect(screen.getByText("Folder source: workspace:a")).toBeTruthy();
   expect(screen.getByText("Last successful read; current catalog read is pending.")).toBeTruthy();
   await act(async () => pending.reject(new Error("synthetic catalog failure")));
   expect(screen.getByRole("alert").textContent).toBe("Skills catalog could not be read.");
@@ -312,7 +312,7 @@ test("compact count and coverage stay outside collapsed long source details", as
   expect(details?.open).toBe(false);
   expect(screen.getByText("Skills returned: 1").closest("details")).toBeNull();
   expect(screen.getByText("Catalog coverage: partial").closest("details")).toBeNull();
-  expect(screen.getByText(`Workspace source: ${longSource.source_id}`).closest("details")).toBe(
+  expect(screen.getByText(`Folder source: ${longSource.source_id}`).closest("details")).toBe(
     details,
   );
   expect(screen.getByText("Omitted catalog entries: 2").closest("details")).toBeTruthy();
@@ -520,10 +520,10 @@ test("changing only presentation preserves the same read and the full default so
   const props = { api: client, contextKey: "workspace:1", onOpen: vi.fn() };
   const view = render(<SkillsSummary {...props} />);
   await act(async () => {});
-  expect(screen.getByText("Workspace source: workspace:a").closest("details")).toBeNull();
+  expect(screen.getByText("Folder source: workspace:a").closest("details")).toBeNull();
   expect(screen.queryByText("Skills details")).toBeNull();
   view.rerender(<SkillsSummary {...props} compact />);
-  expect(screen.getByText("Workspace source: workspace:a").closest("details")).toBeTruthy();
+  expect(screen.getByText("Folder source: workspace:a").closest("details")).toBeTruthy();
   expect(client.sources).toHaveBeenCalledTimes(1);
   expect(client.catalog).toHaveBeenCalledTimes(1);
 });

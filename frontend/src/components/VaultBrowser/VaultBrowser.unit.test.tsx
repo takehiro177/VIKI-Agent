@@ -67,7 +67,7 @@ const CODE_COPY: [code: string, copy: string][] = [
     "publication_busy",
     "Another save to this note has not finished. Check recovery status; the app tries again at its next start.",
   ],
-  ["workspace_changed", "This workspace has changed. Reopen it and try again."],
+  ["workspace_changed", "This vault has changed. Reopen it and try again."],
   ["invalid_ref", "This note reference is invalid."],
   ["excluded_path", "This file cannot be edited in the app."],
   ["unsupported_filesystem", "This vault's drive does not support saving notes here."],

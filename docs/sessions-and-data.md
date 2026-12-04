@@ -31,7 +31,7 @@ For Between chats, VIKI Agent also reads Claude Code's list of running sessions 
 The app's own data folder holds `app.sqlite3`, images used by drafts and submitted turns, logs and
 a browser profile. The **Data locations** view shows the active paths.
 
-The database holds workspace registrations, settings, session labels and bookmarks, sealed drafts
+The database holds vault and project registrations, settings, session labels and bookmarks, sealed drafts
 and submitted text, recorded card answers, queues, routines, task records, Bot usage counts and
 other app state. It is not a copy of the Claude Code conversations.
 
@@ -153,7 +153,7 @@ The Data view's vault backup copies a vault's notes, not every file in it.
 
 **Export settings** and **Export diagnostics** each produce a JSON file after a preview.
 
-- **Diagnostics:** can include selected local facts such as paths, settings, workspace
+- **Diagnostics:** can include selected local facts such as paths, settings, vault and project
   registrations or a log tail.
 - **Redaction:** VIKI Agent applies a redaction filter, but the output may still describe your
   machine or work. Inspect the file before sharing it.

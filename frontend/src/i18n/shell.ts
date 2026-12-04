@@ -66,7 +66,7 @@ export const catalog = defineCatalog({
     "shell.agent_changes.prompt": "Prompt",
     "shell.agent_changes.schedule": "Runs: {when}.",
     "shell.agent_changes.profile": "Profile: {name}.",
-    "shell.agent_changes.workspace": "Workspace: {name}.",
+    "shell.agent_changes.workspace": "Vault: {name}.",
 
     "shell.status.claude_signed_out": "claude: signed out",
     "shell.status.claude_outdated": "claude: update needed",

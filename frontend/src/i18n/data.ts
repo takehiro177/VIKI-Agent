@@ -92,7 +92,7 @@ export const catalog = defineCatalog({
     "data.export.include.identity_warning": "Includes names.",
     "data.export.include.log_tail": "Recent log lines",
     "data.export.include.settings": "Settings values",
-    "data.export.include.registrations": "Workspace registrations",
+    "data.export.include.registrations": "Vault and project registrations",
     "data.export.files.name": "Name",
     "data.export.files.bytes": "Bytes",
     "data.export.files.redactions": "Redactions",
@@ -107,7 +107,8 @@ export const catalog = defineCatalog({
     "data.import.provenance.exported_at": "Exported at",
     "data.import.provenance.app_version": "App version",
     "data.import.provenance.launch_id": "Launch ID",
-    "data.import.workspaces_revalidate": "Needs revalidation: open it from the Workspaces page.",
+    "data.import.workspaces_revalidate":
+      "Needs revalidation: open it from Projects or the Vault page.",
     "data.import.executable_disabled": "Disabled: not imported.",
     "data.import.duplicate_ids_title": "Duplicate IDs",
     "data.import.action.apply": "Apply",
@@ -120,12 +121,12 @@ export const catalog = defineCatalog({
 
     "data.reset.category.settings": "Resets the app's settings to defaults.",
     "data.reset.category.drafts":
-      "Deletes this workspace's drafts (the vault is not changed). Images attached only to these drafts are deleted within a day.",
+      "Deletes this vault's drafts (the vault is not changed). Images attached only to these drafts are deleted within a day.",
     "data.reset.category.commands":
-      "Deletes this workspace's copy of the send history, apart from any turn still on its way. Sent images lose their original names at once, and VIKI's own local copies go within a day; Claude Code keeps its own conversation record and temporary copies. Export the conversations you want to keep first.",
+      "Deletes this vault's copy of the send history, apart from any turn still on its way. Sent images lose their original names at once, and VIKI's own local copies go within a day; Claude Code keeps its own conversation record and temporary copies. Export the conversations you want to keep first.",
     "data.reset.category.scratch": "Empties the shared temporary folder.",
     "data.reset.category.approvals":
-      "Deletes this workspace's recorded permission answers, apart from the ones this launch recorded — reopen VIKI Agent and run this again to clear those too.",
+      "Deletes this vault's recorded permission answers, apart from the ones this launch recorded — reopen VIKI Agent and run this again to clear those too.",
     "data.reset.category.edge_profile":
       "Cannot delete while running; after quitting, delete {path}.",
     "data.reset.label.settings": "Settings",

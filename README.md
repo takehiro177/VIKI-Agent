@@ -23,13 +23,13 @@
 
 </div>
 
-VIKI Agent is a local workspace for proactive coding. It connects three things: **Decision**,
+VIKI Agent is a local app for proactive coding. It connects three things: **Decision**,
 which suggests work and can start it within limits you set; **Claude Code**, which VIKI Agent runs
 for you on the model you bring, from your Claude plan or API key to a cloud API or a model on your
 own computer; and a **Markdown knowledge vault**. See work that needs attention, bring the relevant
 context into a session, review actions and results, and keep useful knowledge for the next task.
 It can create a ready-made second-brain vault (**Start with VIKI**), or open your own notes or a
-code folder. In the app, your assistant is called VIKI, pronounced Vicky (VIK-ee), and you can
+project folder. In the app, your assistant is called VIKI, pronounced Vicky (VIK-ee), and you can
 rename it.
 
 [![Watch the VIKI Agent launch film: Vault, Decision, Bots and Kanban](docs/assets/videos/viki-agent-cinematic-launch.png)](https://takehiro177.github.io/VIKI-Agent/#cinematic-launch)
@@ -112,9 +112,9 @@ Claude Code reads the notes it needs, and the reply lists them as its sources.
 <tr>
 <td width="50%" valign="middle">
 
-### Code view
+### Projects
 
-Open a code folder in the Code workbench: browse files, see what changed and read each diff.
+Open a project: browse files, see what changed and read each diff.
 
 [Projects →](docs/using-the-app.md#projects)
 
@@ -158,7 +158,7 @@ items. Kanban updates as cards change; approve the result or send it back.
 
 ### Routines
 
-Save a prompt as a routine with its workspace and profile. Test it, then enable its schedule.
+Save a prompt as a routine with its vault and profile. Test it, then enable its schedule.
 Routines run while VIKI Agent is open.
 
 [Routines →](docs/using-the-app.md#routines)
@@ -219,7 +219,7 @@ Decision considers supported project signals, current context, timing and feedba
 suggestion or start eligible work within your grants and activity limits:
 
 - a chat for a due task;
-- a plan-mode look at a code folder, your latest work, a stalled project or overdue tasks;
+- a plan-mode look at a project, your latest work, a stalled project or overdue tasks;
 - a Bot's routine set to **Only when a card is waiting**;
 - the inbox's read-only suggestion run;
 - your saved checks.
@@ -244,8 +244,8 @@ from the notice of a Bot whose delivery you turned on.
 |---|---|---|
 | Work through an idea | Start a chat, or resume a past conversation | Replies, tool activity and the vault notes a reply cites |
 | Turn notes into a next step | Browse the Vault view and quote a note into chat | The source note, its exact ref and a proposed draft |
-| Reuse a working setup | Create an agent profile and test a routine | The profile, workspace, first message and schedule before enabling it |
-| Investigate a code change | Open a code folder in the Code view | Files, changes and the conversation beside them |
+| Reuse a working setup | Create an agent profile and test a routine | The profile, vault, first message and schedule before enabling it |
+| Investigate a code change | Open a project | Files, changes and the conversation beside them |
 | Hand an outcome to your Bot team | Open Chief on the Bots page (or in the left sidebar's **Bots** section once Chief has a Bot), or start a **Bot thread** | The card or task brief, each Bot's replies and handoffs, and Checker's verdict |
 | Pick up earlier work | Search sessions with `Ctrl`+`K` (`⌘`+`K` on macOS) | Matching conversation text and its original session |
 
@@ -282,7 +282,7 @@ platform limits. Its
 [Watch the demonstration in the visual guide](https://takehiro177.github.io/VIKI-Agent/#chat-launcher-demo).
 
 The video opens with Decision and your vault's context. A repeated coding workflow becomes a
-**Make this a skill** suggestion. Then changes left uncommitted in a code folder for a day become
+**Make this a skill** suggestion. Then changes left uncommitted in a project for a day become
 a **Look on my behalf** item: **Ask first** offers **Take a look**, and **Allowed** lets VIKI start
 a plan-mode chat on its own, outside your quiet hours. The plan leads with what it found and
 changes nothing until you approve it; after **Approve**, the change lands and the local checks

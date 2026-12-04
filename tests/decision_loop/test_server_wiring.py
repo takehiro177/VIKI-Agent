@@ -1154,7 +1154,7 @@ async def test_saved_checks_reach_the_launcher_and_nothing_about_them_is_sent(
     ]
     assert starts == [(folder_id, commit, (check_id,))]
     asked = [request.state.get("candidate") for request in rig.model.requests]
-    assert "saved checks on a code folder's new commit" in {
+    assert "saved checks on a project's new commit" in {
         found["title"] for found in asked if isinstance(found, dict)
     }
     unsent = ["garden-app", folder_id, commit, check_id, active_scope(tmp_path, rig.state)]

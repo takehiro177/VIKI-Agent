@@ -48,7 +48,7 @@ vaults, and opening the app data with an older build.
 | Direct note Save or a note action that replaces a note (macOS or Linux) | The replace does not keep extended attributes or Finder tags. |
 | A note save that collides with another program's save (macOS or Linux) | With no file lock from the OS, the save keeps that program's version and says the note changed. A new note's save can wait in recovery instead. |
 | Another program keeps the note open for writing during a save | On macOS or Linux, with no file lock from the OS, that program can lose its own later write. On Windows, the save is refused while another program holds the note open for writing. |
-| An opened vault you choose again, such as with **Change vault…** or from **Other vaults** | VIKI Agent checks its instructions, hooks, `.claude/` and Git repository only at that choice. Instructions, hooks or settings it gains afterward load in chats there without asking again, the same as a trusted code folder. |
+| An opened vault you choose again, such as with **Change vault…** or from **Other vaults** | VIKI Agent checks its instructions, hooks, `.claude/` and Git repository only at that choice. Instructions, hooks or settings it gains afterward load in chats there without asking again, the same as a trusted project. |
 | A vault that uses Git LFS or another Git filter | The status bar's Git chip counts a filtered file as changed when its timestamps changed but its contents did not, for example after the vault was copied. Running `git status` in the vault yourself clears it. |
 | A vault whose Git configuration includes another file, names a network path, or whose repository lists object alternates | The status bar's Git chip shows Git as unknown, and a note's history is empty. |
 | An Ordinary vault whose `AGENTS.md` or `CLAUDE.md` comes to hold the same text as a protected vault's file of that name | Saving that text in **Settings › Instructions and Persona** is refused. Another program's edit, a protected vault's file that changed since VIKI Agent last read it, or a vault made protected later can still bring the files into line; VIKI Agent then refuses every save to this vault. Change the file outside VIKI Agent so the two differ. |
@@ -56,16 +56,16 @@ vaults, and opening the app data with an older build.
 | Updating VIKI Agent | Each update step to `app.sqlite3` leaves a verified copy of the store beside it. VIKI Agent deletes none of them. So an update that crosses several store versions leaves one such copy for each step in the app's data folder. |
 | Opening the app data with an older build | The older build refuses it. Rolling back to the copy made before the update loses what the app stored after it, such as saved settings. See [Rolling back after an upgrade](security.md#rolling-back-after-an-upgrade). |
 
-## Code folders
+## Projects
 
-These rows cover saving and Git in code folders, managing folders and previews, and worktrees.
+These rows cover saving and Git in projects, managing folders and previews, and worktrees.
 
 ### Saving and Git
 
 | Situation | What to expect |
 |---|---|
-| A code folder on another drive, such as a network drive (macOS or Linux) | It is not supported for Save, commit, integrate, push and worktrees. |
-| A code folder on a drive that isn't NTFS (Windows) | It is not supported for Save, commit, integrate, push and worktrees. |
+| A project on another drive, such as a network drive (macOS or Linux) | It is not supported for Save, commit, integrate, push and worktrees. |
+| A project on a drive that isn't NTFS (Windows) | It is not supported for Save, commit, integrate, push and worktrees. |
 | A save that collides with another program's write (macOS or Linux) | With no file lock from the OS, the save keeps that program's version and says the file changed elsewhere. |
 | Another program keeps the file open for writing during a save | On macOS or Linux, with no file lock from the OS, that program can lose its own later write. On Windows, the save is refused with "Another app is using this file." instead. |
 | A save that replaces a file (macOS or Linux) | The replace keeps the mode bits, the executable bit included. It keeps the group where the account may, else it drops group access. It drops xattrs, Finder tags, ACLs and the creation date. |
@@ -78,8 +78,8 @@ These rows cover saving and Git in code folders, managing folders and previews, 
 
 | Situation | What to expect |
 |---|---|
-| Removing a code folder that still has a worktree | VIKI Agent refuses until every worktree under it is removed in the Code view first. |
-| Removing a code folder while its preview is running | The preview keeps running, and the Code view can no longer list or stop it. It stops when VIKI Agent closes. Stop a folder's preview before you remove the folder. |
+| Removing a project that still has a worktree | VIKI Agent refuses until every worktree under it is removed on the project page first. |
+| Removing a project while its preview is running | The preview keeps running, and the project page can no longer list or stop it. It stops when VIKI Agent closes. Stop a folder's preview before you remove the folder. |
 | Unticking a folder in Settings while a chat is using it | The open chat keeps its folders until its process stops. The new tick set applies once it restarts or a new chat opens. |
 | The folder picker (**Browse…**) is left open | On Windows it has no timeout, so closing VIKI Agent waits until the picker closes. Off Windows, the picker program is stopped after 600 seconds. |
 
@@ -87,19 +87,19 @@ These rows cover saving and Git in code folders, managing folders and previews, 
 
 | Situation | What to expect |
 |---|---|
-| Inspecting a chat's worktree in the Code sidebar | The sidebar browses the selected registered code folder. It does not automatically follow the chat's session worktree. The worktree's files can differ from the registered folder's files. |
+| Inspecting a chat's worktree in the Code sidebar | The sidebar browses the selected registered project. It does not automatically follow the chat's session worktree. The worktree's files can differ from the registered folder's files. |
 | Restoring an archived worktree | A restored file comes back with the line endings a checkout writes. So a file whose endings differed from that comes back converted. |
-| `git push --mirror` on a trusted code folder | It also sends `refs/viki/archive/*`, worktree cleanup's archive refs, to the remote. |
+| `git push --mirror` on a trusted project | It also sends `refs/viki/archive/*`, worktree cleanup's archive refs, to the remote. |
 | An editor or dev server has an idle worktree's folder open | Watching the folder for changes does not keep it from cleanup. Only a process whose working folder or an open file is inside the worktree does. |
 | Worktree cleanup can't tell whether a program is using an idle worktree | It keeps the worktree, and the **Worktrees** tab says "A program has a file or folder open inside it." |
 | A worktree whose open-program check cannot finish (macOS) | VIKI keeps it when its folder or the system's open-file query cannot be read. |
-| A Bot chat that started before its Bot had a code folder, and a Bot's routine run | It gets no copy. |
-| A Bot code copy's first send | It takes longer while the copy is made. It waits up to 10 seconds for VIKI Agent's other work in that folder. VIKI Agent keeps at most 32 worktrees, so a 33rd copy is refused until you remove one in the **Worktrees** tab. |
-| Git settings of a folder that has had a Bot copy change | Any change does it, including an ordinary `git push -u`, a branch that sets upstream tracking, a changed remote or `git config` for your name or e-mail, run by you or by Claude Code in the copy. VIKI Agent's own Git actions on that folder and its worktrees refuse, and the status bar's Git chip shows an unknown status, until you undo the change or select **Confirm the current settings** in the **Worktrees** tab. The check goes on after the last copy is removed, until you remove the folder from the list. See [Bot code copies](security.md#bot-code-copies) for the limits that remain. |
-| The identity read of a trusted code folder that has had a Bot copy | When you open the folder's trust or policy page, VIKI Agent reads its Git identity (root commits and Git directory) without first comparing its Git settings with the Bot copy's, unlike the actions listed under [Bot code copies](security.md#bot-code-copies), so that read follows the folder's current settings. |
-| A Bot whose code folder's hooks folder holds a subfolder or a hard-linked file (the layout of husky 5 to 8) | Every first message answers "VIKI Agent can't read this folder's Git settings safely." and no copy is made. Change the hooks layout, or clear the Bot's code folder in **Bot settings**. |
+| A Bot chat that started before its Bot had a project, and a Bot's routine run | It gets no copy. |
+| A Bot worktree's first send | It takes longer while the copy is made. It waits up to 10 seconds for VIKI Agent's other work in that folder. VIKI Agent keeps at most 32 worktrees, so a 33rd copy is refused until you remove one in the **Worktrees** tab. |
+| Git settings of a folder that has had a Bot copy change | Any change does it, including an ordinary `git push -u`, a branch that sets upstream tracking, a changed remote or `git config` for your name or e-mail, run by you or by Claude Code in the copy. VIKI Agent's own Git actions on that folder and its worktrees refuse, and the status bar's Git chip shows an unknown status, until you undo the change or select **Confirm the current settings** in the **Worktrees** tab. The check goes on after the last copy is removed, until you remove the folder from the list. See [Bot worktrees](security.md#bot-worktrees) for the limits that remain. |
+| The identity read of a trusted project that has had a Bot copy | When you open the folder's trust or policy page, VIKI Agent reads its Git identity (root commits and Git directory) without first comparing its Git settings with the Bot copy's, unlike the actions listed under [Bot worktrees](security.md#bot-worktrees), so that read follows the folder's current settings. |
+| A Bot whose project's hooks folder holds a subfolder or a hard-linked file (the layout of husky 5 to 8) | Every first message answers "VIKI Agent can't read this folder's Git settings safely." and no copy is made. Change the hooks layout, or clear the Bot's project in **Bot settings**. |
 | A released Bot copy cleanup can't handle safely | It stays on disk, marked **Released** in the **Worktrees** tab, and counts toward the 32-worktree limit until you remove it. This happens, for example, with a submodule, a switched branch, a merge in progress, or a changed file under a Git filter other than Git LFS. See [Worktree cleanup](using-the-app.md#worktree-cleanup) to remove one. |
-| A Bot copy in a folder whose Git filter rewrites files on checkout (not Git LFS) | The Code view can list unchanged files as changed, and **Remove** then reports changes. Running `git status` in the copy yourself clears it. |
+| A Bot copy in a folder whose Git filter rewrites files on checkout (not Git LFS) | The project page can list unchanged files as changed, and **Remove** then reports changes. Running `git status` in the copy yourself clears it. |
 | Restoring an archived Bot copy that holds Git LFS files | A file whose object is not in the repository's own LFS store comes back as its pointer file. Nothing is downloaded. |
 | Commit in a Bot copy when commits are signed by a program named by a relative path | VIKI Agent does not start that program there, so Commit is refused. |
 | A worktree not made by VIKI Agent | Cleanup sweeps, archives and offers **Restore** only for the worktrees VIKI made in its own area. |
@@ -182,16 +182,16 @@ like this:
 | A message VIKI lists as possibly not arrived | The item stays after you check the chat. Mark it **Not useful** to clear it. |
 | An MCP server item after you turned the server off | VIKI reads the chat's last context reading, which updates when that chat finishes a reply. So the item stays until the chat's next reply. |
 
-### Looks at code folders
+### Looks at projects
 
 | Situation | What to expect |
 |---|---|
-| A code folder whose uncommitted changes you keep on purpose | VIKI looks at each state of those changes once. Set **Look on my behalf** to **Ask first** or **Off** to stop these chats. |
-| A code folder with only new, untracked files | VIKI checks changes to files Git already tracks, so such a folder gets no look. |
-| A launch whose active workspace is a code folder | VIKI checks code folders for **Look on my behalf** only while a vault is the active workspace. |
-| A code folder's look item that closes and comes back | VIKI lists a code folder only from a check in the last half hour that found its changes idle for a day. It checks one folder at a time. So an item can close until that folder's next check. This can happen after VIKI Agent starts, after a failed check, or with more trusted folders than checks in half an hour. |
-| A code folder that uses Git LFS or another Git filter | VIKI's check runs `git status` there, as the Code tab does. So the folder's own Git filters run and may update their cache under `.git`. In a Bot copy, only Git LFS's own commands run. |
-| A trusted code folder whose `.claude` settings or `.mcp.json` change after you trusted it | Chats there, VIKI's looks included, run the new hooks and servers without asking again. Set **Look on my behalf** to **Ask first** to start every look yourself. |
+| A project whose uncommitted changes you keep on purpose | VIKI looks at each state of those changes once. Set **Look on my behalf** to **Ask first** or **Off** to stop these chats. |
+| A project with only new, untracked files | VIKI checks changes to files Git already tracks, so such a folder gets no look. |
+| A launch that opened a project instead of a vault | VIKI checks projects for **Look on my behalf** only while a vault is the active one. |
+| A project's look item that closes and comes back | VIKI lists a project only from a check in the last half hour that found its changes idle for a day. It checks one folder at a time. So an item can close until that folder's next check. This can happen after VIKI Agent starts, after a failed check, or with more trusted folders than checks in half an hour. |
+| A project that uses Git LFS or another Git filter | VIKI's check runs `git status` there, as the Code tab does. So the folder's own Git filters run and may update their cache under `.git`. In a Bot copy, only Git LFS's own commands run. |
+| A trusted project whose `.claude` settings or `.mcp.json` change after you trusted it | Chats there, VIKI's looks included, run the new hooks and servers without asking again. Set **Look on my behalf** to **Ask first** to start every look yourself. |
 
 ### Second looks and project plans
 
@@ -199,7 +199,7 @@ like this:
 |---|---|
 | A long task in a chat you are not looking at | VIKI takes a second look only at the chat open in front of you, when its last reply finishes. |
 | A reply that changed files that are not notes, or changed notes with shell commands | A second look starts only when the reply edited notes in the vault with Claude Code's edit tools. |
-| A chat in a code folder, an agent's chat or a Bot's run | These get no second look. |
+| A chat in a project, an agent's chat or a Bot's run | These get no second look. |
 | A long or corrected chat | Each later reply that edits notes can get its own second look, up to **Daily limit: second looks VIKI starts**. Set **Take a second look at my work** to **Ask first** or **Off** to stop them. |
 | A second look with **Never send** folders | Its message leaves out the notes under a held folder. No second look starts when every note it would name is held, though its item can still show. |
 | A second look in a vault kept in Git | The chat reads `git status` and `git diff`, which can show changes under a held folder. |
@@ -220,7 +220,7 @@ like this:
 
 | Situation | What to expect |
 |---|---|
-| A chat that is not open in front of you, or not your own | VIKI offers message drafts only for the chat you have open, while a vault whose policy is **Ordinary** or **Protected** is active. It offers none for VIKI's chat, a chat VIKI started, a routine run, a Bot's or an agent's chat, or a chat in a code folder. |
+| A chat that is not open in front of you, or not your own | VIKI offers message drafts only for the chat you have open, while a vault whose policy is **Ordinary** or **Protected** is active. It offers none for VIKI's chat, a chat VIKI started, a routine run, a Bot's or an agent's chat, or a chat in a project. |
 | **Prepare drafts** set to **Off** | VIKI then offers no message drafts either. |
 | A message draft you select but do not send | **Learning** counts a message draft as used once you select its button, sent or not. |
 | A message draft VIKI decides not to show you | It still counts toward **Daily limit: message drafts** that day. |
@@ -270,7 +270,7 @@ Messaging supports optional Mattermost, Slack and Discord bridges.
 
 | Situation | What to expect |
 |---|---|
-| Choosing a messaging provider | Other messaging providers are unavailable. Other server or workspace versions, mobile apps, Mattermost reactions, typing and the edited status reply, and installing the Discord app are untested. |
+| Choosing a messaging provider | Other messaging providers are unavailable. Other server or team versions, mobile apps, Mattermost reactions, typing and the edited status reply, and installing the Discord app are untested. |
 | A messaging connection stops or requests renewal | The bot says why in its chat when it can. After cleanup and any cooldown, turn it on again with the switch beside its status in Messaging. If the card says to restart VIKI Agent, restart it before connecting again. The bridge does not reconnect automatically or replay offline messages. |
 | Editing or deleting a Mattermost message right after sending it | Before the bot has read the message back from Mattermost, this can stop the bot. The bot then says why in the chat. Send a new message instead of editing. |
 | Bot routine notices through Slack or Discord | Named Bot routine notices are Mattermost-only, with their separate consent for each launch. |

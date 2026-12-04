@@ -84,7 +84,7 @@ _HELP = (
     "!viki questions on also sends questions from your desktop chats here until this bot stops "
     "or you send !viki questions off; those stay answerable with their commands while they wait.\n"
     "Requests wait until you answer them or send !viki stop or !viki new. If this bot stops, it "
-    "says why here when it can; turn it on again in Messaging. Workspace invalidation requires "
+    "says why here when it can; turn it on again in Messaging. Switching the vault requires "
     "an app restart. Messages sent offline are not backfilled."
 )
 _GONE = (

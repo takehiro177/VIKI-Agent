@@ -413,7 +413,7 @@ test("shows the already-active message when Change vault… re-selects the activ
   );
   await screen.findByRole("button", { name: "Type a path instead" });
   fireEvent.click(screen.getByRole("button", { name: "Change vault…" }));
-  await waitFor(() => expect(screen.getByText("This workspace is already in use.")).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("This vault is already in use.")).toBeTruthy());
 });
 
 test("Change vault…'s select 409 shows the checklist, gates Use this folder, and the retry carries exactly the required items", async () => {
@@ -480,7 +480,7 @@ test("Change vault…'s select 409 shows the checklist, gates Use this folder, a
   fireEvent.click(use);
   await waitFor(() => expect(selectCalls).toHaveLength(2));
   expect(selectCalls[1]?.[2]).toEqual(["hooks_present", "git_present"]);
-  await waitFor(() => expect(screen.getByText("This workspace is already in use.")).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("This vault is already in use.")).toBeTruthy());
 });
 
 test("Change vault…'s select 409 carries the union across two rounds, so a newly-missing item never drops one already ticked (R3)", async () => {
@@ -558,7 +558,7 @@ test("Change vault…'s select 409 carries the union across two rounds, so a new
   await waitFor(() => expect(selectCalls).toHaveLength(3));
   expect(selectCalls[1]?.[2]).toEqual(["instructions_present"]);
   expect(selectCalls[2]?.[2]).toEqual(["instructions_present", "claude_config_present"]);
-  await waitFor(() => expect(screen.getByText("This workspace is already in use.")).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("This vault is already in use.")).toBeTruthy());
 });
 
 test("a failed openVault during Change vault… shows the refusal via errorText", async () => {

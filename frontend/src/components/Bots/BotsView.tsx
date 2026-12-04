@@ -102,7 +102,7 @@ const DELIVERY_STATUS = {
   off: "Delivery is off.",
   ready: "Mattermost delivery is enabled for this launch.",
   not_connected: "Mattermost is not connected. Check Messaging.",
-  workspace_mismatch: "This Bot uses a different workspace from the Messaging bridge.",
+  workspace_mismatch: "This Bot uses a different vault from the Messaging bridge.",
   bot_unavailable: "This Bot is unavailable for delivery.",
   app_closing: "VIKI Agent is closing.",
 };
@@ -679,7 +679,7 @@ export function BotsView({
         activeWorkspaceId;
       setPending({
         kind: "reset",
-        body: `Reset Bots in ${workspaceName}? This removes all Bots in this workspace, pauses their owned routines and disables delivery. It keeps profiles, conversations and routine history.${here.length ? ` ${t(here.some((row) => row.workspace?.policy === "ordinary") ? "bots.memory.removeKept" : "bots.memory.removeKeptApp")}` : ""}${claim.seats.some((row) => row.bot) ? " Your team's seats stay listed as Not started." : ""}${here.some((row) => row.code_folder) ? ` ${t("bots.code_folder.remove_copies")}` : ""}`,
+        body: `Reset Bots in ${workspaceName}? This removes all Bots in this vault, pauses their owned routines and disables delivery. It keeps profiles, conversations and routine history.${here.length ? ` ${t(here.some((row) => row.workspace?.policy === "ordinary") ? "bots.memory.removeKept" : "bots.memory.removeKeptApp")}` : ""}${claim.seats.some((row) => row.bot) ? " Your team's seats stay listed as Not started." : ""}${here.some((row) => row.code_folder) ? ` ${t("bots.code_folder.remove_copies")}` : ""}`,
       });
     });
   }
@@ -793,7 +793,7 @@ export function BotsView({
             disabled={busy || adding || !activeWorkspaceId}
             onClick={reset}
           >
-            Reset Bots in this workspace
+            Reset Bots in this vault
           </button>
         </div>
       </header>
@@ -875,7 +875,7 @@ export function BotsView({
                     </select>
                   </label>
                   <label>
-                    Workspace
+                    Vault
                     <select
                       value={chosenWorkspace?.workspace_id ?? ""}
                       disabled={busy}
@@ -951,7 +951,7 @@ export function BotsView({
                 </ul>
               ) : null}
               {selected.bot.workspace_id !== activeWorkspaceId ? (
-                <p>Restart VIKI Agent in this Bot's workspace to open its conversation.</p>
+                <p>Restart VIKI Agent in this Bot's vault to open its conversation.</p>
               ) : null}
               {selected.bot.workspace && selected.bot.workspace.policy !== "ordinary" ? (
                 <p className="bots-note">{ROUTINES_NEED_ORDINARY}</p>

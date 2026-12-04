@@ -100,7 +100,7 @@ def test_a_saved_check_item_sends_only_its_kind_to_the_model() -> None:
     (item,) = saved_checks.candidates(_look(_folder()), SCOPE)
     now = Now(None, False, False, NOW, 0)
     sent = canonical_json(build_state(item, Owner(), now, History(), DecisionSettings()).state)
-    assert "saved checks on a code folder's new commit" in sent
+    assert "saved checks on a project's new commit" in sent
     # The type words hold "folder" and "commit", so the values and the fact keys are checked.
     for private in (
         "garden-app",

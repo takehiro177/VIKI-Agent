@@ -1,6 +1,6 @@
 # Vault
 
-Browse, search, and edit the notes in your current workspace.
+Browse, search, and edit the notes in your current vault.
 
 ## Layout
 The tabs under the search box switch between the **Front page**, **Knowledge**, **Sources**, **Maps**, **Everything else** and **All notes**; the number beside a tab counts the listed files in that folder, or in the whole list for **All notes**. In a window 800 pixels wide or more, the list sits on the left and the note you open sits on the right, and each side scrolls on its own. Until you open a note, the right side of **Knowledge**, **Sources** and **Maps** shows the section at a glance: its notes by status, its most linked maps, and its topics. Drag the divider between the two sides to resize them; **Reset** on the divider restores the default split. In a narrower window the note replaces the list, and **Back to notes** returns to it.

@@ -93,7 +93,7 @@ test("Wrap up pressed while a turn runs leaves the composer alone and says why",
 // Onboarding's Open form must hand PolicyPanel the `workspaces` listing: without it the panel
 // falls back to the conservative read-only sentence — even for a vault that already
 // admits note writes (ordinary, persistent, bootstrap complete). App must thread the listing
-// through the same way WorkspacesPage does.
+// through the same way VaultPage does.
 test("onboarding's Open form shows the editing sentence for an existing ordinary, persistent, bootstrap-complete vault", async () => {
   const rest = fakeRest({});
   const { viki } = fakeViki();

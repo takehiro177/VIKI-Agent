@@ -2,7 +2,7 @@
 description for the lists.
 
 A Bot's main chat or task thread works in its own copy, and the granted Bots of a Bot thread
-share one copy per code folder (`bot_code_copies`). `resolve` is the spawn hook. A granted
+share one copy per project (`bot_code_copies`). `resolve` is the spawn hook. A granted
 Bot's main chat or task thread prepared interactively, with no task attempt, gets its copy on
 its first spawn only (before Claude Code ever started it, and while it has no copy row of any
 state); a granted Bot of a Bot thread gets the thread's copy of its folder, made on the first
@@ -55,35 +55,35 @@ from viki_agent.workspaces import WorkspaceError, WorkspaceService
 _LOGGER = logging.getLogger(__name__)
 
 MSG_UNGRANTED = (
-    "This chat works in a copy of a code folder that is no longer this Bot's code folder, so it "
+    "This chat works in a copy of a project that is no longer this Bot's project, so it "
     "can't start. Give the folder back in Bot settings, or start a new conversation."
 )
 MSG_UNTRUSTED = (
-    "This chat's code folder is no longer trusted or was removed from VIKI Agent, so it can't "
+    "This chat's project is no longer trusted or was removed from VIKI Agent, so it can't "
     "start. Trust it again in Settings, or start a new conversation."
 )
 MSG_MISSING = (
-    "This chat's code folder isn't where it was registered, so it can't start. "
+    "This chat's project isn't where it was registered, so it can't start. "
     "Put the folder back, then send again."
 )
 MSG_UNAVAILABLE = (
-    "This chat's code copy was removed or isn't ready, so it can't start. Start a new conversation."
+    "This chat's worktree was removed or isn't ready, so it can't start. Start a new conversation."
 )
 MSG_THREAD_BUSY = (
-    "Another Bot in this Bot thread is using its code copy now, so this turn can't start until "
+    "Another Bot in this Bot thread is using its worktree now, so this turn can't start until "
     "that one finishes."
 )
 MSG_FOLDER_BUSY = (
-    "VIKI Agent is busy with this code folder for another task, so this chat's code copy can't "
+    "VIKI Agent is busy with this project for another task, so this chat's worktree can't "
     "be made yet. Send again when it finishes."
 )
 MSG_FAILED = (
-    "VIKI Agent couldn't make this chat's code copy, so it can't start. The Code view's "
-    "Worktrees tab shows anything left behind."
+    "VIKI Agent couldn't make this chat's worktree, so it can't start. "
+    "The Worktrees tab on the project page shows anything left behind."
 )
 MSG_LIMIT = (
-    "VIKI Agent keeps at most 32 worktrees, so this chat's code copy can't be made. Remove one "
-    "in the Code view's Worktrees tab."
+    "VIKI Agent keeps at most 32 worktrees, so this chat's worktree can't be made. Remove one "
+    "on the project page's Worktrees tab."
 )
 # The folder's first copy needs a baseline of Git settings the guard refuses to read (a link or
 # a subfolder in a hooks folder, a path outside the folder). Nothing is left behind, so
@@ -319,7 +319,7 @@ class BotCode:
         )
 
     def _folder(self, workspace_id: str) -> Workspace:
-        """The trusted, persistent code folder still at its registered identity."""
+        """The trusted, persistent project still at its registered identity."""
         try:
             folder = self._workspaces.get(workspace_id, kind="code")
         except WorkspaceError:

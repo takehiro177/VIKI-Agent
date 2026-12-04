@@ -173,10 +173,10 @@ function CategoryTable({ category }: { category: LocationCategory }): ReactEleme
       <>
         <p>
           Unused uploads expire after 24 hours, and sent attachment copies after 30 days; drafts
-          keep their files. This runs hourly for every workspace with images, not only the active
-          one. Resetting Drafts or Send history frees their images sooner than that schedule. Chat
-          originals retain image metadata. Removing a local copy does not remove content already
-          sent to a provider.
+          keep their files. This runs hourly for every vault or project with images, not only the
+          active one. Resetting Drafts or Send history frees their images sooner than that schedule.
+          Chat originals retain image metadata. Removing a local copy does not remove content
+          already sent to a provider.
         </p>
         <dl>
           {category.items.map((item) => (

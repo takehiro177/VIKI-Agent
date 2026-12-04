@@ -237,7 +237,7 @@ export function WorktreePage({
           </button>
         </div>
         {/* Radix opens its trigger on pointerdown; a plain click (jsdom) never synthesizes one, the
-            same bridge ModelChip and WorkspaceRowMenu use. */}
+            same bridge ModelChip and the former project row menu use. */}
         <Dropdown.Root open={moreOpen} onOpenChange={setMoreOpen}>
           <Dropdown.Trigger
             className="btn txt sm"

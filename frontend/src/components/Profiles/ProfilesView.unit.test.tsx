@@ -2205,7 +2205,7 @@ describe("ProfilesView", () => {
     fireEvent.click(screen.getByRole("button", { name: /Alpha .* claude/ }));
     await settle();
     expect(
-      screen.getByText("Select an active workspace before starting a chat.").closest("details"),
+      screen.getByText("Select an active vault before starting a chat.").closest("details"),
     ).toBeNull();
     cleanup();
 
@@ -2329,11 +2329,11 @@ describe("ProfilesView", () => {
     await settle();
     const group = screen.getByRole("group", { name: "Vaults" });
     const unknownBox = within(group).getByRole("checkbox", {
-      name: `Unknown workspace (${WORKSPACE.slice(0, 8)})`,
+      name: `Unknown vault (${WORKSPACE.slice(0, 8)})`,
     }) as HTMLInputElement;
     expect(unknownBox.checked).toBe(true);
     fireEvent.click(unknownBox);
-    expect(screen.queryByRole("checkbox", { name: /Unknown workspace/ })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /Unknown vault/ })).toBeNull();
   });
 
   it("lets an id naming a listed but non-persistent vault be unchecked", async () => {
@@ -2343,11 +2343,11 @@ describe("ProfilesView", () => {
     await settle();
     const group = screen.getByRole("group", { name: "Vaults" });
     const unknownBox = within(group).getByRole("checkbox", {
-      name: `Unknown workspace (${WORKSPACE.slice(0, 8)})`,
+      name: `Unknown vault (${WORKSPACE.slice(0, 8)})`,
     }) as HTMLInputElement;
     expect(unknownBox.checked).toBe(true);
     fireEvent.click(unknownBox);
-    expect(screen.queryByRole("checkbox", { name: /Unknown workspace/ })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /Unknown vault/ })).toBeNull();
   });
 
   describe("MCP servers row in Agents › Profiles", () => {

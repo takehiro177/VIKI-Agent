@@ -240,23 +240,23 @@ def _link(kind: str, target: Path, link: Path) -> None:
 
 def test_refusal_texts_are_the_fixed_sentences() -> None:
     assert MSG_UNGRANTED == (
-        "This chat works in a copy of a code folder that is no longer this Bot's code folder, "
+        "This chat works in a copy of a project that is no longer this Bot's project, "
         "so it can't start. Give the folder back in Bot settings, or start a new conversation."
     )
     assert MSG_UNTRUSTED == (
-        "This chat's code folder is no longer trusted or was removed from VIKI Agent, so it "
+        "This chat's project is no longer trusted or was removed from VIKI Agent, so it "
         "can't start. Trust it again in Settings, or start a new conversation."
     )
     assert MSG_MISSING == (
-        "This chat's code folder isn't where it was registered, so it can't start. Put the "
+        "This chat's project isn't where it was registered, so it can't start. Put the "
         "folder back, then send again."
     )
     assert MSG_UNAVAILABLE == (
-        "This chat's code copy was removed or isn't ready, so it can't start. Start a new "
+        "This chat's worktree was removed or isn't ready, so it can't start. Start a new "
         "conversation."
     )
     assert MSG_THREAD_BUSY == (
-        "Another Bot in this Bot thread is using its code copy now, so this turn can't start "
+        "Another Bot in this Bot thread is using its worktree now, so this turn can't start "
         "until that one finishes."
     )
 

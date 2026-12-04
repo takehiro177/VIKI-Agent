@@ -149,9 +149,9 @@ describe("avatar and code-folder trust copy", () => {
     });
     expect(workspacesCatalog.en).toMatchObject({
       "workspaces.code.trusted_note":
-        "Chats can start here, and a tick adds this folder to new chats.",
+        "Chats can start here. To add it to new vault chats, use Share with vault chats on the project's Settings tab.",
       "workspaces.code.trust_writes":
-        "Trust covers VIKI Agent's own actions here: Code view saves, commits, Integrate, Push, worktree creation, archiving and removal, and the looks and saved checks your Decision settings allow, Bot code copies included.",
+        "Trust covers VIKI Agent's own actions here: saves from Projects, commits, Integrate, Push, worktree creation, archiving and removal, and the looks and saved checks your Decision settings allow, Bot worktrees included.",
       "workspaces.code.trust_loads":
         "Chats that start here load its CLAUDE.md and skills, run its hooks and connect its MCP servers without asking.",
       "workspaces.code.trust_sandbox":

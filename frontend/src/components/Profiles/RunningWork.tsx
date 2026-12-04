@@ -175,7 +175,7 @@ export function RunningWork({
                   <details>
                     <summary>Profile details</summary>
                     <p>
-                      {`Revision r${identity.profile_revision}. Workspace ${preview.workspace_id}.`}
+                      {`Revision r${identity.profile_revision}. Vault ${preview.workspace_id}.`}
                     </p>
                     <p>
                       {`Policy: ${preview.policy}. Model: ${modelText(preview.prefs.model)}. Effort: ${preview.prefs.effort}. Permission mode: ${preview.prefs.mode}.`}

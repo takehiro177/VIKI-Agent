@@ -42,9 +42,9 @@ describe("problemText", () => {
     );
     expect(
       problemText("workspace.allowed_workspace_ids", { reason: "workspace_not_allowed" }),
-    ).toBe("This field cannot be used: This workspace is not allowed by the profile.");
+    ).toBe("This field cannot be used: This vault is not allowed by the profile.");
     expect(problemText("tools.mcp_configuration", { reason: "mcp_policy_blocked" })).toBe(
-      "This field cannot be used: This profile's MCP servers cannot run in this workspace.",
+      "This field cannot be used: This profile's MCP servers cannot run in this vault.",
     );
 
     const reasons = [

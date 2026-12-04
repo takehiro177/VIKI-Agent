@@ -845,7 +845,7 @@ describe("BotsView", () => {
     expect(api.chat).toHaveBeenCalledWith(newer, expect.any(AbortSignal));
     expect(screen.getByText("The saved conversation can be reopened.")).toBeTruthy();
   });
-  it.each(["Remove Bot", "Reset Bots in this workspace"])(
+  it.each(["Remove Bot", "Reset Bots in this vault"])(
     "pauses routine editing while %s awaits and restores the draft after failure",
     async (action) => {
       const routineApi = { preview: vi.fn(), create: vi.fn() } as unknown as RoutinesApi;
@@ -1370,7 +1370,7 @@ describe("BotsView", () => {
     expect(api.remove).not.toHaveBeenCalled();
     await click2(dialog, "Remove");
     expect(api.remove).toHaveBeenCalled();
-    await click("Reset Bots in this workspace");
+    await click("Reset Bots in this vault");
     dialog = screen.getByRole("alertdialog", { name: "Reset Bots" });
     expect(dialog.textContent).toContain("profiles, conversations and routine history");
     expect(api.reset).not.toHaveBeenCalled();
@@ -1381,7 +1381,7 @@ describe("BotsView", () => {
   it("focuses Cancel and calls no API when a confirmation is cancelled", async () => {
     const { api } = setup({ selectedId: "b1" });
     await act(async () => {});
-    for (const opener of ["New conversation", "Remove Bot", "Reset Bots in this workspace"]) {
+    for (const opener of ["New conversation", "Remove Bot", "Reset Bots in this vault"]) {
       await click(opener);
       const dialog = screen.getByRole("alertdialog");
       expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -1418,7 +1418,7 @@ describe("BotsView", () => {
         await click2(dialog, "Cancel");
       }
       scrollIntoView.mockClear();
-      await click("Reset Bots in this workspace");
+      await click("Reset Bots in this vault");
       const dialog = screen.getByRole("alertdialog");
       expect(document.querySelector("header.page-head")?.nextElementSibling).toBe(dialog);
       expect(dialog.classList.contains("confirm-dialog-under-opener")).toBe(false);
@@ -1428,7 +1428,7 @@ describe("BotsView", () => {
     }
   });
 
-  it.each(["Remove Bot", "Reset Bots in this workspace"])(
+  it.each(["Remove Bot", "Reset Bots in this vault"])(
     "drops a pending %s confirmation when the active vault changes",
     async (opener) => {
       const { api, rerender } = setup({ selectedId: "b1" });
@@ -1471,7 +1471,7 @@ describe("BotsView", () => {
     expect(within(actions).getByRole("button", { name: "New Bot" }).className).toBe("btn go");
     expect(within(actions).getByRole("button", { name: "Refresh Bots" }).className).toBe("btn alt");
     expect(
-      within(actions).getByRole("button", { name: "Reset Bots in this workspace" }).className,
+      within(actions).getByRole("button", { name: "Reset Bots in this vault" }).className,
     ).toBe("btn txt");
   });
 
@@ -1704,8 +1704,8 @@ it("uses blocked preview field reasons when opening a Bot", async () => {
   await act(async () => {});
   await click("Open conversation");
   const alert = screen.getByRole("alert").textContent ?? "";
-  expect(alert).toContain("This workspace is not allowed by the profile.");
-  expect(alert).toContain("This profile's MCP servers cannot run in this workspace.");
+  expect(alert).toContain("This vault is not allowed by the profile.");
+  expect(alert).toContain("This profile's MCP servers cannot run in this vault.");
   expect(alert).not.toContain("(workspace_not_allowed)");
   expect(alert).not.toContain("(mcp_policy_blocked)");
 });
@@ -1994,7 +1994,7 @@ describe("BotsView team", () => {
       / Chief stays in your team as Not started; opening it again starts a new conversation with the same profile\.$/,
     );
     await click2(dialog, "Cancel");
-    await click("Reset Bots in this workspace");
+    await click("Reset Bots in this vault");
     dialog = screen.getByRole("alertdialog");
     expect(dialog.querySelector("p")?.textContent).toMatch(
       / Your team's seats stay listed as Not started\.$/,
@@ -2004,7 +2004,7 @@ describe("BotsView team", () => {
   it("keeps plain Remove and Reset copy without a filled seat", async () => {
     setup({ selectedId: "b1", team: team() });
     await act(async () => {});
-    for (const opener of ["Remove Bot", "Reset Bots in this workspace"]) {
+    for (const opener of ["Remove Bot", "Reset Bots in this vault"]) {
       await click(opener);
       const dialog = screen.getByRole("alertdialog");
       expect(dialog.textContent).not.toMatch(/Not started/);
@@ -2017,7 +2017,7 @@ describe("BotsView team", () => {
     const keptApp = () => t("bots.memory.removeKeptApp");
     const { api } = setup({ selectedId: "b1" });
     await act(async () => {});
-    for (const opener of ["Remove Bot", "Reset Bots in this workspace"]) {
+    for (const opener of ["Remove Bot", "Reset Bots in this vault"]) {
       await click(opener);
       const dialog = screen.getByRole("alertdialog");
       expect(dialog.textContent).toContain(kept());
@@ -2036,7 +2036,7 @@ describe("BotsView team", () => {
     });
     api.get.mockResolvedValue(detail(unmanaged as BotRow));
     await click("Refresh Bots");
-    for (const opener of ["Remove Bot", "Reset Bots in this workspace"]) {
+    for (const opener of ["Remove Bot", "Reset Bots in this vault"]) {
       await click(opener);
       const dialog = screen.getByRole("alertdialog");
       expect(dialog.textContent).toContain(keptApp());
@@ -2087,16 +2087,16 @@ describe("BotsView team", () => {
       expect(body.endsWith(removal())).toBe(true);
     });
 
-    it("adds the copies sentence to Reset when a Bot in this workspace has a grant", async () => {
+    it("adds the copies sentence to Reset when a Bot in this vault has a grant", async () => {
       const { api } = setup({ selectedId: "b2" });
       api.list.mockResolvedValue({
         bots: [{ ...bot, bot_id: "b2", chat_session_id: "s2" }, granted],
         scheduler: { state: "running", attended: true, paused: false },
       });
       await click("Refresh Bots");
-      await click("Reset Bots in this workspace");
+      await click("Reset Bots in this vault");
       const body = screen.getByRole("alertdialog").querySelector("p")?.textContent ?? "";
-      expect(body).toMatch(/removes all Bots in this workspace/);
+      expect(body).toMatch(/removes all Bots in this vault/);
       expect(body.endsWith(removal())).toBe(true);
     });
 
@@ -2110,7 +2110,7 @@ describe("BotsView team", () => {
         scheduler: { state: "running", attended: true, paused: false },
       });
       await click("Refresh Bots");
-      await click("Reset Bots in this workspace");
+      await click("Reset Bots in this vault");
       expect(screen.getByRole("alertdialog").textContent).not.toContain(removal());
     });
   });
@@ -2141,7 +2141,7 @@ describe("BotsView team", () => {
     await click("Refresh Bots");
     expect(
       screen.getByText(
-        "Scheduled routines need a vault whose policy is Ordinary in Settings → Workspaces; this conversation still works here.",
+        "Scheduled routines need a vault whose policy is Ordinary in Settings → Vault; this conversation still works here.",
       ),
     ).toBeTruthy();
   });
@@ -2264,7 +2264,7 @@ describe("BotsView Add missing Bots", () => {
     await click("Add missing Bots");
     expect(addButton()).toHaveProperty("disabled", true);
     expect(screen.getByRole("status").textContent).toBe("Adding Bots…");
-    expect(screen.getByRole("button", { name: "Reset Bots in this workspace" })).toHaveProperty(
+    expect(screen.getByRole("button", { name: "Reset Bots in this vault" })).toHaveProperty(
       "disabled",
       true,
     );

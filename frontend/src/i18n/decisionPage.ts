@@ -149,7 +149,7 @@ export const catalog = defineCatalog({
     "decision_page.hint.inbox":
       "A read-only run suggests where each capture could go. It sends your captures' opening text to Anthropic.",
     "decision_page.hint.check":
-      "On a new commit in a trusted code folder, runs the checks you have run there before. They are your own commands and can change files.",
+      "On a new commit in a trusted project, runs the checks you have run there before. They are your own commands and can change files.",
     "decision_page.handoffs.hint":
       "On: a card one Bot writes for another counts like your own card. Off: that card gets Start instead.",
     "decision_page.upkeep.label": "Vault upkeep proposals",
@@ -166,7 +166,7 @@ export const catalog = defineCatalog({
     "decision_page.data.as_of": "As of {time}",
     "decision_page.data.kinds.title": "What VIKI keeps",
     "decision_page.data.kinds.hint":
-      "Stored in VIKI Agent's database on this computer, for this workspace. The key is shared by every workspace.",
+      "Stored in VIKI Agent's database on this computer, for this vault. The key is shared by every vault.",
     "decision_page.data.dates": "Oldest {oldest} · newest {newest}",
     "decision_page.data.dates.none": "Nothing stored",
     "decision_page.data.meter": "{value} of {max}",
@@ -214,7 +214,7 @@ export const catalog = defineCatalog({
     "decision_page.data.open_reach": "Open How VIKI may reach you",
     "decision_page.data.kind.key.name": "Decision model key",
     "decision_page.data.kind.key.meaning":
-      "Your key for the Decision model, sealed on this computer and shared by every workspace.",
+      "Your key for the Decision model, sealed on this computer and shared by every vault.",
     "decision_page.data.kind.key.saved": "Saved",
     "decision_page.data.kind.key.missing": "Not saved",
     "decision_page.data.changed": "Changed {date}",
@@ -372,10 +372,10 @@ export const catalog = defineCatalog({
     "decision_page.data.stay.proposals": "Proposals, and the question wording in use.",
     "decision_page.data.all.button": "Delete all decision history",
     "decision_page.data.all.hint":
-      "Removes this workspace's decisions, suggestions and model calls at once.",
+      "Removes this vault's decisions, suggestions and model calls at once.",
     "decision_page.data.all.confirm": "Delete all decision history?",
     "decision_page.data.all.body":
-      "This workspace's decision history is removed from VIKI Agent's database.",
+      "This vault's decision history is removed from VIKI Agent's database.",
     "decision_page.data.all.removes": "This removes:",
     "decision_page.data.all.remove.decisions": "All {n} decisions and reports.",
     "decision_page.data.all.remove.suggestions": "Every suggestion, open ones included.",

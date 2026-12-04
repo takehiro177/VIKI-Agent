@@ -88,7 +88,7 @@ The first launch opens the setup guide on **Welcome to VIKI**. It lists the step
 2. **Sign in to Claude, or connect a model** (needed). **Sign in** opens Claude Code's own sign-in, and VIKI Agent checks it when a chat starts. Or save a model connection and select **Use for new chats**.
 3. **Create or open a vault** (needed for notes, Bots, Kanban and the persona). Choose **Create a vault**, **Open a folder** or **Set up later**. **Open a folder** registers an existing folder read-only: you can browse its notes and chat about them, and the app's own note saving stays off there. A folder that already has its own Claude Code instructions, hooks, settings or Git repository asks you to confirm them before chats run there. Without a vault, chats still run in a shared temporary folder. A vault you create or open starts being used after the next restart.
 
-The guide also lists optional features: Bots and Kanban, model connections, code folders, routines, voice and messaging. To open the guide again, use **Help → Setup guide**.
+The guide also lists optional features: Bots and Kanban, model connections, projects, routines, voice and messaging. To open the guide again, use **Help → Setup guide**.
 
 A new vault can start from either of these:
 
@@ -217,7 +217,7 @@ install.
 
 The GPU (CUDA) backend's files, and `--check` (`scripts/voice_setup.py` above), still need a
 checkout; CPU dictation installs from **Settings › Chat** instead. The compiled app's own folder
-is not a checkout, and VIKI Agent refuses it as a vault or code folder.
+is not a checkout, and VIKI Agent refuses it as a vault or project.
 
 ## Optional installers
 

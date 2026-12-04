@@ -63,7 +63,7 @@ test("optional navigation keeps the available destinations and current view expl
   expect(screen.queryByRole("button", { name: "Agents" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "New session" }));
   fireEvent.click(screen.getByRole("button", { name: "Projects" }));
-  fireEvent.click(screen.getByRole("button", { name: "Choose workspace" }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose vault" }));
   expect(onNewConversation).toHaveBeenCalledTimes(1);
   expect(onNavigate).toHaveBeenCalledExactlyOnceWith("projects", undefined);
   expect(onWorkspace).toHaveBeenCalledTimes(1);
@@ -127,7 +127,7 @@ test("navigation, session creation and workspace management forward their exact 
   const drawer = screen.getByRole("dialog", { name: "Sidebar drawer" });
   fireEvent.click(screen.getByRole("button", { name: "Capabilities" }));
   fireEvent.click(screen.getByRole("button", { name: "New session" }));
-  fireEvent.click(screen.getByRole("button", { name: "Choose workspace" }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose vault" }));
   expect(onNavigate).toHaveBeenCalledExactlyOnceWith("capabilities", drawer);
   expect(onNewConversation).toHaveBeenCalledExactlyOnceWith(drawer);
   expect(onWorkspace).toHaveBeenCalledExactlyOnceWith(drawer);

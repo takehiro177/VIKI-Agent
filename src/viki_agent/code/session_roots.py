@@ -1,9 +1,9 @@
 """The folder each session runs in: recorded once, checked again at every spawn.
 
-A row in `session_roots` ties a session to a trusted code folder, or to a worktree of one, by
+A row in `session_roots` ties a session to a trusted project, or to a worktree of one, by
 the exact path its spawn uses as its cwd. `prepare` records a chosen root (advisory: it only
 records), `resolve` is the spawn check that decides, and the catalog reads the same rows to find
-each session's transcripts. `folders` names the ticked code folders a spawn without a row adds,
+each session's transcripts. `folders` names the ticked projects a spawn without a row adds,
 each with its project's work-home folder when that is admitted (ADR-050). A task across folders
 (`code/task_roots.py`) records a worktree as the root and, as each additional entry, a worktree
 of another folder: each turn's folder text names those worktrees' paths, and a spawn or turn
@@ -209,7 +209,7 @@ class SessionRoots:
         return _root(row), created
 
     def _admitted(self, workspace_id: str) -> Workspace:
-        """A trusted, persistent code folder still at its registered root, else `RootError`."""
+        """A trusted, persistent project still at its registered root, else `RootError`."""
         try:
             workspace = self._workspaces.get(workspace_id, kind="code")
         except WorkspaceError:
@@ -337,7 +337,7 @@ class SessionRoots:
             separators=(",", ":"),
         )
         context = (
-            f"Selected code folders for this conversation:\n{paths}\n"
+            f"Selected projects for this conversation:\n{paths}\n"
             "Native permissions govern access to these folders."
         )
         if len(context.encode("utf-8")) > MAX_ROOT_CONTEXT_BYTES:
@@ -345,9 +345,9 @@ class SessionRoots:
         return context
 
     async def folders(self, session_id: str) -> tuple[Path, ...]:
-        """The folders this spawn adds (`--add-dir`): each ticked trusted code folder and, right
+        """The folders this spawn adds (`--add-dir`): each ticked trusted project and, right
         after it, its project's folder in the work home when that exists and is admitted. () for
-        a session with a root; a ticked id that is not a trusted code folder still at its root
+        a session with a root; a ticked id that is not a trusted project still at its root
         is skipped, with its work-home folder."""
         return await asyncio.to_thread(self._folders, session_id)
 

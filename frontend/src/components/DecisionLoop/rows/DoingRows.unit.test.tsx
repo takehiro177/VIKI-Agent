@@ -225,7 +225,7 @@ test("Look on my behalf shows allowed by default, patches decision.grant.look, a
   expect(patch).toHaveBeenCalledWith({ "decision.grant.look": "ask" });
   expect(
     screen.getByText(
-      "When a trusted code folder's uncommitted changes have not changed for a day or more, VIKI starts a chat there in plan mode to look them over; it waits for your approval before it changes anything. Ask first offers Take a look in VIKI's launcher instead.",
+      "When a trusted project's uncommitted changes have not changed for a day or more, VIKI starts a chat there in plan mode to look them over; it waits for your approval before it changes anything. Ask first offers Take a look in VIKI's launcher instead.",
     ),
   ).toBeTruthy();
 });
@@ -1161,7 +1161,7 @@ test("HowRow disables its feedback and report controls when not writable", () =>
 // --- Run my saved checks -----------------------------------------------------------------------
 
 const CHECKS_HINT =
-  "When a trusted code folder stays for ten minutes at a new commit that its saved checks have not run on, a pulled commit included, VIKI runs the saved checks you have run in that folder before, as Run in its Checks tab does, and reports whether they passed. Ask first offers Run checks in VIKI's launcher instead. Each check is your own command: it runs with your account's rights and can change files and use the network.";
+  "When a trusted project stays for ten minutes at a new commit that its saved checks have not run on, a pulled commit included, VIKI runs the saved checks you have run in that folder before, as Run in its Checks tab does, and reports whether they passed. Ask first offers Run checks in VIKI's launcher instead. Each check is your own command: it runs with your account's rights and can change files and use the network.";
 
 function pageWithChecks(checks: PageView["missions"]["checks"]): PageView {
   const page = basePage();

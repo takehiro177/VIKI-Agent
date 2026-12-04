@@ -811,10 +811,10 @@ describe("a failed select leaves the vault registered and says how to select it"
     await flush();
 
     screen.getByText(
-      "The vault is registered. To use it on the next launch, select it from the Workspaces page.",
+      "The vault is registered. To use it on the next launch, select it from Settings › Vault.",
     ); // throws if absent
     screen.getByText("The operation could not be completed."); // the select's own error, throws if absent
-    fireEvent.click(screen.getByText("Go to the Workspaces page"));
+    fireEvent.click(screen.getByText("Go to the Vault page"));
     expect(onGoToWorkspaces).toHaveBeenCalledTimes(1);
   });
 
@@ -1045,7 +1045,7 @@ describe("onCreated fires exactly once per successful create", () => {
 
     expect(onCreated).toHaveBeenCalledTimes(1);
     screen.getByText(
-      "The vault is registered. To use it on the next launch, select it from the Workspaces page.",
+      "The vault is registered. To use it on the next launch, select it from Settings › Vault.",
     ); // throws if absent
   });
 });

@@ -172,7 +172,7 @@ export function ProfileSessionReview({
       </button>
       {!preview.launchable ? <p role="alert">{blockedReason(preview.blockers)}</p> : null}
       <p>
-        Workspace policy: {preview.policy}. Model:{" "}
+        Vault policy: {preview.policy}. Model:{" "}
         {preview.prefs.model === null
           ? CLAUDE_DEFAULT
           : modelLabel(preview.prefs.model, null, connections.labels)}

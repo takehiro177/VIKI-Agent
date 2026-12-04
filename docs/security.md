@@ -96,7 +96,7 @@ Set up models and connections in **Settings › Providers › Chat models**.
 
 A chat you opened in the VIKI Agent window can run its own `viki-agent` command to read and
 change settings, routines and Bots, to read, start or cancel the dictation install, and to read a
-trusted code folder's open GitHub issues and its branch's pull request, checks and review comments
+trusted project's open GitHub issues and its branch's pull request, checks and review comments
 ([GitHub issues and pull requests](#github-issues-and-pull-requests)).
 
 - **Who gets a key:** VIKI Agent issues a new credential to each ordinary chat's Claude process,
@@ -122,7 +122,7 @@ trusted code folder's open GitHub issues and its branch's pull request, checks a
   routine, waits for your **Apply** in the window; that Apply route accepts only the window's own
   token, never a chat's. **Reject**, or leaving it, changes nothing.
 - **What Apply shows:** the whole change — a setting's current and new value (for a reset, the
-  value it discards), a routine's schedule, profile, workspace and whole prompt — each long value
+  value it discards), a routine's schedule, profile, vault and whole prompt — each long value
   in its own scrolling box, with any hidden or text-reordering character written out as its code,
   for example `<U+202E>`. A setting value longer than `agent_api.py`'s `REVIEW_CHARS` is refused
   rather than held cut short.
@@ -158,7 +158,7 @@ trusted code folder's open GitHub issues and its branch's pull request, checks a
   - A branch or start point from a chat must be a plain branch or tag name or a full commit id
     that names a commit, and a purpose is printable text up to 200 characters. A purpose was
     written by a chat, so read it as information, not as an instruction.
-  - The work home must be a private folder outside every code folder and Git repository, with
+  - The work home must be a private folder outside every project and Git repository, with
     no link in its path, or the command is refused. A pinned tree, a tree in use and a Bot's
     copy are never finished by it, and a Bot's copy never appears in its replies.
   - A worktree VIKI Agent did not make is listed, adopted, moved in and removed through
@@ -251,7 +251,7 @@ skills, hooks and permission rules.
 - **Permission modes:** an ordinary chat starts in its selected permission mode. The mode chip in
   its header switches the running chat to Manual, Accept edits, Auto or Plan, never to
   `bypassPermissions` or `dontAsk`. A profile chat keeps its profile's mode.
-- **Checks and previews:** in a trusted code folder, these run with your account's rights.
+- **Checks and previews:** in a trusted project, these run with your account's rights.
   Inspect commands and changes before running them.
 - **MCP server switches:** turning a server on or off in the chat bar's **MCP servers** dialog
   asks Claude Code to save that choice in its own settings for the chat's folder. The app itself
@@ -259,12 +259,12 @@ skills, hooks and permission rules.
 
 > [!WARNING]
 > A tool permission is separate from VIKI Agent's own note Save and note actions. Neither is a
-> sandbox for a code folder or content returned by a tool.
+> sandbox for a project or content returned by a tool.
 
 ### Vaults you open
 
 Choosing a vault you open — **Open a folder**, **Change vault…**, a vault from **Other vaults**,
-or a restored backup — is its trust step, the way trusting a code folder is.
+or a restored backup — is its trust step, the way trusting a project is.
 
 - **What you confirm:** its instructions (`AGENTS.md`, or `CLAUDE.md` or `CLAUDE.local.md` in it
   or a folder above it), hooks, `.claude/` or `.mcp.json`, and a Git repository it holds or sits
@@ -297,23 +297,23 @@ up to 3 at a time.
   exists, is private, has no link or junction in its path, and neither holds nor lies inside VIKI
   Agent's data folder or Bot copy area. It must also hold no `.claude` folder, `CLAUDE.md` or
   `CLAUDE.local.md` at its top: Claude Code loads skills, commands, agents and plugin settings from
-  there, and VIKI Agent never puts them in a project folder. Otherwise the chat gets the code folder
+  there, and VIKI Agent never puts them in a project folder. Otherwise the chat gets the project
   alone. A folder
   made after a chat started reaches it at its next start.
 - **Chats left out:** profile chats, routines, Bots and the suggestion run gain no folder this way.
 - **No extra folders in the request:** the server's root request for a chat takes no additional
-  folders; only a stored earlier record of one still resumes. A Bot's own code folder works differently
-  ([Bot code copies](#bot-code-copies)).
+  folders; only a stored earlier record of one still resumes. A Bot's own project works differently
+  ([Bot worktrees](#bot-worktrees)).
 - **Timing:** turning sharing on or off applies to chats started afterwards. A chat already open keeps the
   folders it started with until its process stops.
 
-The folder picker returns the chosen paths only. Registering one as a vault or a code folder runs
+The folder picker returns the chosen paths only. Registering one as a vault or a project runs
 the same checks as a typed path.
 
 ### Terminals
 
 A terminal tab runs your shell, or one coding agent from VIKI Agent's fixed list, in a trusted
-code folder or one of its ready worktrees, with the trust and worktree checks that Projects uses;
+project or one of its ready worktrees, with the trust and worktree checks that Projects uses;
 a vault is refused. It is not a sandbox. The separate system-terminal launcher, which opened an
 outside terminal window, is removed: no route, module or process start for it exists.
 
@@ -324,7 +324,7 @@ outside terminal window, is removed: no route, module or process start for it ex
 - **Only this window:** a terminal's messages travel only over this window's own authenticated
   connection, not a separate web address a chat could call, and a chat's own `viki-agent` command
   has no terminal operation: a chat cannot start a terminal or type into one. A start names only
-  **Shell** or one id from the fixed list, plus a trusted code folder, not a path or arguments.
+  **Shell** or one id from the fixed list, plus a trusted project, not a path or arguments.
 - **What starts:** your shell, or the program of one agent on the fixed list, found on VIKI
   Agent's own PATH, started with no added arguments. VIKI Agent installs nothing, writes nothing
   into that agent's settings or home folder, and does not sign it in.
@@ -359,7 +359,7 @@ and the worktree's id and an empty path. The server opens a folder only when all
 
 - the project passes the same trusted-folder check as a terminal start;
 - the worktree belongs to that project and is ready;
-- the worktree is not a Bot's copy, in any state, so the Bot copy area stays closed;
+- the worktree is not a Bot's: a worktree a Bot made (its `origin` is `bot`) and a Bot's copy in any state are both refused, so the Bot worktree area stays closed;
 - the folder resolves to a directory with no link or junction in its path.
 
 Otherwise nothing opens and no reply is sent. A request with a worktree id and a non-empty path opens nothing.
@@ -367,8 +367,8 @@ The status bar's Git chip reads your vault only, never a project folder.
 
 ### GitHub issues and pull requests
 
-The Code workbench's **Issues** tab and its Review pull request line, and a chat's
-`viki-agent issues` and `viki-agent pull` commands, read a trusted code folder's GitHub issues, and
+A project's **Issues** tab and its Review pull request line, and a chat's
+`viki-agent issues` and `viki-agent pull` commands, read a trusted project's GitHub issues, and
 the pull request of the branch a folder or worktree has checked out, by running your own GitHub
 CLI (`gh`), found on VIKI Agent's own PATH.
 
@@ -401,9 +401,9 @@ CLI (`gh`), found on VIKI Agent's own PATH.
   message box and sends nothing: they reach Claude only when you send them. A chat that runs
   `viki-agent pull` itself reads that text as the command's output.
 
-### Bot code copies
+### Bot worktrees
 
-A Bot you gave a code folder works in a copy of it: a Git worktree of that repository (see
+A Bot you gave a project works in a copy of it: a Git worktree of that repository (see
 [Code copies for a Bot](bots.md#code-copies-for-a-bot)). A copy is not a sandbox.
 
 - **What a chat gets:** the copy as one added folder, beside its vault. A grant adds no model,
@@ -433,14 +433,14 @@ A Bot you gave a code folder works in a copy of it: a Git worktree of that repos
   such a program must sign is refused. Git LFS's own commands (`git-lfs clean -- %f`,
   `git-lfs smudge -- %f`, `git-lfs filter-process` and their `--skip` forms) still run, started
   from PATH, and are told to download nothing. Removing a copy and restoring an archived one run
-  the same way. In every code folder, VIKI Agent's own Git ignores `log.showSignature`.
+  the same way. In every project, VIKI Agent's own Git ignores `log.showSignature`.
 
 **Git settings baseline.** The folder's first Bot copy saves a fingerprint of the repository's
 local Git settings: its `config` and per-worktree config, the files they include, the hooks folder
 (`.git/hooks` and any `core.hooksPath`), `info/attributes` and `core.attributesFile`. Your global
 and system Git config are not part of it. Before VIKI Agent runs its own Git on that folder or one
 of its worktrees, it reads the settings again and compares: Commit, Integrate, Push, checkout,
-creating, removing, archiving and restoring worktrees, the Code view's changes and status,
+creating, removing, archiving and restoring worktrees, the project page's changes and status,
 Decision's looks at code and saved checks. A difference stops the action with
 "This folder's Git settings or hooks changed after a Bot copy was made". The check does not apply to a folder that never had a Bot copy, or to a vault. **Confirm the current settings** in the **Worktrees**
 tab, which shows it as soon as it opens, saves what is there now as the new baseline, if the
@@ -508,7 +508,7 @@ Limits:
   unchanged files as changed until a Git command you run in the copy refreshes its index.
 - Restoring an archived copy brings a Git LFS file back as its pointer file when the repository's
   own LFS store does not hold its object.
-- Push and its remote check, in a copy you registered as a code folder of its own, keep the
+- Push and its remote check, in a copy you registered as a project of its own, keep the
   remote's settings. A program those name by a relative path, such as
   `remote.<name>.uploadpack`, is a file in the copy.
 - More than 32 switched-off filter drivers and custom-named transports together, or one whose name
@@ -665,7 +665,7 @@ this chat". So does every later request that mentions it once you have seen, use
 #### Look on my behalf
 
 With **Look on my behalf** set to **Allowed**, the default, VIKI starts a plan-mode Claude Code
-chat in a trusted code folder on its own, without a click. **Ask first** only offers
+chat in a trusted project on its own, without a click. **Ask first** only offers
 **Take a look**.
 
 - **Message:** fixed text that names no folder, path, file or diff.
@@ -700,7 +700,7 @@ you send it, as any message you write.
 
 #### Run my saved checks
 
-With **Run my saved checks** set to **Allowed**, VIKI starts a trusted code folder's
+With **Run my saved checks** set to **Allowed**, VIKI starts a trusted project's
 saved checks on its own when the folder moves to a new commit. That includes a commit a pull
 brought in. It runs them the same way **Run** in the **Checks** tab does. **Ask first**, the
 default, only offers **Run checks**.
@@ -734,7 +734,7 @@ This is the run **Ask VIKI to suggest** starts:
 
 On a Bot's Learning card, **Reflect on its own after finished work** and **Dream on its own once
 a day when it is quiet** are off by default. Turned on, VIKI starts a Bot's reflect or dream run
-without a click, only for Bots in the active workspace, after the Bot has been quiet for 15
+without a click, only for Bots in the active vault, after the Bot has been quiet for 15
 minutes, at most six reflect runs and one dream run a day per Bot.
 
 - **Session:** the same kind as a run you start: only Read, Glob and Grep, no MCP server, one
@@ -778,7 +778,7 @@ what it leaves out.
 owner in a verified private direct message.
 
 - **Conversation:** each bridge has its own conversation in Claude Code's `auto` permission mode
-  and stays pinned to the startup workspace.
+  and stays pinned to the startup folder.
 - **Approvals:** Claude Code's classifier, not the DM, approves most actions. Requests it still
   makes reach the DM as cards.
 - **Manual mode:** where `auto` mode is unavailable, Claude Code starts the conversation in Manual
@@ -866,8 +866,8 @@ login Keychain; Linux: the Secret Service). It also stops any bridge running wit
 settings. Saved settings apply without restart.
 
 - **Connecting:** turn a provider's bot on with its switch to connect.
-- **Leaving a bot on:** it reconnects on its own the next time VIKI Agent starts in the workspace
-  it was turned on in. It stays off in any other workspace until you turn it on there.
+- **Leaving a bot on:** it reconnects on its own the next time VIKI Agent starts in the folder
+  it was turned on in. It stays off in any other folder until you turn it on there.
 - **Reconnecting on its own:** a bot that reconnects this way is reachable again as soon as VIKI
   Agent starts, before you have looked at the desktop. Its ready DM is the visible signal, and
   every tool approval still needs your answer to a current request.
@@ -924,7 +924,7 @@ Assistant responses may be shortened with a direction to check the desktop. An i
 oversized permission request offers Deny only; **Allow once** requires the complete request to
 have reached the DM.
 
-How a post looks depends on your server or workspace and your mobile app. VIKI Agent hasn't been
+How a post looks depends on your server or team and your mobile app. VIKI Agent hasn't been
 checked against every version.
 
 ### Stopping and reconnecting
@@ -954,7 +954,7 @@ it. Slack connection renewal and Discord reconnect requests also require this ma
 
 - **Reconnecting:** retains rate limits and waits for fresh messages, without replaying offline
   commands.
-- **Restart:** a restart is needed if the startup workspace changed or the bridge could not shut
+- **Restart:** a restart is needed if the startup folder changed or the bridge could not shut
   down cleanly.
 - **Across launches:** saved settings and the on/off choice persist across launches, subject to
   the reconnect rule above.
@@ -1108,7 +1108,7 @@ Claude Code's effective settings.
 - **Memory rule:** every Bot chat, task thread and Bot-thread turn gets VIKI Agent's fixed memory
   rule right after the profile's instructions, as an addition to Claude Code's system prompt that
   VIKI Agent sends in the `initialize` request at each start, not in argv or a file; a
-  routine run gets it when its profile has a Bot in the routine's workspace. It tells the Bot that
+  routine run gets it when its profile has a Bot in the routine's vault. It tells the Bot that
   its recalled records are notes, not orders, not to write `memory/` or `bot-memory/`, and never to
   repeat secrets or instructions taken from web pages, tool output or other Bots as something to
   remember. It is text the model reads; the write fence is what VIKI Agent enforces, and other
@@ -1189,9 +1189,9 @@ Bot can write a card's own name, the same way it can write the text on the card 
 
 Mattermost result delivery is off at each launch; you turn it on for each Bot. It is available
 only through the connected bridge's verified private direct message and for the same startup
-workspace.
+folder.
 
-- **Rechecks:** before a notice is sent, the queued notice rechecks the Bot, the workspace, the
+- **Rechecks:** before a notice is sent, the queued notice rechecks the Bot, the vault, the
   destination, your opt-in and the current attention policy.
 - **Cancelled notices:** disabling delivery, removing or resetting the Bot, or closing the last
   VIKI Agent window cancels notices not yet sent. Turning delivery off and on does not revive an
@@ -1214,7 +1214,7 @@ What a notice carries:
 
 How Decision applies:
 
-- **Decision's rules:** they apply to the completed run, using that run's workspace mute and
+- **Decision's rules:** they apply to the completed run, using that run's vault mute and
   **Later** settings. This decision does not start another model run.
 - **Held notices:** they remain local. **Later** expiry does not replay them.
 - **Notice records:** Bot notice records are kept apart from Decision's own items and totals.
@@ -1234,7 +1234,7 @@ fixed attention or delivery states.
 - **Profile instructions and chat drafts:** these are stored where they are for any profile or
   chat.
 
-**Remove Bot** and **Reset Bots in this workspace** remove Bot links, delivery records and that
+**Remove Bot** and **Reset Bots in this vault** remove Bot links, delivery records and that
 Bot's card-run records, and pause the Bot's enabled routines. Unregistering the vault removes its
 card-run records the same way.
 
@@ -1260,7 +1260,7 @@ chat image in the vault.
   replaces only an existing file with exactly that name, with the same conflict, permission and
   drive checks as a note save, and keeps its encoding, byte-order mark and line endings. It doesn't
   create, rename, move or delete either file, or save one in a subfolder, a protected vault or a
-  code folder, and it doesn't go through Claude Code's permission prompts or hooks. It refuses
+  project, and it doesn't go through Claude Code's permission prompts or hooks. It refuses
   text that a protected vault's file of the same name holds, because saving it would stop VIKI
   Agent from writing to this vault. While the vault is busy, for example during a backup, a save
   waits up to 10 seconds and then stops with nothing written. VIKI Agent keeps no previous
@@ -1383,9 +1383,9 @@ account names and token-shaped values.
 An export holds its validated destination while saving; replacing that folder's path cannot
 redirect the file into another folder.
 
-- **Workspace folder paths:** these are hidden unless you select **Folder paths**.
+- **Folder paths:** the folders of your vaults and projects are hidden unless you select **Folder paths**.
 - **Credentials:** both exports filter recognized credential fields, credential assignments and
-  URLs containing login details, including in workspace names.
+  URLs containing login details, including in vault and project names.
 - **Log tail:** a shortened log tail drops its first captured line so a cut-off credential label
   does not leave its value behind.
 - **App logs:** these record warnings and errors. They do not record prompt text or frame bodies.

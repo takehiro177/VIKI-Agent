@@ -119,7 +119,7 @@ test("the assets paragraph says retention runs for every workspace, not only the
   await flush();
   const paragraph = screen.getByText(/expire after 24 hours/);
   expect(paragraph.textContent).toContain(
-    "This runs hourly for every workspace with images, not only the active one.",
+    "This runs hourly for every vault or project with images, not only the active one.",
   );
   expect(paragraph.textContent).not.toContain("only for the active workspace");
 });

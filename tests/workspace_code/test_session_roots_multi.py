@@ -268,7 +268,7 @@ async def test_context_renders_exact_paths_as_json_and_measures_utf8_bytes(
     context = await roots.context(SESSION)
     assert context is not None
     heading, document, permissions = context.splitlines()
-    assert heading == "Selected code folders for this conversation:"
+    assert heading == "Selected projects for this conversation:"
     assert json.loads(document) == {
         "primary_cwd": paths[primary],
         "additional_folders": [paths[extra]],

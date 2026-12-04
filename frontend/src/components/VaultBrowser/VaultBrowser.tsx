@@ -165,11 +165,11 @@ const FRONTMATTER_ERRORS = new Set([
   "unterminated",
 ]);
 const ERRORS: Record<string, string> = {
-  invalid_workspace: "This workspace cannot be read.",
+  invalid_workspace: "This vault cannot be read.",
   invalid_query: "Check the search text.",
   cancelled: "The read was cancelled.",
-  forbidden: "This workspace is not available to this window.",
-  not_found: "The requested note or workspace was not found.",
+  forbidden: "This vault is not available to this window.",
+  not_found: "The requested note or vault was not found.",
   unavailable: "The vault is unavailable.",
   invalid_response: "The vault returned an invalid response.",
   response_too_large: "The vault response is too large to display.",
@@ -189,7 +189,7 @@ const CODE_COPY: Record<string, string> = {
   // The caller also locks the ref (see `save()`).
   publication_busy:
     "Another save to this note has not finished. Check recovery status; the app tries again at its next start.",
-  workspace_changed: "This workspace has changed. Reopen it and try again.",
+  workspace_changed: "This vault has changed. Reopen it and try again.",
   invalid_ref: "This note reference is invalid.",
   excluded_path: "This file cannot be edited in the app.",
   unsupported_filesystem: "This vault's drive does not support saving notes here.",

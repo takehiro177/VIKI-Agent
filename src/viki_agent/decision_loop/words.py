@@ -84,14 +84,14 @@ TYPE_WORDS: Mapping[str, str] = {
     "chat_waiting": "chat waiting for your answer",
     "send_uncertain": "message that may not have reached Claude Code",
     "mcp_context": "MCP server filling a chat's context",
-    "code_look": "code folder with changes left uncommitted",
+    "code_look": "project with changes left uncommitted",
     "long_task_look": "second look at a finished long task",
     "correction_look": "second look at corrected work",
     "stalled_project": "project with no recent change",
     "overdue_tasks": "overdue tasks to check",
     "context_handoff": "handoff for a chat that is nearly full",
     "source_note": "literature notes for fetched web pages",
-    "commit_checks": "saved checks on a code folder's new commit",
+    "commit_checks": "saved checks on a project's new commit",
     "inbox_triage": "suggested destinations for inbox captures",
 }
 

@@ -27,8 +27,8 @@ What each status means:
 While a card is connecting or connected, it updates on its own. **Refresh status** reads state
 without connecting.
 
-A bot you leave on reconnects on its own the next time VIKI Agent starts in the workspace you turned
-it on in. In any other workspace it stays off until you turn it on there.
+A bot you leave on reconnects on its own the next time VIKI Agent starts in the folder you turned
+it on in. In any other folder it stays off until you turn it on there.
 
 The status shows no token, server URL or account ID. The card can show the saved Server URL and user
 ID, but never the bot token again, only a placeholder. Slack and Discord setup is in
@@ -115,7 +115,7 @@ Enter the server, owner and bot details on the Mattermost card, then turn the bo
 - **Token storage:** the bot token is sealed in the local app database and is never shown again,
   only a placeholder.
 
-### Desktop host and workspace
+### Desktop host and folder
 
 Keep the desktop host awake and VIKI Agent running:
 
@@ -123,8 +123,8 @@ Keep the desktop host awake and VIKI Agent running:
 - **macOS:** in a browser window, keep that browser running; in VIKI Agent's own window,
   keep a window open.
 
-The bridge works in the workspace and folder selected when VIKI Agent started. A code-folder startup
-workspace must be persistent and ordinary. Changing the desktop's selected workspace does not move
+The bridge works in the vault or project selected when VIKI Agent started. A project used as the startup
+folder must be persistent and ordinary. Changing the desktop's selected vault or project does not move
 the bridge conversation.
 
 If the startup folder moves, or its registration or policy changes, the bridge refuses to start a
@@ -235,7 +235,7 @@ is a separate opt-in for each Bot:
 
 1. Complete the setup above and wait for **Messaging** to show **Connected**.
 2. Select the Bot on the Bots page (**Manage Bots** under **Add or manage Bots** in the left
-   sidebar). It must use the Messaging bridge's startup workspace.
+   sidebar). It must use the Messaging bridge's startup folder.
 3. Choose **Enable Mattermost delivery for this launch** before starting a routine.
 
 Delivery starts off at each launch. A run started while delivery was off is not sent when you enable
@@ -421,7 +421,7 @@ To connect again:
 
 - **Same launch:** turn the bot on again after a stop, or after turning it off, to create a fresh
   bridge in the same launch. Opening a window or refreshing status does not connect it.
-- **Restart requested:** if Messaging asks you to restart VIKI Agent, because the startup workspace
+- **Restart requested:** if Messaging asks you to restart VIKI Agent, because the startup folder
   changed or the bridge could not shut down cleanly, fix the problem and restart.
 - **No automatic recovery:** there is no automatic reconnect within a launch or turn retry, and
   offline messages are not backfilled.

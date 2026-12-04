@@ -1,6 +1,6 @@
 # Settings
 
-Change how VIKI looks, sounds and behaves, and review what each workspace can do.
+Change how VIKI looks, sounds and behaves, and review what each vault and project can do.
 
 ## Opening Settings
 
@@ -55,9 +55,9 @@ route. You can save up to eight models or direct connections in VIKI.
 ## MCP servers
 
 In a chat's **MCP servers** dialog, **Where to put .mcp.json** names the folder where new chats start, with
-**Copy folder path**. Claude Code reads the `.mcp.json` at that folder's top level. A chat in a code
-folder starts there, or in its worktree, and reads the `.mcp.json` there. Code folders ticked for
-new chats and a Bot's code copy add their files, skills, commands, agents and plugin choices, but
+**Copy folder path**. Claude Code reads the `.mcp.json` at that folder's top level. A chat in a project
+starts there, or in its worktree, and reads the `.mcp.json` there. Projects shared with vault chats
+and a Bot's worktree add their files, skills, commands, agents and plugin choices, but
 Claude Code does not read their `.mcp.json`. In chat-only mode, chats start in VIKI Agent's own
 folder: choose **All my folders** in the setup commands, or set a vault in
 **Vault**. A running chat keeps the servers it started with, so start a new chat after you change
@@ -208,18 +208,18 @@ avatars. **Your avatar** appears beside your messages. **Assistant avatar** appe
 beside replies and on its row in the right panel's subagent library. Bots and profiles
 use their own pictures.
 
-## Workspace details
+## Vault and project details
 
 The vault card's **Details** shows the vault named on the card, including while another vault
 is selected for the next launch.
 
-**Details** on your vault shows what VIKI Agent found in the folder, with a preview of its `CLAUDE.md` and `AGENTS.md` unless **Hide instruction previews** is on under **Privacy and Storage**. **Git identity** and **Git root commits found** show whether VIKI Agent could read the folder's Git history. With the instruction files' contents, that is how it recognises a copy of a protected vault, and **Inherits from** names the protected vault a copy came from. **Overlapping workspaces** lists other registered folders that sit inside or around the folder, and **Paths note saves never write** lists `CLAUDE.md`, `.claude/` and `.git/`.
+**Details** on your vault shows what VIKI Agent found in the folder, with a preview of its `CLAUDE.md` and `AGENTS.md` unless **Hide instruction previews** is on under **Privacy and Storage**. **Git identity** and **Git root commits found** show whether VIKI Agent could read the folder's Git history. With the instruction files' contents, that is how it recognises a copy of a protected vault, and **Inherits from** names the protected vault a copy came from. **Overlapping folders** lists other registered folders that sit inside or around the folder, and **Paths note saves never write** lists `CLAUDE.md`, `.claude/` and `.git/`.
 
-For code folders, **Files the Code editor won't save** lists protected paths such as
+For projects, **Files the Code editor won't save** lists protected paths such as
 `.git/`, `.claude/`, `.codex/`, `.viki/`, `.env` and credential or key files. Trust
-controls which code folders chats can use, and which folder you can give a Bot in
+controls which projects chats can use, and which folder you can give a Bot in
 **Bot settings** on the Bots page. Claude Code still applies its own permissions to actions in a trusted
-folder, Bot code copies included.
+folder, Bot worktrees included.
 
 ## Diagnostics and About
 

@@ -190,7 +190,7 @@ export function keysOnPage(
  * (the interface is English; these name no catalog row). */
 export const SECTION_STARTS: Readonly<Record<string, string>> = {
   "identity.display_name": "Names and avatars",
-  "workbench.code_font_size": "Code view",
+  "workbench.code_font_size": "Projects",
   "chat.default_mode": "New chats",
   "chat.max_live_sessions": "Running sessions",
   "chat.claude_accounts": "Claude accounts",

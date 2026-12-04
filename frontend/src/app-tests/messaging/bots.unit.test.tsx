@@ -4211,7 +4211,7 @@ test("Agents Profiles with Bots available keeps regular profile controls and no 
   expect(screen.queryByText("Bot color")).toBeNull();
   expect(screen.queryByRole("button", { name: /Choose icon/ })).toBeNull();
   expect(screen.queryByText(/Connected models/)).toBeNull();
-  expect(screen.queryByText(/Code folder/)).toBeNull();
+  expect(screen.queryByText(/^Project$/)).toBeNull();
 });
 
 test("a Bot-thread reply draws its own Bot icon, not just the Bot's chat bar", async () => {

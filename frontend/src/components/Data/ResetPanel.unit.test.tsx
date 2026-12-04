@@ -135,7 +135,7 @@ test("each category shows its own scope sentence, and edge_profile is aria-disab
   expect(screen.getByText("Resets the app's settings to defaults.")).toBeTruthy();
   expect(
     screen.getByText(
-      "Deletes this workspace's drafts (the vault is not changed). Images attached only to these drafts are deleted within a day.",
+      "Deletes this vault's drafts (the vault is not changed). Images attached only to these drafts are deleted within a day.",
     ),
   ).toBeTruthy();
   expect(
@@ -145,7 +145,7 @@ test("each category shows its own scope sentence, and edge_profile is aria-disab
   ).toBeTruthy();
   expect(
     screen.getByText(
-      "Deletes this workspace's copy of the send history, apart from any turn still on its way. Sent images lose their original names at once, and VIKI's own local copies go within a day; Claude Code keeps its own conversation record and temporary copies. Export the conversations you want to keep first.",
+      "Deletes this vault's copy of the send history, apart from any turn still on its way. Sent images lose their original names at once, and VIKI's own local copies go within a day; Claude Code keeps its own conversation record and temporary copies. Export the conversations you want to keep first.",
     ),
   ).toBeTruthy();
   const edgeRow = screen.getByText("Browser profile").closest("label") as HTMLElement;
@@ -318,7 +318,7 @@ test("the approvals category shows its scope sentence, resets, and reports what 
   await mount(api);
   expect(
     screen.getByText(
-      "Deletes this workspace's recorded permission answers, apart from the ones this launch recorded — reopen VIKI Agent and run this again to clear those too.",
+      "Deletes this vault's recorded permission answers, apart from the ones this launch recorded — reopen VIKI Agent and run this again to clear those too.",
     ),
   ).toBeTruthy();
   await act(async () => {

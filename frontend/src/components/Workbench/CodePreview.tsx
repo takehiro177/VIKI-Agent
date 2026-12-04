@@ -55,7 +55,7 @@ const ERRORS: Record<string, string> = {
   private_path: "This file is private and is not shown.",
   not_found: "This file no longer exists.",
   root_unavailable: "The folder is not where it was registered.",
-  trust_required: "Trust this folder in Settings → Workspaces to see its Git changes.",
+  trust_required: "Trust this project in Projects to see its Git changes.",
 };
 
 function focusHeading(element: HTMLHeadingElement | null) {

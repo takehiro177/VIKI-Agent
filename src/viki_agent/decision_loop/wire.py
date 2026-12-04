@@ -2256,7 +2256,7 @@ def _example_items() -> tuple[ItemRecord, ...]:
             "inform",
             "list",
             "garden-api's saved checks are running on its new commit.",
-            "The Code workbench's Checks tab shows their output.",
+            "The project page's Checks tab shows their output.",
             "2026-10-21T08:10:00.000Z",
             (),
             (

@@ -34,7 +34,7 @@ _MESSAGES = {
     "unknown_workspace": "Vault not found.",
     "intake_timeout": "The request timed out.",
     "not_active_vault": "This is not the active vault.",
-    "not_a_vault": "This workspace has no captures.",
+    "not_a_vault": "This vault has no captures.",
     "no_captures": "There is nothing in the inbox to suggest for.",
     "suggestion_running": "A suggestion run is already in progress.",
     "too_large": "The request is too large.",

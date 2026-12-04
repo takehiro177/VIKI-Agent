@@ -216,10 +216,10 @@ describe("RoutineEditor", () => {
     });
     expect(screen.getByText("Bot owner: Planner Bot")).toBeTruthy();
     expect((screen.getByLabelText("Profile") as HTMLSelectElement).disabled).toBe(true);
-    expect((screen.getByLabelText("Workspace") as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Vault") as HTMLSelectElement).disabled).toBe(true);
     expect(screen.queryByRole("alert")).toBeNull();
     type("Profile", "p2");
-    type("Workspace", "w2");
+    type("Vault", "w2");
     type("Name", "Daily brief");
     type("Prompt", "Review tasks");
     await timers.flush();
@@ -985,7 +985,7 @@ describe("delayed workspace delivery causality proof", () => {
     });
     type("Name", "Daily brief");
     type("Prompt", "Do it");
-    type("Workspace", "w1");
+    type("Vault", "w1");
     view.rerender(
       <RoutineEditor
         api={api}
@@ -1034,7 +1034,7 @@ describe("delayed workspace delivery causality proof", () => {
     );
     await timers.flush();
     expect(documentAt(api.preview, api.preview.mock.calls.length - 1, 0).workspace_id).toBe("w1");
-    expect(screen.getByLabelText("Workspace")).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText("Vault")).toHaveProperty("disabled", true);
   });
 
   test("late discovery initializes a pristine form without marking it unsaved", async () => {
@@ -1057,7 +1057,7 @@ describe("delayed workspace delivery causality proof", () => {
         onCancel={onCancel}
       />,
     );
-    expect(screen.getByLabelText("Workspace")).toHaveProperty("value", "w2");
+    expect(screen.getByLabelText("Vault")).toHaveProperty("value", "w2");
     expect(hasUnsavedWork()).toBe(false);
   });
 });

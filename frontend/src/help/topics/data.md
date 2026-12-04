@@ -14,7 +14,7 @@ See where VIKI keeps your data, export or back up your vault, and reset the app 
 - Natural voices: Off until you install them. Installing downloads pinned files from GitHub and Hugging Face; speech then runs on this computer.
 - Messaging: Off until you set it up. Slack, Discord or Mattermost then carries your bridge messages, VIKI's final replies, its permission and question requests, and questions from your other chats once you send !viki questions on.
 - Decision: Off until you turn on Proactive VIKI and save a TypeSafe key. Then TypeSafe's Decision model, at api.typesafe.ai, gets titles, facts with digits removed and excerpts up to your send level, and any question wording you propose, while it is tried and in every request once you approve it, under your key. Anything under a folder or tag on your Never send list stays out.
-- Code folders: Push sends a reviewed commit to the folder's own Git remote when you select it. Checks and previews run the commands you type.
+- Projects: Push sends a reviewed commit to the folder's own Git remote when you select it. Checks and previews run the commands you type.
 - Links: Links and pull request pages you open go to your web browser.
 - Stored locally: VIKI Agent's own data and logs, and Claude Code's transcripts, stay on this computer; Claude Code's own settings decide how long it keeps them. Vaults stay in the folders you chose.
 

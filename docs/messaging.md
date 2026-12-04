@@ -1,7 +1,7 @@
 # Slack and Discord messaging
 
 The optional Slack and Discord bridges let one configured owner send text and answer current
-requests in a private direct message. Each uses a separate conversation, pinned to the workspace
+requests in a private direct message. Each uses a separate conversation, pinned to the folder
 selected when VIKI Agent launched. Desktop chats and the other providers remain separate.
 
 - **`auto` mode:** each conversation uses Claude Code's `auto` permission mode. Claude Code's
@@ -16,8 +16,8 @@ Set up and turn on each bridge from **Messaging**. Saved settings apply without 
 3. Select **Save changes**.
 4. Turn the bot on with the switch beside its status.
 
-A bot you leave on reconnects on its own the next time VIKI Agent starts in the workspace you
-turned it on in. In any other workspace it stays off until you turn it on there. Mattermost setup
+A bot you leave on reconnects on its own the next time VIKI Agent starts in the folder you
+turned it on in. In any other folder it stays off until you turn it on there. Mattermost setup
 is in [Mattermost mobile access](mattermost.md).
 
 Cards start closed. An open card also shows whether anything is saved: **Needs setup**,
@@ -31,7 +31,7 @@ or cooldown stay visible while a card is closed.
 | **Connecting** | Wait for authentication and the bot's ready message. |
 | **Connected** | Send fresh text in the configured owner's DM. |
 | **Stopped** | Follow the card's reason: fix what it names, then turn the bot on again after cleanup and any displayed cooldown. |
-| The card says "Restart VIKI Agent to use this bot again with the current workspace." | Restart VIKI Agent. This happens when the startup workspace changed or the bridge could not shut down cleanly. Until then its switch stays visible but does nothing. |
+| The card says "Restart VIKI Agent to use this bot again with the current vault." | Restart VIKI Agent. This happens when the startup vault changed or the bridge could not shut down cleanly. Until then its switch stays visible but does nothing. |
 
 - **Refresh status:** reads state without connecting.
 - **Turning a bot off:** stops that bridge, invalidates its current requests and closes its
@@ -65,9 +65,9 @@ Keep the desktop host awake and VIKI Agent running:
 - **macOS:** in a browser window, keep that browser running; in VIKI Agent's own window,
   keep a window open.
 
-A code startup workspace must be persistent and ordinary. Selecting another workspace in the app
-does not move a bridge: it keeps working in the workspace VIKI Agent started with. VIKI Agent checks
-that workspace again before the bridge starts a conversation.
+A project used as the startup folder must be persistent and ordinary. Selecting another vault or project in the app
+does not move a bridge: it keeps working in the folder VIKI Agent started with. VIKI Agent checks
+that folder again before the bridge starts a conversation.
 
 > [!IMPORTANT]
 > Prompts, final replies, complete operation requests and, after you send `!viki questions on`,
@@ -90,8 +90,8 @@ How tokens and network access are handled:
 
 ## Slack setup
 
-Use an internal Slack app in the configured owner's workspace. The owner and bot must belong to the
-same workspace, with a private two-person DM; shared and multi-person conversations are refused.
+Use an internal Slack app in the configured owner's Slack workspace. The owner and bot must belong to the
+same Slack workspace, with a private two-person DM; shared and multi-person conversations are refused.
 
 In Slack:
 
@@ -99,7 +99,7 @@ In Slack:
    to create the app, enable Socket Mode and generate an app-level token.
 2. Give the bot these scopes: `users:read`, `im:write`, `im:read`, `im:history` and `chat:write`.
 3. Subscribe only to the bot event `message.im`.
-4. Install or reinstall the app in that workspace to apply its permissions.
+4. Install or reinstall the app in that Slack workspace to apply its permissions.
 5. Give the app-level token `connections:write`.
 
 In the Slack card in **Messaging**:
@@ -184,8 +184,8 @@ background agent's report.
   bridge's conversation. While a turn runs, `!viki status` shows its status line; otherwise it says
   the conversation is ready or busy.
 - **Refused:** Claude Code's slash commands and other `!` commands.
-- **Mode, model and workspace:** Messaging does not change the conversation's mode, model or
-  workspace.
+- **Mode, model and folder:** Messaging does not change the conversation's mode, model or
+  folder.
 
 ### Answer a request
 

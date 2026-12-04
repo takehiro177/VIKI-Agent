@@ -225,7 +225,7 @@ test("a routine_enable's schedule, profile, workspace and prompt render as text"
   shown(ROUTINE_FULL);
   expect(await screen.findByText("Runs: Weekdays at 08:00, Asia/Tokyo.")).toBeTruthy();
   expect(screen.getByText("Profile: Research assistant.")).toBeTruthy();
-  expect(screen.getByText("Workspace: Garden vault.")).toBeTruthy();
+  expect(screen.getByText("Vault: Garden vault.")).toBeTruthy();
   expect(screen.getByRole("group", { name: "Prompt" }).textContent).toBe("Summarize the week.");
 });
 

@@ -235,7 +235,7 @@ _MESSAGES = {
     "unknown_workspace": "No such registration.",
     "invalid_name": "Not a usable name.",
     "not_app_created": "The folder holds files this app did not create; nothing was removed.",
-    "not_removable": "Only code folders can be removed from this list.",
+    "not_removable": "Only projects can be removed from this list.",
     "worktrees_present": "This project still has worktrees. Remove them in Projects first.",
     "unavailable": "Couldn't write to the destination. Check the free space and access rights.",
     "kind_mismatch": ("This folder is already registered as the other kind (vault or code)."),
@@ -655,7 +655,7 @@ def probe_identity(
     does not first compare the folder's Git settings with a Bot-copy baseline
     (`git_guard.verify`), as it did not before either: an open item. A vault stays
     untrusted at every policy — that promise is unconditional — and so does every registration
-    probe, trusted code folder included: a folder earns `trusted=True` only once `set_policy`
+    probe, trusted project included: a folder earns `trusted=True` only once `set_policy`
     has already admitted it. An absent Git, a scope override or any failure leaves the physical
     identity and the hashes to carry the binding.
     """
@@ -1042,7 +1042,7 @@ class WorkspaceService:
 
     # --- reads ----------------------------------------------------------------------------
 
-    # Vaults by default, so no vault service ever sees a code folder; `kind=None` is every row.
+    # Vaults by default, so no vault service ever sees a project; `kind=None` is every row.
 
     def list(self, *, kind: WorkspaceKind | None = "vault") -> list[Workspace]:
         return [
@@ -1087,7 +1087,7 @@ class WorkspaceService:
 
         `bind_protected` binds a new row protected in the transaction that creates it, through
         `set_policy`'s own transition, so no commit holds it at a policy the user could later
-        make writable. A registration that already exists is returned as it is. A code folder
+        make writable. A registration that already exists is returned as it is. A project
         starts untrusted (`existing_readonly`); the other kind's row for it is `kind_mismatch`.
         """
         root = self.canonicalise(raw_path)
@@ -1235,7 +1235,7 @@ class WorkspaceService:
         self._update_workspace(workspace_id, changed)
 
     def remove(self, workspace_id: str) -> None:
-        """Delete a code folder's registration row. Nothing inside the root is touched (ADR-050).
+        """Delete a project's registration row. Nothing inside the root is touched (ADR-050).
         A code row an earlier version stored as the selection goes too: the selection is the
         row's own `active` flag, so the delete clears it in the same write."""
 
@@ -1676,8 +1676,8 @@ class WorkspaceService:
     ) -> None:
         """Record the choice. Selection is idempotent, so `command_id` only names the intent.
 
-        Only a vault is chosen: a code folder is `vault_required`, trusted or not. Choosing a
-        vault the user opened is its trust step, as Trust is for a code folder: chats
+        Only a vault is chosen: a project is `vault_required`, trusted or not. Choosing a
+        vault the user opened is its trust step, as Trust is for a project: chats
         there load its settings, hooks, MCP servers, plugins and Git settings. Unless it is
         `ordinary` (acknowledged when it was made writable), it is chosen only when
         `acknowledged` names every item its inspection requires; the acknowledgement is not

@@ -63,6 +63,9 @@ Set the default under **Default mode** in **Settings** › **Chat**, or in a pro
 ### Profile
 A saved set of launch settings — provider, model, tools and instructions — you can start a session from.
 
+### Project
+A code repository you added to VIKI Agent. Trust it before chats can start there; each chat or Bot works in its own worktree, and you manage them in **Projects**.
+
 ### Proposal
 A suggested change to a note in a protected vault, or to a skill, shown as a
 diff. You decide whether it is applied.
@@ -88,7 +91,4 @@ An agent a chat calls for one task, such as the checker in your vault's `.claude
 
 ### Vault
 Your plain-markdown second brain. An ordinary vault allows direct note saves; a vault with the
-**Protected** policy only changes through a proposal you approve.
-
-### Workspace
-The vault, scratch folder, or code project VIKI Agent is currently pointed at. Switch to another one from the **App menu**.
+**Protected** policy only changes through a proposal you approve. Switch to another vault from the **App menu**.

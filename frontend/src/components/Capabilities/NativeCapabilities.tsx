@@ -145,7 +145,7 @@ export function NativeCapabilities({ api, onManage }: NativeCapabilitiesProps) {
             {!source && <option value={sourceId ?? ""}>{sourceId ?? "Choose a source"}</option>}
             {sources?.map((item) => (
               <option key={item.source_id} value={item.source_id}>
-                {item.scope === "workspace" ? "Workspace" : "User"} · {item.source_id}
+                {item.scope === "workspace" ? "Folder" : "User"} · {item.source_id}
               </option>
             ))}
           </select>

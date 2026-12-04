@@ -36,13 +36,13 @@ export const catalog = defineCatalog({
     "mcp.where.start":
       "New chats start in this folder. Claude Code reads the .mcp.json at its top level:",
     "mcp.where.start_unknown":
-      "New chats start in the folder under Your vault in Settings › Workspaces and Vault. Claude Code reads the .mcp.json at its top level.",
+      "New chats start in the folder under Your vault in Settings › Vault. Claude Code reads the .mcp.json at its top level.",
     "mcp.where.chat_only":
-      "In chat-only mode, chats start in VIKI Agent's own folder. Choose All my folders below, or set a vault in Settings › Workspaces and Vault.",
+      "In chat-only mode, chats start in VIKI Agent's own folder. Choose All my folders below, or set a vault in Settings › Vault.",
     "mcp.where.code":
-      "A chat in a code folder starts in that folder, or in its worktree, and reads the .mcp.json there.",
+      "A chat in a project starts in that folder, or in its worktree, and reads the .mcp.json there.",
     "mcp.where.added":
-      "Code folders ticked for new chats, and a Bot's code copy, add their files, skills, commands, agents and plugin choices. Claude Code doesn't read their .mcp.json.",
+      "Projects shared with vault chats, and a Bot's worktree, add their files, skills, commands, agents and plugin choices. Claude Code doesn't read their .mcp.json.",
     "mcp.where.new_chat":
       "A running chat keeps the servers it started with. After you add or change .mcp.json, start a new chat.",
     "mcp.where.switches":

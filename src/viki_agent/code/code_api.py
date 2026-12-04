@@ -1,4 +1,4 @@
-"""Authenticated, admission-bounded routes for a code folder: files, Git and saves."""
+"""Authenticated, admission-bounded routes for a project: files, Git and saves."""
 
 from __future__ import annotations
 
@@ -74,10 +74,10 @@ _MESSAGES = {
     "not_a_file": "This isn't a file.",
     "not_a_directory": "This isn't a folder.",
     "private_path": "This location can't be shown.",
-    "unknown_workspace": "Can't find the code folder.",
+    "unknown_workspace": "Can't find the project.",
     "not_found": "Can't find the file.",
     "trust_required": "Trust this folder, then try again.",
-    "root_unavailable": "Can't read the code folder. Check the connection.",
+    "root_unavailable": "Can't read the project. Check the connection.",
     "not_repository": "This isn't a Git repository.",
     "not_repository_root": "This isn't the Git repository's root.",
     "too_large": "The search scope is too large.",
@@ -89,7 +89,7 @@ _MESSAGES = {
 def _error(exc: CodeError) -> Response:
     return failure(
         exc.code,
-        _MESSAGES.get(exc.code, "Couldn't read the code folder."),
+        _MESSAGES.get(exc.code, "Couldn't read the project."),
         _STATUS.get(exc.code, 503),
     )
 
@@ -203,7 +203,7 @@ def code_routes(
 
 # --- the save route -----------------------------------------------------------------------------
 
-# The saver passes through the vault writer's codes; a code folder names four of them its own way.
+# The saver passes through the vault writer's codes; a project names four of them its own way.
 _SAVE_RENAMES = {
     "invalid_ref": "invalid_path",
     "excluded_path": "private_path",
@@ -238,14 +238,14 @@ _SAVE_MESSAGES = {
     "private_path": _NOT_SAVABLE,
     "unsafe_target": _NOT_SAVABLE,
     "unsafe_parent": _NOT_SAVABLE,
-    "unknown_workspace": "Can't find the code folder.",
+    "unknown_workspace": "Can't find the project.",
     "intake_timeout": "The connection timed out. Try again.",
     "trust_required": "Trust this folder, then try again.",
-    "workspace_changed": "The code folder's settings changed. Reopen it, then try again.",
+    "workspace_changed": "The project's settings changed. Reopen it, then try again.",
     "unsupported_filesystem": "Code can't be saved in this environment.",
     "read_only_target": "This file is read-only. Clear that attribute, then try again.",
     "missing_target": "Can't find the file to save to.",
-    "root_unavailable": "Can't read the code folder. Check the connection.",
+    "root_unavailable": "Can't read the project. Check the connection.",
     "publication_busy": _BUSY,
     "target_busy": _BUSY,
     "parent_busy": _BUSY,

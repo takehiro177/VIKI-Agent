@@ -4,7 +4,7 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
-- **Projects** replaces the Code view: every worktree with its stage and one next step.
+- **Projects** replaces the earlier page for code: every worktree with its stage and one next step.
 - Settings › Vault keeps your vault; trust, sharing and the Claude account for a project live on its page. New worktree can also make the same branch in other projects.
 - **A Bot's files.** In a Bot's chat, the right panel's **Files** tab lists the files the Bot wrote across its chats under **Written by** the Bot, newest first.
 - **Small fixes.** A Bot's **Files** list and **Search sessions** now include a chat whose reply is still running. The right panel's four tabs stay on one row when the panel is narrow, and a Bot's chat no longer shows a plain chat's **Home** for a moment while it opens.
@@ -29,7 +29,7 @@ Bots that learn only what you approve, a Vault and Kanban that are easier to rea
 
 - **A worktree can name its Kanban card.** `viki-agent worktree new --card kanban/<card>.md` ties a chat's new worktree to one card of the open vault, and worktree lists show it as `card`. The card's `project/<slug>` tags, when it has any, must name the project; nothing is written to the card.
 
-- **Ticked folders reach their project's worktrees.** Once VIKI Agent has made a project's folder in the work home, a new chat with that code folder ticked gets the project folder too, so it reaches every worktree and scratch folder. You can tick up to 3 code folders now, down from 7; a saved list of more than 3 reads as none ticked, so tick up to three again.
+- **Projects shared with vault chats reach their worktrees.** Once VIKI Agent has made a project's folder in the work home, a new vault chat with that project shared gets the project folder too, so it reaches every worktree and scratch folder. You can share up to 3 projects, down from 7; a saved list of more than 3 reads as none shared, so turn on **Share with vault chats** again for up to three, on each project's Settings tab.
 
 ## VIKI Agent 0.1.0
 

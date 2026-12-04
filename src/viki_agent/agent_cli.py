@@ -86,14 +86,14 @@ _FIX_BY_CODE = {
         "Ask the owner to create this Bot in Agents."
     ),
     "too_long_to_review": "Too long to review here; change it in Settings.",
-    "unknown_workspace": "Pass a code folder's ID from `viki-agent status --json` as --workspace.",
+    "unknown_workspace": "Pass a project's ID from `viki-agent status --json` as --workspace.",
     "gh_missing": "Ask the owner to install the GitHub CLI (gh) and sign in with gh auth login.",
     "gh_signed_out": "Ask the owner to run gh auth login in a terminal.",
     "name_taken": "Choose another --name.",
     "invalid_name": "Use lowercase letters, numbers and . _ - (up to 64 characters).",
     "work_home_unusable": "Ask the owner to set a work home in Settings › General.",
     "low_disk": "Free some disk space, or ask the owner to, then run it again.",
-    "trust_required": "Ask the owner to trust this code folder in VIKI Agent.",
+    "trust_required": "Ask the owner to trust this project in VIKI Agent.",
     "ref_not_found": "Check --from with git branch or git log, then run it again.",
     "pinned": "Unpin it first: viki-agent worktree set <id> --unpin",
     "worktree_in_use": "A chat or task is using this worktree. Finish that first, then try again.",
@@ -239,7 +239,7 @@ def parser() -> argparse.ArgumentParser:
     dictation_cancel.set_defaults(handler=_cmd_dictation_cancel)
 
     issues_parser = sub.add_parser(
-        "issues", help="Read a code folder's open GitHub issues through the owner's gh."
+        "issues", help="Read a project's open GitHub issues through the owner's gh."
     )
     issues_sub = issues_parser.add_subparsers(dest="issues_command", required=True)
 
@@ -255,7 +255,7 @@ def parser() -> argparse.ArgumentParser:
     pull = _leaf(
         sub,
         "pull",
-        help="Read a code folder's branch pull request and its checks through the owner's gh.",
+        help="Read a project's branch pull request and its checks through the owner's gh.",
     )
     pull.add_argument("--workspace")
     pull.add_argument(
@@ -607,7 +607,7 @@ def _active_workspace(status_body: dict[str, Any]) -> str:
             if isinstance(workspace_id, str):
                 return workspace_id
     raise _CliError(
-        "no_active_workspace", "No active workspace.", "Open VIKI Agent and pick a workspace."
+        "no_active_workspace", "No active project.", "Open VIKI Agent and pick a project."
     )
 
 
@@ -812,7 +812,7 @@ def _cmd_routines_enable(
         if code == "not_ready":
             return (
                 "Change what the blockers name in VIKI Agent (for example a profile's "
-                "permission mode or the workspace), then try again."
+                "permission mode or the project), then try again."
             )
         return None
 
@@ -838,7 +838,7 @@ def _cmd_bots_create(
 
     def fix_for(code: str) -> str | None:
         return (
-            "A Bot already exists for that profile and workspace; check `viki-agent status --json`."
+            "A Bot already exists for that profile and project; check `viki-agent status --json`."
             if code == "conflict"
             else None
         )

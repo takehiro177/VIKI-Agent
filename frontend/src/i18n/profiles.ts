@@ -54,7 +54,7 @@ export const catalog = defineCatalog({
     "profiles.tryChat.starting": "Starting chat…",
     "profiles.tryChat.notEvaluated": "Launch readiness has not been evaluated.",
     "profiles.tryChat.unavailable": "Try it in a chat is unavailable.",
-    "profiles.tryChat.workspaceRequired": "Select an active workspace before starting a chat.",
+    "profiles.tryChat.workspaceRequired": "Select an active vault before starting a chat.",
     "profiles.tryChat.saveFirst": "Save this revision before starting a chat.",
     "profiles.tryChat.archived": "Archived profiles cannot start a chat.",
     "profiles.tryChat.blockersLabel": "Why this profile cannot start a chat",
@@ -103,9 +103,8 @@ export const catalog = defineCatalog({
     "profiles.chat.profile_archived":
       "The profile is archived. Restore it before starting a Bot chat.",
     "profiles.chat.workspace_restart_required":
-      "Restart the workspace before starting this Bot chat.",
-    "profiles.chat.workspace_unavailable":
-      "The workspace is unavailable. Choose an available workspace.",
+      "Restart VIKI Agent in this vault before starting this Bot chat.",
+    "profiles.chat.workspace_unavailable": "The vault is unavailable. Choose an available vault.",
     "profiles.chat.profile_blocked": "The Bot chat is archived. Create a new chat to continue.",
     "profiles.chat.launch_blocked":
       "This profile has settings that block launch. Review its saved settings.",
@@ -117,7 +116,7 @@ export const catalog = defineCatalog({
     "profiles.chat.provider_unavailable":
       "Claude Code is unavailable. Check its setup and try again.",
     "profiles.chat.profile_missing": "The Bot profile is missing. Choose another profile.",
-    "profiles.chat.workspace_missing": "The Bot workspace is missing. Choose another workspace.",
+    "profiles.chat.workspace_missing": "The Bot's vault is missing. Choose another vault.",
     "profiles.chat.session_exists":
       "A chat already exists for this Bot. Open it or create a new chat.",
     "profiles.chat.corrupt": "The saved Bot chat could not be read. Refresh Bots to try again.",
@@ -145,8 +144,9 @@ export const catalog = defineCatalog({
     "profiles.reason.invalid_revision": "The profile revision is invalid.",
     "profiles.reason.transcript_missing": "The chat transcript is missing.",
     "profiles.reason.profile_archived": "The profile is archived.",
-    "profiles.reason.workspace_restart_required": "Restart the workspace before continuing.",
-    "profiles.reason.workspace_unavailable": "The workspace is unavailable.",
+    "profiles.reason.workspace_restart_required":
+      "Restart VIKI Agent in this vault before continuing.",
+    "profiles.reason.workspace_unavailable": "The vault is unavailable.",
     "profiles.reason.profile_blocked": "The Bot chat is archived.",
     "profiles.reason.launch_blocked": "Saved profile settings block launch.",
     "profiles.reason.launch_changed": "The launch details changed.",
@@ -164,7 +164,7 @@ export const catalog = defineCatalog({
     "profiles.reason.permission_unverified":
       "Claude Code has not confirmed that this permission mode can be applied.",
     "profiles.reason.workspace_resolution_required":
-      "Choose an available workspace so the selected folder can be resolved.",
+      "Choose an available vault so the selected folder can be resolved.",
     "profiles.reason.context_unresolved":
       "The selected context could not be resolved and will not be applied.",
     "profiles.reason.native_asset_unresolved":
@@ -188,9 +188,8 @@ export const catalog = defineCatalog({
     "profiles.reason.evidence_unavailable":
       "This Claude Code version cannot verify whether this setting can be applied.",
     "profiles.reason.adapter_unsupported": "This profile setting is not supported.",
-    "profiles.reason.workspace_not_allowed": "This workspace is not allowed by the profile.",
-    "profiles.reason.mcp_policy_blocked":
-      "This profile's MCP servers cannot run in this workspace.",
+    "profiles.reason.workspace_not_allowed": "This vault is not allowed by the profile.",
+    "profiles.reason.mcp_policy_blocked": "This profile's MCP servers cannot run in this vault.",
     "profiles.reason.connection_bot_only":
       "Only this Bot's own chats, task threads and Bot-thread turns can use its model connection.",
     "profiles.reason.connection_missing": "This Bot's saved model connection was removed.",

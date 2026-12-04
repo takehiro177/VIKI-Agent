@@ -12,7 +12,7 @@ export function botErrorText(error: unknown): string {
     case "busy":
       return "This conversation is busy. Wait or stop its current turn before trying again.";
     case "workspace_restart_required":
-      return "Restart VIKI Agent to use this Bot's workspace.";
+      return "Restart VIKI Agent to use this Bot's vault.";
     case "transcript_missing":
       return "The saved conversation source is unavailable. Start a new conversation to continue.";
     case "profile_archived":
@@ -68,7 +68,7 @@ const DELIVERY_REASONS: Record<string, string> = {
   off: "Delivery is off.",
   held: "Held by Decision's rules.",
   not_connected: "Mattermost is not connected.",
-  workspace_mismatch: "This Bot uses a different workspace from the Messaging bridge.",
+  workspace_mismatch: "This Bot uses a different vault from the Messaging bridge.",
   stale_bot: "The Bot changed before delivery.",
   stale_consent: "Delivery consent changed before dispatch.",
   policy_changed: "The attention policy changed before dispatch.",

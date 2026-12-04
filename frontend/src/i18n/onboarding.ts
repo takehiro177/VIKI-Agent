@@ -61,7 +61,7 @@ export const catalog = defineCatalog({
     "onboarding.guide.optional.connections":
       "Model connections: a cloud API or a local model server, alongside or instead of your Claude subscription. Settings › Providers.",
     "onboarding.guide.optional.code":
-      "Code folders: let chats work in your projects. Settings › Workspaces and Vault.",
+      "Projects: let chats work in your code repositories. Add them in Projects.",
     "onboarding.guide.optional.routines":
       "Routines: prompts VIKI runs on a schedule or on demand while VIKI Agent is open. Routines in the left rail.",
     "onboarding.guide.optional.voice":
@@ -102,8 +102,8 @@ export const catalog = defineCatalog({
     "onboarding.select.selecting": "Selecting…",
     "onboarding.select.restart_required": "Switches on the next launch.",
     "onboarding.select.failed_registered":
-      "The vault is registered. To use it on the next launch, select it from the Workspaces page.",
-    "onboarding.select.go_to_workspaces": "Go to the Workspaces page",
+      "The vault is registered. To use it on the next launch, select it from Settings › Vault.",
+    "onboarding.select.go_to_workspaces": "Go to the Vault page",
 
     "field.example_path": "D:\\VIKI\\Vaults\\My notes",
     "field.example_path_mac": "/Users/you/VIKI/Vaults/My notes",

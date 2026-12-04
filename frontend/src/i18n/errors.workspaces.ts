@@ -63,7 +63,7 @@ export const catalog = defineCatalog({
       "This volume cannot identify folders (FAT32 and the like).",
     "field.unsupported_location.network": "Network folders cannot hold a vault.",
 
-    "error.not_removable": "Only code folders can be removed from this list.",
+    "error.not_removable": "Only projects can be removed from this list.",
     "error.worktrees_present": "This project still has worktrees. Remove them in Projects first.",
     "error.picker_unavailable": "This computer can't show a folder picker. Type the path instead.",
     "error.picker_busy": "A folder picker is already open.",

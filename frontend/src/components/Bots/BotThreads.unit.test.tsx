@@ -533,8 +533,8 @@ it("uses blocked preview field reasons for workspace and MCP errors", async () =
   });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: /New task thread/ })));
   const alert = screen.getByRole("alert").textContent ?? "";
-  expect(alert).toContain("This workspace is not allowed by the profile.");
-  expect(alert).toContain("This profile's MCP servers cannot run in this workspace.");
+  expect(alert).toContain("This vault is not allowed by the profile.");
+  expect(alert).toContain("This profile's MCP servers cannot run in this vault.");
   expect(alert).not.toContain("(workspace_not_allowed)");
   expect(alert).not.toContain("(mcp_policy_blocked)");
 });
@@ -562,7 +562,7 @@ it("keeps blocked and archived threads from being opened", async () => {
   );
   await act(async () => fireEvent.click(screen.getByRole("button", { name: /New task thread/ })));
   expect(screen.getByRole("alert").textContent).toContain(
-    "This workspace is not allowed by the profile.",
+    "This vault is not allowed by the profile.",
   );
   expect(props.onPrepared).not.toHaveBeenCalled();
   expect(screen.getByText(/Showing the newest 50/)).toBeTruthy();

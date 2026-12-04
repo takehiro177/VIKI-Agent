@@ -17,7 +17,7 @@
   color: var(--t3);
 }
 
-/* VaultCard renders inside WorkspacesPage's `section.ws-page-section`
+/* VaultCard renders inside VaultPage's `section.ws-page-section`
    (Pages.css: column flex, gap 10px, margin-top 24px). The card's own margin-top (Settings.css's
    `.settings-card`, 12px) would stack under that 24px instead of being absorbed by it, giving
    ~36px above the card instead of ~24px. Reset it here, scoped to VaultCard's own instance (the

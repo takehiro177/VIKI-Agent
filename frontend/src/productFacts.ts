@@ -54,7 +54,7 @@ export const DATA_FLOWS: readonly DataFlow[] = [
     fact: "Off until you turn on Proactive VIKI and save a TypeSafe key. Then TypeSafe's Decision model, at api.typesafe.ai, gets titles, facts with digits removed and excerpts up to your send level, and any question wording you propose, while it is tried and in every request once you approve it, under your key. Anything under a folder or tag on your Never send list stays out.",
   },
   {
-    label: "Code folders",
+    label: "Projects",
     fact: "Push sends a reviewed commit to the folder's own Git remote when you select it. Checks and previews run the commands you type.",
   },
   {

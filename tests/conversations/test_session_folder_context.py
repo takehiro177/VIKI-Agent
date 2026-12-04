@@ -40,7 +40,7 @@ from replay import SID
 
 _SECOND = "00000000-0000-4000-8000-000000000012"
 _CONTEXT = (
-    "Selected code folders for this conversation:\n"
+    "Selected projects for this conversation:\n"
     '{"primary_cwd":"C:/Synthetic/main","additional_folders":["C:/Synthetic/extra"]}\n'
     "Native permissions govern access to these folders."
 )
@@ -396,7 +396,7 @@ def test_create_app_binds_folder_context_to_real_websocket_turns(
         _, target = _open_v2(ws, SID)
         frames = _send(ws, target)
     assert len(sent) == 1 and sent[0].startswith(
-        "go on\nSelected code folders for this conversation:\n"
+        "go on\nSelected projects for this conversation:\n"
     )
     message = next(frame["data"] for frame in frames if frame["type"] == "user.message")
     assert message["text"] == sent[0]

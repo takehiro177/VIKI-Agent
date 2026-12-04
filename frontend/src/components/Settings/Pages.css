@@ -1,4 +1,4 @@
-/* Page-specific rules for WorkspacesPage and PolicyPanel. The shared
+/* Page-specific rules for VaultPage and PolicyPanel. The shared
    page/row/card chrome (`.settings-page`, `.settings-row`, `.settings-card` and friends) is
    Settings.css's; this file never redeclares it. */
 
@@ -20,8 +20,8 @@
   margin-top: 24px;
 }
 
-/* The foot-of-page quiet Refresh (WorkspacesPage.tsx's `canRefresh`): right-aligned, under
-   whatever the Workspaces section's last line is. */
+/* The foot-of-page quiet Refresh (`canRefresh` on the Vault page): right-aligned, under
+   whatever the vault section's last line is. */
 .ws-page-refresh {
   align-self: flex-end;
 }
@@ -30,7 +30,7 @@
   font-size: 12px;
   color: var(--t2);
   overflow-wrap: anywhere;
-  /* Lines up under the name, past WorkspaceList.css's 15px tick box and 8px head gap. */
+  /* Lines up under the name, past the former project list's 15px tick box and 8px head gap. */
   margin-left: 23px;
 }
 

@@ -40,7 +40,7 @@ export interface DiagnosticsPageProps {
 }
 
 /** The reason a disabled control is off (the same pattern as `ProvidersPage` and
- * `WorkspacesPage` — deliberately re-declared per page rather than shared). */
+ * `VaultPage` — deliberately re-declared per page rather than shared). */
 function ReasonHint({ id, state }: { id: string; state: CommandState }) {
   if (state.enabled || state.reason === null) return null;
   return (
@@ -245,7 +245,7 @@ export function DiagnosticsPage({
               {approvalsRead.workspaceId ? (
                 <>
                   {" "}
-                  · workspace <code>{approvalsRead.workspaceId}</code>
+                  · vault <code>{approvalsRead.workspaceId}</code>
                 </>
               ) : null}
             </p>

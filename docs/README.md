@@ -23,7 +23,7 @@ workflow questions, see:
 | Guide | What it covers |
 |---|---|
 | [Getting started](getting-started.md) | Source installation, the browser window, VIKI Agent’s own desktop window, voice and optional local builds |
-| [Using VIKI Agent](using-the-app.md) | Chats, permissions, workspaces, notes, code, Bots, routines and Decision |
+| [Using VIKI Agent](using-the-app.md) | Chats, permissions, vaults, notes, projects, Bots, routines and Decision |
 | [Decision](decision-engine.md) | JEV's inputs and outputs, goals, proactive examples, the launcher, grants, sharing and learning |
 | [Configuration](configuration.md) | Launch settings, app data, saved messaging setup and your Claude Code installation |
 
@@ -32,7 +32,7 @@ workflow questions, see:
 | Guide | What it covers |
 |---|---|
 | [Sessions and data](sessions-and-data.md) | Conversation ownership, history, exports, backups and Reset |
-| [Security and privacy](security.md) | Workspace trust, model sharing, Claude Code's own permissions and storage boundaries |
+| [Security and privacy](security.md) | Project trust, model sharing, Claude Code's own permissions and storage boundaries |
 | [Known issues and limits](known-issues.md) | Limits you may run into |
 | [Troubleshooting](troubleshooting.md) | Setup failures, recovery and diagnostics |
 

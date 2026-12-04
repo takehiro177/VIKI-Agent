@@ -151,7 +151,7 @@ export const catalog = defineCatalog({
     "bots.thread.failed":
       "The thread paused because a Bot or send could not be confirmed. Open its chat to review the result and any saved draft before continuing.",
     "bots.thread.contextChanged":
-      "Thread paused because the active workspace or app availability changed.",
+      "Thread paused because the active vault or app availability changed.",
     "bots.thread.membersChanged": "Thread paused because a participant was turned off.",
     "bots.thread.steerRefused": "The working Bot didn't take your message. It is back in the box.",
     "bots.thread.steerUnread":
@@ -261,28 +261,28 @@ export const catalog = defineCatalog({
     "bots.starter.instructions": "Instructions",
     "bots.config.missingSeats":
       "Some team seats have no profile yet. Bots › Core team › Add missing Bots creates them.",
-    "bots.code_folder.title": "Code folder",
+    "bots.code_folder.title": "Project",
     "bots.code_folder.none": "None",
     "bots.code_folder.hint":
       "New conversations and task threads of this Bot each work in their own copy of this folder.",
     "bots.code_folder.permissions":
       "VIKI Agent gives the chat only that copy; Claude Code's permissions decide the rest.",
-    "bots.code_folder.change_title": "Change code folder?",
+    "bots.code_folder.change_title": "Change project?",
     "bots.code_folder.change_body":
       "Chats using the previous folder's copy will stop starting. Give that folder back to continue them, or start a new conversation.",
     "bots.code_folder.remove_copies":
       "Its code copies are removed, or archived when they hold changes. A copy VIKI Agent can't safely clean up stays in the Worktrees tab, marked Released.",
     "bots.code_folder.needs_ordinary":
-      "This Bot needs an ordinary vault before it can use a code folder.",
-    "bots.code_folder.untrusted": "Trust this code folder in Settings before giving it to the Bot.",
-    "bots.code_folder.missing": "This code folder is no longer registered. Choose another folder.",
+      "This Bot needs an ordinary vault before it can use a project.",
+    "bots.code_folder.untrusted": "Trust this project in Projects before giving it to the Bot.",
+    "bots.code_folder.missing": "This project is no longer registered. Choose another project.",
     "bots.code_folder.not_repository": "Choose a Git repository's top-level folder.",
     "bots.code_folder.no_commits": "This repository needs a commit before the Bot can use it.",
     "bots.code_folder.git_unavailable": "Git is unavailable. Check it, then try again.",
     "bots.code_folder.conflict":
       "This Bot changed in another window. Read its settings again before saving.",
     "bots.code_folder.git_settings_changed":
-      "This folder's Git settings changed. Undo the change, or select Confirm the current settings in the Code view's Worktrees tab.",
+      "This folder's Git settings changed. Undo the change, or select Confirm the current settings in the Worktrees tab of Projects.",
     "bots.learning": "Learning",
     "bots.learning.intro":
       "{name} learns only what you approve. Reflect reviews its latest finished work; dream checks all of its memory against recent work. Each proposal waits here until you apply or reject it.",
@@ -331,7 +331,7 @@ export const catalog = defineCatalog({
     "bots.learning.run.summary": "{mode}: {proposed} proposed, {rejected} refused",
     "bots.learning.run.failed": "{mode}: ended without proposals ({reason})",
     "bots.learning.failed": "That didn't work: {message}",
-    "bots.code_folder.failed": "Couldn't save the code folder. Try again.",
+    "bots.code_folder.failed": "Couldn't save the project. Try again.",
     "bots.code_folder.review_existing": "Works in a copy of {name} (branch {branch})",
     "bots.code_folder.review_pending": "Gets a copy of {name} when you send",
     "bots.files.title": "Written by {name}",

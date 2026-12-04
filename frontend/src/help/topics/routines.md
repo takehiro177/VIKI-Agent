@@ -1,16 +1,16 @@
 # Routines
 
-Routines are prompts VIKI runs for you, on a schedule or on demand, in a workspace you choose.
+Routines are prompts VIKI runs for you, on a schedule or on demand, in a vault you choose.
 
 Each attempt starts a fresh chat with the current profile instructions and the routine
-prompt. For a profile that has a Bot in the routine's workspace, the instructions and VIKI Agent's memory rule and Bot rules are the chat's system prompt, the prompt is its first message, and the chat skips the vault's own instruction files. A Bot lists routines using its profile and vault, but their results do not append to
+prompt. For a profile that has a Bot in the routine's vault, the instructions and VIKI Agent's memory rule and Bot rules are the chat's system prompt, the prompt is its first message, and the chat skips the vault's own instruction files. A Bot lists routines using its profile and vault, but their results do not append to
 its regular conversation. Use **Open session** on a run to read its result or answer a request.
 
 ## Find your routines
 Open **Routines** in the left rail — its badge flags routines that need you.
 
 ## Create and test
-Select **New routine** and write its prompt. Then pick a profile, a workspace, and a schedule — **Manual only**, **Daily** or **Weekly**.
+Select **New routine** and write its prompt. Then pick a profile, a vault, and a schedule — **Manual only**, **Daily** or **Weekly**.
 A routine moves through states: **Draft**, **Tested**, **Enabled**, **Paused**, **Archived**.
 You can enable it only once it's **Tested** or **Paused**. Editing a **Tested** routine's prompt or schedule sends it back to **Draft**, so it needs another **Test run**.
 Select **Test run** to try it, or, once enabled, **Run now** to run it right away.

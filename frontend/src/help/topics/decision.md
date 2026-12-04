@@ -56,11 +56,11 @@ A switch also stops the work VIKI may start from what it lists, and the text bes
 - Kanban cards: a `blocked` card as a **Question**, a `review` card as **Ready for you**, and a card left `working` for a day or `todo` for three days as a **Report**.
 - Bot runs: a routine run that waits for your OK or your answer, as a **Question** with **Open session**. While **Start Bots' work** is not **Off**, also the runs VIKI started (with **Stop**), the seats it could start (with **Start**) and why it held a start back.
 - Vault, chats and bridges: stopped saves, deleted notes about to expire, a memory that cites a changed note, a chat whose card has waited five minutes or more, and a stopped messaging bridge, each with the place that answers it, such as **Open vault** or **Open chat**.
-- Code folders: a trusted code folder whose uncommitted changes have sat for a day, with **Open in Code** and **Take a look**.
+- Projects: a trusted project whose uncommitted changes have sat for a day, with **Open in Code** and **Take a look**.
 - Second looks: a reply that finished a long or corrected task and edited notes, with **Take a second look**.
 - Project plans: a project with no changes for two weeks, or tasks three days overdue, with **Open note** and Plan next steps or Check these tasks.
 - Message drafts: Draft a handoff when your chat's context is 70% full or more, and Draft literature notes after a reply fetched web pages. VIKI puts a draft in the message box only when you select it, and sends nothing.
-- Saved checks: a trusted code folder at a new commit your saved checks have not run on, with **Run checks**.
+- Saved checks: a trusted project at a new commit your saved checks have not run on, with **Run checks**.
 - Inbox suggestions: captures waiting for a destination, with **Triage inbox** and **Suggest destinations**. Nothing in your vault changes until you send the filing draft.
 
 The start action, such as **Take a look**, shows while the grant is **Ask first**; under **Allowed** VIKI starts the work itself. Most items close once what they report clears or their work has started.
@@ -73,7 +73,7 @@ At the bottom of the panel is VIKI's own chat, a **Message VIKI** box kept separ
 
 The **What leaves this computer** row controls what Decision may send. **Send level** picks how much: **Titles only**, **Titles and short excerpts (up to 200 characters)** — the default — or **Titles and sections (up to 2,000 characters)**. Add a folder ending in `/` or a tag starting with `#` to **Never send**, and VIKI leaves anything under it out before anything is sent. Select **See the last state sent** to read the exact text, in **Context & loadout**'s **Decision** tab.
 
-Each request also carries the titles of notes changed since yesterday, of items Decision showed you in the last day and of the items you most recently muted or marked wrong, with your recent feedback: titles only, never a note's text. Items for Bot runs, code folders, project plans, message drafts, saved checks, inbox suggestions and what VIKI notices elsewhere in the app send only their kind; a waiting chat adds its kind of card and roughly how long it has waited, and a second look adds your chat's title. Card items stay out of every request while **Never send** holds any tag or `kanban/`.
+Each request also carries the titles of notes changed since yesterday, of items Decision showed you in the last day and of the items you most recently muted or marked wrong, with your recent feedback: titles only, never a note's text. Items for Bot runs, projects, project plans, message drafts, saved checks, inbox suggestions and what VIKI notices elsewhere in the app send only their kind; a waiting chat adds its kind of card and roughly how long it has waited, and a second look adds your chat's title. Card items stay out of every request while **Never send** holds any tag or `kanban/`.
 
 A chat VIKI starts is a Claude Code chat like your own, which sends what it reads to Anthropic as your chats do. An inbox suggestion run sends the name, the `captured` value and the first 600 characters of up to 100 captures in `00-inbox/`, and your project names, to Claude; VIKI starts none on its own while **Never send** holds any tag, a folder over a capture or a folder in `10-projects/`.
 
@@ -90,11 +90,11 @@ Open **What VIKI may do** to set its grants. **Off** means VIKI doesn't start it
 | **Prepare drafts** | A plan for a due task, in a chat that waits for your approval; message drafts for the chat you have open | **Allowed** | **Daily limit: drafts** (5); **Daily limit: message drafts** (3) | Ordinary or Protected |
 | **Start chats to do work** | A chat that does a due task under your normal permission prompts | **Ask first** | **Daily limit: chats** (3) | Ordinary |
 | **Start Bots' work** | A seat's tested routine set to **Only when a card is waiting** | **Ask first** | **Daily limit: Bot runs VIKI starts** (4) | Ordinary |
-| **Look on my behalf** | A plan-mode chat in a trusted code folder whose changes have sat for a day | **Allowed** | **Daily limit: looks VIKI starts** (3) | Ordinary or Protected |
+| **Look on my behalf** | A plan-mode chat in a trusted project whose changes have sat for a day | **Allowed** | **Daily limit: looks VIKI starts** (3) | Ordinary or Protected |
 | **Take a second look at my work** | A plan-mode chat after a long or corrected reply that edited notes | **Allowed** | **Daily limit: second looks VIKI starts** (3) | Ordinary or Protected |
 | **Plan next steps for my projects** | A plan-mode chat for a stalled project or overdue tasks | **Allowed** | **Daily limit: project plans VIKI starts** (3) | Ordinary or Protected |
 | **Suggest destinations for my inbox** | The inbox's read-only suggestion run | **Allowed** | **Daily limit: inbox suggestion items** (3) | Ordinary or Protected |
-| **Run my saved checks** | The saved checks you have run in a trusted code folder, on its new commit | **Ask first** | **Daily limit: new commits VIKI checks** (3) | Ordinary |
+| **Run my saved checks** | The saved checks you have run in a trusted project, on its new commit | **Ask first** | **Daily limit: new commits VIKI checks** (3) | Ordinary |
 
 Plan-mode chats wait for your approval before they change anything; **Approve** on the plan makes the change. A saved check is your own command, run with your account's rights in its folder, so it can change files and use the network; VIKI runs only checks you have run there before, at most once per commit. Under **Allowed**, **Start Bots' work** starts a seat's routine for a `todo` card that waits for it; a card written during a run or a chat VIKI started gets **Start** instead, unless **Let seats hand work to each other** is on.
 
@@ -126,4 +126,4 @@ VIKI also offers to turn a chat into a skill, one of your own skills that fits t
 
 ## Data
 
-Open **Data** to see **What VIKI keeps** for this workspace: **Decision history**, **Suggestions**, **Model calls**, **Chats VIKI started**, **Proposals**, **Learned preferences** and the **Decision model key**, each with its count and limit. **Browse and delete** lists decisions, suggestions or model calls; select up to 50 rows with **Delete selected**. **Delete all decision history** removes decisions and reports, every suggestion, every model call and what VIKI learned; its confirmation lists what else changes and what stays.
+Open **Data** to see **What VIKI keeps** for this vault: **Decision history**, **Suggestions**, **Model calls**, **Chats VIKI started**, **Proposals**, **Learned preferences** and the **Decision model key**, each with its count and limit. **Browse and delete** lists decisions, suggestions or model calls; select up to 50 rows with **Delete selected**. **Delete all decision history** removes decisions and reports, every suggestion, every model call and what VIKI learned; its confirmation lists what else changes and what stays.

@@ -72,7 +72,7 @@ const copy = {
   size: (n: number) => `${n} bytes`,
   quote: "Quote in chat",
   open: "Open in VS Code",
-  notQuotable: "Only files in the active code folder can be quoted",
+  notQuotable: "Only files in the active project can be quoted",
   noSelection: "Select the lines to quote first",
   reasons: {
     binary: "This file is binary, so it is not shown.",
