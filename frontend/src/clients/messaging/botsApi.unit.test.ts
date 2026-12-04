@@ -99,6 +99,86 @@ describe("Bots API", () => {
       await expect(api.threads?.(BOT)).rejects.toMatchObject({ code: "invalid_response" });
     }
   });
+  describe("files", () => {
+    const vault = {
+      place: "vault",
+      path: "30-knowledge/<b>a</b>.md",
+      folder: null,
+      at: STAMP,
+      session_id: SESSION,
+      title: null,
+      writes: 2,
+    };
+    const folder = { ...vault, place: "folder", path: "src/x.ts", folder: "code-wt", title: "" };
+    const outside = { ...vault, place: "outside", path: "C:\\work\\..\\n.txt", title: "Task" };
+    const body = {
+      bot_id: BOT,
+      files: [vault, folder, outside],
+      state: "ready",
+      reason: "",
+      scanned: 3,
+      total: 3,
+    };
+    const read = async (answer: unknown): Promise<unknown> => {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(ok(answer));
+      return createBotsApi("secret", fetcher).files?.(BOT);
+    };
+    it("accepts one row of each place and sends the Bearer GET", async () => {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(ok(body));
+      expect(await createBotsApi("secret", fetcher).files?.(BOT)).toEqual(body);
+      expect(fetcher.mock.calls[0]?.[0]).toBe(`/api/v2/bots/${BOT}/files`);
+      expect(fetcher.mock.calls[0]?.[1]?.headers).toEqual({ authorization: "Bearer secret" });
+      const partial = { ...body, files: [], state: "partial", reason: "time_budget", scanned: 0 };
+      expect(await read(partial)).toEqual(partial);
+      const unicode = { ...body, files: [{ ...vault, path: "😀".repeat(512) }] };
+      expect(await read(unicode)).toEqual(unicode);
+    });
+    it("refuses a non-UUID id without a request", async () => {
+      const fetcher = vi.fn<typeof fetch>();
+      await expect(createBotsApi("secret", fetcher).files?.("nope")).rejects.toMatchObject({
+        code: "invalid_input",
+      });
+      expect(fetcher).not.toHaveBeenCalled();
+    });
+    const withRow = (change: object, base: object = vault) => ({
+      ...body,
+      files: [{ ...base, ...change }],
+    });
+    const { files: _dropped, ...noFiles } = body;
+    const { writes: _writes, ...noWrites } = vault;
+    const cases: [string, unknown][] = [
+      ["an extra top-level key", { ...body, extra: 1 }],
+      ["a missing top-level key", noFiles],
+      ["a wrong bot_id", { ...body, bot_id: OTHER }],
+      ["an extra row key", withRow({ extra: 1 })],
+      ["a missing row key", { ...body, files: [noWrites] }],
+      ["a bad place", withRow({ place: "cloud" })],
+      ["folder set on a vault row", withRow({ folder: "code-wt" })],
+      ["folder set on an outside row", withRow({ folder: "x" }, outside)],
+      ["a null folder on a folder row", withRow({ folder: null }, folder)],
+      ["an empty folder name", withRow({ folder: "" }, folder)],
+      ["a non-stamp at", withRow({ at: "2026-10-14 00:00:00" })],
+      ["a path with ..", withRow({ path: "a/../b.md" })],
+      ["a leading slash on a vault row", withRow({ path: "/a.md" })],
+      ["a leading slash on a folder row", withRow({ path: "/a.ts" }, folder)],
+      ["a control char on a vault row", withRow({ path: "a\nb.md" })],
+      ["a control char on an outside row", withRow({ path: "a\tb" }, outside)],
+      ["an empty path", withRow({ path: "" })],
+      ["a 513-point path", withRow({ path: "a".repeat(513) })],
+      ["a bad session id", withRow({ session_id: "x" })],
+      ["a control char in a title", withRow({ title: "a\nb" })],
+      ["writes 0", withRow({ writes: 0 })],
+      ["101 rows", { ...body, files: Array.from({ length: 101 }, () => vault) }],
+      ["ready with a reason", { ...body, reason: "row_cap" }],
+      ["partial without a reason", { ...body, state: "partial" }],
+      ["an unknown reason", { ...body, state: "partial", reason: "boredom" }],
+      ["scanned over total", { ...body, scanned: 4, total: 3 }],
+      ["total over 51", { ...body, scanned: 1, total: 52 }],
+    ];
+    it.each(cases)("refuses %s", async (_name, answer) => {
+      await expect(read(answer)).rejects.toMatchObject({ code: "invalid_response" });
+    });
+  });
   it("reads exact bounded roster and detail with Bearer auth", async () => {
     const detail = { bot, chat_status: { state: "reopenable", blockers: [] } };
     const fetcher = vi

@@ -23,4 +23,23 @@ describe("FilesTab", () => {
     render(<FilesTab />);
     expect(screen.getByText("No files in this chat yet.").className).toBe("rail-empty");
   });
+
+  test("the written section follows the sources", () => {
+    render(<FilesTab sources={<i data-testid="src" />} written={<b data-testid="written" />} />);
+    const src = screen.getByTestId("src");
+    const written = screen.getByTestId("written");
+    expect(src.compareDocumentPosition(written) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("the written section follows the empty line when the chat has no sources", () => {
+    render(<FilesTab written={<b data-testid="written" />} />);
+    const line = screen.getByText("No files in this chat yet.");
+    const written = screen.getByTestId("written");
+    expect(line.compareDocumentPosition(written) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("a shared thread in front never draws the written section", () => {
+    render(<FilesTab thread written={<b data-testid="written" />} />);
+    expect(screen.queryByTestId("written")).toBeNull();
+  });
 });

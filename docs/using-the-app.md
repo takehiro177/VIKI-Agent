@@ -666,7 +666,9 @@ inspect its target.
 - the pages it fetched
 - the searches it ran
 
-Each file appears once with a count. Files only agents touched sit under **By agents**.
+Each file appears once with a count. Files only agents touched sit under **By agents**. In a
+Bot's chat, **Written by** and the Bot's name below it list the files that Bot wrote across its
+chats; see [Bots](bots.md).
 
 **Save as note** offers an editor for an ordinary vault on a supported drive, or a chat draft for a
 protected vault. Both have a review step before anything is sent or created.

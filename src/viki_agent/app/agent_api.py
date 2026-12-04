@@ -197,6 +197,7 @@ OPS: dict[tuple[str, str], str] = {
     ("POST", "bots"): "change",
     ("GET", "usage/{days}"): "read",
     ("GET", "usage/sessions/{id}"): "read",
+    ("GET", "bots/{id}/files"): "read",
     ("GET", "dictation"): "read",
     ("POST", "dictation/install"): "change",
     ("POST", "dictation/cancel"): "change",
@@ -241,6 +242,7 @@ COVERS: dict[tuple[str, str], frozenset[tuple[str, str]]] = {
     ("POST", "bots"): frozenset({("POST", "/api/v2/bots")}),
     ("GET", "usage/{days}"): frozenset({("GET", "/api/v2/bot-usage/summary/{days}")}),
     ("GET", "usage/sessions/{id}"): frozenset({("GET", "/api/v2/bot-usage/sessions/{session_id}")}),
+    ("GET", "bots/{id}/files"): frozenset({("GET", "/api/v2/bots/{bot_id}/files")}),
     ("GET", "dictation"): frozenset({("GET", "/api/v2/voice/setup")}),
     ("POST", "dictation/install"): frozenset({("POST", "/api/v2/voice/setup/install")}),
     ("POST", "dictation/cancel"): frozenset({("POST", "/api/v2/voice/setup/cancel")}),
@@ -495,8 +497,9 @@ def _answer(error: Exception) -> Response:
 
 def _operation(method: str, path: str) -> tuple[tuple[str, str] | None, str | None]:
     """The `OPS` key a request names, with the routine id a routine action, the day count or
-    session id a usage operation, the workspace id (and `/<number>`) an issue operation, or the
-    workspace id a pull operation carries, or the slug or id a project operation names."""
+    session id a usage operation, the Bot id a files operation, the workspace id (and `/<number>`)
+    an issue operation, or the workspace id a pull operation carries, or the slug or id a project
+    operation names."""
     parts = path.split("/")
     if len(parts) in (2, 3) and parts[0] == "issues":
         name = "issues/{workspace_id}" + ("/{number}" if len(parts) == 3 else "")
@@ -513,6 +516,8 @@ def _operation(method: str, path: str) -> tuple[tuple[str, str] | None, str | No
         operation, target = (method, "usage/sessions/{id}"), parts[2]
     elif len(parts) == 2 and parts[0] == "usage":
         operation, target = (method, "usage/{days}"), parts[1]
+    elif len(parts) == 3 and parts[0] == "bots" and parts[2] == "files":
+        operation, target = (method, "bots/{id}/files"), parts[1]
     else:
         operation, target = (method, path), None
     return (operation, target) if operation in OPS else (None, None)
@@ -593,6 +598,7 @@ def agent_routes(
     worktrees: Callable[[], WorktreeService | None] = lambda: None,
     outside: Callable[[], OutsideService | None] = lambda: None,
     ready: Callable[[], WorktreeReady | None] = lambda: None,
+    bot_files: Callable[[str, Callable[[], bool]], dict[str, Any]] | None = None,
 ) -> list[Route]:
     """The agent surface's one route; `bots` and `usage` are None when the app has no Bots,
     `status` reports no vault's starter state when `bootstrap` is None, and the dictation
@@ -603,7 +609,8 @@ def agent_routes(
     (`worktrees` for `GET worktrees`). `outside` gives the outside-worktree service the same way;
     without one, the outside operations answer 503 `unavailable`. `ready` gives the setup of a
     new or restored worktree the same way; without one, no tree is copied into or set up and
-    every worktree reply is as it was before setup existed."""
+    every worktree reply is as it was before setup existed. `bot_files` reads the files a Bot
+    wrote (`GET bots/{id}/files`); without it that operation answers 503 `unavailable`."""
     capacity = anyio.CapacityLimiter(MAX_IN_FLIGHT)
     # Reads the active vault's Kanban to check a new worktree's card.
     vault = VaultService(workspaces)
@@ -962,6 +969,17 @@ def agent_routes(
         if usage is None:
             raise AgentChangeError("unavailable", 503, "Bot usage isn't available.")
         return json_response(await run_sync(usage.trace, target))
+
+    async def get_bot_files(
+        _grant: AgentGrant, target: str | None, _body: dict[str, Any]
+    ) -> Response:
+        if target is None or not _UUID_RE.match(target):
+            raise _refused("invalid_input")
+        if bot_files is None:
+            raise AgentChangeError("unavailable", 503, "Bots aren't available.")
+        read = bot_files
+        # No client waits on this read, so nothing can cancel it.
+        return json_response(await run_sync(lambda: read(target, lambda: False)))
 
     async def get_dictation(
         _grant: AgentGrant, _target: str | None, _body: dict[str, Any]
@@ -1663,6 +1681,7 @@ def agent_routes(
         ("POST", "bots"): create_bot,
         ("GET", "usage/{days}"): get_usage_summary,
         ("GET", "usage/sessions/{id}"): get_usage_trace,
+        ("GET", "bots/{id}/files"): get_bot_files,
         ("GET", "dictation"): get_dictation,
         ("POST", "dictation/install"): install_dictation,
         ("POST", "dictation/cancel"): cancel_dictation,

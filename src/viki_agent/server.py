@@ -184,6 +184,7 @@ from viki_agent.media.avatars import AvatarService
 from viki_agent.media.avatars_api import avatar_routes
 from viki_agent.messaging import card_claims, card_runs
 from viki_agent.messaging.bot_fence import WriteFence
+from viki_agent.messaging.bot_files import BotFiles
 from viki_agent.messaging.bot_learning import BotLearning, LearningError
 from viki_agent.messaging.bot_learning_api import bot_learning_routes
 from viki_agent.messaging.bot_memory_api import BotMemoryArea, bot_memory_routes
@@ -2836,7 +2837,14 @@ def create_app(
             workers=routine_workers,
         )
     )
+    bot_files: BotFiles | None = None
     if bots is not None and bot_runtime is not None:
+        assert workspaces is not None
+        bot_files = BotFiles(
+            bots,
+            catalog,
+            active_vault=lambda: workspaces.resolve_active().workspace.workspace_id,
+        )
         routes.extend(
             bot_routes(
                 bots,
@@ -2854,6 +2862,7 @@ def create_app(
                 wake=scheduler.wake,
                 copies_released=copies_released,
                 card_run=card_run,
+                files=bot_files.read,
             )
         )
     if usage_views is not None:
@@ -2908,6 +2917,7 @@ def create_app(
                     worktrees=lambda: worktree_service,
                     ready=lambda: worktree_ready,
                     outside=lambda: outside_service,
+                    bot_files=bot_files.read if bot_files is not None else None,
                 )
             )
             routes.extend(
