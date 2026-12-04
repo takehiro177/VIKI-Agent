@@ -446,6 +446,33 @@ def test_a_corrupted_body_lists_as_unreadable(env: Env) -> None:
 
 
 @pytest.mark.usefixtures("windows")
+def test_a_second_setup_check_is_refused(env: Env) -> None:
+    workspace_id = env.code()
+    service = CheckService(env.store, env.service)
+    first = service.add_check(workspace_id, "setup", "uv sync", 600, True)
+    plain = service.add_check(workspace_id, "lint", "npm run lint", 60)
+    assert first.setup and not plain.setup
+    with pytest.raises(CodeRunError) as refused:
+        service.add_check(workspace_id, "again", "npm ci", 600, True)
+    assert refused.value.code == "setup_taken"
+    assert len(env.store.list_checks(workspace_id)) == 2
+    service.add_check(workspace_id, "more", "echo ok", 60)  # unflagged adds stay allowed
+
+
+@pytest.mark.usefixtures("windows")
+def test_list_marks_only_the_setup_check(env: Env) -> None:
+    workspace_id = env.code()
+    service = CheckService(env.store, env.service)
+    plain = service.add_check(workspace_id, "lint", "npm run lint", 60)
+    flagged = service.add_check(workspace_id, "setup", "uv sync", 600, True)
+    listed = service.list(workspace_id, None)
+    assert [(view.check_id, view.setup) for view, _ in listed] == [
+        (plain.check_id, False),
+        (flagged.check_id, True),
+    ]
+
+
+@pytest.mark.usefixtures("windows")
 def test_the_thirty_third_check_is_refused(env: Env) -> None:
     workspace_id = env.code()
     service = CheckService(env.store, env.service)

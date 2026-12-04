@@ -218,9 +218,10 @@ def save(
 def restore_files(git: CodeGit, tree: Path, oid: str) -> None:
     """Check the archive `oid` out into `tree`, a fresh `--no-checkout` worktree: the archive's
     tree into the index and onto disk, then the index commit's tree into the index, so the
-    staged, unstaged and untracked changes come back as a checkout writes them."""
+    staged, unstaged and untracked changes come back as a checkout writes them. Every read is
+    `--no-replace-objects`, so a replace ref cannot swap the archive commit's own content."""
     with _hooks_off() as hooks:
-        config = (*hooks, *LONG_PATHS)
+        config = ("--no-replace-objects", *hooks, *LONG_PATHS)
         _run(git, tree, "read-tree", f"{oid}^{{tree}}", config=config)
         _run(git, tree, "checkout-index", "-a", config=config, timeout=FILES_TIMEOUT_S)
         _run(git, tree, "read-tree", f"{oid}^2^{{tree}}", config=config)

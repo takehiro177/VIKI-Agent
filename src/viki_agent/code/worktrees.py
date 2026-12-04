@@ -709,10 +709,11 @@ class WorktreeService:
 
     def _git_add(self, root: Path, row: WorktreeRow, hooks: bool) -> None:
         """`git worktree add`, with long paths on (Windows) and, unless `hooks`, the checkout
-        hooks off."""
+        hooks off. `--no-replace-objects`, so a replace ref in the repository cannot swap the
+        start commit's content: the tree holds the commit's own files."""
         args = (
-            *worktree_archive.LONG_PATHS, "worktree", "add", "-b", row["branch"], row["path"],
-            row["base_oid"],
+            "--no-replace-objects", *worktree_archive.LONG_PATHS, "worktree", "add", "-b",
+            row["branch"], row["path"], row["base_oid"],
         )  # fmt: skip
         with self._guarded(root):
             if hooks:

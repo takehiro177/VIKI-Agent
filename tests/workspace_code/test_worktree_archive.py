@@ -245,6 +245,25 @@ def test_restore_files_brings_back_the_status_the_staged_blobs_and_the_files(
 
 
 @needs_git
+def test_restore_files_holds_the_archive_commits_own_content_whatever_a_replace_ref_says(
+    tmp_path: Path,
+) -> None:
+    root, tree, _ = _dirty(tmp_path)
+    git = _code_git(tmp_path)
+    archive = save(git, root, WORKTREE_ID, snapshot(git, tree), branch=BRANCH)
+    other = _git(root, "commit-tree", f"{archive}^1^{{tree}}", "-m", "other").strip()
+    restored = tmp_path / "restored"
+    base = f"{archive}^1"
+    _git(root, "worktree", "add", "-q", "--no-checkout", "-b", "back", str(restored), base)
+    _git(root, "replace", archive, other)  # a ref write: reads of `archive` now see `other`
+
+    restore_files(git, restored, archive)
+
+    assert (restored / "unstaged.txt").read_bytes() == b"unstaged\n"  # the archive's own file
+    assert (restored / "new.txt").read_bytes() == b"untracked\n"
+
+
+@needs_git
 def test_drop_deletes_the_ref_only_while_it_names_the_given_commit(tmp_path: Path) -> None:
     root, tree, head = _dirty(tmp_path)
     git = _code_git(tmp_path)

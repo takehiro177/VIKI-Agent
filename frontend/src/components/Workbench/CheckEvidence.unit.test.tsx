@@ -38,6 +38,7 @@ const check = (name: string, last_run: CheckRunJson | null): CodeCheckJson => ({
   name,
   command: "x",
   timeout_s: 600,
+  setup: false,
   created_at: "2026-10-04T10:00:00.000Z",
   readable: true,
   last_run,

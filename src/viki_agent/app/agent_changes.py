@@ -4,7 +4,8 @@ The agent surface holds a safety change with `AgentChanges.hold` and records eac
 applies itself with `record`; every hold and every record lands in a 64-entry journal with the
 calling chat's session id, and `seq` rises per applied change. `made` answers whether a chat's
 session id recorded an operation on a target since launch, from a set the journal's cap does not
-trim, so a resumed chat (a new key for the same session) keeps what it made. A hold expires
+trim, so a resumed chat (a new key for the same session) keeps what it made; `pending_targets` names
+what an operation's waiting holds target. A hold expires
 after `ttl_s` or once its chat's process has ended (`live(grant_id)` is false): it is then no
 longer listed and a decision on it gets 409 `expired`. The two Apply routes answer only requests
 `authorized` accepts, meant to be the window token alone, and a POST needs an allowed Origin. A
@@ -165,6 +166,16 @@ class AgentChanges:
                 grant_id, kind, summary, apply, now + self._ttl_s, entry
             )
             return {"change_id": entry["change_id"], "expires_in_s": math.ceil(self._ttl_s)}
+
+    def pending_targets(self, operation: str) -> set[str]:
+        """The targets of the holds of `operation` still waiting for a decision, any chat's."""
+        with self._lock:
+            self._expire(self._clock())
+            return {
+                hold.entry["target"]
+                for hold in self._holds.values()
+                if hold.entry["state"] == "pending" and hold.entry["operation"] == operation
+            }
 
     def for_session(self, session_id: str) -> dict[str, Any]:
         """One chat's waiting holds and its newest journal entries, newest first."""

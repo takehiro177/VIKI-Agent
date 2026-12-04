@@ -69,11 +69,11 @@ def _row(session_id: str = SID, **changes: Any) -> dict[str, Any]:
 
 
 def test_fresh_store_has_exact_version_twenty_one_session_labels(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 46
+    assert storage.SCHEMA_VERSION == 47
     assert storage._SESSION_METADATA_SCHEMA_V20 == LEGACY_SCHEMA
     state = AppState(tmp_path / "state.json", Prefs())
     with state.store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (46,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (47,)
         assert connection.execute(
             "SELECT sql FROM sqlite_schema WHERE name='session_metadata'"
         ).fetchone() == (storage._SESSION_METADATA_SCHEMA,)
@@ -89,7 +89,7 @@ def test_schema_twenty_labels_migrate_at_cap_with_valid_source_backup(tmp_path: 
     database = _version_twenty(tmp_path, storage.MAX_SESSION_METADATA)
     # Steps 22-25 reshape these tables too (bots, messaging, jev_* into decision_*, then the
     # proposal table); they are out of this test's scope, like session_metadata, which has its
-    # own comparison above.
+    # own comparison above. Step 47 adds a column and an index to code_checks.
     reshaped = ",".join(
         f"'{name}'"
         for name in (
@@ -99,6 +99,8 @@ def test_schema_twenty_labels_migrate_at_cap_with_valid_source_backup(tmp_path: 
             *_DROPPED_AT_46,
             *storage.PROJECT_SCHEMAS,
             "worktrees",
+            "code_checks",
+            *storage.CHECK_INDEXES_V47,
         )
     )
     with contextlib.closing(sqlite3.connect(database)) as connection:

@@ -39,6 +39,7 @@ from viki_agent.code.session_roots import (
     SessionRoots,
 )
 from viki_agent.code.task_roots import MAX_TASK_FOLDERS, MIN_TASK_FOLDERS, TaskFolder, start_task
+from viki_agent.code.worktree_ready import WorktreeReady
 from viki_agent.code.worktrees import Worktree, WorktreeError, WorktreeService
 from viki_agent.storage import StateError
 from viki_agent.vaults.vault_mutation import MutationError
@@ -161,6 +162,10 @@ _ACTIONS = ("remove", "adopt", "forget", "unlock_needed")
 _OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 MAX_PATH_CHARS = 1024
 MAX_NAME_CHARS = 200
+# The origins a tree the window creates or restores can have and still get the include copy: a
+# `bot` copy and an `adopted` tree do not. Only a worktree the window creates also gets its setup
+# check started at once; a restore copies only.
+_COPIED_ORIGINS = frozenset({"ui", "cli"})
 
 
 def _refusal(code: str, workspace_id: str | None = None) -> Response:
@@ -366,6 +371,7 @@ def root_routes(
     can_start: Callable[[], bool] = lambda: True,
     outside: OutsideService | None = None,
     origin_of: Callable[[Sequence[str]], Mapping[str, str]] | None = None,
+    ready: WorktreeReady | None = None,
 ) -> list[Route]:
     """`git_settings`, when given, adds the folder's Git-settings baseline read and confirm.
     `can_start`, asked on the loop, says whether the live-session limit admits one more session
@@ -373,7 +379,13 @@ def root_routes(
     adds the list of worktrees the app did not make; its remove, adopt and move-in routes are
     the worktree service's. `origin_of`, asked off the loop, says each worktree id's origin
     (`ui`, `cli`, `bot` or `adopted`): a worktree on the wire then carries it as `origin`, so
-    the window can tell an adopted one, and without it the row has no `origin`."""
+    the window can tell an adopted one, and without it the row has no `origin`. `ready`, when
+    given, sets up a worktree the window creates or restores once it is made: for a `ui` or `cli`
+    tree the project's `.worktreeinclude` files are copied in, and a tree the window creates then
+    has the folder's setup check (a command the user typed in Checks) started at once. A restore
+    gets the copy only, since it holds content read from a ref a chat could have moved, and a tree
+    of another origin gets neither. A failure after the tree is made never changes the answer and
+    logs only its type or code."""
     capacity = anyio.CapacityLimiter(MAX_ROOT_REQUESTS)
 
     async def list_roots(_: Request) -> Response:
@@ -415,6 +427,28 @@ def root_routes(
         rows = [asdict(worktree) for worktree in found]
         return rows if origin_of is None else await run_sync(with_origins, rows)
 
+    async def made_ready(worktree: Worktree, *, start: bool) -> None:
+        """Copy the include files into the window's new or restored tree, then, when `start` (a
+        create, not a restore), start the folder's setup check there when it has one. Nothing
+        here is the route's answer."""
+        if ready is None:
+            return
+        try:
+            view = await run_sync(worktrees.view, worktree.worktree_id)
+            if view is None or view.state != "ready" or view.origin not in _COPIED_ORIGINS:
+                return
+            await ready.include(view.workspace_id, view.worktree_id)
+            if not start:
+                return
+            found = await run_sync(ready.setup_check, view.workspace_id)
+            if found is None:
+                return
+            started = await ready.start(view.workspace_id, view.worktree_id, found[0])
+            if started != "running":
+                _LOGGER.warning("worktree setup not started (%s)", started)
+        except Exception as error:
+            _LOGGER.warning("worktree setup failed (%s)", type(error).__name__)
+
     def project_worktrees() -> dict[str, Any]:
         found, truncated = worktrees.list(MAX_WORKTREE_ROWS)
         descriptions = describe([worktree.worktree_id for worktree in found]) if describe else {}
@@ -437,6 +471,7 @@ def root_routes(
             body["root_physical_id"],
             body["branch"],
         )
+        await made_ready(worktree, start=True)
         return json_response({"worktree": (await wired(worktree))[0]}, 201)
 
     async def remove_worktree(request: Request) -> Response:
@@ -470,6 +505,7 @@ def root_routes(
         worktree = await worktrees.restore(
             request.path_params["worktree_id"], body["policy_revision"], body["root_physical_id"]
         )
+        await made_ready(worktree, start=False)
         return json_response({"worktree": (await wired(worktree))[0]})
 
     async def list_outside(request: Request) -> Response:

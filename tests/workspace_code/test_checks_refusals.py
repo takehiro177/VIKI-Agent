@@ -100,7 +100,7 @@ def _request(
         query = "" if worktree_id is None else f"?worktree={worktree_id}"
         return client.get(f"/api/v2/code/{workspace_id}/checks{query}", headers=BEARER)
     if route == "create":
-        body = {"name": "check", "command": "echo viki", "timeout_s": 600}
+        body = {"name": "check", "command": "echo viki", "timeout_s": 600, "setup": False}
         url = f"/api/v2/code/{workspace_id}/checks"
     else:
         body = {"worktree_id": worktree_id}

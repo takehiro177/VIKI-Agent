@@ -51,6 +51,16 @@ calling chat, taken from its grant and never from the body. `done` runs at once 
 the window's Apply (`worktree_done`) and applies the same `WorktreeService.done` then. A Bot's copy
 is refused everywhere. Every refusal leaves the tree, its scratch and its row as they were.
 
+With the setup service (`ready`), a `cli` or `ui` tree a chat makes or restores gets, once it is
+made, the project's `.worktreeinclude` files copied in (`WorktreeReady.include`, which runs
+nothing) and then its folder's setup check, a saved check the user flagged in the window. The
+chat never starts that check: it always waits for the window's Apply (`worktree_change`, action
+`setup`, reason `chat_made` for a new tree, `restored` for a restored one). The reply adds
+`included` and `setup`; a hold over its caps is `setup.state` `not_started` with its code, and the
+tree stands. Apply starts the run only in the same folder, still `ready`, while
+that check is still the folder's setup check. `GET worktrees` rows add `setup`: `held` while such
+a hold waits, else the outcome of the check's newest run in that tree, `none` without one.
+
 The outside operations read the worktrees a project's repository lists that the app did not make
 (`OutsideService.list`, as the window's route does, whole on one worker thread and one listing at
 a time across chats, a second answering `overloaded`; a lock reason, a path and a branch name in
@@ -112,13 +122,14 @@ from viki_agent.automation.routines import (
 from viki_agent.automation.scheduler import Scheduler
 from viki_agent.automation.tasks import TaskRunner
 from viki_agent.catalog import _UUID_RE
-from viki_agent.code import issues_api, pulls_api, roots_api
+from viki_agent.code import checks_api, issues_api, pulls_api, roots_api
 from viki_agent.code.code_api import _canonical
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.issues import IssueReader, valid_number
 from viki_agent.code.outside_worktrees import OutsideService
 from viki_agent.code.projects import Project, ProjectError, ProjectService
 from viki_agent.code.pulls import PullReader
+from viki_agent.code.worktree_ready import Included, WorktreeReady
 from viki_agent.code.worktree_rules import REASONS
 from viki_agent.code.worktrees import (
     WorktreeError,
@@ -391,6 +402,16 @@ _NO_ACTION = {
 _COUNTED = 1 << 12
 # `done`'s cleanup verdict -> the outcome a chat is told.
 _DONE_OUTCOME = {"remove": "removed", "archive": "archived"}
+# The origins whose new or restored tree gets the include copy and the setup check: a chat's own
+# and the window's. A Bot's copy and an adopted tree get neither.
+_SET_UP_ORIGINS = frozenset({"cli", "ui"})
+# A held setup's refused start at Apply: the Checks route's own status and fixed message by code,
+# and `not_flagged` for a check no longer flagged since it was held.
+_SETUP_STATUS = {**checks_api._STATUS, "not_flagged": 409}
+_SETUP_MESSAGES = {
+    **checks_api._MESSAGES,
+    "not_flagged": "That check no longer runs in every new worktree. Run it from Checks.",
+}
 
 _Handler = Callable[[AgentGrant, str | None, dict[str, Any]], Coroutine[Any, Any, Response]]
 
@@ -407,6 +428,21 @@ def _tree_refusal(raised: str) -> tuple[str, int, str]:
     if code not in _TREE_STATUS:
         code = "unavailable"
     return code, _TREE_STATUS[code], _TREE_MESSAGES[code]
+
+
+def _setup_refusal(raised: str) -> tuple[str, int, str]:
+    """The code, status and fixed message a held setup's refused start is answered with at
+    Apply; `unavailable` for a code the table does not know."""
+    code = raised if raised in _SETUP_STATUS else "unavailable"
+    return code, _SETUP_STATUS[code], _SETUP_MESSAGES[code]
+
+
+def _setup(
+    state: str, check: str | None = None, reason: str | None = None, pending: object = None
+) -> dict[str, Any]:
+    """A reply's `setup`: its state, the check's name, why it waits or did not start, and the
+    held change (`change_id`, `expires_in_s`) while it waits."""
+    return {"state": state, "check": check, "reason": reason, "pending": pending}
 
 
 def _answer(error: Exception) -> Response:
@@ -542,6 +578,7 @@ def agent_routes(
     projects: Callable[[], ProjectService | None] = lambda: None,
     worktrees: Callable[[], WorktreeService | None] = lambda: None,
     outside: Callable[[], OutsideService | None] = lambda: None,
+    ready: Callable[[], WorktreeReady | None] = lambda: None,
 ) -> list[Route]:
     """The agent surface's one route; `bots` and `usage` are None when the app has no Bots,
     `status` reports no vault's starter state when `bootstrap` is None, and the dictation
@@ -550,7 +587,9 @@ def agent_routes(
     operations answer 503 `unavailable`. `pulls` gives the pull request reader the same way, and
     `projects` and `worktrees` the project and worktree services for the project operations
     (`worktrees` for `GET worktrees`). `outside` gives the outside-worktree service the same way;
-    without one, the outside operations answer 503 `unavailable`."""
+    without one, the outside operations answer 503 `unavailable`. `ready` gives the setup of a
+    new or restored worktree the same way; without one, no tree is copied into or set up and
+    every worktree reply is as it was before setup existed."""
     capacity = anyio.CapacityLimiter(MAX_IN_FLIGHT)
     # Held from the check to the write in `add_routine` and `create_bot`.
     binding = asyncio.Lock()
@@ -1097,9 +1136,25 @@ def agent_routes(
     async def get_worktrees(
         grant: AgentGrant, _target: str | None, _body: dict[str, Any]
     ) -> Response:
-        found, truncated = await run_sync(worktree_service().views)
-        shown = [tree_view(view, grant.session_id) for view in visible(found)]
-        return json_response({"worktrees": shown, "truncated": truncated})
+        return json_response(await run_sync(tree_list, grant.session_id))
+
+    def tree_list(session_id: str) -> dict[str, Any]:
+        """The trees a chat sees; with the setup service, each row's `setup`: `held` while a
+        setup waits for Apply on it, else its setup check's newest run there
+        (`WorktreeReady.state`)."""
+        found, truncated = worktree_service().views()
+        shown = visible(found)
+        rows = [tree_view(view, session_id) for view in shown]
+        service = ready()
+        if service is not None:
+            held = changes.pending_targets("worktrees.setup")
+            for row, view in zip(rows, shown, strict=True):
+                row["setup"] = (
+                    "held"
+                    if view.worktree_id in held
+                    else service.state(view.workspace_id, view.worktree_id)
+                )
+        return {"worktrees": rows, "truncated": truncated}
 
     def tree_id(target: str | None) -> str:
         """The worktree id a change operation names; anything but a canonical id names none."""
@@ -1174,7 +1229,95 @@ def agent_routes(
         found = await run_sync(trees.view, made.worktree_id)
         if found is None:
             raise AgentChangeError("unavailable", 503, "VIKI Agent couldn't do that just now.")
-        return json_response({"worktree": tree_view(found, grant.session_id)}, 201)
+        extra = await setup_for(grant, found, restored=False)
+        return json_response({"worktree": tree_view(found, grant.session_id), **extra}, 201)
+
+    async def setup_for(grant: AgentGrant, view: WorktreeView, *, restored: bool) -> dict[str, Any]:
+        """What a chat's new or restored `cli` or `ui` tree gets once it is made: `included`, the
+        include copy's counts (`Included`), and `setup` (`_setup`). Empty without the setup
+        service, so the reply is as before. The tree stands whatever happens here: a failure is
+        the code `unavailable` in the reply, never the reply's status."""
+        service = ready()
+        if service is None or view.origin not in _SET_UP_ORIGINS:
+            return {}
+        try:
+            included = await service.include(view.workspace_id, view.worktree_id)
+        except Exception as error:  # the copy's own refusals are already its `refused` code
+            logger.warning("worktree setup: copy failed (%s)", type(error).__name__)
+            included = Included(0, 0, "unavailable")
+        try:
+            found = await run_sync(service.setup_check, view.workspace_id)
+        except Exception as error:
+            logger.warning("worktree setup: check unreadable (%s)", type(error).__name__)
+            setup = _setup("not_started", None, "unavailable")
+        else:
+            if found is None:
+                setup = _setup("none")
+            else:
+                setup = set_up(grant, service, view, *found, restored=restored)
+        return {"included": asdict(included), "setup": setup}
+
+    def set_up(
+        grant: AgentGrant,
+        service: WorktreeReady,
+        view: WorktreeView,
+        check_id: str,
+        check: str,
+        *,
+        restored: bool,
+    ) -> dict[str, Any]:
+        """Hold the folder's setup check `check_id` (named `check`) for `view`'s tree until the
+        window's Apply; nothing starts here. The reason is `restored` for a restored tree (it
+        brings back uncommitted changes) and `chat_made` for a new one. A hold over its caps is
+        `not_started` with its code."""
+        reason = "restored" if restored else "chat_made"
+        try:
+            pending = hold_setup(grant, service, view, check_id, check, reason)
+        except AgentChangeError as refused:  # the hold's caps
+            return _setup("not_started", check, refused.code)
+        except Exception as error:
+            logger.warning("worktree setup: hold failed (%s)", type(error).__name__)
+            return _setup("not_started", check, "unavailable")
+        return _setup("held", check, reason, pending)
+
+    def hold_setup(
+        grant: AgentGrant,
+        service: WorktreeReady,
+        view: WorktreeView,
+        check_id: str,
+        check: str,
+        reason: str,
+    ) -> dict[str, Any]:
+        """Hold the setup run for the window's Apply (`worktree_change`, action `setup`). Apply
+        starts it only in the same folder, still `ready`, and only while `check_id` is still the
+        folder's setup check (`WorktreeReady.start`'s `not_flagged`); a refused start is a 4xx
+        with the Checks route's fixed message."""
+        trees = worktree_service()
+
+        async def apply() -> dict[str, Any]:
+            now = await run_sync(trees.view, view.worktree_id)
+            if now is None or now.state != "ready" or now.path != view.path:
+                raise AgentChangeError(*_tree_refusal("worktree_not_ready"))
+            started = await service.start(view.workspace_id, view.worktree_id, check_id)
+            if started != "running":
+                raise AgentChangeError(*_setup_refusal(started))
+            return {"worktree_id": view.worktree_id, "setup": "running"}
+
+        summary = {
+            **change_summary("setup", view.name, view.project or "", view.branch, view.path),
+            "check": check,
+            "start": view.base_oid,
+            "reason": reason,
+        }
+        return changes.hold(
+            grant.id,
+            grant.session_id,
+            "worktrees.setup",
+            view.worktree_id,
+            "worktree_change",
+            summary,
+            apply,
+        )
 
     async def set_worktree(grant: AgentGrant, target: str | None, body: dict[str, Any]) -> Response:
         purpose, pinned = body["purpose"], body["pinned"]
@@ -1276,7 +1419,8 @@ def agent_routes(
         await trees.restore(worktree_id, revision, physical_id)
         changes.record(grant.id, grant.session_id, "worktrees.restore", worktree_id)
         after = await run_sync(trees.view, worktree_id) or found
-        return json_response({"worktree": tree_view(after, grant.session_id)})
+        extra = await setup_for(grant, after, restored=True)
+        return json_response({"worktree": tree_view(after, grant.session_id), **extra})
 
     def outside_service() -> OutsideService:
         service = outside()

@@ -15,6 +15,7 @@ from tests.persistence.test_storage import (
     OTHER,
     SID,
     _after_step_46,
+    _after_step_47,
     _downgrade_task_flows,
     _workspace,
 )
@@ -113,7 +114,9 @@ def _version_older(tmp_path: Path) -> Path:
             ),
         )
         connection.execute(
-            "INSERT INTO code_checks VALUES (?,?,?,?,?)", (_CHECK, OTHER, b"sealed", 600, _STAMP)
+            "INSERT INTO code_checks (check_id,workspace_id,body,timeout_s,created_at) "
+            "VALUES (?,?,?,?,?)",
+            (_CHECK, OTHER, b"sealed", 600, _STAMP),
         )
         connection.execute(
             f"INSERT INTO check_runs VALUES ({','.join('?' * 13)})",
@@ -126,7 +129,7 @@ def _version_older(tmp_path: Path) -> Path:
 
 
 def test_fresh_store_has_the_task_flows_table(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 46
+    assert storage.SCHEMA_VERSION == 47
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (storage.SCHEMA_VERSION,)
@@ -151,7 +154,7 @@ def test_a_store_one_version_older_upgrades_with_rows_intact(tmp_path: Path) -> 
     with contextlib.closing(sqlite3.connect(database)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (storage.SCHEMA_VERSION,)
         assert _ddl(connection) == {}
-        assert _rows(connection, (*_KEPT, "projects")) == _after_step_46(rows)
+        assert _rows(connection, (*_KEPT, "projects")) == _after_step_47(_after_step_46(rows))
 
 
 def test_a_newer_store_is_refused_unchanged(tmp_path: Path) -> None:

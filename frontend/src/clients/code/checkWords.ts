@@ -13,6 +13,7 @@ const REFUSALS: Record<string, string> = {
   check_limit: "A folder keeps at most 32 checks. Delete one first.",
   check_running: "This check is running. Cancel it or wait until it ends.",
   run_limit: "Four checks are running. Wait until one ends.",
+  setup_taken: "Another check already runs in every new worktree. Delete it first.",
   check_unreadable: UNREADABLE,
   unknown_check: NO_CHECK,
   unknown_run: NO_CHECK,

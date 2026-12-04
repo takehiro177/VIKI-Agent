@@ -162,6 +162,26 @@ async def test_create_makes_a_ready_worktree_at_the_pinned_base(tmp_path: Path) 
     }
 
 
+@needs_git
+async def test_create_checks_out_the_start_commits_own_content_whatever_a_replace_ref_says(
+    tmp_path: Path,
+) -> None:
+    root = _committed(tmp_path)
+    start = _git(root, "rev-parse", "HEAD").strip()
+    _git(root, "checkout", "-q", "-b", "other")
+    (root / "a.txt").write_text("REPLACEMENT\n", encoding="utf-8")
+    _commit(root, "other")
+    other = _git(root, "rev-parse", "HEAD").strip()
+    _git(root, "checkout", "-q", "main")
+    _git(root, "replace", start, other)  # a local ref write: reads of `start` now see `other`
+    rig = _rig(tmp_path, root)
+
+    worktree = await rig.create()
+
+    assert worktree.base_oid == start
+    assert (Path(worktree.path) / "a.txt").read_text(encoding="utf-8") == "alpha\n"
+
+
 @pytest.mark.parametrize("branch", BAD_BRANCHES)
 def test_valid_branch_refuses_each_bad_name(branch: str) -> None:
     assert not valid_branch(branch)

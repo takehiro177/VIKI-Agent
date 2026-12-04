@@ -677,3 +677,32 @@ test("an adopt or move card never mentions ignored files", async () => {
   await screen.findByText("Adopt worktree fix-login");
   expect(screen.queryByText(/git-ignored/)).toBeNull();
 });
+
+test.each([
+  ["chat_made", "A chat made this worktree; setup runs only when you apply it."],
+  ["restored", "It was restored with its uncommitted changes."],
+])("a setup card says what runs, where and why it waits (%s)", async (reason, line) => {
+  shown(
+    outside("setup", "fix-login", "C:/code/fix-login", {
+      check: "Install",
+      start: "0123456789abcdef0123",
+      reason,
+    }),
+  );
+  expect(await screen.findByText("Set up worktree fix-login")).toBeTruthy();
+  expect(screen.getByText("Check: Install")).toBeTruthy();
+  expect(screen.getByText("Start: 0123456789ab")).toBeTruthy();
+  expect(screen.getByText("Project: app")).toBeTruthy();
+  expect(screen.getByText("Branch: fix/login")).toBeTruthy();
+  expect(screen.getByText(line)).toBeTruthy();
+  expect(
+    screen.getByText(
+      "Apply runs your check in this worktree as it is now, with your account's rights.",
+    ),
+  ).toBeTruthy();
+});
+
+test("a setup card shows a check name with markup as plain text", async () => {
+  shown(outside("setup", "x", "C:/a", { check: "<b>i</b>", start: "abc", reason: "restored" }));
+  expect(await screen.findByText("Check: <b>i</b>")).toBeTruthy();
+});

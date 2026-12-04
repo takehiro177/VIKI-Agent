@@ -1045,6 +1045,27 @@ project list` shows them.
   removed. A purpose is a line of text up to 200 characters.
 - **Hooks are off:** a worktree a chat makes is added with the repository's hooks switched off,
   as for a Bot's copy.
+- **Local files:** a `.worktreeinclude` file at the main checkout's root, in gitignore syntax,
+  names files to copy into a new or restored worktree made in the window or by a chat. Only
+  files that are git-ignored in the main checkout and match a pattern are copied: regular files,
+  never through a link, never over an existing file. It copies all or nothing, under 2,000 files,
+  500 MiB in total and 50 MiB per file. A `**/` pattern does reach into a wholly ignored folder.
+  The copy runs nothing. Bot copies and adopted worktrees get none.
+- **Setup check:** add a saved check in the **Checks** tab with **Run in every new worktree**
+  ticked. Each code folder has at most one; the box is set only when you add the check, so to
+  change it, delete the check and add it again. VIKI Agent runs it on its own only in a worktree
+  you make in the window. A **Restore**, in the window or by a chat, gets its `.worktreeinclude`
+  files only: in the window its setup is one click in **Checks**, and a chat's restore still
+  waits for your **Apply**. A chat's new worktree gets its files at once, but its setup check
+  waits for your **Apply** too; the reason is that a chat made it, or that it was restored. The
+  check is a command you typed and runs the repository's code with your account's rights and no
+  sandbox. The run is an ordinary run of that check: see its output and history in the
+  **Checks** tab.
+- **What the reply shows:** a chat's `worktree new` and `worktree restore` replies show
+  `included` (copied, skipped, refused) and `setup`. `worktree list` shows each tree's `setup`:
+  `none`, `held`, `running`, `passed`, `failed`, `timed_out`, `cancelled` or `interrupted`.
+  `not_started` appears only in the `worktree new` and restore replies, when the hold itself was
+  refused.
 - **Disk space:** a new worktree is refused when less than 5 GiB is free where it would go.
 - **Limit:** chats together can hold at most 16 live worktrees, inside the 32 that VIKI Agent
   keeps in all, so a new one is refused with `worktree_limit` until one is finished with
