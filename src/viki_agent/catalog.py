@@ -115,6 +115,14 @@ a deadline by that file's own cost.
   stopped it wins; last of all, a scan that reached every session but could not open one of their
   transcripts answers `read_failed`. QUERY_MAX_CHARS is the admission bound on the raw query:
   server.py refuses a longer one before calling here.
+- written_files(session_ids) checks the same three budgets in the same order between the listed
+  chats (SEARCH_DEADLINE_S from the call's start, SEARCH_SCAN_BYTES through _read_cost) and reads
+  each transcript whole, or from its newest TAIL_WINDOW_BYTES when over FULL_READ_BYTES, as raw
+  lines: a line is parsed only when it names a write tool or flags an error, and it never takes
+  the parse permit nor touches the chain cache or a chain. It lists the main chain's Write, Edit,
+  MultiEdit and NotebookEdit calls except those whose tool_result is an error; a rewound branch
+  still counts, since it wrote to disk. One snapshot of the recorded roots serves the call, and
+  nothing is kept after it.
 
 Memory note: one session can be hundreds of MB and grows every turn, which invalidates its cache
 entries. So lines are iterated from the file's bytes, never split into a second copy, and the
@@ -148,6 +156,7 @@ from pathlib import Path
 from stat import S_ISREG
 from typing import Any, Literal, Protocol
 
+from viki_agent.conversations.artifacts import MAX_ARTIFACT_PATH_BYTES, MAX_ARTIFACT_PATH_CHARS
 from viki_agent.drivers.claude.mapper import _SUBAGENT_TOOLS, HistoryMedia, Mapper
 from viki_agent.events import (
     Event,
@@ -219,6 +228,9 @@ SEARCH_RESPONSE_BYTES = 256 * 1024
 # Code points of the raw query. Enforced by server.py before any read (a 400), not here: this
 # module's floor and NFKC rules still decide what a short query means.
 QUERY_MAX_CHARS = 256
+# The tools whose calls write a file. Mirrors messaging.bot_fence.WRITE_TOOLS, which a test pins
+# equal: importing it here would make this module depend on the messaging layer.
+WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 # The most roots one RootLookup snapshot lists, so a snapshot with fewer is complete. Mirrors
 # session_roots.MAX_ROOT_ROWS, which a test pins equal: importing it would be an import cycle,
 # since session_roots loads this module.
@@ -248,6 +260,12 @@ _SearchReason = Literal[
     "read_failed",
     "project_unreadable",
 ]
+# What the raw-line prefilter of written_files looks for: a write tool's call, or an error flag in
+# either of the spellings a JSON writer produces.
+_WRITE_NAMES = tuple(f'"{name}"'.encode() for name in sorted(WRITE_TOOLS))
+_TOOL_USE = b'"tool_use"'
+_ERROR_FLAGS = (b'"is_error":true', b'"is_error": true')
+_CONTROL_RE = re.compile(r"[\x00-\x1f]")
 
 
 @dataclass(frozen=True)
@@ -264,6 +282,29 @@ class HistoryPage:
 class ConversationChain:
     status: _ChainStatus
     entries: list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class WrittenFile:
+    """One file a chat wrote: its raw path as the transcript holds it, the folder the chat ran
+    in (None: the vault), the newest write's time (a 24-character UTC stamp) and the write count."""
+
+    session_id: str
+    path: str
+    root: Path | None
+    at: str
+    writes: int
+
+
+@dataclass(frozen=True)
+class WrittenScan:
+    files: list[WrittenFile]
+    state: Literal["ready", "partial"]
+    reason: Literal["", "cancelled", "time_budget", "scan_budget", "file_budget", "read_failed"] = (
+        ""
+    )
+    scanned: int = 0  # chats read
+    total: int = 0  # chats asked for, once deduplicated and checked as ids
 
 
 class RootLookup(Protocol):
@@ -735,6 +776,114 @@ def _snippet(text: str, match_start: int, match_end: int, limit: int) -> str:
     if trail:
         snippet += "…"
     return snippet
+
+
+def _bounded_path(value: str) -> bool:
+    """A written path worth listing: 1 to MAX_ARTIFACT_PATH_CHARS characters, at most
+    MAX_ARTIFACT_PATH_BYTES in UTF-8, and no control character."""
+    if not 1 <= len(value) <= MAX_ARTIFACT_PATH_CHARS or _CONTROL_RE.search(value):
+        return False
+    try:
+        return len(value.encode("utf-8")) <= MAX_ARTIFACT_PATH_BYTES
+    except UnicodeEncodeError:  # a lone surrogate has no UTF-8 form
+        return False
+
+
+def _utc_stamp(value: Any) -> str | None:
+    """An entry's timezone-aware ISO timestamp as `YYYY-MM-DDTHH:MM:SS.mmmZ`, else None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value)
+        if moment.tzinfo is None:
+            return None
+        return moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    except ValueError, OverflowError:
+        return None
+
+
+def _written_calls(raw: bytes, seen: set[str]) -> tuple[dict[str, tuple[str, int]], set[str]]:
+    """The writes in one transcript's bytes, as {raw path: (newest `at`, write count)}, and the
+    ids of the calls it saw first (those not in `seen`).
+
+    Only the main chain's entries count (never isSidechain). A call whose tool_result, anywhere in
+    these bytes, is an error is subtracted at the end, because the result comes after the call. A
+    line is parsed only when the raw bytes show a write tool's call or an error flag, so a
+    multi-hundred-MB transcript is mostly byte searches (see the module docstring)."""
+    calls: list[tuple[str, str, str]] = []  # (tool_use id, path, at)
+    errored: set[str] = set()
+    ids: set[str] = set()
+    for line in _iter_lines(raw):
+        if not (
+            (_TOOL_USE in line and any(name in line for name in _WRITE_NAMES))
+            or any(flag in line for flag in _ERROR_FLAGS)
+        ):
+            continue
+        try:
+            entry = json.loads(line.decode("utf-8", errors="replace"))
+        except ValueError, RecursionError:
+            continue
+        if not isinstance(entry, dict) or entry.get("isSidechain") is True:
+            continue
+        message = entry.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if entry.get("type") == "user" and block.get("type") == "tool_result":
+                call_id = block.get("tool_use_id")
+                if block.get("is_error") is True and isinstance(call_id, str):
+                    errored.add(call_id)
+                continue
+            name, call_id = block.get("name"), block.get("id")
+            if (
+                entry.get("type") != "assistant"
+                or block.get("type") != "tool_use"
+                or not isinstance(name, str)
+                or name not in WRITE_TOOLS
+                or not isinstance(call_id, str)
+                or call_id in seen
+                or call_id in ids
+            ):
+                continue
+            tool_input = block.get("input")
+            if not isinstance(tool_input, dict):
+                continue
+            path = tool_input.get("file_path")
+            if not isinstance(path, str):
+                path = tool_input.get("notebook_path")
+            at = _utc_stamp(entry.get("timestamp"))
+            if not isinstance(path, str) or not _bounded_path(path) or at is None:
+                continue
+            ids.add(call_id)
+            calls.append((call_id, path, at))
+    folded: dict[str, tuple[str, int]] = {}
+    for call_id, path, at in calls:
+        if call_id in errored:
+            continue
+        newest, count = folded.get(path, ("", 0))
+        folded[path] = (max(newest, at), count + 1)
+    return folded, ids
+
+
+def _read_written(
+    path: Path, stat: os.stat_result, seen: set[str]
+) -> tuple[dict[str, tuple[str, int]], set[str]]:
+    """`_written_calls` over one transcript read whole within FULL_READ_BYTES, else by its newest
+    tail window. The bytes are local to this call, so a scan holds one transcript at a time, as
+    `_search_transcript` does. Raises OSError for a file that cannot be read or that changed while
+    it was, so a caller can tell an unread file from one with no writes."""
+    raw = (
+        _window(path, 0, stat.st_size)
+        if stat.st_size <= FULL_READ_BYTES
+        else _tail_window(path, stat.st_size)
+    )
+    fresh = path.stat()
+    if (fresh.st_size, fresh.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
+        raise OSError("transcript changed during read")
+    return _written_calls(raw, seen)
 
 
 class Catalog:
@@ -1451,3 +1600,77 @@ class Catalog:
             "file_budget" if windowed else ("listing_partial" if listing.state == "partial" else "")
         )
         return _search_result(hits[:SEARCH_LIMIT], reason, scanned, len(eligible), unread=unread)
+
+    def written_files(
+        self,
+        session_ids: Sequence[str],
+        *,
+        cancelled: Callable[[], bool] | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> WrittenScan:
+        """The files the listed chats wrote, one entry per chat and raw path.
+
+        Budgets are checked between chats in run_search's order: cancelled() first (the answer is
+        then no files at all), the deadline measured from this call, then the byte budget. A chat
+        whose transcript does not exist yet is skipped without a trace; one that cannot be read, or
+        changed while it was read, contributes nothing and makes the answer `read_failed` unless a
+        stronger reason applies, and so does a failed roots lookup. A tool_use id counts once
+        across the call, in the order given. The result is in that order, a chat's files by first
+        write."""
+        started = clock()
+        chats = [sid for sid in dict.fromkeys(session_ids) if _UUID_RE.match(sid)]
+        # One snapshot for every chat: a chat that is not in it ran in the vault. A failed lookup
+        # leaves every chat to the vault's project, where a chat run in another folder is missing,
+        # so the answer cannot be `ready` (the listing's rule: `ready` would present them as gone).
+        lookup = self._recorded_roots()
+        roots = lookup or {}
+        files: list[WrittenFile] = []
+        seen: set[str] = set()
+        scanned = 0
+        scanned_bytes = 0
+        windowed = False
+        unread = lookup is None
+        stopped: Literal["", "time_budget", "scan_budget"] = ""
+        for sid in chats:
+            if cancelled is not None and cancelled():
+                return WrittenScan(
+                    files=[], state="partial", reason="cancelled", scanned=scanned, total=len(chats)
+                )
+            if clock() - started >= SEARCH_DEADLINE_S:
+                stopped = "time_budget"
+                break
+            recorded = roots.get(sid)
+            path = self._transcript(sid, recorded)
+            stat = _stat_for_read(path)
+            if isinstance(stat, str):
+                if stat == "unreadable":
+                    unread = True
+                continue  # missing: not written yet, which is not a failure
+            cost = _read_cost(stat.st_size)
+            if scanned_bytes + cost > SEARCH_SCAN_BYTES:
+                stopped = "scan_budget"
+                break
+            scanned_bytes += cost
+            try:
+                folded, ids = _read_written(path, stat, seen)
+            except OSError:
+                unread = True  # nothing from it, and no claim that it was read
+                continue
+            seen |= ids
+            files.extend(
+                WrittenFile(sid, written, recorded, at, count)
+                for written, (at, count) in folded.items()
+            )
+            scanned += 1
+            windowed = windowed or stat.st_size > FULL_READ_BYTES
+
+        reason: Literal["", "time_budget", "scan_budget", "file_budget", "read_failed"] = (
+            stopped or ("file_budget" if windowed else ("read_failed" if unread else ""))
+        )
+        return WrittenScan(
+            files=files,
+            state="partial" if reason else "ready",
+            reason=reason,
+            scanned=scanned,
+            total=len(chats),
+        )

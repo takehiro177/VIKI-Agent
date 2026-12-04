@@ -1,0 +1,121 @@
+/* The "Written by <Bot>" section of the Files tab. The rail can be 240 px wide (208 px of
+   content). File names, folders and chat titles are Bot-written: a long name or path with no
+   spaces breaks anywhere instead of widening the rail. */
+.bot-written :is(li, span, button, p) {
+  overflow-wrap: anywhere;
+}
+
+.bot-written-day + .bot-written-day {
+  margin-top: 8px;
+}
+
+.bot-written-day-label {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.bot-written-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bot-written-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 4px 0;
+  font-size: 13px;
+  color: var(--t1);
+}
+
+.bot-written-name {
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+
+button.bot-written-name {
+  cursor: pointer;
+}
+
+button.bot-written-name:hover {
+  text-decoration: underline;
+}
+
+.bot-written-folder {
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.bot-written-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.bot-written-chat {
+  min-width: 0;
+}
+
+.bot-written-chat--link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--t2);
+  text-align: left;
+  cursor: pointer;
+}
+
+.bot-written-chat--link:hover {
+  color: var(--t1);
+  text-decoration: underline;
+}
+
+.bot-written-more {
+  display: block;
+  min-height: 28px;
+  margin-top: 2px;
+  padding: 4px 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--or);
+  cursor: pointer;
+}
+
+.bot-written-more:hover {
+  color: var(--or-hi);
+}
+
+.bot-written-partial {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+button.bot-written-name:focus-visible,
+.bot-written-chat--link:focus-visible,
+.bot-written-more:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  button.bot-written-name:focus-visible,
+  .bot-written-chat--link:focus-visible,
+  .bot-written-more:focus-visible {
+    outline-color: Highlight;
+  }
+}

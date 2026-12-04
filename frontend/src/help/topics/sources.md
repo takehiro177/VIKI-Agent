@@ -26,4 +26,6 @@ prefilled editor for you to review before **Create note**; in a protected vault 
 draft asking VIKI to save it instead — nothing is written until you confirm. In the right panel's
 **Files** tab, **Files in this chat** lists every file VIKI changed or read, every page it fetched and every
 search it ran this chat, newest first, with anything only an agent touched filed under
-**By agents**.
+**By agents**. In a Bot's chat, **Written by** the Bot below it lists the files that Bot wrote in
+its main chat and newest threads, newest first. A note in your open vault opens in the Vault view,
+and the chat name opens that chat.

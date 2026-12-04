@@ -679,6 +679,17 @@ outcome with <strong>Open latest run chat</strong>, plus its Mattermost delivery
 that run. The general <strong>Up next</strong> list is not shown beside a Bot&#x27;s chat; the <strong>Routines</strong> section
 keeps the full list. A plain chat&#x27;s Home is unchanged, and a shared thread tab&#x27;s Home shows its
 participants. <strong>Context &amp; loadout</strong> opens from the context ring in the message box.</p>
+<p>In a Bot&#x27;s main chat or task thread, the right panel&#x27;s <strong>Files</strong> tab adds <strong>Written by</strong> and the
+Bot&#x27;s name (for Chief, <strong>Written by Chief</strong>) under <strong>Files in this chat</strong>, for a Bot of the open
+vault. It lists the files the Bot wrote with
+Write, Edit, MultiEdit or NotebookEdit in its main chat and its newest 50 threads, newest first,
+at most 100, in groups by day. Routine runs and shared-thread turns are not read, a write the
+Bot was refused is not listed, and files its subagents wrote are not listed. Each row shows the
+file name, its folder, the chat it was written in and the time. A note in the open vault opens in
+the Vault view, and the chat name opens that chat. The section reads while <strong>Files</strong> is selected
+and again once each time the chat in front finishes a reply. One read stops at 2 seconds or
+2 GiB and says so in the section; <strong>Retry</strong> reads again. <code>viki-agent bots files &lt;bot-id&gt;</code> gives
+the same list from the command line.</p>
 <ul>
 <li><strong>Find a Bot:</strong> filters the roster by name, purpose or role.</li>
 </ul>

@@ -235,6 +235,7 @@ import { RecoveryView } from "./components/Recovery/RecoveryView";
 import { AgentRuns } from "./components/RightRail/AgentRuns";
 import { BetweenChats } from "./components/RightRail/BetweenChats";
 import { BotHome } from "./components/RightRail/BotHome";
+import { BotWrittenFiles } from "./components/RightRail/BotWrittenFiles";
 import { ConnectorsTab } from "./components/RightRail/ConnectorsTab";
 import { FilesTab } from "./components/RightRail/FilesTab";
 import { HomeTab } from "./components/RightRail/HomeTab";
@@ -839,6 +840,12 @@ function threadActiveAt(thread: TeamThread): string | null {
  * client as some other failure. */
 function inspectNever(): Promise<PreparedProfilePreview> {
   return Promise.reject(new ProfileLaunchApiError(404, "not_found"));
+}
+
+/** `BotsApi.files` is optional; narrowing the client itself (not a fresh wrapper object) keeps the
+ * "Written by" section's read effect from re-running on every render. */
+function hasBotFiles(api: BotsApi | undefined): api is BotsApi & Required<Pick<BotsApi, "files">> {
+  return api?.files !== undefined;
 }
 
 /** The history note's copy for each error code; any other code (too_large, unavailable) gets
@@ -5101,6 +5108,10 @@ export function App({
   // the chat's code folder.
   const lastFinishedTurnId =
     selectedView?.turns.findLast((turn) => turn.status !== "running")?.id ?? "";
+  // The Files tab's cue to read what a Bot wrote: only a LIVE turn finishing moves it, because a
+  // history page landing later also changes lastFinishedTurnId and would scan a second time.
+  const lastFinishedLiveTurnId =
+    selectedView?.turns.findLast((turn) => !turn.history && turn.status !== "running")?.id ?? "";
   // The independent fork draft stays with its source selection even after that source closes.
   const editorKey =
     forkArmedFrom === selectedIdState && forkEditorId
@@ -9855,6 +9866,15 @@ export function App({
   const botHomeShown = Boolean(botsApi && botHere && selectedId && railThreadId === null);
   // Home's cards come from the active vault only, as the Kanban view's own condition.
   const homeVault = vaultApi && activeVault?.kind === "vault" && !codeActive ? activeVault : null;
+  // The Files tab's "Written by" section follows Home's Bot test and its vault test: the server
+  // answers 409 for a Bot outside the open vault, so that Bot gets no section and no read.
+  const writtenFor =
+    botHomeShown &&
+    botHere &&
+    hasBotFiles(botsApi) &&
+    botHere.bot.workspace_id === (homeVault?.workspace_id ?? activeWorkspaceId ?? "")
+      ? { bot: botHere, api: botsApi }
+      : null;
   // Renderless and rendered beside `{palette}` in both returns, not in a sidebar slot some views
   // drop, so a view switch does not restart its read. Its key is prefixed: `cardCheckRunner`, a
   // sibling there, is keyed by the bare workspace id, and two siblings with one key remount each
@@ -10328,6 +10348,26 @@ export function App({
                           : {})}
                       />
                     </>
+                  ),
+                }
+              : {})}
+            {...(writtenFor
+              ? {
+                  written: (
+                    <BotWrittenFiles
+                      active={rightRailPanel === "files"}
+                      botId={writtenFor.bot.botId}
+                      botName={botName(writtenFor.bot.bot)}
+                      botWorkspaceId={writtenFor.bot.bot.workspace_id}
+                      botsApi={writtenFor.api}
+                      chatId={selectedId}
+                      refreshKey={lastFinishedLiveTurnId}
+                      nowMs={now}
+                      // The guarded path Home's Open chat uses, never a chat sink directly.
+                      onOpenSession={(id) => {
+                        if (navigate({ view: "chat" })) openSession(id, true);
+                      }}
+                    />
                   ),
                 }
               : {})}

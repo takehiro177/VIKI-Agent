@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 STARTER_NAME = "viki"
-STARTER_VERSION = 16
+STARTER_VERSION = 17
 
 # Write order: every file the starter vault ships, as the destination path a chat session sees.
 FILES: tuple[str, ...] = (
