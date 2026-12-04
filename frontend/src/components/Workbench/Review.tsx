@@ -14,7 +14,7 @@ import { CheckEvidence } from "./CheckEvidence";
 import { DiffView } from "./DiffView";
 import type { ReviewPulls } from "./PullRequest";
 import { changeWords, IntegrationPanel, kindWords, PushPanel, reviewRefusal } from "./ReviewPanels";
-import { rootRefusal } from "./Worktrees";
+import { rootRefusal } from "./rootRefusal";
 import "./Review.css";
 
 type ViewState = { path: string; integration: boolean } & (

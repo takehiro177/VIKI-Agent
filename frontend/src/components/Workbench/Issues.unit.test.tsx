@@ -1,7 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
-import type { CodeApi } from "../../clients/code/codeApi";
 import {
   type IssueDetailJson,
   type IssueJson,
@@ -11,7 +10,6 @@ import {
 import type { RootsApi, WorktreeJson } from "../../clients/code/rootsApi";
 import { refreshRoots, resetRoots } from "../../state/sessionRoots";
 import { GH_INSTALL_URL, Issues, issueRefusal } from "./Issues";
-import { Workbench, type WorkbenchIssues, type WorkbenchRoots } from "./Workbench";
 
 const A = "00000000-0000-4000-8000-00000000000a";
 const TREE = "00000000-0000-4000-8000-0000000000aa";
@@ -100,63 +98,6 @@ function mountIssues(
   );
   return { onOpenUrl };
 }
-
-function codeApi(): CodeApi {
-  return {
-    tree: vi.fn(async () => ({ path: "", truncated: false, entries: [] })),
-    file: vi.fn(),
-    search: vi.fn(),
-    changes: vi.fn(),
-    diff: vi.fn(),
-    save: vi.fn(),
-  } as unknown as CodeApi;
-}
-
-function mountWorkbench(issues?: WorkbenchIssues, roots?: WorkbenchRoots) {
-  render(
-    <Workbench
-      api={codeApi()}
-      folders={[folder()]}
-      activeId={A}
-      onQuote={vi.fn()}
-      onOpenInEditor={vi.fn()}
-      onOpenSettings={vi.fn()}
-      onBack={vi.fn()}
-      fontSize={13}
-      lineWrap={false}
-      {...(issues ? { issues } : {})}
-      {...(roots ? { roots } : {})}
-    />,
-  );
-}
-
-const tabs = () =>
-  within(screen.getByRole("tablist"))
-    .queryAllByRole("tab")
-    .map((t) => t.textContent);
-
-test("the Issues tab shows only with an issues client", () => {
-  mountWorkbench();
-  expect(tabs()).not.toContain("Issues");
-  cleanup();
-  mountWorkbench({ api: issuesApi(), onOpenUrl: vi.fn() });
-  expect(tabs()).toContain("Issues");
-});
-
-test("nothing runs gh until the Issues tab is opened", async () => {
-  const api = issuesApi();
-  mountWorkbench({ api, onOpenUrl: vi.fn() });
-  await settled();
-  expect(api.list).not.toHaveBeenCalled();
-  expect(api.view).not.toHaveBeenCalled();
-  await act(async () => {
-    fireEvent.click(screen.getByRole("tab", { name: "Issues" }));
-  });
-  await settled();
-  expect(api.list).toHaveBeenCalledTimes(1);
-  expect(vi.mocked(api.list).mock.calls[0]?.slice(0, 3)).toEqual([A, null, null]);
-  expect(screen.getByText("Crash on start")).toBeTruthy();
-});
 
 test("each issue shows its number, title, labels, author and update time", async () => {
   mountIssues(issuesApi());
@@ -323,7 +264,7 @@ const DRAFT = [
   "",
 ].join("\n");
 
-test("Open a chat reads the issue, then starts a chat with its text quoted, unsent", async () => {
+test("New worktree from issue reads the issue, then starts with its number and its text quoted, unsent", async () => {
   const calls: string[] = [];
   const api = issuesApi({
     view: vi.fn(async () => {
@@ -338,12 +279,12 @@ test("Open a chat reads the issue, then starts a chat with its text quoted, unse
   mountIssues(api, { onStartSession });
   await settled();
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Open a chat on issue #7" }));
+    fireEvent.click(screen.getByRole("button", { name: "New worktree from issue #7" }));
   });
   await settled();
   expect(calls).toEqual(["view", "start"]);
   expect(vi.mocked(api.view).mock.calls[0]?.slice(0, 3)).toEqual([A, null, 7]);
-  expect(onStartSession).toHaveBeenCalledWith({ workspace_id: A, worktree_id: null }, DRAFT);
+  expect(onStartSession).toHaveBeenCalledWith({ workspace_id: A, worktree_id: null }, DRAFT, 7);
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -357,7 +298,7 @@ test("a cut issue's text ends with a line saying so", async () => {
   mountIssues(api, { onStartSession });
   await settled();
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Open a chat on issue #7" }));
+    fireEvent.click(screen.getByRole("button", { name: "New worktree from issue #7" }));
   });
   await settled();
   expect(onStartSession.mock.calls[0]?.[1]).toBe(
@@ -384,7 +325,7 @@ test("a failed view shows its refusal and starts nothing", async () => {
   mountIssues(api, { onStartSession });
   await settled();
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Open a chat on issue #7" }));
+    fireEvent.click(screen.getByRole("button", { name: "New worktree from issue #7" }));
   });
   await settled();
   expect(api.view).toHaveBeenCalledTimes(1);
@@ -399,33 +340,15 @@ test("a refused start is shown in words", async () => {
   mountIssues(issuesApi(), { onStartSession });
   await settled();
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Open a chat on issue #7" }));
+    fireEvent.click(screen.getByRole("button", { name: "New worktree from issue #7" }));
   });
   await settled();
   expect(onStartSession).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("alert").textContent).not.toBe("");
 });
 
-test("without a session starter there is no Open a chat", async () => {
+test("without a session starter there is no New worktree from issue", async () => {
   mountIssues(issuesApi());
   await settled();
-  expect(screen.queryByRole("button", { name: /Open a chat/ })).toBeNull();
-});
-
-test("the Workbench passes its roots' start to Open a chat", async () => {
-  const onStartSession = vi.fn(async () => null);
-  const api = issuesApi();
-  mountWorkbench({ api, onOpenUrl: vi.fn() }, {
-    api: {} as RootsApi,
-    onStartSession,
-  } as WorkbenchRoots);
-  await act(async () => {
-    fireEvent.click(screen.getByRole("tab", { name: "Issues" }));
-  });
-  await settled();
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Open a chat on issue #7" }));
-  });
-  await settled();
-  expect(onStartSession).toHaveBeenCalledWith({ workspace_id: A, worktree_id: null }, DRAFT);
+  expect(screen.queryByRole("button", { name: /New worktree from issue/ })).toBeNull();
 });

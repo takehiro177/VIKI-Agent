@@ -3191,6 +3191,8 @@ def create_app(
                     origin_of=worktree_origins(manager.app_state.store),
                     ready=worktree_ready,
                     card_of=worktree_cards(manager.app_state.store),
+                    place=project_service.place_for,
+                    require_space=project_service.require_space,
                 )
             )
             review = CodeReview(manager.app_state.store, code_git)

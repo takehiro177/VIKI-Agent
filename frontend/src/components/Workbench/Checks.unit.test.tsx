@@ -177,6 +177,40 @@ describe("the checkout", () => {
     expect(api.list).toHaveBeenLastCalledWith(W, one.worktree_id, expect.anything());
   });
 
+  test("initialWorktree preselects that ready worktree and lists there", async () => {
+    const one = worktree({ branch: "viki/one" });
+    noteWorktree(one);
+    noteWorktree(worktree({ branch: "viki/two" }));
+    const api = stub();
+    render(<Checks api={api} folder={folder()} canRun initialWorktree={one.worktree_id} />);
+    await settle();
+    expect(api.list).toHaveBeenLastCalledWith(W, one.worktree_id, expect.anything());
+    expect((screen.getByRole("combobox", { name: "Run in" }) as HTMLSelectElement).value).toBe(
+      one.worktree_id,
+    );
+  });
+
+  test("initialWorktree falls back to the folder when that worktree is gone or not ready", async () => {
+    const busy = worktree({ branch: "viki/busy", state: "removing" });
+    noteWorktree(busy);
+    const api = stub();
+    render(<Checks api={api} folder={folder()} canRun initialWorktree={busy.worktree_id} />);
+    await settle();
+    expect(api.list).toHaveBeenLastCalledWith(W, null, expect.anything());
+    cleanup();
+    const again = stub();
+    render(
+      <Checks
+        api={again}
+        folder={folder()}
+        canRun
+        initialWorktree="00000000-0000-4000-8000-0000000000ff"
+      />,
+    );
+    await settle();
+    expect(again.list).toHaveBeenLastCalledWith(W, null, expect.anything());
+  });
+
   test("the note and an empty list are shown", async () => {
     await show(stub());
     expect(screen.getByText(/^A check runs a command you write in this folder/)).toBeTruthy();

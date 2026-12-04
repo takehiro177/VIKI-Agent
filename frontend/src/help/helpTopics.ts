@@ -9,13 +9,13 @@ import type { HelpTopicId } from "../components/Help/helpStore";
 import agentsMd from "./topics/agents.md?raw";
 import approvalsMd from "./topics/approvals.md?raw";
 import chatsMd from "./topics/chats.md?raw";
-import codeMd from "./topics/code.md?raw";
 import dataMd from "./topics/data.md?raw";
 import decisionMd from "./topics/decision.md?raw";
 import gettingStartedMd from "./topics/getting-started.md?raw";
 import glossaryMd from "./topics/glossary.md?raw";
 import keyboardShortcutsMd from "./topics/keyboard-shortcuts.md?raw";
 import messagingMd from "./topics/messaging.md?raw";
+import projectsMd from "./topics/projects.md?raw";
 import routinesMd from "./topics/routines.md?raw";
 import settingsMd from "./topics/settings.md?raw";
 import sourcesMd from "./topics/sources.md?raw";
@@ -107,10 +107,10 @@ export const HELP_TOPICS: HelpTopic[] = [
     related: ["sources", "data"],
   },
   {
-    id: "code",
-    title: titleOf(codeMd),
-    lead: leadOf(codeMd),
-    body: codeMd,
+    id: "projects",
+    title: titleOf(projectsMd),
+    lead: leadOf(projectsMd),
+    body: projectsMd,
     group: "Using VIKI Agent",
     related: ["approvals", "settings"],
   },
@@ -120,7 +120,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     lead: leadOf(agentsMd),
     body: agentsMd,
     group: "Using VIKI Agent",
-    related: ["approvals", "routines", "code"],
+    related: ["approvals", "routines", "projects"],
   },
   {
     id: "decision",

@@ -9,3 +9,33 @@
   font-size: 11.5px;
   color: var(--t3);
 }
+
+.rail-worktree {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.rail-worktree-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.rail-worktree-branch {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--t3);
+  overflow-wrap: anywhere;
+}
+
+.rail-main-checkout {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  color: var(--t3);
+  overflow-wrap: anywhere;
+}

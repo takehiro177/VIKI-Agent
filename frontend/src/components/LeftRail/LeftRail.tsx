@@ -12,7 +12,7 @@ export type RailDestination =
   | "vault"
   | "agents"
   | "routines"
-  | "code"
+  | "projects"
   | "decision";
 
 const DESTINATIONS: Record<RailDestination, { label: string; icon: IconName }> = {
@@ -24,7 +24,7 @@ const DESTINATIONS: Record<RailDestination, { label: string; icon: IconName }> =
   vault: { label: "Vault", icon: "folder" },
   agents: { label: "Agents", icon: "agents" },
   routines: { label: "Routines", icon: "routines" },
-  code: { label: "Code", icon: "code" },
+  projects: { label: "Projects", icon: "code" },
   decision: { label: "Decision", icon: "decision" },
 };
 

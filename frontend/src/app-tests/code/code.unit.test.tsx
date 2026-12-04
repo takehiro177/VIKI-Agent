@@ -1,14 +1,17 @@
 /**
- * The Code view as App wires it. The Workbench is stubbed to its props (its own suite covers its
- * screens): the folders and active id App hands it, a quote and an open it sends back, and the
- * Code tab, the restored view and the vault surfaces a code folder turns off.
+ * The code surfaces as App wires them now that Projects replaced the Code view. The Projects view
+ * is stubbed to its props (its own suite covers its screens): the code folders App hands it, and
+ * the page Back, Settings and Escape rules around it. The Files tab and the file preview run for
+ * real: the editor settings, a quote and an open it sends back, and the vault surfaces a code
+ * folder turns off.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
-import { emptyRails, fakeRest, fakeViki, gate } from "../../accept/m3b/fakes";
+import { emptyRails, fakeViki, gate } from "../../accept/m3b/fakes";
 import type { CodeApi } from "../../clients/code/codeApi";
-import type { WorkbenchProps } from "../../components/Workbench";
+import type { ProjectsViewProps } from "../../components/Projects/ProjectsView";
+import type { CodePreviewProps } from "../../components/Workbench/CodePreview";
 import type { Rails } from "../../protocol";
 import { dropBuffer, getBuffer, putBuffer } from "../../state/codeBuffers";
 import { setUnsavedWork } from "../../state/unsavedWork";
@@ -17,22 +20,28 @@ import type { VaultOpsApi } from "../../state/vaultOpsApi";
 import { fakeDurable } from "../../testDurable";
 import {
   capabilitiesFixture,
-  FAKE_WORKSPACE_ID,
   fakeShellApi,
   listingFixture,
   settingsFixture,
   workspaceFixture,
 } from "../../testShell";
-import { openWorkbench } from "../../testWorkbench";
+import {
+  emptyRootsApi,
+  openFilesTab,
+  openListedChat,
+  openProjects,
+  restWithChat,
+} from "../projects/testProjects";
 
-vi.mock("../../components/Workbench", () => ({
-  Workbench: (props: WorkbenchProps) => (
+vi.mock("../../components/Projects/ProjectsView", () => ({
+  ProjectsView: (props: ProjectsViewProps) => (
     <section>
-      <h1>Workbench stub</h1>
-      <p data-testid="folders">{props.folders.map((folder) => folder.name).join(",")}</p>
-      <p data-testid="active">{props.activeId ?? "none"}</p>
-      <p data-testid="editor">
-        {`${props.fontSize}|${props.lineWrap}|${props.recovery ? "recovery" : "none"}`}
+      <h1>Projects stub</h1>
+      <p data-testid="folders">
+        {props.folders
+          .filter((folder) => folder.kind === "code")
+          .map((folder) => folder.name)
+          .join(",")}
       </p>
       <section className="code-editor">
         {/* biome-ignore lint/a11y/useSemanticElements: the stub stands for a contenteditable editor */}
@@ -46,34 +55,32 @@ vi.mock("../../components/Workbench", () => ({
         />
         <input aria-label="stub find" />
       </section>
-      <button type="button" onClick={() => props.recovery?.list()}>
-        recovery list
-      </button>
-      <button type="button" onClick={() => props.recovery?.forget("op-1")}>
-        recovery forget
-      </button>
-      <button type="button" onClick={() => props.onQuote("`src/a.ts:3-5`")}>
-        quote
-      </button>
-      <button type="button" onClick={() => props.onOpenInEditor(FAKE_WORKSPACE_ID, "src/a.ts", 3)}>
-        open
-      </button>
-      <button type="button" onClick={props.onOpenSettings}>
+      <button type="button" onClick={props.onAddProject}>
         settings
       </button>
-      {props.renderBack?.(props.onBack) ?? (
-        <button type="button" onClick={props.onBack}>
-          back
-        </button>
-      )}
+      <button type="button">elsewhere</button>
     </section>
   ),
 }));
+
+// Keep the real preview; capture its props to read what App hands the editor.
+let previewProps: CodePreviewProps | null = null;
+vi.mock("../../components/Workbench/CodePreview", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../components/Workbench/CodePreview")>();
+  return {
+    ...actual,
+    CodePreview: (props: CodePreviewProps) => {
+      previewProps = props;
+      return <actual.CodePreview {...props} />;
+    },
+  };
+});
 
 const CODE_ID = "55555555-5555-4555-8555-555555555555";
 
 beforeEach(() => {
   window.sessionStorage.clear();
+  previewProps = null;
 });
 
 afterEach(() => {
@@ -86,8 +93,20 @@ afterEach(() => {
 function codeApi(): CodeApi {
   const pending = () => new Promise<never>(() => {});
   return {
-    tree: pending,
-    file: pending,
+    tree: async (_id, path) => ({
+      path,
+      entries: [{ name: "a.ts", type: "file", size: 10 }],
+      truncated: false,
+    }),
+    file: async (_id, path) => ({
+      path,
+      size: 10,
+      sha256: "a".repeat(64),
+      encoding: "utf-8",
+      newline: "lf",
+      text: "first line\nsecond line",
+      reason: null,
+    }),
     search: pending,
     changes: pending,
     diff: pending,
@@ -176,9 +195,10 @@ function mount(
   const { container } = render(
     <App
       viki={fake.viki}
-      rest={fakeRest(options.rails ? { rails: options.rails } : {})}
+      rest={restWithChat(options.rails ? { rails: options.rails } : {})}
       durable={fakeDurable()}
       shell={shell}
+      rootsApi={emptyRootsApi()}
       vaultApi={vaultApi()}
       {...(options.ops ? { vaultOpsApi: options.ops } : {})}
       {...(options.code === false ? {} : { codeApi: codeApi() })}
@@ -188,14 +208,31 @@ function mount(
   return { ...fake, container, shell };
 }
 
-test("the explicit right Code entry shows the Workbench with the code folders and the active one", async () => {
+const codeContent = () => screen.getByRole("region", { name: "Code content" });
+const codeSidebar = () => screen.queryByRole("region", { name: "Code sidebar" });
+
+/** Opens a.ts from the Files tab of the listed chat, in the middle preview. */
+async function openFile(): Promise<void> {
+  await openListedChat();
+  await openFilesTab();
+  await settled();
+  await click(screen.getByRole("button", { name: "a.ts" }));
+  await settled();
+}
+
+async function quoteLine(): Promise<void> {
+  fireEvent.click(within(codeContent()).getByText("1"));
+  await click(screen.getByRole("button", { name: "Quote in chat" }));
+}
+
+test("the Projects icon shows the view with the code folders, and no Code destination remains", async () => {
   mount();
   await settled();
-  expect(screen.queryByText("Workbench stub")).toBeNull();
-  await openWorkbench();
-  expect(screen.getByText("Workbench stub")).toBeTruthy();
+  expect(screen.queryByText("Projects stub")).toBeNull();
+  await openProjects();
+  expect(screen.getByText("Projects stub")).toBeTruthy();
   expect(JSON.parse(window.sessionStorage.getItem("viki.view") ?? "null")).toMatchObject({
-    view: "code",
+    view: "projects",
   });
   expect(
     within(screen.getByRole("navigation", { name: "Navigation and sessions" })).queryByRole(
@@ -204,23 +241,22 @@ test("the explicit right Code entry shows the Workbench with the code folders an
     ),
   ).toBeNull();
   expect(screen.getByTestId("folders").textContent).toBe("app code");
-  expect(screen.getByTestId("active").textContent).toBe(CODE_ID);
 });
 
-test("Escape inside the code editor stays in the Code view; elsewhere in it, Escape returns to the chat", async () => {
+test("Escape inside the code editor stays in Projects; elsewhere in it, Escape returns to the chat", async () => {
   mount();
   await settled();
-  await openWorkbench();
+  await openProjects();
   const escapeFrom = (element: HTMLElement) => {
     act(() => element.focus());
     fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
   };
   escapeFrom(screen.getByTestId("stub-editor"));
-  expect(screen.getByText("Workbench stub")).toBeTruthy();
+  expect(screen.getByText("Projects stub")).toBeTruthy();
   escapeFrom(screen.getByLabelText("stub find"));
-  expect(screen.getByText("Workbench stub")).toBeTruthy();
-  escapeFrom(screen.getByRole("button", { name: "recovery list" }));
-  expect(screen.queryByText("Workbench stub")).toBeNull();
+  expect(screen.getByText("Projects stub")).toBeTruthy();
+  escapeFrom(screen.getByRole("button", { name: "elsewhere" }));
+  expect(screen.queryByText("Projects stub")).toBeNull();
 });
 
 function opsApi(): VaultOpsApi {
@@ -237,7 +273,13 @@ function setPlatform(platform: string) {
   Object.defineProperty(window.navigator, "platform", { value: platform, configurable: true });
 }
 
-test("passes the editor settings to the Workbench", async () => {
+function editorSettings(): string {
+  const props = previewProps;
+  if (!props) throw new Error("preview was not opened");
+  return `${props.fontSize}|${props.lineWrap}|${props.recovery ? "recovery" : "none"}`;
+}
+
+test("passes the editor settings to the file preview", async () => {
   setPlatform("Win32");
   const ops = opsApi();
   mount({
@@ -245,10 +287,12 @@ test("passes the editor settings to the Workbench", async () => {
     ops,
   });
   await settled();
-  await openWorkbench();
-  expect(screen.getByTestId("editor").textContent).toBe("16|true|recovery");
-  await click(screen.getByRole("button", { name: "recovery list" }));
-  await click(screen.getByRole("button", { name: "recovery forget" }));
+  await openFile();
+  expect(editorSettings()).toBe("16|true|recovery");
+  await act(async () => {
+    await previewProps?.recovery?.list();
+    await previewProps?.recovery?.forget("op-1");
+  });
   expect(ops.resolve).toHaveBeenCalledWith("op-1", "forget");
 });
 
@@ -256,16 +300,16 @@ test("the editor settings fall back off Windows, out of range and without an ops
   setPlatform("MacIntel");
   mount({ effective: { "workbench.code_font_size": 30, "workbench.line_wrap": "yes" } });
   await settled();
-  await openWorkbench();
-  expect(screen.getByTestId("editor").textContent).toBe("13|false|none");
+  await openFile();
+  expect(editorSettings()).toBe("13|false|none");
   cleanup();
   mount({ effective: { "workbench.code_font_size": 12.5 } });
   await settled();
-  await openWorkbench();
-  expect(screen.getByTestId("editor").textContent).toBe("13|false|none");
+  await openFile();
+  expect(editorSettings()).toBe("13|false|none");
 });
 
-test("a held code buffer: leaving the Code view asks nothing and unload is prevented", async () => {
+test("a held code buffer: leaving Projects asks nothing and unload is prevented", async () => {
   putBuffer({
     workspaceId: CODE_ID,
     ref: "src/a.ts",
@@ -276,9 +320,9 @@ test("a held code buffer: leaving the Code view asks nothing and unload is preve
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     mount();
     await settled();
-    await openWorkbench();
+    await openProjects();
     await click(screen.getByRole("button", { name: "Back" }));
-    expect(screen.queryByText("Workbench stub")).toBeNull();
+    expect(screen.queryByText("Projects stub")).toBeNull();
     expect(confirm).not.toHaveBeenCalled();
     const event = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(event);
@@ -288,71 +332,80 @@ test("a held code buffer: leaving the Code view asks nothing and unload is preve
   }
 });
 
-test("a vault is active: the Workbench gets no active id", async () => {
+test("a code folder is active: the Files tab shows its sidebar; a vault is active: it shows none", async () => {
+  mount({ active: "code" });
+  await settled();
+  await openListedChat();
+  await openFilesTab();
+  expect(codeSidebar()).toBeTruthy();
+  expect(screen.getByLabelText<HTMLSelectElement>("Code folder").value).toBe(CODE_ID);
+  cleanup();
+
   mount({ active: "vault" });
   await settled();
-  await openWorkbench();
-  expect(screen.getByTestId("active").textContent).toBe("none");
+  await openListedChat();
+  await openFilesTab();
+  expect(codeSidebar()).toBeNull();
 });
 
-test("the code view comes back after a reload", async () => {
+test("Projects comes back after a reload", async () => {
   window.sessionStorage.setItem(
     "viki.view",
-    JSON.stringify({ view: "code", page: "general", panel: "locations" }),
+    JSON.stringify({ view: "projects", page: "general", panel: "locations" }),
   );
   mount();
   await settled();
-  expect(screen.getByText("Workbench stub")).toBeTruthy();
+  expect(screen.getByText("Projects stub")).toBeTruthy();
 });
 
-test("without a code client the Code destination is absent and the view does not come back", async () => {
+test("without a code client the Projects destination is absent and the view does not come back", async () => {
   window.sessionStorage.setItem(
     "viki.view",
-    JSON.stringify({ view: "code", page: "general", panel: "locations" }),
+    JSON.stringify({ view: "projects", page: "general", panel: "locations" }),
   );
   mount({ code: false });
   await settled();
   expect(
-    within(screen.getByRole("navigation", { name: "Navigation and sessions" })).queryByRole(
-      "button",
-      { name: "Code" },
-    ),
+    within(screen.getByRole("navigation", { name: "Destinations" })).queryByRole("button", {
+      name: "Projects",
+    }),
   ).toBeNull();
   expect(screen.getByRole("tablist", { name: "Right sidebar" })).toBeTruthy();
   expect(screen.queryByRole("tab", { name: "Code" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Open workbench" })).toBeNull();
-  expect(screen.queryByText("Workbench stub")).toBeNull();
+  expect(screen.queryByText("Projects stub")).toBeNull();
 });
 
 test("a quote lands on its own line at the end of the draft and shows the chat", async () => {
   mount();
   await settled();
+  await openFile();
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "look at this" } });
-  await openWorkbench();
-  await click(screen.getByRole("button", { name: "quote" }));
-  expect(screen.queryByText("Workbench stub")).toBeNull();
-  expect(draftOf()).toBe("look at this\n`src/a.ts:3-5`\n");
+  await quoteLine();
+  expect(screen.queryByRole("region", { name: "Code content" })).toBeNull();
+  expect(draftOf()).toBe("look at this\n`a.ts:1`\n");
 });
 
 test("a quote into an empty draft adds no leading newline", async () => {
   mount();
   await settled();
-  await openWorkbench();
-  await click(screen.getByRole("button", { name: "quote" }));
-  expect(draftOf()).toBe("`src/a.ts:3-5`\n");
+  await openFile();
+  await quoteLine();
+  expect(draftOf()).toBe("`a.ts:1`\n");
 });
 
 test("open in the editor sends open.code with the line", async () => {
   const { socket } = mount();
   await settled();
-  await openWorkbench();
-  await click(screen.getByRole("button", { name: "open" }));
+  await openFile();
+  fireEvent.click(within(codeContent()).getByText("1"));
+  await click(screen.getByRole("button", { name: "Open in VS Code" }));
   expect(socket.sent.filter((message) => message.type === "open.code")).toEqual([
-    { type: "open.code", workspace_id: FAKE_WORKSPACE_ID, path: "src/a.ts", line: 3 },
+    { type: "open.code", workspace_id: CODE_ID, path: "a.ts", line: 1 },
   ]);
 });
 
-test("Settings Back returns to the calling Code view with its unsaved buffer", async () => {
+test("Settings Back returns to the calling Projects view with its unsaved buffer", async () => {
   putBuffer({
     workspaceId: CODE_ID,
     ref: "src/a.ts",
@@ -363,14 +416,14 @@ test("Settings Back returns to the calling Code view with its unsaved buffer", a
   try {
     mount();
     await settled();
-    await openWorkbench();
+    await openProjects();
     await click(screen.getByRole("button", { name: "settings" }));
-    expect(screen.queryByText("Workbench stub")).toBeNull();
+    expect(screen.queryByText("Projects stub")).toBeNull();
     expect(document.getElementById("settings-tab-workspaces")?.getAttribute("aria-selected")).toBe(
       "true",
     );
     await click(screen.getByRole("button", { name: "Back" }));
-    expect(screen.getByText("Workbench stub")).toBeTruthy();
+    expect(screen.getByText("Projects stub")).toBeTruthy();
     expect(getBuffer(CODE_ID, "src/a.ts")?.text).toBe("b");
     expect(confirm).not.toHaveBeenCalled();
   } finally {
@@ -381,7 +434,7 @@ test("Settings Back returns to the calling Code view with its unsaved buffer", a
 test("Settings history excludes dirty refusals and a repeated current subpage", async () => {
   mount();
   await settled();
-  await openWorkbench();
+  await openProjects();
   await click(screen.getByRole("button", { name: "settings" }));
   const general = document.getElementById("settings-tab-general") as HTMLElement;
   await click(general);
@@ -404,13 +457,13 @@ test("Settings history excludes dirty refusals and a repeated current subpage", 
     "true",
   );
   await click(screen.getByRole("button", { name: "Back" }));
-  expect(screen.getByText("Workbench stub")).toBeTruthy();
+  expect(screen.getByText("Projects stub")).toBeTruthy();
 });
 
-test("Data Back restores the prior panel then Code without recording a refused or noop panel", async () => {
+test("Data Back restores the prior panel then Projects without recording a refused or noop panel", async () => {
   mount();
   await settled();
-  await openWorkbench();
+  await openProjects();
   async function command(name: string) {
     await click(screen.getByRole("button", { name: "App menu" }));
     await click(screen.getByRole("menuitem", { name }));
@@ -435,13 +488,13 @@ test("Data Back restores the prior panel then Code without recording a refused o
   const navigation = JSON.parse(window.sessionStorage.getItem("viki.view") ?? "null");
   expect(navigation).toMatchObject({ view: "data", panel: "locations" });
   await click(screen.getByRole("button", { name: "Back" }));
-  expect(screen.getByText("Workbench stub")).toBeTruthy();
+  expect(screen.getByText("Projects stub")).toBeTruthy();
 });
 
 test("entering and leaving capability Recovery clears accepted page history", async () => {
   const { viki, shell } = mount();
   await settled();
-  await openWorkbench();
+  await openProjects();
   await click(screen.getByRole("button", { name: "settings" }));
   await click(document.getElementById("settings-tab-general") as HTMLElement);
   async function mode(value: "normal" | "recovery") {
@@ -459,7 +512,7 @@ test("entering and leaving capability Recovery clears accepted page history", as
   expect(document.getElementById("settings-tab-general")?.getAttribute("aria-selected")).toBe(
     "true",
   );
-  expect(screen.queryByText("Workbench stub")).toBeNull();
+  expect(screen.queryByText("Projects stub")).toBeNull();
   expect(screen.queryByLabelText("Message")).toBeNull();
 });
 

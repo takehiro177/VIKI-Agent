@@ -1,0 +1,173 @@
+import { defineCatalog } from "./defineCatalog";
+
+/**
+ * The Projects view's words: the tree (design 1.2), the worktree page (1.4) and New worktree with
+ * its refusals (1.6). Retired words (design 1.10) stay out of every value.
+ */
+export const catalog = defineCatalog({
+  en: {
+    "projects.title": "Projects",
+    "projects.add": "Add project…",
+    "projects.new_worktree": "New worktree",
+    "projects.refresh": "Refresh",
+    "projects.dismiss": "Dismiss",
+    "projects.back": "← Projects",
+    "projects.back_to": "← {project}",
+
+    // The first line of the tree: where things stand, and the one next action.
+    "projects.summary.quiet": "Nothing needs you.",
+    "projects.summary.needs_you": "{count} need you",
+    "projects.summary.needs_you_one": "1 needs you",
+    "projects.summary.merged": "{count} merged",
+    "projects.summary.working": "{count} working",
+    "projects.summary.next": "Next: {action} — {name}",
+
+    // The tree's states.
+    "projects.state.empty": "No projects yet. Add a code repository to give chats a place to work.",
+    "projects.state.loading": "Loading projects…",
+    "projects.state.read_failed": "Projects could not be read.",
+    "projects.state.merged_unchecked": "Merged work could not be checked.",
+    "projects.state.no_worktrees": "No worktrees yet.",
+    "projects.folder_gone": "Folder not found",
+    "projects.not_trusted": "Not trusted",
+    "projects.main_checkout": "Main checkout",
+    // The right sidebar's Work tab for a chat in a project's own folder.
+    "projects.work.main_checkout": "{project} · main checkout",
+    "projects.worktrees.one": "1 worktree",
+    "projects.worktrees.other": "{count} worktrees",
+
+    // The stage word beside its mark; colour is never the only signal.
+    "projects.stage.missing": "Missing",
+    "projects.stage.setting_up": "Setting up",
+    "projects.stage.needs_you": "Needs you",
+    "projects.stage.merged": "Merged",
+    "projects.stage.working": "Working",
+    "projects.stage.idle": "Idle",
+
+    // The main button, one row per kind of `primaryAction`. Setting up has no button.
+    "projects.action.trust": "Trust this project",
+    "projects.action.retry": "Retry",
+    "projects.action.remove_from_list": "Remove from list",
+    "projects.action.clean_up": "Clean up",
+    "projects.action.answer_in_chat": "Answer in chat",
+    "projects.action.open_chat": "Open chat",
+    "projects.action.commit": "Commit…",
+    "projects.action.commit_in_chat": "Commit in chat",
+    "projects.action.start_chat": "Start chat",
+    "projects.action.integrate": "Integrate into {base}",
+
+    // A row's one line of why, and the worktree page's lines 3 and 4.
+    "projects.why.missing": "The folder is gone. Remove it from the list.",
+    "projects.why.setting_up": "Creating the worktree…",
+    "projects.why.failed": "The worktree could not be created.",
+    "projects.why.merged": "Its work is merged. Clean up to remove it.",
+    "projects.why.needs_you": "A card waits in a chat here.",
+    "projects.why.working": "A reply is running in a chat here.",
+    "projects.why.idle": "Nothing is running here.",
+    "projects.why.untrusted": "Trust this project to work in it.",
+    "projects.line.from": "{branch} from {base}",
+    "projects.line.changed": "{count} changed",
+    "projects.line.clean": "clean",
+    "projects.line.ahead": "↑{count}",
+    "projects.chats": "Chats",
+    "projects.chats.new": "New chat",
+    "projects.chats.waiting": "waiting",
+    "projects.chats.working": "working",
+    "projects.git_unknown": "Git status unknown.",
+    "projects.git_waits": "A chat is working here. Wait until its turn ends.",
+
+    // A project's page: its header, its tabs and its Settings tab.
+    "projects.page.trusted": "Trusted",
+    "projects.page.main_checkout_on": "main checkout on {branch}",
+    "projects.page.worktrees": "Worktrees",
+    "projects.page.files": "Files",
+    "projects.page.issues": "Issues",
+    "projects.page.settings": "Settings",
+    "projects.page.manage_trust": "Manage trust",
+    "projects.page.trusted_line": "This project is trusted: chats can work in it.",
+
+    // The worktree page's tabs and its ⋯ More menu.
+    "projects.tab.changes": "Changes",
+    "projects.tab.checks": "Checks",
+    "projects.tab.pull_request": "Pull request",
+    "projects.tab.previews": "Previews",
+    "projects.more": "More",
+    "projects.more.open_terminal": "Open terminal",
+    "projects.more.open_in_vs_code": "Open in VS Code",
+    "projects.more.copy_path": "Copy path",
+    "projects.more.remove": "Remove worktree…",
+
+    // What Clean up and Remove from list answer.
+    "projects.done.removed": "The worktree is removed.",
+    "projects.done.archived": "Its work is archived and its branch is kept.",
+    "projects.done.working": "Cleaning up…",
+    "projects.done.failed": "The worktree could not be cleaned up. Try again.",
+
+    // The worktree table: column headers and its notes.
+    "projects.table.stage": "Stage",
+    "projects.table.worktree": "Worktree",
+    "projects.table.branch": "Branch → base",
+    "projects.table.git": "Git",
+    "projects.table.action": "Action",
+    "projects.table.no_root": "This folder can't be changed now.",
+    "projects.table.kept": "Kept: removal did not finish",
+
+    // Remove worktree.
+    "projects.remove.confirm_label": "Remove",
+    "projects.remove.confirm":
+      "This deletes the worktree's folder, including ignored files such as build output. The branch {branch} and its commits stay.",
+    "projects.remove.removed": "Removed the worktree. The branch {branch} stays.",
+    "projects.remove.dirty":
+      "Not removed: {count} changed or new files. Commit or discard them first.",
+    "projects.remove.git_refused":
+      "Git did not remove the worktree. Check its folder, then try again.",
+
+    // New worktree.
+    "projects.new.title": "New worktree",
+    "projects.new.project": "Project",
+    "projects.new.name": "Name",
+    "projects.new.name_hint": "A name for the worktree",
+    "projects.new.start_from": "Start from",
+    "projects.new.start_head": "Current checkout",
+    "projects.new.start_branch": "Branch",
+    "projects.new.purpose": "Purpose",
+    "projects.new.first_message": "First message (not sent)",
+    "projects.new.cancel": "Cancel",
+    "projects.new.create": "Create worktree",
+    "projects.new.creating": "Creating worktree…",
+
+    // Why a create was refused.
+    "projects.refusal.trust_required": "Trust this project first.",
+    "projects.refusal.name_taken": "That name was used before in this project. Choose another.",
+    "projects.refusal.worktree_limit": "VIKI Agent keeps at most 32 worktrees. Remove one first.",
+    "projects.refusal.low_disk": "Less than 5 GB free in the work home.",
+    "projects.refusal.branch_exists": "A branch with that name already exists.",
+    "projects.refusal.work_home_unusable":
+      "Can't use the work home. Check its location in Settings.",
+    "projects.refusal.invalid_name":
+      "Names can use lowercase letters, numbers, and . _ - (up to 64 characters).",
+    "projects.refusal.invalid_branch":
+      "Branch names can use letters, numbers, and . _ - / (up to 100 characters).",
+    "projects.refusal.project_unavailable": "Can't read the project's folder. Check its location.",
+    "projects.refusal.worktree_in_use": "A chat runs there. Close it first.",
+    "projects.refusal.ref_not_found": "Can't find that branch or commit.",
+    "projects.refusal.invalid_purpose": "Keep the purpose to 200 characters or fewer.",
+    "projects.refusal.other": "The worktree could not be made. Try again.",
+
+    // A worktree that was made while its chat did not start; the first message stays in the note.
+    "projects.created.chat_failed":
+      "The worktree {name} was made, but its chat did not start. {reason}",
+    "projects.created.draft": "Your first message: {message}",
+
+    // Refusal codes of the worktree and session-root routes that no other row words.
+    "projects.refusal.generic": "That did not work. Try again.",
+    "projects.refusal.git": "Git could not do this. Try again later.",
+    "projects.refusal.folder_changed": "This folder changed. Reopen the project and try again.",
+    "projects.refusal.not_ready": "This worktree is not ready.",
+    "projects.refusal.top_folder": "Worktrees need the repository's top folder.",
+    "projects.refusal.no_commits": "This folder has no commit yet.",
+    "projects.refusal.busy": "The folder is busy. Try again in a moment.",
+    "projects.refusal.unsupported_drive":
+      "This folder's drive doesn't support worktrees from VIKI Agent.",
+  },
+});

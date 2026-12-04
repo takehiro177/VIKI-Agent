@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { createRootsApi, RootsApiError, type SessionRootJson } from "./rootsApi";
+import { createRootsApi, RootsApiError, type SessionRootJson, type WorktreeJson } from "./rootsApi";
 
 const S = "11111111-1111-4111-8111-111111111111";
 const W = "22222222-2222-4222-8222-222222222222";
@@ -259,6 +259,75 @@ test("create posts to the folder's route with the longer timeout", async () => {
   expect(url).toBe(`/api/v2/code/${W}/worktrees`);
   expect(init.method).toBe("POST");
   expect(JSON.parse(init.body as string)).toEqual(body);
+});
+
+test("a worktree row carries name, purpose, pinned and card; a missing key reads as undefined", async () => {
+  const card = { vault_id: "v1", ref: "kanban/x.md" };
+  const full = tree({ name: "fix-it", purpose: "why", pinned: true, card });
+  const read = async (row: unknown) =>
+    (await createRootsApi("t", reply({ worktrees: [row], truncated: false })).worktrees())
+      .worktrees[0] as WorktreeJson;
+  expect(await read(full)).toMatchObject({ name: "fix-it", purpose: "why", pinned: true, card });
+  expect((await read(tree({ card: null }))).card).toBeNull();
+  const old = await read(tree());
+  expect(old.name).toBeUndefined();
+  expect(old.purpose).toBeUndefined();
+  expect(old.pinned).toBeUndefined();
+  expect(old.card).toBeUndefined();
+});
+
+test("a bad name, purpose, pinned or card shape fails closed", async () => {
+  const bads = [
+    { name: 1 },
+    { purpose: null },
+    { pinned: "yes" },
+    { card: "x" },
+    { card: {} },
+    { card: { vault_id: "v" } },
+    { card: { vault_id: 1, ref: "r" } },
+  ];
+  for (const bad of bads)
+    expect(
+      await code(
+        createRootsApi("t", reply({ worktrees: [tree(bad)], truncated: false })).worktrees(),
+      ),
+    ).toBe("unavailable");
+});
+
+test("a named create posts name, branch, base and purpose", async () => {
+  const named = tree({ name: "fix-it", purpose: "why", pinned: false, card: null });
+  const fetchImpl = reply({ worktree: named }, 201);
+  const body = {
+    policy_revision: 3,
+    root_physical_id: "p",
+    name: "fix-it",
+    branch: "viki/fix-it",
+    base: "main",
+    purpose: "why",
+  };
+  expect(await createRootsApi("tok", fetchImpl).create(W, body)).toEqual(named);
+  const [url, init] = call(fetchImpl);
+  expect(url).toBe(`/api/v2/code/${W}/worktrees`);
+  expect(JSON.parse(init.body as string)).toEqual(body);
+});
+
+test("done posts to the worktree's done route and parses the decision", async () => {
+  const kept = decision({ action: "remove", reason: "merged" });
+  const fetchImpl = reply({ decision: kept });
+  expect(await createRootsApi("tok", fetchImpl).done?.(T)).toEqual(kept);
+  const [url, init] = call(fetchImpl);
+  expect(url).toBe(`/api/v2/worktrees/${T}/done`);
+  expect(init.method).toBe("POST");
+  const api = createRootsApi("t", reply({ decision: { ...kept, action: "x" } }));
+  expect(await code(api.done?.(T) as Promise<unknown>)).toBe("unavailable");
+  expect(await code(createRootsApi("t", reply({})).done?.(T) as Promise<unknown>)).toBe(
+    "unavailable",
+  );
+  expect(await code(createRootsApi("t", reply({})).done?.("x") as Promise<unknown>)).toBe(
+    "invalid_workspace",
+  );
+  const refused = reply({ error: { code: "pinned", message: "m" } }, 409);
+  expect(await code(createRootsApi("t", refused).done?.(T) as Promise<unknown>)).toBe("pinned");
 });
 
 test("remove parses the outcome", async () => {

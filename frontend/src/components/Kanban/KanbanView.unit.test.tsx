@@ -164,6 +164,35 @@ function noteSpy() {
 }
 
 describe("KanbanView", () => {
+  describe("cardChip slot", () => {
+    const oneCard: Api = {
+      entries: async () => listingOf(["kanban/a.md"]),
+      metadata: async () => batchOf([item("kanban/a.md")]),
+    };
+    it("renders what the chip returns inside the card, after the meta line", async () => {
+      const cardChip = vi.fn((ref: string) => <span data-testid="chip">{`chip ${ref}`}</span>);
+      setup(oneCard, { cardChip });
+      const chip = await screen.findByTestId("chip");
+      expect(chip.textContent).toBe("chip kanban/a.md");
+      expect(cardChip).toHaveBeenCalledWith("kanban/a.md");
+      expect(cardOf("kanban/a.md").contains(chip)).toBe(true);
+    });
+    it("changes nothing without the prop", async () => {
+      setup(oneCard);
+      await screen.findByRole("button", { name: "a" });
+      expect(screen.queryByTestId("chip")).toBeNull();
+    });
+    it("adds nothing when the chip returns null", async () => {
+      const cardChip = vi.fn(() => null);
+      setup(oneCard, { cardChip });
+      await screen.findByRole("button", { name: "a" });
+      expect(cardChip).toHaveBeenCalledWith("kanban/a.md");
+      const li = cardOf("kanban/a.md");
+      expect(li.lastElementChild?.className).toBe("kanban-card-ref");
+      expect(li.textContent).toBe("aNo ownerkanban/a.md");
+    });
+  });
+
   it("renders cards with their ref, owner and text-only title", async () => {
     const title = "<img src=x onerror=alert(1)>";
     const api: Api = {

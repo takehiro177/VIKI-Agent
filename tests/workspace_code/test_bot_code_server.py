@@ -418,7 +418,7 @@ async def test_main_chat_and_task_thread_each_get_a_hooks_off_copy_named_in_the_
     action = await stack.client.post(
         f"/api/v2/code/{stack.folder}/worktrees",
         headers=WRITE,
-        json={**stack.folder_body(), "branch": "viki/20261112-c0de"},
+        json={**stack.folder_body(), "name": "guard-1", "branch": "viki/20261112-c0de"},
     )
     assert (action.status_code, action.json()["error"]["code"]) == (409, "git_settings_changed")
     confirmed = await stack.client.post(

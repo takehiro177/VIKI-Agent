@@ -61,6 +61,7 @@ def _build(folders: Folders, *, worktree_sweep_s: float, cleanup_enabled: bool =
     """Like `test_roots_server._build`, with a real `SettingsService` wired to the launch
     sweep and a short sweep interval, so the test need not wait for `SWEEP_INTERVAL_S`."""
     state = AppState(folders.tmp_path / "data" / "state.json", Prefs(mode="auto", effort="low"))
+    (folders.tmp_path / "home").mkdir(exist_ok=True)  # the registrations' home holds the work home
     spaces = folders.spaces(state)
     cwd = spaces.resolve_active().cwd if spaces.selected_id() else folders.vault
     launches: list[Launch] = []
@@ -110,10 +111,10 @@ def _build(folders: Folders, *, worktree_sweep_s: float, cleanup_enabled: bool =
 
 
 def _dirty_and_idle(path: Path) -> None:
-    """A real change, then backdated past the 24h tier `_create_worktree`'s auto-named
+    """A real change, then backdated past the 72h tier `_create_worktree`'s hand-named
     branch gets, so the next launch's sweep reads this worktree as eligible at once."""
     (path / "dirty.txt").write_text("x\n", encoding="utf-8")
-    _age(path, datetime.now(UTC) - timedelta(hours=25))
+    _age(path, datetime.now(UTC) - timedelta(hours=73))
 
 
 def _worktree_state(client: TestClient, worktree_id: str) -> str:

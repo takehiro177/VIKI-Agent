@@ -16,9 +16,8 @@ export const catalog = defineCatalog({
     "terminals.unsupported": "Terminals need Windows, macOS or Linux.",
     "terminals.no_folders":
       "Add a trusted code folder in Settings › Workspaces and Vault to start a terminal.",
-    "terminals.this_folder": "This folder",
+    "terminals.main_checkout": "Main checkout",
     "terminals.run_in": "Run in: {place}",
-    "terminals.worktree": "{branch} (worktree)",
     "terminals.shell": "Shell",
     "terminals.starting": "Starting…",
     "terminals.loading_agents": "Looking for installed agents…",

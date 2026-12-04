@@ -3,9 +3,10 @@
 Each worktree is one folder `<area>/<worktree_id>` in a private area beside the data folder, made
 by `git worktree add -b` from the folder's last commit under the whole-root lease, so no code save
 or other worktree operation in that folder runs meanwhile; a Bot's copy (`create(hooks=False)`) is
-made with the repository's hooks off. A chat's named worktree (`create_named`) is the folder
+made with the repository's hooks off. A named worktree (`create_named`) is the folder
 `<project folder>/<name>` with an empty private scratch folder `<scratch root>/<name>`, a row of
-origin `cli` owned by that chat, and hooks off too; `views` and `view` read such rows with their
+origin `cli` owned by the chat that made it, or of origin `ui` with no owner for the window's, and
+hooks off too; `views` and `view` read such rows with their
 purpose and pin, `set_detail` changes those two, and `done` finishes a tree its owner is done
 with: the sweep's checks, act and lease at once (no idle window, cleanup setting ignored), the
 tree removed when proven merged, else archived with its branch kept, and refused for a pinned,
@@ -421,6 +422,22 @@ def valid_name(name: str) -> bool:
 def valid_purpose(purpose: str) -> bool:
     """A purpose: at most `MAX_PURPOSE` printable characters (so no line break); empty is none."""
     return len(purpose) <= MAX_PURPOSE and purpose.isprintable()
+
+
+def named_branch(name: str, branch: str | None, base: str | None, purpose: str) -> str:
+    """The branch a named worktree gets, `branch` or by default `viki/<name>`, once its own
+    fields pass. Refuses, in this order: `invalid_name`, `invalid_branch`, `invalid_purpose`,
+    `ref_not_found` (a base that is not a plain ref or full object id)."""
+    if not valid_name(name):
+        raise WorktreeError("invalid_name")
+    branch = f"viki/{name}" if branch is None else branch
+    if not valid_branch(branch):
+        raise WorktreeError("invalid_branch")
+    if not valid_purpose(purpose):
+        raise WorktreeError("invalid_purpose")
+    if base is not None and not (valid_branch(base) or _OID.fullmatch(base)):
+        raise WorktreeError("ref_not_found")
+    return branch
 
 
 def _adopt_names(branch: str) -> list[str]:
@@ -1179,31 +1196,28 @@ class WorktreeService:
         base: str | None,
         branch: str | None,
         purpose: str,
-        owner_session: str,
+        origin: Literal["ui", "cli"] = "cli",
+        owner_session: str | None,
         card: CardLink | None = None,
     ) -> Worktree:
-        """A chat's worktree: the tree `folder/name` on `branch` (default `viki/<name>`) from
+        """A named worktree: the tree `folder/name` on `branch` (default `viki/<name>`) from
         `base` (a branch, tag or full object id; default HEAD), an empty private
-        `scratch_root/name`, and a `cli` row owned by `owner_session`, linked to `card` in the
-        row's own write when given (the caller has checked the card). Hooks stay off during the
-        add. Refuses, in this order and before any row, folder or branch is made: `invalid_name`,
-        `invalid_branch`, `invalid_purpose`, `ref_not_found` (a base that is not a plain ref or
-        object id, or names no commit), the repository's own codes, `no_commits`, `name_taken`
-        (any row of the folder holds the name, or the tree or scratch path exists), then with the
-        row made and discarded again: `worktree_limit` (`MAX_WORKTREES` live rows, or
-        `MAX_CHAT_WORKTREES` live `cli` rows), `branch_exists`."""
-        if not valid_name(name):
-            raise WorktreeError("invalid_name")
-        branch = f"viki/{name}" if branch is None else branch
-        if not valid_branch(branch):
-            raise WorktreeError("invalid_branch")
-        if not valid_purpose(purpose):
-            raise WorktreeError("invalid_purpose")
-        if base is not None and not (valid_branch(base) or _OID.fullmatch(base)):
-            raise WorktreeError("ref_not_found")
+        `scratch_root/name`, and a row of `origin`: a chat's `cli` row owned by `owner_session`,
+        or the window's `ui` row with none, linked to `card` in the row's own write when given
+        (the caller has checked the card). Hooks stay off during the add. An origin and owner
+        that do not match (`cli` without an owner, `ui` with one) is a `ValueError` before
+        anything else. Refuses, in this order and before any row, folder or branch is made:
+        `named_branch`'s codes (`ref_not_found` also for a base that names no commit), the
+        repository's own codes, `no_commits`, `name_taken` (any row of the folder holds the name,
+        or the tree or scratch path exists), then with the row made and discarded again:
+        `worktree_limit` (`MAX_WORKTREES` live rows, or `MAX_CHAT_WORKTREES` live `cli` rows),
+        `branch_exists`."""
+        if (origin == "cli") != (owner_session is not None):
+            raise ValueError("a cli worktree has an owner session and a ui worktree none")
+        branch = named_branch(name, branch, base, purpose)
         detail: WorktreeDetailRow = {
             "name": name,
-            "origin": "cli",
+            "origin": origin,
             "owner_session": owner_session,
             "purpose": purpose,
             "pinned": False,
@@ -1242,6 +1256,20 @@ class WorktreeService:
                     made[0].rmdir()  # empty, so only ever the folder this call made
             raise
 
+    def admit(
+        self, workspace_id: str, policy_revision: int, root_physical_id: str
+    ) -> OrdinaryMutationRoot:
+        """The folder a named create works in, with nothing written: the repository's own codes,
+        then its admission (`trust_required`, `root_unavailable` and the rest). Blocking."""
+        try:
+            self._git.repository(workspace_id)
+        except CodeError as exc:
+            raise WorktreeError(exc.code) from None
+        try:
+            return self._resolve_root(workspace_id, policy_revision, root_physical_id, kind="code")
+        except MutationError as exc:
+            raise WorktreeError(_RENAMED.get(exc.code, exc.code)) from None
+
     def _prepare_named(
         self,
         workspace_id: str,
@@ -1256,14 +1284,7 @@ class WorktreeService:
     ) -> tuple[OrdinaryMutationRoot, WorktreeRow, Path]:
         """The checks before the lease, then the `creating` row that reserves a slot and the
         name, with its card link in the same write."""
-        try:
-            self._git.repository(workspace_id)
-        except CodeError as exc:
-            raise WorktreeError(exc.code) from None
-        try:
-            root = self._resolve_root(workspace_id, policy_revision, root_physical_id, kind="code")
-        except MutationError as exc:
-            raise WorktreeError(_RENAMED.get(exc.code, exc.code)) from None
+        root = self.admit(workspace_id, policy_revision, root_physical_id)
         base_oid = self._base_oid(root.path, base)
         name = detail["name"]
         tree, scratch = folder / name, scratch_root / name

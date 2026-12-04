@@ -48,7 +48,7 @@ test("optional navigation keeps the available destinations and current view expl
     <LeftRail
       onNewConversation={onNewConversation}
       onNavigate={onNavigate}
-      destinations={["chat", "capabilities", "vault", "code"]}
+      destinations={["chat", "capabilities", "vault", "projects"]}
       currentView="capabilities"
       workspace={{ label: "Code lab", detail: "Ordinary workspace" }}
       onWorkspace={onWorkspace}
@@ -62,10 +62,10 @@ test("optional navigation keeps the available destinations and current view expl
   );
   expect(screen.queryByRole("button", { name: "Agents" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "New session" }));
-  fireEvent.click(screen.getByRole("button", { name: "Code" }));
+  fireEvent.click(screen.getByRole("button", { name: "Projects" }));
   fireEvent.click(screen.getByRole("button", { name: "Choose workspace" }));
   expect(onNewConversation).toHaveBeenCalledTimes(1);
-  expect(onNavigate).toHaveBeenCalledExactlyOnceWith("code", undefined);
+  expect(onNavigate).toHaveBeenCalledExactlyOnceWith("projects", undefined);
   expect(onWorkspace).toHaveBeenCalledTimes(1);
   expect(screen.getByText("Code lab")).toBeTruthy();
   expect(screen.getByText("Existing sessions")).toBeTruthy();

@@ -291,7 +291,7 @@ be ticked, and up to 3 at a time.
 - **What it loads:** Claude Code loads that folder's own skills, commands and agents, and its
   plugin choices. A plugin those choices enable may bring its own hooks and MCP servers. The
   folder's `CLAUDE.md` loads only when your own Claude Code setting turns that on, and its
-  `AGENTS.md` does not load ([Whose instructions a chat reads](using-the-app.md#code-folders)).
+  `AGENTS.md` does not load ([Whose instructions a chat reads](using-the-app.md#whose-instructions-a-chat-reads)).
 - **Worktrees:** the project's folder in the work home (`<work home>/<slug>`) comes too when it
   exists, is private, has no link or junction in its path, and neither holds nor lies inside VIKI
   Agent's data folder or Bot copy area. It must also hold no `.claude` folder, `CLAUDE.md` or

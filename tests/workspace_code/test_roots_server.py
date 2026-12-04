@@ -36,9 +36,9 @@ from tests.workspace_code.test_code_git import _commit, _repo
 from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent import server
 from viki_agent.app.diagnostics import Readiness
+from viki_agent.app.settings import SettingsService
 from viki_agent.catalog import Catalog, project_dir
 from viki_agent.code.session_roots import MSG_ROOT_UNTRUSTED
-from viki_agent.code.worktrees import worktree_area
 from viki_agent.config import Config
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import DriverConfig
@@ -54,7 +54,8 @@ HELD = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 VAULT_COMMAND = "33333333-3333-4333-8333-333333333333"
 TITLE = "Synthetic code-folder session"
 JSON_HEADERS = {**BEARER, "origin": ORIGIN, "content-type": "application/json"}
-BRANCH = "viki/20261003-c09a"
+NAME = "proof-1"
+BRANCH = f"viki/{NAME}"
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")
 needs_windows_git = pytest.mark.skipif(
@@ -147,6 +148,7 @@ class Built:
 def _build(folders: Folders) -> Built:
     """One launch of the app over the folders' data dir and home, unstarted."""
     state = AppState(folders.tmp_path / "data" / "state.json", Prefs(mode="auto", effort="low"))
+    (folders.tmp_path / "home").mkdir(exist_ok=True)  # the registrations' home holds the work home
     spaces = folders.spaces(state)
     cwd = spaces.resolve_active().cwd if spaces.selected_id() else folders.vault
     launches: list[Launch] = []
@@ -168,6 +170,9 @@ def _build(folders: Folders) -> Built:
         claude_home=folders.home,
         make_driver=make,
     )
+    settings = SettingsService(
+        state.store, provider_defaults=lambda: Prefs(), on_chat_defaults=lambda _prefs: None
+    )
     opened: queue.Queue[str] = queue.Queue()
     app = server.create_app(
         config=config,
@@ -181,6 +186,7 @@ def _build(folders: Folders) -> Built:
             config=config, launch_id=str(uuid.uuid4()), git_available=lambda: folders.git
         ),
         opener=opened.put,
+        settings=settings,
     )
     return Built(app, state, spaces, launches, opened)
 
@@ -336,7 +342,7 @@ def _create_worktree(client: TestClient, built: Built, folders: Folders) -> dict
     body = {
         "policy_revision": workspace.policy_revision,
         "root_physical_id": workspace.root.physical_id,
-        "branch": BRANCH,
+        "name": NAME,
     }
     response = client.post(
         f"/api/v2/code/{folders.code_id}/worktrees", content=json.dumps(body), headers=JSON_HEADERS
@@ -355,7 +361,7 @@ def test_the_worktree_routes_answer_through_the_app(tmp_path: Path) -> None:
         _record(client, folders, worktree_id=worktree["worktree_id"])
         _open_v2(ws, SID)
     assert worktree["state"] == "ready" and worktree["branch"] == BRANCH
-    assert Path(worktree["path"]).parent == worktree_area(tmp_path / "data")
+    assert Path(worktree["path"]).name == NAME and worktree["origin"] == "ui"
     assert listed == {"worktrees": [worktree], "truncated": False}
     assert [launch.cwd for launch in built.launches] == [Path(worktree["path"])]
 

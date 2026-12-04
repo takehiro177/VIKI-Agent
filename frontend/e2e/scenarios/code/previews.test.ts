@@ -1,15 +1,15 @@
 /**
- * Previews end-to-end. In a registered, trusted code folder the Previews tab starts
- * `python -m http.server` on a free port through real cmd.exe: the row reads "Listening on port
+ * Previews end-to-end. On the page of a worktree of a registered, trusted project the Previews tab
+ * starts `python -m http.server` on a free port through real cmd.exe: the row reads "Listening on port
  * <port> (process <n>)", Open preview answers "Opened a preview window." and the window's argv
  * (recorded by the harness, which starts no browser) ends with `--app=http://localhost:<port>/`,
  * holds the refusing proxy and its bypass list, and holds no token. Stop ends the row as "Stopped"
- * and Remove deletes it. The Review tab's view of a changed file downloads as `a.txt.patch`, and at
- * 700 px the Previews tab has no sideways scroll.
+ * and Remove deletes it. The Changes tab's view of a file changed in the worktree downloads as
+ * `a.txt.patch`, and at 700 px the Previews tab has no sideways scroll.
  *
  * Previews run on Windows only, so the walk runs there and the other platforms get the one test
  * that finds the off-Windows words. The repository is made after the server is up, under an empty
- * global Git config (see `e2e/scenarios/code/integrate.test.ts`).
+ * global Git config (see `e2e/scenarios/code/projects.test.ts`).
  *
  * Every label asserted here is the `en` catalog row: the harness's Edge asks for English.
  *
@@ -29,16 +29,20 @@ import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 // @ts-expect-error see above
 import { join, resolve } from "node:path";
-import type { Browser, Page } from "playwright-core";
+import type { Browser, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, TEST_TOKEN, waitForCount, waitForText } from "../../harness";
 import { ORIGIN, type Server, startServer } from "../../server";
-import { navigateSidebar } from "../../sidebar-navigation";
+import { newWorktree, openProjectsPage } from "../../sidebar-navigation";
 
 /** `scripts/e2e_server.py`'s own SCRATCH root, mirrored as `e2e/scenarios/code/checks.test.ts` does. */
 const SCRATCH =
   process.platform === "win32" ? join(tmpdir(), "viki-e2e") : join(homedir(), ".cache", "viki-e2e");
 const CODE = join(SCRATCH, "code");
+/** A replay for the chat that opens in the new worktree: the CLI must stay up. */
+const FIXTURE = "tests/fixtures/claude/text-two-turns.jsonl";
+/** The worktree the test makes, `<work home>/<slug>/<name>`. */
+const WORKTREE = join(SCRATCH, "home", "viki-work", "code", "previews");
 const WINDOWS = process.platform === "win32";
 const OFF_WINDOWS = "Previews work on Windows in this version.";
 /** The repository's Python, from vitest's cwd (frontend/), as `server.ts` gives it. */
@@ -97,11 +101,6 @@ function freePort(): Promise<number> {
   });
 }
 
-/** Use the shared sidebar, opening its drawer when it is not docked. */
-async function showView(page: Page, view: "Chat" | "Code" | "Agents"): Promise<void> {
-  await navigateSidebar(page, view);
-}
-
 /** Settings → Workspaces and Vault → Add folders (typed path) → Trust…, acknowledging whatever
  * the panel asks. The typed field shows at once only where the OS folder picker is unavailable
  * (a headless runner); elsewhere it sits behind "Type a path instead". The server answers the
@@ -142,10 +141,12 @@ async function openApp(width: number): Promise<Page> {
   return page;
 }
 
-/** The Code view's Previews tab. */
-async function openPreviews(page: Page): Promise<void> {
-  await showView(page, "Code");
-  await page.getByRole("tab", { name: "Previews", exact: true }).click();
+/** A worktree named `previews` on the Projects view, with its page's Previews tab open. */
+async function openPreviews(page: Page): Promise<Locator> {
+  await newWorktree(page, "previews");
+  const worktree = await openProjectsPage(page, "previews");
+  await worktree.getByRole("tab", { name: "Previews", exact: true }).click();
+  return worktree;
 }
 
 /** The argv of every preview window the harness was asked for, oldest first. */
@@ -160,12 +161,12 @@ async function windowArgvs(): Promise<string[][]> {
 test.runIf(WINDOWS)(
   "a preview is started, opened, stopped and removed; a patch downloads; it fits at 700 px",
   async () => {
-    server = await startServer({ git: true });
+    server = await startServer({ git: true, fixture: FIXTURE });
     makeRepository();
     const port = await freePort();
     const page = await openApp(1440);
     await registerAndTrust(page);
-    await openPreviews(page);
+    const worktree = await openPreviews(page);
 
     // Start: the row reads the listener, which can take a few seconds to come up.
     const command = `"${PYTHON}" -m http.server ${port} --bind 127.0.0.1 --directory site`;
@@ -212,9 +213,9 @@ test.runIf(WINDOWS)(
     await row.getByRole("button", { name: "Remove", exact: true }).click();
     await waitForCount(page, ".preview", 0);
 
-    // A changed file's view downloads its diff as a patch.
-    writeFileSync(join(CODE, "a.txt"), "changed\n", "utf-8");
-    await page.getByRole("tab", { name: "Review", exact: true }).click();
+    // A file changed in the worktree: its view downloads the diff as a patch.
+    writeFileSync(join(WORKTREE, "a.txt"), "changed\n", "utf-8");
+    await worktree.getByRole("tab", { name: "Changes", exact: true }).click();
     const entry = page.locator(".review-entry", { hasText: "a.txt" });
     await entry.locator(".chip", { hasText: /^Modified$/ }).waitFor();
     await entry.locator("button.review-path-button").click();
@@ -230,7 +231,7 @@ test.runIf(WINDOWS)(
 );
 
 test.runIf(!WINDOWS)("off Windows the Previews tab says so", async () => {
-  server = await startServer({ git: true });
+  server = await startServer({ git: true, fixture: FIXTURE });
   makeRepository();
   const page = await openApp(1440);
   await registerAndTrust(page);

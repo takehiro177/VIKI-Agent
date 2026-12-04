@@ -9,7 +9,7 @@ import {
 import { checksRefusal, outcomeWords, runLine } from "../../clients/code/checkWords";
 import { useRoots } from "../../state/sessionRoots";
 import { CheckOutput } from "./CheckOutput";
-import { rootRefusal } from "./Worktrees";
+import { rootRefusal } from "./rootRefusal";
 import "./Checks.css";
 
 /** How often the list is read again while a run of it is live. */
@@ -76,23 +76,34 @@ export function Checks({
   api,
   folder,
   canRun,
+  initialWorktree,
 }: {
   api: ChecksApi;
   folder: WorkspaceJson;
   canRun: boolean;
+  /** A ready worktree to run in at first; the folder when it is gone or not ready. */
+  initialWorktree?: string;
 }) {
   if (!canRun) return <p className="checks-reason">{checksRefusal("unsupported_platform")}</p>;
   if (folder.policy !== "ordinary")
     return <p className="checks-reason">{rootRefusal("trust_required")}</p>;
-  return <ChecksPanel api={api} folder={folder} />;
+  return <ChecksPanel api={api} folder={folder} initialWorktree={initialWorktree ?? null} />;
 }
 
-function ChecksPanel({ api, folder }: { api: ChecksApi; folder: WorkspaceJson }) {
+function ChecksPanel({
+  api,
+  folder,
+  initialWorktree,
+}: {
+  api: ChecksApi;
+  folder: WorkspaceJson;
+  initialWorktree: string | null;
+}) {
   const ids = useId();
   const ready = useRoots().worktrees.filter(
     (row) => row.workspace_id === folder.workspace_id && row.state === "ready",
   );
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(initialWorktree);
   // A worktree that is gone or not ready falls back to the folder itself.
   const worktreeId = ready.find((row) => row.worktree_id === chosen)?.worktree_id ?? null;
   const [checks, setChecks] = useState<CodeCheckJson[] | null>(null);

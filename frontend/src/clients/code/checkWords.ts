@@ -1,4 +1,4 @@
-import { rootRefusal } from "../../components/Workbench/Worktrees";
+import { rootRefusal } from "../../components/Workbench/rootRefusal";
 import type { CheckRunJson } from "./checksApi";
 
 const UNREADABLE = "This check can't be read on this computer. Delete it and add it again.";

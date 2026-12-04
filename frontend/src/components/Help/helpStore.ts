@@ -12,7 +12,7 @@ export type HelpTopicId =
   | "approvals"
   | "sources"
   | "vault"
-  | "code"
+  | "projects"
   | "agents"
   | "decision"
   | "routines"

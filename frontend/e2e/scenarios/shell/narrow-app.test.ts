@@ -104,14 +104,31 @@ async function box(page: Page, selector: string) {
   return found;
 }
 
-/** The pill holds everything it draws, and `child` is inside it. */
+/**
+ * The pill holds everything it draws, and `child` is inside it. Both rectangles are read in one
+ * page evaluation, so they are one frame's layout: for about half a second after the Stop pill
+ * goes, the pill and the transcript above it move in several steps, and two separate round
+ * trips can land either side of a step.
+ */
 async function expectInsideComposer(page: Page, child: string): Promise<void> {
-  const overflowing = await page
-    .locator(".composer")
-    .evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+  const { overflowing, composer, inner } = await page.evaluate(
+    ([composerSelector, childSelector]) => {
+      const rect = (selector: string) => {
+        const found = document.querySelector(selector);
+        if (!found) throw new Error(`${selector} is not rendered`);
+        const { x, y, width, height } = found.getBoundingClientRect();
+        return { x, y, width, height };
+      };
+      const pill = document.querySelector(".composer");
+      return {
+        overflowing: pill ? pill.scrollWidth > pill.clientWidth + 1 : false,
+        composer: rect(composerSelector),
+        inner: rect(childSelector),
+      };
+    },
+    ['[data-region="composer"]', child] as const,
+  );
   expect(overflowing).toBe(false);
-  const composer = await box(page, '[data-region="composer"]');
-  const inner = await box(page, child);
   expect(inner.x).toBeGreaterThanOrEqual(composer.x);
   expect(inner.x + inner.width).toBeLessThanOrEqual(composer.x + composer.width);
   expect(inner.y).toBeGreaterThanOrEqual(composer.y);

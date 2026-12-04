@@ -25,7 +25,7 @@ export interface CodeSidebarProps {
   activeId: string | null;
   selected: CodeOpenRequest | null;
   onOpen: (request: CodeOpenRequest | null) => void;
-  onOpenWorkbench: () => void;
+  onOpenProjects?: () => void;
 }
 
 /** Pin the registration's read identity, including a revoked policy or reused workspace ID. */
@@ -52,7 +52,7 @@ export function CodeSidebar({
   activeId,
   selected,
   onOpen,
-  onOpenWorkbench,
+  onOpenProjects,
 }: CodeSidebarProps) {
   useCodeBuffers();
   const [chosen, setChosen] = useState<string | null>(selected?.folder.workspace_id ?? activeId);
@@ -217,9 +217,9 @@ export function CodeSidebar({
       <button
         type="button"
         className="btn txt sm code-sidebar-workbench"
-        onClick={() => onOpenWorkbench()}
+        onClick={() => onOpenProjects?.()}
       >
-        Open workbench
+        Open in Projects
       </button>
     </section>
   );

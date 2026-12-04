@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
-import { fakeRest, fakeViki } from "../../accept/m3b/fakes";
+import { fakeViki } from "../../accept/m3b/fakes";
 import { ShellApiError } from "../../clients/app/shellApi";
 import type { CodeApi } from "../../clients/code/codeApi";
 import type { CodePreviewProps } from "../../components/Workbench/CodePreview";
@@ -13,6 +13,7 @@ import {
   settingsFixture,
   workspaceFixture,
 } from "../../testShell";
+import { emptyRootsApi, openListedChat, restWithChat } from "../projects/testProjects";
 
 // Keep the real preview and viewers. Capture its callback so App's own guard can also be
 // exercised with a stale callback that FileView's current guard would otherwise reject first.
@@ -130,6 +131,7 @@ async function mount(
     retryListing?: boolean;
     effective?: Record<string, unknown>;
     service?: CodeApi;
+    projects?: boolean;
   } = {},
 ) {
   if (options.narrow)
@@ -169,10 +171,11 @@ async function mount(
   const code = options.service ?? codeApi();
   const appProps = {
     viki: fake.viki,
-    rest: fakeRest(),
+    rest: restWithChat(),
     durable: fakeDurable(),
     shell,
     ...(options.client === false ? {} : { codeApi: code }),
+    ...(options.projects ? { rootsApi: emptyRootsApi() } : {}),
   };
   let result!: ReturnType<typeof render>;
   await act(async () => {
@@ -180,6 +183,7 @@ async function mount(
     fake.socket.open();
   });
   await settled();
+  await openListedChat();
   return { ...result, ...fake, code, shell, appProps };
 }
 
@@ -187,7 +191,7 @@ const fileTexts = (root: ParentNode = document.body) =>
   [...root.querySelectorAll(".code-text")].map((line) => line.textContent);
 
 async function openCodeFile() {
-  await click(railTab("Work"));
+  await click(railTab("Files"));
   await settled();
   await click(screen.getByRole("button", { name: "a.ts" }));
   await settled();
@@ -313,7 +317,7 @@ test("a new chat clears code selection while right rail tab changes retain it", 
   await openCodeFile();
   await click(railTab("Home"));
   expect(codeContent()).toBeTruthy();
-  await click(railTab("Work"));
+  await click(railTab("Files"));
   socket.sent.length = 0;
   await click(screen.getByRole("button", { name: "New session" }));
   expect(screen.queryByRole("region", { name: "Code content" })).toBeNull();
@@ -321,15 +325,15 @@ test("a new chat clears code selection while right rail tab changes retain it", 
   expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
 });
 
-test("explicit workbench Back restores its current opener without reopening the center selection", async () => {
-  await mount();
+test("Open in Projects Back restores its current opener without reopening the center selection", async () => {
+  await mount({ projects: true });
   await openCodeFile();
-  await click(screen.getByRole("button", { name: "Open workbench" }));
+  await click(screen.getByRole("button", { name: "Open in Projects" }));
   expect(screen.queryByRole("region", { name: "Code content" })).toBeNull();
   await click(screen.getByRole("button", { name: "Back" }));
   expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Code content" })).toBeNull();
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open workbench" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open in Projects" }));
 });
 
 test("test_chat_remains_mounted_while_code_rail_opens", async () => {
@@ -362,7 +366,7 @@ test("test_chat_remains_mounted_while_code_rail_opens", async () => {
   expect(container.querySelector('[role="tabpanel"][data-tab="connectors"]')).toBe(connectors);
   expect(container.querySelector('[data-region="conversation"]')).toBe(chat);
   expect(sessionStorage.getItem("viki.view")).toBe(persisted);
-  await click(railTab("Work"));
+  await click(railTab("Files"));
   expect(fileTexts(codeContent())).toContain("first line");
   expect(code.tree).toHaveBeenCalledTimes(1);
   expect(shell.calls.filter((call) => call.method === "workspaces")).toHaveLength(1);
@@ -376,7 +380,16 @@ test("test_chat_remains_mounted_while_code_rail_opens", async () => {
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "a.ts" }));
 });
 
-test("the Connectors panel and its Skills stay mounted while Work is shown", async () => {
+test("closing a file opened in Files returns the focus to the Files tab when its row is hidden", async () => {
+  await mount();
+  await openCodeFile();
+  await click(railTab("Home"));
+  await click(screen.getByRole("button", { name: "Close code preview" }));
+  expect(screen.queryByRole("region", { name: "Code content" })).toBeNull();
+  expect(document.activeElement).toBe(railTab("Files"));
+});
+
+test("the Connectors panel and its Skills stay mounted while Files is shown", async () => {
   const { container } = await mount();
   const summary = container.querySelector<HTMLElement>('[role="tabpanel"][data-tab="connectors"]');
   if (!summary) throw new Error("missing Connectors panel");
@@ -398,23 +411,6 @@ test("the Connectors panel and its Skills stay mounted while Work is shown", asy
   expect(summary.hidden).toBe(false);
   expect([...summary.children]).toEqual(children);
   expect(children.every((child) => child.isConnected)).toBe(true);
-});
-
-test("browsing another folder neither changes the active workspace nor quotes into its draft", async () => {
-  const { shell, socket } = await mount();
-  fireEvent.change(composer(), { target: { value: "original draft" } });
-  await click(railTab("Work"));
-  fireEvent.change(screen.getByLabelText("Code folder"), { target: { value: B } });
-  await settled();
-  await click(screen.getByRole("button", { name: "a.ts" }));
-  await settled();
-  fireEvent.click(within(codeContent()).getByText("1"));
-  await click(screen.getByRole("button", { name: "Quote in chat" }));
-  expect(composer().value).toBe("original draft");
-  expect(shell.data.capabilities.workspace.active?.id).toBe(A);
-  expect(shell.calls.filter((call) => call.method === "selectWorkspace")).toHaveLength(0);
-  expect(socket.sent.some((message) => message.type === "turn.send")).toBe(false);
-  expect(composer().value).not.toContain(beta.root);
 });
 
 test("active quotes append only the exact ref and use the existing external editor action", async () => {
@@ -528,13 +524,13 @@ test.each([false, true])(
 test("the Code rail is absent without a client and an empty registration set explains Settings", async () => {
   await mount({ client: false });
   expect(screen.queryByRole("tab", { name: "Code" })).toBeNull();
-  await click(railTab("Work"));
-  expect(screen.getByRole("tab", { name: "Work" }).getAttribute("aria-selected")).toBe("true");
+  await click(railTab("Files"));
+  expect(screen.getByRole("tab", { name: "Files" }).getAttribute("aria-selected")).toBe("true");
   expect(screen.queryByRole("region", { name: "Code sidebar" })).toBeNull();
   cleanup();
   const { code } = await mount({ empty: true });
-  await click(railTab("Work"));
-  expect(screen.getByText("No code folders yet. Open one in Settings → Workspaces.")).toBeTruthy();
+  await click(railTab("Files"));
+  expect(screen.queryByRole("region", { name: "Code sidebar" })).toBeNull();
   expect(code.tree).not.toHaveBeenCalled();
   expect(composer()).toBeTruthy();
 });
@@ -550,13 +546,13 @@ test("opening Code retries an unavailable listing once and reuses the existing s
   expect(observedPreview().fontSize).toBe(17);
   expect(observedPreview().lineWrap).toBe(true);
   await click(railTab("Home"));
-  await click(railTab("Work"));
+  await click(railTab("Files"));
   expect(shell.calls.filter((call) => call.method === "workspaces")).toHaveLength(2);
 });
 
-test("changes open in center and the explicit full workbench remains reachable", async () => {
-  await mount();
-  await click(railTab("Work"));
+test("changes open in center and the Files tab links to Projects", async () => {
+  await mount({ projects: true });
+  await click(railTab("Files"));
   await click(screen.getByRole("tab", { name: "Changes" }));
   await settled();
   await click(screen.getByRole("button", { name: ".M a.ts" }));
@@ -569,9 +565,9 @@ test("changes open in center and the explicit full workbench remains reachable",
       { name: "Code" },
     ),
   ).toBeNull();
-  await click(screen.getByRole("button", { name: "Open workbench" }));
-  expect(screen.getByRole("heading", { name: "Code" })).toBeTruthy();
-  expect(screen.getAllByRole("tablist", { name: "Right sidebar" })).toHaveLength(1);
+  await click(screen.getByRole("button", { name: "Open in Projects" }));
+  expect(screen.getByRole("heading", { name: "Projects", level: 1 })).toBeTruthy();
+  expect(screen.queryByRole("tablist", { name: "Right sidebar" })).toBeNull();
 });
 
 test("the same Code panel works through the existing drawer and rail tabs support keyboard selection", async () => {
@@ -585,9 +581,10 @@ test("the same Code panel works through the existing drawer and rail tabs suppor
   await settled();
   expect(document.activeElement).toBe(railTab("Work"));
   expect(railTab("Work").getAttribute("aria-selected")).toBe("true");
-  expect(within(dialog).getByRole("region", { name: "Code sidebar" })).toBeTruthy();
+  expect(within(dialog).queryByRole("region", { name: "Code sidebar" })).toBeNull();
   fireEvent.keyDown(railTab("Work"), { key: "End" });
   expect(document.activeElement).toBe(railTab("Files"));
+  expect(within(dialog).getByRole("region", { name: "Code sidebar" })).toBeTruthy();
   fireEvent.keyDown(railTab("Files"), { key: "Home" });
   expect(document.activeElement).toBe(home);
   await click(within(dialog).getByRole("button", { name: "Close" }));

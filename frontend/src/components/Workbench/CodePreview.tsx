@@ -413,7 +413,7 @@ export function CodePreview({
             Unsaved changes are kept in this window.{" "}
             {editBlocked === null && isCurrent()
               ? "Choose Edit to resume them."
-              : "Use Open workbench to recover them if this file can't be edited here."}
+              : "Open the file again from its project's Files tab to recover them if it can't be edited here."}
           </p>
         )}
         {viewer()}

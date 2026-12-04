@@ -8,7 +8,7 @@ import {
   type ReviewKind,
 } from "../../clients/code/reviewApi";
 import { changeWords, IntegrationPanel, kindWords, PushPanel, reviewRefusal } from "./ReviewPanels";
-import { rootRefusal } from "./Worktrees";
+import { rootRefusal } from "./rootRefusal";
 
 const W = "00000000-0000-4000-8000-0000000000a1";
 const WT = "00000000-0000-4000-8000-0000000000b1";

@@ -86,6 +86,12 @@ export interface WorktreeJson {
   origin?: WorktreeOrigin;
   /** Absent when no Bot uses the copy, or when the server describes none. */
   bot_copy?: BotCopyJson;
+  /** Absent from an older server; the window's rows carry them. */
+  name?: string;
+  purpose?: string;
+  pinned?: boolean;
+  /** The Kanban card the worktree was made for; null without one, absent from an older server. */
+  card?: { vault_id: string; ref: string } | null;
 }
 export interface RemovalJson {
   worktree: WorktreeJson;
@@ -129,9 +135,22 @@ export interface RootsApi {
   worktrees(signal?: AbortSignal): Promise<{ worktrees: WorktreeJson[]; truncated: boolean }>;
   create(
     workspaceId: string,
-    body: { policy_revision: number; root_physical_id: string; branch: string },
+    body:
+      | { policy_revision: number; root_physical_id: string; branch: string }
+      | {
+          policy_revision: number;
+          root_physical_id: string;
+          name: string;
+          branch?: string;
+          base?: string;
+          purpose?: string;
+        },
     signal?: AbortSignal,
   ): Promise<WorktreeJson>;
+  /** Finishes a worktree: removed when its work is merged, else archived with its branch kept.
+   * Answers the verdict it acted on; a keep reason is refused with its code. Optional so older
+   * fakes stay valid. */
+  done?(worktreeId: string, signal?: AbortSignal): Promise<DecisionJson>;
   remove(
     worktreeId: string,
     body: { policy_revision: number; root_physical_id: string },
@@ -215,6 +234,12 @@ function parseWorktree(value: unknown): WorktreeJson {
     !str(row.updated_at)
   )
     throw unavailable();
+  if (
+    (row.name !== undefined && !str(row.name)) ||
+    (row.purpose !== undefined && !str(row.purpose)) ||
+    (row.pinned !== undefined && typeof row.pinned !== "boolean")
+  )
+    throw unavailable();
   return {
     worktree_id: row.worktree_id,
     workspace_id: row.workspace_id,
@@ -226,7 +251,18 @@ function parseWorktree(value: unknown): WorktreeJson {
     updated_at: row.updated_at,
     origin: oneOf(ORIGINS, row.origin) ? row.origin : "ui",
     ...(row.bot_copy === undefined ? {} : { bot_copy: parseBotCopy(row.bot_copy) }),
+    ...(row.name === undefined ? {} : { name: row.name as string }),
+    ...(row.purpose === undefined ? {} : { purpose: row.purpose as string }),
+    ...(row.pinned === undefined ? {} : { pinned: row.pinned as boolean }),
+    ...(row.card === undefined ? {} : { card: parseCard(row.card) }),
   };
+}
+
+function parseCard(value: unknown): { vault_id: string; ref: string } | null {
+  if (value === null) return null;
+  const row = record(value);
+  if (!row || !str(row.vault_id) || !str(row.ref)) throw unavailable();
+  return { vault_id: row.vault_id, ref: row.ref };
 }
 
 function parseBotCopy(value: unknown): BotCopyJson {
@@ -404,6 +440,17 @@ export function createRootsApi(token: string, fetchImpl: typeof fetch = fetch): 
         signal,
       );
       return parseWorktree(answer.worktree);
+    },
+    async done(worktreeId, signal) {
+      needId(worktreeId);
+      const answer = await call(
+        "POST",
+        `/api/v2/worktrees/${worktreeId}/done`,
+        {},
+        REMOVE_TIMEOUT,
+        signal,
+      );
+      return parseDecision(answer.decision);
     },
     async remove(worktreeId, body, signal) {
       needId(worktreeId);

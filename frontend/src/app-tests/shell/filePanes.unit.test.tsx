@@ -38,6 +38,7 @@ import {
   settingsFixture,
   workspaceFixture,
 } from "../../testShell";
+import { emptyRootsApi } from "../projects/testProjects";
 
 // Keep CodePreview and CodeEditor real; only the lazy, layout-dependent editor facade is faked.
 vi.mock("../../components/Workbench/codemirror", () => ({
@@ -220,6 +221,8 @@ async function mount(options: {
   windows?: SessionWindowsApi;
   /** The chats the session listing holds; CHAT alone by default. */
   chats?: readonly string[];
+  /** A roots client, which turns Projects on. */
+  projects?: boolean;
 }) {
   if (options.stored)
     window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(options.stored));
@@ -259,6 +262,7 @@ async function mount(options: {
         shell={shell}
         codeApi={code}
         {...(options.windows ? { sessionWindowsApi: options.windows } : {})}
+        {...(options.projects ? { rootsApi: emptyRootsApi() } : {})}
       />,
     );
     fake.socket.open();
@@ -384,7 +388,7 @@ const layoutPatches = (shell: FakeShellApi) =>
 async function openTree(): Promise<void> {
   await click(
     within(screen.getByRole("tablist", { name: "Right sidebar" })).getByRole("tab", {
-      name: "Work",
+      name: "Files",
     }),
   );
 }
@@ -406,19 +410,26 @@ function withFile(layout: PaneLayout, ref: string, workspaceId = W): PaneLayout 
 /** The layout this window mirrors to its session storage, as text. */
 const storedLayout = () => window.sessionStorage.getItem(PANES_STORAGE_KEY);
 
-async function openWholeCodeWithSidebar() {
-  window.sessionStorage.setItem(
-    "viki.view",
-    JSON.stringify({ view: "code", page: "general", panel: "locations" }),
+/** The Projects view on Alpha's page with its Files tab shown, the chat alone in the layout. */
+async function openProjectFiles() {
+  const mounted = await mount({ stored: chatAlone(), projects: true });
+  await click(
+    within(screen.getByRole("navigation", { name: "Destinations" })).getByRole("button", {
+      name: "Projects",
+    }),
   );
-  const mounted = await mount({ stored: chatAlone() });
-  await openTree();
+  await click(
+    within(screen.getByRole("navigation", { name: "Projects" })).getByRole("button", {
+      name: "Alpha",
+    }),
+  );
+  await click(within(screen.getByRole("tablist")).getByRole("tab", { name: "Files" }));
   return mounted;
 }
 
-test("a file chosen from whole Code opens a visible center preview in Chat", async () => {
-  await openWholeCodeWithSidebar();
-  expect(document.querySelectorAll('[data-region="right-rail"]')).toHaveLength(1);
+test("a file chosen from a project's Files tab opens a visible center preview in Chat", async () => {
+  await openProjectFiles();
+  expect(document.querySelector('[data-region="view"]')).not.toBeNull();
   await click(treeFile("a.ts"));
   expect(document.querySelector('[data-region="view"]')).toBeNull();
   expect(centerPane()?.textContent).toContain("first line");
@@ -426,10 +437,6 @@ test("a file chosen from whole Code opens a visible center preview in Chat", asy
 });
 
 test("a stored file pane too wide for both rails cannot swallow a Code sidebar file", async () => {
-  window.sessionStorage.setItem(
-    "viki.view",
-    JSON.stringify({ view: "code", page: "general", panel: "locations" }),
-  );
   await mount({ stored: chatAndFile() });
   await openTree();
   stubRoom(500);
@@ -440,12 +447,8 @@ test("a stored file pane too wide for both rails cannot swallow a Code sidebar f
   expect(document.getElementById("session-tab-f1")).not.toBeNull();
 });
 
-test("the whole Code view opens its right sidebar as a compact drawer", async () => {
+test("the right sidebar opens as a compact drawer holding the Code sidebar", async () => {
   stubWidth(700);
-  window.sessionStorage.setItem(
-    "viki.view",
-    JSON.stringify({ view: "code", page: "general", panel: "locations" }),
-  );
   await mount({ stored: chatAlone() });
   expect(document.querySelector('[data-region="right-rail"]')).toBeNull();
   await click(screen.getByRole("button", { name: "VIKI panel" }));
@@ -456,8 +459,8 @@ test("the whole Code view opens its right sidebar as a compact drawer", async ()
   expect(screen.queryByRole("dialog", { name: "VIKI panel" })).toBeNull();
 });
 
-test("refused leave from whole Code keeps its view and file selection unchanged", async () => {
-  const { code } = await openWholeCodeWithSidebar();
+test("refused leave from Projects keeps its view and file selection unchanged", async () => {
+  const { code } = await openProjectFiles();
   const before = storedLayout();
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   act(() => setUnsavedWork("routine", true));

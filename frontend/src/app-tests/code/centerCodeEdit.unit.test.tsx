@@ -216,9 +216,12 @@ async function mount({ narrow = false, recovery = false } = {}) {
 }
 
 async function openFile() {
+  // The Files tab belongs to a chat in the folder; the active code folder is every new chat's.
+  if (!sessionStorage.getItem("viki.selected"))
+    await click(screen.getByRole("button", { name: "New session" }));
   await click(
     within(screen.getByRole("tablist", { name: "Right sidebar" })).getByRole("tab", {
-      name: "Work",
+      name: "Files",
     }),
   );
   await click(within(sidebar()).getByRole("button", { name: "a.ts" }));
@@ -318,7 +321,6 @@ test.each([
   "escape",
   "refresh",
   "file",
-  "folder",
   "navigation",
   "session",
   "api",
@@ -348,9 +350,6 @@ test.each([
       await click(within(sidebar()).getByRole("button", { name: "Refresh" }));
     } else if (exit === "file") {
       await click(within(sidebar()).getByRole("button", { name: "b.ts" }));
-    } else if (exit === "folder") {
-      fireEvent.change(screen.getByLabelText("Code folder"), { target: { value: B } });
-      await settled();
     } else if (exit === "navigation") {
       await act(async () => fireEvent.keyDown(window, { key: ",", ctrlKey: true }));
       await click(screen.getByRole("button", { name: "Back" }));
@@ -386,11 +385,9 @@ test.each([
     expect(unload()).toBe(true);
     await click(
       within(screen.getByRole("tablist", { name: "Right sidebar" })).getByRole("tab", {
-        name: "Work",
+        name: "Files",
       }),
     );
-    fireEvent.change(screen.getByLabelText("Code folder"), { target: { value: A } });
-    await settled();
     await click(
       within(screen.getByRole("group", { name: "Unsaved changes" })).getByRole("button", {
         name: "a.ts",
@@ -409,6 +406,8 @@ test.each([
 
 test("narrow selection edits in center and returns focus to the drawer opener", async () => {
   const t = await mount({ narrow: true });
+  await click(screen.getByRole("button", { name: "Sessions and agents" }));
+  await click(screen.getByRole("button", { name: "New session" }));
   const box = composer();
   fireEvent.change(box, { target: { value: "narrow chat draft" } });
   await click(screen.getByRole("button", { name: "VIKI panel" }));

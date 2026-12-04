@@ -7,7 +7,6 @@ import type { RoutineDetailData, RoutinesApi } from "../../clients/automation/ro
 import type { CodeApi } from "../../clients/code/codeApi";
 import type { ProfileApi } from "../../clients/profiles/profileApi";
 import type { RecoveryViewProps } from "../../components/Recovery/RecoveryView";
-import type { WorkbenchProps } from "../../components/Workbench";
 import type { RoutineNotificationOptions } from "../../state/routineNotifications";
 import type { VaultApi } from "../../state/vaultApi";
 import type { VaultOpsApi } from "../../state/vaultOpsApi";
@@ -19,7 +18,7 @@ import {
   settingsFixture,
   workspaceFixture,
 } from "../../testShell";
-import { openWorkbench } from "../../testWorkbench";
+import { emptyRootsApi, openProjects } from "../projects/testProjects";
 
 const routineNotice = vi.hoisted(() => ({ open: null as ((routineId: string) => void) | null }));
 vi.mock("../../state/routineNotifications", async (importOriginal) => {
@@ -34,8 +33,10 @@ vi.mock("../../state/routineNotifications", async (importOriginal) => {
 });
 
 const codeReturn = vi.hoisted(() => ({ mode: "normal", identity: "name" }));
-vi.mock("../../components/Workbench", () => ({
-  Workbench: (props: WorkbenchProps) => {
+// The Projects view stands for itself here: one control that opens Settings, as Add project does.
+// App draws the page Back above it.
+vi.mock("../../components/Projects/ProjectsView", () => ({
+  ProjectsView: (props: { onAddProject: () => void }) => {
     const heading = useRef<HTMLHeadingElement>(null);
     useEffect(() => {
       heading.current?.focus();
@@ -55,23 +56,18 @@ vi.mock("../../components/Workbench", () => ({
     const control = () => (
       <button
         type="button"
-        onClick={props.onOpenSettings}
+        onClick={props.onAddProject}
         disabled={codeReturn.mode === "disabled"}
         aria-disabled={codeReturn.mode === "aria-disabled" || undefined}
         {...(codeReturn.identity !== "name" ? { [codeReturn.identity]: "code-settings" } : {})}
       >
-        {codeReturn.mode === "renamed" ? "Current settings" : "Code Settings"}
+        {codeReturn.mode === "renamed" ? "Current settings" : "Add project"}
       </button>
     );
     return (
       <section>
-        {props.renderBack?.(props.onBack) ?? (
-          <button type="button" onClick={props.onBack}>
-            Standalone Code Back
-          </button>
-        )}
         <h1 ref={heading} tabIndex={-1}>
-          Code fixture
+          Projects fixture
         </h1>
         <div
           hidden={codeReturn.mode === "hidden"}
@@ -221,6 +217,7 @@ function mount(
       durable={fakeDurable()}
       shell={shell}
       codeApi={code}
+      rootsApi={emptyRootsApi()}
       routinesApi={routines}
       {...(options.ops ? { vaultOpsApi: options.ops } : {})}
       {...(options.peers ? { profileApi: profiles, vaultApi: options.vault ?? vault } : {})}
@@ -230,12 +227,12 @@ function mount(
   return { ...fake, shell, routines };
 }
 
-test("one page Back restores Code through actual Settings history without recording a noop", async () => {
+test("one page Back restores Projects through actual Settings history without recording a noop", async () => {
   mount();
   await settled();
   expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
-  await openWorkbench();
-  await click(screen.getByRole("button", { name: "Code Settings" }));
+  await openProjects();
+  await click(screen.getByRole("button", { name: "Add project" }));
   expect(screen.getAllByRole("button", { name: "Back" })).toHaveLength(1);
   await click(screen.getByRole("tab", { name: "General" }));
   await click(screen.getByRole("tab", { name: "General" }));
@@ -244,14 +241,14 @@ test("one page Back restores Code through actual Settings history without record
     "true",
   );
   await click(back());
-  expect(screen.getByRole("heading", { name: "Code fixture" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Projects fixture" })).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "Back" })).toHaveLength(1);
 });
 
-test("actual Routine dirty Back declines intact then admits once to its prior Code page", async () => {
+test("actual Routine dirty Back declines intact then admits once to its prior Projects page", async () => {
   const { routines } = mount();
   await settled();
-  await openWorkbench();
+  await openProjects();
   await click(
     within(screen.getByRole("navigation", { name: "Navigation and sessions" })).getByRole(
       "button",
@@ -279,7 +276,7 @@ test("actual Routine dirty Back declines intact then admits once to its prior Co
   confirm.mockClear().mockReturnValue(true);
   await click(control);
   expect(confirm).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("heading", { name: "Code fixture" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Projects fixture" })).toBeTruthy();
   for (const action of [routines.create, routines.revise, routines.setState, routines.run])
     expect(action).not.toHaveBeenCalled();
   await click(back());
@@ -287,14 +284,14 @@ test("actual Routine dirty Back declines intact then admits once to its prior Co
 });
 
 test("fresh page and derived Recovery expose disabled Back with an honest current reason", async () => {
-  window.sessionStorage.setItem("viki.view", JSON.stringify({ view: "code" }));
+  window.sessionStorage.setItem("viki.view", JSON.stringify({ view: "projects" }));
   const { viki, shell } = mount();
   await settled();
   expect(back().disabled).toBe(true);
   expect(document.getElementById(back().getAttribute("aria-describedby") ?? "")?.textContent).toBe(
     "No earlier page in this window.",
   );
-  await click(screen.getByRole("button", { name: "Code Settings" }));
+  await click(screen.getByRole("button", { name: "Add project" }));
   shell.data.capabilities.app.mode = "recovery";
   await act(async () => {
     viki.store.setStatus("reconnecting");
@@ -319,7 +316,7 @@ test("fresh page and derived Recovery expose disabled Back with an honest curren
     "No earlier page in this window.",
   );
   await click(back());
-  expect(screen.queryByRole("heading", { name: "Code fixture" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Projects fixture" })).toBeNull();
 });
 
 test.each(["Agents", "Vault"])(
@@ -327,8 +324,8 @@ test.each(["Agents", "Vault"])(
   async (tab) => {
     mount({ peers: true });
     await settled();
-    await openWorkbench();
-    await click(screen.getByRole("button", { name: "Code Settings" }));
+    await openProjects();
+    await click(screen.getByRole("button", { name: "Add project" }));
     await click(
       within(screen.getByRole("navigation", { name: "Navigation and sessions" })).getByRole(
         "button",
@@ -346,8 +343,8 @@ test.each(["Agents", "Vault"])(
 test("Data's actual page callback restores Settings through one Back", async () => {
   mount();
   await settled();
-  await openWorkbench();
-  await click(screen.getByRole("button", { name: "Code Settings" }));
+  await openProjects();
+  await click(screen.getByRole("button", { name: "Add project" }));
   await click(screen.getByRole("button", { name: "App menu" }));
   await click(screen.getByRole("menuitem", { name: "Data locations" }));
   expect(screen.getAllByRole("button", { name: "Back" })).toHaveLength(1);
@@ -378,8 +375,8 @@ test.each(["name", "id", "data-page", "data-region"])(
     codeReturn.identity = identity;
     mount();
     await settled();
-    await openWorkbench();
-    const opener = screen.getByRole("button", { name: "Code Settings" });
+    await openProjects();
+    const opener = screen.getByRole("button", { name: "Add project" });
     const outer = opener.closest<HTMLElement>('[data-region="view"]');
     if (!outer) throw new Error("Missing current outer view");
     outer.scrollTop = 84;
@@ -391,7 +388,7 @@ test.each(["name", "id", "data-page", "data-region"])(
     const focus = vi.spyOn(HTMLElement.prototype, "focus");
     await click(back());
     const returned = screen.getByRole("button", {
-      name: identity === "name" ? "Code Settings" : "Current settings",
+      name: identity === "name" ? "Add project" : "Current settings",
     });
     expect(returned).not.toBe(opener);
     expect(document.activeElement).toBe(returned);
@@ -416,20 +413,20 @@ test.each([
 ])("Back falls back to the current heading for a %s opener", async (mode) => {
   mount();
   await settled();
-  await openWorkbench();
-  const opener = screen.getByRole("button", { name: "Code Settings" });
+  await openProjects();
+  const opener = screen.getByRole("button", { name: "Add project" });
   opener.focus();
   await click(opener);
   codeReturn.mode = mode;
   await click(back());
-  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Code fixture" }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Projects fixture" }));
 });
 
 test("Back prefers a connected Settings opener over the page entry heading", async () => {
   mount();
   await settled();
-  await openWorkbench();
-  await click(screen.getByRole("button", { name: "Code Settings" }));
+  await openProjects();
+  await click(screen.getByRole("button", { name: "Add project" }));
   const general = screen.getByRole("tab", { name: "General" });
   general.focus();
   await click(general);
@@ -443,8 +440,8 @@ test("Back prefers a connected Settings opener over the page entry heading", asy
 test("a later accepted forward transition cancels obsolete Back restoration", async () => {
   mount({ peers: true });
   await settled();
-  await openWorkbench();
-  const opener = screen.getByRole("button", { name: "Code Settings" });
+  await openProjects();
+  const opener = screen.getByRole("button", { name: "Add project" });
   opener.focus();
   await click(opener);
   const obsoleteFocus = vi.spyOn(HTMLElement.prototype, "focus");
@@ -457,12 +454,12 @@ test("a later accepted forward transition cancels obsolete Back restoration", as
       ),
     );
   });
-  expect(screen.queryByRole("heading", { name: "Code fixture" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Projects fixture" })).toBeNull();
   expect(
     obsoleteFocus.mock.contexts.some(
       (node) =>
         node instanceof HTMLElement &&
-        ["Code Settings", "Code fixture"].includes(node.textContent ?? ""),
+        ["Add project", "Projects fixture"].includes(node.textContent ?? ""),
     ),
   ).toBe(false);
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Agents" }));
@@ -470,8 +467,8 @@ test("a later accepted forward transition cancels obsolete Back restoration", as
 async function escapeSettings() {
   mount();
   await settled();
-  await openWorkbench();
-  const opener = screen.getByRole("button", { name: "Code Settings" });
+  await openProjects();
+  const opener = screen.getByRole("button", { name: "Add project" });
   opener.focus();
   await click(opener);
   back().focus();
@@ -493,14 +490,14 @@ async function pageEscape(
   return event;
 }
 
-test("page Escape clicks the mounted Back once and restores its actual Code opener", async () => {
+test("page Escape clicks the mounted Back once and restores its actual Projects opener", async () => {
   const control = await escapeSettings();
   const nativeClick = vi.spyOn(control, "click");
   const event = await pageEscape(control);
   expect(nativeClick).toHaveBeenCalledTimes(1);
   expect(event.defaultPrevented).toBe(true);
-  expect(screen.getByRole("heading", { name: "Code fixture" })).toBeTruthy();
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Code Settings" }));
+  expect(screen.getByRole("heading", { name: "Projects fixture" })).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add project" }));
   await pageEscape(back());
   expect(screen.getByLabelText("Message")).toBeTruthy();
 });
@@ -508,7 +505,7 @@ test("page Escape clicks the mounted Back once and restores its actual Code open
 test("actual Routine Escape preserves a declined draft then admits once through leaf Back", async () => {
   const { routines } = mount();
   await settled();
-  await openWorkbench();
+  await openProjects();
   await click(
     within(screen.getByRole("navigation", { name: "Navigation and sessions" })).getByRole(
       "button",
@@ -536,7 +533,7 @@ test("actual Routine Escape preserves a declined draft then admits once through 
   await pageEscape(control);
   expect(confirm).toHaveBeenCalledTimes(1);
   expect(confirm).toHaveBeenCalledWith("Discard unsaved changes?");
-  expect(screen.getByRole("heading", { name: "Code fixture" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Projects fixture" })).toBeTruthy();
   for (const action of [routines.create, routines.revise, routines.setState, routines.run])
     expect(action).not.toHaveBeenCalled();
   await click(back());
@@ -561,7 +558,7 @@ test.each([
   ).toBe("true");
   await pageEscape(control);
   expect(nativeClick).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("heading", { name: "Code fixture" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Projects fixture" })).toBeTruthy();
 });
 
 test.each(["input", "textarea", "select", "contenteditable", "code-editor"])(
@@ -591,7 +588,7 @@ test.each(["input", "textarea", "select", "contenteditable", "code-editor"])(
     host.remove();
     control.focus();
     await pageEscape();
-    expect(screen.getByRole("heading", { name: "Code fixture" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Projects fixture" })).toBeTruthy();
   },
 );
 
@@ -609,19 +606,19 @@ test("a same-turn accepted subpage excludes its old mounted Back from Escape", a
     screen.getByRole("tab", { name: "Workspaces and Vault" }).getAttribute("aria-selected"),
   ).toBe("true");
   await click(back());
-  expect(screen.getByRole("heading", { name: "Code fixture" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Projects fixture" })).toBeTruthy();
 });
 
 test("root and current Recovery Back do not admit page Escape", async () => {
-  window.sessionStorage.setItem("viki.view", JSON.stringify({ view: "code" }));
+  window.sessionStorage.setItem("viki.view", JSON.stringify({ view: "projects" }));
   const { viki, shell } = mount();
   await settled();
   const root = back();
   const rootClick = vi.spyOn(root, "click");
   await pageEscape(root);
   expect(rootClick).not.toHaveBeenCalled();
-  expect(screen.getByRole("heading", { name: "Code fixture" })).toBeTruthy();
-  await click(screen.getByRole("button", { name: "Code Settings" }));
+  expect(screen.getByRole("heading", { name: "Projects fixture" })).toBeTruthy();
+  await click(screen.getByRole("button", { name: "Add project" }));
   shell.data.capabilities.app.mode = "recovery";
   await act(async () => {
     viki.store.setStatus("reconnecting");

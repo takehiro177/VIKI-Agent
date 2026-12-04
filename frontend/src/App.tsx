@@ -24,6 +24,7 @@ import {
   type SettingsView as SettingsDocument,
   type ShellApi,
   ShellApiError,
+  type WorkspaceJson,
 } from "./clients/app/shellApi";
 import { openRuns, type RoutineItem, type RoutinesApi } from "./clients/automation/routinesApi";
 import type { ChecksApi } from "./clients/code/checksApi";
@@ -33,8 +34,12 @@ import type { OutsideApi } from "./clients/code/outsideApi";
 import type { PreviewsApi } from "./clients/code/previewsApi";
 import type { PullsApi } from "./clients/code/pullsApi";
 import type { ReviewApi } from "./clients/code/reviewApi";
-import { type RootsApi, RootsApiError } from "./clients/code/rootsApi";
-import type { TerminalApi } from "./clients/code/terminalApi";
+import {
+  type DecisionJson,
+  type RootsApi,
+  RootsApiError,
+  type WorktreeJson,
+} from "./clients/code/rootsApi";
 import type { BetweenChatsApi } from "./clients/conversations/betweenChatsApi";
 import type { ChatArchivesApi } from "./clients/conversations/chatArchivesApi";
 import type { ContextApi } from "./clients/conversations/contextApi";
@@ -215,6 +220,17 @@ import { ProfileSessionReview } from "./components/Profiles/ProfileSessionReview
 import { ProfilesView } from "./components/Profiles/ProfilesView";
 import { type RunningRow, RunningWork } from "./components/Profiles/RunningWork";
 import { ToolsInventory } from "./components/Profiles/ToolsInventory";
+import { ProjectPage } from "./components/Projects/ProjectPage";
+import {
+  type ProjectActionTarget,
+  type ProjectsPageTools,
+  type ProjectsSelection,
+  ProjectsView,
+} from "./components/Projects/ProjectsView";
+import { StageMark } from "./components/Projects/StageMark";
+import { WorktreeChip } from "./components/Projects/WorktreeChip";
+import { WorktreePage } from "./components/Projects/WorktreePage";
+import { refusalText } from "./components/Projects/WorktreeTable";
 import { RecoveryView } from "./components/Recovery/RecoveryView";
 import { AgentRuns } from "./components/RightRail/AgentRuns";
 import { BetweenChats } from "./components/RightRail/BetweenChats";
@@ -294,7 +310,6 @@ import {
   type VaultNavigationHandle,
   type VaultNavigationSnapshot,
 } from "./components/VaultBrowser/VaultBrowser";
-import { Workbench } from "./components/Workbench";
 import { CodePreview } from "./components/Workbench/CodePreview";
 import {
   type CodeOpenRequest,
@@ -302,22 +317,15 @@ import {
   CodeSidebar,
   codeFolderKey,
 } from "./components/Workbench/CodeSidebar";
-import { folderGrouping } from "./components/Workbench/groupSettings";
 import type { ReviewPulls } from "./components/Workbench/PullRequest";
-import type {
-  WorkbenchChecks,
-  WorkbenchIssues,
-  WorkbenchPreviews,
-  WorkbenchReview,
-  WorkbenchRoots,
-  WorkbenchTerminal,
-} from "./components/Workbench/Workbench";
+import { QuickOpen } from "./components/Workbench/QuickOpen";
 import { ArtifactContext } from "./context/artifactContext";
 import {
   quoteTurn,
   type ReadOnlyConversationArchive,
   selectedArchive,
 } from "./context/conversationTools";
+import { en } from "./i18n";
 import { t, tf } from "./i18n/t";
 import { isMac, platformKind } from "./platform";
 import type { SessionHandoff } from "./sessionHandoff";
@@ -410,6 +418,17 @@ import {
   threadTabOf,
   type Zone,
 } from "./state/panes";
+import type { PrimaryAction } from "./state/primaryAction";
+import {
+  actionLabel,
+  type ChatActivity,
+  createProjectsStore,
+  keptReasonText,
+  type ProjectRow,
+  type ProjectsSnapshot,
+  projectRows,
+  stageLabel,
+} from "./state/projects";
 import { createRestStore } from "./state/rest";
 import { browserNotifier, useRoutineNotifications } from "./state/routineNotifications";
 import { attentionCount, createRoutinesStore, type RoutinesSnapshot } from "./state/routines";
@@ -547,6 +566,23 @@ const NO_TERMINALS: TerminalsSnapshot = {
   rows: [],
 };
 const noTerminalsStore = { subscribe: () => () => {}, getSnapshot: () => NO_TERMINALS };
+
+/** What App reads in place of the Projects store when it has no roots client. */
+const NO_PROJECTS: ProjectsSnapshot = { status: "idle", pending: [], decisions: new Map() };
+const noProjectsStore = { subscribe: () => () => {}, getSnapshot: () => NO_PROJECTS };
+
+/** `done`'s refusal codes for a keep reason, back to the reason the cleanup list words. */
+const DONE_KEEP_CODES: Record<string, DecisionJson["reason"]> = {
+  worktree_in_use: "live",
+  trust_required: "untrusted",
+};
+/** A keep decision with no dates, for wording a kept reason `done` refused with. */
+const KEEP_SHELL = { action: "keep", idle_since: null, eligible_at: null, bytes: null } as const;
+
+/** What Clean up or Remove from list did: removed, or archived with its branch kept. */
+function doneText(decision: DecisionJson): string {
+  return t(decision.action === "remove" ? "projects.done.removed" : "projects.done.archived");
+}
 
 /** The remembered navigation, field by field. A stored `recovery` or `onboarding` reads as the
  * chat: recovery is decided by this launch's capabilities and never by a previous tab, and the
@@ -706,22 +742,21 @@ export interface AppProps {
   /** Terminals' output streaming and its input/resize, over the same socket `terminals`
    * subscribes on. */
   terminalStreams?: TerminalStreams;
-  /** The Code view over code folders: the tab, the view and quoting a line into the draft.
-   * Without it the Code tab is inert. */
+  /** Code folders' files: a chat's folder in the right sidebar's Files tab, a project's Files tab
+   * and quoting a line into the draft. With `rootsApi` it gives the window its Projects view. */
   codeApi?: CodeApi;
-  /** Sessions in code folders and their worktrees: the Workbench's start button and the folder
-   * labels on the rail, the tabs and the header. Without it neither shows. */
+  /** Sessions in code folders and their worktrees: the Projects view, its chats and the folder
+   * labels on the rail, the tabs and the header. Without it none of them shows. */
   rootsApi?: RootsApi;
-  /** Worktrees Git holds outside VIKI Agent, listed in the Workbench's Worktrees tab. */
+  /** Worktrees Git holds outside VIKI Agent, listed on a project's Worktrees tab. */
   outsideApi?: OutsideApi;
-  /** Review of a worktree's changes in the Workbench. Without it the Review tab is absent. */
+  /** A worktree's changes on its page. Without it a worktree's page is not drawn. */
   reviewApi?: ReviewApi;
   checksApi?: ChecksApi;
-  /** A code folder's GitHub issues in the Workbench. Without it the Issues tab is absent. */
+  /** A project's GitHub issues. Without it a project's page has no Issues tab. */
   issuesApi?: IssuesApi;
   /** A worktree branch's GitHub pull request in Review's push panel, and its Send to chat. */
   pullsApi?: PullsApi;
-  terminalApi?: TerminalApi;
   previewsApi?: PreviewsApi;
   /** Opens Claude Code's sign-in console from a not-signed-in card; without it, or
    * off Windows, the card's own words are all. */
@@ -1621,7 +1656,6 @@ export function App({
   checksApi,
   issuesApi,
   pullsApi,
-  terminalApi,
   previewsApi,
   providerLoginApi,
   agentChangesApi,
@@ -2206,13 +2240,15 @@ export function App({
     refreshRoots(rootsApi, controller.signal).catch(() => {});
     return () => controller.abort();
   }, [rootsApi, sessionsSettled, normalMode]);
-  // `startSessionIn` reads this render's `liveIds`, `sessionsBlocked` and `view`, so the Workbench's
-  // one memoized object reaches it through a ref assigned every render, as `newSessionRef` does.
-  const startSessionInRef = useRef<WorkbenchRoots["onStartSession"]>(async () => "unavailable");
-  const startTaskInRef = useRef<NonNullable<WorkbenchRoots["onStartTask"]>>(async () => ({
-    code: "unavailable",
-    workspaceId: null,
-  }));
+  // `startSessionIn` reads this render's `liveIds`, `sessionsBlocked` and `view`, so the Projects
+  // pages reach it through a ref assigned every render, as `newSessionRef` does.
+  const startSessionInRef = useRef<
+    (
+      root: { workspace_id: string; worktree_id: string | null },
+      draft?: string,
+      onlyIfStill?: boolean,
+    ) => Promise<string | null>
+  >(async () => "unavailable");
   const sessionStart = useRef({ pending: false, mounted: true });
   useEffect(() => {
     sessionStart.current.mounted = true;
@@ -2220,61 +2256,37 @@ export function App({
       sessionStart.current.mounted = false;
     };
   }, []);
-  const workbenchRoots = useMemo<WorkbenchRoots | undefined>(
-    () =>
-      rootsApi
-        ? {
-            api: rootsApi,
-            ...(outsideApi ? { outside: outsideApi } : {}),
-            onStartSession: (root, draft) => startSessionInRef.current(root, draft),
-            ...(rootsApi.startTask ? { onStartTask: (task) => startTaskInRef.current(task) } : {}),
-            onRaiseLimit: () => openLimitSettingRef.current(),
-          }
-        : undefined,
-    [rootsApi, outsideApi],
+  // The Projects view's own store: creations under way and each project's merge plan.
+  const projectsStore = useMemo(
+    () => (rootsApi ? createProjectsStore(rootsApi) : null),
+    [rootsApi],
   );
+  const projectsSnapshot = useSnapshot(projectsStore ?? noProjectsStore);
+  const [projectsSelection, setProjectsSelection] = useState<ProjectsSelection | null>(null);
+  // The last Clean up, Remove from list or removal's words above the Projects view, and the
+  // worktree whose Remove worktree… card is open.
+  const [projectsNote, setProjectsNote] = useState<{ text: string; alert: boolean } | null>(null);
+  const [removing, setRemoving] = useState<WorktreeJson | null>(null);
   // Review's Send to chat reads this render's roots, listing and drafts, so the one memoized
   // object reaches them through refs assigned every render, as `startSessionInRef` does.
   const chatsInWorktreeRef = useRef<ReviewPulls["chatsIn"]>(() => []);
   const sendPullToChatRef = useRef<ReviewPulls["onSendToChat"]>(async () => "unavailable");
-  const workbenchReview = useMemo<WorkbenchReview | undefined>(
+  const worktreePulls = useMemo<ReviewPulls | undefined>(
     () =>
-      reviewApi
+      pullsApi
         ? {
-            api: reviewApi,
-            onOpenUrl: (url: string) => viki.actions.openUrl(url),
-            ...(pullsApi
-              ? {
-                  pulls: {
-                    api: pullsApi,
-                    chatsIn: (worktreeId: string) => chatsInWorktreeRef.current(worktreeId),
-                    onSendToChat: (target, text) => sendPullToChatRef.current(target, text),
-                  } satisfies ReviewPulls,
-                }
-              : {}),
+            api: pullsApi,
+            chatsIn: (worktreeId: string) => chatsInWorktreeRef.current(worktreeId),
+            onSendToChat: (target, text) => sendPullToChatRef.current(target, text),
           }
         : undefined,
-    [reviewApi, pullsApi, viki],
+    [pullsApi],
   );
-  const workbenchIssues = useMemo<WorkbenchIssues | undefined>(
-    () =>
-      issuesApi
-        ? {
-            api: issuesApi,
-            onOpenUrl: (url: string) => viki.actions.openUrl(url),
-          }
-        : undefined,
-    [issuesApi, viki],
-  );
-  const workbenchChecks = useMemo<WorkbenchChecks | undefined>(
+  const worktreeChecks = useMemo(
     () => (checksApi ? { api: checksApi, canRun: true } : undefined),
     [checksApi],
   );
-  const workbenchTerminal = useMemo<WorkbenchTerminal | undefined>(
-    () => (terminalApi ? { api: terminalApi, canOpen: true } : undefined),
-    [terminalApi],
-  );
-  const workbenchPreviews = useMemo<WorkbenchPreviews | undefined>(
+  const worktreePreviews = useMemo(
     () => (previewsApi ? { api: previewsApi, canRun: platformKind() === "windows" } : undefined),
     [previewsApi],
   );
@@ -2376,7 +2388,9 @@ export function App({
     botsAvailable ||
     (Boolean(shell && botsApi && profileApi && profileLaunchApi) &&
       shellSnapshot.capabilities === null);
-  // Vault, Agents, Routines, Code and Capabilities come back only with their client: without it the view
+  // Projects needs both the code and the roots client.
+  const projectsOn = Boolean(codeApi && rootsApi);
+  // Vault, Agents, Routines, Projects and Capabilities come back only with their client: without it the view
   // renders nothing.
   const [nav, setNav] = useState<Navigation>(() =>
     launchHandoff.kind !== "none"
@@ -2388,7 +2402,7 @@ export function App({
           ...(profileApi ? (["agents"] as const) : []),
 
           ...(routinesApi ? (["routines"] as const) : []),
-          ...(codeApi ? (["code"] as const) : []),
+          ...(projectsOn ? (["projects"] as const) : []),
           ...(contextApi ? (["context"] as const) : []),
           ...(capabilitiesAvailable ? (["capabilities"] as const) : []),
           ...(messagingApi ? (["messaging"] as const) : []),
@@ -2471,7 +2485,7 @@ export function App({
         : [
             codeOpener.current,
             document.querySelector<HTMLElement>('button[aria-label="VIKI panel"]'),
-            document.getElementById(`${codeRailId}-tab-work`),
+            document.getElementById(`${codeRailId}-tab-files`),
             composer,
           ];
     candidates
@@ -2595,8 +2609,8 @@ export function App({
   const newSessionRef = useRef<() => void>(() => {});
   // What Alt+Shift+N calls, the same way: true when the New menu is drawn and opens.
   const newTerminalRef = useRef<() => boolean>(() => false);
-  // `workbenchRoots` below is memoized by `rootsApi` alone, so its `onRaiseLimit` reaches this
-  // render's `navigate` and focus-setting the same way `onStartSession` reaches `startSessionInRef`.
+  // A project page's `onRaiseLimit` reaches this render's `navigate` and focus-setting the same
+  // way its `onStartSession` reaches `startSessionInRef`.
   const openLimitSettingRef = useRef<() => void>(() => {});
   // The same pattern for the two shortcuts: Ctrl+, runs one command, Escape leaves a view and
   // reports whether it did anything (so the key is only swallowed when it was).
@@ -2934,15 +2948,10 @@ export function App({
   // session by its saved Bot identity (`bot_memory` on its binding; `BotLearning.fence`), so that
   // names the Bot here: a chat that is only listed under a Bot by profile and vault is not gated,
   // and neither the session list nor `botHere` tells the two apart. Read while the tab is
-  // selected, in the chat view and the Code view alike.
+  // selected in the chat view, the one view that shows the right sidebar.
   const [gateBot, setGateBot] = useState<{ sessionId: string; botId: string } | null>(null);
   useEffect(() => {
-    if (
-      !profileLaunchApi ||
-      !selectedId ||
-      rightRailPanel !== "connectors" ||
-      (nav.view !== "chat" && nav.view !== "code")
-    )
+    if (!profileLaunchApi || !selectedId || rightRailPanel !== "connectors" || nav.view !== "chat")
       return;
     const controller = new AbortController();
     const sessionId = selectedId;
@@ -4443,6 +4452,43 @@ export function App({
   useEffect(() => {
     if (chatOnScreen) lastShown.current.set(chatOnScreen, Date.now());
   }, [chatOnScreen, selectedView]);
+  // What each chat is doing, for the Projects rows' stages: a card waits, a reply runs, or neither.
+  const seenLookups = {
+    onScreen: chatOnScreen,
+    unreadOf: (id: string) => metadata.sessions.some((row) => row.session_id === id && row.unread),
+    lastShownOf: (id: string) => lastShown.current.get(id) ?? null,
+  };
+  const activityEntries: [string, ChatActivity][] = [];
+  for (const [id, held] of Object.entries(appSnapshot.sessions)) {
+    if (held.closed) continue;
+    const state = chatState(held, seenLookups);
+    if (state === "needs" || state === "working") activityEntries.push([id, state]);
+  }
+  const activityKey = activityEntries.map(([id, state]) => `${id}:${state}`).join(",");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the key is the entries' content; a new array each render is not a change.
+  const chatActivity = useMemo(() => new Map(activityEntries), [activityKey]);
+  // Every project and its worktrees as the Projects tree sorts them; the Work tab, Kanban's chips
+  // and Live now read a worktree's name and stage from here.
+  const projectGroups = projectsOn
+    ? projectRows({
+        folders: codeFolders,
+        roots,
+        activity: chatActivity,
+        pending: projectsSnapshot.pending,
+        decisions: projectsSnapshot.decisions,
+      })
+    : [];
+  const projectRowOf = (worktreeId: string | null): ProjectRow | null =>
+    worktreeId === null
+      ? null
+      : (projectGroups
+          .flatMap((group) => group.rows)
+          .find((row) => row.worktreeId === worktreeId) ?? null);
+  /** "{name} · {stage}" for a chat whose root is a worktree Projects lists, else null. */
+  const worktreeCaption = (sessionId: string): string | null => {
+    const row = projectRowOf(roots.roots.get(sessionId)?.worktree_id ?? null);
+    return row ? `${row.name} · ${stageLabel(row.stage)}` : null;
+  };
   const lookups: LiveNowLookups = {
     titleOf: (id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions),
     botOf: (id) => {
@@ -4459,10 +4505,9 @@ export function App({
       };
     },
     routineOf: (id) => routineOfSession.get(id) ?? null,
-    ...(folderOf ? { folderOf } : {}),
-    unreadOf: (id) => metadata.sessions.some((row) => row.session_id === id && row.unread),
-    lastShownOf: (id) => lastShown.current.get(id) ?? null,
-    onScreen: chatOnScreen,
+    // A chat in a worktree is captioned with that worktree and its stage (R-2: text, not a link).
+    ...(folderOf ? { folderOf: (id: string) => worktreeCaption(id) ?? folderOf(id) } : {}),
+    ...seenLookups,
     requests,
   };
   // The left rail's Bots section. Folds live in this window's memory only; a Bot's default
@@ -4834,8 +4879,8 @@ export function App({
 
   const effectiveSettings = shellSnapshot.settings?.effective;
   const codeFontSize = effectiveSettings?.["workbench.code_font_size"];
-  // One object identity while both clients live, so the Workbench's recovery list does not re-read
-  // on every render.
+  // One object identity while both clients live, so the code preview's recovery list does not
+  // re-read on every render.
   const codeRecovery = useMemo(
     () =>
       vaultApi && vaultOpsApi
@@ -5295,28 +5340,27 @@ export function App({
     select(id);
   }
 
-  /** The Code view's starts: the same checks, then `record` the root of a fresh session id, then
-   * the chat opens in Chat. Answers null once the session has started, else the refusal. A
-   * cancelled unsaved-work prompt answers null too, with the recorded root left unused. A start
-   * across folders (`acrossFolders`) begins only from the Code view and opens only if the user is
-   * still where it began. A `draft` (the Issues tab's Open a chat) goes in the new chat's message
-   * box, unsent, as `restoreText` puts its text in a new editor. */
+  /** The Projects view's starts: the same checks, then `record` the root of a fresh session id,
+   * then the chat opens in Chat. Answers null once the session has started, else the refusal. A
+   * cancelled unsaved-work prompt answers null too, with the recorded root left unused. With
+   * `onlyIfStill` (the chat New worktree opens) the chat opens only if the user is still where the
+   * start began. A `draft` (an issue's text, or New worktree's first message) goes in the new
+   * chat's message box, unsent, as `restoreText` puts its text in a new editor. */
   async function startRecordedSession(
     record: (id: string) => Promise<void>,
-    acrossFolders: boolean,
+    onlyIfStill: boolean,
     draft?: string,
   ): Promise<RootsApiError | null> {
     if (!rootsApi || sessionStart.current.pending || !sessionStart.current.mounted)
       return new RootsApiError("unavailable");
     if (sessionsBlocked) return new RootsApiError("unavailable");
-    // The chat column's toast is not on screen in the Code view, so the limit is answered in words
-    // by the Workbench rather than by opening it.
+    // The chat column's toast is not on screen in the Projects view, so the limit is answered in
+    // words by the page that asked rather than by opening it.
     if (liveIds.size >= maxLiveSessions) return new RootsApiError("too_many_sessions");
     const id = crypto.randomUUID();
     // `allowEditor` would set a refusal note in the chat column, where the user cannot see it.
     if (!editors.capacityAvailable(id)) return new RootsApiError("unavailable");
     const origin = currentNavigation.current;
-    if (acrossFolders && origin.view !== "code") return new RootsApiError("unavailable");
     sessionStart.current.pending = true;
     try {
       try {
@@ -5324,7 +5368,7 @@ export function App({
       } catch (error) {
         return error instanceof RootsApiError ? error : new RootsApiError("unavailable");
       }
-      if (!sessionStart.current.mounted || (acrossFolders && currentNavigation.current !== origin))
+      if (!sessionStart.current.mounted || (onlyIfStill && currentNavigation.current !== origin))
         return null;
       if (!navigate({ view: "chat" })) return null;
       setToastOpen(false);
@@ -5339,10 +5383,9 @@ export function App({
     }
   }
 
-  /** The Code view's New session here and New session with selected folders, and the Issues
-   * tab's Open a chat with its `draft`. */
-  startSessionInRef.current = async (root, draft) => {
-    const additionalIds = [...(root.additional_workspace_ids ?? [])];
+  /** A chat started from Projects in a project's main checkout or one of its worktrees: Start chat,
+   * New chat, an issue's start (with its `draft`) and the chat New worktree opens. */
+  startSessionInRef.current = async (root, draft, onlyIfStill = false) => {
     const refusal = await startRecordedSession(
       async (id) => {
         if (!rootsApi) throw new RootsApiError("unavailable");
@@ -5351,11 +5394,10 @@ export function App({
             session_id: id,
             workspace_id: root.workspace_id,
             worktree_id: root.worktree_id,
-            ...(additionalIds.length > 0 ? { additional_workspace_ids: additionalIds } : {}),
           }),
         );
       },
-      additionalIds.length > 0,
+      onlyIfStill,
       draft,
     );
     return refusal?.code ?? null;
@@ -5390,14 +5432,14 @@ export function App({
       return startSessionInRef.current(target, text);
     }
     const sessionId = target.session_id;
-    if (currentNavigation.current.view !== "code" || !editors.capacityAvailable(sessionId))
+    if (currentNavigation.current.view !== "projects" || !editors.capacityAvailable(sessionId))
       return "unavailable";
     try {
       await editors.ensure(sessionId);
     } catch {
       return "unavailable";
     }
-    if (!sessionStart.current.mounted || currentNavigation.current.view !== "code")
+    if (!sessionStart.current.mounted || currentNavigation.current.view !== "projects")
       return "unavailable";
     const draft = editors.getSnapshot().editors[sessionId];
     if (draft?.status !== "saved" || draft.pendingCommand) return "draft_busy";
@@ -5407,26 +5449,6 @@ export function App({
     openSession(sessionId, true);
     editors.edit(sessionId, joined);
     return null;
-  };
-
-  /** The Code view's New task across folders: the server makes a worktree in each folder and
-   * records the root; its worktrees and root are noted before the chat opens. */
-  startTaskInRef.current = async ({ branch, folders }) => {
-    const refusal = await startRecordedSession(async (id) => {
-      if (!rootsApi?.startTask) throw new RootsApiError("unavailable");
-      const started = await rootsApi.startTask({
-        session_id: id,
-        branch,
-        folders: folders.map((folder) => ({
-          workspace_id: folder.workspace_id,
-          policy_revision: folder.policy_revision,
-          root_physical_id: folder.root_physical_id ?? "",
-        })),
-      });
-      for (const worktree of started.worktrees) noteWorktree(worktree);
-      noteRoot(started.root);
-    }, true);
-    return refusal ? { code: refusal.code, workspaceId: refusal.workspaceId } : null;
   };
 
   // The keydown effect above reads this rather than closing over `handleNewSession` directly, so
@@ -5449,6 +5471,7 @@ export function App({
   useEffect(() => {
     if (view !== "bots") setSeatRequest(null);
     if (view !== "agents") setProfileFocus(null);
+    if (view !== "projects") setProjectsNote(null);
   }, [view]);
   // Terminals: `terminals`' own `terminal.list` subscription, and the one TerminalScreens per
   // App (never disposed with the view), made once the first reply is in — that reply is also
@@ -5704,16 +5727,31 @@ export function App({
           activeWorkspaceId,
         )
       : null;
-  /** Opens a path of the selected chat, in the chat's code folder, as `openCodeFile` does. */
-  function openChatCode(path: string, withDiff: boolean): void {
-    if (!codeApi || !chatCodeFolder) return;
+  // The folder the right sidebar's Files tab shows: the chat's own code folder, or for a chat in a
+  // worktree its project's folder (the git chip and the chat's file rows still wait for the
+  // worktree's own folder).
+  const chatRoot = view === "chat" && selectedId ? roots.roots.get(selectedId) : undefined;
+  const chatFilesFolder =
+    chatCodeFolder ??
+    (codeApi && !recovery && chatRoot?.worktree_id
+      ? (codeFolders.find(
+          (folder) => folder.workspace_id === chatRoot.workspace_id && folder.root_available,
+        ) ?? null)
+      : null);
+  /** Opens a path of the selected chat in `folder`, as `openCodeFile` does. */
+  function openFolderCode(folder: WorkspaceJson | null, path: string, withDiff: boolean): void {
+    if (!codeApi || !folder) return;
     openCodeFile({
       api: codeApi,
-      folder: { ...chatCodeFolder },
-      folderKey: codeFolderKey(chatCodeFolder),
+      folder: { ...folder },
+      folderKey: codeFolderKey(folder),
       path,
       withDiff,
     });
+  }
+  /** Opens a path of the selected chat, in the chat's code folder. */
+  function openChatCode(path: string, withDiff: boolean): void {
+    openFolderCode(chatCodeFolder, path, withDiff);
   }
   // Asked, not re-derived: the button, both chords (through `handleNewSession`) and the
   // composer's new-session branch are three entry points for one rule, and the rule is the
@@ -5853,7 +5891,7 @@ export function App({
     return true;
   }
 
-  /** The toast's, the error card's and the Workbench's own "Change limit": Settings › Chat with
+  /** The toast's, the error card's and a project page's "Change limit": Settings › Chat with
    * the live-session field focused. A cancelled unsaved-work prompt leaves the toast and the
    * focus key alone, exactly as `navigate` already does for every other caller. */
   function openLimitSetting(): void {
@@ -6155,11 +6193,11 @@ export function App({
     selectCodeRequest(request);
   }
 
-  /** The Code tree's, a chat's file rows' and the Git chip's open: in a pane when one shows the
-   * file (`openInPane`), else in the middle preview. */
+  /** The folder tree's, a chat's file rows' and the Git chip's open: in a pane when one shows the
+   * file (`openInPane`), else in the middle preview. From Projects the chat is shown first. */
   function openCodeFile(request: CodeOpenRequest | null): void {
     if (request && !admittedCodeRequest(request)) return;
-    if (request && view === "code" && !navigate({ view: "chat" })) return;
+    if (request && view === "projects" && !navigate({ view: "chat" })) return;
     if (request && openInPane(request)) return;
     openCodeRequest(request);
   }
@@ -6275,7 +6313,7 @@ export function App({
 
   function selectRightRail(panel: RailTabId): void {
     setRightRailPanel(panel);
-    if (panel !== "work" || !codeApi) return;
+    if (panel !== "files" || !codeApi) return;
     setCodeRailVisited(true);
     const current = shellStore.getSnapshot();
     if (!current.workspaces && current.workspacesStatus !== "loading")
@@ -7896,6 +7934,256 @@ export function App({
     };
   }
 
+  /** Shows a Projects page (null: the tree alone), going to Projects first when elsewhere. */
+  function openProjectsPage(selection: ProjectsSelection | null): void {
+    if (view !== "projects" && !navigate({ view: "projects" })) return;
+    setProjectsNote(null);
+    setProjectsSelection(selection);
+  }
+
+  /** Trust this project: Settings › Workspaces, where trust is set until B1b moves it (R-6). */
+  function openProjectTrust(): void {
+    navigate({ view: "settings", page: "workspaces" });
+  }
+
+  function openChatFromProjects(sessionId: string): void {
+    if (navigate({ view: "chat" })) openSession(sessionId, true);
+  }
+
+  /** A row's chat: the one a card waits in, the one a reply runs in, else the first one there; a
+   * worktree with none gets a new chat. */
+  function openRowChat(row: ProjectRow): void {
+    const id =
+      row.facts.chats.waitingId ??
+      row.facts.chats.runningId ??
+      (row.worktreeId ? chatsInWorktreeRef.current(row.worktreeId)[0]?.session_id : undefined);
+    if (id) openChatFromProjects(id);
+    else if (row.worktreeId)
+      void startSessionInRef.current({
+        workspace_id: row.workspaceId,
+        worktree_id: row.worktreeId,
+      });
+  }
+
+  /** Clean up and Remove from list: `done` removes merged work, else archives it; a kept reason
+   * or a refusal is said in words above the view. */
+  async function finishWorktree(worktreeId: string): Promise<void> {
+    if (!rootsApi?.done) return;
+    setProjectsNote(null);
+    let note: { text: string; alert: boolean };
+    try {
+      const decision = await rootsApi.done(worktreeId);
+      note =
+        decision.action === "keep"
+          ? { text: keptReasonText(decision), alert: true }
+          : { text: doneText(decision), alert: false };
+    } catch (error) {
+      const code = error instanceof RootsApiError ? error.code : "";
+      const reason = DONE_KEEP_CODES[code] ?? code;
+      note = {
+        text: Object.hasOwn(en, `worktrees.reason.${reason}`)
+          ? keptReasonText({
+              ...KEEP_SHELL,
+              worktree_id: worktreeId,
+              reason: reason as DecisionJson["reason"],
+            })
+          : t("projects.done.failed"),
+        alert: true,
+      };
+    }
+    if (currentNavigation.current.view === "projects") setProjectsNote(note);
+    void refreshRoots(rootsApi).catch(() => {});
+  }
+
+  /** A main button the Projects tree or the Work tab pressed (all but a failed create's Retry). */
+  function projectAction(action: PrimaryAction, { workspaceId, row }: ProjectActionTarget): void {
+    switch (action.kind) {
+      case "trust":
+        openProjectTrust();
+        return;
+      case "remove_from_list":
+      case "clean_up":
+        // A project whose folder is gone leaves the list where folders are removed.
+        if (row?.worktreeId) void finishWorktree(row.worktreeId);
+        else openProjectTrust();
+        return;
+      case "answer_in_chat":
+      case "open_chat":
+      case "commit_in_chat":
+      case "start_chat":
+        if (row) openRowChat(row);
+        return;
+      case "commit":
+      case "integrate":
+        if (row?.worktreeId)
+          openProjectsPage({ kind: "worktree", workspaceId, worktreeId: row.worktreeId });
+        return;
+      case "retry":
+        // The Projects view answers a failed creation's Retry itself (`ProjectsView`'s `act`), so
+        // the chat opens with its first message; no other surface lists a creation.
+        return;
+      case "none":
+        return;
+    }
+  }
+
+  /** Remove worktree…'s confirmed removal: the folder goes, its branch stays. */
+  async function removeWorktree(worktree: WorktreeJson): Promise<void> {
+    setRemoving(null);
+    const folder = codeFolders.find((row) => row.workspace_id === worktree.workspace_id);
+    if (!rootsApi || !folder?.root_physical_id) return;
+    let note: { text: string; alert: boolean };
+    let removed = false;
+    try {
+      const removal = await rootsApi.remove(worktree.worktree_id, {
+        policy_revision: folder.policy_revision,
+        root_physical_id: folder.root_physical_id,
+      });
+      noteWorktree(removal.worktree);
+      removed = removal.outcome === "removed";
+      note =
+        removal.outcome === "removed"
+          ? { text: tf("projects.remove.removed", { branch: worktree.branch }), alert: false }
+          : {
+              text:
+                removal.reason === "dirty" && removal.changes !== null
+                  ? tf("projects.remove.dirty", { count: removal.changes })
+                  : t("projects.remove.git_refused"),
+              alert: true,
+            };
+    } catch (error) {
+      note = {
+        text: refusalText(error instanceof RootsApiError ? error.code : "unavailable"),
+        alert: true,
+      };
+    }
+    // The user may have left Projects while the folder was being removed.
+    if (currentNavigation.current.view !== "projects") return;
+    setProjectsNote(note);
+    if (removed) setProjectsSelection({ kind: "project", workspaceId: worktree.workspace_id });
+  }
+
+  /** A worktree New worktree made: its chat opens, or, when the chat cannot start, the note says
+   * so and keeps the first message where the user can copy it. */
+  async function openCreatedWorktree(
+    made: WorktreeJson,
+    firstMessage: string | undefined,
+  ): Promise<void> {
+    const code = await startSessionInRef.current(
+      { workspace_id: made.workspace_id, worktree_id: made.worktree_id },
+      firstMessage,
+      true,
+    );
+    if (code === null || currentNavigation.current.view !== "projects") return;
+    const failed = tf("projects.created.chat_failed", {
+      name: made.name || made.branch,
+      reason: refusalText(code),
+    });
+    setProjectsNote({
+      text: firstMessage
+        ? `${failed} ${tf("projects.created.draft", { message: firstMessage })}`
+        : failed,
+      alert: true,
+    });
+  }
+
+  function renderProjectPage(workspaceId: string, tools: ProjectsPageTools): ReactNode {
+    const folder = codeFolders.find((row) => row.workspace_id === workspaceId);
+    const group = projectGroups.find((row) => row.workspaceId === workspaceId);
+    if (!folder || !group || !rootsApi || !codeApi) return null;
+    return (
+      <ProjectPage
+        key={workspaceId}
+        folder={folder}
+        group={group}
+        tools={tools}
+        rootsApi={rootsApi}
+        codeApi={codeApi}
+        {...(issuesApi ? { issuesApi } : {})}
+        {...(outsideApi ? { outsideApi } : {})}
+        selected={codeRequest?.folder.workspace_id === workspaceId ? codeRequest : null}
+        onOpenFile={openCodeFile}
+        onOpenUrl={viki.actions.openUrl}
+        onStartSession={(root) => startSessionInRef.current(root)}
+        onOpenChat={openRowChat}
+        onOpenTrust={openProjectTrust}
+        onRetry={tools.retry}
+        onDismiss={(pendingId) => projectsStore?.dismiss(pendingId)}
+        onRaiseLimit={() => openLimitSettingRef.current()}
+      />
+    );
+  }
+
+  function renderWorktreePage(worktreeId: string, tools: ProjectsPageTools): ReactNode {
+    const row = projectRowOf(worktreeId);
+    const folder = codeFolders.find((item) => item.workspace_id === row?.workspaceId);
+    if (!row || !folder || !rootsApi || !reviewApi) return null;
+    const worktree = roots.worktrees.find((item) => item.worktree_id === worktreeId);
+    const backToProject = () => tools.select({ kind: "project", workspaceId: row.workspaceId });
+    return (
+      <WorktreePage
+        key={worktreeId}
+        row={row}
+        folder={folder}
+        api={rootsApi}
+        review={{ api: reviewApi, onOpenUrl: viki.actions.openUrl }}
+        {...(worktreeChecks ? { checks: worktreeChecks } : {})}
+        {...(worktreePreviews ? { previews: worktreePreviews } : {})}
+        {...(worktreePulls ? { pulls: worktreePulls } : {})}
+        chats={chatsInWorktreeRef
+          .current(worktreeId)
+          .map((chat) => ({ id: chat.session_id, title: chat.title }))}
+        onBack={backToProject}
+        onOpenChat={(sessionId) => {
+          if (sessionId) openChatFromProjects(sessionId);
+          else
+            void startSessionInRef.current({
+              workspace_id: row.workspaceId,
+              worktree_id: worktreeId,
+            });
+        }}
+        onTrust={openProjectTrust}
+        // R-9: Open in VS Code reaches only a project's own folder until B1b, so a worktree's
+        // page does not offer it.
+        {...(terminalEntries
+          ? {
+              onOpenTerminal: () =>
+                void startTerminal("shell", { workspaceId: row.workspaceId, worktreeId }),
+            }
+          : {})}
+        {...(worktree ? { onRemove: () => setRemoving(worktree) } : {})}
+        onFinished={(decision) => {
+          backToProject();
+          setProjectsNote({ text: doneText(decision), alert: false });
+          if (rootsApi) void refreshRoots(rootsApi).catch(() => {});
+        }}
+      />
+    );
+  }
+
+  /** Kanban's chips: one per worktree made for card `ref` of vault `vaultId`, opening its page. */
+  function cardChips(vaultId: string, ref: string): ReactNode {
+    const rows = projectGroups
+      .flatMap((group) => group.rows)
+      .filter((row) => row.card?.vault_id === vaultId && row.card.ref === ref && row.worktreeId);
+    if (rows.length === 0) return null;
+    return (
+      <p className="kanban-card-chips">
+        {rows.map((row) => (
+          <WorktreeChip
+            key={row.key}
+            worktreeId={row.worktreeId ?? ""}
+            name={row.name}
+            stage={row.stage}
+            onOpen={(worktreeId) =>
+              openProjectsPage({ kind: "worktree", workspaceId: row.workspaceId, worktreeId })
+            }
+          />
+        ))}
+      </p>
+    );
+  }
+
   function renderView(): ReactNode {
     if (view === "kanban" && botsAvailable)
       return (
@@ -7919,6 +8207,9 @@ export function App({
               onOpenChat={(sessionId) => {
                 if (navigate({ view: "chat" })) openSession(sessionId, true);
               }}
+              {...(projectsOn
+                ? { cardChip: (ref: string) => cardChips(activeVault.workspace_id, ref) }
+                : {})}
             />
           ) : (
             <div className="bots-view">
@@ -8431,38 +8722,46 @@ export function App({
           onStop={(sessionId) => viki.actions.interrupt(sessionId)}
         />
       );
-    if (view === "code" && codeApi)
+    if (view === "projects" && projectsStore && codeApi && rootsApi)
       return (
-        <Workbench
-          renderBack={renderBack}
-          api={codeApi}
-          folders={(shellSnapshot.workspaces?.workspaces ?? []).filter(
-            (item) => item.kind === "code",
-          )}
-          activeId={codeActive ? activeWorkspaceId : null}
-          onQuote={quoteCode}
-          onOpenInEditor={viki.actions.openCode}
-          onOpenSettings={() => navigate({ view: "settings", page: "workspaces" })}
-          onBack={goBack}
-          fontSize={
-            typeof codeFontSize === "number" &&
-            Number.isInteger(codeFontSize) &&
-            codeFontSize >= 11 &&
-            codeFontSize <= 20
-              ? codeFontSize
-              : 13
-          }
-          lineWrap={effectiveSettings?.["workbench.line_wrap"] === true}
-          {...(codeRecovery ? { recovery: codeRecovery } : {})}
-          {...(workbenchRoots ? { roots: workbenchRoots } : {})}
-          {...(workbenchReview ? { review: workbenchReview } : {})}
-          {...(workbenchChecks ? { checks: workbenchChecks } : {})}
-          {...(workbenchIssues ? { issues: workbenchIssues } : {})}
-          {...(workbenchTerminal ? { terminal: workbenchTerminal } : {})}
-          {...(workbenchPreviews ? { previews: workbenchPreviews } : {})}
-          {...(workbenchRoots ? { groups: folderGrouping(shellStore, shellSnapshot) } : {})}
-          chatSessionId={selectedId}
-        />
+        <>
+          {renderBack(goBack)}
+          {projectsNote ? (
+            <p className="projects-note" role={projectsNote.alert ? "alert" : "status"}>
+              {projectsNote.text}
+            </p>
+          ) : null}
+          <ProjectsView
+            store={projectsStore}
+            folders={codeFolders}
+            activity={chatActivity}
+            selection={projectsSelection}
+            onSelect={(selection) => {
+              setProjectsNote(null);
+              setProjectsSelection(selection);
+            }}
+            renderProject={(workspaceId, tools) => renderProjectPage(workspaceId, tools)}
+            renderWorktree={(worktreeId, tools) => renderWorktreePage(worktreeId, tools)}
+            onAction={projectAction}
+            onAddProject={() => navigate({ view: "settings", page: "workspaces" })}
+            onCreated={(made, firstMessage) => void openCreatedWorktree(made, firstMessage)}
+          />
+          {removing ? (
+            <ConfirmDialog
+              label={t("projects.more.remove")}
+              confirmLabel={t("projects.remove.confirm_label")}
+              body={
+                removing.bot_copy
+                  ? `${tf("projects.remove.confirm", { branch: removing.branch })} ${t("worktrees.bot.remove_warning")}`
+                  : tf("projects.remove.confirm", { branch: removing.branch })
+              }
+              destructive
+              irreversible
+              onConfirm={() => void removeWorktree(removing)}
+              onCancel={() => setRemoving(null)}
+            />
+          ) : null}
+        </>
       );
     if (view === "vault" && vaultApi) {
       const active = shellSnapshot.workspaces;
@@ -8755,7 +9054,7 @@ export function App({
               ...(layout.leftDocked
                 ? {}
                 : { left: { ...railToggle("left"), attention: liveNowAttention(liveNowRows) } }),
-              ...((view !== "chat" && view !== "code") || layout.rightDocked
+              ...(view !== "chat" || layout.rightDocked
                 ? {}
                 : { right: { ...railToggle("right"), attention: needs.count } }),
             }
@@ -8791,8 +9090,7 @@ export function App({
   // The right panel (docked, or open as the drawer) shows the vault counts in its Work tab's
   // tiles; the status bar carries them unless that tab is on screen, so neither place
   // duplicates the other. The context ring lives in the composer, not here.
-  const rightPanelShown =
-    (view === "chat" || view === "code") && (layout.rightDocked || drawer === "right");
+  const rightPanelShown = view === "chat" && (layout.rightDocked || drawer === "right");
 
   const statusBar = (
     <StatusBar
@@ -9321,6 +9619,7 @@ export function App({
             destinations: [
               "chat",
               ...(botsInRail ? ["kanban" as const] : []),
+              ...(projectsOn ? ["projects" as const] : []),
               ...(vaultApi ? ["vault" as const] : []),
               ...(decisionApi ? ["decision" as const] : []),
               ...(routinesApi ? ["routines" as const] : []),
@@ -9503,10 +9802,10 @@ export function App({
                       canOpenTerminal: (sessionId: string) => terminalRoot(sessionId) !== null,
                     }
                   : {}),
-                ...(codeApi && rootsApi && !recovery && !staleWindow
+                ...(projectsOn && !recovery && !staleWindow
                   ? {
                       onNewChatInWorkspace: () => {
-                        navigate({ view: "code" }, undefined, sidebarModalOrigin());
+                        navigate({ view: "projects" }, undefined, sidebarModalOrigin());
                       },
                     }
                   : {}),
@@ -9718,6 +10017,67 @@ export function App({
     railThread && typeof teamVaultId === "string" && railBots.bots
       ? threadOptions(railThread, threadMembers(railBots.bots, teamVaultId))
       : (railThread?.members ?? []);
+  // The Work tab's code slot (AC-7): the chat's worktree with its stage, main button and branch,
+  // or the project whose main checkout the chat works in. The folder itself is in Files.
+  const workRow =
+    view === "chat" && selectedId
+      ? projectRowOf(roots.roots.get(selectedId)?.worktree_id ?? null)
+      : null;
+  const workAction = workRow?.action ?? null;
+  const workBase = workRow
+    ? roots.worktrees.find((row) => row.worktree_id === workRow.worktreeId)?.base_oid.slice(0, 12)
+    : undefined;
+  const workCode = workRow ? (
+    <section className="rail-worktree" aria-label={workRow.name}>
+      <div className="rail-worktree-head">
+        <button
+          type="button"
+          className="btn txt sm"
+          onClick={() =>
+            workRow.worktreeId &&
+            openProjectsPage({
+              kind: "worktree",
+              workspaceId: workRow.workspaceId,
+              worktreeId: workRow.worktreeId,
+            })
+          }
+        >
+          {workRow.name}
+        </button>
+        <StageMark stage={workRow.stage} />
+      </div>
+      {workRow.branch && workBase ? (
+        <p className="rail-worktree-branch">
+          {tf("projects.line.from", { branch: workRow.branch, base: workBase })}
+        </p>
+      ) : null}
+      {workAction && actionLabel(workAction) !== "" ? (
+        <button
+          type="button"
+          className="btn alt sm"
+          onClick={() => {
+            // Clean up and Remove from list answer on the worktree's page, where their words show.
+            if (
+              (workAction.kind === "clean_up" || workAction.kind === "remove_from_list") &&
+              workRow.worktreeId
+            )
+              openProjectsPage({
+                kind: "worktree",
+                workspaceId: workRow.workspaceId,
+                worktreeId: workRow.worktreeId,
+              });
+            else projectAction(workAction, { workspaceId: workRow.workspaceId, row: workRow });
+          }}
+        >
+          {actionLabel(workAction)}
+        </button>
+      ) : null}
+    </section>
+  ) : chatCodeFolder ? (
+    <p className="rail-main-checkout">
+      {tf("projects.work.main_checkout", { project: chatCodeFolder.name })}
+    </p>
+  ) : null;
   const rightRail = (
     <RightRail pinned={pinnedNeeds}>
       <RailTabs
@@ -9898,22 +10258,7 @@ export function App({
             {...(vaultSurfaces(shellSnapshot) && gitObservation.dirty !== null
               ? { uncommitted: gitObservation.dirty }
               : {})}
-            {...(codeApi && codeRailVisited
-              ? {
-                  code: (
-                    <CodeSidebar
-                      api={codeApi}
-                      folders={(shellSnapshot.workspaces?.workspaces ?? []).filter(
-                        (folder) => folder.kind === "code",
-                      )}
-                      activeId={codeActive ? activeWorkspaceId : null}
-                      selected={codeRequest}
-                      onOpen={openCodeFile}
-                      onOpenWorkbench={() => navigate({ view: "code" })}
-                    />
-                  ),
-                }
-              : {})}
+            {...(workCode ? { code: workCode } : {})}
           />
         }
         connectors={
@@ -9976,6 +10321,36 @@ export function App({
                     ),
                   }
                 : {})}
+            {...(railThreadId === null && codeApi && chatFilesFolder && codeRailVisited
+              ? {
+                  folder: (
+                    <>
+                      <QuickOpen
+                        api={codeApi}
+                        workspaceId={chatFilesFolder.workspace_id}
+                        enabled={chatFilesFolder.policy === "ordinary"}
+                        onSelectFile={(path) => openFolderCode(chatFilesFolder, path, false)}
+                      />
+                      <CodeSidebar
+                        api={codeApi}
+                        folders={[chatFilesFolder]}
+                        activeId={chatFilesFolder.workspace_id}
+                        selected={codeRequest}
+                        onOpen={openCodeFile}
+                        {...(projectsOn
+                          ? {
+                              onOpenProjects: () =>
+                                openProjectsPage({
+                                  kind: "project",
+                                  workspaceId: chatFilesFolder.workspace_id,
+                                }),
+                            }
+                          : {})}
+                      />
+                    </>
+                  ),
+                }
+              : {})}
             {...(writtenFor
               ? {
                   written: (
@@ -10091,7 +10466,8 @@ export function App({
           header={null}
           messages={null}
           composer={null}
-          rightRail={view === "code" ? rightRail : null}
+          // Projects shows no right sidebar (D-2): its pages carry their own facts.
+          rightRail={null}
         />
         {palette}
         {kanbanCount}

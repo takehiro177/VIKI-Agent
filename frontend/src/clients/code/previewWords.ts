@@ -1,4 +1,4 @@
-import { rootRefusal } from "../../components/Workbench/Worktrees";
+import { rootRefusal } from "../../components/Workbench/rootRefusal";
 import { checksRefusal } from "./checkWords";
 import type { PreviewJson } from "./previewsApi";
 

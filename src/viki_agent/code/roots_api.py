@@ -18,6 +18,7 @@ import logging
 import re
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 import anyio
@@ -31,6 +32,7 @@ from viki_agent.code.code_api import _HASH, _PHYSICAL_ID, GIT_SETTINGS_CHANGED, 
 from viki_agent.code.code_checkout import GitSettings
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.outside_worktrees import OutsideService
+from viki_agent.code.projects import ProjectError
 from viki_agent.code.session_roots import (
     MAX_ROOT_ROWS,
     FolderError,
@@ -40,7 +42,8 @@ from viki_agent.code.session_roots import (
 )
 from viki_agent.code.task_roots import MAX_TASK_FOLDERS, MIN_TASK_FOLDERS, TaskFolder, start_task
 from viki_agent.code.worktree_ready import WorktreeReady
-from viki_agent.code.worktrees import Worktree, WorktreeError, WorktreeService
+from viki_agent.code.worktree_rules import REASONS
+from viki_agent.code.worktrees import Worktree, WorktreeError, WorktreeService, named_branch
 from viki_agent.storage import StateError
 from viki_agent.vaults.vault_mutation import MutationError
 
@@ -57,10 +60,10 @@ _RENAMED = {
 _STATUS = {
     code: status
     for status, codes in {
-        400: "invalid_body invalid_query invalid_branch invalid_name disconnected",
+        400: "invalid_body invalid_query invalid_branch invalid_name invalid_purpose disconnected",
         401: "unauthorized",
         403: "forbidden_origin",
-        404: "unknown_workspace unknown_worktree",
+        404: "unknown_workspace unknown_worktree ref_not_found",
         408: "intake_timeout",
         409: "trust_required workspace_changed root_unavailable not_repository "
         "not_repository_root no_commits branch_exists worktree_limit worktree_not_ready "
@@ -74,6 +77,7 @@ _STATUS = {
         423: "vault_locked",
         429: "overloaded",
         503: "git_unavailable git_failed git_settings_unavailable unavailable work_home_unusable",
+        507: "low_disk",
     }.items()
     for code in codes.split()
 }
@@ -127,12 +131,23 @@ _MESSAGES = {
     "detached_head": "This worktree isn't on a branch.",
     "not_adopted": "Only a worktree you adopted can move in.",
     "work_home_unusable": "Can't use the work folder. Check its location in Settings.",
+    "low_disk": "There isn't enough free disk space for a new worktree.",
     "other_volume": "The worktree and the work folder are on different drives.",
     "has_chats": "Chats are tied to this folder, so it can't move.",
     "locked": "This worktree is locked. Unlock it first.",
     "submodule": "This worktree has a submodule, which Git can't move.",
     "embedded_repo": "This worktree holds another Git repository, which Git can't move.",
     "in_progress": "Finish the merge, rebase, or similar step in this worktree first.",
+    "invalid_purpose": "A purpose can be up to 200 characters on one line.",
+    "ref_not_found": "Can't find that branch or commit.",
+}
+# `done`'s keep reasons (`worktree_rules.REASONS`) that `_STATUS` does not name: each one a 409
+# under its own code, so the window can word it. Only the done route answers these.
+_KEPT_WORDS = "VIKI Agent keeps this worktree for now."
+_KEPT = {
+    **dict.fromkeys((reason for reason in REASONS if reason not in _STATUS), _KEPT_WORDS),
+    "pinned": "This worktree is pinned to keep. Unpin it first.",
+    "pr_open": "Its pull request is still open. VIKI Agent removes it after the PR merges.",
 }
 # What the window's client reads (`OUTSIDE_*` in `frontend/src/clients/code/outsideApi.ts`): a
 # later value goes out as `unknown`, with no action on a row.
@@ -277,6 +292,17 @@ def _name_or_null(value: object) -> bool:
 _ROOT_BODY = {"session_id": _uuid, "workspace_id": _uuid, "worktree_id": _uuid_or_null}
 _TASK_BODY = {"session_id": _uuid, "branch": _branch, "folders": _task_folders}
 _CREATE_BODY = {"policy_revision": _revision, "root_physical_id": _physical_id, "branch": _branch}
+# A create body, either shape: the window's named tree in the work home (`name`, with `branch`,
+# `base` and `purpose` left out or null, each checked by `named_branch`), or `_CREATE_BODY`.
+_CREATE_EITHER = {
+    "policy_revision": _revision,
+    "root_physical_id": _physical_id,
+    "name": _name,
+    "branch": _name_or_null,
+    "base": _name_or_null,
+    "purpose": _name_or_null,
+}
+_CREATE_OPTIONAL = frozenset({"name", "branch", "base", "purpose"})
 _REMOVE_BODY = {"policy_revision": _revision, "root_physical_id": _physical_id}
 _CONFIRM_BODY = {**_REMOVE_BODY, "expected_fingerprint": _fingerprint}
 _OUTSIDE_REMOVE_BODY = {
@@ -310,11 +336,16 @@ def _wire_listing(listing: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _body(
-    request: Request, shape: dict[str, Callable[[Any], bool]], *, limit: int = MAX_BODY_BYTES
+    request: Request,
+    shape: dict[str, Callable[[Any], bool]],
+    *,
+    limit: int = MAX_BODY_BYTES,
+    optional: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
-    """The request's one JSON object, at most `limit` bytes, with the required keys of `shape`.
-    Only root requests may also carry a valid additional-workspace list, and a root request
-    naming `folders` is a task across folders, with `_TASK_BODY`'s keys instead."""
+    """The request's one JSON object, at most `limit` bytes, with the keys of `shape`, those in
+    `optional` only when sent. Only root requests may also carry a valid additional-workspace
+    list, and a root request naming `folders` is a task across folders, with `_TASK_BODY`'s keys
+    instead."""
     if request.headers.get("content-type", "").split(";", 1)[
         0
     ].strip().lower() != "application/json" or any(
@@ -338,11 +369,11 @@ async def _body(
         raise CodeError("invalid_body") from None
     if shape is _ROOT_BODY and isinstance(value, dict) and "folders" in value:
         shape = _TASK_BODY
-    if (
-        not isinstance(value, dict)
-        or (value.keys() - {"additional_workspace_ids"} if shape is _ROOT_BODY else value.keys())
-        != shape.keys()
-        or not all(valid(value[key]) for key, valid in shape.items())
+    if not isinstance(value, dict):
+        raise CodeError("invalid_body")
+    sent = set(value) - {"additional_workspace_ids"} if shape is _ROOT_BODY else set(value)
+    if not shape.keys() - optional <= sent <= shape.keys() or not all(
+        valid(value[key]) for key, valid in shape.items() if key in value
     ):
         raise CodeError("invalid_body")
     if shape is _ROOT_BODY and "additional_workspace_ids" in value:
@@ -373,6 +404,8 @@ def root_routes(
     origin_of: Callable[[Sequence[str]], Mapping[str, str]] | None = None,
     ready: WorktreeReady | None = None,
     card_of: Callable[[Sequence[str]], Mapping[str, Mapping[str, str]]] | None = None,
+    place: Callable[[str], tuple[Path, Path] | None] | None = None,
+    require_space: Callable[[Path], None] | None = None,
 ) -> list[Route]:
     """`git_settings`, when given, adds the folder's Git-settings baseline read and confirm.
     `can_start`, asked on the loop, says whether the live-session limit admits one more session
@@ -388,7 +421,16 @@ def root_routes(
     of another origin gets neither. A failure after the tree is made never changes the answer and
     logs only its type or code. `card_of`, asked off the loop beside `origin_of`, says each
     worktree id's Kanban card link (`vault_id` and `ref`): when given, a worktree on the wire
-    carries `card` as that pair, or null for a tree with none."""
+    carries `card` as that pair, or null for a tree with none. `place`, asked off the loop, says
+    a folder's project folder and scratch root in the work home, making them (None on any
+    refusal). When given, the window's create takes a `name` and makes the named tree there as a
+    `ui` row with no owner (`WorktreeService.create_named`; a branch-only body is
+    `invalid_body`), a worktree on the wire that `WorktreeService.views` lists carries its `name`,
+    `purpose` and `pinned`, and `POST /api/v2/worktrees/{worktree_id}/done` finishes a tree
+    (`WorktreeService.done`). Without it a create takes the branch-only body, and a named one is
+    `work_home_unusable`, as is a refusal of `place`. `require_space`, asked off the loop on the
+    placed folder after the request's checks and before any tree is made, refuses a window create
+    with its `ProjectError` code (`low_disk`, a 507, or `work_home_unusable`)."""
     capacity = anyio.CapacityLimiter(MAX_ROOT_REQUESTS)
 
     async def list_roots(_: Request) -> Response:
@@ -417,10 +459,17 @@ def root_routes(
         return json_response({"root": _projected(root), "worktrees": await wired(*made)}, 201)
 
     def with_origins(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """`rows` with each one's `origin` when `origin_of` knows it, and its `card` when
-        `card_of` is given. Blocking: off the loop."""
+        """`rows` with each one's `origin` when `origin_of` knows it, its `card` when `card_of`
+        is given, and its `name`, `purpose` and `pinned` when `place` is given and `views` lists
+        it. Blocking: off the loop."""
         if rows:
             ids = [row["worktree_id"] for row in rows]
+            if place is not None:
+                listed, _ = worktrees.views(limit=MAX_WORKTREE_ROWS)
+                views = {view.worktree_id: view for view in listed}
+                for row in rows:
+                    if (view := views.get(row["worktree_id"])) is not None:
+                        row.update(name=view.name, purpose=view.purpose, pinned=view.pinned)
             if origin_of is not None:
                 known = origin_of(ids)
                 for row in rows:
@@ -436,7 +485,9 @@ def root_routes(
     async def wired(*found: Worktree) -> list[dict[str, Any]]:
         """Worktrees on the wire."""
         rows = [asdict(worktree) for worktree in found]
-        return rows if origin_of is None and card_of is None else await run_sync(with_origins, rows)
+        if origin_of is None and card_of is None and place is None:
+            return rows
+        return await run_sync(with_origins, rows)
 
     async def made_ready(worktree: Worktree, *, start: bool) -> None:
         """Copy the include files into the window's new or restored tree, then, when `start` (a
@@ -475,15 +526,64 @@ def root_routes(
         return json_response(await run_sync(project_worktrees))
 
     async def create_worktree(request: Request) -> Response:
-        body = await _body(request, _CREATE_BODY)
-        worktree = await worktrees.create(
-            request.path_params["workspace_id"],
-            body["policy_revision"],
-            body["root_physical_id"],
-            body["branch"],
-        )
+        body = await _body(request, _CREATE_EITHER, optional=_CREATE_OPTIONAL)
+        workspace_id = request.path_params["workspace_id"]
+        if "name" in body:
+            worktree = await create_in_home(workspace_id, body)
+        elif place is not None or body.keys() != _CREATE_BODY.keys() or not _branch(body["branch"]):
+            raise CodeError("invalid_body")
+        else:
+            worktree = await worktrees.create(
+                workspace_id, body["policy_revision"], body["root_physical_id"], body["branch"]
+            )
         await made_ready(worktree, start=True)
         return json_response({"worktree": (await wired(worktree))[0]}, 201)
+
+    async def create_in_home(workspace_id: str, body: dict[str, Any]) -> Worktree:
+        """The window's named tree in the work home. The request's own fields and the folder's
+        admission are checked before `place` makes any folder."""
+        if place is None:
+            raise WorktreeError("work_home_unusable")
+        name, branch, base = body["name"], body.get("branch"), body.get("base")
+        purpose = body.get("purpose") or ""
+        revision, physical_id = body["policy_revision"], body["root_physical_id"]
+        named_branch(name, branch, base, purpose)
+        await run_sync(worktrees.admit, workspace_id, revision, physical_id)
+        found = await run_sync(place, workspace_id)
+        if found is None:
+            raise WorktreeError("work_home_unusable")
+        folder, scratch_root = found
+        if require_space is not None:
+            try:
+                await run_sync(require_space, folder)
+            except ProjectError as refused:
+                raise WorktreeError(refused.code) from None
+        return await worktrees.create_named(
+            workspace_id,
+            revision,
+            physical_id,
+            folder,
+            scratch_root,
+            name,
+            base=base,
+            branch=branch,
+            purpose=purpose,
+            origin="ui",
+            owner_session=None,
+        )
+
+    async def finish_worktree(request: Request) -> Response:
+        """Clean up or Remove from list: `done` as the window, the owner of every tree it
+        shows. A kept reason `_STATUS` does not name is a 409 under its own code (`_KEPT`)."""
+        await _body(request, {})
+        try:
+            decision = await worktrees.done(request.path_params["worktree_id"])
+        except WorktreeError as error:
+            if error.code not in _KEPT:
+                raise
+            error_body = {"code": error.code, "message": _KEPT[error.code]}
+            return json_response({"error": error_body}, 409)
+        return json_response({"decision": asdict(decision)})
 
     async def remove_worktree(request: Request) -> Response:
         body = await _body(request, _REMOVE_BODY)
@@ -661,9 +761,21 @@ def root_routes(
             )
         ]
     )
+    home_routes = (
+        []
+        if place is None
+        else [
+            Route(
+                "/api/v2/worktrees/{worktree_id}/done",
+                endpoint(finish_worktree, post=True, path_id=("worktree_id", "unknown_worktree")),
+                methods=["POST"],
+            )
+        ]
+    )
     return [
         *settings_routes,
         *outside_routes,
+        *home_routes,
         Route("/api/v2/session-roots", endpoint(list_roots, post=False), methods=["GET"]),
         Route("/api/v2/session-roots", endpoint(record_root, post=True), methods=["POST"]),
         Route("/api/v2/worktrees", endpoint(list_worktrees, post=False), methods=["GET"]),

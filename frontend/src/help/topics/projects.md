@@ -1,0 +1,77 @@
+# Projects
+
+See every worktree of your projects with its stage and the one next step, from one view.
+
+## Open Projects
+Select **Projects** in the left rail. The view lists each project you have added, with its worktrees under it. A project is a code repository; its **Main checkout** is the folder you added.
+Select **Add project…** to go to **Settings** › **Workspaces and Vault**, where you add folders and trust them. That page keeps its name for now.
+Until you trust a project, VIKI starts no session there and runs no Git command on it. Its row says **Not trusted**, and its one button is **Trust this project**; **Trust…** and **Trust this folder** on **Workspaces and Vault** do the rest. Trust a project only if you're willing to run its commands yourself.
+In a window narrower than 800 pixels, the page you open replaces the tree. **← Projects** brings the tree back.
+
+## The tree and its first line
+The first line says where things stand: **Nothing needs you.**, or counts such as "2 need you", "1 merged" and "3 working", then **Next**: with the main button of the first worktree that needs you, and its name.
+Each project shows its name, its worktree count, and **Not trusted** or **Folder not found** when that applies. Under it, each worktree shows its stage, its name, its purpose when it has one, one line of why, and one main button.
+**Refresh** reads everything again. Projects also reads again about once a minute while it is open.
+
+## Stages and the one main button
+A worktree is in one stage. Stages are listed in this order, the order the tree sorts by:
+- **Needs you**: a creation failed, or a chat in this worktree waits for your answer or approval. Button: **Retry** for a failed creation, **Answer in chat** for a waiting chat.
+- **Merged**: its work is proven merged. Button: **Clean up**.
+- **Working**: a reply is running in a chat here. Button: **Open chat**.
+- **Setting up**: the worktree is being made. No button.
+- **Idle**: nothing is running. Button: **Open chat** when a chat exists there, otherwise **Start chat**.
+- **Missing**: the folder is gone. Button: **Remove from list**.
+The worktree's own page can offer more, once it has read Git: **Commit…** when there are changes, **Commit in chat** when VIKI cannot commit them itself (a Git operation is in progress, or the change list is too long), and **Integrate into** the base branch when the branch is ahead, has no remote and can fast-forward. **Commit…** and **Integrate** take you to the **Changes** tab.
+There is no Merge button. **Clean up** appears only for a merged worktree.
+
+## A project's page
+Select a project's name. Its page shows the folder, the branch of the main checkout when known, **Trusted** or **Not trusted**, and **New worktree**. Its tabs:
+- **Worktrees**: a table of the project's worktrees with stage, branch and base, Git state and the main button. Below it are archived changes you can **Restore**, and **Worktrees made outside VIKI Agent**, where you **Adopt** or **Remove** worktrees Git lists that VIKI did not make.
+- **Files**: the project's folder tree and quick open. A file opens read-only.
+- **Issues**: the project's open GitHub issues, read through your own GitHub CLI (`gh`). **New worktree from issue** opens New worktree named for the issue, with the issue's title, link and text, quoted as text from GitHub, as the first message. Nothing is sent until you send it. If `gh` isn't installed, select **Get the GitHub CLI**; if it isn't signed in, run `gh auth login` in a terminal, then select **Refresh**.
+- **Settings**: whether the project is trusted, and **Manage trust** or **Trust this project**, which open **Workspaces and Vault**.
+
+## A worktree's page
+Select a worktree's name. The page shows its stage, one line of why, the main button, the branch and its base, and the chats there with **New chat**. Its tabs:
+- **Changes**: review the changed files, commit, integrate and push.
+- **Checks**: your saved checks and their runs in this worktree.
+- **Pull request**: the branch's GitHub pull request, read through your own `gh`: its state, review decision and checks, each with a **Details** link. **Send to chat** puts the review comments and failed checks in the message box of the worktree's chat, quoted as text from GitHub; nothing is sent until you send it.
+- **Previews**: run a preview of this worktree.
+Checks and previews are not sandboxes, and VIKI Agent does not require them to pass before you ship.
+**⋯ More** has **Open terminal**, **Copy path** and **Remove worktree…**. **Open in VS Code** shows there for a project's main checkout only.
+
+## New worktree
+Select **New worktree**, on **Projects** or on a project's page. Fill in:
+- **Project**, and **Name**: lowercase letters, numbers and `.` `_` `-`, up to 64 characters.
+- **Start from**: **Current checkout**, or **Branch**.
+- **Purpose**, and **First message (not sent)**.
+Select **Create worktree**. The dialog closes at once and the worktree shows as **Setting up**. VIKI makes it at `<work home>/<project>/<name>` on the branch `viki/<name>`. The work home is the folder **Settings** › **General** › **Work home** sets (default `viki-work` in your home folder).
+When it can't be made, the row says why and offers **Retry** and **Dismiss**:
+- **Trust this project first.**
+- **That name was used before in this project. Choose another.**
+- **VIKI Agent keeps at most 32 worktrees. Remove one first.**
+- **Less than 5 GB free in the work home.**
+- **A branch with that name already exists.**
+- **Can't use the work home. Check its location in Settings.**
+A name or branch with characters outside those rules is refused with the rule's words.
+
+## Clean up and Remove from list
+**Clean up** on a merged worktree removes it with its local branch when its work is proven merged; otherwise it archives it for 30 days with its branch kept. The page then says **The worktree is removed.** or **Its work is archived and its branch is kept.** Restore an archived one from its project's **Worktrees** tab.
+**Remove from list** on a missing worktree does the same for the record of a folder that is gone. On a project whose folder is gone, it opens **Workspaces and Vault**, where folders are removed; nothing on disk changes.
+**Remove worktree…** in **⋯ More** deletes the worktree's folder, including ignored files such as build output; the branch and its commits stay. It refuses when files are changed or new (commit or discard them first), or when a chat runs there.
+
+## In a chat and on Kanban
+In an open chat, the right panel's **Work** tab shows the worktree the chat works in: its name (select it to open its page), its stage, **{branch} from {base}** and its main button. A chat in a project's own folder shows **{project} · main checkout** instead. **Clean up** and **Remove from list** open the worktree's page, where their answer shows.
+The **Files** tab shows that folder's file tree and quick open; **Open in Projects** opens the project's page. A file opens read-only, beside the chat when there's room, or in the middle pane otherwise. Select some lines and choose **Quote in chat** to add the exact reference to your draft, without sending it. Close with **Close code preview**, or select **Back to chat**.
+A Kanban card shows one chip per worktree made for it, as "name · stage". Select a chip to open the worktree's page. In Live now, a chat that works in a worktree reads "name · stage" under its title. Tie a worktree to a card with `viki-agent worktree new --card kanban/<card>.md`; if the card has `project/<slug>` tags, one must name the project.
+
+## Good to know
+Idle worktrees VIKI made are cleaned up automatically. One whose work is proven merged is removed with its local branch (proof: its commits are already in the main branch, merging it would change nothing there, or GitHub shows a merged pull request with the same last commit; any doubt reads "not proven"). One whose pull request is still open is kept. Any other is archived for 30 days with its branch kept. Without `gh` only the Git checks count, and a worktree only a pull request could prove is archived, never removed; the content check needs Git 2.38 or later.
+A chat can make its own worktree with `viki-agent worktree new`; those go in the work home. A pinned one is kept.
+A new worktree can copy the git-ignored files that a `.worktreeinclude` file in the main checkout names, and run your saved check that has **Run in every new worktree** ticked. VIKI Agent runs it on its own only in a worktree you make in the window. A **Restore** gets its files only: in the window its setup is one click in **Checks**, and a chat's restore still waits for **Apply**. A chat's new worktree gets its files at once, but its check waits for **Apply** too.
+Under **Worktrees made outside VIKI Agent**, each row has a verdict such as **Clean** or **Locked in Git**. **Remove** deletes a worktree proven merged with its local branch, keeps one whose pull request is open, and archives any other for 30 days with its branch kept. **Adopt** tracks one where it is and VIKI Agent never cleans it up. An adopted worktree has **Move in**, which moves it into the work home. Removing a worktree deletes its git-ignored files and an archive never holds them: a row says when its folder has some, and the confirm repeats it, so copy anything you want first. A tree that holds a submodule is listed but gets no actions. Nothing here runs by itself.
+
+## Bot copies
+A Bot you gave a code folder works in a copy of it, and the project's **Worktrees** tab labels each copy **Bot copy** or **Bot thread copy**. A copy a Bot chat still uses is kept. When its chat, thread or Bot is deleted, VIKI removes the copy when its work is proven merged, keeps it while its pull request is open, and otherwise archives it with its branch kept, even with cleanup off; **Restore** brings archived changes back from **Archived changes**. A copy VIKI can't clean up safely, such as one with a submodule, a switched branch or a merge in progress, stays in the **Worktrees** tab marked **Released** until you remove it with **Remove**. Removing a copy discards whatever is only in it. If Git refuses, clean the copy up in a terminal or run `git worktree remove --force <copy path>` in the project's folder, then select **Remove** again.
+
+Once a project has had a Bot copy, any change to its Git settings, hooks or attributes makes VIKI's own Git actions there refuse until you undo the change or select **Confirm the current settings** in the **Worktrees** tab. This is expected after `git push -u`, an editor's publish action, switching to a branch that sets upstream tracking, adding or changing a remote, or `git config` for your name or e-mail, whether you or Claude Code runs it. Confirming means you have looked at the current settings and accept them as the new baseline. The check goes on after the last copy is removed, until you remove the project from the list.

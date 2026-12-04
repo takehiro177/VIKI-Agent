@@ -116,11 +116,11 @@ Claude Code reads the notes it needs, and the reply lists them as its sources.
 
 Open a code folder in the Code workbench: browse files, see what changed and read each diff.
 
-[The Code workbench →](docs/using-the-app.md#the-code-workbench)
+[Projects →](docs/using-the-app.md#projects)
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#the-code-workbench"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/code.poster.jpg"><source srcset="docs/assets/readme-features/code.webp" type="image/webp"><img src="docs/assets/readme-features/code.poster.jpg" alt="The Code workbench's Changes tab lists ingest/loader.py; its diff resumes the retry from the saved offset instead of row 0 and saves the offset after each chunk" width="100%" /></picture></a>
+  <a href="docs/using-the-app.md#projects"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/code.poster.jpg"><source srcset="docs/assets/readme-features/code.webp" type="image/webp"><img src="docs/assets/readme-features/code.poster.jpg" alt="The Code workbench's Changes tab lists ingest/loader.py; its diff resumes the retry from the saved offset instead of row 0 and saves the offset after each chunk" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>

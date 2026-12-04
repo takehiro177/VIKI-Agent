@@ -205,11 +205,14 @@ test("folderLabel cases", () => {
   expect(label(snap(root()), W)).toBeNull();
   expect(label(snap(root()))).toBe("code");
   expect(label(snap(root({ workspace_id: T })))).toBe("Unknown folder");
-  expect(label(snap(root({ worktree_id: T }), [tree()]), W)).toBe("code · viki/x");
+  expect(label(snap(root({ worktree_id: T }), [tree()]), W)).toBe("code › viki/x");
   expect(label(snap(root({ worktree_id: T }), [tree({ state: "removed" })]))).toBe(
-    "code · viki/x (removed)",
+    "code › viki/x (removed)",
   );
   expect(label(snap(root({ worktree_id: T })))).toBe("code (removed)");
+  expect(label(snap(root({ worktree_id: T }), [tree({ name: "Login fix" })]), W)).toBe(
+    "code › Login fix",
+  );
 });
 
 test("multiple folder labels retain selected ID order even when primary is active", async () => {
@@ -250,7 +253,7 @@ test("empty additional lists retain single-folder and worktree labels", () => {
   expect(folderLabel(S, result.current, folders, null)).toBe("code");
   act(() => noteRoot(root({ additional_workspace_ids: [], worktree_id: T })));
   act(() => noteWorktree(tree()));
-  expect(folderLabel(S, result.current, folders, W)).toBe("code · viki/x");
+  expect(folderLabel(S, result.current, folders, W)).toBe("code › viki/x");
 });
 
 test("codeFolderOf cases", () => {

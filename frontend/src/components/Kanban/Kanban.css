@@ -95,13 +95,15 @@
 }
 .kanban-card-note,
 .kanban-card-owners,
-.kanban-card-meta {
+.kanban-card-meta,
+.kanban-card-chips {
   margin: 6px 0 0;
   font-size: 12px;
   color: var(--t2);
 }
 .kanban-card-owners,
-.kanban-card-meta {
+.kanban-card-meta,
+.kanban-card-chips {
   display: flex;
   flex-wrap: wrap;
   align-items: center;

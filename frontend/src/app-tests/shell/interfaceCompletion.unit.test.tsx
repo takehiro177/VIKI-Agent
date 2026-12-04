@@ -639,8 +639,6 @@ test.each(["Win32", "MacIntel", "Linux x86_64"])(
         throw new RootsApiError("unavailable");
       }),
     };
-    // The outside-window launcher stays for the Workbench; Open in terminal no longer calls it.
-    const terminalApi = { open: vi.fn(async () => {}) };
     const starts: StartTerminalArgs[] = [];
     let listener = () => {};
     const listed = { ready: true, supported: true, windowsBuild: null, rows: [] };
@@ -670,7 +668,6 @@ test.each(["Win32", "MacIntel", "Linux x86_64"])(
     const { container, socket } = await mount({
       shell,
       rootsApi,
-      terminalApi,
       codeApi,
       terminals,
       terminalStreams: { attach: () => () => {}, input: () => {}, resize: () => {} },
@@ -681,7 +678,6 @@ test.each(["Win32", "MacIntel", "Linux x86_64"])(
     expect(starts).toEqual([
       { workspaceId: CODE, worktreeId: WORKTREE, agent: "shell", cols: 120, rows: 30 },
     ]);
-    expect(terminalApi.open).not.toHaveBeenCalled();
     // A Shell tab, active in the chat's pane.
     const layout = parseLayout(sessionStorage.getItem(PANES_STORAGE_KEY));
     expect(layout?.terminals).toEqual({ t1: TERMINAL });
@@ -703,8 +699,8 @@ test.each(["Win32", "MacIntel", "Linux x86_64"])(
     });
     const choices = await menu(container);
     await click(within(choices).getByRole("menuitem", { name: "New chat in workspace…" }));
-    expect(screen.getByRole("combobox", { name: "Code folder" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "New session in this folder" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Projects", level: 1 })).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Code folder" })).toBeNull();
     expect(rootsApi.record).not.toHaveBeenCalled();
     expect(
       socket.sent.some((frame) => frame.type === "session.open" || frame.type === "turn.send"),
