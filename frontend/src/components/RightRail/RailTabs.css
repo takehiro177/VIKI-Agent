@@ -11,6 +11,25 @@
   overflow-wrap: anywhere;
 }
 
+/* Row widths: 159.5px of labels at 13px IBM Plex Sans. Default tabs need 283.5px (28px padding each,
+   4px gaps); with 8px padding and 2px gaps 229.5px; with 4px padding 197.5px, which leaves 9.5px in
+   the 207px row of a 240px sidebar. wrap above stays the fallback at a large font scale. */
+@container (max-width: 292px) {
+  .rail-tabs {
+    gap: 2px;
+  }
+
+  .rail-tabs .rail-tab.btn {
+    padding: 0 8px;
+  }
+}
+
+@container (max-width: 238px) {
+  .rail-tabs .rail-tab.btn {
+    padding: 0 4px;
+  }
+}
+
 .rail-tab[aria-selected="true"] {
   color: var(--or);
 }

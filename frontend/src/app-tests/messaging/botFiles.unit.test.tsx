@@ -276,7 +276,7 @@ async function openBotChat() {
 }
 const heading = () => screen.queryByText("Written by Research");
 
-/** The frames of a turn's start (liveTurnKey "running") or its finish ("idle"), one render each. */
+/** The frames of a turn's start (liveTurn "running") or its finish ("idle"), one render each. */
 async function turn(socket: { receive: (m: unknown) => void }, step: "started" | "done") {
   const frame = <K extends keyof EventMap>(seq: number, type: K, data: EventMap[K]): Envelope =>
     ({

@@ -479,6 +479,7 @@ import {
   terminalLiveRows,
   terminalTabMark,
 } from "./state/terminalTabs";
+import { turnCues } from "./state/turnCues";
 import { unsavedWork } from "./state/unload";
 import { hasUnsavedWork, useHasUnsavedWork } from "./state/unsavedWork";
 import { LAYOUT_SETTING, usePanes } from "./state/usePanes";
@@ -2446,6 +2447,9 @@ export function App({
     role: string | null;
     workspaceGeneration: number;
   } | null>(null);
+  // The chat whose Bot resolution ended without a Bot (`botChat`'s effect gave up or failed), so a
+  // chat a session row names as a Bot's stops waiting for its Home and shows the plain one.
+  const [botGaveUp, setBotGaveUp] = useState<string | null>(null);
   const backReasonId = useId();
   const navigationHistory = useRef<NavigationHistory>([]);
   const vaultNavigation = useRef<VaultNavigationHandle | null>(null);
@@ -2992,80 +2996,83 @@ export function App({
   }, [profileLaunchApi, selectedId, rightRailPanel, nav.view]);
   useEffect(() => {
     setBotChat(null);
+    setBotGaveUp(null);
     if (!botsApi || !botsAvailable || nav.view !== "chat" || !selectedId) return;
     const controller = new AbortController();
     const sessionId = selectedId;
     const workspaceGeneration = activeWorkspaceEpoch;
-    botsApi.list(controller.signal).then(
-      async (answer) => {
+    // Every way this run ends without a Bot calls this, so `botPending` never outlives the run.
+    const gaveUp = () => {
+      if (!controller.signal.aborted && activeWorkspaceGeneration.current === workspaceGeneration)
+        setBotGaveUp(sessionId);
+    };
+    botsApi.list(controller.signal).then(async (answer) => {
+      if (controller.signal.aborted || activeWorkspaceGeneration.current !== workspaceGeneration)
+        return;
+      const bot = answer.bots.find((row) => row.chat_session_id === sessionId);
+      if (bot) {
+        const role =
+          teamRoster(answer.bots, bot.workspace_id).seats.find(
+            (seat) => seat.bot?.bot_id === bot.bot_id,
+          )?.seat.role ?? null;
+        setBotChat({
+          sessionId,
+          botId: bot.bot_id,
+          bot,
+          main: true,
+          role,
+          workspaceGeneration,
+        });
+        markBotSession(sessionId, bot.profile_id);
+        return;
+      }
+      if (!profileLaunchApi) return gaveUp();
+      try {
+        const binding = await profileLaunchApi.inspect(sessionId, controller.signal);
         if (controller.signal.aborted || activeWorkspaceGeneration.current !== workspaceGeneration)
           return;
-        const bot = answer.bots.find((row) => row.chat_session_id === sessionId);
-        if (bot) {
-          const role =
-            teamRoster(answer.bots, bot.workspace_id).seats.find(
-              (seat) => seat.bot?.bot_id === bot.bot_id,
-            )?.seat.role ?? null;
-          setBotChat({
-            sessionId,
-            botId: bot.bot_id,
-            bot,
-            main: true,
-            role,
-            workspaceGeneration,
-          });
-          markBotSession(sessionId, bot.profile_id);
-          return;
-        }
-        if (!profileLaunchApi) return;
-        try {
-          const binding = await profileLaunchApi.inspect(sessionId, controller.signal);
+        const owner = answer.bots.find(
+          (row) =>
+            row.profile_id === binding.profile_id && row.workspace_id === binding.workspace_id,
+        );
+        if (owner && botsApi.threads) {
+          const threads = await botsApi.threads(owner.bot_id, controller.signal);
+          // The listing stops at the Bot's newest threads, so past it only the chat's own
+          // memory binding can name its Bot. A binding to another Bot, a removed one included,
+          // never hands the chat to this one. The listing leaves out the Bot's routine runs,
+          // which carry the same binding, so past it the binding must say it is not one.
+          const listed =
+            threads.threads.some((thread) => thread.session_id === sessionId) ||
+            (threads.has_more &&
+              binding.bot_memory?.bot_id === owner.bot_id &&
+              binding.bot_memory.routine === false);
           if (
-            controller.signal.aborted ||
-            activeWorkspaceGeneration.current !== workspaceGeneration
-          )
+            !controller.signal.aborted &&
+            activeWorkspaceGeneration.current === workspaceGeneration &&
+            listed
+          ) {
+            const role =
+              teamRoster(answer.bots, owner.workspace_id).seats.find(
+                (seat) => seat.bot?.bot_id === owner.bot_id,
+              )?.seat.role ?? null;
+            setBotChat({
+              sessionId,
+              botId: owner.bot_id,
+              bot: owner,
+              main: false,
+              role,
+              workspaceGeneration,
+            });
+            markBotSession(sessionId, owner.profile_id);
             return;
-          const owner = answer.bots.find(
-            (row) =>
-              row.profile_id === binding.profile_id && row.workspace_id === binding.workspace_id,
-          );
-          if (owner && botsApi.threads) {
-            const threads = await botsApi.threads(owner.bot_id, controller.signal);
-            // The listing stops at the Bot's newest threads, so past it only the chat's own
-            // memory binding can name its Bot. A binding to another Bot, a removed one included,
-            // never hands the chat to this one. The listing leaves out the Bot's routine runs,
-            // which carry the same binding, so past it the binding must say it is not one.
-            const listed =
-              threads.threads.some((thread) => thread.session_id === sessionId) ||
-              (threads.has_more &&
-                binding.bot_memory?.bot_id === owner.bot_id &&
-                binding.bot_memory.routine === false);
-            if (
-              !controller.signal.aborted &&
-              activeWorkspaceGeneration.current === workspaceGeneration &&
-              listed
-            ) {
-              const role =
-                teamRoster(answer.bots, owner.workspace_id).seats.find(
-                  (seat) => seat.bot?.bot_id === owner.bot_id,
-                )?.seat.role ?? null;
-              setBotChat({
-                sessionId,
-                botId: owner.bot_id,
-                bot: owner,
-                main: false,
-                role,
-                workspaceGeneration,
-              });
-              markBotSession(sessionId, owner.profile_id);
-            }
           }
-        } catch {
-          /* A plain chat or unavailable binding has no Bot header. */
         }
-      },
-      () => undefined,
-    );
+        gaveUp();
+      } catch {
+        /* A plain chat or unavailable binding has no Bot header. */
+        gaveUp();
+      }
+    }, gaveUp);
     return () => controller.abort();
   }, [
     botsApi,
@@ -3620,6 +3627,20 @@ export function App({
           (candidate) =>
             candidate.id === threadId && candidate.workspaceId === (teamVaultId ?? null),
         );
+  /** The Bot a session row names as owning chat `id` (a main or chat role: a run draws no face). */
+  const rowBotOwner = (id: string): string | null => {
+    const listed = restSnapshot.sessions.find((candidate) => candidate.session_id === id);
+    return listed?.bot_id && (listed.bot_role === "main" || listed.bot_role === "chat")
+      ? listed.bot_id
+      : null;
+  };
+  /** The Bot this chat belongs to, first fit: its row's owner, a held chat no row names yet, the
+   * Bot whose main chat it is. Name and seat come from the rail's tree, so a Bot of another vault
+   * or a removed one draws nothing. */
+  const botNodeOf = (id: string) =>
+    [rowBotOwner(id), pendingBotChats.get(id)]
+      .map((botId) => tree.bots.find((candidate) => candidate.bot.bot_id === botId))
+      .find(Boolean) ?? tree.bots.find((candidate) => candidate.bot.chat_session_id === id);
   /** A strip row for tab `id`. A terminal tab leads with the terminal icon and carries its state
    * after the title, as the mark its Live now row shows; it has no pin, and its title is its
    * terminal's, or "Starting…" while the list does not name it yet (a start whose reply beat the
@@ -3644,18 +3665,7 @@ export function App({
       const title = sessionLabel(id, restSnapshot.sessions, metadata.sessions);
       const held = appSnapshot.sessions[id];
       const state = held && !held.closed ? chatState(held, lookups) : null;
-      // The Bot this chat belongs to, first fit: its row's owner (a main or chat role: a run draws
-      // no face), a held chat no row names yet, the Bot whose main chat it is. Name and seat come
-      // from the rail's tree, so a Bot of another vault or a removed one draws nothing.
-      const listed = restSnapshot.sessions.find((candidate) => candidate.session_id === id);
-      const owner =
-        listed?.bot_id && (listed.bot_role === "main" || listed.bot_role === "chat")
-          ? listed.bot_id
-          : null;
-      const node =
-        [owner, pendingBotChats.get(id)]
-          .map((botId) => tree.bots.find((candidate) => candidate.bot.bot_id === botId))
-          .find(Boolean) ?? tree.bots.find((candidate) => candidate.bot.chat_session_id === id);
+      const node = botNodeOf(id);
       return {
         ...row,
         title,
@@ -5113,18 +5123,7 @@ export function App({
       return { state: "error", label: "Session start unavailable" };
     return { state: "idle", label: selectedView ? "No reply in progress" : "Start a conversation" };
   }
-  // Bumped whenever the turn count or the last turn's status changes, so the context page and
-  // the plan-limit meter silently reload once a reply lands, without tracking turn ids themselves.
-  const contextKey = `${selectedView?.turns.length ?? 0}:${lastTurn?.status ?? ""}`;
-  // The Connectors tab's cue to read the chat's MCP servers again: it flips when the chat in front
-  // starts or finishes a live turn. contextKey would also move with every older history page
-  // (sessionReducer.ts's applyHistoryPage prepends turns), reading again with nothing new to read.
-  const liveTurnKey =
-    lastTurn && !lastTurn.history && lastTurn.status === "running" ? "running" : "idle";
-  // The Files tab's cue to read what a Bot wrote: only a LIVE turn finishing moves it, because a
-  // history page landing later also changes the newest finished turn and would scan a second time.
-  const lastFinishedLiveTurnId =
-    selectedView?.turns.findLast((turn) => !turn.history && turn.status !== "running")?.id ?? "";
+  const { replyLanded, liveTurn } = turnCues(selectedView?.turns);
   // The independent fork draft stays with its source selection even after that source closes.
   const editorKey =
     forkArmedFrom === selectedIdState && forkEditorId
@@ -8701,7 +8700,7 @@ export function App({
           api={contextApi}
           chat={selectedId ? { sessionId: selectedId, title: headerTitle } : null}
           busy={runningComposer}
-          refreshKey={contextKey}
+          refreshKey={replyLanded}
           onBack={goBack}
           renderBack={renderBack}
           {...(decisionApi
@@ -9179,7 +9178,13 @@ export function App({
       {...(notice !== undefined ? { notice } : {})}
       planLimit={
         limitsApi && normalMode ? (
-          <PlanLimitMeter api={limitsApi} refreshKey={contextKey} nowMs={now} />
+          // The reading is account-wide, but a reply that landed in another chat may have moved
+          // it, so a chat switch reads again too.
+          <PlanLimitMeter
+            api={limitsApi}
+            refreshKey={`${selectedId ?? ""}:${replyLanded}`}
+            nowMs={now}
+          />
         ) : undefined
       }
     />
@@ -9953,6 +9958,20 @@ export function App({
   // A Bot's chat (main or task thread) with no thread tab in front has the Bot's Home; a thread
   // keeps its Participants and a plain chat keeps Up next.
   const botHomeShown = Boolean(botsApi && botHere && selectedId && railThreadId === null);
+  // The chat's own rows already say it is a Bot's (`rowBotOwner`, `botNodeOf`) while `botHere`
+  // waits for the Bots reads: Home then shows one loading line, not a plain chat's sections that
+  // the Bot's Home would replace a moment later. `botGaveUp` ends it when the reads end without
+  // a Bot.
+  const botPending = Boolean(
+    botsApi &&
+      botsAvailable &&
+      nav.view === "chat" &&
+      selectedId &&
+      railThreadId === null &&
+      !botHere &&
+      botGaveUp !== selectedId &&
+      (rowBotOwner(selectedId) || botNodeOf(selectedId)),
+  );
   // Home's cards come from the active vault only, as the Kanban view's own condition.
   const homeVault = vaultApi && activeVault?.kind === "vault" && !codeActive ? activeVault : null;
   // The Files tab's "Written by" section follows Home's Bot test and its vault test: the server
@@ -10248,6 +10267,10 @@ export function App({
                       navigate({ view: "kanban" });
                   }}
                 />
+              ) : botPending ? (
+                <p className="rail-empty" role="status">
+                  {t("bots.home.loading")}
+                </p>
               ) : null
             }
             agents={
@@ -10290,7 +10313,7 @@ export function App({
               </section>
             }
             betweenChats={
-              betweenChatsApi && !recovery ? (
+              betweenChatsApi && !recovery && !botPending ? (
                 <BetweenChats
                   api={betweenChatsApi}
                   labelOf={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
@@ -10302,7 +10325,7 @@ export function App({
               ) : null
             }
             upNext={
-              botHomeShown ? null : (
+              botHomeShown || botPending ? null : (
                 <UpNextSection
                   routines={
                     routinesStore ? (
@@ -10355,7 +10378,7 @@ export function App({
             active={rightRailPanel === "connectors"}
             subject={railSubject(selectedId, botHere?.botId ?? null, railThreadId)}
             inventoryApi={inventoryApi}
-            refreshKey={liveTurnKey}
+            refreshKey={liveTurn}
             {...(railThreadId !== null ? { thread: true } : {})}
             {...(frontBotId && railThreadId === null
               ? {
@@ -10450,7 +10473,7 @@ export function App({
                       botWorkspaceId={writtenFor.bot.bot.workspace_id}
                       botsApi={writtenFor.api}
                       chatId={selectedId}
-                      refreshKey={lastFinishedLiveTurnId}
+                      refreshKey={replyLanded}
                       nowMs={now}
                       // The guarded path Home's Open chat uses, never a chat sink directly.
                       onOpenSession={(id) => {

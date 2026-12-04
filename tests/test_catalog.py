@@ -1279,15 +1279,24 @@ def test_a_changed_read_is_bounded_and_reports_incomplete_coverage(
     monkeypatch.setattr(Path, "open", racing_open)
     result = reader.list_sessions() if operation == "list" else reader.run_search("needle")
 
-    assert starts == [0]
-    assert requested == [size]  # one captured-size read, including when the new file is larger
-    assert received == [min(size, len(changed))]
-    assert handles and all(handle.closed for handle in handles)
-    assert (result.state, result.reason) == ("partial", "read_failed")
     if operation == "list":
+        assert starts == [0]
+        assert requested == [size]  # one captured-size read, including when the new file is larger
+        assert received == [min(size, len(changed))]
+        assert handles and all(handle.closed for handle in handles)
+        assert (result.state, result.reason) == ("partial", "read_failed")
         assert result.omitted == 1 and result.sessions == []  # type: ignore[union-attr]
     else:
-        assert result.hits == [] and result.scanned == 0  # type: ignore[union-attr]
+        # The search reads again, and each read is bounded by the size its own stat captured.
+        assert starts == [0, 0]
+        assert requested == [size, len(changed)]
+        assert received == [min(size, len(changed)), len(changed)]
+        assert handles and all(handle.closed for handle in handles)
+        # The grown file is now over FULL_READ_BYTES, so its answer is a windowed one.
+        assert (result.state, result.reason) == (
+            ("partial", "file_budget") if change == "grow" else ("ready", "")
+        )
+        assert len(result.hits) == 1 and result.scanned == 1  # type: ignore[union-attr]
         assert result.total == 1  # type: ignore[union-attr]
     cached = reader._row_cache.get(SID)  # noqa: SLF001 - no torn observation may be cached
     fresh = path.stat()
@@ -1295,6 +1304,55 @@ def test_a_changed_read_is_bounded_and_reports_incomplete_coverage(
     monkeypatch.undo()
     assert reader.list_sessions().state == "ready"  # an explicit later observation succeeds
     assert reader.run_search("needle").hits
+
+
+def test_a_search_gives_up_on_a_file_that_changes_during_every_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    path = _write(
+        project_dir(home, VAULT),
+        SID,
+        [_user("u1", None, "initial", 1), _assistant("a1", "u1", "a needle here", 2)],
+    )
+    size = path.stat().st_size
+    reader = Catalog(home, VAULT)
+    reader.sessions()  # the race belongs to the body read, after the listing's cache hit
+    requested: list[int] = []
+    opener = Path.open
+
+    class ObservedRead:
+        def __init__(self, handle: Any) -> None:
+            self.handle = handle
+
+        def __enter__(self) -> ObservedRead:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            self.handle.close()
+
+        def seek(self, start: int) -> int:
+            return self.handle.seek(start)
+
+        def read(self, length: int = -1) -> bytes:
+            requested.append(length)
+            return self.handle.read(length)
+
+    def racing_open(self: Path, *args: Any, **kwargs: Any) -> Any:
+        mode = args[0] if args else kwargs.get("mode", "r")
+        if self == path and mode == "rb":
+            with opener(self, "ab") as fh:
+                fh.write(b"\n")  # every attempt finds the file one byte longer than it was
+            return ObservedRead(opener(self, *args, **kwargs))
+        return opener(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", racing_open)
+    result = reader.run_search("needle")
+
+    attempts = catalog_module.READ_ATTEMPTS
+    assert requested == [size + n for n in range(attempts)]  # each bounded by its own stat
+    assert (result.state, result.reason) == ("partial", "read_failed")
+    assert result.hits == [] and result.scanned == 0 and result.total == 1
 
 
 def test_an_unchanged_row_cache_hit_opens_no_transcript(
@@ -1339,3 +1397,74 @@ def test_search_reserves_the_tail_boundary_probe_byte(
     allowed = reader.run_search("needle")
     assert (allowed.state, allowed.reason, allowed.scanned) == ("partial", "file_budget", 1)
     assert reads == [(path.stat().st_size - 33, 33)]
+
+
+def _grow_search_transcript_after_first_read(
+    monkeypatch: pytest.MonkeyPatch, path: Path, after: Callable[[], None] | None = None
+) -> list[int]:
+    """Append a newline to `path` right after its first body read, as a chat with a reply running
+    does, so the search must read it again. Returns the length of each read of it."""
+    window = catalog_module._window  # noqa: SLF001
+    reads: list[int] = []
+
+    def grow_after_read(p: Path, start: int, length: int, *rest: Any) -> bytes:
+        raw = window(p, start, length, *rest)
+        if p == path:
+            reads.append(length)
+            if len(reads) == 1:
+                with p.open("ab") as fh:
+                    fh.write(b"\n")
+                if after is not None:
+                    after()
+        return raw
+
+    monkeypatch.setattr(catalog_module, "_window", grow_after_read)
+    return reads
+
+
+def test_a_search_retry_is_charged_to_the_byte_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    path = _write(
+        project_dir(home, VAULT),
+        SID,
+        [_user("u1", None, "initial", 1), _assistant("a1", "u1", "a needle here", 2)],
+    )
+    reader = Catalog(home, VAULT)
+    reader.sessions()  # the race belongs to the body read, after the listing's cache hit
+    # The first read fits exactly; the retry (one byte longer) would not.
+    monkeypatch.setattr(catalog_module, "SEARCH_SCAN_BYTES", path.stat().st_size)
+    reads = _grow_search_transcript_after_first_read(monkeypatch, path)
+
+    result = reader.run_search("needle")
+
+    assert len(reads) == 1  # the retry was refused before it was read
+    assert result.hits == [] and result.scanned == 0
+    assert (result.state, result.reason) == ("partial", "read_failed")
+
+
+def test_a_search_retry_past_the_deadline_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    path = _write(
+        project_dir(home, VAULT),
+        SID,
+        [_user("u1", None, "initial", 1), _assistant("a1", "u1", "a needle here", 2)],
+    )
+    reader = Catalog(home, VAULT)
+    reader.sessions()
+    monkeypatch.setattr(catalog_module, "SEARCH_DEADLINE_S", 0.05)
+    now = [0.0]
+
+    def past_the_deadline() -> None:
+        now[0] = 1.0  # the deadline falls while the first read is running
+
+    reads = _grow_search_transcript_after_first_read(monkeypatch, path, past_the_deadline)
+
+    result = reader.run_search("needle", clock=lambda: now[0])
+
+    assert len(reads) == 1
+    assert result.hits == [] and result.scanned == 0
+    assert (result.state, result.reason) == ("partial", "read_failed")

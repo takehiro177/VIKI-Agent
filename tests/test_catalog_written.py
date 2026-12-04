@@ -481,26 +481,97 @@ def test_an_unreadable_chat_drops_its_rows_and_says_read_failed(
     assert (read_failed.scanned, read_failed.total) == (2, 3)
 
 
-def test_a_chat_that_changes_during_the_read_contributes_nothing(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ids = _three(home)
-    growing = project_dir(home, VAULT) / f"{ids[1]}.jsonl"
+def _grow_on_read(
+    monkeypatch: pytest.MonkeyPatch, growing: Path, *, times: int
+) -> list[tuple[Path, int]]:
+    """Append a newline to `growing` right after each of its first `times` reads, as a chat with
+    a reply running does. Returns the log of every read of any transcript as (path, length)."""
     window = catalog_module._window  # noqa: SLF001
+    reads: list[tuple[Path, int]] = []
 
     def grow_after_read(path: Path, start: int, length: int, cancelled: Any = None) -> bytes:
+        reads.append((path, length))
         raw = window(path, start, length, cancelled)
-        if path == growing:
+        if path == growing and sum(1 for p, _ in reads if p == growing) <= times:
             with path.open("ab") as fh:
                 fh.write(b"\n")
         return raw
 
     monkeypatch.setattr(catalog_module, "_window", grow_after_read)
+    return reads
+
+
+def test_a_chat_that_changes_during_its_first_read_is_read_again(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = _three(home)
+    growing = project_dir(home, VAULT) / f"{ids[1]}.jsonl"
+    first = growing.stat().st_size
+    reads = _grow_on_read(monkeypatch, growing, times=1)
+
+    scan = Catalog(home, VAULT).written_files(ids)
+
+    assert (scan.state, scan.reason) == ("ready", "")
+    assert [f.session_id for f in scan.files] == ids
+    assert (scan.scanned, scan.total) == (3, 3)
+    # Two reads of the changed chat, each of the size its own stat saw.
+    assert [length for path, length in reads if path == growing] == [first, first + 1]
+
+
+def test_a_chat_that_changes_during_every_attempt_contributes_nothing(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = _three(home)
+    growing = project_dir(home, VAULT) / f"{ids[1]}.jsonl"
+    reads = _grow_on_read(monkeypatch, growing, times=10)
+
     scan = Catalog(home, VAULT).written_files(ids)
 
     assert (scan.state, scan.reason) == ("partial", "read_failed")
     assert [f.session_id for f in scan.files] == [ids[0], ids[2]]
     assert (scan.scanned, scan.total) == (2, 3)
+    assert sum(1 for path, _ in reads if path == growing) == catalog_module.READ_ATTEMPTS
+
+
+def test_a_retry_is_charged_to_the_byte_budget(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ids = _three(home)
+    folder = project_dir(home, VAULT)
+    growing = folder / f"{ids[1]}.jsonl"
+    spent = sum((folder / f"{sid}.jsonl").stat().st_size for sid in ids[:2])
+    # The first reads of chats one and two fit; chat two's retry (one byte longer) would not.
+    monkeypatch.setattr(catalog_module, "SEARCH_SCAN_BYTES", spent + 1)
+    reads = _grow_on_read(monkeypatch, growing, times=1)
+
+    scan = Catalog(home, VAULT).written_files(ids[:2])
+
+    assert (scan.state, scan.reason) == ("partial", "read_failed")
+    assert [f.session_id for f in scan.files] == [ids[0]]
+    assert (scan.scanned, scan.total) == (1, 2)
+    assert sum(1 for path, _ in reads if path == growing) == 1  # no retry was read
+
+    # A retry that was charged leaves the next chat nothing to be read with: the budget holds
+    # chat one, chat two's first read and its retry (one byte longer), and not a byte more.
+    reads.clear()
+    first = (folder / f"{ids[0]}.jsonl").stat().st_size
+    monkeypatch.setattr(catalog_module, "SEARCH_SCAN_BYTES", first + 2 * growing.stat().st_size + 1)
+    scan = Catalog(home, VAULT).written_files(ids)
+    assert (scan.state, scan.reason) == ("partial", "scan_budget")
+    assert [f.session_id for f in scan.files] == [ids[0], ids[1]]
+    assert ids[2] not in {path.stem for path, _ in reads}
+
+
+def test_a_retry_past_the_deadline_is_not_read(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ids = _three(home)
+    growing = project_dir(home, VAULT) / f"{ids[0]}.jsonl"
+    # The clock is read once between chats and once before the retry; the deadline falls between.
+    monkeypatch.setattr(catalog_module, "SEARCH_DEADLINE_S", 0.05)
+    reads = _grow_on_read(monkeypatch, growing, times=1)
+
+    scan = Catalog(home, VAULT).written_files(ids, clock=_ticking(0.03))
+
+    assert sum(1 for path, _ in reads if path == growing) == 1
+    assert [f.session_id for f in scan.files] == []
+    assert (scan.state, scan.reason) == ("partial", "time_budget")
 
 
 def test_the_scan_holds_one_transcripts_bytes_at_a_time(home: Path) -> None:
