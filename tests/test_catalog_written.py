@@ -325,15 +325,20 @@ def test_a_recorded_root_reads_that_projects_transcript_and_is_one_snapshot(home
     assert roots.snapshots == 1
 
 
-def test_a_failing_roots_lookup_reads_every_chat_from_the_vault(home: Path) -> None:
+def test_a_failing_roots_lookup_reads_the_vault_and_says_read_failed(home: Path) -> None:
+    """The listing's rule (`list_sessions`): a lookup that fails cannot say which chats ran in
+    other folders, so `ready` would present their writes as none. The vault's chats are still
+    read, and the answer says a chat may be missing."""
     _put(home, _sid(1), _use("t1", path="C:/Vault/a.md"))
+    _put(home, _sid(2), _use("t2", path="C:/Code/app/src/main.py"), root=OTHER)
     catalog = Catalog(home, VAULT)
-    catalog.bind_roots(BrokenRoots({}))
+    catalog.bind_roots(BrokenRoots({_sid(2): OTHER}))
 
-    scan = catalog.written_files([_sid(1)])
+    scan = catalog.written_files([_sid(1), _sid(2)])
 
     assert _listed(scan) == [(_sid(1), "C:/Vault/a.md", 1)]
-    assert (scan.state, scan.reason) == ("ready", "")
+    assert (scan.state, scan.reason) == ("partial", "read_failed")
+    assert (scan.scanned, scan.total) == (1, 2)
 
 
 def test_ids_are_deduplicated_in_order_and_non_uuids_are_not_counted(home: Path) -> None:

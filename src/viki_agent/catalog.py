@@ -1614,18 +1614,22 @@ class Catalog:
         then no files at all), the deadline measured from this call, then the byte budget. A chat
         whose transcript does not exist yet is skipped without a trace; one that cannot be read, or
         changed while it was read, contributes nothing and makes the answer `read_failed` unless a
-        stronger reason applies. A tool_use id counts once across the call, in the order given.
-        The result is in that order, a chat's files by first write."""
+        stronger reason applies, and so does a failed roots lookup. A tool_use id counts once
+        across the call, in the order given. The result is in that order, a chat's files by first
+        write."""
         started = clock()
         chats = [sid for sid in dict.fromkeys(session_ids) if _UUID_RE.match(sid)]
-        # One snapshot for every chat: a chat that is not in it ran in the vault.
-        roots = self._recorded_roots() or {}
+        # One snapshot for every chat: a chat that is not in it ran in the vault. A failed lookup
+        # leaves every chat to the vault's project, where a chat run in another folder is missing,
+        # so the answer cannot be `ready` (the listing's rule: `ready` would present them as gone).
+        lookup = self._recorded_roots()
+        roots = lookup or {}
         files: list[WrittenFile] = []
         seen: set[str] = set()
         scanned = 0
         scanned_bytes = 0
         windowed = False
-        unread = False
+        unread = lookup is None
         stopped: Literal["", "time_budget", "scan_budget"] = ""
         for sid in chats:
             if cancelled is not None and cancelled():
