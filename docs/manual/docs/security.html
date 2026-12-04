@@ -127,6 +127,11 @@ operations below. Details:
 <ul>
 <li>The owner of a new worktree is the calling chat, never a field of the request, and a reply
 never shows another chat&#x27;s session id.</li>
+<li><code>worktree new --card</code> takes a card path the chat chose, so it is checked as data before any
+folder is made: the path must name a note directly in <code>kanban/</code> of the active vault. To check
+it VIKI Agent makes one scan that reads no note content and reads the front matter prefix of
+that one card; it writes nothing to the card. The chat&#x27;s text is stored and shown only as
+data, in the worktree&#x27;s <code>card</code> field.</li>
 <li>A worktree is added with the repository&#x27;s hooks off and with Git&#x27;s replace refs ignored, so it
 holds its start commit&#x27;s own content; a restore ignores replace refs too and holds the content
 of the commit its archive ref names, a ref a chat with Git access could move. VIKI Agent runs the

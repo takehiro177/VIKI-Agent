@@ -104,6 +104,12 @@ _FIX_BY_CODE = {
     "denied_location": "VIKI Agent cannot adopt a folder in that place.",
     "detached_head": "It has no branch (detached HEAD); leave it where it is.",
     "not_adopted": "Only an adopted folder can be moved in.",
+    "card_not_found": "Pass the card's path as Kanban lists it, such as `kanban/<card>.md`.",
+    "card_other_project": "Use a --project its project/ tags name, or fix its tags.",
+    "vault_unavailable": (
+        "Run it again in a moment; if VIKI Agent has no vault open, ask the owner to open one "
+        "and restart the app."
+    ),
 }
 
 # The top help's closing line; the same sentence as `status.code_work` (agent_api.CODE_WORK).
@@ -279,6 +285,9 @@ def parser() -> argparse.ArgumentParser:
     worktree_new.add_argument("--from", dest="base", help="Branch or commit to start from.")
     worktree_new.add_argument("--branch", help="Branch name (default viki/<name>).")
     worktree_new.add_argument("--purpose")
+    worktree_new.add_argument(
+        "--card", help="The Kanban card it serves, as Kanban lists it (kanban/<card>.md)."
+    )
     worktree_new.set_defaults(handler=_cmd_worktree_new)
 
     worktree_set = _leaf(worktree_sub, "set", help="Change a worktree's purpose or pin.")
@@ -946,6 +955,7 @@ def _cmd_worktree_new(
         "from": args.base,
         "branch": args.branch,
         "purpose": args.purpose,
+        "card": args.card,
     }
     status, body = call("POST", "worktrees", document)
     return _respond(body, status, as_json, out, err, fix_for=_tree_fix)

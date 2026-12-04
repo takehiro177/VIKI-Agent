@@ -372,6 +372,7 @@ def root_routes(
     outside: OutsideService | None = None,
     origin_of: Callable[[Sequence[str]], Mapping[str, str]] | None = None,
     ready: WorktreeReady | None = None,
+    card_of: Callable[[Sequence[str]], Mapping[str, Mapping[str, str]]] | None = None,
 ) -> list[Route]:
     """`git_settings`, when given, adds the folder's Git-settings baseline read and confirm.
     `can_start`, asked on the loop, says whether the live-session limit admits one more session
@@ -385,7 +386,9 @@ def root_routes(
     has the folder's setup check (a command the user typed in Checks) started at once. A restore
     gets the copy only, since it holds content read from a ref a chat could have moved, and a tree
     of another origin gets neither. A failure after the tree is made never changes the answer and
-    logs only its type or code."""
+    logs only its type or code. `card_of`, asked off the loop beside `origin_of`, says each
+    worktree id's Kanban card link (`vault_id` and `ref`): when given, a worktree on the wire
+    carries `card` as that pair, or null for a tree with none."""
     capacity = anyio.CapacityLimiter(MAX_ROOT_REQUESTS)
 
     async def list_roots(_: Request) -> Response:
@@ -414,18 +417,26 @@ def root_routes(
         return json_response({"root": _projected(root), "worktrees": await wired(*made)}, 201)
 
     def with_origins(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """`rows` with each one's `origin` when `origin_of` knows it. Blocking: off the loop."""
-        if origin_of is not None and rows:
-            known = origin_of([row["worktree_id"] for row in rows])
-            for row in rows:
-                if (origin := known.get(row["worktree_id"])) is not None:
-                    row["origin"] = origin
+        """`rows` with each one's `origin` when `origin_of` knows it, and its `card` when
+        `card_of` is given. Blocking: off the loop."""
+        if rows:
+            ids = [row["worktree_id"] for row in rows]
+            if origin_of is not None:
+                known = origin_of(ids)
+                for row in rows:
+                    if (origin := known.get(row["worktree_id"])) is not None:
+                        row["origin"] = origin
+            if card_of is not None:
+                cards = card_of(ids)
+                for row in rows:
+                    link = cards.get(row["worktree_id"])
+                    row["card"] = None if link is None else dict(link)
         return rows
 
     async def wired(*found: Worktree) -> list[dict[str, Any]]:
         """Worktrees on the wire."""
         rows = [asdict(worktree) for worktree in found]
-        return rows if origin_of is None else await run_sync(with_origins, rows)
+        return rows if origin_of is None and card_of is None else await run_sync(with_origins, rows)
 
     async def made_ready(worktree: Worktree, *, start: bool) -> None:
         """Copy the include files into the window's new or restored tree, then, when `start` (a

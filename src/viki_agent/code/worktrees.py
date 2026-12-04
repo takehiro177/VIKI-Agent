@@ -83,6 +83,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
+from viki_agent.automation.kanban import card_key
 from viki_agent.code import git_guard, worktree_archive
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit, admin_dir, parse_status_v2, status_records
@@ -114,7 +115,13 @@ from viki_agent.protection import (
     require_private_directory,
 )
 from viki_agent.session import now_iso
-from viki_agent.storage import SessionStore, StateError, WorktreeDetailRow, WorktreeRow
+from viki_agent.storage import (
+    SessionStore,
+    StateError,
+    WorktreeCardRow,
+    WorktreeDetailRow,
+    WorktreeRow,
+)
 from viki_agent.vaults.vault_mutation import (
     MutationCoordinator,
     MutationError,
@@ -237,9 +244,18 @@ class Worktree:
 
 
 @dataclass(frozen=True)
+class CardLink:
+    """The Kanban card a worktree serves: the vault's workspace id and the card's ref in it."""
+
+    vault_id: str
+    ref: str
+
+
+@dataclass(frozen=True)
 class WorktreeView:
     """One worktree row with its step-46 columns. `project` is the folder's slug, None while it
-    has none; `scratch` is None for a tree in the private area and for an adopted one."""
+    has none; `scratch` is None for a tree in the private area and for an adopted one; `card` is
+    the card it was made for (`create_named(card=...)`), None without one."""
 
     worktree_id: str
     workspace_id: str
@@ -256,6 +272,7 @@ class WorktreeView:
     pinned: bool
     created_at: str
     updated_at: str
+    card: CardLink | None = None
 
 
 @dataclass(frozen=True)
@@ -1163,10 +1180,12 @@ class WorktreeService:
         branch: str | None,
         purpose: str,
         owner_session: str,
+        card: CardLink | None = None,
     ) -> Worktree:
         """A chat's worktree: the tree `folder/name` on `branch` (default `viki/<name>`) from
         `base` (a branch, tag or full object id; default HEAD), an empty private
-        `scratch_root/name`, and a `cli` row owned by `owner_session`. Hooks stay off during the
+        `scratch_root/name`, and a `cli` row owned by `owner_session`, linked to `card` in the
+        row's own write when given (the caller has checked the card). Hooks stay off during the
         add. Refuses, in this order and before any row, folder or branch is made: `invalid_name`,
         `invalid_branch`, `invalid_purpose`, `ref_not_found` (a base that is not a plain ref or
         object id, or names no commit), the repository's own codes, `no_commits`, `name_taken`
@@ -1199,6 +1218,13 @@ class WorktreeService:
             branch,
             base,
             detail,
+            None
+            if card is None
+            else {
+                "vault_id": card.vault_id,
+                "card_ref": card.ref,
+                "card_key": card_key(card.vault_id, card.ref),
+            },
         )
         made: list[Path] = []  # the scratch folder, once this call made it
         adding = False
@@ -1226,9 +1252,10 @@ class WorktreeService:
         branch: str,
         base: str | None,
         detail: WorktreeDetailRow,
+        card: WorktreeCardRow | None,
     ) -> tuple[OrdinaryMutationRoot, WorktreeRow, Path]:
         """The checks before the lease, then the `creating` row that reserves a slot and the
-        name."""
+        name, with its card link in the same write."""
         try:
             self._git.repository(workspace_id)
         except CodeError as exc:
@@ -1271,7 +1298,7 @@ class WorktreeService:
         }
         try:
             self._store.insert_worktree(
-                row, limit=MAX_WORKTREES, chat_limit=MAX_CHAT_WORKTREES, detail=detail
+                row, limit=MAX_WORKTREES, chat_limit=MAX_CHAT_WORKTREES, detail=detail, card=card
             )
         except StateError as exc:
             raise WorktreeError(
@@ -1323,7 +1350,7 @@ class WorktreeService:
         detail = self._store.worktree_details([worktree_id]).get(worktree_id)
         if detail is None:
             return None
-        return self._view(row, detail, self._slugs())
+        return self._view(row, detail, self._slugs(), self._store.worktree_cards([worktree_id]))
 
     def views(
         self, *, limit: int = 256, workspace_id: str | None = None
@@ -1335,12 +1362,14 @@ class WorktreeService:
             for row in self._store.worktrees_in_states(("creating", "ready", "removing", "kept"))
             if workspace_id is None or row["workspace_id"] == workspace_id
         ]
-        details = self._store.worktree_details([row["worktree_id"] for row in rows])
+        ids = [row["worktree_id"] for row in rows]
+        details = self._store.worktree_details(ids)
+        cards = self._store.worktree_cards(ids)
         slugs = self._slugs()
         rows.sort(key=lambda row: row["worktree_id"])
         rows.sort(key=lambda row: row["created_at"], reverse=True)  # stable: ties by id
         found = [
-            self._view(row, details[row["worktree_id"]], slugs)
+            self._view(row, details[row["worktree_id"]], slugs, cards)
             for row in rows
             if row["worktree_id"] in details and details[row["worktree_id"]]["origin"] != "bot"
         ]
@@ -1408,9 +1437,14 @@ class WorktreeService:
         return {project["workspace_id"]: project["slug"] for project in self._store.list_projects()}
 
     def _view(
-        self, row: WorktreeRow, detail: WorktreeDetailRow, slugs: dict[str, str]
+        self,
+        row: WorktreeRow,
+        detail: WorktreeDetailRow,
+        slugs: dict[str, str],
+        cards: dict[str, WorktreeCardRow],
     ) -> WorktreeView:
         path = Path(row["path"])
+        link = cards.get(row["worktree_id"])
         homed = (
             path.parent != self._area
             and detail["origin"] != "adopted"
@@ -1432,6 +1466,7 @@ class WorktreeService:
             pinned=detail["pinned"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+            card=None if link is None else CardLink(link["vault_id"], link["card_ref"]),
         )
 
     # --- remove ---------------------------------------------------------------------------------

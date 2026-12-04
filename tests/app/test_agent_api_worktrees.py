@@ -19,7 +19,7 @@ from tests.app.test_agent_api_projects import OID, OTHER, FakeWorktrees, rig_wit
 from viki_agent.app import agent_api
 from viki_agent.code.projects import ProjectError, ProjectService
 from viki_agent.code.worktree_rules import REASONS, Decision
-from viki_agent.code.worktrees import Worktree, WorktreeError, WorktreeView
+from viki_agent.code.worktrees import CardLink, Worktree, WorktreeError, WorktreeView
 from viki_agent.storage import WorkspaceRow
 from viki_agent.workspaces import _with_policy  # pyright: ignore[reportPrivateUsage]
 
@@ -86,6 +86,7 @@ class Trees(FakeWorktrees):
         branch: str | None,
         purpose: str,
         owner_session: str,
+        card: CardLink | None = None,
     ) -> Worktree:
         self._enter(
             "create_named",
@@ -99,12 +100,14 @@ class Trees(FakeWorktrees):
             branch,
             purpose,
             owner_session,
+            card,
         )
         made = replace(
             tree(name, workspace_id, owner=owner_session, purpose=purpose),
             branch=branch or f"viki/{name}",
             path=str(folder / name),
             scratch=str(scratch_root / name),
+            card=card,
         )
         self.rows.append(made)
         return Worktree(
@@ -169,6 +172,7 @@ def new_body(**given: Any) -> dict[str, Any]:
         "from": None,
         "branch": None,
         "purpose": None,
+        "card": None,
         **given,
     }
 
@@ -219,6 +223,7 @@ def test_new_makes_a_worktree_in_the_work_home_owned_by_the_calling_chat(tmp_pat
             "viki/x",
             "try the fix",
             SESSION,
+            None,
         )
     ]
     body = response.json()["worktree"]
@@ -237,7 +242,7 @@ def test_new_defaults_leave_the_base_branch_and_purpose_to_the_service(tmp_path:
     rig, fake, _workspace_id, _work = trusted_rig(tmp_path)
     assert post(rig, "worktrees", new_body()).status_code == 201
     [call] = fake.calls_of("create_named")
-    assert call[6:11] == ("fix-1", None, None, "", SESSION)
+    assert call[6:12] == ("fix-1", None, None, "", SESSION, None)
 
 
 def test_new_owner_is_the_chat_that_asked_never_a_field_of_the_request(tmp_path: Path) -> None:
@@ -250,7 +255,7 @@ def test_new_owner_is_the_chat_that_asked_never_a_field_of_the_request(tmp_path:
         asked = as_chat(rig, second, "worktrees", new_body(name="theirs"))
     assert asked.status_code == 201
     assert asked.json()["worktree"]["mine"] is True
-    assert fake.calls_of("create_named")[0][-1] == OTHER
+    assert fake.calls_of("create_named")[0][-2] == OTHER
     # This chat sees the other's tree as not its own.
     listed = rig.send("GET", "worktrees").json()["worktrees"]
     assert [(row["name"], row["mine"]) for row in listed] == [("theirs", False)]
@@ -261,6 +266,7 @@ def test_new_owner_is_the_chat_that_asked_never_a_field_of_the_request(tmp_path:
     "body",
     [
         {"project": "demo-app", "name": "a", "from": None, "branch": None},
+        {"project": "demo-app", "name": "a", "from": None, "branch": None, "purpose": None},
         {**new_body(), "extra": 1},
         new_body(project=5),
         new_body(project=None),

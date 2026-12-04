@@ -298,6 +298,7 @@ def test_the_worktree_list_marks_only_this_chats_own(tmp_path: Path) -> None:
         "pinned": False,
         "created_at": "2026-12-01T00:00:00.000Z",
         "updated_at": "2026-12-01T00:00:00.000Z",
+        "card": None,
         "mine": True,
     }
     assert OTHER not in response.text and "owner_session" not in response.text

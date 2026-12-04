@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from tests.persistence.test_storage import _after_step_46, _downgrade_bot_code
+from tests.persistence.test_storage import _after_step_46, _after_step_48, _downgrade_bot_code
 from tests.persistence.test_storage_schema_proposals import _every_row
 from viki_agent import storage
 from viki_agent.state import AppState, Prefs
@@ -34,8 +34,8 @@ def test_v36_upgrade_keeps_existing_rows_and_verifies_its_backup(tmp_path: Path)
         before = _every_row(connection)
     state = AppState(tmp_path / "state.json", Prefs())
     with state.store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (47,)
-        assert _every_row(connection) == _after_step_46(before)
+        assert connection.execute("PRAGMA user_version").fetchone() == (48,)
+        assert _every_row(connection) == _after_step_48(_after_step_46(before))
         assert connection.execute(
             "SELECT sql FROM sqlite_schema WHERE name='session_bot_memory'"
         ).fetchone() == (storage.BOT_MEMORY_SCHEMAS["session_bot_memory"],)
