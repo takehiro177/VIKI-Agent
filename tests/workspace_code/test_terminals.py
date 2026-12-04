@@ -21,19 +21,19 @@ from pathlib import Path
 import pytest
 
 import viki_agent
+from tests.workspace_code.terminal_fixtures import (
+    WORKTREE,
+    _protected_bound,
+    _untrusted,
+    _vault,
+    _worktree,
+)
 from tests.workspace_code.test_roots_server import (
     Built,
     Folders,
     _build,
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
     _folders,
-)
-from tests.workspace_code.test_terminal_launch import (
-    WORKTREE,
-    _protected_bound,
-    _untrusted,
-    _vault,
-    _worktree,
 )
 from viki_agent import winproc
 from viki_agent.code import terminals

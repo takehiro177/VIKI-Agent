@@ -458,9 +458,9 @@ your own Claude Code's MCP configuration and authentication.
 
 - **Project configuration:** named `.mcp.json`, with the leading dot, at the top level of the
   folder where the chat starts. Its top-level object is `mcpServers`. **Where to put .mcp.json**
-  in that dialog shows that folder for the active workspace, with **Copy folder
-  path**. With no active workspace path, it points to the folder under **Your vault** in
-  **Settings → Workspaces and Vault**. In chat-only mode, chats start in VIKI Agent's own folder:
+  in that dialog shows that folder for the active vault, with **Copy folder
+  path**. With no vault path, it points to the folder under **Your vault** in
+  **Settings › Vault**. In chat-only mode, chats start in VIKI Agent's own folder:
   choose **All my folders** below, or set a vault.
 - **Code folders:** a chat in a code folder starts in that folder, or in its worktree, and reads
   the `.mcp.json` there. Code folders ticked for new chats, and a Bot's code copy, add their
@@ -687,7 +687,7 @@ This section covers your vault and its notes, and your projects.
 
 ### Choose or create a vault
 
-In **Settings → Workspaces and Vault**:
+In **Settings › Vault**:
 
 - **Change vault…:** opens your system's folder picker on a different vault.
 - **New vault…:** creates one there instead.
@@ -702,8 +702,8 @@ A new vault starts from one of two choices:
 - **Blank folder:** holds only a welcome note, plus `.viki/vault.json` if you tick
   **Write portable metadata**.
 
-**Starter updates:** when VIKI Agent ships newer Start with VIKI files, Settings › Workspaces and
-Vault says so, and Settings › Instructions and Persona lists each change. Files you never edited
+**Starter updates:** when VIKI Agent ships newer Start with VIKI files, Settings › Vault
+says so, and Settings › Instructions and Persona lists each change. Files you never edited
 take the new text, files you changed get a merge you approve, files you deleted stay deleted, and
 your notes, memory, log, Home and maps are left out. **Update in a chat** drafts one message for a
 new chat; sending it applies the update. **Open AGENTS.md with the update** puts the new rules,
@@ -714,6 +714,12 @@ If interrupted starter setup cannot resume because its files or setup details ch
 
 **Other vaults** lists every vault you have registered besides the active one. It also lists
 **Chat only**, unless that is already active. Each row's **Use this vault** switches to it.
+**Switch vault** in the app menu opens this page. **Claude account per vault** picks the account new
+chats in each vault run on, unless the chat or its Bot chooses another. Only a vault can be the
+folder VIKI Agent launches in: choosing a project there is refused with "Only a vault can be the
+launch folder." A project selected as the launch folder by an older version starts **Chat only**
+instead, with a banner asking you to pick a vault, and nothing stored is changed. The status bar's
+Git chip shows your vault only.
 
 ### The Vault view
 
@@ -781,39 +787,43 @@ proposal.
 
 ### Projects
 
-A project is a code repository you added in **Settings → Workspaces and Vault**. That page keeps
-its name for now. Its **Main checkout** is the folder you added; its **Worktrees** are the
-separate working folders VIKI Agent makes for chats. Select **Projects** in the left rail to see
-every project with its worktrees, each with a stage and one main button.
+A project is a code repository you added with **Add project…**. Its **Main checkout** is the folder
+you added; its **Worktrees** are the separate working folders VIKI Agent makes for chats. Select
+**Projects** in the left rail to see every project with its worktrees, each with a stage and one
+main button.
 
-Add a folder, and manage the ones you have, from **Settings → Workspaces and Vault**. **Add
-project…** on **Projects** goes there.
+**Add project…** on **Projects** opens a dialog over the view. Pick a folder with your system's
+folder picker (`Ctrl` (⌘ on macOS) or `Shift` selects several at once) or type a path instead; an
+untrusted folder then offers **Trust…**. **Browse…** opens the same picker beside a folder field,
+such as a new vault's parent folder or an export, backup or restore destination.
 
-- **Add folders…:** opens your system's folder picker. There, `Ctrl` (⌘ on macOS) or `Shift`
-  selects several at once.
-- **Type a path instead:** types one in by hand.
-- **Browse…:** opens the same picker beside a folder field, such as a new vault's parent folder or
-  an export, backup or restore destination.
-
-Each folder shows **Trusted** or **Not trusted**. Until you trust one, VIKI Agent starts no
-session there and runs no Git command on it. Ticking a trusted folder lets each new chat from
-**New session** read and edit it too, up to 3 at a time, with no restart. A chat already open
-keeps the folders it started with. Once VIKI Agent has made that project's folder in the work home
-(`<work home>/<slug>`, made when the first worktree is created there), a new chat gets that folder
-too, so it reaches every worktree and scratch folder of the project (see
+Each project shows **Trusted** or **Not trusted**. Until you trust one, VIKI Agent starts no
+session there and runs no Git command on it. A trusted project can be shared with your vault
+chats from its **Settings** tab ([below](#a-projects-settings-tab)); once VIKI Agent has made that
+project's folder in the work home (`<work home>/<slug>`, made when the first worktree is created
+there), a chat that shares it gets that folder too, so it reaches every worktree and scratch folder
+of the project (see
 [Worktrees a chat makes in the work home](#worktrees-a-chat-makes-in-the-work-home)). A folder made
 after a chat started reaches it at its next start.
 
-Bot conversations and routine runs don't get ticked folders. A chat with extra folders names them
-in a chip on its header. A Bot can instead work in a copy of one folder you give it (see
-[Code copies for a Bot](#code-copies-for-a-bot)).
+Bot conversations and routine runs don't get shared projects. A Bot can instead work in a copy of
+one folder you give it (see [Code copies for a Bot](#code-copies-for-a-bot)).
 
-Each row's menu offers:
+#### A project's Settings tab
 
-- **Details and trust**
-- **Open in Code**
-- **Remove from list…**, except on a protected folder or the folder chats start in. It asks you to
-  confirm **Remove** and leaves nothing on disk changed.
+Select a project's name, then **Settings**. It holds:
+
+- **Trust:** trust the project or stop trusting it. **Trust this project**, anywhere in the app,
+  lands here.
+- **Share with vault chats:** chats that start in your vault can also work in this project and its
+  worktrees. Up to 3 projects can be shared; the switch is off, with the reason beside it, when the
+  project is not trusted, is missing, is read-only or 3 are already shared. It applies to chats you
+  start from now on; open chats keep theirs. A shared project shows **Shared with vault chats** in
+  its page header. Untrusting or removing a project stops sharing it.
+- **Claude account:** new chats in this project run on the account chosen here, unless the chat or
+  its Bot chooses another.
+- **Open in VS Code** and **Remove from list…**. **Remove from list…** asks you to confirm and
+  leaves nothing on disk changed.
 
 > [!WARNING]
 > Trust a project only if you are willing to run its project commands with your account's rights.
@@ -868,13 +878,14 @@ There is no Merge button, and **Clean up** appears only for a merged worktree.
 A project's page has the tabs **Worktrees** (a table with stage, branch and base, Git state and
 the main button, plus archived changes with **Restore**, and
 [worktrees made outside VIKI Agent](#worktrees-made-outside-viki-agent)), **Files** (the folder's
-tree and quick open; a file opens read-only), **Issues** and **Settings** (trust, with **Manage
-trust** or **Trust this project**).
+tree and quick open; a file opens read-only), **Issues** and **Settings** (see
+[A project's Settings tab](#a-projects-settings-tab)).
 
 A worktree's page shows its stage, one line of why, the main button, its branch and base, and the
 chats there with **New chat**. Its tabs are **Changes**, **Checks**, **Pull request** and
 **Previews**. **⋯ More** has **Open terminal**, **Copy path** and **Remove worktree…**, and **Open
-in VS Code** for a main checkout only.
+in VS Code**, which opens the worktree's folder once it is ready. A Bot's worktree has no **Open in
+VS Code**.
 
 On Windows, macOS and Linux, trusted projects offer checks and terminal controls; previews run on
 Windows. Checks use cmd.exe on Windows and /bin/sh on macOS and Linux; write commands for the
@@ -886,7 +897,7 @@ The app does not require checks to pass before integration or push.
 
 **New worktree**, on **Projects** or on a project's page, asks for the **Project**, a **Name**
 (lowercase letters, digits, `.`, `_` and `-`, up to 64), **Start from** (**Current checkout** or a
-**Branch**), a **Purpose** and a **First message (not sent)**. **Create worktree** closes the
+**Branch**), **Also in** (below), a **Purpose** and a **First message (not sent)**. **Create worktree** closes the
 dialog at once and shows the worktree as **Setting up**; it is made at
 `<work home>/<project>/<name>` on the branch `viki/<name>`. A refusal shows on the row with
 **Retry** and **Dismiss**:
@@ -898,13 +909,20 @@ dialog at once and shows the worktree as **Setting up**; it is made at
 - **A branch with that name already exists.**
 - **Can't use the work home. Check its location in Settings.**
 
+**Also in** appears when you start from **Current checkout** and other trusted projects exist. Tick
+projects to make the same branch `viki/<name>` at `<work home>/<project>/<name>` in each of them
+too; the dialog shows "One branch: viki/<name>". Every worktree is made or none: a refusal names
+the project it came from, and a worktree already made is removed again. Its branch stays, and the
+name stays used after a failed try, so choose another name to retry. The chat that starts is in
+the first project's worktree only.
+
 #### Clean up and Remove from list
 
 **Clean up** on a merged worktree removes it with its local branch; when the proof does not hold at
 that moment, it archives the worktree for 30 days with its branch kept. The page says "The
 worktree is removed." or "Its work is archived and its branch is kept." **Remove from list** on a
 missing worktree does the same for the record of a folder that is gone; on a project whose folder
-is gone it opens **Settings → Workspaces and Vault**. **Remove worktree…** deletes the worktree's
+is gone, use **Remove from list…** on its **Settings** tab. **Remove worktree…** deletes the worktree's
 folder, including ignored files such as build output, and keeps the branch and its commits; it
 refuses when files are changed or new, or when a chat runs there.
 
@@ -912,7 +930,20 @@ refuses when files are changed or new, or when a chat runs there.
 
 In an open chat, the right panel's **Work** tab shows the worktree the chat works in: its name,
 which opens its page, its stage, "{branch} from {base}" and its main button. A chat in a
-project's own folder shows "{project} · main checkout" instead. The **Files** tab shows that
+project's own folder shows "{project} · main checkout" instead.
+
+A chat's header shows where it works, in a chip. Select it for the branch and base, the path,
+**Show worktree**, **Open terminal here** and **Manage in Projects**:
+
+- "{project} › {name}" and its stage, for a chat in a worktree;
+- "{project} · main checkout", for a chat in a project's own folder;
+- "{project} · Bot worktree", for a Bot's worktree;
+- "{n} projects" ("1 project"), for a vault chat that also works in shared projects;
+- no chip, otherwise.
+
+A chat's menu in the left rail offers **New chat in this worktree**, or **New chat in main
+checkout**, which starts a chat in that same place.
+ The **Files** tab shows that
 folder's tree and quick open, with **Open in Projects**. A Kanban card shows a chip "name · stage"
 for each worktree made for it; the chip opens the worktree's page. In **Live now**, a chat that
 works in a worktree reads "name · stage" under its title.
@@ -1316,7 +1347,7 @@ Select lines and use **Quote in chat** to append their exact file reference to t
 - Only the active code folder can supply a quote.
 - Quoting does not send the message.
 - The sidebar browses registered folders. It does not automatically follow a chat's session
-  worktree. Register a folder in **Settings → Workspaces and Vault** if it is not listed.
+  worktree. Add a project with **Add project…** on **Projects** if it is not listed.
 
 A vault excerpt in the message box shows its exact note reference, line range, character count and
 destination.
@@ -1350,7 +1381,7 @@ menu offers:
   folder, or its worktree when that is ready. Without a chat, it is the last place you used in
   this window, else the first trusted folder by name. Select it to choose another trusted folder
   or one of its ready worktrees. With no trusted code folder, the menu says so and offers **Open
-  Workspaces and Vault**, where you add one in **Settings → Workspaces and Vault**.
+  Projects**, where you add one with **Add project…**.
 
 A terminal keeps running while VIKI Agent is open, up to 16 at once, ended ones included. At the
 limit, the app asks you to end or close one first. Reloading the window keeps the tabs of the

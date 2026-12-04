@@ -245,7 +245,6 @@ test("a restored three-folder chat keeps its folders on the row and the header, 
     document.querySelector(".conversation-title")?.parentElement?.querySelector(".root-label")
       ?.textContent,
   ).toBe("app code · other code · third code");
-  expect(screen.getByText(PERMISSIONS)).toBeTruthy();
   expect(restored.socket.sent.filter((message) => message.type === "session.open")).toHaveLength(1);
   expect(api.record).not.toHaveBeenCalled();
 });
@@ -364,7 +363,6 @@ test("restored source and fork rows use their durable folder snapshots on rows, 
       document.querySelector(".conversation-title")?.parentElement?.querySelector(".root-label")
         ?.textContent,
     ).toBe("app code · other code");
-    expect(screen.getByText(PERMISSIONS)).toBeTruthy();
   }
   expect(
     [...document.querySelectorAll(".session-tab .root-label")].map((label) => label.textContent),

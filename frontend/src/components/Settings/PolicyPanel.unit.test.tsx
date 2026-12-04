@@ -130,28 +130,6 @@ test("a vault keeps its own excluded-path heading", () => {
   expect(screen.getByRole("heading", { name: "Paths note saves never write" })).toBeTruthy();
 });
 
-test("a workspace_active refusal on a code folder reads in words", async () => {
-  const api = fakeShellApi();
-  api.fail("setPolicy", new ShellApiError(409, "workspace_active"));
-  render(
-    <PolicyPanel
-      workspaceId={FAKE_WORKSPACE_ID}
-      api={api}
-      inspection={inspectionFixture({ policy: "ordinary" })}
-      workspaces={[workspaceFixture({ kind: "code", policy: "ordinary" })]}
-    />,
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Stop trusting" }));
-  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-  await waitFor(() =>
-    expect(
-      screen.getByText(
-        "The active folder's trust can't change. Select another workspace and restart first.",
-      ),
-    ).toBeTruthy(),
-  );
-});
-
 test.each([
   ["existing_readonly", "Trust this folder"],
   ["ordinary", "Stop trusting"],

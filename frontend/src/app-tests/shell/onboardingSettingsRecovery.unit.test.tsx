@@ -135,8 +135,8 @@ test("navigation and the dispatcher: one destination per id, and the data ids ar
   expect(container.querySelector('[data-region="conversation"]')).toBeNull();
   expect(container.querySelector('[data-region="view"]')).not.toBeNull();
 
-  await runCommand(/Switch workspace/);
-  expect(screen.getByRole("tab", { selected: true }).textContent).toContain("Workspaces");
+  await runCommand(/Switch vault/);
+  expect(screen.getByRole("tab", { selected: true }).textContent).toContain("Vault");
 
   await runCommand(/^Diagnostics$/);
   expect(screen.getByRole("tab", { selected: true }).textContent).toContain("Diagnostics");

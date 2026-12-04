@@ -181,7 +181,7 @@ describe("the commandFor table", () => {
     expect(commandFor("search.vault", later)).toEqual({ enabled: true, reason: null });
   });
 
-  it("workspace.select needs a registration", () => {
+  it("workspace.select needs a vault registration", () => {
     const registered = snap({
       capabilities: capabilitiesFixture(),
       capabilitiesStatus: "ready",
@@ -193,6 +193,16 @@ describe("the commandFor table", () => {
       commandFor(
         "workspace.select",
         snap({ workspaces: listingFixture(), workspacesStatus: "ready" }),
+      ),
+    ).toEqual({ enabled: false, reason: "reason.no_workspaces" });
+    // A project row alone is not a launch folder.
+    expect(
+      commandFor(
+        "workspace.select",
+        snap({
+          workspaces: listingFixture([workspaceFixture({ kind: "code" })]),
+          workspacesStatus: "ready",
+        }),
       ),
     ).toEqual({ enabled: false, reason: "reason.no_workspaces" });
   });

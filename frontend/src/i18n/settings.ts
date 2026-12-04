@@ -23,7 +23,7 @@ export const catalog = defineCatalog({
     "settings.page.appearance.hint": "Theme, size, motion",
     "settings.page.chat.hint": "Chat defaults and voice",
     "settings.page.providers.hint": "Claude Code and model connections",
-    "settings.page.workspaces.hint": "Vault and code folders",
+    "settings.page.workspaces.hint": "Your vault and other vaults",
     "settings.page.persona.hint": "AGENTS.md, CLAUDE.md and Persona",
     "settings.page.privacy.hint": "Previews and paths in diagnostics",
     "settings.page.diagnostics.hint": "App details and troubleshooting",
@@ -36,7 +36,7 @@ export const catalog = defineCatalog({
     "settings.page.providers.desc":
       "Check Claude Code, which runs your chats. You can also connect a local or hosted model.",
     "settings.page.workspaces.desc":
-      "Your vault holds your notes. Add code folders to let chats work with your projects too.",
+      "Your vault holds your notes and is where chats start. Switch to another vault here.",
     "settings.page.persona.desc":
       "Read and edit your vault's AGENTS.md and CLAUDE.md, and choose how the assistant responds in its Persona section.",
     "settings.page.privacy.desc":
@@ -50,7 +50,12 @@ export const catalog = defineCatalog({
     "settings.tab.appearance": "Appearance and Accessibility",
     "settings.tab.chat": "Chat",
     "settings.tab.providers": "Providers",
-    "settings.tab.workspaces": "Workspaces and Vault",
+    "settings.tab.workspaces": "Vault",
+    "settings.vault.lead":
+      "Your vault holds your notes and is where chats start. A project's trust, sharing and Claude account are on its page in Projects.",
+    "settings.vault.account_heading": "Claude account per vault",
+    "settings.vault.account_hint":
+      "New chats in a vault run on the account chosen here, unless the chat or its Bot chooses another.",
     "settings.tab.persona": "Instructions and Persona",
     "settings.tab.privacy": "Privacy and Storage",
     "settings.tab.diagnostics": "Diagnostics and About",

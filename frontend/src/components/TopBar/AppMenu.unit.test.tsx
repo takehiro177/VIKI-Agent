@@ -26,7 +26,7 @@ function snapshotWith(
 
 const ROW_LABELS = [
   "Settings",
-  "Switch workspace",
+  "Switch vault",
   "Diagnostics",
   "Data locations",
   "Export diagnostics",
@@ -100,13 +100,13 @@ describe("AppMenu", () => {
       <AppMenu snapshot={snapshotWith({}, listingFixture([]))} view="chat" onCommand={onCommand} />,
     );
     open();
-    const row = screen.getByText("Switch workspace").closest("button") as HTMLButtonElement;
+    const row = screen.getByText("Switch vault").closest("button") as HTMLButtonElement;
     expect(row.getAttribute("aria-disabled")).toBe("true");
     expect(row.tabIndex).toBe(0);
     const describedBy = row.getAttribute("aria-describedby");
     expect(describedBy).not.toBeNull();
     expect(document.getElementById(describedBy as string)?.textContent).toBe(
-      "No workspace is registered yet.",
+      "No vault is registered yet.",
     );
     fireEvent.click(row);
     expect(onCommand).not.toHaveBeenCalled();

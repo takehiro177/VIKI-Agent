@@ -1,23 +1,8 @@
 /**
- * The status bar's git chip: a disclosure button with a popover, so a code workspace's git
- * status can be shown the same way as the vault's. Renders nothing without a vault or a code
- * folder to report on (`code` wins when both are given, since the two never describe the same
- * thing on screen at once).
- *
- * A code folder's status is polled: one `changes` read, armed again REFRESH_MS after the
- * previous one settles (never a plain interval, so overlapping requests never pile up) — the
- * same re-arm-on-settle shape `state/routines.ts` polls with, at the same interval. The chip
- * keeps showing its last answer while a refresh is in flight, including across a `refreshKey`
- * bump; only a `workspaceId` change (a different code target) resets it to "checking".
+ * The status bar's git chip: a disclosure button with a popover showing the vault's git status.
+ * Renders nothing without a vault status to report on.
  */
 import { type FocusEvent, useEffect, useId, useRef, useState } from "react";
-import {
-  type ChangeEntry,
-  type CodeApi,
-  CodeApiError,
-  type CodeChanges,
-} from "../../clients/code/codeApi";
-import { errorWord } from "../Workbench/ChangesList";
 import "./StatusBar.css";
 
 export interface GitStatus {
@@ -29,26 +14,12 @@ export interface GitStatus {
 }
 
 export interface GitChipProps {
-  /** The vault's own git status. Ignored while `code` is given. */
+  /** The vault's own git status. */
   vault?: GitStatus;
   /** The vault's last commit, shown as a popover row and folded into the trigger's title. */
   lastCommit?: { sha: string; time: string };
   vaultName?: string;
-  /** A code folder's git status instead of the vault's: read and polled by this component. */
-  code?: { api: CodeApi; workspaceId: string; name: string; onOpen: (path: string) => void };
-  /** Bumped by the caller (e.g. a Refresh button) to force an immediate re-read. */
-  refreshKey?: string;
 }
-
-type CodeTarget = NonNullable<GitChipProps["code"]>;
-
-type CodeState =
-  | { phase: "loading" }
-  | { phase: "ready"; workspaceId: string; data: CodeChanges }
-  | { phase: "error"; workspaceId: string; code: string };
-
-// The rail's own refresh interval (state/routines.ts's default intervalMs).
-const REFRESH_MS = 60_000;
 
 function vaultBranchWord(vault: GitStatus): string {
   return vault.branch || (vault.refState === "detached" ? "detached HEAD" : "Git");
@@ -63,106 +34,6 @@ function vaultLabel(vault: GitStatus): string {
   return `${vaultBranchWord(vault)} · ${vaultStateWord(vault)}${vault.sha ? ` · ${vault.sha}` : ""}`;
 }
 
-/** "" outside the one phase that actually knows a branch. */
-function codeBranchWord(state: CodeState): string {
-  if (state.phase !== "ready") return "";
-  if (state.data.state === "unknown") return "";
-  return state.data.detached ? "detached HEAD" : state.data.branch || "Git";
-}
-
-function codeStateWord(state: CodeState): string {
-  if (state.phase === "loading") return "checking";
-  if (state.phase === "error") return "status unknown";
-  if (state.data.state === "unknown") return "status unknown";
-  const n = state.data.entries.length;
-  return n ? `${n}${state.data.truncated ? "+" : ""} changed` : "clean";
-}
-
-function codeHead(state: CodeState): string {
-  if (state.phase !== "ready") return "";
-  if (state.data.state === "unknown" || !state.data.head) return "";
-  return state.data.head.slice(0, 7);
-}
-
-function codeLabel(name: string, state: CodeState): string {
-  const head = codeHead(state);
-  return `${codeBranchWord(state) || name} · ${codeStateWord(state)}${head ? ` · ${head}` : ""}`;
-}
-
-/** The shared shape both modes render through, so the markup below never branches on `code`
- * versus `vault` itself — only on the fields of whichever view was built. */
-interface ChipView {
-  label: string;
-  title: string;
-  repository: string;
-  branch: string;
-  state: string;
-  head: string;
-  lastCommit: string;
-  /** The text shared by the hidden description span and the title's own suffix. */
-  descriptionText: string | null;
-  errorText: string | null;
-  showEntries: boolean;
-  entries: readonly ChangeEntry[];
-}
-
-function codeView(code: CodeTarget, state: CodeState): ChipView {
-  // A settled answer belongs to the workspace it was read for. Once `code.workspaceId` moves on
-  // (a caller that changes folder without a new key), a stored answer for the old one renders as
-  // not-yet-answered rather than as that old folder's status.
-  const current: CodeState =
-    state.phase !== "loading" && state.workspaceId !== code.workspaceId
-      ? { phase: "loading" }
-      : state;
-  let errorText: string | null = null;
-  let showEntries = false;
-  let entries: readonly ChangeEntry[] = [];
-  if (current.phase === "error") {
-    errorText = errorWord(current.code);
-  } else if (current.phase === "ready") {
-    if (current.data.state === "unknown") errorText = errorWord("unavailable");
-    else {
-      showEntries = true;
-      entries = current.data.entries;
-    }
-  }
-  return {
-    label: codeLabel(code.name, current),
-    title: `Git: ${code.name}`,
-    repository: `${code.name} (code folder)`,
-    branch: codeBranchWord(current),
-    state: codeStateWord(current),
-    head: codeHead(current),
-    lastCommit: "",
-    descriptionText: null,
-    errorText,
-    showEntries,
-    entries,
-  };
-}
-
-function vaultView(
-  vault: GitStatus,
-  vaultName: string | undefined,
-  lastCommit: { sha: string; time: string } | undefined,
-): ChipView {
-  const name = vaultName ?? "vault";
-  const descriptionText = lastCommit ? `last commit ${lastCommit.sha} ${lastCommit.time}` : null;
-  return {
-    label: vaultLabel(vault),
-    title: descriptionText ? `Git: ${name} · ${descriptionText}` : `Git: ${name}`,
-    repository: `${name} (vault)`,
-    branch: vaultBranchWord(vault),
-    state: vaultStateWord(vault),
-    head: vault.sha,
-    lastCommit: lastCommit?.time ?? "",
-    descriptionText,
-    errorText: null,
-    showEntries: false,
-    entries: [],
-  };
-}
-
 function row(term: string, value: string) {
   return value ? (
     <>
@@ -172,48 +43,12 @@ function row(term: string, value: string) {
   ) : null;
 }
 
-export function GitChip({ vault, lastCommit, vaultName, code, refreshKey }: GitChipProps) {
+export function GitChip({ vault, lastCommit, vaultName }: GitChipProps) {
   const [open, setOpen] = useState(false);
-  const [codeState, setCodeState] = useState<CodeState>({ phase: "loading" });
   const wrapRef = useRef<HTMLSpanElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const descId = useId();
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey is the caller's reload signal.
-  useEffect(() => {
-    // One `changes` read, armed again REFRESH_MS after the previous one settles — never a
-    // plain interval, so overlapping requests never pile up. The last answer stays on screen
-    // while a re-read is in flight; a genuinely new target (a different workspaceId) still
-    // shows "checking" — codeView masks a stored answer that doesn't match it.
-    if (!code) return;
-    const { api, workspaceId } = code;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    function read() {
-      api.changes(workspaceId, controller.signal).then(
-        (data) => {
-          if (controller.signal.aborted) return;
-          setCodeState({ phase: "ready", workspaceId, data });
-          timer = setTimeout(read, REFRESH_MS);
-        },
-        (error: unknown) => {
-          if (controller.signal.aborted) return;
-          setCodeState({
-            phase: "error",
-            workspaceId,
-            code: error instanceof CodeApiError ? error.code : "unavailable",
-          });
-          timer = setTimeout(read, REFRESH_MS);
-        },
-      );
-    }
-    read();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [code?.api, code?.workspaceId, refreshKey]);
 
   // Escape and outside mousedown. Focus leaving the wrap (Tab or otherwise) is the onBlur
   // handler below, not a window listener: closing it here as well would race, and the window
@@ -245,14 +80,9 @@ export function GitChip({ vault, lastCommit, vaultName, code, refreshKey }: GitC
     if (wrapRef.current && !wrapRef.current.contains(event.relatedTarget as Node)) setOpen(false);
   }
 
-  let view: ChipView;
-  if (code) {
-    view = codeView(code, codeState);
-  } else if (vault) {
-    view = vaultView(vault, vaultName, lastCommit);
-  } else {
-    return null;
-  }
+  if (!vault) return null;
+  const name = vaultName ?? "vault";
+  const descriptionText = lastCommit ? `last commit ${lastCommit.sha} ${lastCommit.time}` : null;
 
   return (
     // The wrap is a focus-containment boundary for the popover disclosure below, not a control:
@@ -265,16 +95,16 @@ export function GitChip({ vault, lastCommit, vaultName, code, refreshKey }: GitC
         className="git-chip mono"
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={view.title}
-        aria-describedby={view.descriptionText !== null ? descId : undefined}
+        title={descriptionText ? `Git: ${name} · ${descriptionText}` : `Git: ${name}`}
+        aria-describedby={descriptionText !== null ? descId : undefined}
         onClick={() => setOpen((shown) => !shown)}
       >
         <span className="git-dot" aria-hidden="true" />
-        <span>{view.label}</span>
+        <span>{vaultLabel(vault)}</span>
       </button>
-      {view.descriptionText !== null ? (
+      {descriptionText !== null ? (
         <span id={descId} hidden>
-          {view.descriptionText}
+          {descriptionText}
         </span>
       ) : null}
       {open ? (
@@ -286,45 +116,12 @@ export function GitChip({ vault, lastCommit, vaultName, code, refreshKey }: GitC
           ref={popoverRef}
         >
           <dl>
-            {row("Repository", view.repository)}
-            {row("Branch", view.branch)}
-            {row("State", view.state)}
-            {row("HEAD", view.head)}
-            {row("Last commit", view.lastCommit)}
+            {row("Repository", `${name} (vault)`)}
+            {row("Branch", vaultBranchWord(vault))}
+            {row("State", vaultStateWord(vault))}
+            {row("HEAD", vault.sha)}
+            {row("Last commit", lastCommit?.time ?? "")}
           </dl>
-          {view.errorText !== null ? (
-            <p>{view.errorText}</p>
-          ) : view.showEntries ? (
-            <ul>
-              {view.entries.slice(0, 10).map((entry) => {
-                const text = (
-                  <>
-                    <span className="mono">{entry.index + entry.worktree}</span>{" "}
-                    {entry.orig_path ? `${entry.orig_path} → ${entry.path}` : entry.path}
-                  </>
-                );
-                return (
-                  <li key={`${entry.orig_path ?? ""}>${entry.path}`}>
-                    {entry.private ? (
-                      <>{text} Private</>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn txt sm"
-                        onClick={() => {
-                          setOpen(false);
-                          code?.onOpen(entry.path);
-                        }}
-                      >
-                        {text}
-                      </button>
-                    )}
-                  </li>
-                );
-              })}
-              {view.entries.length > 10 ? <li>{`and ${view.entries.length - 10} more`}</li> : null}
-            </ul>
-          ) : null}
         </div>
       ) : null}
     </span>

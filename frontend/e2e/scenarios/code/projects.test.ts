@@ -1,6 +1,7 @@
 /**
- * The Projects view end-to-end, against a scratch Git repository registered and trusted from
- * Settings → Workspaces. It replaces the Code workbench's three files (browse, worktrees, integrate):
+ * The Projects view end-to-end, against a scratch Git repository added through Add project… and
+ * trusted on its project page's Settings tab (`./addProject`). It replaces the Code workbench's
+ * three files (browse, worktrees, integrate):
  *
  * 1. The project page's Files tab lists the tree (no `.env`), opens a file, shows a change with its
  *    diff and quick-opens a file by its Japanese name, at 1440 px and at 700 px (where the page
@@ -12,6 +13,13 @@
  * 3. A worktree's page reviews, commits, integrates and pushes: Changes lists the chat's file as
  *    Modified with its diff, Commit runs the repository's `pre-commit` hook, Integrate fast-forwards
  *    `main`, and Push sends the worktree's branch and then `main` to a local bare `origin`.
+ * 4. Add project… registers a folder, and Trust lands on the project page's Settings tab with the
+ *    trust button focused.
+ * 5. With two trusted projects, New worktree › Also in makes one name in both, each on
+ *    `viki/<name>`, and opens one chat. The checkbox list shows only while Start from is the
+ *    current checkout.
+ * 6. The Settings tab's Share with vault chats switch writes the setting, shows the count line and
+ *    the page's header chip, and clears them when it is turned off.
  *
  * The server starts with `git: true`: without it the app reports git missing and every code Git
  * route answers 503. The launch wipes the scratch root, so the repository is made after the server
@@ -51,13 +59,17 @@ import {
   openProjects,
   openProjectsPage,
 } from "../../sidebar-navigation";
+import { addProject } from "./addProject";
 
 /** `scripts/e2e_server.py`'s own SCRATCH root, mirrored as `e2e/scenarios/vaults/browser.test.ts` does. */
 const SCRATCH =
   process.platform === "win32" ? join(tmpdir(), "viki-e2e") : join(homedir(), ".cache", "viki-e2e");
 const CODE = join(SCRATCH, "code");
+/** A second project, for Also in. */
+const OTHER = join(SCRATCH, "other");
 /** The project's folder under the work home: `<home>/viki-work/<slug>`, one folder per worktree. */
 const WORK = join(SCRATCH, "home", "viki-work", "code");
+const OTHER_WORK = join(SCRATCH, "home", "viki-work", "other");
 const REMOTE = join(SCRATCH, "remote.git");
 const HOOKS = join(SCRATCH, "hooks");
 const MARKER = join(HOOKS, "ran");
@@ -122,6 +134,18 @@ function makeSharedRepository(): void {
   git("commit", "-q", "-m", "scratch");
 }
 
+/** The second project: a committed repository with one file, `other.txt`. */
+function makeOtherRepository(): void {
+  mkdirSync(OTHER, { recursive: true });
+  gitIn(OTHER, "init", "-q", "-b", "main");
+  gitIn(OTHER, "config", "user.email", "e2e@example.com");
+  gitIn(OTHER, "config", "user.name", "e2e");
+  gitIn(OTHER, "config", "core.autocrlf", "false");
+  writeFileSync(join(OTHER, "other.txt"), "base\n", "utf-8");
+  gitIn(OTHER, "add", "-A");
+  gitIn(OTHER, "commit", "-q", "-m", "scratch");
+}
+
 /**
  * The same, with a `pre-commit` hook that writes the marker file and a bare `origin`. The address
  * is built in two parts so the fixture-clean e-mail scan reads no address in this file.
@@ -150,31 +174,6 @@ function makeIntegrateRepository(): void {
   mkdirSync(REMOTE, { recursive: true });
   gitIn(REMOTE, "init", "-q", "--bare", "-b", "main");
   git("remote", "add", "origin", REMOTE);
-}
-
-/** Settings → Workspaces and Vault → Add folders (typed path) → Trust…, acknowledging whatever
- * the panel asks. The typed field shows at once only where the OS folder picker is unavailable
- * (a headless runner); elsewhere it sits behind "Type a path instead". The server answers the
- * status the page read at load, so this branch never races that read. */
-async function registerAndTrust(page: Page): Promise<void> {
-  const picker = await page.request.get(`${ORIGIN}/api/v2/folders/pick`, {
-    headers: { authorization: `Bearer ${TEST_TOKEN}` },
-  });
-  const { available } = (await picker.json()) as { available: boolean };
-  await page.keyboard.press("Control+Comma");
-  await page.waitForSelector('[data-region="settings"]');
-  await page.getByRole("tab", { name: "Workspaces and Vault" }).click();
-  const addFolders = page.locator(".ws-add");
-  if (available) await addFolders.getByRole("button", { name: "Type a path instead" }).click();
-  await addFolders.getByLabel("Code folder path").fill(CODE);
-  await addFolders.getByRole("button", { name: "Add", exact: true }).click();
-  await page.locator(".workspace-row .chip", { hasText: /^Not trusted$/ }).waitFor();
-  await page.getByRole("button", { name: "Trust…" }).first().click();
-  await page.getByRole("button", { name: "Trust this folder" }).click();
-  const acknowledgements = page.locator(".policy-acknowledgements input[type=checkbox]");
-  for (const box of await acknowledgements.all()) await box.check();
-  await page.locator(".policy-acknowledgements").getByRole("button", { name: "Apply" }).click();
-  await page.locator(".workspace-row .chip", { hasText: /^Trusted$/ }).waitFor();
 }
 
 /** A page whose settings read has landed, which is what the app's own DOM writes wait for. */
@@ -207,7 +206,7 @@ async function browseTheProject(width: number): Promise<void> {
   server = await startServer({ git: true });
   makeBrowseRepository();
   const page = await openApp(width);
-  await registerAndTrust(page);
+  await addProject(page, CODE);
 
   // The tree lists the repository's files, never `.env`.
   let files = await projectTab(page, "Files");
@@ -277,8 +276,8 @@ async function oneTurn(page: Page): Promise<void> {
 
 /** The worktree folders under the project's folder in the work home, by name; `.scratch` is the
  * app's own folder beside them. */
-const folders = (): string[] =>
-  existsSync(WORK) ? readdirSync(WORK).filter((name: string) => name !== ".scratch") : [];
+const folders = (dir: string = WORK): string[] =>
+  existsSync(dir) ? readdirSync(dir).filter((name: string) => name !== ".scratch") : [];
 
 /** Capabilities → Subagents → Running work: closes the oldest chat's process, or with `newest`
  * the newest one's; a tab's own close button only hides the tab, and Remove is refused while a
@@ -300,7 +299,7 @@ test("two chats in two worktrees change one file name, the checkout stays clean,
   server = await startServer({ git: true, fixture: FIXTURE });
   makeSharedRepository();
   const page = await openApp(1440);
-  await registerAndTrust(page);
+  await addProject(page, CODE);
 
   // An empty project says so and offers New worktree.
   const tree = await openProjects(page);
@@ -381,7 +380,7 @@ test("a worktree's change is reviewed, committed, integrated into main and pushe
   server = await startServer({ git: true, fixture: FIXTURE });
   makeIntegrateRepository();
   const page = await openApp(1440);
-  await registerAndTrust(page);
+  await addProject(page, CODE);
 
   // A chat in the new worktree: the fake CLI writes shared.txt into the folder it was spawned in.
   await newWorktree(page, "e2e-int");
@@ -455,3 +454,135 @@ test("a worktree's change is reviewed, committed, integrated into main and pushe
   expect(fit.page).toBeLessThanOrEqual(0);
   await page.close();
 }, 240_000);
+
+test("Add project… registers a folder and Trust lands on its Settings tab, focused", async () => {
+  server = await startServer({ git: true });
+  makeSharedRepository();
+  const page = await openApp(1440);
+  const project = await addProject(page, CODE, { checkFocus: true });
+
+  // The Settings tab holds the project's own controls.
+  await project.getByRole("switch", { name: "Share with vault chats", exact: true }).waitFor();
+  await project.getByRole("button", { name: "Open in VS Code", exact: true }).waitFor();
+  await project.getByRole("button", { name: "Remove from list", exact: true }).waitFor();
+
+  // The project is in the tree, trusted; the vault's settings page keeps no list of projects.
+  const tree = await openProjects(page);
+  await tree.getByRole("button", { name: "code", exact: true }).waitFor();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+Comma" : "Control+Comma");
+  await page.waitForSelector('[data-region="settings"]');
+  await page.getByRole("tab", { name: "Vault", exact: true }).click();
+  await page.locator('section[aria-labelledby="workspaces-page-title"]').waitFor();
+  expect(await page.locator(".ws-add").count()).toBe(0);
+  expect(await page.locator(".workspace-row").count()).toBe(0);
+  await page.close();
+}, 120_000);
+
+/** New worktree from the Projects header with `project` chosen in the dialog. */
+async function openNewWorktreeDialog(page: Page, project: string): Promise<Locator> {
+  await openProjects(page);
+  await page
+    .locator(".projects-tree-pane .page-actions")
+    .getByRole("button", { name: "New worktree", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "New worktree", exact: true });
+  await dialog.getByLabel("Project", { exact: true }).selectOption({ label: project });
+  return dialog;
+}
+
+test("Also in makes one named worktree in two trusted projects, each on viki/<name>, and opens one chat", async () => {
+  server = await startServer({ git: true, fixture: FIXTURE });
+  makeSharedRepository();
+  makeOtherRepository();
+  const page = await openApp(1440);
+  await addProject(page, CODE);
+  await addProject(page, OTHER);
+
+  // Also in lists one checkbox per other trusted project, and only while Start from is the
+  // current checkout.
+  const dialog = await openNewWorktreeDialog(page, "code");
+  const alsoIn = dialog.getByRole("group", { name: "Also in", exact: true });
+  await alsoIn.waitFor();
+  expect(await alsoIn.locator("label").allTextContents()).toEqual(["other"]);
+  await dialog.getByRole("radio", { name: "Branch", exact: true }).check();
+  await alsoIn.waitFor({ state: "hidden" });
+  await dialog.getByRole("radio", { name: "Current checkout", exact: true }).check();
+  await alsoIn.waitFor();
+
+  // One name, the other project chosen: the shared branch is named before Create.
+  await dialog.getByLabel("Name", { exact: true }).fill("both");
+  await alsoIn.getByLabel("other", { exact: true }).check();
+  await alsoIn.getByText("One branch: viki/both", { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Create worktree", exact: true }).click();
+
+  // One chat opens in the first project's tree, its header naming both projects.
+  const label = page.locator(".conversation-title + .root-label");
+  await label.waitFor();
+  expect(await label.textContent()).toBe("code · other › both");
+  await oneTurn(page);
+
+  // Both trees exist under their project's folder in the work home, each on `viki/both`; the
+  // chat's file landed in the first, and both main checkouts stay clean.
+  expect(folders(WORK)).toEqual(["both"]);
+  expect(folders(OTHER_WORK)).toEqual(["both"]);
+  expect(readFileSync(join(WORK, "both", "shared.txt"), "utf-8")).toBe("from the session\n");
+  for (const tree of [join(WORK, "both"), join(OTHER_WORK, "both")])
+    expect(gitIn(tree, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("viki/both");
+  expect(git("branch", "--list", "viki/both")).toContain("viki/both");
+  expect(gitIn(OTHER, "branch", "--list", "viki/both")).toContain("viki/both");
+  expect(git("status", "--porcelain")).toBe("");
+  expect(gitIn(OTHER, "status", "--porcelain")).toBe("");
+
+  // The tree lists the worktree under each project.
+  const tree = await openProjects(page);
+  for (const project of ["code", "other"]) {
+    await tree
+      .locator(".projects-group", {
+        has: page.getByRole("button", { name: project, exact: true }),
+      })
+      .getByRole("button", { name: "both", exact: true })
+      .waitFor();
+  }
+  await page.close();
+}, 240_000);
+
+/** The project ids vault chats share: the effective `chat.workspace_ids` setting. */
+async function sharedProjectIds(page: Page): Promise<string[]> {
+  const response = await page.request.get(`${ORIGIN}/api/v2/settings`, {
+    headers: { authorization: `Bearer ${TEST_TOKEN}` },
+  });
+  const { effective } = (await response.json()) as { effective: Record<string, unknown> };
+  const value = effective["chat.workspace_ids"];
+  return typeof value === "string" ? (JSON.parse(value) as string[]) : [];
+}
+
+test("the Share with vault chats switch writes the setting, shows the count and the header chip, and turning it off clears them", async () => {
+  server = await startServer({ git: true });
+  makeSharedRepository();
+  const page = await openApp(1440);
+  const project = await addProject(page, CODE);
+  const chip = project.locator(".worktree-head .chip", { hasText: "Shared with vault chats" });
+  const share = (checked: boolean) =>
+    project.getByRole("switch", { name: "Share with vault chats", exact: true, checked });
+
+  // Off at first: no id stored, no chip, the count line at 0.
+  await share(false).waitFor();
+  await project.getByText("Shared with vault chats: 0 of 3.").waitFor();
+  expect(await chip.count()).toBe(0);
+  expect(await sharedProjectIds(page)).toEqual([]);
+
+  // On: the setting holds this one project, the count line and the header chip say so.
+  await share(false).click();
+  await share(true).waitFor();
+  await project.getByText("Shared with vault chats: 1 of 3.").waitFor();
+  await chip.waitFor();
+  expect(await sharedProjectIds(page)).toHaveLength(1);
+
+  // Off again: all three go.
+  await share(true).click();
+  await share(false).waitFor();
+  await project.getByText("Shared with vault chats: 0 of 3.").waitFor();
+  await chip.waitFor({ state: "hidden" });
+  expect(await sharedProjectIds(page)).toEqual([]);
+  await page.close();
+}, 120_000);

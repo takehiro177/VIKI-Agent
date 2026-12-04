@@ -30,7 +30,7 @@ import { en } from "../i18n";
 import { t, tf } from "../i18n/t";
 import type { PrimaryAction } from "./primaryAction";
 import { primaryAction } from "./primaryAction";
-import { noteWorktree, type RootsSnapshot, refreshRoots } from "./sessionRoots";
+import { noteRoot, noteWorktree, type RootsSnapshot, refreshRoots } from "./sessionRoots";
 import { type ProjectFacts, type Stage, stage, stageRank } from "./stage";
 
 /** What one chat is doing, reduced from `chatState`: a card waits, a reply runs, or neither. */
@@ -61,7 +61,15 @@ export interface PendingCreation {
   phase: "setting_up" | "failed";
   /** The refusal's code once failed, else null. */
   error: string | null;
+  /** Set on every row of one Also in start, all made or refused together; absent on a single create. */
+  group?: string;
 }
+
+/** The app's start of a chat in a new session: it hands `record` the session id and answers the
+ * refusal, or null once the chat opened (or the user left, with the recorded root unused). */
+export type StartSession = (
+  record: (sessionId: string) => Promise<void>,
+) => Promise<RootsApiError | null>;
 
 /** One project's cleanup plan: `byWorktree` holds the last good read, `status` the newest. */
 export interface DecisionRead {
@@ -97,7 +105,18 @@ export interface ProjectsStore {
   /** Shows a pending row at once. Answers the made worktree, or null when the create was refused
    * (the row stays as failed). */
   create(target: CreateTarget, form: NewWorktreeForm): Promise<WorktreeJson | null>;
-  /** Sends a failed row's form again; null for a row that is not failed. */
+  /** Also in: one setting-up row per target at once, then one `startTask` for all of them through
+   * `start` (the form's name and purpose only: the branch is `viki/<name>`, the base the current
+   * checkout, the first message a draft). The rows resolve together: all gone and the worktrees
+   * answered in target order, or null with the row of the project the refusal names failed (the
+   * others dropped, nothing was made there) or, when it names none, every row failed. */
+  createAcross(
+    targets: readonly CreateTarget[],
+    form: NewWorktreeForm,
+    start: StartSession,
+  ): Promise<WorktreeJson[] | null>;
+  /** Sends a failed row's form again, a whole Also in start for one of its rows (null, the app
+   * opens the chat); null for a row that is not failed. */
   retry(pendingId: string): Promise<WorktreeJson | null>;
   dismiss(pendingId: string): void;
 }
@@ -119,7 +138,12 @@ export function createProjectsStore(
   let handle: number | null = null;
   let again = false;
   let counter = 0;
+  let acrossCounter = 0;
   const generations = new Map<string, number>();
+  const across = new Map<
+    string,
+    { targets: readonly CreateTarget[]; form: NewWorktreeForm; start: StartSession }
+  >();
 
   function commit(patch: Partial<ProjectsSnapshot>): void {
     snapshot = { ...snapshot, ...patch };
@@ -215,6 +239,66 @@ export function createProjectsStore(
     }
   }
 
+  function setUpAcross(group: string): void {
+    const spec = across.get(group);
+    if (!spec) return;
+    const rows = spec.targets.map((target): PendingCreation => {
+      counter += 1;
+      return {
+        id: `pending-${counter}`,
+        workspaceId: target.workspaceId,
+        target,
+        form: spec.form,
+        phase: "setting_up",
+        error: null,
+        group,
+      };
+    });
+    commit({ pending: [...snapshot.pending.filter((row) => row.group !== group), ...rows] });
+  }
+
+  async function runAcross(group: string): Promise<WorktreeJson[] | null> {
+    const spec = across.get(group);
+    if (!spec) return null;
+    const { targets, form, start } = spec;
+    const held: { made: WorktreeJson[] | null } = { made: null };
+    let refusal: RootsApiError | null;
+    try {
+      refusal = await start(async (sessionId) => {
+        if (!api.startTask) throw new RootsApiError("unavailable");
+        const answer = await api.startTask({
+          session_id: sessionId,
+          name: form.name,
+          ...(form.purpose ? { purpose: form.purpose } : {}),
+          folders: targets.map((target) => ({
+            workspace_id: target.workspaceId,
+            policy_revision: target.policyRevision,
+            root_physical_id: target.rootPhysicalId,
+          })),
+        });
+        noteRoot(answer.root);
+        for (const worktree of answer.worktrees) noteWorktree(worktree);
+        held.made = answer.worktrees;
+      });
+    } catch {
+      refusal = new RootsApiError("unavailable");
+    }
+    if (!refusal && held.made) {
+      commit({ pending: snapshot.pending.filter((row) => row.group !== group) });
+      across.delete(group);
+      return held.made;
+    }
+    const code = refusal?.code ?? "unavailable";
+    const named = refusal?.workspaceId ?? null;
+    const only = named !== null && targets.some((target) => target.workspaceId === named);
+    commit({
+      pending: snapshot.pending
+        .filter((row) => row.group !== group || !only || row.workspaceId === named)
+        .map((row) => (row.group === group ? { ...row, phase: "failed", error: code } : row)),
+    });
+    return null;
+  }
+
   return {
     getSnapshot: () => snapshot,
     subscribe(listener) {
@@ -258,15 +342,29 @@ export function createProjectsStore(
       commit({ pending: [...snapshot.pending, entry] });
       return run(entry);
     },
+    async createAcross(targets, form, start) {
+      acrossCounter += 1;
+      const group = `across-${acrossCounter}`;
+      across.set(group, { targets, form, start });
+      setUpAcross(group);
+      return runAcross(group);
+    },
     async retry(pendingId) {
       const entry = snapshot.pending.find((row) => row.id === pendingId);
       if (entry?.phase !== "failed") return null;
+      if (entry.group) {
+        setUpAcross(entry.group);
+        await runAcross(entry.group);
+        return null;
+      }
       const next: PendingCreation = { ...entry, phase: "setting_up", error: null };
       patchPending(pendingId, { phase: "setting_up", error: null });
       return run(next);
     },
     dismiss(pendingId) {
+      const group = snapshot.pending.find((row) => row.id === pendingId)?.group;
       commit({ pending: snapshot.pending.filter((row) => row.id !== pendingId) });
+      if (group && !snapshot.pending.some((row) => row.group === group)) across.delete(group);
     },
   };
 }
@@ -520,6 +618,8 @@ const CREATE_ALIASES: Readonly<Record<string, string>> = {
 
 /** The catalog's words for a refused create; a code it does not know reads the generic line. */
 export function createRefusalText(code: string | null): string {
+  // Also in's start is stopped by the chat limit before any tree is made: the limit's own words.
+  if (code === "too_many_sessions") return t("worktrees.refusal.too_many_sessions");
   const name = code?.startsWith("git_")
     ? "git"
     : code !== null && Object.hasOwn(CREATE_ALIASES, code)

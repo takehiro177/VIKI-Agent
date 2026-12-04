@@ -89,19 +89,16 @@ test("roots parses additional folder IDs in selected order and excludes paths", 
   expect(await createRootsApi("t", fetchImpl).roots()).toEqual({ roots: [row], truncated: false });
 });
 
-test("record posts only root IDs, including all seven extras", async () => {
+test("record refuses a root with extra folders before any request", async () => {
   const row = {
     session_id: S,
     workspace_id: W,
     worktree_id: null,
     additional_workspace_ids: Object.freeze([...additional]),
   };
-  const fetchImpl = reply({ root: { ...row, path: "C:\\extra" } }, 201);
-  expect(
-    await createRootsApi("t", fetchImpl).record({ ...row, path: "C:\\extra" } as typeof row),
-  ).toEqual(row);
-  expect(JSON.parse(call(fetchImpl)[1].body as string)).toEqual(row);
-  expect(row.additional_workspace_ids).toEqual(additional);
+  const fetchImpl = reply({ root: row }, 201);
+  expect(await code(createRootsApi("t", fetchImpl).record(row))).toBe("invalid_workspace");
+  expect(fetchImpl).not.toHaveBeenCalled();
 });
 
 test("empty additional lists keep the original root shape, including worktrees", async () => {

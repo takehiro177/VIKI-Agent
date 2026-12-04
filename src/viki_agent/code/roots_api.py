@@ -3,8 +3,9 @@
 The POST that records a session's root only records: the spawn check decides. The Git-settings
 GET answers only the stored baseline's fingerprint; its POST replaces exactly the baseline the
 user reviewed with the current settings' fingerprint, and never creates one. A root POST that
-names `folders` instead is a task across folders: it makes a worktree in each and records them
-as one session's root (`task_roots.start_task`). Every answer carries `Cache-Control:
+names `folders` instead is a task across folders (New worktree › Also in): it makes a named tree
+in each project's work-home folder and records them as one session's root
+(`task_roots.start_task`). Every answer carries `Cache-Control:
 no-store`, and a refusal holds a fixed message, never a path, a branch name or an exception's
 text, and no id but the one a refused task folder names: its `workspace_id`, which the request
 itself sent.
@@ -290,7 +291,13 @@ def _name_or_null(value: object) -> bool:
 
 
 _ROOT_BODY = {"session_id": _uuid, "workspace_id": _uuid, "worktree_id": _uuid_or_null}
-_TASK_BODY = {"session_id": _uuid, "branch": _branch, "folders": _task_folders}
+_TASK_BODY = {
+    "session_id": _uuid,
+    "name": _name,
+    "folders": _task_folders,
+    "purpose": _name_or_null,
+}
+_TASK_OPTIONAL = frozenset({"purpose"})
 _CREATE_BODY = {"policy_revision": _revision, "root_physical_id": _physical_id, "branch": _branch}
 # A create body, either shape: the window's named tree in the work home (`name`, with `branch`,
 # `base` and `purpose` left out or null, each checked by `named_branch`), or `_CREATE_BODY`.
@@ -343,9 +350,9 @@ async def _body(
     optional: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """The request's one JSON object, at most `limit` bytes, with the keys of `shape`, those in
-    `optional` only when sent. Only root requests may also carry a valid additional-workspace
-    list, and a root request naming `folders` is a task across folders, with `_TASK_BODY`'s keys
-    instead."""
+    `optional` only when sent. A root request naming `folders` is a task across folders, with
+    `_TASK_BODY`'s keys instead (`purpose` only when sent); any other root request is
+    `_ROOT_BODY`'s three keys, so one naming `additional_workspace_ids` is `invalid_body`."""
     if request.headers.get("content-type", "").split(";", 1)[
         0
     ].strip().lower() != "application/json" or any(
@@ -368,25 +375,13 @@ async def _body(
     except ValueError, RecursionError:
         raise CodeError("invalid_body") from None
     if shape is _ROOT_BODY and isinstance(value, dict) and "folders" in value:
-        shape = _TASK_BODY
+        shape, optional = _TASK_BODY, _TASK_OPTIONAL
     if not isinstance(value, dict):
         raise CodeError("invalid_body")
-    sent = set(value) - {"additional_workspace_ids"} if shape is _ROOT_BODY else set(value)
-    if not shape.keys() - optional <= sent <= shape.keys() or not all(
+    if not shape.keys() - optional <= value.keys() <= shape.keys() or not all(
         valid(value[key]) for key, valid in shape.items() if key in value
     ):
         raise CodeError("invalid_body")
-    if shape is _ROOT_BODY and "additional_workspace_ids" in value:
-        additional = value["additional_workspace_ids"]
-        if (
-            not isinstance(additional, list)
-            or len(additional) > 7
-            or not all(_uuid(workspace_id) for workspace_id in additional)
-            or len(set(additional)) != len(additional)
-            or value["workspace_id"] in additional
-            or (additional and value["worktree_id"] is not None)
-        ):
-            raise CodeError("invalid_body")
     return value
 
 
@@ -425,10 +420,12 @@ def root_routes(
     a folder's project folder and scratch root in the work home, making them (None on any
     refusal). When given, the window's create takes a `name` and makes the named tree there as a
     `ui` row with no owner (`WorktreeService.create_named`; a branch-only body is
-    `invalid_body`), a worktree on the wire that `WorktreeService.views` lists carries its `name`,
-    `purpose` and `pinned`, and `POST /api/v2/worktrees/{worktree_id}/done` finishes a tree
-    (`WorktreeService.done`). Without it a create takes the branch-only body, and a named one is
-    `work_home_unusable`, as is a refusal of `place`. `require_space`, asked off the loop on the
+    `invalid_body`), a task across folders makes its named trees there the same way and sets
+    each one up as a window create (`ready`), a worktree on the wire that `WorktreeService.views`
+    lists carries its `name`, `purpose` and `pinned`, and
+    `POST /api/v2/worktrees/{worktree_id}/done` finishes a tree (`WorktreeService.done`). Without
+    it a create takes the branch-only body, and a named one or a task is `work_home_unusable`, as
+    is a refusal of `place`. `require_space`, asked off the loop on the
     placed folder after the request's checks and before any tree is made, refuses a window create
     with its `ProjectError` code (`low_disk`, a 507, or `work_home_unusable`)."""
     capacity = anyio.CapacityLimiter(MAX_ROOT_REQUESTS)
@@ -443,19 +440,29 @@ def root_routes(
         body = await _body(request, _ROOT_BODY)
         if "folders" in body:
             return await start_task_root(body)
-        args = (body["session_id"], body["workspace_id"], body["worktree_id"])
-        additional = body.get("additional_workspace_ids", [])
-        if additional:
-            root, created = await roots.prepare(*args, tuple(additional))
-        else:
-            root, created = await roots.prepare(*args)
+        root, created = await roots.prepare(
+            body["session_id"], body["workspace_id"], body["worktree_id"]
+        )
         return json_response({"root": _projected(root)}, 201 if created else 200)
 
     async def start_task_root(body: dict[str, Any]) -> Response:
+        """New worktree › Also in: the named trees in the work home, all or none."""
+        if place is None:
+            raise WorktreeError("work_home_unusable")
         folders = [TaskFolder(**folder) for folder in body["folders"]]
         root, made = await start_task(
-            roots, worktrees, body["session_id"], body["branch"], folders, can_start=can_start
+            roots,
+            worktrees,
+            body["session_id"],
+            body["name"],
+            folders,
+            purpose=body.get("purpose") or "",
+            can_start=can_start,
+            place=place,
+            require_space=require_space,
         )
+        for worktree in made:
+            await made_ready(worktree, start=True)
         return json_response({"root": _projected(root), "worktrees": await wired(*made)}, 201)
 
     def with_origins(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

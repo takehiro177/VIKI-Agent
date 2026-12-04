@@ -136,7 +136,7 @@ async def test_a_swept_dirty_tree_comes_back_at_its_path_on_its_branch(tmp_path:
     assert BRANCH in _branches(rig)  # an archive keeps its branch
     _git(rig.repo, "branch", "-q", "-D", BRANCH)  # gone by hand: the restore makes it again
     assert await _start_refusal(rig) == MSG_WORKTREE_UNAVAILABLE
-    assert "restore it from the Code view's Worktrees tab" in MSG_WORKTREE_UNAVAILABLE
+    assert "restore it from its project's Worktrees tab in Projects" in MSG_WORKTREE_UNAVAILABLE
     hooks, marker = tmp_path / "hooks", tmp_path / "hook-ran"
     hooks.mkdir()
     for name in ("reference-transaction", "post-checkout", "post-index-change"):

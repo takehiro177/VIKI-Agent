@@ -7,6 +7,7 @@ afterEach(cleanup);
 
 const APP = "00000000-0000-4000-8000-0000000000a1";
 const SITE = "00000000-0000-4000-8000-0000000000a2";
+const DOCS = "00000000-0000-4000-8000-0000000000a3";
 
 function open(over: Partial<NewWorktreeDialogProps> = {}) {
   const props = {
@@ -15,6 +16,7 @@ function open(over: Partial<NewWorktreeDialogProps> = {}) {
       { workspaceId: SITE, name: "site" },
     ],
     onCreate: vi.fn(),
+    onCreateAcross: undefined as NewWorktreeDialogProps["onCreateAcross"],
     onClose: vi.fn(),
     ...over,
   };
@@ -168,5 +170,168 @@ describe("NewWorktreeDialog", () => {
     expect(text).toContain(en["projects.new.start_from"].toLowerCase());
     for (const retired of ["workspace", "code folder", "workbench", "task across folders"])
       expect(text).not.toContain(retired);
+  });
+
+  describe("Also in", () => {
+    const three = [
+      { workspaceId: APP, name: "app" },
+      { workspaceId: SITE, name: "site" },
+      { workspaceId: DOCS, name: "docs" },
+    ];
+    const withAcross = (over: Partial<NewWorktreeDialogProps> = {}) =>
+      open({ projects: three, onCreateAcross: vi.fn(), ...over });
+    const ticks = () =>
+      screen.queryAllByRole("checkbox").map((b) => (b as HTMLInputElement).checked);
+
+    test("lists the other projects as checkboxes, the chosen one left out, all off", () => {
+      withAcross();
+      expect(screen.getByText("Also in")).toBeTruthy();
+      expect(
+        screen
+          .getAllByRole("checkbox")
+          .map((b) => [b.parentElement?.textContent, (b as HTMLInputElement).checked]),
+      ).toEqual([
+        ["site", false],
+        ["docs", false],
+      ]);
+      type("Project", SITE);
+      expect(screen.getAllByRole("checkbox").map((b) => b.parentElement?.textContent)).toEqual([
+        "app",
+        "docs",
+      ]);
+    });
+
+    test("without onCreateAcross there is no Also in", () => {
+      open({ projects: three });
+      expect(screen.queryByText("Also in")).toBeNull();
+      expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    });
+
+    test("with no other project the row says so and has no checkbox", () => {
+      withAcross({ projects: [{ workspaceId: APP, name: "app" }] });
+      expect(screen.getByText(en["projects.also_in.none"])).toBeTruthy();
+      expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    });
+
+    test("with other projects the none line is absent", () => {
+      withAcross();
+      expect(screen.queryByText(en["projects.also_in.none"])).toBeNull();
+    });
+
+    test("ticking one shows One branch: viki/<name>, following the name, and unticking hides it", () => {
+      withAcross();
+      expect(screen.queryByText(/One branch/)).toBeNull();
+      type("Name", "issue-1234");
+      click(screen.getByLabelText("site"));
+      expect(screen.getByText("One branch: viki/issue-1234")).toBeTruthy();
+      type("Name", "  issue-9 ");
+      expect(screen.getByText("One branch: viki/issue-9")).toBeTruthy();
+      click(screen.getByLabelText("site"));
+      expect(screen.queryByText(/One branch/)).toBeNull();
+    });
+
+    test("Create with ticks hands the chosen project first, then the ticked, to onCreateAcross only", () => {
+      const props = withAcross();
+      type("Name", "fix-login");
+      type("Purpose", "Safari login loop");
+      type("First message (not sent)", "Fix it.");
+      click(screen.getByLabelText("docs"));
+      click(screen.getByLabelText("site"));
+      click(createButton());
+      expect(props.onCreateAcross).toHaveBeenCalledTimes(1);
+      expect(props.onCreateAcross).toHaveBeenCalledWith([APP, SITE, DOCS], {
+        name: "fix-login",
+        purpose: "Safari login loop",
+        firstMessage: "Fix it.",
+      });
+      expect(props.onCreate).not.toHaveBeenCalled();
+      expect(props.onClose).toHaveBeenCalledTimes(1);
+    });
+
+    test("with nothing ticked Create is the plain create", () => {
+      const props = withAcross();
+      type("Name", "fix");
+      click(screen.getByLabelText("site"));
+      click(screen.getByLabelText("site"));
+      click(createButton());
+      expect(props.onCreate).toHaveBeenCalledWith(APP, { name: "fix" });
+      expect(props.onCreateAcross).not.toHaveBeenCalled();
+    });
+
+    test("Enter in the name field with a tick creates across", () => {
+      const props = withAcross();
+      type("Name", "fix");
+      click(screen.getByLabelText("site"));
+      fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Enter" });
+      expect(props.onCreateAcross).toHaveBeenCalledWith([APP, SITE], { name: "fix" });
+    });
+
+    test("changing the project drops a tick on the project that becomes the chosen one", () => {
+      const props = withAcross();
+      type("Name", "fix");
+      click(screen.getByLabelText("site"));
+      type("Project", SITE);
+      expect(ticks()).toEqual([false, false]);
+      type("Project", APP);
+      expect(ticks()).toEqual([false, false]);
+      type("Project", SITE);
+      expect(screen.queryByText(/One branch/)).toBeNull();
+      click(createButton());
+      expect(props.onCreate).toHaveBeenCalledWith(SITE, { name: "fix" });
+    });
+
+    test("Start from a branch hides Also in and ignores ticks, since every tree starts from the current checkout", () => {
+      const props = withAcross();
+      type("Name", "fix");
+      click(screen.getByLabelText("site"));
+      click(screen.getByRole("radio", { name: "Branch" }));
+      expect(screen.queryByText("Also in")).toBeNull();
+      expect(screen.queryByText(/One branch/)).toBeNull();
+      typeBranch("dev");
+      click(createButton());
+      expect(props.onCreate).toHaveBeenCalledWith(APP, { name: "fix", base: "dev" });
+      expect(props.onCreateAcross).not.toHaveBeenCalled();
+    });
+
+    test("with 7 others ticked the rest are off with the reason; unticking one frees them", () => {
+      const nine = Array.from({ length: 9 }, (_, index) => ({
+        workspaceId: `00000000-0000-4000-8000-00000000b${index}`,
+        name: `p${index}`,
+      }));
+      const props = open({ projects: nine, onCreateAcross: vi.fn() });
+      const boxes = () => screen.getAllByRole("checkbox") as HTMLInputElement[];
+      expect(screen.queryByText("Up to 8 projects at once.")).toBeNull();
+      for (const box of boxes().slice(0, 7)) click(box);
+      expect(boxes().map((box) => box.disabled)).toEqual([
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+      ]);
+      expect(screen.getByText("Up to 8 projects at once.")).toBeTruthy();
+      click(boxes()[0] as HTMLInputElement);
+      expect(boxes().some((box) => box.disabled)).toBe(false);
+      expect(screen.queryByText("Up to 8 projects at once.")).toBeNull();
+      type("Name", "fix");
+      click(boxes()[7] as HTMLInputElement);
+      click(createButton());
+      expect(props.onCreateAcross).toHaveBeenCalledTimes(1);
+      const ids = vi.mocked(props.onCreateAcross as NonNullable<typeof props.onCreateAcross>).mock
+        .calls[0]?.[0];
+      expect(ids).toHaveLength(8);
+    });
+
+    test("a start naming a project keeps its tick list clean and the dialog has no retired word", () => {
+      withAcross({ start: { workspaceId: SITE } });
+      expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+      const text = (document.querySelector("[role=dialog]")?.textContent ?? "").toLowerCase();
+      expect(text).toContain("also in");
+      for (const retired of ["workspace", "code folder", "ticked folders", "folder group"])
+        expect(text).not.toContain(retired);
+    });
   });
 });

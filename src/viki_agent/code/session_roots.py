@@ -41,7 +41,8 @@ MSG_ROOT_MISSING = (
 )
 MSG_WORKTREE_UNAVAILABLE = (
     "This session's worktree was removed or isn't available right now, so it can't start. "
-    "If cleanup archived it, restore it from the Code view's Worktrees tab, then send again."
+    "If cleanup archived it, restore it from its project's Worktrees tab in Projects, "
+    "then send again."
 )
 
 
@@ -124,8 +125,9 @@ class SessionRoots:
         additional_worktree_ids: tuple[str, ...] = (),
     ) -> tuple[SessionRoot, bool]:
         """Record a new session's root; the bool says this call created the row. Additional
-        folders go only beside a folder's own checkout, unless `additional_worktree_ids` names
-        one worktree of each, beside a worktree root: a task across folders."""
+        folders go only with `additional_worktree_ids`, one worktree of each, beside a worktree
+        root: a task across folders. A plain extra folder is `invalid_body`; a row an earlier
+        version stored with some still resumes (`_check_row`)."""
         if self._actor(session_id) is not None:
             raise RootError("session_exists")
         return await asyncio.to_thread(
@@ -152,7 +154,7 @@ class SessionRoots:
             not isinstance(additional_workspace_ids, tuple)
             or not isinstance(additional_worktree_ids, tuple)
             or len(additional_workspace_ids) > 7
-            or (additional_workspace_ids and (worktree_id is not None) != task)
+            or (additional_workspace_ids and (worktree_id is None or not task))
             or (task and len(additional_worktree_ids) != len(additional_workspace_ids))
         ):
             raise RootError("invalid_body")
@@ -187,14 +189,14 @@ class SessionRoots:
             "created_at": now_iso(),
         }
         if additional_workspace_ids:
-            # An entry pins its folder's identity as a plain one does; its worktree's path is
-            # read from the worktree's own row at each check.
+            # An entry pins its folder's identity; its worktree's path is read from the
+            # worktree's own row at each check.
             row["additional_roots"] = [
                 {
                     "workspace_id": extra.workspace_id,
                     "display_root": extra.root.display,
                     "physical_id": extra.root.physical_id,
-                    **({"worktree_id": additional_worktree_ids[index]} if task else {}),
+                    "worktree_id": additional_worktree_ids[index],
                 }
                 for index, extra in enumerate(selected[1:])
             ]
@@ -345,15 +347,12 @@ class SessionRoots:
     async def folders(self, session_id: str) -> tuple[Path, ...]:
         """The folders this spawn adds (`--add-dir`): each ticked trusted code folder and, right
         after it, its project's folder in the work home when that exists and is admitted. () for
-        a session with a root or a launch in a code folder; a ticked id that is not a trusted
-        code folder still at its root is skipped, with its work-home folder."""
+        a session with a root; a ticked id that is not a trusted code folder still at its root
+        is skipped, with its work-home folder."""
         return await asyncio.to_thread(self._folders, session_id)
 
     def _folders(self, session_id: str) -> tuple[Path, ...]:
-        if (
-            self._store.get_session_root(session_id) is not None
-            or self._workspaces.resolve_active().workspace.kind == "code"
-        ):
+        if self._store.get_session_root(session_id) is not None:
             return ()
         folders = []
         for workspace_id in self._ticked():
@@ -371,7 +370,6 @@ class SessionRoots:
     def _check(self, session_id: str) -> SessionRootRow | None:
         row = self._store.get_session_root(session_id)
         if row is None:
-            self._record_active(session_id)
             return None
         self._check_row(row)
         return row
@@ -409,19 +407,3 @@ class SessionRoots:
         if worktree is None or worktree["state"] != "ready" or not Path(worktree["path"]).is_dir():
             raise StartError("bad_request", MSG_WORKTREE_UNAVAILABLE)
         return worktree
-
-    def _record_active(self, session_id: str) -> None:
-        """A session first spawned in the active code folder stays with that folder after
-        another workspace is activated; a session in a vault keeps no row."""
-        active = self._workspaces.resolve_active()
-        if active.workspace.kind != "code" or not active.workspace.persistent:
-            return
-        self._store.put_session_root(
-            {
-                "session_id": session_id,
-                "workspace_id": active.workspace.workspace_id,
-                "worktree_id": None,
-                "display_root": str(active.cwd),
-                "created_at": now_iso(),
-            }
-        )

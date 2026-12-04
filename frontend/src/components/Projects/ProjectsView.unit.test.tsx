@@ -71,7 +71,10 @@ interface Setup {
   decisions?: DecisionJson[] | "fail";
   rootsRead?: () => Promise<{ roots: SessionRootJson[]; truncated: boolean }>;
   create?: RootsApi["create"];
+  startTask?: RootsApi["startTask"];
   selection?: ProjectsSelection | null;
+  /** Also in's start; without it the view offers no Also in. */
+  startSession?: ProjectsViewProps["startSession"];
 }
 
 function setup(opts: Setup = {}) {
@@ -84,6 +87,9 @@ function setup(opts: Setup = {}) {
       return opts.decisions ?? [];
     }),
     create: vi.fn(opts.create ?? (async () => worktrees[0] as WorktreeJson)),
+    startTask: vi.fn(
+      opts.startTask ?? (async () => Promise.reject(new RootsApiError("unavailable"))),
+    ),
   };
   const store = createProjectsStore(api as unknown as RootsApi, {
     timers: { set: () => 1, clear: () => {} },
@@ -129,6 +135,7 @@ function setup(opts: Setup = {}) {
       onAction: spies.onAction,
       onAddProject: spies.onAddProject,
       onCreated: spies.onCreated,
+      ...(opts.startSession ? { startSession: opts.startSession } : {}),
       ...extra,
     };
     return <ProjectsView {...props} />;
@@ -543,6 +550,72 @@ describe("New worktree", () => {
     s.view.unmount();
     await act(async () => finish(made));
     expect(s.onCreated).not.toHaveBeenCalled();
+  });
+
+  describe("Also in", () => {
+    const two = [
+      folder({ workspace_id: APP, name: "app" }),
+      folder({
+        workspace_id: SITE,
+        name: "site",
+        root: "C:/code/site",
+        root_physical_id: "phys-2",
+      }),
+    ];
+
+    async function fill(): Promise<HTMLElement> {
+      await screen.findAllByText("No worktrees yet.");
+      fireEvent.click(screen.getAllByRole("button", { name: "New worktree" })[0] as HTMLElement);
+      const dialog = screen.getByRole("dialog", { name: "New worktree" });
+      fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "add-search" } });
+      fireEvent.change(within(dialog).getByLabelText("First message (not sent)"), {
+        target: { value: "Search everywhere." },
+      });
+      return dialog;
+    }
+
+    test("without a start the dialog offers no Also in", async () => {
+      setup({ folders: two });
+      const dialog = await fill();
+      expect(within(dialog).queryByRole("checkbox")).toBeNull();
+    });
+
+    test("ticked projects start one task through the app's start, with the first message", async () => {
+      const startSession = vi.fn(
+        async (record: (id: string) => Promise<void>, _draft: string | undefined) => {
+          await record("s-new");
+          return null;
+        },
+      );
+      const app = tree({ branch: "viki/add-search", name: "add-search" });
+      const site = tree({ branch: "viki/add-search", name: "add-search", workspace_id: SITE });
+      const s = setup({
+        folders: two,
+        startSession,
+        startTask: async () => ({
+          root: root("s-new", APP, app.worktree_id),
+          worktrees: [app, site],
+        }),
+      });
+      const dialog = await fill();
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: "site" }));
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole("button", { name: "Create worktree" }));
+      });
+      expect(startSession).toHaveBeenCalledTimes(1);
+      expect(startSession.mock.calls[0]?.[1]).toBe("Search everywhere.");
+      expect(s.api.startTask).toHaveBeenCalledWith({
+        session_id: "s-new",
+        name: "add-search",
+        folders: [
+          { workspace_id: APP, policy_revision: 3, root_physical_id: "phys-1" },
+          { workspace_id: SITE, policy_revision: 3, root_physical_id: "phys-2" },
+        ],
+      });
+      expect(s.api.create).not.toHaveBeenCalled();
+      expect(s.onCreated).not.toHaveBeenCalled();
+      expect(s.store.getSnapshot().pending).toEqual([]);
+    });
   });
 
   test("the header button is off when no project can take a worktree", async () => {

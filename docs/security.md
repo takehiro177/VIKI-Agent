@@ -283,8 +283,9 @@ or a restored backup — is its trust step, the way trusting a code folder is.
 
 ### Folders chats can also work in
 
-A tick in Settings gives every new ordinary chat that folder too. Only a trusted code folder can
-be ticked, and up to 3 at a time.
+A project's **Share with vault chats** switch, on the **Settings** tab of its page, gives every new
+ordinary chat that starts in your vault that folder too. Only a trusted project can be shared, and
+up to 3 at a time.
 
 - **Access:** Claude Code reads the folder without asking. It edits it following the chat's own
   permission mode.
@@ -299,10 +300,11 @@ be ticked, and up to 3 at a time.
   there, and VIKI Agent never puts them in a project folder. Otherwise the chat gets the code folder
   alone. A folder
   made after a chat started reaches it at its next start.
-- **Chats left out:** profile chats, routines, Bots, the suggestion run and Workbench chats gain
-  no folder this way. A Bot's own code folder works differently
+- **Chats left out:** profile chats, routines, Bots and the suggestion run gain no folder this way.
+- **No extra folders in the request:** the server's root request for a chat takes no additional
+  folders; only a stored earlier record of one still resumes. A Bot's own code folder works differently
   ([Bot code copies](#bot-code-copies)).
-- **Timing:** a tick or untick applies to chats started afterwards. A chat already open keeps the
+- **Timing:** turning sharing on or off applies to chats started afterwards. A chat already open keeps the
   folders it started with until its process stops.
 
 The folder picker returns the chosen paths only. Registering one as a vault or a code folder runs
@@ -311,8 +313,9 @@ the same checks as a typed path.
 ### Terminals
 
 A terminal tab runs your shell, or one coding agent from VIKI Agent's fixed list, in a trusted
-code folder or one of its ready worktrees, the same trust and worktree checks as the Code
-workbench; a vault is refused. It is not a sandbox.
+code folder or one of its ready worktrees, with the trust and worktree checks that Projects uses;
+a vault is refused. It is not a sandbox. The separate system-terminal launcher, which opened an
+outside terminal window, is removed: no route, module or process start for it exists.
 
 - **Permissions:** the shell, and the program you choose to start in it, run with your own
   account's rights, the same as opening that folder in a terminal yourself. A coding agent you
@@ -348,6 +351,19 @@ workbench; a vault is refused. It is not a sandbox.
 
 See [Using VIKI Agent](using-the-app.md#terminals) for what a tab's state mark means and how to start
 one.
+
+### Open in VS Code for a worktree
+
+The window's **Open in VS Code** on a worktree page sends the `open.code` event with the project's id
+and the worktree's id and an empty path. The server opens a folder only when all of these hold:
+
+- the project passes the same trusted-folder check as a terminal start;
+- the worktree belongs to that project and is ready;
+- the worktree is not a Bot's copy, in any state, so the Bot copy area stays closed;
+- the folder resolves to a directory with no link or junction in its path.
+
+Otherwise nothing opens and no reply is sent. A request with a worktree id and a non-empty path opens nothing.
+The status bar's Git chip reads your vault only, never a project folder.
 
 ### GitHub issues and pull requests
 
@@ -412,8 +428,7 @@ A Bot you gave a code folder works in a copy of it: a Git worktree of that repos
   private hooks folder, Commit and Integrate included, and so does the fast-forward Integrate
   makes of the copy's branch in the main folder. A restored copy is listed as no Bot's copy, and
   its own Git commands still run with hooks off.
-- **Programs your Git settings name:** VIKI Agent's own Git commands in a Bot copy, the status
-  bar's Git chip there included, also run without the filter drivers your Git config defines,
+- **Programs your Git settings name:** VIKI Agent's own Git commands in a Bot copy also run without the filter drivers your Git config defines,
   start no signing program named by a relative path, and fetch no missing object. A Commit that
   such a program must sign is refused. Git LFS's own commands (`git-lfs clean -- %f`,
   `git-lfs smudge -- %f`, `git-lfs filter-process` and their `--skip` forms) still run, started
@@ -425,11 +440,9 @@ local Git settings: its `config` and per-worktree config, the files they include
 (`.git/hooks` and any `core.hooksPath`), `info/attributes` and `core.attributesFile`. Your global
 and system Git config are not part of it. Before VIKI Agent runs its own Git on that folder or one
 of its worktrees, it reads the settings again and compares: Commit, Integrate, Push, checkout,
-creating, removing, archiving and restoring worktrees, the Code view's changes and status, the
-status bar's Git chip, Decision's looks at code and saved checks. A difference stops the action with
-"This folder's Git settings or hooks changed after a Bot copy was made". The chip then runs no Git
-in that folder and shows status unknown with no branch, commit or change count, while that folder
-is the active workspace. The check does not apply to a folder that never had a Bot copy, or to a vault. **Confirm the current settings** in the **Worktrees**
+creating, removing, archiving and restoring worktrees, the Code view's changes and status,
+Decision's looks at code and saved checks. A difference stops the action with
+"This folder's Git settings or hooks changed after a Bot copy was made". The check does not apply to a folder that never had a Bot copy, or to a vault. **Confirm the current settings** in the **Worktrees**
 tab, which shows it as soon as it opens, saves what is there now as the new baseline, if the
 baseline is still the one you reviewed. Background work, such as the cleanup sweep and a copy's
 release, skips the folder until you confirm; Decision's looks and saved-check snapshots then read it
@@ -486,8 +499,7 @@ Limits:
 - A repository config with `submodule.recurse=true` can send VIKI Agent's own Git commands other
   than status and diff into nested repositories in a copy. Their config and filters are outside the
   baseline. Every `status` and `diff` VIKI Agent runs in a copy carries `--ignore-submodules`, so
-  those start no Git inside a nested repository. The status bar's Git chip does not carry it for a
-  copy that is registered as a code folder of its own and is the active workspace. Cleanup keeps a
+  those start no Git inside a nested repository. Cleanup keeps a
   copy whose index holds a nested repository's entry, one staged for deletion included, and its
   archive step refuses such an index rather than run `git add -A` on it.
 - Where a filter driver other than Git LFS's has a `smudge` or `process` command, cleanup keeps a

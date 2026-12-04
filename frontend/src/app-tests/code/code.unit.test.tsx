@@ -55,9 +55,6 @@ vi.mock("../../components/Projects/ProjectsView", () => ({
         />
         <input aria-label="stub find" />
       </section>
-      <button type="button" onClick={props.onAddProject}>
-        settings
-      </button>
       <button type="button">elsewhere</button>
     </section>
   ),
@@ -219,6 +216,15 @@ async function openFile(): Promise<void> {
   await click(screen.getByRole("button", { name: "a.ts" }));
   await settled();
 }
+
+/** Settings, from the app menu. */
+async function openSettings(): Promise<void> {
+  await click(screen.getByRole("button", { name: "App menu" }));
+  await click(screen.getByRole("menuitem", { name: /^Settings/ }));
+}
+
+const selectedSettingsTab = () =>
+  document.querySelector('[id^="settings-tab-"][aria-selected="true"]')?.id;
 
 async function quoteLine(): Promise<void> {
   fireEvent.click(within(codeContent()).getByText("1"));
@@ -417,11 +423,9 @@ test("Settings Back returns to the calling Projects view with its unsaved buffer
     mount();
     await settled();
     await openProjects();
-    await click(screen.getByRole("button", { name: "settings" }));
+    await openSettings();
     expect(screen.queryByText("Projects stub")).toBeNull();
-    expect(document.getElementById("settings-tab-workspaces")?.getAttribute("aria-selected")).toBe(
-      "true",
-    );
+    expect(selectedSettingsTab()).toBe("settings-tab-general");
     await click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByText("Projects stub")).toBeTruthy();
     expect(getBuffer(CODE_ID, "src/a.ts")?.text).toBe("b");
@@ -435,25 +439,26 @@ test("Settings history excludes dirty refusals and a repeated current subpage", 
   mount();
   await settled();
   await openProjects();
-  await click(screen.getByRole("button", { name: "settings" }));
-  const general = document.getElementById("settings-tab-general") as HTMLElement;
-  await click(general);
+  await openSettings();
+  expect(selectedSettingsTab()).toBe("settings-tab-general");
+  const vault = document.getElementById("settings-tab-workspaces") as HTMLElement;
+  await click(vault);
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   act(() => setUnsavedWork("routine", true));
   try {
-    await click(general);
+    await click(vault);
     expect(confirm).not.toHaveBeenCalled();
     await click(document.getElementById("settings-tab-privacy") as HTMLElement);
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(general.getAttribute("aria-selected")).toBe("true");
+    expect(vault.getAttribute("aria-selected")).toBe("true");
     await click(screen.getByRole("button", { name: "Back" }));
     expect(confirm).toHaveBeenCalledTimes(2);
-    expect(general.getAttribute("aria-selected")).toBe("true");
+    expect(vault.getAttribute("aria-selected")).toBe("true");
   } finally {
     act(() => setUnsavedWork("routine", false));
   }
   await click(screen.getByRole("button", { name: "Back" }));
-  expect(document.getElementById("settings-tab-workspaces")?.getAttribute("aria-selected")).toBe(
+  expect(document.getElementById("settings-tab-general")?.getAttribute("aria-selected")).toBe(
     "true",
   );
   await click(screen.getByRole("button", { name: "Back" }));
@@ -495,8 +500,8 @@ test("entering and leaving capability Recovery clears accepted page history", as
   const { viki, shell } = mount();
   await settled();
   await openProjects();
-  await click(screen.getByRole("button", { name: "settings" }));
-  await click(document.getElementById("settings-tab-general") as HTMLElement);
+  await openSettings();
+  await click(document.getElementById("settings-tab-workspaces") as HTMLElement);
   async function mode(value: "normal" | "recovery") {
     shell.data.capabilities.app.mode = value;
     await act(async () => {
@@ -509,7 +514,7 @@ test("entering and leaving capability Recovery clears accepted page history", as
   expect(screen.getByRole("heading", { name: "VIKI is running in recovery mode." })).toBeTruthy();
   await mode("normal");
   await click(screen.getByRole("button", { name: "Back" }));
-  expect(document.getElementById("settings-tab-general")?.getAttribute("aria-selected")).toBe(
+  expect(document.getElementById("settings-tab-workspaces")?.getAttribute("aria-selected")).toBe(
     "true",
   );
   expect(screen.queryByText("Projects stub")).toBeNull();

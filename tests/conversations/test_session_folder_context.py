@@ -97,7 +97,23 @@ async def _bound(
         folder.mkdir()
         selected.append(trusted(spaces, folder))
     roots = SessionRoots(manager.app_state.store, spaces, exists=lambda _: False, actor=manager.get)
-    await roots.prepare(SID, selected[0], None, tuple(selected[1:]))
+    manager.app_state.store.put_session_root(
+        {
+            "session_id": SID,
+            "workspace_id": selected[0],
+            "worktree_id": None,
+            "display_root": spaces.get(selected[0], kind="code").root.display,
+            "created_at": now_iso(),
+            "additional_roots": [
+                {
+                    "workspace_id": wid,
+                    "display_root": spaces.get(wid, kind="code").root.display,
+                    "physical_id": spaces.get(wid, kind="code").root.physical_id,
+                }
+                for wid in selected[1:]
+            ],
+        }
+    )
     manager.bind_roots(roots.resolve, context=roots.context)
     if excerpts:
         manager.bind_excerpts(vault(tmp_path), ACTIVE)

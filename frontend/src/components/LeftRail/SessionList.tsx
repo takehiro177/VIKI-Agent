@@ -47,7 +47,7 @@ export interface SessionOrganization {
   onExport?: (sessionId: string) => void;
   onOpenTerminal?: (sessionId: string) => void;
   canOpenTerminal?: (sessionId: string) => boolean;
-  onNewChatInWorkspace?: (sessionId: string) => void;
+  newChatHere?: (sessionId: string) => { label: string; onSelect: () => void } | null;
 }
 
 export interface SessionListProps {
@@ -229,6 +229,7 @@ export function SessionList({
     if (activity) classes.push("sess-has-activity");
     const unread = organization?.unreadOf?.(id) ?? false;
     const color = organization?.colorOf?.(id) ?? null;
+    const newChatHere = organization?.newChatHere?.(id) ?? null;
     if (unread) classes.push("sess-unread");
     const archived = archive?.isArchived(id) ?? false;
     const started = startedByViki?.(id) ?? false;
@@ -320,9 +321,7 @@ export function SessionList({
                 {...(organization.onOpenTerminal && organization.canOpenTerminal?.(id)
                   ? { onOpenTerminal: () => organization.onOpenTerminal?.(id) }
                   : {})}
-                {...(organization.onNewChatInWorkspace
-                  ? { onNewChatInWorkspace: () => organization.onNewChatInWorkspace?.(id) }
-                  : {})}
+                {...(newChatHere ? { newChatHere } : {})}
                 {...(live && menu
                   ? {
                       onFork: () => menu.onFork(id),

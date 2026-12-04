@@ -1,21 +1,18 @@
-"""Recorded worktree paths cannot redirect check, preview or terminal destinations."""
+"""Recorded worktree paths cannot redirect check or preview destinations."""
 
 from __future__ import annotations
 
-import asyncio
 import os
 import sys
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
-from starlette.applications import Starlette
 
 from tests.app.test_workspaces import protected_at, service_at, store_at
 from tests.workspace_code.test_code_checks import WORKTREE, Env
 from viki_agent import winproc
-from viki_agent.code import code_checks, previews, terminal_launch
+from viki_agent.code import code_checks, previews
 from viki_agent.code.check_runs import CheckRunner
 from viki_agent.code.code_checks import CheckService, CodeRunError, trusted_root
 from viki_agent.code.code_files import CodeFiles
@@ -42,9 +39,9 @@ def _redirect(path: Path, protected: Path, *, ancestor: bool) -> Path:
 
 
 @pytest.mark.parametrize("ancestor", [False, True], ids=["leaf", "ancestor"])
-@pytest.mark.parametrize("caller", ["gate", "check", "preview", "terminal"])
+@pytest.mark.parametrize("caller", ["gate", "check", "preview"])
 @pytest.mark.parametrize("inspection_failure", [False, True], ids=["redirect", "inspection"])
-async def test_unsafe_worktree_chains_refuse_before_every_process_seam(
+def test_unsafe_worktree_chains_refuse_before_every_process_seam(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     ancestor: bool,
@@ -83,63 +80,37 @@ async def test_unsafe_worktree_chains_refuse_before_every_process_seam(
         calls.append("process")
         raise AssertionError("process seam reached")
 
-    for name in ("git", "run", "spawn", "start_shell", "open_terminal"):
+    for name in ("git", "run", "spawn", "start_shell"):
         monkeypatch.setattr(winproc, name, forbidden)
     monkeypatch.setattr(code_checks, "CHECKS_SUPPORTED", True)
     monkeypatch.setattr(previews, "PREVIEWS_SUPPORTED", True)
-    monkeypatch.setattr(terminal_launch, "TERMINAL_SUPPORTED", True)
     try:
-        if caller == "terminal":
-            workers: set[asyncio.Task[Any]] = set()
-            app = Starlette(
-                routes=terminal_launch.terminal_launch_routes(
+        with pytest.raises(CodeRunError) as refused:
+            if caller == "gate":
+                trusted_root(store, workspaces, workspace_id, WORKTREE)
+            elif caller == "check":
+                check = CheckService(store, workspaces).add_check(
+                    workspace_id, "synthetic", "echo synthetic", 60
+                )
+                row = store.get_check(check.check_id)
+                assert row is not None
+                git = CodeGit(workspaces, CodeFiles(workspaces), git_available=lambda: False)
+                runner = CheckRunner(store, workspaces, git, roots, start=forbidden)
+                # The Git snapshot is evidence only; its failure must not admit a redirect.
+                monkeypatch.setattr(runner, "_snapshot", lambda *_args: (None, None))
+                runner._launch("11111111-1111-4111-8111-111111111111", row, WORKTREE, "test")
+            else:
+                service = PreviewService(
                     store,
                     workspaces,
                     roots,
-                    authorized=lambda _: True,
-                    origins=frozenset({"http://synthetic"}),
-                    workers=workers,
+                    PreviewWindows(None, tmp_path / "data", spawn=forbidden),
+                    start=forbidden,
+                    listeners=forbidden,
                 )
-            )
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app), base_url="http://synthetic"
-            ) as client:
-                response = await client.post(
-                    f"/api/v2/code/{workspace_id}/terminal",
-                    json={"worktree_id": WORKTREE},
-                    headers={"Origin": "http://synthetic"},
-                )
-            assert response.status_code == 409
-            assert response.headers["cache-control"] == "no-store"
-            assert response.json()["error"]["code"] == "worktree_not_ready"
-            assert "synthetic private inspection path" not in response.text
-        else:
-            with pytest.raises(CodeRunError) as refused:
-                if caller == "gate":
-                    trusted_root(store, workspaces, workspace_id, WORKTREE)
-                elif caller == "check":
-                    check = CheckService(store, workspaces).add_check(
-                        workspace_id, "synthetic", "echo synthetic", 60
-                    )
-                    row = store.get_check(check.check_id)
-                    assert row is not None
-                    git = CodeGit(workspaces, CodeFiles(workspaces), git_available=lambda: False)
-                    runner = CheckRunner(store, workspaces, git, roots, start=forbidden)
-                    # The Git snapshot is evidence only; its failure must not admit a redirect.
-                    monkeypatch.setattr(runner, "_snapshot", lambda *_args: (None, None))
-                    runner._launch("11111111-1111-4111-8111-111111111111", row, WORKTREE, "test")
-                else:
-                    service = PreviewService(
-                        store,
-                        workspaces,
-                        roots,
-                        PreviewWindows(None, tmp_path / "data", spawn=forbidden),
-                        start=forbidden,
-                        listeners=forbidden,
-                    )
-                    service._launch(workspace_id, WORKTREE, "test")
-            assert refused.value.code == "worktree_not_ready"
-            assert str(refused.value) == "worktree_not_ready"
+                service._launch(workspace_id, WORKTREE, "test")
+        assert refused.value.code == "worktree_not_ready"
+        assert str(refused.value) == "worktree_not_ready"
         assert calls == []
         if inspection_failure:
             assert inspected

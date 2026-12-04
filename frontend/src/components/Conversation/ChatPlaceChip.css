@@ -1,0 +1,14 @@
+/* ChatPlaceChip's menu. The panel chrome and its rows (`.mi`) are worn as-is from
+   styles/base.css's shared `.menu-panel`; only the separator and the trigger's stage mark need
+   their own rule. */
+
+.chat-place-sep {
+  height: 1px;
+  margin: 4px 0;
+  border: none;
+  background: var(--hair);
+}
+
+.chip .stage-mark {
+  margin-left: 6px;
+}

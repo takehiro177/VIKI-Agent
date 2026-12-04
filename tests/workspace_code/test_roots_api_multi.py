@@ -1,4 +1,5 @@
-"""Additive multi-folder root requests and their bounded, path-free wire projection."""
+"""A root POST no longer takes plain extra folders; stored multi-folder rows keep their bounded,
+path-free wire projection."""
 
 from __future__ import annotations
 
@@ -29,11 +30,12 @@ from tests.workspace_code.test_roots_api import (
 )
 from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent.code.roots_api import MAX_BODY_BYTES, MAX_ROOT_ROWS
+from viki_agent.session import now_iso
 
 _EXTRAS = [str(uuid.UUID(int=index)) for index in range(10, 17)]
 
 
-def test_multi_root_roundtrip_and_final_wire_budget(tmp_path: Path) -> None:
+def test_a_stored_multi_root_resumes_and_keeps_the_final_wire_budget(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     extras = []
     for index in range(7):
@@ -42,14 +44,28 @@ def test_multi_root_roundtrip_and_final_wire_budget(tmp_path: Path) -> None:
         extras.append(trusted(rig.workspaces, folder))
     extras.reverse()
     fields = rig.root_fields(additional_workspace_ids=extras)
+    # A row an earlier version stored: the route can no longer make one.
+    rig.store.put_session_root(
+        {
+            "session_id": SESSION,
+            "workspace_id": rig.workspace_id,
+            "worktree_id": None,
+            "display_root": rig.workspace().root.display,
+            "created_at": now_iso(),
+            "additional_roots": [
+                {
+                    "workspace_id": extra,
+                    "display_root": rig.workspaces.get(extra, kind="code").root.display,
+                    "physical_id": rig.workspaces.get(extra, kind="code").root.physical_id,
+                }
+                for extra in extras
+            ],
+        }
+    )
     with TestClient(rig.app()) as client:
-        created = post(client, ROOTS, fields)
-        again = post(client, ROOTS, fields)
         listed = client.get(ROOTS, headers=AUTH)
-        assert _no_store(created, 201) == {"root": fields}
-        assert _no_store(again, 200) == {"root": fields}
         assert _no_store(listed, 200) == {"roots": [fields], "truncated": False}
-        assert created.content.isascii() and listed.content.isascii()
+        assert listed.content.isascii()
 
         row = rig.store.get_session_root(SESSION)
         assert row is not None
@@ -95,42 +111,25 @@ def test_multi_root_roundtrip_and_final_wire_budget(tmp_path: Path) -> None:
     assert len(maximum.content) <= 2 * 1024 * 1024
 
 
-@pytest.mark.parametrize("with_empty", [False, True])
 @pytest.mark.parametrize("worktree_id", [None, WT])
-def test_legacy_root_requests_keep_three_prepare_arguments_and_exact_wire(
-    with_empty: bool, worktree_id: str | None
+def test_root_requests_keep_three_prepare_arguments_and_exact_wire(
+    worktree_id: str | None,
 ) -> None:
     fields = {"session_id": SESSION, "workspace_id": WS, "worktree_id": worktree_id}
     spy = Spy()
     with TestClient(_spied(spy)) as client:
-        response = post(
-            client,
-            ROOTS,
-            {**fields, **({"additional_workspace_ids": []} if with_empty else {})},
-        )
-    assert _no_store(response, 201) == {"root": fields}
-    assert spy.calls == [("prepare", (SESSION, WS, worktree_id))]
-
-
-@pytest.mark.parametrize("count", [1, 7])
-def test_nonempty_extras_reach_prepare_as_an_ordered_tuple(count: int) -> None:
-    extras = _EXTRAS[:count]
-    fields = {
-        "session_id": SESSION,
-        "workspace_id": WS,
-        "worktree_id": None,
-        "additional_workspace_ids": extras,
-    }
-    spy = Spy()
-    with TestClient(_spied(spy)) as client:
         response = post(client, ROOTS, fields)
     assert _no_store(response, 201) == {"root": fields}
-    assert spy.calls == [("prepare", (SESSION, WS, None, tuple(extras)))]
+    assert spy.calls == [("prepare", (SESSION, WS, worktree_id))]
 
 
 @pytest.mark.parametrize(
     "changes",
     [
+        {"additional_workspace_ids": []},
+        {"additional_workspace_ids": [ALPHA]},
+        {"additional_workspace_ids": _EXTRAS[:1]},
+        {"additional_workspace_ids": _EXTRAS},
         {"additional_workspace_ids": None},
         {"additional_workspace_ids": ALPHA},
         {"additional_workspace_ids": {"workspace_id": ALPHA}},
@@ -152,7 +151,7 @@ def test_nonempty_extras_reach_prepare_as_an_ordered_tuple(count: int) -> None:
         {"additional_workspace_ids": [ALPHA], "display_root": "<folder>"},
     ],
 )
-def test_invalid_additional_selection_is_invalid_body_before_service(
+def test_plain_additional_selection_is_invalid_body_before_service(
     changes: dict[str, Any],
 ) -> None:
     fields = {"session_id": SESSION, "workspace_id": WS, "worktree_id": None, **changes}
@@ -162,19 +161,18 @@ def test_invalid_additional_selection_is_invalid_body_before_service(
     assert spy.calls == []
 
 
-@pytest.mark.parametrize("missing", ["session_id", "workspace_id", "worktree_id"])
-def test_optional_selection_does_not_replace_a_required_key(missing: str) -> None:
-    fields = {
-        "session_id": SESSION,
-        "workspace_id": WS,
-        "worktree_id": None,
-        "additional_workspace_ids": _EXTRAS,
-    }
-    del fields[missing]
-    spy = Spy()
-    with TestClient(_spied(spy)) as client:
-        _refused(post(client, ROOTS, fields), 400, "invalid_body")
-    assert spy.calls == []
+def test_a_refused_plain_selection_records_no_root(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    folder = tmp_path / "extra"
+    folder.mkdir()
+    extra = trusted(rig.workspaces, folder)
+    with TestClient(rig.app()) as client:
+        _refused(
+            post(client, ROOTS, rig.root_fields(additional_workspace_ids=[extra])),
+            400,
+            "invalid_body",
+        )
+    assert rig.store.get_session_root(SESSION) is None
 
 
 @pytest.mark.parametrize("route", ["create", "remove"])
@@ -195,7 +193,7 @@ def test_additional_selection_is_not_admitted_by_worktree_bodies(route: str) -> 
         ({**BEARER, "Origin": "https://evil.invalid"}, 403, "forbidden_origin"),
     ],
 )
-def test_multi_root_authentication_precedes_body_and_service(
+def test_root_authentication_precedes_body_and_service(
     headers: dict[str, str], status: int, code: str
 ) -> None:
     spy = Spy()
@@ -216,21 +214,16 @@ def test_multi_root_authentication_precedes_body_and_service(
     assert spy.calls == []
 
 
-def test_multi_root_intake_keeps_duplicate_key_and_four_kib_limits() -> None:
-    fields = {
-        "session_id": SESSION,
-        "workspace_id": WS,
-        "worktree_id": None,
-        "additional_workspace_ids": _EXTRAS,
-    }
+def test_root_intake_keeps_duplicate_key_and_four_kib_limits() -> None:
+    fields = {"session_id": SESSION, "workspace_id": WS, "worktree_id": None}
     raw = json.dumps(fields)
     spy = Spy()
     with TestClient(_spied(spy)) as client:
-        duplicate = raw[:-1] + ',"additional_workspace_ids":[]}'
+        duplicate = raw[:-1] + ',"worktree_id":null}'
         for invalid in (duplicate, "{", "[]"):
             _refused(post(client, ROOTS, content=invalid), 400, "invalid_body")
         assert MAX_BODY_BYTES == 4096
         _refused(post(client, ROOTS, content=raw.ljust(MAX_BODY_BYTES + 1)), 413, "too_large")
         assert spy.calls == []
         assert post(client, ROOTS, content=raw.ljust(MAX_BODY_BYTES)).status_code == 201
-    assert spy.calls == [("prepare", (SESSION, WS, None, tuple(_EXTRAS)))]
+    assert spy.calls == [("prepare", (SESSION, WS, None))]

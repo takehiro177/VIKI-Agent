@@ -56,11 +56,11 @@ export interface SessionRootJson {
   workspace_id: string;
   worktree_id: string | null;
   readonly additional_workspace_ids?: readonly string[];
-  /** A task across folders: each additional folder's worktree, aligned with
+  /** An Also in start: each additional project's worktree, aligned with
    * `additional_workspace_ids`. Present only beside a `worktree_id`. */
   readonly additional_worktree_ids?: readonly string[];
 }
-/** One folder of a task across folders, with the admission its worktree is made under. */
+/** One project of an Also in start, with the admission its worktree is made under. */
 export interface TaskFolderJson {
   workspace_id: string;
   policy_revision: number;
@@ -113,7 +113,7 @@ export interface DecisionJson {
   bytes: number | null;
 }
 /** The server's typed code, or "unavailable" when the answer carries none. `workspaceId` is the
- * folder a refused task across folders names, else null. */
+ * project a refused Also in start names, else null. */
 export class RootsApiError extends Error {
   constructor(
     readonly code: string,
@@ -125,11 +125,16 @@ export class RootsApiError extends Error {
 export interface RootsApi {
   roots(signal?: AbortSignal): Promise<{ roots: SessionRootJson[]; truncated: boolean }>;
   record(root: SessionRootJson, signal?: AbortSignal): Promise<SessionRootJson>;
-  /** Starts a task across folders: a worktree in each of 2 to 8 folders on `branch`, recorded
-   * as one session's root. The worktrees come back in folder order. Optional so older fakes stay
-   * valid: without it the Code view offers no task. */
+  /** Also in: a worktree named `name` on `viki/<name>` in each of 2 to 8 projects, all or none,
+   * recorded as one session's root. The worktrees come back in folder order. Optional so older
+   * fakes stay valid: without it New worktree offers no Also in. */
   startTask?(
-    body: { session_id: string; branch: string; folders: readonly TaskFolderJson[] },
+    body: {
+      session_id: string;
+      name: string;
+      purpose?: string;
+      folders: readonly TaskFolderJson[];
+    },
     signal?: AbortSignal,
   ): Promise<{ root: SessionRootJson; worktrees: WorktreeJson[] }>;
   worktrees(signal?: AbortSignal): Promise<{ worktrees: WorktreeJson[]; truncated: boolean }>;
@@ -187,8 +192,8 @@ const oneOf = <T extends string>(set: readonly T[], value: unknown): value is T 
   set.includes(value as T);
 const unavailable = () => new RootsApiError("unavailable");
 
-/** A root row: one folder, a folder with up to 7 extra folders, a worktree, or a task across
- * folders, a worktree whose every extra folder names its own worktree in the aligned list. */
+/** A root row: one folder, a folder with up to 7 extra folders, a worktree, or an Also in start:
+ * a worktree whose every extra folder names its own worktree in the aligned list. */
 function parseRoot(value: unknown): SessionRootJson {
   const row = record(value);
   if (!row || !uuid(row.session_id) || !uuid(row.workspace_id)) throw unavailable();
@@ -383,7 +388,9 @@ export function createRootsApi(token: string, fetchImpl: typeof fetch = fetch): 
         throw new RootsApiError("invalid_workspace");
       }
       // A task's worktrees are made by `startTask`; a recorded root never names them.
-      if (body.additional_worktree_ids) throw new RootsApiError("invalid_workspace");
+      // The server's root POST takes one folder and its worktree; extra folders are not recorded.
+      if (body.additional_workspace_ids || body.additional_worktree_ids)
+        throw new RootsApiError("invalid_workspace");
       return parseRoot((await call("POST", "/api/v2/session-roots", body, TIMEOUT, signal)).root);
     },
     async startTask(body, signal) {
@@ -403,7 +410,12 @@ export function createRootsApi(token: string, fetchImpl: typeof fetch = fetch): 
       const answer = await call(
         "POST",
         "/api/v2/session-roots",
-        { session_id: body.session_id, branch: body.branch, folders },
+        {
+          session_id: body.session_id,
+          name: body.name,
+          ...(body.purpose ? { purpose: body.purpose } : {}),
+          folders,
+        },
         TASK_TIMEOUT,
         signal,
       );

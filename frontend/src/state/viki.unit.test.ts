@@ -92,6 +92,31 @@ test("openCode sends open.code and leaves out line when it is null", () => {
   ]);
 });
 
+test("openCode without a worktree sends the same open.code as before", () => {
+  const { viki, socket } = connected();
+  const id = "11111111-1111-4111-8111-111111111111";
+  viki.actions.openCode(id, "", null);
+  viki.actions.openCode(id, "src/a.py", 3, null);
+  expect(socket.sent).toEqual([
+    { type: "open.code", workspace_id: id, path: "" },
+    { type: "open.code", workspace_id: id, path: "src/a.py", line: 3 },
+  ]);
+});
+
+test("openCode with a worktree id sends it as its own worktree_id field, path untouched", () => {
+  const { viki, socket } = connected();
+  const id = "11111111-1111-4111-8111-111111111111";
+  const worktree = "22222222-2222-4222-8222-222222222222";
+  viki.actions.openCode(id, "", null, worktree);
+  viki.actions.openCode(id, "src/a.py", 3, worktree);
+  viki.actions.openCode(id, "", null, "");
+  expect(socket.sent).toEqual([
+    { type: "open.code", workspace_id: id, path: "", worktree_id: worktree },
+    { type: "open.code", workspace_id: id, path: "src/a.py", line: 3, worktree_id: worktree },
+    { type: "open.code", workspace_id: id, path: "" },
+  ]);
+});
+
 test("openSession discards any leftover view for that id before tracking it", () => {
   const { viki, socket } = connected();
   viki.store.update("a", (v) => ({

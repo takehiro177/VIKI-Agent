@@ -88,11 +88,11 @@ from viki_agent.code.bot_code import BotCode
 from viki_agent.code.check_runs import CheckRunner
 from viki_agent.code.checks_api import check_routes
 from viki_agent.code.code_api import code_routes, code_save_routes
-from viki_agent.code.code_checkout import GitSettings
-from viki_agent.code.code_checks import CheckService
+from viki_agent.code.code_checkout import GitSettings, is_bot_copy
+from viki_agent.code.code_checks import CheckService, CodeRunError, trusted_root
 from viki_agent.code.code_commit import CodeCommitter
-from viki_agent.code.code_files import CodeFiles
-from viki_agent.code.code_git import HARDENING, CodeGit
+from viki_agent.code.code_files import CodeError, CodeFiles, resolve_at
+from viki_agent.code.code_git import CodeGit
 from viki_agent.code.code_integration import CodeIntegration
 from viki_agent.code.code_review import CodeReview
 from viki_agent.code.code_save import CodeSaver
@@ -108,7 +108,6 @@ from viki_agent.code.pulls import PullIndex, PullReader
 from viki_agent.code.pulls_api import pull_routes
 from viki_agent.code.roots_api import root_routes
 from viki_agent.code.session_roots import RootError, SessionRoots
-from viki_agent.code.terminal_launch import terminal_launch_routes
 from viki_agent.code.terminal_socket import TerminalSocket
 from viki_agent.code.terminals import TerminalService
 from viki_agent.code.worktree_ready import WorktreeReady
@@ -393,6 +392,7 @@ _UUID_FIELDS = frozenset(
         "command_id",
         "turn_id",
         "workspace_id",
+        "worktree_id",
     }
 )
 
@@ -541,6 +541,24 @@ def _vscode_file_url(path: Path, line: str = "") -> str:
     holding one opens another path than the one checked."""
     escaped = path.as_posix().replace("%", "%25").replace("#", "%23").replace("?", "%3F")
     return f"vscode://file/{escaped}{line}"
+
+
+def _worktree_target(
+    store: SessionStore, workspaces: WorkspaceService, workspace_id: str, worktree_id: str
+) -> Path | None:
+    """The resolved folder of a ready worktree of the trusted code folder `workspace_id`
+    (`code_checks.trusted_root`), or None on any refusal. A Bot's copy, bound, released or
+    former, or a tree the app made as one, is refused: its private folder stays closed."""
+    try:
+        if is_bot_copy(store, worktree_id):
+            return None
+        detail = store.worktree_details([worktree_id]).get(worktree_id)
+        if detail is None or detail["origin"] == "bot":
+            return None
+        folder = trusted_root(store, workspaces, workspace_id, worktree_id)
+        return resolve_at(folder, "", want="dir")[1]
+    except CodeRunError, CodeError, StateError:
+        return None
 
 
 def _vault_target(vault: Path, raw: str) -> Path | None:
@@ -954,7 +972,6 @@ def create_app(
     resolve_root: WorkspaceMutationResolver | None = None
     code_files: CodeFiles | None = None
     memory_area: BotMemoryArea | None = None
-    rails_git: CodeGit | None = None
     decision_client: ModelPort | None = None
     decision_missions: MissionService | None = None
     decision_engine: DecisionLoopEngine | None = None
@@ -1767,13 +1784,7 @@ def create_app(
 
         # project_dir resolves symlinks on macOS and Linux, so it runs in the thread too.
         def read() -> rails.Rails:
-            folder = project_dir(config.claude_home, vault)
-            if rails_git is not None:
-                return rails.rails_read(
-                    vault, folder, hardening=HARDENING, operation=rails_git.operation
-                )
-            # Avoid passing an unset hardening option so the reader uses its default path.
-            return rails.rails_read(vault, folder)
+            return rails.rails_read(vault, project_dir(config.claude_home, vault))
 
         data = await asyncio.to_thread(read)
         payload = dataclasses.asdict(data)
@@ -2255,9 +2266,21 @@ def create_app(
                         await asyncio.to_thread(opener, _vscode_file_url(target))
                 elif type_ == "open.code":
                     if code_files is not None:
-                        target = await asyncio.to_thread(
-                            code_files.open_target, msg["workspace_id"], msg["path"]
-                        )
+                        if "worktree_id" not in msg:
+                            target = await asyncio.to_thread(
+                                code_files.open_target, msg["workspace_id"], msg["path"]
+                            )
+                        elif msg["path"] == "" and workspaces is not None:
+                            # A worktree opens only as a whole folder, never a file in it.
+                            target = await asyncio.to_thread(
+                                _worktree_target,
+                                manager.app_state.store,
+                                workspaces,
+                                msg["workspace_id"],
+                                msg["worktree_id"],
+                            )
+                        else:
+                            target = None
                         if target is not None:
                             line = f":{msg['line']}" if "line" in msg else ""
                             await asyncio.to_thread(opener, _vscode_file_url(target, line))
@@ -3042,10 +3065,6 @@ def create_app(
         )
         if bots is not None:
             bots.bind_code_git(code_git)
-        # A code folder's repository config is untrusted, so the rails chip reads it hardened,
-        # and only through its settings check once the folder has a Bot-copy baseline.
-        if workspaces.resolve_active().workspace.kind == "code":
-            rails_git = code_git
         routes.extend(
             code_routes(
                 code_files, code_git, authorized=authorized, origins=origins, workers=vault_workers
@@ -3089,18 +3108,6 @@ def create_app(
                 workers=vault_workers,
             )
         )
-        pending_terminal_launches: dict[str, int] = {}
-        routes.extend(
-            terminal_launch_routes(
-                manager.app_state.store,
-                workspaces,
-                session_roots,
-                authorized=authorized,
-                origins=origins,
-                workers=vault_workers,
-                pending=pending_terminal_launches,
-            )
-        )
         preview_windows = PreviewWindows(
             config.edge, config.data_dir, spawn=preview_spawn or winproc.spawn
         )
@@ -3128,7 +3135,6 @@ def create_app(
                 in_use=lambda worktree_id: (
                     check_runner.in_worktree(worktree_id)
                     or previews.in_worktree(worktree_id)
-                    or worktree_id in pending_terminal_launches
                     or manager.code_copy_in_use(worktree_id)
                     or terminals.in_worktree(worktree_id)
                 ),
@@ -3540,8 +3546,8 @@ def create_app(
         raise StartError("bad_request", "The startup workspace is unavailable. Restart VIKI Agent.")
 
     root_available = False
-    if workspaces is not None and session_roots is not None:
-        spaces, roots = workspaces, session_roots
+    if workspaces is not None:
+        spaces = workspaces
         captured = spaces.resolve_active().workspace
 
         def pinned_root() -> Path:
@@ -3559,10 +3565,6 @@ def create_app(
                     or current.policy_revision != captured.policy_revision
                     or current.revision != captured.revision
                     or current.root != captured.root
-                    or (
-                        current.kind == "code"
-                        and (not current.persistent or current.policy != "ordinary")
-                    )
                 ):
                     raise WorkspaceError("root_unavailable")
                 if captured.kind == "scratch":
@@ -3583,10 +3585,6 @@ def create_app(
 
         async def resolve_bot_root(session_id: str) -> Path:
             try:
-                if captured.kind == "code" and await roots.resolve(session_id) != vault:
-                    raise StartError(
-                        "bad_request", "The startup workspace is unavailable. Restart VIKI Agent."
-                    )
                 return await asyncio.to_thread(pinned_root)
             except StartError:
                 # The root guard reads in a worker; authority is revoked here on the event loop.
@@ -3597,8 +3595,6 @@ def create_app(
             session_id = str(uuid.uuid4())
             try:
                 await asyncio.to_thread(pinned_root)
-                if captured.kind == "code":
-                    await roots.prepare(session_id, captured.workspace_id, None)
                 # auto lets Claude Code's classifier review actions instead of DM cards; requests
                 # it still makes reach the DM, and where auto is unavailable Claude Code starts in
                 # Manual.

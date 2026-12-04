@@ -174,17 +174,26 @@ test("new-window pending and errors belong only to their exact row", () => {
   expect(values.onOpen).not.toHaveBeenCalled();
 });
 
-test("terminal availability is per ID while export and fresh-workspace callbacks remain isolated", () => {
-  const callbacks = { onExport: vi.fn(), onOpenTerminal: vi.fn(), onNewChatInWorkspace: vi.fn() };
-  const values = props({ ...callbacks, canOpenTerminal: (id) => id === B });
+test("terminal availability is per ID while export and new-chat callbacks remain isolated", () => {
+  const callbacks = { onExport: vi.fn(), onOpenTerminal: vi.fn(), onSelect: vi.fn() };
+  const values = props({
+    onExport: callbacks.onExport,
+    onOpenTerminal: callbacks.onOpenTerminal,
+    newChatHere: (id) =>
+      id === B
+        ? { label: "New chat in this worktree", onSelect: () => callbacks.onSelect(id) }
+        : null,
+    canOpenTerminal: (id) => id === B,
+  });
   const { container } = render(<SessionList {...values} />);
   fireEvent.click(within(session(container, A)).getByRole("button", { name: "Session menu" }));
   expect(screen.queryByRole("menuitem", { name: "Open in terminal" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "New chat in this worktree" })).toBeNull();
   fireEvent.keyDown(screen.getByRole("menuitem", { name: "Pin" }), { key: "Escape" });
   for (const [name, callback] of [
     ["Open in terminal", callbacks.onOpenTerminal],
     ["Select turns to export", callbacks.onExport],
-    ["New chat in workspace…", callbacks.onNewChatInWorkspace],
+    ["New chat in this worktree", callbacks.onSelect],
   ] as const) {
     fireEvent.click(within(session(container, B)).getByRole("button", { name: "Session menu" }));
     fireEvent.click(screen.getByRole("menuitem", { name }));

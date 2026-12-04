@@ -28,7 +28,7 @@ describe("terminals catalog", () => {
     expect(t("terminals.end")).toBe("End terminal");
     expect(t("terminals.run_in")).toBe("Run in: {place}");
     expect(t("terminals.starting_in")).toBe("Starting {program} in {place}…");
-    expect(t("terminals.open_workspaces")).toBe("Open Workspaces and Vault");
+    expect(t("terminals.open_workspaces")).toBe("Open Projects");
     expect(t("terminals.title")).toBe("Terminals");
   });
 });

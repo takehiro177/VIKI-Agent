@@ -1,4 +1,8 @@
-"""Selected code folders are pinned, revalidated, and rendered as path data."""
+"""Stored multi-folder rows are revalidated at every spawn and turn and rendered as path data.
+
+`SessionRoots.prepare` no longer records plain extra folders, so these tests seed the row an
+earlier version stored (`seed`) and check that it still resumes.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from tests.app.test_workspaces import COMMAND, service_at, store_at
+from tests.app.test_workspaces import service_at, store_at
 from tests.test_catalog_roots import _turn, _write
 from tests.workspace_code.test_session_roots import FORK, REVOKE, SESSION, WORKTREE, Env, FakeActor
 from viki_agent.catalog import Catalog, project_dir
@@ -25,6 +29,7 @@ from viki_agent.code.session_roots import (
 )
 from viki_agent.domain import Workspace, WorkspaceKind
 from viki_agent.drivers.base import StartError
+from viki_agent.session import now_iso
 
 
 @pytest.fixture
@@ -36,11 +41,34 @@ def env(tmp_path: Path) -> Env:
     return Env(short, store, service_at(short, store))
 
 
+def seed(env: Env, primary: str, extras: tuple[str, ...] = ()) -> SessionRoot:
+    """The row an earlier version recorded for a plain selection: each extra folder pinned by id,
+    path and identity, no worktrees."""
+    env.store.put_session_root(
+        {
+            "session_id": SESSION,
+            "workspace_id": primary,
+            "worktree_id": None,
+            "display_root": env.display(primary),
+            "created_at": now_iso(),
+            "additional_roots": [
+                {
+                    "workspace_id": wid,
+                    "display_root": env.display(wid),
+                    "physical_id": env.service.get(wid, kind="code").root.physical_id,
+                }
+                for wid in extras
+            ],
+        }
+    )
+    return SessionRoot(SESSION, primary, None, extras)
+
+
 @pytest.mark.parametrize("change", ["revoked", "replaced"])
 async def test_live_context_refuses_revoked_or_replaced_extra(env: Env, change: str) -> None:
     primary, extra = env.code(), env.code("extra")
     roots = env.roots
-    await roots.prepare(SESSION, primary, None, additional_workspace_ids=(extra,))
+    seed(env, primary, (extra,))
     env.actors[SESSION] = FakeActor(live=True)
     assert await roots.context(SESSION) is not None
     if change == "revoked":
@@ -62,11 +90,23 @@ async def test_live_context_refuses_revoked_or_replaced_extra(env: Env, change: 
 
 @pytest.mark.parametrize(
     "bad",
-    ["duplicate", "primary", "many", "noncanonical", "path", "list", "null", "integer", "worktree"],
+    [
+        "valid",
+        "duplicate",
+        "primary",
+        "many",
+        "noncanonical",
+        "path",
+        "list",
+        "null",
+        "integer",
+        "worktree",
+    ],
 )
-async def test_invalid_selection_records_no_primary_root(env: Env, bad: str) -> None:
+async def test_prepare_refuses_plain_extras_and_records_no_root(env: Env, bad: str) -> None:
     primary, extra = env.code(), env.code("extra")
     values: dict[str, Any] = {
+        "valid": (extra,),
         "duplicate": (extra, extra),
         "primary": (primary,),
         "many": tuple(str(uuid.uuid4()) for _ in range(8)),
@@ -85,52 +125,13 @@ async def test_invalid_selection_records_no_primary_root(env: Env, bad: str) -> 
     assert env.store.get_session_root(SESSION) is None
 
 
-@pytest.mark.parametrize("bad", ["unknown", "vault", "untrusted", "missing", "transient"])
-async def test_all_extra_folders_are_admitted_before_recording(
-    env: Env, monkeypatch: pytest.MonkeyPatch, bad: str
-) -> None:
-    primary, first = env.code(), env.code("first")
-    if bad == "vault":
-        path = env.tmp_path / "notes"
-        path.mkdir()
-        workspace, _ = env.service.register_existing(COMMAND, str(path))
-        last = workspace.workspace_id
-    elif bad == "unknown":
-        last = str(uuid.uuid4())
-    else:
-        last = env.code("last", trust=bad != "untrusted")
-        if bad == "missing":
-            (env.tmp_path / "last").rename(env.tmp_path / "moved")
-        elif bad == "transient":
-            get = env.service.get
-            transient = replace(get(last, kind="code"), persistent=False)
-
-            def get_workspace(wid: str, *, kind: WorkspaceKind | None = "vault") -> Workspace:
-                return transient if wid == last else get(wid, kind=kind)
-
-            monkeypatch.setattr(env.service, "get", get_workspace)
-    with pytest.raises(RootError) as refusal:
-        await env.roots.prepare(SESSION, primary, None, (first, last))
-    expected = {
-        "unknown": "unknown_workspace",
-        "vault": "unknown_workspace",
-        "untrusted": "trust_required",
-        "missing": "root_unavailable",
-        "transient": "trust_required",
-    }
-    assert refusal.value.code == expected[bad]
-    assert env.store.get_session_root(SESSION) is None
-
-
 async def test_pin_fork_reopen_and_catalog_keep_the_primary_cwd(env: Env) -> None:
     primary, extra, other = env.code(), env.code("extra"), env.code("other")
     roots = env.roots
     selected = (extra, other)
-    root = SessionRoot(SESSION, primary, None, selected)
-    assert await roots.prepare(SESSION, primary, None, selected) == (root, True)
-    assert await roots.prepare(SESSION, primary, None, selected) == (root, False)
+    root = seed(env, primary, selected)
     with pytest.raises(RootError) as refusal:
-        await roots.prepare(SESSION, primary, None, (other, extra))
+        await roots.prepare(SESSION, primary, None)
     assert refusal.value.code == "session_exists"
     roots.copy_for_fork(SESSION, FORK)
     store = store_at(env.tmp_path)
@@ -169,7 +170,7 @@ async def test_live_context_rechecks_pinned_and_registered_roots(
 ) -> None:
     primary, extra = env.code(), env.code("extra")
     roots = env.roots
-    await roots.prepare(SESSION, primary, None, (extra,))
+    seed(env, primary, (extra,))
     env.actors[SESSION] = FakeActor(live=True)
     if change == "missing":
         (env.tmp_path / "extra").rename(env.tmp_path / "moved")
@@ -205,8 +206,9 @@ async def test_context_leaves_legacy_live_sessions_and_unrecorded_starts_unchang
 ) -> None:
     primary = env.code()
     roots = env.roots
-    env.service.select(COMMAND, primary)
+    env.store.select_workspace(primary)  # a code selection an earlier version stored
     assert await roots.context(SESSION) is None
+    assert await roots.resolve(SESSION) is None
     assert env.store.get_session_root(SESSION) is None
     await roots.prepare(SESSION, primary, None)
     env.actors[SESSION] = FakeActor(live=True)
@@ -220,7 +222,7 @@ async def test_context_checks_at_most_eight_folders_off_loop_without_content_rea
 ) -> None:
     selected = tuple(env.code(f"repo-{n}") for n in range(8))
     roots = env.roots
-    await roots.prepare(SESSION, selected[0], None, selected[1:])
+    seed(env, selected[0], selected[1:])
     current = env.service.current_root
     checked: list[str] = []
 
@@ -262,7 +264,7 @@ async def test_context_renders_exact_paths_as_json_and_measures_utf8_bytes(
     monkeypatch.setattr(env.service, "get", get_workspace)
     monkeypatch.setattr(env.service, "current_root", lambda workspace: workspace.root)
     roots = env.roots
-    await roots.prepare(SESSION, primary, None, (extra,))
+    seed(env, primary, (extra,))
     context = await roots.context(SESSION)
     assert context is not None
     heading, document, permissions = context.splitlines()

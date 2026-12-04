@@ -113,7 +113,7 @@ test("onboarding's Open form shows the editing sentence for an existing ordinary
     fireEvent.click(screen.getByRole("button", { name: "App menu" }));
   });
   await act(async () => {
-    fireEvent.click(screen.getByRole("menuitem", { name: /Switch workspace/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Switch vault/ }));
   });
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Change vault…" }));
@@ -241,7 +241,7 @@ test("creating the starter vault fills its team's five Bot seats, and starts no 
     fireEvent.click(screen.getByRole("button", { name: "App menu" }));
   });
   await act(async () => {
-    fireEvent.click(screen.getByRole("menuitem", { name: /Switch workspace/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Switch vault/ }));
   });
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "New vault…" }));
@@ -317,7 +317,7 @@ test("creating a vault without the starter Kanban fills no seats", async () => {
     fireEvent.click(screen.getByRole("button", { name: "App menu" }));
   });
   await act(async () => {
-    fireEvent.click(screen.getByRole("menuitem", { name: /Switch workspace/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Switch vault/ }));
   });
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "New vault…" }));

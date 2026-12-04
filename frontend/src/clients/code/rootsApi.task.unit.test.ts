@@ -19,6 +19,9 @@ const tree = (worktree_id: string, workspace_id: string) => ({
   created_at: "2026-11-29T00:00:00Z",
   updated_at: "2026-11-29T00:00:00Z",
   origin: "ui",
+  name: "task",
+  purpose: "",
+  pinned: false,
 });
 const task = {
   session_id: S,
@@ -48,10 +51,19 @@ const refusal = (promise: Promise<unknown>) =>
   );
 
 /** The client's task start; `createRootsApi` always has one. */
-function start(fetchImpl: typeof fetch, list: readonly (typeof folders)[number][] = folders) {
+function start(
+  fetchImpl: typeof fetch,
+  list: readonly (typeof folders)[number][] = folders,
+  purpose?: string,
+) {
   const { startTask } = createRootsApi("tok", fetchImpl);
   if (!startTask) throw new Error("no startTask");
-  return startTask({ session_id: S, branch: "viki/task", folders: list });
+  return startTask({
+    session_id: S,
+    name: "task",
+    ...(purpose === undefined ? {} : { purpose }),
+    folders: list,
+  });
 }
 
 test("roots accepts a task row whose every extra folder names its worktree, in order", async () => {
@@ -95,7 +107,7 @@ test("record never sends a task's worktrees: a task starts only through startTas
   expect(fetchImpl).not.toHaveBeenCalled();
 });
 
-test("startTask posts exactly the session, branch and folders, and parses the answer", async () => {
+test("startTask posts exactly the session, name and folders, with no branch, and parses the answer", async () => {
   const worktrees = [tree(T, W), tree(TX, X), tree(TY, Y)];
   const fetchImpl = reply({ root: task, worktrees }, 201);
   const extra = folders.map((folder) => ({ ...folder, path: "C:\\secret" }));
@@ -109,9 +121,53 @@ test("startTask posts exactly the session, branch and folders, and parses the an
   });
   expect(JSON.parse(init.body as string)).toEqual({
     session_id: S,
-    branch: "viki/task",
+    name: "task",
     folders,
   });
+});
+
+test("startTask sends a purpose when there is one, and an empty one is left out", async () => {
+  const worktrees = [tree(T, W), tree(TX, X), tree(TY, Y)];
+  const withPurpose = reply({ root: task, worktrees }, 201);
+  await start(withPurpose, folders, "Safari login loop");
+  expect(JSON.parse(call(withPurpose)[1].body as string)).toEqual({
+    session_id: S,
+    name: "task",
+    purpose: "Safari login loop",
+    folders,
+  });
+  const empty = reply({ root: task, worktrees }, 201);
+  await start(empty, folders, "");
+  expect(JSON.parse(call(empty)[1].body as string)).not.toHaveProperty("purpose");
+});
+
+test("startTask keeps each worktree's name, purpose, pinned, origin and card", async () => {
+  const card = { vault_id: "v1", ref: "k-1" };
+  const worktrees = [
+    { ...tree(T, W), name: "a", purpose: "p", pinned: true, origin: "bot", card },
+    { ...tree(TX, X), card: null },
+    tree(TY, Y),
+  ];
+  const answer = await start(reply({ root: task, worktrees }, 201));
+  expect(answer.worktrees[0]).toMatchObject({
+    name: "a",
+    purpose: "p",
+    pinned: true,
+    origin: "bot",
+    card,
+  });
+  expect(answer.worktrees[1]).toMatchObject({ card: null });
+  expect(answer.worktrees[2]).toMatchObject({ name: "task", purpose: "", pinned: false });
+});
+
+test("startTask refuses a worktree row whose name, purpose or pinned has the wrong type", async () => {
+  for (const bad of [{ name: 5 }, { purpose: [] }, { pinned: "yes" }]) {
+    const worktrees = [{ ...tree(T, W), ...bad }, tree(TX, X), tree(TY, Y)];
+    expect(await refusal(start(reply({ root: task, worktrees }, 201)))).toEqual({
+      code: "unavailable",
+      workspaceId: null,
+    });
+  }
 });
 
 test.each([
@@ -145,8 +201,8 @@ test("startTask refuses an answer that is not the task it asked for", async () =
 });
 
 test("a refusal keeps the folder it names, and only a UUID counts as one", async () => {
-  const named = reply({ error: { code: "branch_exists", message: "m", workspace_id: X } }, 409);
-  expect(await refusal(start(named))).toEqual({ code: "branch_exists", workspaceId: X });
+  const named = reply({ error: { code: "name_taken", message: "m", workspace_id: X } }, 409);
+  expect(await refusal(start(named))).toEqual({ code: "name_taken", workspaceId: X });
   const odd = reply({ error: { code: "git_failed", message: "m", workspace_id: "C:\\x" } }, 503);
   expect(await refusal(start(odd))).toEqual({ code: "git_failed", workspaceId: null });
 });

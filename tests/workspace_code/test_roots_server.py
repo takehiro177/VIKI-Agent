@@ -110,7 +110,7 @@ class Folders:
         return path
 
 
-def _folders(tmp_path: Path, *, git: bool = False, active_code: bool = False) -> Folders:
+def _folders(tmp_path: Path, *, git: bool = False) -> Folders:
     """A vault and one trusted code folder (a committed repository when `git`)."""
     # A short folder: a transcript path repeats the code folder's path, which must stay under
     # Windows MAX_PATH even beneath pytest's default basetemp.
@@ -130,8 +130,6 @@ def _folders(tmp_path: Path, *, git: bool = False, active_code: bool = False) ->
     spaces = service_at(tmp_path, state.store, git=git)
     code_id = trusted(spaces, code_root)
     spaces.register_existing(VAULT_COMMAND, str(vault))
-    if active_code:
-        spaces.select(str(uuid.uuid4()), code_id)
     display = Path(spaces.get(code_id, kind="code").root.display)
     return Folders(tmp_path, home, vault, code_id, display, git)
 
@@ -150,7 +148,7 @@ def _build(folders: Folders) -> Built:
     state = AppState(folders.tmp_path / "data" / "state.json", Prefs(mode="auto", effort="low"))
     (folders.tmp_path / "home").mkdir(exist_ok=True)  # the registrations' home holds the work home
     spaces = folders.spaces(state)
-    cwd = spaces.resolve_active().cwd if spaces.selected_id() else folders.vault
+    cwd = folders.vault
     launches: list[Launch] = []
 
     def make(launch: Launch, _prefs: Prefs, emit: Callable[[Event], None]) -> EchoDriver:
@@ -321,20 +319,6 @@ def test_a_fork_onto_an_existing_session_is_a_conflict_and_records_no_root(
     held = built.state.store.get_session_root(HELD)
     assert held is not None and held["display_root"] == str(folders.tmp_path / "elsewhere")
     assert [launch.session_id for launch in built.launches] == [SID]
-
-
-def test_a_new_session_in_the_active_code_folder_gets_a_root(tmp_path: Path) -> None:
-    folders = _folders(tmp_path, active_code=True)
-    built = _build(folders)
-    with running(built) as client, authed(client) as ws:
-        _open_v2(ws, SID)
-        roots = client.get("/api/v2/session-roots", headers=BEARER).json()
-    assert roots == {
-        "roots": [{"session_id": SID, "workspace_id": folders.code_id, "worktree_id": None}],
-        "truncated": False,
-    }
-    row = built.state.store.get_session_root(SID)
-    assert row is not None and Path(row["display_root"]) == folders.display
 
 
 def _create_worktree(client: TestClient, built: Built, folders: Folders) -> dict[str, Any]:

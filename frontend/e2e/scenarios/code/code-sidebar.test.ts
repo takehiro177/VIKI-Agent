@@ -301,11 +301,11 @@ async function fixture(page: Page, fileText?: string, editable = false) {
 }
 
 /** A new chat in front, with nothing sent: the right sidebar's Files tab holds the code folder
- * for the chat in front, which the window never has before one is started or opened. The chat's
- * Git chip reads the folder's changes once, which this waits for and leaves out of `calls`. */
+ * for the chat in front, which the window never has before one is started or opened. The Git chip
+ * reports the vault only, so no code route is read here and `calls` starts empty. */
 async function startChat(page: Page, wire: { calls: string[] }) {
   await newSidebarSession(page);
-  await expect.poll(() => wire.calls.includes(`${ACTIVE}/changes/`)).toBe(true);
+  await page.locator('textarea[aria-label="Message"]').waitFor();
   wire.calls.length = 0;
 }
 

@@ -292,7 +292,7 @@ button.projects-row-name {
   color: var(--t3);
 }
 
-.projects-dialog :is(input:not([type="radio"]), select, textarea) {
+.projects-dialog :is(input:not([type="radio"], [type="checkbox"]), select, textarea) {
   width: 100%;
   min-width: 0;
   padding: 8px;

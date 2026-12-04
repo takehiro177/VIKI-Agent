@@ -93,9 +93,8 @@ async def test_all_messaging_prefixes_removed_before_children(
         winproc.open_console(
             ["synthetic-cli", "auth", "login", "--claudeai"], cwd=tmp_path, env=env
         )
-        winproc.open_terminal(tmp_path, env)
         winproc.start_shell("synthetic-check-or-preview", cwd=tmp_path, env=env).release()
-    assert len(seen) == (7 if platform == "win32" else 4)
+    assert len(seen) == (6 if platform == "win32" else 4)
     assert all(child["OWNER_HOOK"] == "keep" for child in seen)
     assert seen[0]["CLAUDE_CODE_ENTRYPOINT"] == "sdk-py"
     assert seen[0]["CLAUDE_AGENT_SDK_CLIENT_APP"] == "viki-agent"

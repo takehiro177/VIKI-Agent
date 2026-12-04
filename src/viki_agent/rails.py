@@ -28,10 +28,9 @@ Rules (tests/acceptance/test_rails_accept.py pins them):
   detached; an unborn repository retains its branch without a HEAD. Each call is capped at
   5 s. A non-repository is reported only after Git availability and marker-free ancestry
   are established; ambiguity remains unknown. Failure warnings contain only the subcommand
-  and exception type, once per kind. Without `hardening` (a vault, at any policy) every
-  lookup runs in `winproc.untrusted_git`, and status stays out of submodules. Given
-  `operation` (a code folder's `CodeGit.operation`), every lookup runs inside it, and a
-  refused settings check gives the empty chip.
+  and exception type, once per kind. Every lookup runs in
+  `winproc.untrusted_git` (a vault's own repository settings are nobody's to trust, at any
+  policy), and status stays out of submodules.
 - read(vault, project_dir): a Rails from the four parts, each computed on its own; a part that
   raises is logged at WARNING (the exception type, never a path) and replaced by its empty
   value ([], routines(), VaultCounts(0, 0, 0), the empty chip), so one bad file never blanks
@@ -45,8 +44,6 @@ import json
 import logging
 import os
 import re
-from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -230,48 +227,30 @@ def counts(vault: Path) -> VaultCounts:
     )
 
 
-def git_chip(
-    vault: Path,
-    *,
-    hardening: tuple[str, ...] = (),
-    operation: Callable[[Path], AbstractContextManager[tuple[str, ...]]] | None = None,
-) -> GitChip:
+def git_chip(vault: Path) -> GitChip:
     if _has_git_scope_override():
         return GitChip(branch="", head="", committed_at="", dirty=None)
-    if operation is not None:
-        # A code folder's `CodeGit.operation`: once the folder has a Bot-copy baseline, no Git
-        # runs in it until its settings check passes; `status` alone would run a clean filter a
-        # Bot added. A refusal reads as unknown, like any other failed lookup.
-        try:
-            with operation(vault) as hooks:
-                return git_chip(vault, hardening=(*hardening, *hooks))
-        except Exception as exc:
-            _warn_once("settings check", exc)
-            return GitChip(branch="", head="", committed_at="", dirty=None)
-
     # A vault's own repository settings are nobody's to trust, at any policy, so its lookups run
     # untrusted, and status stays out of submodules: their own settings name filter drivers
-    # this read does not switch off. A code folder is read once trusted, with its `hardening`.
-    untrusted = not hardening
-    submodules = ("--ignore-submodules=all",) if untrusted else ()
+    # this read does not switch off.
 
     # Each normal lookup has a 5 s cap. A repo without detectable metadata needs one more
     # capped Git availability check, so the worst case is 25 s within the 60 s rail refresh.
     # These calls run in the read worker pool and must not strand the next poll.
     def try_git(*args: str) -> str | None:
         try:
-            return winproc.git(vault, *hardening, *args, timeout=5.0).strip()
+            return winproc.git(vault, *args, timeout=5.0).strip()
         except Exception as exc:
             _warn_once(args[0], exc)
             return None
 
-    with winproc.untrusted_git() if untrusted else nullcontext():
+    with winproc.untrusted_git():
         # --show-current succeeds with an empty value on detached HEAD and still names an
         # unborn branch. A failed branch lookup remains distinct from that successful empty one.
         branch_read = try_git("branch", "--show-current")
         head_read = try_git("rev-parse", "--short", "HEAD")
         date_read = try_git("log", "-1", "--format=%cI")
-        status = try_git("status", "--porcelain", *submodules)
+        status = try_git("status", "--porcelain", "--ignore-submodules=all")
         absent = (
             status is None
             and branch_read is None
@@ -324,13 +303,7 @@ def _proved_not_repository(vault: Path) -> bool:
     return True
 
 
-def rails_read(
-    vault: Path,
-    project_dir: Path,
-    *,
-    hardening: tuple[str, ...] = (),
-    operation: Callable[[Path], AbstractContextManager[tuple[str, ...]]] | None = None,
-) -> Rails:
+def rails_read(vault: Path, project_dir: Path) -> Rails:
     """Everything the rails show; see the module rules (`read` in the text above)."""
     agent_list: list[AgentInfo] = []
     count = VaultCounts(knowledge=0, sources=0, inbox=0)
@@ -346,7 +319,7 @@ def rails_read(
     except Exception as exc:
         _LOGGER.warning("rails: counts failed (%s)", type(exc).__name__)
     try:
-        chip = git_chip(vault, hardening=hardening, operation=operation)
+        chip = git_chip(vault)
     except Exception as exc:
         # Keep the other rails when an unexpected Git observation step raises outside
         # try_git. The fallback remains unknown and cannot certify a clean vault.

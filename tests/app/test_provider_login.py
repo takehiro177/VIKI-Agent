@@ -29,7 +29,7 @@ from starlette.testclient import TestClient
 
 from tests.test_server import BASE, BEARER, ORIGIN, _p1_app, _v2_routes, running
 from tests.test_winproc import _program
-from tests.workspace_code.test_open_terminal import _record
+from tests.workspace_code.terminal_fixtures import _record
 from viki_agent import config, winproc
 from viki_agent.app import provider_login
 from viki_agent.app.diagnostics import Readiness
@@ -310,6 +310,25 @@ def test_a_command_file_that_cannot_be_written_is_removed(tmp_path: Path) -> Non
     with pytest.raises(UnicodeEncodeError):
         winproc._command_file(["claude", "\udc80"], tmp_path, str(tmp_path))
     assert not any(tmp_path.iterdir())
+
+
+def test_a_macos_console_whose_launcher_fails_removes_its_private_script(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The `.command` file written for Terminal is removed when `open` fails to start, before the
+    error reaches the route: no sign-in script is left in the temp folder."""
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.setattr(sys, "platform", "darwin")
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise OSError("launcher failed")
+
+    monkeypatch.setattr(winproc, "_detached", fail)
+    with pytest.raises(OSError, match="launcher failed"):
+        winproc.open_console(control.login_argv(["/Apps/claude"]), cwd=tmp_path, env={"PATH": "x"})
+    assert not any(temp.iterdir())
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="runs the private POSIX script without a GUI")

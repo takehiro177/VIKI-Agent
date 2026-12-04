@@ -236,16 +236,10 @@ _MESSAGES = {
     "invalid_name": "Not a usable name.",
     "not_app_created": "The folder holds files this app did not create; nothing was removed.",
     "not_removable": "Only code folders can be removed from this list.",
-    "workspace_in_use": (
-        "Chats start in this folder, so it can't be removed. Choose another vault first."
-    ),
-    "worktrees_present": "This folder still has worktrees. Remove them in the Code view first.",
+    "worktrees_present": "This project still has worktrees. Remove them in Projects first.",
     "unavailable": "Couldn't write to the destination. Check the free space and access rights.",
     "kind_mismatch": ("This folder is already registered as the other kind (vault or code)."),
-    "trust_required": "Trust this folder first.",
-    "workspace_active": (
-        "The active folder's trust can't change. Select another workspace and restart first."
-    ),
+    "vault_required": "Only a vault can be the launch folder.",
 }
 
 
@@ -912,11 +906,6 @@ def _overlaps(key: str, other: str) -> bool:
     return _under(key, other) or _under(other, key)
 
 
-def _untrusted_code(row: WorkspaceRow) -> bool:
-    """A code folder is trusted only at `ordinary`; untrusted, it is never selected or run."""
-    return row["kind"] == "code" and row["policy"] != "ordinary"
-
-
 def _refuse_unacknowledged(inspection: PolicyInspection, acknowledged: Sequence[str]) -> None:
     """Refuse, naming exactly the required items `acknowledged` leaves out."""
     missing = [name for name in inspection.acknowledgements_required if name not in acknowledged]
@@ -1246,8 +1235,9 @@ class WorkspaceService:
         self._update_workspace(workspace_id, changed)
 
     def remove(self, workspace_id: str) -> None:
-        """Delete a code folder's registration row. Nothing inside the root is touched (ADR-050)."""
-        active_id = self.resolve_active().workspace.workspace_id
+        """Delete a code folder's registration row. Nothing inside the root is touched (ADR-050).
+        A code row an earlier version stored as the selection goes too: the selection is the
+        row's own `active` flag, so the delete clears it in the same write."""
 
         def refuse(current: WorkspaceRow | None) -> None:
             if current is None:
@@ -1256,8 +1246,6 @@ class WorkspaceService:
                 raise WorkspaceError("protected_root")
             if current["kind"] != "code":
                 raise WorkspaceError("not_removable")
-            if current["active"] or workspace_id == active_id:
-                raise WorkspaceError("workspace_in_use")
 
         refuse(self._store.get_workspace(workspace_id))
         # Worktrees live in their own table, unreachable from the `update_workspace`
@@ -1646,14 +1634,6 @@ class WorkspaceService:
         policy: PolicyKind,
         acknowledged: Sequence[str],
     ) -> Workspace:
-        active = self._active
-        if (
-            active is not None
-            and active.workspace.kind == "code"
-            and active.workspace.workspace_id == workspace_id
-        ):
-            # This launch's CLI runs in it; revoking means selecting another and restarting.
-            raise WorkspaceError("workspace_active")
         inspection = self.inspect_policy(workspace_id)
         _refuse_transition(inspection.policy, policy)
         if not inspection.root_available:
@@ -1696,7 +1676,8 @@ class WorkspaceService:
     ) -> None:
         """Record the choice. Selection is idempotent, so `command_id` only names the intent.
 
-        Choosing a vault the user opened is its trust step, as Trust is for a code folder: chats
+        Only a vault is chosen: a code folder is `vault_required`, trusted or not. Choosing a
+        vault the user opened is its trust step, as Trust is for a code folder: chats
         there load its settings, hooks, MCP servers, plugins and Git settings. Unless it is
         `ordinary` (acknowledged when it was made writable), it is chosen only when
         `acknowledged` names every item its inspection requires; the acknowledgement is not
@@ -1707,9 +1688,9 @@ class WorkspaceService:
             row = self._store.get_workspace(workspace_id)
             if row is None:
                 raise WorkspaceError("unknown_workspace")
-            if _untrusted_code(row):
-                raise WorkspaceError("trust_required")
-            if row["kind"] == "vault" and row["source"] == "opened" and row["policy"] != "ordinary":
+            if row["kind"] != "vault":
+                raise WorkspaceError("vault_required")
+            if row["source"] == "opened" and row["policy"] != "ordinary":
                 inspection = self.inspect_policy(workspace_id)
                 if not inspection.root_available:
                     raise WorkspaceError("root_unavailable")
@@ -1744,8 +1725,9 @@ class WorkspaceService:
         if selected is not None:
             row = next(row for row in rows if row["workspace_id"] == selected)
             workspace = _to_workspace(row)
+            # A code selection an earlier version stored launches Chat only; it stays stored.
             if (
-                not _untrusted_code(row)
+                row["kind"] == "vault"
                 and workspace.bootstrap != "pending"
                 and self.current_root(workspace) is not None
             ):

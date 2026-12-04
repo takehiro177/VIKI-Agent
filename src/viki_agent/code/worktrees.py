@@ -1270,6 +1270,22 @@ class WorktreeService:
         except MutationError as exc:
             raise WorktreeError(_RENAMED.get(exc.code, exc.code)) from None
 
+    def name_free(self, workspace_id: str, folder: Path, scratch_root: Path, name: str) -> bool:
+        """Whether `create_named` of `name` in `folder` passes its name check now: no row of the
+        folder holds the name, in any state, and nothing sits at the tree or scratch path. A
+        store failure is `unavailable`. Blocking; it writes nothing."""
+        try:
+            used = self._store.worktree_name_used(workspace_id, name)
+        except StateError:
+            raise WorktreeError("unavailable") from None
+        return not (used or os.path.lexists(folder / name) or os.path.lexists(scratch_root / name))
+
+    def branch_free(self, root: Path, branch: str) -> bool:
+        """Whether `create_named` of `branch` in the repository at `root` passes its branch check
+        now: no local branch of that name. A read under no lease, so a branch made after it is
+        still `branch_exists` at the create. Blocking; it writes nothing."""
+        return not self._branch_refs(root, branch).strip()
+
     def _prepare_named(
         self,
         workspace_id: str,

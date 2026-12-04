@@ -33,10 +33,11 @@ vi.mock("../../state/routineNotifications", async (importOriginal) => {
 });
 
 const codeReturn = vi.hoisted(() => ({ mode: "normal", identity: "name" }));
-// The Projects view stands for itself here: one control that opens Settings, as Add project does.
-// App draws the page Back above it.
+// The Projects view stands for itself here: one control that takes the focus and presses the
+// Settings shortcut, so Settings opens from a focused Projects control. App draws the page Back
+// above it.
 vi.mock("../../components/Projects/ProjectsView", () => ({
-  ProjectsView: (props: { onAddProject: () => void }) => {
+  ProjectsView: () => {
     const heading = useRef<HTMLHeadingElement>(null);
     useEffect(() => {
       heading.current?.focus();
@@ -56,12 +57,15 @@ vi.mock("../../components/Projects/ProjectsView", () => ({
     const control = () => (
       <button
         type="button"
-        onClick={props.onAddProject}
+        onClick={(event) => {
+          event.currentTarget.focus();
+          fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+        }}
         disabled={codeReturn.mode === "disabled"}
         aria-disabled={codeReturn.mode === "aria-disabled" || undefined}
         {...(codeReturn.identity !== "name" ? { [codeReturn.identity]: "code-settings" } : {})}
       >
-        {codeReturn.mode === "renamed" ? "Current settings" : "Add project"}
+        {codeReturn.mode === "renamed" ? "Current settings" : "Open settings"}
       </button>
     );
     return (
@@ -232,12 +236,12 @@ test("one page Back restores Projects through actual Settings history without re
   await settled();
   expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
   await openProjects();
-  await click(screen.getByRole("button", { name: "Add project" }));
+  await click(screen.getByRole("button", { name: "Open settings" }));
   expect(screen.getAllByRole("button", { name: "Back" })).toHaveLength(1);
-  await click(screen.getByRole("tab", { name: "General" }));
-  await click(screen.getByRole("tab", { name: "General" }));
+  await click(screen.getByRole("tab", { name: "Vault" }));
+  await click(screen.getByRole("tab", { name: "Vault" }));
   await click(back());
-  expect(document.getElementById("settings-tab-workspaces")?.getAttribute("aria-selected")).toBe(
+  expect(document.getElementById("settings-tab-general")?.getAttribute("aria-selected")).toBe(
     "true",
   );
   await click(back());
@@ -291,7 +295,7 @@ test("fresh page and derived Recovery expose disabled Back with an honest curren
   expect(document.getElementById(back().getAttribute("aria-describedby") ?? "")?.textContent).toBe(
     "No earlier page in this window.",
   );
-  await click(screen.getByRole("button", { name: "Add project" }));
+  await click(screen.getByRole("button", { name: "Open settings" }));
   shell.data.capabilities.app.mode = "recovery";
   await act(async () => {
     viki.store.setStatus("reconnecting");
@@ -325,7 +329,7 @@ test.each(["Agents", "Vault"])(
     mount({ peers: true });
     await settled();
     await openProjects();
-    await click(screen.getByRole("button", { name: "Add project" }));
+    await click(screen.getByRole("button", { name: "Open settings" }));
     await click(
       within(screen.getByRole("navigation", { name: "Navigation and sessions" })).getByRole(
         "button",
@@ -334,7 +338,7 @@ test.each(["Agents", "Vault"])(
     );
     expect(screen.getAllByRole("button", { name: "Back" })).toHaveLength(1);
     await click(back());
-    expect(document.getElementById("settings-tab-workspaces")?.getAttribute("aria-selected")).toBe(
+    expect(document.getElementById("settings-tab-general")?.getAttribute("aria-selected")).toBe(
       "true",
     );
   },
@@ -344,12 +348,12 @@ test("Data's actual page callback restores Settings through one Back", async () 
   mount();
   await settled();
   await openProjects();
-  await click(screen.getByRole("button", { name: "Add project" }));
+  await click(screen.getByRole("button", { name: "Open settings" }));
   await click(screen.getByRole("button", { name: "App menu" }));
   await click(screen.getByRole("menuitem", { name: "Data locations" }));
   expect(screen.getAllByRole("button", { name: "Back" })).toHaveLength(1);
   await click(back());
-  expect(document.getElementById("settings-tab-workspaces")?.getAttribute("aria-selected")).toBe(
+  expect(document.getElementById("settings-tab-general")?.getAttribute("aria-selected")).toBe(
     "true",
   );
 });
@@ -376,7 +380,7 @@ test.each(["name", "id", "data-page", "data-region"])(
     mount();
     await settled();
     await openProjects();
-    const opener = screen.getByRole("button", { name: "Add project" });
+    const opener = screen.getByRole("button", { name: "Open settings" });
     const outer = opener.closest<HTMLElement>('[data-region="view"]');
     if (!outer) throw new Error("Missing current outer view");
     outer.scrollTop = 84;
@@ -388,7 +392,7 @@ test.each(["name", "id", "data-page", "data-region"])(
     const focus = vi.spyOn(HTMLElement.prototype, "focus");
     await click(back());
     const returned = screen.getByRole("button", {
-      name: identity === "name" ? "Add project" : "Current settings",
+      name: identity === "name" ? "Open settings" : "Current settings",
     });
     expect(returned).not.toBe(opener);
     expect(document.activeElement).toBe(returned);
@@ -414,7 +418,7 @@ test.each([
   mount();
   await settled();
   await openProjects();
-  const opener = screen.getByRole("button", { name: "Add project" });
+  const opener = screen.getByRole("button", { name: "Open settings" });
   opener.focus();
   await click(opener);
   codeReturn.mode = mode;
@@ -426,13 +430,13 @@ test("Back prefers a connected Settings opener over the page entry heading", asy
   mount();
   await settled();
   await openProjects();
-  await click(screen.getByRole("button", { name: "Add project" }));
-  const general = screen.getByRole("tab", { name: "General" });
-  general.focus();
-  await click(general);
+  await click(screen.getByRole("button", { name: "Open settings" }));
+  const vault = screen.getByRole("tab", { name: "Vault" });
+  vault.focus();
+  await click(vault);
   await click(back());
-  expect(document.activeElement).toBe(general);
-  expect(document.getElementById("settings-tab-workspaces")?.getAttribute("aria-selected")).toBe(
+  expect(document.activeElement).toBe(vault);
+  expect(document.getElementById("settings-tab-general")?.getAttribute("aria-selected")).toBe(
     "true",
   );
 });
@@ -441,7 +445,7 @@ test("a later accepted forward transition cancels obsolete Back restoration", as
   mount({ peers: true });
   await settled();
   await openProjects();
-  const opener = screen.getByRole("button", { name: "Add project" });
+  const opener = screen.getByRole("button", { name: "Open settings" });
   opener.focus();
   await click(opener);
   const obsoleteFocus = vi.spyOn(HTMLElement.prototype, "focus");
@@ -459,7 +463,7 @@ test("a later accepted forward transition cancels obsolete Back restoration", as
     obsoleteFocus.mock.contexts.some(
       (node) =>
         node instanceof HTMLElement &&
-        ["Add project", "Projects fixture"].includes(node.textContent ?? ""),
+        ["Open settings", "Projects fixture"].includes(node.textContent ?? ""),
     ),
   ).toBe(false);
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Agents" }));
@@ -468,7 +472,7 @@ async function escapeSettings() {
   mount();
   await settled();
   await openProjects();
-  const opener = screen.getByRole("button", { name: "Add project" });
+  const opener = screen.getByRole("button", { name: "Open settings" });
   opener.focus();
   await click(opener);
   back().focus();
@@ -497,7 +501,7 @@ test("page Escape clicks the mounted Back once and restores its actual Projects 
   expect(nativeClick).toHaveBeenCalledTimes(1);
   expect(event.defaultPrevented).toBe(true);
   expect(screen.getByRole("heading", { name: "Projects fixture" })).toBeTruthy();
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add project" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open settings" }));
   await pageEscape(back());
   expect(screen.getByLabelText("Message")).toBeTruthy();
 });
@@ -553,9 +557,7 @@ test.each([
   const nativeClick = vi.spyOn(control, "click");
   await pageEscape(control, init, consumed);
   expect(nativeClick).not.toHaveBeenCalled();
-  expect(
-    screen.getByRole("tab", { name: "Workspaces and Vault" }).getAttribute("aria-selected"),
-  ).toBe("true");
+  expect(screen.getByRole("tab", { name: "General" }).getAttribute("aria-selected")).toBe("true");
   await pageEscape(control);
   expect(nativeClick).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("heading", { name: "Projects fixture" })).toBeTruthy();
@@ -582,9 +584,7 @@ test.each(["input", "textarea", "select", "contenteditable", "code-editor"])(
     await pageEscape(field);
     expect(nativeClick).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(field);
-    expect(
-      screen.getByRole("tab", { name: "Workspaces and Vault" }).getAttribute("aria-selected"),
-    ).toBe("true");
+    expect(screen.getByRole("tab", { name: "General" }).getAttribute("aria-selected")).toBe("true");
     host.remove();
     control.focus();
     await pageEscape();
@@ -596,15 +596,13 @@ test("a same-turn accepted subpage excludes its old mounted Back from Escape", a
   const control = await escapeSettings();
   const nativeClick = vi.spyOn(control, "click");
   await act(async () => {
-    fireEvent.click(screen.getByRole("tab", { name: "General" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Vault" }));
     fireEvent.keyDown(control, { key: "Escape" });
   });
   expect(nativeClick).not.toHaveBeenCalled();
-  expect(screen.getByRole("tab", { name: "General" }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("tab", { name: "Vault" }).getAttribute("aria-selected")).toBe("true");
   await click(back());
-  expect(
-    screen.getByRole("tab", { name: "Workspaces and Vault" }).getAttribute("aria-selected"),
-  ).toBe("true");
+  expect(screen.getByRole("tab", { name: "General" }).getAttribute("aria-selected")).toBe("true");
   await click(back());
   expect(screen.getByRole("heading", { name: "Projects fixture" })).toBeTruthy();
 });
@@ -618,7 +616,7 @@ test("root and current Recovery Back do not admit page Escape", async () => {
   await pageEscape(root);
   expect(rootClick).not.toHaveBeenCalled();
   expect(screen.getByRole("heading", { name: "Projects fixture" })).toBeTruthy();
-  await click(screen.getByRole("button", { name: "Add project" }));
+  await click(screen.getByRole("button", { name: "Open settings" }));
   shell.data.capabilities.app.mode = "recovery";
   await act(async () => {
     viki.store.setStatus("reconnecting");
@@ -642,9 +640,7 @@ test("actual app menu and modal own Escape before the page Back", async () => {
   await pageEscape();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(nativeClick).not.toHaveBeenCalled();
-  expect(
-    screen.getByRole("tab", { name: "Workspaces and Vault" }).getAttribute("aria-selected"),
-  ).toBe("true");
+  expect(screen.getByRole("tab", { name: "General" }).getAttribute("aria-selected")).toBe("true");
 });
 
 test("onboarding form Escape returns only to its local chooser", async () => {
@@ -735,7 +731,7 @@ test("Routine detail through Settings Back restores the exact reader ID", async 
   const { routines } = await routineHistory();
   await click(routineRow("Routine/A"));
   await act(async () => void fireEvent.keyDown(window, { key: ",", ctrlKey: true }));
-  expect(screen.getByRole("tab", { name: "Workspaces and Vault" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "General" })).toBeTruthy();
   await click(back());
   expect(screen.getByRole("heading", { name: "Routine/A" })).toBeTruthy();
   expect(routines.get.mock.calls.map(([id]) => id)).toEqual(["Routine/A", "Routine/A"]);
@@ -1291,7 +1287,7 @@ test("a Vault target from another active workspace refuses without popping or re
     await vaultListing();
     await click(noteRow("A"));
     await click(screen.getByRole("button", { name: "App menu" }));
-    await click(screen.getByRole("menuitem", { name: "Switch workspace" }));
+    await click(screen.getByRole("menuitem", { name: "Switch vault" }));
     const reads = shell.calls.filter((call) => call.method === "workspaces").length;
     const original = shell.data.workspaces;
     const other = workspaceFixture({ workspace_id: "77777777-7777-4777-8777-777777777777" });

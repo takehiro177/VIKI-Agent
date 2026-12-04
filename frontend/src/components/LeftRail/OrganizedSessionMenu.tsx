@@ -18,7 +18,7 @@ export interface OrganizedSessionMenuProps {
   newWindowError?: string | null;
   onExport?: () => void;
   onOpenTerminal?: () => void;
-  onNewChatInWorkspace?: () => void;
+  newChatHere?: { label: string; onSelect: () => void };
 }
 
 export function OrganizedSessionMenu({
@@ -41,7 +41,7 @@ export function OrganizedSessionMenu({
   newWindowError,
   onExport,
   onOpenTerminal,
-  onNewChatInWorkspace,
+  newChatHere,
 }: OrganizedSessionMenuProps) {
   const [open, setOpen] = useState(false);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
@@ -153,10 +153,10 @@ export function OrganizedSessionMenu({
                 Select turns to export
               </Dropdown.Item>
             )}
-            {onNewChatInWorkspace && (
-              <Dropdown.Item className="mi" onSelect={() => onNewChatInWorkspace()}>
+            {newChatHere && (
+              <Dropdown.Item className="mi" onSelect={() => newChatHere.onSelect()}>
                 <Icon name="newChat" size={14} />
-                New chat in workspace…
+                {newChatHere.label}
               </Dropdown.Item>
             )}
             <Dropdown.Item className="mi" disabled={pending} onSelect={onArchive}>

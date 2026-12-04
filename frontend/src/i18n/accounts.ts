@@ -35,9 +35,6 @@ export const catalog = defineCatalog({
     "accounts.pick.bot_default": "Default: the folder's choice",
     "accounts.pick.bot_hint":
       "This Bot's new chats run on this account. Its choice comes before its folder's.",
-    "accounts.pick.folders_heading": "Claude account per folder",
-    "accounts.pick.folders_hint":
-      "New chats in a folder run on the account chosen here, unless the chat or its Bot chooses another.",
     "accounts.new_chat.label": "Claude account for this chat",
     "accounts.new_chat.inherit": "Use the folder's or Bot's choice",
   },

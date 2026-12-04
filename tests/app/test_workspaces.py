@@ -1395,14 +1395,14 @@ def test_an_mcp_json_alone_asks_for_claude_config_to_choose_or_write(tmp_path: P
     service.select(OTHER_COMMAND, workspace.workspace_id)
     assert service.selected_id() == workspace.workspace_id
 
-    # An acknowledgement never stands in for a code folder's Trust.
+    # An acknowledgement never makes a code folder the launch folder.
     repo = tmp_path / "repo"
     repo.mkdir()
     write_lf(repo / ".mcp.json", "{}\n")
     code, _ = service.register_existing(OTHER_COMMAND, str(repo), kind="code")
     with pytest.raises(WorkspaceError) as untrusted:
         service.select(COMMAND, code.workspace_id, ["claude_config_present"])
-    assert untrusted.value.code == "trust_required"
+    assert untrusted.value.code == "vault_required"
 
 
 def test_a_plain_folder_and_a_migrated_vault_are_chosen_with_no_acknowledgement(

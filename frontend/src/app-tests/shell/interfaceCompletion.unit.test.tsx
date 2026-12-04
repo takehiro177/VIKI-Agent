@@ -582,7 +582,7 @@ test("export reveals existing selected-turn controls without claiming an export 
 });
 
 test.each(["Win32", "MacIntel", "Linux x86_64"])(
-  "terminal on %s opens a Shell tab in the pinned worktree and workspace action opens the chooser",
+  "terminal on %s opens a Shell tab in the pinned worktree, and a removed worktree offers no New chat here",
   async (platform) => {
     Object.defineProperty(navigator, "platform", { value: platform, configurable: true });
     const code = workspaceFixture({ workspace_id: CODE, kind: "code", name: "Code lab" });
@@ -626,7 +626,9 @@ test.each(["Win32", "MacIntel", "Linux x86_64"])(
         ],
         truncated: false,
       }),
-      record: vi.fn(),
+      record: vi.fn(async () => {
+        throw new RootsApiError("unavailable");
+      }),
       create: vi.fn(),
       remove: vi.fn(),
       archives: vi.fn(async () => {
@@ -698,9 +700,11 @@ test.each(["Win32", "MacIntel", "Linux x86_64"])(
       rows: 30,
     });
     const choices = await menu(container);
-    await click(within(choices).getByRole("menuitem", { name: "New chat in workspace…" }));
-    expect(screen.getByRole("heading", { name: "Projects", level: 1 })).toBeTruthy();
-    expect(screen.queryByRole("combobox", { name: "Code folder" })).toBeNull();
+    // A removed worktree offers no New chat here: nothing asks the server, nothing starts.
+    expect(
+      within(choices).queryByRole("menuitem", { name: "New chat in this worktree" }),
+    ).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Projects", level: 1 })).toBeNull();
     expect(rootsApi.record).not.toHaveBeenCalled();
     expect(
       socket.sent.some((frame) => frame.type === "session.open" || frame.type === "turn.send"),

@@ -100,7 +100,7 @@ def test_a_code_copy_of_a_protected_vault_is_bound_protected_and_never_trusted(
     assert trust.value.code == "protected_root"
     with pytest.raises(WorkspaceError) as select:
         service.select(COMMAND, code.workspace_id)
-    assert select.value.code == "trust_required"
+    assert select.value.code == "vault_required"
 
 
 # --- vault services never see a code folder ---------------------------------------------------
@@ -290,45 +290,52 @@ def test_a_bare_layout_of_plain_files_asks_for_the_git_acknowledgement(
     assert inspected["plain"].acknowledgements_required == []
 
 
-def test_an_untrusted_code_folder_is_neither_selected_nor_activated(tmp_path: Path) -> None:
-    store = store_at(tmp_path)
-    service = service_at(tmp_path, store)
+def test_a_code_folder_is_never_selected_trusted_or_not(tmp_path: Path) -> None:
+    """Only a vault can be the launch folder: the kind is refused before trust is looked at,
+    and the selection the store holds stays as it was."""
+    service = service_at(tmp_path)
+    vault, _ = service.register_existing(COMMAND, str(folder(tmp_path, "notes")))
+    service.select(COMMAND, vault.workspace_id)
     untrusted, _ = service.register_existing(COMMAND, str(folder(tmp_path, "repo")), kind="code")
-    with pytest.raises(WorkspaceError) as select:
-        service.select(COMMAND, untrusted.workspace_id)
-    assert select.value.code == "trust_required"
-    assert service.selected_id() is None
-
-    # Trusted, selected, then revoked from another launch: the next launch does not activate it.
     code_id = trusted(service, folder(tmp_path, "trusted"))
-    service.select(COMMAND, code_id)
-    service_at(tmp_path, store).set_policy(COMMAND, code_id, 2, "existing_readonly", [])
-    active = service_at(tmp_path, store).resolve_active()
-    assert active.workspace.kind == "scratch" and active.chat_only is True
-    assert active.selected_id == code_id
+    for target in (untrusted.workspace_id, code_id):
+        with pytest.raises(WorkspaceError) as select:
+            service.select(OTHER_COMMAND, target)
+        assert select.value.code == "vault_required"
+        assert select.value.message == "Only a vault can be the launch folder."
+        assert service.selected_id() == vault.workspace_id
 
 
-# --- the active code folder -------------------------------------------------------------------
+# --- a code selection stored by an earlier version ----------------------------------------------
 
 
-def test_the_active_code_folder_runs_in_its_root_and_keeps_its_policy(tmp_path: Path) -> None:
+def test_a_stored_code_selection_launches_chat_only_and_is_kept(tmp_path: Path) -> None:
+    """A selection an earlier version stored stays in the store: the launch runs Chat only in
+    the scratch folder, names the stored id, and writes nothing."""
     store = store_at(tmp_path)
     service = service_at(tmp_path, store)
-    root = folder(tmp_path, "repo")
-    code_id = trusted(service, root)
-    service.select(COMMAND, code_id)
-    active = service.resolve_active()
-    assert active.workspace.kind == "code" and active.workspace.workspace_id == code_id
-    assert active.cwd == Path(active.workspace.root.display) == root
-    assert active.selected_by == "registration" and active.chat_only is False
-    with pytest.raises(WorkspaceError) as revoke:
-        service.set_policy(COMMAND, code_id, 2, "existing_readonly", [])
-    assert revoke.value.code == "workspace_active"
+    code_id = trusted(service, folder(tmp_path, "repo"))
+    store.select_workspace(code_id)
+
+    active = service_at(tmp_path, store).resolve_active()
+
+    assert active.workspace.kind == "scratch" and active.chat_only is True
+    assert active.selected_by == "builtin" and active.selected_id == code_id
+    assert service.selected_id() == code_id
     assert service.get(code_id, kind=None).policy == "ordinary"
 
-    # A vault's policy is not held by the active code folder.
-    vault, _ = service.register_existing(COMMAND, str(folder(tmp_path, "notes")))
-    assert service.set_policy(COMMAND, vault.workspace_id, 1, "protected", []).policy == "protected"
+
+def test_a_stored_code_selection_s_trust_can_change(tmp_path: Path) -> None:
+    store = store_at(tmp_path)
+    service = service_at(tmp_path, store)
+    code_id = trusted(service, folder(tmp_path, "repo"))
+    store.select_workspace(code_id)
+    assert service.resolve_active().workspace.kind == "scratch"
+
+    revoked = service.set_policy(COMMAND, code_id, 2, "existing_readonly", [])
+
+    assert revoked.policy == "existing_readonly"
+    assert service.selected_id() == code_id
 
 
 def test_viki_vault_naming_a_code_folder_is_ignored(
@@ -421,50 +428,23 @@ def test_remove_checks_protected_before_kind_and_kind_before_use(tmp_path: Path)
     assert kind_first.value.code == "not_removable"
 
 
-def test_remove_refuses_the_active_code_folder(tmp_path: Path) -> None:
-    service = service_at(tmp_path)
-    code_id = trusted(service, folder(tmp_path, "repo"))
-    service.select(COMMAND, code_id)
-
-    with pytest.raises(WorkspaceError) as refused:
-        service.remove(code_id)
-    assert refused.value.code == "workspace_in_use"
-
-
-def test_remove_refuses_a_revoked_but_still_selected_code_folder(tmp_path: Path) -> None:
-    """The stored selection blocks removal even when this launch no longer resolves active to
-    it (trust was revoked after selection, so `resolve_active` now falls back to scratch)."""
+def test_remove_clears_a_stored_code_selection_in_the_same_write(tmp_path: Path) -> None:
+    """A code selection an earlier version stored (this launch runs in scratch, Chat only) goes
+    with its row: the window has no other way to clear it, and nothing dangles."""
     store = store_at(tmp_path)
     service = service_at(tmp_path, store)
     code_id = trusted(service, folder(tmp_path, "repo"))
-    service.select(COMMAND, code_id)
-    service.set_policy(COMMAND, code_id, 2, "existing_readonly", [])
+    other_id = trusted(service, folder(tmp_path, "other"))
+    store.select_workspace(code_id)
+    assert service_at(tmp_path, store).resolve_active().chat_only
 
-    with pytest.raises(WorkspaceError) as refused:
-        service.remove(code_id)
-    assert refused.value.code == "workspace_in_use"
-    assert service.resolve_active().workspace.kind == "scratch"
+    fresh = service_at(tmp_path, store)
+    fresh.remove(code_id)
 
-
-def test_remove_refuses_a_code_folder_resolved_active_before_a_later_reselection(
-    tmp_path: Path,
-) -> None:
-    """`resolve_active` memoizes once per launch. If the launch resolved active to a code
-    folder and the stored selection then moves to a vault, that code folder's `active` column
-    is now 0, but the launch still runs in it, so removal must still be `workspace_in_use`."""
-    store = store_at(tmp_path)
-    service = service_at(tmp_path, store)
-    code_id = trusted(service, folder(tmp_path, "repo"))
-    service.select(COMMAND, code_id)
-    assert service.resolve_active().workspace.workspace_id == code_id
-
-    vault, _ = service.register_existing(OTHER_COMMAND, str(folder(tmp_path, "notes")))
-    service.select(OTHER_COMMAND, vault.workspace_id)
-
-    with pytest.raises(WorkspaceError) as refused:
-        service.remove(code_id)
-    assert refused.value.code == "workspace_in_use"
-    assert code_id in [workspace.workspace_id for workspace in service.list(kind="code")]
+    assert [row["workspace_id"] for row in store.list_workspaces()] == [other_id]
+    assert not any(row["active"] for row in store.list_workspaces())
+    active = service_at(tmp_path, store).resolve_active()
+    assert active.chat_only and active.workspace.kind == "scratch"
 
 
 @pytest.mark.parametrize("state", ["ready", "creating", "removing", "kept"])
@@ -535,14 +515,14 @@ def test_remove_finds_a_worktree_behind_any_history(tmp_path: Path) -> None:
     assert refused.value.code == "worktrees_present"
 
 
-def test_remove_checks_use_before_worktrees(tmp_path: Path) -> None:
-    """The active code folder is `workspace_in_use`, even carrying a live worktree that would
-    otherwise be `worktrees_present`."""
+def test_remove_of_a_stored_code_selection_still_refuses_a_live_worktree(tmp_path: Path) -> None:
+    """A selected code folder carrying a live worktree is `worktrees_present`, and its stored
+    selection stays."""
     store = store_at(tmp_path)
     service = service_at(tmp_path, store)
     root = folder(tmp_path, "repo")
     code_id = trusted(service, root)
-    service.select(COMMAND, code_id)
+    store.select_workspace(code_id)
     store.insert_worktree(_worktree_row(code_id, root / "w"), limit=32)
     store.update_worktree_state(
         "44444444-4444-4444-8444-444444444444", "creating", "ready", "2026-01-01T00:00:00.000Z"
@@ -550,4 +530,5 @@ def test_remove_checks_use_before_worktrees(tmp_path: Path) -> None:
 
     with pytest.raises(WorkspaceError) as refused:
         service.remove(code_id)
-    assert refused.value.code == "workspace_in_use"
+    assert refused.value.code == "worktrees_present"
+    assert [row["workspace_id"] for row in store.list_workspaces() if row["active"]] == [code_id]

@@ -189,7 +189,7 @@ test("optional services invoke only their exact callback and do not open the row
     onNewWindow: vi.fn(),
     onExport: vi.fn(),
     onOpenTerminal: vi.fn(),
-    onNewChatInWorkspace: vi.fn(),
+    newChatHere: { label: "New chat in this worktree", onSelect: vi.fn() },
   };
   const onRow = vi.fn();
   render(
@@ -202,7 +202,7 @@ test("optional services invoke only their exact callback and do not open the row
     ["New window", callbacks.onNewWindow],
     ["Select turns to export", callbacks.onExport],
     ["Open in terminal", callbacks.onOpenTerminal],
-    ["New chat in workspace…", callbacks.onNewChatInWorkspace],
+    ["New chat in this worktree", callbacks.newChatHere.onSelect],
   ] as const) {
     open();
     fireEvent.click(screen.getByRole("menuitem", { name }));
@@ -267,7 +267,7 @@ test("every item carries exactly one mapped icon before its text", () => {
     onFork: vi.fn(),
     onOpenTranscript: vi.fn(),
     onExport: vi.fn(),
-    onNewChatInWorkspace: vi.fn(),
+    newChatHere: { label: "New chat in this worktree", onSelect: vi.fn() },
     onClose: vi.fn(),
   };
   render(<OrganizedSessionMenu {...props(callbacks)} />);
@@ -283,7 +283,7 @@ test("every item carries exactly one mapped icon before its text", () => {
     ["Fork", "fork"],
     ["Open transcript in VS Code", "transcript"],
     ["Select turns to export", "export"],
-    ["New chat in workspace…", "newChat"],
+    ["New chat in this worktree", "newChat"],
     ["Archive", "archive"],
     ["Close session", "close"],
   ] as const) {

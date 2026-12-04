@@ -4,8 +4,8 @@ See every worktree of your projects with its stage and the one next step, from o
 
 ## Open Projects
 Select **Projects** in the left rail. The view lists each project you have added, with its worktrees under it. A project is a code repository; its **Main checkout** is the folder you added.
-Select **Add project…** to go to **Settings** › **Workspaces and Vault**, where you add folders and trust them. That page keeps its name for now.
-Until you trust a project, VIKI starts no session there and runs no Git command on it. Its row says **Not trusted**, and its one button is **Trust this project**; **Trust…** and **Trust this folder** on **Workspaces and Vault** do the rest. Trust a project only if you're willing to run its commands yourself.
+Select **Add project…** to open a dialog over Projects, where you pick a repository folder or type its path, then offer **Trust…** for it.
+Until you trust a project, VIKI starts no session there and runs no Git command on it. Its row says **Not trusted**, and its one button is **Trust this project**; its **Settings** tab holds the rest. Trust a project only if you're willing to run its commands yourself.
 In a window narrower than 800 pixels, the page you open replaces the tree. **← Projects** brings the tree back.
 
 ## The tree and its first line
@@ -29,7 +29,7 @@ Select a project's name. Its page shows the folder, the branch of the main check
 - **Worktrees**: a table of the project's worktrees with stage, branch and base, Git state and the main button. Below it are archived changes you can **Restore**, and **Worktrees made outside VIKI Agent**, where you **Adopt** or **Remove** worktrees Git lists that VIKI did not make.
 - **Files**: the project's folder tree and quick open. A file opens read-only.
 - **Issues**: the project's open GitHub issues, read through your own GitHub CLI (`gh`). **New worktree from issue** opens New worktree named for the issue, with the issue's title, link and text, quoted as text from GitHub, as the first message. Nothing is sent until you send it. If `gh` isn't installed, select **Get the GitHub CLI**; if it isn't signed in, run `gh auth login` in a terminal, then select **Refresh**.
-- **Settings**: whether the project is trusted, and **Manage trust** or **Trust this project**, which open **Workspaces and Vault**.
+- **Settings**: **Trust** (trust or stop trusting the project); **Share with vault chats** (chats that start in your vault can also work in this project and its worktrees, for up to 3 projects, and the switch is off with a reason when the project isn't trusted or 3 are already shared); **Claude account** (the account new chats in this project run on); **Open in VS Code**; and **Remove from list**, which asks you to confirm and changes nothing on disk. A shared project shows **Shared with vault chats** in its header.
 
 ## A worktree's page
 Select a worktree's name. The page shows its stage, one line of why, the main button, the branch and its base, and the chats there with **New chat**. Its tabs:
@@ -38,12 +38,13 @@ Select a worktree's name. The page shows its stage, one line of why, the main bu
 - **Pull request**: the branch's GitHub pull request, read through your own `gh`: its state, review decision and checks, each with a **Details** link. **Send to chat** puts the review comments and failed checks in the message box of the worktree's chat, quoted as text from GitHub; nothing is sent until you send it.
 - **Previews**: run a preview of this worktree.
 Checks and previews are not sandboxes, and VIKI Agent does not require them to pass before you ship.
-**⋯ More** has **Open terminal**, **Copy path** and **Remove worktree…**. **Open in VS Code** shows there for a project's main checkout only.
+**⋯ More** has **Open terminal**, **Copy path** and **Remove worktree…**. **Open in VS Code** opens the worktree's own folder once it is ready; a Bot's worktree has none.
 
 ## New worktree
 Select **New worktree**, on **Projects** or on a project's page. Fill in:
 - **Project**, and **Name**: lowercase letters, numbers and `.` `_` `-`, up to 64 characters.
 - **Start from**: **Current checkout**, or **Branch**.
+- **Also in**, when you start from **Current checkout** and other trusted projects exist: tick projects to make the same branch `viki/<name>` in each. All are made or none; a refusal names the project, and the name stays used after a failed try, so choose another.
 - **Purpose**, and **First message (not sent)**.
 Select **Create worktree**. The dialog closes at once and the worktree shows as **Setting up**. VIKI makes it at `<work home>/<project>/<name>` on the branch `viki/<name>`. The work home is the folder **Settings** › **General** › **Work home** sets (default `viki-work` in your home folder).
 When it can't be made, the row says why and offers **Retry** and **Dismiss**:
@@ -57,11 +58,11 @@ A name or branch with characters outside those rules is refused with the rule's 
 
 ## Clean up and Remove from list
 **Clean up** on a merged worktree removes it with its local branch when its work is proven merged; otherwise it archives it for 30 days with its branch kept. The page then says **The worktree is removed.** or **Its work is archived and its branch is kept.** Restore an archived one from its project's **Worktrees** tab.
-**Remove from list** on a missing worktree does the same for the record of a folder that is gone. On a project whose folder is gone, it opens **Workspaces and Vault**, where folders are removed; nothing on disk changes.
+**Remove from list** on a missing worktree does the same for the record of a folder that is gone. On a project whose folder is gone, remove it from the project's **Settings** tab; nothing on disk changes.
 **Remove worktree…** in **⋯ More** deletes the worktree's folder, including ignored files such as build output; the branch and its commits stay. It refuses when files are changed or new (commit or discard them first), or when a chat runs there.
 
 ## In a chat and on Kanban
-In an open chat, the right panel's **Work** tab shows the worktree the chat works in: its name (select it to open its page), its stage, **{branch} from {base}** and its main button. A chat in a project's own folder shows **{project} · main checkout** instead. **Clean up** and **Remove from list** open the worktree's page, where their answer shows.
+In an open chat, the right panel's **Work** tab shows the worktree the chat works in: its name (select it to open its page), its stage, **{branch} from {base}** and its main button. A chat in a project's own folder shows **{project} · main checkout** instead. The chat's header shows the same place: **{project} › {name}** with its stage, **{project} · main checkout**, **{project} · Bot worktree**, or **{n} projects** for a vault chat that also works in shared projects, with **Manage in Projects**. A chat's menu offers **New chat in this worktree** or **New chat in main checkout**. **Clean up** and **Remove from list** open the worktree's page, where their answer shows.
 The **Files** tab shows that folder's file tree and quick open; **Open in Projects** opens the project's page. A file opens read-only, beside the chat when there's room, or in the middle pane otherwise. Select some lines and choose **Quote in chat** to add the exact reference to your draft, without sending it. Close with **Close code preview**, or select **Back to chat**.
 A Kanban card shows one chip per worktree made for it, as "name · stage". Select a chip to open the worktree's page. In Live now, a chat that works in a worktree reads "name · stage" under its title. Tie a worktree to a card with `viki-agent worktree new --card kanban/<card>.md`; if the card has `project/<slug>` tags, one must name the project.
 

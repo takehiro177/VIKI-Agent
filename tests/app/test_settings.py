@@ -2057,9 +2057,9 @@ def test_decision_keys_sit_together_after_voice_speak_while_writing() -> None:
     ]
 
 
-def test_code_work_home_spec_sits_after_folder_groups() -> None:
+def test_code_work_home_spec_sits_after_the_workbench_keys() -> None:
     keys = list(KEYS)
-    assert keys.index("code.work_home") == keys.index("code.folder_groups") + 1
+    assert keys.index("code.work_home") == keys.index("workbench.worktree_cleanup") + 1
     spec = KEYS["code.work_home"]
     assert (spec.kind, spec.default, spec.applies, spec.personal) == ("string", "", "now", True)
     assert spec.max_len == 1024

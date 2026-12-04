@@ -1,9 +1,12 @@
-/** New worktree (design 1.6): Project, Name, Start from (the current checkout or a branch), Purpose
- * and First message. Create hands the form to `onCreate` and closes at once; the pending row, the
- * refusal and the chat belong to the caller. The first message is only an unsent draft here and
- * after: nothing in this file sends it. */
+/** New worktree (design 1.6): Project, Name, Start from (the current checkout or a branch), Also in,
+ * Purpose and First message. Create hands the form to `onCreate`, or to `onCreateAcross` when other
+ * projects are ticked under Also in, and closes at once; the pending rows, the refusal and the chat
+ * belong to the caller. Also in makes the same branch, `viki/<name>`, from each project's current
+ * checkout, so it is offered only with `onCreateAcross` and only while Start from is the current
+ * checkout. The first message is only an unsent draft here and after: nothing in this file sends
+ * it. */
 import { type ReactElement, useId, useRef, useState } from "react";
-import { t } from "../../i18n/t";
+import { t, tf } from "../../i18n/t";
 import type { NewWorktreeForm } from "../../state/projects";
 import { isComposingKeydown } from "../Composer/ime";
 import { useModalFocus } from "../Dialog/useModalFocus";
@@ -11,6 +14,9 @@ import "./Projects.css";
 
 /** The server caps a name at 64 characters (the `invalid_name` refusal). */
 const NAME_MAX = 64;
+
+/** One task makes trees in at most 8 projects: the chosen one and 7 others (`rootsApi.startTask`). */
+const MAX_OTHERS = 7;
 
 export interface NewWorktreeProject {
   workspaceId: string;
@@ -29,6 +35,9 @@ export interface NewWorktreeDialogProps {
   start?: NewWorktreeStart | undefined;
   /** Called once on Create with the chosen project and the form; the dialog then calls `onClose`. */
   onCreate: (workspaceId: string, form: NewWorktreeForm) => void;
+  /** Called once on Create instead of `onCreate` when other projects are ticked: the chosen
+   * project first, then the ticked ones in list order. Without it the dialog has no Also in. */
+  onCreateAcross?: ((workspaceIds: readonly string[], form: NewWorktreeForm) => void) | undefined;
   onClose: () => void;
   restoreFocus?: () => HTMLElement | null;
 }
@@ -37,6 +46,7 @@ export function NewWorktreeDialog({
   projects,
   start,
   onCreate,
+  onCreateAcross,
   onClose,
   restoreFocus,
 }: NewWorktreeDialogProps): ReactElement {
@@ -48,6 +58,7 @@ export function NewWorktreeDialog({
   const [name, setName] = useState(start?.name ?? "");
   const [fromBranch, setFromBranch] = useState(false);
   const [branch, setBranch] = useState("");
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [purpose, setPurpose] = useState("");
   const [firstMessage, setFirstMessage] = useState(start?.firstMessage ?? "");
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -62,17 +73,40 @@ export function NewWorktreeDialog({
     restoreFocus,
   });
 
+  const others = projects.filter((project) => project.workspaceId !== workspaceId);
+  const alsoIn = onCreateAcross && !fromBranch;
+  const chosen = alsoIn ? others.filter((project) => ticked.has(project.workspaceId)) : [];
+  // Past the cap the unticked boxes are off; with no box left to turn off there is no reason to say it.
+  const atCap = chosen.length >= MAX_OTHERS && others.length > chosen.length;
+
+  function chooseProject(id: string): void {
+    setWorkspaceId(id);
+    setTicked((current) => new Set([...current].filter((tick) => tick !== id)));
+  }
+
+  function toggle(id: string, on: boolean): void {
+    setTicked((current) => {
+      const next = new Set(current);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
   const ready = workspaceId !== "" && name.trim() !== "" && (!fromBranch || branch.trim() !== "");
 
   function create(): void {
     if (!ready) return;
     const base = fromBranch ? branch.trim() : "";
-    onCreate(workspaceId, {
+    const form: NewWorktreeForm = {
       name: name.trim(),
       ...(base ? { base } : {}),
       ...(purpose.trim() ? { purpose: purpose.trim() } : {}),
       ...(firstMessage.trim() ? { firstMessage } : {}),
-    });
+    };
+    if (onCreateAcross && chosen.length > 0)
+      onCreateAcross([workspaceId, ...chosen.map((project) => project.workspaceId)], form);
+    else onCreate(workspaceId, form);
     onClose();
   }
 
@@ -90,7 +124,7 @@ export function NewWorktreeDialog({
         <select
           id={ids.project}
           value={workspaceId}
-          onChange={(event) => setWorkspaceId(event.target.value)}
+          onChange={(event) => chooseProject(event.target.value)}
         >
           {projects.map((project) => (
             <option key={project.workspaceId} value={project.workspaceId}>
@@ -140,6 +174,32 @@ export function NewWorktreeDialog({
             />
           ) : null}
         </fieldset>
+        {alsoIn ? (
+          <fieldset className="projects-dialog-start">
+            <legend>{t("projects.also_in")}</legend>
+            {others.length === 0 ? (
+              <p className="projects-dialog-choice">{t("projects.also_in.none")}</p>
+            ) : (
+              others.map((project) => (
+                <label key={project.workspaceId} className="projects-dialog-choice">
+                  <input
+                    type="checkbox"
+                    checked={ticked.has(project.workspaceId)}
+                    disabled={atCap && !ticked.has(project.workspaceId)}
+                    onChange={(event) => toggle(project.workspaceId, event.target.checked)}
+                  />
+                  {project.name}
+                </label>
+              ))
+            )}
+            {atCap ? <p className="projects-dialog-choice">{t("projects.also_in.cap")}</p> : null}
+            {chosen.length > 0 ? (
+              <p className="projects-dialog-choice">
+                {tf("projects.also_in.branch", { branch: `viki/${name.trim()}` })}
+              </p>
+            ) : null}
+          </fieldset>
+        ) : null}
         <label htmlFor={ids.purpose}>{t("projects.new.purpose")}</label>
         <input
           id={ids.purpose}

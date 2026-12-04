@@ -142,7 +142,7 @@ import { type PrestartChip, usePrestartChip } from "./components/Composer/presta
 import { ContextMeter } from "./components/Context/ContextMeter";
 import { ContextView } from "./components/Context/ContextView";
 import { DecisionTab, type RequestedCall } from "./components/Context/DecisionTab";
-import { ChatFoldersChip } from "./components/Conversation/ChatFoldersChip";
+import { type ChatPlace, ChatPlaceChip } from "./components/Conversation/ChatPlaceChip";
 import { Conversation, Reply, type SavedScroll } from "./components/Conversation/Conversation";
 import { ConversationHeader } from "./components/Conversation/ConversationHeader";
 import { MarkdownParserContext } from "./components/Conversation/markdownParser";
@@ -220,7 +220,9 @@ import { ProfileSessionReview } from "./components/Profiles/ProfileSessionReview
 import { ProfilesView } from "./components/Profiles/ProfilesView";
 import { type RunningRow, RunningWork } from "./components/Profiles/RunningWork";
 import { ToolsInventory } from "./components/Profiles/ToolsInventory";
+import { AddProjectDialog } from "./components/Projects/AddProjectDialog";
 import { ProjectPage } from "./components/Projects/ProjectPage";
+import { ProjectSettings } from "./components/Projects/ProjectSettings";
 import {
   type ProjectActionTarget,
   type ProjectsPageTools,
@@ -279,8 +281,7 @@ import { PolicyPanel } from "./components/Settings/PolicyPanel";
 import { ProvidersPage } from "./components/Settings/ProvidersPage";
 import { ReviewPanel } from "./components/Settings/ReviewPanel";
 import { SettingsView } from "./components/Settings/SettingsView";
-import { tickable } from "./components/Settings/WorkspaceList";
-import { WorkspacesPage } from "./components/Settings/WorkspacesPage";
+import { VaultPage } from "./components/Settings/VaultPage";
 import { AgentChanges } from "./components/Shell/AgentChanges";
 import { ChatOnlyBanner } from "./components/Shell/ChatOnlyBanner";
 import { ReadinessBanner } from "./components/Shell/ReadinessBanner";
@@ -459,6 +460,7 @@ import {
   refreshRoots,
   useRoots,
 } from "./state/sessionRoots";
+import { shareable, sharedIds } from "./state/sharedProjects";
 import { createShellStore, vaultSurfaces } from "./state/shell";
 import type { SkillProposalsApi } from "./state/skillProposalsApi";
 import { chatDigest } from "./state/sources";
@@ -2249,6 +2251,15 @@ export function App({
       onlyIfStill?: boolean,
     ) => Promise<string | null>
   >(async () => "unavailable");
+  // Also in's store keeps the `start` it was given for a failed row's Retry, so that call must
+  // read the newest render's `liveIds`, `maxLiveSessions`, `sessionsBlocked` and `editors`.
+  const startRecordedRef = useRef<
+    (
+      record: (id: string) => Promise<void>,
+      onlyIfStill: boolean,
+      draft?: string,
+    ) => Promise<RootsApiError | null>
+  >(async () => new RootsApiError("unavailable"));
   const sessionStart = useRef({ pending: false, mounted: true });
   useEffect(() => {
     sessionStart.current.mounted = true;
@@ -2267,6 +2278,18 @@ export function App({
   // worktree whose Remove worktree… card is open.
   const [projectsNote, setProjectsNote] = useState<{ text: string; alert: boolean } | null>(null);
   const [removing, setRemoving] = useState<WorktreeJson | null>(null);
+  // A "Trust this project" or project Remove request: the project page remounts (its `key` takes
+  // the serial) on its Settings tab, and `focus` holds until the trust button has focus.
+  const [projectLanding, setProjectLanding] = useState<{
+    workspaceId: string;
+    serial: number;
+    focus: boolean;
+  } | null>(null);
+  const landingFocusDone = useCallback(
+    () => setProjectLanding((landing) => (landing ? { ...landing, focus: false } : landing)),
+    [],
+  );
+  const [addingProject, setAddingProject] = useState(false);
   // Review's Send to chat reads this render's roots, listing and drafts, so the one memoized
   // object reaches them through refs assigned every render, as `startSessionInRef` does.
   const chatsInWorktreeRef = useRef<ReviewPulls["chatsIn"]>(() => []);
@@ -4841,12 +4864,6 @@ export function App({
       ? shellSnapshot.workspaces?.workspaces.find((item) => item.workspace_id === selectedVaultId)
           ?.name
       : undefined;
-  // ChatFoldersChip's own lookups: a registered workspace's root resolved to its display name,
-  // and this chat's vault row (ADR-050's folders chip).
-  const folderNames = new Map(
-    (shellSnapshot.workspaces?.workspaces ?? []).map((row) => [row.root, row.name] as const),
-  );
-  const vaultRow = activeVault ? { name: activeVault.name, root: activeVault.root } : null;
   const writeScope =
     shellSnapshot.workspaces?.chat_only === false &&
     activeVault?.persistent &&
@@ -5104,12 +5121,8 @@ export function App({
   // (sessionReducer.ts's applyHistoryPage prepends turns), reading again with nothing new to read.
   const liveTurnKey =
     lastTurn && !lastTurn.history && lastTurn.status === "running" ? "running" : "idle";
-  // The newest finished turn's id, which changes when a reply lands: the git chip's cue to re-read
-  // the chat's code folder.
-  const lastFinishedTurnId =
-    selectedView?.turns.findLast((turn) => turn.status !== "running")?.id ?? "";
   // The Files tab's cue to read what a Bot wrote: only a LIVE turn finishing moves it, because a
-  // history page landing later also changes lastFinishedTurnId and would scan a second time.
+  // history page landing later also changes the newest finished turn and would scan a second time.
   const lastFinishedLiveTurnId =
     selectedView?.turns.findLast((turn) => !turn.history && turn.status !== "running")?.id ?? "";
   // The independent fork draft stays with its source selection even after that source closes.
@@ -5383,6 +5396,8 @@ export function App({
     }
   }
 
+  startRecordedRef.current = startRecordedSession;
+
   /** A chat started from Projects in a project's main checkout or one of its worktrees: Start chat,
    * New chat, an issue's start (with its `draft`) and the chat New worktree opens. */
   startSessionInRef.current = async (root, draft, onlyIfStill = false) => {
@@ -5525,7 +5540,7 @@ export function App({
   }, [terminalsSnapshot.ready, terminalsSnapshot.rows]);
   // This window's trusted, present, persistent code folders: the only ones a terminal can start
   // or show in (P16's filter). The New menu does not re-check it.
-  const terminalFolders = (shellSnapshot.workspaces?.workspaces ?? []).filter(tickable);
+  const terminalFolders = (shellSnapshot.workspaces?.workspaces ?? []).filter(shareable);
   /** A notice's `{where}` placeholder: the caption the terminal's own tab shows. */
   function terminalWhere(row: TerminalRow): string {
     return folderCaption(row, terminalFolders, roots.worktrees);
@@ -5712,7 +5727,7 @@ export function App({
         onOpenChange={setNewMenuOpen}
         onStart={(agent, place) => void startTerminal(agent, place)}
         onOpenUrl={viki.actions.openUrl}
-        onOpenSettings={() => navigate({ view: "settings", page: "workspaces" })}
+        onOpenSettings={() => openProjectsPage(null)}
       />
     ) : null;
   // The selected chat's own code folder (codeFolderOf), the one folder its git chip reports on and
@@ -6416,6 +6431,7 @@ export function App({
         navigate({ view: "onboarding", onboardingMode: "open" });
         return;
       case "workspace.select":
+        // Settings › Vault (page id `workspaces`, D-9) lists vault rows only.
         navigate({ view: "settings", page: "workspaces" });
         return;
       case "bots.open":
@@ -7528,12 +7544,11 @@ export function App({
         );
       case "workspaces":
         return (
-          <WorkspacesPage
+          <VaultPage
             api={shellApi}
             store={shellStore}
             snapshot={shellSnapshot}
             onCommand={onCommand}
-            onOpenInCode={(id) => viki.actions.openCode(id, "", null)}
           />
         );
       case "persona":
@@ -7938,12 +7953,21 @@ export function App({
   function openProjectsPage(selection: ProjectsSelection | null): void {
     if (view !== "projects" && !navigate({ view: "projects" })) return;
     setProjectsNote(null);
+    setProjectLanding(null);
     setProjectsSelection(selection);
   }
 
-  /** Trust this project: Settings › Workspaces, where trust is set until B1b moves it (R-6). */
-  function openProjectTrust(): void {
-    navigate({ view: "settings", page: "workspaces" });
+  /** Trust this project (and a gone project's Remove from list): the project's page, on its
+   * Settings tab, with focus on the trust button once the panel shows it. */
+  function openProjectTrust(workspaceId: string): void {
+    if (view !== "projects" && !navigate({ view: "projects" })) return;
+    setProjectsNote(null);
+    setProjectsSelection({ kind: "project", workspaceId });
+    setProjectLanding((landing) => ({
+      workspaceId,
+      serial: (landing?.serial ?? 0) + 1,
+      focus: true,
+    }));
   }
 
   function openChatFromProjects(sessionId: string): void {
@@ -7999,13 +8023,13 @@ export function App({
   function projectAction(action: PrimaryAction, { workspaceId, row }: ProjectActionTarget): void {
     switch (action.kind) {
       case "trust":
-        openProjectTrust();
+        openProjectTrust(workspaceId);
         return;
       case "remove_from_list":
       case "clean_up":
-        // A project whose folder is gone leaves the list where folders are removed.
+        // A project whose folder is gone leaves the list from its page's Settings tab.
         if (row?.worktreeId) void finishWorktree(row.worktreeId);
-        else openProjectTrust();
+        else openProjectTrust(workspaceId);
         return;
       case "answer_in_chat":
       case "open_chat":
@@ -8091,12 +8115,33 @@ export function App({
     const folder = codeFolders.find((row) => row.workspace_id === workspaceId);
     const group = projectGroups.find((row) => row.workspaceId === workspaceId);
     if (!folder || !group || !rootsApi || !codeApi) return null;
+    const landing = projectLanding?.workspaceId === workspaceId ? projectLanding : null;
+    const shared =
+      shareable(folder) &&
+      sharedIds(shellSnapshot.settings?.effective["chat.workspace_ids"]).includes(workspaceId);
     return (
       <ProjectPage
-        key={workspaceId}
+        key={landing ? `${workspaceId}:${landing.serial}` : workspaceId}
         folder={folder}
         group={group}
         tools={tools}
+        shared={shared}
+        {...(landing ? { initialTab: "settings" as const } : {})}
+        settings={
+          <ProjectSettings
+            folder={folder}
+            api={shellApi}
+            store={shellStore}
+            snapshot={shellSnapshot}
+            focusTrust={landing?.focus ?? false}
+            onFocusDone={landingFocusDone}
+            onRemoved={() => {
+              setProjectLanding(null);
+              if (currentNavigation.current.view === "projects") setProjectsSelection(null);
+            }}
+            onOpenInVsCode={(id) => viki.actions.openCode(id, "", null)}
+          />
+        }
         rootsApi={rootsApi}
         codeApi={codeApi}
         {...(issuesApi ? { issuesApi } : {})}
@@ -8106,7 +8151,7 @@ export function App({
         onOpenUrl={viki.actions.openUrl}
         onStartSession={(root) => startSessionInRef.current(root)}
         onOpenChat={openRowChat}
-        onOpenTrust={openProjectTrust}
+        onOpenTrust={(id) => openProjectTrust(id)}
         onRetry={tools.retry}
         onDismiss={(pendingId) => projectsStore?.dismiss(pendingId)}
         onRaiseLimit={() => openLimitSettingRef.current()}
@@ -8142,9 +8187,21 @@ export function App({
               worktree_id: worktreeId,
             });
         }}
-        onTrust={openProjectTrust}
-        // R-9: Open in VS Code reaches only a project's own folder until B1b, so a worktree's
-        // page does not offer it.
+        onTrust={() => openProjectTrust(row.workspaceId)}
+        // R-9: a ready worktree of a trusted, present project opens in VS Code; the server opens
+        // nothing for a Bot's copy or a Bot-made tree (D-10) or an untrusted or missing project,
+        // so its page does not offer it there.
+        {...(worktree?.state === "ready" &&
+        !worktree.bot_copy &&
+        worktree.origin !== "bot" &&
+        !row.bot &&
+        folder.policy === "ordinary" &&
+        folder.root_available
+          ? {
+              onOpenInVsCode: () =>
+                viki.actions.openCode(row.workspaceId, "", null, worktree.worktree_id),
+            }
+          : {})}
         {...(terminalEntries
           ? {
               onOpenTerminal: () =>
@@ -8738,14 +8795,25 @@ export function App({
             selection={projectsSelection}
             onSelect={(selection) => {
               setProjectsNote(null);
+              setProjectLanding(null);
               setProjectsSelection(selection);
             }}
             renderProject={(workspaceId, tools) => renderProjectPage(workspaceId, tools)}
             renderWorktree={(worktreeId, tools) => renderWorktreePage(worktreeId, tools)}
             onAction={projectAction}
-            onAddProject={() => navigate({ view: "settings", page: "workspaces" })}
+            onAddProject={() => setAddingProject(true)}
             onCreated={(made, firstMessage) => void openCreatedWorktree(made, firstMessage)}
+            startSession={(record, draft) => startRecordedRef.current(record, true, draft)}
           />
+          {addingProject ? (
+            <AddProjectDialog
+              api={shellApi}
+              state={commandFor("workspace.open", shellSnapshot, view)}
+              onAdded={() => shellStore.afterMutation(["capabilities", "workspaces"])}
+              onTrust={(workspaceId) => openProjectTrust(workspaceId)}
+              onClose={() => setAddingProject(false)}
+            />
+          ) : null}
           {removing ? (
             <ConfirmDialog
               label={t("projects.more.remove")}
@@ -9100,21 +9168,9 @@ export function App({
       // that never asked.
       git={
         <GitChip
-          key={`${selectedId ?? ""}|${chatCodeFolder ? codeFolderKey(chatCodeFolder) : ""}`}
           {...(git && !recovery && vaultSurfaces(shellSnapshot) ? { vault: git } : {})}
           {...(lastCommit ? { lastCommit } : {})}
           {...(workspaceName ? { vaultName: workspaceName } : {})}
-          {...(codeApi && chatCodeFolder
-            ? {
-                code: {
-                  api: codeApi,
-                  workspaceId: chatCodeFolder.workspace_id,
-                  name: chatCodeFolder.name,
-                  onOpen: (path: string) => openChatCode(path, true),
-                },
-              }
-            : {})}
-          refreshKey={lastFinishedTurnId}
         />
       }
       {...(rails && vaultSurfaces(shellSnapshot) && (!rightPanelShown || rightRailPanel !== "work")
@@ -9804,8 +9860,41 @@ export function App({
                   : {}),
                 ...(projectsOn && !recovery && !staleWindow
                   ? {
-                      onNewChatInWorkspace: () => {
-                        navigate({ view: "projects" }, undefined, sidebarModalOrigin());
+                      // A chat in a project starts another in the same root: its worktree, or
+                      // the main checkout. An Also in chat's root is its first project's tree.
+                      newChatHere: (sessionId: string) => {
+                        const root = roots.roots.get(sessionId);
+                        if (
+                          !root ||
+                          !codeFolders.some((row) => row.workspace_id === root.workspace_id)
+                        )
+                          return null;
+                        // A removed, missing or not yet ready tree offers nothing: the server
+                        // refuses a start there.
+                        if (
+                          root.worktree_id !== null &&
+                          roots.worktrees.find((row) => row.worktree_id === root.worktree_id)
+                            ?.state !== "ready"
+                        )
+                          return null;
+                        const place = {
+                          workspace_id: root.workspace_id,
+                          worktree_id: root.worktree_id,
+                        };
+                        return {
+                          label: t(
+                            place.worktree_id === null
+                              ? "shell.new_chat_here.main"
+                              : "shell.new_chat_here.worktree",
+                          ),
+                          onSelect: () => {
+                            setDrawer(null);
+                            setSessionActionNote("");
+                            void startSessionInRef.current(place).then((code) => {
+                              if (code !== null) setSessionActionNote(refusalText(code));
+                            });
+                          },
+                        };
                       },
                     }
                   : {}),
@@ -10529,16 +10618,42 @@ export function App({
       {...(stripInHeader ? { asTitle: true } : {})}
     />
   );
-  // What acts on the selected chat beside its title: in the one pane's header, or the focused
-  // pane's.
-  const codeReason = rootsApi &&
-    selectedId &&
-    (roots.roots.get(selectedId)?.additional_workspace_ids?.length ?? 0) > 0 && (
-      <span className="code-reason">
-        Selected folders provide conversation context. Claude may ask before accessing them;
-        selection does not grant tool permissions.
-      </span>
-    );
+  /** Where chat `id` works, for its header's place chip: a Bot's copy, else the project its root
+   * names (the worktree, or the main checkout; an Also in chat's first project), else a vault
+   * chat's shared projects (`additional_folders`, which a stored root's extras also fill). */
+  function chatPlace(id: string | null): ChatPlace | null {
+    if (id === null) return null;
+    const info = appSnapshot.sessions[id]?.info;
+    if (info?.code_copy) return { kind: "bot", project: info.code_copy.folder };
+    const root = roots.roots.get(id);
+    const project = root
+      ? codeFolders.find((row) => row.workspace_id === root.workspace_id)
+      : undefined;
+    if (root && project) {
+      if (root.worktree_id === null) return { kind: "main", project: project.name };
+      const worktree = roots.worktrees.find((row) => row.worktree_id === root.worktree_id);
+      const row = projectRowOf(root.worktree_id);
+      // A tree Projects no longer lists (removed, or not read yet) has no place to show.
+      if (!worktree || !row) return null;
+      const place = { workspaceId: root.workspace_id, worktreeId: worktree.worktree_id };
+      return {
+        kind: "worktree",
+        project: project.name,
+        name: row.name,
+        stage: row.stage,
+        branch: worktree.branch,
+        base: worktree.base_oid.slice(0, 12),
+        path: worktree.path,
+        onShow: () => openProjectsPage({ kind: "worktree", ...place }),
+        onOpenTerminal: () => {
+          if (terminalEntries) void startTerminal("shell", place);
+          else openProjectsPage({ kind: "worktree", ...place });
+        },
+      };
+    }
+    const count = info?.additional_folders?.length ?? 0;
+    return count > 0 ? { kind: "vault", count, onManage: () => openProjectsPage(null) } : null;
+  }
   // The search button: the panel sits above the pane tree, not per pane, so the one-pane
   // header and the focused pane's header pass it to headerTrail below; the archive header gets
   // its own HeaderTrail.
@@ -10570,13 +10685,7 @@ export function App({
         }}
         {...(tools ? { tools } : {})}
       >
-        <ChatFoldersChip
-          folders={trailView?.info?.additional_folders ?? []}
-          vault={vaultRow}
-          names={folderNames}
-          codeCopy={trailView?.info?.code_copy}
-          onManage={() => navigate({ view: "settings", page: "workspaces" })}
-        />
+        <ChatPlaceChip place={chatPlace(id)} />
         {selected ? (
           <HeaderMenu
             others={appSnapshot.others}
@@ -10587,12 +10696,7 @@ export function App({
       </HeaderTrail>
     );
   }
-  const headerActions = (
-    <>
-      {codeReason}
-      {headerTrail(selectedId, true, toolsToggle)}
-    </>
-  );
+  const headerActions = <>{headerTrail(selectedId, true, toolsToggle)}</>;
   const chatMessages = (
     <IdentityContext.Provider value={archiveOpen || staleWindow ? identity : chatIdentity}>
       {archiveOpen ? (
@@ -11301,7 +11405,6 @@ export function App({
               Stop
             </button>
           ) : null}
-          {focused ? codeReason : null}
           {headerTrail(id, focused, focused ? toolsToggle : undefined)}
           {focused && botChat?.sessionId === id ? (
             <BotChatBar

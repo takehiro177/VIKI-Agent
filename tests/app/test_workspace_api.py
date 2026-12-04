@@ -23,7 +23,14 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.testclient import TestClient
 
-from tests.app.test_workspaces import COMMAND, OTHER_COMMAND, make_junction, service_at, write_lf
+from tests.app.test_workspaces import (
+    COMMAND,
+    OTHER_COMMAND,
+    make_junction,
+    service_at,
+    store_at,
+    write_lf,
+)
 from tests.profiles.test_profile_launch_api import HANG_GUARD_S
 from tests.test_server import BEARER, ORIGIN, _p1_app
 from tests.vaults.test_vault_storage import RESOURCES, _dying_mkdir, snapshot
@@ -963,7 +970,8 @@ def test_the_app_picks_through_the_os_dialog_owned_by_the_app_window(
 def test_remove_drops_only_a_free_code_folder_s_registration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app, service = app_at(tmp_path)
+    store = store_at(tmp_path)
+    app, service = app_at(tmp_path, service_at(tmp_path, store))
     client = TestClient(app, base_url=BASE)
 
     def opened(route: str, name: str) -> str:
@@ -999,8 +1007,10 @@ def test_remove_drops_only_a_free_code_folder_s_registration(
 
     selected = opened("/api/v2/workspaces/code", "selected")
     service.set_policy(str(uuid.uuid4()), selected, 1, "ordinary", [])
-    service.select(str(uuid.uuid4()), selected)
-    assert _refusal(remove(selected)) == (409, "workspace_in_use")
+    store.select_workspace(selected)  # a code selection an earlier version stored
+    assert remove(selected).status_code == 200  # the selection goes with its row
+    assert not any(row["active"] for row in store.list_workspaces())
+    selected = opened("/api/v2/workspaces/code", "selected-again")
 
     # The service's own tests build a live worktree; here only its status is pinned.
     def worktrees_present(workspace_id: str) -> None:
