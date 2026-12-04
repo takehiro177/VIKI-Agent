@@ -129,6 +129,9 @@ export interface ThreadSnapshot {
   busy: boolean;
   loading?: boolean;
   error?: Key | null;
+  /** The vault whose saved threads this snapshot holds, once its load has finished; null while
+   * they load or reload. A thread pane reads it to tell "still loading" from "not in this vault". */
+  loadedFor?: string | null;
 }
 
 /** A seat's saved key: its word, or its fixed profile id for the seat the server has no word for. */
@@ -199,6 +202,14 @@ export function repairPrompt(threadId: string, continuationId: string): string {
 }
 
 const firstLine = (text: string) => text.split("\n", 1)[0] ?? "";
+
+/** The server keeps a thread title up to 128 characters (`thread_state`). */
+export const MAX_THREAD_TITLE = 128;
+
+/** One line without control characters, cut at `max` code points. */
+function cleanTitle(text: string, max: number): string {
+  return [...text.replace(/[\s\p{Cc}]+/gu, " ").trim()].slice(0, max).join("").trim();
+}
 
 /** The view's entry for a steer prompt Claude Code has not read yet. */
 function waitingSteer(view: SessionView | undefined, prompt: string) {
@@ -407,10 +418,12 @@ export function createBotThreadStore({
   canRun(workspaceId: string): boolean;
   startTimeoutMs?: number;
 }) {
-  let snapshot: ThreadSnapshot = { threads: [], selectedId: null, busy: false };
+  let snapshot: ThreadSnapshot = { threads: [], selectedId: null, busy: false, loadedFor: null };
   let workspaceId: string | null = null;
   let available = false;
-  let visible = false;
+  // The one thread whose saved turns are read from their sources: hydration is a cost, so only
+  // what a pane draws in front pays it; an auto-picked selection never does.
+  let shown: string | null = null;
   let active: Run | null = null;
   const listeners = new Set<() => void>();
   const watchers = new Set<() => void>();
@@ -559,7 +572,7 @@ export function createBotThreadStore({
   async function hydrate(id: string) {
     const thread = find(id);
     if (
-      !visible ||
+      shown !== id ||
       !available ||
       !thread ||
       snapshot.loading ||
@@ -580,7 +593,7 @@ export function createBotThreadStore({
       hydration === attempt &&
       epoch === context &&
       workspaceId === thread.workspaceId &&
-      snapshot.selectedId === id;
+      shown === id;
     let failed = !durable || !launch;
     patch(id, (value) => ({ ...value, sourceStatus: "loading" }));
     for (const message of thread.messages) {
@@ -748,9 +761,11 @@ export function createBotThreadStore({
         threads: [...snapshot.threads.filter((row) => row.workspaceId !== target), ...restored],
         selectedId: workspaceId === target ? selectedId : snapshot.selectedId,
         loading: false,
+        loadedFor: workspaceId === target ? target : (snapshot.loadedFor ?? null),
       };
       emit();
-      if (workspaceId === target && selectedId) void hydrate(selectedId);
+      const front = shown;
+      if (workspaceId === target && front) void hydrate(front);
     } catch {
       if (!current()) return;
       loadRequest = null;
@@ -1422,10 +1437,8 @@ export function createBotThreadStore({
       note: null,
       noteBot: null,
       activeMember: first.key,
-      title:
-        value.messages.length === 0
-          ? [...text.replace(/[\s\p{Cc}]+/gu, " ").trim()].slice(0, 64).join("")
-          : value.title,
+      // A title the owner set by renaming stays; only an untitled thread is named by its text.
+      title: value.title === "" ? cleanTitle(text, 64) : value.title,
       draft: "",
       attachments: [],
       messages: [
@@ -1761,10 +1774,12 @@ export function createBotThreadStore({
         listeners.delete(listener);
       };
     },
-    setVisible(next: boolean) {
-      visible = next;
-      if (!visible) cancelHydration();
-      else if (snapshot.selectedId) void hydrate(snapshot.selectedId);
+    /** Reads the saved turns of `id`, and of no other thread; `null` shows none and stops a read
+     * under way. The thread may not be loaded yet: it hydrates when its vault's load ends. */
+    show(next: string | null) {
+      shown = next;
+      if (hydration?.id !== next) cancelHydration();
+      if (next) void hydrate(next);
     },
     setContext(nextWorkspaceId: string | null, enabled: boolean) {
       if (nextWorkspaceId === workspaceId && enabled === available) return;
@@ -1779,11 +1794,13 @@ export function createBotThreadStore({
         loading: false,
         error: workspaceId && resetRequired.has(workspaceId) ? "bots.thread.resetRequired" : null,
         selectedId: threadDisplayOrder(snapshot.threads, workspaceId)[0]?.id ?? null,
+        loadedFor: workspaceId && loaded.has(workspaceId) ? workspaceId : null,
       };
       emit();
       if (workspaceId && enabled) {
         void load(workspaceId);
-        if (snapshot.selectedId) void hydrate(snapshot.selectedId);
+        const front = shown;
+        if (front) void hydrate(front);
       }
     },
     create(members: readonly ThreadMember[]): string | null {
@@ -1825,10 +1842,37 @@ export function createBotThreadStore({
     },
     select(id: string) {
       if (find(id)?.workspaceId !== workspaceId) return;
-      if (snapshot.selectedId !== id) cancelHydration();
       snapshot = { ...snapshot, selectedId: id };
       emit();
       void hydrate(id);
+    },
+    /** Sets the thread's title and saves it: control characters and runs of blanks become one
+     * space, the text is cut at 128 characters. False, with the title as it was, when nothing
+     * was saved. */
+    async rename(id: string, title: string): Promise<boolean> {
+      const thread = find(id);
+      const next = cleanTitle(title, MAX_THREAD_TITLE);
+      if (
+        !next ||
+        !available ||
+        removing ||
+        snapshot.loading ||
+        snapshot.error ||
+        thread?.workspaceId !== workspaceId ||
+        resetPending(thread.workspaceId) ||
+        failedSaves.has(id)
+      )
+        return false;
+      if (thread.title === next) return true;
+      const previous = thread.title;
+      patch(id, (value) => ({ ...value, title: next }));
+      try {
+        await persist(id);
+        return true;
+      } catch {
+        patch(id, (value) => (value.title === next ? { ...value, title: previous } : value));
+        return false;
+      }
     },
     toggle(id: string, option: ThreadMember) {
       const thread = find(id);
@@ -1942,8 +1986,8 @@ export function createBotThreadStore({
           removing = null;
           pendingWrites -= 1;
           for (const target of invalidated) void reconcile(target);
-          if (!disposed && snapshot.selectedId && !snapshot.loading)
-            void hydrate(snapshot.selectedId);
+          const front = shown;
+          if (!disposed && front && !snapshot.loading) void hydrate(front);
         });
       await saves;
       return removed;
@@ -1954,7 +1998,7 @@ export function createBotThreadStore({
       if (loadRequest?.target === target) loadRequest = null;
       if (hydration && find(hydration.id)?.workspaceId === target) cancelHydration();
       if (workspaceId === target) {
-        snapshot = { ...snapshot, loading: false };
+        snapshot = { ...snapshot, loading: false, loadedFor: null };
         emit();
       }
       void reconcile(target);
@@ -1967,6 +2011,8 @@ export function createBotThreadStore({
       loaded.delete(workspaceId);
       invalidated.delete(workspaceId);
       resetRequired.delete(workspaceId);
+      snapshot = { ...snapshot, loadedFor: null };
+      emit();
       void load(workspaceId);
     },
     dispose() {

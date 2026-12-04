@@ -11,6 +11,7 @@ import {
   type PaneGroup,
   type PaneLayout,
   pinTab,
+  resize,
   singlePane,
   splitFile,
 } from "./panes";
@@ -532,6 +533,40 @@ test("still caps a v1 or v2 text at MAX_LAYOUT_CHARS", () => {
   for (const text of [v1, v2]) {
     expect(parseLayout(text.padEnd(MAX_LAYOUT_CHARS, " "))).not.toBeNull();
     expect(parseLayout(text.padEnd(MAX_LAYOUT_CHARS + 1, " "))).toBeNull();
+  }
+});
+
+// -- goldens: the bytes a thread-free layout wrote before thread tabs existed -------------------
+
+/** g1 [A pinned, B] beside g2 [C], sized 1:2, then a file pane and a terminal tab on top. */
+function goldenLayouts(): { v1: PaneLayout; v2: PaneLayout; v3: PaneLayout } {
+  let v1 = openTab(openTab(singlePane(), TAB_A), TAB_B);
+  v1 = pinTab(v1, TAB_A, true);
+  v1 = moveTab(v1, TAB_C, { group: "g1", zone: "right" });
+  v1 = resize(v1, "s1", [1, 2]);
+  const v2 = openFile(v1, FILE_A, () => true) as PaneLayout;
+  const v3 = openTerminal(v2, TERM_1) as PaneLayout;
+  return { v1, v2, v3 };
+}
+
+// Taken from `serializeLayout` as it stood before v4; a thread-free layout must keep writing these.
+const GOLDEN_GROUP_1 = `{"group":"g1","tabs":["${TAB_A}","${TAB_B}"],"active":"${TAB_B}"}`;
+const GOLDEN_V1 = `{"v":1,"focused":"g2","pinned":["${TAB_A}"],"root":{"split":"s1","dir":"row","sizes":[0.3333,0.6667],"children":[${GOLDEN_GROUP_1},{"group":"g2","tabs":["${TAB_C}"],"active":"${TAB_C}"}]}}`;
+const GOLDEN_V2 = `{"v":2,"focused":"g3","pinned":["${TAB_A}"],"root":{"split":"s1","dir":"row","sizes":[0.3333,0.3334,0.3333],"children":[${GOLDEN_GROUP_1},{"group":"g2","tabs":["${TAB_C}"],"active":"${TAB_C}"},{"group":"g3","tabs":["f1"],"active":"f1"}]},"files":{"f1":["w1","notes/a.md"]}}`;
+const GOLDEN_V3 = `{"v":3,"focused":"g2","pinned":["${TAB_A}"],"root":{"split":"s1","dir":"row","sizes":[0.3333,0.3334,0.3333],"children":[${GOLDEN_GROUP_1},{"group":"g2","tabs":["${TAB_C}","t1"],"active":"t1"},{"group":"g3","tabs":["f1"],"active":"f1"}]},"files":{"f1":["w1","notes/a.md"]},"terminals":{"t1":"${TERM_1}"}}`;
+const GOLDEN_V3_SETTING = `{"v":2,"focused":"g2","pinned":["${TAB_A}"],"root":{"split":"s1","dir":"row","sizes":[0.3333,0.3334,0.3333],"children":[${GOLDEN_GROUP_1},{"group":"g2","tabs":["${TAB_C}"],"active":null},{"group":"g3","tabs":["f1"],"active":"f1"}]},"files":{"f1":["w1","notes/a.md"]}}`;
+
+test("thread-free layouts keep their bytes", () => {
+  const { v1, v2, v3 } = goldenLayouts();
+  expect(serializeLayout(v1)).toBe(GOLDEN_V1);
+  expect(serializeLayout(v1, { terminals: false })).toBe(GOLDEN_V1);
+  expect(serializeLayout(v2)).toBe(GOLDEN_V2);
+  expect(serializeLayout(v2, { terminals: false })).toBe(GOLDEN_V2);
+  expect(serializeLayout(v3)).toBe(GOLDEN_V3);
+  expect(serializeLayout(v3, { terminals: false })).toBe(GOLDEN_V3_SETTING);
+  // `focusedChat` is window-local (never written), so the texts are compared, not the layouts.
+  for (const text of [GOLDEN_V1, GOLDEN_V2, GOLDEN_V3, GOLDEN_V3_SETTING]) {
+    expect(serializeLayout(parseLayout(text) as PaneLayout)).toBe(text);
   }
 });
 

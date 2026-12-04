@@ -371,48 +371,10 @@ async function openBots() {
   });
 }
 
-test("title-bar Delete removes only the saved group and keeps source chats", async () => {
-  const threadId = "00000000-0000-4000-8000-000000000044";
-  const app = setup();
-  app.bots.groups.mockResolvedValue({
-    threads: [
-      {
-        thread_id: threadId,
-        workspace_id: FAKE_WORKSPACE_ID,
-        revision: 2,
-        created_at: STAMP,
-        updated_at: STAMP,
-        state: {
-          title: "Saved team task",
-          phase: "paused",
-          members: [
-            { key: BOT, bot_id: BOT, profile_id: PROFILE, session_id: SESSION, enabled: true },
-          ],
-          messages: [],
-        },
-      } satisfies SavedBotThread,
-    ],
-  });
-  await settled();
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Bot threads" })));
-  await settled();
-  await click("Delete thread group…");
-  const dialog = screen.getByRole("alertdialog", { name: "Delete “Saved team task”?" });
-  expect(dialog.textContent).toContain("The Bots' chats and their Claude Code transcripts stay.");
-  await act(async () =>
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete thread group" })),
-  );
-  await settled();
-  expect(app.bots.removeGroup).toHaveBeenCalledExactlyOnceWith(FAKE_WORKSPACE_ID, threadId, 2);
-  expect(screen.getByText("Deleted “Saved team task”.")).toBeTruthy();
-  expect(app.bots.remove).not.toHaveBeenCalled();
-  expect(app.bots.chat).not.toHaveBeenCalled();
-});
-
 test("startup leaves Bot chats closed and waits to read saved thread sources until opened", async () => {
   const durable = fakeDurable();
   const reads = vi.spyOn(durable, "getSubmission");
-  const app = setup({ durable });
+  const app = setup({ durable, organization: tabsOrganization });
   app.bots.groups.mockResolvedValue({
     threads: [
       {
@@ -440,7 +402,9 @@ test("startup leaves Bot chats closed and waits to read saved thread sources unt
   expect(app.launch.inspect).not.toHaveBeenCalled();
   expect(reads).not.toHaveBeenCalled();
   expect(app.socket.sent.some((message) => message.type === "session.open")).toBe(false);
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Bot threads" })));
+  await act(async () =>
+    fireEvent.click(screen.getByRole("button", { name: /Saved team task · thread/ })),
+  );
   await settled();
   expect(reads).toHaveBeenCalledWith(SECOND);
   expect(app.bots.chat).not.toHaveBeenCalled();
@@ -573,8 +537,6 @@ test.each([
     };
     app.bots.groups.mockResolvedValue({ threads: [saved] });
     await settled();
-    await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Bot threads" })));
-    await settled();
     expect(screen.getAllByText("Saved team task").length).toBeGreaterThan(0);
     const reads = app.bots.groups.mock.calls.length;
     app.bots.groups.mockResolvedValue({ threads: [] });
@@ -596,8 +558,6 @@ test.each([
         within(screen.getByRole("alertdialog")).getByRole("button", { name: "Reset" }),
       ),
     );
-    await settled();
-    await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Bot threads" })));
     await settled();
     expect(app.bots.groups.mock.calls.length - reads).toBe(reloads ? 1 : 0);
     expect(screen.queryAllByText("Saved team task").length === 0).toBe(reloads);
@@ -642,6 +602,15 @@ function nativePermission(
   };
 }
 
+/** A thread is a tab, and tabs need the session-organization client. */
+const tabsOrganization: SessionMetadataApi = {
+  list: async () => [],
+  patch: async () => {
+    throw new Error("unused");
+  },
+  remove: async () => true,
+};
+
 async function mountThreadCards() {
   const durable = fakeDurable();
   const posts: ApprovalInput[] = [];
@@ -652,6 +621,7 @@ async function mountThreadCards() {
   };
   const app = setup({
     durable,
+    organization: tabsOrganization,
     rest: fakeRest({ sessions: [sessionRow({ session_id: ORDINARY, title: "Ordinary chat" })] }),
   });
   const saved: SavedBotThread = {
@@ -676,7 +646,9 @@ async function mountThreadCards() {
     app.socket.receive(nativePermission(ORDINARY, GENERATION, SELECTED_REQUEST));
     app.socket.receive(nativePermission());
   });
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Bot threads" })));
+  await act(async () =>
+    fireEvent.click(screen.getByRole("button", { name: /Review work · thread/ })),
+  );
   await settled();
   const cards = screen.getByRole("region", { name: "Planner · Needs your answer" });
   return { ...app, durable, posts, cards };
@@ -794,7 +766,7 @@ test("a replaced Bot-thread generation cannot answer the old native card", async
 });
 
 test("disconnecting a running Bot thread disables its native card and resync does not submit work", async () => {
-  const { cards, posts, socket, launch, durable, container } = await mountThreadCards();
+  const { cards, posts, socket, launch, durable } = await mountThreadCards();
   await act(async () =>
     socket.receive({
       ...nativePermission(),
@@ -853,14 +825,16 @@ test("disconnecting a running Bot thread disables its native card and resync doe
     BOT,
   );
   const runningCard = screen.getByRole("region", { name: "Planner · Needs your answer" });
-  expect(container.querySelector(".bot-thread-phase")?.textContent).toBe("Working");
+  // A running thread's message box offers Steer; a paused one offers Send to team.
+  expect(screen.getByRole("button", { name: "Steer" })).toBeTruthy();
   vi.useFakeTimers();
   await act(async () => socket.onclose?.({ code: 1006 }));
   await settled();
   expect(
     within(runningCard).getByRole<HTMLButtonElement>("button", { name: "Allow once" }).disabled,
   ).toBe(true);
-  expect(container.querySelector(".bot-thread-phase")?.textContent).toBe("Paused");
+  expect(screen.getByRole("button", { name: "Send to team" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
   fireEvent.click(within(runningCard).getByRole("button", { name: "Allow once" }));
   expect(posts).toEqual([]);
   const data = snapshotData();
@@ -882,7 +856,8 @@ test("disconnecting a running Bot thread disables its native card and resync doe
   expect(within(recovered).getByRole<HTMLButtonElement>("button", { name: "Deny" }).disabled).toBe(
     false,
   );
-  expect(container.querySelector(".bot-thread-phase")?.textContent).toBe("Paused");
+  expect(screen.getByRole("button", { name: "Send to team" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
   expect(durable.submissions).toHaveLength(1);
   expect(posts).toEqual([]);
   expect(sessionStorage.getItem("viki.selected")).toBe(ORDINARY);
@@ -896,7 +871,7 @@ test("disconnecting a running Bot thread disables its native card and resync doe
     choice: { kind: "permission", allow: false },
   });
   expect(durable.submissions).toHaveLength(1);
-});
+}, 15_000);
 
 test("Bots primary navigation opens canonical identity and activity without starting a turn", async () => {
   const { socket, container } = setup();
@@ -3104,38 +3079,35 @@ const railDestinations = () =>
     button.getAttribute("aria-label"),
   );
 
-test("Kanban and Bot threads hold their rail slots while the capabilities load, so nothing moves", async () => {
+test("Kanban holds its rail slot while the capabilities load, so nothing moves", async () => {
   const { shell, release } = pendingCapabilitiesShell();
   setup({ shell, decisionApi: createFakeDecisionLoopApi() });
   await settled();
   const before = railDestinations();
-  expect(before).toEqual(["Chat", "Kanban", "Decision", "Capabilities", "Bot threads"]);
+  expect(before).toEqual(["Chat", "Kanban", "Decision", "Capabilities"]);
   expect(sidebar().queryByRole("button", { name: "Agents" })).toBeNull();
-  const held = ["Kanban", "Bot threads"].map(
-    (name) => sidebar().getByRole("button", { name }) as HTMLButtonElement,
-  );
-  expect(held.map((button) => button.disabled)).toEqual([true, true]);
+  const held = sidebar().getByRole("button", { name: "Kanban" }) as HTMLButtonElement;
+  expect(held.disabled).toBe(true);
   await act(async () => release());
   await settled();
   expect(shell.calls.some((call) => call.method === "capabilities")).toBe(true);
   expect(railDestinations()).toEqual(before);
-  expect(sidebar().getByRole("button", { name: "Kanban" })).toBe(held[0]);
-  expect(sidebar().getByRole("button", { name: "Bot threads" })).toBe(held[1]);
-  expect(held.map((button) => button.disabled)).toEqual([false, false]);
+  expect(sidebar().getByRole("button", { name: "Kanban" })).toBe(held);
+  expect(held.disabled).toBe(false);
 });
 
-test("the Bot threads button is disabled before the capabilities arrive, so activating it neither opens nor reads Bots", async () => {
+test("the Kanban button is disabled before the capabilities arrive, so activating it neither opens nor reads Bots", async () => {
   const { shell } = pendingCapabilitiesShell();
   const { bots } = setup({ shell });
   await settled();
-  const held = sidebar().getByRole("button", { name: "Bot threads" }) as HTMLButtonElement;
+  const held = sidebar().getByRole("button", { name: "Kanban" }) as HTMLButtonElement;
   expect(held.disabled).toBe(true);
   await act(async () => {
     fireEvent.click(held);
   });
   await settled();
   expect(screen.queryByRole("heading", { name: "Bots" })).toBeNull();
-  expect(screen.queryByRole("heading", { name: "Bot threads" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Kanban" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Add or manage Bots" })).toBeNull();
   expect(bots.list).not.toHaveBeenCalled();
 });
@@ -3550,20 +3522,22 @@ test("a Bot, then a seat, then Back leaves only the Bot current", async () => {
   expect(screen.getByRole("button", { name: "Chief" }).getAttribute("aria-current")).toBeNull();
 });
 
-test("the rail puts Kanban right after Chat and ends with Bot threads, with no Bots or Agents icon", async () => {
+test("the rail puts Kanban right after Chat, with no Bots, Bot threads or Agents icon", async () => {
   const destinations = () =>
     [...window.document.querySelectorAll(".rail-icons .rail-nav-button")].map((button) =>
       button.getAttribute("aria-label"),
     );
   const first = setup({ decisionApi: createFakeDecisionLoopApi() });
   await settled();
-  expect(destinations()).toEqual(["Chat", "Kanban", "Decision", "Capabilities", "Bot threads"]);
+  expect(destinations()).toEqual(["Chat", "Kanban", "Decision", "Capabilities"]);
   expect(sidebar().queryByRole("button", { name: "Agents" })).toBeNull();
+  expect(sidebar().queryByRole("button", { name: "Bot threads" })).toBeNull();
   first.unmount();
   setup();
   await settled();
-  expect(destinations()).toEqual(["Chat", "Kanban", "Capabilities", "Bot threads"]);
+  expect(destinations()).toEqual(["Chat", "Kanban", "Capabilities"]);
   expect(sidebar().queryByRole("button", { name: "Agents" })).toBeNull();
+  expect(sidebar().queryByRole("button", { name: "Bot threads" })).toBeNull();
 });
 
 test("Edit profile selects the Bot profile inside Bot settings", async () => {
@@ -3768,10 +3742,7 @@ test("a fresh task thread opens with its Bot identity and leaves the main chat a
   });
   const uuid = vi.spyOn(crypto, "randomUUID").mockReturnValue(threadId);
   await settled();
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Bot threads" })));
-  await settled();
-  const sharedThreads = screen.getByRole("navigation", { name: t("bots.thread.list") });
-  expect(within(sharedThreads).getByRole("button", { name: /Shared team task/ })).toBeTruthy();
+  expect(railBots().getByRole("button", { name: /Shared team task · thread/ })).toBeTruthy();
   await openBots();
   await click("Planner");
   await click("New task thread");

@@ -59,6 +59,21 @@ export interface NeedsYou {
   count: number;
 }
 
+type ThreadNeedNote = Extract<NeedRow, { kind: "thread" }>["note"];
+
+/** A thread paused with a note that asks the owner to answer or read (`waiting`, `noResult`,
+ * `checkerFailed`). The one test behind the Needs you row and the thread's tab and row marks. */
+export function threadNeedsAnswer(
+  thread: TeamThread,
+): thread is TeamThread & { phase: "paused"; note: ThreadNeedNote } {
+  return (
+    thread.phase === "paused" &&
+    (thread.note === "bots.thread.waiting" ||
+      thread.note === "bots.thread.noResult" ||
+      thread.note === "bots.thread.checkerFailed")
+  );
+}
+
 export function needsYou(input: {
   sessions: Readonly<Record<string, SessionView>>;
   workspaceId: string | null;
@@ -93,13 +108,7 @@ export function needsYou(input: {
 
   for (const thread of threads) {
     if (thread.workspaceId !== input.workspaceId) continue;
-    if (thread.phase !== "paused") continue;
-    if (
-      thread.note !== "bots.thread.waiting" &&
-      thread.note !== "bots.thread.noResult" &&
-      thread.note !== "bots.thread.checkerFailed"
-    )
-      continue;
+    if (!threadNeedsAnswer(thread)) continue;
     const bot = thread.noteBot
       ? (thread.members.find((member) => member.key === thread.noteBot)?.name ?? null)
       : null;

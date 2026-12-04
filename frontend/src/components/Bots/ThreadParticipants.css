@@ -1,0 +1,32 @@
+/* Rows of the Participants section in the Home tab (320px rail): face, name, state, then the two
+ * controls. The name takes the slack and truncates so the controls never wrap. */
+.thread-participants-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.thread-participant {
+  min-height: 32px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--t1);
+}
+
+/* A disabled checkbox's reason, on a line of its own under the row. */
+.thread-participant-reason {
+  flex-basis: 100%;
+  font-size: 11px;
+  color: var(--t2);
+}
+
+.thread-participant-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

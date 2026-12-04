@@ -257,6 +257,27 @@ test.each(["t0", "t17", "t01", "t100", "T1", "t1 ", " t1", "t"])(
   },
 );
 
+test("b3 parses as threadTab", () => {
+  expect(parseDrop(fakeTransfer(CHAT_DRAG_TYPE, "b3"))).toEqual({ kind: "threadTab", tab: "b3" });
+  expect(parseDrop(fakeTransfer(CHAT_DRAG_TYPE, "b1"))).toEqual({ kind: "threadTab", tab: "b1" });
+  expect(parseDrop(fakeTransfer(CHAT_DRAG_TYPE, "b20"))).toEqual({
+    kind: "threadTab",
+    tab: "b20",
+  });
+});
+
+test("a UUID still parses as a chat, not a thread tab", () => {
+  const id = "123e4567-e89b-12d3-a456-426614174000";
+  expect(parseDrop(fakeTransfer(CHAT_DRAG_TYPE, id))).toEqual({ kind: "chat", id });
+});
+
+test.each(["b0", "b21", "b3x", "b01", "B3", "b3 ", "b"])(
+  "parseDrop refuses %j as a thread tab id",
+  (id) => {
+    expect(parseDrop(fakeTransfer(CHAT_DRAG_TYPE, id))).toBeNull();
+  },
+);
+
 test("parseDrop reads a valid file payload", () => {
   const data = JSON.stringify({ workspace_id: "ws1", ref: "src/a.ts" });
   expect(parseDrop(fileTransfer(data))).toEqual({

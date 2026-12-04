@@ -1,6 +1,6 @@
 import { type DragEvent, type ReactElement, useEffect, useState } from "react";
 import { isValidRef, isValidWorkspaceId } from "../../state/paneFormat";
-import type { Edge, Zone } from "../../state/panes";
+import { type Edge, isThreadTab, type Zone } from "../../state/panes";
 import "./PaneDrop.css";
 
 /** The HTML5 drag type a dragged tab carries (a chat's session id or a file tab's id); shared
@@ -21,17 +21,19 @@ const FILE_TAB = /^f([1-9]|[1-5][0-9]|6[0-4])$/;
 /** A terminal tab's id, `t1`–`t16`, as `state/panes.ts` gives them. */
 const TERMINAL_TAB = /^t([1-9]|1[0-6])$/;
 
-/** What a drag over a pane carries: an existing chat, file or terminal tab by id, or a file not
+/** What a drag over a pane carries: an existing chat, file, terminal or thread tab by id, or a file not
  * yet open anywhere. */
 export type DropPayload =
   | { kind: "chat"; id: string }
   | { kind: "fileTab"; id: string }
   | { kind: "terminalTab"; id: string }
+  | { kind: "threadTab"; tab: string }
   | { kind: "file"; workspaceId: string; ref: string };
 
 /**
  * Reads the dragged payload off `dataTransfer`: for `CHAT_DRAG_TYPE` a canonical UUID (a chat),
- * exactly `f1`–`f64` (a file tab) or exactly `t1`–`t16` (a terminal tab), or for `FILE_DRAG_TYPE`
+ * exactly `f1`–`f64` (a file tab), exactly `t1`–`t16` (a terminal tab) or a thread tab id
+ * (`isThreadTab`: `b1`–`b20`), or for `FILE_DRAG_TYPE`
  * an exact `{ workspace_id, ref }` JSON object within `paneFormat.ts`'s own bounds. Drag payloads
  * are untrusted input (any page or app can start a drag carrying these types) — anything else
  * (wrong shape, extra or missing keys, an out-of-bounds field, a parse error, or neither type
@@ -43,7 +45,8 @@ export function parseDrop(dataTransfer: DataTransfer): DropPayload | null {
     const id = dataTransfer.getData(CHAT_DRAG_TYPE);
     if (UUID.test(id)) return { kind: "chat", id };
     if (FILE_TAB.test(id)) return { kind: "fileTab", id };
-    return TERMINAL_TAB.test(id) ? { kind: "terminalTab", id } : null;
+    if (TERMINAL_TAB.test(id)) return { kind: "terminalTab", id };
+    return isThreadTab(id) ? { kind: "threadTab", tab: id } : null;
   }
   if (dataTransfer.types.includes(FILE_DRAG_TYPE)) {
     let parsed: unknown;

@@ -530,13 +530,13 @@ test("with 64 Bots each trigger is still one request", async () => {
   expect(app.bots.list).toHaveBeenCalledTimes(2 + 1);
 });
 
-test("the icon row has no Bots icon and no Agents icon", async () => {
+test("the icon row has no Bots, Agents or Bot threads icon", async () => {
   setup();
   await settled();
   const icons = within(screen.getByRole("navigation", { name: "Destinations" }));
   expect(icons.queryByRole("button", { name: "Bots" })).toBeNull();
   expect(icons.queryByRole("button", { name: "Agents" })).toBeNull();
-  expect(icons.getByRole("button", { name: "Bot threads" })).toBeTruthy();
+  expect(icons.queryByRole("button", { name: "Bot threads" })).toBeNull();
 });
 
 test("Manage Bots in the + menu opens the Bots page", async () => {
@@ -892,9 +892,6 @@ test("a held Bot-thread member with turns and no row is not listed under a Bot",
     ],
   });
   await settled();
-  // The saved groups are read once the Bot threads page opens.
-  await clickIn(within(screen.getByRole("navigation", { name: "Destinations" })), "Bot threads");
-  await clickIn(within(screen.getByRole("navigation", { name: "Destinations" })), "Chat");
   await unfold("Planner");
   await holdChat(app, /Plan the week/, CHAT);
   await dropRows(app);
@@ -1072,17 +1069,12 @@ test("a Bot renamed in Bot settings shows under its new name on the way back to 
   expect(section().getByRole("button", { name: "Open Planner Prime" })).toBeTruthy();
 });
 
-test("leaving Bot threads for Chat adds exactly one rail read, and Kanban and back adds none", async () => {
+test("leaving Kanban for Chat adds no rail read: only the Bots view has a leave to count", async () => {
   const app = setup();
   await settled();
   const nav = () => within(screen.getByRole("navigation", { name: "Destinations" }));
-  await clickIn(nav(), "Bot threads");
-  let before = app.bots.list.mock.calls.length;
-  await clickIn(nav(), "Chat");
-  expect(app.bots.list.mock.calls.length - before).toBe(1);
-  // A view that is neither the Bots view nor Bot threads: no leave to count.
   await clickIn(nav(), "Kanban");
-  before = app.bots.list.mock.calls.length;
+  const before = app.bots.list.mock.calls.length;
   await clickIn(nav(), "Chat");
   expect(app.bots.list.mock.calls.length - before).toBe(0);
 });

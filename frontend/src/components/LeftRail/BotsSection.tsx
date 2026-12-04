@@ -3,7 +3,7 @@
  * them with no clock of its own (`nowMs` comes in) and no request. Names, titles and reasons render
  * as text nodes only. */
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
-import { type ReactElement, useRef, useState } from "react";
+import { type ReactElement, useId, useRef, useState } from "react";
 import type { BotRow } from "../../clients/messaging/botsApi";
 import { t } from "../../i18n/t";
 import {
@@ -24,6 +24,16 @@ import "./BotsSection.css";
 /** `no_vault`: the active workspace is not a vault, so the list is not read and none is drawn. */
 export type BotsSectionRead = "loading" | "ready" | "failed" | "no_vault";
 
+/** One shared thread as a row: `id` is the shared thread's own id, never a chat's session id, and
+ * it is opened only through `onOpenThread`. */
+export interface ThreadRow {
+  id: string;
+  title: string;
+  state: BotTreeChat["state"];
+  modified: string | null;
+  selected: boolean;
+}
+
 export interface BotsSectionProps {
   tree: BotTree;
   read: BotsSectionRead;
@@ -37,6 +47,12 @@ export interface BotsSectionProps {
   onNewBot(modalOrigin?: HTMLElement): void;
   onManage(modalOrigin?: HTMLElement): void;
   onRetry(): void;
+  /** Optional so a caller that has no threads draws the section as before. */
+  threads?: ThreadRow[];
+  onOpenThread?(id: string, modalOrigin?: HTMLElement): void;
+  onNewThread?(modalOrigin?: HTMLElement): void;
+  /** Why New shared thread cannot be used now; it is disabled while this is set. */
+  newThreadBlocked?: string;
 }
 
 /** The modal a control sits in, as the trailing argument of its callback: the rail is a modal
@@ -68,7 +84,12 @@ export function BotsSection({
   onNewBot,
   onManage,
   onRetry,
+  threads,
+  onOpenThread,
+  onNewThread,
+  newThreadBlocked,
 }: BotsSectionProps): ReactElement {
+  const blockedId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   // Held here, not inside Radix, so opening renders again: the portal target is read from the
   // trigger, which does not exist yet on the first render.
@@ -117,6 +138,15 @@ export function BotsSection({
             ))}
           </ul>
         )}
+        {threads && threads.length > 0 ? (
+          <ul className="rail-bot-list">
+            {threads.map((row) => (
+              <li key={row.id}>
+                <ThreadItem row={row} nowMs={nowMs} onOpenThread={onOpenThread} />
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {read === "failed" ? (
           <div className="rail-bots-note">
             <p role="status">Bots could not be read.</p>
@@ -172,6 +202,21 @@ export function BotsSection({
               >
                 New Bot
               </Dropdown.Item>
+              {onNewThread ? (
+                <Dropdown.Item
+                  className="mi"
+                  disabled={newThreadBlocked !== undefined}
+                  aria-describedby={newThreadBlocked !== undefined ? blockedId : undefined}
+                  onSelect={() => onNewThread(...modalArgs(triggerRef.current))}
+                >
+                  New shared thread
+                  {newThreadBlocked !== undefined ? (
+                    <span id={blockedId} className="rail-bots-menu-reason">
+                      {newThreadBlocked}
+                    </span>
+                  ) : null}
+                </Dropdown.Item>
+              ) : null}
               <Dropdown.Item
                 className="mi"
                 onSelect={() => onManage(...modalArgs(triggerRef.current))}
@@ -308,5 +353,47 @@ function ChatItem({
       <span className="rail-bot-chat-title">{chat.main ? "Main chat" : chat.title}</span>
       {aside ? <span className="rail-bot-chat-aside">{aside}</span> : null}
     </button>
+  );
+}
+
+/** Shaped like a Bot's row so the two read as one list: the Bot threads icon sits where the face
+ * does, and the chevron's column is left empty because a thread has no chats to fold. */
+function ThreadItem({
+  row,
+  nowMs,
+  onOpenThread,
+}: {
+  row: ThreadRow;
+  nowMs: number;
+  onOpenThread: BotsSectionProps["onOpenThread"];
+}): ReactElement {
+  const title = row.title || "New thread";
+  const age = row.modified ? timeLabel(row.modified, nowMs) : "";
+  return (
+    <div className="rail-bot-row rail-thread-row">
+      <span className="rail-thread-gap" aria-hidden="true" />
+      <button
+        type="button"
+        className="rail-bot-open rail-thread-open"
+        aria-current={row.selected ? "true" : undefined}
+        onClick={(event) => onOpenThread?.(row.id, ...modalArgs(event.currentTarget))}
+      >
+        <span className="rail-thread-icon">
+          <Icon name="threads" size={16} />
+        </span>
+        {row.state ? (
+          <span className="rail-bot-glyph">
+            <StateMark state={row.state} size={14} />
+          </span>
+        ) : null}
+        {/* Two elements, so the title is cut with an ellipsis and the tag stays whole beside it.
+            The real spaces keep the button's accessible name reading title, tag, age. */}
+        <span className="rail-bot-name rail-thread-name">
+          <span className="rail-thread-title">{title}</span>{" "}
+          <span className="rail-thread-tag">· thread</span>
+        </span>{" "}
+        {age ? <span className="rail-bot-meta">{age}</span> : null}
+      </button>
+    </div>
   );
 }

@@ -146,8 +146,9 @@ left sidebar's **Bots** section. Their conversations do not require the optional
 
 Bot conversations stay out of the left sidebar's dated chat history. The **Bots** section above it
 lists each Bot with its chats (see [Bots in the left sidebar](#bots-in-the-left-sidebar)). Open a
-Bot there, or open **Bot threads** for teamwork. Starting the app lists your Bots without
-preparing their conversations; saved thread history loads when you open **Bot threads**.
+Bot there, or open a shared thread from the same section for teamwork. Starting the app lists
+your Bots without preparing their conversations; a shared thread's history loads when its tab is
+in front.
 
 ### Seats and their Bots
 
@@ -164,7 +165,7 @@ preparing their conversations; saved thread history loads when you open **Bot th
   - A seat it could not add stays under **Core team** with **Open conversation**.
   - Adding the Bots happens only when the vault is made, so a removed Bot is not added back at
     startup.
-  - In another vault, opening a seat, sending a shared Bot thread or **Add missing Bots** fills a
+  - In another vault, opening a seat, sending in a shared Bot thread or **Add missing Bots** fills a
     missing seat.
 - **Add missing Bots:** under **Core team** in a persistent vault while a seat has no Bot. It
   reuses or creates each missing seat's profile from its [starter](#seat-starters) and adds its
@@ -216,7 +217,7 @@ Bots in team order: the seats Chief, Ops, Research, Writer, Engineer, Desk and C
 Bot, then every other Bot. The heading folds the section and shows how many Bots it lists. The
 list is read again when the app window regains focus, when the active vault changes, when a Bot
 gains or loses a chat, when a Bot is made, removed or changed on the Bots page, and when you leave
-the Bots page or Bot threads.
+the Bots page.
 
 Each Bot is one row:
 
@@ -247,11 +248,19 @@ Routine runs and the turns of a shared Bot thread are not listed under a Bot. Th
 **Live now** while they are live. A task thread that a Bot works a Kanban card in is one of its
 chats and is listed with them.
 
-The **Add or manage Bots** button (+) in the section's heading holds two items:
+Under the Bots, the section lists this vault's shared threads, one row each. A row shows the
+thread's title, a dim "· thread" where it fits beside the whole title, a working or needs-you mark
+while it has one, and its age. A thread with no title reads "New thread" until its first message
+names it. Select a row to open the thread as a tab (see [Shared Bot threads](#shared-bot-threads)).
+
+The **Add or manage Bots** button (+) in the section's heading holds these items:
 
 - **New Bot:** opens the Bots page with its **New Bot** form.
 - **Manage Bots:** opens the Bots page. The page shows each Bot's status, and opening it does not
   broadcast a request to the team.
+- **New shared thread:** creates a thread with Chief and Checker and opens its tab. It is off,
+  with its reason, when there is no persistent vault, while saved threads load, or at the limit
+  of 20 threads.
 
 With no Bots, the section reads "No Bots yet." with **Add your team**, which opens the Bots page.
 When the active workspace is not a vault, the section lists nothing and reads "Open a vault to
@@ -537,26 +546,41 @@ settings** (`McpServers.tsx`).
 
 ## Shared Bot threads
 
-A shared Bot thread lets up to 64 Bots work toward one outcome and hand work to each other. Use
-**Bot threads** for these shared groups; **Task threads** lists one Bot's individual chats.
+A shared Bot thread lets up to 64 Bots work toward one outcome and hand work to each other. A
+shared thread opens as a tab beside your chat tabs; **Task threads** lists one Bot's individual
+chats.
 
-The **Bot threads** page puts **New Bot thread** first, followed by saved groups in newest-first
-order. Each group row shows its title, phase, up to three enabled Bot faces and `+N` for additional
-enabled participants. It shows the latest-message time when the group has a message.
-**Needs your answer** appears when one of the group's Bot chats has a pending approval or question.
-Choose a row to open it. The selected group appears in the title bar.
+The left sidebar's **Bots** section lists this vault's shared threads under the Bots (see
+[Bots in the left sidebar](#bots-in-the-left-sidebar)). A row shows the thread's title, "· thread"
+where it fits beside the title, a working or needs-you mark and its age. Select a row to open the
+thread's tab. A row under **Needs you** for a thread that waits for your answer opens the same tab.
 
 ### Start a Bot thread
 
-1. Open **Bot threads** in the left sidebar.
-2. Choose **New Bot thread**.
-3. Select up to 64 participants. Chief and Checker are selected by default.
-4. Choose **Create thread**. Creating a thread sends no message.
-5. Choose the first Bot with **To** in the message box.
-6. Write the shared outcome and press Enter or choose **Send to team**. Attached files go with
+1. Open the **Bots** section's **+** menu in the left sidebar.
+2. Choose **New shared thread**. It creates a thread with Chief and Checker and opens its tab.
+   Creating a thread sends no message.
+3. Choose the first Bot with **To** in the message box.
+4. Write the shared outcome and press Enter or choose **Send to team**. Attached files go with
    that Bot's first turn.
 
+The thread starts with Chief and Checker. To add or remove Bots, use **Participants** once the
+thread exists (see [Participants and pauses](#participants-and-pauses)).
+
 Handoffs carry the result, not the files.
+
+### The thread's tab
+
+The tab holds the thread's log and the message box with its **To** picker. Like a chat tab, you
+can drag it, move it to another pane or split it beside a chat (see
+[Tabs and panes](using-the-app.md#tabs-and-panes)). It cannot be pinned and has no window of its
+own. Its menu (⋯) has **Rename thread** and **Remove thread…**. **Remove thread…** asks first, and
+is off with its reason while the thread runs. Until its first message, a new thread's tab says how
+to start: write to the team below, and the Bot under **To** answers first.
+
+One thread is live at a time. With two thread tabs on screen, the one in front loads its history
+and has the message box. A thread tab that has not yet been in front says "Select this tab to load
+its history." One thread runs at a time.
 
 ### What a thread shows
 
@@ -608,7 +632,7 @@ criteria and evidence. It does not forward the conversation transcript.
 - **Next handoff:** starts a fresh profile chat with the request and result packet; earlier
   source chats remain available for review.
 - **Capacity:** VIKI Agent keeps up to 4,096 prepared profile chats across the app. Each fresh
-  handoff uses one; deleting a thread group does not free that capacity. At the limit,
+  handoff uses one; removing a thread does not free that capacity. At the limit,
   preparation stops before sending.
 
 A reply that ends with nothing to act on — no Bot addressed, no question for you, and not done —
@@ -635,16 +659,19 @@ records.
 
 ### Participants and pauses
 
-Use **Participants** to opt Bots in or out. Turning a Bot off stops the current handoff; earlier
-replies stay in the log.
+With a thread's tab in front, the right sidebar's **Home** tab shows **Participants**: one row per
+Bot with its state, a checkbox to include it in the thread, and a button that opens that Bot's own
+chat for the thread. Use the checkboxes to opt Bots in or out. Turning a Bot off stops the current
+handoff; earlier replies stay in the log. Members are changed there after the thread exists.
+
+With a thread in front, **Connectors** and **Files** each say that a shared thread has none of its
+own: each Bot's turn runs in a chat of that Bot.
 
 - **Renaming:** renaming a Bot keeps its membership.
 - **A seat's new Bot:** if a seat gets another Bot, the earlier participant stays separate;
   select the replacement explicitly to include it.
-- **Limits:** up to 64 Bots participate at a time. A group keeps up to 64 participant identities
-  for its history; start another group if those slots are full.
-- **Hide participants:** folds away the thread's team panel; the regular right panel is closed
-  here.
+- **Limits:** up to 64 Bots participate at a time. A thread keeps up to 64 participant identities
+  for its history; start another thread if those slots are full.
 
 A chain pauses:
 
@@ -657,19 +684,24 @@ A chain pauses:
 
 Review the log before continuing. A thread paused for your answer, after its repair message, or
 after Checker's third FAIL also shows a row under the right panel's **Needs you**, naming the Bot
-when it can, until the window reloads (pause notes are not saved); select it to open the thread.
+when it can, until the window reloads (pause notes are not saved); select it to open the thread's
+tab.
 
-### Saved thread groups
+### Saved threads
 
-Groups are saved in VIKI Agent's private app store and reopen paused. They contain membership,
+Threads are saved in VIKI Agent's private app store and reopen paused. They contain membership,
 display titles and references to existing sessions and send records. VIKI Agent saves up to 20
-groups, with 200 messages each.
+threads, with 200 messages each.
 
+- **Saved with the layout:** a thread tab comes back after a reload and after a restart, with
+  the thread paused. If the thread was removed, or the vault is another one, the tab says "This
+  thread is not in this vault." with **Close tab**.
 - **Unsent messages:** unsent thread messages clear on refresh.
-- **Reload saved threads:** reloads group metadata after a save conflict and discards this
-  window's unsent thread text. Reloading a group sends no work. Reload waits for pending group
-  saves and deletions to finish.
-- **Backups:** app-store backups include group metadata; settings exports do not.
+- **Reload saved threads:** a button in the thread's tab, shown beside a save or read problem. It
+  reloads thread metadata after a save conflict and discards this window's unsent thread text.
+  Reloading a thread sends no work. Reload waits for pending thread saves and removals to
+  finish.
+- **Backups:** app-store backups include thread metadata; settings exports do not.
 
 Replies come from the source chat histories; group storage does not copy them.
 
@@ -677,21 +709,21 @@ Replies come from the source chat histories; group storage does not copy them.
 - **Unavailable source:** open its Bot chat to inspect the available history.
 - **Request not identified:** if the history is unavailable or shortened so the original request
   cannot be identified, the thread stays paused. **Reload saved threads** tries the source reads
-  again; you can also review the source chat or start a new group.
+  again; you can also review the source chat or start a new thread.
 - **Source recovery:** checks up to 16 older history pages when the first page does not contain
   the request.
 - **No reply shown:** if a saved source shows no reply, open its Bot chat before continuing:
   native history cannot distinguish an empty reply from a reply that was removed.
 
-Choose **Delete thread group…** beside the selected group's title to review a confirmation naming
-the group. The group and its unsent text and files are deleted; its Bots' chats and Claude Code
-transcripts stay. When the selected group is deleted, the next group in the list is selected, or
-the previous one if there is no next group. If no group remains, start with **New Bot thread**.
-Cancel to keep the group. Forgetting a referenced chat, unregistering its workspace or resetting
-**Send history** in **Data** also removes the affected grouping.
+Choose **Remove thread…** in the thread tab's menu to review a confirmation naming the thread. The
+thread and its unsent text and files are removed, and its tab closes; its Bots' chats and Claude
+Code transcripts stay. Cancel to keep the thread. The item is off, with its reason, while the
+thread runs. If no thread remains, start one with **New shared thread**. Forgetting a referenced
+chat, unregistering its workspace or resetting **Send history** in **Data** also removes the
+affected grouping.
 
 > [!WARNING]
-> After a send-history reset, groups refresh once current work and saves settle. If a group has
+> After a send-history reset, threads refresh once current work and saves settle. If a thread has
 > unsent text or files, they stay available and **Reload saved threads** is required to
 > continue; reloading clears those unsent messages and attachments.
 
@@ -747,7 +779,8 @@ context ring in the message box.
 
 - **Find a Bot:** filters the roster by name, purpose or role.
 
-Use **Bot threads** for a shared conversation or the Kanban workflow above for tracked cards.
+Use a [shared Bot thread](#shared-bot-threads) for a shared conversation or the Kanban workflow
+above for tracked cards.
 
 While a Bot's reply is running in its own chat, press Enter or choose **Steer** to send your
 message right away: it reads it after its current step. **Steer** works only on Claude Code 2.1.281

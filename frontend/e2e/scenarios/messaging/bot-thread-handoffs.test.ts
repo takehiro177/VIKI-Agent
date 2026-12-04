@@ -2,6 +2,7 @@ import type { Browser } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, TEST_TOKEN } from "../../harness";
 import { ORIGIN, type Server, startServer } from "../../server";
+import { newSharedThread, threadTab } from "../../sidebar-navigation";
 
 let server: Server | undefined;
 let browser: Browser | undefined;
@@ -45,14 +46,25 @@ test("a worker hands completion to a fresh Checker through the native replay pat
   });
   try {
     await page.goto(appUrl());
-    const rail = page.getByRole("navigation", { name: "Navigation and sessions" });
-    await rail.getByRole("button", { name: "Bot threads", exact: true }).click();
-    await page.getByRole("checkbox", { name: "Chief", exact: true }).waitFor();
-    expect(await page.getByRole("checkbox", { name: "Checker", exact: true }).isChecked()).toBe(
-      true,
-    );
-    await page.getByRole("button", { name: "Create thread", exact: true }).click();
+    // The Bots section's + menu creates the thread of the default members and opens its tab.
+    await newSharedThread(page);
+    const tab = threadTab(page);
+    await tab.waitFor();
+    expect(await tab.getAttribute("aria-selected")).toBe("true");
+    // The members are the right sidebar's Participants block, on its Home tab.
+    const participants = page.locator(".thread-participants");
+    await participants.getByRole("checkbox", { name: "Include Chief", exact: true }).waitFor();
+    expect(
+      await participants.getByRole("checkbox", { name: "Include Chief", exact: true }).isChecked(),
+    ).toBe(true);
+    expect(
+      await participants
+        .getByRole("checkbox", { name: "Include Checker", exact: true })
+        .isChecked(),
+    ).toBe(true);
+    // The message box is in the pane of the tab in front.
     await page
+      .locator(".bot-thread-pane")
       .getByRole("textbox", { name: "Message the thread", exact: true })
       .fill("Review the example");
     await page.getByRole("button", { name: "Send to team", exact: true }).click();
@@ -61,11 +73,9 @@ test("a worker hands completion to a fresh Checker through the native replay pat
         exact: true,
       })
       .waitFor();
-    expect(await page.locator(".bot-thread-log .reply-name").allTextContents()).toEqual([
-      "Chief",
-      "Checker",
-    ]);
-    expect(await page.locator(".bot-thread-log .reply").allTextContents()).toEqual([
+    const log = page.locator(".bot-thread-pane .bot-thread-log");
+    expect(await log.locator(".reply-name").allTextContents()).toEqual(["Chief", "Checker"]);
+    expect(await log.locator(".reply").allTextContents()).toEqual([
       expect.stringContaining("Example reviewed."),
       expect.stringContaining("Example reviewed."),
     ]);

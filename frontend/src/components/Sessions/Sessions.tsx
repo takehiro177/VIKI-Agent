@@ -6,6 +6,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
@@ -266,6 +267,9 @@ export interface TabMenuItem {
   label: string;
   /** A function runs only while the menu is open, so a check that measures the page runs then. */
   disabled?: boolean | (() => boolean);
+  /** A line under the label in smaller dim type, tied to the item with `aria-describedby`: the
+   * reason a disabled item is off. The item's name stays its label. */
+  description?: string;
   onSelect(): void;
 }
 
@@ -342,6 +346,7 @@ function TabMenu({
 }): ReactElement {
   const [open, setOpen] = useState(false);
   const pointerClick = useRef(false);
+  const menuId = useId();
   return (
     <Dropdown.Root open={open} onOpenChange={setOpen} modal={false}>
       <Dropdown.Trigger
@@ -367,18 +372,31 @@ function TabMenu({
         <Dropdown.Content className="menu-panel">
           {/* Built only while open: a `disabled` function runs then, not on every render. */}
           {open
-            ? items.map((item) => (
-                <Dropdown.Item
-                  key={item.label}
-                  className="mi"
-                  disabled={
-                    typeof item.disabled === "function" ? item.disabled() : (item.disabled ?? false)
-                  }
-                  onSelect={item.onSelect}
-                >
-                  {item.label}
-                </Dropdown.Item>
-              ))
+            ? items.map((item, index) => {
+                const describedBy = `${menuId}-description-${index}`;
+                return (
+                  <Dropdown.Item
+                    key={item.label}
+                    className={item.description ? "mi session-tab-menu-item-described" : "mi"}
+                    disabled={
+                      typeof item.disabled === "function"
+                        ? item.disabled()
+                        : (item.disabled ?? false)
+                    }
+                    aria-describedby={item.description ? describedBy : undefined}
+                    onSelect={item.onSelect}
+                  >
+                    {item.label}
+                    {item.description ? (
+                      // Hidden from the item's name (its label alone); the description reads
+                      // through aria-describedby.
+                      <span id={describedBy} className="session-tab-menu-reason" aria-hidden="true">
+                        {item.description}
+                      </span>
+                    ) : null}
+                  </Dropdown.Item>
+                );
+              })
             : null}
         </Dropdown.Content>
       </Dropdown.Portal>

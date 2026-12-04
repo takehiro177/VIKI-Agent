@@ -6,7 +6,7 @@ import type { BotTree, BotTreeBot, BotTreeChat } from "../../state/botTree";
 import { narrowBlock, readCss } from "../../testing/css";
 import type { BotStatus } from "../Bots/botStatus";
 import { READINESS_TEXT } from "../Bots/teamReadiness";
-import { BotsSection, type BotsSectionProps } from "./BotsSection";
+import { BotsSection, type BotsSectionProps, type ThreadRow } from "./BotsSection";
 
 afterEach(cleanup);
 
@@ -531,7 +531,11 @@ test("CSS: a chat row keeps its glyph under the face, and a blocked row is dimme
   // The age or the short reason never shrinks and is never cut: only the title takes the ellipsis.
   expect(rule(".rail-bot-chat-aside")).toMatch(/flex:\s*none/);
   expect(base.get(".rail-bot-chat[data-blocked] .rail-bot-chat-aside")).toBeUndefined();
-  expect(css.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/max-width/);
+  // Nothing else in the sheet caps a width; the thread title's own cap (its test below) is the one
+  // exception.
+  expect(
+    css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\.rail-thread-title\s*\{[^}]*\}/, ""),
+  ).not.toMatch(/max-width/);
 });
 
 test("CSS: the chevrons turn when open", () => {
@@ -568,4 +572,140 @@ test("CSS: no colour literal, and the day-label class is never selected", () => 
   const code = css.replace(/\/\*[\s\S]*?\*\//g, "");
   expect(code).not.toMatch(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/);
   expect(code).not.toMatch(/\.lbl\b/);
+});
+
+const thread = (id: string, over: Partial<ThreadRow> = {}): ThreadRow => ({
+  id,
+  title: `Thread ${id}`,
+  state: null,
+  modified: TODAY,
+  selected: false,
+  ...over,
+});
+
+test("a thread row opens its thread", () => {
+  const { props } = setup({ threads: [thread("b1")], onOpenThread: vi.fn(), onNewThread: vi.fn() });
+  const row = screen.getByRole("button", { name: /Thread b1 · thread/ });
+  expect(row.querySelector('svg[data-icon="threads"]')).not.toBeNull();
+  expect(row.textContent).toContain("· thread");
+  expect(row.textContent).toContain("17:20");
+  fireEvent.click(row);
+  expect(lastCall(props.onOpenThread)).toEqual(["b1"]);
+});
+
+test("a thread row in a modal drawer hands the drawer over, and an untitled one says so", () => {
+  const { props } = setup(
+    { threads: [thread("b2", { title: "" })], onOpenThread: vi.fn(), onNewThread: vi.fn() },
+    { drawer: true },
+  );
+  fireEvent.click(screen.getByRole("button", { name: /New thread · thread/ }));
+  expect(lastCall(props.onOpenThread)).toEqual(["b2", screen.getByRole("dialog")]);
+});
+
+test("without the threads prop the section draws no thread row", () => {
+  const { container } = setup();
+  expect(container.querySelector(".rail-thread")).toBeNull();
+  const none = setup({ threads: [], onOpenThread: vi.fn(), onNewThread: vi.fn() });
+  expect(none.container.querySelector(".rail-thread")).toBeNull();
+});
+
+test("the plus menu puts New shared thread between New Bot and Manage Bots", async () => {
+  const { props } = setup({ onNewThread: vi.fn() }, { drawer: true });
+  openMenu();
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "New Bot",
+    "New shared thread",
+    "Manage Bots",
+  ]);
+  fireEvent.click(screen.getByRole("menuitem", { name: "New shared thread" }));
+  expect(lastCall(props.onNewThread)).toEqual([screen.getByRole("dialog")]);
+});
+
+test("a blocked New shared thread is disabled and its reason describes it", () => {
+  const { props } = setup({ onNewThread: vi.fn(), newThreadBlocked: "Twenty threads are open." });
+  openMenu();
+  const item = screen.getByRole("menuitem", { name: /^New shared thread/ });
+  expect(item.getAttribute("aria-disabled")).toBe("true");
+  const reason = document.getElementById(item.getAttribute("aria-describedby") ?? "");
+  expect(reason?.textContent).toBe("Twenty threads are open.");
+  fireEvent.click(item);
+  expect(props.onNewThread).not.toHaveBeenCalled();
+});
+
+test("the thread row in front carries aria-current, the others do not", () => {
+  setup({
+    threads: [thread("b1", { selected: true }), thread("b2")],
+    onOpenThread: vi.fn(),
+    onNewThread: vi.fn(),
+  });
+  expect(
+    screen.getByRole("button", { name: /Thread b1 · thread/ }).getAttribute("aria-current"),
+  ).toBe("true");
+  expect(
+    screen.getByRole("button", { name: /Thread b2 · thread/ }).getAttribute("aria-current"),
+  ).toBeNull();
+});
+
+test("a working thread row shows the working mark", () => {
+  setup({
+    threads: [thread("b1", { state: "working" })],
+    onOpenThread: vi.fn(),
+    onNewThread: vi.fn(),
+  });
+  const row = screen.getByRole("button", { name: /Thread b1 · thread/ });
+  expect(row.querySelector('.state-mark[data-state="working"]')).not.toBeNull();
+});
+
+test("a thread row without a state draws no mark", () => {
+  setup({ threads: [thread("b1")], onOpenThread: vi.fn(), onNewThread: vi.fn() });
+  const row = screen.getByRole("button", { name: /Thread b1 · thread/ });
+  expect(row.querySelector(".state-mark")).toBeNull();
+  expect(row.querySelector(".rail-bot-glyph")).toBeNull();
+});
+
+test("a thread row's name carries its state word, its title, the thread tag and its age", () => {
+  setup({
+    threads: [thread("b1", { state: "needs" })],
+    onOpenThread: vi.fn(),
+    onNewThread: vi.fn(),
+  });
+  const row = screen.getByRole("button", { name: /Thread b1 · thread/ });
+  expect(row.hasAttribute("aria-label")).toBe(false);
+  expect(screen.getByRole("button", { name: /Needs you/ })).toBe(row);
+  expect(screen.getByRole("button", { name: /17:20/ })).toBe(row);
+});
+
+test("a thread row keeps the tag whole as its own element beside the title, whatever the title's length", () => {
+  const long = "Compare the two versions of the onboarding flow and decide which one ships";
+  setup({ threads: [thread("b1", { title: long })], onOpenThread: vi.fn(), onNewThread: vi.fn() });
+  const row = screen.getByRole("button", { name: new RegExp(`${long} · thread`) });
+  const name = row.querySelector(".rail-bot-name");
+  const title = name?.querySelector(".rail-thread-title");
+  const tag = name?.querySelector(".rail-thread-tag");
+  expect(title?.textContent).toBe(long);
+  expect(tag?.textContent).toBe("· thread");
+  // Two siblings inside the name, each one text node, so the ellipsis can take the title alone.
+  expect(title?.parentElement).toBe(name);
+  expect(tag?.parentElement).toBe(name);
+  expect(title?.nextSibling?.textContent).toBe(" ");
+});
+
+test("CSS: a thread row's tag shows only when it fits whole beside the whole title, else the title has the row", () => {
+  const name = rule(".rail-thread-name");
+  expect(name).toMatch(/display:\s*flex/);
+  // A tag that does not fit drops to a second flex line, and the box is one text line high (the
+  // `.rail-bot-name` line height), so that line is clipped; the tag stays in the DOM.
+  expect(name).toMatch(/flex-wrap:\s*wrap/);
+  expect(name).toMatch(/align-content:\s*flex-start/);
+  expect(name).toMatch(/column-gap:\s*4px/);
+  expect(name).toMatch(/height:\s*20px/);
+  expect(name).toMatch(/overflow:\s*hidden/);
+  expect(rule(".rail-bot-name")).toMatch(/line-height:\s*20px/);
+  expect(rule(".rail-thread-title")).toMatch(/flex:\s*0 1 auto/);
+  expect(rule(".rail-thread-title")).toMatch(/min-width:\s*0/);
+  expect(rule(".rail-thread-title")).toMatch(/max-width:\s*100%/);
+  expect(rule(".rail-thread-title")).toMatch(/white-space:\s*nowrap/);
+  expect(rule(".rail-thread-title")).toMatch(/overflow:\s*hidden/);
+  expect(rule(".rail-thread-title")).toMatch(/text-overflow:\s*ellipsis/);
+  expect(rule(".rail-thread-tag")).toMatch(/flex:\s*none/);
 });

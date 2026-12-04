@@ -92,7 +92,7 @@ import { BotFace } from "./components/Bots/BotFace";
 import type { BotRoutinesProps } from "./components/Bots/BotRoutines";
 import { BotsView } from "./components/Bots/BotsView";
 import { BotTaskSplit } from "./components/Bots/BotTaskSplit";
-import { BotThreadWorkspace } from "./components/Bots/BotThreadWorkspace";
+import { BotThreadPane } from "./components/Bots/BotThreadWorkspace";
 import {
   assigningHues,
   BOT_HUES_KEY,
@@ -107,6 +107,7 @@ import {
 import { BOT_MCP_OFF_KEY, parseBotMcpOff, readBotMcpOff } from "./components/Bots/botMcpOff";
 import type { TeamLive } from "./components/Bots/botStatus";
 import { fillStarterTeam } from "./components/Bots/seatBots";
+import { ThreadParticipants } from "./components/Bots/ThreadParticipants";
 import { botName, type SeatId, teamRoster } from "./components/Bots/team";
 import { useTeamReadiness } from "./components/Bots/teamReadiness";
 import { BotUsage } from "./components/Bots/usage/BotUsage";
@@ -171,6 +172,7 @@ import { decisionLine } from "./components/Decisions/decisionQueue";
 import { ProposalInspector } from "./components/Decisions/ProposalInspector";
 import { QuestionProposalInspector } from "./components/Decisions/QuestionProposalInspector";
 import { SkillProposalInspector } from "./components/Decisions/SkillProposalInspector";
+import { ConfirmDialog } from "./components/Dialog/ConfirmDialog";
 import { HeaderMenu } from "./components/Header/HeaderMenu";
 import { HeaderTrail, type ToolsToggle } from "./components/Header/HeaderTrail";
 import { VaultBanner } from "./components/Header/VaultBanner";
@@ -188,7 +190,7 @@ import {
 import type { WakeResult } from "./components/Kanban/useCardAnswer";
 import { AgentsSection } from "./components/LeftRail/AgentsSection";
 import { ArchiveBar } from "./components/LeftRail/ArchiveBar";
-import { BotsSection } from "./components/LeftRail/BotsSection";
+import { BotsSection, type ThreadRow } from "./components/LeftRail/BotsSection";
 import { LeftRail, type RailDestination } from "./components/LeftRail/LeftRail";
 import { LiveNow } from "./components/LeftRail/LiveNow";
 import { elsewhereMap } from "./components/LeftRail/rowState";
@@ -318,7 +320,14 @@ import { isMac, platformKind } from "./platform";
 import type { SessionHandoff } from "./sessionHandoff";
 import { type AnswerOutcome, createApprovalStore } from "./state/approvals";
 import { startTaskThreads } from "./state/botTasks";
-import { createBotThreadStore, displayThreadTurn } from "./state/botThreads";
+import {
+  createBotThreadStore,
+  displayThreadTurn,
+  type TeamThread,
+  threadDisplayOrder,
+  threadMembers,
+  threadOptions,
+} from "./state/botThreads";
 import {
   BOTS_FOLD,
   botFoldKey,
@@ -350,6 +359,7 @@ import {
   chatState,
   type LiveNowLookups,
   type LiveNowRow,
+  type LiveNowState,
   liveNowAttention,
   liveNowOf,
   orderLiveNow,
@@ -362,7 +372,7 @@ import {
   peekBack,
   recordTransition,
 } from "./state/navigation";
-import { needsYou } from "./state/needsYou";
+import { needsYou, threadNeedsAnswer } from "./state/needsYou";
 import {
   clearActive,
   closeTab,
@@ -371,7 +381,9 @@ import {
   focusedGroup,
   focusGroup,
   groupOf,
+  isChatTab,
   isTerminalTab,
+  isThreadTab,
   kindOf,
   MAX_PANES,
   MAX_TABS,
@@ -379,6 +391,7 @@ import {
   openFile,
   openTab,
   openTerminal,
+  openThread,
   PANE_MIN,
   type PaneGroup,
   type PaneLayout,
@@ -390,6 +403,8 @@ import {
   splitFile,
   terminalOf,
   terminalTabOf,
+  threadOf,
+  threadTabOf,
   type Zone,
 } from "./state/panes";
 import { createRestStore } from "./state/rest";
@@ -755,6 +770,33 @@ function firstUserAt(view: SessionView): string {
   return "";
 }
 
+/** The mark a shared thread shows, on its Bots-section row and on its tab (the one function both
+ * read): needs while one of its members has a question open or the thread waits for its owner (the
+ * paused states the Needs you list shows as rows), working while its relay runs, else none. */
+function threadStateOf(
+  thread: TeamThread,
+  sessions: Readonly<Record<string, SessionView>>,
+): LiveNowState | null {
+  if (thread.members.some((member) => member.sessionId && sessions[member.sessionId]?.cards.length))
+    return "needs";
+  if (threadNeedsAnswer(thread)) return "needs";
+  return thread.phase === "running" ? "working" : null;
+}
+
+/** When a thread last had a message, for its row's age; null before its first message. */
+function threadActiveAt(thread: TeamThread): string | null {
+  let latest: string | null = null;
+  let latestTime = Number.NEGATIVE_INFINITY;
+  for (const message of thread.messages) {
+    const time = Date.parse(message.at);
+    if (Number.isFinite(time) && time > latestTime) {
+      latest = message.at;
+      latestTime = time;
+    }
+  }
+  return latest;
+}
+
 /** Running work's `inspect` without a `profileLaunchApi`: answers exactly what a real 404 would,
  * so every row stays an ordinary (non-profile) one instead of RunningWork treating a missing
  * client as some other failure. */
@@ -888,8 +930,38 @@ function fileOf(
   return Object.hasOwn(files, id) ? files[id] : undefined;
 }
 
+/** The thread tab active in the pane the shell gives the message box (`focusedChat`, else
+ * `focused`, as `paneSlots` computes its focused pane), when that pane is among `drawn`; else
+ * null. */
+export function focusedThreadTabOf(l: PaneLayout, drawn: readonly PaneGroup[]): string | null {
+  const active = drawn.find((group) => group.id === (l.focusedChat ?? l.focused))?.active ?? null;
+  return active !== null && isThreadTab(active) ? active : null;
+}
+
+/** The front shared thread's tab: the one thread whose pane draws a message box and whose history
+ * the store loads. `drawn` is the groups on screen in layout order and `last` the tab that was in
+ * front before. Three steps, each only when the one before gave nothing: the thread tab active in
+ * the focused pane; `last`, while it is still the active tab of a drawn group (focus moved to a
+ * chat pane, which keeps the thread's box); the active thread tab of the first drawn group that
+ * has one (a restored layout loads its thread without a click). Null only when no drawn group
+ * shows a thread tab. */
+export function frontThreadTabOf(
+  l: PaneLayout,
+  drawn: readonly PaneGroup[],
+  last: string | null,
+): string | null {
+  const focused = focusedThreadTabOf(l, drawn);
+  if (focused !== null) return focused;
+  if (last !== null && drawn.some((group) => group.active === last)) return last;
+  return (
+    drawn
+      .map((group) => group.active)
+      .find((active): active is string => active !== null && isThreadTab(active)) ?? null
+  );
+}
+
 /** `l` with chat `id` open and active on the chat side, or (null) that side's active tab cleared
- * unless it is a terminal tab: in the pane already holding the chat, else in the focused chat pane (`focusedChat`). With only
+ * unless it is a terminal or thread tab: in the pane already holding the chat, else in the focused chat pane (`focusedChat`). With only
  * file panes, a chat gets a new pane beside the focused one (a mismatched centre drop splits
  * right), or no tab when none fits. File panes keep their tabs and active files as they are. */
 function openChatIn(l: PaneLayout, id: string | null): PaneLayout {
@@ -900,10 +972,10 @@ function openChatIn(l: PaneLayout, id: string | null): PaneLayout {
     const placed = moveTab(l, id, { group: l.focused, zone: "center" });
     return placed === l ? l : openTab(placed, id);
   }
-  // A terminal on screen in the chat pane stays there when the selection clears: showing a
-  // terminal never depends on the selected chat.
+  // A terminal or thread on screen in the chat pane stays there when the selection clears:
+  // showing either never depends on the selected chat.
   const shown = paneGroups(l).find((group) => group.id === chat)?.active ?? null;
-  if (id === null && shown !== null && isTerminalTab(shown)) return l;
+  if (id === null && shown !== null && !isChatTab(shown)) return l;
   const onChat = chat === l.focused ? l : focusGroup(l, chat);
   return id === null ? clearActive(onChat) : openTab(onChat, id);
 }
@@ -2289,8 +2361,8 @@ export function App({
   const botsAvailable =
     Boolean(botsApi && profileApi && profileLaunchApi) &&
     commandFor("bots.open", shellSnapshot).enabled;
-  // Kanban and Bot threads keep their rail slots, held disabled, until the capabilities arrive, so
-  // the destinations after them do not move and an early click cannot be silently refused.
+  // Kanban keeps its rail slot, held disabled, until the capabilities arrive, so the destinations
+  // after it do not move and an early click cannot be silently refused.
   const botsInRail =
     botsAvailable ||
     (Boolean(shell && botsApi && profileApi && profileLaunchApi) &&
@@ -2311,9 +2383,7 @@ export function App({
           ...(contextApi ? (["context"] as const) : []),
           ...(capabilitiesAvailable ? (["capabilities"] as const) : []),
           ...(messagingApi ? (["messaging"] as const) : []),
-          ...(botsApi && profileApi && profileLaunchApi
-            ? (["bots", "kanban", "bot_threads"] as const)
-            : []),
+          ...(botsApi && profileApi && profileLaunchApi ? (["bots", "kanban"] as const) : []),
           ...(decisionApi ? (["decision"] as const) : []),
         ]),
   );
@@ -2483,6 +2553,16 @@ export function App({
   // can still be refused and so proves nothing on its own about the count.
   const [toastOpen, setToastOpen] = useState(false);
   const [renameSessionId, setRenameSessionId] = useState<string | null>(null);
+  // A shared thread's tab menu: the thread being renamed, and the one asked to be removed.
+  const [renamingThread, setRenamingThread] = useState<string | null>(null);
+  const [removingThread, setRemovingThread] = useState<{
+    id: string;
+    title: string;
+    hasDraft: boolean;
+  } | null>(null);
+  const [removeBusy, setRemoveBusy] = useState(false);
+  // Why the store refused a removal the confirmation was open for; the dialog stays and says it.
+  const [removeError, setRemoveError] = useState<string | null>(null);
   // Set by `openLimitSetting` below for `SettingsView` to focus once the field it names
   // actually renders; cleared by that view's own `onFocusKeyUsed` once it does. Scoped to the
   // one navigation that set it by `limitFocusNav` below — without that, a key set while the
@@ -2759,10 +2839,23 @@ export function App({
     }
   }, [appSnapshot.status]);
 
+  /** Whether `id` may reach a chat sink (`select`, `openSession`, `openSessionWindow`): not a
+   * file, terminal or thread tab id, and not a shared thread's own id, which this window's thread
+   * tabs or thread store name. A thread's id is a UUID like a chat's, and the server creates and
+   * starts a chat for a session id it does not know. */
+  function chatSinkAllowed(id: string): boolean {
+    return (
+      isChatTab(id) &&
+      threadTabOf(newestPanes.current, id) === undefined &&
+      !botThreads.getSnapshot().threads.some((thread) => thread.id === id)
+    );
+  }
+
   /** Every deliberate selection goes through here, so the window remembers one thing and one
    * thing only: what the user last chose to look at. */
   function select(sessionId: string | null): void {
-    if (sessionId !== null && archivingNow.current.has(sessionId)) return;
+    if (sessionId !== null && (archivingNow.current.has(sessionId) || !chatSinkAllowed(sessionId)))
+      return;
     selectionGeneration.current += 1;
     if (sessionId !== null && panes.restored !== restoredSeen.current)
       restorationVisits.current.add(sessionId);
@@ -3022,6 +3115,28 @@ export function App({
     !archiveOpen;
   const [paneModeVisible, setPaneModeVisible] = useState(true);
   const visibleMultiPanes = multiPanes && paneModeVisible;
+  // The front shared thread (`frontThreadTabOf`) over the groups on screen: all of them while the
+  // panes sit side by side, else the one pane shown.
+  const drawnPanes = Boolean(organization) && !staleWindow && !archiveOpen;
+  const chatViewShown = nav.view === "chat" && !shellSnapshot.recovery;
+  const lastFrontThreadTab = useRef<string | null>(null);
+  const drawnGroups = drawnPanes
+    ? visibleMultiPanes
+      ? paneGroups(panes.layout)
+      : [focusedGroup(panes.layout)]
+    : [];
+  const focusedThreadTab = focusedThreadTabOf(panes.layout, drawnGroups);
+  const frontThreadTab = frontThreadTabOf(panes.layout, drawnGroups, lastFrontThreadTab.current);
+  useLayoutEffect(() => {
+    lastFrontThreadTab.current = frontThreadTab;
+  });
+  const frontThreadId =
+    frontThreadTab === null ? null : (threadOf(panes.layout, frontThreadTab) ?? null);
+  // The sidebar follows the thread only while the thread's own tab has the focus.
+  const railThreadId =
+    chatViewShown && focusedThreadTab !== null
+      ? (threadOf(panes.layout, focusedThreadTab) ?? null)
+      : null;
   useEffect(() => {
     // A drawer whose rail has just docked has nothing left to show: close it rather than
     // leave a modal over a rail that is now on screen.
@@ -3052,8 +3167,8 @@ export function App({
   // check below (`uncheckedFiles`) and close quietly when their first read finds the file gone
   // (`quietFiles`). With nothing selected and no remembered selection to wait for, the focused
   // chat pane's chat is selected the way the effect below restores one: not a visit, so its
-  // unread mark stays. A terminal tab is no chat: it neither opens nor selects here, and waits for
-  // the terminal list instead (the pruning effect by `staleTerminalTabs`).
+  // unread mark stays. A terminal or thread tab is no chat: it neither opens nor selects here; a
+  // terminal tab waits for the terminal list instead (the pruning effect by `staleTerminalTabs`).
   // File admission runs even while session labels are unavailable.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a restored layout adds file tabs for admission here.
   useEffect(() => {
@@ -3062,6 +3177,7 @@ export function App({
       quietFiles.current.set(id, file);
     }
   }, [panes.restored]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `chatSinkAllowed` reads the newest layout ref and the thread store's snapshot when called, so it needs no dependency of its own.
   useEffect(() => {
     if (panes.restored === restoredSeen.current || !archiveMetadataReady) return;
     restoredSeen.current = panes.restored;
@@ -3093,7 +3209,7 @@ export function App({
       if (
         kindOf(group) === "file" ||
         active === null ||
-        isTerminalTab(active) ||
+        !chatSinkAllowed(active) ||
         held[active] ||
         archivingNow.current.has(active)
       )
@@ -3107,7 +3223,7 @@ export function App({
     const focused = chatPane?.active ?? null;
     if (
       focused === null ||
-      isTerminalTab(focused) ||
+      !chatSinkAllowed(focused) ||
       selectedIdState !== null ||
       restoreRef.current ||
       visitSerial > 0
@@ -3176,8 +3292,8 @@ export function App({
   }, [appSnapshot.sessions]);
   // A tab drops silently once a complete listing shows its chat is gone: not held here, not
   // listed and not live. A partial or failed listing proves nothing, so nothing drops then.
-  // Only a drop touches the layout, so a pane left with no active tab keeps none. File and
-  // terminal tabs are not chats, so this keeps them.
+  // Only a drop touches the layout, so a pane left with no active tab keeps none. File,
+  // terminal and thread tabs are not chats, so this keeps them.
   useEffect(() => {
     if (restSnapshot.sessionsStatus !== "ready") return;
     const keep = new Set([
@@ -3188,11 +3304,20 @@ export function App({
     updatePanes((l) =>
       paneGroups(l).every((group) =>
         group.tabs.every(
-          (id) => keep.has(id) || fileOf(l.files, id) || terminalOf(l, id) !== undefined,
+          (id) =>
+            keep.has(id) ||
+            fileOf(l.files, id) ||
+            terminalOf(l, id) !== undefined ||
+            threadOf(l, id) !== undefined,
         ),
       )
         ? l
-        : retainTabs(l, [...keep, ...Object.keys(l.files), ...Object.keys(l.terminals)]),
+        : retainTabs(l, [
+            ...keep,
+            ...Object.keys(l.files),
+            ...Object.keys(l.terminals),
+            ...Object.keys(l.threads),
+          ]),
     );
   }, [
     restSnapshot.sessionsStatus,
@@ -3446,12 +3571,34 @@ export function App({
         }
       : null;
   }
+  /** The saved thread `threadId` of this window's vault, from the thread store. */
+  const threadInVault = (threadId: string | undefined) =>
+    threadId === undefined
+      ? undefined
+      : botThreadSnapshot.threads.find(
+          (candidate) =>
+            candidate.id === threadId && candidate.workspaceId === (teamVaultId ?? null),
+        );
   /** A strip row for tab `id`. A terminal tab leads with the terminal icon and carries its state
    * after the title, as the mark its Live now row shows; it has no pin, and its title is its
    * terminal's, or "Starting…" while the list does not name it yet (a start whose reply beat the
-   * list). Only called once the render has read the terminals. */
+   * list). Only called once the render has read the terminals. A thread tab has no pin either;
+   * it leads with the Bot threads icon and carries its thread's state after the title (the mark
+   * its Bots-section row shows). Its title is its thread's, the catalog's "New thread" while that
+   * has none, and "Shared thread" while the thread store holds no such thread in this vault. */
   const tabRow = (id: string) => {
     const row = { session_id: id, revision: 0, pinned: false, archived: false };
+    if (isThreadTab(id)) {
+      const thread = threadInVault(threadOf(panes.layout, id));
+      const state = thread ? threadStateOf(thread, appSnapshot.sessions) : null;
+      return {
+        ...row,
+        title: thread ? thread.title || t("bots.thread.untitled") : "Shared thread",
+        pinnable: false as const,
+        lead: <Icon name="threads" size={14} />,
+        ...(state ? { mark: <StateMark state={state} size={14} /> } : {}),
+      };
+    }
     if (!isTerminalTab(id)) {
       const title = sessionLabel(id, restSnapshot.sessions, metadata.sessions);
       const held = appSnapshot.sessions[id];
@@ -3519,15 +3666,38 @@ export function App({
     };
   });
   /** A tab's chat: selected when this window holds it, else opened existing-only. A file tab
-   * shows its file instead (`showFile`), a terminal tab its terminal (`showTerminal`). */
+   * shows its file instead (`showFile`), a terminal tab its terminal (`showTerminal`), a thread
+   * tab its thread (`showThread`); any other id that is no chat tab does nothing. */
   function showChat(id: string): void {
     if (fileOf(newestPanes.current.files, id)) showFile(id);
     else if (isTerminalTab(id)) {
       const before = newestPanes.current;
       showTerminal(id);
       focusTerminalTab(id, before);
-    } else if (viki.store.getSnapshot().sessions[id]) select(id);
+    } else if (isThreadTab(id)) showThread(id);
+    else if (!isChatTab(id)) return;
+    else if (viki.store.getSnapshot().sessions[id]) select(id);
     else openSession(id, true);
+  }
+  /** Thread tab `tab` active in its pane, which takes the focus, as `showTerminal` shows a
+   * terminal tab. The selected chat stays as it is; the thread's id stays in the layout's
+   * `threads` table and never reaches a chat sink. */
+  function showThread(tab: string): void {
+    if (threadOf(newestPanes.current, tab) === undefined) return;
+    updatePanes((l) => openTab(l, tab));
+  }
+  /** Shared thread `threadId`'s tab, shown in the chat: the tab this window already has for it,
+   * else a new one in the focused chat pane (`openThread`). An open rail drawer closes, as for a
+   * terminal tab. Its tab id, or null when the chat cannot show or no tab fits. `modalOrigin` is
+   * the modal the control that asked sits in (the rail as a drawer). */
+  function openThreadTab(threadId: string, modalOrigin?: HTMLElement): string | null {
+    if (!organization || !navigate({ view: "chat" }, undefined, modalOrigin)) return null;
+    const next = updatePanes((l) => openThread(l, threadId) ?? l);
+    const tab = threadTabOf(next, threadId);
+    if (tab === undefined) return null;
+    showThread(tab);
+    if (drawer !== null) setDrawer(null);
+    return tab;
   }
   /** The keyboard goes to terminal tab `tab`'s screen, which the user just chose: as the screen
    * mounts or its `autoFocus` turns on when the layout changed since `before`
@@ -3566,20 +3736,21 @@ export function App({
     }
     return tab;
   }
-  /** Closes terminal tab `tab` alone: no `terminal.close`, so the terminal keeps running (its
-   * screen parks once no pane shows it). When the tab was the focused pane's active one and a
-   * chat other than the selected one would take its place, the selected chat's tab comes back
-   * instead, so the pane on screen and the keys acting on it still mean the selected chat. With
-   * no chat selected, the neighbour chat tab is shown and selected, as closing a chat tab does. */
-  function closeTerminalTab(tab: string): void {
+  /** Closes terminal or thread tab `tab` alone: no `terminal.close`, so a terminal keeps running
+   * (its screen parks once no pane shows it), and a thread stays saved; the layout drops the
+   * tab's `terminals` or `threads` entry with it. When the tab was the focused pane's active one
+   * and a chat other than the selected one would take its place, the selected chat's tab comes
+   * back instead, so the pane on screen and the keys acting on it still mean the selected chat.
+   * With no chat selected, the neighbour chat tab is shown and selected, as closing a chat tab
+   * does. */
+  function closeSideTab(tab: string): void {
     const before = newestPanes.current;
-    if (terminalOf(before, tab) === undefined) return;
+    if (terminalOf(before, tab) === undefined && threadOf(before, tab) === undefined) return;
     const next = updatePanes((l) => closeTab(l, tab));
     if (focusedGroup(before).active !== tab) return;
     const now = focusedGroup(next).active;
     const selected = selectionRef.current;
-    if (now === selected || (now !== null && (isTerminalTab(now) || fileOf(next.files, now))))
-      return;
+    if (now === selected || (now !== null && (!isChatTab(now) || fileOf(next.files, now)))) return;
     if (selected === null) {
       if (now !== null && !archivingNow.current.has(now)) showChat(now);
       return;
@@ -3621,6 +3792,13 @@ export function App({
     updatePanes((l) => moveTab(l, tab, { group: groupId, zone, ...(before ? { before } : {}) }));
     showTerminal(tab);
   }
+  /** Thread tab `tab` moved and shown as `placeTerminal` moves a terminal tab. The tab id can come
+   * from a drag payload, so only a thread tab this window has moves. */
+  function placeThread(groupId: string, tab: string, zone: Zone, before?: string): void {
+    if (threadOf(newestPanes.current, tab) === undefined) return;
+    updatePanes((l) => moveTab(l, tab, { group: groupId, zone, ...(before ? { before } : {}) }));
+    showThread(tab);
+  }
   /** A file tab chosen: active in its pane while the panes sit side by side. Otherwise one pane
    * shows the chat, with every tab in its strip: the file opens in the middle preview and the
    * layout's focus stays on that chat's pane, so Alt+W and Ctrl+\ act on the chat. */
@@ -3634,10 +3812,12 @@ export function App({
     if (request) openCodeRequest(request);
   }
   /** Puts chat `id` in pane `groupId` at `zone` (in the centre, before tab `before`) and shows
-   * it. The id can come from a drag payload, so only a canonical one this window can give an
-   * editor is placed; a chat this window does not hold opens existing-only, quietly. */
+   * it. The id can come from a drag payload, so only a canonical one that names no shared thread
+   * (`chatSinkAllowed`) and that this window can give an editor is placed; a chat this window does
+   * not hold opens existing-only, quietly. */
   function placeChat(groupId: string, id: string, zone: Zone, before?: string): void {
-    if (archivingNow.current.has(id) || !UUID.test(id) || !allowEditor(id)) return;
+    if (archivingNow.current.has(id) || !UUID.test(id) || !chatSinkAllowed(id) || !allowEditor(id))
+      return;
     updatePanes((l) => moveTab(l, id, { group: groupId, zone, ...(before ? { before } : {}) }));
     if (viki.store.getSnapshot().sessions[id]) select(id);
     else {
@@ -3646,11 +3826,15 @@ export function App({
     }
   }
   /** A tab dropped on pane `groupId`'s strip or moved by its menu: a chat as `placeChat` places
-   * it, a terminal tab as `placeTerminal`; one of this window's file tabs moved there (a centre
-   * drop on a chat pane splits right, as `moveTab` does). */
+   * it, a terminal tab as `placeTerminal`, a thread tab as `placeThread`; one of this window's
+   * file tabs moved there (a centre drop on a chat pane splits right, as `moveTab` does). */
   function placeTab(groupId: string, id: string, zone: Zone, before?: string): void {
     if (isTerminalTab(id)) {
       placeTerminal(groupId, id, zone, before);
+      return;
+    }
+    if (isThreadTab(id)) {
+      placeThread(groupId, id, zone, before);
       return;
     }
     if (!fileOf(newestPanes.current.files, id)) {
@@ -3679,6 +3863,11 @@ export function App({
     if (payload.kind === "terminalTab") {
       // From a drag payload too: `placeTerminal` moves only a tab this window has.
       placeTerminal(groupId, payload.id, zone);
+      return;
+    }
+    if (payload.kind === "threadTab") {
+      // Likewise `placeThread`: a thread tab id this window has no entry for moves nothing.
+      placeThread(groupId, payload.tab, zone);
       return;
     }
     const file = { workspaceId: payload.workspaceId, ref: payload.ref };
@@ -3714,20 +3903,20 @@ export function App({
       beside ? (before ?? undefined) : undefined,
     );
   }
-  /** Closing a tab never closes its chat, nor a terminal tab its terminal (`closeTerminalTab`).
-   * Closing the selected chat's tab shows the focused chat pane's new active tab instead, or
-   * nothing when that pane has none; when that tab is a terminal, it shows and nothing is
-   * selected. */
+  /** Closing a tab never closes its chat, nor a terminal or thread tab its terminal or thread
+   * (`closeSideTab`). Closing the selected chat's tab shows the focused chat pane's new active
+   * tab instead, or nothing when that pane has none; when that tab is a terminal or a thread, it
+   * shows and nothing is selected. */
   function closeChatTab(id: string): void {
-    if (isTerminalTab(id)) {
-      closeTerminalTab(id);
+    if (isTerminalTab(id) || isThreadTab(id)) {
+      closeSideTab(id);
       return;
     }
     const next = updatePanes((l) => closeTab(l, id));
     if (selectionRef.current !== id && selectedIdState !== id) return;
     if (kindOf(focusedGroup(next)) === "file") return;
     const active = paneGroups(next).find((group) => group.id === next.focusedChat)?.active ?? null;
-    if (active === null || isTerminalTab(active) || archivingNow.current.has(active)) select(null);
+    if (active === null || !isChatTab(active) || archivingNow.current.has(active)) select(null);
     else showChat(active);
   }
   const currentCloseChatTab = useRef(closeChatTab);
@@ -3754,9 +3943,9 @@ export function App({
     if (groupId === newestPanes.current.focused) return;
     const group = paneGroups(newestPanes.current).find((candidate) => candidate.id === groupId);
     if (group?.active && archivingNow.current.has(group.active)) return;
-    // A terminal on screen is no chat: the pane takes the focus, and the selection and the
-    // message box stay with the last chat chosen.
-    if (group?.active && isTerminalTab(group.active)) {
+    // A terminal, thread or file on screen is no chat: the pane takes the focus, and the
+    // selection and the message box stay with the last chat chosen.
+    if (group?.active && !isChatTab(group.active)) {
       updatePanes((l) => focusGroup(l, groupId));
       return;
     }
@@ -3818,6 +4007,7 @@ export function App({
       updatePanes((l) => splitFile(l, id, zone));
       focusOpenedFile(before);
     } else if (isTerminalTab(id)) placeTerminal(own.id, id, zone);
+    else if (isThreadTab(id)) placeThread(own.id, id, zone);
     else placeChat(own.id, id, zone);
     return true;
   }
@@ -3831,7 +4021,8 @@ export function App({
   }
   /** A tab's actions: split it right or down, move it to another pane holding its kind of tab,
    * close its pane, or open a chat in a new window; a terminal tab ends its terminal instead
-   * (`endTerminal`, whose tab goes once the list drops it), and has no window of its own. */
+   * (`endTerminal`, whose tab goes once the list drops it), and has no window of its own, nor
+   * has a thread tab or a file tab. */
   function tabMenu(id: string): TabMenuItem[] {
     const all = paneGroups(panes.layout);
     const own = all.find((group) => group.tabs.includes(id));
@@ -3857,9 +4048,31 @@ export function App({
     });
     if (all.length > 1) items.push({ label: "Close pane", onSelect: () => closePane(own.id) });
     const terminalId = terminalOf(panes.layout, id);
-    if (isTerminalTab(id)) {
+    if (!isChatTab(id)) {
       if (terminalId !== undefined)
         items.push({ label: t("terminals.end"), onSelect: () => void endTerminal(terminalId) });
+      // A thread this vault holds can be renamed or removed; removing is refused while a thread
+      // runs.
+      const thread = threadInVault(threadOf(panes.layout, id));
+      if (thread) {
+        items.push({
+          label: t("bots.thread.renameTab"),
+          onSelect: () => setRenamingThread(thread.id),
+        });
+        items.push({
+          label: t("bots.thread.removeTab"),
+          disabled: botThreadSnapshot.busy,
+          ...(botThreadSnapshot.busy ? { description: t("bots.thread.removeBlocked") } : {}),
+          onSelect: () => {
+            setRemoveError(null);
+            setRemovingThread({
+              id: thread.id,
+              title: thread.title || t("bots.thread.untitled"),
+              hasDraft: thread.draft.length > 0 || (thread.attachments ?? []).length > 0,
+            });
+          },
+        });
+      }
       return items;
     }
     if (kindOf(own) === "chat" && sessionWindowsApi && !recovery && !staleWindow)
@@ -3880,11 +4093,11 @@ export function App({
     if (!organization || view !== "chat") return false;
     const l = newestPanes.current;
     if (key === "split") {
-      // A focused file pane splits its file and a terminal on screen splits itself; otherwise
-      // the selected chat splits.
+      // A focused file pane splits its file and a terminal or thread on screen splits itself;
+      // otherwise the selected chat splits.
       const focused = focusedGroup(l);
       const own =
-        kindOf(focused) === "file" || (focused.active !== null && isTerminalTab(focused.active));
+        kindOf(focused) === "file" || (focused.active !== null && !isChatTab(focused.active));
       const tab = own ? focused.active : selectionRef.current;
       return tab !== null && splitTab(tab, "right");
     }
@@ -4029,10 +4242,14 @@ export function App({
     botThreads.setContext(teamVaultId ?? null, botsAvailable && typeof teamVaultId === "string");
     return () => botThreads.setContext(null, false);
   }, [botThreads, teamVaultId, botsAvailable]);
+  // Only the front thread's history loads, and none while the chat is off screen or the
+  // connection is not open: a source turn read before the socket opens fails at once and leaves
+  // the thread unavailable until Reload. The message box and the sidebar keep following the
+  // front thread either way.
+  const shownThread = chatViewShown && online ? frontThreadId : null;
   useEffect(() => {
-    botThreads.setVisible(nav.view === "bot_threads");
-    return () => botThreads.setVisible(false);
-  }, [botThreads, nav.view]);
+    botThreads.show(shownThread);
+  }, [botThreads, shownThread]);
   useEffect(() => {
     if (nav.view === "kanban") setTeamCheck((check) => check + 1);
   }, [nav.view]);
@@ -4245,21 +4462,20 @@ export function App({
   const [createRequest, setCreateRequest] = useState(0);
   const createSeq = useRef(0);
   const [botsChanged, setBotsChanged] = useState(0);
-  // Leaving the Bots view or Bot threads reads the rail's list once more: a Bot made by a shared
-  // thread's seat fill, or renamed in Bot settings, was never in a list the Bots page showed.
+  // Leaving the Bots view reads the rail's list once more: a Bot renamed in Bot settings was never
+  // in a list the Bots page showed.
   const viewBefore = useRef(nav.view);
   useEffect(() => {
     const was = viewBefore.current;
     viewBefore.current = nav.view;
-    if ((was === "bots" || was === "bot_threads") && nav.view !== was)
-      setBotsChanged((count) => count + 1);
+    if (was === "bots" && nav.view !== was) setBotsChanged((count) => count + 1);
   }, [nav.view]);
   const railBotsOn = Boolean(botsApi && botsAvailable);
   // The refresh key: the Bot-owned rows as one stable string (the list is read again when one
   // appears or changes owner, whatever order the rows come in), and the count of times the Bots
   // page showed a list that differs from the rail's own, or changed a Bot without giving one (a Bot
   // made or changed there, or elsewhere before the page opened, has no session row to move the
-  // first part), plus each leave of the Bots view or Bot threads (above).
+  // first part), plus each leave of the Bots view (above).
   const ownerKey = restSnapshot.sessions
     .filter((row) => row.bot_id)
     .map((row) => `${row.session_id}:${row.bot_id}`)
@@ -4274,6 +4490,37 @@ export function App({
     teamVaultId,
     `${ownerKey}|${botsChanged}`,
   );
+  // A thread's first send can make its Bot (the relay's `fillSeat`) and bind the member to it: no
+  // session row with a `bot_id` appears for a thread turn's chat, so `ownerKey` does not move and
+  // the list stays as it was, which names that member "Unavailable Bot" and leaves the Bot out of
+  // the Bots section. When the list has been read and a member of this vault's threads is bound to
+  // a Bot it lacks, read it once more. Each Bot id is asked for once per window, so a Bot that was
+  // removed does not make the list read in a loop; the dependencies are the list and a stable
+  // string of the bound ids, since the threads array changes on every store emit.
+  const askedForBots = useRef(new Set<string>());
+  const boundBotIds = [
+    ...new Set(
+      botThreadSnapshot.threads
+        .filter((thread) => thread.workspaceId === teamVaultId)
+        .flatMap((thread) =>
+          thread.members.map((member) => member.bot?.bot_id ?? member.botId ?? null),
+        )
+        .filter((id): id is string => typeof id === "string" && id !== ""),
+    ),
+  ]
+    .sort()
+    .join(",");
+  const railBotRows = railBots.bots;
+  useEffect(() => {
+    if (!railBotRows || boundBotIds === "") return;
+    const held = new Set(railBotRows.map((row) => row.bot_id));
+    const missing = boundBotIds
+      .split(",")
+      .filter((id) => !held.has(id) && !askedForBots.current.has(id));
+    if (missing.length === 0) return;
+    for (const id of missing) askedForBots.current.add(id);
+    setBotsChanged((count) => count + 1);
+  }, [railBotRows, boundBotIds]);
   // Held, sent-to Bot chats that no session row names yet, so a chat started a moment ago shows
   // under its Bot before the next rows poll. Left out: routine runs and Bot-thread members.
   const pendingBotChats = new Map<string, string>();
@@ -4953,7 +5200,7 @@ export function App({
   // invitation is spent, while its caveat about the rows above still holds.
 
   function openSession(sessionId: string, existingOnly = false): void {
-    if (archivingNow.current.has(sessionId)) return;
+    if (archivingNow.current.has(sessionId) || !chatSinkAllowed(sessionId)) return;
     setDrawer(null);
     if (!allowEditor(sessionId)) return;
     if (existingOnly) viki.actions.openExistingSession(sessionId);
@@ -5542,11 +5789,7 @@ export function App({
     modalOrigin?: HTMLElement,
     botId = selectedBotRef.current,
   ): boolean {
-    if (
-      (patch.view === "bots" || patch.view === "kanban" || patch.view === "bot_threads") &&
-      !botsAvailable
-    )
-      return false;
+    if ((patch.view === "bots" || patch.view === "kanban") && !botsAvailable) return false;
     const origin = currentNavigation.current;
     const previous = navigationContext();
     const leaf = vaultSnapshot();
@@ -5817,7 +6060,7 @@ export function App({
 
   /** BotsView calls only after its mounted leaf has admitted leaving or completed a mutation. */
   function leaveBotsAfterAdmission(
-    nextView: "chat" | "agents" | "bots" | "bot_threads",
+    nextView: "chat" | "agents" | "bots",
     botId = selectedBotRef.current,
   ): boolean {
     const previous = navigationContext();
@@ -6303,7 +6546,13 @@ export function App({
    * with nowhere else to show `windowErrors`, like the tab menu, can still surface it), or `null`
    * once it is either showing inline (the rail's own `newWindowErrorOf`) or not needed. */
   async function openSessionWindow(sessionId: string): Promise<string | null> {
-    if (!sessionWindowsApi || recovery || staleWindow || windowCalls.current.has(sessionId))
+    if (
+      !sessionWindowsApi ||
+      recovery ||
+      staleWindow ||
+      windowCalls.current.has(sessionId) ||
+      !chatSinkAllowed(sessionId)
+    )
       return null;
     const controller = new AbortController();
     windowCalls.current.set(sessionId, controller);
@@ -7603,39 +7852,36 @@ export function App({
     return result.started.length > 0 ? "started" : "failed";
   }
 
+  /** What a thread's pane takes besides what names the thread: the store, its snapshot, the vault,
+   * the send right, and how a Bot's turns and open questions draw. */
+  function threadSurface() {
+    return {
+      store: botThreads,
+      snapshot: botThreadSnapshot,
+      // Passed as the app holds it: `undefined` is "not read yet", which the pane must not read as
+      // "no vault" (`null`).
+      workspaceId: teamVaultId,
+      canStart: typeof teamVaultId === "string",
+      canSend: !sessionsBlocked && appSnapshot.status === "open",
+      sendBlockedReason:
+        appSnapshot.status === "open" ? readinessSentence() : t("bots.thread.disconnected"),
+      sessions: appSnapshot.sessions,
+      assets,
+      activityOf: (id: string | null) => activityFor(id ? appSnapshot.sessions[id] : undefined),
+      onOpenSession: (id: string) => {
+        if (navigate({ view: "chat" })) openSession(id, true);
+      },
+      renderTurn: (turn: Turn, sessionId: string) => (
+        <IdentityContext.Provider value={identityFor(sessionId)}>
+          <Reply turn={displayThreadTurn(turn)} onOpenUrl={viki.actions.openUrl} />
+        </IdentityContext.Provider>
+      ),
+      renderCards: (session: SessionView) =>
+        session.cards.map((card) => renderCard(card, session.sessionId, session)),
+    };
+  }
+
   function renderView(): ReactNode {
-    if (view === "bot_threads" && botsApi && botsAvailable)
-      return (
-        <>
-          {renderBack(goBack)}
-          <BotThreadWorkspace
-            key={teamVaultId ?? "no-vault"}
-            api={botsApi}
-            store={botThreads}
-            snapshot={botThreadSnapshot}
-            workspaceId={teamVaultId ?? null}
-            canStart={typeof teamVaultId === "string"}
-            canSend={!sessionsBlocked && appSnapshot.status === "open"}
-            sendBlockedReason={
-              appSnapshot.status === "open" ? readinessSentence() : t("bots.thread.disconnected")
-            }
-            sessions={appSnapshot.sessions}
-            assets={assets}
-            activityOf={(id) => activityFor(id ? appSnapshot.sessions[id] : undefined)}
-            onOpenSession={(id) => {
-              if (navigate({ view: "chat" })) openSession(id, true);
-            }}
-            renderTurn={(turn, sessionId) => (
-              <IdentityContext.Provider value={identityFor(sessionId)}>
-                <Reply turn={displayThreadTurn(turn)} onOpenUrl={viki.actions.openUrl} />
-              </IdentityContext.Provider>
-            )}
-            renderCards={(session) =>
-              session.cards.map((card) => renderCard(card, session.sessionId, session))
-            }
-          />
-        </>
-      );
     if (view === "kanban" && botsAvailable)
       return (
         <>
@@ -7997,7 +8243,6 @@ export function App({
                   }
                 : {})}
               {...(botRoutineProps ? { routines: botRoutineProps } : {})}
-              onThreads={() => leaveBotsAfterAdmission("bot_threads")}
             />
           )}
         </>
@@ -8842,6 +9087,88 @@ export function App({
       }}
     />
   ) : null;
+  // A shared thread's rename and removal, from its tab's menu. The rename reuses the session
+  // dialog on a thread-shaped row, saving through the thread store, and shows the dialog's own
+  // failure line when the store refuses; the removal asks with the catalog's own text.
+  const renamingRow = threadInVault(renamingThread ?? undefined);
+  const threadDialogs = (
+    <>
+      {renamingRow ? (
+        <SessionRenameDialog
+          key={renamingRow.id}
+          heading={t("bots.thread.renameTab")}
+          fieldLabel={t("bots.thread.renameField")}
+          failedText={t("bots.thread.renameFailed")}
+          requireName
+          session={{
+            session_id: renamingRow.id,
+            revision: 0,
+            title: renamingRow.title,
+            pinned: false,
+            archived: false,
+          }}
+          pending={false}
+          errorCode={null}
+          onSave={async (title) =>
+            (await botThreads.rename(renamingRow.id, title))
+              ? {
+                  session_id: renamingRow.id,
+                  revision: 0,
+                  title,
+                  pinned: false,
+                  archived: false,
+                }
+              : null
+          }
+          onReload={() => botThreads.reload()}
+          onClose={() => setRenamingThread(null)}
+          restoreFocus={() => {
+            const tab = threadTabOf(newestPanes.current, renamingRow.id);
+            return tab === undefined ? null : document.getElementById(`session-tab-${tab}`);
+          }}
+        />
+      ) : null}
+      {removingThread ? (
+        <div className="session-rename-backdrop">
+          <ConfirmDialog
+            className="bot-thread-remove-dialog"
+            label={tf("bots.thread.removeTitle", { title: removingThread.title })}
+            body={`${tf("bots.thread.removeTitle", { title: removingThread.title })}\n${t("bots.thread.removeHelp")}${removingThread.hasDraft ? `\n${t("bots.thread.removeDraft")}` : ""}`}
+            confirmLabel={t("bots.thread.remove")}
+            destructive
+            busy={removeBusy}
+            error={removeError}
+            onCancel={() => {
+              if (!removeBusy) setRemovingThread(null);
+            }}
+            onConfirm={() => {
+              if (removeBusy) return;
+              setRemoveError(null);
+              setRemoveBusy(true);
+              const { id, title } = removingThread;
+              const tab = threadTabOf(newestPanes.current, id);
+              void botThreads.remove(id).then((removed) => {
+                setRemoveBusy(false);
+                if (!removed) {
+                  // Refused or failed: the thread stays, so the dialog stays with the reason. A run
+                  // that started after the dialog opened makes the store refuse at once.
+                  setRemoveError(
+                    botThreads.getSnapshot().busy
+                      ? t("bots.thread.removeBlocked")
+                      : t("bots.thread.saveError"),
+                  );
+                  return;
+                }
+                setRemovingThread(null);
+                setSessionActionNote(tf("bots.thread.removed", { title }));
+                if (tab !== undefined) closeSideTab(tab);
+              });
+            }}
+          />
+        </div>
+      ) : null}
+    </>
+  );
 
   // Mounted after `{retryReview}` in both returns below, the same shared-node pattern as
   // `retryReview` above. `onAsk` opens the chat and drops the excerpt in as an
@@ -8931,14 +9258,51 @@ export function App({
       />
     ) : null;
 
+  // The Bots section's shared threads: this vault's, newest first, the front one
+  // selected. Both returns draw the section through `leftRail`.
+  const threadRows: ThreadRow[] = threadDisplayOrder(
+    botThreadSnapshot.threads,
+    teamVaultId ?? null,
+  ).map((thread) => ({
+    id: thread.id,
+    title: thread.title,
+    state: threadStateOf(thread, appSnapshot.sessions),
+    modified: threadActiveAt(thread),
+    // In front only while the chat is on screen and this thread's tab is the focused pane's.
+    selected: thread.id === railThreadId,
+  }));
+  // Why New shared thread is refused now (the store refuses on the same grounds).
+  const newThreadBlocked =
+    typeof teamVaultId !== "string"
+      ? t("bots.thread.noVault")
+      : botThreadSnapshot.loading
+        ? t("bots.thread.loading")
+        : botThreadSnapshot.error
+          ? t(botThreadSnapshot.error)
+          : botThreadSnapshot.threads.length >= 20
+            ? t("bots.thread.capacity")
+            : railBots.bots === null
+              ? t(railBots.read === "failed" ? "bots.thread.loadError" : "bots.thread.loadingBots")
+              : undefined;
+  /** A thread of the default members, Chief and Checker, opened as a tab (the Bots have no chat for
+   * it yet: each is made when its first turn is sent). */
+  function newThread(modalOrigin?: HTMLElement): void {
+    if (typeof teamVaultId !== "string") return;
+    const members = threadMembers(railBots.bots ?? [], teamVaultId).filter(
+      (member) => member.key === "chief" || member.key === "checker",
+    );
+    const id = botThreads.create(members);
+    if (id !== null) openThreadTab(id, modalOrigin);
+  }
+
   const leftRail = (
     <LeftRail
       {...(!recovery
         ? {
             currentView: view,
             // The icon row's order: where work is read and steered first, then what is set up
-            // once. Bot threads comes last. The Bots section holds the Bots themselves, so
-            // there is no Bots icon; the Agents icon stays hidden while the team is in the rail.
+            // once. The Bots section holds the Bots and their shared threads, so there is no Bots
+            // or Bot threads icon; the Agents icon stays hidden while the team is in the rail.
             destinations: [
               "chat",
               ...(botsInRail ? ["kanban" as const] : []),
@@ -8948,18 +9312,11 @@ export function App({
               ...(capabilitiesAvailable ? ["capabilities" as const] : []),
               ...(messagingApi ? ["messaging" as const] : []),
               ...(profileApi && !botsInRail ? ["agents" as const] : []),
-              ...(botsInRail ? ["bot_threads" as const] : []),
             ] satisfies RailDestination[],
-            ...(botsInRail && !botsAvailable
-              ? { waiting: ["kanban" as const, "bot_threads" as const] }
-              : {}),
+            ...(botsInRail && !botsAvailable ? { waiting: ["kanban" as const] } : {}),
             onNavigate: (destination: RailDestination, modalOrigin?: HTMLElement) => {
               if (destination === "vault") openVault("", modalOrigin);
-              else if (
-                destination === "bots" ||
-                destination === "kanban" ||
-                destination === "bot_threads"
-              ) {
+              else if (destination === "bots" || destination === "kanban") {
                 if (commandFor("bots.open", shellSnapshot, view).enabled)
                   navigate({ view: destination }, undefined, modalOrigin);
               } else navigate({ view: destination }, undefined, modalOrigin);
@@ -9000,6 +9357,12 @@ export function App({
                         showBot(null, modalOrigin);
                       }}
                       onRetry={railBots.retry}
+                      threads={threadRows}
+                      onOpenThread={(threadId, modalOrigin) => {
+                        openThreadTab(threadId, modalOrigin);
+                      }}
+                      onNewThread={newThread}
+                      {...(newThreadBlocked !== undefined ? { newThreadBlocked } : {})}
                     />
                   ),
                   chatsFold: {
@@ -9186,7 +9549,7 @@ export function App({
   const visiblePaneChats = new Set(
     visibleMultiPanes && view === "chat"
       ? paneGroups(panes.layout).flatMap((group) =>
-          group.active && !fileOf(panes.layout.files, group.active) && !isTerminalTab(group.active)
+          group.active && isChatTab(group.active) && !fileOf(panes.layout.files, group.active)
             ? [group.active]
             : [],
         )
@@ -9248,8 +9611,7 @@ export function App({
       }}
       onOpenThread={(threadId) => {
         if (!commandFor("bots.open", shellSnapshot, view).enabled) return;
-        if (!navigate({ view: "bot_threads" })) return;
-        botThreads.select(threadId);
+        openThreadTab(threadId);
       }}
       actions={(row, now) => {
         const { card } = row.item;
@@ -9302,6 +9664,14 @@ export function App({
     ? (railBots.bots?.find((row) => row.bot_id === frontBotId)?.profile_id ??
       (botHere?.botId === frontBotId ? botHere.bot.profile_id : null))
     : null;
+  // With a thread's own tab focused the sidebar is about the thread (`railThreadId`): Home holds
+  // its participants, and Connectors and Files say a thread has none of a chat's rows. Options
+  // come from the Bots list the rail already holds; until it loads, the thread's own members.
+  const railThread = threadInVault(railThreadId ?? undefined);
+  const participantOptions =
+    railThread && typeof teamVaultId === "string" && railBots.bots
+      ? threadOptions(railThread, threadMembers(railBots.bots, teamVaultId))
+      : (railThread?.members ?? []);
   const rightRail = (
     <RightRail pinned={pinnedNeeds}>
       <RailTabs
@@ -9311,7 +9681,28 @@ export function App({
         home={
           <HomeTab
             activity={
-              botsApi && botHere && selectedId ? (
+              railThreadId !== null ? (
+                railThread ? (
+                  <ThreadParticipants
+                    thread={railThread}
+                    options={participantOptions}
+                    canStart={typeof teamVaultId === "string"}
+                    stateOf={(option) => {
+                      // A Bot that is not a member of this thread has no state in it.
+                      const member = railThread.members.find((row) => row.key === option.key);
+                      if (!member) return null;
+                      const held = member.sessionId
+                        ? appSnapshot.sessions[member.sessionId]
+                        : undefined;
+                      return (held && !held.closed ? chatState(held, lookups) : null) ?? "ready";
+                    }}
+                    onToggle={(threadId, option) => botThreads.toggle(threadId, option)}
+                    onOpenChat={(id) => {
+                      if (navigate({ view: "chat" })) openSession(id, true);
+                    }}
+                  />
+                ) : null
+              ) : botsApi && botHere && selectedId ? (
                 <BotChatActivity
                   key={`${botHere.botId}:${selectedId}`}
                   api={botsApi}
@@ -9455,10 +9846,11 @@ export function App({
         connectors={
           <ConnectorsTab
             active={rightRailPanel === "connectors"}
-            subject={railSubject(selectedId, botHere?.botId ?? null)}
+            subject={railSubject(selectedId, botHere?.botId ?? null, railThreadId)}
             inventoryApi={inventoryApi}
             refreshKey={liveTurnKey}
-            {...(frontBotId
+            {...(railThreadId !== null ? { thread: true } : {})}
+            {...(frontBotId && railThreadId === null
               ? {
                   bot: {
                     off: readBotMcpOff(botMcpOffMap, frontBotId),
@@ -9476,16 +9868,22 @@ export function App({
                     api={nativeAssetsApi}
                     contextKey={activeWorkspaceId ?? "none"}
                     {...(profileApi && !recovery ? { onOpen: openSkills } : {})}
-                    activity={
-                      <SkillActivity view={nav.view === "chat" ? selectedView : undefined} />
-                    }
+                    {...(railThreadId === null
+                      ? {
+                          activity: (
+                            <SkillActivity view={nav.view === "chat" ? selectedView : undefined} />
+                          ),
+                        }
+                      : {})}
                   />
                   {!profileApi ? <p>Profile client is not connected.</p> : null}
                 </>
               ) : (
                 <RailSection title="Skills" className="skills-summary">
                   <p>Skills catalog unavailable.</p>
-                  <SkillActivity view={nav.view === "chat" ? selectedView : undefined} />
+                  {railThreadId === null ? (
+                    <SkillActivity view={nav.view === "chat" ? selectedView : undefined} />
+                  ) : null}
                 </RailSection>
               )
             }
@@ -9493,16 +9891,18 @@ export function App({
         }
         files={
           <FilesTab
-            {...(selectedView && (contextPercent !== undefined || hasChatFiles)
-              ? {
-                  sources: (
-                    <ChatSources
-                      view={selectedView}
-                      {...(chatCodeFolder ? { onOpenCode: openChatCode } : {})}
-                    />
-                  ),
-                }
-              : {})}
+            {...(railThreadId !== null
+              ? { thread: true }
+              : selectedView && (contextPercent !== undefined || hasChatFiles)
+                ? {
+                    sources: (
+                      <ChatSources
+                        view={selectedView}
+                        {...(chatCodeFolder ? { onOpenCode: openChatCode } : {})}
+                      />
+                    ),
+                  }
+                : {})}
           />
         }
       />
@@ -9606,6 +10006,7 @@ export function App({
         {captureTriage}
         {retryReview}
         {renameDialog}
+        {threadDialogs}
         {helpCenter}
         {decisionLauncher}
         {cardCheckRunner}
@@ -9619,33 +10020,35 @@ export function App({
     .filter(tabDrawn)
     .map(tabRow);
   /** The folder text after a tab's title: a chat's (`folderOf`), or a terminal's "folder ·
-   * branch" (`terminalWhere`) once the list names it. */
+   * branch" (`terminalWhere`) once the list names it. A thread tab has none. */
   function tabFolderOf(id: string): string | null {
+    if (isThreadTab(id)) return null;
     if (!isTerminalTab(id)) return folderOf?.(id) ?? null;
     const row = terminalRowOf(id);
     return row ? terminalWhere(row) : null;
   }
   // The tab strip takes the header's title row while the selected chat is one of its tabs, and
   // whenever panes sit side by side (one pane shows only when the layout does not fit); the
-  // selected tab's label then carries the title, or a terminal tab active in the one pane shown,
-  // which is then the strip's selected tab. Otherwise it stays in the banner.
+  // selected tab's label then carries the title, or a terminal or thread tab active in the one
+  // pane shown, which is then the strip's selected tab. Otherwise it stays in the banner.
   const shownActive = focusedGroup(panes.layout).active;
-  const shownTerminalTab =
-    shownActive !== null && isTerminalTab(shownActive) && tabDrawn(shownActive)
+  const shownSideTab =
+    shownActive !== null &&
+    (isThreadTab(shownActive) || (isTerminalTab(shownActive) && tabDrawn(shownActive)))
       ? shownActive
       : null;
   const tabsAsTitle =
     Boolean(organization) &&
     tabs.length > 0 &&
     !archiveOpen &&
-    (shownTerminalTab !== null ||
+    (shownSideTab !== null ||
       (selectedId !== null && tabs.some((tab) => tab.session_id === selectedId)));
   const stripInHeader = tabsAsTitle || visibleMultiPanes;
   const sessionTabs = (
     <TabStrip
       files={panes.layout.files}
       sessions={tabs}
-      selectedId={shownTerminalTab ?? selectedId}
+      selectedId={shownSideTab ?? selectedId}
       onSelect={showChat}
       onClose={closeChatTab}
       pinned={pinnedTabs}
@@ -9873,11 +10276,60 @@ export function App({
             onStartAgain={() => startAgain(tab)}
             onClose={() => {
               if (terminalId !== undefined) endTerminal(terminalId);
-              closeTerminalTab(tab);
+              closeSideTab(tab);
             }}
           />
         ) : (
           <div className="terminal-pane-empty" data-terminal-tab={tab} />
+        ),
+      composer: null,
+      onActivate: () => activatePane(group.id),
+    };
+  }
+  /** Chat pane `group` while its active tab is a shared thread's, as `terminalPaneSlots` draws a
+   * terminal's: the strip in the header and the thread in place of the messages and the message
+   * box. The thread's own box shows only in the front thread's pane; nothing here names a chat. */
+  function threadPaneSlots(
+    group: PaneGroup,
+    label: string,
+    focused: boolean,
+  ): ReturnType<ShellPanes["pane"]> {
+    const tab = group.active ?? "";
+    const threadId = threadOf(panes.layout, tab);
+    return {
+      label,
+      header: (
+        <>
+          <SessionTabs
+            sessions={group.tabs.filter(tabDrawn).map(tabRow)}
+            selectedId={group.id === panes.layout.focused ? tab : null}
+            onSelect={showChat}
+            onClose={closeChatTab}
+            pinned={pinnedTabs}
+            onPin={(id, pinned) => updatePanes((l) => pinTab(l, id, pinned))}
+            onMove={(id, before) => placeTab(group.id, id, "center", before ?? undefined)}
+            menuFor={tabMenu}
+            folderOf={tabFolderOf}
+            asTitle
+            paneLabel={label}
+            activeId={tab}
+          />
+          {focused && toolsToggle ? <HeaderTrail tools={toolsToggle} /> : null}
+        </>
+      ),
+      messages: null,
+      // A body is always drawn, or the pane would get a chat's message box.
+      body:
+        threadId === undefined ? (
+          <div data-thread-tab={tab} />
+        ) : (
+          <BotThreadPane
+            key={threadId}
+            threadId={threadId}
+            front={tab === frontThreadTab}
+            onCloseTab={() => closeSideTab(tab)}
+            {...threadSurface()}
+          />
         ),
       composer: null,
       onActivate: () => activatePane(group.id),
@@ -10304,6 +10756,7 @@ export function App({
     const focused = groupId === (panes.layout.focusedChat ?? panes.layout.focused);
     const id = all[index]?.active ?? null;
     if (group && id !== null && isTerminalTab(id)) return terminalPaneSlots(group, label, focused);
+    if (group && id !== null && isThreadTab(id)) return threadPaneSlots(group, label, focused);
     const paneView = id === null ? undefined : appSnapshot.sessions[id];
     const key =
       id === forkArmedFrom && forkEditorId ? forkEditorId : (id ?? emptyPaneEditor(groupId));
@@ -10649,6 +11102,7 @@ export function App({
       {captureTriage}
       {retryReview}
       {renameDialog}
+      {threadDialogs}
       {helpCenter}
       {decisionLauncher}
       {cardCheckRunner}

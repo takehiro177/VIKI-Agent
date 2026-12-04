@@ -38,6 +38,20 @@ test("seeds the title, focuses its capped input and saves only the trimmed name"
   expect(props.onClose).toHaveBeenCalledOnce();
 });
 
+test("a chat's dialog reads Rename session and Session name", () => {
+  mount();
+  expect(screen.getByRole("dialog", { name: "Rename session" })).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Session name" })).toBeTruthy();
+});
+
+test("a given heading and field label replace the defaults, for a thread's own words", () => {
+  mount({ heading: "Rename thread", fieldLabel: "Thread name" });
+  expect(screen.getByRole("dialog", { name: "Rename thread" })).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Thread name" })).toBeTruthy();
+  expect(screen.queryByText("Rename session")).toBeNull();
+  expect(screen.queryByText("Session name")).toBeNull();
+});
+
 test.each(["conflict", "update_failed"])(
   "%s keeps entered text and offers Reload",
   async (code) => {
@@ -118,4 +132,46 @@ test("completion after dismissal cannot close a later dialog", async () => {
   unmount();
   await act(async () => resolve(session));
   expect(props.onClose).not.toHaveBeenCalled();
+});
+
+test("a chat's dialog saves an empty name, as before", async () => {
+  const { props } = mount();
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "  " } });
+  const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+  expect(save.disabled).toBe(false);
+  await act(async () => fireEvent.click(save));
+  expect(props.onSave).toHaveBeenCalledExactlyOnceWith("");
+});
+
+test("with a name required, an empty or blank name leaves Save off and Enter saves nothing", async () => {
+  const { props } = mount({ requireName: true });
+  const input = screen.getByRole("textbox");
+  const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+  expect(save.disabled).toBe(false);
+  for (const blank of ["", "   "]) {
+    fireEvent.change(input, { target: { value: blank } });
+    expect(save.disabled).toBe(true);
+    await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+    await act(async () => fireEvent.click(save));
+  }
+  expect(props.onSave).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "Plan" } });
+  expect(save.disabled).toBe(false);
+  await act(async () => fireEvent.click(save));
+  expect(props.onSave).toHaveBeenCalledExactlyOnceWith("Plan");
+});
+
+test("a given failure line replaces the generic one but not the conflict line", async () => {
+  mount({ onSave: vi.fn(async () => null), failedText: "The name could not be saved." });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+  expect(screen.getByRole("alert").textContent).toContain("The name could not be saved.");
+  expect(screen.getByRole("alert").textContent).not.toContain("Could not save");
+  cleanup();
+  mount({
+    onSave: vi.fn(async () => null),
+    errorCode: "conflict",
+    failedText: "The name could not be saved.",
+  });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+  expect(screen.getByRole("alert").textContent).toContain("changed elsewhere");
 });

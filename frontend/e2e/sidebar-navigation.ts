@@ -57,6 +57,20 @@ export async function navigateSidebar(page: Page, view: string) {
   await navigation.getByRole("button", { name: new RegExp(`^${view}(?:[\\s,]|$)`) }).click();
 }
 
+/** The Bots section's "+" menu item "New shared thread": it creates a thread of the default
+ * members and opens its tab in the centre strip. The item is disabled, and carries its reason in
+ * its name, while the Bots or the saved threads still load, so the click waits for the plain name. */
+export async function newSharedThread(page: Page) {
+  const navigation = await sidebarNavigation(page);
+  await navigation.getByRole("button", { name: "Add or manage Bots", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New shared thread", exact: true }).click();
+}
+
+/** A shared thread's tab in the centre strip: the tab id is `b1`.. `b20`, never a chat's id. */
+export function threadTab(page: Page, tab = "b1") {
+  return page.locator(`#session-tab-${tab}`);
+}
+
 export async function newSidebarSession(page: Page) {
   const navigation = await sidebarNavigation(page);
   await navigation.getByRole("button", { name: "New session", exact: true }).click();
