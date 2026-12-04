@@ -156,7 +156,7 @@ function PreviewHarness(props: HarnessProps) {
         activeId={props.activeId}
         selected={request}
         onOpen={setRequest}
-        onOpenWorkbench={() => {}}
+        onOpenProjects={() => {}}
       />
       {request ? (
         <CodePreview {...props} request={request} onClose={() => setRequest(null)} />

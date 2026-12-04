@@ -37,7 +37,7 @@ export type View =
   | "vault"
   | "agents"
   | "routines"
-  | "code"
+  | "projects"
   | "decision"
   | "context";
 export type SettingsPage =

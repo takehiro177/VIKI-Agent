@@ -201,6 +201,36 @@ describe("the start form", () => {
     expect(start.disabled).toBe(true);
   });
 
+  test("initialWorktree preselects that ready worktree, and Start runs there", async () => {
+    const one = worktree({ branch: "viki/one" });
+    noteWorktree(one);
+    noteWorktree(worktree({ branch: "viki/two" }));
+    const started = preview("starting", { worktree_id: one.worktree_id });
+    const api = stub({ start: vi.fn().mockResolvedValue(started) });
+    render(<Previews api={api} folder={folder()} canRun initialWorktree={one.worktree_id} />);
+    await settle();
+    expect((screen.getByRole("combobox", { name: "Run in" }) as HTMLSelectElement).value).toBe(
+      one.worktree_id,
+    );
+    type("Command", "npm run dev");
+    type("Port", "5173");
+    click("Start");
+    await settle();
+    expect(api.start).toHaveBeenCalledWith(W, {
+      worktree_id: one.worktree_id,
+      command: "npm run dev",
+      port: 5173,
+    });
+  });
+
+  test("initialWorktree falls back to the folder when that worktree is not ready", async () => {
+    const busy = worktree({ branch: "viki/busy", state: "removing" });
+    noteWorktree(busy);
+    render(<Previews api={stub()} folder={folder()} canRun initialWorktree={busy.worktree_id} />);
+    await settle();
+    expect((screen.getByRole("combobox", { name: "Run in" }) as HTMLSelectElement).value).toBe("");
+  });
+
   test("Start sends the folder's checkout, the command and the port, then lists again", async () => {
     const one = worktree({ branch: "viki/one" });
     noteWorktree(one);

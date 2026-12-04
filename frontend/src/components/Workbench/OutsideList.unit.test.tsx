@@ -7,11 +7,10 @@ import type {
   OutsideRemovalJson,
   OutsideRowJson,
 } from "../../clients/code/outsideApi";
-import { type RootsApi, RootsApiError } from "../../clients/code/rootsApi";
+import { RootsApiError } from "../../clients/code/rootsApi";
 import { en as EN } from "../../i18n/index";
 import { resetRoots } from "../../state/sessionRoots";
 import { OutsideList } from "./OutsideList";
-import { Worktrees } from "./Worktrees";
 
 const W = "00000000-0000-4000-8000-0000000000a1";
 const oid = (n: number) => String(n).padStart(40, "0").replace(/0/g, "a").slice(0, 40);
@@ -798,25 +797,6 @@ test("actions are disabled while a run is in progress", async () => {
     (screen.getByRole("button", { name: "Unlock and remove" }) as HTMLButtonElement).disabled,
   ).toBe(true);
   await act(async () => wait.resolve(removed));
-});
-
-test("Worktrees mounts the list only when it is given an outside api", async () => {
-  const roots = {
-    roots: vi.fn().mockResolvedValue({ roots: [], truncated: false }),
-    worktrees: vi.fn().mockResolvedValue({ worktrees: [], truncated: false }),
-    archives: vi.fn().mockResolvedValue({ enabled: true, archives: [] }),
-    cleanup: vi.fn().mockResolvedValue([]),
-  } as unknown as RootsApi;
-  const start = async () => null;
-  const view = render(<Worktrees api={roots} folder={folder()} onStartSession={start} />);
-  await settle();
-  expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
-  view.unmount();
-  const outside = stub([row()]);
-  render(<Worktrees api={roots} folder={folder()} onStartSession={start} outsideApi={outside} />);
-  await settle();
-  expect(outside.list).toHaveBeenCalledWith(W, expect.any(AbortSignal));
-  expect(screen.getByText("Worktrees made outside VIKI Agent (1)")).toBeTruthy();
 });
 
 test("the words the list shows live in the catalog", () => {

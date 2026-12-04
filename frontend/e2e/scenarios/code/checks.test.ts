@@ -1,13 +1,14 @@
 /**
- * Checks end-to-end. In a registered, trusted code folder the Checks tab adds three checks
- * and runs them through the host shell: "fail" shows its output and a "Failed (exit
+ * Checks end-to-end. On the page of a worktree of a registered, trusted project the Checks tab adds
+ * three checks and runs them through the host shell: "fail" shows its output and a "Failed (exit
  * code 3)" line carrying the head's first 12 hex digits and "no uncommitted changes"; "ok" passes
- * and the Review tab's Checks section reads "ok — Passed · matches this commit"; "slow"
+ * and the Changes tab's Checks section reads "ok — Passed · matches this commit"; "slow"
  * ends through the tab's Cancel as "Cancelled". At 700 px the Checks tab has no sideways scroll.
+ * The worktree starts from the project's current checkout, so its head is the repository's head.
  *
  * The commands use cmd.exe syntax on Windows and /bin/sh syntax on macOS and Linux.
  * The repository is made after the server is up, under an empty
- * global Git config (see `e2e/scenarios/code/integrate.test.ts`).
+ * global Git config (see `e2e/scenarios/code/projects.test.ts`).
  *
  * Every label asserted here is the `en` catalog row: the harness's Edge asks for English.
  *
@@ -16,7 +17,7 @@
  */
 // The harness owns `e2e/node.d.ts`, which declares only what `server.ts` needs; these modules are
 // this file's own business, so they are suppressed here rather than added to it
-// (`e2e/scenarios/code/integrate.test.ts` does the same).
+// (`e2e/scenarios/code/projects.test.ts` does the same).
 // @ts-expect-error see above
 import { execFileSync } from "node:child_process";
 // @ts-expect-error see above
@@ -25,16 +26,18 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 // @ts-expect-error see above
 import { join } from "node:path";
-import type { Browser, Page } from "playwright-core";
+import type { Browser, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, TEST_TOKEN, waitForText } from "../../harness";
 import { ORIGIN, type Server, startServer } from "../../server";
-import { navigateSidebar } from "../../sidebar-navigation";
+import { newWorktree, openProjectsPage } from "../../sidebar-navigation";
 
-/** `scripts/e2e_server.py`'s own SCRATCH root, mirrored as `e2e/scenarios/code/integrate.test.ts` does. */
+/** `scripts/e2e_server.py`'s own SCRATCH root, mirrored as `e2e/scenarios/code/projects.test.ts` does. */
 const SCRATCH =
   process.platform === "win32" ? join(tmpdir(), "viki-e2e") : join(homedir(), ".cache", "viki-e2e");
 const CODE = join(SCRATCH, "code");
+/** A replay for the chat that opens in the new worktree: the CLI must stay up. */
+const FIXTURE = "tests/fixtures/claude/text-two-turns.jsonl";
 const WINDOWS = process.platform === "win32";
 const STATE = "no uncommitted changes";
 
@@ -78,11 +81,6 @@ function makeRepository(): void {
   git("commit", "-q", "-m", "scratch");
 }
 
-/** Use the shared sidebar, opening its drawer when it is not docked. */
-async function showView(page: Page, view: "Chat" | "Code" | "Agents"): Promise<void> {
-  await navigateSidebar(page, view);
-}
-
 /** Settings → Workspaces and Vault → Add folders (typed path) → Trust…, acknowledging whatever
  * the panel asks. The typed field shows at once only where the OS folder picker is unavailable
  * (a headless runner); elsewhere it sits behind "Type a path instead". The server answers the
@@ -123,10 +121,12 @@ async function openApp(width: number): Promise<Page> {
   return page;
 }
 
-/** The Code view's Checks tab. */
-async function openChecks(page: Page): Promise<void> {
-  await showView(page, "Code");
-  await page.getByRole("tab", { name: "Checks", exact: true }).click();
+/** A worktree named `checks` on the Projects view, with its page's Checks tab open. */
+async function openChecks(page: Page): Promise<Locator> {
+  await newWorktree(page, "checks");
+  const worktree = await openProjectsPage(page, "checks");
+  await worktree.getByRole("tab", { name: "Checks", exact: true }).click();
+  return worktree;
 }
 
 const rowFor = (page: Page, name: string) =>
@@ -144,15 +144,14 @@ async function addCheck(page: Page, name: string, command: string): Promise<void
 }
 
 test.runIf(["win32", "darwin", "linux"].includes(process.platform))(
-  "checks are added, run, shown on the Review tab, cancelled and fit at 700 px",
+  "checks are added, run, shown on the Changes tab, cancelled and fit at 700 px",
   async () => {
-    server = await startServer({ git: true });
+    server = await startServer({ git: true, fixture: FIXTURE });
     makeRepository();
     const oid12 = git("rev-parse", "HEAD").trim().slice(0, 12);
     const page = await openApp(1440);
     await registerAndTrust(page);
-    await openChecks(page);
-    expect(await page.locator(".workbench").getAttribute("data-wide")).toBe("");
+    const worktree = await openChecks(page);
 
     // A failing check: its output, its run line, and the run line on the list after Back.
     const failCommand = WINDOWS ? "echo viki-check& exit /b 3" : "echo viki-check; exit 3";
@@ -176,12 +175,12 @@ test.runIf(["win32", "darwin", "linux"].includes(process.platform))(
     await waitForText(page, "pre.check-output", "ok");
     await page.getByRole("button", { name: "Back to the list" }).click();
 
-    // The Review tab's Checks section, at the head the runs were made at.
-    await page.getByRole("tab", { name: "Review", exact: true }).click();
+    // The Changes tab's Checks section, at the head the runs were made at.
+    await worktree.getByRole("tab", { name: "Changes", exact: true }).click();
     await page
       .locator("section.review-checks li", { hasText: "ok — Passed · matches this commit" })
       .waitFor();
-    await page.getByRole("tab", { name: "Checks", exact: true }).click();
+    await worktree.getByRole("tab", { name: "Checks", exact: true }).click();
 
     // A slow check ends through Cancel.
     await addCheck(page, "slow", WINDOWS ? "ping -n 30 127.0.0.1" : "sleep 30");

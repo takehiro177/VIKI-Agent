@@ -267,7 +267,10 @@ COVERS: dict[tuple[str, str], frozenset[tuple[str, str]]] = {
     # The window has no route that sets a purpose or a pin.
     ("POST", "worktrees/{id}/set"): frozenset(),
     ("POST", "worktrees/{id}/done"): frozenset(
-        {("POST", "/api/v2/worktrees/{worktree_id}/remove")}
+        {
+            ("POST", "/api/v2/worktrees/{worktree_id}/remove"),
+            ("POST", "/api/v2/worktrees/{worktree_id}/done"),
+        }
     ),
     ("POST", "worktrees/{id}/restore"): frozenset(
         {("POST", "/api/v2/worktrees/{worktree_id}/restore")}

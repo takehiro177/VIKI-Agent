@@ -55,6 +55,8 @@ export interface KanbanViewProps {
   /** Opens the chat a card run works in; a run without `session_id` shows no button. */
   onOpenChat?(sessionId: string): void;
   nowMs?: number;
+  /** Extra chip under a card's meta line, keyed by the card ref; null or no prop adds nothing. */
+  cardChip?: (ref: string) => ReactNode;
 }
 
 /** Message mode's one open draft (P3): composed from a tile, previewed, and sent only by the
@@ -222,6 +224,7 @@ export function KanbanView({
   onResume,
   onOpenChat,
   nowMs,
+  cardChip,
 }: KanbanViewProps) {
   const id = useId();
   const { state, bots, request } = useKanbanRead({
@@ -686,6 +689,7 @@ export function KanbanView({
                                 ) : null}
                               </p>
                             )}
+                            {cardChip?.(card.ref) ?? null}
                             <small id={refId} className="kanban-card-ref">
                               {card.ref}
                             </small>

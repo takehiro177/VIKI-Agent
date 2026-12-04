@@ -681,7 +681,7 @@ contents.
 
 ## Workspaces, notes and code
 
-This section covers your vault and its notes, code folders and the Code view.
+This section covers your vault and its notes, and your projects.
 
 ### Choose or create a vault
 
@@ -777,9 +777,15 @@ stays read-only.
 In a protected vault, ask Claude Code to make a change and review its permission prompt or
 proposal.
 
-### Code folders
+### Projects
 
-Add a code folder, and manage the ones you have, from **Settings → Workspaces and Vault**.
+A project is a code repository you added in **Settings → Workspaces and Vault**. That page keeps
+its name for now. Its **Main checkout** is the folder you added; its **Worktrees** are the
+separate working folders VIKI Agent makes for chats. Select **Projects** in the left rail to see
+every project with its worktrees, each with a stage and one main button.
+
+Add a folder, and manage the ones you have, from **Settings → Workspaces and Vault**. **Add
+project…** on **Projects** goes there.
 
 - **Add folders…:** opens your system's folder picker. There, `Ctrl` (⌘ on macOS) or `Shift`
   selects several at once.
@@ -787,7 +793,8 @@ Add a code folder, and manage the ones you have, from **Settings → Workspaces 
 - **Browse…:** opens the same picker beside a folder field, such as a new vault's parent folder or
   an export, backup or restore destination.
 
-Each folder shows **Trusted** or **Not trusted**. Ticking a trusted folder lets each new chat from
+Each folder shows **Trusted** or **Not trusted**. Until you trust one, VIKI Agent starts no
+session there and runs no Git command on it. Ticking a trusted folder lets each new chat from
 **New session** read and edit it too, up to 3 at a time, with no restart. A chat already open
 keeps the folders it started with. Once VIKI Agent has made that project's folder in the work home
 (`<work home>/<slug>`, made when the first worktree is created there), a new chat gets that folder
@@ -795,16 +802,28 @@ too, so it reaches every worktree and scratch folder of the project (see
 [Worktrees a chat makes in the work home](#worktrees-a-chat-makes-in-the-work-home)). A folder made
 after a chat started reaches it at its next start.
 
-Chats started from the Code workbench, Bot conversations and routine runs don't get ticked
-folders. A chat with extra folders names them in a chip on its header. A Bot can instead work in a
-copy of one folder you give it (see [Code copies for a Bot](#code-copies-for-a-bot)).
+Bot conversations and routine runs don't get ticked folders. A chat with extra folders names them
+in a chip on its header. A Bot can instead work in a copy of one folder you give it (see
+[Code copies for a Bot](#code-copies-for-a-bot)).
 
-**Whose instructions a chat reads.** Claude Code reads the instruction files of the folder a chat
-starts in: its `CLAUDE.md`, or its `AGENTS.md` when it has no `CLAUDE.md` (Claude Code 2.1.277 or
-later).
+Each row's menu offers:
 
-- **A chat from the Code workbench**, and a **Look on my behalf** chat, starts in the code folder or
-  its worktree. It reads that folder's instructions, not your vault's.
+- **Details and trust**
+- **Open in Code**
+- **Remove from list…**, except on a protected folder or the folder chats start in. It asks you to
+  confirm **Remove** and leaves nothing on disk changed.
+
+> [!WARNING]
+> Trust a project only if you are willing to run its project commands with your account's rights.
+> Checks and previews are not sandboxes.
+
+#### Whose instructions a chat reads
+
+Claude Code reads the instruction files of the folder a chat starts in: its `CLAUDE.md`, or its
+`AGENTS.md` when it has no `CLAUDE.md` (Claude Code 2.1.277 or later).
+
+- **A chat in a project's folder or worktree**, and a **Look on my behalf** chat, starts in that
+  folder or worktree. It reads that folder's instructions, not your vault's.
 - **A chat from New session**, or from the **Message VIKI** box in VIKI's launcher, starts in
   your vault and reads the vault's instructions. The folders you ticked join it, but Claude Code
   loads no `AGENTS.md` from an added folder, and its `CLAUDE.md` only when your own Claude Code
@@ -818,101 +837,87 @@ later).
   folder's `CLAUDE.md` and `AGENTS.md` before working there. In another vault, add that rule to
   your instructions, or ask Claude to read them.
 
-Each row's menu offers:
+#### The Projects view
 
-- **Details and trust**
-- **Open in Code**
-- **Remove from list…**, except on a protected folder or the folder chats start in. It asks you to
-  confirm **Remove** and leaves nothing on disk changed.
+The first line says where things stand: "Nothing needs you.", or counts of worktrees that need
+you, are merged and are working, then **Next:** with the main button of the first worktree that
+needs you and its name. Below it each project shows its name, its worktree count, and **Not
+trusted** or **Folder not found** when that applies. **Refresh** reads again; the view also reads
+again about once a minute while it is open. In a window narrower than 800 pixels, the page you
+open replaces the tree, and **← Projects** brings the tree back.
 
-### The Code workbench
+Each worktree shows one stage, listed here in the order the tree sorts them, with its main
+button:
 
-Open the full **Code** view from the right panel's **Work** tab → **Open workbench** control for command
-tools.
+- **Needs you:** a creation failed (**Retry**, with **Dismiss**), or a chat there waits for your
+  answer or approval (**Answer in chat**).
+- **Merged:** its work is proven merged ([below](#how-a-merge-is-proven)). **Clean up**.
+- **Working:** a reply is running in a chat there. **Open chat**.
+- **Setting up:** the worktree is being made. No button.
+- **Idle:** nothing is running. **Open chat** when a chat exists there, else **Start chat**.
+- **Missing:** the folder is gone. **Remove from list**.
 
-Trusted folders use worktrees and offer review, integration, push, checks and terminal controls
-on Windows, macOS and Linux. Previews run on Windows. Checks use cmd.exe on Windows and /bin/sh
-on macOS and Linux; write commands for the computer where they run. On Linux, opening a terminal
-needs `xdg-terminal-exec` or `x-terminal-emulator`.
+An untrusted project has one button, **Trust this project**, on the project's line. The worktree's
+own page reads Git and can also offer **Commit…**, **Commit in chat** (when VIKI Agent cannot
+commit itself because an operation is in progress or the change list is truncated) and
+**Integrate into** the base branch (when the branch is ahead, has no remote and can fast-forward).
+There is no Merge button, and **Clean up** appears only for a merged worktree.
 
-> [!WARNING]
-> Trust a folder only if you are willing to run its project commands with your account's rights.
-> Checks and previews are not sandboxes.
+A project's page has the tabs **Worktrees** (a table with stage, branch and base, Git state and
+the main button, plus archived changes with **Restore**, and
+[worktrees made outside VIKI Agent](#worktrees-made-outside-viki-agent)), **Files** (the folder's
+tree and quick open; a file opens read-only), **Issues** and **Settings** (trust, with **Manage
+trust** or **Trust this project**).
 
-Review the branch, changed files and command before using these controls. The app does not require
-checks to pass before integration or push.
+A worktree's page shows its stage, one line of why, the main button, its branch and base, and the
+chats there with **New chat**. Its tabs are **Changes**, **Checks**, **Pull request** and
+**Previews**. **⋯ More** has **Open terminal**, **Copy path** and **Remove worktree…**, and **Open
+in VS Code** for a main checkout only.
 
-In the full **Code** workbench, the folder tree stays available while files are open: above the
-file on narrow windows, and beside it on desktop.
+On Windows, macOS and Linux, trusted projects offer checks and terminal controls; previews run on
+Windows. Checks use cmd.exe on Windows and /bin/sh on macOS and Linux; write commands for the
+computer where they run. On Linux, opening a terminal needs `xdg-terminal-exec` or
+`x-terminal-emulator`. Review the branch, changed files and command before using these controls.
+The app does not require checks to pass before integration or push.
 
-- **Tabs:** open files appear in tabs labeled with their full paths. Select a tab to switch files,
-  or use its × button to close it.
-- **Unsaved edits:** switching keeps them available. A tab with unsaved edits stays open until you
-  Save or Revert.
+#### New worktree
 
-#### Several folders in one conversation
+**New worktree**, on **Projects** or on a project's page, asks for the **Project**, a **Name**
+(lowercase letters, digits, `.`, `_` and `-`, up to 64), **Start from** (**Current checkout** or a
+**Branch**), a **Purpose** and a **First message (not sent)**. **Create worktree** closes the
+dialog at once and shows the worktree as **Setting up**; it is made at
+`<work home>/<project>/<name>` on the branch `viki/<name>`. A refusal shows on the row with
+**Retry** and **Dismiss**:
 
-**Folders for this conversation**, under the folder picker, names the primary folder, the one the
-chat starts in, and lists your other code folders. Tick up to 7 of them, 8 folders in all, then
-select **New session with selected folders**. A folder that is not trusted, not available or not
-registered cannot be ticked, and the row says why.
+- **Trust this project first.**
+- **That name was used before in this project. Choose another.**
+- **VIKI Agent keeps at most 32 worktrees. Remove one first.**
+- **Less than 5 GB free in the work home.**
+- **A branch with that name already exists.**
+- **Can't use the work home. Check its location in Settings.**
 
-The extra folders are not added to Claude Code's own list of folders. Instead each message you
-send carries a short block naming the primary folder's path and each extra folder's path, and
-Claude Code's own permissions decide access to them, so Claude may ask before it reads or changes
-an extra folder. Before each message VIKI Agent checks every folder again: one that is no longer
-trusted, was removed from VIKI Agent, or moved away from where it was registered stops the message
-with a note saying which of those happened, without its path.
+#### Clean up and Remove from list
 
-#### A task across folders
+**Clean up** on a merged worktree removes it with its local branch; when the proof does not hold at
+that moment, it archives the worktree for 30 days with its branch kept. The page says "The
+worktree is removed." or "Its work is archived and its branch is kept." **Remove from list** on a
+missing worktree does the same for the record of a folder that is gone; on a project whose folder
+is gone it opens **Settings → Workspaces and Vault**. **Remove worktree…** deletes the worktree's
+folder, including ignored files such as build output, and keeps the branch and its commits; it
+refuses when files are changed or new, or when a chat runs there.
 
-A task across folders starts one conversation with a fresh worktree in each of 2 to 8 trusted code
-folders, all on one new branch name. VIKI Agent makes the worktrees one folder at a time, in the
-order given. The first folder's worktree is where the chat runs; each message names the other
-worktrees' paths in the same block as above, so Claude works in the worktrees, not in the folders
-themselves.
+#### In a chat and on Kanban
 
-To start one, select the folders as above (the folder picker's folder is the first), then, under
-**Task across folders**, type a **Task branch** (1 to 100 characters; a new name is
-filled in for you) and select **New task across folders**. The chat opens once every worktree is
-made. A refusal names the folder it came from and, when worktrees were already made and removed
-again, says to try again with a new branch name.
-
-- **Nothing half-made:** when one folder refuses, for example because the branch name is already
-  taken there, the worktrees already made for this task are removed again, no conversation is
-  recorded, and the refusal names that folder. The branch stays in each folder where a worktree
-  was made and removed, so try again with another branch name.
-- **Limits:** a task that would pass the limit of 32 worktrees, or that would start while the most
-  sessions allowed are running (**Sessions running at once** in **Settings › Chat**), is refused
-  before any worktree is made.
-- **Removing one of its worktrees:** a running task's worktrees cannot be removed or cleaned up.
-  Once one of them is removed or archived, the task's next message stops with a note that its
-  worktree is not available, pointing to **Restore** in the **Worktrees** tab, as for a chat in a
-  single worktree.
-
-**Saved folder groups**, below the folder list, keep a selection for later. Type a **Group name**
-(up to 40 characters) and select **Save selection as group** to save the current folders, the
-folder picker's folder first. On a saved group, **Use** fills the folder picker and the ticks with
-its folders, **Rename** changes its name and **Delete** removes the group, leaving the folders
-themselves alone. A folder removed from VIKI Agent since the group was saved shows as
-**Missing folder**, and a folder that is not trusted or not available says so; **Use** leaves
-those out, and **New task across folders** asks before it starts without them.
-
-In **Review**, while the selected chat is a task across folders, **One folder** and
-**This task** switch views. **This task** lists each folder of the task with its worktree's
-branch and changed files, read one folder after another; select a file to see its diff. Commit,
-integrate and push stay per folder: **Review this folder** opens that folder's own Review of its
-worktree.
-
-The groups are kept in the app settings document as `code.folder_groups`: a JSON
-array of at most 16 groups, each `{"id", "name", "workspace_ids"}` with a UUID, a name of 1 to 40
-characters and 2 to 8 code-folder ids, the first being the primary folder. A change applies at
-once. Settings exports leave the groups out unless they include identity settings, as for other
-settings tied to this computer.
+In an open chat, the right panel's **Work** tab shows the worktree the chat works in: its name,
+which opens its page, its stage, "{branch} from {base}" and its main button. A chat in a
+project's own folder shows "{project} · main checkout" instead. The **Files** tab shows that
+folder's tree and quick open, with **Open in Projects**. A Kanban card shows a chip "name · stage"
+for each worktree made for it; the chip opens the worktree's page. In **Live now**, a chat that
+works in a worktree reads "name · stage" under its title.
 
 #### Review: the pull request
 
-When **Review** shows a worktree, its push panel also shows the GitHub pull request of the
+When a worktree's **Pull request** tab opens, it shows the GitHub pull request of the
 branch the worktree has checked out: its number and title, which open the pull request on GitHub,
 its state (open, closed or merged), whether it is a draft, its review decision (approved, changes
 requested or review required), and each check with its result in words and a mark, and a
@@ -966,7 +971,7 @@ command ([The viki-agent command in chats](security.md#the-viki-agent-command-in
 
 ### Worktree cleanup
 
-VIKI cleans up the worktrees it made in the `viki-agent-worktrees` folder beside VIKI Agent's data folder. A sweep runs at launch, after recovery,
+VIKI cleans up the worktrees it made. A sweep runs at launch, after recovery,
 and every 6 hours.
 
 - **Removed:** a clean worktree, idle 24 hours since its last change (72 hours for one you named),
@@ -987,7 +992,7 @@ and every 6 hours.
 #### How a merge is proven
 
 A worktree counts as merged only when one of three checks proves it, and any doubt reads "not
-proven". The checks compare its last commit with the base branches of the code folder: its main
+proven". The checks compare its last commit with the base branches of the project: its main
 checkout's branch, the remote's default branch, `main` and `master`, each local and remote-tracking
 (a worktree's own branch, local or remote, is never its own base).
 
@@ -1008,11 +1013,7 @@ Without `gh` (not installed, signed out, busy or too slow), the pull request che
 and cannot see an open pull request. A worktree only that check could prove is then archived,
 never removed. The two Git checks still work.
 
-**Restore** an archived worktree from the **Worktrees** tab for 30 days. **Preview cleanup** there
-shows what the next sweep would do for each worktree and why, without changing a branch, a
-file or a worktree. It asks
-the same way and skips the GitHub call when too little time is left, so such a worktree reads "not
-proven" there.
+**Restore** an archived worktree from its project's **Worktrees** tab for 30 days.
 
 A chat whose worktree was archived says so when you send to it, and points to the **Worktrees**
 tab. **Settings › General › Clean up idle worktrees** turns this off. A worktree folder VIKI Agent
@@ -1102,7 +1103,7 @@ project list` shows them.
 
 - **Finishing:** `worktree done` removes the tree when its work is proven merged
   ([how](#how-a-merge-is-proven)), otherwise archives it
-  with its branch kept (30 days, restorable from the **Worktrees** tab or `worktree restore`). It
+  with its branch kept (30 days, restorable from the project's **Worktrees** tab or `worktree restore`). It
   does not wait for the idle window and works with **Clean up idle worktrees** off. A pinned
   tree, one a chat or task is using, a Bot's copy and one whose pull request is still open are
   refused (`pr_open`, status 409: "Its pull request is still open. VIKI Agent removes it after the
@@ -1111,8 +1112,8 @@ project list` shows them.
   Apply, which shows **Finish worktree**, and the command exits with code 3.
 - **Pin:** `worktree set --pin` keeps a tree out of the cleanup sweep until `--unpin`. `set` and
   `restore` act at once.
-- **Window and Bot trees stay where they were:** worktrees made from the Code workbench, by a
-  task across folders and the copies Bots work in still use VIKI Agent's own private folder.
+- **Bot trees stay where they were:** the copies Bots work in still use VIKI Agent's own private folder.
+  A worktree you make with **New worktree** in the window goes in the work home, like a chat's.
 - **Upgrade:** the first start with this version moves the database to schema 48 and leaves a
   backup beside it, `app.sqlite3.v47-backup-<id>.sqlite3`. An older VIKI Agent refuses the
   upgraded database; going back means restoring the backup, which loses what changed since.
@@ -1125,7 +1126,7 @@ rebase, cherry-pick or revert is in progress, a bisect is in progress or it hold
 rewritten refs, it contains another repository, it has files hidden
 from Git status (assume-unchanged or skip-worktree), it has large untracked files (over 50 MB in
 one file or 200 MB in total), or a change it holds is under a Git filter other than Git LFS's,
-which VIKI Agent's own Git does not run in a Bot copy. **Preview cleanup** shows the reason. The copy stays on disk and
+which VIKI Agent's own Git does not run in a Bot copy. The copy stays on disk and
 counts toward the limit of at most 32 worktrees until you remove it. **Remove** in the
 **Worktrees** tab works when Git status shows no changes in the copy, for a switched branch or an
 uninitialised submodule, for example. With changes, conflicts, untracked files or an initialised
@@ -1137,8 +1138,8 @@ including changes hidden from Git status.
 ### Worktrees made outside VIKI Agent
 
 Git can list worktrees that VIKI Agent did not make: ones you added with `git worktree add`, or
-that another tool made. In the Code workbench, open the **Worktrees** tab. Below the worktrees VIKI
-Agent manages, **Worktrees made outside VIKI Agent** lists them for the selected code folder, with
+that another tool made. Open a project's page and its **Worktrees** tab. Below the worktrees VIKI
+Agent manages, **Worktrees made outside VIKI Agent** lists them for that project, with
 a count, and **Review** opens the list. Each row shows its folder, its branch and a verdict. Nothing
 here runs by itself: reading the list changes no branch, file or worktree, and every action waits for your selection.
 
@@ -1296,7 +1297,7 @@ navigate elsewhere.
 - **Finding them:** the **Code folder** menu marks folders with `(unsaved)`. The
   **Unsaved changes** list shows their file references.
 - **Resuming:** reopen a file, then choose **Edit**.
-- **A retained file that cannot be opened here:** use **Open workbench** to recover its edit.
+- **A retained file that cannot be opened here:** open the file again from its project's **Files** tab to recover its edit.
 - **A save that needs recovery:** points to **Stopped saves**.
 - **While a save is pending or its result is uncertain:** edits and undo history remain available.
   Check the save state before retrying.
@@ -1330,7 +1331,7 @@ You can add or remove excerpts while a refresh is running; the refresh keeps you
 A terminal runs your shell, or a coding agent, inside VIKI Agent's own window, as a tab beside
 your chat tabs. Open one from the terminal button beside **New session**, or press
 `Alt`+`Shift`+`N`.
-It is separate from the terminal button in the Code workbench, which opens your system's own
+It is separate from **Open terminal** in a worktree's **⋯ More** menu, which opens your system's own
 terminal in a window of its own, outside VIKI Agent.
 
 ### Start a terminal
@@ -1361,8 +1362,7 @@ those, start **Shell** and type the agent's name.
 
 The program runs with no added flags, and VIKI Agent changes none of its settings and installs
 nothing. Its environment also leaves out VIKI Agent's own session variables and Claude Code's
-`ANTHROPIC_*` and `CLAUDE_CODE_*` variables, the same as the terminal button in the Code
-workbench. An agent that expects its API key from one of those, such as `ANTHROPIC_API_KEY`,
+`ANTHROPIC_*` and `CLAUDE_CODE_*` variables. An agent that expects its API key from one of those, such as `ANTHROPIC_API_KEY`,
 will not find it there.
 
 ### Terminal tabs
@@ -1476,15 +1476,15 @@ none.
 - **Before the first send:** the chat's review says **Gets a copy of** the folder **when you send**.
   Afterwards it says **Works in a copy of** the folder with its branch, and the chat's folders chip
   reads **Code copy of** the folder with the branch.
-- **In the Code view:** the **Worktrees** tab labels each copy **Bot copy** with its Bot and chat,
+- **In Projects:** a project's **Worktrees** tab labels each copy **Bot copy** with its Bot and chat,
   or **Bot thread copy**, and **Released** once its owner is gone.
 - **If the folder's Git settings change:** once a folder has had a Bot copy, any change to its Git
   settings, included files, worktree settings, hooks or attributes makes VIKI Agent's own Git
   actions on the folder and its worktrees refuse until you undo the change or select **Confirm the
-  current settings** in the **Worktrees** tab. This is expected after ordinary commands, whether you
+  current settings** in the project's **Worktrees** tab. This is expected after ordinary commands, whether you
   or Claude Code in the copy runs them: publishing a branch with upstream tracking (`git push -u`,
   an editor's publish action), switching to a branch that sets upstream tracking, adding or changing
-  a remote, or `git config` for your name or e-mail. The Code view's Git actions and a new Bot chat
+  a remote, or `git config` for your name or e-mail. VIKI Agent's Git actions in Projects and a new Bot chat
   refuse, the status bar's Git chip shows an unknown status with no branch, commit or change count
   while that folder is the active workspace, the **Worktrees** tab shows the confirm control as soon
   as it opens, and **Code folder** in Bot settings shows a sentence that names the same way out when

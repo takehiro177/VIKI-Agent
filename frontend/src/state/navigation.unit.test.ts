@@ -20,7 +20,7 @@ function context(view: View): NavigationContext {
 }
 
 test("rejected transitions and repeated destinations preserve the exact stack", () => {
-  const history = [context("code")];
+  const history = [context("projects")];
   const previous = context("settings");
   expect(recordTransition(history, previous, context("data"), false)).toBe(history);
   const repeated = {
@@ -116,7 +116,7 @@ test("accepted snapshots copy literal context values while retaining the opener 
 });
 
 test("Back peeks without popping and only accepted current-top admission removes an entry", () => {
-  const previous = context("code");
+  const previous = context("projects");
   const current = context("settings");
   const history = recordTransition([], previous, current, true);
   const target = peekBack(history, "settings");
@@ -132,7 +132,7 @@ test("Back peeks without popping and only accepted current-top admission removes
 });
 
 test("Recovery is an explicit constrained root and accepted entering or leaving clears history", () => {
-  const history = [context("code")];
+  const history = [context("projects")];
   const ordinary = context("settings");
   const recovery = context("recovery");
   expect(peekBack(history, "recovery")).toEqual({ context: null, reason: "recovery_root" });

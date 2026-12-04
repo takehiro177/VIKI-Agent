@@ -1,0 +1,81 @@
+/* The worktree page: a column of short lines (back, name and stage, why and the main button, the
+   facts, chats and More), then the tabs. Long names, branches and paths wrap; Review, Checks and
+   Previews keep their own layout inside the panels. Tokens only, as Projects.css does. */
+.worktree-page {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.worktree-page > * {
+  min-width: 0;
+}
+
+.worktree-back {
+  justify-self: start;
+}
+
+.worktree-head,
+.worktree-why,
+.worktree-chatline,
+.worktree-chats,
+.worktree-facts,
+.worktree-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.worktree-head h2,
+.worktree-why p,
+.worktree-facts {
+  margin: 0;
+}
+
+.worktree-why {
+  justify-content: space-between;
+}
+
+.worktree-facts {
+  color: var(--t2);
+}
+
+.worktree-chatline {
+  justify-content: space-between;
+}
+
+.worktree-chats > span {
+  color: var(--t2);
+}
+
+.worktree-tabs {
+  gap: 4px;
+  border-bottom: 1px solid var(--s1);
+}
+
+.worktree-tabs [role="tab"][aria-selected="true"] {
+  color: var(--t0);
+  box-shadow: inset 0 -2px 0 currentColor;
+}
+
+/* A disabled fieldset switches off every control inside it while its content stays readable. */
+.worktree-git {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.worktree-more {
+  width: 220px;
+  padding: 4px 0;
+  box-sizing: border-box;
+}
+
+.worktree-more .mi[data-highlighted] {
+  background: var(--s1);
+  color: var(--t0);
+}

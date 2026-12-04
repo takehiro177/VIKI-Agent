@@ -32,7 +32,7 @@ function RunInCheck() {
 }
 
 /** The "Run in: folder · branch" submenu of the New terminal menu: one radio group, a label per
- * folder, "This folder" plus that folder's ready worktrees under it. */
+ * folder, "Main checkout" plus that folder's ready worktrees under it. */
 export function RunInMenu({
   folders,
   worktrees,
@@ -87,7 +87,7 @@ export function RunInMenu({
                   onSelect={keepOpen}
                 >
                   <RunInCheck />
-                  <span className="run-in-name">{t("terminals.this_folder")}</span>
+                  <span className="run-in-name">{t("terminals.main_checkout")}</span>
                 </Dropdown.RadioItem>
                 {ready.map((row) => (
                   <Dropdown.RadioItem
@@ -97,9 +97,7 @@ export function RunInMenu({
                     onSelect={keepOpen}
                   >
                     <RunInCheck />
-                    <span className="run-in-name">
-                      {tf("terminals.worktree", { branch: row.branch })}
-                    </span>
+                    <span className="run-in-name">{row.name || row.branch}</span>
                   </Dropdown.RadioItem>
                 ))}
               </Dropdown.Group>

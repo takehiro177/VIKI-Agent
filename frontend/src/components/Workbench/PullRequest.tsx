@@ -11,7 +11,7 @@ import {
 import { t, tf } from "../../i18n/t";
 import { draftFits, trimTrailingNewlines } from "../../state/editors";
 import { GH_INSTALL_URL, issueRefusal } from "./Issues";
-import { rootRefusal } from "./Worktrees";
+import { rootRefusal } from "./rootRefusal";
 
 /** Where Send to chat puts the review: an existing chat, or a new one rooted in the worktree. */
 export type PullChatTarget = { session_id: string } | { workspace_id: string; worktree_id: string };

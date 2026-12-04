@@ -1,0 +1,363 @@
+/* The Projects view: a tree of projects and worktrees, with the chosen page beside it. The look
+   follows the window redesign: monochrome tokens, hairline dividers, 13px dense rows, and the
+   rail's StateMark for a stage. A stage's word always shows, so colour is never the only signal.
+   Below 800 px the view draws the tree or the page, never both (ProjectsView.tsx). */
+.projects-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+  min-width: 0;
+  padding: 24px;
+  color: var(--t1);
+}
+
+.projects-view[data-page="open"] {
+  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+}
+
+.projects-tree-pane {
+  min-width: 0;
+  max-width: 720px;
+}
+
+.projects-view[data-page="open"] .projects-tree-pane {
+  max-width: none;
+}
+
+.projects-page-pane {
+  min-width: 0;
+}
+
+.projects-back {
+  margin-bottom: 12px;
+  padding-inline-start: 0;
+}
+
+/* The tree */
+.projects-tree {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.projects-tree :is(p, button, li, span) {
+  overflow-wrap: anywhere;
+}
+
+.projects-summary {
+  display: grid;
+  gap: 2px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hair);
+  font-size: 13px;
+  color: var(--t0);
+}
+
+.projects-summary p {
+  margin: 0;
+}
+
+.projects-next {
+  justify-self: start;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--or);
+  text-align: left;
+  cursor: pointer;
+}
+
+.projects-next:hover {
+  color: var(--or-hi);
+  text-decoration: underline;
+}
+
+.projects-empty,
+.projects-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--t2);
+}
+
+.projects-groups,
+.projects-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.projects-group + .projects-group {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hair);
+}
+
+.projects-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.projects-group-name {
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--t0);
+  text-align: left;
+  cursor: pointer;
+}
+
+.projects-group-name:hover,
+.projects-row-name:hover {
+  text-decoration: underline;
+}
+
+.projects-group-name[aria-current="page"],
+.projects-row-name[aria-current="page"] {
+  box-shadow: inset 0 -2px var(--or);
+}
+
+.projects-group-count {
+  margin-inline-end: auto;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.projects-chip {
+  padding: 0 6px;
+  border: 1px solid var(--b-strong);
+  border-radius: 3px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--t2);
+  white-space: nowrap;
+}
+
+/* A worktree row: mark and word, then name over why, then the one main button. */
+.projects-row {
+  display: grid;
+  grid-template-columns: minmax(84px, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 44px;
+  padding: 6px 0;
+  font-size: 13px;
+}
+
+.projects-row + .projects-row {
+  border-top: 1px solid var(--hair);
+}
+
+.projects-row-body {
+  min-width: 0;
+}
+
+.projects-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.projects-row-name {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--t0);
+  text-align: left;
+}
+
+button.projects-row-name {
+  cursor: pointer;
+}
+
+.projects-row-purpose {
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.projects-row-why {
+  margin: 0;
+  font-size: 12px;
+  color: var(--t2);
+}
+
+.projects-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.projects-group-name:focus-visible,
+.projects-row-name:focus-visible,
+.projects-next:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+/* A stage: the StateMark (when it has one) and the word. */
+.stage-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--t2);
+  white-space: nowrap;
+}
+
+.stage-mark[data-stage="needs_you"] {
+  color: var(--t0);
+  font-weight: 600;
+}
+
+.stage-mark[data-stage="missing"],
+.stage-mark[data-stage="idle"] {
+  color: var(--t3);
+}
+
+/* A worktree named in a card or a Live now row: "{name} · {stage}", one button. */
+.worktree-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 1px solid var(--b-strong);
+  border-radius: 3px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--t1);
+  cursor: pointer;
+}
+
+.worktree-chip:hover {
+  background: var(--fill-pill);
+  color: var(--t0);
+}
+
+.worktree-chip:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+/* New worktree */
+.projects-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--scrim);
+}
+
+.projects-dialog {
+  display: grid;
+  gap: 8px;
+  width: min(480px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--g1);
+  color: var(--t1);
+  font-size: 13.5px;
+}
+
+.projects-dialog h2 {
+  margin: 0 0 4px;
+  color: var(--t0);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.projects-dialog label,
+.projects-dialog legend {
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.projects-dialog :is(input:not([type="radio"]), select, textarea) {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--g2);
+  color: var(--t0);
+  font: inherit;
+}
+
+.projects-dialog textarea {
+  resize: vertical;
+}
+
+.projects-dialog :is(input, select, textarea):focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 1px;
+}
+
+.projects-dialog-start {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.projects-dialog-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--t1);
+}
+
+.projects-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+@media (forced-colors: active) {
+  .projects-group-name:focus-visible,
+  .projects-row-name:focus-visible,
+  .projects-next:focus-visible,
+  .worktree-chip:focus-visible,
+  .projects-dialog :is(input, select, textarea):focus-visible {
+    outline-color: Highlight;
+  }
+}
+
+@media not all and (min-width: 800px) {
+  .projects-view,
+  .projects-view[data-page="open"] {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 16px;
+  }
+
+  .projects-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .projects-row > .stage-mark {
+    grid-column: 1 / -1;
+  }
+}

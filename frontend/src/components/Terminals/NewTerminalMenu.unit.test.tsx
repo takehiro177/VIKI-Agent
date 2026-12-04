@@ -143,7 +143,7 @@ describe("NewTerminalMenu", () => {
     const { props } = show({}, [agent()]);
     await openMenu();
     fireEvent.click(screen.getByRole("menuitem", { name: "Run in: Alpha" }));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "feat-x (worktree)" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "feat-x" }));
     await settle();
     expect(screen.getByRole("menuitem", { name: "Run in: Alpha · feat-x" })).toBeTruthy();
     expect(props.onStart).not.toHaveBeenCalled();
@@ -228,7 +228,9 @@ describe("NewTerminalMenu", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "More agents" }));
     expect(drawer.contains(screen.getByRole("menuitem", { name: "Get Gemini" }))).toBe(true);
     fireEvent.click(screen.getByRole("menuitem", { name: "Run in: Alpha" }));
-    expect(drawer.contains(screen.getByRole("menuitemradio", { name: "This folder" }))).toBe(true);
+    expect(drawer.contains(screen.getByRole("menuitemradio", { name: "Main checkout" }))).toBe(
+      true,
+    );
     drawer.remove();
   });
 });

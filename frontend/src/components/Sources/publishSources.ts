@@ -44,7 +44,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** The user's local Y-M-D, the same construction as Workbench/Worktrees.tsx's `defaultBranch`:
+/** The user's local Y-M-D, built from the local date parts on purpose:
  * `toISOString` reads UTC, which dates a late-night reply a day early for anyone east of
  * Greenwich. */
 function localToday(): string {

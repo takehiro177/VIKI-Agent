@@ -86,7 +86,7 @@ function setup(over: Partial<CodeSidebarProps> = {}) {
     activeId: A,
     selected: null,
     onOpen: vi.fn(),
-    onOpenWorkbench: vi.fn(),
+    onOpenProjects: vi.fn(),
     ...over,
   };
   return { props, ...render(<CodeSidebar {...props} />) };
@@ -328,11 +328,11 @@ test("private changes and unavailable roots cannot emit file requests", async ()
   expect(props.onOpen).not.toHaveBeenCalled();
 });
 
-test("empty and untrusted explorers retain guidance and explicit workbench access", async () => {
+test("empty and untrusted explorers retain guidance and explicit Projects access", async () => {
   const { props, rerender } = setup({ folders: [] });
   expect(screen.getByText("No code folders yet. Open one in Settings → Workspaces.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Open workbench" }));
-  expect(props.onOpenWorkbench).toHaveBeenCalledExactlyOnceWith();
+  fireEvent.click(screen.getByRole("button", { name: "Open in Projects" }));
+  expect(props.onOpenProjects).toHaveBeenCalledExactlyOnceWith();
   expect(props.api.tree).not.toHaveBeenCalled();
   rerender(
     <CodeSidebar

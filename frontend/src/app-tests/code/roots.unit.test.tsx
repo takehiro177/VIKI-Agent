@@ -1,9 +1,9 @@
 /**
- * Session roots as App wires them: starting a session in a folder from the Code view (the
- * Workbench is stubbed to the `roots` prop it receives), and the folder labels on the rail row,
- * the tab and the header. The roots module, the API client and the Workbench have their own suites.
+ * Session roots as App wires them: starting a chat in a worktree from a project's page in
+ * Projects, and the folder labels on the rail row, the tab and the header. The roots module, the
+ * API client and the Projects pages have their own suites.
  */
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki, sessionRow, snapshotData } from "../../accept/m3b/fakes";
@@ -16,8 +16,6 @@ import {
   type WorktreeJson,
 } from "../../clients/code/rootsApi";
 import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
-import type { WorkbenchProps } from "../../components/Workbench";
-import type { WorkbenchRoots } from "../../components/Workbench/Workbench";
 import { refreshRoots, resetRoots } from "../../state/sessionRoots";
 import { fakeDurable } from "../../testDurable";
 import {
@@ -27,23 +25,7 @@ import {
   settingsFixture,
   workspaceFixture,
 } from "../../testShell";
-import { openWorkbench } from "../../testWorkbench";
-
-// The newest `roots` prop the stub Workbench was rendered with. It stays callable after the view
-// leaves the Code view, because App memoizes the one object.
-const shown: { roots: WorkbenchRoots | undefined } = { roots: undefined };
-
-vi.mock("../../components/Workbench", () => ({
-  Workbench: (props: WorkbenchProps) => {
-    shown.roots = props.roots;
-    return (
-      <section>
-        <h1>Workbench stub</h1>
-        <p data-testid="roots">{props.roots ? "roots prop" : "no roots prop"}</p>
-      </section>
-    );
-  },
-}));
+import { openProjects } from "../projects/testProjects";
 
 const CODE_ID = "55555555-5555-4555-8555-555555555555";
 const OTHER_ID = "66666666-6666-4666-8666-666666666666";
@@ -54,7 +36,6 @@ const AT = "2026-10-03T00:00:00Z";
 
 beforeEach(() => {
   window.sessionStorage.clear();
-  shown.roots = undefined;
   resetRoots();
 });
 
@@ -99,16 +80,25 @@ const worktree: WorktreeJson = {
   updated_at: AT,
 };
 
+/** Nine more ready worktrees of the same folder, each a row with no chat yet to start one in. */
+const spares: WorktreeJson[] = Array.from({ length: 9 }, (_, i) => ({
+  ...worktree,
+  worktree_id: `1111111${i}-1111-4111-8111-111111111111`,
+  branch: `viki/spare-${i}`,
+  path: `area/spare-${i}`,
+}));
+
 /** A roots client that lists what `record` was given, as the server does. */
 function rootsApi(
   seed: SessionRootJson[] = [],
   record?: RootsApi["record"],
+  many = false,
 ): RootsApi & { rows: SessionRootJson[] } {
   const rows = [...seed];
   return {
     rows,
     roots: async () => ({ roots: [...rows], truncated: false }),
-    worktrees: async () => ({ worktrees: [worktree], truncated: false }),
+    worktrees: async () => ({ worktrees: [worktree, ...(many ? spares : [])], truncated: false }),
     record:
       record ??
       (vi.fn(async (root: SessionRootJson) => {
@@ -197,41 +187,52 @@ function mount(
   return fake;
 }
 
-/** Calls the Workbench's `onStartSession` as its button would. */
-async function startIn(workspaceId: string, worktreeId: string | null = null) {
-  let answer: string | null | undefined;
+async function click(element: Element): Promise<void> {
   await act(async () => {
-    answer = await shown.roots?.onStartSession({
-      workspace_id: workspaceId,
-      worktree_id: worktreeId,
-    });
+    fireEvent.click(element);
   });
-  return answer;
+  await settled();
 }
 
-const inCodeView = () => screen.queryByText("Workbench stub") !== null;
+/** Opens the project page of "app code" and presses the worktree's Start chat there. Answers
+ * once the press has been handled; the page's own refusal line is read from the screen. */
+async function startFromPage(): Promise<void> {
+  await openProjects();
+  const tree = screen.getByRole("navigation", { name: "Projects" });
+  await click(within(tree).getByRole("button", { name: "app code" }));
+  const [first] = within(screen.getByRole("tabpanel")).getAllByRole("button", {
+    name: "Start chat",
+  });
+  await click(first as Element);
+}
 
-test("the outside client App is given reaches the Workbench's roots", async () => {
+const inProjects = () => screen.queryByRole("heading", { name: "Projects", level: 1 }) !== null;
+
+test("the outside client App is given reaches the project page's roots", async () => {
   const outside: OutsideApi = {
-    list: vi.fn(),
+    list: vi.fn(async () => ({ rows: [], claudeCount: 0, base: ["main"] })),
     remove: vi.fn(),
     adopt: vi.fn(),
     move: vi.fn(),
   };
   mount(rootsApi(), { outside });
   await settled();
-  await openWorkbench();
-  expect(shown.roots?.outside).toBe(outside);
+  await openProjects();
+  const tree = screen.getByRole("navigation", { name: "Projects" });
+  await click(within(tree).getByRole("button", { name: "app code" }));
+  expect(outside.list).toHaveBeenCalled();
 });
 
-test("without an outside client the roots carry none", async () => {
+test("without an outside client the project page reads no outside list", async () => {
   mount(rootsApi());
   await settled();
-  await openWorkbench();
-  expect(shown.roots?.outside).toBeUndefined();
+  await openProjects();
+  const tree = screen.getByRole("navigation", { name: "Projects" });
+  await click(within(tree).getByRole("button", { name: "app code" }));
+  expect(screen.getByRole("tabpanel")).toBeTruthy();
 });
 
-test("starting in a folder records the root before opening the session", async () => {
+test("starting in a worktree records the root before opening the session", async () => {
   let settle: (root: SessionRootJson) => void = () => {};
   const api = rootsApi(
     [],
@@ -246,43 +247,35 @@ test("starting in a folder records the root before opening the session", async (
   const fake = mount(api);
   const newSession = vi.spyOn(fake.viki.actions, "newSession");
   await settled();
-  await openWorkbench();
+  await startFromPage();
 
-  let answer: string | null | undefined;
-  await act(async () => {
-    void shown.roots?.onStartSession({ workspace_id: OTHER_ID, worktree_id: null }).then((code) => {
-      answer = code;
-    });
-    await Promise.resolve();
-  });
   const record = vi.mocked(api.record);
   expect(record).toHaveBeenCalledTimes(1);
   const sent = record.mock.calls[0]?.[0];
   expect(Object.keys(sent ?? {}).sort()).toEqual(["session_id", "workspace_id", "worktree_id"]);
-  expect(sent).toMatchObject({ workspace_id: OTHER_ID, worktree_id: null });
+  expect(sent).toMatchObject({ workspace_id: CODE_ID, worktree_id: WORKTREE_ID });
   // Nothing opens until the server has recorded the root.
   expect(newSession).not.toHaveBeenCalled();
-  expect(inCodeView()).toBe(true);
+  expect(inProjects()).toBe(true);
 
   const id = sent?.session_id ?? "";
   await act(async () => {
-    settle({ session_id: id, workspace_id: OTHER_ID, worktree_id: null });
+    settle({ session_id: id, workspace_id: CODE_ID, worktree_id: WORKTREE_ID });
     await Promise.resolve();
   });
   await settled();
-  expect(answer).toBeNull();
   expect(newSession).toHaveBeenCalledTimes(1);
   expect(newSession).toHaveBeenCalledWith(id);
-  expect(inCodeView()).toBe(false);
+  expect(inProjects()).toBe(false);
   expect(screen.getByLabelText("Message")).toBeTruthy();
   const tab = document.querySelector('.session-tab-select[aria-selected="true"]');
   expect(tab?.id).toBe(`session-tab-${id}`);
   expect(document.querySelector(".conversation-title")?.parentElement?.textContent).toContain(
-    "other code",
+    "app code › viki/a",
   );
 });
 
-test("a refusal returns its code, keeps the Code view and opens no session", async () => {
+test("a refusal says its words, keeps Projects and opens no session", async () => {
   const refuse = vi.fn(async () => {
     throw new RootsApiError("trust_required");
   });
@@ -290,37 +283,38 @@ test("a refusal returns its code, keeps the Code view and opens no session", asy
   const fake = mount(api);
   const newSession = vi.spyOn(fake.viki.actions, "newSession");
   await settled();
-  await openWorkbench();
+  await startFromPage();
 
-  expect(await startIn(OTHER_ID)).toBe("trust_required");
-  expect(inCodeView()).toBe(true);
+  expect(screen.getByText("Trust this project first.")).toBeTruthy();
+  expect(inProjects()).toBe(true);
   expect(newSession).not.toHaveBeenCalled();
   expect(fake.socket.sent.filter((message) => message.type === "session.open")).toEqual([]);
 
   refuse.mockRejectedValueOnce(new Error("network") as never);
-  expect(await startIn(OTHER_ID)).toBe("unavailable");
-  expect(inCodeView()).toBe(true);
+  await click(within(screen.getByRole("tabpanel")).getByRole("button", { name: "Start chat" }));
+  expect(screen.getByText("That did not work. Try again.")).toBeTruthy();
+  expect(inProjects()).toBe(true);
   expect(newSession).not.toHaveBeenCalled();
 });
 
 test("at three live sessions a start answers too_many_sessions and records nothing", async () => {
-  const api = rootsApi();
+  const api = rootsApi([], undefined, true);
   mount(api);
   await settled();
-  await openWorkbench();
   for (let i = 0; i < 3; i++) {
-    expect(await startIn(OTHER_ID)).toBeNull();
-    await openWorkbench();
+    await startFromPage();
+    expect(inProjects()).toBe(false);
   }
   expect(api.record).toHaveBeenCalledTimes(3);
 
-  expect(await startIn(OTHER_ID)).toBe("too_many_sessions");
+  await startFromPage();
   expect(api.record).toHaveBeenCalledTimes(3);
-  expect(inCodeView()).toBe(true);
+  expect(inProjects()).toBe(true);
+  expect(screen.getByText(/The most sessions allowed at once are running/)).toBeTruthy();
 });
 
-test("a Code start uses the advertised eight-session limit before recording a root", async () => {
-  const api = rootsApi();
+test("a start uses the advertised eight-session limit before recording a root", async () => {
+  const api = rootsApi([], undefined, true);
   const fake = mount(api);
   const newSession = vi.spyOn(fake.viki.actions, "newSession");
   const synchronize = fake.socket.synchronize.bind(fake.socket);
@@ -331,17 +325,15 @@ test("a Code start uses the advertised eight-session limit before recording a ro
     },
   );
   await settled();
-  await openWorkbench();
   for (let i = 1; i <= 8; i++) {
-    expect(await startIn(OTHER_ID)).toBeNull();
+    await startFromPage();
     expect(newSession).toHaveBeenCalledTimes(i);
-    await openWorkbench();
   }
   expect(api.record).toHaveBeenCalledTimes(8);
-  expect(await startIn(OTHER_ID)).toBe("too_many_sessions");
+  await startFromPage();
   expect(api.record).toHaveBeenCalledTimes(8);
   expect(newSession).toHaveBeenCalledTimes(8);
-  expect(inCodeView()).toBe(true);
+  expect(inProjects()).toBe(true);
 });
 
 test("a folder or worktree label reaches the rail row, the tab and the header", async () => {
@@ -354,7 +346,7 @@ test("a folder or worktree label reaches the rail row, the tab and the header", 
 
   const row = (id: string) => document.querySelector(`.sess[data-session-id="${id}"]`);
   expect(row(OTHER_SESSION)?.querySelector(".root-label")?.textContent).toBe("other code");
-  expect(row(TREE_SESSION)?.querySelector(".root-label")?.textContent).toBe("app code · viki/a");
+  expect(row(TREE_SESSION)?.querySelector(".root-label")?.textContent).toBe("app code › viki/a");
 
   await act(async () => {
     fireEvent.click(row(OTHER_SESSION) as Element);
@@ -365,9 +357,9 @@ test("a folder or worktree label reaches the rail row, the tab and the header", 
   const tabs = [...document.querySelectorAll(".session-tab")].map(
     (tab) => tab.querySelector(".root-label")?.textContent,
   );
-  expect(tabs).toEqual(["other code", "app code · viki/a"]);
+  expect(tabs).toEqual(["other code", "app code › viki/a"]);
   const header = document.querySelector(".conversation-title")?.parentElement;
-  expect(header?.querySelector(".root-label")?.textContent).toBe("app code · viki/a");
+  expect(header?.querySelector(".root-label")?.textContent).toBe("app code › viki/a");
 });
 
 test("a failing roots read leaves the app as it was", async () => {
@@ -381,7 +373,7 @@ test("a failing roots read leaves the app as it was", async () => {
   expect(document.querySelector('[role="alert"]')).toBeNull();
 });
 
-test("without a roots client App renders as before: no labels and no roots prop", async () => {
+test("without a roots client App renders as before: no labels and no Projects destination", async () => {
   // A root held in the store would label both rows if App passed the labels on.
   const api = rootsApi([{ session_id: OTHER_SESSION, workspace_id: OTHER_ID, worktree_id: null }]);
   await refreshRoots(api);
@@ -389,6 +381,9 @@ test("without a roots client App renders as before: no labels and no roots prop"
   await settled();
   expect(document.querySelectorAll(".sess").length).toBe(2);
   expect(document.querySelector(".root-label")).toBeNull();
-  await openWorkbench();
-  expect(screen.getByTestId("roots").textContent).toBe("no roots prop");
+  expect(
+    within(screen.getByRole("navigation", { name: "Destinations" })).queryByRole("button", {
+      name: "Projects",
+    }),
+  ).toBeNull();
 });

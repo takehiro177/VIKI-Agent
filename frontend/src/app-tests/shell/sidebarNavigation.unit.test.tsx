@@ -4,6 +4,7 @@ import { App } from "../../App";
 import { fakeRest, fakeViki } from "../../accept/m3b/fakes";
 import type { RoutinesApi } from "../../clients/automation/routinesApi";
 import type { CodeApi } from "../../clients/code/codeApi";
+import type { RootsApi } from "../../clients/code/rootsApi";
 import type { ProfileApi } from "../../clients/profiles/profileApi";
 import type { VaultApi } from "../../state/vaultApi";
 import { fakeDurable } from "../../testDurable";
@@ -46,6 +47,16 @@ const code: CodeApi = {
   changes: pending,
   diff: pending,
   save: pending,
+};
+const roots: RootsApi = {
+  roots: async () => ({ roots: [], truncated: false }),
+  worktrees: async () => ({ worktrees: [], truncated: false }),
+  record: pending,
+  create: pending,
+  remove: pending,
+  archives: pending,
+  cleanup: async () => [],
+  restore: pending,
 };
 const routines: RoutinesApi = {
   list: async () => ({
@@ -108,6 +119,7 @@ async function mount(options: { narrow?: boolean; capabilities?: CapabilitiesOve
         profileApi={profiles}
         vaultApi={vault}
         codeApi={code}
+        rootsApi={roots}
         routinesApi={routines}
       />,
     );
@@ -161,8 +173,10 @@ test("sidebar navigation remains reachable across every available view without d
   };
   assertSidebar();
   expect(action("Chat").getAttribute("aria-current")).toBe("page");
+  // Projects replaces the Code view: an icon of its own, and no Code button.
+  expect(action("Projects")).toBeTruthy();
   expect(within(sidebar()).queryByRole("button", { name: "Code" })).toBeNull();
-  for (const name of ["Capabilities", "Vault", "Agents", "Routines", "Chat"]) {
+  for (const name of ["Projects", "Capabilities", "Vault", "Agents", "Routines", "Chat"]) {
     await click(action(name));
     assertSidebar();
     expect(action(name).getAttribute("aria-current")).toBe("page");

@@ -11,7 +11,7 @@ import { t, tf } from "../../i18n/t";
 import { draftFits, trimTrailingNewlines } from "../../state/editors";
 import { useRoots } from "../../state/sessionRoots";
 import { reviewRefusal } from "./ReviewPanels";
-import { rootRefusal } from "./Worktrees";
+import { rootRefusal } from "./rootRefusal";
 import "./Issues.css";
 
 /** GitHub CLI's own install page, offered when `gh` is not found. */
@@ -36,9 +36,9 @@ export function issueRefusal(code: string): string {
   return key ? t(key) : reviewRefusal(code);
 }
 
-/** What Open a chat puts in the new chat's message box: the issue's number, title and link, then
- * its text from GitHub as a quote, so it reads as someone else's words. It ends with a blank line,
- * so what the user types next starts below the quote rather than inside it. */
+/** What New worktree from issue puts in the new chat's message box: the issue's number, title and
+ * link, then its text from GitHub as a quote, so it reads as someone else's words. It ends with a
+ * blank line, so what the user types next starts below the quote rather than inside it. */
 export function issueDraft(issue: IssueDetailJson): string {
   const quoted = trimTrailingNewlines(issue.body)
     .split("\n")
@@ -63,8 +63,9 @@ type Listing =
 
 const codeOf = (error: unknown) => (error instanceof IssuesApiError ? error.code : "unavailable");
 
-/** The Issues tab: a folder's (or one of its ready worktrees') open GitHub issues, read through
- * the user's own `gh` when the tab mounts, on a search and on Refresh, and Open a chat on one. */
+/** The Issues tab: a project's (or one of its ready worktrees') open GitHub issues, read through
+ * the user's own `gh` when the tab mounts, on a search and on Refresh, and New worktree from issue
+ * on one. */
 export function Issues({
   api,
   folder,
@@ -74,11 +75,13 @@ export function Issues({
   api: IssuesApi;
   folder: WorkspaceJson;
   onOpenUrl(url: string): void;
-  /** Starts a chat in that checkout with `draft` in its message box, unsent; answers null once it
-   * has started, else the refusal's code. Without it there is no Open a chat. */
+  /** Starts work on issue `number` from that checkout with `draft` as its unsent first message;
+   * answers null once it has started, else the refusal's code. Without it there is no New
+   * worktree from issue. */
   onStartSession?(
     root: { workspace_id: string; worktree_id: string | null },
     draft: string,
+    number: number,
   ): Promise<string | null>;
 }) {
   const ids = useId();
@@ -150,6 +153,7 @@ export function Issues({
       const code = await onStartSession(
         { workspace_id: folder.workspace_id, worktree_id: worktreeId },
         draft,
+        issue.number,
       );
       if (code !== null) refuse(rootRefusal(code));
     } catch {
@@ -249,11 +253,11 @@ export function Issues({
                     <button
                       type="button"
                       className="btn alt sm"
-                      aria-label={tf("issues.open_chat_on", { number: issue.number })}
+                      aria-label={tf("issues.new_worktree_on", { number: issue.number })}
                       disabled={opening !== null}
                       onClick={() => void openChat(issue)}
                     >
-                      {opening === issue.number ? t("issues.opening") : t("issues.open_chat")}
+                      {opening === issue.number ? t("issues.opening") : t("issues.new_worktree")}
                     </button>
                   )}
                 </div>

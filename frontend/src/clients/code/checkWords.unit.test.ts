@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { rootRefusal } from "../../components/Workbench/Worktrees";
+import { rootRefusal } from "../../components/Workbench/rootRefusal";
 import type { CheckRunJson } from "./checksApi";
 import { checksRefusal, durationWords, outcomeWords, runLine } from "./checkWords";
 

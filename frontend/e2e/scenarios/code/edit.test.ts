@@ -1,5 +1,5 @@
 /**
- * Editing in the Code workbench end-to-end: the editor loads on the first Edit and not before,
+ * Editing a project's files end-to-end: the editor loads on the first Edit and not before,
  * saves keep a file's encoding and line endings, the Python and plain-text Enter rules indent as
  * the language packs say (a tab file gets a tab), a file changed elsewhere raises a conflict with
  * a disk version, an unsaved edit survives a view change, and the window's unload prompt guards
@@ -7,7 +7,7 @@
  *
  * The server starts with `git: true` for the Changes list; the repository is made after it is up,
  * under an empty global Git config
- * (see `e2e/scenarios/code/workbench.test.ts`). Files are written as raw bytes so that CRLF and
+ * (see `e2e/scenarios/code/projects.test.ts`). Files are written as raw bytes so that CRLF and
  * the BOM stay exactly as given.
  *
  * Every label asserted here is the `en` catalog row: the harness's Edge asks for English.
@@ -17,7 +17,7 @@
  */
 // The harness owns `e2e/node.d.ts`, which declares only what `server.ts` needs; these modules are
 // this file's own business, so they are suppressed here rather than added to it
-// (`e2e/scenarios/code/workbench.test.ts` does the same).
+// (`e2e/scenarios/code/projects.test.ts` does the same).
 // @ts-expect-error see above
 import { Buffer } from "node:buffer";
 // @ts-expect-error see above
@@ -28,13 +28,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 // @ts-expect-error see above
 import { join } from "node:path";
-import type { Browser, Page } from "playwright-core";
+import type { Browser, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, TEST_TOKEN } from "../../harness";
 import { ORIGIN, type Server, startServer } from "../../server";
-import { navigateSidebar } from "../../sidebar-navigation";
+import { navigateSidebar, openProjectsPage } from "../../sidebar-navigation";
 
-/** `scripts/e2e_server.py`'s own SCRATCH root, mirrored as `e2e/scenarios/code/workbench.test.ts` does. */
+/** `scripts/e2e_server.py`'s own SCRATCH root, mirrored as `e2e/scenarios/code/projects.test.ts` does. */
 const SCRATCH =
   process.platform === "win32" ? join(tmpdir(), "viki-e2e") : join(homedir(), ".cache", "viki-e2e");
 const CODE = join(SCRATCH, "code");
@@ -84,8 +84,16 @@ function makeRepository(): void {
 const read = (name: string) => readFileSync(join(CODE, name));
 
 /** Use the sidebar's docked or drawer presentation at the current width. */
-async function showView(page: Page, view: "Chat" | "Code"): Promise<void> {
+async function showView(page: Page, view: "Chat" | "Projects"): Promise<void> {
   await navigateSidebar(page, view);
+}
+
+/** The project's page on the Projects view with its Files tab open: the tree, quick open and the
+ * list of unsaved files. A file opened from here opens in the chat area. */
+async function filesTab(page: Page): Promise<Locator> {
+  const project = await openProjectsPage(page, "code");
+  await project.locator(".worktree-tabs").getByRole("tab", { name: "Files", exact: true }).click();
+  return project;
 }
 
 /** Settings → Workspaces and Vault → Add folders (typed path) → Trust…, acknowledging whatever
@@ -113,7 +121,8 @@ async function registerAndTrust(page: Page): Promise<void> {
   await page.locator(".workspace-row .chip", { hasText: /^Trusted$/ }).waitFor();
 }
 
-/** Server up, repository made, folder trusted, the Code view showing: the page and its request URLs. */
+/** Server up, repository made, folder trusted, the project's Files tab showing: the page and its
+ * request URLs. */
 async function begin(width: number): Promise<{ page: Page; requests: string[] }> {
   server = await startServer({ git: true });
   makeRepository();
@@ -124,9 +133,9 @@ async function begin(width: number): Promise<{ page: Page; requests: string[] }>
   await page.goto(appUrl());
   await page.waitForSelector('[data-region="shell"]');
   await registerAndTrust(page);
-  await showView(page, "Code");
-  await page
-    .locator("#workbench-panel-files .workbench-tree")
+  const files = await filesTab(page);
+  await files
+    .locator(".workbench-tree")
     .getByRole("button", { name: "a.txt", exact: true })
     .waitFor();
   return { page, requests };
@@ -136,12 +145,10 @@ const editButton = (page: Page) => page.getByRole("button", { name: "Edit", exac
 const codemirrorRequests = (requests: string[]) =>
   requests.filter((url) => url.includes("/assets/codemirror-"));
 
-/** Opens a file from the tree and waits for the viewer's Edit button. */
+/** Opens a file from the project's tree and waits for the viewer's Edit button. */
 async function openFile(page: Page, name: string): Promise<void> {
-  await page
-    .locator("#workbench-panel-files .workbench-tree")
-    .getByRole("button", { name, exact: true })
-    .click();
+  const files = await filesTab(page);
+  await files.locator(".workbench-tree").getByRole("button", { name, exact: true }).click();
   await editButton(page).waitFor();
 }
 
@@ -195,7 +202,7 @@ test("an edit keeps encodings and indents, conflicts, survives a view change and
   // Mixed line endings open read-only, with the reason beside Edit.
   await openFile(page, "mixed.txt");
   expect(await editButton(page).getAttribute("aria-disabled")).toBe("true");
-  expect(await page.locator(".workbench-toggle .code-reason").textContent()).toContain(
+  expect(await page.locator(".code-preview-content > .code-reason").textContent()).toContain(
     "mixes line endings",
   );
 
@@ -230,12 +237,12 @@ test("an edit keeps encodings and indents, conflicts, survives a view change and
   await saved(page);
   expect(read("tabs.txt").toString("utf-8")).toBe("\titem\n\tnext");
 
-  // Escape inside the editor keeps the Code view, and Esc then Tab leaves the editor.
+  // Escape inside the editor keeps the file open, and Esc then Tab leaves the editor.
   const tabsEditor = page.locator('.cm-content[aria-label="Edit tabs.txt"]');
   await tabsEditor.click();
   await page.keyboard.press("Escape");
   await tabsEditor.waitFor();
-  expect(await page.locator(".workbench").isVisible()).toBe(true);
+  expect(await tabsEditor.isVisible()).toBe(true);
   await page.keyboard.press("Tab");
   await expect
     .poll(() => page.evaluate(() => document.activeElement?.closest(".cm-editor") === null))
@@ -249,7 +256,7 @@ test("an edit keeps encodings and indents, conflicts, survives a view change and
   await page.keyboard.press("Escape");
   await find.waitFor({ state: "detached" });
   await tabsEditor.waitFor();
-  expect(await page.locator(".workbench").isVisible()).toBe(true);
+  expect(await tabsEditor.isVisible()).toBe(true);
 
   // Close (the buffer is clean after the save) puts the focus on the file's Edit button.
   await page.getByRole("button", { name: "Close", exact: true }).click();
@@ -271,21 +278,27 @@ test("an edit keeps encodings and indents, conflicts, survives a view change and
   expect((await disk.locator("pre").textContent())?.trim()).toBe("external");
   expect(read("a.txt").toString("utf-8")).toBe("external\n");
 
-  // Navigation: the unsaved edit is held across a view change, with no dialog.
+  // Navigation: the unsaved edit is held across a view change, with no dialog. The project's
+  // Files tab lists the unsaved file, and its Changes tab lists the files saved above.
   await showView(page, "Chat");
-  await showView(page, "Code");
+  const files = await filesTab(page);
   expect(dialogs).toEqual([]);
-  const unsaved = page.locator(".workbench-unsaved");
+  const unsaved = files.locator(".code-sidebar-unsaved");
+  await unsaved.getByRole("button", { name: "a.txt", exact: true }).waitFor();
+  const navigation = files.getByRole("tablist", { name: "Code navigation", exact: true });
+  await navigation.getByRole("tab", { name: "Changes", exact: true }).click();
+  await files
+    .locator(".workbench-changes")
+    .getByRole("button", { name: /crlf\.txt/ })
+    .waitFor();
+  await navigation.getByRole("tab", { name: "Files", exact: true }).click();
+
+  // The file opens read-only with the draft kept; Edit resumes it.
   await unsaved.getByRole("button", { name: "a.txt", exact: true }).click();
+  await editButton(page).click();
   const content = page.locator('.cm-content[aria-label="Edit a.txt"]');
   await content.waitFor();
   expect(await content.textContent()).toContain("mine");
-
-  await page.locator("#workbench-tab-changes").click();
-  await page
-    .locator("#workbench-panel-changes .workbench-changes")
-    .getByRole("button", { name: /crlf\.txt/ })
-    .waitFor();
 
   // At 700 px, with the editor open, the page does not scroll sideways.
   await page.setViewportSize({ width: 700, height: 900 });

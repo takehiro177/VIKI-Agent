@@ -8,7 +8,7 @@ import {
   type ReviewKind,
 } from "../../clients/code/reviewApi";
 import { PullRequest, type ReviewPulls } from "./PullRequest";
-import { rootRefusal } from "./Worktrees";
+import { rootRefusal } from "./rootRefusal";
 
 const IN_PROGRESS =
   "A merge, rebase, cherry-pick or revert is in progress here. Finish it in a terminal first.";

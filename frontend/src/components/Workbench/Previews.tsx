@@ -8,7 +8,7 @@ import {
 import { previewRefusal, previewStateWords } from "../../clients/code/previewWords";
 import { useRoots } from "../../state/sessionRoots";
 import { append, EMPTY, POLL_MS } from "./CheckOutput";
-import { rootRefusal } from "./Worktrees";
+import { rootRefusal } from "./rootRefusal";
 import "./Previews.css";
 
 /** How often the list is read again while a preview of it is live. */
@@ -73,31 +73,43 @@ export function Previews({
   api,
   folder,
   canRun,
+  initialWorktree,
 }: {
   api: PreviewsApi;
   folder: WorkspaceJson;
   canRun: boolean;
+  /** A ready worktree to run in at first; the folder when it is gone or not ready. */
+  initialWorktree?: string;
 }) {
   if (!canRun) {
     return <p className="previews-reason">{previewRefusal("unsupported_platform")}</p>;
   }
-  return <PreviewsPanel api={api} folder={folder} trusted={folder.policy === "ordinary"} />;
+  return (
+    <PreviewsPanel
+      api={api}
+      folder={folder}
+      trusted={folder.policy === "ordinary"}
+      initialWorktree={initialWorktree ?? null}
+    />
+  );
 }
 
 function PreviewsPanel({
   api,
   folder,
   trusted,
+  initialWorktree,
 }: {
   api: PreviewsApi;
   folder: WorkspaceJson;
   trusted: boolean;
+  initialWorktree: string | null;
 }) {
   const ids = useId();
   const ready = useRoots().worktrees.filter(
     (row) => row.workspace_id === folder.workspace_id && row.state === "ready",
   );
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(initialWorktree);
   // A worktree that is gone or not ready falls back to the folder itself.
   const worktreeId = ready.find((row) => row.worktree_id === chosen)?.worktree_id ?? null;
   const [previews, setPreviews] = useState<PreviewJson[] | null>(null);

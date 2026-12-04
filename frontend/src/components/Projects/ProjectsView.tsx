@@ -1,0 +1,255 @@
+/** The Projects view: the tree of every project and worktree (design 1.2) with the page the user
+ * chose beside it, or in its place below 800 px ("← Projects" brings the tree back). The pages
+ * come from the app as render props, so this file imports none of them. The view starts the
+ * store's reads while it is mounted and stops them when it goes. */
+import {
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { WorkspaceJson } from "../../clients/app/shellApi";
+import type { WorktreeJson } from "../../clients/code/rootsApi";
+import { t } from "../../i18n/t";
+import type { PrimaryAction } from "../../state/primaryAction";
+import {
+  type ChatActivity,
+  type CreateTarget,
+  type NewWorktreeForm,
+  type ProjectsStore,
+  projectRows,
+  projectsSummary,
+} from "../../state/projects";
+import { useRoots } from "../../state/sessionRoots";
+import { useLayoutMode } from "../Shell/useLayoutMode";
+import { NewWorktreeDialog, type NewWorktreeStart } from "./NewWorktreeDialog";
+import { type ProjectActionTarget, type ProjectsSelection, ProjectTree } from "./ProjectTree";
+import "./Projects.css";
+
+export type { ProjectActionTarget, ProjectsSelection } from "./ProjectTree";
+
+/** What a page may ask of the view that shows it. */
+export interface ProjectsPageTools {
+  /** Opens New worktree, with the project and, when given, a name and a first message filled in. */
+  openNewWorktree(start?: NewWorktreeStart): void;
+  /** Shows another page. */
+  select(selection: ProjectsSelection): void;
+  /** Closes the page: back to the tree. */
+  close(): void;
+  /** Sends a failed creation's form again; the chat opens once it is made, as for the tree's Retry. */
+  retry(pendingId: string): void;
+}
+
+export interface ProjectsViewProps {
+  store: ProjectsStore;
+  /** Every folder the window knows; the view keeps the code folders. */
+  folders: readonly WorkspaceJson[];
+  /** What each chat is doing, by session id; a chat missing here counts as idle. */
+  activity: ReadonlyMap<string, ChatActivity>;
+  /** The page in front, held by the app so a chip elsewhere can open one. */
+  selection: ProjectsSelection | null;
+  onSelect: (selection: ProjectsSelection | null) => void;
+  renderProject: (workspaceId: string, tools: ProjectsPageTools) => ReactNode;
+  renderWorktree: (worktreeId: string, tools: ProjectsPageTools) => ReactNode;
+  /** A main button the view does not answer itself (everything but a failed creation's Retry). */
+  onAction: (action: PrimaryAction, target: ProjectActionTarget) => void;
+  onAddProject: () => void;
+  /** A worktree made from New worktree, called only while the user is still on the page they
+   * started from. `firstMessage` is the unsent draft for the chat the app opens. */
+  onCreated: (worktree: WorktreeJson, firstMessage: string | undefined) => void;
+}
+
+const selectionKey = (selection: ProjectsSelection | null): string =>
+  selection === null
+    ? ""
+    : selection.kind === "worktree"
+      ? `worktree:${selection.worktreeId}`
+      : `project:${selection.workspaceId}`;
+
+const isCode = (folder: WorkspaceJson): boolean => folder.kind === "code";
+const isUsable = (folder: WorkspaceJson): boolean =>
+  isCode(folder) && folder.policy === "ordinary" && folder.root_available;
+
+export function ProjectsView({
+  store,
+  folders,
+  activity,
+  selection,
+  onSelect,
+  renderProject,
+  renderWorktree,
+  onAction,
+  onAddProject,
+  onCreated,
+}: ProjectsViewProps): ReactElement {
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const roots = useRoots();
+  const narrow = !useLayoutMode().leftDocked;
+  const [dialog, setDialog] = useState<NewWorktreeStart | null>(null);
+
+  // Merged work is read for the projects a worktree can be cleaned up in, on open and on Refresh.
+  const planIds = useMemo(
+    () => folders.filter(isUsable).map((folder) => folder.workspace_id),
+    [folders],
+  );
+  const planKey = planIds.join(",");
+  const planRef = useRef(planIds);
+  planRef.current = planIds;
+  useEffect(() => {
+    store.start(planRef.current);
+    return () => store.stop();
+  }, [store]);
+  const startedKey = useRef(planKey);
+  useEffect(() => {
+    if (startedKey.current === planKey) return;
+    startedKey.current = planKey;
+    store.refresh(planRef.current);
+  }, [planKey, store]);
+
+  const groups = useMemo(
+    () =>
+      projectRows({
+        folders,
+        roots,
+        activity,
+        pending: snapshot.pending,
+        decisions: snapshot.decisions,
+      }),
+    [folders, roots, activity, snapshot.pending, snapshot.decisions],
+  );
+  const summary = useMemo(() => projectsSummary(groups), [groups]);
+
+  // A project takes a worktree when it is trusted, present, and names its folder's identity.
+  const creatable = useMemo(
+    () =>
+      folders
+        .filter((folder) => isUsable(folder) && folder.root_physical_id !== undefined)
+        .map((folder) => ({ workspaceId: folder.workspace_id, name: folder.name })),
+    [folders],
+  );
+
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const here = useRef(selectionKey(selection));
+  here.current = selectionKey(selection);
+
+  function targetOf(workspaceId: string): CreateTarget | null {
+    const folder = folders.find((row) => row.workspace_id === workspaceId);
+    if (!folder?.root_physical_id) return null;
+    return {
+      workspaceId,
+      policyRevision: folder.policy_revision,
+      rootPhysicalId: folder.root_physical_id,
+    };
+  }
+
+  /** The chat opens only for a user who is still where they started. */
+  function finish(
+    started: string,
+    made: WorktreeJson | null,
+    firstMessage: string | undefined,
+  ): void {
+    if (made && mounted.current && here.current === started) onCreated(made, firstMessage);
+  }
+
+  function create(workspaceId: string, form: NewWorktreeForm): void {
+    const target = targetOf(workspaceId);
+    if (!target) return;
+    const started = here.current;
+    void store.create(target, form).then((made) => finish(started, made, form.firstMessage));
+  }
+
+  function retry(pendingId: string): void {
+    const form = snapshot.pending.find((entry) => entry.id === pendingId)?.form;
+    const started = here.current;
+    void store.retry(pendingId).then((made) => finish(started, made, form?.firstMessage));
+  }
+
+  /** A failed creation's Retry comes back here, from the tree's button and from its summary. */
+  function act(action: PrimaryAction, target: ProjectActionTarget): void {
+    if (action.kind === "retry" && target.row?.pendingId) retry(target.row.pendingId);
+    else onAction(action, target);
+  }
+
+  const tools: ProjectsPageTools = {
+    openNewWorktree: (start) => setDialog(start ?? {}),
+    select: onSelect,
+    close: () => onSelect(null),
+    retry,
+  };
+  const page =
+    selection === null
+      ? null
+      : selection.kind === "project"
+        ? renderProject(selection.workspaceId, tools)
+        : renderWorktree(selection.worktreeId, tools);
+
+  return (
+    <section className="projects-view" data-page={selection ? "open" : "none"}>
+      {narrow && selection ? null : (
+        <div className="projects-tree-pane">
+          <header className="page-head">
+            <h1 className="page-title">{t("projects.title")}</h1>
+            <div className="page-actions">
+              <button type="button" className="btn alt sm" onClick={onAddProject}>
+                {t("projects.add")}
+              </button>
+              <button
+                type="button"
+                className="btn go sm"
+                disabled={creatable.length === 0}
+                onClick={() => setDialog(selection ? { workspaceId: selection.workspaceId } : {})}
+              >
+                {t("projects.new_worktree")}
+              </button>
+            </div>
+          </header>
+          <ProjectTree
+            groups={groups}
+            summary={summary}
+            loaded={roots.loaded}
+            failed={snapshot.status === "error"}
+            selection={selection}
+            onSelect={onSelect}
+            onAction={act}
+            onRetry={retry}
+            onDismiss={store.dismiss}
+            onRefresh={() => store.refresh(planIds)}
+            onNewWorktree={(workspaceId) => setDialog({ workspaceId })}
+            onAddProject={onAddProject}
+          />
+        </div>
+      )}
+      {selection ? (
+        <div className="projects-page-pane">
+          {narrow ? (
+            <button
+              type="button"
+              className="btn txt sm projects-back"
+              onClick={() => onSelect(null)}
+            >
+              {t("projects.back")}
+            </button>
+          ) : null}
+          {page}
+        </div>
+      ) : null}
+      {dialog ? (
+        <NewWorktreeDialog
+          projects={creatable}
+          start={dialog}
+          onCreate={create}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
+    </section>
+  );
+}

@@ -72,7 +72,7 @@ export function TopBar({
   if (onBots) available.push("bots");
   if (onRoutines) available.push("routines");
   if (onVault) available.push("vault");
-  if (onCode) available.push("code");
+  if (onCode) available.push("projects");
   const capabilityKey = available.join(",");
   const fallback = available.includes(view) ? view : available[0];
   const [focused, setFocused] = useState({ view, capabilityKey, tab: fallback });
@@ -283,9 +283,9 @@ export function TopBar({
             <button
               type="button"
               role="tab"
-              aria-selected={view === "code"}
-              tabIndex={tabStop === "code" ? 0 : -1}
-              className={`tab tab-action${view === "code" ? " tab-active" : ""}`}
+              aria-selected={view === "projects"}
+              tabIndex={tabStop === "projects" ? 0 : -1}
+              className={`tab tab-action${view === "projects" ? " tab-active" : ""}`}
               onClick={onCode}
             >
               Code
@@ -313,7 +313,7 @@ export function TopBar({
           onChange={(event) => {
             if (event.target.value === "vault") onVault?.();
             else if (event.target.value === "capabilities") onCapabilities?.();
-            else if (event.target.value === "code") onCode?.();
+            else if (event.target.value === "projects") onCode?.();
             else if (event.target.value === "agents") onAgents?.();
             else if (event.target.value === "bots") onBots?.();
             else if (event.target.value === "routines") onRoutines?.();
@@ -331,7 +331,7 @@ export function TopBar({
           {onBots ? <option value="bots">Bots</option> : null}
           {onRoutines ? <option value="routines">Routines</option> : null}
           {onVault ? <option value="vault">Vault</option> : null}
-          {onCode ? <option value="code">Code</option> : null}
+          {onCode ? <option value="projects">Code</option> : null}
         </select>
       ) : null}
       <div className="topbar-right">

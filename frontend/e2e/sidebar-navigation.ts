@@ -1,4 +1,4 @@
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 
 /** The same sidebar owns primary destinations in docked and drawer layouts. */
 export async function sidebarNavigation(page: Page) {
@@ -20,30 +20,6 @@ export async function sidebarNavigation(page: Page) {
 }
 
 export async function navigateSidebar(page: Page, view: string) {
-  if (view === "Code") {
-    const workbench = page.locator(".workbench");
-    const drawer = page.getByRole("dialog", { name: "Sessions and agents", exact: true });
-    if (await workbench.isVisible()) {
-      if (await drawer.isVisible())
-        await drawer.getByRole("button", { name: "Close", exact: true }).click();
-      return;
-    }
-    const navigation = await sidebarNavigation(page);
-    await navigation.getByRole("button", { name: "Chat", exact: true }).click();
-    const toggle = page.getByRole("button", { name: "VIKI panel", exact: true });
-    if ((await toggle.isVisible()) && (await toggle.getAttribute("aria-expanded")) !== "true")
-      await toggle.click();
-    await page
-      .getByRole("tablist", { name: "Right sidebar", exact: true })
-      .getByRole("tab", { name: "Work", exact: true })
-      .click();
-    await page
-      .getByRole("region", { name: "Code sidebar", exact: true })
-      .getByRole("button", { name: "Open workbench", exact: true })
-      .click();
-    await workbench.waitFor();
-    return;
-  }
   const navigation = await sidebarNavigation(page);
   if (view === "Bots") {
     // No icon opens the Bots page any more: it sits in the Bots section's "+" menu, and the
@@ -64,6 +40,48 @@ export async function newSharedThread(page: Page) {
   const navigation = await sidebarNavigation(page);
   await navigation.getByRole("button", { name: "Add or manage Bots", exact: true }).click();
   await page.getByRole("menuitem", { name: "New shared thread", exact: true }).click();
+}
+
+/** The Projects tree: a landmark of its own, apart from the rail's "Navigation and sessions". */
+export function projectsTree(page: Page): Locator {
+  return page.getByRole("navigation", { name: "Projects", exact: true });
+}
+
+/** The Projects icon, then the tree. Where the window is narrow and a page is open, the page
+ * replaces the tree, so "← Projects" brings the tree back first. */
+export async function openProjects(page: Page): Promise<Locator> {
+  await navigateSidebar(page, "Projects");
+  await page.locator(".projects-view").waitFor();
+  if ((await page.locator(".projects-tree-pane").count()) === 0)
+    await page.getByRole("button", { name: "← Projects", exact: true }).first().click();
+  const tree = projectsTree(page);
+  await tree.waitFor();
+  return tree;
+}
+
+/** A project's page or a worktree's page: its name in the tree. Both pages are a
+ * `section.worktree-page` labelled with that name, so a worktree must not share its project's name. */
+export async function openProjectsPage(page: Page, name: string): Promise<Locator> {
+  const tree = await openProjects(page);
+  await tree.getByRole("button", { name, exact: true }).click();
+  const shown = page.locator(`section.worktree-page[aria-label="${name}"]`);
+  await shown.waitFor();
+  return shown;
+}
+
+/** New worktree from the Projects header, for the first project in the list. The dialog closes
+ * at once and the app opens a chat in the new tree, which is what this waits for: the chat's
+ * header names the project and the worktree. */
+export async function newWorktree(page: Page, name: string): Promise<void> {
+  await openProjects(page);
+  await page
+    .locator(".projects-tree-pane .page-actions")
+    .getByRole("button", { name: "New worktree", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "New worktree", exact: true });
+  await dialog.getByLabel("Name", { exact: true }).fill(name);
+  await dialog.getByRole("button", { name: "Create worktree", exact: true }).click();
+  await page.locator(".conversation-title + .root-label", { hasText: `› ${name}` }).waitFor();
 }
 
 /** A shared thread's tab in the centre strip: the tab id is `b1`.. `b20`, never a chat's id. */

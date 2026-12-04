@@ -8,12 +8,18 @@ import { RunInMenu, type RunInPlace } from "./RunInMenu";
 afterEach(cleanup);
 
 const folder = (id: string, name: string) => ({ workspace_id: id, name }) as WorkspaceJson;
-const tree = (id: string, ws: string, branch: string, state = "ready") =>
-  ({ worktree_id: id, workspace_id: ws, branch, state }) as WorktreeJson;
+const tree = (id: string, ws: string, branch: string, state = "ready", name?: string) =>
+  ({
+    worktree_id: id,
+    workspace_id: ws,
+    branch,
+    state,
+    ...(name === undefined ? {} : { name }),
+  }) as WorktreeJson;
 
 const folders = [folder("w1", "alpha"), folder("w2", "<b>beta</b>")];
 const worktrees = [
-  tree("t1", "w1", "feat-x"),
+  tree("t1", "w1", "feat-x", "ready", "Login fix"),
   tree("t2", "w1", "busy-one", "creating"),
   tree("t3", "w2", "fix-y"),
 ];
@@ -37,10 +43,10 @@ test("trigger names the place and the submenu groups ready worktrees by folder",
   fireEvent.click(trigger);
   const radios = screen.getAllByRole("menuitemradio");
   expect(radios.map((el) => el.querySelector(".run-in-name")?.textContent)).toEqual([
-    "This folder",
-    "feat-x (worktree)",
-    "This folder",
-    "fix-y (worktree)",
+    "Main checkout",
+    "Login fix",
+    "Main checkout",
+    "fix-y",
   ]);
   // Only the chosen place wears the menu's check mark; the slot stays so the names line up.
   expect(radios.map((el) => el.querySelector(".chip-check")?.textContent)).toEqual([
@@ -53,13 +59,13 @@ test("trigger names the place and the submenu groups ready worktrees by folder",
   expect(screen.getByText("<b>beta</b>").tagName).not.toBe("B");
   expect(screen.queryByText(/busy-one/)).toBeNull();
   expect(
-    screen.getByRole("menuitemradio", { name: "feat-x (worktree)" }).getAttribute("aria-checked"),
+    screen.getByRole("menuitemradio", { name: "Login fix" }).getAttribute("aria-checked"),
   ).toBe("true");
 });
 
 test("choosing a worktree or a folder reports that place", () => {
   const onChange = open({ workspaceId: "w1", worktreeId: null });
   fireEvent.click(screen.getByRole("menuitem", { name: "Run in: alpha" }));
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "fix-y (worktree)" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "fix-y" }));
   expect(onChange).toHaveBeenCalledExactlyOnceWith({ workspaceId: "w2", worktreeId: "t3" });
 });

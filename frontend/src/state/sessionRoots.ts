@@ -89,7 +89,7 @@ export function resetRoots(): void {
 /**
  * The folder text for a session with multiple folders, a worktree or a different workspace.
  * Single-folder sessions in the active workspace return null.
- * A removed or unlisted worktree gets a removed suffix.
+ * A worktree reads "{project} › {name ?? branch}". A removed or unlisted worktree gets a removed suffix.
  */
 export function folderLabel(
   sessionId: string,
@@ -107,7 +107,7 @@ export function folderLabel(
     .join(" · ");
   if (root.worktree_id === null) return name;
   const worktree = roots.worktrees.find((row) => row.worktree_id === root.worktree_id);
-  const label = worktree ? `${name} · ${worktree.branch}` : name;
+  const label = worktree ? `${name} › ${worktree.name ?? worktree.branch}` : name;
   return !worktree || worktree.state === "removed" ? `${label} (removed)` : label;
 }
 

@@ -1,0 +1,554 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { type ReactElement, useState } from "react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { WorkspaceJson } from "../../clients/app/shellApi";
+import {
+  type DecisionJson,
+  type RootsApi,
+  RootsApiError,
+  type SessionRootJson,
+  type WorktreeJson,
+} from "../../clients/code/rootsApi";
+import { type ChatActivity, createProjectsStore } from "../../state/projects";
+import { resetRoots } from "../../state/sessionRoots";
+import {
+  type ProjectsPageTools,
+  type ProjectsSelection,
+  ProjectsView,
+  type ProjectsViewProps,
+} from "./ProjectsView";
+
+const APP = "00000000-0000-4000-8000-0000000000a1";
+const SITE = "00000000-0000-4000-8000-0000000000a2";
+const VAULT = "00000000-0000-4000-8000-0000000000b1";
+
+function folder(over: Partial<WorkspaceJson> & { workspace_id: string }): WorkspaceJson {
+  return {
+    kind: "code",
+    root: "C:/code/app",
+    root_available: true,
+    name: "app",
+    policy: "ordinary",
+    policy_revision: 3,
+    root_physical_id: "phys-1",
+    ...over,
+  } as WorkspaceJson;
+}
+
+let seq = 0;
+function tree(over: Partial<WorktreeJson> & { branch: string; name: string }): WorktreeJson {
+  seq += 1;
+  return {
+    worktree_id: `10000000-0000-4000-8000-${String(seq).padStart(12, "0")}`,
+    workspace_id: APP,
+    base_oid: "a".repeat(40),
+    path: `C:/home/me/work/app/${over.name}`,
+    state: "ready",
+    created_at: "2026-12-01T00:00:00.000Z",
+    updated_at: "2026-12-01T00:00:00.000Z",
+    origin: "ui",
+    ...over,
+  };
+}
+
+const root = (session: string, workspace: string, worktree: string | null) =>
+  ({ session_id: session, workspace_id: workspace, worktree_id: worktree }) as SessionRootJson;
+
+const decision = (wt: WorktreeJson, reason: DecisionJson["reason"]): DecisionJson => ({
+  worktree_id: wt.worktree_id,
+  action: reason === "merged" ? "remove" : "keep",
+  reason,
+  idle_since: null,
+  eligible_at: null,
+  bytes: null,
+});
+
+interface Setup {
+  folders?: WorkspaceJson[];
+  worktrees?: WorktreeJson[];
+  roots?: SessionRootJson[];
+  activity?: Record<string, ChatActivity>;
+  decisions?: DecisionJson[] | "fail";
+  rootsRead?: () => Promise<{ roots: SessionRootJson[]; truncated: boolean }>;
+  create?: RootsApi["create"];
+  selection?: ProjectsSelection | null;
+}
+
+function setup(opts: Setup = {}) {
+  const worktrees = opts.worktrees ?? [];
+  const api = {
+    roots: vi.fn(opts.rootsRead ?? (async () => ({ roots: opts.roots ?? [], truncated: false }))),
+    worktrees: vi.fn(async () => ({ worktrees, truncated: false })),
+    cleanup: vi.fn(async (_project: string) => {
+      if (opts.decisions === "fail") throw new RootsApiError("unavailable");
+      return opts.decisions ?? [];
+    }),
+    create: vi.fn(opts.create ?? (async () => worktrees[0] as WorktreeJson)),
+  };
+  const store = createProjectsStore(api as unknown as RootsApi, {
+    timers: { set: () => 1, clear: () => {} },
+  });
+  const spies = {
+    onSelect: vi.fn(),
+    onAction: vi.fn(),
+    onAddProject: vi.fn(),
+    onCreated: vi.fn(),
+  };
+  const renderPage = (label: string) => (id: string, t: ProjectsPageTools) => {
+    return (
+      <div>
+        <p>{`${label} page ${id}`}</p>
+        <button
+          type="button"
+          onClick={() => t.openNewWorktree({ name: "issue-12", firstMessage: "Fix #12" })}
+        >
+          page new
+        </button>
+        <button type="button" onClick={() => t.select({ kind: "project", workspaceId: SITE })}>
+          page to site
+        </button>
+        <button type="button" onClick={() => t.retry(store.getSnapshot().pending[0]?.id ?? "")}>
+          page retry
+        </button>
+      </div>
+    );
+  };
+  function Harness(extra: Partial<ProjectsViewProps>): ReactElement {
+    const [selection, setSelection] = useState<ProjectsSelection | null>(opts.selection ?? null);
+    const props: ProjectsViewProps = {
+      store,
+      folders: opts.folders ?? [folder({ workspace_id: APP, name: "app" })],
+      activity: new Map(Object.entries(opts.activity ?? {})),
+      selection,
+      onSelect: (next) => {
+        spies.onSelect(next);
+        setSelection(next);
+      },
+      renderProject: renderPage("project"),
+      renderWorktree: renderPage("worktree"),
+      onAction: spies.onAction,
+      onAddProject: spies.onAddProject,
+      onCreated: spies.onCreated,
+      ...extra,
+    };
+    return <ProjectsView {...props} />;
+  }
+  const view = render(<Harness />);
+  return { api, store, view, ...spies };
+}
+
+const rowOf = (name: string) =>
+  screen.getByText(name, { selector: ".projects-row-name" }).closest("li") as HTMLElement;
+const stages = () =>
+  [...document.querySelectorAll<HTMLElement>(".projects-row")].map((row) => row.dataset.stage);
+
+function narrow() {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: !query.startsWith("(min-width:"),
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+}
+
+beforeEach(() => resetRoots());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  resetRoots();
+});
+
+describe("the tree", () => {
+  function busy() {
+    const fix = tree({ branch: "viki/fix-login", name: "fix-login" });
+    const dark = tree({ branch: "viki/dark-mode", name: "dark-mode" });
+    const bot = tree({ branch: "viki/bot-memory", name: "bot-memory" });
+    const idle = tree({ branch: "viki/spike", name: "spike" });
+    return {
+      worktrees: [idle, bot, dark, fix],
+      roots: [root("s-wait", APP, fix.worktree_id), root("s-run", APP, bot.worktree_id)],
+      activity: { "s-wait": "needs", "s-run": "working" } as Record<string, ChatActivity>,
+      decisions: [decision(dark, "merged")],
+    };
+  }
+
+  test("the first line counts what needs you and names the one next action", async () => {
+    const { onAction } = setup(busy());
+    await screen.findByText("1 needs you · 1 merged · 1 working");
+    fireEvent.click(screen.getByRole("button", { name: "Next: Answer in chat — fix-login" }));
+    expect(onAction).toHaveBeenCalledWith(
+      { kind: "answer_in_chat" },
+      { workspaceId: APP, row: expect.objectContaining({ name: "fix-login" }) },
+    );
+  });
+
+  test("with nothing to do the first line is quiet and has no next action", async () => {
+    setup({ worktrees: [tree({ branch: "viki/spike", name: "spike" })] });
+    await screen.findByText("Nothing needs you.");
+    expect(screen.queryByRole("button", { name: /^Next:/ })).toBeNull();
+  });
+
+  test("rows sort needs you, merged, working, idle", async () => {
+    setup(busy());
+    await screen.findByText("fix-login");
+    expect(stages()).toEqual(["needs_you", "merged", "working", "idle"]);
+  });
+
+  test("each row shows its stage word and its own main button", async () => {
+    const { onAction } = setup(busy());
+    await screen.findByText("fix-login");
+    const expected: [string, string, string][] = [
+      ["fix-login", "Needs you", "Answer in chat"],
+      ["dark-mode", "Merged", "Clean up"],
+      ["bot-memory", "Working", "Open chat"],
+      ["spike", "Idle", "Start chat"],
+    ];
+    for (const [name, word, button] of expected) {
+      const row = rowOf(name);
+      expect(within(row).getByText(word)).toBeTruthy();
+      expect(within(row).getByRole("button", { name: button })).toBeTruthy();
+    }
+    fireEvent.click(within(rowOf("dark-mode")).getByRole("button", { name: "Clean up" }));
+    expect(onAction).toHaveBeenCalledWith(
+      { kind: "clean_up" },
+      { workspaceId: APP, row: expect.objectContaining({ name: "dark-mode" }) },
+    );
+  });
+
+  test("a row's purpose shows beside its name, and its why line beneath", async () => {
+    setup({
+      worktrees: [tree({ branch: "viki/spike", name: "spike", purpose: "Try SQLite" })],
+    });
+    const row = await screen.findByText("spike").then(() => rowOf("spike"));
+    expect(within(row).getByText("Try SQLite")).toBeTruthy();
+    expect(within(row).getByText("Nothing is running here.")).toBeTruthy();
+  });
+
+  test("empty: no project folders at all", async () => {
+    const { onAddProject } = setup({ folders: [folder({ workspace_id: VAULT, kind: "vault" })] });
+    await screen.findByText(
+      "No projects yet. Add a code repository to give chats a place to work.",
+    );
+    const add = screen.getAllByRole("button", { name: "Add project…" });
+    fireEvent.click(add[add.length - 1] as HTMLElement);
+    expect(onAddProject).toHaveBeenCalled();
+    expect(screen.queryByText("Nothing needs you.")).toBeNull();
+  });
+
+  test("loading: no rows and no 'No worktrees yet' before the first read answers", async () => {
+    setup({ rootsRead: () => new Promise(() => {}) });
+    expect(await screen.findByText("Loading projects…")).toBeTruthy();
+    expect(screen.queryByText("No worktrees yet.")).toBeNull();
+  });
+
+  test("read failed: rows already on screen stay, with the notice and Refresh", async () => {
+    const wt = tree({ branch: "viki/spike", name: "spike" });
+    let fail = false;
+    const { api, store } = setup({
+      worktrees: [wt],
+      rootsRead: async () => {
+        if (fail) throw new RootsApiError("unavailable");
+        return { roots: [], truncated: false };
+      },
+    });
+    await screen.findByText("spike");
+    fail = true;
+    act(() => store.refresh([APP]));
+    await screen.findByText("Projects could not be read.");
+    expect(screen.getByText("spike")).toBeTruthy();
+    const calls = api.roots.mock.calls.length;
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(api.roots.mock.calls.length).toBeGreaterThan(calls));
+    await waitFor(() => expect(screen.queryByText("Projects could not be read.")).toBeNull());
+  });
+
+  test("folder gone: a chip and Remove from list, no other button", async () => {
+    const { onAction } = setup({
+      folders: [folder({ workspace_id: APP, name: "old", root_available: false })],
+    });
+    await screen.findByText("Folder not found");
+    fireEvent.click(screen.getByRole("button", { name: "Remove from list" }));
+    expect(onAction).toHaveBeenCalledWith(
+      { kind: "remove_from_list" },
+      { workspaceId: APP, row: null },
+    );
+    expect(screen.queryByText("No worktrees yet.")).toBeNull();
+  });
+
+  test("not trusted: a chip and Trust this project", async () => {
+    const { onAction } = setup({
+      folders: [folder({ workspace_id: APP, name: "aki", policy: "protected" })],
+    });
+    await screen.findByText("Not trusted");
+    fireEvent.click(screen.getByRole("button", { name: "Trust this project" }));
+    expect(onAction).toHaveBeenCalledWith({ kind: "trust" }, { workspaceId: APP, row: null });
+  });
+
+  test("not trusted with worktrees: one Trust this project, on the project line, and rows keep their stage", async () => {
+    setup({
+      folders: [folder({ workspace_id: APP, name: "aki", policy: "protected" })],
+      worktrees: [tree({ branch: "viki/spike", name: "spike" })],
+    });
+    const row = await screen.findByText("spike").then(() => rowOf("spike"));
+    expect(screen.getAllByRole("button", { name: "Trust this project" })).toHaveLength(1);
+    expect(within(row).queryByRole("button", { name: "Trust this project" })).toBeNull();
+    expect(within(row).getByText("Idle")).toBeTruthy();
+    expect(within(row).getByText("Trust this project to work in it.")).toBeTruthy();
+  });
+
+  test("no worktrees: the line and a New worktree button that opens the dialog for that project", async () => {
+    setup({
+      folders: [
+        folder({ workspace_id: APP, name: "app" }),
+        folder({ workspace_id: SITE, name: "site" }),
+      ],
+    });
+    await screen.findAllByText("No worktrees yet.");
+    const group = screen
+      .getAllByText("site", { selector: ".projects-group-name" })[0]
+      ?.closest("li") as HTMLElement;
+    fireEvent.click(within(group).getByRole("button", { name: "New worktree" }));
+    const dialog = screen.getByRole("dialog", { name: "New worktree" });
+    expect((within(dialog).getByLabelText("Project") as HTMLSelectElement).value).toBe(SITE);
+  });
+
+  test("a plan that could not be read says so, and rows keep their stage", async () => {
+    setup({ worktrees: [tree({ branch: "viki/spike", name: "spike" })], decisions: "fail" });
+    await screen.findByText("Merged work could not be checked.");
+    expect(stages()).toEqual(["idle"]);
+  });
+
+  test("the plan is read for trusted folders that exist, not for the others", async () => {
+    const { api } = setup({
+      folders: [
+        folder({ workspace_id: APP, name: "app" }),
+        folder({ workspace_id: SITE, name: "aki", policy: "protected" }),
+      ],
+    });
+    await screen.findByText("Not trusted");
+    expect(api.cleanup.mock.calls.map((call) => call[0])).toEqual([APP]);
+  });
+});
+
+describe("pages", () => {
+  const wt = tree({ branch: "viki/spike", name: "spike" });
+
+  test("a project name opens the project page, a worktree name its page", async () => {
+    const { onSelect } = setup({ worktrees: [wt] });
+    await screen.findByText("spike");
+    fireEvent.click(screen.getByRole("button", { name: "spike" }));
+    expect(onSelect).toHaveBeenLastCalledWith({
+      kind: "worktree",
+      workspaceId: APP,
+      worktreeId: wt.worktree_id,
+    });
+    expect(screen.getByText(`worktree page ${wt.worktree_id}`)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "app" }));
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: "project", workspaceId: APP });
+    expect(screen.getByText(`project page ${APP}`)).toBeTruthy();
+  });
+
+  test("the chosen row is marked as the current page", async () => {
+    setup({
+      worktrees: [wt],
+      selection: { kind: "worktree", workspaceId: APP, worktreeId: wt.worktree_id },
+    });
+    await screen.findByText("spike");
+    expect(screen.getByRole("button", { name: "spike" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("button", { name: "app" }).getAttribute("aria-current")).toBeNull();
+  });
+
+  test("wide: the tree and the page sit side by side with no back button", async () => {
+    setup({ worktrees: [wt], selection: { kind: "project", workspaceId: APP } });
+    await screen.findByText("spike");
+    expect(screen.getByText(`project page ${APP}`)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "← Projects" })).toBeNull();
+  });
+
+  test("narrow: with nothing chosen only the tree shows", async () => {
+    narrow();
+    setup({ worktrees: [wt] });
+    await screen.findByText("spike");
+    expect(screen.queryByRole("button", { name: "← Projects" })).toBeNull();
+  });
+
+  test("narrow: a chosen page replaces the tree and ← Projects brings it back", async () => {
+    narrow();
+    const { onSelect } = setup({ worktrees: [wt] });
+    fireEvent.click(await screen.findByRole("button", { name: "spike" }));
+    expect(screen.getByText(`worktree page ${wt.worktree_id}`)).toBeTruthy();
+    expect(screen.queryByText("Nothing needs you.")).toBeNull();
+    expect(document.querySelector(".projects-tree")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "← Projects" }));
+    expect(onSelect).toHaveBeenLastCalledWith(null);
+    expect(screen.getByText("Nothing needs you.")).toBeTruthy();
+  });
+
+  test("a page can move to another project through the tools it is given", async () => {
+    const { onSelect } = setup({ selection: { kind: "project", workspaceId: APP } });
+    await screen.findByText(`project page ${APP}`);
+    fireEvent.click(screen.getByRole("button", { name: "page to site" }));
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: "project", workspaceId: SITE });
+  });
+
+  test("a page opens New worktree with a name and a first message filled", async () => {
+    setup({ selection: { kind: "project", workspaceId: APP } });
+    fireEvent.click(await screen.findByRole("button", { name: "page new" }));
+    const dialog = screen.getByRole("dialog", { name: "New worktree" });
+    expect((within(dialog).getByLabelText("Name") as HTMLInputElement).value).toBe("issue-12");
+    expect(
+      (within(dialog).getByLabelText("First message (not sent)") as HTMLTextAreaElement).value,
+    ).toBe("Fix #12");
+  });
+});
+
+describe("New worktree", () => {
+  const made = tree({ branch: "viki/fix-login", name: "fix-login" });
+
+  async function startCreate(s: ReturnType<typeof setup>) {
+    await screen.findByText("No worktrees yet.");
+    fireEvent.click(screen.getAllByRole("button", { name: "New worktree" })[0] as HTMLElement);
+    const dialog = screen.getByRole("dialog", { name: "New worktree" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "fix-login" } });
+    fireEvent.change(within(dialog).getByLabelText("First message (not sent)"), {
+      target: { value: "Fix the redirect." },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create worktree" }));
+    return s;
+  }
+
+  test("Create closes the dialog at once, shows a pending row, and opens the chat when made", async () => {
+    let finish: (w: WorktreeJson) => void = () => {};
+    const s = setup({
+      create: () => new Promise<WorktreeJson>((resolve) => (finish = resolve)),
+    });
+    await startCreate(s);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const row = rowOf("fix-login");
+    expect(row.dataset.stage).toBe("setting_up");
+    expect(within(row).getByText("Setting up")).toBeTruthy();
+    expect(within(row).getByText("Creating the worktree…")).toBeTruthy();
+    expect(within(row).queryByRole("button", { name: "fix-login" })).toBeNull();
+    expect(s.api.create).toHaveBeenCalledWith(APP, {
+      policy_revision: 3,
+      root_physical_id: "phys-1",
+      name: "fix-login",
+    });
+    expect(s.onCreated).not.toHaveBeenCalled();
+    await act(async () => finish(made));
+    expect(s.onCreated).toHaveBeenCalledWith(made, "Fix the redirect.");
+  });
+
+  test("a refusal shows its words with Retry; Retry sends the same form and opens the chat", async () => {
+    let attempt = 0;
+    const s = setup({
+      create: async () => {
+        attempt += 1;
+        if (attempt === 1) throw new RootsApiError("name_taken");
+        return made;
+      },
+    });
+    await startCreate(s);
+    const row = await waitFor(() => {
+      const found = rowOf("fix-login");
+      expect(found.dataset.stage).toBe("needs_you");
+      return found;
+    });
+    expect(
+      within(row).getByText("That name was used before in this project. Choose another."),
+    ).toBeTruthy();
+    expect(s.onCreated).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Retry" })));
+    expect(s.api.create).toHaveBeenCalledTimes(2);
+    expect(s.api.create.mock.calls[1]).toEqual(s.api.create.mock.calls[0]);
+    await waitFor(() => expect(s.onCreated).toHaveBeenCalledWith(made, "Fix the redirect."));
+    expect(document.querySelector('.projects-row[data-stage="needs_you"]')).toBeNull();
+  });
+
+  test("Retry from a page's tools opens the chat with the first message", async () => {
+    let attempt = 0;
+    const s = setup({
+      selection: { kind: "project", workspaceId: APP },
+      create: async () => {
+        attempt += 1;
+        if (attempt === 1) throw new RootsApiError("name_taken");
+        return made;
+      },
+    });
+    await startCreate(s);
+    await waitFor(() => expect(rowOf("fix-login").dataset.stage).toBe("needs_you"));
+    expect(s.onCreated).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "page retry" })));
+    await waitFor(() => expect(s.onCreated).toHaveBeenCalledWith(made, "Fix the redirect."));
+  });
+
+  test("Retry from the summary's next button is answered here, not by the app", async () => {
+    let attempt = 0;
+    const s = setup({
+      create: async () => {
+        attempt += 1;
+        if (attempt === 1) throw new RootsApiError("name_taken");
+        return made;
+      },
+    });
+    await startCreate(s);
+    await waitFor(() => expect(rowOf("fix-login").dataset.stage).toBe("needs_you"));
+    const next = document.querySelector(".projects-next") as HTMLElement;
+    expect(next.textContent).toContain("Retry");
+    await act(async () => fireEvent.click(next));
+    await waitFor(() => expect(s.onCreated).toHaveBeenCalledWith(made, "Fix the redirect."));
+    expect(s.onAction).not.toHaveBeenCalled();
+  });
+
+  test("an unknown refusal reads the generic line, and Dismiss drops the row", async () => {
+    const s = setup({
+      create: async () => {
+        throw new RootsApiError("something_new");
+      },
+    });
+    await startCreate(s);
+    const row = await waitFor(() => {
+      const found = rowOf("fix-login");
+      expect(found.dataset.stage).toBe("needs_you");
+      return found;
+    });
+    expect(within(row).getByText("The worktree could not be made. Try again.")).toBeTruthy();
+    fireEvent.click(within(row).getByRole("button", { name: "Dismiss" }));
+    expect(document.querySelector(".projects-row")).toBeNull();
+  });
+
+  test("the chat does not open when the user has moved to another page meanwhile", async () => {
+    let finish: (w: WorktreeJson) => void = () => {};
+    const other = tree({ branch: "viki/other", name: "other" });
+    const s = setup({
+      worktrees: [other],
+      create: () => new Promise<WorktreeJson>((resolve) => (finish = resolve)),
+    });
+    await screen.findByText("other");
+    fireEvent.click(screen.getAllByRole("button", { name: "New worktree" })[0] as HTMLElement);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "fix-login" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create worktree" }));
+    fireEvent.click(screen.getByRole("button", { name: "other" }));
+    await act(async () => finish(made));
+    expect(s.onCreated).not.toHaveBeenCalled();
+  });
+
+  test("the chat does not open once the view is gone", async () => {
+    let finish: (w: WorktreeJson) => void = () => {};
+    const s = setup({
+      create: () => new Promise<WorktreeJson>((resolve) => (finish = resolve)),
+    });
+    await startCreate(s);
+    s.view.unmount();
+    await act(async () => finish(made));
+    expect(s.onCreated).not.toHaveBeenCalled();
+  });
+
+  test("the header button is off when no project can take a worktree", async () => {
+    setup({ folders: [folder({ workspace_id: APP, name: "aki", policy: "protected" })] });
+    await screen.findByText("Not trusted");
+    const header = screen.getAllByRole("button", { name: "New worktree" })[0] as HTMLButtonElement;
+    expect(header.disabled).toBe(true);
+  });
+});

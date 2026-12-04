@@ -16,10 +16,9 @@ import type {
 } from "../../../src/clients/code/codeApi";
 import { appUrl, launchEdge, TEST_TOKEN } from "../../harness";
 import { ORIGIN, type Server, startServer } from "../../server";
-import { sidebarNavigation } from "../../sidebar-navigation";
+import { newSidebarSession, sidebarNavigation } from "../../sidebar-navigation";
 
 const ACTIVE = "55555555-5555-4555-8555-555555555555";
-const OTHER = "66666666-6666-4666-8666-666666666666";
 const REF = "src/a b.ts";
 const NEXT_REF = "src/a-long-file-name-that-stays-readable-in-the-narrow-code-sidebar.ts";
 const DRAFT = "Keep this draft exactly.";
@@ -69,7 +68,7 @@ async function fixture(page: Page, fileText?: string, editable = false) {
   const workspaceWrites: string[] = [];
   const saves: { workspaceId: string; path: string; body: CodeSaveBody }[] = [];
   const files = new Map<string, { text: string; sha256: string }>();
-  for (const id of [ACTIVE, OTHER]) {
+  for (const id of [ACTIVE]) {
     files.set(`${id}/${REF}`, {
       text: fileText ?? "first line\nsecond line\n",
       sha256: "a".repeat(64),
@@ -87,7 +86,7 @@ async function fixture(page: Page, fileText?: string, editable = false) {
   });
   const alpha = folder(ACTIVE, "Alpha");
   const listing: WorkspacesListing = {
-    workspaces: [alpha, folder(OTHER, "Beta")],
+    workspaces: [alpha],
     active_id: ACTIVE,
     selected_id: ACTIVE,
     selected_by: "registration",
@@ -173,7 +172,7 @@ async function fixture(page: Page, fileText?: string, editable = false) {
     const url = new URL(request.url());
     expect(request.headers().authorization).toBe(`Bearer ${TEST_TOKEN}`);
     const [id, operation] = url.pathname.slice("/api/v2/code/".length).split("/");
-    expect([ACTIVE, OTHER]).toContain(id);
+    expect(id).toBe(ACTIVE);
     const path = url.searchParams.get("path");
     if (request.method() === "PUT") {
       expect(editable).toBe(true);
@@ -301,12 +300,21 @@ async function fixture(page: Page, fileText?: string, editable = false) {
   };
 }
 
+/** A new chat in front, with nothing sent: the right sidebar's Files tab holds the code folder
+ * for the chat in front, which the window never has before one is started or opened. The chat's
+ * Git chip reads the folder's changes once, which this waits for and leaves out of `calls`. */
+async function startChat(page: Page, wire: { calls: string[] }) {
+  await newSidebarSession(page);
+  await expect.poll(() => wire.calls.includes(`${ACTIVE}/changes/`)).toBe(true);
+  wire.calls.length = 0;
+}
+
 async function explorer(page: Page) {
   const toggle = page.getByRole("button", { name: "VIKI panel", exact: true });
   if ((await toggle.isVisible()) && (await toggle.getAttribute("aria-expanded")) !== "true")
     await toggle.click();
   const tabs = page.getByRole("tablist", { name: "Right sidebar", exact: true });
-  await tabs.getByRole("tab", { name: "Work", exact: true }).click();
+  await tabs.getByRole("tab", { name: "Files", exact: true }).click();
   const sidebar = page.getByRole("region", { name: "Code sidebar", exact: true });
   await sidebar.waitFor();
   return sidebar;
@@ -315,6 +323,7 @@ async function explorer(page: Page) {
 async function noPrimaryCode(page: Page) {
   const navigation = await sidebarNavigation(page);
   expect(await navigation.getByRole("button", { name: "Code", exact: true }).count()).toBe(0);
+  expect(await navigation.getByRole("button", { name: "Projects", exact: true }).count()).toBe(1);
   const drawer = page.getByRole("dialog", { name: "Sessions and agents", exact: true });
   if (await drawer.isVisible())
     await drawer.getByRole("button", { name: "Close", exact: true }).click();
@@ -335,6 +344,7 @@ async function walk(width: number) {
   try {
     const wire = await fixture(page);
     await page.goto(appUrl());
+    await startChat(page, wire);
     const conversation = await page.locator('[data-region="conversation"]').elementHandle();
     const composer = page.locator('textarea[aria-label="Message"]');
     const editor = await composer.elementHandle();
@@ -414,20 +424,14 @@ async function walk(width: number) {
     expect(await composer.inputValue()).toBe(expectedDraft);
 
     sidebar = await explorer(page);
-    await sidebar.getByRole("combobox").selectOption(OTHER);
     await sidebar.getByRole("tab", { name: "Files", exact: true }).click();
     await sidebar.getByRole("button", { name: "src", exact: true }).click();
     await sidebar.getByRole("button", { name: "a b.ts", exact: true }).click();
     await content.getByRole("listbox", { name: REF, exact: true }).waitFor();
-    expect(
-      await content
-        .getByRole("button", { name: "Quote in chat", exact: true })
-        .getAttribute("aria-disabled"),
-    ).toBe("true");
     expect(await composer.inputValue()).toBe(expectedDraft);
     const preview = await content.elementHandle();
     sidebar = await explorer(page);
-    expect(await sidebar.getByRole("combobox").inputValue()).toBe(OTHER);
+    expect(await sidebar.getByRole("combobox").inputValue()).toBe(ACTIVE);
     if (width < 1280) await sidebar.getByRole("button", { name: "src", exact: true }).click();
     expect(
       await sidebar
@@ -443,7 +447,7 @@ async function walk(width: number) {
         .getByRole("button", { name: "Close", exact: true })
         .click();
       const remountedTree = page.waitForResponse(
-        (response) => new URL(response.url()).pathname === `/api/v2/code/${OTHER}/tree`,
+        (response) => new URL(response.url()).pathname === `/api/v2/code/${ACTIVE}/tree`,
       );
       await page.setViewportSize({ width: 1440, height: 900 });
       await tabs.waitFor();
@@ -459,6 +463,7 @@ async function walk(width: number) {
         (node) => node.isConnected && !node.hasAttribute("hidden") && !node.hasAttribute("inert"),
       ),
     ).toBe(true);
+    // Closing the preview returns the focus to the rail's first tab when the opener is gone.
     expect(
       await tabs
         .getByRole("tab", { name: "Work", exact: true })
@@ -475,10 +480,9 @@ async function walk(width: number) {
       `${ACTIVE}/file/${REF}`,
       `${ACTIVE}/diff/${REF}`,
       ...(width < 1280 ? [`${ACTIVE}/tree/`] : []),
-      `${OTHER}/tree/`,
-      `${OTHER}/tree/src`,
-      `${OTHER}/file/${REF}`,
-      ...(width < 1280 ? [`${OTHER}/tree/`, `${OTHER}/tree/src`, `${OTHER}/tree/`] : []),
+      `${ACTIVE}/tree/src`,
+      `${ACTIVE}/file/${REF}`,
+      ...(width < 1280 ? [`${ACTIVE}/tree/`, `${ACTIVE}/tree/src`, `${ACTIVE}/tree/`] : []),
     ]);
     expect(wire.sends).toEqual([]);
     expect(wire.opens).toEqual(initialOpens);
@@ -493,7 +497,7 @@ test("the desktop explorer falls back to the center when pane space is below its
   await walk(1200);
 });
 
-test("the narrow explorer closes for the center, retains the other folder on reopen and returns docked", async () => {
+test("the narrow explorer closes for the center, keeps its folder on reopen and returns docked", async () => {
   await walk(700);
 });
 
@@ -503,6 +507,7 @@ test("the wide explorer keeps a file pane beside chat with exact tabs and an edi
   try {
     const wire = await fixture(page, undefined, true);
     await page.goto(appUrl());
+    await startChat(page, wire);
     const composer = page.locator('textarea[aria-label="Message"]');
     await composer.fill(DRAFT);
     const initialOpens = [...wire.opens];
@@ -585,6 +590,7 @@ test.each([1200, 700])(
     try {
       const wire = await fixture(page);
       await page.goto(appUrl());
+      await startChat(page, wire);
       const composer = page.locator('textarea[aria-label="Message"]');
       const chat = await page.locator('[data-region="conversation"]').elementHandle();
       const editor = await composer.elementHandle();
@@ -674,6 +680,7 @@ test("the center shows exact TypeScript with distinct syntax colors and readable
   try {
     const wire = await fixture(page, COLOR_SOURCE);
     await page.goto(appUrl());
+    await startChat(page, wire);
     const composer = page.locator('textarea[aria-label="Message"]');
     const chat = await page.locator('[data-region="conversation"]').elementHandle();
     const editor = await composer.elementHandle();
@@ -784,6 +791,7 @@ test.each([1200, 700])(
     try {
       const wire = await fixture(page, COLOR_SOURCE, true);
       await page.goto(appUrl());
+      await startChat(page, wire);
       const composer = page.locator('textarea[aria-label="Message"]');
       const chat = await page.locator('[data-region="conversation"]').elementHandle();
       const draft = await composer.elementHandle();

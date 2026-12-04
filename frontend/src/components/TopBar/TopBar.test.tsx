@@ -188,15 +188,15 @@ test("renders the Code tab", () => {
   const { rerender } = render(<TopBar onNewSession={vi.fn()} />);
   expect(screen.getByRole("tab", { name: "Code" }).getAttribute("aria-disabled")).toBe("true");
 
-  rerender(<TopBar view="code" onNewSession={vi.fn()} onChat={onChat} onCode={onCode} />);
+  rerender(<TopBar view="projects" onNewSession={vi.fn()} onChat={onChat} onCode={onCode} />);
   const tab = screen.getByRole("tab", { name: "Code" });
   expect(tab.getAttribute("aria-selected")).toBe("true");
   fireEvent.click(tab);
   expect(onCode).toHaveBeenCalledOnce();
   const select = screen.getByRole("combobox", { name: "Primary view" }) as HTMLSelectElement;
-  expect(select.value).toBe("code");
+  expect(select.value).toBe("projects");
   fireEvent.change(select, { target: { value: "chat" } });
-  fireEvent.change(select, { target: { value: "code" } });
+  fireEvent.change(select, { target: { value: "projects" } });
   expect(onCode).toHaveBeenCalledTimes(2);
 });
 
@@ -470,9 +470,9 @@ test("tab stops follow changed view and capabilities while spans remain inert", 
   expect(chat.getAttribute("aria-disabled")).toBe("true");
   expect(chat.tabIndex).toBe(-1);
   expect(stops()).toEqual(["Vault"]);
-  rerender(<TopBar view="code" onNewSession={vi.fn()} onVault={onVault} onCode={onCode} />);
+  rerender(<TopBar view="projects" onNewSession={vi.fn()} onVault={onVault} onCode={onCode} />);
   expect(stops()).toEqual(["Code"]);
-  rerender(<TopBar view="code" onNewSession={vi.fn()} onVault={onVault} />);
+  rerender(<TopBar view="projects" onNewSession={vi.fn()} onVault={onVault} />);
   expect(stops()).toEqual(["Vault"]);
   rerender(<TopBar onNewSession={vi.fn()} />);
   expect(stops()).toEqual([]);
@@ -521,7 +521,7 @@ test.each([
   ["agents", "Agents"],
   ["routines", "Routines"],
   ["vault", "Vault"],
-  ["code", "Code"],
+  ["projects", "Projects"],
 ] as const)("compact %s shows its current page without making empty navigate", (view, label) => {
   const onChat = vi.fn(),
     onVault = vi.fn(),
@@ -532,7 +532,7 @@ test.each([
       onNewSession={vi.fn()}
       onChat={onChat}
       {...(view === "vault" ? {} : { onVault })}
-      {...(view === "code" ? {} : { onCode })}
+      {...(view === "projects" ? {} : { onCode })}
     />,
   );
   const select = screen.getByRole("combobox", { name: "Primary view" }) as HTMLSelectElement;
@@ -565,7 +565,7 @@ test("compact primary options keep their order and existing actions", () => {
     "Vault",
     "Code",
   ]);
-  for (const value of ["chat", "agents", "routines", "vault", "code"]) {
+  for (const value of ["chat", "agents", "routines", "vault", "projects"]) {
     fireEvent.change(screen.getByRole("combobox", { name: "Primary view" }), { target: { value } });
   }
   for (const callback of callbacks) expect(callback).toHaveBeenCalledOnce();

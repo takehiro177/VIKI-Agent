@@ -1,6 +1,6 @@
 /**
- * The Code workbench's Issues tab (`Workbench/Issues.tsx`): its controls, each refusal of the
- * issues route (`issues_api.py`) in words, and the text Open a chat puts in the new chat's
+ * A project's Issues tab (`Workbench/Issues.tsx`): its controls, each refusal of the issues route
+ * (`issues_api.py`) in words, and the text New worktree from issue puts in the new chat's
  * message box. A code the tab has no row for is worded by `reviewRefusal`.
  */
 
@@ -22,8 +22,8 @@ export const catalog = defineCatalog({
     "issues.labels": "Labels",
     "issues.by": "by {author}",
     "issues.updated": "updated {date}",
-    "issues.open_chat": "Open a chat",
-    "issues.open_chat_on": "Open a chat on issue #{number}",
+    "issues.new_worktree": "New worktree from issue",
+    "issues.new_worktree_on": "New worktree from issue #{number}",
     "issues.opening": "Opening…",
     "issues.too_long": "This issue's text is too long for the message box.",
     "issues.install": "Get the GitHub CLI",
