@@ -53,7 +53,7 @@ describe("ChatOnlyBanner", () => {
     expect(onCommand).toHaveBeenCalledWith("workspace.create");
     fireEvent.click(screen.getByText("Open a folder"));
     expect(onCommand).toHaveBeenCalledWith("workspace.open");
-    expect(screen.queryByText("Switch workspace")).toBeNull();
+    expect(screen.queryByText("Switch vault")).toBeNull();
   });
 
   it("registered variant: one button, workspace.select, when nothing is selected", () => {
@@ -70,7 +70,7 @@ describe("ChatOnlyBanner", () => {
     ); // throws if absent
     expect(screen.queryByText("Create a vault")).toBeNull();
     expect(screen.queryByText("Open a folder")).toBeNull();
-    fireEvent.click(screen.getByText("Switch workspace"));
+    fireEvent.click(screen.getByText("Switch vault"));
     expect(onCommand).toHaveBeenCalledWith("workspace.select");
   });
 
@@ -98,7 +98,7 @@ describe("ChatOnlyBanner", () => {
     expect(onCommand).toHaveBeenCalledWith("workspace.create");
     fireEvent.click(screen.getByText("Open a folder"));
     expect(onCommand).toHaveBeenCalledWith("workspace.open");
-    fireEvent.click(screen.getByText("Switch workspace"));
+    fireEvent.click(screen.getByText("Switch vault"));
     expect(onCommand).toHaveBeenCalledWith("workspace.select");
   });
 
@@ -121,31 +121,20 @@ describe("ChatOnlyBanner", () => {
     ); // throws if absent
   });
 
-  it("an untrusted selected code folder is never activated: names the trust and restores actions", () => {
+  it("a stored project selection: chat only, pick a vault, with the switch action", () => {
     const snapshot = snapshotWith(
       { workspace: { chat_only: true, restart_required: true, selected_id: FAKE_WORKSPACE_ID } },
       listingFixture([
-        workspaceFixture({ kind: "code", policy: "existing_readonly", bootstrap: "none" }),
+        workspaceFixture({ workspace_id: FAKE_WORKSPACE_ID, kind: "code", policy: "ordinary" }),
+        workspaceFixture({ workspace_id: "other-vault", kind: "vault" }),
       ]),
     );
-    render(<ChatOnlyBanner snapshot={snapshot} onCommand={vi.fn()} />);
-    screen.getByText("Trust this folder first."); // throws if absent
-    screen.getByText("Create a vault");
-    screen.getByText("Open a folder");
-    screen.getByText("Switch workspace");
-    expect(screen.queryByText(/is registered and becomes active/)).toBeNull();
-  });
-
-  it("a trusted selected code folder gets the code sentence, not the vault one", () => {
-    const snapshot = snapshotWith(
-      { workspace: { chat_only: true, restart_required: true, selected_id: FAKE_WORKSPACE_ID } },
-      listingFixture([workspaceFixture({ kind: "code", policy: "ordinary", bootstrap: "none" })]),
-    );
-    render(<ChatOnlyBanner snapshot={snapshot} onCommand={vi.fn()} />);
-    screen.getByText(
-      "A code folder is selected and becomes active on the next launch. This conversation continues in the shared temporary folder.",
-    ); // throws if absent
-    expect(screen.queryByText(/A vault is registered/)).toBeNull();
+    const onCommand = vi.fn();
+    render(<ChatOnlyBanner snapshot={snapshot} onCommand={onCommand} />);
+    screen.getByText("The selected folder is a project. Pick a vault to launch in.");
+    expect(screen.queryByText(/becomes active on the next launch/)).toBeNull();
+    fireEvent.click(screen.getByText("Switch vault"));
+    expect(onCommand).toHaveBeenCalledWith("workspace.select");
   });
 
   it("a disabled action is focusable, aria-disabled, and its click is a no-op", () => {

@@ -18,6 +18,7 @@ import pytest
 from starlette.testclient import WebSocketTestSession
 
 from tests.test_server import authed, recv
+from tests.workspace_code.terminal_fixtures import _code, _untrusted
 from tests.workspace_code.test_roots_server import (
     JSON_HEADERS,
     _build,
@@ -27,7 +28,6 @@ from tests.workspace_code.test_roots_server import (
     needs_git,
     running,
 )
-from tests.workspace_code.test_terminal_launch import _code, _untrusted
 from viki_agent import winproc
 from viki_agent.code.terminal_socket import TerminalSocket
 

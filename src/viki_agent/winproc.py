@@ -11,9 +11,9 @@ launched pid exits at once). `run()` and `git()` run short commands the same way
 UTF-8 output, and `untrusted_git()` makes `git()` read a folder nobody has trusted;
 `open_external()` hands a URL to the default handler.
 `start_shell()` runs a check's command through cmd.exe on Windows or /bin/sh on POSIX, inside a
-Job. `powershell_argv()` names Windows PowerShell under `system_dir()`. `open_terminal()`
-opens the OS terminal in a folder, outside any Job. `open_console()` runs one command
-in a terminal window of its own, outside any Job, and keeps it open: on Windows such a console,
+Job. `powershell_argv()` names Windows PowerShell under `system_dir()`.
+`open_console()` runs one command in a terminal window of its own, outside any Job, and keeps
+it open: on Windows such a console,
 each argument a PowerShell literal; on macOS Terminal, through a self-removing `.command` file,
 so Terminal's own environment applies; on Linux the first of `xdg-terminal-exec` and
 `x-terminal-emulator` on the given PATH. `terminal_argv()` is the argv of an in-app terminal:
@@ -2022,28 +2022,6 @@ def _detached(
         start_new_session=sys.platform != "win32",
     )
     threading.Thread(target=process.wait, name="viki-terminal", daemon=True).start()
-
-
-def open_terminal(cwd: str | os.PathLike[str], env: Mapping[str, str]) -> None:
-    """Open the OS terminal in `cwd`, outside any Job so the user's window outlives VIKI."""
-    if sys.platform == "win32":
-        _detached(powershell_argv(), cwd=cwd, env=dict(env), creationflags=CREATE_NEW_CONSOLE)
-    elif sys.platform == "darwin":
-        _mac_terminal((), cwd=cwd, env=env)
-    else:
-        _detached(
-            [
-                *_linux_terminal(env),
-                "/bin/sh",
-                "-c",
-                'cd -- "$1" || exit; exec "${SHELL:-/bin/sh}"',
-                "viki-terminal",
-                os.fspath(cwd),
-            ],
-            cwd=cwd,
-            env=dict(env),
-            creationflags=0,
-        )
 
 
 # PowerShell reads each quote here as a single quote, which ends a '...' literal; `[ ] * ?` are

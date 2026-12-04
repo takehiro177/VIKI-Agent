@@ -13,7 +13,7 @@ const ORDER = [
   "Appearance and Accessibility",
   "Chat",
   "Providers",
-  "Workspaces and Vault",
+  "Vault",
   "Instructions and Persona",
   "Privacy and Storage",
   "Diagnostics and About",

@@ -1,7 +1,8 @@
-/** A project's page: its header (name, trust, folder, main checkout), then four tabs: Worktrees
- * (the table), Files (the folder's tree and quick open), Issues (each one starts a New worktree)
- * and Settings (trust). The app owns every action; this page only asks. */
-import { type ReactElement, useId, useState } from "react";
+/** A project's page: its header (name, trust, whether vault chats share it, folder, main
+ * checkout), then four tabs: Worktrees (the table), Files (the folder's tree and quick open),
+ * Issues (each one starts a New worktree) and Settings (the `settings` section the app passes).
+ * The app owns every action; this page only asks. */
+import { type ReactElement, type ReactNode, useId, useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { CodeApi } from "../../clients/code/codeApi";
 import type { IssuesApi } from "../../clients/code/issuesApi";
@@ -16,8 +17,8 @@ import type { ProjectsPageTools } from "./ProjectsView";
 import { WorktreeTable } from "./WorktreeTable";
 import "./WorktreePage.css";
 
-type TabId = "worktrees" | "files" | "issues" | "settings";
-const TABS: readonly { id: TabId; word: string }[] = [
+export type ProjectTabId = "worktrees" | "files" | "issues" | "settings";
+const TABS: readonly { id: ProjectTabId; word: string }[] = [
   { id: "worktrees", word: t("projects.page.worktrees") },
   { id: "files", word: t("projects.page.files") },
   { id: "issues", word: t("projects.page.issues") },
@@ -48,8 +49,15 @@ export interface ProjectPageProps {
     worktree_id: string | null;
   }): Promise<string | null>;
   onOpenChat(row: ProjectRow): void;
-  /** Opens Settings › Workspaces at this folder (Trust this project). */
+  /** The Trust button of the worktree table. */
   onOpenTrust(workspaceId: string): void;
+  /** The Settings tab's content (a `ProjectSettings`). */
+  settings: ReactNode;
+  /** Vault chats also work in this project (Share with vault chats is on): a header chip says so. */
+  shared?: boolean;
+  /** The tab the page opens on; the page keeps its own choice afterwards, so remount it (a `key`)
+   * to land on a tab again. Worktrees when absent or when the page does not offer it. */
+  initialTab?: ProjectTabId;
   onRetry(pendingId: string): void;
   onDismiss(pendingId: string): void;
   onRaiseLimit?: () => void;
@@ -70,15 +78,20 @@ export function ProjectPage({
   onStartSession,
   onOpenChat,
   onOpenTrust,
+  settings,
+  shared = false,
+  initialTab,
   onRetry,
   onDismiss,
   onRaiseLimit,
 }: ProjectPageProps): ReactElement {
   const ids = useId();
-  const [tab, setTab] = useState<TabId>("worktrees");
   const workspaceId = folder.workspace_id;
   const trusted = folder.policy === "ordinary";
   const tabs = issuesApi ? TABS : TABS.filter((entry) => entry.id !== "issues");
+  const [tab, setTab] = useState<ProjectTabId>(
+    tabs.some((entry) => entry.id === initialTab) ? (initialTab ?? "worktrees") : "worktrees",
+  );
 
   /** An issue's start: New worktree named for it, with its text as the unsent first message. */
   async function startFromIssue(
@@ -90,8 +103,8 @@ export function ProjectPage({
     return null;
   }
 
-  const panel = (id: TabId) => `${ids}-panel-${id}`;
-  const button = (id: TabId) => `${ids}-tab-${id}`;
+  const panel = (id: ProjectTabId) => `${ids}-panel-${id}`;
+  const button = (id: ProjectTabId) => `${ids}-tab-${id}`;
 
   return (
     <section className="worktree-page" aria-label={folder.name}>
@@ -103,6 +116,7 @@ export function ProjectPage({
         <span className="chip">
           {trusted ? t("projects.page.trusted") : t("projects.not_trusted")}
         </span>
+        {shared ? <span className="chip">{t("projects.page.shared")}</span> : null}
         <button
           type="button"
           className="btn go sm"
@@ -185,18 +199,7 @@ export function ProjectPage({
             onStartSession={startFromIssue}
           />
         )}
-        {tab === "settings" && (
-          <div className="worktree-why">
-            <p>{t(trusted ? "projects.page.trusted_line" : "projects.why.untrusted")}</p>
-            <button
-              type="button"
-              className={trusted ? "btn alt sm" : "btn go sm"}
-              onClick={() => onOpenTrust(workspaceId)}
-            >
-              {t(trusted ? "projects.page.manage_trust" : "projects.action.trust")}
-            </button>
-          </div>
-        )}
+        {tab === "settings" && settings}
       </div>
     </section>
   );

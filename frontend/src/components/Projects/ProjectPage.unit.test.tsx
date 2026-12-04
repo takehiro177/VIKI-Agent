@@ -91,6 +91,7 @@ function props(over: Partial<ProjectPageProps> = {}): ProjectPageProps {
     onOpenTrust: vi.fn(),
     onRetry: vi.fn(),
     onDismiss: vi.fn(),
+    settings: <p>settings-inner</p>,
     ...over,
   };
 }
@@ -240,21 +241,48 @@ describe("ProjectPage issues", () => {
   });
 });
 
-describe("ProjectPage settings", () => {
-  test("Trust opens Settings at this folder", () => {
-    const p = props({ folder: folder({ policy: "protected" }) });
-    render(<ProjectPage {...p} />);
-    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
-    fireEvent.click(screen.getByRole("button", { name: "Trust this project" }));
-    expect(p.onOpenTrust).toHaveBeenCalledWith(W);
+describe("ProjectPage shared chip", () => {
+  test("a project vault chats share says so in its header", () => {
+    render(<ProjectPage {...props({ shared: true })} />);
+    expect(screen.getByText("Shared with vault chats")).toBeTruthy();
   });
 
-  test("a trusted project says so and offers Manage trust", () => {
-    const p = props();
-    render(<ProjectPage {...p} />);
+  test("an unshared project has no such chip", () => {
+    render(<ProjectPage {...props()} />);
+    expect(screen.queryByText("Shared with vault chats")).toBeNull();
+  });
+});
+
+describe("ProjectPage given a settings section", () => {
+  test("the Settings tab shows it, and nothing else", () => {
+    render(<ProjectPage {...props({ folder: folder({ policy: "protected" }) })} />);
+    expect(screen.queryByText("settings-inner")).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(screen.getByText("settings-inner")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Manage trust" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Trust this project" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Manage trust" }));
-    expect(p.onOpenTrust).toHaveBeenCalledWith(W);
+  });
+
+  test("initialTab opens that tab", () => {
+    render(<ProjectPage {...props({ initialTab: "settings" })} />);
+    expect(screen.getByRole("tab", { name: "Settings" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    expect(screen.getByText("settings-inner")).toBeTruthy();
+    expect(screen.queryByText("table-inner")).toBeNull();
+  });
+
+  test("initialTab Files opens the files", () => {
+    render(<ProjectPage {...props({ initialTab: "files" })} />);
+    expect(screen.getByText("sidebar-inner")).toBeTruthy();
+  });
+
+  test("an initialTab the page does not offer falls back to Worktrees", () => {
+    const { issuesApi: _issues, ...rest } = props();
+    render(<ProjectPage {...rest} initialTab="issues" />);
+    expect(screen.getByRole("tab", { name: "Worktrees" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    expect(screen.getByText("table-inner")).toBeTruthy();
   });
 });

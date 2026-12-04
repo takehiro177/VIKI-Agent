@@ -28,11 +28,9 @@ from tests.workspace_code.test_session_roots import bot_copy
 from tests.workspace_code.test_worktree_sweep import PAST, _age, _archive, _verdicts, baseline
 from tests.workspace_code.test_worktree_sweep import Rig as SweepRig
 from tests.workspace_code.test_worktree_sweep import _rig as _sweep_rig
-from viki_agent import rails
 from viki_agent.code import worktree_probe
 from viki_agent.code.code_files import CodeError, CodeFiles
 from viki_agent.code.code_git import (
-    HARDENING,
     MAX_BOT_COPY_SETTINGS,
     CodeGit,
     _asked,
@@ -277,25 +275,6 @@ async def test_restoring_an_archive_runs_no_filter_program_of_a_bot_copy(
 
     assert restored.state == "ready"
     assert (tree / "zz.txt").read_text(encoding="utf-8") == "under the driver\n"
-    assert marker.exists() is not bot
-
-
-@pytest.mark.parametrize("bot", [True, False])
-def test_the_status_bars_git_chip_runs_no_filter_program_of_a_bot_copy(
-    tmp_path: Path, bot: bool
-) -> None:
-    """The server reads a code folder's chip with `HARDENING` and `CodeGit.operation`, and a copy
-    can be registered as a code folder of its own."""
-    rig = _folder(tmp_path, _tidy())
-    tree = _tree(rig, bot=bot)
-    marker = rig.short / "ran"
-    _program(tree / "tools" / "tidy.sh", marker, "cat")
-    (tree / "a.txt").write_text("edited in the tree\n", encoding="utf-8")
-    _touch(tree / "dir" / "b.txt")
-
-    chip = rails.git_chip(tree, hardening=HARDENING, operation=rig.git.operation)
-
-    assert (chip.state, chip.dirty) == ("known", 2)
     assert marker.exists() is not bot
 
 

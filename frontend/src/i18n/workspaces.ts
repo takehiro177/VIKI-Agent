@@ -39,8 +39,6 @@ export const catalog = defineCatalog({
     "workspaces.code.trust_sandbox":
       "Trust is not a sandbox: Claude Code's permissions decide what a chat reads, edits or runs.",
 
-    "workspaces.lead":
-      "Your vault holds notes and is where chats start. Code folders below are additional places for chats to work.",
     "workspaces.vault.heading": "Your vault · chats start here",
     "workspaces.vault.change": "Change vault…",
     "workspaces.vault.new": "New vault…",
@@ -54,8 +52,6 @@ export const catalog = defineCatalog({
     "workspaces.other.no_folder": "(no folder)",
     "workspaces.other.use": "Use this vault",
     "workspaces.other.restart_note": "· Switching vaults applies after a restart.",
-    "workspaces.list.heading": "Code folders · extra folders for new chats",
-    "workspaces.list.empty": "No workspaces yet. Add folders to let chats work in them.",
     "workspaces.add.button": "Add folders…",
     "workspaces.add.pick_title": "Add folders to VIKI Agent",
     "workspaces.add.submit": "Add",
@@ -65,23 +61,6 @@ export const catalog = defineCatalog({
     "workspaces.add.already": "Already in your workspaces",
     "workspaces.add.refused": "Not added: {reason}",
     "workspaces.add.done": "Done",
-    "workspaces.row.more": "More actions for {name}",
-    "workspaces.row.details": "Details and trust",
-    "workspaces.row.open_code": "Open in Code",
-    "workspaces.row.remove_menu": "Remove from list…",
-    "workspaces.row.remove": "Remove",
-    "workspaces.row.remove_label": "Remove {name}",
-    "workspaces.row.remove_confirm":
-      "Remove {name} from VIKI Agent? Nothing on disk changes, and you can add the folder again later.",
-    "workspaces.row.hint_untrusted": "Trust this folder to let chats work in it.",
-    "workspaces.row.hint_missing":
-      "This folder is gone from disk. Remove it, or put the folder back.",
-    "workspaces.row.tick_cap": "Up to 3 folders. Untick one first.",
-    "workspaces.summary.prefix": "New chats:",
-    "workspaces.summary.one": "{vault} + 1 workspace",
-    "workspaces.summary.many": "{vault} + {n} workspaces",
-    "workspaces.summary.rule":
-      "· up to 3 ticked code folders · applies to chats you start from now on; open chats keep their folders.",
 
     "workspaces.identity.established": "Git identity",
     "workspaces.identity.git_root_oids": "Git root commits found",

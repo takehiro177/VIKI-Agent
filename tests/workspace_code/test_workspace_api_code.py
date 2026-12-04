@@ -163,18 +163,22 @@ def test_a_vault_and_a_code_folder_never_relabel_each_other(tmp_path: Path) -> N
             assert through.json()["error"]["code"] == "kind_mismatch", label
 
 
-def test_an_untrusted_code_folder_cannot_be_selected_and_a_trusted_one_can(
-    tmp_path: Path,
-) -> None:
+def test_a_code_folder_cannot_be_selected_trusted_or_not(tmp_path: Path) -> None:
     app, service = app_at(tmp_path)
     client = TestClient(app, base_url=BASE)
     workspace = open_code(client, folder(tmp_path, "repo")).json()["workspace"]
     select = {"command_id": COMMAND, "workspace_id": workspace["workspace_id"]}
 
-    refused = client.post("/api/v2/workspaces/select", headers=MUTATION, json=select)
-    assert refused.status_code == 409 and refused.json()["error"]["code"] == "trust_required"
-    assert service.selected_id() is None
+    def refused() -> None:
+        answer = client.post("/api/v2/workspaces/select", headers=MUTATION, json=select)
+        assert answer.status_code == 409, answer.text
+        assert answer.json()["error"] == {
+            "code": "vault_required",
+            "message": "Only a vault can be the launch folder.",
+        }
+        assert service.selected_id() is None
 
+    refused()
     trusted = client.patch(
         f"/api/v2/vaults/{workspace['workspace_id']}/policy",
         headers=MUTATION,
@@ -186,12 +190,12 @@ def test_an_untrusted_code_folder_cannot_be_selected_and_a_trusted_one_can(
         },
     )
     assert trusted.status_code == 200, trusted.text
-    chosen = client.post("/api/v2/workspaces/select", headers=MUTATION, json=select)
-    assert chosen.status_code == 200
-    assert chosen.json()["selected_id"] == workspace["workspace_id"]
+    refused()
 
 
-def test_the_active_code_folder_cannot_be_untrusted(tmp_path: Path) -> None:
+def test_a_stored_code_selection_lists_chat_only_and_its_trust_can_change(
+    tmp_path: Path,
+) -> None:
     store = store_at(tmp_path)
     app, _ = app_at(tmp_path, service_at(tmp_path, store))
     client = TestClient(app, base_url=BASE)
@@ -205,22 +209,22 @@ def test_the_active_code_folder_cannot_be_untrusted(tmp_path: Path) -> None:
     }
     url = f"/api/v2/vaults/{workspace_id}/policy"
     revision = client.patch(url, headers=MUTATION, json=patch).json()["policy_revision"]
-    client.post(
-        "/api/v2/workspaces/select",
-        headers=MUTATION,
-        json={"command_id": COMMAND, "workspace_id": workspace_id},
-    )
-    # The next launch runs in it; this launch resolves it once and then keeps it.
-    fresh = service_at(tmp_path, store)
-    assert fresh.resolve_active().workspace.workspace_id == workspace_id
-    app_fresh, _ = app_at(tmp_path, fresh)
+    # A selection an earlier version stored; the window can no longer make one.
+    store.select_workspace(workspace_id)
+
+    app_fresh, _ = app_at(tmp_path, service_at(tmp_path, store))
     client = TestClient(app_fresh, base_url=BASE)
+    listing = client.get("/api/v2/workspaces", headers=AUTH).json()
+    assert listing["selected_id"] == workspace_id
+    assert listing["active_id"] == listing["scratch"]["workspace_id"]
+    assert (listing["selected_by"], listing["chat_only"]) == ("builtin", True)
     revoke = client.patch(
         url,
         headers=MUTATION,
         json={**patch, "expected_policy_revision": revision, "policy": "existing_readonly"},
     )
-    assert revoke.status_code == 409 and revoke.json()["error"]["code"] == "workspace_active"
+    assert revoke.status_code == 200, revoke.text
+    assert revoke.json()["policy"] == "existing_readonly"
 
 
 def test_the_code_route_needs_the_token_and_the_origin(tmp_path: Path) -> None:

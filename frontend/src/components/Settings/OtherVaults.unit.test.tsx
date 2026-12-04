@@ -228,10 +228,33 @@ test("a failed select shows the refusal instead of failing silently", async () =
 });
 
 test("the Chat only row's Use this vault posts a null workspace id", async () => {
-  // A code-kind registration only, so `workspace.select` is enabled (it gates on any
-  // registration existing) while `otherVaults` itself stays empty — isolating the Chat only row.
-  const listing = listingFixture([workspaceFixture({ kind: "code", name: "Project" })]);
-  const capabilities = capabilitiesFixture({ workspace: { active: null, chat_only: false } });
+  // `workspace.select` is enabled only while a vault row exists, so the listing holds one: the
+  // active vault, which `otherVaults` leaves out, isolating the Chat only row. A project row
+  // beside it must not show up as a vault.
+  const VAULT = "11111111-1111-4111-8111-111111111111";
+  const listing = listingFixture([
+    workspaceFixture({ workspace_id: VAULT, name: "Active vault" }),
+    workspaceFixture({
+      workspace_id: "44444444-4444-4444-8444-444444444444",
+      kind: "code",
+      name: "Project",
+    }),
+  ]);
+  const capabilities = capabilitiesFixture({
+    workspace: {
+      chat_only: false,
+      active: {
+        id: VAULT,
+        kind: "vault",
+        name: "Active vault",
+        policy: "ordinary",
+        layout: "unknown",
+        source: "created",
+        aliased: false,
+        root_available: true,
+      },
+    },
+  });
   const api = fakeShellApi({ workspaces: listing });
   render(
     <OtherVaults api={api} store={fakeStore()} snapshot={snapshotFixture(capabilities, listing)} />,

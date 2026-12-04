@@ -8,6 +8,8 @@ export const catalog = defineCatalog({
   en: {
     "projects.title": "Projects",
     "projects.add": "Add project…",
+    "projects.add.heading": "Repository",
+    "projects.add.close": "Close",
     "projects.new_worktree": "New worktree",
     "projects.refresh": "Refresh",
     "projects.dismiss": "Dismiss",
@@ -78,13 +80,35 @@ export const catalog = defineCatalog({
 
     // A project's page: its header, its tabs and its Settings tab.
     "projects.page.trusted": "Trusted",
+    "projects.page.shared": "Shared with vault chats",
     "projects.page.main_checkout_on": "main checkout on {branch}",
     "projects.page.worktrees": "Worktrees",
     "projects.page.files": "Files",
     "projects.page.issues": "Issues",
     "projects.page.settings": "Settings",
-    "projects.page.manage_trust": "Manage trust",
     "projects.page.trusted_line": "This project is trusted: chats can work in it.",
+
+    // A project's Settings tab: Trust, Share with vault chats, Claude account, Remove from list.
+    "projects.settings.trust": "Trust",
+    "projects.settings.share": "Share with vault chats",
+    "projects.settings.share_desc":
+      "Chats that start in your vault can also work in this project and its worktrees.",
+    "projects.settings.share_cap":
+      "Up to 3 projects. Turn another one off first. A shared project whose folder is missing keeps its place.",
+    "projects.settings.share_count":
+      "Shared with vault chats: {n} of {max}. Applies to chats you start from now on; open chats keep theirs.",
+    "projects.settings.account": "Claude account",
+    "projects.settings.account_hint":
+      "New chats in this project run on the account chosen here, unless the chat or its Bot chooses another.",
+    "projects.settings.remove_label": "Remove {name}",
+    "projects.settings.remove_confirm":
+      "Remove {name} from VIKI Agent? Nothing on disk changes, and you can add the project again later.",
+
+    // New worktree › Also in: the same branch in other trusted projects.
+    "projects.also_in": "Also in",
+    "projects.also_in.branch": "One branch: {branch}",
+    "projects.also_in.none": "No other trusted projects.",
+    "projects.also_in.cap": "Up to 8 projects at once.",
 
     // The worktree page's tabs and its ⋯ More menu.
     "projects.tab.changes": "Changes",

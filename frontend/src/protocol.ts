@@ -597,7 +597,7 @@ export type ClientMessage =
     }
   | { type: "open.url"; url: string }
   | { type: "open.vault"; path: string }
-  | { type: "open.code"; workspace_id: string; path: string; line?: number }
+  | { type: "open.code"; workspace_id: string; path: string; line?: number; worktree_id?: string }
   | { type: "open.bot_memory"; workspace_id: string; path: string }
   | { type: "open.transcript"; session_id: string }
   | { type: "updates.check"; ui: string }

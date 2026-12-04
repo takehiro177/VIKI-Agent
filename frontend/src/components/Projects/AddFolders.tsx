@@ -17,7 +17,7 @@ import { pickerReasonText, useFolderPicker } from "../Onboarding/FolderPicker";
 import { PathForm } from "../Onboarding/PathForm";
 import { ambiguousFailure, fieldMessage } from "../Onboarding/useVaultAction";
 import "./AddFolders.css";
-import { describedBy, ReasonHint, reasonTitle } from "./ReasonHint";
+import { describedBy, ReasonHint, reasonTitle } from "../Settings/ReasonHint";
 
 export interface AddFoldersProps {
   heading: string;

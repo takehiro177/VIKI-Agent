@@ -273,12 +273,11 @@ async def test_scrubbed_bridge_configuration_reaches_no_process_sink(
     winproc.git(tmp_path, "--version")
     winproc.open_external("https://synthetic.invalid")
     if platform == "win32":
-        winproc.open_terminal(tmp_path, env)
         winproc.open_console(
             ["synthetic-cli", "auth", "login", "--claudeai"], cwd=tmp_path, env=env
         )
         winproc.start_shell("synthetic-check-or-preview", cwd=tmp_path, env=env).release()
-    assert len(seen) == (7 if platform == "win32" else 4)
+    assert len(seen) == (6 if platform == "win32" else 4)
     assert all(
         not any(name.upper().startswith("VIKI_MATTERMOST_") for name in child) for child in seen
     )

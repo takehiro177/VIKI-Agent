@@ -1,6 +1,6 @@
-/** The "Other vaults" line beneath the Workspaces page's own list: every registered
+/** The "Other vaults" line beneath the vault card on Settings › Vault: every registered
  * vault besides the one active now, plus a one-tap switch back to Chat only unless that is
- * already the active workspace. Renders nothing when neither applies. */
+ * already the active launch folder. Renders nothing when neither applies. */
 import { useState } from "react";
 import type { ShellApi, WorkspaceJson } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";

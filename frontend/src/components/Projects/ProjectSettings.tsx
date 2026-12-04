@@ -1,0 +1,306 @@
+/** A project's Settings tab: Trust (the policy panel), the Share with vault chats switch (writes
+ * `chat.workspace_ids`, at most `MAX_SHARED`), the Claude account pick, Open in VS Code and Remove
+ * from list. The app owns navigation: this section only reports a removal, a finished focus
+ * request and an Open in VS Code click. */
+import { type ReactElement, useId, useLayoutEffect, useRef, useState } from "react";
+import type { ShellApi, WorkspaceJson } from "../../clients/app/shellApi";
+import { ShellApiError } from "../../clients/app/shellApi";
+import type { CommandState } from "../../commands";
+import type { Key } from "../../i18n/index";
+import { errorText, t, tf } from "../../i18n/t";
+import { MAX_SHARED, pruned, shareable, sharedIds, withShare } from "../../state/sharedProjects";
+import type { ShellSnapshot, ShellStore } from "../../state/shell";
+import { ConfirmDialog } from "../Dialog/ConfirmDialog";
+import { ClaudeAccountPicks } from "../Settings/ClaudeAccountPicks";
+import { accountPicking } from "../Settings/claudeAccounts";
+import "../Settings/Pages.css";
+import { PolicyPanel } from "../Settings/PolicyPanel";
+import { describedBy, ReasonHint, reasonTitle } from "../Settings/ReasonHint";
+import "../Settings/Settings.css";
+
+const SHARE_KEY = "chat.workspace_ids";
+
+export interface ProjectSettingsProps {
+  /** The project's folder, as the listing holds it. */
+  folder: WorkspaceJson;
+  api: ShellApi | null;
+  store: ShellStore;
+  /** The shell snapshot: its settings hold the share list and account picks, its listing is what
+   * a share write and a removal prune against. */
+  snapshot: ShellSnapshot;
+  /** True while a "Trust this project" request waits: focus moves to the panel's trust button
+   * once, then `onFocusDone` is called. A trusted or missing project has no such button, so it
+   * reports done at once. Pass a stable `onFocusDone`. */
+  focusTrust?: boolean;
+  onFocusDone?: () => void;
+  /** Called after the project left the list (a 404 counts: it is already gone). */
+  onRemoved?: () => void;
+  /** Without it there is no Open in VS Code button. */
+  onOpenInVsCode?: (workspaceId: string) => void;
+}
+
+/** One state chip: protected first since it is never trust-gated, then whether the folder is
+ * there at all, then its trust. */
+function stateChip(folder: WorkspaceJson): string {
+  if (folder.policy === "protected") return t("workspaces.policy.protected");
+  if (!folder.root_available) return t("projects.folder_gone");
+  return t(folder.policy === "ordinary" ? "projects.page.trusted" : "projects.not_trusted");
+}
+
+/** The line under the chip: where this project stands, or none for a protected one. */
+function stateLine(folder: WorkspaceJson): string | null {
+  if (!folder.root_available) return t("projects.why.missing");
+  if (folder.policy === "ordinary") return t("projects.page.trusted_line");
+  if (folder.policy === "existing_readonly") return t("projects.why.untrusted");
+  return null;
+}
+
+/** Why the switch is off, most specific first: the project's own state, then a blocked settings
+ * document or a write in flight, then the cap (which only stops a new share: a shared project
+ * stays on so it can still be turned off). `null` means enabled. */
+function shareReason(
+  folder: WorkspaceJson,
+  checked: boolean,
+  atCap: boolean,
+  blocked: boolean,
+): Key | null {
+  if (!shareable(folder))
+    return folder.root_available ? "projects.why.untrusted" : "projects.why.missing";
+  if (blocked) return "error.read_only";
+  if (!checked && atCap) return "projects.settings.share_cap";
+  return null;
+}
+
+export function ProjectSettings({
+  folder,
+  api,
+  store,
+  snapshot,
+  focusTrust = false,
+  onFocusDone,
+  onRemoved,
+  onOpenInVsCode,
+}: ProjectSettingsProps): ReactElement {
+  const ids = useId();
+  const id = folder.workspace_id;
+  const trustRef = useRef<HTMLElement>(null);
+  const removeRef = useRef<HTMLButtonElement>(null);
+  const [writing, setWriting] = useState(false);
+  const [shareError, setShareError] = useState<ShellApiError | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+
+  const listed = snapshot.workspaces?.workspaces ?? [];
+  // This page's own row always counts, even before the listing carries it.
+  const rows = [folder, ...listed.filter((row) => row.workspace_id !== id)];
+  const stored = sharedIds(snapshot.settings?.effective[SHARE_KEY]);
+  // One count for the cap and for "n of 3": the ids a write keeps, so a shared project whose
+  // folder is missing still holds its place.
+  const sharedCount = pruned(stored, rows).length;
+  const checked = shareable(folder) && stored.includes(id);
+  const blocked = writing || snapshot.settings === null || snapshot.settings.read_only;
+  const reason = shareReason(folder, checked, sharedCount >= MAX_SHARED, blocked);
+  const shareState: CommandState = { enabled: reason === null, reason };
+  const reasonId = `${ids}-share-reason`;
+  const titleId = `${ids}-share-title`;
+  const descId = `${ids}-share-desc`;
+  const picking = accountPicking(store, snapshot);
+  const canRemove = folder.policy !== "protected";
+
+  useLayoutEffect(() => {
+    if (!focusTrust) return;
+    const section = trustRef.current;
+    if (!folder.root_available) {
+      // A gone project has no trust button: its Remove from list is what the request is for.
+      removeRef.current?.focus();
+      onFocusDone?.();
+      return;
+    }
+    if (folder.policy === "ordinary" || section === null) {
+      onFocusDone?.();
+      return;
+    }
+    const label = t("workspaces.code.trust");
+    function focusTrustButton(): boolean {
+      const button = [...(section?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+        (candidate) => candidate.textContent === label,
+      );
+      if (button === undefined) return false;
+      button.focus();
+      return true;
+    }
+    if (focusTrustButton()) {
+      onFocusDone?.();
+      return;
+    }
+    // The panel loads its inspection first; focus lands when its button appears.
+    const observer = new MutationObserver(() => {
+      if (focusTrustButton()) {
+        observer.disconnect();
+        onFocusDone?.();
+      }
+    });
+    observer.observe(section, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [focusTrust, folder.policy, folder.root_available, onFocusDone]);
+
+  async function writeShares(next: readonly string[]): Promise<void> {
+    setWriting(true);
+    setShareError(null);
+    try {
+      await store.patch({ [SHARE_KEY]: JSON.stringify(next) });
+    } catch (error) {
+      setShareError(error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable"));
+    } finally {
+      setWriting(false);
+    }
+  }
+
+  /** Writes the stored ids that are still trusted projects in `kept`, only when that drops
+   * something: a plain refresh must never provoke a write of its own. */
+  async function pruneShares(kept: readonly WorkspaceJson[]): Promise<void> {
+    const left = pruned(stored, kept);
+    if (left.length !== stored.length) await writeShares(left);
+  }
+
+  function toggleShare(): void {
+    if (!shareState.enabled) return;
+    void writeShares(withShare(pruned(stored, rows), id, !checked, rows));
+  }
+
+  function handlePolicyChanged(): void {
+    void store.refreshWorkspaces().then(() => {
+      void pruneShares(store.getSnapshot().workspaces?.workspaces ?? []);
+    });
+  }
+
+  async function confirmRemove(): Promise<void> {
+    setRemoveBusy(true);
+    setRemoveError(null);
+    try {
+      if (api === null) throw new ShellApiError(0, "unavailable");
+      try {
+        await api.removeWorkspace(crypto.randomUUID(), id);
+      } catch (error) {
+        if (!(error instanceof ShellApiError && error.status === 404)) throw error;
+      }
+      await pruneShares(rows.filter((row) => row.workspace_id !== id));
+      await store.afterMutation(["capabilities", "workspaces"]);
+      setRemoving(false);
+      onRemoved?.();
+    } catch (error) {
+      setRemoveError(
+        errorText(error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable")),
+      );
+    } finally {
+      setRemoveBusy(false);
+    }
+  }
+
+  const line = stateLine(folder);
+
+  return (
+    <div className="settings-page">
+      <section className="settings-card" ref={trustRef}>
+        <div className="settings-card-head">
+          <h3>{t("projects.settings.trust")}</h3>
+          <span className="chip dim">{stateChip(folder)}</span>
+        </div>
+        {line !== null ? <p className="settings-note">{line}</p> : null}
+        {folder.root_available ? (
+          <PolicyPanel
+            workspaceId={id}
+            api={api}
+            workspaces={rows}
+            onChanged={handlePolicyChanged}
+          />
+        ) : null}
+      </section>
+
+      <section className="settings-card">
+        <div className="settings-card-head">
+          <h3 id={titleId}>{t("projects.settings.share")}</h3>
+          <input
+            type="checkbox"
+            role="switch"
+            className="settings-switch"
+            checked={checked}
+            aria-checked={checked}
+            aria-disabled={!shareState.enabled}
+            aria-labelledby={titleId}
+            aria-describedby={[descId, describedBy(reasonId, shareState)].filter(Boolean).join(" ")}
+            title={reasonTitle(shareState)}
+            onChange={toggleShare}
+          />
+        </div>
+        <ReasonHint id={reasonId} state={shareState} />
+        <p className="settings-row-desc" id={descId}>
+          {t("projects.settings.share_desc")}
+        </p>
+        <p className="settings-row-desc">
+          {tf("projects.settings.share_count", { n: sharedCount, max: MAX_SHARED })}
+        </p>
+        {shareError !== null ? (
+          <p className="settings-error" role="alert">
+            {errorText(shareError)}
+          </p>
+        ) : null}
+      </section>
+
+      {picking !== null ? (
+        <section className="settings-card">
+          <div className="settings-card-head">
+            <h3>{t("projects.settings.account")}</h3>
+          </div>
+          <ClaudeAccountPicks
+            picking={picking}
+            rows={[{ target: `workspace:${id}`, label: t("projects.settings.account") }]}
+            hint={t("projects.settings.account_hint")}
+          />
+        </section>
+      ) : null}
+
+      <div className="settings-actions">
+        {onOpenInVsCode ? (
+          <button
+            type="button"
+            className="btn alt sm"
+            aria-disabled={!folder.root_available}
+            title={folder.root_available ? undefined : t("projects.why.missing")}
+            onClick={() => {
+              if (folder.root_available) onOpenInVsCode(id);
+            }}
+          >
+            {t("projects.more.open_in_vs_code")}
+          </button>
+        ) : null}
+        {canRemove ? (
+          <button
+            ref={removeRef}
+            type="button"
+            className="btn alt sm"
+            onClick={() => setRemoving(true)}
+          >
+            {t("projects.action.remove_from_list")}
+          </button>
+        ) : null}
+      </div>
+      {removing ? (
+        <ConfirmDialog
+          label={tf("projects.settings.remove_label", { name: folder.name })}
+          body={tf("projects.settings.remove_confirm", { name: folder.name })}
+          confirmLabel={t("projects.remove.confirm_label")}
+          destructive
+          busy={removeBusy}
+          error={removeError}
+          onConfirm={() => void confirmRemove()}
+          onCancel={() => {
+            setRemoving(false);
+            setRemoveError(null);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}

@@ -28,9 +28,10 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
-import { appUrl, launchEdge, TEST_TOKEN, waitForText } from "../../harness";
-import { ORIGIN, type Server, startServer } from "../../server";
+import { appUrl, launchEdge, waitForText } from "../../harness";
+import { type Server, startServer } from "../../server";
 import { newWorktree, openProjectsPage } from "../../sidebar-navigation";
+import { addProject } from "./addProject";
 
 /** `scripts/e2e_server.py`'s own SCRATCH root, mirrored as `e2e/scenarios/code/projects.test.ts` does. */
 const SCRATCH =
@@ -81,31 +82,6 @@ function makeRepository(): void {
   git("commit", "-q", "-m", "scratch");
 }
 
-/** Settings → Workspaces and Vault → Add folders (typed path) → Trust…, acknowledging whatever
- * the panel asks. The typed field shows at once only where the OS folder picker is unavailable
- * (a headless runner); elsewhere it sits behind "Type a path instead". The server answers the
- * status the page read at load, so this branch never races that read. */
-async function registerAndTrust(page: Page): Promise<void> {
-  const picker = await page.request.get(`${ORIGIN}/api/v2/folders/pick`, {
-    headers: { authorization: `Bearer ${TEST_TOKEN}` },
-  });
-  const { available } = (await picker.json()) as { available: boolean };
-  await page.keyboard.press(process.platform === "darwin" ? "Meta+Comma" : "Control+Comma");
-  await page.waitForSelector('[data-region="settings"]');
-  await page.getByRole("tab", { name: "Workspaces and Vault" }).click();
-  const addFolders = page.locator(".ws-add");
-  if (available) await addFolders.getByRole("button", { name: "Type a path instead" }).click();
-  await addFolders.getByLabel("Code folder path").fill(CODE);
-  await addFolders.getByRole("button", { name: "Add", exact: true }).click();
-  await page.locator(".workspace-row .chip", { hasText: /^Not trusted$/ }).waitFor();
-  await page.getByRole("button", { name: "Trust…" }).first().click();
-  await page.getByRole("button", { name: "Trust this folder" }).click();
-  const acknowledgements = page.locator(".policy-acknowledgements input[type=checkbox]");
-  for (const box of await acknowledgements.all()) await box.check();
-  await page.locator(".policy-acknowledgements").getByRole("button", { name: "Apply" }).click();
-  await page.locator(".workspace-row .chip", { hasText: /^Trusted$/ }).waitFor();
-}
-
 /** A page whose settings read has landed, which is what the app's own DOM writes wait for. */
 async function openApp(width: number): Promise<Page> {
   if (!browser) throw new Error("Edge did not launch");
@@ -150,7 +126,7 @@ test.runIf(["win32", "darwin", "linux"].includes(process.platform))(
     makeRepository();
     const oid12 = git("rev-parse", "HEAD").trim().slice(0, 12);
     const page = await openApp(1440);
-    await registerAndTrust(page);
+    await addProject(page, CODE);
     const worktree = await openChecks(page);
 
     // A failing check: its output, its run line, and the run line on the list after Back.

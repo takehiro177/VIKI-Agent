@@ -70,16 +70,14 @@ describe("NewTerminalMenu", () => {
     expect(button.getAttribute("title")).toMatch(/^New terminal \((Alt\+Shift\+N|⌥⇧N)\)$/);
   });
 
-  test("no trusted folder shows the note and one item that opens settings", async () => {
+  test("no trusted project shows the note and one item that opens Projects", async () => {
     const { props } = show({ folders: [] });
     await openMenu();
     expect(
-      screen.getByText(
-        "Add a trusted code folder in Settings › Workspaces and Vault to start a terminal.",
-      ),
+      screen.getByText("Add and trust a project in Projects to start a terminal."),
     ).toBeTruthy();
-    expect(names()).toEqual(["Open Workspaces and Vault"]);
-    fireEvent.click(screen.getByRole("menuitem", { name: "Open Workspaces and Vault" }));
+    expect(names()).toEqual(["Open Projects"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open Projects" }));
     expect(props.onOpenSettings).toHaveBeenCalledOnce();
     expect(props.onStart).not.toHaveBeenCalled();
   });

@@ -3,6 +3,9 @@
  * sidebar's Work tab names the chat's worktree or main checkout while Files holds the folder
  * (AC-7), a Kanban card a worktree names carries its chip and the chat's Live now caption says the
  * same (AC-8), and New worktree opens a chat in the new tree with the first message unsent.
+ * B1b: Settings › Vault behind Switch vault, the project page's Settings tab and its trust
+ * landing, Add project…, Also in, the chat header's place chip, New chat in this worktree and
+ * Open in VS Code on a worktree page.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -14,6 +17,7 @@ import {
   GENERATION,
   sessionRow,
 } from "../../accept/m3b/fakes";
+import type { PolicyInspection, WorkspaceJson } from "../../clients/app/shellApi";
 import type { CodeApi } from "../../clients/code/codeApi";
 import type { IssuesApi } from "../../clients/code/issuesApi";
 import type { ReviewApi } from "../../clients/code/reviewApi";
@@ -24,6 +28,7 @@ import {
   type SessionRootJson,
   type WorktreeJson,
 } from "../../clients/code/rootsApi";
+import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import { blankProfileDocument, type ProfileApi } from "../../clients/profiles/profileApi";
 import {
@@ -38,6 +43,7 @@ import {
   capabilitiesFixture,
   FAKE_WORKSPACE_ID,
   fakeShellApi,
+  inspectionFixture,
   listingFixture,
   settingsFixture,
   workspaceFixture,
@@ -48,6 +54,8 @@ const WORKTREE_ID = "77777777-7777-4777-8777-777777777777";
 const NEW_ID = "88888888-8888-4888-8888-888888888888";
 const TREE_SESSION = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const MAIN_SESSION = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const VAULT_SESSION = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const OTHER_ID = "66666666-6666-4666-8666-666666666666";
 const BOT = "00000000-0000-4000-8000-000000000001";
 const PROFILE = "00000000-0000-4000-8000-000000000002";
 const BOT_SESSION = "00000000-0000-4000-8000-000000000003";
@@ -239,7 +247,16 @@ function vaultApi(): VaultApi {
   } as unknown as VaultApi;
 }
 
-function shellApi() {
+interface ShellSetup {
+  /** Changes to the "app" project's row. */
+  code?: Partial<WorkspaceJson>;
+  /** More rows after the vault and "app". */
+  extra?: WorkspaceJson[];
+  settings?: Record<string, unknown>;
+  inspection?: Partial<PolicyInspection>;
+}
+
+function shellApi({ code: codeOver = {}, extra = [], settings = {}, inspection }: ShellSetup = {}) {
   const vault = workspaceFixture();
   const code = workspaceFixture({
     workspace_id: CODE_ID,
@@ -247,9 +264,11 @@ function shellApi() {
     name: "app",
     root: "C:/code/app",
     root_physical_id: "12:34",
+    ...codeOver,
   });
   return fakeShellApi({
-    settings: settingsFixture({ "onboarding.completed": true }),
+    ...(inspection ? { inspection: inspectionFixture(inspection) } : {}),
+    settings: settingsFixture({ "onboarding.completed": true, ...settings }),
     capabilities: capabilitiesFixture({
       workspace: {
         active: {
@@ -267,7 +286,7 @@ function shellApi() {
       },
     }),
     workspaces: {
-      ...listingFixture([vault, code]),
+      ...listingFixture([vault, code, ...extra]),
       active_id: FAKE_WORKSPACE_ID,
       selected_id: FAKE_WORKSPACE_ID,
       selected_by: "registration",
@@ -284,13 +303,16 @@ const SEEDED: SessionRootJson[] = [
 function mount(
   over: Partial<AppProps> = {},
   rootsSetup: { tree?: WorktreeJson; overrides?: Partial<RootsApi> } = {},
+  shellSetup: ShellSetup = {},
 ) {
   const { viki, socket } = fakeViki();
   const roots = rootsApi(SEEDED, rootsSetup.tree, rootsSetup.overrides);
+  const shell = shellApi(shellSetup);
   const rest = fakeRest({
     sessions: [
       sessionRow({ session_id: TREE_SESSION, title: "Tree chat" }),
       sessionRow({ session_id: MAIN_SESSION, title: "Main chat" }),
+      sessionRow({ session_id: VAULT_SESSION, title: "Vault chat" }),
     ],
   });
   render(
@@ -298,7 +320,7 @@ function mount(
       viki={viki}
       rest={rest}
       durable={fakeDurable()}
-      shell={shellApi()}
+      shell={shell}
       codeApi={codeApi}
       rootsApi={roots}
       reviewApi={reviewApi}
@@ -311,7 +333,7 @@ function mount(
     />,
   );
   act(() => socket.open());
-  return { viki, socket, roots };
+  return { viki, socket, roots, shell };
 }
 
 async function settled(): Promise<void> {
@@ -666,3 +688,500 @@ test("a removal answered after the user left Projects leaves no note behind", as
   await click(icons().getByRole("button", { name: "Projects" }));
   expect(screen.queryByText("Removed the worktree. The branch viki/fix-login stays.")).toBeNull();
 });
+
+/** The project page of "app", opened from the tree. */
+async function openProjectPage(): Promise<HTMLElement> {
+  await click(icons().getByRole("button", { name: "Projects" }));
+  await click(
+    within(screen.getByRole("navigation", { name: "Projects" })).getByRole("button", {
+      name: "app",
+    }),
+  );
+  return screen.getByRole("region", { name: "app" });
+}
+
+/** Starts `id` with the session facts a chat's header reads (`code_copy`, `additional_folders`). */
+function startWith(
+  socket: FakeSocket,
+  id: string,
+  extra: {
+    additional_folders?: string[];
+    code_copy?: { path: string; folder: string; branch: string };
+  },
+): void {
+  act(() =>
+    socket.receive({
+      v: 2,
+      generation: GENERATION,
+      request_id: "",
+      type: "vault.sessions",
+      session_id: "",
+      seq: 1,
+      data: { others: [], live: [id] },
+    }),
+  );
+  act(() =>
+    socket.receive(
+      frame(id, 1, "session.started", {
+        model: "sonnet",
+        mode: "auto",
+        effort: "low",
+        commands: [],
+        agents: [],
+        models: MODELS,
+        cli_version: "2.1.259",
+        resumed: true,
+        ...extra,
+      }),
+    ),
+  );
+}
+
+/** The chat header's place chip, by its visible words. */
+const placeChip = (text: string | RegExp) =>
+  screen
+    .getAllByRole("button")
+    .find(
+      (button) =>
+        button.classList.contains("chip") &&
+        (typeof text === "string"
+          ? button.textContent?.startsWith(text)
+          : text.test(button.textContent ?? "")),
+    );
+
+test("AC-1, AC-7: the App menu's Switch vault opens Settings › Vault, with no project list", async () => {
+  mount();
+  await settled();
+  await click(screen.getByRole("button", { name: "App menu" }));
+  expect(screen.queryByRole("menuitem", { name: "Switch workspace" })).toBeNull();
+  await click(screen.getByRole("menuitem", { name: "Switch vault" }));
+  const page = screen.getByRole("region", { name: "Vault" });
+  expect(within(page).getByRole("heading", { name: "Vault", level: 2 })).toBeTruthy();
+  expect(within(page).queryByText("app")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add folders…" })).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+}, 30_000);
+
+test("AC-2: the project page's Settings tab holds Trust, Share, Remove and Open in VS Code", async () => {
+  const { viki, shell } = mount();
+  const openCode = vi.spyOn(viki.actions, "openCode").mockImplementation(() => {});
+  await settled();
+  const page = await openProjectPage();
+  expect(within(page).queryByText("Shared with vault chats")).toBeNull();
+  await click(within(page).getByRole("tab", { name: "Settings" }));
+  expect(within(page).getByRole("heading", { name: "Trust" })).toBeTruthy();
+  expect(within(page).getByRole("button", { name: "Remove from list" })).toBeTruthy();
+
+  await click(within(page).getByRole("switch", { name: "Share with vault chats" }));
+  await settled();
+  const patch = shell.calls.find((call) => call.method === "patchSettings");
+  expect(patch?.args[2]).toEqual({ "chat.workspace_ids": JSON.stringify([CODE_ID]) });
+  // The header says so once the setting holds it.
+  expect(
+    within(screen.getByRole("region", { name: "app" })).getByText("Shared with vault chats"),
+  ).toBeTruthy();
+
+  await click(
+    within(screen.getByRole("region", { name: "app" })).getByRole("button", {
+      name: "Open in VS Code",
+    }),
+  );
+  expect(openCode).toHaveBeenCalledWith(CODE_ID, "", null);
+}, 30_000);
+
+test("AC-2: Trust this project lands on the project's Settings tab with its trust button focused", async () => {
+  mount(
+    {},
+    {},
+    { code: { policy: "existing_readonly" }, inspection: { policy: "existing_readonly" } },
+  );
+  await settled();
+  await click(icons().getByRole("button", { name: "Projects" }));
+  const tree = screen.getByRole("navigation", { name: "Projects" });
+  await click(within(tree).getByRole("button", { name: "Trust this project" }));
+  await settled();
+  const page = screen.getByRole("region", { name: "app" });
+  expect(within(page).getByRole("tab", { name: "Settings" }).getAttribute("aria-selected")).toBe(
+    "true",
+  );
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("Trust this folder"));
+  expect(page.contains(document.activeElement)).toBe(true);
+}, 30_000);
+
+test("AC-3: Add project… opens its dialog over Projects", async () => {
+  mount();
+  await settled();
+  await click(icons().getByRole("button", { name: "Projects" }));
+  await click(screen.getByRole("button", { name: "Add project…" }));
+  expect(screen.getByRole("dialog", { name: "Add project…" })).toBeTruthy();
+  expect(icons().getByRole("button", { name: "Projects" }).getAttribute("aria-current")).toBe(
+    "page",
+  );
+  await click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog", { name: "Add project…" })).toBeNull();
+}, 30_000);
+
+test("AC-4: Also in makes the worktree in every ticked project and opens one chat with the draft", async () => {
+  const other = workspaceFixture({
+    workspace_id: OTHER_ID,
+    kind: "code",
+    name: "lib",
+    root: "C:/code/lib",
+    root_physical_id: "56:78",
+  });
+  const startTask = vi.fn(async (body: { session_id: string; name: string }) => ({
+    root: {
+      session_id: body.session_id,
+      workspace_id: CODE_ID,
+      worktree_id: NEW_ID,
+      additional_workspace_ids: [OTHER_ID],
+      additional_worktree_ids: ["99999999-9999-4999-8999-999999999999"],
+    },
+    worktrees: [
+      {
+        ...worktree,
+        worktree_id: NEW_ID,
+        name: "add-search",
+        branch: "viki/add-search",
+        card: null,
+      },
+      {
+        ...worktree,
+        worktree_id: "99999999-9999-4999-8999-999999999999",
+        workspace_id: OTHER_ID,
+        name: "add-search",
+        branch: "viki/add-search",
+        card: null,
+      },
+    ],
+  }));
+  const { viki, roots } = mount(
+    {},
+    { overrides: { startTask: startTask as NonNullable<RootsApi["startTask"]> } },
+    { extra: [other] },
+  );
+  const newSession = vi.spyOn(viki.actions, "newSession");
+  await settled();
+  await click(icons().getByRole("button", { name: "Projects" }));
+  const head = document.querySelector(".projects-tree-pane .page-actions") as HTMLElement;
+  await click(within(head).getByRole("button", { name: "New worktree" }));
+  const dialog = screen.getByRole("dialog", { name: "New worktree" });
+  fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "add-search" } });
+  fireEvent.change(within(dialog).getByLabelText("First message (not sent)"), {
+    target: { value: "Add search everywhere." },
+  });
+  await click(within(dialog).getByRole("checkbox", { name: "lib" }));
+  await click(within(dialog).getByRole("button", { name: "Create worktree" }));
+  await settled();
+
+  await waitFor(() => expect(newSession).toHaveBeenCalledTimes(1));
+  const id = newSession.mock.calls[0]?.[0] ?? "";
+  expect(startTask).toHaveBeenCalledTimes(1);
+  expect(startTask.mock.calls[0]?.[0]).toMatchObject({
+    session_id: id,
+    name: "add-search",
+    folders: [
+      { workspace_id: CODE_ID, root_physical_id: "12:34" },
+      { workspace_id: OTHER_ID, root_physical_id: "56:78" },
+    ],
+  });
+  expect(roots.create).not.toHaveBeenCalled();
+  expect(roots.record).not.toHaveBeenCalled();
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe(
+    "Add search everywhere.",
+  );
+}, 30_000);
+
+test("AC-9: a worktree chat's place chip names it, and Show worktree opens its page", async () => {
+  mount();
+  await settled();
+  await openChat(TREE_SESSION);
+  const chip = placeChip("app › fix-login");
+  expect(chip).toBeTruthy();
+  await click(chip as Element);
+  expect(screen.getByRole("menu").textContent).toContain("C:/home/me/work/app/fix-login");
+  await click(screen.getByRole("menuitem", { name: "Show worktree" }));
+  expect(screen.getByRole("region", { name: "fix-login" }).querySelector("h2")?.textContent).toBe(
+    "fix-login",
+  );
+}, 30_000);
+
+test("AC-9: a main-checkout chat's chip reads project · main checkout", async () => {
+  mount();
+  await settled();
+  await openChat(MAIN_SESSION);
+  expect(
+    screen.getAllByText("app · main checkout").some((el) => el.classList.contains("chip")),
+  ).toBe(true);
+}, 30_000);
+
+test("AC-9: a vault chat with a shared project reads 1 project and manages it in Projects", async () => {
+  const { socket } = mount();
+  await settled();
+  startWith(socket, VAULT_SESSION, { additional_folders: ["C:/code/app"] });
+  await settled();
+  await openChat(VAULT_SESSION);
+  const chip = placeChip("1 project");
+  expect(chip).toBeTruthy();
+  expect(screen.queryByText(/\+1 folder/)).toBeNull();
+  await click(chip as Element);
+  await click(screen.getByRole("menuitem", { name: "Manage in Projects" }));
+  expect(icons().getByRole("button", { name: "Projects" }).getAttribute("aria-current")).toBe(
+    "page",
+  );
+}, 30_000);
+
+test("AC-9: a Bot copy chat's chip reads project · Bot worktree", async () => {
+  const { socket } = mount();
+  await settled();
+  startWith(socket, VAULT_SESSION, {
+    code_copy: { path: "C:/home/me/copies/app", folder: "app", branch: "viki/bot" },
+  });
+  await settled();
+  await openChat(VAULT_SESSION);
+  expect(screen.getAllByText("app · Bot worktree").length).toBeGreaterThan(0);
+}, 30_000);
+
+/** A session-metadata client with nothing saved: it turns the rows' Session menu on. */
+const organization = (): SessionMetadataApi => ({
+  list: vi.fn(async () => []),
+  patch: vi.fn(),
+  remove: vi.fn(),
+});
+
+test("AC-10: a worktree chat's row starts a new chat in the same worktree", async () => {
+  const { viki, roots } = mount({ organization: organization() });
+  const newSession = vi.spyOn(viki.actions, "newSession");
+  await settled();
+  const row = document.querySelector(`.sess[data-session-id="${TREE_SESSION}"]`) as HTMLElement;
+  await click(within(row).getByRole("button", { name: "Session menu" }));
+  await click(screen.getByRole("menuitem", { name: "New chat in this worktree" }));
+  await waitFor(() => expect(newSession).toHaveBeenCalledTimes(1));
+  const id = newSession.mock.calls[0]?.[0] ?? "";
+  expect(roots.record).toHaveBeenCalledWith(
+    expect.objectContaining({ session_id: id, workspace_id: CODE_ID, worktree_id: WORKTREE_ID }),
+  );
+}, 30_000);
+
+test("AC-10: a main-checkout chat's row offers New chat in main checkout; a vault chat's none", async () => {
+  const { roots } = mount({ organization: organization() });
+  await settled();
+  const row = (id: string) =>
+    document.querySelector(`.sess[data-session-id="${id}"]`) as HTMLElement;
+  await click(within(row(MAIN_SESSION)).getByRole("button", { name: "Session menu" }));
+  await click(screen.getByRole("menuitem", { name: "New chat in main checkout" }));
+  await waitFor(() =>
+    expect(roots.record).toHaveBeenCalledWith(
+      expect.objectContaining({ workspace_id: CODE_ID, worktree_id: null }),
+    ),
+  );
+  await click(within(row(VAULT_SESSION)).getByRole("button", { name: "Session menu" }));
+  expect(screen.queryByRole("menuitem", { name: /^New chat in/ })).toBeNull();
+}, 30_000);
+
+test("AC-12: a ready worktree's page opens it in VS Code by its id", async () => {
+  const { viki } = mount();
+  const openCode = vi.spyOn(viki.actions, "openCode").mockImplementation(() => {});
+  await settled();
+  await openWorktreePage();
+  focusSkipsInert();
+  await click(screen.getByRole("button", { name: "More" }));
+  await click(screen.getByRole("menuitem", { name: "Open in VS Code" }));
+  expect(openCode).toHaveBeenCalledWith(CODE_ID, "", null, WORKTREE_ID);
+}, 30_000);
+
+test("AC-12: a Bot copy worktree's page offers no Open in VS Code", async () => {
+  mount({}, { tree: { ...worktree, bot_copy: BOT_COPY } });
+  await settled();
+  await openWorktreePage();
+  focusSkipsInert();
+  await click(screen.getByRole("button", { name: "More" }));
+  expect(screen.queryByRole("menuitem", { name: "Open in VS Code" })).toBeNull();
+}, 30_000);
+
+test("AC-5, AC-13: a stored root with plain extras resumes as a vault chat, without the old words", async () => {
+  // A row recorded before B1b: the vault chat with "app" as an extra folder.
+  const stored: SessionRootJson = {
+    session_id: VAULT_SESSION,
+    workspace_id: FAKE_WORKSPACE_ID,
+    worktree_id: null,
+    additional_workspace_ids: [CODE_ID],
+  };
+  const { socket } = mount(
+    {},
+    { overrides: { roots: async () => ({ roots: [...SEEDED, stored], truncated: false }) } },
+  );
+  await settled();
+  startWith(socket, VAULT_SESSION, { additional_folders: ["C:/code/app"] });
+  await settled();
+  await openChat(VAULT_SESSION);
+  expect(placeChip("1 project")).toBeTruthy();
+  const text = document.body.textContent ?? "";
+  expect(text).not.toContain("Selected folders provide conversation context");
+  expect(text).not.toContain("+1 folder");
+}, 30_000);
+
+/** Also in with all three chats live: the window's limit stops the start before anything is made.
+ * Returns what a test needs to free a slot and press Retry. */
+async function alsoInAtTheLimit() {
+  const other = workspaceFixture({
+    workspace_id: OTHER_ID,
+    kind: "code",
+    name: "lib",
+    root: "C:/code/lib",
+    root_physical_id: "56:78",
+  });
+  const startTask = vi.fn(async (body: { session_id: string; name: string }) => ({
+    root: {
+      session_id: body.session_id,
+      workspace_id: CODE_ID,
+      worktree_id: NEW_ID,
+      additional_workspace_ids: [OTHER_ID],
+      additional_worktree_ids: ["99999999-9999-4999-8999-999999999999"],
+    },
+    worktrees: [
+      {
+        ...worktree,
+        worktree_id: NEW_ID,
+        name: "add-search",
+        branch: "viki/add-search",
+        card: null,
+      },
+      {
+        ...worktree,
+        worktree_id: "99999999-9999-4999-8999-999999999999",
+        workspace_id: OTHER_ID,
+        name: "add-search",
+        branch: "viki/add-search",
+        card: null,
+      },
+    ],
+  }));
+  const { socket } = mount(
+    {},
+    { overrides: { startTask: startTask as NonNullable<RootsApi["startTask"]> } },
+    { extra: [other] },
+  );
+  await settled();
+  const ids = [TREE_SESSION, MAIN_SESSION, VAULT_SESSION];
+  const live = (seq: number, now: string[]) =>
+    act(() =>
+      socket.receive({
+        v: 2,
+        generation: GENERATION,
+        request_id: "",
+        type: "vault.sessions",
+        session_id: "",
+        seq,
+        data: { others: [], live: now },
+      }),
+    );
+  live(1, ids);
+  for (const id of ids)
+    act(() =>
+      socket.receive(
+        frame(id, 1, "session.started", {
+          model: "sonnet",
+          mode: "auto",
+          effort: "low",
+          commands: [],
+          agents: [],
+          models: MODELS,
+          cli_version: "2.1.259",
+          resumed: true,
+        }),
+      ),
+    );
+  await settled();
+  await click(icons().getByRole("button", { name: "Projects" }));
+  const head = document.querySelector(".projects-tree-pane .page-actions") as HTMLElement;
+  await click(within(head).getByRole("button", { name: "New worktree" }));
+  const dialog = screen.getByRole("dialog", { name: "New worktree" });
+  fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "add-search" } });
+  await click(within(dialog).getByRole("checkbox", { name: "lib" }));
+  await click(within(dialog).getByRole("button", { name: "Create worktree" }));
+  await settled();
+  return {
+    startTask,
+    freeASlot: async () => {
+      live(2, [TREE_SESSION, MAIN_SESSION]);
+      await settled();
+    },
+  };
+}
+
+test("Also in refused at the session limit says so in the limit's words", async () => {
+  const { startTask } = await alsoInAtTheLimit();
+  expect(startTask).not.toHaveBeenCalled();
+  const text = document.body.textContent ?? "";
+  expect(text).toContain("The most sessions allowed at once are running.");
+  expect(text).not.toContain("The worktree could not be made. Try again.");
+}, 30_000);
+
+test("Also in's Retry after a chat slot was freed starts the task once", async () => {
+  const { startTask, freeASlot } = await alsoInAtTheLimit();
+  expect(startTask).not.toHaveBeenCalled();
+  await freeASlot();
+  await click(screen.getAllByRole("button", { name: "Retry" })[0] as HTMLElement);
+  await settled();
+  expect(startTask).toHaveBeenCalledTimes(1);
+}, 30_000);
+
+/** The ⋯ More menu's items on fix-login's worktree page. */
+async function moreItems(): Promise<string[]> {
+  await openWorktreePage();
+  focusSkipsInert();
+  await click(screen.getByRole("button", { name: "More" }));
+  return screen.getAllByRole("menuitem").map((item) => item.textContent ?? "");
+}
+
+test("AC-12: an untrusted project's worktree page offers no Open in VS Code", async () => {
+  mount({}, {}, { code: { policy: "existing_readonly" } });
+  await settled();
+  expect(await moreItems()).not.toContain("Open in VS Code");
+}, 30_000);
+
+test("AC-12: a missing project's worktree page offers no Open in VS Code", async () => {
+  mount({}, {}, { code: { root_available: false } });
+  await settled();
+  expect(await moreItems()).not.toContain("Open in VS Code");
+}, 30_000);
+
+test("AC-12: a Bot-made worktree page offers no Open in VS Code, even without a copy row", async () => {
+  mount({}, { tree: { ...worktree, origin: "bot" } });
+  await settled();
+  expect(await moreItems()).not.toContain("Open in VS Code");
+}, 30_000);
+
+test("AC-12: a trusted project's ready worktree page still offers Open in VS Code", async () => {
+  mount();
+  await settled();
+  expect(await moreItems()).toContain("Open in VS Code");
+}, 30_000);
+
+test("AC-10: a removed worktree's chat row offers no New chat in this worktree", async () => {
+  mount({ organization: organization() }, { tree: { ...worktree, state: "removed" } });
+  await settled();
+  const row = document.querySelector(`.sess[data-session-id="${TREE_SESSION}"]`) as HTMLElement;
+  await click(within(row).getByRole("button", { name: "Session menu" }));
+  expect(screen.getAllByRole("menuitem").length).toBeGreaterThan(0);
+  expect(screen.queryByRole("menuitem", { name: /^New chat in/ })).toBeNull();
+}, 30_000);
+
+test("AC-2: Remove from list on a missing project lands on its Settings tab with that button focused", async () => {
+  mount({}, {}, { code: { root_available: false } });
+  await settled();
+  await click(icons().getByRole("button", { name: "Projects" }));
+  const tree = screen.getByRole("navigation", { name: "Projects" });
+  await click(within(tree).getByRole("button", { name: "Remove from list" }));
+  await settled();
+  const page = screen.getByRole("region", { name: "app" });
+  expect(within(page).getByRole("tab", { name: "Settings" }).getAttribute("aria-selected")).toBe(
+    "true",
+  );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(page).getByRole("button", { name: "Remove from list" }),
+    ),
+  );
+}, 30_000);

@@ -1,8 +1,8 @@
 /**
- * The chat header's "+N folder" chip, wired to the real session store. `additional_folders`
- * arrives on `session.started`; this file is the part only a full App render
- * can prove — that a pane's own chip tracks its own session and opens its menu, and that no
- * folders means no chip at all. Opens the real Radix dropdown once.
+ * The chat header's place chip ("{n} projects", "{project} · Bot worktree"), wired to the real
+ * session store. `additional_folders` and `code_copy` arrive on `session.started`; this file is
+ * the part only a full App render can prove — that a pane's own chip tracks its own session and
+ * opens its menu, and that no shared projects means no chip at all. Opens the real Radix dropdown once.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -54,7 +54,7 @@ function started(
   });
 }
 
-test("a session.started with one folder shows +1 folder and its menu; none shows no chip", async () => {
+test("a session.started with one shared project shows 1 project and its menu; none shows no chip", async () => {
   const rest = fakeRest();
   const { viki, socket } = fakeViki();
   render(<App durable={fakeDurable()} viki={viki} rest={rest} />);
@@ -69,17 +69,17 @@ test("a session.started with one folder shows +1 folder and its menu; none shows
 
   // No additional_folders on session.started: the chip never renders.
   act(() => socket.receive(started(sessionId, 1)));
-  expect(screen.queryByRole("button", { name: /folder/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^\d+ projects?$/ })).toBeNull();
 
-  // The same session gaining one extra folder shows the chip and its menu.
+  // The same session gaining one shared project shows the chip and its menu.
   act(() => socket.receive(started(sessionId, 2, ["C:\\work\\other"])));
-  const trigger = screen.getByRole("button", { name: "+1 folder" });
+  const trigger = screen.getByRole("button", { name: "1 project" });
 
   fireEvent.click(trigger);
-  expect(screen.getByRole("menu").textContent).toContain("other");
+  expect(screen.getByRole("menu").textContent).toContain("Manage in Projects");
 });
 
-test("a code copy alone shows the chip for its own session only", async () => {
+test("a Bot worktree alone shows the place chip for its own session only", async () => {
   const rest = fakeRest();
   const { viki, socket } = fakeViki();
   render(<App durable={fakeDurable()} viki={viki} rest={rest} />);
@@ -91,7 +91,7 @@ test("a code copy alone shows the chip for its own session only", async () => {
     .session_id;
   const copy = { path: "C:\\data\\worktrees\\abc", folder: "my-app", branch: "viki/bot-1-abc123" };
   act(() => socket.receive(started(first, 1, undefined, copy)));
-  expect(screen.getByRole("button", { name: "+1 folder" })).toBeTruthy();
+  expect(screen.getByText("my-app · Bot worktree")).toBeTruthy();
 
   // A different selected session has no copy: the first one's copy does not leak into it.
   fireEvent.click(screen.getByText("New session"));
@@ -100,5 +100,5 @@ test("a code copy alone shows the chip for its own session only", async () => {
   ).session_id;
   expect(second).not.toBe(first);
   act(() => socket.receive(started(second, 1)));
-  expect(screen.queryByRole("button", { name: /folder/i })).toBeNull();
+  expect(screen.queryByText("my-app · Bot worktree")).toBeNull();
 });

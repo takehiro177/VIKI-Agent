@@ -74,7 +74,6 @@ export function selectedRow(snapshot: ShellSnapshot): WorkspaceJson | undefined 
 export function selectedVaultProblem(snapshot: ShellSnapshot): Key | null {
   const row = selectedRow(snapshot);
   if (row === undefined) return null;
-  if (row.kind === "code" && row.policy !== "ordinary") return "error.trust_required";
   if (row.bootstrap === "pending") return "workspaces.chip.bootstrap_pending";
   if (!row.root_available) return "error.root_unavailable";
   return null;
@@ -83,6 +82,16 @@ export function selectedVaultProblem(snapshot: ShellSnapshot): Key | null {
 export function ChatOnlyBanner({ snapshot, onCommand }: ChatOnlyBannerProps): ReactElement | null {
   const workspace = snapshot.capabilities?.workspace;
   if (workspace?.chat_only !== true) return null;
+
+  if (selectedRow(snapshot)?.kind === "code") {
+    // A stored project selection never launches: the window stays Chat only until a vault is picked.
+    return (
+      <div className="chat-only-banner" role="status" aria-live="polite">
+        <span>{t("shell.chat_only.pick_vault")}</span>
+        <CommandButton id="workspace.select" snapshot={snapshot} onCommand={onCommand} />
+      </div>
+    );
+  }
 
   if (workspace.restart_required) {
     const problem = selectedVaultProblem(snapshot);
@@ -105,13 +114,7 @@ export function ChatOnlyBanner({ snapshot, onCommand }: ChatOnlyBannerProps): Re
     }
     return (
       <div className="chat-only-banner" role="status" aria-live="polite">
-        <span>
-          {t(
-            selectedRow(snapshot)?.kind === "code"
-              ? "shell.chat_only.registered_code"
-              : "shell.chat_only.registered",
-          )}
-        </span>
+        <span>{t("shell.chat_only.registered")}</span>
         <CommandButton id="workspace.select" snapshot={snapshot} onCommand={onCommand} />
       </div>
     );

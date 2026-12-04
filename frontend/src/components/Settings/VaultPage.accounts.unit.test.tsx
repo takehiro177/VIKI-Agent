@@ -1,6 +1,6 @@
-/** Workspaces and Vault's "Claude account per folder" selects: shown only while this launch runs
- * an extra account, one per registered folder, writing `workspace:<id>` into the picks map and
- * removing it again for Default. */
+/** Settings › Vault's "Claude account per vault" selects: shown only while this launch runs an
+ * extra account, one per registered vault (a project's own pick is on its page in Projects),
+ * writing `workspace:<id>` into the picks map and removing it again for Default. */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Capabilities, SettingsView } from "../../clients/app/shellApi";
@@ -14,13 +14,14 @@ import {
   workspaceFixture,
 } from "../../testShell";
 import { PICKS_KEY } from "./claudeAccounts";
-import { WorkspacesPage } from "./WorkspacesPage";
+import { VaultPage } from "./VaultPage";
 
 afterEach(cleanup);
 
 const WORK = "11111111-1111-4111-8111-111111111111";
 const GONE = "99999999-9999-4999-8999-999999999999";
 const VAULT_ID = "22222222-2222-4222-8222-222222222222";
+const SECOND_ID = "33333333-3333-4333-8333-333333333333";
 const CODE_ID = "44444444-4444-4444-8444-444444444444";
 
 const WITH_ACCOUNTS = capabilitiesFixture({
@@ -40,6 +41,7 @@ function withPicks(picks: Record<string, string>): SettingsView {
 function renderPage(capabilities: Capabilities, settings: SettingsView) {
   const listing = listingFixture([
     workspaceFixture({ workspace_id: VAULT_ID, name: "Notes" }),
+    workspaceFixture({ workspace_id: SECOND_ID, name: "Archive" }),
     workspaceFixture({ workspace_id: CODE_ID, kind: "code", name: "Project" }),
   ]);
   let current = settings;
@@ -66,37 +68,46 @@ function renderPage(capabilities: Capabilities, settings: SettingsView) {
     refreshWorkspaces: vi.fn(async () => {}),
   } as unknown as ShellStore;
   const view = render(
-    <WorkspacesPage api={fakeShellApi()} store={store} snapshot={snapshot()} onCommand={vi.fn()} />,
+    <VaultPage api={fakeShellApi()} store={store} snapshot={snapshot()} onCommand={vi.fn()} />,
   );
   return { patch, view };
 }
 
 test("no extra account this launch: no account selects", () => {
   renderPage(capabilitiesFixture(), withPicks({}));
-  expect(screen.queryByText("Claude account per folder")).toBeNull();
+  expect(screen.queryByText("Claude account per vault")).toBeNull();
+  expect(screen.queryByRole("combobox")).toBeNull();
 });
 
-test("a folder's pick is written under its workspace id, and Default removes it", async () => {
+test("a vault's pick is written under its workspace id, and Default removes it", async () => {
   const { patch } = renderPage(WITH_ACCOUNTS, withPicks({ "bot:x": WORK }));
-  expect(screen.getByRole("heading", { name: "Claude account per folder" })).toBeTruthy();
-  const project = screen.getByRole("combobox", { name: "Project" }) as HTMLSelectElement;
-  expect(project.value).toBe("default");
-  expect([...project.options].map((option) => option.text)).toEqual([
+  expect(screen.getByRole("heading", { name: "Claude account per vault" })).toBeTruthy();
+  const notes = screen.getByRole("combobox", { name: "Notes" }) as HTMLSelectElement;
+  expect(notes.value).toBe("default");
+  expect([...notes.options].map((option) => option.text)).toEqual([
     "Default (this computer's Claude Code home)",
     "Work",
   ]);
   await act(async () => {
-    fireEvent.change(project, { target: { value: WORK } });
+    fireEvent.change(notes, { target: { value: WORK } });
   });
   expect(patch).toHaveBeenLastCalledWith({
-    [PICKS_KEY]: JSON.stringify({ "bot:x": WORK, [`workspace:${CODE_ID}`]: WORK }),
+    [PICKS_KEY]: JSON.stringify({ "bot:x": WORK, [`workspace:${VAULT_ID}`]: WORK }),
   });
   expect(screen.getByText("Saved").getAttribute("role")).toBe("status");
 
   await act(async () => {
-    fireEvent.change(project, { target: { value: "default" } });
+    fireEvent.change(notes, { target: { value: "default" } });
   });
   expect(patch).toHaveBeenLastCalledWith({ [PICKS_KEY]: JSON.stringify({ "bot:x": WORK }) });
+});
+
+test("one select per vault and none for a project", () => {
+  renderPage(WITH_ACCOUNTS, withPicks({}));
+  expect(screen.getByRole("combobox", { name: "Notes" })).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "Archive" })).toBeTruthy();
+  expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+  expect(screen.getAllByRole("combobox")).toHaveLength(2);
 });
 
 test("a pick naming an account that is gone stays selected, labelled as gone", () => {

@@ -14,7 +14,7 @@ Settings opens on these pages, in this order:
 - **Appearance and Accessibility** — theme, display size, spacing and motion.
 - **Chat** — defaults for new chats, voice input and reading replies aloud.
 - **Providers** — Claude Code setup, Magpie routing and chat models.
-- **Workspaces and Vault** — your notes folder and the code folders chats can work in.
+- **Vault** — your notes folder, the other vaults, and each vault's Claude account. A project's trust, sharing and Claude account are on its page in **Projects**.
 - **Instructions and Persona** — shows this vault's `AGENTS.md` and `CLAUDE.md` in full, with their paths. In an Ordinary vault you can edit either file here: **Save** replaces the file, and **Discard changes** goes back to the saved text. Both files steer every chat in the vault but Bot chats, which skip them; changes apply to chats started or reopened after the save. If the file changed on disk after you opened it, saving stops, your edit stays and the version on disk is shown: select **Replace the version on disk** to save your edit over it, or **Discard changes** to use it. Text-direction marks, zero-width characters and other characters that draw nothing are written as their code, such as `<U+202E>`, with a warning, and the editor lists the lines that hold them; the file itself keeps them. A character the file can't hold, a control character or a broken one, stops **Save** and is selected in the text. A protected vault, or a file with control characters or line endings the editor can't keep (a lone CR, or a mix of kinds), is shown read-only. A missing file can't be edited here. The Persona form drafts a change to the Persona section in a new chat for Claude Code.
 - **Privacy and Storage** — instruction previews and folder paths in diagnostics.
 - **Diagnostics and About** — the app's version, where your data goes, and a diagnostics report.
@@ -22,7 +22,7 @@ Settings opens on these pages, in this order:
 ## Finding a setting
 
 Use **Search settings** to search labels and descriptions. Results also find pages such as
-**Providers**, **Workspaces and Vault** and **Instructions and Persona**. Select **Open this page** to reach
+**Providers**, **Vault** and **Instructions and Persona**. Select **Open this page** to reach
 the matching controls.
 
 ## Saving changes
@@ -60,7 +60,7 @@ folder starts there, or in its worktree, and reads the `.mcp.json` there. Code f
 new chats and a Bot's code copy add their files, skills, commands, agents and plugin choices, but
 Claude Code does not read their `.mcp.json`. In chat-only mode, chats start in VIKI Agent's own
 folder: choose **All my folders** in the setup commands, or set a vault in
-**Workspaces and Vault**. A running chat keeps the servers it started with, so start a new chat after you change
+**Vault**. A running chat keeps the servers it started with, so start a new chat after you change
 `.mcp.json`. The switches in a chat's **MCP servers** dialog are saved by Claude Code in its own
 `~/.claude.json`; VIKI Agent writes nothing there. A Bot's own servers, named `viki_…`, are added in **Bot settings** on the Bots page, then **MCP servers**, where you can also switch off servers from your Claude Code for that Bot. They run for that Bot's chats in any vault.
 
@@ -197,9 +197,9 @@ custom endpoint's configured context limit, and token counting for context check
 estimate. A server with a smaller context limit may reject a long conversation before
 automatic compaction starts. Request compaction before that limit is reached.
 
-## Switching workspaces
+## Switching vaults
 
-On the **Workspaces and Vault** page, **Change vault…** opens your system's folder picker on a different vault, and **New vault…** creates one; switching applies at the next launch, not immediately. **Other vaults** lists every vault you have registered besides the active one, each with **Use this vault** to switch to it.
+On the **Vault** page, **Change vault…** opens your system's folder picker on a different vault, and **New vault…** creates one; switching applies at the next launch, not immediately. **Other vaults** lists every vault you have registered besides the active one, each with **Use this vault** to switch to it.
 
 ## Names and avatars
 
@@ -213,7 +213,7 @@ use their own pictures.
 The vault card's **Details** shows the vault named on the card, including while another vault
 is selected for the next launch.
 
-**Details** on your vault, or **Details and trust** on a workspace's menu, shows what VIKI Agent found in the folder, with a preview of its `CLAUDE.md` and `AGENTS.md` unless **Hide instruction previews** is on under **Privacy and Storage**. **Git identity** and **Git root commits found** show whether VIKI Agent could read the folder's Git history. With the instruction files' contents, that is how it recognises a copy of a protected vault, and **Inherits from** names the protected vault a copy came from. **Overlapping workspaces** lists other workspaces that sit inside or around the folder, and **Paths note saves never write** lists `CLAUDE.md`, `.claude/` and `.git/`.
+**Details** on your vault shows what VIKI Agent found in the folder, with a preview of its `CLAUDE.md` and `AGENTS.md` unless **Hide instruction previews** is on under **Privacy and Storage**. **Git identity** and **Git root commits found** show whether VIKI Agent could read the folder's Git history. With the instruction files' contents, that is how it recognises a copy of a protected vault, and **Inherits from** names the protected vault a copy came from. **Overlapping workspaces** lists other registered folders that sit inside or around the folder, and **Paths note saves never write** lists `CLAUDE.md`, `.claude/` and `.git/`.
 
 For code folders, **Files the Code editor won't save** lists protected paths such as
 `.git/`, `.claude/`, `.codex/`, `.viki/`, `.env` and credential or key files. Trust

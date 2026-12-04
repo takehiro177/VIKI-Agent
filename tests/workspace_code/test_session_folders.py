@@ -304,11 +304,13 @@ async def test_a_session_with_a_root_adds_no_folders(env: Env) -> None:
     assert await roots.folders(SESSION) == ()
 
 
-async def test_a_launch_in_a_code_folder_adds_no_folders(env: Env) -> None:
+async def test_a_stored_code_selection_launches_chat_only_and_adds_the_ticked_folders(
+    env: Env,
+) -> None:
     active, ticked = env.code(), env.code("other")
-    env.service.select(COMMAND, active)
-    assert await _roots(env, [ticked]).folders(SESSION) == ()
-    assert env.store.get_session_root(SESSION) is None  # the launch decides, not a row
+    env.store.select_workspace(active)  # a code selection an earlier version stored
+    assert await _roots(env, [ticked]).folders(SESSION) == (Path(env.display(ticked)),)
+    assert env.store.get_session_root(SESSION) is None
 
 
 # --- a shared project's work-home folder --------------------------------------------------------

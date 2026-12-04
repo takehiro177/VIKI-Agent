@@ -35,9 +35,6 @@ MAX_CLAUDE_ACCOUNTS = 8  # chat.claude_accounts: the Claude homes the user adds 
 MAX_ACCOUNT_PICKS = 128  # chat.claude_account_picks: folder and Bot picks kept at once
 MAX_ACCOUNT_LABEL = 40
 MAX_ACCOUNT_FOLDER = 512
-MAX_FOLDER_GROUPS = 16  # code.folder_groups: the saved groups of code folders
-MAX_GROUP_NAME = 40
-GROUP_FOLDERS = (2, 8)  # a group's code folders: a task across folders takes 2 to 8
 # chat.max_live_sessions is read at every admission: SettingsService.max_live_sessions() caches
 # its result for this long so that hot path skips the store. A module-level name so tests can
 # monkeypatch the clock.
@@ -241,13 +238,6 @@ KEYS: Mapping[str, SettingSpec] = {
     "workbench.worktree_cleanup": _spec(
         "workbench.worktree_cleanup", "bool", None, True, "now", False
     ),
-    # Saved groups of code folders for a task across folders, a JSON array of
-    # `{"id", "name", "workspace_ids"}` (`_folder_groups`); personal, machine-local ids. 16 groups
-    # of at most 465 canonical characters each (a 40-quote name, escaped, and 8 quoted ids with
-    # 7 commas), 15 commas and 2 brackets: 7457, the exact worst case.
-    "code.folder_groups": _spec(
-        "code.folder_groups", "string", None, "[]", "now", True, max_len=7457
-    ),
     # The folder chats' worktrees live in ("" = the default work home, `work_home()`); an
     # absolute printable path, machine-local.
     "code.work_home": _spec("code.work_home", "string", None, "", "now", True, max_len=1024),
@@ -443,10 +433,11 @@ KEYS: Mapping[str, SettingSpec] = {
 }
 
 # Keys an earlier version stored and this one no longer has: `locale.language` chose the UI
-# language, and the UI is English only. A stored document or a settings export may still carry
-# one. Reading drops it, so it is never applied, shown or exported, and the next saved change
+# language, and the UI is English only; `code.folder_groups` held saved groups of code folders.
+# A stored document or a settings export may still carry
+# either. Reading drops it, so it is never applied, shown or exported, and the next saved change
 # leaves it out of the stored document; an import skips it without a preview row.
-RETIRED_KEYS = frozenset({"locale.language"})
+RETIRED_KEYS = frozenset({"locale.language", "code.folder_groups"})
 
 
 def identity_avatar_ids(document: str) -> frozenset[str] | None:
@@ -741,44 +732,6 @@ def _claude_account_picks(text: str) -> str:
     return json.dumps(parsed, sort_keys=True, separators=(",", ":"))
 
 
-def _folder_groups(text: str) -> str:
-    """The canonical JSON of a `code.folder_groups` value: a JSON array of at most
-    MAX_FOLDER_GROUPS objects with exactly `id` (a canonical UUID, unique), `name` (1 to
-    MAX_GROUP_NAME characters, no control character) and `workspace_ids` (GROUP_FOLDERS unique
-    canonical UUIDs, the first the primary folder). Order is kept. Raises `_FieldError`."""
-    try:
-        parsed = json.loads(
-            text, parse_constant=_refuse_constant, object_pairs_hook=_no_repeated_key
-        )
-    except ValueError, RecursionError:
-        raise _FieldError("not_allowed") from None
-    if not isinstance(parsed, list) or len(parsed) > MAX_FOLDER_GROUPS:
-        raise _FieldError("not_allowed")
-    seen: set[str] = set()
-    least, most = GROUP_FOLDERS
-    for group in parsed:
-        if not isinstance(group, dict) or set(group) != {"id", "name", "workspace_ids"}:
-            raise _FieldError("not_allowed")
-        group_id, name, workspace_ids = group["id"], group["name"], group["workspace_ids"]
-        if not _canonical_id(group_id) or group_id in seen:
-            raise _FieldError("not_allowed")
-        seen.add(group_id)
-        if not isinstance(name, str):
-            raise _FieldError("invalid_type")
-        if any(unicodedata.category(ch) == "Cc" for ch in name):
-            raise _FieldError("control_characters")
-        if not 1 <= len(name) <= MAX_GROUP_NAME:
-            raise _FieldError("too_long")
-        if (
-            not isinstance(workspace_ids, list)
-            or not least <= len(workspace_ids) <= most
-            or not all(_canonical_id(workspace_id) for workspace_id in workspace_ids)
-            or len(set(workspace_ids)) != len(workspace_ids)
-        ):
-            raise _FieldError("not_allowed")
-    return json.dumps(parsed, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-
-
 def _valid_instant(value: str) -> bool:
     """Whether `value` is an exact 24-character `YYYY-MM-DDTHH:MM:SS.mmmZ` UTC stamp (`_now`'s
     own format; the same check as `decision_loop.contracts._instant`, kept local here)."""
@@ -991,8 +944,6 @@ def _validate_change(key: str, value: object) -> object | None:
             return _claude_accounts(normalized)
         if key == "chat.claude_account_picks":
             return _claude_account_picks(normalized)
-        if key == "code.folder_groups":
-            return _folder_groups(normalized)
         if key == "decision.never_send":
             return _never_send_list(normalized)
         if (

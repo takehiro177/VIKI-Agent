@@ -392,6 +392,17 @@ async function openTree(): Promise<void> {
     }),
   );
 }
+/** The Code sidebar's Changes tab (the Files tab is open first), then the changed file `name`. */
+async function openChange(name: string): Promise<void> {
+  await click(
+    within(screen.getByRole("tablist", { name: "Code navigation" })).getByRole("tab", {
+      name: "Changes",
+    }),
+  );
+  await click(
+    within(screen.getByRole("region", { name: "Code sidebar" })).getByRole("button", { name }),
+  );
+}
 const treeFile = (name: string) =>
   within(screen.getByRole("region", { name: "Code sidebar" })).getByRole("button", { name });
 
@@ -591,14 +602,12 @@ test("the Code tree opens a file beside the chat when a pane fits, else in the m
   expect(within(pane(1)).getByRole("heading", { name: "a.ts" })).toBeTruthy();
 });
 
-test("the Git chip opens a changed file in a pane beside the chat, with its diff", async () => {
+test("the Changes tab opens a changed file in a pane beside the chat, with its diff", async () => {
   await mount({ stored: chatAlone() });
+  await openTree();
   stubRoom(1000);
 
-  await click(document.querySelector(".git-chip") as HTMLElement);
-  await click(
-    within(screen.getByRole("dialog", { name: "Git" })).getByRole("button", { name: ".M a.ts" }),
-  );
+  await openChange(".M a.ts");
 
   expect(centerPane()).toBeNull();
   expect(paneSections()).toHaveLength(2);
@@ -867,7 +876,7 @@ test("narrower than the panes need, a file tab dropped on the one pane changes n
   expect(storedLayout()).toBe(before);
 });
 
-test("a closed file tab takes its request along: the Git chip reopening that file in the same tab id shows its diff", async () => {
+test("a closed file tab takes its request along: the Changes tab reopening that file in the same tab id shows its diff", async () => {
   await mount({ stored: chatAlone() });
   await openTree();
   stubRoom(1000);
@@ -876,10 +885,7 @@ test("a closed file tab takes its request along: the Git chip reopening that fil
   await click(screen.getByRole("button", { name: "Close: a.ts" }));
   expect(paneSections()).toHaveLength(0);
 
-  await click(document.querySelector(".git-chip") as HTMLElement);
-  await click(
-    within(screen.getByRole("dialog", { name: "Git" })).getByRole("button", { name: ".M a.ts" }),
-  );
+  await openChange(".M a.ts");
 
   expect(document.getElementById("session-tab-f1")).not.toBeNull();
   expect(within(pane(1)).getByText("+changed line")).toBeTruthy();

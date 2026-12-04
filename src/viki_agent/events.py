@@ -673,7 +673,7 @@ CLIENT_MESSAGES: dict[str, tuple[str, ...]] = {
     "session.close": ("session_id", "generation", "command_id", "?turn_id"),
     "open.url": ("url",),
     "open.vault": ("path",),
-    "open.code": ("workspace_id", "path", "?line"),
+    "open.code": ("workspace_id", "path", "?line", "?worktree_id"),
     "open.bot_memory": ("workspace_id", "path"),
     "open.transcript": ("session_id",),
     "updates.check": ("ui",),

@@ -25,7 +25,7 @@ from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent import __main__ as launcher
 from viki_agent import server, winproc
 from viki_agent.app import provider_login
-from viki_agent.code import code_checks, terminal_launch
+from viki_agent.code import code_checks
 from viki_agent.code.check_runs import CheckRunner
 from viki_agent.code.code_files import CodeFiles
 from viki_agent.code.code_git import CodeGit
@@ -144,7 +144,7 @@ class Integration:
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
-        kind: str = "code",
+        kind: str = "vault",
         *,
         windows: Any = None,
     ) -> None:
@@ -152,10 +152,7 @@ class Integration:
         self.spaces = service_at(tmp_path, self.state.store)
         root = tmp_path / "workspace"
         root.mkdir()
-        if kind == "code":
-            wid = trusted(self.spaces, root)
-            self.spaces.select(COMMAND, wid)
-        elif kind == "vault":
+        if kind == "vault":
             workspace, _ = self.spaces.register_existing(COMMAND, str(root))
             self.spaces.select(COMMAND, workspace.workspace_id)
         elif kind == "ephemeral":
@@ -218,7 +215,7 @@ class Integration:
         return self.bot._actor, self.drivers[-1][2]
 
 
-@pytest.mark.parametrize("kind", ["code", "vault", "ephemeral", "scratch"])
+@pytest.mark.parametrize("kind", ["vault", "ephemeral", "scratch"])
 async def test_bot_pins_root_and_auto_mode(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -233,14 +230,14 @@ async def test_bot_pins_root_and_auto_mode(
 
     def persist(sid: str, **kwargs: Any) -> Prefs:
         if kwargs.get("mode") == "auto":
-            assert (rig.state.store.get_session_root(sid) is not None) == (kind == "code")
+            assert rig.state.store.get_session_root(sid) is None
             assert rig.manager.get(sid) is None
         return remember(sid, **kwargs)
 
     def create(sid: str, **kwargs: Any) -> Any:
         assert str(uuid.UUID(sid)) == sid and rig.state.prefs(sid).mode == "auto"
         row = rig.state.store.get_session_root(sid)
-        assert (row is not None) == (kind == "code")
+        assert row is None
         return original(sid, **kwargs)
 
     monkeypatch.setattr(rig.manager, "create", create)
@@ -292,8 +289,8 @@ async def test_bot_refuses_workspace_drift(
         changed = {
             "revision": 99,
             "policy_revision": 99,
-            "policy": "existing_readonly",
-            "kind": "vault",
+            "policy": "protected",
+            "kind": "code",
         }
         original = rig.spaces.get
         monkeypatch.setattr(
@@ -683,7 +680,6 @@ async def test_check_preview_cli_and_console_callers_scrub_bridge_configuration(
     monkeypatch.setattr(Path, "home", classmethod(lambda _: tmp_path / "home"))
     monkeypatch.setattr(code_checks, "CHECKS_SUPPORTED", True)
     monkeypatch.setattr(provider_login, "LOGIN_SUPPORTED", True)
-    monkeypatch.setattr(terminal_launch, "TERMINAL_SUPPORTED", True)
     seen: list[str] = []
 
     def start(name: str, *, cwd: Any, env: Any) -> Any:
@@ -693,14 +689,13 @@ async def test_check_preview_cli_and_console_callers_scrub_bridge_configuration(
 
     monkeypatch.setattr(winproc, "start_shell", start)
     monkeypatch.setattr(winproc, "open_console", lambda *_, **kwargs: start("console", **kwargs))
-    monkeypatch.setattr(
-        winproc, "open_terminal", lambda cwd, env: start("terminal", cwd=cwd, env=env)
-    )
     roots = SessionRoots(rig.state.store, rig.spaces, exists=lambda _: False, actor=rig.manager.get)
     code_git = CodeGit(rig.spaces, CodeFiles(rig.spaces), git_available=lambda: False)
     checks = CheckRunner(rig.state.store, rig.spaces, code_git, roots)
     monkeypatch.setattr(checks, "_snapshot", lambda *_: (None, None))
-    wid = rig.active.workspace.workspace_id
+    code_root = tmp_path / "code-folder"
+    code_root.mkdir()
+    wid = trusted(rig.spaces, code_root)
     check = code_checks.CheckService(rig.state.store, rig.spaces).add_check(
         wid, "Synthetic", "check", 600
     )
@@ -771,18 +766,9 @@ async def test_check_preview_cli_and_console_callers_scrub_bridge_configuration(
         origins=origins,
         workers=workers,
     )
-    terminal = terminal_launch.terminal_launch_routes(
-        rig.state.store,
-        rig.spaces,
-        roots,
-        authorized=lambda _: True,
-        origins=origins,
-        workers=workers,
-    )
     try:
         assert (await login[0].endpoint(request)).status_code == 200
-        assert (await terminal[0].endpoint(request)).status_code == 200
-        assert seen == ["check", "preview", "preview-browser", "cli", "console", "terminal"]
+        assert seen == ["check", "preview", "preview-browser", "cli", "console"]
         assert all(child.released for child in fake.children)
     finally:
         await asyncio.gather(*workers, return_exceptions=True)

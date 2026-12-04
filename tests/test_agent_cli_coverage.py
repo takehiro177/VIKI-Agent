@@ -153,7 +153,6 @@ UNCOVERED: list[tuple[str, str]] = [
     ("POST", "/api/v2/code/{workspace_id}/previews"),
     ("POST", "/api/v2/code/{workspace_id}/push"),
     ("POST", "/api/v2/code/{workspace_id}/push/check"),
-    ("POST", "/api/v2/code/{workspace_id}/terminal"),
     ("POST", "/api/v2/commands"),
     ("POST", "/api/v2/conversation-archives"),
     ("POST", "/api/v2/data/reset"),

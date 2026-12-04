@@ -17,6 +17,7 @@ import {
   sessionRow,
 } from "../../accept/m3b/fakes";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
+import type { CodeApi } from "../../clients/code/codeApi";
 import { type RootsApi, RootsApiError } from "../../clients/code/rootsApi";
 import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
 import type { ProfileApi } from "../../clients/profiles/profileApi";
@@ -379,18 +380,28 @@ test("AC1: the New menu lists Shell, the installed agents, More agents and Run i
   expect(focused).toEqual([X, Y]);
 });
 
-test("AC2: with no trusted code folder the menu shows the note and Open Workspaces and Vault, and nothing starts", async () => {
+test("AC2: with no trusted project the menu shows the note and Open Projects, and nothing starts", async () => {
   const fake = fakeTerminals();
-  await mount(fake.terminals, { folders: [] });
+  const pending = () => new Promise<never>(() => {});
+  const codeApi: CodeApi = {
+    tree: vi.fn(pending),
+    file: vi.fn(pending),
+    search: vi.fn(pending),
+    changes: vi.fn(pending),
+    diff: vi.fn(pending),
+    save: vi.fn(pending),
+  };
+  await mount(fake.terminals, { folders: [], props: { codeApi } });
   fake.list([]);
   await settled();
 
   const menu = await openMenu();
   expect(within(menu).getByText(t("terminals.no_folders"))).toBeTruthy();
-  expect(items(menu)).toEqual(["Open Workspaces and Vault"]);
-  await choose(menu, "Open Workspaces and Vault");
+  expect(items(menu)).toEqual(["Open Projects"]);
+  await choose(menu, "Open Projects");
   expect(fake.starts).toEqual([]);
   expect(screen.queryByRole("menu")).toBeNull();
+  expect(screen.getByRole("heading", { name: "Projects", level: 1 })).toBeTruthy();
 });
 
 test("the New menu is drawn only with a ready, supported terminals client and tabs", async () => {

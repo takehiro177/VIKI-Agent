@@ -169,7 +169,10 @@ export function commandFor(
       return state(inView === "onboarding" && shell.settingsStatus !== "unavailable", null);
     case "workspace.select":
       if (recovery) return state(false, "reason.recovery");
-      return state((shell.workspaces?.workspaces.length ?? 0) > 0, "reason.no_workspaces");
+      return state(
+        shell.workspaces?.workspaces.some((row) => row.kind !== "code") ?? false,
+        "reason.no_workspaces",
+      );
     case "settings.open":
       return state(!recovery, "reason.recovery");
     case "settings.search":

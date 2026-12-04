@@ -497,6 +497,10 @@ describe("words", () => {
       expect(createRefusalText(code), code).toBe(en["projects.refusal.git"]);
   });
 
+  test("the session limit reads in the limit's own words", () => {
+    expect(createRefusalText("too_many_sessions")).toBe(en["worktrees.refusal.too_many_sessions"]);
+  });
+
   test("an unknown code reads the generic refusal", () => {
     expect(createRefusalText("something_new")).toBe(en["projects.refusal.other"]);
     expect(createRefusalText(null)).toBe(en["projects.refusal.other"]);
@@ -907,6 +911,211 @@ describe("createProjectsStore", () => {
       store.stop();
       wait[0]?.resolve(made);
       expect(await done).toEqual(made);
+      expect(store.getSnapshot().pending).toEqual([]);
+    });
+  });
+  describe("createAcross (Also in)", () => {
+    const SESSION = "20000000-0000-4000-8000-000000000001";
+    const targets = [
+      { workspaceId: P1, policyRevision: 3, rootPhysicalId: "phys-1" },
+      { workspaceId: P2, policyRevision: 4, rootPhysicalId: "phys-2" },
+    ];
+    const taskRoot = (): SessionRootJson =>
+      root(SESSION, P1, "10000000-0000-4000-8000-0000000000e1", {
+        additional_workspace_ids: [P2],
+        additional_worktree_ids: ["10000000-0000-4000-8000-0000000000e2"],
+      });
+    const madeTrees = () => [
+      tree({
+        worktree_id: "10000000-0000-4000-8000-0000000000e1",
+        workspace_id: P1,
+        branch: "viki/fix",
+        name: "fix",
+      }),
+      tree({
+        worktree_id: "10000000-0000-4000-8000-0000000000e2",
+        workspace_id: P2,
+        branch: "viki/fix",
+        name: "fix",
+      }),
+    ];
+
+    function across() {
+      const calls = {
+        roots: vi.fn(async () => ({ roots: [] as SessionRootJson[], truncated: false })),
+        worktrees: vi.fn(async () => ({ worktrees: [] as WorktreeJson[], truncated: false })),
+        cleanup: vi.fn(async () => []),
+        create: vi.fn(),
+        startTask: vi.fn(async (_body: unknown) => ({ root: taskRoot(), worktrees: madeTrees() })),
+      };
+      const store = createProjectsStore(calls as unknown as RootsApi, {
+        timers: { set: () => 1, clear: () => undefined },
+      });
+      /** What the app's `startRecordedSession(record, true, draft)` does with the record step. */
+      const start = vi.fn(async (record: (id: string) => Promise<void>) => {
+        try {
+          await record(SESSION);
+          return null;
+        } catch (error) {
+          return error instanceof RootsApiError ? error : new RootsApiError("unavailable");
+        }
+      });
+      return { store, calls, start };
+    }
+    const rowsNow = (store: ReturnType<typeof across>["store"]) =>
+      store.getSnapshot().pending.map((p) => [p.workspaceId, p.phase, p.error]);
+
+    beforeEach(() => resetRoots());
+    afterEach(() => resetRoots());
+
+    test("shows one setting-up row per project at once and sends the one task body", async () => {
+      const { store, calls, start } = across();
+      const done = store.createAcross(
+        targets,
+        { name: "fix", purpose: "Fix it", base: "dev", firstMessage: "Go." },
+        start,
+      );
+      expect(store.getSnapshot().pending.map((p) => [p.id, p.workspaceId, p.phase])).toEqual([
+        ["pending-1", P1, "setting_up"],
+        ["pending-2", P2, "setting_up"],
+      ]);
+      await done;
+      expect(calls.startTask).toHaveBeenCalledTimes(1);
+      expect(calls.startTask).toHaveBeenCalledWith({
+        session_id: SESSION,
+        name: "fix",
+        purpose: "Fix it",
+        folders: [
+          { workspace_id: P1, policy_revision: 3, root_physical_id: "phys-1" },
+          { workspace_id: P2, policy_revision: 4, root_physical_id: "phys-2" },
+        ],
+      });
+      expect(calls.create).not.toHaveBeenCalled();
+    });
+
+    test("leaves purpose out when empty and never sends a branch, a base or the first message", async () => {
+      const { store, calls, start } = across();
+      await store.createAcross(targets, { name: "fix", firstMessage: "Go.", branch: "x" }, start);
+      expect(calls.startTask.mock.calls[0]?.[0]).toEqual({
+        session_id: SESSION,
+        name: "fix",
+        folders: expect.any(Array),
+      });
+    });
+
+    test("on success every row resolves together, the root and trees are noted, the trees returned", async () => {
+      const { store, start } = across();
+      const result = await store.createAcross(targets, { name: "fix" }, start);
+      expect(result).toEqual(madeTrees());
+      expect(store.getSnapshot().pending).toEqual([]);
+      const { result: held } = readRoots();
+      expect(held.worktrees.map((w) => w.worktree_id).sort()).toEqual(
+        madeTrees()
+          .map((w) => w.worktree_id)
+          .sort(),
+      );
+      expect(held.roots.get(SESSION)?.additional_workspace_ids).toEqual([P2]);
+    });
+
+    test("no row resolves before the one answer comes", async () => {
+      const { store, calls, start } = across();
+      let release: (value: { root: SessionRootJson; worktrees: WorktreeJson[] }) => void = () => {};
+      calls.startTask.mockImplementationOnce(
+        () => new Promise((resolve) => (release = resolve as typeof release)),
+      );
+      const done = store.createAcross(targets, { name: "fix" }, start);
+      await flush();
+      expect(store.getSnapshot().pending).toHaveLength(2);
+      release({ root: taskRoot(), worktrees: madeTrees() });
+      await done;
+      expect(store.getSnapshot().pending).toEqual([]);
+    });
+
+    test("a refusal naming a project fails that row with the code and drops the others", async () => {
+      const { store, calls, start } = across();
+      calls.startTask.mockRejectedValueOnce(new RootsApiError("name_taken", P2));
+      expect(await store.createAcross(targets, { name: "fix" }, start)).toBeNull();
+      expect(rowsNow(store)).toEqual([[P2, "failed", "name_taken"]]);
+      expect(store.getSnapshot().pending[0]?.form).toEqual({ name: "fix" });
+    });
+
+    test("a refusal naming no project fails every row with the code", async () => {
+      const { store, calls, start } = across();
+      calls.startTask.mockRejectedValueOnce(new RootsApiError("worktree_limit"));
+      await store.createAcross(targets, { name: "fix" }, start);
+      expect(rowsNow(store)).toEqual([
+        [P1, "failed", "worktree_limit"],
+        [P2, "failed", "worktree_limit"],
+      ]);
+    });
+
+    test("a refusal naming a project that is not a target fails every row", async () => {
+      const { store, calls, start } = across();
+      calls.startTask.mockRejectedValueOnce(
+        new RootsApiError("low_disk", "00000000-0000-4000-8000-0000000000ff"),
+      );
+      await store.createAcross(targets, { name: "fix" }, start);
+      expect(rowsNow(store)).toEqual([
+        [P1, "failed", "low_disk"],
+        [P2, "failed", "low_disk"],
+      ]);
+    });
+
+    test("a start that refuses before recording fails every row with its code", async () => {
+      const { store, calls } = across();
+      const start = vi.fn(async () => new RootsApiError("too_many_sessions"));
+      expect(await store.createAcross(targets, { name: "fix" }, start)).toBeNull();
+      expect(calls.startTask).not.toHaveBeenCalled();
+      expect(rowsNow(store)).toEqual([
+        [P1, "failed", "too_many_sessions"],
+        [P2, "failed", "too_many_sessions"],
+      ]);
+    });
+
+    test("an api without startTask reads as unavailable", async () => {
+      const { store, calls, start } = across();
+      (calls as { startTask?: unknown }).startTask = undefined;
+      await store.createAcross(targets, { name: "fix" }, start);
+      expect(rowsNow(store)).toEqual([
+        [P1, "failed", "unavailable"],
+        [P2, "failed", "unavailable"],
+      ]);
+    });
+
+    test("a start that throws reads as unavailable", async () => {
+      const { store } = across();
+      const start = vi.fn(async () => {
+        throw new Error("boom");
+      });
+      await store.createAcross(targets, { name: "fix" }, start);
+      expect(rowsNow(store)).toEqual([
+        [P1, "failed", "unavailable"],
+        [P2, "failed", "unavailable"],
+      ]);
+    });
+
+    test("Retry on a failed Also in row sends the whole task again, all rows setting up", async () => {
+      const { store, calls, start } = across();
+      calls.startTask.mockRejectedValueOnce(new RootsApiError("low_disk", P2));
+      await store.createAcross(targets, { name: "fix", purpose: "p" }, start);
+      const id = store.getSnapshot().pending[0]?.id ?? "";
+      const again = store.retry(id);
+      expect(rowsNow(store)).toEqual([
+        [P1, "setting_up", null],
+        [P2, "setting_up", null],
+      ]);
+      expect(await again).toBeNull();
+      expect(calls.startTask).toHaveBeenCalledTimes(2);
+      expect(calls.startTask.mock.calls[1]?.[0]).toEqual(calls.startTask.mock.calls[0]?.[0]);
+      expect(store.getSnapshot().pending).toEqual([]);
+      expect(calls.create).not.toHaveBeenCalled();
+    });
+
+    test("dismiss drops a failed Also in row", async () => {
+      const { store, calls, start } = across();
+      calls.startTask.mockRejectedValueOnce(new RootsApiError("name_taken", P1));
+      await store.createAcross(targets, { name: "fix" }, start);
+      store.dismiss(store.getSnapshot().pending[0]?.id ?? "");
       expect(store.getSnapshot().pending).toEqual([]);
     });
   });

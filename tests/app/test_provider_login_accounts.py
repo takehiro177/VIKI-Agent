@@ -18,7 +18,7 @@ from starlette.testclient import TestClient
 
 from tests.test_server import BEARER, ORIGIN
 from tests.test_winproc import _program
-from tests.workspace_code.test_open_terminal import _record
+from tests.workspace_code.terminal_fixtures import _record
 from viki_agent import winproc
 from viki_agent.accounts import ClaudeAccounts
 from viki_agent.app import provider_login

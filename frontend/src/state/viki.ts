@@ -40,7 +40,13 @@ export interface Actions {
   ): Promise<ControlOutcome>;
   openUrl(url: string): void;
   openVault(path: string): void;
-  openCode(workspaceId: string, path: string, line: number | null): void;
+  /** `worktreeId` targets one worktree: sent as the optional `worktree_id` field, never in `path`. */
+  openCode(
+    workspaceId: string,
+    path: string,
+    line: number | null,
+    worktreeId?: string | null,
+  ): void;
   openBotMemory(workspaceId: string, path: string): void;
   openTranscript(sessionId: string): void;
   /** True proves browser socket handoff only, same as `send`: never durable or native
@@ -520,8 +526,14 @@ export function createViki(options: VikiOptions): Viki {
     openVault(path) {
       client.send({ type: "open.vault", path });
     },
-    openCode(workspace_id, path, line) {
-      client.send({ type: "open.code", workspace_id, path, ...(line === null ? {} : { line }) });
+    openCode(workspace_id, path, line, worktreeId) {
+      client.send({
+        type: "open.code",
+        workspace_id,
+        path,
+        ...(line === null ? {} : { line }),
+        ...(worktreeId ? { worktree_id: worktreeId } : {}),
+      });
     },
     openBotMemory(workspace_id, path) {
       client.send({ type: "open.bot_memory", workspace_id, path });

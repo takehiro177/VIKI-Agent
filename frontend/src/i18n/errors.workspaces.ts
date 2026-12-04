@@ -34,8 +34,7 @@ export const catalog = defineCatalog({
     "error.unsupported_location": "This volume or mount cannot hold a vault.",
     "error.kind_mismatch": "This folder is already registered as the other kind (vault or code).",
     "error.trust_required": "Trust this folder first.",
-    "error.workspace_active":
-      "The active folder's trust can't change. Select another workspace and restart first.",
+    "error.vault_required": "Only a vault can be the launch folder.",
 
     "field.invalid_path": "Not a usable path.",
     "field.invalid_name": "Not a usable name (1–256 characters).",
@@ -65,10 +64,7 @@ export const catalog = defineCatalog({
     "field.unsupported_location.network": "Network folders cannot hold a vault.",
 
     "error.not_removable": "Only code folders can be removed from this list.",
-    "error.workspace_in_use":
-      "Chats start in this folder, so it can't be removed. Choose another vault first.",
-    "error.worktrees_present":
-      "This folder still has worktrees. Remove them in the Code view first.",
+    "error.worktrees_present": "This project still has worktrees. Remove them in Projects first.",
     "error.picker_unavailable": "This computer can't show a folder picker. Type the path instead.",
     "error.picker_busy": "A folder picker is already open.",
     "error.picker_failed": "The folder picker couldn't open. Type the path instead.",

@@ -287,21 +287,16 @@ async def test_resolve_without_a_row_in_a_vault_writes_nothing(env: Env) -> None
     assert env.roots.list() == ([], False)
 
 
-async def test_resolve_without_a_row_records_the_active_code_folder(env: Env) -> None:
+async def test_resolve_without_a_row_after_a_stored_code_selection_writes_nothing(
+    env: Env,
+) -> None:
     workspace_id = env.code()
-    env.service.select(COMMAND, workspace_id)
+    env.store.select_workspace(workspace_id)  # a code selection an earlier version stored
     active = env.service.resolve_active()
-    assert active.workspace.kind == "code"
+    assert active.chat_only and active.workspace.kind == "scratch"
     assert await env.roots.resolve(SESSION) is None
-    row = env.store.get_session_root(SESSION)
-    assert row is not None
-    assert (row["workspace_id"], row["worktree_id"], row["display_root"]) == (
-        workspace_id,
-        None,
-        str(active.cwd),
-    )
-    # The next spawn finds the row and runs in that folder, whatever is active by then.
-    assert await env.roots.resolve(SESSION) == active.cwd
+    assert env.roots.list() == ([], False)
+    assert env.store.get_session_root(SESSION) is None
 
 
 # --- resolve: a recorded root -----------------------------------------------------------------

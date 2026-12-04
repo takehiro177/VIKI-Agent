@@ -30,9 +30,10 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
-import { appUrl, launchEdge, TEST_TOKEN } from "../../harness";
-import { ORIGIN, type Server, startServer } from "../../server";
+import { appUrl, launchEdge } from "../../harness";
+import { type Server, startServer } from "../../server";
 import { navigateSidebar, openProjectsPage } from "../../sidebar-navigation";
+import { addProject } from "./addProject";
 
 /** `scripts/e2e_server.py`'s own SCRATCH root, mirrored as `e2e/scenarios/code/projects.test.ts` does. */
 const SCRATCH =
@@ -96,31 +97,6 @@ async function filesTab(page: Page): Promise<Locator> {
   return project;
 }
 
-/** Settings → Workspaces and Vault → Add folders (typed path) → Trust…, acknowledging whatever
- * the panel asks. The typed field shows at once only where the OS folder picker is unavailable
- * (a headless runner); elsewhere it sits behind "Type a path instead". The server answers the
- * status the page read at load, so this branch never races that read. */
-async function registerAndTrust(page: Page): Promise<void> {
-  const picker = await page.request.get(`${ORIGIN}/api/v2/folders/pick`, {
-    headers: { authorization: `Bearer ${TEST_TOKEN}` },
-  });
-  const { available } = (await picker.json()) as { available: boolean };
-  await page.keyboard.press("Control+Comma");
-  await page.waitForSelector('[data-region="settings"]');
-  await page.getByRole("tab", { name: "Workspaces and Vault" }).click();
-  const addFolders = page.locator(".ws-add");
-  if (available) await addFolders.getByRole("button", { name: "Type a path instead" }).click();
-  await addFolders.getByLabel("Code folder path").fill(CODE);
-  await addFolders.getByRole("button", { name: "Add", exact: true }).click();
-  await page.locator(".workspace-row .chip", { hasText: /^Not trusted$/ }).waitFor();
-  await page.getByRole("button", { name: "Trust…" }).first().click();
-  await page.getByRole("button", { name: "Trust this folder" }).click();
-  const acknowledgements = page.locator(".policy-acknowledgements input[type=checkbox]");
-  for (const box of await acknowledgements.all()) await box.check();
-  await page.locator(".policy-acknowledgements").getByRole("button", { name: "Apply" }).click();
-  await page.locator(".workspace-row .chip", { hasText: /^Trusted$/ }).waitFor();
-}
-
 /** Server up, repository made, folder trusted, the project's Files tab showing: the page and its
  * request URLs. */
 async function begin(width: number): Promise<{ page: Page; requests: string[] }> {
@@ -132,7 +108,7 @@ async function begin(width: number): Promise<{ page: Page; requests: string[] }>
   page.on("request", (request) => requests.push(request.url()));
   await page.goto(appUrl());
   await page.waitForSelector('[data-region="shell"]');
-  await registerAndTrust(page);
+  await addProject(page, CODE);
   const files = await filesTab(page);
   await files
     .locator(".workbench-tree")

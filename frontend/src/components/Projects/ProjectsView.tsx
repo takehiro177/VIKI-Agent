@@ -12,7 +12,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
-import type { WorktreeJson } from "../../clients/code/rootsApi";
+import type { RootsApiError, WorktreeJson } from "../../clients/code/rootsApi";
 import { t } from "../../i18n/t";
 import type { PrimaryAction } from "../../state/primaryAction";
 import {
@@ -60,6 +60,13 @@ export interface ProjectsViewProps {
   /** A worktree made from New worktree, called only while the user is still on the page they
    * started from. `firstMessage` is the unsent draft for the chat the app opens. */
   onCreated: (worktree: WorktreeJson, firstMessage: string | undefined) => void;
+  /** Also in's start: `record` makes the trees and the chat's root under a fresh session id, then
+   * the chat opens with `draft` unsent. Answers the refusal, or null once started. Without it New
+   * worktree has no Also in. */
+  startSession?: (
+    record: (sessionId: string) => Promise<void>,
+    draft: string | undefined,
+  ) => Promise<RootsApiError | null>;
 }
 
 const selectionKey = (selection: ProjectsSelection | null): string =>
@@ -84,6 +91,7 @@ export function ProjectsView({
   onAction,
   onAddProject,
   onCreated,
+  startSession,
 }: ProjectsViewProps): ReactElement {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const roots = useRoots();
@@ -167,6 +175,16 @@ export function ProjectsView({
     void store.create(target, form).then((made) => finish(started, made, form.firstMessage));
   }
 
+  /** Also in: the same name in every chosen project, one chat in the first project's tree. */
+  function createAcross(workspaceIds: readonly string[], form: NewWorktreeForm): void {
+    if (!startSession) return;
+    const targets = workspaceIds
+      .map(targetOf)
+      .filter((target): target is CreateTarget => target !== null);
+    if (targets.length !== workspaceIds.length) return;
+    void store.createAcross(targets, form, (record) => startSession(record, form.firstMessage));
+  }
+
   function retry(pendingId: string): void {
     const form = snapshot.pending.find((entry) => entry.id === pendingId)?.form;
     const started = here.current;
@@ -247,6 +265,7 @@ export function ProjectsView({
           projects={creatable}
           start={dialog}
           onCreate={create}
+          onCreateAcross={startSession ? createAcross : undefined}
           onClose={() => setDialog(null)}
         />
       ) : null}

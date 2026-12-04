@@ -15,8 +15,6 @@ export const catalog = defineCatalog({
       "No vault is connected. This conversation runs in a shared temporary working folder.",
     "shell.chat_only.registered":
       "A vault is registered and becomes active on the next launch. This conversation continues in the shared temporary folder.",
-    "shell.chat_only.registered_code":
-      "A code folder is selected and becomes active on the next launch. This conversation continues in the shared temporary folder.",
 
     "shell.readiness.config_dir":
       "CLAUDE_CONFIG_DIR isn't an absolute folder path; sessions cannot start until it is fixed or removed.",
@@ -110,13 +108,18 @@ export const catalog = defineCatalog({
       "Could not request notification permission. Try again.",
     "shell.rail.waiting": "{n} waiting for you",
 
-    "shell.chat_folders.one": "+1 folder",
-    "shell.chat_folders.many": "+{n} folders",
-    "shell.chat_folders.title": "This chat can work in",
-    "shell.chat_folders.label": "Folders this chat can work in",
-    "shell.chat_folders.starts_here": "· starts here",
-    "shell.chat_folders.manage": "Manage workspaces in Settings",
-    "shell.chat_folders.code_copy": "Code copy of {folder} · {branch}",
+    "shell.place.worktree": "{project} › {name}",
+    "shell.place.main": "{project} · main checkout",
+    "shell.place.bot": "{project} · Bot worktree",
+    "shell.place.projects.one": "1 project",
+    "shell.place.projects.many": "{n} projects",
+    "shell.place.label": "Where this chat works",
+    "shell.place.show": "Show worktree",
+    "shell.place.terminal": "Open terminal here",
+    "shell.place.manage": "Manage in Projects",
+    "shell.chat_only.pick_vault": "The selected folder is a project. Pick a vault to launch in.",
+    "shell.new_chat_here.worktree": "New chat in this worktree",
+    "shell.new_chat_here.main": "New chat in main checkout",
 
     "shell.limit.raise": "Or raise the limit in Settings.",
     "shell.limit.change": "Change limit",

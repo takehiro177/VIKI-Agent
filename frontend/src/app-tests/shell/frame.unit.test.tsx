@@ -4,7 +4,7 @@
  * from that chip in the center pane. GitChip, StatusBar, ConversationHeader and SessionTabs have
  * their own suites; this one pins what App passes them.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { emptyRails, fakeRest, fakeViki, localIso, sessionRow } from "../../accept/m3b/fakes";
@@ -115,7 +115,7 @@ test("a vault window's git chip leads the status bar with its last commit, and t
   expect(screen.getByText("last commit c8868e6 19:16")).toBeTruthy();
 });
 
-test("a chat rooted in a code folder shows that folder's chip, and its changed file opens in the center", async () => {
+test("a chat rooted in a project shows its place in the header, and the Git chip stays the vault's", async () => {
   const vault = workspaceFixture();
   const folder = workspaceFixture({
     workspace_id: CODE_ID,
@@ -210,24 +210,14 @@ test("a chat rooted in a code folder shows that folder's chip, and its changed f
   act(() => fake.socket.open());
   await openRow(SID);
 
-  const chip = await waitFor(() => {
-    const found = container.querySelector<HTMLElement>('[data-region="statusbar"] .git-chip');
-    expect(found?.textContent ?? "").toContain("feat/x · 1 changed");
-    return found as HTMLElement;
+  // The chat header names where the chat works; the status bar's Git chip is the vault's only,
+  // so a project chat adds no chip of its own and reads no project changes.
+  await waitFor(() => {
+    expect(
+      container.querySelector('[data-region="conversation-header"]')?.textContent ?? "",
+    ).toContain("app code · main checkout");
   });
-  expect(code.changes).toHaveBeenCalledWith(CODE_ID, expect.anything());
+  expect(container.querySelector('[data-region="statusbar"] .git-chip')).toBeNull();
+  expect(code.changes).not.toHaveBeenCalled();
   expect(container.querySelector('[data-region="center-pane"]')).toBeNull();
-  await act(async () => {
-    fireEvent.click(chip);
-  });
-  await act(async () => {
-    fireEvent.click(
-      within(screen.getByRole("dialog", { name: "Git" })).getByRole("button", {
-        name: /src\/a\.ts/,
-      }),
-    );
-  });
-  expect(container.querySelector('[data-region="center-pane"]')).not.toBeNull();
-  expect(code.file).toHaveBeenCalledWith(CODE_ID, "src/a.ts", expect.anything());
-  expect(code.diff).toHaveBeenCalledWith(CODE_ID, "src/a.ts", expect.anything());
 });
