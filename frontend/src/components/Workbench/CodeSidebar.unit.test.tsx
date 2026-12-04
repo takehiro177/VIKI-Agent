@@ -147,7 +147,7 @@ test("unsaved refs stay reachable without a tree entry or automatic editing", as
       name: upper.ref,
     }),
   ).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Code folder"), { target: { value: B } });
+  fireEvent.change(screen.getByLabelText("Project"), { target: { value: B } });
   await settle();
   const inactiveRows = within(screen.getByRole("group", { name: "Unsaved changes" }));
   expect(inactiveRows.queryByRole("button", { name: lower.ref })).toBeNull();
@@ -218,7 +218,7 @@ test("the explorer emits exact selections without reading or rendering file cont
     folders: [folder(A, "Alpha"), folder(B, "Beta"), folder("vault", "Vault", { kind: "vault" })],
   });
   await settle();
-  expect((screen.getByLabelText("Code folder") as HTMLSelectElement).value).toBe(B);
+  expect((screen.getByLabelText("Project") as HTMLSelectElement).value).toBe(B);
   expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(["Alpha", "Beta"]);
   expect(vi.mocked(props.api.tree).mock.calls[0]?.slice(0, 2)).toEqual([B, ""]);
   expect(document.activeElement).toBe(document.body);
@@ -280,7 +280,7 @@ test("nested refs and changes select the current registered folder without eager
 test("folder changes clear selection but unmounting a drawer does not clear it", async () => {
   const { props, unmount } = setup();
   await settle();
-  fireEvent.change(screen.getByLabelText("Code folder"), { target: { value: B } });
+  fireEvent.change(screen.getByLabelText("Project"), { target: { value: B } });
   expect(props.onOpen).toHaveBeenCalledExactlyOnceWith(null);
   unmount();
   expect(props.onOpen).toHaveBeenCalledTimes(1);
@@ -330,7 +330,7 @@ test("private changes and unavailable roots cannot emit file requests", async ()
 
 test("empty and untrusted explorers retain guidance and explicit Projects access", async () => {
   const { props, rerender } = setup({ folders: [] });
-  expect(screen.getByText("No code folders yet. Open one in Settings → Workspaces.")).toBeTruthy();
+  expect(screen.getByText("No projects yet. Add one in Projects.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Open in Projects" }));
   expect(props.onOpenProjects).toHaveBeenCalledExactlyOnceWith();
   expect(props.api.tree).not.toHaveBeenCalled();
@@ -343,9 +343,7 @@ test("empty and untrusted explorers retain guidance and explicit Projects access
   );
   fireEvent.click(screen.getByRole("tab", { name: "Changes" }));
   await settle();
-  expect(
-    screen.getByText("Trust this folder in Settings → Workspaces to see its Git changes."),
-  ).toBeTruthy();
+  expect(screen.getByText("Trust this project in Projects to see its Git changes.")).toBeTruthy();
 });
 
 test("the Files and Changes tabs retain their roving keyboard behavior", async () => {
@@ -369,7 +367,7 @@ test.each([false, true])(
   async (withDiff) => {
     const { props, unmount } = setup();
     await settle();
-    fireEvent.change(screen.getByLabelText("Code folder"), { target: { value: B } });
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: B } });
     if (withDiff) fireEvent.click(screen.getByRole("tab", { name: "Changes" }));
     await settle();
     const label = withDiff ? ".M a.ts" : "a.ts";
@@ -380,7 +378,7 @@ test.each([false, true])(
     unmount();
     render(<CodeSidebar {...props} selected={selected} />);
     await settle();
-    expect((screen.getByLabelText("Code folder") as HTMLSelectElement).value).toBe(B);
+    expect((screen.getByLabelText("Project") as HTMLSelectElement).value).toBe(B);
     expect(
       screen
         .getByRole("tab", { name: withDiff ? "Changes" : "Files" })

@@ -4,8 +4,8 @@
 <p>VIKI Agent is a local chat window for Claude Code. By default, it runs the Claude Code CLI on the
 sign-in Claude Code is set up with, such as your Claude plan or an API key. It uses the CLI&#x27;s own instructions, skills, hooks and permissions.</p>
 <p>A chat can read or change files through Claude Code tools, according to those settings. See
-<a href="security.html">Security</a> before opening a workspace you do not trust.</p>
-</header><details class="manual-toc"><summary>On this page</summary><ol><li><a href="#using-your-own-model"><span class="toc-number" aria-hidden="true">01</span><span class="toc-label">Using your own model</span></a></li><li><a href="#chat-and-approve-work"><span class="toc-number" aria-hidden="true">02</span><span class="toc-label">Chat and approve work</span></a></li><li><a href="#read-and-organize-conversations"><span class="toc-number" aria-hidden="true">03</span><span class="toc-label">Read and organize conversations</span></a></li><li><a href="#workspaces-notes-and-code"><span class="toc-number" aria-hidden="true">04</span><span class="toc-label">Workspaces, notes and code</span></a></li><li><a href="#terminals"><span class="toc-number" aria-hidden="true">05</span><span class="toc-label">Terminals</span></a></li><li><a href="#bots"><span class="toc-number" aria-hidden="true">06</span><span class="toc-label">Bots</span></a></li><li><a href="#routines-skills-and-context"><span class="toc-number" aria-hidden="true">07</span><span class="toc-label">Routines, skills and context</span></a></li><li><a href="#decision"><span class="toc-number" aria-hidden="true">08</span><span class="toc-label">Decision</span></a></li><li><a href="#messaging"><span class="toc-number" aria-hidden="true">09</span><span class="toc-label">Messaging</span></a></li><li><a href="#save-and-recover-data"><span class="toc-number" aria-hidden="true">10</span><span class="toc-label">Save and recover data</span></a></li></ol></details><section class="manual-section" aria-labelledby="using-your-own-model"><h2 id="using-your-own-model"><span class="section-number" aria-hidden="true">01</span>Using your own model</h2>
+<a href="security.html">Security</a> before opening a project you do not trust.</p>
+</header><details class="manual-toc"><summary>On this page</summary><ol><li><a href="#using-your-own-model"><span class="toc-number" aria-hidden="true">01</span><span class="toc-label">Using your own model</span></a></li><li><a href="#chat-and-approve-work"><span class="toc-number" aria-hidden="true">02</span><span class="toc-label">Chat and approve work</span></a></li><li><a href="#read-and-organize-conversations"><span class="toc-number" aria-hidden="true">03</span><span class="toc-label">Read and organize conversations</span></a></li><li><a href="#vaults-notes-and-projects"><span class="toc-number" aria-hidden="true">04</span><span class="toc-label">Vaults, notes and projects</span></a></li><li><a href="#terminals"><span class="toc-number" aria-hidden="true">05</span><span class="toc-label">Terminals</span></a></li><li><a href="#bots"><span class="toc-number" aria-hidden="true">06</span><span class="toc-label">Bots</span></a></li><li><a href="#routines-skills-and-context"><span class="toc-number" aria-hidden="true">07</span><span class="toc-label">Routines, skills and context</span></a></li><li><a href="#decision"><span class="toc-number" aria-hidden="true">08</span><span class="toc-label">Decision</span></a></li><li><a href="#messaging"><span class="toc-number" aria-hidden="true">09</span><span class="toc-label">Messaging</span></a></li><li><a href="#save-and-recover-data"><span class="toc-number" aria-hidden="true">10</span><span class="toc-label">Save and recover data</span></a></li></ol></details><section class="manual-section" aria-labelledby="using-your-own-model"><h2 id="using-your-own-model"><span class="section-number" aria-hidden="true">01</span>Using your own model</h2>
 <p>Open <strong>Settings › Providers › Chat models</strong> to choose your Claude Code sign-in or add a model
 or routing group from Magpie. Magpie manages provider API keys and routing. VIKI
 chooses which model or group a chat uses; Claude Code handles its tools and permissions.</p>
@@ -335,7 +335,7 @@ with an <strong>Open Windows voice settings</strong> button on Windows.</div></l
 <p>If you edit the message box while voice input is finishing, the edited draft stays unsent. Review
 it and send it yourself.</p>
 <h3 id="needs-you-and-approvals">Needs you and Approvals</h3>
-<p>In the Chat and Code views, <strong>Needs you</strong> stays at the top of the right panel, above its tabs, and shows the number of waiting items.</p>
+<p>In a chat and on a project&#x27;s page, <strong>Needs you</strong> stays at the top of the right panel, above its tabs, and shows the number of waiting items.</p>
 <p>A tool permission from a chat that&#x27;s off screen can be answered in the list with <strong>Allow once</strong> or <strong>Deny</strong>. The row shows the whole command beside the buttons, on the lines it was written on. A long command scrolls, and a line under it says when part of it is out of view. For half a second after the buttons appear or move, a mouse click on <strong>Allow once</strong> or <strong>Deny</strong> is ignored and the buttons look dimmed; the keyboard still works. An agent run opened from the VIKI panel lists its waiting tool requests the same way, with the same buttons. Other tool permissions, plans and questions open their chat; selecting a plan or question focuses its exact card. New requests are announced once per batch: a single request gets a short description, while several get a count.</p>
 <p>When the window is too narrow to dock the right panel, the <strong>VIKI panel</strong> toggle shows a dot when something needs you. Its accessible description and tooltip give the waiting count.</p>
 <p>The <strong>Turn on desktop notices</strong> button in <strong>Needs you</strong> enables the same notification setting used for routine notices. VIKI Agent offers desktop notices only while it is in the background. Browser notification permission and quiet hours still apply.</p>
@@ -397,8 +397,8 @@ in that dialog shows that folder for the active vault, with <strong>Copy folder
 path</strong>. With no vault path, it points to the folder under <strong>Your vault</strong> in
 <strong>Settings › Vault</strong>. In chat-only mode, chats start in VIKI Agent&#x27;s own folder:
 choose <strong>All my folders</strong> below, or set a vault.</div></li>
-<li><strong class="label-term">Code folders</strong><div class="label-body">a chat in a code folder starts in that folder, or in its worktree, and reads
-the <code>.mcp.json</code> there. Code folders ticked for new chats, and a Bot&#x27;s code copy, add their
+<li><strong class="label-term">Projects</strong><div class="label-body">a chat in a project starts in its folder, or in its worktree, and reads
+the <code>.mcp.json</code> there. Projects shared with vault chats, and a Bot worktree, add their
 files, skills, commands, agents and plugin choices; Claude Code does not read their
 <code>.mcp.json</code>.</div></li>
 <li><strong class="label-term">New chats</strong><div class="label-body">a running chat keeps the servers it started with. After you add or change
@@ -448,7 +448,7 @@ motion), the rails&#x27; and launcher&#x27;s layout, the code editor&#x27;s font
 icon, and read-aloud speed and voice.</div></li>
 <li><strong class="label-term">Everything else waits for your Apply</strong><div class="label-body">every other setting, and turning a routine on, adds
 a banner naming the chat and the exact change — a setting&#x27;s whole current and new value (for a
-reset, the value it discards), or a routine&#x27;s schedule, profile, workspace and whole prompt —
+reset, the value it discards), or a routine&#x27;s schedule, profile, vault and whole prompt —
 with <strong>Apply</strong> and <strong>Reject</strong>. A long value scrolls in its own box, and a hidden or
 text-reordering character shows as its code, for example <code>&lt;U+202E&gt;</code>. <strong>Reject</strong>, or leaving it
 for 10 minutes, changes nothing.</div></li>
@@ -585,7 +585,7 @@ protected vault. Both have a review step before anything is sent or created.</p>
 lists its type and tool and, when available, its hash and size.</p>
 <p>Read the result&#x27;s status and path before relying on it. Receiving a result does not verify its
 contents.</p>
-</section><section class="manual-section" aria-labelledby="workspaces-notes-and-code"><h2 id="workspaces-notes-and-code"><span class="section-number" aria-hidden="true">04</span>Workspaces, notes and code</h2>
+</section><section class="manual-section" aria-labelledby="vaults-notes-and-projects"><h2 id="vaults-notes-and-projects"><span class="section-number" aria-hidden="true">04</span>Vaults, notes and projects</h2>
 <p>This section covers your vault and its notes, and your projects.</p>
 <h3 id="choose-or-create-a-vault">Choose or create a vault</h3>
 <p>In <strong>Settings › Vault</strong>:</p>
@@ -911,7 +911,7 @@ never removed. The two Git checks still work.</p>
 tab. <strong>Settings › General › Clean up idle worktrees</strong> turns this off. A worktree folder VIKI Agent
 could not delete after removing the worktree is deleted at the start of the next sweep, also with
 <strong>Clean up idle worktrees</strong> off.</p>
-<p>A copy of a code folder that a Bot chat or Bot thread still uses is kept, and the <strong>Worktrees</strong> tab
+<p>A copy of a project that a Bot chat or Bot thread still uses is kept, and the <strong>Worktrees</strong> tab
 labels it <strong>In use by a Bot chat</strong>. A copy whose chat, thread or Bot was deleted is removed when
 its work is proven merged, kept while its pull request is open, and otherwise archived with its
 branch kept, even with cleanup off.</p>
@@ -922,7 +922,7 @@ scratch folder is deleted with it, never archived.</p>
 <p>A chat you opened in the VIKI Agent window can make its own worktree for code work, list the
 worktrees, and finish one, by running <code>viki-agent</code>
 (<a href="security.html#the-viki-agent-command-in-chats">The viki-agent command in chats</a>). Each trusted
-code folder is a project with a short name (its slug, from the folder&#x27;s name), and <code>viki-agent project list</code> shows them.</p>
+project has a short name (its slug, from the folder&#x27;s name), and <code>viki-agent project list</code> shows them.</p>
 <ul class="label-list">
 <li><strong class="label-term">Where they go</strong><div class="label-body">
 <p>the work home, one folder per project. Its default is a <code>viki-work</code> folder
@@ -931,7 +931,7 @@ absolute path; leave it empty for the default. A chat&#x27;s change to this sett
 Apply, like any setting that is not about how the window looks.</p>
 </div></li>
 <li><strong class="label-term">What the folder must be</strong><div class="label-body">
-<p>not a code folder or inside one, not inside a Git repository, not
+<p>not a project or inside one, not inside a Git repository, not
 VIKI Agent&#x27;s data folder or the folder of Bot copies beside it, nor inside or around either, and
 with no link in its path. An existing folder must already be private to you, else VIKI Agent
 refuses to use it; a missing one is created private. If it can&#x27;t be used, the command says so
@@ -959,7 +959,7 @@ The copy runs nothing. Bot copies and adopted worktrees get none.</p>
 </div></li>
 <li><strong class="label-term">Setup check</strong><div class="label-body">
 <p>add a saved check in the <strong>Checks</strong> tab with <strong>Run in every new worktree</strong>
-ticked. Each code folder has at most one; the box is set only when you add the check, so to
+ticked. Each project has at most one; the box is set only when you add the check, so to
 change it, delete the check and add it again. VIKI Agent runs it on its own only in a worktree
 you make in the window. A <strong>Restore</strong>, in the window or by a chat, gets its <code>.worktreeinclude</code>
 files only: in the window its setup is one click in <strong>Checks</strong>, and a chat&#x27;s restore still
@@ -1045,7 +1045,7 @@ counts toward the limit of at most 32 worktrees until you remove it. <strong>Rem
 <strong>Worktrees</strong> tab works when Git status shows no changes in the copy, for a switched branch or an
 uninitialised submodule, for example. With changes, conflicts, untracked files or an initialised
 submodule the app refuses: clean the copy up in a terminal first (finish or abort the operation,
-commit or delete the files), or run <code>git worktree remove --force &lt;copy path&gt;</code> in the code folder,
+commit or delete the files), or run <code>git worktree remove --force &lt;copy path&gt;</code> in the project,
 then select <strong>Remove</strong> to clear the row. Removing a copy discards whatever is only in it,
 including changes hidden from Git status.</p>
 <h3 id="worktrees-made-outside-viki-agent">Worktrees made outside VIKI Agent</h3>
@@ -1185,7 +1185,7 @@ git-ignored files with the worktree, as the window&#x27;s Remove does.</p>
 <p>To inspect code from a chat:</p>
 <ol>
 <li>Select <strong>Work</strong> in the right panel&#x27;s tabs.</li>
-<li>Choose a registered <strong>Code folder</strong>.</li>
+<li>Choose a registered <strong>Project</strong>.</li>
 <li>Open a file from <strong>Files</strong>, or a change from <strong>Changes</strong>.</li>
 </ol>
 <p>The read-only preview opens in a pane beside the chat when there is room, else in the middle pane.
@@ -1199,11 +1199,11 @@ instead.</div></li>
 <li><strong class="label-term">On a narrow window</strong><div class="label-body">open <strong>VIKI panel</strong>. Selecting a file closes the drawer and leaves the
 preview open.</div></li>
 </ul>
-<p>Browsing does not change the active workspace.</p>
+<p>Browsing does not change the active vault.</p>
 <p>Python, JavaScript and TypeScript (including JSX and TSX), and JSON use syntax colors in the
 preview and editor. Other file types and large or costly previews can stay plain text.</p>
 <h3 id="edit-code">Edit code</h3>
-<p>Use the pencil <strong>Edit</strong> button to edit a supported text file in a trusted, ordinary code folder.
+<p>Use the pencil <strong>Edit</strong> button to edit a supported text file in a trusted, ordinary project.
 If <strong>Edit</strong> is unavailable, check the file or folder&#x27;s message.</p>
 <ul>
 <li><strong>Save</strong> and <strong>Revert</strong> work in the middle pane.</li>
@@ -1219,7 +1219,7 @@ another drive, such as a network drive, Save says the drive does not support sav
 <p>Unsaved code edits stay in the current window when you browse other files, return to chat or
 navigate elsewhere.</p>
 <ul class="label-list">
-<li><strong class="label-term">Finding them</strong><div class="label-body">the <strong>Code folder</strong> menu marks folders with <code>(unsaved)</code>. The
+<li><strong class="label-term">Finding them</strong><div class="label-body">the <strong>Project</strong> menu marks projects with <code>(unsaved)</code>. The
 <strong>Unsaved changes</strong> list shows their file references.</div></li>
 <li><strong class="label-term">Resuming</strong><div class="label-body">reopen a file, then choose <strong>Edit</strong>.</div></li>
 <li><strong class="label-term">A retained file that cannot be opened here</strong><div class="label-body">open the file again from its project&#x27;s <strong>Files</strong> tab to recover its edit.</div></li>
@@ -1235,7 +1235,7 @@ counts as an unsaved edit.</div></li>
 <h3 id="code-quotes-and-vault-excerpts">Code quotes and vault excerpts</h3>
 <p>Select lines and use <strong>Quote in chat</strong> to append their exact file reference to the draft.</p>
 <ul>
-<li>Only the active code folder can supply a quote.</li>
+<li>Only the active project can supply a quote.</li>
 <li>Quoting does not send the message.</li>
 <li>The sidebar browses registered folders. It does not automatically follow a chat&#x27;s session
 worktree. Add a project with <strong>Add project…</strong> on <strong>Projects</strong> if it is not listed.</li>
@@ -1265,10 +1265,10 @@ menu offers:</p>
 <li><strong class="label-term">Agents</strong><div class="label-body">each coding agent from VIKI Agent&#x27;s fixed list of 19 that it found installed on this
 computer. <strong>More agents</strong> lists the rest of that list, each with a link to get it; install it,
 then start it here.</div></li>
-<li><strong class="label-term">Run in</strong><div class="label-body">last in the menu, as &quot;Run in: folder · branch&quot;. It is the selected chat&#x27;s code
-folder, or its worktree when that is ready. Without a chat, it is the last place you used in
+<li><strong class="label-term">Run in</strong><div class="label-body">last in the menu, as &quot;Run in: folder · branch&quot;. It is the selected chat&#x27;s project,
+or its worktree when that is ready. Without a chat, it is the last place you used in
 this window, else the first trusted folder by name. Select it to choose another trusted folder
-or one of its ready worktrees. With no trusted code folder, the menu says so and offers <strong>Open
+or one of its ready worktrees. With no trusted project, the menu says so and offers <strong>Open
 Projects</strong>, where you add one with <strong>Add project…</strong>.</div></li>
 </ul>
 <p>A terminal keeps running while VIKI Agent is open, up to 16 at once, ended ones included. At the
@@ -1370,7 +1370,7 @@ message box has its own Stop control.</li>
 </ul>
 <p>See <a href="bots.html#shared-bot-threads">Shared Bot threads</a> for its limits.</p>
 <h3 id="code-copies-for-a-bot">Code copies for a Bot</h3>
-<p>In <strong>Bot settings</strong> on the Bots page, <strong>Code folder</strong> gives a Bot one trusted code folder; the default is
+<p>In <strong>Bot settings</strong> on the Bots page, <strong>Project</strong> gives a Bot one trusted project; the default is
 <strong>None</strong>. Its main chat and each task thread then work in their own copy of that folder, made
 when you send the chat&#x27;s first message, and a Bot thread&#x27;s Bots share one copy. Routine runs get
 none.</p>
@@ -1388,14 +1388,14 @@ or Claude Code in the copy runs them: publishing a branch with upstream tracking
 an editor&#x27;s publish action), switching to a branch that sets upstream tracking, adding or changing
 a remote, or <code>git config</code> for your name or e-mail. VIKI Agent&#x27;s Git actions in Projects and a new Bot chat
 refuse, the status bar&#x27;s Git chip shows an unknown status with no branch, commit or change count
-while that folder is the active workspace, the <strong>Worktrees</strong> tab shows the confirm control as soon
-as it opens, and <strong>Code folder</strong> in Bot settings shows a sentence that names the same way out when
-saving a code folder is refused. The check continues after the folder&#x27;s last copy is gone, until
+while that folder is the active vault, the <strong>Worktrees</strong> tab shows the confirm control as soon
+as it opens, and <strong>Project</strong> in Bot settings shows a sentence that names the same way out when
+saving a project is refused. The check continues after the folder&#x27;s last copy is gone, until
 you remove the folder from the list (<strong>Remove from list…</strong> in Settings). Confirming means you have looked at the
 current settings and accept them as the new baseline.</div></li>
 </ul>
 <p>See <a href="bots.html#code-copies-for-a-bot">Code copies for a Bot</a> for the waits, the 32-worktree limit and
-what happens when a chat is deleted, and <a href="security.html#bot-code-copies">Security</a> for what a Bot can
+what happens when a chat is deleted, and <a href="security.html#bot-worktrees">Security</a> for what a Bot can
 do in a copy.</p>
 <h3 id="kanban">Kanban</h3>
 <p>The sidebar&#x27;s <strong>Kanban</strong> is a Kanban view of notes directly in <code>kanban/</code>, and it updates on its own
@@ -1410,8 +1410,8 @@ settings. Creating a card alone starts no specialist. See
 <p>In <strong>Routines</strong>:</p>
 <ol>
 <li>Create a prompt.</li>
-<li>Choose its workspace and profile. New routines start with the active vault when it is
-available, or the first listed vault. Review the workspace before saving.</li>
+<li>Choose its vault and profile. New routines start with the active vault when it is
+available, or the first listed vault. Review the vault before saving.</li>
 <li>Test it.</li>
 <li>Once tested, enable its schedule.</li>
 </ol>
@@ -1465,10 +1465,10 @@ selected chat, separately from the catalog.</div></li>
 <p>Calls show <strong>Calling</strong>, <strong>Invoked</strong>, <strong>Failed</strong> or <strong>Result unknown</strong>. A slash expansion may not
 produce a recorded Skill tool call. These call rows do not identify a native source or ref.</p>
 <h3 id="status-bar">Status bar</h3>
-<p>The status bar starts with the Git chip: the branch and state of the vault, or of the code folder
+<p>The status bar starts with the Git chip: the branch and state of the vault, or of the project
 the open chat runs in.</p>
 <ul class="label-list">
-<li><strong class="label-term">Clicking the chip</strong><div class="label-body">shows the repository, branch, HEAD and last commit. For a code folder, it
+<li><strong class="label-term">Clicking the chip</strong><div class="label-body">shows the repository, branch, HEAD and last commit. For a project, it
 lists up to 10 changed files, each opening in the middle pane.</div></li>
 <li><strong class="label-term">After the chip</strong><div class="label-body">a plan-limit meter and short notices follow, including a warning when Claude
 Code is signed out or Git is missing.</div></li>
@@ -1571,7 +1571,7 @@ whose cited notes changed, and messaging bridges that stopped.</li>
 limit, in <strong>Prepared for your review</strong> or <strong>Work that can make changes</strong>, and the longer
 explanation sits under <strong>More about this</strong>.</p>
 <ul class="label-list">
-<li><strong class="label-term">Default daily limits</strong><div class="label-body">five prepared drafts and three work chats, counted across workspaces.</div></li>
+<li><strong class="label-term">Default daily limits</strong><div class="label-body">five prepared drafts and three work chats, counted across vaults.</div></li>
 <li><strong class="label-term">Chats at once</strong><div class="label-body">at most two chats VIKI starts run at once.</div></li>
 <li><strong class="label-term">Pause automatic starts at Claude plan usage</strong><div class="label-body">80% by default. It holds the chats VIKI would
 start on its own while your plan use is that high or your plan limit is reached.</div></li>
@@ -1584,7 +1584,7 @@ here.</div></li>
 <li><strong class="label-term">Start Bots&#x27; work</strong><div class="label-body">lets VIKI start a Bot&#x27;s tested routine set to
 <strong>Only when a card is waiting</strong> when one of your <code>todo</code> cards waits for its seat. <strong>Ask first</strong>
 by default. Capped by <strong>Daily limit: Bot runs VIKI starts</strong> (4 by default).</div></li>
-<li><strong class="label-term">Look on my behalf</strong><div class="label-body">lets VIKI start a chat in plan mode in a trusted code folder whose
+<li><strong class="label-term">Look on my behalf</strong><div class="label-body">lets VIKI start a chat in plan mode in a trusted project whose
 uncommitted changes have not changed for a day or more. Its aim is to look for what is half-done
 or risky. <strong>Allowed</strong> by default. Capped by <strong>Daily limit: looks VIKI starts</strong> (3 by default).</div></li>
 <li><strong class="label-term">Take a second look at my work</strong><div class="label-body">lets VIKI start a chat in plan mode after a long task or work
@@ -1601,7 +1601,7 @@ a handoff when its context is 70% full or more, and literature notes for the web
 reply fetched. Each is put in that chat&#x27;s message box only when you select it. Capped by
 <strong>Daily limit: message drafts</strong> (3 by default).</div></li>
 <li><strong class="label-term">Run my saved checks</strong><div class="label-body">lets VIKI run the saved checks you have run in a trusted
-code folder when that folder moves to a new commit they have not run on. VIKI then reports
+project when that project moves to a new commit they have not run on. VIKI then reports
 whether they passed. <strong>Ask first</strong> by default. Capped by
 <strong>Daily limit: new commits VIKI checks</strong> (3 by default).</div></li>
 <li><strong class="label-term">Suggest destinations for my inbox</strong><div class="label-body">lets VIKI run the inbox&#x27;s read-only suggestion run when
@@ -1692,14 +1692,14 @@ it.</div></li>
 again in the same launch.</div></li>
 <li><strong class="label-term">After a stop</strong><div class="label-body">turn it on again once cleanup and any cooldown allow it.</div></li>
 <li><strong class="label-term">Next launch</strong><div class="label-body">a bot you leave on reconnects on its own the next time VIKI Agent starts in the
-workspace you turned it on in. In any other workspace, it stays off until you turn it on there.</div></li>
+vault you turned it on in. In any other vault, it stays off until you turn it on there.</div></li>
 <li><strong class="label-term">A restart-required message</strong><div class="label-body">needs a new launch.</div></li>
 <li><strong class="label-term">Refresh status</strong><div class="label-body">reads state without connecting.</div></li>
 </ul>
 <p>One provider&#x27;s controls do not stop the others or a desktop chat.</p>
 <h3 id="bridge-owner-and-limits">Bridge owner and limits</h3>
 <p>Each bridge serves one configured human owner in a private DM, and stays with the startup
-workspace.</p>
+vault.</p>
 <ul>
 <li>Keep the desktop host awake and VIKI Agent running.</li>
 <li>Review retention before sending content.</li>

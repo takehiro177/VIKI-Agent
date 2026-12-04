@@ -181,7 +181,7 @@ test("sidebar navigation remains reachable across every available view without d
     assertSidebar();
     expect(action(name).getAttribute("aria-current")).toBe("page");
   }
-  await click(action("Choose workspace"));
+  await click(action("Choose vault"));
   assertSidebar();
   expect(container.querySelector('[data-region="view"]')).not.toBeNull();
   expect(action("New session")).toBeTruthy();

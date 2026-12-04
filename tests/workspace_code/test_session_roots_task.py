@@ -85,7 +85,7 @@ async def test_each_turn_names_every_other_worktree_path(env: Env) -> None:
     context = await env.roots.context(SESSION)
     assert context is not None
     heading, document, permissions = context.splitlines()
-    assert heading == "Selected code folders for this conversation:"
+    assert heading == "Selected projects for this conversation:"
     assert json.loads(document) == {
         "primary_cwd": str(trees[0]),
         "additional_folders": [str(trees[1]), str(trees[2])],

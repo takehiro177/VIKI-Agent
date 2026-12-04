@@ -697,7 +697,7 @@ describe("refusals", () => {
     [["trust_required"], "This folder isn't trusted, so it can't be saved to. Your edit is kept."],
     [
       ["workspace_changed", "root_unavailable"],
-      "This folder changed. Reopen the Code view, then save again. Your edit is kept.",
+      "This folder changed. Reopen the project, then save again. Your edit is kept.",
     ],
     [["unsupported_filesystem"], "This folder's drive does not support saving from VIKI."],
     [

@@ -38,7 +38,7 @@ it("shows the start folder as text with a copy button and the rules for .mcp.jso
   );
   expect(writeText).toHaveBeenCalledWith("D:\\vaults\\notes");
   expect(within(region).getByText(/Claude Code doesn't read their \.mcp\.json/)).toBeTruthy();
-  expect(within(region).getByText(/A chat in a code folder starts in that folder/)).toBeTruthy();
+  expect(within(region).getByText(/A chat in a project starts in that folder/)).toBeTruthy();
   expect(within(region).getByText(/start a new chat/)).toBeTruthy();
   expect(within(region).getByText(/writes nothing there/)).toBeTruthy();
   expect(within(region).getByText(/Servers named viki_/)).toBeTruthy();

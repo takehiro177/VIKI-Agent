@@ -323,7 +323,7 @@ test("changes detached, no ahead/behind and empty list", async () => {
 
 test("changes words for each failure and for unknown state", async () => {
   const cases: [string, string][] = [
-    ["trust_required", "Trust this folder in Settings → Workspaces to see its Git changes."],
+    ["trust_required", "Trust this project in Projects to see its Git changes."],
     ["not_repository", "This folder is not a Git repository."],
     ["not_repository_root", "Git features need the repository's top folder."],
     ["git_unavailable", "Git is not available."],

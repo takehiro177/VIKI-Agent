@@ -669,7 +669,7 @@ test("Settings → Diagnostics shows the background read's time, attention count
   expect(read?.querySelector("time")?.getAttribute("dateTime")).toBe(stamp);
   expect(read?.querySelector("time")?.textContent).toBe(shown);
   expect(read?.querySelector("p")?.textContent).toBe(
-    `Last read ${shown} · 2 need attention · workspace ${VAULT}`,
+    `Last read ${shown} · 2 need attention · vault ${VAULT}`,
   );
 });
 

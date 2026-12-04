@@ -93,12 +93,13 @@ function errorMessage(error: unknown): string {
 function launchErrorMessage(error: unknown): string {
   if (!(error instanceof ProfileLaunchApiError)) return "Profile launch review is unavailable.";
   const messages: Partial<Record<ProfileLaunchApiError["code"], string>> = {
-    workspace_restart_required: "Restart in the selected workspace before creating this draft.",
-    workspace_unavailable: "The active workspace is unavailable.",
+    workspace_restart_required:
+      "Restart VIKI Agent in the selected vault before creating this draft.",
+    workspace_unavailable: "The active vault is unavailable.",
     provider_unavailable: "The provider is unavailable.",
     settings_unavailable: "Settings are unavailable.",
     capability_unverified: "Provider capability evidence is incomplete.",
-    conflict: "The profile or workspace changed. Reload before trying again.",
+    conflict: "The profile or vault changed. Reload before trying again.",
     command_conflict: "This retry no longer matches the original draft request.",
     session_exists: "That draft session already exists.",
     capacity: "The local draft limit has been reached.",
@@ -1608,7 +1609,7 @@ export function ProfilesView({
                                   })
                                 }
                               />{" "}
-                              {`Unknown workspace (${id.slice(0, 8)})`}
+                              {`Unknown vault (${id.slice(0, 8)})`}
                             </label>
                           ))}
                       </fieldset>

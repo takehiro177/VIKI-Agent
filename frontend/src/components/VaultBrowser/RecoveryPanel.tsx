@@ -56,7 +56,7 @@ const REFUSALS: Record<string, string> = {
   overloaded: "The vault is busy. Try again in a moment.",
   conflict: "Can't restore because a note already exists at that location.",
   stale_revision: "The vault's settings changed. Open it again.",
-  workspace_changed: "The workspace changed. Open it again.",
+  workspace_changed: "The vault changed. Open it again.",
   not_resolvable: "This record can't be handled this way right now.",
   recovery_missing:
     "The copy of the deleted note has expired or has already been used. The list has been refreshed.",

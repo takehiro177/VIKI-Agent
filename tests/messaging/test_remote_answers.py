@@ -346,8 +346,8 @@ def test_help_names_plain_answers_and_no_expiry() -> None:
         "stops or you send !viki questions off; those stay answerable with their commands while "
         "they wait.",
         "Requests wait until you answer them or send !viki stop or !viki new. If this bot stops, "
-        "it says why here when it can; turn it on again in Messaging. Workspace invalidation "
-        "requires an app restart. Messages sent offline are not backfilled.",
+        "it says why here when it can; turn it on again in Messaging. Changing the vault, or its "
+        "folder or policy, requires an app restart. Messages sent offline are not backfilled.",
     ]
 
 

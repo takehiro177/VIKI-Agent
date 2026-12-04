@@ -167,7 +167,7 @@ function PreviewHarness(props: HarnessProps) {
 
 const settle = () => act(async () => {});
 const selectFolder = (id: string) =>
-  fireEvent.change(screen.getByRole("combobox", { name: "Code folder" }), {
+  fireEvent.change(screen.getByRole("combobox", { name: "Project" }), {
     target: { value: id },
   });
 const content = () => screen.getByRole("region", { name: "Code content" });
@@ -194,7 +194,7 @@ test("only the selected registered code folder is read, on demand, without steal
     },
   );
   await settle();
-  expect((screen.getByLabelText("Code folder") as HTMLSelectElement).value).toBe(B);
+  expect((screen.getByLabelText("Project") as HTMLSelectElement).value).toBe(B);
   expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
     "Alpha",
     "Beta",
@@ -216,7 +216,7 @@ test("only the selected registered code folder is read, on demand, without steal
 
 test("empty folders and unavailable roots show the settings path without a read", async () => {
   const { props, rerender } = setup({}, { folders: [] });
-  expect(screen.getByText("No code folders yet. Open one in Settings → Workspaces.")).toBeTruthy();
+  expect(screen.getByText("No projects yet. Add one in Projects.")).toBeTruthy();
   rerender(<PreviewHarness {...props} folders={[folder(A, "Alpha", { root_available: false })]} />);
   await settle();
   expect(screen.getByRole("alert").textContent).toBe("The folder is not where it was registered.");
@@ -256,7 +256,7 @@ test("inactive folders cannot quote and a changed active ID revokes quoting", as
   rerender(<PreviewHarness {...props} activeId={B} />);
   const quote = screen.getByRole("button", { name: "Quote in chat" });
   expect(quote.getAttribute("aria-disabled")).toBe("true");
-  expect(quote.getAttribute("title")).toBe("Only files in the active code folder can be quoted");
+  expect(quote.getAttribute("title")).toBe("Only files in the active project can be quoted");
   fireEvent.click(quote);
   expect(props.onQuote).not.toHaveBeenCalled();
 });
@@ -461,9 +461,7 @@ test("trust and no-diff refusals retain the existing viewer wording", async () =
   );
   fireEvent.click(screen.getByRole("tab", { name: "Changes" }));
   await settle();
-  expect(
-    screen.getByText("Trust this folder in Settings → Workspaces to see its Git changes."),
-  ).toBeTruthy();
+  expect(screen.getByText("Trust this project in Projects to see its Git changes.")).toBeTruthy();
   const api = fakeApi({
     diff: vi.fn().mockResolvedValue({ path: "a.ts", text: null, reason: "no_diff" }),
   });

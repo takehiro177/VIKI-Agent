@@ -1610,7 +1610,7 @@ def test_a_code_look_words_its_folder_and_opens_it_in_code() -> None:
             )
             _assert_valid_body(nameless)
             assert nameless.what == (
-                "A code folder has uncommitted changes, untouched for a day or more."
+                "A project has uncommitted changes, untouched for a day or more."
             )
             assert nameless.why == _CODE_LOOK_WHY
 
@@ -1646,7 +1646,7 @@ def test_a_code_look_offers_take_a_look_on_ask_first() -> None:
 _CHECK_WHY_WAITING = (
     "VIKI can run the saved checks you have run there before and report how they went."
 )
-_CHECK_WHY = "The Code workbench's Checks tab shows their output."
+_CHECK_WHY = "The project page's Checks tab shows their output."
 _CHECK_WHAT = {
     "waiting": "{} moved to a new commit that its saved checks have not run on.",
     "running": "{}'s saved checks are running on its new commit.",
@@ -1666,11 +1666,11 @@ def _check_body(
 
 def test_a_saved_check_item_words_each_phase_and_its_actions() -> None:
     nameless = {
-        "waiting": "A code folder moved to a new commit that its saved checks have not run on.",
-        "running": "A code folder's saved checks are running on its new commit.",
-        "passed": "A code folder's saved checks passed on its new commit.",
-        "failed": "A saved check failed on a code folder's new commit.",
-        "stopped": "A code folder's saved checks did not finish on its new commit.",
+        "waiting": "A project moved to a new commit that its saved checks have not run on.",
+        "running": "A project's saved checks are running on its new commit.",
+        "passed": "A project's saved checks passed on its new commit.",
+        "failed": "A saved check failed on a project's new commit.",
+        "stopped": "A project's saved checks did not finish on its new commit.",
     }
     assert tuple(nameless) == contracts.CHECK_PHASES
     for model in (False, True):

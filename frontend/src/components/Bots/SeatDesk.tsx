@@ -6,7 +6,7 @@ import { seatFace, type TeamSeat } from "./team";
 import "./SeatDesk.css";
 
 export const ROUTINES_NEED_ORDINARY =
-  "Scheduled routines need a vault whose policy is Ordinary in Settings → Workspaces; this conversation still works here.";
+  "Scheduled routines need a vault whose policy is Ordinary in Settings → Vault; this conversation still works here.";
 
 export function DeskHead({
   face,

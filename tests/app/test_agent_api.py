@@ -1114,7 +1114,7 @@ def test_without_code_folders_an_issue_operation_gets_503(tmp_path: Path) -> Non
     with rig.client:
         response = rig.send("GET", f"issues/{ident()}")
     assert code(response) == (503, "unavailable")
-    assert response.json()["error"]["message"] == "Code folders aren't available."
+    assert response.json()["error"]["message"] == "Projects aren't available."
 
 
 PULL = Pull(
@@ -1252,7 +1252,7 @@ def test_without_code_folders_a_pull_operation_gets_503(tmp_path: Path) -> None:
     with rig.client:
         response = rig.send("GET", f"pull/{ident()}")
     assert code(response) == (503, "unavailable")
-    assert response.json()["error"]["message"] == "Code folders aren't available."
+    assert response.json()["error"]["message"] == "Projects aren't available."
 
 
 def test_no_log_record_holds_the_key(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

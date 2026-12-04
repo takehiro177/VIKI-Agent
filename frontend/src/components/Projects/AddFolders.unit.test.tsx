@@ -60,11 +60,11 @@ test("each picked folder registers", async () => {
     );
   const { onAdded } = renderAdd(api);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Add folders…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add project…" }));
   await flush();
 
   const status = screen.getByRole("status");
-  expect(within(status).getByText("Added 1 of 3 folders")).toBeTruthy();
+  expect(within(status).getByText("Added 1 of 3 projects")).toBeTruthy();
   const rows = within(status).getAllByRole("listitem");
   expect(rows).toHaveLength(3);
 
@@ -77,7 +77,7 @@ test("each picked folder registers", async () => {
   expect(added?.textContent).toContain("Project");
   within(added as HTMLElement).getByRole("button", { name: "Trust…" });
 
-  const already = rows.find((row) => row.textContent?.includes("Already in your workspaces"));
+  const already = rows.find((row) => row.textContent?.includes("Already added"));
   expect(already?.textContent).toContain("Project");
 
   const calls = api.calls.filter((call) => call.method === "openCodeFolder");
@@ -97,8 +97,8 @@ test("no picker shows the typed field directly, with the unavailable reason", as
   expect(
     screen.getByText("This computer can't show a folder picker, so type the path."),
   ).toBeTruthy();
-  expect(screen.getByLabelText("Code folder path")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Add folders…" })).toBeNull();
+  expect(screen.getByLabelText("Project folder path")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Add project…" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Type a path instead" })).toBeNull();
 });
 
@@ -128,7 +128,7 @@ test.each([
     api.fail("openCodeFolder", new ShellApiError(status, code, detail));
     renderAdd(api);
     fireEvent.click(await screen.findByRole("button", { name: "Type a path instead" }));
-    fireEvent.change(screen.getByLabelText("Code folder path"), { target: { value: "D:\\x" } });
+    fireEvent.change(screen.getByLabelText("Project folder path"), { target: { value: "D:\\x" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     await flush();
     expect(screen.getByText(expected)).toBeTruthy();
@@ -141,7 +141,7 @@ test("a successful typed submit shows one result row and calls onAdded", async (
   const api = fakeShellApi({ workspace: codeFolder() });
   const { onAdded } = renderAdd(api);
   await flush();
-  fireEvent.change(screen.getByLabelText("Code folder path"), {
+  fireEvent.change(screen.getByLabelText("Project folder path"), {
     target: { value: "D:\\Code\\one" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
@@ -156,7 +156,7 @@ test("a failed pick shows the generic refusal, not a per-row result", async () =
   const api = fakeShellApi({ picker: { available: true, multiple: true, reason: null } });
   api.fail("pickFolders", new ShellApiError(503, "picker_failed"));
   renderAdd(api);
-  fireEvent.click(await screen.findByRole("button", { name: "Add folders…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add project…" }));
   await flush();
   expect(screen.getByRole("alert").textContent).toBe(
     "The folder picker couldn't open. Type the path instead.",
@@ -167,20 +167,20 @@ test("a failed pick shows the generic refusal, not a per-row result", async () =
 test("Add folders… renders before Type a path instead (primary action first)", async () => {
   const api = fakeShellApi({ picker: { available: true, multiple: true, reason: null } });
   renderAdd(api);
-  await screen.findByRole("button", { name: "Add folders…" });
+  await screen.findByRole("button", { name: "Add project…" });
   const order = screen.getAllByRole("button").map((button) => button.textContent);
-  expect(order.indexOf("Add folders…")).toBeLessThan(order.indexOf("Type a path instead"));
+  expect(order.indexOf("Add project…")).toBeLessThan(order.indexOf("Type a path instead"));
 });
 
 test("Type a path instead toggles the typed field open and closed", async () => {
   const api = fakeShellApi({ picker: { available: true, multiple: true, reason: null } });
   renderAdd(api);
   const toggle = await screen.findByRole("button", { name: "Type a path instead" });
-  expect(screen.queryByLabelText("Code folder path")).toBeNull();
+  expect(screen.queryByLabelText("Project folder path")).toBeNull();
   fireEvent.click(toggle);
-  expect(screen.getByLabelText("Code folder path")).toBeTruthy();
+  expect(screen.getByLabelText("Project folder path")).toBeTruthy();
   fireEvent.click(toggle);
-  expect(screen.queryByLabelText("Code folder path")).toBeNull();
+  expect(screen.queryByLabelText("Project folder path")).toBeNull();
 });
 
 test("Done closes the results panel", async () => {
@@ -190,7 +190,7 @@ test("Done closes the results panel", async () => {
     workspace: codeFolder({ policy: "ordinary" }),
   });
   renderAdd(api);
-  fireEvent.click(await screen.findByRole("button", { name: "Add folders…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add project…" }));
   await flush();
   expect(screen.getByRole("status")).toBeTruthy();
   // An ordinary (already-trusted) added row shows no Trust… button.
@@ -203,11 +203,11 @@ test("the head actions carry the disabled reason when the command is refused", a
   const api = fakeShellApi({ picker: { available: true, multiple: true, reason: null } });
   const disabled: CommandState = { enabled: false, reason: "reason.storage_not_ready" };
   renderAdd(api, disabled);
-  const addButton = await screen.findByRole("button", { name: "Add folders…" });
+  const addButton = await screen.findByRole("button", { name: "Add project…" });
   const typeButton = screen.getByRole("button", { name: "Type a path instead" });
   expect(addButton.getAttribute("aria-disabled")).toBe("true");
   expect(typeButton.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(typeButton);
-  expect(screen.queryByLabelText("Code folder path")).toBeNull();
+  expect(screen.queryByLabelText("Project folder path")).toBeNull();
   expect(api.calls.some((call) => call.method === "openCodeFolder")).toBe(false);
 });

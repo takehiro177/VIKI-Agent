@@ -32,7 +32,7 @@ export interface VaultCardProps {
 
 type VaultSource = WorkspaceJson | ActiveSummary;
 
-/** `WorkspacesPage.tsx`'s own `policyChip`, generalised to the one shape it actually needs
+/** The former Workspaces page's own `policyChip`, generalised to the one shape it actually needs
  * (`WorkspaceJson` and `ActiveSummary` both carry `kind`/`policy`), since that function is not
  * exported and this card can show either a full row or just the capabilities summary. */
 function policyChip(source: Pick<VaultSource, "kind" | "policy">): string {
@@ -48,7 +48,7 @@ function policyChip(source: Pick<VaultSource, "kind" | "policy">): string {
 export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): ReactElement {
   const picker = useFolderPicker();
   // The hook requires a non-null client; `changeVault` below never calls `select.run` while
-  // `api` is null, so the cast is safe even though this card (like WorkspacesPage) can render
+  // `api` is null, so the cast is safe even though this card (like VaultPage) can render
   // before the shell API exists.
   const select = useSelectAfterVaultAction(api as ShellApi, store);
   const [picking, setPicking] = useState(false);

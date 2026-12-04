@@ -16,10 +16,10 @@ export const catalog = defineCatalog({
   en: {
     "settings.title": "Settings",
     "settings.intro":
-      "Names, appearance, chat defaults, providers, workspaces, Persona, privacy and diagnostics.",
+      "Names, appearance, chat defaults, providers, vault, Persona, privacy and diagnostics.",
     "settings.nav.label": "Settings sections",
 
-    "settings.page.general.hint": "Names, avatars, code view",
+    "settings.page.general.hint": "Names, avatars, Projects",
     "settings.page.appearance.hint": "Theme, size, motion",
     "settings.page.chat.hint": "Chat defaults and voice",
     "settings.page.providers.hint": "Claude Code and model connections",
@@ -100,10 +100,10 @@ export const catalog = defineCatalog({
     "settings.key.identity_assistant_avatar_id.label": "Assistant avatar",
     "settings.key.identity_assistant_avatar_id.desc":
       "Shown beside the assistant's replies and at the top of the right panel in ordinary chats. Bot and profile replies use their own pictures.",
-    "settings.key.workbench_code_font_size.label": "Code view font size",
+    "settings.key.workbench_code_font_size.label": "Code font size",
     "settings.key.workbench_code_font_size.desc":
-      "Text size of the Code view's files and editor, in pixels.",
-    "settings.key.workbench_line_wrap.label": "Wrap long lines in the Code view",
+      "Text size of code files and the editor in Projects, in pixels.",
+    "settings.key.workbench_line_wrap.label": "Wrap long lines in code files",
     "settings.key.workbench_line_wrap.desc": "Long lines wrap instead of scrolling sideways.",
     "settings.key.workbench_worktree_cleanup.label": "Clean up idle worktrees",
     "settings.key.workbench_worktree_cleanup.desc":
@@ -137,7 +137,7 @@ export const catalog = defineCatalog({
       "How many tasks one Bot works on at the same time, from 1 to 10: runs of a routine set to Only when a card is waiting, one per card, and task threads sent from a list in its chat or opened for a Kanban answer while its main chat is busy. At most 10 routine runs go at once across the app.",
     "settings.key.chat_claude_accounts.label": "Claude accounts",
     "settings.key.chat_claude_accounts.desc":
-      "Add a Claude Code home for each Claude subscription you use, then choose one for a folder in Settings › Workspaces and Vault, for a Bot in Bot settings, or for a new chat beside its message box. Chats with no choice run on the default account.",
+      "Add a Claude Code home for each Claude subscription you use, then choose one for a project in Projects, for a vault in Settings › Vault, for a Bot in Bot settings, or for a new chat beside its message box. Chats with no choice run on the default account.",
     "settings.number.range": "Enter a whole number from {min} to {max}.",
 
     "settings.value.chat_default_mode.acceptEdits": "Accept edits",
@@ -214,7 +214,7 @@ export const catalog = defineCatalog({
 
     "settings.key.privacy_hide_previews.label": "Hide instruction previews",
     "settings.key.privacy_hide_previews.desc":
-      "Hide the previews of CLAUDE.md and AGENTS.md in a workspace's Details.",
+      "Hide the previews of CLAUDE.md and AGENTS.md in a vault's Details.",
     "settings.key.privacy_diagnostics_include_paths.label": "Include folder paths in diagnostics",
     "settings.key.privacy_diagnostics_include_paths.desc":
       "Include folder paths in the diagnostics document and its exports.",

@@ -379,7 +379,7 @@ def test_without_the_services_each_read_gets_503(tmp_path: Path) -> None:
     for operation in ("projects", "projects/demo-app", "worktrees"):
         response = read(rig, operation)
         assert code(response) == (503, "unavailable"), operation
-        assert response.json()["error"]["message"] == "Code folders aren't available."
+        assert response.json()["error"]["message"] == "Projects aren't available."
     only_projects = Rig(tmp_path / "b", projects=FakeProjects("low_disk"))
     assert code(read(only_projects, "worktrees")) == (503, "unavailable")
 

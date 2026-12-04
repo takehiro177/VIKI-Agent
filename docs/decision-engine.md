@@ -193,7 +193,7 @@ The grant table under [What VIKI may do](#what-viki-may-do) lists the defaults a
 | You asked Chief for a research comparison and a `todo` card waits for Research | One tested, enabled Research routine set to **Only when a card is waiting**; **Start Bots' work** is **Allowed** | Start that routine after its local eligibility checks, in a fresh Claude Code chat | The run's chat, sources and resulting card; **Ask first** offers **Start** instead |
 | Your active project has had no note changes for two weeks | **Plan next steps for my projects** is **Allowed** | Start a plan-mode chat proposing three next actions | The plan, before allowing it to proceed |
 | Four inbox captures have no suggested destination, and their newest change is ten minutes old and newer than the last suggestion run | **Inbox** is watched; **Suggest destinations for my inbox** is **Allowed**, with no sharing exclusion blocking the run | Start the read-only suggestion run | Suggested destinations in inbox triage; the run moves no note |
-| A trusted code folder has stayed at a new commit for ten minutes | You previously ran its saved checks there; **Run my saved checks** is **Allowed** | Run the eligible saved checks on that commit | The check results; these are your commands and can change files or use the network |
+| A trusted project has stayed at a new commit for ten minutes | You previously ran its saved checks there; **Run my saved checks** is **Allowed** | Run the eligible saved checks on that commit | The check results; these are your commands and can change files or use the network |
 | A card becomes blocked or ready for review | **Kanban** is watched | Surface the card in the launcher with **Open card** | The decision it needs or the result to accept; this notification alone starts no specialist |
 
 For a fixed-time daily standup, use an Ops routine that runs `/standup`. That is scheduled
@@ -298,7 +298,7 @@ and so does the matching line in [What VIKI may do](#what-viki-may-do):
 **Look on my behalf** has no watch switch. Vault upkeep proposals also need an ordinary vault and
 **Daily limit: vault changes** above 0.
 
-The items for [code folders](#code-folders), [second looks](#second-looks),
+The items for [projects](#projects), [second looks](#second-looks),
 [project plans](#project-plans), [message drafts](#message-drafts) and
 [saved checks](#saved-checks) come with their grants in [What VIKI may do](#what-viki-may-do), as
 the sections below describe.
@@ -376,11 +376,11 @@ group below shows while its switch is on in **What VIKI watches**:
 These items stay in the list with no badge or nudge, start no work, and close once what they report
 clears.
 
-### Code folders
+### Projects
 
 While **Look on my behalf** is not **Off** and a vault whose policy is **Ordinary** or
-**Protected** is open, VIKI also checks your trusted code folders. It checks one folder at each
-check, and each folder at most every half hour.
+**Protected** is open, VIKI also checks your trusted projects. It checks one project at each
+check, and each project at most every half hour.
 
 - **When it shows:** a folder whose uncommitted changes to tracked files have not changed for a day
   or more shows as a **Suggestion**. New files not yet added to Git and deleted files don't count.
@@ -439,7 +439,7 @@ when it is:
 - a chat VIKI started;
 - a routine run;
 - a Bot's or an agent's chat;
-- a chat in a code folder.
+- a chat in a project.
 
 Each draft is offered by a **Suggestion**:
 
@@ -457,8 +457,8 @@ VIKI puts a draft in the message box only when you select it, and sends nothing.
 ### Saved checks
 
 While **Run my saved checks** is not **Off** and a vault whose policy is **Ordinary** is
-open, VIKI also looks at your trusted code folders that have saved checks. It looks at one folder
-each time it checks, and at each folder at most every five minutes.
+open, VIKI also looks at your trusted projects that have saved checks. It looks at one project
+each time it checks, and at each project at most every five minutes.
 
 - **When it shows:** a folder has stayed for ten minutes at a commit that a saved check you have run
   in that folder before has not run on. A **Suggestion** says so, for at most three folders.
@@ -472,7 +472,7 @@ each time it checks, and at each folder at most every five minutes.
   runs it.
 - **When it closes:** once the folder moves to another commit.
 
-The item names the folder, not its checks. The Code workbench's **Checks** tab shows each check and
+The item names the project, not its checks. The project page's **Checks** tab shows each check and
 its output.
 
 ### Inbox suggestions
@@ -548,8 +548,8 @@ These kinds of item follow their own rules for what reaches the Decision model.
 - **Vault, chats and bridges:** the items VIKI notices elsewhere in the app send only their kind to
   the Decision model. For a waiting chat, the item also sends the kind of card and roughly how long
   it has waited. The notes, memories, chats, messages, servers and bridges stay on this computer.
-- **Code folders:** a code folder's item sends only its kind to the Decision model, never the folder
-  or its changes. A chat VIKI starts in the folder sends what it reads to Anthropic, as your chats
+- **Projects:** a project's item sends only its kind to the Decision model, never the project's
+  folder or its changes. A chat VIKI starts in the project sends what it reads to Anthropic, as your chats
   do.
 - **Second looks:** a second look's items send only their kind and your chat's title to the
   Decision model, never the notes or the chat.
@@ -635,7 +635,7 @@ The longer explanation of a line sits under **More about this**. The lines come 
   **Run my saved checks**.
 - **Safety:** **Pause automatic starts at Claude plan usage**.
 
-The default daily limits are five prepared drafts and three work chats, counted across workspaces.
+The default daily limits are five prepared drafts and three work chats, counted across vaults.
 
 A line also says when a grant cannot start work, for each case that applies:
 
@@ -651,11 +651,11 @@ A line also says when a grant cannot start work, for each case that applies:
 | **Prepare drafts** | A plan for a due task, in a chat that waits for your approval; [message drafts](#message-drafts) for the chat you have open | **Allowed** | **Daily limit: drafts** (5); **Daily limit: message drafts** (3) | Ordinary or Protected |
 | **Start chats to do work** | A chat that does a due task under your normal permission prompts | **Ask first** | **Daily limit: chats** (3) | Ordinary |
 | **Start Bots' work** | A seat's tested routine set to **Only when a card is waiting** | **Ask first** | **Daily limit: Bot runs VIKI starts** (4) | Ordinary |
-| **Look on my behalf** | A plan-mode chat in a trusted code folder whose changes have sat for a day | **Allowed** | **Daily limit: looks VIKI starts** (3) | Ordinary or Protected |
+| **Look on my behalf** | A plan-mode chat in a trusted project whose changes have sat for a day | **Allowed** | **Daily limit: looks VIKI starts** (3) | Ordinary or Protected |
 | **Take a second look at my work** | A plan-mode chat after a long or corrected reply that edited notes | **Allowed** | **Daily limit: second looks VIKI starts** (3) | Ordinary or Protected |
 | **Plan next steps for my projects** | A plan-mode chat for a stalled project or overdue tasks | **Allowed** | **Daily limit: project plans VIKI starts** (3) | Ordinary or Protected |
 | **Suggest destinations for my inbox** | The inbox's read-only suggestion run | **Allowed** | **Daily limit: inbox suggestion items** (3) | Ordinary or Protected |
-| **Run my saved checks** | The saved checks you have run in a trusted code folder, on its new commit | **Ask first** | **Daily limit: new commits VIKI checks** (3) | Ordinary |
+| **Run my saved checks** | The saved checks you have run in a trusted project, on its new commit | **Ask first** | **Daily limit: new commits VIKI checks** (3) | Ordinary |
 
 **Vault policy** is the policy of the vault you have open; [Vault policy](#vault-policy) below
 explains it. **Daily limit: vault changes** caps the [vault-upkeep proposals](#self-improvement),
@@ -746,7 +746,7 @@ the seat, up to the same two limits.
 - **Future file times:** a `todo` card whose file time is ahead of this computer's clock counts only
   once that time comes.
 
-**Daily limit: Bot runs VIKI starts**, 4 by default and from 0 to 10, counts across workspaces and
+**Daily limit: Bot runs VIKI starts**, 4 by default and from 0 to 10, counts across vaults and
 counts each run a batch starts separately. It includes the runs you start with **Start** and
 leaves out a run that could not start.
 
@@ -769,7 +769,7 @@ leaves out a run that could not start.
 ### Look on my behalf
 
 **Look on my behalf** picks **Off**, **Ask first** or **Allowed** (the default). When one of your
-trusted code folders has uncommitted changes to tracked files that have not changed for a day or
+trusted projects has uncommitted changes to tracked files that have not changed for a day or
 more:
 
 - **Allowed:** starts a chat in that folder at VIKI's next check.
@@ -781,10 +781,10 @@ steps, what approving does, with its evidence under a closing **Details** headin
 folds shut until you open it. The chat waits for your approval before it changes anything. VIKI starts one
 such chat for each state of a folder's changes.
 
-**Daily limit: looks VIKI starts**, 3 by default and from 0 to 10, counts across workspaces and
+**Daily limit: looks VIKI starts**, 3 by default and from 0 to 10, counts across vaults and
 includes the chats you start with **Take a look**.
 
-- **Vault policy:** VIKI checks code folders only while a vault whose policy is **Ordinary** or
+- **Vault policy:** VIKI checks projects only while a vault whose policy is **Ordinary** or
   **Protected** is open.
 - **Holds:** **Pause automatic starts at Claude plan usage** holds these chats too, and VIKI starts
   none in your quiet hours. Neither holds your own **Take a look**.
@@ -809,9 +809,9 @@ anything. On that plan:
   it later in the same chat still counts as approved.
 
 VIKI takes at most one second look at each reply, and none at a chat VIKI started, a routine run, a
-Bot's or an agent's chat, or a chat in a code folder.
+Bot's or an agent's chat, or a chat in a project.
 
-**Daily limit: second looks VIKI starts**, 3 by default and from 0 to 10, counts across workspaces
+**Daily limit: second looks VIKI starts**, 3 by default and from 0 to 10, counts across vaults
 and includes the chats you start with **Take a second look**.
 
 **Pause automatic starts at Claude plan usage** holds these chats too, and VIKI starts none in your
@@ -844,7 +844,7 @@ before it changes anything. On that plan:
 VIKI starts one such chat each time a project stalls, and one for each set of overdue tasks. While
 one is open, VIKI starts no other chat of its own, in any vault, until you answer or stop it.
 
-**Daily limit: project plans VIKI starts**, 3 by default and from 0 to 10, counts across workspaces
+**Daily limit: project plans VIKI starts**, 3 by default and from 0 to 10, counts across vaults
 and includes the chats you start from these items.
 
 **Pause automatic starts at Claude plan usage** holds these chats too, and VIKI starts none in your
@@ -857,7 +857,7 @@ quiet hours. Neither holds your own start.
 draft waits in VIKI's launcher until you select it. **Off** offers none.
 
 **Daily limit: message drafts**, 3 by default and from 0 to 10, counts each new draft VIKI raises in
-a day, across workspaces. It includes one VIKI decides not to show you, and never drops a draft
+a day, across vaults. It includes one VIKI decides not to show you, and never drops a draft
 already raised.
 
 - **Muted kinds:** a kind you turned off with **Stop these** is not raised at all.
@@ -867,7 +867,7 @@ already raised.
 ### Run my saved checks
 
 **Run my saved checks** picks **Off**, **Ask first** (the default) or **Allowed**. When
-a trusted code folder stays for ten minutes at a commit that some of its saved checks have not run
+a trusted project stays for ten minutes at a commit that some of its saved checks have not run
 on, including a commit a pull brought in:
 
 - **Allowed:** runs, the next time VIKI checks, each of those checks you have run in that folder
@@ -883,7 +883,7 @@ not run in that folder before, and runs none while a merge, rebase, cherry-pick 
 way.
 
 **Daily limit: new commits VIKI checks**, 3 by default and from 0 to 10, counts each folder commit
-VIKI raises in a day, across workspaces. It includes one VIKI decides not to show you and the ones
+VIKI raises in a day, across vaults. It includes one VIKI decides not to show you and the ones
 you run with **Run checks**.
 
 - **Muted kinds:** a kind you turned off with **Stop these** is not raised at all.
@@ -916,7 +916,7 @@ same state again. Under **Allowed**, a state it raised before a restart and neve
 at its next check.
 
 **Daily limit: inbox suggestion items**, 3 by default and from 0 to 10, counts each inbox state VIKI
-raises in a day, across workspaces. It includes one VIKI decides not to show you and the ones you
+raises in a day, across vaults. It includes one VIKI decides not to show you and the ones you
 start with **Suggest destinations**.
 
 - **Muted kinds:** a kind you turned off with **Stop these** is not raised at all.
@@ -1099,7 +1099,7 @@ vault was **Ordinary** stays in **Approvals**.
 
 **Daily limit: vault changes** is a setting beside the drafts and chats limits in
 **What VIKI may do**. It caps the three vault-upkeep kinds together: 0 to 10 a day, 3 by default,
-and 0 turns vault-change proposals off. It's one count across every workspace, not per workspace.
+and 0 turns vault-change proposals off. It's one count across every vault, not per vault.
 
 ### Self-improvement settings
 
@@ -1137,7 +1137,7 @@ itself.
 
 ## Data
 
-Open **Data** to see **What VIKI keeps** for this workspace. Each card shows its count, oldest and
+Open **Data** to see **What VIKI keeps** for this vault. Each card shows its count, oldest and
 newest date, and limit:
 
 - **Decision history:** decisions and reports, newest 10,000 from up to 365 days.
@@ -1148,7 +1148,7 @@ newest date, and limit:
 - **Proposals:** up to 50 wordings and 50 vault changes. Act on them in **Approvals**.
 - **Learned preferences:** reset them together with **Reset what VIKI learned**. Unmute a topic in
   **Topics you stopped**.
-- **Decision model key:** one key for every workspace; change it in **Decision model**.
+- **Decision model key:** one key for every vault; change it in **Decision model**.
 
 **Activity** shows **Last 30 days**, **Last 90 days** or **Last 365 days**. The chart uses a column
 per day, or per week for 365 days. Select **Show as table** for its values. **How you answered** uses

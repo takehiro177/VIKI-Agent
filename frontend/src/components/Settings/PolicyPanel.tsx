@@ -1,6 +1,6 @@
 /**
- * A workspace root's markers, instructions, identity and the policy transition form. Used two
- * ways: inline under the selected row of `WorkspacesPage`
+ * A vault or project root's markers, instructions, identity and the policy transition form. Used two
+ * ways: inline under a project's page in Projects
  * (which passes only `workspaceId`/`api`, so the panel fetches `policy(id)` itself) and as the
  * `renderInspection` render prop the onboarding open-form supplies from this file (which already
  * holds the freshly opened folder's `PolicyInspection` from `openVault`, passed as `inspection` so
@@ -36,7 +36,7 @@ export interface PolicyPanelProps {
   onChanged?: () => void;
   /** The caller's own workspace listing, used only to resolve `overlaps` and
    * `identity.inherits_from` — both bare `workspace_id`s on the wire — to a name and root the
-   * user can recognise. `WorkspacesPage` already holds this listing; the onboarding host does
+   * user can recognise. `ProjectSettings` already holds this listing; the onboarding host does
    * not, and correctly falls back to the "not found" chip below rather than plumbing the shell
    * snapshot through a render prop just for this. */
   workspaces?: readonly WorkspaceJson[];

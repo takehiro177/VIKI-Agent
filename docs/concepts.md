@@ -1,10 +1,10 @@
 # How VIKI Agent works
 
-VIKI Agent is a local workspace for proactive coding with Claude Code and the knowledge you
+VIKI Agent is a local app for proactive coding with Claude Code and the knowledge you
 keep in Markdown. It brings the next action, the agent's work and the evidence for your review
 into one place.
 
-You can move from a note or a due task to a conversation, work in a code folder, inspect the
+You can move from a note or a due task to a conversation, work in a project, inspect the
 result and keep a useful finding for later.
 
 Start with [Getting started](getting-started.md) for installation and a first conversation.
@@ -18,7 +18,7 @@ VIKI Agent's parts form a workflow rather than one automatic authority.
 |---|---|---|
 | Decision | Evaluates supported signals with a model, current context, history and local gates; falls back to rules | Can raise a suggestion or start eligible work within your grants |
 | Claude Code, run by VIKI Agent | Runs Anthropic's unmodified `claude` executable for each chat and presents its conversation, tools, questions, permissions and status | Keeps execution visible alongside the work it concerns |
-| Code workspace | Connects a trusted folder to chat, file inspection and the supported review tools | Lets you inspect a change in its project context |
+| Project | Connects a trusted code repository to chat, file inspection and the supported review tools | Lets you inspect a change in its project context |
 | Markdown vault | Holds notes you can read, link, search and attach as explicit excerpts | Keeps decisions and source material in files you can use outside the app |
 | Review and recovery controls | Bind supported actions to the version you reviewed and preserve recoverable state | Help you notice changed inputs and recover interrupted work |
 
@@ -49,15 +49,15 @@ own meaning.
 ## How profiles, Bots and routines fit together
 
 A profile, a Bot and a routine describe different ways to use the agent runtime, which Claude
-Code supplies. VIKI Agent supplies the interface and the surrounding controls: workspace
-selection, chat state, routines, proactive checks and review.
+Code supplies. VIKI Agent supplies the interface and the surrounding controls: vault and
+project selection, chat state, routines, proactive checks and review.
 
 | Part | What it holds or decides | Example |
 |---|---|---|
 | Profile | Saved role instructions and launch configuration | Research's instructions, model and tools |
 | Bot | A profile and persistent vault pair, its reopenable conversation and the routines using that pair | Research in your product vault |
 | Chat/session | One Claude Code conversation, whether you opened it directly, through a Bot or for a run | A follow-up about the research brief |
-| Routine | A prompt, profile, workspace, trigger and run settings; each attempt gets a fresh chat | Pick up Research's oldest `todo` card |
+| Routine | A prompt, profile, vault, trigger and run settings; each attempt gets a fresh chat | Pick up Research's oldest `todo` card |
 | Native subagent | A helper called from a chat for one task | The Kanban pack's Checker checks the card's Done when list |
 | Vault | Markdown project overviews, tasks, cards, sources and results | `10-projects/website/website.md` and `kanban/backup-comparison.md` |
 | Decision | Observes supported signals, evaluates attention and checks which work may start | Offer **Start** for Research or begin its eligible routine |
@@ -140,7 +140,7 @@ within the authority you have chosen.
 
 | Stage | What it does | Your control |
 | --- | --- | --- |
-| Notice | Gathers supported signals such as due tasks, approvals, runs, inbox activity, Kanban cards, vault health, code folders, repeated workflows and knowledge-upkeep opportunities | Choose the workspace, what VIKI watches, sharing settings and exclusions; enable or pause proactivity |
+| Notice | Gathers supported signals such as due tasks, approvals, runs, inbox activity, Kanban cards, vault health, projects, repeated workflows and knowledge-upkeep opportunities | Choose the vault, what VIKI watches, sharing settings and exclusions; enable or pause proactivity |
 | Decide | Weighs relevance, novelty, actionability, current context, timing, attention cost and authority | Review why an item appeared, defer it, mark it Not useful or stop that topic |
 | Propose | Offers the proposals listed below | Inspect the source and choose whether to send the prepared draft |
 | Work | Starts the kinds of work listed below | Ask first, Allowed or Off govern each kind of start; **Pause automatic starts at Claude plan usage** and the vault's policy can hold them; Claude Code's own permissions still apply |
@@ -160,11 +160,11 @@ The Work stage starts these, with the required grant and activity limits:
 
 - a chat for an eligible due task;
 - a Bot's tested routine when one of your cards waits for its seat;
-- plan-mode looks at trusted code folders' day-old changes;
+- plan-mode looks at trusted projects' day-old changes;
 - plan-mode second looks at the chat you have open;
 - plan-mode plans for stalled projects and overdue tasks;
 - the inbox's read-only suggestion run when the inbox piles up;
-- a trusted code folder's saved checks on a new commit.
+- a trusted project's saved checks on a new commit.
 
 The loop requires:
 
@@ -241,8 +241,8 @@ Supported observations include:
 - memories whose cited notes changed;
 - chats waiting for you and messages that may not have reached Claude Code;
 - MCP servers filling a chat's context and stopped messaging bridges;
-- code folders with changes left uncommitted for a day;
-- code folders at a new commit their saved checks have not run on;
+- projects with changes left uncommitted for a day;
+- projects at a new commit their saved checks have not run on;
 - inbox captures with no suggested destination;
 - replies in the chat you have open that finish a long task or corrected work;
 - active projects with no change for two weeks and tasks three days or more overdue;
@@ -266,7 +266,7 @@ Local checks also apply:
 
 - **Start chats to do work:** an eligible due task with **Allowed** authority can start a chat
   without another prompt.
-- **Look on my behalf:** lets VIKI start a plan-mode chat in a trusted code folder whose
+- **Look on my behalf:** lets VIKI start a plan-mode chat in a trusted project whose
   uncommitted changes have sat for a day or more.
 - **Take a second look at my work:** lets VIKI start a plan-mode chat that reads the notes a long
   or corrected reply edited and proposes one finding as a plan.
@@ -276,7 +276,7 @@ Local checks also apply:
   its context is nearly full or literature notes for pages its last reply fetched. It waits in
   the message box for you to send.
 - **Run my saved checks:** lets VIKI run the saved checks you have run in a trusted
-  code folder when it moves to a new commit.
+  project when it moves to a new commit.
 - **Suggest destinations for my inbox:** lets VIKI run the inbox's read-only suggestion run on
   its own, so suggestions wait in the triage.
 - **Pause automatic starts at Claude plan usage:** holds the chats, Bot runs and inbox
@@ -345,7 +345,7 @@ the card offers **Allow once** or **Deny**. Some configured modes and existing r
 without a card.
 
 > [!WARNING]
-> A code folder, a worktree or a preview is not a sandbox: commands run with your rights.
+> A project, a worktree or a preview is not a sandbox: commands run with your rights.
 
 See [Needs you and Approvals](using-the-app.md#needs-you-and-approvals) and
 [Security](security.md#decide-what-to-trust).
@@ -486,7 +486,7 @@ controls do not establish prevention of agent aging.
 The steps below show how you might work on a coding goal in your own project. For example,
 suppose you want to fix a settings panel that loses a draft when the user changes tabs.
 
-1. **Open and inspect the project.** Register the code folder, review the trust information and
+1. **Open and inspect the project.** Add the project, review the trust information and
    select it as the session's folder. Its instructions and commands deserve the same review as
    a project opened directly in Claude Code.
 2. **Define a result.** Ask the agent to preserve a draft across tab changes, explain the cause
@@ -496,7 +496,7 @@ suppose you want to fix a settings panel that loses a draft when the user change
    context. Reattach an excerpt if its source changes.
 4. **Follow the work.** Read the plan and tool activity, answer questions and review requested
    permissions in context. Inspect agent-run results before using them as the basis for a change.
-5. **Review the result.** Read the changed files and diff. The Code view can commit selected
+5. **Review the result.** Read the changed files and diff. A project's page can commit selected
    files, review a worktree and run saved checks. A displayed check
    result does not make other checks unnecessary or establish that the whole change is correct.
 6. **Keep what will help later.** Record the cause, the decision and the evidence in a note, or
@@ -512,11 +512,11 @@ To let VIKI start a chat for an eligible due task, review **What VIKI may do** i
 
 Review the chat's conversation and affected files before keeping its result. On every platform,
 use the controls that platform supports; see
-[Workspaces, notes and code](using-the-app.md#workspaces-notes-and-code).
+[Vaults, notes and projects](using-the-app.md#vaults-notes-and-projects).
 
 ## Make repeated work deliberate
 
-A routine saves a prompt, profile, workspace and schedule so that an agreed job can be repeated.
+A routine saves a prompt, profile, vault and schedule so that an agreed job can be repeated.
 A useful first routine might inspect a project's open tasks and draft a weekly review without
 changing files. Work through it in this order:
 
@@ -554,7 +554,7 @@ your cards waits for its seat. See [A team using Kanban](bots.md#a-team-using-ka
 
 ### A Bot gives repeated work a place to return to
 
-A Bot links an agent profile and a persistent vault workspace to one reopenable conversation
+A Bot links an agent profile and a persistent vault to one reopenable conversation
 and the routines owned by that pair. It provides a place to check:
 
 - the current conversation;
@@ -591,7 +591,7 @@ The user-facing concepts above map to these entry points in the source checkout:
 
 The model-assessment path and the seat-start path are distinct in the engine. When changing
 proactive behavior, trace the applicable start path as well as its launcher item. Changing a
-rating does not by itself change routine eligibility, workspace policy or tool permission.
+rating does not by itself change routine eligibility, vault policy or tool permission.
 
 ## Continue with the right reference
 

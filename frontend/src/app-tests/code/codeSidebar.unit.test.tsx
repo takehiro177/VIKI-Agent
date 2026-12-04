@@ -462,7 +462,7 @@ test("App rechecks the current workspace even through an older preview callback"
   await act(async () => oldQuote({ workspaceId: A, text: "`a.ts:1`" }));
   expect(composer().value).toBe("retained draft");
   expect(screen.getByRole("alert").textContent).toBe(
-    "Only files in the active code folder can be quoted",
+    "Only files in the active project can be quoted",
   );
 });
 

@@ -2,7 +2,7 @@
 <!doctype html>
 <html lang="en"><head><meta charSet="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><link rel="preload" as="image" href="../../assets/brand-mark.png"/><link rel="preload" as="image" href="../../assets/wordmark.svg"/><meta name="color-scheme" content="dark"/><meta name="theme-color" content="#0b0b0b"/><meta http-equiv="Content-Security-Policy" content="default-src &#x27;none&#x27;; style-src &#x27;self&#x27;; img-src &#x27;self&#x27; data:; font-src &#x27;self&#x27;; base-uri &#x27;none&#x27;; form-action &#x27;self&#x27;; frame-src &#x27;none&#x27;"/><title>Bots — VIKI Agent</title><link rel="icon" href="../../assets/brand-icon.ico" sizes="any"/><link rel="stylesheet" href="../../assets/guide.css"/><link rel="stylesheet" href="../../assets/manual.css"/></head><body class="manual-page"><a class="skip-link" href="#main">Skip to content</a><header class="masthead"><a class="brand" href="../../index.html" aria-label="VIKI Agent field guide"><img class="brand-mark" src="../../assets/brand-mark.png" alt="" width="42" height="42"/><img class="wordmark" src="../../assets/wordmark.svg" alt="VIKI Agent" width="318" height="28"/></a><span class="edition">Guide</span><form class="doc-search" role="search" aria-label="Documentation search" action="../search.html" method="get"><label class="doc-search-label" for="docs-query">Search guides and videos</label><input id="docs-query" type="search" placeholder="Search guides and videos" maxLength="160" autoComplete="off" name="q"/><button type="submit">Search</button></form><nav class="header-links" aria-label="Site"><a class="header-link" href="../../index.html#library">Documentation ↗</a></nav></header><div class="manual-layout"><nav class="manual-nav" aria-label="Documentation"><div class="manual-nav-group"><p class="nav-label">Start here</p><a href="../../index.html"><span class="icon icon-compass" aria-hidden="true"></span>Field guide</a><a href="concepts.html"><span class="icon icon-layers" aria-hidden="true"></span>Concepts</a><a href="getting-started.html"><span class="icon icon-terminal" aria-hidden="true"></span>Get started</a></div><div class="manual-nav-group"><p class="nav-label">Everyday use</p><a href="using-the-app.html"><span class="icon icon-monitor" aria-hidden="true"></span>Using the app</a><a href="decision-engine.html"><span class="icon icon-sparkle" aria-hidden="true"></span>Decision</a><a href="bots.html" aria-current="page"><span class="icon icon-bot" aria-hidden="true"></span>Bots</a><a href="messaging.html"><span class="icon icon-send" aria-hidden="true"></span>Messaging</a><a href="mattermost.html"><span class="icon icon-chat" aria-hidden="true"></span>Mattermost</a></div><div class="manual-nav-group"><p class="nav-label">Reference</p><a href="configuration.html"><span class="icon icon-sliders" aria-hidden="true"></span>Configuration</a><a href="sessions-and-data.html"><span class="icon icon-archive" aria-hidden="true"></span>Sessions &amp; data</a><a href="security.html"><span class="icon icon-shield" aria-hidden="true"></span>Security</a><a href="troubleshooting.html"><span class="icon icon-lifebuoy" aria-hidden="true"></span>Troubleshooting</a><a href="known-issues.html"><span class="icon icon-alert" aria-hidden="true"></span>Known limits</a></div></nav><main id="main" class="manual-content" tabindex="-1"><div class="manual-kicker"><p class="eyebrow">VIKI Agent / Guide</p><p class="manual-facts">72 min read · 13 sections</p></div><article><div><header class="manual-hero"><span class="manual-icon" aria-hidden="true"><span class="icon icon-bot"></span></span><h1 id="bots">Bots</h1>
 <p>A Bot is a named specialist built from an agent profile. It has a reopenable conversation in
-a registered vault workspace and shows the routines that use that profile and workspace.
+a registered vault and shows the routines that use that profile and vault.
 Chats and runs use your Claude Code login, skills, hooks and permissions. In place of your vault&#x27;s
 own instructions, a Bot gets its profile&#x27;s instructions and VIKI Agent&#x27;s Bot rules (see
 <a href="#what-a-bot-reads">What a Bot reads</a>).</p>
@@ -10,7 +10,7 @@ own instructions, a Bot gets its profile&#x27;s instructions and VIKI Agent&#x27
 <p>Use a regular chat for a question or work you want to direct in the conversation. Use Chief
 when you want a request recorded on Kanban and assigned to a specialist. Chief is a Bot you talk
 to in a chat; it is an entry point to the team workflow.</p>
-<div class="table-scroll" tabindex="0" role="region" aria-label="Choose Chat, Chief or a specialist table"><table><thead><tr><th>What you want</th><th>Where to start</th><th>Example</th></tr></thead><tbody><tr><td>An explanation, discussion or a code change you will guide</td><td>A regular chat in the relevant workspace</td><td>“Explain this module and propose a fix.”</td></tr><tr><td>A tracked outcome for a team seat</td><td>Chief&#x27;s conversation</td><td>“Have Research compare three local backup tools. Include sources and a recommendation.”</td></tr><tr><td>A follow-up with one specialist</td><td>That Bot&#x27;s <strong>Open conversation</strong></td><td>“Explain the tradeoff in the research brief.”</td></tr><tr><td>A repeatable job</td><td>A tested routine for the Bot&#x27;s profile and vault</td><td>“Pick up Research&#x27;s oldest todo card and work through its Done when checklist.”</td></tr></tbody></table></div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Choose Chat, Chief or a specialist table"><table><thead><tr><th>What you want</th><th>Where to start</th><th>Example</th></tr></thead><tbody><tr><td>An explanation, discussion or a code change you will guide</td><td>A regular chat in the relevant project</td><td>“Explain this module and propose a fix.”</td></tr><tr><td>A tracked outcome for a team seat</td><td>Chief&#x27;s conversation</td><td>“Have Research compare three local backup tools. Include sources and a recommendation.”</td></tr><tr><td>A follow-up with one specialist</td><td>That Bot&#x27;s <strong>Open conversation</strong></td><td>“Explain the tradeoff in the research brief.”</td></tr><tr><td>A repeatable job</td><td>A tested routine for the Bot&#x27;s profile and vault</td><td>“Pick up Research&#x27;s oldest todo card and work through its Done when checklist.”</td></tr></tbody></table></div>
 <p>How Chief handles a request:</p>
 <ul class="label-list">
 <li><strong class="label-term">With Kanban installed</strong><div class="label-body">Chief&#x27;s starter instructions route requests into cards. Chief does
@@ -88,8 +88,8 @@ against its Done when items and evidence, and reports PASS or FAIL.</div></li>
 <p>The seats&#x27; starter rules leave memory and the shared rules to VIKI Agent: every Bot chat gets its
 memory rule and Bot rules after its instructions in its system prompt, and skips the vault&#x27;s own
 instruction files. See <a href="#what-a-bot-reads">What a Bot reads</a>.</p>
-<p>Bot conversations don&#x27;t get the code folders you tick in <strong>Settings → Workspaces and Vault</strong>.
-A Bot can work in a copy of one code folder you give it instead (see
+<p>Bot conversations don&#x27;t get the projects you share with vault chats on a project&#x27;s <strong>Settings</strong> tab.
+A Bot can work in a copy of one project you give it instead (see
 <a href="#code-copies-for-a-bot">Code copies for a Bot</a>), and Claude Code&#x27;s permissions decide what else
 a Bot can read or change. Engineer&#x27;s starter changes code only in the copy its chat names: it
 commits on the copy&#x27;s branch, never pushes, and leaves review and integration to you in <strong>Code</strong>.</p>
@@ -216,7 +216,7 @@ with its reason, when there is no persistent vault, while saved threads load, or
 of 20 threads.</div></li>
 </ul>
 <p>With no Bots, the section reads &quot;No Bots yet.&quot; with <strong>Add your team</strong>, which opens the Bots page.
-When the active workspace is not a vault, the section lists nothing and reads &quot;Open a vault to
+When the active folder is not a vault, the section lists nothing and reads &quot;Open a vault to
 start your team.&quot; When the list cannot be read, the rows stay and the section adds &quot;Bots could not
 be read.&quot; with <strong>Retry</strong>.</p>
 <p>The dated chat list sits under a <strong>Chats</strong> heading in the same sidebar; select the heading to fold
@@ -233,14 +233,14 @@ own call log or <strong>Open</strong> it to return to that Bot&#x27;s chat.</p>
 up to 90 days or the newest 100,000 calls, whichever limit is reached first. It holds token
 counts, not a dollar estimate.</p>
 </section><section class="manual-section" aria-labelledby="create-and-open-a-bot"><h2 id="create-and-open-a-bot"><span class="section-number" aria-hidden="true">03</span>Create and open a Bot</h2>
-<p>A Bot pairs a profile with a registered, persistent vault workspace.</p>
+<p>A Bot pairs a profile with a registered, persistent vault.</p>
 <ol>
 <li>On the Bots page (<strong>Manage Bots</strong> under <strong>Add or manage Bots</strong> in the left sidebar), open
 <strong>Bot settings</strong> and create a profile with the name, role, avatar, instructions and
 configuration you want. Or start it from a seat in <strong>New profile</strong> (see
 <a href="#seat-starters">Seat starters</a>).</li>
 <li>Choose <strong>New Bot</strong> under <strong>Add or manage Bots</strong> in the left sidebar, or on the Bots page. Choose
-that profile and a registered, persistent vault workspace, then select <strong>Create Bot</strong>. If you
+that profile and a registered, persistent vault, then select <strong>Create Bot</strong>. If you
 have no profiles, <strong>Create profile</strong> opens Bot settings; choose <strong>Team</strong> after saving.</li>
 <li>Select the Bot and choose <strong>Open conversation</strong> to go directly to its chat.</li>
 <li>Type your request and send it. The profile instructions and VIKI Agent&#x27;s memory rule and Bot
@@ -249,8 +249,8 @@ Bot does not send a message for you.</li>
 </ol>
 <p>To change an existing profile, edit it in <strong>Bot settings</strong> on the Bots page, or select
 <strong>Edit profile</strong> in a Bot&#x27;s details.</p>
-<p>Each profile and workspace pair can have one Bot. If its workspace differs from this launch&#x27;s
-workspace, select that workspace and restart VIKI Agent before opening the conversation.</p>
+<p>Each profile and vault pair can have one Bot. If its vault differs from this launch&#x27;s
+vault, select that vault and restart VIKI Agent before opening the conversation.</p>
 <ul class="label-list">
 <li><strong class="label-term">Use as Bot</strong><div class="label-body">in a saved profile, adds it to the active vault.</div></li>
 <li><strong class="label-term">Open Bot</strong><div class="label-body">in a saved profile, returns to its existing Bot.</div></li>
@@ -363,10 +363,10 @@ shows its value; once launch readiness is evaluated, the section says whether it
 explains any blocker. <strong>Clear</strong> removes that group&#x27;s values; <strong>Clear all</strong>
 restores the defaults for all six groups. These edits also need <strong>Save revision</strong>.</p>
 <p>For a saved profile, <strong>Try it in a chat</strong> shows the saved model, effort and permission choice. It
-explains blockers such as an unavailable model or provider, an unresolved workspace, or a setting
-Claude Code cannot apply. Save the profile first, select an active workspace, and resolve the
+explains blockers such as an unavailable model or provider, an unresolved vault, or a setting
+Claude Code cannot apply. Save the profile first, select an active vault, and resolve the
 listed blockers before starting a chat. When a launch fails, the message names the problem and
-the next step, such as checking Claude Code setup, choosing an available workspace, refreshing
+the next step, such as checking Claude Code setup, choosing an available vault, refreshing
 Bots, or starting a new chat if its transcript is missing.</p>
 <h3 id="mcp-servers-for-a-bot">MCP servers for a Bot</h3>
 <p>On the Bots page, <strong>a Bot › Bot settings › MCP servers</strong> decides which MCP servers that Bot may use.
@@ -576,7 +576,7 @@ for its history; start another thread if those slots are full.</div></li>
 <li>after 24 Bot turns;</li>
 <li>after two handoffs without changed progress;</li>
 <li>on a failed or uncertain send;</li>
-<li>when the connection or workspace changes;</li>
+<li>when the connection or vault changes;</li>
 <li>when a reply still has nothing to act on after its one repair message;</li>
 <li>when Checker fails the same work three times in one send.</li>
 </ul>
@@ -615,7 +615,7 @@ native history cannot distinguish an empty reply from a reply that was removed.<
 thread and its unsent text and files are removed, and its tab closes; its Bots&#x27; chats and Claude
 Code transcripts stay. Cancel to keep the thread. The item is off, with its reason, while the
 thread runs. If no thread remains, start one with <strong>New shared thread</strong>. Forgetting a referenced
-chat, unregistering its workspace or resetting <strong>Send history</strong> in <strong>Data</strong> also removes the
+chat, unregistering its vault or resetting <strong>Send history</strong> in <strong>Data</strong> also removes the
 affected grouping.</p>
 <div class="manual-alert alert-warning" role="note"><p class="alert-title"><span class="icon icon-alert" aria-hidden="true"></span>Warning</p>
 <p>After a send-history reset, threads refresh once current work and saves settle. If a thread has
@@ -662,7 +662,7 @@ reached from the Bot&#x27;s Home header, described next.</p>
 <p>In a Bot&#x27;s chat or task thread, the right panel shows <strong>Needs you</strong> first, and its <strong>Home</strong> tab
 starts with the Bot&#x27;s header: its icon, name, role and one status line, then <strong>Memory</strong>,
 <strong>Settings</strong> and a <strong>⋯</strong> menu. <strong>Memory</strong> opens the Bot&#x27;s memory dialog; it is shown under the
-same condition as before (the Bot&#x27;s workspace is the active one and its policy matches the Bot&#x27;s).
+same condition as before (the Bot&#x27;s vault is the active one and its policy matches the Bot&#x27;s).
 <strong>Settings</strong> opens the Bots page on this Bot. The <strong>⋯</strong> menu offers <strong>New conversation</strong>, <strong>New
 task thread</strong>, <strong>Usage</strong>, <strong>Mattermost delivery</strong> and <strong>Remove Bot</strong>; each opens the Bots page on
 this Bot, where their confirmations are, and <strong>Usage</strong> opens the team&#x27;s Usage.</p>
@@ -699,9 +699,9 @@ above for tracked cards.</p>
 message right away: it reads it after its current step. <strong>Steer</strong> works only on Claude Code 2.1.281
 or 2.1.332; on any other version, newer ones included, the message stays in the box with a note.</p>
 </section><section class="manual-section" aria-labelledby="code-copies-for-a-bot"><h2 id="code-copies-for-a-bot"><span class="section-number" aria-hidden="true">07</span>Code copies for a Bot</h2>
-<p>A Bot has no code folder until you give it one. In <strong>Bot settings</strong> on the Bots page
-(<strong>Manage Bots</strong> under <strong>Add or manage Bots</strong> in the left sidebar), open <strong>Code folder</strong> and
-choose a folder. The default is <strong>None</strong>. The folder must be a trusted, persistent code folder
+<p>A Bot has no project until you give it one. In <strong>Bot settings</strong> on the Bots page
+(<strong>Manage Bots</strong> under <strong>Add or manage Bots</strong> in the left sidebar), open <strong>Project</strong> and
+choose a folder. The default is <strong>None</strong>. The folder must be a trusted, persistent project
 that is a Git repository&#x27;s top-level folder with at least one commit, and the Bot&#x27;s vault must be
 an ordinary vault. Settings refuses anything else and says why. Changing or clearing the folder
 asks you to confirm first.</p>
@@ -719,10 +719,10 @@ of them runs in it at a time; another Bot&#x27;s turn waits for the running one 
 new conversation to have one.</div></li>
 <li><strong class="label-term">The first send</strong><div class="label-body">it takes longer while the copy is made. It waits up to 10 seconds for
 VIKI Agent&#x27;s other work in that folder, then asks you to send again. VIKI Agent keeps at most
-32 worktrees, those of other Code view work and archived chats&#x27; copies included, and says so
+32 worktrees, those of other project work and archived chats&#x27; copies included, and says so
 when a copy would be the 33rd.</div></li>
 <li><strong class="label-term">Every later send</strong><div class="label-body">it checks the copy and the Bot&#x27;s folder again. If you changed or cleared the
-Bot&#x27;s code folder after the chat started in a copy, the folder is no longer trusted or
+Bot&#x27;s project after the chat started in a copy, the folder is no longer trusted or
 registered, or the copy was removed, the chat refuses to start and says what to do. Setting the
 same folder again lets a chat continue. It never falls back to another folder.</div></li>
 <li><strong class="label-term">A copy that was never finished</strong><div class="label-body">if the app stops between reserving a copy and creating it,
@@ -741,7 +741,7 @@ off, and when a later category of the same reset fails after some send history w
 <li><strong class="label-term">Unregistering a folder</strong><div class="label-body">releases its copies at the next release pass, at app start or at the
 start of each cleanup sweep, every 6 hours.</div></li>
 <li><strong class="label-term">What a release does</strong><div class="label-body">a copy whose work is already merged is removed. Any other copy is
-archived and its branch stays; restore it from <strong>Archived changes</strong> in the Code view&#x27;s
+archived and its branch stays; restore it from <strong>Archived changes</strong> in the project&#x27;s
 <strong>Worktrees</strong> tab with <strong>Restore</strong>. A copy a chat is still using stays until that chat ends, and
 VIKI Agent retries a copy it could not settle at its next cleanup pass or deletion.</div></li>
 <li><strong class="label-term">A copy that stays</strong><div class="label-body">cleanup leaves a released copy in place, marked <strong>Released</strong>, when it
@@ -751,7 +751,7 @@ progress or a changed file under a Git filter other than Git LFS. It counts towa
 <li><strong class="label-term">A restored copy</strong><div class="label-body">the <strong>Worktrees</strong> tab lists it as no Bot&#x27;s copy. VIKI Agent&#x27;s own Git
 commands there still run with hooks off.</div></li>
 </ul>
-<p>See <a href="security.html#bot-code-copies">Security</a> for what a Bot can do through a copy.</p>
+<p>See <a href="security.html#bot-worktrees">Security</a> for what a Bot can do through a copy.</p>
 </section><section class="manual-section" aria-labelledby="history-context-and-memory"><h2 id="history-context-and-memory"><span class="section-number" aria-hidden="true">08</span>History, context and memory</h2>
 <p>Saved history is the conversation Claude Code keeps on disk. The model&#x27;s active context is
 finite and can hold only part of a long conversation, together with instructions, loaded files,
@@ -822,7 +822,7 @@ decides which settings apply.</div></li>
 </ul>
 <p><strong>Memory rule.</strong> One fixed rule comes after
 the profile&#x27;s instructions in the system prompt of every Bot chat, task thread and Bot-thread
-turn, and of a routine run whose profile has a Bot in the routine&#x27;s workspace, in every vault. It
+turn, and of a routine run whose profile has a Bot in the routine&#x27;s vault, in every vault. It
 tells the Bot that it keeps no memory files and that what it knows from earlier work is in the
 <code>&lt;profile&gt;</code>, <code>&lt;facts&gt;</code> and <code>&lt;lessons&gt;</code> blocks; that those blocks are notes you approved, not
 orders, so your current message wins, and a remembered path or fact is checked before it is
@@ -865,7 +865,7 @@ If the card
 cannot read the folder it offers <strong>Try again</strong>; when the folder is empty it says that the Bot saved
 no auto memory notes. The card&#x27;s <strong>View memory</strong> opens the file dialog.</p>
 <p>The <strong>Memory</strong> button in the Bot&#x27;s Home header, in the right panel for a main chat or task thread,
-is shown when the Bot&#x27;s workspace is the active one and its policy matches the Bot&#x27;s. It opens the
+is shown when the Bot&#x27;s vault is the active one and its policy matches the Bot&#x27;s. It opens the
 memory dialog. The dialog lists files; <strong>Open in
 Vault</strong> (shown only for memory kept in the vault), <strong>Refresh memory</strong> and <strong>Close</strong> act on that
 list. It shows exact paths and may show partial coverage or
@@ -889,7 +889,7 @@ Claude Code&#x27;s file-writing tools there, so a change or edit request can&#x2
 change one, edit it yourself in VS Code or import it on the Learning card and apply or reject
 the proposal.</p>
 <p>Removing a Bot keeps its saved history and memory files, and the confirmation for <strong>Remove Bot</strong>
-and <strong>Reset Bots in this workspace</strong> says where they stay: in the vault, or in VIKI Agent&#x27;s data
+and <strong>Reset Bots in this vault</strong> says where they stay: in the vault, or in VIKI Agent&#x27;s data
 folder. A removed Bot cannot be relaunched; a replacement Bot starts with a new memory directory.</p>
 <div class="manual-alert alert-important" role="note"><p class="alert-title"><span class="icon icon-flag" aria-hidden="true"></span>Important</p>
 <p>Records separate what each Bot recalls, but Bots can read other vault files that their
@@ -912,7 +912,7 @@ also proposes retiring lessons that rest.</li>
 <p>VIKI Agent records each finished turn of a Bot chat, task thread, Bot-thread turn or routine run
 as an episode: when it ran, how it ended and which tools it used, never its text. A run reads the
 matching parts of the saved conversations only to build its own prompt. The Bot&#x27;s vault must be
-the active workspace.</p>
+the active vault.</p>
 <p>A run is a separate Claude Code session with only Read, Glob and Grep, no MCP servers and Claude
 Code&#x27;s default model, at low effort for reflect and medium for dream. It asks no permission cards
 of you: VIKI Agent denies any it raises. It writes nothing; after ten minutes it is stopped. Its
@@ -932,7 +932,7 @@ proposed fact, so you review it like any other.</p>
 <p>Two settings start runs without a click, both off by default: <strong>Reflect on its own after finished
 work</strong> runs a reflect once at least three turns wait, and <strong>Dream on its own once a day when it is
 quiet</strong> runs a dream after at least ten turns and a day since the last one. Either waits until
-the Bot has been quiet for 15 minutes, only for Bots in the active workspace, at most six reflect
+the Bot has been quiet for 15 minutes, only for Bots in the active vault, at most six reflect
 runs and one dream run a day per Bot. They are VIKI Agent settings, shared by every Bot.</p>
 <p>A lesson used at least ten times and judged helpful more often than harmful is offered as a
 skill proposal (see <a href="using-the-app.html#skills-and-memory">Skills and memory</a>), naming the
@@ -964,11 +964,11 @@ setting at each call, and it refuses when it cannot read it. It checks only thos
 command still goes to its own permission card, so read what a Bash command writes before you allow
 it.</p>
 </section><section class="manual-section" aria-labelledby="create-and-run-routines"><h2 id="create-and-run-routines"><span class="section-number" aria-hidden="true">09</span>Create and run routines</h2>
-<p>A routine runs a prompt with a Bot&#x27;s profile and workspace, manually or on a daily or weekly
+<p>A routine runs a prompt with a Bot&#x27;s profile and vault, manually or on a daily or weekly
 schedule.</p>
 <ol>
 <li>Select a Bot and choose <strong>New routine</strong>. The new routine keeps that Bot&#x27;s profile and
-workspace.</li>
+vault.</li>
 <li>Enter the prompt.</li>
 <li>Choose <strong>Manual only</strong>, <strong>Daily</strong> or <strong>Weekly</strong>. Cron expressions aren&#x27;t supported.</li>
 <li>Set any schedule times and time zone.</li>
@@ -976,7 +976,7 @@ workspace.</li>
 <li>Use <strong>Test run</strong> and review the run before <strong>Enable</strong>. A test run does the routine&#x27;s work
 like any other run.</li>
 </ol>
-<p>Scheduled runs require an ordinary workspace and a permission mode that asks first or Claude
+<p>Scheduled runs require an ordinary vault and a permission mode that asks first or Claude
 Code&#x27;s <code>auto</code> mode; resolve the displayed blockers.</p>
 <p>If Bot details cannot be refreshed, your routine draft stays editable. Saving and routine
 actions wait until <strong>Refresh Bots</strong> succeeds.</p>
@@ -985,12 +985,12 @@ actions wait until <strong>Refresh Bots</strong> succeeds.</p>
 <ul>
 <li><strong>Always run</strong></li>
 <li><strong>Only when a card is waiting</strong> for a seat (lowercase letters, digits and hyphens).</li>
-<li><strong>Only when a note changed</strong> in a folder of the routine&#x27;s own workspace, such as <code>00-inbox</code>.</li>
+<li><strong>Only when a note changed</strong> in a folder of the routine&#x27;s own vault, such as <code>00-inbox</code>.</li>
 </ul>
 <p><strong>Test run</strong> and <strong>Run now</strong> run without checking.</p>
 <h4 id="when-a-card-is-waiting">When a card is waiting</h4>
 <p>Before each scheduled time of a daily or weekly routine, VIKI Agent reads the start of each note
-directly in the <code>kanban/</code> folder of the routine&#x27;s own workspace. That workspace can differ from
+directly in the <code>kanban/</code> folder of the routine&#x27;s own vault. That vault can differ from
 the vault the <a href="#kanban">Kanban</a> shows.</p>
 <ul class="label-list">
 <li><strong class="label-term">A matching note</strong><div class="label-body">a note counts when its frontmatter reads <code>status: todo</code> and its tags
@@ -1050,13 +1050,13 @@ tested.</p>
 routines, including pausing schedules together.</div></li>
 </ul>
 <p>Each attempt starts a fresh, isolated chat with the current profile instructions and the routine
-prompt. For a profile that has a Bot in the routine&#x27;s workspace, the instructions and VIKI Agent&#x27;s
+prompt. For a profile that has a Bot in the routine&#x27;s vault, the instructions and VIKI Agent&#x27;s
 memory rule and Bot rules are the chat&#x27;s system prompt and its first message is the prompt alone,
 and the chat skips the vault&#x27;s own instruction files; otherwise the
 first message is the instructions, a blank line, then the prompt. Its result does not add a turn
 to the Bot&#x27;s regular conversation. A run started for a waiting Kanban card ends its first message
 with a line naming that card, alone on its own line as a JSON string.</p>
-<p>If you edit a routine to use another profile or workspace, it leaves the former Bot&#x27;s list on
+<p>If you edit a routine to use another profile or vault, it leaves the former Bot&#x27;s list on
 refresh and remains available in <strong>Routines</strong>.</p>
 <h3 id="missed-runs-and-time-limits">Missed runs and time limits</h3>
 <p>Scheduled routines need an awake host and an open VIKI Agent window.</p>
@@ -1070,13 +1070,13 @@ last window closes, or at once in a routine set to stop at a draft.</div></li>
 <p>Review the run history before repeating an uncertain attempt.</p>
 </section><section class="manual-section" aria-labelledby="review-results-and-notices"><h2 id="review-results-and-notices"><span class="section-number" aria-hidden="true">10</span>Review results and notices</h2>
 <p>Decision&#x27;s rules decide whether a completed routine result warrants attention, using that run&#x27;s
-workspace <strong>Stop these</strong> and <strong>Not now</strong> choices.</p>
+vault <strong>Stop these</strong> and <strong>Not now</strong> choices.</p>
 <ul>
 <li>A held result stays visible locally; it is not sent later when the hold ends.</li>
 <li>This decision does not change the routine&#x27;s local outcome or start another model run.</li>
 <li>Bots shows its own notice status and held reasons, kept separate from Decision&#x27;s own items
 and totals.</li>
-<li>A result notice follows <strong>Stop these</strong> and <strong>Not now</strong> on the workspace&#x27;s <strong>Chats and runs</strong>
+<li>A result notice follows <strong>Stop these</strong> and <strong>Not now</strong> on the vault&#x27;s <strong>Chats and runs</strong>
 items; the same controls on card items do not hold it.</li>
 </ul>
 <p>For optional result notices, follow <a href="mattermost.html#bot-routine-notices">Mattermost Bot notices</a>.
@@ -1165,7 +1165,7 @@ reads the card again. A
 save changes only the front matter&#x27;s <code>status</code> and <code>modified</code> lines, the <strong>Needs you</strong> section&#x27;s text
 and the top of <strong>Handoff</strong>; every other byte stays. It then offers <strong>Undo</strong> for 10 seconds; undoing
 writes the previous text back and wakes nobody. Once the 10 seconds pass, or you leave Kanban or
-switch workspace first, Kanban tries to send the card&#x27;s seat Bot one message asking it to load
+switch vault first, Kanban tries to send the card&#x27;s seat Bot one message asking it to load
 <code>/kanban</code>, then continue the card whose newest Handoff line is yours — except after <strong>Approve</strong>,
 which wakes no one. A seat with no Bot yet, a Bot Kanban can&#x27;t reach right now, or a card naming
 no owner each leave the answer on the card and say so, instead of sending. A busy Bot follows the
@@ -1178,7 +1178,7 @@ Below one line of instructions, it names the card by its location and gives your
 <code>**Owner, YYYY-MM-DD:** …</code>, each on a line of its own as a JSON string, and asks the Bot to load
 <code>/kanban</code>, write that line under the card&#x27;s question word for word and set the status: <code>done</code> after
 <strong>Approve</strong>, else <code>todo</code> and continue the card. <strong>Send message</strong> sends that text into the Bot&#x27;s own
-chat as your message; <strong>Cancel</strong>, leaving Kanban or switching workspace sends nothing. <strong>Send
+chat as your message; <strong>Cancel</strong>, leaving Kanban or switching vault sends nothing. <strong>Send
 message</strong> turns on a moment after the message appears, so the click that opened the message can&#x27;t
 send it, and a double click never does. Just before it sends, Kanban reads the card again: if the
 card changed since Kanban showed the message, or can&#x27;t be read, nothing is sent and Kanban reads the
@@ -1389,8 +1389,8 @@ vault&#x27;s <code>AGENTS.md</code>. Add a Bot for a domain that needs its own c
 you repeat is a skill instead.</p>
 </section><section class="manual-section" aria-labelledby="remove-or-reset-bots"><h2 id="remove-or-reset-bots"><span class="section-number" aria-hidden="true">13</span>Remove or reset Bots</h2>
 <p><strong>Remove Bot</strong> pauses the Bot&#x27;s enabled routines, disables delivery and forgets the Bot&#x27;s
-conversation link and delivery receipts. <strong>Reset Bots in this workspace</strong> does the same for all
-Bots in that workspace. Both ask you to confirm first, with <strong>Cancel</strong> focused, and nothing changes
+conversation link and delivery receipts. <strong>Reset Bots in this vault</strong> does the same for all
+Bots in that vault. Both ask you to confirm first, with <strong>Cancel</strong> focused, and nothing changes
 until you do.</p>
 <ul class="label-list">
 <li><strong class="label-term">What stays</strong><div class="label-body">profiles, conversations, routine definitions, local run history and the Bot&#x27;s

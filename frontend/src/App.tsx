@@ -6300,7 +6300,7 @@ export function App({
         (folder) => folder.kind === "code" && folder.workspace_id === quote.workspaceId,
       )
     ) {
-      setRefusalNote("Only files in the active code folder can be quoted");
+      setRefusalNote("Only files in the active project can be quoted");
       return false;
     }
     const draft = editors.getSnapshot().editors[editorKey]?.text ?? "";
@@ -8889,7 +8889,7 @@ export function App({
           </h1>
           <p>
             {codeActive
-              ? "The active workspace is a code folder; it shows no notes."
+              ? "The active folder is a project; it shows no notes."
               : "Open a vault in Settings to browse its notes."}
           </p>
         </section>
@@ -9748,9 +9748,15 @@ export function App({
                 }
               : {}),
             workspace: {
-              label: shellSnapshot.capabilities?.workspace.active?.name ?? "Workspace",
+              label: shellSnapshot.capabilities?.workspace.active?.name ?? "Vault",
               ...(shellSnapshot.capabilities?.workspace.active
-                ? { detail: `${shellSnapshot.capabilities.workspace.active.policy} workspace` }
+                ? {
+                    detail: `${shellSnapshot.capabilities.workspace.active.policy} ${
+                      shellSnapshot.capabilities.workspace.active.kind === "code"
+                        ? "project"
+                        : "vault"
+                    }`,
+                  }
                 : {}),
             },
             ...(shell

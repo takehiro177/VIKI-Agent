@@ -110,7 +110,7 @@ async function settle(): Promise<void> {
   await act(async () => Promise.resolve());
 }
 
-const select = (): HTMLSelectElement => screen.getByLabelText("Code folder") as HTMLSelectElement;
+const select = (): HTMLSelectElement => screen.getByLabelText("Project") as HTMLSelectElement;
 const choose = (value: string): void => {
   fireEvent.change(select(), { target: { value } });
 };

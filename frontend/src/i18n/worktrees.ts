@@ -55,7 +55,7 @@ export const catalog = defineCatalog({
     "worktrees.refusal.branch_moved":
       "Its branch has moved since the archive. Restore it with Git by hand.",
     "worktrees.refusal.branch_in_use": "Its branch is checked out in another worktree.",
-    "worktrees.bot.copy": "Bot copy: {bot} · {chat}",
+    "worktrees.bot.copy": "Bot worktree: {bot} · {chat}",
     "worktrees.bot.thread_copy": "Bot thread copy: {thread}",
     "worktrees.bot.released": "Released",
     "worktrees.reason.bot_chat": "In use by a Bot chat",

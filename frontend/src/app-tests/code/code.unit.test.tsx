@@ -344,7 +344,7 @@ test("a code folder is active: the Files tab shows its sidebar; a vault is activ
   await openListedChat();
   await openFilesTab();
   expect(codeSidebar()).toBeTruthy();
-  expect(screen.getByLabelText<HTMLSelectElement>("Code folder").value).toBe(CODE_ID);
+  expect(screen.getByLabelText<HTMLSelectElement>("Project").value).toBe(CODE_ID);
   cleanup();
 
   mount({ active: "vault" });
@@ -560,9 +560,7 @@ test("with a code folder active the Vault tab shows the code-folder placeholder"
     ),
   );
   expect(screen.getByRole("heading", { level: 1, name: "Vault" })).toBeTruthy();
-  expect(
-    screen.getByText("The active workspace is a code folder; it shows no notes."),
-  ).toBeTruthy();
+  expect(screen.getByText("The active folder is a project; it shows no notes.")).toBeTruthy();
   cleanup();
 
   mount();
@@ -574,7 +572,5 @@ test("with a code folder active the Vault tab shows the code-folder placeholder"
       { name: "Vault" },
     ),
   );
-  expect(
-    screen.getByText("The active workspace is a code folder; it shows no notes."),
-  ).toBeTruthy();
+  expect(screen.getByText("The active folder is a project; it shows no notes.")).toBeTruthy();
 });

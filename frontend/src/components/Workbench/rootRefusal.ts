@@ -2,7 +2,7 @@ import type { Key } from "../../i18n/index";
 import { t } from "../../i18n/t";
 
 const GIT = "Git could not do this. Try again later.";
-const CHANGED = "This folder changed. Reopen the Code view and try again.";
+const CHANGED = "This folder changed. Reopen the project and try again.";
 const NOT_READY = "This worktree is not ready.";
 const TOP_FOLDER = "Worktrees need the repository's top folder.";
 const OTHER = "That did not work. Try again.";

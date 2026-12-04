@@ -265,8 +265,8 @@ test("the Chat only row's Use this vault posts a null workspace id", async () =>
     expect(api.calls.some((c) => c.method === "selectWorkspace" && c.args[1] === null)).toBe(true),
   );
   // The fake's own active is still its default scratch, so posting null is a no-op selection —
-  // the same "already in use" branch the scratch row hits in WorkspacesPage.
-  await waitFor(() => expect(screen.getByText("This workspace is already in use.")).toBeTruthy());
+  // the same "already in use" branch the scratch row hits on the Vault page.
+  await waitFor(() => expect(screen.getByText("This vault is already in use.")).toBeTruthy());
 });
 
 test("the Chat only row is omitted once the active workspace is already scratch", () => {

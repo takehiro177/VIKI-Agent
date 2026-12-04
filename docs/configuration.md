@@ -5,7 +5,7 @@ app; changes take effect on the next launch. Most people can use the defaults.
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `VIKI_VAULT` | Use a validated vault folder for this launch. | The workspace selected in the app, or chat-only mode if none is selected. |
+| `VIKI_VAULT` | Use a validated vault folder for this launch. | The vault selected in the app, or chat-only mode if none is selected. |
 | `VIKI_CLAUDE_CLI` | Use a specific Claude Code executable. | In a source checkout, the CLI bundled with the installed SDK when it is present; otherwise your own Claude Code installation. |
 | `VIKI_EDGE` | Use a specific Chromium-family browser executable for the browser window. | Windows: Microsoft Edge. macOS/Linux: the first supported Edge, Chrome or Chromium executable found; Linux skips snap and Flatpak launchers. VIKI Agent's own window does not need a browser. |
 | `VIKI_SERVER` | Start this VIKI Agent server executable from VIKI Agent's own window instead of the checkout's. An installed app ignores it and always runs its bundled server. | `uv run viki-agent` in the checkout. |
@@ -54,7 +54,7 @@ Set up Mattermost, Slack and Discord entirely in **Messaging**. Settings apply w
 3. Turn it on.
 
 - **Bots left on:** a bot you leave on reconnects on its own the next time VIKI Agent starts in
-  the workspace you turned it on in. In any other workspace it stays off until you turn it on
+  the vault you turned it on in. In any other vault it stays off until you turn it on
   there.
 - **Off:** the switch stops a running bot.
 - **On:** the switch can renew a stopped connection after cleanup and any cooldown.
@@ -138,7 +138,7 @@ Where you set them:
   account this launch runs has a **Sign in** button, and one whose folder does not exist yet says
   that signing in creates it. An account added since VIKI Agent started says it is not in use
   until VIKI Agent restarts.
-- **Settings › Workspaces and Vault › Claude account per folder**, **Bot settings › Claude
+- **Settings › Vault › Claude account per vault**, a project's **Settings** tab (**Claude account**), **Bot settings › Claude
   account** and the account select beside a new chat's message box appear only while this launch
   runs at least one account besides the default. Choosing Default for a folder or a Bot removes
   its pick; a Bot without a pick follows its folder's. A new chat's select starts at "Use the
@@ -152,8 +152,8 @@ Which account a chat runs on:
   transcript), checked in list order with the default home first; with none, the default.
 - **A new chat:** the account chosen for it before its first open (`claude_account`, `default`
   or an account id, in `PATCH /api/v2/sessions/{session_id}/prefs`), else its Bot's pick, else
-  its folder's pick, else the default. The folder is the chat's recorded code folder when it has
-  one, else the active workspace. A choice that names no account of this launch answers 400 with
+  its folder's pick, else the default. The folder is the chat's recorded project when it has
+  one, else the active vault. A choice that names no account of this launch answers 400 with
   `fields.claude_account` = `unknown_account`.
 - **A removed account:** a choice or pick naming an account that is not in this launch's list
   refuses the start with "This chat's Claude account is no longer set up." and starts no process.
@@ -161,7 +161,7 @@ Which account a chat runs on:
 Claude Code gets the account only as `CLAUDE_CONFIG_DIR` in that process's environment, with the
 same command line; the default account leaves the environment as it is. The chat list,
 transcript lookup, search, the running-session registry and links between chats read every
-account's home. Each account folder is a protected location: a vault or code folder inside one is
+account's home. Each account folder is a protected location: a vault or project inside one is
 refused, exports, backups and restores do not write into one, and exports show it as
 `<claude-2>`, `<claude-3>` and so on. A Sign in request can name an account
 (`POST /api/v2/provider/login?account=<id>`); its console then gets that account's folder as

@@ -48,7 +48,7 @@ test("the dialog is named Add project and registers a picked folder", async () =
   const dialog = screen.getByRole("dialog", { name: "Add project…" });
   expect(dialog).toBeTruthy();
 
-  fireEvent.click(await screen.findByRole("button", { name: "Add folders…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add project…" }));
   await flush();
 
   expect(onAdded).toHaveBeenCalledTimes(1);
@@ -57,7 +57,7 @@ test("the dialog is named Add project and registers a picked folder", async () =
 
 test("Trust… after adding hands the new id to onTrust and closes", async () => {
   const { onTrust, onClose } = renderDialog("existing_readonly");
-  fireEvent.click(await screen.findByRole("button", { name: "Add folders…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add project…" }));
   await flush();
 
   fireEvent.click(screen.getByRole("button", { name: "Trust…" }));
@@ -68,7 +68,7 @@ test("Trust… after adding hands the new id to onTrust and closes", async () =>
 
 test("an already trusted folder offers no Trust…", async () => {
   renderDialog("ordinary");
-  fireEvent.click(await screen.findByRole("button", { name: "Add folders…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add project…" }));
   await flush();
   expect(screen.queryByRole("button", { name: "Trust…" })).toBeNull();
 });

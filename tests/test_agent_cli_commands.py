@@ -640,7 +640,7 @@ def test_routines_enable_not_ready_names_the_blockers_and_a_fix() -> None:
     assert "blockers: profile_archived, workspace_missing\n" in err
     assert (
         "fix: Change what the blockers name in VIKI Agent (for example a profile's "
-        "permission mode or the workspace), then try again.\n" in err
+        "permission mode or the vault), then try again.\n" in err
     )
 
 
@@ -756,7 +756,7 @@ def test_bots_create_conflict_names_status_check_not_run_again() -> None:
     code, _out, err = _run(["bots", "create", "--profile", "p1"], send)
     assert code == 1
     assert (
-        "fix: A Bot already exists for that profile and workspace; check "
+        "fix: A Bot already exists for that profile and vault; check "
         "`viki-agent status --json`.\n" in err
     )
 
@@ -1055,7 +1055,9 @@ def test_issues_refusals_carry_their_own_fixes() -> None:
         ("gh_signed_out", "Ask the owner to run gh auth login in a terminal."),
         (
             "unknown_workspace",
-            "Pass a code folder's ID from `viki-agent status --json` as --workspace.",
+            "Pass the ID of a vault (routines, Bots) or a project (issues, pull) as --workspace; "
+            "vault IDs are in `viki-agent status --json`, "
+            "project IDs in `viki-agent project list`.",
         ),
     ):
 
@@ -1276,7 +1278,7 @@ def test_worktree_refusals_carry_their_own_fixes() -> None:
             "Ask the owner to set a work home in Settings \u203a General.",
         ),
         ("low_disk", 507, "Free some disk space, or ask the owner to, then run it again."),
-        ("trust_required", 409, "Ask the owner to trust this code folder in VIKI Agent."),
+        ("trust_required", 409, "Ask the owner to trust this project in VIKI Agent."),
         ("ref_not_found", 404, "Check --from with git branch or git log, then run it again."),
         ("pinned", 409, "Unpin it first: viki-agent worktree set <id> --unpin"),
         (

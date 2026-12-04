@@ -22,7 +22,7 @@ export const MEMORY_COPY: Record<string, string> = {
   invalid_input: "The memory's content isn't valid.",
   invalid_request: "The memory's content isn't valid.",
   unknown_workspace: "This vault can't be found.",
-  workspace_changed: "This workspace has changed. Reopen it and try again.",
+  workspace_changed: "This vault has changed. Reopen it and try again.",
   vault_locked: "Another save or operation is in progress. Try again in a moment.",
   vault_recovery_required:
     "This vault needs recovery. Memory actions aren't available until recovery finishes.",

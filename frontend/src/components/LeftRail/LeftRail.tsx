@@ -193,7 +193,7 @@ export function LeftRail({
             <button
               type="button"
               className="rail-workspace"
-              aria-label="Choose workspace"
+              aria-label="Choose vault"
               onClick={(event) =>
                 onWorkspace(
                   event.currentTarget.closest<HTMLElement>('[aria-modal="true"]') ?? undefined,
@@ -202,7 +202,7 @@ export function LeftRail({
             >
               <Icon name="folder" />
               <span>
-                <strong>{workspace?.label ?? "Workspace"}</strong>
+                <strong>{workspace?.label ?? "Vault"}</strong>
                 {workspace?.detail ? <small>{workspace.detail}</small> : null}
               </span>
             </button>

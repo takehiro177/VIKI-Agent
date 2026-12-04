@@ -1353,7 +1353,7 @@ test("the page header has the exact lead text and the how-it-works guidance", as
   ).toBeTruthy();
   expect(
     screen.getByText(
-      "Save each provider's settings below and turn it on. A bot you leave on reconnects when VIKI Agent starts in the same workspace.",
+      "Save each provider's settings below and turn it on. A bot you leave on reconnects when VIKI Agent starts in the same vault.",
     ),
   ).toBeTruthy();
 });

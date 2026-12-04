@@ -15,7 +15,7 @@ type State =
 export function errorWord(code: string): string {
   switch (code) {
     case "trust_required":
-      return "Trust this folder in Settings → Workspaces to see its Git changes.";
+      return "Trust this project in Projects to see its Git changes.";
     case "not_repository":
       return "This folder is not a Git repository.";
     case "not_repository_root":

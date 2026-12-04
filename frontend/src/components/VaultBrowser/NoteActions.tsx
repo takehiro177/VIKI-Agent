@@ -19,7 +19,7 @@ export const OPERATION_COPY: Record<string, string> = {
   vault_locked: "Another save or operation is in progress. Try again in a moment.",
   vault_recovery_required:
     "This vault needs recovery. Note actions aren't available until recovery finishes.",
-  workspace_changed: "This workspace has changed. Reopen it and try again.",
+  workspace_changed: "This vault has changed. Reopen it and try again.",
   ordinary_workspace_required: "This vault doesn't support note actions.",
   target_busy: "Another app has this note open. Close it and try again.",
   overloaded: "The vault is busy. Wait a moment and try again.",

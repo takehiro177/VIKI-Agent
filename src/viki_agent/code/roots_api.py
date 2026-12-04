@@ -91,7 +91,7 @@ _MESSAGES = {
     "disconnected": "The connection was interrupted. Try again.",
     "unauthorized": "Can't authenticate. Open VIKI Agent again.",
     "forbidden_origin": "This window can't do that.",
-    "unknown_workspace": "Can't find the code folder.",
+    "unknown_workspace": "Can't find the project.",
     "unknown_worktree": "Can't find the worktree.",
     "intake_timeout": "The connection timed out. Try again.",
     "trust_required": "Trust this folder, then try again.",

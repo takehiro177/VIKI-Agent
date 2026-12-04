@@ -545,7 +545,7 @@ export function MessagingView({
           <p>Keep the desktop host awake and the VIKI Agent window open while using a bot.</p>
           <p>
             Save each provider's settings below and turn it on. A bot you leave on reconnects when
-            VIKI Agent starts in the same workspace.
+            VIKI Agent starts in the same vault.
           </p>
         </details>
       </header>
@@ -685,7 +685,7 @@ export function MessagingView({
             </div>
             {entry.status?.restart_required ? (
               <p id={restartId} className="messaging-restart">
-                Restart VIKI Agent to use this bot again with the current workspace.
+                Restart VIKI Agent to use this bot again with the current vault.
               </p>
             ) : null}
             {entry.busy === null && entry.status?.state === "stopped" && entry.status.reason ? (

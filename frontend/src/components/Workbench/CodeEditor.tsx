@@ -61,7 +61,7 @@ function editorCopy() {
     },
     refusal: {
       trust: "This folder isn't trusted, so it can't be saved to. Your edit is kept.",
-      changed: "This folder changed. Reopen the Code view, then save again. Your edit is kept.",
+      changed: "This folder changed. Reopen the project, then save again. Your edit is kept.",
       filesystem: "This folder's drive does not support saving from VIKI.",
       readOnly:
         platformKind() === "windows"

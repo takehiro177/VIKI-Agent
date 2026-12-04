@@ -16,7 +16,7 @@ Select **Refresh status** to read the current state without connecting. Select *
 
 ## How a bridge works
 
-Each bridge serves one configured owner, through a private direct message. It keeps its own conversation, running in auto mode, pinned to the workspace VIKI started in.
+Each bridge serves one configured owner, through a private direct message. It keeps its own conversation, running in auto mode, pinned to the vault VIKI started in.
 
 Claude Code's classifier reviews most actions automatically. Whatever still needs your say arrives as a card in that same direct message.
 
@@ -39,13 +39,13 @@ The **Bots** section shows each Bot of the active vault on one row, in team orde
 
 Under an unfolded Bot, **Main chat** comes first. Chats that need you or have failed follow, then chats that are working, then the rest, newest first. A chat with a state shows that state's mark; the main chat otherwise shows a home symbol. Once a Bot has two or more chats that settled more than a day ago, they fold under a row such as “Show 3 older”, and **Hide older** folds them again. The chat in front stays in the list. A chat that cannot be opened, because its Bot chat is archived or its transcript is missing, is dimmed with the reason; selecting it opens that Bot on the Bots page.
 
-The heading of the section folds it and shows how many Bots there are. Its “+” button, **Add or manage Bots**, holds **New Bot**, which opens the Bots page with its New Bot form, and **Manage Bots**, which opens the Bots page. With no Bots the section says “No Bots yet.” with **Add your team**; when the active workspace is not a vault, it says “Open a vault to start your team.”; if the list cannot be read, it says “Bots could not be read.” with **Retry**.
+The heading of the section folds it and shows how many Bots there are. Its “+” button, **Add or manage Bots**, holds **New Bot**, which opens the Bots page with its New Bot form, and **Manage Bots**, which opens the Bots page. With no Bots the section says “No Bots yet.” with **Add your team**; when the active folder is not a vault, it says “Open a vault to start your team.”; if the list cannot be read, it says “Bots could not be read.” with **Retry**.
 
 Routine runs and the turns of a shared Bot thread are not listed under a Bot. While one is live it shows in **Live now**.
 
 1. Open the Bots page. **Core team** lists Chief, Ops, Research, Writer, Engineer, Desk and Checker in every registered vault, including existing folders. Those that have a Bot also appear in the **Bots** section of the left sidebar. **Not started** means a conversation has no message yet.
 2. Select a seat or its Bot, then **Open conversation**. On a seat with no Bot yet, this first makes the seat's profile and Bot. The conversation opens without sending anything. A vault made with **Start with VIKI** comes with those seven Bots already added. **Add missing Bots** under **Core team** adds every missing one in one step and sends nothing.
-3. For any other profile, create it in **Bot settings** on the Bots page, then select **New Bot** there, choose the profile and a workspace, and select **Create Bot**.
+3. For any other profile, create it in **Bot settings** on the Bots page, then select **New Bot** there, choose the profile and a vault, and select **Create Bot**.
 
 Each routine the Bot runs opens in its own separate chat. Select **Remove Bot** once you no longer need it; if it filled a seat, the seat shows **Not started** again. Opening that seat or sending to it in a shared thread creates its missing Bot.
 
@@ -129,7 +129,7 @@ files are in the box it is off, and the files go with your next message after th
 **Stop** in the message box, or Esc, stops the current Bot and further handoffs; a message still
 waiting then runs next in that Bot's chat. Turning a participant off also stops
 the handoff. A chain pauses after 24 turns, two handoffs without changed progress, a failed or
-uncertain send, or a connection or workspace change.
+uncertain send, or a connection or vault change.
 
 Threads are saved and reopen paused. A thread tab comes back after a reload and after a restart;
 its history loads when the tab is in front. If the thread was removed, or the vault is another one,

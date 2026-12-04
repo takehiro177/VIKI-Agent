@@ -92,12 +92,12 @@ def settings_bytes(
     existing level of the memory folder must be an ordinary folder; nothing is created."""
     if workspace_id is None:
         if data is not None:
-            raise ValueError("a data folder needs a workspace id")
+            raise ValueError("a data folder needs a folder id")
         root = vault
         levels = [vault / BOT_MEMORY_FOLDER, vault / memory_ref(bot_id)]
     else:
         if data is None:
-            raise ValueError("a workspace id needs a data folder")
+            raise ValueError("a folder id needs a data folder")
         root = data
         directory = app_memory_directory(data, workspace_id, bot_id)
         levels = [directory.parent.parent, directory.parent, directory]

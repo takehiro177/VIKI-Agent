@@ -12,7 +12,7 @@ export interface WorkTabProps {
 export function WorkTab({ tiles, uncommitted, code }: WorkTabProps): ReactElement {
   const showUncommitted = uncommitted !== undefined && uncommitted > 0;
   if (!tiles && !code && !showUncommitted) {
-    return <p className="rail-empty">No vault or code folder to show.</p>;
+    return <p className="rail-empty">No vault or project to show.</p>;
   }
   return (
     <>

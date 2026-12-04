@@ -175,7 +175,7 @@ describe("WorkTab", () => {
   test("an empty tab says so", () => {
     const { container } = render(<WorkTab />);
     expect(container.querySelector(".rail-empty")?.textContent).toBe(
-      "No vault or code folder to show.",
+      "No vault or project to show.",
     );
   });
 });

@@ -357,7 +357,7 @@ async def test_parallel_turns_of_a_thread_make_one_copy_and_start_one(copies: Co
     results = await asyncio.gather(start(first), start(second))
     assert sum(isinstance(result, CodeCopy) for result in results) == 1
     assert {r.message for r in results if isinstance(r, StartError)} == {
-        "Another Bot in this Bot thread is using its code copy now, so this turn can't start "
+        "Another Bot in this Bot thread is using its worktree now, so this turn can't start "
         "until that one finishes."
     }
     assert len(copies.rows()) == 1 and len(copies.bindings()) == 1

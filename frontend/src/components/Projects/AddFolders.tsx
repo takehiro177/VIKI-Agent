@@ -46,7 +46,7 @@ function toShellError(caught: unknown): ShellApiError {
   return caught instanceof ShellApiError ? caught : new ShellApiError(0, "unavailable");
 }
 
-/** `result.created` is the 201/200 split. The chip text mirrors WorkspacesPage's own
+/** `result.created` is the 201/200 split. The chip text mirrors the former Workspaces page's own
  * `policyChip` for a code row: every folder this flow opens is `kind: "code"`, so only the
  * trusted/untrusted split actually applies.
  * Treats any non-"ordinary" policy as untrusted; "protected" never reaches a
@@ -119,7 +119,7 @@ export function AddFolders({ heading, api, state, onAdded, onTrust }: AddFolders
   const [typedBusy, setTypedBusy] = useState(false);
   const typedCommandIdRef = useRef(crypto.randomUUID());
   // The path last submitted, so a same-path retry after an ambiguous failure replays its id —
-  // the exact mechanics WorkspacesPage's old code form used.
+  // the exact mechanics the Workspaces page's old project form used.
   const typedFailedPathRef = useRef<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [pickError, setPickError] = useState<ShellApiError | null>(null);

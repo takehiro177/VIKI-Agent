@@ -758,7 +758,7 @@ test("AC-1, AC-7: the App menu's Switch vault opens Settings › Vault, with no 
   const page = screen.getByRole("region", { name: "Vault" });
   expect(within(page).getByRole("heading", { name: "Vault", level: 2 })).toBeTruthy();
   expect(within(page).queryByText("app")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Add folders…" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add project…" })).toBeNull();
   expect(screen.queryByRole("checkbox")).toBeNull();
 }, 30_000);
 

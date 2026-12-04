@@ -34,13 +34,13 @@ slip a routine and a Bot onto one profile at once.
 The dictation operations read the in-app dictation install (`DictationSetup`) and start or cancel
 it, at change level, journaled.
 
-The issue operations read a trusted code folder's open GitHub issues, or one issue, through the
+The issue operations read a trusted project's open GitHub issues, or one issue, through the
 same `IssueReader` and admission as the window's issues route, at the folder itself (not one of
 its worktrees) and without a search. The pull operations read the folder's branch pull request
 and its checks, and with `/comments` its review comments, through the same `PullReader` and
 admission as the window's pull route, at the folder itself.
 
-The project and worktree operations read a code folder's project slug, the work home, and the
+The project and worktree operations read a project's slug, the work home, and the
 worktrees the app tracks (`WorktreeService.views`). A reply never carries `owner_session`: a
 worktree has `mine`, true only for the calling chat's own, and a Bot's copy is left out. Reading a
 project may record its slug, and creates no folder.
@@ -1030,7 +1030,7 @@ def agent_routes(
     def issue_reader() -> IssueReader:
         reader = issues()
         if reader is None:
-            raise AgentChangeError("unavailable", 503, "Code folders aren't available.")
+            raise AgentChangeError("unavailable", 503, "Projects aren't available.")
         return reader
 
     async def get_issues(_grant: AgentGrant, target: str | None, _body: dict[str, Any]) -> Response:
@@ -1050,7 +1050,7 @@ def agent_routes(
             raise _refused("invalid_input")
         reader = pulls()
         if reader is None:
-            raise AgentChangeError("unavailable", 503, "Code folders aren't available.")
+            raise AgentChangeError("unavailable", 503, "Projects aren't available.")
         try:
             found = await run_sync(lambda: reader.pull(workspace_id, None, comments=comments))
         except CodeError as error:
@@ -1074,13 +1074,13 @@ def agent_routes(
     def project_service() -> ProjectService:
         service = projects()
         if service is None:
-            raise AgentChangeError("unavailable", 503, "Code folders aren't available.")
+            raise AgentChangeError("unavailable", 503, "Projects aren't available.")
         return service
 
     def worktree_service() -> WorktreeService:
         service = worktrees()
         if service is None:
-            raise AgentChangeError("unavailable", 503, "Code folders aren't available.")
+            raise AgentChangeError("unavailable", 503, "Projects aren't available.")
         return service
 
     def tree_view(view: WorktreeView, session_id: str) -> dict[str, Any]:
@@ -1484,7 +1484,7 @@ def agent_routes(
     def outside_service() -> OutsideService:
         service = outside()
         if service is None:
-            raise AgentChangeError("unavailable", 503, "Code folders aren't available.")
+            raise AgentChangeError("unavailable", 503, "Projects aren't available.")
         return service
 
     listing_running = False  # the one outside listing in flight, across every chat

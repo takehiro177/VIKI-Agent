@@ -63,7 +63,7 @@ test("cannot-quote hint wins and blocks the click", () => {
   const { onQuote } = setup({}, false);
   fireEvent.click(line(2));
   const quote = screen.getByText("Quote in chat");
-  expect(quote.getAttribute("title")).toBe("Only files in the active code folder can be quoted");
+  expect(quote.getAttribute("title")).toBe("Only files in the active project can be quoted");
   fireEvent.click(quote);
   expect(onQuote).not.toHaveBeenCalled();
 });

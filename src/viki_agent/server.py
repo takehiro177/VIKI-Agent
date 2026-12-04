@@ -1576,7 +1576,7 @@ def create_app(
             except ProfileError:
                 raise StartError(
                     "bad_request",
-                    "Bot memory is unavailable. Check the Bot's workspace and memory folder.",
+                    "Bot memory is unavailable. Check the Bot's folder and memory folder.",
                 ) from None
             except ProtectionError, OSError:
                 raise StartError("internal", "Bot memory settings are unavailable.") from None
@@ -3539,11 +3539,11 @@ def create_app(
         messaging_runtime.invalidate("discord")
 
     def pinned_root() -> Path:
-        raise StartError("bad_request", "The startup workspace is unavailable. Restart VIKI Agent.")
+        raise StartError("bad_request", "The startup vault is unavailable. Restart VIKI Agent.")
 
     async def create_bot_actor() -> SessionActor:
         invalidate_messaging_root()
-        raise StartError("bad_request", "The startup workspace is unavailable. Restart VIKI Agent.")
+        raise StartError("bad_request", "The startup vault is unavailable. Restart VIKI Agent.")
 
     root_available = False
     if workspaces is not None:
@@ -3580,7 +3580,7 @@ def create_app(
                 return vault
             except WorkspaceError, StateError, OSError:
                 raise StartError(
-                    "bad_request", "The startup workspace is unavailable. Restart VIKI Agent."
+                    "bad_request", "The startup vault is unavailable. Restart VIKI Agent."
                 ) from None
 
         async def resolve_bot_root(session_id: str) -> Path:

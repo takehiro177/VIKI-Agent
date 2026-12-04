@@ -211,7 +211,7 @@ RULE_REASON_WORDS: Mapping[str, str] = {
     "chat_waiting": "A chat is waiting for your answer.",
     "send_uncertain": "A message may not have reached Claude Code.",
     "mcp_context_heavy": "An MCP server fills a large part of a chat's context.",
-    "code_changes_waiting": "A code folder's changes have waited a day or more.",
+    "code_changes_waiting": "A project's changes have waited a day or more.",
     "work_finished": "Work just finished in a chat you have open.",
     "finding_ready": "A second look found something, and its plan waits for you.",
     "project_stalled": "An active project has had no change for two weeks or more.",
@@ -219,7 +219,7 @@ RULE_REASON_WORDS: Mapping[str, str] = {
     "plan_ready": "A plan VIKI prepared waits for your approval.",
     "context_nearly_full": "A chat you have open is nearly full.",
     "pages_to_note": "A reply in a chat you have open fetched web pages.",
-    "checks_not_run": "A code folder's new commit has saved checks that have not run on it.",
+    "checks_not_run": "A project's new commit has saved checks that have not run on it.",
     "inbox_unsorted": "The inbox has captures with no suggested destination.",
 }
 assert set(RULE_REASON_WORDS) == set(rules.REASONS)
@@ -373,7 +373,7 @@ def _what(candidate: contracts.Candidate) -> str:
         return (
             f"{folder} has uncommitted changes, untouched for a day or more."
             if folder
-            else "A code folder has uncommitted changes, untouched for a day or more."
+            else "A project has uncommitted changes, untouched for a day or more."
         )
     if candidate_type in contracts.SECOND_LOOKS:
         if "found" in facts:
@@ -461,23 +461,23 @@ def _message_draft_what(candidate_type: str, facts: Mapping[str, object]) -> str
 _CHECK_WHAT: Mapping[str, tuple[str, str]] = {
     "waiting": (
         "{} moved to a new commit that its saved checks have not run on.",
-        "A code folder moved to a new commit that its saved checks have not run on.",
+        "A project moved to a new commit that its saved checks have not run on.",
     ),
     "running": (
         "{}'s saved checks are running on its new commit.",
-        "A code folder's saved checks are running on its new commit.",
+        "A project's saved checks are running on its new commit.",
     ),
     "passed": (
         "{}'s saved checks passed on its new commit.",
-        "A code folder's saved checks passed on its new commit.",
+        "A project's saved checks passed on its new commit.",
     ),
     "failed": (
         "A saved check failed on {}'s new commit.",
-        "A saved check failed on a code folder's new commit.",
+        "A saved check failed on a project's new commit.",
     ),
     "stopped": (
         "{}'s saved checks did not finish on its new commit.",
-        "A code folder's saved checks did not finish on its new commit.",
+        "A project's saved checks did not finish on its new commit.",
     ),
 }
 
@@ -765,7 +765,7 @@ _MESSAGE_DRAFT_WHY: Mapping[str, str] = {
 _CHECK_WHY_WAITING = (
     "VIKI can run the saved checks you have run there before and report how they went."
 )
-_CHECK_WHY = "The Code workbench's Checks tab shows their output."
+_CHECK_WHY = "The project page's Checks tab shows their output."
 _TRIAGE_WHY_AGAIN = (
     "Triage inbox says what happened, and Ask VIKI to suggest there runs it again when you choose."
 )

@@ -102,7 +102,7 @@ export function SkillsSummary({
     <>
       {source && (
         <p style={{ overflowWrap: "anywhere" }}>
-          {source.scope === "workspace" ? "Workspace" : "User"} source: {source.source_id}
+          {source.scope === "workspace" ? "Folder" : "User"} source: {source.source_id}
         </p>
       )}
       {current.stage === "sources" && <Loading announce={false}>Loading skill sources…</Loading>}
@@ -155,7 +155,7 @@ export function SkillsSummary({
               <span>Skills returned: {count ?? "unknown"}</span> ·{" "}
               {catalog ? (
                 <>
-                  {source?.scope === "workspace" ? "Workspace" : "User"} ·{" "}
+                  {source?.scope === "workspace" ? "Folder" : "User"} ·{" "}
                   <span>Catalog coverage: {catalog.partial ? "partial" : "complete"}</span>
                 </>
               ) : pending ? (

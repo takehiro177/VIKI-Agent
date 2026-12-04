@@ -2,7 +2,7 @@
 <!doctype html>
 <html lang="en"><head><meta charSet="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><link rel="preload" as="image" href="../../assets/brand-mark.png"/><link rel="preload" as="image" href="../../assets/wordmark.svg"/><meta name="color-scheme" content="dark"/><meta name="theme-color" content="#0b0b0b"/><meta http-equiv="Content-Security-Policy" content="default-src &#x27;none&#x27;; style-src &#x27;self&#x27;; img-src &#x27;self&#x27; data:; font-src &#x27;self&#x27;; base-uri &#x27;none&#x27;; form-action &#x27;self&#x27;; frame-src &#x27;none&#x27;"/><title>Slack and Discord messaging — VIKI Agent</title><link rel="icon" href="../../assets/brand-icon.ico" sizes="any"/><link rel="stylesheet" href="../../assets/guide.css"/><link rel="stylesheet" href="../../assets/manual.css"/></head><body class="manual-page"><a class="skip-link" href="#main">Skip to content</a><header class="masthead"><a class="brand" href="../../index.html" aria-label="VIKI Agent field guide"><img class="brand-mark" src="../../assets/brand-mark.png" alt="" width="42" height="42"/><img class="wordmark" src="../../assets/wordmark.svg" alt="VIKI Agent" width="318" height="28"/></a><span class="edition">Guide</span><form class="doc-search" role="search" aria-label="Documentation search" action="../search.html" method="get"><label class="doc-search-label" for="docs-query">Search guides and videos</label><input id="docs-query" type="search" placeholder="Search guides and videos" maxLength="160" autoComplete="off" name="q"/><button type="submit">Search</button></form><nav class="header-links" aria-label="Site"><a class="header-link" href="../../index.html#library">Documentation ↗</a></nav></header><div class="manual-layout"><nav class="manual-nav" aria-label="Documentation"><div class="manual-nav-group"><p class="nav-label">Start here</p><a href="../../index.html"><span class="icon icon-compass" aria-hidden="true"></span>Field guide</a><a href="concepts.html"><span class="icon icon-layers" aria-hidden="true"></span>Concepts</a><a href="getting-started.html"><span class="icon icon-terminal" aria-hidden="true"></span>Get started</a></div><div class="manual-nav-group"><p class="nav-label">Everyday use</p><a href="using-the-app.html"><span class="icon icon-monitor" aria-hidden="true"></span>Using the app</a><a href="decision-engine.html"><span class="icon icon-sparkle" aria-hidden="true"></span>Decision</a><a href="bots.html"><span class="icon icon-bot" aria-hidden="true"></span>Bots</a><a href="messaging.html" aria-current="page"><span class="icon icon-send" aria-hidden="true"></span>Messaging</a><a href="mattermost.html"><span class="icon icon-chat" aria-hidden="true"></span>Mattermost</a></div><div class="manual-nav-group"><p class="nav-label">Reference</p><a href="configuration.html"><span class="icon icon-sliders" aria-hidden="true"></span>Configuration</a><a href="sessions-and-data.html"><span class="icon icon-archive" aria-hidden="true"></span>Sessions &amp; data</a><a href="security.html"><span class="icon icon-shield" aria-hidden="true"></span>Security</a><a href="troubleshooting.html"><span class="icon icon-lifebuoy" aria-hidden="true"></span>Troubleshooting</a><a href="known-issues.html"><span class="icon icon-alert" aria-hidden="true"></span>Known limits</a></div></nav><main id="main" class="manual-content" tabindex="-1"><div class="manual-kicker"><p class="eyebrow">VIKI Agent / Guide</p><p class="manual-facts">10 min read · 5 sections</p></div><article><div><header class="manual-hero"><span class="manual-icon" aria-hidden="true"><span class="icon icon-send"></span></span><h1 id="slack-and-discord-messaging">Slack and Discord messaging</h1>
 <p>The optional Slack and Discord bridges let one configured owner send text and answer current
-requests in a private direct message. Each uses a separate conversation, pinned to the workspace
+requests in a private direct message. Each uses a separate conversation, pinned to the folder
 selected when VIKI Agent launched. Desktop chats and the other providers remain separate.</p>
 <ul class="label-list">
 <li><strong class="label-term"><code>auto</code> mode</strong><div class="label-body">each conversation uses Claude Code&#x27;s <code>auto</code> permission mode. Claude Code&#x27;s
@@ -17,13 +17,13 @@ mode, and every action arrives as a card.</div></li>
 <li>Select <strong>Save changes</strong>.</li>
 <li>Turn the bot on with the switch beside its status.</li>
 </ol>
-<p>A bot you leave on reconnects on its own the next time VIKI Agent starts in the workspace you
-turned it on in. In any other workspace it stays off until you turn it on there. Mattermost setup
+<p>A bot you leave on reconnects on its own the next time VIKI Agent starts in the folder you
+turned it on in. In any other folder it stays off until you turn it on there. Mattermost setup
 is in <a href="mattermost.html">Mattermost mobile access</a>.</p>
 <p>Cards start closed. An open card also shows whether anything is saved: <strong>Needs setup</strong>,
 <strong>Saved settings</strong>, or <strong>Settings unreadable</strong>. The status, the switch and any stop reason, error
 or cooldown stay visible while a card is closed.</p>
-<div class="table-scroll" tabindex="0" role="region" aria-label="Slack and Discord messaging table"><table><thead><tr><th>Status</th><th>What to do</th></tr></thead><tbody><tr><td><strong>Not configured</strong></td><td>Select <strong>Set up</strong>, fill in the fields and select <strong>Save changes</strong>.</td></tr><tr><td><strong>Disabled</strong></td><td>Turn the bot on with the switch when you want to connect.</td></tr><tr><td><strong>Connecting</strong></td><td>Wait for authentication and the bot&#x27;s ready message.</td></tr><tr><td><strong>Connected</strong></td><td>Send fresh text in the configured owner&#x27;s DM.</td></tr><tr><td><strong>Stopped</strong></td><td>Follow the card&#x27;s reason: fix what it names, then turn the bot on again after cleanup and any displayed cooldown.</td></tr><tr><td>The card says &quot;Restart VIKI Agent to use this bot again with the current workspace.&quot;</td><td>Restart VIKI Agent. This happens when the startup workspace changed or the bridge could not shut down cleanly. Until then its switch stays visible but does nothing.</td></tr></tbody></table></div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Slack and Discord messaging table"><table><thead><tr><th>Status</th><th>What to do</th></tr></thead><tbody><tr><td><strong>Not configured</strong></td><td>Select <strong>Set up</strong>, fill in the fields and select <strong>Save changes</strong>.</td></tr><tr><td><strong>Disabled</strong></td><td>Turn the bot on with the switch when you want to connect.</td></tr><tr><td><strong>Connecting</strong></td><td>Wait for authentication and the bot&#x27;s ready message.</td></tr><tr><td><strong>Connected</strong></td><td>Send fresh text in the configured owner&#x27;s DM.</td></tr><tr><td><strong>Stopped</strong></td><td>Follow the card&#x27;s reason: fix what it names, then turn the bot on again after cleanup and any displayed cooldown.</td></tr><tr><td>The card says &quot;Restart VIKI Agent to use this bot again with the current vault.&quot;</td><td>Restart VIKI Agent. This happens when the startup vault changed or the bridge could not shut down cleanly. Until then its switch stays visible but does nothing.</td></tr></tbody></table></div>
 <ul class="label-list">
 <li><strong class="label-term">Refresh status</strong><div class="label-body">reads state without connecting.</div></li>
 <li><strong class="label-term">Turning a bot off</strong><div class="label-body">stops that bridge, invalidates its current requests and closes its
@@ -55,9 +55,8 @@ settings. While a card is connecting or connected, it updates on its own.</p>
 <li><strong class="label-term">macOS</strong><div class="label-body">in a browser window, keep that browser running; in VIKI Agent&#x27;s own window,
 keep a window open.</div></li>
 </ul>
-<p>A code startup workspace must be persistent and ordinary. Selecting another workspace in the app
-does not move a bridge: it keeps working in the workspace VIKI Agent started with. VIKI Agent checks
-that workspace again before the bridge starts a conversation.</p>
+<p>Selecting another vault in the app does not move a bridge: it keeps working in the vault VIKI Agent started with.
+VIKI Agent checks that vault again before the bridge starts a conversation.</p>
 <div class="manual-alert alert-important" role="note"><p class="alert-title"><span class="icon icon-flag" aria-hidden="true"></span>Important</p>
 <p>Prompts, final replies, complete operation requests and, after you send <code>!viki questions on</code>,
 questions from your other desktop chats leave this computer through a bridge. Slack or Discord
@@ -77,15 +76,15 @@ ID), but never a token.</div></li>
 connections. Do not expose the local port to reach the bot.</div></li>
 </ul>
 </section><section class="manual-section" aria-labelledby="slack-setup"><h2 id="slack-setup"><span class="section-number" aria-hidden="true">02</span>Slack setup</h2>
-<p>Use an internal Slack app in the configured owner&#x27;s workspace. The owner and bot must belong to the
-same workspace, with a private two-person DM; shared and multi-person conversations are refused.</p>
+<p>Use an internal Slack app in the configured owner&#x27;s Slack workspace. The owner and bot must belong to the
+same Slack workspace, with a private two-person DM; shared and multi-person conversations are refused.</p>
 <p>In Slack:</p>
 <ol>
 <li>Follow Slack&#x27;s <a href="https://docs.slack.dev/apis/events-api/using-socket-mode/">Socket Mode setup</a>
 to create the app, enable Socket Mode and generate an app-level token.</li>
 <li>Give the bot these scopes: <code>users:read</code>, <code>im:write</code>, <code>im:read</code>, <code>im:history</code> and <code>chat:write</code>.</li>
 <li>Subscribe only to the bot event <code>message.im</code>.</li>
-<li>Install or reinstall the app in that workspace to apply its permissions.</li>
+<li>Install or reinstall the app in that Slack workspace to apply its permissions.</li>
 <li>Give the app-level token <code>connections:write</code>.</li>
 </ol>
 <p>In the Slack card in <strong>Messaging</strong>:</p>
@@ -167,8 +166,8 @@ after the turn ends.</div></li>
 bridge&#x27;s conversation. While a turn runs, <code>!viki status</code> shows its status line; otherwise it says
 the conversation is ready or busy.</div></li>
 <li><strong class="label-term">Refused</strong><div class="label-body">Claude Code&#x27;s slash commands and other <code>!</code> commands.</div></li>
-<li><strong class="label-term">Mode, model and workspace</strong><div class="label-body">Messaging does not change the conversation&#x27;s mode, model or
-workspace.</div></li>
+<li><strong class="label-term">Mode, model and folder</strong><div class="label-body">Messaging does not change the conversation&#x27;s mode, model or
+folder.</div></li>
 </ul>
 <h3 id="answer-a-request">Answer a request</h3>
 <p>Current permission requests offer <strong>Allow once</strong> and <strong>Deny</strong> through <code>!viki allow &lt;nonce&gt;</code> and

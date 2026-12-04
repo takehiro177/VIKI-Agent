@@ -1,5 +1,5 @@
 /**
- * The Workspaces and Vault page, `PolicyPanel`, `ProvidersPage`, and `DiagnosticsPage`/About.
+ * The Vault settings page (page id `workspaces`), the project page, `PolicyPanel`, `ProvidersPage`, and `DiagnosticsPage`/About.
  * Backend refusal codes for these screens render through `errors.workspaces.ts` /
  * `errors.settings.ts` (`stale_revision`) / `errors.diagnostics.ts`, not from here; this file
  * holds only the screens' own labels and the readiness facts that are not errors.
@@ -11,7 +11,7 @@ export const catalog = defineCatalog({
   en: {
     "workspaces.chip.bootstrap_pending": "Creation is still in progress",
     "workspaces.active": "In use",
-    "workspaces.select.already_active": "This workspace is already in use.",
+    "workspaces.select.already_active": "This vault is already in use.",
 
     "workspaces.marker.claude_md": "CLAUDE.md",
     "workspaces.marker.agents_md": "AGENTS.md",
@@ -22,7 +22,7 @@ export const catalog = defineCatalog({
     "workspaces.marker.mcp_json": ".mcp.json file",
     "workspaces.instruction.too_large": "Too large to preview",
 
-    "workspaces.open_code.path": "Code folder path",
+    "workspaces.open_code.path": "Project folder path",
     "workspaces.code.trust": "Trust this folder",
     "workspaces.code.trust_open": "Trust…",
     "workspaces.code.untrust": "Stop trusting",
@@ -31,9 +31,9 @@ export const catalog = defineCatalog({
     "workspaces.code.untrusted_note":
       "Until you trust it, VIKI starts no session here and runs no Git command on its working tree. You can browse its files.",
     "workspaces.code.trusted_note":
-      "Chats can start here, and a tick adds this folder to new chats.",
+      "Chats can start here. To add it to new vault chats, use Share with vault chats on the project's Settings tab.",
     "workspaces.code.trust_writes":
-      "Trust covers VIKI Agent's own actions here: Code view saves, commits, Integrate, Push, worktree creation, archiving and removal, and the looks and saved checks your Decision settings allow, Bot code copies included.",
+      "Trust covers VIKI Agent's own actions here: saves from Projects, commits, Integrate, Push, worktree creation, archiving and removal, and the looks and saved checks your Decision settings allow, Bot worktrees included.",
     "workspaces.code.trust_loads":
       "Chats that start here load its CLAUDE.md and skills, run its hooks and connect its MCP servers without asking.",
     "workspaces.code.trust_sandbox":
@@ -52,20 +52,20 @@ export const catalog = defineCatalog({
     "workspaces.other.no_folder": "(no folder)",
     "workspaces.other.use": "Use this vault",
     "workspaces.other.restart_note": "· Switching vaults applies after a restart.",
-    "workspaces.add.button": "Add folders…",
-    "workspaces.add.pick_title": "Add folders to VIKI Agent",
+    "workspaces.add.button": "Add project…",
+    "workspaces.add.pick_title": "Add projects to VIKI Agent",
     "workspaces.add.submit": "Add",
-    "workspaces.add.result": "Added {added} of {total} folders",
-    "workspaces.add.result_one": "Added {added} of 1 folder",
+    "workspaces.add.result": "Added {added} of {total} projects",
+    "workspaces.add.result_one": "Added {added} of 1 project",
     "workspaces.add.added": "Added · {state}",
-    "workspaces.add.already": "Already in your workspaces",
+    "workspaces.add.already": "Already added",
     "workspaces.add.refused": "Not added: {reason}",
     "workspaces.add.done": "Done",
 
     "workspaces.identity.established": "Git identity",
     "workspaces.identity.git_root_oids": "Git root commits found",
     "workspaces.identity.inherits_from": "Inherits from",
-    "workspaces.overlaps.title": "Overlapping workspaces",
+    "workspaces.overlaps.title": "Overlapping folders",
     "workspaces.excluded.title": "Paths note saves never write",
     "workspaces.excluded.title_code": "Files the Code editor won't save",
 

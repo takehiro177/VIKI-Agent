@@ -106,12 +106,12 @@ export function CodeSidebar({
   return (
     <section className="code-sidebar" aria-label="Code sidebar">
       {!folder ? (
-        <p>No code folders yet. Open one in Settings → Workspaces.</p>
+        <p>No projects yet. Add one in Projects.</p>
       ) : (
         <>
           <div className="code-sidebar-folder">
             <label>
-              Code folder
+              Project
               <select
                 value={folder.workspace_id}
                 onChange={(event) => {
