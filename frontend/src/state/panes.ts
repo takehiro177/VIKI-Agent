@@ -16,6 +16,8 @@ export const MAX_PANES = 4;
 export const MAX_TABS = 64;
 /** Terminal tabs are `t1..t16`, so a window shows at most this many terminals. */
 export const MAX_TERMINALS = 16;
+/** Thread tabs are `b1..b20`, as many as a vault holds shared Bot threads. */
+export const MAX_THREAD_TABS = 20;
 export const PANE_MIN = { width: 420, height: 240 };
 export const FILE_PANE_MIN = { width: 320, height: 160 };
 
@@ -53,6 +55,11 @@ export interface PaneLayout {
    * terminal id (a canonical UUID). A window holds at most one tab per terminal. A chat or file
    * tab has no entry here, and a `tN` tab without one is not kept (see `canonicalize`). */
   terminals: Readonly<Record<string, string>>;
+  /** Shared Bot thread tabs' identity, keyed by their `b1..b20` tab id; the value is the thread's
+   * id (a canonical UUID). The thread id stays in this table: the tab id `bN` is what the tree,
+   * `active` and `focused` hold, so neither ever reads as a chat session id. A window holds at
+   * most one tab per thread, and a `bN` tab without an entry is not kept (see `canonicalize`). */
+  threads: Readonly<Record<string, string>>;
 }
 
 // -- tree primitives ---------------------------------------------------------------------
@@ -133,7 +140,9 @@ function freeFileId(files: Readonly<Record<string, unknown>>): string {
 }
 
 const TERMINAL_TAB = /^t([1-9]|1[0-6])$/;
-const TERMINAL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const THREAD_TAB = /^b([1-9]|1[0-9]|20)$/;
+/** A server id: terminals and threads are both named by a canonical lower-case UUID. */
+const SERVER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** True for `t1..t16`, the only tab ids that name a terminal. */
 export function isTerminalTab(tab: string): boolean {
@@ -158,6 +167,36 @@ function freeTerminalTab(l: PaneLayout): string | null {
     if (!Object.hasOwn(l.terminals, id) && !groupOf(l, id)) return id;
   }
   return null;
+}
+
+/** True for `b1..b20`, the only tab ids that name a shared Bot thread. */
+export function isThreadTab(tab: string): boolean {
+  return THREAD_TAB.test(tab);
+}
+
+/** The thread id `tab` shows. Own keys only, as `terminalOf`. */
+export function threadOf(l: PaneLayout, tab: string): string | undefined {
+  return Object.hasOwn(l.threads, tab) ? l.threads[tab] : undefined;
+}
+
+/** The tab that shows thread `id`, if this window has one. */
+export function threadTabOf(l: PaneLayout, id: string): string | undefined {
+  return Object.keys(l.threads).find((tab) => l.threads[tab] === id);
+}
+
+/** The smallest unused `b1..b20` thread tab id, or null when all twenty are taken. */
+function freeThreadTab(l: PaneLayout): string | null {
+  for (let n = 1; n <= MAX_THREAD_TABS; n += 1) {
+    const id = `b${n}`;
+    if (!Object.hasOwn(l.threads, id) && !groupOf(l, id)) return id;
+  }
+  return null;
+}
+
+/** True for a tab id that may name a chat session: neither a file, a terminal nor a thread tab.
+ * The id's own shape is not checked here. */
+export function isChatTab(tab: string): boolean {
+  return !isFileTab(tab) && !isTerminalTab(tab) && !isThreadTab(tab);
 }
 
 /** "file" when the group's first tab is a file tab id, else "chat" (including when the group
@@ -261,13 +300,34 @@ function pruneTerminals(
   );
 }
 
-/** Drop every `tN` tab that has no `terminals` entry. A group's active tab falls to its last
- * remaining tab, as `retainTabs` does. */
-function dropOrphanTerminalTabs(node: PaneNode, terminals: PaneLayout["terminals"]): PaneNode {
+/** Keep only the entries whose `bN` tab is live. */
+function pruneThreads(
+  threads: PaneLayout["threads"],
+  liveTabs: ReadonlySet<string>,
+): PaneLayout["threads"] {
+  return Object.fromEntries(
+    Object.entries(threads).filter(([id]) => isThreadTab(id) && liveTabs.has(id)),
+  );
+}
+
+/** Drop every `tN` tab that has no `terminals` entry and every `bN` tab that has no `threads`
+ * entry. A group's active tab falls to its last remaining tab, as `retainTabs` does. */
+function dropOrphanTabs(
+  node: PaneNode,
+  terminals: PaneLayout["terminals"],
+  threads: PaneLayout["threads"],
+): PaneNode {
   if (node.kind === "split") {
-    return { ...node, children: node.children.map((c) => dropOrphanTerminalTabs(c, terminals)) };
+    return {
+      ...node,
+      children: node.children.map((c) => dropOrphanTabs(c, terminals, threads)),
+    };
   }
-  const tabs = node.tabs.filter((t) => !isTerminalTab(t) || Object.hasOwn(terminals, t));
+  const tabs = node.tabs.filter(
+    (t) =>
+      (!isTerminalTab(t) || Object.hasOwn(terminals, t)) &&
+      (!isThreadTab(t) || Object.hasOwn(threads, t)),
+  );
   if (tabs.length === node.tabs.length) return node;
   const active =
     node.active !== null && tabs.includes(node.active)
@@ -288,9 +348,12 @@ function pickEmptyAnchor(root: PaneNode, preferred: string | null): string | nul
 }
 
 function canonicalize(input: PaneLayout): PaneLayout {
-  // A terminal tab is only real while `terminals` names its terminal; an orphan goes before
-  // `shape`, so a group it alone held is dropped like any other empty one.
-  const candidate = { ...input, root: dropOrphanTerminalTabs(input.root, input.terminals) };
+  // A terminal or thread tab is only real while its table names its terminal or thread; an
+  // orphan goes before `shape`, so a group it alone held is dropped like any other empty one.
+  const candidate = {
+    ...input,
+    root: dropOrphanTabs(input.root, input.terminals, input.threads),
+  };
   const plain = shape(candidate.root);
   const plainGroups = plain ? groupsOf(plain) : [];
   const losesLastChat =
@@ -299,8 +362,10 @@ function canonicalize(input: PaneLayout): PaneLayout {
   const shaped =
     (anchor ? shape(candidate.root, anchor) : plain) ?? group(candidate.focused, [], null);
   const liveTabs = new Set(groupsOf(shaped).flatMap((g) => g.tabs));
-  // Every mutator ends here, so this is the one place that keeps a terminal tab unpinned.
-  const pinned = candidate.pinned.filter((id) => liveTabs.has(id) && !isTerminalTab(id));
+  // Every mutator ends here, so this is the one place that keeps terminal and thread tabs unpinned.
+  const pinned = candidate.pinned.filter(
+    (id) => liveTabs.has(id) && !isTerminalTab(id) && !isThreadTab(id),
+  );
   const root = sortGroupTabs(shaped, pinned);
   const liveGroups = groupsOf(root);
   const focused = liveGroups.some((g) => g.id === candidate.focused)
@@ -308,8 +373,9 @@ function canonicalize(input: PaneLayout): PaneLayout {
     : (liveGroups[0] as PaneGroup).id;
   const files = pruneFiles(candidate.files, liveTabs);
   const terminals = pruneTerminals(candidate.terminals, liveTabs);
+  const threads = pruneThreads(candidate.threads, liveTabs);
   const focusedChat = deriveFocusedChat(liveGroups, focused, candidate.focusedChat);
-  return { root, focused, pinned, files, terminals, focusedChat };
+  return { root, focused, pinned, files, terminals, threads, focusedChat };
 }
 
 function sameNode(a: PaneNode, b: PaneNode): boolean {
@@ -340,7 +406,11 @@ function sameFiles(a: PaneLayout["files"], b: PaneLayout["files"]): boolean {
   });
 }
 
-function sameTerminals(a: PaneLayout["terminals"], b: PaneLayout["terminals"]): boolean {
+/** Same entries in two tab-id-to-server-id tables (`terminals` or `threads`). */
+function sameIds(
+  a: Readonly<Record<string, string>>,
+  b: Readonly<Record<string, string>>,
+): boolean {
   const aIds = Object.keys(a);
   return aIds.length === Object.keys(b).length && aIds.every((id) => a[id] === b[id]);
 }
@@ -352,7 +422,8 @@ function sameLayout(a: PaneLayout, b: PaneLayout): boolean {
     a.pinned.length === b.pinned.length &&
     a.pinned.every((p, i) => p === b.pinned[i]) &&
     sameFiles(a.files, b.files) &&
-    sameTerminals(a.terminals, b.terminals) &&
+    sameIds(a.terminals, b.terminals) &&
+    sameIds(a.threads, b.threads) &&
     sameNode(a.root, b.root)
   );
 }
@@ -374,6 +445,7 @@ export function singlePane(): PaneLayout {
     focusedChat: "g1",
     files: {},
     terminals: {},
+    threads: {},
   };
 }
 
@@ -502,7 +574,7 @@ function sameFile(
   return a !== undefined && a.workspaceId === b.workspaceId && a.ref === b.ref;
 }
 
-/** Reserve capacity before allocating a file or terminal tab id. Appending replaces
+/** Reserve capacity before allocating a file, terminal or thread tab id. Appending replaces
  * `targetId`'s active selection, so its former active tab can be evicted; a split keeps
  * existing selections. */
 function reserveTab(l: PaneLayout, targetId?: string): PaneLayout | null {
@@ -514,6 +586,7 @@ function reserveTab(l: PaneLayout, targetId?: string): PaneLayout | null {
     ...next,
     files: pruneFiles(next.files, liveTabs),
     terminals: pruneTerminals(next.terminals, liveTabs),
+    threads: pruneThreads(next.threads, liveTabs),
   };
 }
 
@@ -603,7 +676,7 @@ export function splitFile(l: PaneLayout, tab: string, edge: Edge): PaneLayout {
  * and becomes active there. Null when `id` is not a canonical lower-case UUID, no `tN` is free,
  * no chat group exists, or no tab can make room within MAX_TABS. */
 export function openTerminal(l: PaneLayout, id: string): PaneLayout | null {
-  if (!TERMINAL_ID.test(id)) return null;
+  if (!SERVER_ID.test(id)) return null;
   const known = terminalTabOf(l, id);
   const owner = known === undefined ? undefined : groupOf(l, known);
   if (known !== undefined && owner) {
@@ -627,11 +700,36 @@ export function openTerminal(l: PaneLayout, id: string): PaneLayout | null {
   });
 }
 
+/** Opens a tab for shared Bot thread `id`, as `openTerminal` opens one for a terminal: a thread
+ * this window already shows gets its tab activated and its group focused; otherwise the smallest
+ * free `bN` joins the focused group when that is a chat group, else `focusedChat`. The tab id is
+ * the only thing the tree holds; `id` goes into `threads`. Null when `id` is not a canonical
+ * lower-case UUID, no `bN` is free, no chat group exists, or no tab can make room within MAX_TABS. */
+export function openThread(l: PaneLayout, id: string): PaneLayout | null {
+  if (!SERVER_ID.test(id)) return null;
+  const known = threadTabOf(l, id);
+  const owner = known === undefined ? undefined : groupOf(l, known);
+  if (known !== undefined && owner) {
+    const root = mapGroup(l.root, owner.id, (g) => group(g.id, g.tabs, known));
+    return finish(l, { ...l, root, focused: owner.id });
+  }
+  const focused = focusedGroup(l);
+  const target =
+    kindOf(focused) === "chat" ? focused : groups(l).find((g) => g.id === l.focusedChat);
+  if (!target) return null;
+  const next = reserveTab(l, target.id);
+  if (!next) return null;
+  const tab = freeThreadTab(next);
+  if (tab === null) return null;
+  const root = mapGroup(next.root, target.id, (g) => group(g.id, [...g.tabs, tab], tab));
+  return finish(l, { ...next, root, focused: target.id, threads: { ...next.threads, [tab]: id } });
+}
+
 /** Points terminal tab `tab` at terminal `id`, keeping the tab id and its place. A no-op when
  * `tab` is not a terminal tab here, `id` is not a canonical UUID or another tab already shows
  * it. */
 export function rebindTerminal(l: PaneLayout, tab: string, id: string): PaneLayout {
-  if (terminalOf(l, tab) === undefined || !TERMINAL_ID.test(id)) return l;
+  if (terminalOf(l, tab) === undefined || !SERVER_ID.test(id)) return l;
   const holder = terminalTabOf(l, id);
   if (holder !== undefined && holder !== tab) return l;
   return finish(l, { ...l, terminals: { ...l.terminals, [tab]: id } });

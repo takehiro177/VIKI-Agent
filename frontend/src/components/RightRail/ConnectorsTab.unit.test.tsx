@@ -120,6 +120,85 @@ describe("railSubject", () => {
   test("a session id with a bot is a bot", () => {
     expect(railSubject("s-1", "b1")).toEqual({ kind: "bot", sessionId: "s-1", botId: "b1" });
   });
+  test("a thread in front is the thread kind with its id, whatever the chat behind it", () => {
+    expect(railSubject("s-1", "b1", "t-1")).toEqual({ kind: "thread", threadId: "t-1" });
+    expect(railSubject(null, null, "t-1")).toEqual({ kind: "thread", threadId: "t-1" });
+  });
+  test("no thread id keeps the present results", () => {
+    expect(railSubject("s-1", "b1", null)).toEqual({ kind: "bot", sessionId: "s-1", botId: "b1" });
+    expect(railSubject("s-1", null, undefined)).toEqual({ kind: "chat", sessionId: "s-1" });
+  });
+});
+
+describe("ConnectorsTab for a shared thread", () => {
+  const THREAD_LINE =
+    "A shared thread has no connectors of its own: each Bot's turn runs in a chat of that Bot.";
+
+  test("a shared thread in front reads no MCP list and says so", async () => {
+    const { api, get } = pendingApi();
+    const view = render(
+      <ConnectorsTab
+        active
+        subject={CHAT}
+        thread
+        inventoryApi={api}
+        skills={<p>skills-slot</p>}
+        refreshKey="0:"
+        bot={{ off: NO_SWITCHES, onOpenSettings: vi.fn() }}
+      />,
+    );
+    view.rerender(
+      <ConnectorsTab
+        active
+        subject={OTHER}
+        thread
+        inventoryApi={api}
+        skills={<p>skills-slot</p>}
+        refreshKey="1:running"
+      />,
+    );
+    await settle();
+    expect(get).not.toHaveBeenCalled();
+    expect(screen.getByText(THREAD_LINE).className).toBe("rail-empty");
+    expect(screen.queryByText("Reading MCP servers…")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Change in Bot settings" })).toBeNull();
+    expect(screen.getByText("skills-slot")).toBeTruthy();
+  });
+
+  test("a thread subject kind alone does the same", () => {
+    const { api, get } = pendingApi();
+    render(
+      <ConnectorsTab
+        active
+        subject={{ kind: "thread", threadId: "t-1" }}
+        inventoryApi={api}
+        skills={<p>skills-slot</p>}
+      />,
+    );
+    expect(get).not.toHaveBeenCalled();
+    expect(screen.getByText(THREAD_LINE)).toBeTruthy();
+  });
+
+  test("leaving the thread for a chat reads that chat and drops the line", async () => {
+    const { api, get } = answering(inventory([server("alpha")]));
+    const view = render(
+      <ConnectorsTab active subject={CHAT} thread inventoryApi={api} skills={null} />,
+    );
+    expect(get).not.toHaveBeenCalled();
+    view.rerender(<ConnectorsTab active subject={CHAT} inventoryApi={api} skills={null} />);
+    await settle();
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(THREAD_LINE)).toBeNull();
+    expect(screen.getByText("alpha")).toBeTruthy();
+  });
+
+  test("without the prop the thread line never shows", async () => {
+    const { api } = answering(inventory([server("alpha")]));
+    render(tab({ inventoryApi: api }));
+    await settle();
+    expect(screen.queryByText(THREAD_LINE)).toBeNull();
+  });
 });
 
 describe("ConnectorsTab reading", () => {

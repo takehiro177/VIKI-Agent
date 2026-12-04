@@ -5,7 +5,7 @@
 import { expect, test } from "vitest";
 import type { TeamThread, ThreadMember } from "./botThreads";
 import type { ChangeProposalItem, QuestionProposalItem, VaultProposalItem } from "./decisionsApi";
-import { type NeedRow, needsYou } from "./needsYou";
+import { type NeedRow, needsYou, threadNeedsAnswer } from "./needsYou";
 import type { SkillProposalItem } from "./skillProposalsApi";
 import type { Card, RoutingBlock, SessionView, Turn } from "./view";
 import { emptyView } from "./view";
@@ -267,6 +267,35 @@ test("the running-row match is scoped to the card's own session, even with a col
 });
 
 // --- threads: active vault, paused and noted ----------------------------------------------------
+
+test.each(["bots.thread.waiting", "bots.thread.noResult", "bots.thread.checkerFailed"] as const)(
+  "threadNeedsAnswer is true for a paused thread noted %s",
+  (note) => {
+    expect(threadNeedsAnswer(thread({ phase: "paused", note }))).toBe(true);
+  },
+);
+
+test.each([
+  "bots.thread.restored",
+  "bots.thread.noProgress",
+  "bots.thread.checkerRequired",
+  "bots.thread.limit",
+  "bots.thread.finished",
+  "bots.thread.sourceError",
+] as const)("threadNeedsAnswer is false for a paused thread noted %s", (note) => {
+  expect(threadNeedsAnswer(thread({ phase: "paused", note }))).toBe(false);
+});
+
+test("threadNeedsAnswer is false for a paused thread with no note", () => {
+  expect(threadNeedsAnswer(thread({ phase: "paused", note: null }))).toBe(false);
+});
+
+test.each(["running", "idle"] as const)(
+  "threadNeedsAnswer is false for a %s thread, even noted waiting",
+  (phase) => {
+    expect(threadNeedsAnswer(thread({ phase, note: "bots.thread.waiting" }))).toBe(false);
+  },
+);
 
 test("a paused thread noted waiting becomes a thread row naming the noteBot member", () => {
   const paused = thread({

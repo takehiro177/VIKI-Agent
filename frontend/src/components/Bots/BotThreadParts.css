@@ -15,22 +15,6 @@
   font-weight: 600;
 }
 
-.bot-thread-list-faces {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.bot-thread-list-face {
-  display: inline-flex;
-}
-
-.bot-thread-list-more {
-  color: var(--t2);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
 .bot-thread-strip {
   display: inline-flex;
   align-items: center;

@@ -90,7 +90,12 @@ export interface ConnectorsTabProps {
   refreshKey?: string;
   /** Set only when the chat in front is a Bot's. */
   bot?: ConnectorsBot | undefined;
+  /** The subject is a shared thread (a `thread` subject kind counts too): no MCP read, one line. */
+  thread?: boolean | undefined;
 }
+
+const THREAD_TEXT =
+  "A shared thread has no connectors of its own: each Bot's turn runs in a chat of that Bot.";
 
 function McpBody({
   read,
@@ -142,16 +147,18 @@ export function ConnectorsTab({
   skills,
   refreshKey,
   bot,
+  thread,
 }: ConnectorsTabProps) {
   const [read, setRead] = useState<McpRead>({ kind: "idle" });
   const [attempt, setAttempt] = useState(0);
-  const sessionId = subject.kind === "none" ? null : subject.sessionId;
+  const isThread = thread === true || subject.kind === "thread";
+  const sessionId = subject.kind === "none" || subject.kind === "thread" ? null : subject.sessionId;
 
   // `attempt` and `refreshKey` are only triggers: Retry bumps `attempt`, and a turn starting or
   // ending changes `refreshKey`, to run the effect again for the same chat.
   // biome-ignore lint/correctness/useExhaustiveDependencies: see the lines above.
   useEffect(() => {
-    if (!active || !inventoryApi) return undefined;
+    if (!active || !inventoryApi || isThread) return undefined;
     if (sessionId === null) {
       setRead({ kind: "not-started" });
       return undefined;
@@ -186,9 +193,22 @@ export function ConnectorsTab({
       },
     );
     return () => controller.abort();
-  }, [active, sessionId, inventoryApi, attempt, refreshKey]);
+  }, [active, sessionId, inventoryApi, attempt, refreshKey, isThread]);
 
   const rows = read.kind === "ready" ? connectorRows(read.rows, bot) : null;
+
+  if (isThread) {
+    return (
+      <>
+        {inventoryApi ? (
+          <RailSection title="MCP servers" className="rail-mcp" dim>
+            <p className="rail-empty">{THREAD_TEXT}</p>
+          </RailSection>
+        ) : null}
+        {skills}
+      </>
+    );
+  }
 
   return (
     <>

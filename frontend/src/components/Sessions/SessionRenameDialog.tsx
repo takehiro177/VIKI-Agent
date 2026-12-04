@@ -12,6 +12,14 @@ export interface SessionRenameDialogProps {
   onReload: () => void;
   onClose: () => void;
   restoreFocus?: () => HTMLElement | null;
+  /** The dialog's heading and its field's label; a chat's own words when left out. */
+  heading?: string;
+  fieldLabel?: string;
+  /** The failure line for a save that returned nothing or threw (a conflict keeps its own line);
+   * a chat's own words when left out. */
+  failedText?: string;
+  /** Save stays off while the trimmed name is empty; a chat's dialog allows an empty name. */
+  requireName?: boolean;
 }
 
 export function SessionRenameDialog({
@@ -22,6 +30,10 @@ export function SessionRenameDialog({
   onReload,
   onClose,
   restoreFocus,
+  heading = "Rename session",
+  fieldLabel = "Session name",
+  failedText = "Could not save. Reload and check the saved state.",
+  requireName = false,
 }: SessionRenameDialogProps): ReactElement {
   const [title, setTitle] = useState(session.title);
   const [saving, setSaving] = useState(false);
@@ -46,8 +58,10 @@ export function SessionRenameDialog({
     };
   }, []);
 
+  const nameMissing = requireName && title.trim() === "";
+
   async function save(): Promise<void> {
-    if (pending || busy.current) return;
+    if (pending || busy.current || nameMissing) return;
     busy.current = true;
     setSaving(true);
     setFailed(false);
@@ -73,8 +87,8 @@ export function SessionRenameDialog({
         aria-modal="true"
         aria-labelledby={headingId}
       >
-        <h2 id={headingId}>Rename session</h2>
-        <label htmlFor={inputId}>Session name</label>
+        <h2 id={headingId}>{heading}</h2>
+        <label htmlFor={inputId}>{fieldLabel}</label>
         <input
           id={inputId}
           ref={inputRef}
@@ -91,7 +105,7 @@ export function SessionRenameDialog({
           <p role="alert">
             {errorCode === "conflict"
               ? "The session changed elsewhere. Reload before saving."
-              : "Could not save. Reload and check the saved state."}{" "}
+              : failedText}{" "}
             <button type="button" className="btn txt sm" onClick={onReload}>
               Reload
             </button>
@@ -101,7 +115,7 @@ export function SessionRenameDialog({
           <button
             type="button"
             className="btn alt sm"
-            disabled={pending || saving}
+            disabled={pending || saving || nameMissing}
             onClick={() => void save()}
           >
             Save

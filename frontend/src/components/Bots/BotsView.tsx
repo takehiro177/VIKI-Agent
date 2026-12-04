@@ -75,7 +75,6 @@ export interface BotsViewProps {
   /** Reflect and dream runs, their proposals and the auto-learning settings. */
   learningApi?: BotLearningApi;
   learningAuto?: LearningAuto;
-  onThreads?(): void;
   routines?: Omit<BotRoutinesProps, "bot">;
   confirm?(message: string): boolean;
   team?: { live: TeamLive; readiness: TeamReadiness };
@@ -156,7 +155,6 @@ export function BotsView({
   onOpenInEditor,
   learningApi,
   learningAuto,
-  onThreads,
   routines,
   confirm = (message) => window.confirm(message),
   team,
@@ -973,11 +971,6 @@ export function BotsView({
                 </button>
                 <span className="bots-note">{t("bots.chat.main")}</span>
               </div>
-              {onThreads ? (
-                <button type="button" className="btn alt" onClick={() => leave(onThreads)}>
-                  Bot threads
-                </button>
-              ) : null}
               {launch && onOpenThread ? (
                 <BotThreads
                   key={selected.bot.bot_id}

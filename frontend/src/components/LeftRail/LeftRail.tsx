@@ -9,7 +9,6 @@ export type RailDestination =
   | "messaging"
   | "bots"
   | "kanban"
-  | "bot_threads"
   | "vault"
   | "agents"
   | "routines"
@@ -22,7 +21,6 @@ const DESTINATIONS: Record<RailDestination, { label: string; icon: IconName }> =
   messaging: { label: "Messaging", icon: "messaging" },
   bots: { label: "Bots", icon: "bots" },
   kanban: { label: "Kanban", icon: "kanban" },
-  bot_threads: { label: "Bot threads", icon: "threads" },
   vault: { label: "Vault", icon: "folder" },
   agents: { label: "Agents", icon: "agents" },
   routines: { label: "Routines", icon: "routines" },

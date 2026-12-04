@@ -95,16 +95,25 @@ when installed in the vault.
 
 ## Shared Bot threads
 
-Use **Bot threads** in the left sidebar for a shared group; **Task threads** lists one Bot's own
-chats. The page puts **New Bot thread** first, followed by saved groups in newest-first order.
-Each row shows the group title and phase, up to three enabled Bot faces and `+N` for additional
-enabled participants. It shows the latest-message time when the group has a message.
-**Needs your answer** appears when one of the group's Bot chats has a pending approval or question.
-Select a row to open it.
+A shared thread opens as a tab beside your chat tabs; **Task threads** lists one Bot's own chats.
+The left sidebar's **Bots** section lists this vault's threads under the Bots. A row shows the
+thread's title, "· thread" where it fits beside the title, a working or needs-you mark and its
+age. Select a row to open its tab. A thread without a title reads "New thread" until its first
+message names it.
 
-Select **New Bot thread** to start a group. Choose up to 64 participants, then **Create thread**.
-Chief and Checker are selected by default. Pick the first Bot with **To**, write the outcome and
+Choose **New shared thread** in the **Bots** section's **+** menu to start one. It has Chief and
+Checker and opens its tab; the item is off, with its reason, without a persistent vault, while
+threads load, or at 20 threads. Pick the first Bot with **To**, write the outcome and
 press Enter or choose **Send to team**. Files you attach go to that Bot.
+
+The tab can be dragged, moved to another pane or split beside a chat; it cannot be pinned. Its
+menu has **Rename thread** and **Remove thread…**. Remove asks first and is off, with its reason,
+while the thread runs. One thread is live at a time: the tab in front loads its history and has the
+message box, and another thread tab says "Select this tab to load its history." With a thread's tab
+in front, **Participants** in the right sidebar's **Home** tab has a row per Bot with a checkbox to
+include it (up to 64) and a button that opens that Bot's own chat. **Connectors** and **Files** say
+a shared thread has none of its own: each Bot's turn runs in a chat of that Bot. A thread that
+needs you also shows under **Needs you**; select it to open the tab.
 Bots hand off concise task details, criteria, artifact references and evidence. The log shows
 their replies, tools, permissions and questions. Each Checker review starts in a fresh chat;
 completion requires its PASS with criteria and proof. Turning Checker off leaves review pending.
@@ -120,21 +129,22 @@ files are in the box it is off, and the files go with your next message after th
 **Stop** in the message box, or Esc, stops the current Bot and further handoffs; a message still
 waiting then runs next in that Bot's chat. Turning a participant off also stops
 the handoff. A chain pauses after 24 turns, two handoffs without changed progress, a failed or
-uncertain send, or a connection or workspace change. **Hide participants** folds away the panel.
+uncertain send, or a connection or workspace change.
 
-Groups are saved and reopen paused. Their history loads when you open **Bot threads**.
+Threads are saved and reopen paused. A thread tab comes back after a reload and after a restart;
+its history loads when the tab is in front. If the thread was removed, or the vault is another one,
+the tab says "This thread is not in this vault." with **Close tab**.
 Unsent text and files clear on refresh. Replies come from the existing source chats,
 searching up to 16 older pages for a saved reply. If a source chat contains
 an empty reply, its native history cannot establish whether that reply is complete.
-Choose **Delete thread group…** beside the selected group's title to review a confirmation. It
-deletes only the grouping: the Bot chats and their Claude Code transcripts stay. Unsent text and
-files in that group are discarded. If you delete the selected group, the next group is selected,
-or the previous group if there is no next one; with no groups left, use **New Bot thread**.
+Choose **Remove thread…** in the tab's menu to review a confirmation. It
+removes only the grouping and closes the tab: the Bot chats and their Claude Code transcripts stay.
+Unsent text and files in that thread are discarded.
 Forgetting a source chat or resetting **Send history** in **Data** also removes the affected grouping. Save
-conflicts pause the thread; **Reload saved threads** waits for pending saves, then reloads the saved grouping and
-discards unsent thread text and files. After a **Send history** reset, an idle group reloads automatically;
+conflicts pause the thread; **Reload saved threads**, a button in the tab, waits for pending saves, then reloads the saved grouping and
+discards unsent thread text and files. After a **Send history** reset, an idle thread reloads automatically;
 if it has unsent text or files, reload it explicitly to continue.
-VIKI Agent saves 20 groups, each with up to 200 messages.
+VIKI Agent saves 20 threads, each with up to 200 messages.
 
 ## Add Kanban to a vault you already have
 
