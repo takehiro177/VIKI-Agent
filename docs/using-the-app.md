@@ -564,7 +564,9 @@ Show up to four chats side by side:
 - **Move:** drag a tab or session onto the middle of a pane to move it there.
 - **Tab menu:** the tab menu's (⋯) actions do the same.
 
-A [terminal tab](#terminal-tabs) splits and moves the same way a chat tab does.
+A [terminal tab](#terminal-tabs) splits and moves the same way a chat tab does. So does a shared
+Bot thread's tab, which can sit beside a chat in a split; it cannot be pinned (see
+[Shared Bot threads](bots.md#shared-bot-threads)).
 
 A chat tab's menu (⋯) also offers **New window**, which opens that chat in its own window. If the
 new window cannot open, a message above the chat explains why; dismiss it or retry.
@@ -590,7 +592,13 @@ On restart:
 
 - Chat tabs wait for session labels to load.
 - Archived chats stay closed until you open them from the archived list.
-- Other saved tabs return with the pane layout.
+- Other saved tabs return with the pane layout. A shared thread's tab returns with its thread
+  paused; if the thread was removed or the vault is another one, the tab says "This thread is not
+  in this vault." with **Close tab**.
+
+A build older than this one, opened while a thread tab is saved, starts with a single pane and then
+saves its own layout, so the saved tabs are forgotten. This matters only when going back to an
+older build.
 
 #### Close a tab or a chat
 
@@ -1445,11 +1453,13 @@ Opening Chief sends nothing, and its message box starts empty: Chief's instructi
 
 ### Bot threads
 
-Open **Bot threads** in the left sidebar to choose participants and follow a shared conversation.
-Bots hand work to one another until Checker reports PASS with evidence or the thread needs you.
+Open a shared thread from the left sidebar's **Bots** section, or start one with its **+** menu's
+**New shared thread**. The thread opens as a tab. Bots hand work to one another until Checker
+reports PASS with evidence or the thread needs you.
 
-- The thread has its own participant panel and Stop control.
-- Saved groups reopen paused.
+- With the thread's tab in front, the right sidebar's **Home** tab shows its **Participants**; the
+  message box has its own Stop control.
+- Saved threads reopen paused, and a thread tab returns with the layout.
 - Unsent thread text clears on refresh.
 
 See [Shared Bot threads](bots.md#shared-bot-threads) for its limits.

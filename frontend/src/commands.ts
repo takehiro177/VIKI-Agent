@@ -30,7 +30,6 @@ export type View =
   | "messaging"
   | "bots"
   | "kanban"
-  | "bot_threads"
   | "onboarding"
   | "settings"
   | "data"

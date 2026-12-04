@@ -123,6 +123,25 @@
 .session-tab-pin[aria-pressed="true"] {
   color: var(--or);
 }
+/* A tab-menu row with a reason under its label: two lines instead of the shared `.mi` row's one
+   fixed 34px line. The reason wraps at a menu-like width, so a long one does not widen the menu. */
+.session-tab-menu-item-described {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0;
+  height: auto;
+  min-height: 34px;
+  padding-block: 6px;
+}
+.session-tab-menu-reason {
+  display: block;
+  max-width: 240px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--t3);
+  white-space: normal;
+}
 .session-tab-close {
   margin-left: auto;
   border: 0;

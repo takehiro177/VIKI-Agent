@@ -1,5 +1,5 @@
 /**
- * Bot thread groups, their independently visible states, and the delete confirmation. Synthetic
+ * Shared Bot threads, their independently visible states, and the remove confirmation. Synthetic
  * scratch vault and scripted Claude fixture only; this is a visual run, not part of scripts/check.py.
  *
  *   npx vitest run --config vitest.shots.config.ts e2e/bot-threads.shots.ts
@@ -15,7 +15,7 @@ import type { Browser, Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge } from "./harness";
 import { type Server, startServer } from "./server";
-import { navigateSidebar } from "./sidebar-navigation";
+import { newSharedThread } from "./sidebar-navigation";
 
 const OUT = "test-results/bot-threads";
 const SIZES = [
@@ -47,22 +47,37 @@ async function ready(page: Page): Promise<void> {
   await page.evaluate(() => document.fonts.ready);
 }
 
+/** The shared threads' rows in the left sidebar's Bots section. */
+function threadRows(page: Page): Locator {
+  return page.locator(".rail-thread-open");
+}
+
+/** The selected tab's "Tab actions" menu; its Remove thread… item is returned, the menu left open. */
+async function openRemoveItem(page: Page): Promise<Locator> {
+  await page
+    .locator(".session-tab")
+    .filter({ has: page.locator('.session-tab-select[aria-selected="true"]') })
+    .getByRole("button", { name: /^Tab actions: / })
+    .click();
+  return page.getByRole("menuitem", { name: "Remove thread…", exact: true });
+}
+
+/** Makes a thread of the default members through the Bots section's + menu, then sets its members
+ * in the right sidebar's Participants block. Docked layout only: call it at the wide size. */
 async function createGroup(page: Page, members: readonly string[]): Promise<void> {
   const firstMember = members[0];
-  if (!firstMember) throw new Error("A thread group needs at least one Bot");
-  const expectedCount = (await page.locator(".bot-thread-workspace-row").count()) + 1;
-  await page.getByRole("button", { name: "New Bot thread", exact: true }).click();
-  const participants = page.getByRole("complementary", { name: "Participants", exact: true });
-  await participants.getByRole("checkbox", { name: firstMember, exact: true }).waitFor();
+  if (!firstMember) throw new Error("A thread needs at least one Bot");
+  const expectedCount = (await threadRows(page).count()) + 1;
+  await newSharedThread(page);
+  const participants = page.locator(".thread-participants");
+  await participants
+    .getByRole("checkbox", { name: `Include ${firstMember}`, exact: true })
+    .waitFor();
   for (const name of ["Chief", "Checker", "Research"]) {
-    const checkbox = participants.getByRole("checkbox", { name, exact: true });
+    const checkbox = participants.getByRole("checkbox", { name: `Include ${name}`, exact: true });
     if (members.includes(name) !== (await checkbox.isChecked())) await checkbox.click();
   }
-  await page.getByRole("button", { name: "Create thread", exact: true }).click();
-  await page.waitForFunction(
-    (count) => document.querySelectorAll(".bot-thread-workspace-row").length === count,
-    expectedCount,
-  );
+  await expect.poll(() => threadRows(page).count()).toBe(expectedCount);
 }
 
 async function capture(page: Page, name: string, prepare?: () => Promise<void>): Promise<void> {
@@ -127,54 +142,46 @@ async function assertFullyShown(locator: Locator, label: string): Promise<void> 
   expect(geometry.insideAncestors, `${label} clipped: ${JSON.stringify(geometry)}`).toBe(true);
 }
 
-async function assertSelectedList(page: Page, selectedRow: Locator): Promise<void> {
-  const rows = page.locator(".bot-thread-workspace-row");
-  expect(await rows.count()).toBe(3);
-  await assertFullyShown(
-    page.getByRole("button", { name: "New Bot thread", exact: true }),
-    "New Bot thread",
-  );
-  for (let index = 0; index < 3; index++) {
-    await assertFullyShown(rows.nth(index), `group ${index + 1}`);
+async function assertSelectedList(page: Page): Promise<void> {
+  // The Bots section's rows are on screen only while the left sidebar is docked; below that it is
+  // a drawer that is closed here.
+  if ((page.viewportSize()?.width ?? 0) >= 800) {
+    const rows = threadRows(page);
+    expect(await rows.count()).toBe(3);
+    for (let index = 0; index < 3; index++) {
+      await assertFullyShown(rows.nth(index), `thread row ${index + 1}`);
+    }
     await assertFullyShown(
-      rows.nth(index).locator(".bot-thread-row-title"),
-      `group ${index + 1} title`,
+      page.locator('.rail-thread-open[aria-current="true"]'),
+      "selected thread row",
     );
   }
-  await assertFullyShown(selectedRow, "selected group");
-  const faces = selectedRow.locator(".bot-thread-list-face");
-  expect(await faces.count()).toBeGreaterThan(0);
-  for (let index = 0; index < (await faces.count()); index++) {
-    await assertFullyShown(faces.nth(index), `selected face ${index + 1}`);
-  }
   await assertFullyShown(
-    selectedRow.locator(".bot-thread-phase").filter({ hasText: "Working" }),
-    "selected Working phase",
+    page.locator('.session-tab-select[aria-selected="true"]'),
+    "selected thread tab",
   );
-  await assertFullyShown(selectedRow.locator(".bot-thread-row-time"), "selected activity time");
-  await assertFullyShown(selectedRow.locator(".bot-thread-row-needs"), "selected Needs You");
+  await assertFullyShown(
+    page.locator(".bot-thread-pane .bot-thread-composer"),
+    "message box of the tab in front",
+  );
   const horizontalOverflow = await page.evaluate(
     () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
   );
   expect(horizontalOverflow, "document has horizontal overflow").toBe(false);
 }
 
-async function assertDeleteDialog(
-  dialog: Locator,
-  selectedTitle: string,
-  hasDraft: boolean,
-): Promise<void> {
-  await assertFullyShown(dialog, "delete confirmation");
+async function assertDeleteDialog(dialog: Locator, hasDraft: boolean): Promise<void> {
+  await assertFullyShown(dialog, "remove confirmation");
   const body = dialog.locator("p").first();
-  await assertFullyShown(body, "delete title and consequence");
+  await assertFullyShown(body, "remove title and consequence");
   const text = await body.textContent();
-  expect(text).toContain(`Delete “${selectedTitle}”?`);
-  expect(text).toContain("Only the thread group is deleted.");
+  expect(text).toMatch(/Remove “.+”\?/);
+  expect(text).toContain("Only the thread is removed.");
   expect(text).toContain("The Bots' chats and their Claude Code transcripts stay.");
   expect(text?.includes("Unsent text and files in this thread are discarded.")).toBe(hasDraft);
   await assertFullyShown(
-    dialog.getByRole("button", { name: "Delete thread group", exact: true }),
-    "delete action",
+    dialog.getByRole("button", { name: "Remove thread", exact: true }),
+    "remove action",
   );
   await assertFullyShown(
     dialog.getByRole("button", { name: "Cancel", exact: true }),
@@ -182,68 +189,66 @@ async function assertDeleteDialog(
   );
 }
 
-test("selected list states and thread-group delete confirmation", async () => {
+test("selected list states and the thread remove confirmation", async () => {
   if (!browser) throw new Error("Edge did not launch");
   const page = await browser.newPage({ viewport: SIZES[0], colorScheme: "light" });
   try {
     await page.goto(appUrl());
     await ready(page);
-    await navigateSidebar(page, "Bot threads");
-    await page.getByRole("navigation", { name: "Threads", exact: true }).waitFor();
 
-    // Create every group before starting the scripted turn, which keeps New available.
+    // Create every thread before starting the scripted turn, which keeps New shared thread
+    // available.
     await createGroup(page, ["Chief"]);
     await createGroup(page, ["Chief", "Research"]);
     await createGroup(page, ["Chief", "Checker"]);
-    const rows = page.locator(".bot-thread-workspace-row");
-    await expect(await rows.count()).toBe(3);
+    const rows = threadRows(page);
+    expect(await rows.count()).toBe(3);
 
     await page
+      .locator(".bot-thread-pane")
       .getByRole("textbox", { name: "Message the thread", exact: true })
       .fill("Show a scripted question for this visual example.");
     await page.getByRole("button", { name: "Send to team", exact: true }).click();
     await page.locator(".bot-thread-questions .card").waitFor({ timeout: 30_000 });
-    const selectedRow = rows.filter({ has: page.locator('[aria-current="page"]') });
-    await assertSelectedList(page, selectedRow);
+    await assertSelectedList(page);
     await capture(page, "selected-list", async () => {
-      await assertSelectedList(page, selectedRow);
+      await assertSelectedList(page);
     });
 
-    // Thread deletion is unavailable while any group runs. Capture the active row first, then
-    // stop its scripted question turn before opening another group's confirmation.
-    await page.locator(".bot-thread-remove-blocked").waitFor({ state: "visible" });
+    // Removing a thread is unavailable while any thread runs: the tab menu's item is disabled.
+    // Capture the active thread first, then stop its scripted question turn before opening
+    // another thread's confirmation.
+    const blockedItem = await openRemoveItem(page);
+    expect(await blockedItem.getAttribute("aria-disabled")).toBe("true");
+    await page.keyboard.press("Escape");
     const stop = page
       .locator(".bot-thread-composer")
       .getByRole("button", { name: "Stop", exact: true });
     await stop.click();
     await stop.waitFor({ state: "hidden" });
-    await page
-      .locator(".bot-thread-phase")
-      .filter({ hasText: "Working" })
-      .waitFor({ state: "hidden" });
-    await page.locator(".bot-thread-remove-blocked").waitFor({ state: "hidden" });
-    const deleteAction = page.getByRole("button", { name: "Delete thread group…", exact: true });
-    expect(await deleteAction.getAttribute("aria-disabled")).not.toBe("true");
+    const freeItem = await openRemoveItem(page);
+    await expect.poll(() => freeItem.getAttribute("aria-disabled")).not.toBe("true");
+    await page.keyboard.press("Escape");
 
-    // Use an idle group for both draft states.
-    await rows.nth(1).getByRole("button").click();
-    const selectedTitle =
-      (await page.locator(".bot-thread-toolbar h2").textContent())?.trim() ?? "";
-    expect(selectedTitle).not.toBe("");
+    // Use an idle thread for both draft states: its row in the Bots section opens its tab. The
+    // rows are on screen only at the wide size, where the sidebar is docked.
+    await page.setViewportSize(SIZES[0]);
+    await rows.nth(1).click();
     await page.setViewportSize(SIZES[1]);
-    await page.getByRole("button", { name: "Delete thread group…", exact: true }).click();
+    await (await openRemoveItem(page)).click();
     const dialog = page.getByRole("alertdialog");
-    await assertDeleteDialog(dialog, selectedTitle, false);
+    await assertDeleteDialog(dialog, false);
     await capture(page, "delete-empty-draft", async () => {
       await dialog.scrollIntoViewIfNeeded();
-      await assertDeleteDialog(dialog, selectedTitle, false);
+      await assertDeleteDialog(dialog, false);
     });
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 
     await page
+      .locator(".bot-thread-pane")
       .getByRole("textbox", { name: "Message the thread", exact: true })
       .fill("Keep this unsent draft with its attachment.");
-    await page.locator('input[type="file"]').setInputFiles({
+    await page.locator('.bot-thread-composer input[type="file"]').setInputFiles({
       name: "synthetic-reference.png",
       mimeType: "image/png",
       buffer: Buffer.from(
@@ -257,12 +262,12 @@ test("selected list states and thread-group delete confirmation", async () => {
       .filter({ hasText: "Ready" })
       .waitFor({ state: "visible" });
     await page.setViewportSize(SIZES[1]);
-    await page.getByRole("button", { name: "Delete thread group…", exact: true }).click();
+    await (await openRemoveItem(page)).click();
     const draftDialog = page.getByRole("alertdialog");
-    await assertDeleteDialog(draftDialog, selectedTitle, true);
+    await assertDeleteDialog(draftDialog, true);
     await capture(page, "delete-unsent-draft", async () => {
       await draftDialog.scrollIntoViewIfNeeded();
-      await assertDeleteDialog(draftDialog, selectedTitle, true);
+      await assertDeleteDialog(draftDialog, true);
     });
   } finally {
     await page.close();

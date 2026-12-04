@@ -33,11 +33,6 @@ type Allowed = { file: string; prelude: string; reason: string };
 
 const ALLOWED: Allowed[] = [
   {
-    file: "Bots/BotThreadWorkspace.css",
-    prelude: "(max-width: 900px)",
-    reason: "thread layout stacks",
-  },
-  {
     file: "Routines/RoutinesView.css",
     prelude: "(max-width: 900px)",
     reason: "list and detail stack",

@@ -772,6 +772,51 @@ test("the tab menu renders its items, skips a disabled one, and calls onSelect f
   expect(exportItem).toHaveBeenCalledTimes(1);
 });
 
+test("a tab menu item with a description is described by it; one without draws no description element", () => {
+  const remove = vi.fn();
+  render(
+    <SessionTabs
+      sessions={[session]}
+      selectedId={session.session_id}
+      onSelect={vi.fn()}
+      onClose={vi.fn()}
+      menuFor={() => [
+        { label: "Export", onSelect: vi.fn() },
+        { label: "Delete", disabled: true, description: "Wait for the run.", onSelect: remove },
+      ]}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Tab actions: Chat" }));
+
+  // The label stays the item's name; the reason is its description, on a line of its own.
+  const described = screen.getByRole("menuitem", {
+    name: "Delete",
+    description: "Wait for the run.",
+  });
+  expect(described.getAttribute("aria-disabled")).toBe("true");
+  const reason = document.getElementById(described.getAttribute("aria-describedby") ?? "");
+  expect(reason?.textContent).toBe("Wait for the run.");
+  expect(described.contains(reason)).toBe(true);
+  expect(reason?.className).toBe("session-tab-menu-reason");
+  fireEvent.click(described);
+  expect(remove).not.toHaveBeenCalled();
+
+  const plain = screen.getByRole("menuitem", { name: "Export" });
+  expect(plain.hasAttribute("aria-describedby")).toBe(false);
+  expect(plain.children).toHaveLength(0);
+  expect(plain.className).toBe("mi");
+});
+
+test("a described tab menu item lets its row grow to two lines, with the reason in small dim type", () => {
+  const sessionsCss = readCss(import.meta.url, "Sessions.css");
+  expect(ruleIn(sessionsCss, ".session-tab-menu-item-described")).toMatch(/height:\s*auto/);
+  expect(ruleIn(sessionsCss, ".session-tab-menu-item-described")).toMatch(
+    /flex-direction:\s*column/,
+  );
+  expect(ruleIn(sessionsCss, ".session-tab-menu-reason")).toMatch(/font-size:\s*12px/);
+  expect(ruleIn(sessionsCss, ".session-tab-menu-reason")).toMatch(/color:\s*var\(--t3\)/);
+});
+
 test("a foreign id dropped on a tab calls onMove with that id", () => {
   const move = vi.fn();
   render(

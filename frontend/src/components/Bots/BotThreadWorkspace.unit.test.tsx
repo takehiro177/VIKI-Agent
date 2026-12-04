@@ -1,42 +1,28 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import type { ProfileIdentityV1 } from "../../clients/profiles/profileApi";
-import { blankProfileDocument } from "../../clients/profiles/profileApi";
 import type { Key } from "../../i18n/index";
 import { t, tf } from "../../i18n/t";
-import {
-  type BotThreadStore,
-  type TeamThread,
-  type ThreadMember,
-  type ThreadMessage,
-  threadMembers,
+import type {
+  BotThreadStore,
+  TeamThread,
+  ThreadMember,
+  ThreadMessage,
 } from "../../state/botThreads";
 import { emptyView, type SessionView, type Turn } from "../../state/view";
-import { readCss } from "../../testing/css";
 import type { Attachment } from "../../turnInput";
 import type { ComposerActivity } from "../Composer/Composer";
-import { BotThreadWorkspace } from "./BotThreadWorkspace";
+import { BotThreadPane } from "./BotThreadWorkspace";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 // ---- fixtures ----------------------------------------------------------------------------
 
 function identity(name: string): ProfileIdentityV1 {
   return { name, purpose: "", avatar_asset_id: null, accent: "slate", shape: "rounded" };
-}
-
-function bot(id: string, name: string): BotRow {
-  return {
-    bot_id: id,
-    profile_id: `profile-${id}`,
-    workspace_id: "vault",
-    profile: {
-      revision: 1,
-      archived: false,
-      identity: { ...blankProfileDocument().identity, name },
-    },
-  } as BotRow;
 }
 
 /** A thread member keyed by seat name ("chief", "checker", …): BotHues assigns seats a fixed,
@@ -113,45 +99,8 @@ function buildStore(overrides: Partial<BotThreadStore> = {}): BotThreadStore {
   } as unknown as BotThreadStore;
 }
 
-function setup(previous: BotRow, current: BotRow[], sourceStatus?: TeamThread["sourceStatus"]) {
-  const found = threadMembers([previous], "vault").find((row) => row.bot) as NonNullable<
-    TeamThread["members"][number]
-  >;
-  const thread: TeamThread = {
-    id: "thread",
-    workspaceId: "vault",
-    title: "Saved work",
-    phase: "idle",
-    draft: "Continue the work",
-    note: null,
-    activeMember: null,
-    members: [{ ...found, enabled: true }],
-    messages: [],
-    ...(sourceStatus ? { sourceStatus } : {}),
-  };
-  const store = buildStore();
-  const props = {
-    api: {
-      list: vi.fn().mockResolvedValue({ bots: current }),
-    } as unknown as BotsApi,
-    store,
-    snapshot: { threads: [thread], selectedId: thread.id, busy: false },
-    workspaceId: "vault",
-    canStart: true,
-    canSend: true,
-    sendBlockedReason: "",
-    sessions: {},
-    onOpenSession: vi.fn(),
-    renderTurn: vi.fn(),
-    renderCards: vi.fn(),
-    activityOf: vi.fn().mockReturnValue({ state: "idle", label: "" }),
-  };
-  const view = render(<BotThreadWorkspace {...props} />);
-  return { store, props, thread, ...view };
-}
-
-/** Renders one thread directly, for the composer/log/strip behaviour P8 adds. `opts.threads`
- * defaults to the single thread given; `opts.store` overrides individual store methods. */
+/** Renders one thread as the front pane, for the composer, log and strip behaviour. `opts.store`
+ * overrides individual store methods. */
 async function renderThread(
   thread: TeamThread,
   opts: {
@@ -168,7 +117,9 @@ async function renderThread(
 ) {
   const store = buildStore(opts.store);
   const props = {
-    api: { list: vi.fn().mockResolvedValue({ bots: [] }) } as unknown as BotsApi,
+    threadId: thread.id,
+    front: true,
+    onCloseTab: vi.fn(),
     store,
     snapshot: {
       threads: opts.threads ?? [thread],
@@ -176,6 +127,7 @@ async function renderThread(
       busy: opts.busy ?? false,
       loading: opts.loading ?? false,
       error: opts.error ?? null,
+      loadedFor: "vault",
     },
     workspaceId: "vault",
     canStart: opts.canStart ?? true,
@@ -192,526 +144,12 @@ async function renderThread(
     renderCards: vi.fn(() => null),
     activityOf: opts.activityOf ?? vi.fn().mockReturnValue({ state: "idle", label: "" }),
   };
-  const view = render(<BotThreadWorkspace {...props} />);
+  const view = render(<BotThreadPane {...props} />);
   await act(async () => {});
   return { store, props, ...view };
 }
 
-test("New Bot thread is the first focusable action in the always-present Threads navigation", () => {
-  const { container } = setup(bot("chief", "Chief"), [bot("chief", "Chief")]);
-  const head = container.querySelector("header.page-head");
-  const title = head?.querySelector("h1.page-title");
-  expect(title?.textContent).toBe(t("bots.thread.page"));
-  expect(title?.getAttribute("tabindex")).toBe("-1");
-  expect(head?.querySelector("p.page-intro")?.textContent).toBe(t("bots.thread.intro"));
-  const nav = screen.getByRole("navigation", { name: t("bots.thread.list") });
-  const newButton = within(nav).getByRole("button", { name: t("bots.thread.new") });
-  expect(nav.firstElementChild).toBe(newButton);
-  expect(newButton.className).toContain("btn go sm");
-  expect(newButton.querySelector('[data-icon="plus"]')).toBeTruthy();
-  expect(newButton.getAttribute("aria-current")).toBeNull();
-  expect(head?.querySelector("div.page-actions .btn.txt")?.textContent).toBe(
-    t("bots.thread.reload"),
-  );
-  expect(container.querySelector(".bot-thread-page-head")).toBeNull();
-});
-
-test("thread rows use display order, keep selection, and fall back to the newest row", async () => {
-  const older = baseThread({ id: "older", title: "Older work" });
-  const newer = baseThread({ id: "newer", title: "Newer work" });
-  const otherWorkspace = baseThread({ id: "other", workspaceId: "elsewhere", title: "Other" });
-  const { rerender, props, container } = await renderThread(older, {
-    threads: [older, otherWorkspace, newer],
-  });
-  const nav = screen.getByRole("navigation", { name: t("bots.thread.list") });
-  const rows = within(nav).getAllByRole("button");
-  expect(rows[0]?.textContent).toBe(t("bots.thread.new"));
-  expect(rows[1]?.textContent).toContain("Newer work");
-  expect(rows[2]?.textContent).toContain("Older work");
-  expect(rows[2]?.getAttribute("aria-current")).toBe("page");
-  expect(container.querySelector(".bot-thread-toolbar h2")?.textContent).toBe("Older work");
-  rerender(<BotThreadWorkspace {...props} snapshot={{ ...props.snapshot, selectedId: "newer" }} />);
-  expect(within(nav).getAllByRole("button")[1]?.getAttribute("aria-current")).toBe("page");
-  expect(container.querySelector(".bot-thread-toolbar h2")?.textContent).toBe("Newer work");
-  rerender(
-    <BotThreadWorkspace {...props} snapshot={{ ...props.snapshot, selectedId: "missing" }} />,
-  );
-  expect(within(nav).getAllByRole("button")[1]?.getAttribute("aria-current")).toBe("page");
-  expect(container.querySelector(".bot-thread-toolbar h2")?.textContent).toBe("Newer work");
-});
-
-test("selection scrolls the selected row into view without moving focus", async () => {
-  const older = baseThread({ id: "older", title: "Older work" });
-  const newer = baseThread({ id: "newer", title: "Newer work" });
-  const scrollIntoView = vi.fn();
-  const { rerender, props } = await renderThread(older, { threads: [older, newer] });
-  const nav = screen.getByRole("navigation", { name: t("bots.thread.list") });
-  const newerButton = within(nav).getByRole("button", { name: /Newer work/ });
-  Object.defineProperty(newerButton, "scrollIntoView", {
-    configurable: true,
-    value: scrollIntoView,
-  });
-  const newButton = screen.getByRole("button", { name: t("bots.thread.new") });
-  newButton.focus();
-  rerender(<BotThreadWorkspace {...props} snapshot={{ ...props.snapshot, selectedId: "newer" }} />);
-  expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
-  expect(document.activeElement).toBe(newButton);
-});
-
-test("thread rows show enabled faces, each group's Needs state, phase, and latest valid message time", async () => {
-  const selected = baseThread({
-    id: "selected",
-    title: "Selected",
-    phase: "paused",
-    members: [member("chief", "Chief", { sessionId: "selected-session" })],
-  });
-  const waiting = baseThread({
-    id: "waiting",
-    title: "Waiting",
-    phase: "running",
-    members: [
-      member("chief", "Chief", { sessionId: "waiting-session" }),
-      member("checker", "Checker", { enabled: false }),
-    ],
-    messages: [
-      {
-        id: "invalid",
-        at: "not a date",
-        memberKey: null,
-        text: "x",
-        sessionId: null,
-        prompt: null,
-      },
-      {
-        id: "first",
-        at: "2026-01-01T00:00:00.000Z",
-        memberKey: null,
-        text: "x",
-        sessionId: null,
-        prompt: null,
-      },
-      {
-        id: "latest",
-        at: "2026-01-02T00:00:00.000Z",
-        memberKey: null,
-        text: "x",
-        sessionId: null,
-        prompt: null,
-      },
-    ],
-  });
-  const sessions = {
-    "waiting-session": { ...emptyView("waiting-session"), cards: [{}] },
-    "selected-session": emptyView("selected-session"),
-  } as unknown as Readonly<Record<string, SessionView>>;
-  const { container } = await renderThread(selected, {
-    threads: [selected, waiting],
-    sessions,
-  });
-  const nav = screen.getByRole("navigation", { name: t("bots.thread.list") });
-  const waitingButton = within(nav).getByRole("button", { name: /Waiting/ });
-  expect(waitingButton.querySelectorAll(".bot-thread-list-face")).toHaveLength(1);
-  expect(waitingButton.textContent).toContain("Chief");
-  expect(waitingButton.textContent).not.toContain("Checker");
-  expect(waitingButton.textContent).toContain(t("bots.thread.running"));
-  const waitingRow = waitingButton.parentElement;
-  expect(waitingRow?.textContent).toContain(t("bots.thread.needsYou"));
-  expect(
-    within(nav).getByRole("button", { name: /Selected/ }).parentElement?.textContent,
-  ).not.toContain(t("bots.thread.needsYou"));
-  const lastActivity = waitingButton.querySelector("time");
-  if (!lastActivity) throw new Error("The latest thread activity is missing");
-  expect(lastActivity?.getAttribute("dateTime")).toBe("2026-01-02T00:00:00.000Z");
-  const latestTime = new Date("2026-01-02T00:00:00.000Z").toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  expect(lastActivity.textContent).toBe(tf("bots.thread.lastActivity", { time: latestTime }));
-  const selectedButton = within(nav).getByRole("button", { name: /Selected/ });
-  expect(selectedButton.textContent).toContain(t("bots.thread.paused"));
-  expect(selectedButton.querySelector("time")).toBeNull();
-  expect(container.querySelectorAll(".bot-thread-row-needs")).toHaveLength(1);
-});
-
-test("shared thread rows do not inherit the per-Bot row width or padding", async () => {
-  const botsStyles = document.createElement("style");
-  botsStyles.textContent = readCss(import.meta.url, "BotsView.css");
-  const workspaceStyles = document.createElement("style");
-  workspaceStyles.textContent = readCss(import.meta.url, "BotThreadWorkspace.css");
-  document.head.append(botsStyles, workspaceStyles);
-  try {
-    const older = baseThread({ id: "older", title: "Older work" });
-    const newer = baseThread({ id: "newer", title: "Newer work" });
-    const { container } = await renderThread(older, { threads: [older, newer] });
-    const sharedRow = container.querySelector(".bot-thread-tabs > div");
-    if (!(sharedRow instanceof HTMLElement)) throw new Error("The shared thread row is missing");
-    const computed = getComputedStyle(sharedRow);
-    expect(computed.width).not.toBe("100%");
-    expect(computed.paddingTop).not.toBe("12px");
-  } finally {
-    botsStyles.remove();
-    workspaceStyles.remove();
-  }
-});
-
-test("thread rows keep phase, time and Needs outside the clipped title at narrow widths", async () => {
-  const baseStyles = document.createElement("style");
-  baseStyles.textContent = readCss(import.meta.url, "../../styles/base.css");
-  const styles = document.createElement("style");
-  styles.textContent = readCss(import.meta.url, "BotThreadWorkspace.css");
-  document.head.append(baseStyles, styles);
-  try {
-    const thread = baseThread({
-      title: "A long title that needs room for the phase and last activity",
-      messages: [
-        {
-          id: "m1",
-          at: "2026-01-02T00:00:00.000Z",
-          memberKey: null,
-          text: "x",
-          sessionId: null,
-          prompt: null,
-        },
-      ],
-      members: [member("chief", "Chief", { sessionId: "waiting-session" })],
-    });
-    const sessions = {
-      "waiting-session": { ...emptyView("waiting-session"), cards: [{}] },
-    } as unknown as Readonly<Record<string, SessionView>>;
-    const { container } = await renderThread(thread, { sessions });
-    const nav = screen.getByRole("navigation", { name: t("bots.thread.list") });
-    const row = container.querySelector(".bot-thread-workspace-row");
-    const title = row?.querySelector(".bot-thread-row-title");
-    const button = row?.querySelector("button");
-    const phase = row?.querySelector(".bot-thread-phase");
-    const time = row?.querySelector(".bot-thread-row-time");
-    const needs = row?.querySelector(".bot-thread-row-needs");
-    expect(title?.textContent).toBe(thread.title);
-    expect(phase?.parentElement).not.toBe(title);
-    expect(time?.parentElement).not.toBe(title);
-    expect(needs?.parentElement).toBe(row);
-    expect(getComputedStyle(nav).flexWrap).toBe("wrap");
-    expect(getComputedStyle(nav).overflowX).toBe("visible");
-    expect(getComputedStyle(button as HTMLButtonElement).height).toBe("auto");
-    expect(getComputedStyle(button as HTMLButtonElement).paddingTop).toBe("4px");
-  } finally {
-    baseStyles.remove();
-    styles.remove();
-  }
-});
-
-test.each([
-  ["no vault", { canStart: false }, "bots.thread.noVault"],
-  ["saved groups loading", { loading: true }, "bots.thread.loading"],
-  ["saved groups error", { error: "bots.thread.loadError" as const }, "bots.thread.loadError"],
-  [
-    "capacity",
-    { threads: Array.from({ length: 20 }, (_, i) => baseThread({ id: `t${i}` })) },
-    "bots.thread.capacity",
-  ],
-])("New Bot thread stays focusable and refuses clicks when %s", async (_reason, opts, expected) => {
-  const { props, container } = await renderThread(baseThread(), opts);
-  const button = screen.getByRole("button", { name: t("bots.thread.new") });
-  expect(button.getAttribute("aria-disabled")).toBe("true");
-  const reason = document.getElementById(button.getAttribute("aria-describedby") ?? "");
-  expect(reason?.textContent).toBe(t(expected as Key));
-  fireEvent.click(button);
-  expect(container.querySelector(".bot-thread-toolbar h2")?.textContent).toBe("New thread");
-  expect(props.store.create).not.toHaveBeenCalled();
-});
-
-test("thread and participant loading use their specific labels", async () => {
-  const savedLoading = await renderThread(baseThread(), { loading: true });
-  expect(screen.getByText(t("bots.thread.loading"))).toBeTruthy();
-  savedLoading.unmount();
-  const props = {
-    api: { list: vi.fn(() => new Promise<never>(() => {})) } as unknown as BotsApi,
-    store: buildStore(),
-    snapshot: {
-      threads: [baseThread()],
-      selectedId: "thread",
-      busy: false,
-      loading: false,
-      error: null,
-    },
-    workspaceId: "vault",
-    canStart: true,
-    canSend: true,
-    sendBlockedReason: "",
-    sessions: {},
-    onOpenSession: vi.fn(),
-    renderTurn: vi.fn(),
-    renderCards: vi.fn(),
-    activityOf: vi.fn().mockReturnValue({ state: "idle", label: "" }),
-  };
-  render(<BotThreadWorkspace {...props} />);
-  expect(screen.getByText(t("bots.thread.loadingBots"))).toBeTruthy();
-});
-
-test("Delete stays focusable with its exact run reason", async () => {
-  const reason = "A thread is running. Delete this group after the current run ends.";
-  const { store } = await renderThread(baseThread(), { busy: true });
-  const button = screen.getByRole<HTMLButtonElement>("button", {
-    name: t("bots.thread.removeAsk"),
-  });
-  expect(button.getAttribute("aria-disabled")).toBe("true");
-  expect(button.disabled).toBe(false);
-  expect(button.getAttribute("aria-describedby")).toBeTruthy();
-  expect(document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
-    reason,
-  );
-  fireEvent.click(button);
-  expect(screen.queryByRole("alertdialog")).toBeNull();
-  expect(store.remove).not.toHaveBeenCalled();
-});
-
-test("opening Delete reveals the inline dialog without changing Cancel's initial focus", async () => {
-  const scrollIntoView = vi.fn();
-  const previous = Element.prototype.scrollIntoView;
-  Element.prototype.scrollIntoView = scrollIntoView;
-  try {
-    await renderThread(baseThread());
-    scrollIntoView.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: t("bots.thread.removeAsk") }));
-    const dialog = screen.getByRole("alertdialog");
-    expect(dialog.closest(".bot-thread-main")).toBeTruthy();
-    // The dialog reveals itself (ConfirmDialog), so the scrolled element is the dialog.
-    expect(scrollIntoView.mock.contexts[0]).toBe(dialog);
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
-    expect(document.activeElement).toBe(
-      within(dialog).getByRole("button", { name: t("common.button.cancel") }),
-    );
-  } finally {
-    Element.prototype.scrollIntoView = previous;
-  }
-});
-
-test.each([
-  ["draft text", { draft: "unsent", attachments: [] }, true],
-  ["attached file", { draft: "", attachments: [attachment()] }, true],
-  ["no draft", { draft: "", attachments: [] }, false],
-] as const)(
-  "Delete dialog captures %s and confirms the captured thread",
-  async (_case, fields, hasDraft) => {
-    const original = baseThread({ id: "original", title: "Original", ...fields });
-    const other = baseThread({ id: "other", title: "Other" });
-    const remove = vi.fn().mockResolvedValue(false);
-    const { store, props, rerender, container } = await renderThread(original, {
-      threads: [original, other],
-      store: { remove },
-    });
-    const toolbar = container.querySelector(".bot-thread-toolbar");
-    const button = screen.getByRole("button", { name: t("bots.thread.removeAsk") });
-    expect(toolbar?.contains(button)).toBe(true);
-    expect(button.className).toContain("btn txt sm");
-    expect(button.querySelector('[data-icon="trash"]')).toBeTruthy();
-    expect(toolbar?.querySelector('[data-icon="people"]')).toBeTruthy();
-    expect(container.querySelector(".bot-thread-composer")?.contains(button)).toBe(false);
-    fireEvent.click(button);
-    const dialog = screen.getByRole("alertdialog", {
-      name: tf("bots.thread.removeTitle", { title: "Original" }),
-    });
-    expect(dialog.closest(".bot-thread-main")).toBeTruthy();
-    expect(dialog.textContent).toContain(tf("bots.thread.removeTitle", { title: "Original" }));
-    expect(document.activeElement).toBe(
-      within(dialog).getByRole("button", { name: t("common.button.cancel") }),
-    );
-    expect(dialog.textContent).toContain(t("bots.thread.removeHelp"));
-    expect(dialog.textContent?.includes(t("bots.thread.removeDraft"))).toBe(hasDraft);
-    expect(dialog.textContent).not.toContain(t("common.confirm.irreversible"));
-    rerender(
-      <BotThreadWorkspace {...props} snapshot={{ ...props.snapshot, selectedId: other.id }} />,
-    );
-    await act(async () =>
-      fireEvent.click(within(dialog).getByRole("button", { name: t("bots.thread.remove") })),
-    );
-    expect(remove).toHaveBeenCalledExactlyOnceWith("original");
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(store.remove).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText(tf("bots.thread.removed", { title: "Original" }))).toBeNull();
-  },
-);
-
-test.each([true, false])(
-  "successful Delete focuses %s neighbour or New after dialog closes",
-  async (hasNeighbour) => {
-    const original = baseThread({ id: "original", title: "Original" });
-    const neighbour = baseThread({ id: "neighbour", title: "Neighbour" });
-    let finish: ((value: boolean) => void) | undefined;
-    const remove = vi.fn(
-      () =>
-        new Promise<boolean>((resolve) => {
-          finish = resolve;
-        }),
-    );
-    const { props, rerender } = await renderThread(original, {
-      threads: hasNeighbour ? [original, neighbour] : [original],
-      store: { remove },
-    });
-    fireEvent.click(screen.getByRole("button", { name: t("bots.thread.removeAsk") }));
-    const dialog = screen.getByRole("alertdialog");
-    const confirm = within(dialog).getByRole("button", { name: t("bots.thread.remove") });
-    await act(async () => {
-      fireEvent.click(confirm);
-      fireEvent.click(confirm);
-      fireEvent.click(within(dialog).getByRole("button", { name: t("common.button.cancel") }));
-    });
-    expect(remove).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("alertdialog")).toBeTruthy();
-    await act(async () => {
-      rerender(
-        <BotThreadWorkspace
-          {...props}
-          snapshot={{
-            ...props.snapshot,
-            threads: hasNeighbour ? [neighbour] : [],
-            selectedId: hasNeighbour ? neighbour.id : null,
-          }}
-        />,
-      );
-      finish?.(true);
-    });
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(
-      screen.getByText(tf("bots.thread.removed", { title: "Original" })).getAttribute("role"),
-    ).toBe("status");
-    const target = hasNeighbour
-      ? screen.getByRole("button", { name: /Neighbour/ })
-      : screen.getByRole("button", { name: t("bots.thread.new") });
-    expect(document.activeElement).toBe(target);
-  },
-);
-
-test("failed Delete closes the dialog and leaves the store error visible", async () => {
-  const thread = baseThread({ title: "Saved work" });
-  let finish: ((value: boolean) => void) | undefined;
-  const remove = vi.fn(
-    () =>
-      new Promise<boolean>((resolve) => {
-        finish = resolve;
-      }),
-  );
-  const { props, rerender } = await renderThread(thread, { store: { remove } });
-  fireEvent.click(screen.getByRole("button", { name: t("bots.thread.removeAsk") }));
-  await act(async () =>
-    fireEvent.click(
-      within(screen.getByRole("alertdialog")).getByRole("button", {
-        name: t("bots.thread.remove"),
-      }),
-    ),
-  );
-  await act(async () => {
-    rerender(
-      <BotThreadWorkspace
-        {...props}
-        snapshot={{ ...props.snapshot, threads: [{ ...thread, note: "bots.thread.saveError" }] }}
-      />,
-    );
-    finish?.(false);
-  });
-  expect(screen.queryByRole("alertdialog")).toBeNull();
-  expect(screen.getByText(t("bots.thread.saveError"))).toBeTruthy();
-  expect(screen.queryByText(tf("bots.thread.removed", { title: "Saved work" }))).toBeNull();
-});
-
-// ---- moved from the old compose form ---------------------------------------------------------
-
-test("participants beyond the core six can be selected for existing and new threads", async () => {
-  const rows = Array.from({ length: 8 }, (_, n) => bot(`bot-${n}`, `Specialist ${n}`));
-  const { thread, props, store, rerender } = setup(rows[0] as BotRow, rows);
-  const members = threadMembers(rows, "vault").filter((row) => row.bot);
-  thread.members = members.slice(0, 6).map((member) => ({ ...member, enabled: true }));
-  rerender(<BotThreadWorkspace {...props} />);
-  await act(async () => {});
-  const seventh = screen.getByRole<HTMLInputElement>("checkbox", { name: "Specialist 6" });
-  expect(seventh.disabled).toBe(false);
-  fireEvent.click(seventh);
-  expect(store.toggle).toHaveBeenCalledWith("thread", expect.objectContaining({ key: "bot-6" }));
-  fireEvent.click(screen.getByRole("button", { name: "New Bot thread" }));
-  for (const member of members)
-    fireEvent.click(screen.getByRole("checkbox", { name: member.name }));
-  fireEvent.click(screen.getByRole("button", { name: "Create thread" }));
-  expect(store.create).toHaveBeenCalledWith(
-    expect.arrayContaining(members.map((member) => expect.objectContaining({ key: member.key }))),
-  );
-});
-
-test("renaming a custom Bot to a seat keeps its checked historical key and toggles that key", async () => {
-  const previous = bot("original", "Planner");
-  const { store } = setup(previous, [bot("original", "Chief")]);
-  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Planner" }).checked).toBe(true);
-  await act(async () => {});
-  const checkbox = screen.getByRole<HTMLInputElement>("checkbox", { name: "Chief" });
-  expect(checkbox.checked).toBe(true);
-  fireEvent.click(checkbox);
-  expect(store.toggle).toHaveBeenCalledWith(
-    "thread",
-    expect.objectContaining({
-      key: "original",
-      bot: expect.objectContaining({ bot_id: "original" }),
-    }),
-  );
-});
-
-test("a replacement seat occupant is unchecked beside the retained unavailable Bot", async () => {
-  const { store } = setup(bot("original", "Chief"), [bot("replacement", "Chief")]);
-  await act(async () => {});
-  const members = within(screen.getByRole("complementary", { name: "Participants" }));
-  const replacement = members.getByRole<HTMLInputElement>("checkbox", { name: "Chief" });
-  expect(replacement.checked).toBe(false);
-  const retained = members.getByRole<HTMLInputElement>("checkbox", { name: "Unavailable Bot" });
-  expect(retained.checked).toBe(true);
-  fireEvent.click(retained);
-  expect(store.toggle).toHaveBeenLastCalledWith(
-    "thread",
-    expect.objectContaining({ key: "chief", botId: "original" }),
-  );
-  fireEvent.click(replacement);
-  expect(store.toggle).toHaveBeenLastCalledWith(
-    "thread",
-    expect.objectContaining({
-      key: "replacement",
-      bot: expect.objectContaining({ bot_id: "replacement" }),
-    }),
-  );
-});
-
-test.each(["loading", "unavailable"] as const)(
-  "%s saved source disables send and preserves explicit reload",
-  async (sourceStatus) => {
-    const { store, rerender, props, thread } = setup(
-      bot("original", "Planner"),
-      [bot("original", "Planner")],
-      sourceStatus,
-    );
-    await act(async () => {});
-    expect(
-      screen.getByText(
-        t(sourceStatus === "loading" ? "bots.thread.loadingSources" : "bots.thread.sourceError"),
-      ),
-    ).toBeTruthy();
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send to team" }).disabled).toBe(
-      true,
-    );
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message the thread" }), {
-      key: "Enter",
-    });
-    expect(store.send).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Reload saved threads" }));
-    expect(store.reload).toHaveBeenCalledTimes(1);
-    rerender(
-      <BotThreadWorkspace
-        {...props}
-        snapshot={{ ...props.snapshot, threads: [{ ...thread, sourceStatus: "ready" }] }}
-      />,
-    );
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send to team" }).disabled).toBe(
-      false,
-    );
-  },
-);
-
-// ---- the new composer ------------------------------------------------------------------------
+// ---- the composer ------------------------------------------------------------------------
 
 test("the recipient is named To, defaults to the first enabled Bot, sends with it and attached files, and caps the box at 8000", async () => {
   const files = [attachment()];
@@ -772,10 +210,7 @@ test("Steer shows only while this thread runs, with no model chip or slash menu"
   expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
   const running = { ...baseThread(), phase: "running" as const, activeMember: "chief" };
   rerender(
-    <BotThreadWorkspace
-      {...props}
-      snapshot={{ ...props.snapshot, threads: [running], busy: true }}
-    />,
+    <BotThreadPane {...props} snapshot={{ ...props.snapshot, threads: [running], busy: true }} />,
   );
   expect(screen.getByRole("button", { name: "Steer" })).not.toBeNull();
   expect(container.querySelector(".model-chip")).toBeNull();
@@ -854,7 +289,7 @@ test("the steer-waiting caption shows while unread and clears once read", async 
   const read: Readonly<Record<string, SessionView>> = {
     "sess-1": { ...(waiting["sess-1"] as SessionView), steers: [] },
   };
-  rerender(<BotThreadWorkspace {...props} sessions={read} />);
+  rerender(<BotThreadPane {...props} sessions={read} />);
   expect(screen.queryByText(tf("bots.thread.steerWaiting", { name: "Chief" }))).toBeNull();
 });
 
@@ -958,7 +393,7 @@ test("each thread keeps its own draft across a switch", async () => {
   expect(
     screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message the thread" }).value,
   ).toBe("draft A");
-  rerender(<BotThreadWorkspace {...props} snapshot={{ ...props.snapshot, selectedId: "b" }} />);
+  rerender(<BotThreadPane {...props} threadId="b" />);
   expect(
     screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message the thread" }).value,
   ).toBe("draft B");
@@ -971,7 +406,7 @@ test("a thread switch mounts a fresh message box, so nothing in flight carries o
   const threadB = baseThread({ id: "b", draft: "draft B" });
   const { rerender, props } = await renderThread(threadA, { threads: [threadA, threadB] });
   const before = screen.getByRole("textbox", { name: "Message the thread" });
-  rerender(<BotThreadWorkspace {...props} snapshot={{ ...props.snapshot, selectedId: "b" }} />);
+  rerender(<BotThreadPane {...props} threadId="b" />);
   expect(screen.getByRole("textbox", { name: "Message the thread" })).not.toBe(before);
 });
 
@@ -1049,7 +484,7 @@ test("a running Bot message shows Working instead of the tool label, with its la
   expect(props.renderTurn).not.toHaveBeenCalled();
 
   rerender(
-    <BotThreadWorkspace
+    <BotThreadPane
       {...props}
       activityOf={vi.fn().mockReturnValue({ state: "waiting", label: "Waiting for your answer" })}
     />,
@@ -1191,4 +626,557 @@ test("a failed Bot turn with an error notice still renders through renderTurn", 
   expect(props.renderTurn).toHaveBeenCalled();
   const lastCall = props.renderTurn.mock.calls.at(-1);
   expect(lastCall?.[0].blocks).toEqual([noticeBlock]);
+});
+
+// ---- the thread as a pane body (BotThreadPane) ---------------------------------------------
+
+function userMessage(id: string, text: string): ThreadMessage {
+  return {
+    id,
+    at: "2026-01-01T00:00:00.000Z",
+    memberKey: null,
+    text,
+    sessionId: null,
+    prompt: null,
+  };
+}
+
+/** One thread pane. The store holds `threads`; `selectedId` is deliberately another thread so a
+ * pane that read the store's selection instead of its own `threadId` would draw the wrong one. */
+async function renderPane(
+  opts: {
+    threadId?: string;
+    front?: boolean;
+    threads?: readonly TeamThread[];
+    loadedFor?: string | null;
+    selectedId?: string | null;
+    workspaceId?: string | null;
+    error?: Key | null;
+    busy?: boolean;
+    sessions?: Readonly<Record<string, SessionView>>;
+  } = {},
+) {
+  const mine = baseThread({
+    id: "mine",
+    title: "Mine",
+    messages: [userMessage("m1", "text in my log")],
+  });
+  const other = baseThread({
+    id: "other",
+    title: "Other",
+    messages: [userMessage("m2", "text in the other log")],
+  });
+  const store = buildStore({
+    show: vi.fn(),
+    rename: vi.fn(),
+  } as unknown as Partial<BotThreadStore>);
+  const onCloseTab = vi.fn();
+  const props = {
+    threadId: opts.threadId ?? "mine",
+    front: opts.front ?? true,
+    onCloseTab,
+    store,
+    snapshot: {
+      threads: opts.threads ?? [mine, other],
+      selectedId: opts.selectedId === undefined ? "other" : opts.selectedId,
+      busy: opts.busy ?? false,
+      loading: false,
+      error: opts.error ?? null,
+      loadedFor: opts.loadedFor === undefined ? "vault" : opts.loadedFor,
+    },
+    workspaceId: opts.workspaceId === undefined ? "vault" : opts.workspaceId,
+    canStart: true,
+    canSend: true,
+    sendBlockedReason: "blocked",
+    sessions: opts.sessions ?? {},
+    onOpenSession: vi.fn(),
+    renderTurn: vi.fn(),
+    renderCards: vi.fn(() => null),
+    activityOf: vi.fn().mockReturnValue({ state: "idle", label: "" }),
+  };
+  const view = render(<BotThreadPane {...props} />);
+  await act(async () => {});
+  return { store, props, onCloseTab, ...view };
+}
+
+test("the pane draws the log of its own thread, not the store's selected one, without a page heading", async () => {
+  const { container } = await renderPane();
+  const log = screen.getByRole("list", { name: t("bots.thread.log") });
+  expect(log.textContent).toContain("text in my log");
+  expect(log.textContent).not.toContain("text in the other log");
+  expect(container.querySelector("h1, h2, .page-head")).toBeNull();
+  expect(screen.queryByRole("navigation", { name: t("bots.thread.list") })).toBeNull();
+  expect(screen.queryByRole("complementary")).toBeNull();
+});
+
+test("the pane has no message box unless it is the front thread, but still draws the cached log", async () => {
+  const { rerender, props } = await renderPane({ front: false });
+  expect(screen.getByRole("list", { name: t("bots.thread.log") }).textContent).toContain(
+    "text in my log",
+  );
+  expect(screen.queryByRole("textbox", { name: t("bots.thread.prompt") })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: t("bots.thread.to") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("bots.thread.send") })).toBeNull();
+  rerender(<BotThreadPane {...props} front />);
+  expect(screen.getByRole("textbox", { name: t("bots.thread.prompt") })).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: t("bots.thread.to") })).toBeTruthy();
+  expect(screen.getByRole("button", { name: t("bots.thread.send") })).toBeTruthy();
+});
+
+test("the pane says Loading thread until the store has loaded this vault's threads", async () => {
+  await renderPane({ loadedFor: null });
+  expect(screen.getByText(t("bots.thread.paneLoading"))).toBeTruthy();
+  expect(screen.queryByRole("list", { name: t("bots.thread.log") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("bots.thread.closeTab") })).toBeNull();
+  cleanup();
+  // A load that finished for another vault is not this vault's load.
+  await renderPane({ loadedFor: "elsewhere" });
+  expect(screen.getByText(t("bots.thread.paneLoading"))).toBeTruthy();
+});
+
+test("a pane with no vault says the thread is not in this vault, with Close tab, not Loading", async () => {
+  const { onCloseTab } = await renderPane({ workspaceId: null, loadedFor: null });
+  expect(screen.getByText(t("bots.thread.paneMissing"))).toBeTruthy();
+  expect(screen.queryByText(t("bots.thread.paneLoading"))).toBeNull();
+  expect(screen.queryByRole("list", { name: t("bots.thread.log") })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t("bots.thread.closeTab") }));
+  expect(onCloseTab).toHaveBeenCalledTimes(1);
+});
+
+/** A thread restored from disk with a reply row whose session this window never read. */
+function restoredThread(
+  sourceStatus: NonNullable<TeamThread["sourceStatus"]>,
+  note: TeamThread["note"] = null,
+) {
+  const message: ThreadMessage = {
+    id: "m1",
+    at: "2026-01-01T00:00:00.000Z",
+    memberKey: "chief",
+    text: "",
+    sessionId: "s1",
+    prompt: null,
+  };
+  return baseThread({
+    id: "mine",
+    title: "Mine",
+    messages: [message],
+    sourceStatus,
+    note,
+  });
+}
+
+test("a pane that is not front and whose history is not loaded says one line, not an unloaded log", async () => {
+  const { container } = await renderPane({
+    front: false,
+    threads: [restoredThread("loading")],
+  });
+  const lines = screen.getAllByRole("status");
+  expect(lines.map((line) => line.textContent)).toEqual([t("bots.thread.paneUnloaded")]);
+  expect(screen.queryByRole("list", { name: t("bots.thread.log") })).toBeNull();
+  expect(container.textContent).not.toContain(t("bots.thread.noReply"));
+  expect(container.textContent).not.toContain(t("bots.thread.loadingSources"));
+});
+
+test("a pane that is not front but whose history is loaded draws its log", async () => {
+  await renderPane({ front: false, threads: [restoredThread("ready")] });
+  expect(screen.getByRole("list", { name: t("bots.thread.log") })).toBeTruthy();
+  expect(screen.queryByText(t("bots.thread.paneUnloaded"))).toBeNull();
+});
+
+test("a front pane whose history is loading still draws its log and the loading line", async () => {
+  await renderPane({ front: true, threads: [restoredThread("loading")] });
+  expect(screen.getByRole("list", { name: t("bots.thread.log") })).toBeTruthy();
+  expect(screen.getByText(t("bots.thread.loadingSources"))).toBeTruthy();
+  expect(screen.queryByText(t("bots.thread.paneUnloaded"))).toBeNull();
+});
+
+test("the vault value tells unknown, absent and present apart", async () => {
+  const unknown = await renderPane({ workspaceId: null });
+  unknown.rerender(<BotThreadPane {...unknown.props} workspaceId={undefined} />);
+  expect(screen.getByText(t("bots.thread.paneLoading"))).toBeTruthy();
+  expect(screen.queryByText(t("bots.thread.paneMissing"))).toBeNull();
+  expect(screen.queryByRole("button", { name: t("bots.thread.closeTab") })).toBeNull();
+  unknown.rerender(<BotThreadPane {...unknown.props} workspaceId={null} />);
+  expect(screen.getByText(t("bots.thread.paneMissing"))).toBeTruthy();
+  expect(screen.getByRole("button", { name: t("bots.thread.closeTab") })).toBeTruthy();
+  unknown.rerender(<BotThreadPane {...unknown.props} workspaceId="vault" />);
+  expect(screen.getByRole("list", { name: t("bots.thread.log") })).toBeTruthy();
+});
+
+test.each([
+  ["a failed save", "bots.thread.saveError", "ready"],
+  ["a failed source read", "bots.thread.sourceError", "unavailable"],
+] as const)(
+  "%s draws one Reload saved threads button beside its note, front or not",
+  async (_name, note, sourceStatus) => {
+    for (const front of [true, false]) {
+      cleanup();
+      const { store } = await renderPane({ front, threads: [restoredThread(sourceStatus, note)] });
+      expect(screen.getByText(t(note))).toBeTruthy();
+      const buttons = screen.getAllByRole("button", { name: t("bots.thread.reload") });
+      expect(buttons).toHaveLength(1);
+      fireEvent.click(buttons[0] as HTMLElement);
+      expect(store.reload).toHaveBeenCalledTimes(1);
+    }
+  },
+);
+
+test("a pane with no failure note draws no reload button", async () => {
+  await renderPane({ threads: [restoredThread("ready", "bots.thread.restored")] });
+  expect(screen.queryByRole("button", { name: t("bots.thread.reload") })).toBeNull();
+});
+
+test("a thread without a title is labelled with the catalog's word for it", async () => {
+  const untitled = baseThread({ id: "mine", title: "" });
+  await renderPane({ threads: [untitled] });
+  expect(screen.getByRole("region", { name: t("bots.thread.untitled") })).toBeTruthy();
+});
+
+test.each(["loading", "unavailable"] as const)(
+  "%s saved source disables send",
+  async (sourceStatus) => {
+    const thread = baseThread({ sourceStatus });
+    const { store, rerender, props } = await renderThread(thread);
+    expect(
+      screen.getByText(
+        t(sourceStatus === "loading" ? "bots.thread.loadingSources" : "bots.thread.sourceError"),
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send to team" }).disabled).toBe(
+      true,
+    );
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message the thread" }), {
+      key: "Enter",
+    });
+    expect(store.send).not.toHaveBeenCalled();
+    rerender(
+      <BotThreadPane
+        {...props}
+        snapshot={{ ...props.snapshot, threads: [{ ...thread, sourceStatus: "ready" }] }}
+      />,
+    );
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send to team" }).disabled).toBe(
+      false,
+    );
+  },
+);
+
+test("a failed load shows its error instead of Loading thread forever", async () => {
+  await renderPane({ loadedFor: null, error: "bots.thread.loadError" });
+  expect(screen.getByRole("alert").textContent).toBe(t("bots.thread.loadError"));
+  expect(screen.queryByText(t("bots.thread.paneLoading"))).toBeNull();
+});
+
+test("a missing thread says it is not in this vault, and Close tab closes the tab", async () => {
+  const { onCloseTab } = await renderPane({ threadId: "gone" });
+  expect(screen.getByText(t("bots.thread.paneMissing"))).toBeTruthy();
+  expect(screen.queryByRole("list", { name: t("bots.thread.log") })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t("bots.thread.closeTab") }));
+  expect(onCloseTab).toHaveBeenCalledTimes(1);
+});
+
+test("a thread of another vault is not drawn", async () => {
+  const foreign = baseThread({
+    id: "mine",
+    workspaceId: "elsewhere",
+    messages: [userMessage("m1", "foreign text")],
+  });
+  const { onCloseTab, container } = await renderPane({ threads: [foreign] });
+  expect(screen.getByText(t("bots.thread.paneMissing"))).toBeTruthy();
+  expect(container.textContent).not.toContain("foreign text");
+  fireEvent.click(screen.getByRole("button", { name: t("bots.thread.closeTab") }));
+  expect(onCloseTab).toHaveBeenCalledTimes(1);
+});
+
+test("the pane never calls show or select: the app decides which thread is shown", async () => {
+  const { store, rerender, props } = await renderPane({ front: false });
+  rerender(<BotThreadPane {...props} front />);
+  rerender(<BotThreadPane {...props} front={false} />);
+  rerender(<BotThreadPane {...props} threadId="gone" />);
+  fireEvent.click(screen.getByRole("button", { name: t("bots.thread.closeTab") }));
+  for (const name of ["show", "select"] as const)
+    expect(store[name as "select"]).not.toHaveBeenCalled();
+});
+
+test("sending from the pane sends for its own thread even when the store selects another", async () => {
+  const files = [attachment()];
+  const mine = baseThread({
+    id: "mine",
+    draft: "hello mine",
+    attachments: files,
+    members: [member("chief", "Chief"), member("checker", "Checker")],
+  });
+  const other = baseThread({ id: "other", draft: "hello other" });
+  const { store } = await renderPane({ threads: [mine, other], selectedId: "other" });
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: t("bots.thread.prompt") });
+  expect(box.value).toBe("hello mine");
+  fireEvent.change(box, { target: { value: "edited" } });
+  expect(store.edit).toHaveBeenCalledWith("mine", "edited");
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(store.send).toHaveBeenCalledWith("mine", "hello mine", "chief", files);
+  for (const mock of [store.send, store.edit]) {
+    for (const call of (mock as ReturnType<typeof vi.fn>).mock.calls)
+      expect(call[0]).not.toBe("other");
+  }
+});
+
+test("the pane steers and stops its own thread while it runs", async () => {
+  const running = baseThread({
+    id: "mine",
+    phase: "running",
+    activeMember: "chief",
+    draft: "course change",
+  });
+  const { store } = await renderPane({
+    threads: [running, baseThread({ id: "other" })],
+    busy: true,
+  });
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: t("bots.thread.prompt") });
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(store.steer).toHaveBeenCalledWith("mine", "course change");
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(store.stop).toHaveBeenCalledTimes(1);
+});
+
+// ---- the log follows the newest message (R1) -----------------------------------------------
+
+/** jsdom lays nothing out, so the log's box is a plain object a test changes by hand; `scrollTop`
+ * is a real writable value, as in a browser. */
+function stubBox(list: HTMLElement, box: { scrollHeight: number; clientHeight: number }): void {
+  Object.defineProperty(list, "scrollHeight", { configurable: true, get: () => box.scrollHeight });
+  Object.defineProperty(list, "clientHeight", { configurable: true, get: () => box.clientHeight });
+  Object.defineProperty(list, "scrollTop", { configurable: true, writable: true, value: 0 });
+}
+
+/** A pane over one message, its log stubbed to 1000 px of content in a 400 px box and pinned once
+ * by a re-render, so the log sits at its bottom (600). */
+async function pinnedLog(box = { scrollHeight: 1000, clientHeight: 400 }) {
+  const mine = baseThread({
+    id: "mine",
+    title: "Mine",
+    messages: [userMessage("m1", "first")],
+  });
+  const view = await renderPane({ threads: [mine] });
+  const list = screen.getByRole("list", { name: t("bots.thread.log") });
+  stubBox(list, box);
+  view.rerender(<BotThreadPane {...view.props} sessions={{}} />);
+  return { ...view, list, box, mine };
+}
+
+class StubResizeObserver {
+  static callbacks: ResizeObserverCallback[] = [];
+  constructor(callback: ResizeObserverCallback) {
+    StubResizeObserver.callbacks.push(callback);
+  }
+  observe(): void {}
+  disconnect(): void {}
+}
+
+function fireResize(): void {
+  for (const callback of StubResizeObserver.callbacks) {
+    callback([], StubResizeObserver as unknown as ResizeObserver);
+  }
+}
+
+test("a log that shrinks under a reader at the bottom stays following, with no Jump to latest", async () => {
+  const { list, box } = await pinnedLog();
+  expect(list.scrollTop).toBe(600);
+  // A notice appears below the log: the flex box loses 60 px and the browser queues a scroll
+  // event that reports the position the last pin wrote.
+  box.clientHeight = 340;
+  fireEvent.scroll(list);
+  expect(screen.queryByRole("button", { name: t("bots.thread.latest") })).toBeNull();
+  expect(list.scrollTop).toBe(660);
+});
+
+test("a reader who scrolls up gets Jump to latest, and a new message leaves the log where it is", async () => {
+  const { list, rerender, props, mine } = await pinnedLog();
+  list.scrollTop = 400;
+  fireEvent.scroll(list);
+  expect(screen.getByRole("button", { name: t("bots.thread.latest") })).toBeTruthy();
+  const more = {
+    ...mine,
+    messages: [...mine.messages, userMessage("m2", "second")],
+  };
+  rerender(<BotThreadPane {...props} snapshot={{ ...props.snapshot, threads: [more] }} />);
+  expect(list.scrollTop).toBe(400);
+});
+
+test("a scroll up that has not reached the scroll event yet stops the next render from pinning", async () => {
+  const { list, rerender, props } = await pinnedLog();
+  // The input moved scrollTop, but the scroll event is still queued: a render in between must
+  // not yank the log back.
+  list.scrollTop = 400;
+  rerender(<BotThreadPane {...props} sessions={{}} />);
+  expect(list.scrollTop).toBe(400);
+  expect(screen.getByRole("button", { name: t("bots.thread.latest") })).toBeTruthy();
+});
+
+test("Jump to latest pins the log to its bottom and hides itself", async () => {
+  const { list } = await pinnedLog();
+  list.scrollTop = 400;
+  fireEvent.scroll(list);
+  fireEvent.click(screen.getByRole("button", { name: t("bots.thread.latest") }));
+  expect(list.scrollTop).toBe(600);
+  expect(screen.queryByRole("button", { name: t("bots.thread.latest") })).toBeNull();
+});
+
+test("a render that grows the content while following pins again, with no new message", async () => {
+  const { list, box, rerender, props, mine } = await pinnedLog();
+  box.scrollHeight = 1300;
+  const noted = { ...mine, note: "bots.thread.stopped" as const };
+  rerender(<BotThreadPane {...props} snapshot={{ ...props.snapshot, threads: [noted] }} />);
+  expect(list.scrollTop).toBe(900);
+});
+
+test("a size change with no render is followed through a ResizeObserver, unless the reader left", async () => {
+  vi.stubGlobal("ResizeObserver", StubResizeObserver);
+  StubResizeObserver.callbacks = [];
+  const { list, box } = await pinnedLog();
+  box.clientHeight = 340;
+  fireResize();
+  expect(list.scrollTop).toBe(660);
+  list.scrollTop = 400;
+  fireEvent.scroll(list);
+  box.clientHeight = 300;
+  fireResize();
+  expect(list.scrollTop).toBe(400);
+});
+
+test("another thread in the same pane starts at its latest message", async () => {
+  const { list, rerender, props, mine } = await pinnedLog();
+  list.scrollTop = 400;
+  fireEvent.scroll(list);
+  expect(screen.getByRole("button", { name: t("bots.thread.latest") })).toBeTruthy();
+  const next = baseThread({ id: "next", title: "Next", messages: [userMessage("n1", "x")] });
+  rerender(
+    <BotThreadPane
+      {...props}
+      threadId="next"
+      snapshot={{ ...props.snapshot, threads: [mine, next] }}
+    />,
+  );
+  expect(list.scrollTop).toBe(600);
+  expect(screen.queryByRole("button", { name: t("bots.thread.latest") })).toBeNull();
+});
+
+/** A late Markdown format: the block re-lays out taller and says so with a bubbling event, from
+ * inside the list (Markdown.tsx dispatches it from the block's own root). */
+function fireMarkdownFormat(list: HTMLElement): void {
+  const entry = list.firstElementChild;
+  if (!entry) throw new Error("the log has no entry");
+  fireEvent(entry, new Event("markdownformat", { bubbles: true }));
+}
+
+test("a late Markdown format under a followed log pins it again, with no Jump to latest", async () => {
+  const { list, box } = await pinnedLog();
+  box.scrollHeight = 1300;
+  fireMarkdownFormat(list);
+  expect(list.scrollTop).toBe(900);
+  expect(screen.queryByRole("button", { name: t("bots.thread.latest") })).toBeNull();
+});
+
+test("a late Markdown format leaves a reader who scrolled up where they are", async () => {
+  const { list, box } = await pinnedLog();
+  list.scrollTop = 400;
+  fireEvent.scroll(list);
+  expect(screen.getByRole("button", { name: t("bots.thread.latest") })).toBeTruthy();
+  box.scrollHeight = 1300;
+  fireMarkdownFormat(list);
+  expect(list.scrollTop).toBe(400);
+});
+
+test("a slow drag out of the bottom edge is not pulled back, and the way back down still follows", async () => {
+  const { list, rerender, props } = await pinnedLog();
+  // Each event moves the log by 1 px or less near the edge: the last one is 48.2 px from the
+  // bottom (600), just outside it.
+  for (const top of [570, 552.5, 551.8]) {
+    list.scrollTop = top;
+    fireEvent.scroll(list);
+  }
+  expect(screen.getByRole("button", { name: t("bots.thread.latest") })).toBeTruthy();
+  expect(list.scrollTop).toBe(551.8);
+  list.scrollTop = 590;
+  fireEvent.scroll(list);
+  expect(screen.queryByRole("button", { name: t("bots.thread.latest") })).toBeNull();
+  rerender(<BotThreadPane {...props} sessions={{}} />);
+  expect(list.scrollTop).toBe(600);
+});
+
+test("a list drawn anew starts at its latest message, not at the top with Jump to latest", async () => {
+  const { rerender, props, mine } = await pinnedLog();
+  // The new list must be laid out at its first commit, so the box is stubbed on the element
+  // prototype (and `scrollTop` kept per element) until the end of the test.
+  const box = { scrollHeight: 1000, clientHeight: 400 };
+  const tops = new WeakMap<object, number>();
+  const proto = HTMLOListElement.prototype;
+  Object.defineProperty(proto, "scrollHeight", { configurable: true, get: () => box.scrollHeight });
+  Object.defineProperty(proto, "clientHeight", { configurable: true, get: () => box.clientHeight });
+  Object.defineProperty(proto, "scrollTop", {
+    configurable: true,
+    get(this: object) {
+      return tops.get(this) ?? 0;
+    },
+    set(this: object, value: number) {
+      tops.set(this, value);
+    },
+  });
+  try {
+    const loading = { ...mine, sourceStatus: "loading" as const };
+    rerender(
+      <BotThreadPane
+        {...props}
+        front={false}
+        snapshot={{ ...props.snapshot, threads: [loading] }}
+      />,
+    );
+    expect(screen.getByText(t("bots.thread.paneUnloaded"))).toBeTruthy();
+    expect(screen.queryByRole("list", { name: t("bots.thread.log") })).toBeNull();
+    const ready = { ...mine, sourceStatus: "ready" as const };
+    const back = { ...props, snapshot: { ...props.snapshot, threads: [ready] } };
+    rerender(<BotThreadPane {...back} front />);
+    rerender(<BotThreadPane {...back} front sessions={{}} />);
+    const list = screen.getByRole("list", { name: t("bots.thread.log") });
+    expect(list.scrollTop).toBe(600);
+    expect(screen.queryByRole("button", { name: t("bots.thread.latest") })).toBeNull();
+  } finally {
+    Reflect.deleteProperty(proto, "scrollHeight");
+    Reflect.deleteProperty(proto, "clientHeight");
+    Reflect.deleteProperty(proto, "scrollTop");
+  }
+});
+
+// ---- a thread with no message (R7)----------------------------------------------------------
+
+test("a front thread with no message says how to start, as plain text and not as a status", async () => {
+  await renderPane({ threads: [baseThread({ id: "mine", title: "Mine" })] });
+  const line = screen.getByText(t("bots.thread.empty"));
+  expect(line.getAttribute("role")).toBeNull();
+  expect(line.className).toContain("bot-thread-empty");
+  expect(screen.queryByRole("list", { name: t("bots.thread.log") })).toBeNull();
+  expect(screen.queryByText(t("bots.thread.paneUnloaded"))).toBeNull();
+});
+
+test("a thread with a message draws no empty line", async () => {
+  await renderPane();
+  expect(screen.queryByText(t("bots.thread.empty"))).toBeNull();
+});
+
+test("an unloaded pane keeps its own line and never the empty one", async () => {
+  await renderPane({
+    front: false,
+    threads: [baseThread({ id: "mine", title: "Mine", sourceStatus: "loading" })],
+  });
+  expect(screen.getByText(t("bots.thread.paneUnloaded"))).toBeTruthy();
+  expect(screen.queryByText(t("bots.thread.empty"))).toBeNull();
+});
+
+test("a pane behind the front one with no message does not invite a message it has no box for", async () => {
+  await renderPane({ front: false, threads: [baseThread({ id: "mine", title: "Mine" })] });
+  expect(screen.queryByText(t("bots.thread.empty"))).toBeNull();
+  // It is not blank either: it has no box to point at, so its line names the tab instead.
+  const line = screen.getByText(t("bots.thread.emptyBack"));
+  expect(line.className).toContain("bot-thread-empty");
+  expect(line.getAttribute("role")).toBeNull();
+  expect(screen.queryByRole("list", { name: t("bots.thread.log") })).toBeNull();
 });

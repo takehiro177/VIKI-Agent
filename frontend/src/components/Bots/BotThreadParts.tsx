@@ -32,33 +32,6 @@ export function BotTag({ bot }: { bot: ThreadBot }) {
   );
 }
 
-/** A compact participant row for thread buttons: three decorative faces, overflow count, and
- * screen-reader text naming every participant. */
-export function BotThreadListFaces({ bots }: { bots: readonly ThreadBot[] }) {
-  const { hues } = useContext(BotHuesContext);
-  return (
-    <span className="bot-thread-list-faces">
-      {bots.slice(0, 3).map((bot) => (
-        <span key={bot.key} className="bot-thread-list-face" data-bot-hue={hueOf(bot, hues)}>
-          <BotFace
-            profileId={bot.profileId}
-            identity={bot.identity}
-            name={bot.name}
-            size={18}
-            decorative
-          />
-        </span>
-      ))}
-      {bots.length > 3 && (
-        <span className="bot-thread-list-more" aria-hidden="true">
-          +{bots.length - 3}
-        </span>
-      )}
-      <span className="sr-only">{bots.map((bot) => bot.name).join(", ")}</span>
-    </span>
-  );
-}
-
 /** A thread's Bots at a glance: one 28px decorative face per Bot, the working one (`lit`, its
  * key; null while no Bot works) lit and the rest dimmed, with a needs-you dot for any Bot whose
  * key is in `needsYou`. The strip is purely decorative — the thread's own text already carries

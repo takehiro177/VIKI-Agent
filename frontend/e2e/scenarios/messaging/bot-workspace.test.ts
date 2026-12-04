@@ -2,7 +2,7 @@ import type { Browser } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge } from "../../harness";
 import { type Server, startServer } from "../../server";
-import { navigateSidebar } from "../../sidebar-navigation";
+import { navigateSidebar, newSharedThread, threadTab } from "../../sidebar-navigation";
 
 /** A Bot-thread message row as a thread save sends it. */
 type SavedRow = { member_key: string | null; session_id: string };
@@ -89,13 +89,26 @@ test("a standalone thread starts a core Bot without settings and shows the real 
   try {
     await page.goto(appUrl());
     const rail = page.getByRole("navigation", { name: "Navigation and sessions" });
-    await rail.getByRole("button", { name: "Bot threads", exact: true }).click();
-    await page.getByRole("checkbox", { name: "Chief", exact: true }).waitFor();
-    await page.getByRole("checkbox", { name: "Research", exact: true }).check();
-    await page.getByRole("button", { name: "Create thread", exact: true }).click();
-    await page
-      .getByRole("textbox", { name: "Message the thread", exact: true })
-      .fill("Review this example.");
+    // The thread is made from the Bots section's + menu with the default members, Chief and
+    // Checker, and opens as a tab; Research joins from the Participants block of the right sidebar.
+    await newSharedThread(page);
+    const tab = threadTab(page);
+    await tab.waitFor();
+    const participants = page.locator(".thread-participants");
+    const include = (name: string) =>
+      participants.getByRole("checkbox", { name: `Include ${name}`, exact: true });
+    // The Bots section's row for the thread: its accessible name is its content (state word,
+    // title, "· thread", age), so it is found by class and by the title the first message gave it.
+    const threadRow = rail
+      .locator(".rail-thread-open")
+      .filter({ has: page.locator(".rail-thread-title", { hasText: "Review this example." }) });
+    const messageBox = page
+      .locator(".bot-thread-pane")
+      .getByRole("textbox", { name: "Message the thread", exact: true });
+    const log = page.locator(".bot-thread-pane .bot-thread-log");
+    await include("Chief").waitFor();
+    await include("Research").check();
+    await messageBox.fill("Review this example.");
     await page.getByRole("button", { name: "Send to team", exact: true }).click();
     // Neither of the fixture's two turns ends with a VIKI_RESULT line: Chief's first reply gets
     // the relay's one repair in the same chat, and its second reply pauses the thread.
@@ -105,29 +118,22 @@ test("a standalone thread starts a core Bot without settings and shows the real 
         { exact: true },
       )
       .waitFor();
-    await expect
-      .poll(() => page.locator(".bot-thread-log .reply-name").first().textContent())
-      .toBe("Chief");
-    expect(await page.locator(".bot-thread-log .reply").count()).toBe(2);
+    await expect.poll(() => log.locator(".reply-name").first().textContent()).toBe("Chief");
+    expect(await log.locator(".reply").count()).toBe(2);
     expect(submittedSessions).toHaveLength(2);
     expect(new Set(submittedSessions).size).toBe(1);
-    expect(await page.locator('[data-region="right-rail"]').count()).toBe(0);
-    await page.getByRole("button", { name: "Hide participants", exact: true }).click();
-    expect(await page.getByRole("complementary", { name: "Participants" }).count()).toBe(0);
-    await page.getByRole("button", { name: "Show participants", exact: true }).click();
-    await page.getByRole("checkbox", { name: "Research", exact: true }).uncheck();
-    expect(await page.getByRole("checkbox", { name: "Research", exact: true }).isChecked()).toBe(
-      false,
-    );
-    await page
-      .getByRole("textbox", { name: "Message the thread", exact: true })
-      .fill("Keep this unsent message.");
+    expect(await include("Chief").isChecked()).toBe(true);
+    expect(await include("Research").isChecked()).toBe(true);
+    await include("Research").uncheck();
+    expect(await include("Research").isChecked()).toBe(false);
+    await messageBox.fill("Keep this unsent message.");
+    // Leave the chat for the Bots page, then come back through the thread's row in the Bots
+    // section: the tab, its draft and its log are still there.
     await navigateSidebar(page, "Bots");
-    await rail.getByRole("button", { name: "Bot threads", exact: true }).click();
-    expect(
-      await page.getByRole("textbox", { name: "Message the thread", exact: true }).inputValue(),
-    ).toBe("Keep this unsent message.");
-    expect(await page.locator(".bot-thread-log .reply").count()).toBe(2);
+    await threadRow.click();
+    await messageBox.waitFor();
+    expect(await messageBox.inputValue()).toBe("Keep this unsent message.");
+    expect(await log.locator(".reply").count()).toBe(2);
     // The thread's last save holds one more row than the log shows: the repair, as Chief's
     // continuation in the same chat. (Read from the request: after a reload, Playwright found no
     // body for the thread list's GET response.)
@@ -138,6 +144,10 @@ test("a standalone thread starts a core Bot without settings and shows the real 
       new Set(submittedSessions),
     );
     await page.reload();
+    // The tab comes back from the saved layout; clicking it puts it in front whichever way the
+    // restore left the focus.
+    await tab.waitFor();
+    await tab.click();
     await page
       .getByText(
         "Some source messages are unavailable. Reload saved threads to try again, or open the individual Bot chat to review its history.",
@@ -146,22 +156,26 @@ test("a standalone thread starts a core Bot without settings and shows the real 
       .waitFor();
     // The fake CLI keeps no transcript, so the restored continuation has no turn to show and
     // renders nothing: the log still holds the request and Chief's row.
-    expect(await page.locator(".bot-thread-log > li").count()).toBe(2);
+    expect(await log.locator(":scope > li").count()).toBe(2);
     expect(await page.locator(".bot-thread-user-text").textContent()).toBe("Review this example.");
     expect(await page.getByRole("button", { name: "Send to team", exact: true }).isDisabled()).toBe(
       true,
     );
-    expect(await page.getByRole("checkbox", { name: "Research", exact: true }).isChecked()).toBe(
-      false,
-    );
-    expect(
-      await page.getByRole("textbox", { name: "Message the thread", exact: true }).inputValue(),
-    ).toBe("");
+    await include("Research").waitFor();
+    expect(await include("Research").isChecked()).toBe(false);
+    expect(await messageBox.inputValue()).toBe("");
     expect(await page.getByRole("button", { name: "Stop thread", exact: true }).count()).toBe(0);
-    await page.getByRole("button", { name: "Delete thread group…", exact: true }).click();
-    const dialog = page.getByRole("alertdialog", { name: "Delete “Review this example.”?" });
-    await dialog.getByRole("button", { name: "Delete thread group", exact: true }).click();
-    await page.getByText("Deleted “Review this example.”.", { exact: true }).waitFor();
+    // Remove thread… is in the tab's own menu. The tab and the Bots section's row go with it.
+    await page
+      .locator(".session-tab")
+      .filter({ has: tab })
+      .getByRole("button", { name: /^Tab actions: / })
+      .click();
+    await page.getByRole("menuitem", { name: "Remove thread…", exact: true }).click();
+    const dialog = page.getByRole("alertdialog", { name: "Remove “Review this example.”?" });
+    await dialog.getByRole("button", { name: "Remove thread", exact: true }).click();
+    await tab.waitFor({ state: "detached" });
+    await threadRow.waitFor({ state: "detached" });
   } finally {
     await page.close();
   }

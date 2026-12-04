@@ -1,13 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ProfileIdentityV1 } from "../../clients/profiles/profileApi";
-import {
-  BotRecipient,
-  BotTag,
-  BotThreadListFaces,
-  BotThreadStrip,
-  type ThreadBot,
-} from "./BotThreadParts";
+import { BotRecipient, BotTag, BotThreadStrip, type ThreadBot } from "./BotThreadParts";
 import { BotHuesContext } from "./botHues";
 
 afterEach(cleanup);
@@ -61,46 +55,6 @@ it("dims every strip face while no Bot works", () => {
   );
   const faces = [...container.querySelectorAll(".bot-thread-strip-face")];
   expect(faces.map((face) => face.getAttribute("data-lit"))).toEqual(["false", "false"]);
-});
-
-it("renders no compact faces for an empty participant list", () => {
-  const { container } = render(<BotThreadListFaces bots={[]} />);
-  expect(container.querySelectorAll(".bot-thread-list-face")).toHaveLength(0);
-  expect(container.querySelector(".bot-thread-list-more")).toBeNull();
-});
-
-it("renders three compact decorative faces and accessible names", () => {
-  const bots = [bot("a", "Alpha"), bot("b", "Beta"), bot("c", "Gamma")];
-  const { container } = render(<BotThreadListFaces bots={bots} />);
-  const faces = [...container.querySelectorAll(".bot-thread-list-face")];
-  expect(faces).toHaveLength(3);
-  expect(faces.map((face) => (face.querySelector(".bot-face") as HTMLElement).style.width)).toEqual(
-    ["18px", "18px", "18px"],
-  );
-  expect(
-    faces.every((face) => face.querySelector(".bot-face")?.getAttribute("aria-hidden") === "true"),
-  ).toBe(true);
-  expect(container.querySelector(".sr-only")?.textContent).toBe("Alpha, Beta, Gamma");
-  expect(container.querySelector(".bot-thread-list-more")).toBeNull();
-});
-
-it("shows the exact overflow count and names every participant", () => {
-  const bots = [
-    bot("a", "Alpha"),
-    bot("b", "Beta"),
-    bot("c", "Gamma"),
-    bot("d", "Delta"),
-    bot("e", "Epsilon"),
-  ];
-  const { container } = render(<BotThreadListFaces bots={bots} />);
-  expect(container.querySelectorAll(".bot-thread-list-face")).toHaveLength(3);
-  expect(container.querySelector(".bot-thread-list-more")?.textContent).toBe("+2");
-  expect(container.querySelector(".bot-thread-list-more")?.getAttribute("aria-hidden")).toBe(
-    "true",
-  );
-  expect(container.querySelector(".sr-only")?.textContent).toBe(
-    "Alpha, Beta, Gamma, Delta, Epsilon",
-  );
 });
 
 it("renders nothing for no Bots", () => {

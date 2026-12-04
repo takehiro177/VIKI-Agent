@@ -271,6 +271,7 @@ test("normalize flattens nested same-direction splits and keeps proportions", ()
     focusedChat: "g3",
     files: {},
     terminals: {},
+    threads: {},
   };
   const flat = normalize(nested);
   const root = flat.root as PaneSplit;
@@ -657,6 +658,7 @@ test("splitFile refuses a file tab whose stored file fails paneFormat's bounds",
     focusedChat: null,
     files: { f1: { workspaceId: "", ref: "a.md" } },
     terminals: {},
+    threads: {},
   };
   expect(splitFile(invalid, "f1", "right")).toBe(invalid);
 });

@@ -211,10 +211,10 @@ function setup(
     startTimeoutMs: 50,
   });
   cleanups.push(() => store.dispose());
-  store.setVisible(true);
   store.setContext(id(90), true);
   const members = threadMembers(bots, id(90)).filter((row) => row.bot);
   const threadId = store.create(members) as string;
+  store.show(threadId);
   return {
     store,
     threadId,
@@ -271,7 +271,12 @@ function savedRows(f: ReturnType<typeof setup>, count: number): SavedBotThread[]
   }));
 }
 
-function restore(f: ReturnType<typeof setup>, rows: SavedBotThread[], groups?: BotsApi["groups"]) {
+function restore(
+  f: ReturnType<typeof setup>,
+  rows: SavedBotThread[],
+  groups?: BotsApi["groups"],
+  showLast = true,
+) {
   f.api.groups = groups ?? vi.fn(async () => ({ threads: rows }));
   f.api.list = vi.fn(async () => ({
     bots: f.members.flatMap((row) => (row.bot ? [row.bot] : [])),
@@ -289,9 +294,28 @@ function restore(f: ReturnType<typeof setup>, rows: SavedBotThread[], groups?: B
     startTimeoutMs: 50,
   });
   cleanups.push(() => store.dispose());
-  store.setVisible(true);
+  // The thread a pane would have in front: the last row, which the store also auto-picks.
+  if (showLast) store.show(rows.at(-1)?.thread_id ?? null);
   store.setContext(id(90), true);
   return store;
+}
+
+/** Two saved threads, each with one message: `shown` is the thread of the original request (its
+ * source text names its id), `picked` is the one the store auto-selects (the last row). */
+async function shownAndPicked() {
+  const f = setup(() => "Review the result.");
+  await f.store.send(f.threadId, "original request");
+  const saved = savedThread(f.store.getSnapshot().threads[0] as TeamThread);
+  const shown = {
+    ...structuredClone(saved),
+    state: { ...structuredClone(saved.state), messages: saved.state.messages.slice(0, 1) },
+  };
+  const picked = {
+    ...structuredClone(shown),
+    thread_id: id(75),
+    state: { ...structuredClone(shown.state), title: "Picked" },
+  };
+  return { f, shown, picked };
 }
 
 const WAIT = { timeout: 50, interval: 1 };
@@ -459,7 +483,7 @@ describe("shared Bot threads", () => {
     const held = holdFirst(f);
     const running = f.store.send(f.threadId, "Keep working");
     await vi.waitFor(() => expect(held.t1).not.toBe(""), WAIT);
-    f.store.setVisible(false);
+    f.store.show(null);
     expect(f.interrupt).not.toHaveBeenCalled();
     expect(f.store.getSnapshot().busy).toBe(true);
     answer(f.app, held.sessionId, asks("Please inspect the result."));
@@ -846,33 +870,140 @@ describe("shared Bot threads", () => {
     );
   });
 
-  it("hydrates the chosen neighbor after removal clears", async () => {
-    const f = setup(() => "Review the result.");
-    await f.store.send(f.threadId, "original request");
-    const saved = savedThread(f.store.getSnapshot().threads[0] as TeamThread);
-    const neighbor = {
-      ...structuredClone(saved),
-      thread_id: id(75),
-      state: { ...structuredClone(saved.state), title: "Neighbor" },
-    };
-    const target = {
-      ...structuredClone(saved),
-      state: { ...structuredClone(saved.state), messages: [] },
-    };
+  it("show hydrates without the page", async () => {
+    const { f, shown } = await shownAndPicked();
     const getSubmission = vi.spyOn(f.durable, "getSubmission");
-    const store = restore(f, [neighbor, target]);
+    const store = restore(f, [shown], undefined, false);
     await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
+    expect(store.getSnapshot().loadedFor).toBe(id(90));
     expect(getSubmission).not.toHaveBeenCalled();
-    expect(await store.remove(target.thread_id)).toBe(true);
+    store.show(shown.thread_id);
     await vi.waitFor(
-      () => expect(getSubmission).toHaveBeenCalledTimes(neighbor.state.messages.length),
+      () =>
+        expect(store.getSnapshot().threads.find((row) => row.id === shown.thread_id)).toMatchObject(
+          { messages: [{ text: "original request" }], sourceStatus: "ready" },
+        ),
       WAIT,
     );
-    expect(store.getSnapshot().selectedId).toBe(neighbor.thread_id);
+    expect(getSubmission).toHaveBeenCalledTimes(1);
+  });
+
+  it("auto-pick does not hydrate", async () => {
+    const { f, shown, picked } = await shownAndPicked();
+    const getSubmission = vi.spyOn(f.durable, "getSubmission");
+    const store = restore(f, [shown, picked], undefined, false);
+    // Shown before the load ends: it hydrates once its thread arrives, the auto-pick never does.
+    store.show(shown.thread_id);
+    await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
+    expect(store.getSnapshot().selectedId).toBe(picked.thread_id);
+    await vi.waitFor(
+      () =>
+        expect(
+          store.getSnapshot().threads.find((row) => row.id === shown.thread_id)?.sourceStatus,
+        ).toBe("ready"),
+      WAIT,
+    );
+    store.select(picked.thread_id);
+    expect(getSubmission).toHaveBeenCalledTimes(1);
+    expect(
+      store.getSnapshot().threads.find((row) => row.id === picked.thread_id)?.sourceStatus,
+    ).toBe("loading");
+  });
+
+  it.each(["none", "another thread"])(
+    "show(%s) stops a hydration under way without a late write",
+    async (target) => {
+      const { f, shown, picked } = await shownAndPicked();
+      const get = f.durable.getSubmission.bind(f.durable);
+      const gate = deferred<void>();
+      const reads: Promise<unknown>[] = [];
+      const getSubmission = vi.spyOn(f.durable, "getSubmission").mockImplementation((command) => {
+        const read = gate.promise.then(() => get(command));
+        reads.push(read);
+        return read;
+      });
+      const store = restore(f, [shown, picked], undefined, false);
+      await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
+      store.show(shown.thread_id);
+      await vi.waitFor(() => expect(getSubmission).toHaveBeenCalledTimes(1), WAIT);
+      store.show(target === "none" ? null : picked.thread_id);
+      let emitted = 0;
+      const before = store.getSnapshot().threads.find((row) => row.id === shown.thread_id);
+      const unsubscribe = store.subscribe(() => {
+        emitted += 1;
+      });
+      cleanups.push(unsubscribe);
+      gate.resolve();
+      await Promise.allSettled(reads);
+      for (let tick = 0; tick < 10; tick++) await Promise.resolve();
+      const after = store.getSnapshot().threads.find((row) => row.id === shown.thread_id);
+      expect(after).toBe(before);
+      expect(after).toMatchObject({ messages: [{ text: "" }], sourceStatus: "loading" });
+      // The other thread, now shown, is the only one that may change.
+      if (target === "none") expect(emitted).toBe(0);
+    },
+  );
+
+  it("show moves back to a thread whose hydration was stopped and finishes it", async () => {
+    const { f, shown } = await shownAndPicked();
+    const get = f.durable.getSubmission.bind(f.durable);
+    const gate = deferred<void>();
+    vi.spyOn(f.durable, "getSubmission").mockImplementationOnce((command) =>
+      gate.promise.then(() => get(command)),
+    );
+    const store = restore(f, [shown], undefined, false);
+    await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
+    store.show(shown.thread_id);
+    store.show(null);
+    store.show(shown.thread_id);
+    gate.resolve();
+    await vi.waitFor(
+      () =>
+        expect(
+          store.getSnapshot().threads.find((row) => row.id === shown.thread_id)?.sourceStatus,
+        ).toBe("ready"),
+      WAIT,
+    );
+  });
+
+  it("rename persists and survives first send", async () => {
+    const f = setup();
+    const rows = saves(f);
+    expect(await f.store.rename(f.threadId, "  Ship\u0007 the \n resume fix  ")).toBe(true);
+    expect(rows.at(-1)?.state.title).toBe("Ship the resume fix");
+    expect(f.store.getSnapshot().threads[0]?.title).toBe("Ship the resume fix");
+    await f.store.send(f.threadId, "first message of the thread");
+    expect(f.store.getSnapshot().threads[0]?.title).toBe("Ship the resume fix");
+    expect(rows.at(-1)?.state.title).toBe("Ship the resume fix");
+  });
+
+  it("send still names an untitled thread from its first message", async () => {
+    const f = setup();
+    await f.store.send(f.threadId, "first message of the thread");
+    expect(f.store.getSnapshot().threads[0]?.title).toBe("first message of the thread");
+  });
+
+  it("rename keeps at most 128 characters and refuses an empty or unknown target", async () => {
+    const f = setup();
+    const rows = saves(f);
+    expect(await f.store.rename(f.threadId, "\u{1F600}".repeat(200))).toBe(true);
+    expect([...(rows.at(-1)?.state.title ?? "")]).toHaveLength(128);
+    const saved = rows.length;
+    expect(await f.store.rename(f.threadId, " \u0007 ")).toBe(false);
+    expect(await f.store.rename(id(77), "Other")).toBe(false);
+    expect(rows).toHaveLength(saved);
+  });
+
+  it("rename gives the old title back when the save fails", async () => {
+    const f = setup();
+    await f.store.rename(f.threadId, "Kept");
+    f.api.saveGroup = vi.fn().mockRejectedValue(new Error("conflict"));
+    expect(await f.store.rename(f.threadId, "Lost")).toBe(false);
+    expect(f.store.getSnapshot().threads[0]?.title).toBe("Kept");
   });
 
   it.each(["succeeds", "fails"])(
-    "hydrates a selection changed during removal when deletion %s",
+    "hydrates a thread shown during removal when deletion %s",
     async (outcome) => {
       const f = setup(() => "Review the result.");
       await f.store.send(f.threadId, "original request");
@@ -887,7 +1018,7 @@ describe("shared Bot threads", () => {
         state: { ...structuredClone(saved.state), messages: [] },
       };
       const getSubmission = vi.spyOn(f.durable, "getSubmission");
-      const store = restore(f, [selected, target]);
+      const store = restore(f, [selected, target], undefined, false);
       await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
       const deleted = deferred<void>();
       f.api.removeGroup = vi.fn(async () => {
@@ -896,7 +1027,7 @@ describe("shared Bot threads", () => {
       });
       const removing = store.remove(target.thread_id);
       await vi.waitFor(() => expect(f.api.removeGroup).toHaveBeenCalledTimes(1), WAIT);
-      store.select(selected.thread_id);
+      store.show(selected.thread_id);
       expect(getSubmission).not.toHaveBeenCalled();
       deleted.resolve();
       expect(await removing).toBe(outcome === "succeeds");
@@ -907,7 +1038,6 @@ describe("shared Bot threads", () => {
           ).toMatchObject({ messages: [{ text: "original request" }], sourceStatus: "ready" }),
         WAIT,
       );
-      expect(store.getSnapshot().selectedId).toBe(selected.thread_id);
       expect(getSubmission).toHaveBeenCalledTimes(1);
       if (outcome === "fails") {
         expect(store.getSnapshot().threads.find((row) => row.id === target.thread_id)?.note).toBe(
@@ -1958,7 +2088,7 @@ describe("shared Bot threads", () => {
     expect(f.viki.actions.closeSession).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["select", "remove", "reload", "hide", "dispose"])(
+  it.each(["show another thread", "remove", "reload", "hide", "dispose"])(
     "releases unsettled source history ownership on %s",
     async (action) => {
       const f = setup(() => asks("Review the result."));
@@ -1975,12 +2105,12 @@ describe("shared Bot threads", () => {
         timeout: 50,
         interval: 1,
       });
-      if (action === "select") restored.select(id(75));
+      if (action === "show another thread") restored.show(id(75));
       else if (action === "remove") await restored.remove(saved.thread_id);
       else if (action === "reload") {
         f.api.groups = vi.fn(async () => ({ threads: [] }));
         restored.reload();
-      } else if (action === "hide") restored.setVisible(false);
+      } else if (action === "hide") restored.show(null);
       else restored.dispose();
       await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(1), {
         timeout: 50,
@@ -2378,7 +2508,7 @@ describe("shared Bot threads", () => {
       canRun: () => true,
     });
     cleanups.push(() => restored.dispose());
-    restored.setVisible(true);
+    restored.show(f.threadId);
     restored.setContext(id(90), true);
     await vi.waitFor(
       () =>

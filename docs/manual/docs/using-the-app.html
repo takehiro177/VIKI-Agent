@@ -486,7 +486,9 @@ Bot&#x27;s chat or task thread shows that Bot&#x27;s icon before the title; a ro
 <li><strong class="label-term">Move</strong><div class="label-body">drag a tab or session onto the middle of a pane to move it there.</div></li>
 <li><strong class="label-term">Tab menu</strong><div class="label-body">the tab menu&#x27;s (⋯) actions do the same.</div></li>
 </ul>
-<p>A <a href="#terminal-tabs">terminal tab</a> splits and moves the same way a chat tab does.</p>
+<p>A <a href="#terminal-tabs">terminal tab</a> splits and moves the same way a chat tab does. So does a shared
+Bot thread&#x27;s tab, which can sit beside a chat in a split; it cannot be pinned (see
+<a href="bots.html#shared-bot-threads">Shared Bot threads</a>).</p>
 <p>A chat tab&#x27;s menu (⋯) also offers <strong>New window</strong>, which opens that chat in its own window. If the
 new window cannot open, a message above the chat explains why; dismiss it or retry.</p>
 <p>In each pane:</p>
@@ -508,8 +510,13 @@ The layout returns when there is room.</p>
 <ul>
 <li>Chat tabs wait for session labels to load.</li>
 <li>Archived chats stay closed until you open them from the archived list.</li>
-<li>Other saved tabs return with the pane layout.</li>
+<li>Other saved tabs return with the pane layout. A shared thread&#x27;s tab returns with its thread
+paused; if the thread was removed or the vault is another one, the tab says &quot;This thread is not
+in this vault.&quot; with <strong>Close tab</strong>.</li>
 </ul>
+<p>A build older than this one, opened while a thread tab is saved, starts with a single pane and then
+saves its own layout, so the saved tabs are forgotten. This matters only when going back to an
+older build.</p>
 <h4 id="close-a-tab-or-a-chat">Close a tab or a chat</h4>
 <ul class="label-list">
 <li><strong class="label-term">Closing a tab</strong><div class="label-body">removes it from the strip and leaves the chat itself alone.</div></li>
@@ -1322,11 +1329,13 @@ profile prepares a task brief in chat.</div></li>
 <p>Opening Chief sends nothing, and its message box starts empty: Chief&#x27;s instructions go to Claude Code as part of its system prompt. Type your request and send. See
 <a href="bots.html#choose-chat-chief-or-a-specialist">Choose Chat, Chief or a specialist</a>.</p>
 <h3 id="bot-threads">Bot threads</h3>
-<p>Open <strong>Bot threads</strong> in the left sidebar to choose participants and follow a shared conversation.
-Bots hand work to one another until Checker reports PASS with evidence or the thread needs you.</p>
+<p>Open a shared thread from the left sidebar&#x27;s <strong>Bots</strong> section, or start one with its <strong>+</strong> menu&#x27;s
+<strong>New shared thread</strong>. The thread opens as a tab. Bots hand work to one another until Checker
+reports PASS with evidence or the thread needs you.</p>
 <ul>
-<li>The thread has its own participant panel and Stop control.</li>
-<li>Saved groups reopen paused.</li>
+<li>With the thread&#x27;s tab in front, the right sidebar&#x27;s <strong>Home</strong> tab shows its <strong>Participants</strong>; the
+message box has its own Stop control.</li>
+<li>Saved threads reopen paused, and a thread tab returns with the layout.</li>
 <li>Unsent thread text clears on refresh.</li>
 </ul>
 <p>See <a href="bots.html#shared-bot-threads">Shared Bot threads</a> for its limits.</p>
