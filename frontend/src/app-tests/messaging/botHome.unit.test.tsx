@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
 import { fakeRest, fakeViki, sessionRow } from "../../accept/m3b/fakes";
 import type { RoutineItem, RoutinesApi } from "../../clients/automation/routinesApi";
-import type { BotCardRun, BotRow, BotsApi } from "../../clients/messaging/botsApi";
+import type { BotCardRun, BotRow, BotsApi, BotThreads } from "../../clients/messaging/botsApi";
 import type { SavedBotThread } from "../../clients/messaging/botThreadGroups";
 import {
   blankProfileDocument,
@@ -182,6 +182,10 @@ interface SetupOptions {
    * strip (organization, session windows) in the window that restores it. */
   rest?: AppProps["rest"];
   tabs?: Pick<AppProps, "organization" | "sessionWindowsApi">;
+  /** Runs on the fakes before the first render, to hold back or fail one of their answers. */
+  prepare?: (fakes: { bots: BotsApi; launch: ProfileLaunchApi }) => void;
+  /** Gives the rail a Between chats client, the plain Home's marker. */
+  betweenChats?: boolean;
 }
 
 function setup(vaultApi: VaultApi, cardRuns: BotCardRun[] = [], options: SetupOptions = {}) {
@@ -273,6 +277,7 @@ function setup(vaultApi: VaultApi, cardRuns: BotCardRun[] = [], options: SetupOp
       chat_only: false,
     },
   });
+  options.prepare?.({ bots, launch });
   const { viki, socket } = fakeViki();
   const props: AppProps = {
     viki,
@@ -284,6 +289,9 @@ function setup(vaultApi: VaultApi, cardRuns: BotCardRun[] = [], options: SetupOp
     profileLaunchApi: launch,
     routinesApi,
     vaultApi,
+    ...(options.betweenChats
+      ? { betweenChatsApi: { list: vi.fn(() => new Promise<never>(() => {})) } }
+      : {}),
     ...options.tabs,
   };
   const view = render(<App {...props} />);
@@ -514,4 +522,221 @@ test("In progress Open chat opens the run's session through App; a non-uuid show
       (message) => message.type === "session.open" && message.session_id === "not-a-session",
     ),
   ).toBe(false);
+});
+
+// A Bot's task thread is no Bot's main chat, so the app learns whose it is only from the thread
+// listing, after the Bots list and the chat's binding. The session row names the Bot at once.
+const TASK = "00000000-0000-4000-8000-000000000006";
+const LOADING = () => t("bots.home.loading");
+const plainHome = (app: { container: HTMLElement }) => ({
+  betweenChats: app.container.querySelector(".between-chats"),
+  upNext: app.container.querySelector(".rail-up-next"),
+});
+
+/** A restored task thread of the research Bot, its row naming the Bot, with the listing of the
+ * Bot's threads (the last of the three reads) held until the test settles it. */
+function setupTaskThread(rowOwner: boolean) {
+  sessionStorage.setItem("viki.selected", TASK);
+  let settle: { resolve: (value: BotThreads) => void; reject: (error: Error) => void };
+  const listing = new Promise<BotThreads>((resolve, reject) => {
+    settle = { resolve, reject };
+  });
+  const app = setup(cardVault([NEEDS]), [], {
+    betweenChats: true,
+    rest: fakeRest({
+      sessions: [
+        sessionRow({
+          session_id: TASK,
+          title: "Task",
+          ...(rowOwner ? { bot_id: BOT, bot_role: "chat" as const } : {}),
+        }),
+      ],
+    }),
+    prepare: ({ bots, launch }) => {
+      bots.threads = vi.fn(() => listing);
+      vi.mocked(launch.inspect).mockImplementation((id) =>
+        id === TASK || id === SESSION
+          ? Promise.resolve(prepared)
+          : Promise.reject(new ProfileLaunchApiError(404, "not_found")),
+      );
+    },
+  });
+  // The remembered selection is taken up once the window holds the session.
+  act(() => app.viki.actions.openSession(TASK));
+  // biome-ignore lint/style/noNonNullAssertion: assigned by the promise executor above
+  return { app, settle: settle! };
+}
+const threadsOf = (listed: boolean): BotThreads => ({
+  bot_id: BOT,
+  has_more: false,
+  threads: listed
+    ? [
+        {
+          session_id: TASK,
+          profile_revision: 1,
+          created_at: STAMP,
+          started: true,
+          title: "Task",
+          archived: false,
+        },
+      ]
+    : [],
+});
+
+test("a Bot's task thread shows a loading line, not the plain Home, until its Bot is known", async () => {
+  const { app, settle } = setupTaskThread(true);
+  await settled();
+  expect(activity()).toBeNull();
+  expect(screen.getByText(LOADING())).toBeTruthy();
+  expect(plainHome(app)).toEqual({ betweenChats: null, upNext: null });
+
+  await act(async () => settle.resolve(threadsOf(true)));
+  await settled();
+  expect(activity()).not.toBeNull();
+  expect(screen.queryByText(LOADING())).toBeNull();
+  expect(plainHome(app).upNext).toBeNull();
+});
+
+test("a chat whose row names no Bot shows the plain Home at once, with no loading line", async () => {
+  const { app } = setupTaskThread(false);
+  await settled();
+  expect(screen.queryByText(LOADING())).toBeNull();
+  const home = plainHome(app);
+  expect(home.betweenChats).not.toBeNull();
+  expect(home.upNext).not.toBeNull();
+});
+
+test("a failed read ends the loading line and the plain Home shows", async () => {
+  const { app, settle } = setupTaskThread(true);
+  await settled();
+  expect(screen.getByText(LOADING())).toBeTruthy();
+
+  await act(async () => settle.reject(new Error("offline")));
+  await settled();
+  expect(screen.queryByText(LOADING())).toBeNull();
+  expect(activity()).toBeNull();
+  const home = plainHome(app);
+  expect(home.betweenChats).not.toBeNull();
+  expect(home.upNext).not.toBeNull();
+});
+
+test("a thread the Bot's listing does not hold ends the loading line too", async () => {
+  const { app, settle } = setupTaskThread(true);
+  await settled();
+  expect(screen.getByText(LOADING())).toBeTruthy();
+
+  await act(async () => settle.resolve(threadsOf(false)));
+  await settled();
+  expect(screen.queryByText(LOADING())).toBeNull();
+  expect(plainHome(app).upNext).not.toBeNull();
+});
+
+// The Bots read behind that loading line: it can fail outright, and a chat switch while it is
+// still held must neither show the old chat's Bot nor end the new chat's loading line.
+const OTHER_TASK = "00000000-0000-4000-8000-000000000007";
+const OTHER_BOT = "00000000-0000-4000-8000-000000000008";
+const deferred = <T,>() => {
+  let settle!: { resolve: (value: T) => void; reject: (error: Error) => void };
+  const promise = new Promise<T>((resolve, reject) => {
+    settle = { resolve, reject };
+  });
+  return { promise, ...settle };
+};
+type BotList = Awaited<ReturnType<BotsApi["list"]>>;
+const listOf = (...bots: BotRow[]): BotList => ({
+  bots,
+  scheduler: { state: "running", attended: true, paused: false },
+});
+
+/** Two chats whose rows name a Bot, the first restored. `list.current` is the promise every
+ * Bots read gets until the test swaps it, so each chat's run is held or failed on purpose. */
+function setupTwoTaskThreads() {
+  sessionStorage.setItem("viki.selected", TASK);
+  const list = { current: deferred<BotList>().promise };
+  const app = setup(cardVault([NEEDS]), [], {
+    betweenChats: true,
+    rest: fakeRest({
+      sessions: [TASK, OTHER_TASK].map((session_id) =>
+        sessionRow({
+          session_id,
+          title: session_id === TASK ? "Task one" : "Task two",
+          bot_id: BOT,
+          bot_role: "chat" as const,
+        }),
+      ),
+    }),
+    prepare: ({ bots, launch }) => {
+      bots.list = vi.fn(() => list.current);
+      vi.mocked(launch.inspect).mockImplementation((id) =>
+        id === TASK || id === OTHER_TASK || id === SESSION
+          ? Promise.resolve(prepared)
+          : Promise.reject(new ProfileLaunchApiError(404, "not_found")),
+      );
+    },
+  });
+  act(() => app.viki.actions.openSession(TASK));
+  return { app, list };
+}
+
+test("a failed Bots read ends the loading line and the plain Home shows", async () => {
+  const { app, list } = setupTwoTaskThreads();
+  const read = deferred<BotList>();
+  list.current = read.promise;
+  await settled();
+  expect(screen.getByText(LOADING())).toBeTruthy();
+
+  await act(async () => read.reject(new Error("offline")));
+  await settled();
+  expect(screen.queryByText(LOADING())).toBeNull();
+  expect(activity()).toBeNull();
+  expect(plainHome(app).upNext).not.toBeNull();
+});
+
+test("a chat switch while the first chat's Bots read is held keeps the old answer out of the new chat", async () => {
+  const { list } = setupTwoTaskThreads();
+  const first = deferred<BotList>();
+  list.current = first.promise;
+  await settled();
+  expect(screen.getByText(LOADING())).toBeTruthy();
+
+  const second = deferred<BotList>();
+  list.current = second.promise;
+  await act(async () => fireEvent.click(sidebar().getByText("Task two")));
+  await settled();
+  expect(screen.getByText(LOADING())).toBeTruthy();
+
+  // The first chat's read lands late, naming that chat's own Bot: it must not show here.
+  await act(async () =>
+    first.resolve(listOf({ ...bot, bot_id: OTHER_BOT, chat_session_id: TASK })),
+  );
+  await settled();
+  expect(screen.getByText(LOADING())).toBeTruthy();
+  expect(activity()).toBeNull();
+
+  await act(async () =>
+    second.resolve(listOf({ ...bot, bot_id: BOT, chat_session_id: OTHER_TASK })),
+  );
+  await settled();
+  expect(screen.queryByText(LOADING())).toBeNull();
+  expect(activity()).not.toBeNull();
+});
+
+test("coming back to a chat that gave up starts its loading line again", async () => {
+  const { list } = setupTwoTaskThreads();
+  const gaveUp = deferred<BotList>();
+  list.current = gaveUp.promise;
+  await settled();
+  await act(async () => gaveUp.reject(new Error("offline")));
+  await settled();
+  expect(screen.queryByText(LOADING())).toBeNull();
+
+  list.current = deferred<BotList>().promise;
+  await act(async () => fireEvent.click(sidebar().getByText("Task two")));
+  await settled();
+  expect(screen.getByText(LOADING())).toBeTruthy();
+
+  list.current = deferred<BotList>().promise;
+  await act(async () => fireEvent.click(sidebar().getByText("Task one")));
+  await settled();
+  expect(screen.getByText(LOADING())).toBeTruthy();
 });

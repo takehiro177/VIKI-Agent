@@ -215,6 +215,7 @@ export const catalog = defineCatalog({
     "bots.home.group.closed": "Closed",
     "bots.home.showMore": "Show {count} more",
     "bots.home.noCards": "No cards for this Bot yet.",
+    "bots.home.loading": "Loading the Bot's home…",
     "bots.home.openKanban": "Open Kanban",
     "bots.home.answerInKanban": "Answer this card in Kanban.",
     "bots.search": "Find a Bot",

@@ -32,6 +32,8 @@
 }
 
 .right-rail-workspace {
+  /* The tab row narrows by the sidebar's width (RailTabs.css), not the window's. */
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 8px;
