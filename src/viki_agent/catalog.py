@@ -102,6 +102,9 @@ a deadline by that file's own cost.
   A window read is open → seek → read → close, and a tail window's leading partial line is
   dropped. The chain then ends where the window does, exactly as it ends at an unresolvable
   parentUuid, and every page built from it is status="partial", reason="tail_budget".
+- A search or written_files read that saw its transcript change is retried up to READ_ATTEMPTS
+  reads in all, each retry charged to the call's byte budget and checked against its deadline; only
+  a read the file stayed unchanged across is used.
 - A cold chain parse holds one of PARSE_PERMITS permits and re-checks the cache after acquiring
   it, so several readers of one cold file parse it once. A call waits at most PARSE_WAIT_S for
   the permit, in PARSE_WAIT_SLICE_S slices so that a cancelled caller stops within one, and at
@@ -152,6 +155,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from stat import S_ISREG
 from typing import Any, Literal, Protocol
@@ -225,6 +229,8 @@ LIST_DEADLINE_S = 5.0
 SEARCH_DEADLINE_S = 2.0
 SEARCH_SCAN_BYTES = 2 * 1024 * 1024 * 1024
 SEARCH_RESPONSE_BYTES = 256 * 1024
+# Reads of one transcript that search and written_files make while it keeps changing under them.
+READ_ATTEMPTS = 3
 # Code points of the raw query. Enforced by server.py before any read (a 400), not here: this
 # module's floor and NFKC rules still decide what a short query means.
 QUERY_MAX_CHARS = 256
@@ -868,22 +874,80 @@ def _written_calls(raw: bytes, seen: set[str]) -> tuple[dict[str, tuple[str, int
     return folded, ids
 
 
+class _ScanSpend:
+    """The byte budget of one search or written-files call, shared by its between-chat check and
+    its retries so both charge the same counter. The deadline is measured from `started`, the
+    call's first clock reading."""
+
+    def __init__(self, clock: Callable[[], float], started: float) -> None:
+        self._clock = clock
+        self._started = started
+        self._bytes = 0
+
+    def charge_first_read(self, size: int) -> bool:
+        """Charge a chat's first read, or say the byte budget cannot hold it."""
+        cost = _read_cost(size)
+        if self._bytes + cost > SEARCH_SCAN_BYTES:
+            return False
+        self._bytes += cost
+        return True
+
+    def retry_allowed(self, size: int) -> bool:
+        """Charge a re-read of a changed transcript to the call's budgets, or refuse it."""
+        if self._clock() - self._started >= SEARCH_DEADLINE_S:
+            return False
+        return self.charge_first_read(size)
+
+
+def _read_settled[T](
+    path: Path,
+    stat: os.stat_result,
+    read: Callable[[int], T],
+    retry_allowed: Callable[[int], bool],
+) -> tuple[T, os.stat_result]:
+    """`read(size)` over a transcript whose stat was not changed by that read, with the stat it
+    was read under. A read after which `path` has another (size, mtime) is never used, even when
+    the file only grew: its prefix is not known to be the one that was read. It is read again, up
+    to READ_ATTEMPTS reads in all: the first under `stat`, each later one under a fresh stat, once
+    `retry_allowed(new size)` has agreed to charge it to the caller's budgets. Raises OSError when
+    no attempt held, the file cannot be stat-ed again or a retry would break a budget, so a caller
+    can tell an unread file from one with no matches. A failed attempt's result is released
+    before the next read, so one transcript's bytes are alive at a time."""
+    for attempt in range(READ_ATTEMPTS):
+        if attempt:
+            again = _stat_for_read(path)
+            if isinstance(again, str):
+                raise OSError(f"transcript {again}")
+            if not retry_allowed(again.st_size):
+                raise OSError("transcript changed during read and a retry would break a budget")
+            stat = again
+        result = read(stat.st_size)
+        fresh = path.stat()
+        if (fresh.st_size, fresh.st_mtime_ns) == (stat.st_size, stat.st_mtime_ns):
+            return result, stat
+        del result
+    raise OSError("transcript changed during read")
+
+
 def _read_written(
-    path: Path, stat: os.stat_result, seen: set[str]
-) -> tuple[dict[str, tuple[str, int]], set[str]]:
+    path: Path,
+    stat: os.stat_result,
+    seen: set[str],
+    retry_allowed: Callable[[int], bool],
+) -> tuple[dict[str, tuple[str, int]], set[str], os.stat_result]:
     """`_written_calls` over one transcript read whole within FULL_READ_BYTES, else by its newest
-    tail window. The bytes are local to this call, so a scan holds one transcript at a time, as
-    `_search_transcript` does. Raises OSError for a file that cannot be read or that changed while
-    it was, so a caller can tell an unread file from one with no writes."""
-    raw = (
-        _window(path, 0, stat.st_size)
-        if stat.st_size <= FULL_READ_BYTES
-        else _tail_window(path, stat.st_size)
-    )
-    fresh = path.stat()
-    if (fresh.st_size, fresh.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
-        raise OSError("transcript changed during read")
-    return _written_calls(raw, seen)
+    tail window, through `_read_settled`: a read that saw the file change is made again, and only
+    one the file stayed unchanged across is used. The third item is the stat that read was made
+    under. The bytes are local to each attempt, so a scan holds one transcript at a time, as
+    `_search_transcript` does. Raises OSError for a file that cannot be read or that kept changing,
+    so a caller can tell an unread file from one with no writes."""
+
+    def read(size: int) -> tuple[dict[str, tuple[str, int]], set[str]]:
+        raw = _window(path, 0, size) if size <= FULL_READ_BYTES else _tail_window(path, size)
+        return _written_calls(raw, seen)
+
+    (folded, ids), used = _read_settled(path, stat, read, retry_allowed)
+    return folded, ids, used
 
 
 class Catalog:
@@ -1515,10 +1579,11 @@ class Catalog:
 
         hits: list[SearchHit] = []
         scanned = 0
-        scanned_bytes = 0
+        spend = _ScanSpend(clock, started)
         windowed = False
         unread = False  # a session the scan reached and could not open
         stopped: _SearchReason = ""
+
         for row in eligible:
             if len(hits) >= SEARCH_LIMIT:
                 break  # a full page of hits is an answer, not a budget stopping the scan
@@ -1559,31 +1624,31 @@ class Catalog:
                 unread = True
                 hits.extend(session_hits)
                 continue
-            cost = _read_cost(stat.st_size)
-            if scanned_bytes + cost > SEARCH_SCAN_BYTES:
+            if not spend.charge_first_read(stat.st_size):
                 # The scan ends here, so this session is not searched at all and contributes
                 # nothing — the same as one the deadline stopped us before reaching.
                 stopped = "scan_budget"
                 break
-            scanned_bytes += cost
             remaining = HITS_PER_SESSION - len(session_hits)
             read = False
             if remaining > 0:
                 try:
-                    body_hits = self._search_transcript(
+                    body_hits, stat = _read_settled(
                         path,
-                        stat.st_size,
-                        row,
-                        needle,
-                        probe,
-                        escaped,
-                        needle_text,
-                        remaining,
-                        recorded,
+                        stat,
+                        partial(
+                            self._search_transcript,
+                            path,
+                            row=row,
+                            needle=needle,
+                            probe=probe,
+                            escaped=escaped,
+                            needle_text=needle_text,
+                            limit=remaining,
+                            root=recorded,
+                        ),
+                        spend.retry_allowed,
                     )
-                    fresh = path.stat()
-                    if (fresh.st_size, fresh.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
-                        raise OSError("transcript changed during read")
                     session_hits += body_hits
                     read = True
                 except OSError:
@@ -1612,11 +1677,13 @@ class Catalog:
 
         Budgets are checked between chats in run_search's order: cancelled() first (the answer is
         then no files at all), the deadline measured from this call, then the byte budget. A chat
-        whose transcript does not exist yet is skipped without a trace; one that cannot be read, or
-        changed while it was read, contributes nothing and makes the answer `read_failed` unless a
-        stronger reason applies, and so does a failed roots lookup. A tool_use id counts once
-        across the call, in the order given. The result is in that order, a chat's files by first
-        write."""
+        whose transcript does not exist yet is skipped without a trace; one that changed while it
+        was read is read again, up to READ_ATTEMPTS reads in all, each retry charged to the byte
+        budget and checked against the deadline. One that cannot be read, or kept changing or could
+        not be retried within the budgets, contributes nothing and makes the answer `read_failed`
+        unless a stronger reason applies, and so does a failed roots lookup. A tool_use id counts
+        once across the call, in the order given. The result is in that order, a chat's files by
+        first write."""
         started = clock()
         chats = [sid for sid in dict.fromkeys(session_ids) if _UUID_RE.match(sid)]
         # One snapshot for every chat: a chat that is not in it ran in the vault. A failed lookup
@@ -1627,10 +1694,11 @@ class Catalog:
         files: list[WrittenFile] = []
         seen: set[str] = set()
         scanned = 0
-        scanned_bytes = 0
+        spend = _ScanSpend(clock, started)
         windowed = False
         unread = lookup is None
         stopped: Literal["", "time_budget", "scan_budget"] = ""
+
         for sid in chats:
             if cancelled is not None and cancelled():
                 return WrittenScan(
@@ -1646,13 +1714,11 @@ class Catalog:
                 if stat == "unreadable":
                     unread = True
                 continue  # missing: not written yet, which is not a failure
-            cost = _read_cost(stat.st_size)
-            if scanned_bytes + cost > SEARCH_SCAN_BYTES:
+            if not spend.charge_first_read(stat.st_size):
                 stopped = "scan_budget"
                 break
-            scanned_bytes += cost
             try:
-                folded, ids = _read_written(path, stat, seen)
+                folded, ids, stat = _read_written(path, stat, seen, spend.retry_allowed)
             except OSError:
                 unread = True  # nothing from it, and no claim that it was read
                 continue
