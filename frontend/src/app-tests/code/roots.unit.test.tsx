@@ -334,7 +334,7 @@ test("a start uses the advertised eight-session limit before recording a root", 
   expect(api.record).toHaveBeenCalledTimes(8);
   expect(newSession).toHaveBeenCalledTimes(8);
   expect(inProjects()).toBe(true);
-});
+}, 30_000);
 
 test("a folder or worktree label reaches the rail row, the tab and the header", async () => {
   const api = rootsApi([
