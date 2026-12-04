@@ -380,6 +380,15 @@ test("test_chat_remains_mounted_while_code_rail_opens", async () => {
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "a.ts" }));
 });
 
+test("closing a file opened in Files returns the focus to the Files tab when its row is hidden", async () => {
+  await mount();
+  await openCodeFile();
+  await click(railTab("Home"));
+  await click(screen.getByRole("button", { name: "Close code preview" }));
+  expect(screen.queryByRole("region", { name: "Code content" })).toBeNull();
+  expect(document.activeElement).toBe(railTab("Files"));
+});
+
 test("the Connectors panel and its Skills stay mounted while Files is shown", async () => {
   const { container } = await mount();
   const summary = container.querySelector<HTMLElement>('[role="tabpanel"][data-tab="connectors"]');

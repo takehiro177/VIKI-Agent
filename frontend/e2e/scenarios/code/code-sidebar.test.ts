@@ -463,10 +463,11 @@ async function walk(width: number) {
         (node) => node.isConnected && !node.hasAttribute("hidden") && !node.hasAttribute("inert"),
       ),
     ).toBe(true);
-    // Closing the preview returns the focus to the rail's first tab when the opener is gone.
+    // Closing the preview returns the focus to the rail's Files tab, where the tree that opened
+    // the file lives, when the opener is gone.
     expect(
       await tabs
-        .getByRole("tab", { name: "Work", exact: true })
+        .getByRole("tab", { name: "Files", exact: true })
         .evaluate((node) => node === document.activeElement),
     ).toBe(true);
     expect(await composer.inputValue()).toBe(expectedDraft);

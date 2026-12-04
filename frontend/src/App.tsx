@@ -2485,7 +2485,7 @@ export function App({
         : [
             codeOpener.current,
             document.querySelector<HTMLElement>('button[aria-label="VIKI panel"]'),
-            document.getElementById(`${codeRailId}-tab-work`),
+            document.getElementById(`${codeRailId}-tab-files`),
             composer,
           ];
     candidates
