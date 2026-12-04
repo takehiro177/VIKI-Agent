@@ -345,6 +345,23 @@
   font-size: 13px;
   color: var(--t2);
 }
+.kanban-needs-embedded {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.kanban-needs-embedded .kanban-needs-item {
+  padding: 12px;
+}
+.kanban-needs-embedded .kanban-needs-options {
+  grid-template-columns: minmax(0, 1fr);
+}
+.kanban-needs-embedded .kanban-needs-reply {
+  align-self: stretch;
+}
+.kanban-needs-embedded .kanban-needs-reply textarea {
+  width: 100%;
+}
 /* The reader's closed folds for a card's Done when / Handoff / Check (CardReader.tsx); spacing
    from the content above and a pointer cursor only, matching Cards.css's card-plan-details.
    Open/closed look is the element's own. */

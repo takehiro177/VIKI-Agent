@@ -268,7 +268,7 @@ start your team." When the list cannot be read, the rows stay and the section ad
 be read." with **Retry**.
 
 The dated chat list sits under a **Chats** heading in the same sidebar; select the heading to fold
-it. In a Bot's chat or task thread, the right panel shows **Needs you** and **Bot activity** (see
+it. In a Bot's chat or task thread, the right panel shows **Needs you** and the Bot's **Home** (see
 [Task threads](#task-threads)).
 
 ### Token usage
@@ -767,15 +767,31 @@ Routine runs and the turns of a shared Bot thread are separate.
 
 A Bot chat or task thread opens with the Bot's icon in place of the VIKI AGENT mark, above the
 wordmark. Its header shows the Bot's icon and name, its seat's role for a team seat, **Main Bot
-chat** or **Task thread** with the revision the chat was prepared with, and **Chats & routines**,
-which returns to that Bot.
+chat** or **Task thread** with the revision the chat was prepared with. Memory and the Bots page are
+reached from the Bot's Home header, described next.
 
-In a Bot's chat or task thread, the right panel shows **Needs you** first, then **Bot activity**:
-**Refresh activity**; in the main chat, a line when the Bot now uses a different conversation;
-**This Bot's routines** with **Run now**, and **Show all** opens the Bot, while the **Routines**
-section leaves them out; and the latest run's outcome with **Open latest run chat**, plus its
-Mattermost delivery unless delivery was off for that run. **Context & loadout** opens from the
-context ring in the message box.
+In a Bot's chat or task thread, the right panel shows **Needs you** first, and its **Home** tab
+starts with the Bot's header: its icon, name, role and one status line, then **Memory**,
+**Settings** and a **⋯** menu. **Memory** opens the Bot's memory dialog; it is shown under the
+same condition as before (the Bot's workspace is the active one and its policy matches the Bot's).
+**Settings** opens the Bots page on this Bot. The **⋯** menu offers **New conversation**, **New
+task thread**, **Usage**, **Mattermost delivery** and **Remove Bot**; each opens the Bots page on
+this Bot, where their confirmations are, and **Usage** opens the team's Usage.
+
+Below the header, the Bot's Kanban cards are grouped by state. A Bot's cards are those tagged with
+its seat's owner tag, plus cards whose newest run is the Bot's. **Needs you** and **In progress**
+start open; **Planned** and **Closed** start folded, and each group stays as you left it while
+the window is open. A group with no cards is not drawn. Each group shows five rows, then **Show N
+more**; a group of six shows all six. You answer a **Needs you** card in place with the same
+choices Kanban offers; in a vault without write access the card shows read-only with "Answer this
+card in Kanban." An **In progress** card's **Open chat** opens the chat its run works in. A Bot
+with no cards shows one line and **Open Kanban**.
+
+**Automations** follows the cards: the Bot's routines with **Run now**, and the latest run's
+outcome with **Open latest run chat**, plus its Mattermost delivery unless delivery was off for
+that run. The general **Up next** list is not shown beside a Bot's chat; the **Routines** section
+keeps the full list. A plain chat's Home is unchanged, and a shared thread tab's Home shows its
+participants. **Context & loadout** opens from the context ring in the message box.
 
 - **Find a Bot:** filters the roster by name, purpose or role.
 
@@ -966,9 +982,9 @@ If the card
 cannot read the folder it offers **Try again**; when the folder is empty it says that the Bot saved
 no auto memory notes. The card's **View memory** opens the file dialog.
 
-A Bot chat's header has a **Memory** button, shown when the Bot's workspace is the active one and
-its policy matches the Bot's. **View memory** in Bot activity, the right rail, for a main chat or
-task thread opens the same dialog under the same condition. The dialog lists files; **Open in
+The **Memory** button in the Bot's Home header, in the right panel for a main chat or task thread,
+is shown when the Bot's workspace is the active one and its policy matches the Bot's. It opens the
+memory dialog. The dialog lists files; **Open in
 Vault** (shown only for memory kept in the vault), **Refresh memory** and **Close** act on that
 list. It shows exact paths and may show partial coverage or
 unreadable file and title details.

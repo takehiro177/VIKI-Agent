@@ -122,3 +122,13 @@ test("the message preview's pre wraps and shows the whole message, with no heigh
   expect(pre).toMatch(/overflow:\s*auto/);
   expect(pre).not.toMatch(/max-height/);
 });
+
+test("embedded needs-you fits any rail width: one column, no fixed minimum, 12px items, full-width reply", () => {
+  const options = ruleIn(css, ".kanban-needs-embedded .kanban-needs-options");
+  expect(options).toMatch(/grid-template-columns:\s*minmax\(0, 1fr\)\s*;/);
+  expect(options).not.toMatch(/\d+px, 1fr/);
+  expect(ruleIn(css, ".kanban-needs-embedded .kanban-needs-item")).toMatch(/padding:\s*12px\s*;/);
+  expect(ruleIn(css, ".kanban-needs-embedded .kanban-needs-reply textarea")).toMatch(
+    /width:\s*100%\s*;/,
+  );
+});

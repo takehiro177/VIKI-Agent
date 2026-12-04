@@ -262,6 +262,39 @@ export function kanbanStopped(
   return stopped.sort((a, b) => endedAtMs(a.view) - endedAtMs(b.view)).map((entry) => entry.card);
 }
 
+/** What needs the owner right now: the one rule KanbanView's Needs you and every other count of it
+ * share. The count is `cards.length + stopped.length`; `held` is not counted. */
+export interface NeedsYouSet {
+  cards: KanbanCard[];
+  held: KanbanCard[];
+  stopped: KanbanCard[];
+}
+
+/** `waitingSince` (the read's per-card first-seen-waiting time) replaces the listing's modified
+ * times for ordering, so an edited card keeps its place. A review card whose newest run is a live
+ * check or fix is the Checker's or its worker's to finish right now, not the owner's: it goes to
+ * `held`, out of `cards`, until it needs the owner again (a kept PASS/FAIL verdict, or no run at
+ * all, still counts as usual). */
+export function needsYouSet(
+  lanes: readonly KanbanLane[],
+  listing: KanbanListing,
+  runs: ReadonlyMap<string, CardRunView>,
+  waitingSince?: ReadonlyMap<string, number>,
+): NeedsYouSet {
+  const waiting = kanbanNeedsYou(lanes, { ...listing, modified: waitingSince ?? listing.modified });
+  const cards: KanbanCard[] = [];
+  const held: KanbanCard[] = [];
+  for (const card of waiting) {
+    const view = runs.get(card.ref);
+    const checking =
+      card.status === "review" &&
+      view?.run.state === "live" &&
+      (view.run.kind === "check" || view.run.kind === "fix");
+    (checking ? held : cards).push(card);
+  }
+  return { cards, held, stopped: kanbanStopped(lanes, listing, runs) };
+}
+
 export type WakeTarget = { bot: BotRow; name: string } | { seat: string } | null;
 
 /** The first owner whose seat has a Bot, else the card's first owner's seat, else null. */

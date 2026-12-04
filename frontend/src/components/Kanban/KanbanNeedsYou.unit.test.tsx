@@ -747,3 +747,87 @@ describe("KanbanNeedsYou message mode", () => {
     );
   });
 });
+
+describe("KanbanNeedsYou embedded", () => {
+  const decide = () =>
+    item({
+      read: read({
+        needs: {
+          question: "Which way?",
+          options: [option(), option({ letter: "B", label: "Two" })],
+        },
+      }),
+    });
+
+  it("draws no section, heading, counts or no-write line, only the wrapper and its items", () => {
+    const { container } = setup({
+      embedded: true,
+      items: [decide()],
+      counts: { blocked: 1, review: 0 },
+      canWrite: false,
+    });
+    expect(container.querySelector(".kanban-needs")).toBeNull();
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+    expect(container.querySelector(".kanban-needs-summary")).toBeNull();
+    expect(container.querySelector(".kanban-needs-no-write")).toBeNull();
+    const wrapper = container.querySelector("div.kanban-needs-embedded") as HTMLElement;
+    expect(wrapper.querySelectorAll("article.kanban-needs-item")).toHaveLength(1);
+  });
+
+  it("still renders the options and the answer controls for a writable card", () => {
+    const target = decide();
+    const { container, onAnswer } = setup({ embedded: true, items: [target] });
+    expect(container.querySelector(".kanban-needs-embedded .kanban-needs-options")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /B · Two/ }));
+    expect(onAnswer).toHaveBeenCalledWith(target, {
+      kind: "decide",
+      option: option({ letter: "B", label: "Two" }),
+    });
+    expect(screen.getByRole("button", { name: t("kanban.needs.reply_open") })).toBeTruthy();
+  });
+
+  it("holds the notice and its Undo inside the wrapper", () => {
+    const { container } = setup({
+      embedded: true,
+      items: [item()],
+      notice: { kind: "saved", title: "A card", undo: true },
+    });
+    const wrapper = container.querySelector(".kanban-needs-embedded") as HTMLElement;
+    expect(within(wrapper).getByRole("status")).toBeTruthy();
+    expect(within(wrapper).getByRole("button", { name: t("kanban.notice.undo") })).toBeTruthy();
+  });
+
+  it("with no write, a stopped item draws no Resume and no control beyond Open card", () => {
+    const { container } = setup({
+      embedded: true,
+      canWrite: false,
+      items: [item({ card: card({ status: "working" }), stopped: { botName: "Engineer" } })],
+    });
+    expect(screen.queryByRole("button", { name: /Resume/ })).toBeNull();
+    expect(container.querySelector(".kanban-needs-option")).toBeNull();
+    const buttons = within(container.querySelector("article") as HTMLElement).getAllByRole(
+      "button",
+    );
+    expect(buttons.map((b) => b.textContent)).toEqual([t("kanban.needs.open")]);
+  });
+
+  it("with write, a stopped item keeps Resume", () => {
+    setup({
+      embedded: true,
+      items: [item({ card: card({ status: "working" }), stopped: { botName: "Engineer" } })],
+    });
+    expect(screen.getByRole("button", { name: /Resume/ })).toBeTruthy();
+  });
+
+  it("renders nothing with no items and no notice", () => {
+    const { container } = setup({ embedded: true });
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("without embedded the section, heading and no-write line stay", () => {
+    const { container } = setup({ items: [item()], canWrite: false });
+    expect(container.querySelector("section.kanban-needs")).toBeTruthy();
+    expect(container.querySelector(".kanban-needs-embedded")).toBeNull();
+    expect(screen.getByRole("heading", { level: 2 })).toBeTruthy();
+  });
+});

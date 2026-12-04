@@ -39,6 +39,8 @@ export interface LeftRailProps {
   waiting?: readonly RailDestination[];
   currentView?: string;
   routinesAttention?: number;
+  /** Kanban cards waiting for the owner; drawn like `routinesAttention`. */
+  kanbanNeeds?: number;
   workspace?: { label: string; detail?: string };
   onWorkspace?: (modalOrigin?: HTMLElement) => void;
   /** The New menu, drawn on New session's row right after it. */
@@ -63,6 +65,7 @@ export function LeftRail({
   waiting = [],
   currentView,
   routinesAttention = 0,
+  kanbanNeeds = 0,
   workspace,
   onWorkspace,
   newMenu,
@@ -137,9 +140,16 @@ export function LeftRail({
         // accessible name and the tooltip, and a count rides on its corner.
         <nav className="rail-icons" aria-label="Destinations">
           {destinations.map((destination) => {
-            const attention = destination === "routines" ? routinesAttention : 0;
+            const attention =
+              destination === "routines"
+                ? routinesAttention
+                : destination === "kanban"
+                  ? kanbanNeeds
+                  : 0;
             const name =
-              attention <= 0 ? DESTINATIONS[destination].label : `Routines, ${attention} need you`;
+              attention <= 0
+                ? DESTINATIONS[destination].label
+                : `${DESTINATIONS[destination].label}, ${attention} need you`;
             return (
               <button
                 type="button"

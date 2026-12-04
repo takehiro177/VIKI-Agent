@@ -42,7 +42,7 @@ test("Bots search keeps its size beside Chief, and Kanban has status lanes", asy
     await page.getByRole("button", { name: "Open conversation", exact: true }).waitFor();
     await page.getByRole("button", { name: "Bot settings", exact: true }).click();
     await page.getByRole("heading", { name: "Bot settings", exact: true }).waitFor();
-    await rail.getByRole("button", { name: "Kanban", exact: true }).click();
+    await rail.getByRole("button", { name: /^Kanban(?:,|$)/ }).click();
     await page.getByRole("heading", { name: "To do (0)" }).waitFor();
     const laneBoxes = () =>
       page.locator(".kanban-lane").evaluateAll((nodes) =>

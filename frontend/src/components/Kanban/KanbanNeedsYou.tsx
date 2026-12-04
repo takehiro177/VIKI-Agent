@@ -61,6 +61,9 @@ export interface KanbanNeedsYouProps {
    * Offered in both write and message mode (section 4: "Message mode offers Resume and Open
    * card only"). */
   onResume(item: NeedsYouItem): void;
+  /** Mounted inside the right sidebar's Bot Home: no section, heading, counts or no-write line,
+   * one-column controls (Kanban.css), and with no write scope a stopped item draws no Resume. */
+  embedded?: boolean;
 }
 
 /** Copied from KanbanView (not imported: KanbanView.tsx stays frozen until package P7). */
@@ -214,6 +217,7 @@ function NeedsYouArticle({
   item,
   disabled,
   canWrite,
+  embedded,
   reading,
   message,
   onAnswer,
@@ -223,6 +227,7 @@ function NeedsYouArticle({
   item: NeedsYouItem;
   disabled: boolean;
   canWrite: boolean;
+  embedded: boolean;
   reading: boolean;
   message: CardMessageView | undefined;
   onAnswer(item: NeedsYouItem, answer: CardAnswer): void;
@@ -483,7 +488,9 @@ function NeedsYouArticle({
           {read.body.now ? <p>{read.body.now}</p> : null}
           {question ? <p className="kanban-needs-question">{question}</p> : null}
           {stopped
-            ? stoppedActionsBlock()
+            ? embedded && !canWrite
+              ? null
+              : stoppedActionsBlock()
             : canWrite
               ? actionsBlock(hint)
               : message !== undefined
@@ -510,11 +517,51 @@ export function KanbanNeedsYou({
   onUndo,
   onOpenNote,
   onResume,
+  embedded = false,
 }: KanbanNeedsYouProps) {
   const id = useId();
   if (items.length === 0 && notice === null) return null;
   const headingId = `${id}-needs-title`;
   const stoppedCount = counts?.stopped;
+  const noticeLine = notice ? (
+    <p className="kanban-needs-notice" role="status">
+      {noticeText(notice)}
+      {notice.kind === "saved" && notice.undo ? (
+        <button
+          type="button"
+          className="btn txt sm"
+          ref={focusOnMount}
+          disabled={saving}
+          onClick={onUndo}
+        >
+          {t("kanban.notice.undo")}
+        </button>
+      ) : null}
+    </p>
+  ) : null;
+  const articles = items.map((item) => (
+    <NeedsYouArticle
+      key={item.card.ref}
+      item={item}
+      disabled={saving || item.card.ref === lockedRef}
+      canWrite={canWrite}
+      embedded={embedded}
+      reading={reading}
+      message={message}
+      onAnswer={onAnswer}
+      onOpenNote={onOpenNote}
+      onResume={onResume}
+    />
+  ));
+
+  if (embedded) {
+    return (
+      <div className="kanban-needs-embedded">
+        {noticeLine}
+        {articles}
+      </div>
+    );
+  }
 
   return (
     <section className="kanban-needs" aria-labelledby={headingId}>
@@ -534,40 +581,13 @@ export function KanbanNeedsYou({
           </span>
         ) : null}
       </h2>
-      {notice ? (
-        <p className="kanban-needs-notice" role="status">
-          {noticeText(notice)}
-          {notice.kind === "saved" && notice.undo ? (
-            <button
-              type="button"
-              className="btn txt sm"
-              ref={focusOnMount}
-              disabled={saving}
-              onClick={onUndo}
-            >
-              {t("kanban.notice.undo")}
-            </button>
-          ) : null}
-        </p>
-      ) : null}
+      {noticeLine}
       {canWrite ? null : (
         <p className="kanban-needs-no-write">
           {message ? t("kanban.needs.message_mode") : t("kanban.needs.no_write")}
         </p>
       )}
-      {items.map((item) => (
-        <NeedsYouArticle
-          key={item.card.ref}
-          item={item}
-          disabled={saving || item.card.ref === lockedRef}
-          canWrite={canWrite}
-          reading={reading}
-          message={message}
-          onAnswer={onAnswer}
-          onOpenNote={onOpenNote}
-          onResume={onResume}
-        />
-      ))}
+      {articles}
     </section>
   );
 }
