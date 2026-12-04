@@ -247,7 +247,10 @@ test("full Chief draft task thread opening fits beside the unsent main draft", a
     expect(await mainTextarea.inputValue()).toBe(`${draft}\nMain unsent edit.`);
     expect((await privateJson(`/api/v2/profile-sessions/${sessionId}`)).started).toBe(false);
 
-    await page.getByRole("button", { name: "Chats & routines", exact: true }).click();
+    await page
+      .getByRole("region", { name: "Bot activity", exact: true })
+      .getByRole("button", { name: "Settings for Chief", exact: true })
+      .click();
     await page.getByRole("button", { name: "New task thread", exact: true }).click();
     await page
       .getByRole("navigation", { name: "Bot chat", exact: true })
@@ -367,7 +370,10 @@ test("reopens the same unstarted prepared conversation after page reload", async
     const after = await privateJson(`/api/v2/profile-sessions/${sessionId}`);
     expect(after.session_id).toBe(sessionId);
     expect(after.started).toBe(false);
-    await page.getByRole("button", { name: "Chats & routines", exact: true }).click();
+    await page
+      .getByRole("region", { name: "Bot activity", exact: true })
+      .getByRole("button", { name: "Settings for Prepared Bot", exact: true })
+      .click();
     expect(await page.evaluate(() => sessionStorage.getItem("viki.bot"))).toBe(botId);
     await page
       .getByRole("region", { name: "Selected Bot", exact: true })
@@ -402,7 +408,10 @@ test("task threads reopen independently while the Bot keeps its main chat", asyn
       .waitFor();
     await page.getByRole("region", { name: "Bot activity", exact: true }).waitFor();
     expect(await page.evaluate(() => sessionStorage.getItem("viki.selected"))).toBe(threadId);
-    await page.getByRole("button", { name: "Chats & routines", exact: true }).click();
+    await page
+      .getByRole("region", { name: "Bot activity", exact: true })
+      .getByRole("button", { name: `Settings for ${name}`, exact: true })
+      .click();
     const threads = page.getByRole("region", { name: "Task threads", exact: true });
     await threads.getByRole("button", { name: `Open thread ${name}`, exact: true }).waitFor();
     await page.getByRole("button", { name: "Open conversation", exact: true }).click();

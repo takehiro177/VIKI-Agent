@@ -15,7 +15,7 @@ Type and press `Enter` to send; `Shift`+`Enter` adds a line. Type `/` for comman
 VIKI's replies appear here, with tool steps folded into groups you can expand. A request that needs you shows a card with **Allow once** and **Deny**. Under a finished reply, chips show what VIKI read. Open chats are tabs in the conversation header; in a wide window, drag a tab to a pane's edge to see up to four chats side by side.
 
 ## The right panel
-The right panel keeps **Needs you** above four tabs. **Home** shows Bot activity, what subagents are doing, **Between chats** and your routines. **Work** shows your note counts and this chat's code. **Connectors** lists the chat's **MCP servers** and your skills. **Files** shows **Files in this chat**. How full the chat's context window is shows as a ring beside the model in the message box. In a narrow window it becomes a drawer: open it with the panel button near the top right.
+The right panel keeps **Needs you** above four tabs. **Home** shows the Bot's header, cards and automations when a Bot's chat is open, what subagents are doing, **Between chats** and your routines. **Work** shows your note counts and this chat's code. **Connectors** lists the chat's **MCP servers** and your skills. **Files** shows **Files in this chat**. How full the chat's context window is shows as a ring beside the model in the message box. In a narrow window it becomes a drawer: open it with the panel button near the top right.
 
 ## The top bar
 At the top right, `?` opens this help, and the gear (**App menu**) holds **Settings**, **Switch workspace**, **Diagnostics** and your data tools.

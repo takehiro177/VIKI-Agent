@@ -1082,8 +1082,8 @@ Claude Code's effective settings.
   covered: one can load while its server is off, and loading it leaves the chat untainted. A
   `Skill(mcp__<server>__*)` deny rule in Claude Code blocks them.
 - **Controls:** the Bot page's memory card contains the Ask controls (review, forget and
-  change) for the earlier notes; its **View memory** opens the file dialog. A Bot chat's
-  **Memory** header button and **View memory** in Bot activity open the same dialog when the
+  change) for the earlier notes; its **View memory** opens the file dialog. The
+  **Memory** button in a Bot chat's Home header opens the same dialog when the
   active vault's policy matches the Bot's. The dialog lists exact paths; **Open in Vault** (only
   for vault-kept memory), **Open in VS Code**, **Edit**, **Refresh memory** and **Close** act on
   that list. It marks an incomplete list and file or title details it could not read.

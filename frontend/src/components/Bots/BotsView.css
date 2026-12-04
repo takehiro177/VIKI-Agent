@@ -198,21 +198,16 @@
   margin: 0;
   border: 0;
 }
-.bot-chat-activity {
-  padding-top: 10px;
-  border-top: 1px solid var(--hair);
-  color: var(--t1);
-}
-:is(.bots-view, .bot-chat-activity) :is(p, li) {
+.bots-view :is(p, li) {
   line-height: 1.6;
 }
-:is(.bots-view, .bot-chat-activity) :is(h1, h2, h3, p, li, button) {
+.bots-view :is(h1, h2, h3, p, li, button) {
   overflow-wrap: anywhere;
 }
-:is(.bots-view, .bot-chat-activity) [role="alert"] {
+.bots-view [role="alert"] {
   color: var(--err);
 }
-:is(.bots-view, .bot-chat-activity) button:focus-visible {
+.bots-view button:focus-visible {
   outline: 2px solid var(--or);
   outline-offset: 3px;
 }

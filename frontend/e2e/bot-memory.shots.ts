@@ -338,8 +338,8 @@ async function shoot(page: Page, state: State, size: (typeof SIZES)[number], the
       .evaluate((element) => Promise.all(element.getAnimations().map((a) => a.finished)));
   }
   const activity = page.getByRole("region", { name: "Bot activity", exact: true });
-  await activity.getByText(source(), { exact: true }).waitFor();
-  const view = activity.getByRole("button", { name: "View memory", exact: true });
+  // The source line lives in the Memory dialog now, not beside the button.
+  const view = activity.getByRole("button", { name: "Memory", exact: true });
   await view.waitFor();
   // The viewer must open from here with both files, then closes so the shot shows the activity.
   const dialog = await openViewer(view, page);

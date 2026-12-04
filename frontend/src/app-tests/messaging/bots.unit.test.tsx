@@ -1078,10 +1078,14 @@ test("current Bot activity reads memory only after the matching Bot chat opens",
   await click("Open conversation");
   await settled();
   expect(screen.getByRole("region", { name: "Bot activity" })).toBeTruthy();
-  await click("View memory");
+  // Bot Home's Kanban count reads the same `entries` listing, so the memory read is the call the
+  // Memory click adds, not the call that is already there.
+  const readsBeforeMemory = vi.mocked(vaultApi.entries).mock.calls.length;
+  await click("Memory");
   await settled();
   expect(screen.getByRole("dialog", { name: "Bot memory" })).toBeTruthy();
-  expect(vaultApi.entries).toHaveBeenCalledWith(
+  expect(vi.mocked(vaultApi.entries).mock.calls.length).toBeGreaterThan(readsBeforeMemory);
+  expect(vaultApi.entries).toHaveBeenLastCalledWith(
     FAKE_WORKSPACE_ID,
     undefined,
     expect.any(AbortSignal),
@@ -1090,7 +1094,8 @@ test("current Bot activity reads memory only after the matching Bot chat opens",
 });
 
 test("a Bot binding is reacquired after workspace away and back", async () => {
-  const vaultApi = memoryApiFixture();
+  // Lists a memory file, so any read of Bot memory (the dialog) would call `note`.
+  const vaultApi = memoryFilesApi();
   const app = setup({ vaultApi });
   const shellStore = mountedShellStore(app.container);
   await settled();
@@ -1098,8 +1103,7 @@ test("a Bot binding is reacquired after workspace away and back", async () => {
   await click("Planner");
   await click("Open conversation");
   await settled();
-  expect(screen.getByRole("button", { name: "View memory" })).toBeTruthy();
-  const readsBeforeWorkspaceChange = vi.mocked(vaultApi.entries).mock.calls.length;
+  expect(screen.getByRole("button", { name: "Memory" })).toBeTruthy();
   const original = app.shell.data.capabilities;
   const active = original.workspace.active;
   if (!active) throw new Error("The fixture has no active workspace");
@@ -1115,12 +1119,12 @@ test("a Bot binding is reacquired after workspace away and back", async () => {
   };
   await act(async () => shellStore.refreshCapabilities());
   await settled();
-  expect(screen.queryByRole("button", { name: "View memory" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Memory" })).toBeNull();
   app.shell.data.capabilities = original;
   await act(async () => shellStore.refreshCapabilities());
   await settled();
   expect(app.bots.list.mock.calls.length).toBeGreaterThanOrEqual(3);
-  expect(screen.queryByRole("button", { name: "View memory" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Memory" })).toBeNull();
   await act(async () =>
     resolveAway({
       bots: [bot],
@@ -1128,8 +1132,12 @@ test("a Bot binding is reacquired after workspace away and back", async () => {
     }),
   );
   await settled();
-  expect(screen.queryByRole("button", { name: "View memory" })).toBeNull();
-  expect(vaultApi.entries).toHaveBeenCalledTimes(readsBeforeWorkspaceChange);
+  expect(screen.queryByRole("button", { name: "Memory" })).toBeNull();
+  // The Kanban count remounts and lists the vault on each workspace change, so an `entries` tally
+  // no longer measures memory reads; a memory file body only ever comes through `note`, which the
+  // count never calls and the Memory dialog calls once it lists a file.
+  expect(screen.queryByRole("dialog", { name: "Bot memory" })).toBeNull();
+  expect(vaultApi.note).not.toHaveBeenCalled();
 });
 
 test("a workspace roundtrip during editor loading refuses the Bot memory request", async () => {
@@ -1468,11 +1476,14 @@ test("a stale Bot detail asks to open the Bot's vault and does not read the acti
     });
   });
   await settled();
+  // The window's Kanban count lists the active vault on its own as soon as the app is up; what
+  // must stay unread is the memory listing, so only calls made after this point count.
+  const readsBeforeBots = vi.mocked(vaultApi.entries).mock.calls.length;
   await openBots();
   await click("Planner");
   await settled();
   expect(screen.getByText(t("bots.memory.openVault"))).toBeTruthy();
-  expect(vaultApi.entries).not.toHaveBeenCalled();
+  expect(vi.mocked(vaultApi.entries).mock.calls.length).toBe(readsBeforeBots);
 });
 
 test("memory draft refusal belongs to the prepared thread and preserves a changed draft", async () => {
@@ -1953,7 +1964,7 @@ test("a Kanban card opens its note in the vault view", async () => {
   await openBots();
   expect(screen.queryByRole("heading", { name: "Kanban" })).toBeNull();
   await act(async () => {
-    fireEvent.click(sidebar().getByRole("button", { name: "Kanban" }));
+    fireEvent.click(sidebar().getByRole("button", { name: /^Kanban/ }));
   });
   await settled();
   const todo = screen.getByRole("region", { name: "To do (1)" });
@@ -2143,7 +2154,7 @@ function researchBotsList(overrides: Partial<BotRow> = {}) {
 }
 
 async function openKanbanDecideOption() {
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Kanban" })));
+  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: /^Kanban/ })));
   await settled();
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "A · Ship now" })));
   await settled();
@@ -2755,7 +2766,7 @@ test("Resume binds a stopped card's new task thread to it, naming the run's own 
   );
   launchableThreads(app);
   await settled();
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Kanban" })));
+  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: /^Kanban/ })));
   await settled();
   expect(
     await screen.findByText(tf("kanban.needs.stopped_question", { bot: "Research" })),
@@ -3000,7 +3011,9 @@ test("with no Bot in the Checker seat, the launcher reads no Kanban and claims n
   await settled();
   await waitFor(() => expect(app.bots.list).toHaveBeenCalled());
   await settled();
-  expect(vaultApi.entries).not.toHaveBeenCalled();
+  // The rail's Kanban count lists the vault in any window with Bots but never opens a card;
+  // the launcher reads the card text, so `note` is what shows it never ran.
+  expect(vaultApi.note).not.toHaveBeenCalled();
   expect(cardRun).not.toHaveBeenCalled();
 });
 
@@ -3015,7 +3028,8 @@ test("a vault Kanban doesn't save to gets no Checker run, even with a Bot in the
   await settled();
   await waitFor(() => expect(app.bots.list).toHaveBeenCalled());
   await settled();
-  expect(vaultApi.entries).not.toHaveBeenCalled();
+  // Same as the test above: the count lists the vault, only the launcher opens a card.
+  expect(vaultApi.note).not.toHaveBeenCalled();
   expect(cardRun).not.toHaveBeenCalled();
 });
 
@@ -3086,13 +3100,13 @@ test("Kanban holds its rail slot while the capabilities load, so nothing moves",
   const before = railDestinations();
   expect(before).toEqual(["Chat", "Kanban", "Decision", "Capabilities"]);
   expect(sidebar().queryByRole("button", { name: "Agents" })).toBeNull();
-  const held = sidebar().getByRole("button", { name: "Kanban" }) as HTMLButtonElement;
+  const held = sidebar().getByRole("button", { name: /^Kanban/ }) as HTMLButtonElement;
   expect(held.disabled).toBe(true);
   await act(async () => release());
   await settled();
   expect(shell.calls.some((call) => call.method === "capabilities")).toBe(true);
   expect(railDestinations()).toEqual(before);
-  expect(sidebar().getByRole("button", { name: "Kanban" })).toBe(held);
+  expect(sidebar().getByRole("button", { name: /^Kanban/ })).toBe(held);
   expect(held.disabled).toBe(false);
 });
 
@@ -3100,7 +3114,7 @@ test("the Kanban button is disabled before the capabilities arrive, so activatin
   const { shell } = pendingCapabilitiesShell();
   const { bots } = setup({ shell });
   await settled();
-  const held = sidebar().getByRole("button", { name: "Kanban" }) as HTMLButtonElement;
+  const held = sidebar().getByRole("button", { name: /^Kanban/ }) as HTMLButtonElement;
   expect(held.disabled).toBe(true);
   await act(async () => {
     fireEvent.click(held);
@@ -3238,7 +3252,7 @@ const emptyKanbanVault = () =>
   }) as unknown as VaultApi;
 const openKanban = async () => {
   await act(async () => {
-    fireEvent.click(sidebar().getByRole("button", { name: "Kanban" }));
+    fireEvent.click(sidebar().getByRole("button", { name: /^Kanban/ }));
   });
   await settled();
 };
@@ -3288,30 +3302,32 @@ test("a kanban.changed frame for the active vault reads the vault again; one nam
   const vaultApi = emptyKanbanVault();
   const { socket } = setup({ vaultApi, nativeAssetsApi: kanbanCatalog() });
   await settled();
+  const reads = () => vi.mocked(vaultApi.entries).mock.calls.length;
+  const frame = (seq: number, workspace_id: string) =>
+    socket.receive({
+      v: 2,
+      type: "kanban.changed",
+      session_id: "",
+      generation: GENERATION,
+      request_id: "",
+      seq,
+      data: { workspace_id },
+    });
+  // Beside the Kanban view, the rail's Kanban count reads the vault once per frame for the active
+  // vault. A frame before Kanban opens measures that count's read alone.
+  const beforeOpen = reads();
+  frame(1, FAKE_WORKSPACE_ID);
+  await settled();
+  const countRead = reads() - beforeOpen;
+  expect(countRead).toBe(1);
   await openKanban();
-  const opened = vi.mocked(vaultApi.entries).mock.calls.length;
-  socket.receive({
-    v: 2,
-    type: "kanban.changed",
-    session_id: "",
-    generation: GENERATION,
-    request_id: "",
-    seq: 1,
-    data: { workspace_id: FAKE_WORKSPACE_ID },
-  });
+  const opened = reads();
+  frame(2, FAKE_WORKSPACE_ID);
   await settled();
-  expect(vi.mocked(vaultApi.entries).mock.calls.length).toBe(opened + 1);
-  socket.receive({
-    v: 2,
-    type: "kanban.changed",
-    session_id: "",
-    generation: GENERATION,
-    request_id: "",
-    seq: 2,
-    data: { workspace_id: SECOND },
-  });
+  expect(reads()).toBe(opened + countRead + 1);
+  frame(3, SECOND);
   await settled();
-  expect(vi.mocked(vaultApi.entries).mock.calls.length).toBe(opened + 1);
+  expect(reads()).toBe(opened + countRead + 1);
 });
 
 // P4: the whole App on a protected, migrated vault with bootstrap none — a vault VIKI Agent
@@ -3336,7 +3352,7 @@ test("a protected, migrated vault's Needs-you answer previews, then sends only o
     });
   });
   await settled();
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Kanban" })));
+  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: /^Kanban/ })));
   await settled();
   expect(screen.getByText(t("kanban.needs.message_mode"))).toBeTruthy();
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "A · Ship now" })));
@@ -3378,7 +3394,7 @@ test("leaving Kanban while a protected vault's message preview is open sends not
     });
   });
   await settled();
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Kanban" })));
+  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: /^Kanban/ })));
   await settled();
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "A · Ship now" })));
   await settled();
@@ -3432,7 +3448,7 @@ test("Send on a protected vault's preview while the seat Bot's chat is mid-reply
       data: { text: "Reviewing", command: "", at: STAMP },
     });
   });
-  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: "Kanban" })));
+  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: /^Kanban/ })));
   await settled();
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "A · Ship now" })));
   await settled();
@@ -3792,7 +3808,7 @@ test("a fresh task thread opens with its Bot identity and leaves the main chat a
     ),
   ).toBe(true);
   expect(noTurn(socket.sent)).toBe(false);
-  await click("Chats & routines");
+  await click("Settings for Planner");
   await click("Open conversation");
   expect(bots.chat).toHaveBeenCalledWith(bot, expect.any(AbortSignal));
 });
@@ -3831,7 +3847,7 @@ test("Needs you stays before Bot activity with a pending main-chat question", as
   expect(need.compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
-test("Bot activity shows Bot routines while Up next keeps other routines", async () => {
+test("Bot activity shows Bot routines as Automations while Up next stays for a plain chat only", async () => {
   const routines = [routineItem("r-bot", "Bot routine"), routineItem("r-other", "Other routine")];
   const routinesApi = {
     list: vi.fn().mockResolvedValue({
@@ -3846,18 +3862,21 @@ test("Bot activity shows Bot routines while Up next keeps other routines", async
     scheduler: { state: "running", attended: true, paused: false },
   });
   await settled();
+  // Beside a plain chat the general Up next lists every routine.
+  const plainUpNext = within(app.container.querySelector(".rail-up-next") as HTMLElement);
+  expect(plainUpNext.getByText("Other routine")).toBeTruthy();
   await openBots();
   await click("Planner");
   await click("Open conversation");
   await settled();
   const activity = within(screen.getByRole("region", { name: "Bot activity" }));
-  expect(activity.getByText("This Bot's routines")).toBeTruthy();
+  expect(activity.getByText("Automations")).toBeTruthy();
   expect(activity.getByRole("button", { name: "Run Bot routine now" })).toBeTruthy();
   expect(activity.queryByRole("button", { name: "Run Other routine now" })).toBeNull();
   expect(activity.queryByText("Other routine")).toBeNull();
-  const upNext = within(app.container.querySelector(".rail-up-next") as HTMLElement);
-  expect(upNext.getByText("Other routine")).toBeTruthy();
-  expect(upNext.queryByText("Bot routine")).toBeNull();
+  // Beside a Bot's chat Automations replaces Up next, so no other routine shows there either.
+  expect(app.container.querySelector(".rail-up-next")).toBeNull();
+  expect(screen.queryByText("Other routine")).toBeNull();
 });
 
 test("fresh Bot chat opening puts its face in the empty brand without chips", async () => {
@@ -4568,7 +4587,7 @@ test("the Bot chat header Memory button opens the memory dialog with the editor 
 test("the Bot chat header offers Memory only with a memory-capable Bot workspace", async () => {
   setup();
   await openBotChat();
-  expect(screen.getByRole("button", { name: "Chats & routines" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Settings for Planner" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Memory" })).toBeNull();
 });
 
@@ -4814,7 +4833,7 @@ test.each(["protected", "existing_readonly"] as const)(
       undefined,
       expect.any(AbortSignal),
     );
-    expect(vaultApi.entries).not.toHaveBeenCalled();
+    expect(vaultApi.note).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Open in Vault" })).toBeNull();
     await click("Open in VS Code");
     expect(socket.sent).toContainEqual(expect.objectContaining(OPEN_APP_MEMORY));
@@ -4823,7 +4842,7 @@ test.each(["protected", "existing_readonly"] as const)(
   },
 );
 
-test("a protected vault's Bot chat header Memory and View memory read the app-kept area", async () => {
+test("a protected vault's Bot chat header Memory reads the app-kept area, opened twice", async () => {
   const vaultApi = memoryFilesApi();
   const appMemoryApi = memoryFilesApi(APP_REF, APP_FOLDER);
   const { socket } = setup({ vaultApi, appMemoryApi }, inPolicy("protected"), "protected");
@@ -4835,11 +4854,13 @@ test("a protected vault's Bot chat header Memory and View memory read the app-ke
   await click("Open in VS Code");
   expect(socket.sent).toContainEqual(expect.objectContaining(OPEN_APP_MEMORY));
   await click("Close");
-  await click("View memory");
+  await click("Memory");
   await settled();
   expect(screen.getByRole("dialog", { name: "Bot memory" })).toBeTruthy();
   expect(appMemoryApi.entries).toHaveBeenCalled();
-  expect(vaultApi.entries).not.toHaveBeenCalled();
+  // The window's Kanban count lists the vault through `entries`; a memory body only ever comes
+  // through `note`, which the count never calls.
+  expect(vaultApi.note).not.toHaveBeenCalled();
   expect(socket.sent.some((message) => message.type === "turn.send")).toBe(false);
 });
 
@@ -4868,7 +4889,9 @@ test("a Bot whose workspace policy differs from the active vault's reads no memo
   await openBotChat();
   expect(screen.queryByRole("button", { name: "Memory" })).toBeNull();
   expect(screen.queryByRole("button", { name: "View memory" })).toBeNull();
-  expect(vaultApi.entries).not.toHaveBeenCalled();
+  // The Kanban count lists the active vault on its own, so `note` (a memory body) is the read that
+  // must not happen.
+  expect(vaultApi.note).not.toHaveBeenCalled();
   expect(appMemoryApi.entries).not.toHaveBeenCalled();
 });
 
