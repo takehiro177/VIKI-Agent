@@ -746,3 +746,128 @@ it("works under StrictMode's dev-only double-invoked mount effect (R8, probe D)"
   expect(wake).toHaveBeenCalledTimes(1);
   expect(wake).toHaveBeenCalledWith(BOT, REF);
 });
+
+// D-5: Approve and Cancel card release a code card's worktree once the undo window has passed.
+const codeCard = (): KanbanCard => ({ ...card(REF), status: "review", project: "viki" });
+
+async function answerAndWait(
+  options: Parameters<typeof useCardAnswer>[0],
+  target: KanbanCard,
+  value: CardAnswer,
+  wakeTarget: WakeTarget = null,
+) {
+  const hook = renderHook(() => useCardAnswer(options));
+  await act(async () => {
+    await hook.result.current.answer(target, cardRead(SHA_READ), wakeTarget, value);
+  });
+  return hook;
+}
+
+it.each([
+  ["approve", { kind: "approve" } as CardAnswer],
+  ["cancel", { kind: "cancel" } as CardAnswer],
+])("%s releases a code card once the undo window elapses, never before", async (_name, value) => {
+  const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(outcome("saved"));
+  const release = vi.fn<(card: KanbanCard) => Promise<void>>().mockResolvedValue(undefined);
+  const target = codeCard();
+  const { result } = await answerAndWait(
+    { write: writeOf(saveNote), release, onSettled: vi.fn(), nowMs: NOW_MS },
+    target,
+    value,
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(UNDO_MS - 1);
+  });
+  expect(release).not.toHaveBeenCalled();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(release).toHaveBeenCalledWith(target);
+  expect(result.current.notice).toEqual({ kind: "saved", title: CARD_TITLE, undo: false });
+});
+
+it("never releases when the undo was used", async () => {
+  const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(outcome("saved"));
+  const release = vi.fn<(card: KanbanCard) => Promise<void>>().mockResolvedValue(undefined);
+  const { result } = await answerAndWait(
+    { write: writeOf(saveNote), release, onSettled: vi.fn(), nowMs: NOW_MS },
+    codeCard(),
+    { kind: "approve" },
+  );
+  await act(async () => {
+    await result.current.undo();
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(UNDO_MS * 2);
+  });
+  expect(release).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["decide", decide()],
+  ["reply", { kind: "reply", text: "go on" } as CardAnswer],
+  ["send back", { kind: "send_back", note: "redo" } as CardAnswer],
+  ["review as is", { kind: "review" } as CardAnswer],
+])("never releases for %s", async (_name, value) => {
+  const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(outcome("saved"));
+  const release = vi.fn<(card: KanbanCard) => Promise<void>>().mockResolvedValue(undefined);
+  await answerAndWait(
+    { write: writeOf(saveNote), release, onSettled: vi.fn(), nowMs: NOW_MS },
+    codeCard(),
+    value,
+    { bot: BOT, name: "Chief" },
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+  });
+  expect(release).not.toHaveBeenCalled();
+});
+
+it("never releases a card with no project, or when no release callback is given", async () => {
+  const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(outcome("saved"));
+  const release = vi.fn<(card: KanbanCard) => Promise<void>>().mockResolvedValue(undefined);
+  const plain: KanbanCard = { ...card(REF), status: "review" };
+  await answerAndWait(
+    { write: writeOf(saveNote), release, onSettled: vi.fn(), nowMs: NOW_MS },
+    plain,
+    { kind: "approve" },
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+  });
+  expect(release).not.toHaveBeenCalled();
+  const { result } = await answerAndWait(
+    { write: writeOf(saveNote), onSettled: vi.fn(), nowMs: NOW_MS },
+    codeCard(),
+    { kind: "approve" },
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+  });
+  expect(result.current.notice).toEqual({ kind: "saved", title: CARD_TITLE, undo: false });
+});
+
+it("a failed or throwing release blocks nothing and shows nothing more", async () => {
+  const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(outcome("saved"));
+  const onSettled = vi.fn();
+  for (const release of [
+    vi.fn<(card: KanbanCard) => Promise<void>>().mockRejectedValue(new Error("down")),
+    vi.fn<(card: KanbanCard) => Promise<void>>().mockImplementation(() => {
+      throw new Error("sync");
+    }),
+  ]) {
+    const { result } = await answerAndWait(
+      { write: writeOf(saveNote), release, onSettled, nowMs: NOW_MS },
+      codeCard(),
+      { kind: "cancel" },
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UNDO_MS);
+    });
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(result.current.notice).toEqual({ kind: "saved", title: CARD_TITLE, undo: false });
+    expect(result.current.saving).toBe(false);
+  }
+  expect(onSettled).toHaveBeenCalledTimes(2);
+});

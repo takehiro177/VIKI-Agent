@@ -411,7 +411,7 @@ class SessionActor:
         root_resolver: RootResolver | None = None,
         root_context: RootContextResolver | None = None,
         folder_resolver: FolderResolver | None = None,
-        copy_uses: dict[AgentDriver, str] | None = None,
+        copy_uses: dict[AgentDriver, tuple[str, str]] | None = None,
         agent_cli: bool = False,
         account: str | None = None,
         account_resolver: AccountResolver | None = None,
@@ -425,10 +425,11 @@ class SessionActor:
         # Whether every spawn, resume included, asks for a VIKI Agent CLI key (Launch.agent_cli).
         # Kept here, not in the launch: _drop_driver rebuilds that one without it.
         self._agent_cli = agent_cli
-        # Each driver made for a Bot code copy, with that copy's worktree id, from just before it
-        # goes live until its own close completes. Shared with the manager, so the record
-        # outlives this actor's removal from it (SessionManager.code_copy_in_use).
-        self._copy_uses: dict[AgentDriver, str] = {} if copy_uses is None else copy_uses
+        # Each driver made for a Bot code copy, with that copy's worktree id and this session's
+        # id, from just before it goes live until its own close completes. Shared with the
+        # manager, so the record outlives this actor's removal from it
+        # (SessionManager.code_copy_in_use, code_copy_held_by).
+        self._copy_uses: dict[AgentDriver, tuple[str, str]] = {} if copy_uses is None else copy_uses
         self._copy_closes: set[asyncio.Task[None]] = set()  # closes of exited copy drivers
         # The durable origin, read once when the manager made this actor: it never changes
         # while the actor exists, and a send or spawn must not pay a store read for it.
@@ -881,7 +882,7 @@ class SessionActor:
             driver = self._make_driver(launch, prefs, lambda e: self._emit_from(token, e))
             if code_copy is not None:
                 # WorktreeService.create names each copy's folder by its worktree id.
-                self._copy_uses[driver] = Path(code_copy.path).name
+                self._copy_uses[driver] = (Path(code_copy.path).name, self.session_id)
             self._driver = driver  # counts as live while it starts, so the limit holds
         except StartError as exc:
             # The launch refuses this spawn (no usable CLI, or a billing problem the preflight
@@ -1577,11 +1578,18 @@ class SessionActor:
         expected_generation: str | None = None,
         expected_turn_id: str | None = None,
         current: Callable[[], bool] | None = None,
-    ) -> None:
+        idle_only: bool = False,
+    ) -> bool:
+        """Close the session: True once closed. With `idle_only`, a session `busy` when the
+        lock is taken is left as it is (False): no turn is interrupted and the session stays
+        open. The test and the interrupt below run with no await between them, under the lock
+        a send takes, so a turn that starts later is never stopped by this close."""
         async with self._lock:
             self._guard(expected_generation, current)
             if expected_turn_id is not None and (self._turn_id != expected_turn_id or self._steers):
                 raise CommandDispatchRejected("runtime_changed")
+            if idle_only and self.busy:
+                return False
             self._closed = True
             driver, token = self._driver, self._token
             if self._driver is not None and self._driver.busy:
@@ -1600,11 +1608,12 @@ class SessionActor:
                 await self._close_driver(driver, finish_cleanup=True)
                 if expected_generation is not None:
                     raise CommandDispatchRejected("stale_generation")
-                return
+                return True
             await self._retire(finish_cleanup=expected_generation is not None)
             if changed:
                 raise CommandDispatchRejected("no_target")
             self._emit(SessionClosed(reason=reason))
+            return True
 
     # --- internals
 
@@ -1875,7 +1884,8 @@ class SessionManager:
         self._session_temp: SessionTemp | None = None
         self._actors: dict[str, SessionActor] = {}
         self._closing: set[SessionActor] = set()  # forgotten, but their processes still exiting
-        self._copy_uses: dict[AgentDriver, str] = {}  # every actor's (SessionActor._copy_uses)
+        # Every actor's (SessionActor._copy_uses): worktree id and session id by driver.
+        self._copy_uses: dict[AgentDriver, tuple[str, str]] = {}
         self._profile_guard: LaunchGuard | None = None
         self._catalog_observer: StartedObserver | None = None
         self._profile_initialized: Callable[[str, StartFacts | None], Awaitable[None]] | None = None
@@ -2275,9 +2285,11 @@ class SessionManager:
         expected_generation: str | None = None,
         expected_turn_id: str | None = None,
         current: Callable[[], bool] | None = None,
+        idle_only: bool = False,
     ) -> None:
         """Close a session and forget it: reopening it later reads its transcript afresh (the
-        user may have continued it elsewhere in between).
+        user may have continued it elsewhere in between). With `idle_only`, a session running a
+        turn is neither interrupted nor closed nor forgotten (`SessionActor.close`).
 
         The id stays reserved until the close finishes. A close is not instant — it interrupts a
         running turn, closes stdin, and waits out two grace periods before reaping — and the
@@ -2293,12 +2305,12 @@ class SessionManager:
         self._closing.add(actor)
         complete = False
         try:
-            await actor.close(
+            complete = await actor.close(
                 expected_generation=expected_generation,
                 expected_turn_id=expected_turn_id,
                 current=current,
+                idle_only=idle_only,
             )
-            complete = True
         finally:
             if complete and self._actors.get(session_id) is actor:
                 self._actors.pop(session_id, None)
@@ -2310,7 +2322,13 @@ class SessionManager:
     def code_copy_in_use(self, worktree_id: str) -> bool:
         """On the loop: a driver made for this Bot code copy has not finished closing, whether
         it is starting, running or closing and whether or not its actor is still held here."""
-        return worktree_id in self._copy_uses.values()
+        return any(used == worktree_id for used, _session in list(self._copy_uses.values()))
+
+    def code_copy_held_by(self, session_id: str) -> bool:
+        """Memory only, so a worker thread may ask it inside a store write: a driver this
+        session made for a Bot code copy has not finished closing, whether it is starting,
+        running or closing (its actor's `live` turns False before the close ends)."""
+        return any(session == session_id for _used, session in list(self._copy_uses.values()))
 
     def own_pids(self) -> set[int]:
         """Every claude process this app runs, including ones still exiting after a close."""

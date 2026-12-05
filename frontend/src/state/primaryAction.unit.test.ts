@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { type PrimaryAction, primaryAction } from "./primaryAction";
+import { type ActionFacts, type PrimaryAction, primaryAction } from "./primaryAction";
 import type { PrFacts, PrPull } from "./pullFacts";
 import { type GitFacts, isMerged, type ProjectFacts, stage } from "./stage";
 
@@ -12,7 +12,7 @@ const git: GitFacts = {
   base: "main",
 };
 
-const base: ProjectFacts = {
+const base: ActionFacts = {
   trusted: true,
   phase: "made",
   missing: false,
@@ -21,7 +21,7 @@ const base: ProjectFacts = {
   git: null,
 };
 
-const withGit = (g: Partial<GitFacts>, chats = base.chats): Partial<ProjectFacts> => ({
+const withGit = (g: Partial<GitFacts>, chats = base.chats): Partial<ActionFacts> => ({
   git: { ...git, ...g },
   chats,
 });
@@ -47,23 +47,25 @@ const pr = (patch: Partial<PrPull> | null): PrFacts => ({
   pull: patch === null ? null : { ...pull, ...patch },
 });
 /** Pushed and in sync with its remote branch, two commits past the base, a pull request read. */
-const pushed = (read: PrFacts | undefined, rest: Partial<ProjectFacts> = {}) => ({
+const pushed = (read: PrFacts | undefined, rest: Partial<ActionFacts> = {}) => ({
   ...withGit({ ahead: 2, remote: true, upstream: { ahead: 0, behind: 0 } }),
   ...named,
   pr: read,
   ...rest,
 });
-const never = (read: PrFacts | undefined, rest: Partial<ProjectFacts> = {}) => ({
+const never = (read: PrFacts | undefined, rest: Partial<ActionFacts> = {}) => ({
   ...withGit({ ahead: 2, remote: true, upstream: null }),
   ...named,
   pr: read,
   ...rest,
 });
-const open = (patch: Partial<PrPull> = {}, rest: Partial<ProjectFacts> = {}) =>
+const open = (patch: Partial<PrPull> = {}, rest: Partial<ActionFacts> = {}) =>
   pushed(pr(patch), rest);
+/** A Bot copy made for a Kanban card: a Bot copy that also carries the card link. */
+const cardCopy = { bot: true, card: true };
 const chatBusy = { count: 1, waitingId: null, runningId: null };
 
-const rows: [string, Partial<ProjectFacts>, PrimaryAction][] = [
+const rows: [string, Partial<ActionFacts>, PrimaryAction][] = [
   ["row 1 not trusted", { trusted: false }, { kind: "trust" }],
   ["row 1 beats setting up", { trusted: false, phase: "setting_up" }, { kind: "trust" }],
   ["row 2 setting up", { phase: "setting_up" }, { kind: "none" }],
@@ -461,6 +463,134 @@ const rows: [string, Partial<ProjectFacts>, PrimaryAction][] = [
     pushed(pr({ state: "merged" }), { bot: true }),
     { kind: "clean_up" },
   ],
+  [
+    "a card copy with a closed pull request gets Open card, not Remove worktree",
+    open({ state: "closed" }, cardCopy),
+    { kind: "open_card" },
+  ],
+  [
+    "a card copy with failed checks gets Open card, not Send failures",
+    open({ checks: "failed" }, cardCopy),
+    { kind: "open_card" },
+  ],
+  [
+    "a card copy with changes requested gets Open card, not Send review",
+    open({ review: "changes_requested" }, cardCopy),
+    { kind: "open_card" },
+  ],
+  [
+    "a card copy with a draft pull request gets Mark ready",
+    open({ draft: true }, cardCopy),
+    { kind: "mark_ready", number: 41 },
+  ],
+  [
+    "a card copy with pending checks waits for checks",
+    open({ checks: "pending" }, cardCopy),
+    { kind: "waiting_checks" },
+  ],
+  [
+    "a card copy waiting on review waits for review",
+    open({ review: "required" }, cardCopy),
+    { kind: "waiting_review" },
+  ],
+  [
+    "a card copy with a ready pull request gets Merge at its head",
+    open({}, cardCopy),
+    { kind: "merge", number: 41, headOid: "a".repeat(40) },
+  ],
+  [
+    "a card copy with a MERGED pull request still cleans up",
+    pushed(pr({ state: "merged" }), cardCopy),
+    { kind: "clean_up" },
+  ],
+  [
+    "a card copy never pushed gets Open card, not Publish",
+    never(pr(null), cardCopy),
+    { kind: "open_card" },
+  ],
+  [
+    "a card copy pushed with no pull request gets Open card, not Open draft PR",
+    pushed(pr(null), cardCopy),
+    { kind: "open_card" },
+  ],
+  [
+    "a card copy never pushed with gh missing gets Open card, not the compare page",
+    never({ read: "gh_missing", compareUrl: COMPARE }, cardCopy),
+    { kind: "open_card" },
+  ],
+  [
+    "a card copy never pushed with the pull request unread stays in chat",
+    never({ read: "unread" }, { ...cardCopy, chats: chatBusy }),
+    { kind: "open_chat" },
+  ],
+  [
+    "a card copy with a conflicting pull request stays in chat, no Update from base, no Merge",
+    open({ mergeable: "conflicting" }, cardCopy),
+    { kind: "start_chat" },
+  ],
+  [
+    "a card copy with a pull request behind its base stays in chat",
+    open({ mergeState: "behind" }, cardCopy),
+    { kind: "start_chat" },
+  ],
+  [
+    "a card copy with changes still gets Commit",
+    { ...cardCopy, ...withGit({ changes: 2 }) },
+    { kind: "commit" },
+  ],
+  [
+    "a card copy with changes not committable here stays Commit in chat",
+    { ...cardCopy, ...withGit({ changes: 2, committable: false }) },
+    { kind: "commit_in_chat" },
+  ],
+  [
+    "a card copy ahead of its remote branch stays in chat, no Push",
+    {
+      ...pushed(pr(null), cardCopy),
+      ...withGit({ ahead: 2, remote: true, upstream: { ahead: 2, behind: 0 } }),
+    },
+    { kind: "start_chat" },
+  ],
+  [
+    "a card copy behind its remote branch stays in chat, no Pull",
+    {
+      ...pushed(pr({}), cardCopy),
+      ...withGit({ ahead: 2, remote: true, upstream: { ahead: 0, behind: 3 } }),
+    },
+    { kind: "start_chat" },
+  ],
+  [
+    "a card copy behind and ahead of its remote stays in chat, no Sync",
+    {
+      ...pushed(pr(null), cardCopy),
+      ...withGit({ ahead: 2, remote: true, upstream: { ahead: 1, behind: 3 } }),
+    },
+    { kind: "start_chat" },
+  ],
+  [
+    "a card copy mid-merge gets no Fix conflicts",
+    { ...cardCopy, ...withGit({ conflicts: 2, operation: "merge" }) },
+    { kind: "start_chat" },
+  ],
+  [
+    "a card copy mid-merge with a ready pull request stays in chat, never Merge",
+    {
+      ...open({}, cardCopy),
+      ...withGit({
+        ahead: 2,
+        remote: true,
+        upstream: { ahead: 0, behind: 0 },
+        conflicts: 1,
+        operation: "merge",
+      }),
+    },
+    { kind: "start_chat" },
+  ],
+  [
+    "a card flag without a Bot copy changes nothing: a plain worktree still Publishes",
+    never(pr(null), { card: true }),
+    { kind: "publish", via: "gh", branch: "viki/fix-login", base: "main", title: "Fix login" },
+  ],
   ["git unknown with a pull request", { pr: pr({}) }, { kind: "start_chat" }],
   ["git unknown, no chats", {}, { kind: "start_chat" }],
   [
@@ -543,16 +673,31 @@ test("no input yields Merge, and Clean up appears only at merged", () => {
   expect(n).toBeGreaterThan(1000);
 });
 
-const PR_KINDS = new Set([
-  "publish",
-  "open_draft",
+/** Every kind a plain Bot row may get: the chat and commit rows, Integrate, and the project rows. A
+ * Bot row never gets a git or pull request kind, nor Open card. */
+const PLAIN_BOT_KINDS = new Set([
+  "trust",
+  "none",
+  "retry",
+  "remove_from_list",
+  "clean_up",
+  "answer_in_chat",
+  "open_chat",
+  "commit",
+  "commit_in_chat",
+  "start_chat",
+  "integrate",
+]);
+
+/** The kinds a card copy gets beyond a plain Bot row: Open card (it fixes and removes through the
+ * card, so rows 20 to 22 read Open card) and rows 23 to 26. */
+const CARD_COPY_KINDS = new Set([
+  ...PLAIN_BOT_KINDS,
+  "open_card",
   "mark_ready",
-  "merge",
-  "remove_worktree",
-  "send_failures",
-  "send_review",
   "waiting_checks",
   "waiting_review",
+  "merge",
 ]);
 
 function* pullVariants(): Generator<PrFacts | undefined> {
@@ -573,7 +718,7 @@ function* pullVariants(): Generator<PrFacts | undefined> {
                 yield pr({ state, draft, headMatches, checks, review, mergeable, mergeState });
 }
 
-function* prFacts(): Generator<ProjectFacts> {
+function* prFacts(): Generator<ActionFacts> {
   const gits: (GitFacts | null)[] = [
     null,
     { ...git, changes: 2 },
@@ -594,12 +739,17 @@ function* prFacts(): Generator<ProjectFacts> {
   for (const readOfPr of pullVariants())
     for (const g of gits)
       for (const c of chats)
-        for (const bot of [false, true])
+        for (const [bot, card] of [
+          [false, false],
+          [true, false],
+          [true, true],
+          [false, true],
+        ] as const)
           for (const merged of [false, true])
-            yield { ...base, ...named, git: g, chats: c, bot, merged, pr: readOfPr };
+            yield { ...base, ...named, git: g, chats: c, bot, card, merged, pr: readOfPr };
 }
 
-test("exhaustive pull request facts: Merge only at Ready to merge, Clean up only at Merged, no Bot PR kind", () => {
+test("exhaustive pull request facts: Merge only at Ready to merge, Clean up only at Merged, no plain Bot PR kind, Open card only on a card copy", () => {
   const violations: string[] = [];
   let n = 0;
   let merges = 0;
@@ -620,12 +770,21 @@ test("exhaustive pull request facts: Merge only at Ready to merge, Clean up only
       violations.push(`clean_up and merged differ: ${why()}`);
     }
     if (isMerged(f) !== (s === "merged")) violations.push(`isMerged and stage differ: ${why()}`);
-    if (f.bot && PR_KINDS.has(a.kind)) {
-      violations.push(`Bot row with a pull request kind: ${why()}`);
+    if (f.bot && !f.card && !PLAIN_BOT_KINDS.has(a.kind)) {
+      violations.push(`plain Bot row with a pull request or git kind: ${why()}`);
+    }
+    if (f.bot && f.card && !CARD_COPY_KINDS.has(a.kind)) {
+      violations.push(`card copy with a git kind: ${why()}`);
+    }
+    if (a.kind === "open_card" && !(f.bot && f.card)) {
+      violations.push(`Open card outside a card copy: ${why()}`);
+    }
+    if (f.bot && f.card && (a.kind === "publish" || a.kind === "open_draft")) {
+      violations.push(`card copy publishes from here: ${why()}`);
     }
     if (violations.length > 5) break;
   }
   expect(violations).toEqual([]);
-  expect(n).toBeGreaterThan(100_000);
+  expect(n).toBeGreaterThan(300_000);
   expect(merges).toBeGreaterThan(30);
 });

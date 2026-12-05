@@ -1,0 +1,723 @@
+"""A Kanban card's Publish (`CardPublish.publish`): every value the owner's confirm showed pinned
+before the push, then one push of that commit to that branch and a draft pull request with that
+title, over real Git (a bare repository as the remote) and a stand-in for the `gh` runs.
+
+The bare repository stands in for `github.com/octo/repo`: `github_repo` maps its path to that
+name, so the push reaches a local folder and no `gh` ever runs. Every push argv a test records is
+scanned for force, a `+` refspec, the base or another branch; every `gh` argv for anything but the
+pinned values. Every repository, account and link here is synthetic.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.automation.test_brief import service, write
+from tests.persistence.test_storage import _workspace
+from tests.persistence.test_storage_bot_code import _id, _insert
+from tests.workspace_code.test_code_checkout import Rig as CodeRig
+from tests.workspace_code.test_code_checkout import _head, _rig
+from tests.workspace_code.test_code_git import _commit, _git, needs_git
+from tests.workspace_code.test_code_health import _bare, _write
+from tests.workspace_code.test_issues import REPO, STDERR, Done, _gh
+from tests.workspace_code.test_pr_actions import FakeFinish
+from tests.workspace_code.test_pulls import FakeRuns, _out, _pr
+from tests.workspace_code.test_roots_api import (
+    _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
+)
+from viki_agent.automation.kanban import card_key
+from viki_agent.code import card_publish, code_remote, issues, pr_actions
+from viki_agent.code.card_publish import CardPublish, Published
+from viki_agent.code.code_files import CodeError
+from viki_agent.code.code_health import Base
+from viki_agent.code.code_integration import CodeIntegration, PushResult
+from viki_agent.code.issues import GhCli
+from viki_agent.code.pr_actions import PullActions
+from viki_agent.code.pulls import PullReader
+from viki_agent.storage import StateError
+
+pytestmark = needs_git
+
+STAMP = "2026-12-05T00:00:00.000Z"
+VAULT, OTHER_VAULT, OTHER_CODE = _id(902), _id(903), _id(901)
+ENGINEER, CHECKER = _id(904), _id(905)
+START, CHECK = _id(1), _id(2)
+WORKTREE = _id(300)
+BRANCH = "viki/bot-20261205-a1b2c3"
+REF = "kanban/Fix login.md"
+TITLE = "Fix the login redirect"
+PULL = f"https://github.com/{REPO}/pull"
+# A push may carry only these options before its remote and its one refspec.
+PUSH_OPTIONS = ("push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no")
+REFSPEC = re.compile(rf"[0-9a-f]{{40}}:refs/heads/{re.escape(BRANCH)}")
+
+
+def card(status: str = "review", project: str = "demo") -> str:
+    return f"---\nstatus: {status}\ntags: [owner/engineer, project/{project}]\n---\n\n# Fix login\n"
+
+
+class Rig:
+    """A trusted code folder whose `main` is on a bare `origin`, project `demo`; a vault whose
+    card `kanban/Fix login.md` is in review; an Engineer Bot granted the folder; and the card's
+    Bot copy: a real worktree in the private area on `viki/bot-20261205-a1b2c3`, one commit ahead
+    of `main`, bound to the Start chat and linked to the card."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.code: CodeRig = _rig(tmp_path)
+        self.bare = _bare(self.code)
+        real = code_remote.github_repo
+
+        def github_repo(url: str) -> tuple[str, str] | None:
+            if Path(url) == self.bare:
+                owner, name = REPO.split("/")
+                return owner, name
+            return real(url)
+
+        monkeypatch.setattr(issues, "github_repo", github_repo)
+        monkeypatch.setattr(pr_actions, "github_repo", github_repo)
+        store = self.code.store
+        self.vault = tmp_path / "vault"
+        write(self.vault / REF, card())
+        with store._connection(write=True) as connection:
+            for workspace_id, kind in (
+                (VAULT, "vault"),
+                (OTHER_VAULT, "vault"),
+                (OTHER_CODE, "code"),
+            ):
+                _insert(connection, "workspaces", _workspace(workspace_id, kind=kind))
+            for number, bot_id in enumerate((ENGINEER, CHECKER)):
+                _insert(
+                    connection,
+                    "bots",
+                    {
+                        "bot_id": bot_id,
+                        "profile_id": _id(20000 + number),
+                        "workspace_id": VAULT,
+                        "chat_session_id": _id(100 + number),
+                        "request_hash": "a" * 64,
+                        "state_revision": 1,
+                        "created_at": STAMP,
+                        "updated_at": STAMP,
+                    },
+                )
+                connection.execute(
+                    "INSERT INTO bot_code_folders VALUES (?,?,?)",
+                    (bot_id, self.code.workspace_id, STAMP),
+                )
+        assert store.ensure_project(self.code.workspace_id, ["demo"], STAMP) == "demo"
+        assert store.ensure_project(OTHER_CODE, ["other"], STAMP) == "other"
+        self.area = self.code.short / "area"
+        self.area.mkdir()
+        self.path = self.area / WORKTREE
+        base_oid = _head(self.code.folder)
+        _git(self.code.folder, "worktree", "add", "-q", "-b", BRANCH, str(self.path), "HEAD")
+        self.head = self.commit("card work\n")
+        store.insert_bot_copy(
+            {
+                "worktree_id": WORKTREE,
+                "workspace_id": self.code.workspace_id,
+                "path": str(self.path),
+                "branch": BRANCH,
+                "base_oid": base_oid,
+                "state": "creating",
+                "created_at": STAMP,
+                "updated_at": STAMP,
+            },
+            {
+                "worktree_id": WORKTREE,
+                "workspace_id": self.code.workspace_id,
+                "bot_id": ENGINEER,
+                "session_id": START,
+                "thread_id": None,
+                "state": "bound",
+                "created_at": STAMP,
+            },
+            limit=32,
+            card={"vault_id": VAULT, "card_ref": REF, "card_key": card_key(VAULT, REF)},
+        )
+        store.update_worktree_state(WORKTREE, "creating", "ready", STAMP)
+        self.run = FakeRuns()
+        environ = {"PATH": str(_gh(tmp_path).parent), "HOME": str(tmp_path / "home")}
+        self.gh = GhCli(store, self.code.git, environ=environ, run=self.run)
+        self.actions = PullActions(
+            self.gh, PullReader(self.gh), store, self.code.git, self.code.resolver, FakeFinish()
+        )
+        self.integration = CodeIntegration(
+            self.code.git,
+            store,
+            self.code.coordinator,
+            self.code.resolver,
+            busy=lambda _session_id: False,
+        )
+        self.live: set[str] = set()
+        self.pushes: list[tuple[str, ...]] = []
+        real_git = self.code.git.git
+
+        def recording(root: Path, *args: str, timeout: float = 5.0) -> str:
+            if "push" in args:
+                self.pushes.append(args)
+            return real_git(root, *args, timeout=timeout)
+
+        monkeypatch.setattr(self.code.git, "git", recording)
+        self.publisher = self.build(self.area)
+
+    def build(self, area: Path) -> CardPublish:
+        return CardPublish(
+            self.code.store,
+            self.code.git,
+            service(self.vault),
+            self.code.resolver,
+            self.integration,
+            self.actions,
+            area=area,
+            live=lambda session_id: session_id in self.live,
+        )
+
+    def commit(self, text: str) -> str:
+        _write(self.path, "a.txt", text)
+        _commit(self.path, "in the card's worktree")
+        return _head(self.path)
+
+    def row(self) -> dict[str, Any]:
+        """The card copy's worktree row as the store has it now."""
+        found = self.code.store.get_worktree(WORKTREE)
+        assert found is not None
+        return dict(found)
+
+    def answer(self, *answers: Done) -> None:
+        self.run.answers = list(answers)
+
+    def admission(self) -> tuple[int, str]:
+        workspace = self.code.workspaces.get(self.code.workspace_id, kind="code")
+        return workspace.policy_revision, workspace.root.physical_id
+
+    def argvs(self) -> list[list[str]]:
+        return [call["argv"][1:] for call in self.run.calls]
+
+    def remote_branch(self) -> str:
+        """The bare repository's `refs/heads/<BRANCH>`, empty when it has none."""
+        return _git(self.bare, "for-each-ref", "--format=%(objectname)", f"refs/heads/{BRANCH}")
+
+    async def publish(self, **changes: Any) -> Published:
+        revision, physical = self.admission()
+        body: dict[str, Any] = {
+            "vault_id": VAULT,
+            "ref": REF,
+            "worktree_id": WORKTREE,
+            "policy_revision": revision,
+            "root_physical_id": physical,
+            "branch": BRANCH,
+            "base": "main",
+            "head_oid": self.head,
+            "title": TITLE,
+            **changes,
+        }
+        return await self.publisher.publish(**body)
+
+    async def refused(self, **changes: Any) -> str:
+        with pytest.raises(CodeError) as refused:
+            await self.publish(**changes)
+        return refused.value.code
+
+    def nothing_left(self) -> None:
+        """No push ran, no `gh` ran and the remote has no copy of the branch."""
+        assert self.pushes == []
+        assert self.run.calls == []
+        assert self.remote_branch() == ""
+
+
+def _push_problems(args: tuple[str, ...]) -> list[str]:
+    """What a push argv holds besides hook options, the fixed options, `origin` and one refspec
+    of a commit to the card's branch."""
+    found: list[str] = []
+    rest = list(args)
+    while rest[:1] == ["-c"]:
+        if not rest[1].startswith("core.hooksPath="):
+            found.append(rest[1])
+        rest = rest[2:]
+    if tuple(rest[: len(PUSH_OPTIONS)]) != PUSH_OPTIONS:
+        found.append("options")
+    tail = rest[len(PUSH_OPTIONS) :]
+    if len(tail) != 2 or tail[0] != "origin" or REFSPEC.fullmatch(tail[1]) is None:
+        found.extend(tail)
+    found += [arg for arg in rest if arg.startswith(("+", "--force", "-f", "--mirror", "--all"))]
+    found += [arg for arg in rest if "main" in arg or "--delete" in arg]
+    return found
+
+
+def _gh_problems(argv: list[str]) -> list[str]:
+    """What a `gh` argv holds besides a list read or the create argv with the pinned values."""
+    if argv[:2] == ["pr", "list"]:
+        return []
+    allowed = [
+        "pr",
+        "create",
+        f"--repo={REPO}",
+        "--draft",
+        f"--head={BRANCH}",
+        "--base=main",
+        f"--title={TITLE}",
+        "--body=",
+    ]
+    return [arg for arg in argv if arg not in allowed] + (["argv"] if argv != allowed else [])
+
+
+@pytest.fixture
+def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Rig]:
+    """The rig, and afterwards every push and `gh` argv it recorded scanned."""
+    made = Rig(tmp_path, monkeypatch)
+    yield made
+    assert [problem for args in made.pushes for problem in _push_problems(args)] == []
+    assert [problem for argv in made.argvs() for problem in _gh_problems(argv)] == []
+
+
+def test_the_scans_catch_force_a_plus_refspec_the_base_and_other_values() -> None:
+    oid = "c" * 40
+    good = ("-c", "core.hooksPath=/x", *PUSH_OPTIONS, "origin", f"{oid}:refs/heads/{BRANCH}")
+    assert _push_problems(good) == []
+    for bad in (
+        (
+            "-c",
+            "core.hooksPath=/x",
+            *PUSH_OPTIONS,
+            "--force",
+            "origin",
+            f"{oid}:refs/heads/{BRANCH}",
+        ),
+        (*PUSH_OPTIONS, "origin", f"+{oid}:refs/heads/{BRANCH}"),
+        (*PUSH_OPTIONS, "origin", f"{oid}:refs/heads/main"),
+        (*PUSH_OPTIONS, "origin", f"{oid}:refs/heads/viki/bot-20261205-ffffff"),
+        (*PUSH_OPTIONS, "origin", f"{oid}:refs/heads/{BRANCH}", "main"),
+        ("-c", "remote.origin.mirror=true", *PUSH_OPTIONS, "origin", f"{oid}:refs/heads/{BRANCH}"),
+    ):
+        assert _push_problems(bad) != [], bad
+    assert _gh_problems(["pr", "create", f"--repo={REPO}", "--draft", f"--head={BRANCH}",
+                         "--base=main", "--title=Something else", "--body="]) != []  # fmt: skip
+
+
+# --- publish ------------------------------------------------------------------------------------
+
+
+async def test_publish_pushes_that_commit_then_opens_the_draft_with_the_title_shown(
+    rig: Rig,
+) -> None:
+    rig.answer(_out([]), _out([]), Done(stdout=f"{PULL}/41\n"))
+    found = await rig.publish()
+    assert found == Published(rig.head, 41, f"{PULL}/41")
+    assert found.as_json() == {
+        "outcome": "published",
+        "pushed_oid": rig.head,
+        "number": 41,
+        "url": f"{PULL}/41",
+    }
+    assert rig.remote_branch().strip() == rig.head
+    [push] = rig.pushes
+    # Hooks off at a private empty folder: the branch is a Bot copy's.
+    assert push[0] == "-c" and push[1].startswith("core.hooksPath=")
+    assert push[2:] == (*PUSH_OPTIONS, "origin", f"{rig.head}:refs/heads/{BRANCH}")
+    before, read, create = rig.argvs()
+    # The read before the push is the one `create` makes: the same argv.
+    assert before == read and read[:2] == ["pr", "list"]
+    assert create == [
+        "pr",
+        "create",
+        f"--repo={REPO}",
+        "--draft",
+        f"--head={BRANCH}",
+        "--base=main",
+        f"--title={TITLE}",
+        "--body=",
+    ]
+
+
+async def test_u1_the_push_moves_the_remote_tracking_branch_so_create_sees_it_pushed(
+    rig: Rig,
+) -> None:
+    # U1: `push origin <oid>:refs/heads/<b>` updates `refs/remotes/origin/<b>` through the
+    # remote's fetch refspec, so B3's not-pushed check passes with no fetch.
+    assert _git(rig.code.folder, "for-each-ref", f"refs/remotes/origin/{BRANCH}") == ""
+    rig.answer(_out([]), _out([]), Done(stdout=f"{PULL}/41\n"))
+    assert (await rig.publish()).number == 41
+    tracking = _git(rig.code.folder, "rev-parse", f"refs/remotes/origin/{BRANCH}").strip()
+    assert tracking == rig.head
+
+
+async def test_with_a_fetch_refspec_that_leaves_the_branch_out_create_refuses_not_pushed(
+    rig: Rig,
+) -> None:
+    # Neither the push nor a one-ref fetch writes a tracking ref no refspec maps.
+    _git(
+        rig.code.folder,
+        "config",
+        "remote.origin.fetch",
+        "+refs/heads/main:refs/remotes/origin/main",
+    )
+    rig.answer(_out([]), _out([]), Done(stdout=f"{PULL}/41\n"))
+    assert await rig.refused() == "not_pushed"
+    assert rig.remote_branch().strip() == rig.head
+    assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"], ["pr", "list"]]
+
+
+async def test_a_retry_pushes_again_and_creates(rig: Rig) -> None:
+    rig.answer(_out([]), _out([]), Done(returncode=1, stdout="", stderr=STDERR))
+    assert await rig.refused() == "create_refused"
+    assert rig.remote_branch().strip() == rig.head
+    rig.answer(_out([]), _out([]), Done(stdout=f"{PULL}/42\n"))
+    assert (await rig.publish()).number == 42
+    assert len(rig.pushes) == 2 and rig.pushes[0][2:] == rig.pushes[1][2:]
+    assert [argv[:2] for argv in rig.argvs()] == [
+        ["pr", "list"],
+        ["pr", "list"],
+        ["pr", "create"],
+        ["pr", "list"],
+        ["pr", "list"],
+        ["pr", "create"],
+    ]
+
+
+@pytest.mark.parametrize("head", ["b" * 40, None])
+async def test_a_branch_with_an_open_pull_request_is_refused_before_any_push(
+    rig: Rig, head: str | None
+) -> None:
+    # A push would move that pull request to a commit its owner never confirmed for it.
+    rig.answer(_out([_pr(41, headRefName=BRANCH, headRefOid=head or rig.head)]))
+    assert await rig.refused() == "pr_exists"
+    [read] = rig.argvs()
+    assert read[:2] == ["pr", "list"] and read[read.index("--head") + 1] == BRANCH
+    assert rig.pushes == [] and rig.remote_branch() == ""
+
+
+async def test_a_closed_pull_request_on_the_branch_does_not_stop_the_publish(rig: Rig) -> None:
+    rig.answer(
+        _out([_pr(40, headRefName=BRANCH, state="CLOSED")]),
+        _out([_pr(40, headRefName=BRANCH, state="CLOSED")]),
+        Done(stdout=f"{PULL}/41\n"),
+    )
+    assert (await rig.publish()).number == 41
+    assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"], ["pr", "list"], ["pr", "create"]]
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [(Done(returncode=1, stderr=STDERR), "gh_failed"), (Done(returncode=4), "gh_signed_out")],
+)
+async def test_a_failed_pull_request_read_refuses_with_nothing_pushed(
+    rig: Rig, answer: Done, code: str
+) -> None:
+    rig.answer(answer)
+    assert await rig.refused() == code
+    assert rig.pushes == [] and rig.remote_branch() == ""
+
+
+async def test_a_timed_out_pull_request_read_refuses_with_nothing_pushed(rig: Rig) -> None:
+    class Expired(Exception):
+        """Stands in for `subprocess.TimeoutExpired`."""
+
+    def during(_argv: list[str]) -> None:
+        raise Expired
+
+    rig.run.during = during
+    assert await rig.refused() == "gh_timeout"
+    assert rig.pushes == [] and rig.remote_branch() == ""
+
+
+async def test_a_push_whose_outcome_is_unknown_opens_no_pull_request(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def unknown(*_args: Any) -> PushResult:
+        return PushResult("unknown", None)
+
+    monkeypatch.setattr(rig.integration, "push", unknown)
+    rig.answer(_out([]))
+    assert await rig.refused() == "push_unknown"
+    # Only the read before the push ran: no create.
+    assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"]]
+
+
+# --- the pins, each on its own, before any push -------------------------------------------------
+
+
+async def test_another_worktree_is_not_the_cards(rig: Rig) -> None:
+    assert await rig.refused(worktree_id=str(uuid.uuid4())) == "not_card_worktree"
+    rig.nothing_left()
+
+
+async def test_another_card_is_not_the_worktrees(rig: Rig) -> None:
+    write(rig.vault / "kanban/Other.md", card())
+    assert await rig.refused(ref="kanban/Other.md") == "not_card_worktree"
+    assert await rig.refused(vault_id=OTHER_VAULT) == "not_card_worktree"
+    rig.nothing_left()
+
+
+async def test_a_released_card_copy_is_not_the_cards_bound_copy(rig: Rig) -> None:
+    with rig.code.store._connection(write=True) as connection:
+        connection.execute("UPDATE bot_code_copies SET state='released'")
+    assert await rig.refused() == "not_card_worktree"
+    rig.nothing_left()
+
+
+async def test_a_card_copy_not_ready_is_refused(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    row = rig.row()
+    monkeypatch.setattr(rig.code.store, "get_worktree", lambda _id: {**row, "state": "removing"})
+    assert await rig.refused() == "not_card_worktree"
+    rig.nothing_left()
+
+
+async def test_a_card_copy_outside_the_private_area_is_refused(rig: Rig) -> None:
+    rig.publisher = rig.build(rig.code.short / "elsewhere")
+    assert await rig.refused() == "not_card_worktree"
+    rig.nothing_left()
+
+
+async def test_two_copies_on_one_card_are_refused(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def conflict(*_args: Any) -> Any:
+        raise StateError("conflict")
+
+    monkeypatch.setattr(rig.code.store, "card_copy", conflict)
+    assert await rig.refused() == "not_card_worktree"
+    rig.nothing_left()
+
+
+@pytest.mark.parametrize("text", [card("working"), card("done"), card(project="other")])
+async def test_a_card_not_in_review_for_this_project_is_refused(rig: Rig, text: str) -> None:
+    write(rig.vault / REF, text)
+    assert await rig.refused() == "card_changed"
+    rig.nothing_left()
+
+
+async def test_a_live_run_of_the_card_is_refused(rig: Rig) -> None:
+    with rig.code.store._connection(write=True) as connection:
+        _insert(
+            connection,
+            "card_runs",
+            {
+                "run_id": str(uuid.uuid4()),
+                "workspace_id": VAULT,
+                "bot_id": CHECKER,
+                "session_id": CHECK,
+                "thread_id": None,
+                "card_key": card_key(VAULT, REF),
+                "ref": REF,
+                "kind": "check",
+                "review_key": "b" * 64,
+                "state": "live",
+                "started_at": STAMP,
+                "ended_at": None,
+            },
+        )
+    assert await rig.refused() == "card_busy"
+    rig.nothing_left()
+
+
+async def test_a_live_process_of_a_card_session_is_refused(rig: Rig) -> None:
+    rig.live.add(START)
+    assert await rig.refused() == "card_busy"
+    rig.nothing_left()
+
+
+async def test_a_branch_other_than_the_rows_is_refused(rig: Rig) -> None:
+    assert await rig.refused(branch="viki/bot-20261205-ffffff") == "branch_not_ours"
+    rig.nothing_left()
+
+
+async def test_a_row_branch_not_named_like_a_bot_copys_is_refused(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = rig.row()
+    monkeypatch.setattr(rig.code.store, "get_worktree", lambda _id: {**row, "branch": "viki/a"})
+    assert await rig.refused(branch="viki/a") == "branch_not_ours"
+    rig.nothing_left()
+
+
+async def test_a_row_not_of_bot_origin_is_refused(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = rig.code.store.worktree_details
+    monkeypatch.setattr(
+        rig.code.store,
+        "worktree_details",
+        lambda ids: {wid: {**row, "origin": "ui"} for wid, row in real(ids).items()},
+    )
+    assert await rig.refused() == "branch_not_ours"
+    rig.nothing_left()
+
+
+@pytest.mark.parametrize("mapping", ["other", "none", "conflict"])
+async def test_a_branch_that_does_not_map_back_to_this_row_alone_is_refused(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, mapping: str
+) -> None:
+    real = rig.row()
+
+    def by_branch(_workspace_id: str, _branch: str) -> Any:
+        if mapping == "conflict":
+            raise StateError("conflict")
+        return None if mapping == "none" else {**real, "worktree_id": _id(301)}
+
+    monkeypatch.setattr(rig.code.store, "worktree_by_branch", by_branch)
+    assert await rig.refused() == "branch_not_ours"
+    rig.nothing_left()
+
+
+async def test_a_main_checkout_with_no_base_branch_is_refused(rig: Rig) -> None:
+    _git(rig.code.folder, "switch", "-q", "--detach")
+    assert await rig.refused() == "no_base"
+    rig.nothing_left()
+
+
+@pytest.mark.parametrize(
+    "found",
+    [Base(BRANCH, "origin", "c" * 40), Base("main", None, "c" * 40), Base("main", "origin", None)],
+)
+async def test_a_base_that_is_the_branch_or_not_on_a_remote_is_refused(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, found: Base
+) -> None:
+    monkeypatch.setattr(card_publish, "sync_base", lambda _git, _folder: found)
+    assert await rig.refused(base=found.branch) == "no_base"
+    rig.nothing_left()
+
+
+async def test_a_fork_whose_base_pushes_to_another_repository_is_refused_before_the_push(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`origin` is the owner's fork and `main` tracks `upstream`, another GitHub repository: no
+    draft could be opened into it from the fork's branch, so Publish refuses `no_base` before
+    anything is pushed, not after."""
+    upstream = rig.code.short / "upstream.git"
+    upstream.mkdir()
+    _git(upstream, "init", "-q", "--bare", "-b", "main")
+    _git(rig.code.folder, "remote", "add", "upstream", str(upstream))
+    _git(rig.code.folder, "push", "-q", "upstream", "main")
+    _git(rig.code.folder, "config", "branch.main.remote", "upstream")
+    _git(rig.code.folder, "config", "branch.main.merge", "refs/heads/main")
+    mapped = pr_actions.github_repo
+
+    def github_repo(url: str) -> tuple[str, str] | None:
+        return ("upstream-owner", "repo") if Path(url) == upstream else mapped(url)
+
+    monkeypatch.setattr(pr_actions, "github_repo", github_repo)
+    rig.answer(_out([]), _out([]), Done(stdout=f"{PULL}/41\n"))
+    assert await rig.refused() == "no_base"
+    rig.nothing_left()
+
+
+async def test_a_base_other_than_the_one_shown_is_refused(rig: Rig) -> None:
+    assert await rig.refused(base="develop") == "pr_changed"
+    rig.nothing_left()
+
+
+async def test_the_base_compares_without_letter_case(rig: Rig) -> None:
+    rig.answer(_out([]), _out([]), Done(stdout=f"{PULL}/41\n"))
+    assert (await rig.publish(base="MAIN")).number == 41
+    assert "--base=main" in rig.argvs()[2]
+
+
+async def test_a_commit_other_than_the_trees_head_is_refused(rig: Rig) -> None:
+    shown = rig.head
+    rig.commit("later\n")
+    assert await rig.refused(head_oid=shown) == "stale_review"
+    rig.nothing_left()
+
+
+async def test_a_commit_landing_between_the_pins_and_the_push_pushes_nothing(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = rig.actions.refuse_open_pull
+
+    async def then_commit(*args: Any) -> None:
+        await real(*args)
+        rig.commit("a live card session commits after the pins\n")
+
+    monkeypatch.setattr(rig.actions, "refuse_open_pull", then_commit)
+    rig.answer(_out([]))
+    assert await rig.refused() == "stale_review"
+    assert rig.pushes == [] and rig.remote_branch() == ""
+
+
+async def test_the_push_runs_no_repository_hook_that_a_plain_push_runs(rig: Rig) -> None:
+    hooks = rig.code.folder / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    names = ("pre-push", "reference-transaction", "post-checkout")
+    markers = {name: rig.code.short / f"{name}-ran" for name in names}
+    for name, marker in markers.items():
+        hook = hooks / name
+        hook.write_bytes(f"#!/bin/sh\necho ran > '{marker.as_posix()}'\nexit 0\n".encode())
+        hook.chmod(0o755)
+    # Control: the same hooks run for a plain push from the folder.
+    _git(rig.code.folder, "push", "-q", "origin", "main")
+    assert markers["pre-push"].exists() and markers["reference-transaction"].exists()
+    for marker in markers.values():
+        marker.unlink(missing_ok=True)
+    rig.answer(_out([]), _out([]), Done(stdout=f"{PULL}/41\n"))
+    assert (await rig.publish()).number == 41
+    assert rig.remote_branch().strip() == rig.head
+    assert [name for name, marker in markers.items() if marker.exists()] == []
+
+
+async def test_a_tree_switched_to_another_branch_is_refused(rig: Rig) -> None:
+    _git(rig.path, "switch", "-q", "-c", "viki/bot-20261205-bbbbbb")
+    assert await rig.refused() == "stale_review"
+    rig.nothing_left()
+
+
+async def test_a_commit_already_in_the_base_has_nothing_to_publish(rig: Rig) -> None:
+    _git(rig.code.folder, "merge", "-q", "--ff-only", BRANCH)
+    _git(rig.code.folder, "push", "-q", "origin", "main")
+    assert await rig.refused() == "nothing_to_publish"
+    rig.nothing_left()
+
+
+async def test_a_stale_admission_is_refused_before_any_git_command(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran: list[tuple[str, ...]] = []
+    real = rig.code.git.git
+
+    def counting(root: Path, *args: str, timeout: float = 5.0) -> str:
+        ran.append(args)
+        return real(root, *args, timeout=timeout)
+
+    monkeypatch.setattr(rig.code.git, "git", counting)
+    revision, _physical = rig.admission()
+    assert await rig.refused(policy_revision=revision + 1) == "workspace_changed"
+    assert await rig.refused(root_physical_id="1:2") == "workspace_changed"
+    assert ran == []
+    rig.nothing_left()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"title": "  Fix the login redirect"},
+        {"title": "Fix the​ login redirect"},
+        {"title": ""},
+        {"title": None},
+        {"head_oid": "C" * 40},
+        {"head_oid": "c" * 39},
+        {"branch": "-viki"},
+        {"branch": 5},
+        {"base": "a..b"},
+        {"base": None},
+        {"worktree_id": "not-a-uuid"},
+        {"vault_id": WORKTREE.upper()},
+        {"ref": None},
+        {"policy_revision": True},
+        {"root_physical_id": 12},
+    ],
+)
+async def test_a_bad_body_is_refused_before_anything(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, changes: dict[str, Any]
+) -> None:
+    def unreachable(*_args: Any) -> Any:
+        raise AssertionError("nothing may be read for a refused body")
+
+    monkeypatch.setattr(rig.code.store, "card_copy", unreachable)
+    assert await rig.refused(**changes) == "invalid_body"
+    rig.nothing_left()

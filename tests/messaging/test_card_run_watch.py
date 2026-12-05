@@ -15,6 +15,8 @@ from typing import Any
 
 import pytest
 
+from tests.persistence.test_storage import _workspace
+from tests.persistence.test_storage_bot_code import _insert
 from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import stamp
 from viki_agent.messaging import card_runs
@@ -674,3 +676,248 @@ def test_observe_logs_instead_of_raising(
         watch.observe(session, {"type": "background.changed", "data": [1]})  # not an object
         feed(watch, session, "turn.done")  # its end needs a running event loop; none runs here
     assert caplog.text.count("card run watch failed") == 3
+
+
+# --- one writer: a card session's process closes before its run's end is written (D-1)
+
+CODE = str(uuid.uuid4())
+
+
+def card_copy(store: SessionStore, ref: str = REF) -> str:
+    """A Kanban card's Bot copy, bound to a Start session and linked to the card at `ref` of
+    `WORKSPACE`, as `BotCode`'s card insert makes it: each task, check or fix run of that card
+    reaches it (`SessionStore.card_copy_for_session`). Answers the Start session."""
+    bot_id, start, worktree_id = _id(), _id(), _id()
+    with store._connection(write=True) as connection:
+        for workspace_id, kind in ((CODE, "code"), (WORKSPACE, "vault")):
+            _insert(connection, "workspaces", _workspace(workspace_id, kind=kind))
+        _insert(
+            connection,
+            "bots",
+            {
+                "bot_id": bot_id,
+                "profile_id": _id(),
+                "workspace_id": WORKSPACE,
+                "chat_session_id": _id(),
+                "request_hash": "a" * 64,
+                "state_revision": 1,
+                "created_at": STAMP,
+                "updated_at": STAMP,
+            },
+        )
+        connection.execute("INSERT INTO bot_code_folders VALUES (?,?,?)", (bot_id, CODE, STAMP))
+    store.insert_bot_copy(
+        {
+            "worktree_id": worktree_id,
+            "workspace_id": CODE,
+            "path": f"C:/code/area/{worktree_id}",
+            "branch": "viki/bot-20261205-a1b2c3",
+            "base_oid": "a" * 40,
+            "state": "creating",
+            "created_at": STAMP,
+            "updated_at": STAMP,
+        },
+        {
+            "worktree_id": worktree_id,
+            "workspace_id": CODE,
+            "bot_id": bot_id,
+            "session_id": start,
+            "thread_id": None,
+            "state": "bound",
+            "created_at": STAMP,
+        },
+        limit=32,
+        card={"vault_id": WORKSPACE, "card_ref": ref, "card_key": card_key(WORKSPACE, ref)},
+    )
+    return start
+
+
+class Hook:
+    """The watch's `before_end`: records each session id with its run's row as the call found
+    it, then waits for `release` (set at once unless `gated`) and raises `fail` when given."""
+
+    def __init__(
+        self, store: SessionStore, run_id: str, *, gated: bool = False, fail: bool = False
+    ) -> None:
+        self.store, self.run_id, self.fail = store, run_id, fail
+        self.calls: list[tuple[str, tuple[str, str | None]]] = []
+        self.called = asyncio.Event()
+        self.release = asyncio.Event()
+        self.finished = asyncio.Event()  # set once a call has run to its end
+        self.cancelled = False
+        self.idle_only: list[bool] = []
+        if not gated:
+            self.release.set()
+
+    async def __call__(self, session_id: str, *, idle_only: bool) -> None:
+        self.idle_only.append(idle_only)
+        self.calls.append((session_id, row(self.store, self.run_id)))
+        self.called.set()
+        try:
+            await self.release.wait()
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        self.finished.set()
+        if self.fail:
+            raise RuntimeError("close failed at C:/home/me/secret")
+
+
+@pytest.mark.parametrize("kind", ["task", "check", "fix"])
+async def test_a_card_sessions_run_end_waits_for_before_end(store: SessionStore, kind: str) -> None:
+    card_copy(store)
+    run_id, session = seed(store, kind=kind)
+    hook = Hook(store, run_id, gated=True)
+    notes = Notes()
+    watch = CardRunWatch(store, notify=notes, now=lambda: STAMP, before_end=hook)
+    watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind=kind)
+    feed(watch, session, "turn.started", "turn.done")
+
+    async with asyncio.timeout(HANG_GUARD_S):
+        await hook.called.wait()
+    assert hook.calls == [(session, LIVE)]
+    assert row(store, run_id) == LIVE  # the end waits for the hook
+    hook.release.set()
+    await drained(watch)
+    assert row(store, run_id) == ENDED
+    assert hook.calls == [(session, LIVE)]
+    assert hook.idle_only == [True]  # never a close that interrupts a turn
+
+
+@pytest.mark.parametrize("failure", ["raises", "times_out"])
+async def test_a_failing_before_end_still_ends_the_run(
+    store: SessionStore, caplog: pytest.LogCaptureFixture, failure: str
+) -> None:
+    card_copy(store)
+    run_id, session = seed(store)
+    hook = Hook(store, run_id, gated=failure == "times_out", fail=failure == "raises")
+    watch = CardRunWatch(
+        store, notify=Notes(), now=lambda: STAMP, before_end=hook, before_end_s=TINY_S
+    )
+    with caplog.at_level(logging.WARNING):
+        watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="task")
+        feed(watch, session, "turn.started", "turn.done")
+        await drained(watch)
+    assert row(store, run_id) == ENDED
+    code = "RuntimeError" if failure == "raises" else "TimeoutError"
+    assert f"card session not closed before its run ended: {code}" in caplog.text
+    assert "C:/home/me" not in caplog.text and session not in caplog.text
+    await watch.close()
+
+
+async def test_a_before_end_that_outlasts_its_wait_runs_on_to_its_end(
+    store: SessionStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The wait times out and the end is written, but the hook (the server's `manager.close`)
+    is not cancelled halfway: it finishes in the background, and a failure then is logged."""
+    card_copy(store)
+    run_id, session = seed(store)
+    hook = Hook(store, run_id, gated=True, fail=True)
+    watch = CardRunWatch(
+        store, notify=Notes(), now=lambda: STAMP, before_end=hook, before_end_s=TINY_S
+    )
+    with caplog.at_level(logging.WARNING):
+        watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="task")
+        feed(watch, session, "turn.started", "turn.done")
+        await drained(watch)
+        assert row(store, run_id) == ENDED
+        assert not hook.finished.is_set() and not hook.cancelled
+        hook.release.set()
+        async with asyncio.timeout(HANG_GUARD_S):
+            await hook.finished.wait()
+            while watch._closings:  # its done callback drops it
+                await asyncio.sleep(0)
+    assert not hook.cancelled
+    assert "card session not closed before its run ended: TimeoutError" in caplog.text
+    assert "card session not closed before its run ended: RuntimeError" in caplog.text
+    assert "C:/home/me" not in caplog.text and session not in caplog.text
+    await watch.close()
+
+
+async def test_close_gives_a_running_before_end_its_bound_then_cancels_it(
+    store: SessionStore,
+) -> None:
+    card_copy(store)
+    run_id, session = seed(store)
+    hook = Hook(store, run_id, gated=True)
+    watch = CardRunWatch(
+        store, notify=Notes(), now=lambda: STAMP, before_end=hook, before_end_s=TINY_S
+    )
+    watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="task")
+    feed(watch, session, "turn.started", "turn.done")
+    await drained(watch)
+    assert len(watch._closings) == 1
+    await watch.close()  # nothing is left running past the watch
+    assert hook.cancelled and not watch._closings
+
+
+async def test_a_turn_started_while_before_end_runs_keeps_the_run_live(
+    store: SessionStore,
+) -> None:
+    card_copy(store)
+    run_id, session = seed(store)
+    hook = Hook(store, run_id, gated=True)
+    watch = CardRunWatch(store, notify=Notes(), now=lambda: STAMP, before_end=hook)
+    watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="task")
+    feed(watch, session, "turn.started", "turn.done")
+    async with asyncio.timeout(HANG_GUARD_S):
+        await hook.called.wait()
+    feed(watch, session, "turn.started")  # the owner typed into the chat meanwhile
+    hook.release.set()
+    await drained(watch)
+    assert row(store, run_id) == LIVE
+
+
+UNTOUCHED = ["no_card_copy", "thread_run", "routine_run", "closed_session"]
+
+
+@pytest.mark.parametrize("case", UNTOUCHED)
+async def test_runs_that_are_not_a_live_card_sessions_skip_before_end(
+    store: SessionStore, case: str
+) -> None:
+    """A run with no card copy, a thread or routine run of a card, and a run whose session has
+    already closed: nothing to close, so the end is written as before."""
+    if case != "no_card_copy":
+        card_copy(store)
+    kind = {"thread_run": "thread", "routine_run": "routine"}.get(case, "task")
+    run_id, session = seed(store, kind=kind)
+    hook = Hook(store, run_id)
+    notes = Notes()
+    watch = CardRunWatch(store, notify=notes, now=lambda: STAMP, before_end=hook, settle_s=TINY_S)
+    watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind=kind)
+    last = "session.closed" if case == "closed_session" else "turn.done"
+    feed(watch, session, "turn.started", last)
+    await notes.until(2)  # the track, then the end (a thread's after its settle)
+    await drained(watch)
+    assert row(store, run_id) == ENDED
+    assert hook.calls == []
+
+
+async def test_a_turn_started_during_the_copy_lookup_skips_before_end(
+    store: SessionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner sends right after `turn.done`: the session's `turn.started` lands while the
+    watch is still looking up its card copy. The close is skipped, so the new turn is not
+    interrupted and the chat stays open, and the run stays live."""
+    card_copy(store)
+    run_id, session = seed(store)
+    hook = Hook(store, run_id)
+    looking, go_on = threading.Event(), threading.Event()
+    real = store.card_copy_for_session
+
+    def gated(session_id: str) -> Any:
+        looking.set()
+        assert go_on.wait(HANG_GUARD_S)
+        return real(session_id)
+
+    monkeypatch.setattr(store, "card_copy_for_session", gated)
+    watch = CardRunWatch(store, notify=Notes(), now=lambda: STAMP, before_end=hook)
+    watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="task")
+    feed(watch, session, "turn.started", "turn.done")
+    assert await asyncio.to_thread(looking.wait, HANG_GUARD_S)
+    feed(watch, session, "turn.started")  # the owner's next message
+    go_on.set()
+    await drained(watch)
+    assert hook.calls == []
+    assert row(store, run_id) == LIVE
+    await watch.close()

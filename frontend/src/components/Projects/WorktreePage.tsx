@@ -178,6 +178,9 @@ const PR_KINDS: readonly PrimaryAction["kind"][] = [
   "remove_worktree",
 ];
 
+/** The pull request buttons a card's Bot copy keeps: Publish is the Kanban card's (Open card). */
+const CARD_PR_KINDS: readonly PrimaryAction["kind"][] = ["mark_ready", "merge"];
+
 /** The words for a refused or failed pull request write: the catalog's row for its code, else the
  * generic line. */
 function prRefusalText(error: unknown): string {
@@ -268,6 +271,8 @@ export interface WorktreePageProps {
     conflicts: number;
     operation: GitOperation | null;
   }): void;
+  /** A card copy's Open card: the Kanban card its row names. Absent: no Open card button. */
+  onOpenCard?(card: { vault_id: string; ref: string }): void;
 }
 
 export function WorktreePage({
@@ -292,6 +297,7 @@ export function WorktreePage({
   onPrChanged,
   prActions,
   onFixConflicts,
+  onOpenCard,
 }: WorktreePageProps): ReactElement {
   const ids = useId();
   const [tab, setTab] = useState<TabId>("changes");
@@ -325,8 +331,12 @@ export function WorktreePage({
   const shownStage = stage(withGit);
   const action = primaryAction(withGit);
   const chatToOpen = facts.chats.runningId ?? facts.chats.waitingId ?? chats[0]?.id ?? null;
-  // A Bot's copy changes only through its Bot: it shows its health and offers no git action.
-  const bots = GIT_KINDS.includes(action.kind) || PR_KINDS.includes(action.kind);
+  // A Bot's copy changes only through its Bot: it shows its health and offers no git action. A
+  // card's copy (C3) also takes Mark ready and Merge, which the server admits for it.
+  const cardCopy = row.bot && facts.card === true;
+  const bots =
+    GIT_KINDS.includes(action.kind) ||
+    (PR_KINDS.includes(action.kind) && !(cardCopy && CARD_PR_KINDS.includes(action.kind)));
   const waiting = action.kind === "waiting_checks" || action.kind === "waiting_review";
   const label = row.bot && bots ? "" : buttonLabel(action);
   const rootId = folder.root_physical_id;
@@ -350,7 +360,7 @@ export function WorktreePage({
         }
       : null;
   const canGit = target !== null && !running && busy === null && !row.bot;
-  const canPr = !running && busy === null && !row.bot && rootId !== undefined;
+  const canPr = !running && busy === null && (!row.bot || cardCopy) && rootId !== undefined;
 
   // Leaving the page drops a draft that is still being read, so it never opens a chat later.
   const sendCall = useRef<AbortController | null>(null);
@@ -589,6 +599,8 @@ export function WorktreePage({
         return pulls !== undefined;
       case "remove_worktree":
         return onRemove !== undefined;
+      case "open_card":
+        return onOpenCard !== undefined && row.card !== null;
       default:
         return true;
     }
@@ -716,6 +728,9 @@ export function WorktreePage({
         break;
       case "remove_worktree":
         onRemove?.();
+        break;
+      case "open_card":
+        if (row.card !== null) onOpenCard?.(row.card);
         break;
       case "commit":
       case "integrate":

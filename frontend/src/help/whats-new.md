@@ -4,6 +4,7 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **Start a code card on Kanban:** Engineer and Checker share one worktree, and you publish its draft pull request from the card.
 - **Pull requests from Projects.** Worktrees open draft pull requests, mark them ready and merge them from the window, then clean up.
 - **Git health in Projects.** Projects show changes, ahead and behind on every worktree. Update from base, Pull, Push and Abort merge work from the worktree page.
 - **Storage.** See how much space each worktree takes, set a budget, and reclaim build output from idle worktrees.

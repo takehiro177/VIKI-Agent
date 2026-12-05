@@ -17,6 +17,7 @@ import {
   kanbanStopped,
   needsYouSet,
   runStopped,
+  startTarget,
   wakeTarget,
 } from "./kanbanCards";
 
@@ -547,6 +548,124 @@ describe("wakeTarget", () => {
 
   it("is null for a card with no owners", () => {
     expect(wakeTarget([], [bot("w", "p", "Writer")], "w1")).toBeNull();
+  });
+});
+
+describe("card project", () => {
+  const cardOf = (tags: string[], status = "todo") =>
+    group(groups([item("kanban/a.md", {}, { tags, status })]), status)?.cards[0];
+
+  it("is the slug of exactly one project/ tag", () => {
+    expect(cardOf(["owner/engineer", "project/viki-agent"])?.project).toBe("viki-agent");
+  });
+
+  it("counts a repeated tag once", () => {
+    const card = cardOf(["project/x", "project/x"]);
+    expect(card?.project).toBe("x");
+    expect(card?.severalProjects).toBeUndefined();
+  });
+
+  it("is absent with no project/ tag, and an empty slug or another spelling is no tag", () => {
+    for (const tags of [[], ["owner/engineer"], ["project/"], ["Project/x"], ["projects/x"]]) {
+      const card = cardOf(tags);
+      expect(card).toBeDefined();
+      expect(card && "project" in card).toBe(false);
+      expect(card?.severalProjects).toBeUndefined();
+    }
+  });
+
+  it("is absent with several project/ tags, which the card marks", () => {
+    const card = cardOf(["project/a", "project/b"]);
+    expect(card && "project" in card).toBe(false);
+    expect(card?.severalProjects).toBe(true);
+  });
+
+  it("is absent on a card that could not be read", () => {
+    const g = groups([item("kanban/a.md", { state: "unreadable", reason: "read_failed" }, null)]);
+    const card = group(g, "unread")?.cards[0];
+    expect(card && "project" in card).toBe(false);
+  });
+});
+
+describe("startTarget", () => {
+  const engineer = (slug: string | null | undefined, ws = "w1") =>
+    ({
+      ...bot("e1", "p-engineer", "Engineer", ws),
+      ...(slug === undefined
+        ? {}
+        : { code_folder: { workspace_id: ws, name: "Repo", ...(slug === null ? {} : { slug }) } }),
+    }) as BotRow;
+  const todo = (over: Partial<KanbanCard> = {}): KanbanCard => ({
+    ...bareCard("todo"),
+    owners: ["engineer"],
+    project: "viki",
+    ...over,
+  });
+
+  it("starts with the owner Bot when its folder is the card's project", () => {
+    const owner = engineer("viki");
+    expect(startTarget(todo(), [owner], "w1")).toEqual({
+      kind: "start",
+      botId: "e1",
+      bot: owner,
+    });
+  });
+
+  it("starts a working card too (Resume of a stopped code card)", () => {
+    expect(startTarget(todo({ status: "working" }), [engineer("viki")], "w1")).toMatchObject({
+      kind: "start",
+      botId: "e1",
+    });
+  });
+
+  it("is null for a card that is not todo or working", () => {
+    for (const status of ["review", "blocked", "done", "cancelled", null]) {
+      expect(startTarget(todo({ status }), [engineer("viki")], "w1")).toBeNull();
+    }
+  });
+
+  it("refuses no_project and several_projects before looking at an owner", () => {
+    const { project: _drop, ...bare } = todo();
+    expect(startTarget(bare, [], "w1")).toEqual({ kind: "refused", reason: "no_project" });
+    expect(startTarget({ ...bare, severalProjects: true }, [], "w1")).toEqual({
+      kind: "refused",
+      reason: "several_projects",
+    });
+  });
+
+  it("refuses no_owner for a card with no owner, or an owner seat nobody works", () => {
+    expect(startTarget(todo({ owners: [] }), [engineer("viki")], "w1")).toEqual({
+      kind: "refused",
+      reason: "no_owner",
+    });
+    expect(startTarget(todo(), [], "w1")).toEqual({ kind: "refused", reason: "no_owner" });
+    expect(startTarget(todo(), [engineer("viki", "w2")], "w1")).toEqual({
+      kind: "refused",
+      reason: "no_owner",
+    });
+  });
+
+  it("refuses not_granted, naming the owner Bot, when its folder is another project, has no slug or none", () => {
+    for (const slug of ["other", null, undefined]) {
+      const owner = engineer(slug);
+      expect(startTarget(todo(), [owner], "w1")).toEqual({
+        kind: "refused",
+        reason: "not_granted",
+        bot: owner,
+      });
+    }
+    const noFolder = { ...engineer("viki"), code_folder: null } as BotRow;
+    expect(startTarget(todo(), [noFolder], "w1")).toMatchObject({ reason: "not_granted" });
+  });
+
+  it("goes only to the owner Bot, not to another Bot granted the project", () => {
+    const other = {
+      ...bot("d1", "p-desk", "Desk"),
+      code_folder: { workspace_id: "w1", name: "R", slug: "viki" },
+    } as BotRow;
+    expect(startTarget(todo(), [engineer("other"), other], "w1")).toMatchObject({
+      reason: "not_granted",
+    });
   });
 });
 

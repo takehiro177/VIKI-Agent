@@ -833,3 +833,28 @@ def test_remove_and_reset_delete_only_the_removed_bots_card_runs(
     service.reset(workspace_id)
     assert owners() == {elsewhere["bot_id"]}
     assert service.get(elsewhere["bot_id"])["card_runs"][0]["ref"] == "kanban/2.md"
+
+
+def test_a_code_folder_reply_carries_its_project_slug(service: bots.BotService) -> None:
+    bot, folder = _bot(service), _vault(service, kind="code")
+    service.store.ensure_project(folder, ["synthetic"], _STAMP)
+    with service.store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO bot_code_folders VALUES (?,?,?)", (bot["bot_id"], folder, _STAMP)
+        )
+    (listed,) = service.list()
+    assert listed["code_folder"] == {
+        "workspace_id": folder,
+        "name": listed["code_folder"]["name"],
+        "slug": "synthetic",
+    }
+    assert set(listed["code_folder"]) == {"workspace_id", "name", "slug"}
+
+
+def test_a_code_folder_without_a_project_row_has_no_slug(service: bots.BotService) -> None:
+    bot, folder = _bot(service), _vault(service, kind="code")
+    with service.store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO bot_code_folders VALUES (?,?,?)", (bot["bot_id"], folder, _STAMP)
+        )
+    assert service.list()[0]["code_folder"]["slug"] is None

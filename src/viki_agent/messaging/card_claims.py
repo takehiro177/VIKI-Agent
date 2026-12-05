@@ -1,5 +1,6 @@
-"""Claim check and send-back (fix) runs: the window-side Checker launcher's claim of a fresh
-session before it starts a check or fix task thread (section 4, `docs/work/bot-work-settle.md`).
+"""Claim task, check and send-back (fix) runs: the window's claim of a fresh session before it
+starts a Kanban card's task thread (`claim_task`, the card's Start) or a check or fix task thread
+(`claim_run`, the Checker launcher; section 4, `docs/work/bot-work-settle.md`).
 
 `claim_run` is `card_runs.bind_run`'s sibling for the two kinds `bind_run` refuses: a window
 claims a brand-new session id for the Checker Bot (a check) or the review seat's Bot (a fix)
@@ -71,7 +72,7 @@ def _live_holder(connection: sqlite3.Connection, workspace_id: str, key: str) ->
 
 
 def _review_row(
-    connection: sqlite3.Connection, workspace_id: str, key: str, kind: str, review_key: str
+    connection: sqlite3.Connection, workspace_id: str, key: str, kind: str, review_key: str | None
 ) -> sqlite3.Row | None:
     return connection.execute(
         "SELECT run_id,state FROM card_runs "
@@ -111,6 +112,40 @@ def _inherit_taint(
         )
 
 
+def _ungranted(connection: sqlite3.Connection, bot_id: str, workspace_id: str, key: str) -> bool:
+    """Whether the card has a Bot copy (`worktree_cards`, bound or released; a settled `former`
+    one is history) in a code folder that is not the Bot's grant (`bot_code_folders`): its spawn
+    would refuse, so the claim refuses first."""
+    return (
+        connection.execute(
+            "SELECT 1 FROM worktree_cards l JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
+            "WHERE l.vault_id=? AND l.card_key=? AND c.state<>'former' "
+            "AND NOT EXISTS (SELECT 1 FROM bot_code_folders f "
+            "WHERE f.bot_id=? AND f.workspace_id=c.workspace_id)",
+            (workspace_id, key, bot_id),
+        ).fetchone()
+        is not None
+    )
+
+
+def claim_task(
+    connection: sqlite3.Connection, *, bot_id: str, session_id: str, ref: object, now: str
+) -> tuple[str, bool]:
+    """Claim a fresh session for the task run of the card at `ref`, before that session's task
+    thread starts (a code card's Start): the run id, and whether this call replayed an
+    already-claimed session. The rules, refusals, taint and prune are `claim_run`'s, without a
+    review key, the fix cap or the code-folder grant (Start checks the project grant first)."""
+    return _claim(
+        connection,
+        bot_id=bot_id,
+        session_id=session_id,
+        ref=ref,
+        kind="task",
+        review_key=None,
+        now=now,
+    )
+
+
 def claim_run(
     connection: sqlite3.Connection,
     *,
@@ -130,7 +165,8 @@ def claim_run(
     (`session_id` is some Bot's reserved main-chat id, this claim's Bot or any other's - a main
     chat's id exists in `bots.chat_session_id` from that Bot's creation, before
     `session_profile_bindings` ever gets a row for it, so the fresh-session check alone would miss
-    one that has never been prepared), `card_held` (another live run already holds the card),
+    one that has never been prepared), `ungranted` (the card has a bound or released Bot copy in a
+    code folder this Bot is not granted), `card_held` (another live run already holds the card),
     `checked` (a check or fix already holds this exact review key on this card), `capped`
     (`MAX_FIXES` fix rows already sit on the card). A replay - the same session, card, kind and
     review key as an existing row - returns that row's id, whatever its state; a session is never
@@ -145,11 +181,31 @@ def claim_run(
     with the claim: the run reads a card any tainted session of the vault may have written, so it
     starts tainted itself from before its task thread can make a single tool call.
     """
-    connection.row_factory = sqlite3.Row
     if kind not in ("check", "fix"):
         raise CardRunError("invalid_input")
+    return _claim(
+        connection,
+        bot_id=bot_id,
+        session_id=session_id,
+        ref=ref,
+        kind=kind,
+        review_key=_review_key(review_key),
+        now=now,
+    )
+
+
+def _claim(
+    connection: sqlite3.Connection,
+    *,
+    bot_id: str,
+    session_id: str,
+    ref: object,
+    kind: Literal["task", "check", "fix"],
+    review_key: str | None,
+    now: str,
+) -> tuple[str, bool]:
+    connection.row_factory = sqlite3.Row
     ref = card_ref(ref)
-    review_key = _review_key(review_key)
     bot_id = _id(bot_id)
 
     bot = connection.execute("SELECT workspace_id FROM bots WHERE bot_id=?", (bot_id,)).fetchone()
@@ -179,13 +235,15 @@ def claim_run(
             return existing["run_id"], True
         raise CardRunError("invalid_input")
 
+    if kind != "task" and _ungranted(connection, bot_id, workspace_id, key):
+        raise CardRunError("ungranted")
     if _live_holder(connection, workspace_id, key) is not None:
         raise CardRunError("card_held")
 
     if kind == "check":
         if _review_row(connection, workspace_id, key, "check", review_key) is not None:
             raise CardRunError("checked")
-    else:
+    elif kind == "fix":
         check_row = _review_row(connection, workspace_id, key, "check", review_key)
         if check_row is None or check_row["state"] != "ended":
             raise CardRunError("invalid_input")

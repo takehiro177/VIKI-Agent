@@ -1468,12 +1468,63 @@ class WorktreeService:
         reason `done` would archive it for (`dirty`, `unpushed`, `not_merged`), so nothing is
         archived and the branch stays. Every keep is answered, not raised; refuses only as
         `_target` does (`unknown_worktree`, `worktree_not_ready`, `bot_copy_root`,
-        `unavailable`)."""
-        row = await asyncio.to_thread(self._target, worktree_id, ready=True)
+        `unavailable`).
+
+        A Kanban card's Bot copy (`SessionStore.is_card_copy`) is released first
+        (`release_card_copy`), under a spawn block, and only while no run of its card is live
+        and no process runs in it, else `card_busy` with nothing changed; then it is settled
+        as a released copy, remove-only. Removed, its release finishes (`former`); kept, it
+        stays released for the release round. A `former` card copy refuses `bot_copy_root`."""
+        try:
+            card = await asyncio.to_thread(self._store.is_card_copy, worktree_id)
+        except StateError:
+            raise WorktreeError("unavailable") from None
+        if not card:
+            row = await asyncio.to_thread(self._target, worktree_id, ready=True)
+            folder = await asyncio.to_thread(self._load_folder, row["workspace_id"])
+            return await self._sweep_row(
+                row, folder, finishing=True, remove_only=True, run=_ProofRun(prs)
+            )
+
+        def release():  # -> (the row, the copy's binding once released; None when not ready)
+            found = self._store.get_worktree(worktree_id)
+            if found is None or found["state"] != "ready":
+                return found, None
+            # No card session can be live: the spawn block holds every start of this copy off
+            # (`BotCode.resolve`) and no process ran in it when asked on the loop below.
+            self._store.release_card_copy(worktree_id, live=lambda _session_id: False)
+            return found, self._store.copy_states([worktree_id]).get(worktree_id)
+
+        if worktree_id in self._removing:
+            return Decision(worktree_id, "keep", "busy", None, None, None)
+        self._removing.add(worktree_id)
+        self._roots.block(worktree_id)
+        try:
+            if await self._roots.live_in(worktree_id) or self._in_use(worktree_id):
+                raise WorktreeError("card_busy")
+            try:
+                row, copy = await asyncio.to_thread(release)
+            except StateError as exc:
+                raise WorktreeError(
+                    "card_busy" if exc.code == "card_busy" else "unavailable"
+                ) from None
+        finally:
+            self._roots.unblock(worktree_id)
+            self._removing.discard(worktree_id)
+        if row is None:
+            raise WorktreeError("unknown_worktree")
+        if row["state"] != "ready":
+            raise WorktreeError("worktree_not_ready")
+        if copy is None or copy["state"] != "released":
+            raise WorktreeError("bot_copy_root")
         folder = await asyncio.to_thread(self._load_folder, row["workspace_id"])
-        return await self._sweep_row(
-            row, folder, finishing=True, remove_only=True, run=_ProofRun(prs)
+        decision = await self._sweep_row(
+            row, folder, "released", finishing=True, remove_only=True, run=_ProofRun(prs)
         )
+        after = await asyncio.to_thread(self._store.get_worktree, worktree_id)
+        if after is None or after["state"] == "removed":
+            await asyncio.to_thread(self._finish_release, worktree_id)
+        return decision
 
     def _target(self, worktree_id: str, *, ready: bool) -> WorktreeRow:
         """The row `set_detail` (any state but `removed`) or `done` (`ready` only) works on:
@@ -2961,12 +3012,19 @@ class WorktreeService:
         goes only with a `proof` that proves it merged (`_delete_proven`)."""
         # The verdict read the pin before the row moved to `removing`; a pin set since lands
         # here, and `set_worktree_detail` refuses any later one.
+        # Likewise a Bot copy bound since the verdict read it released (a reopened Kanban card's
+        # Start binds a released copy whose row is `ready` again, `rebind_card_copy`): it is a
+        # bound copy's tree now, kept as the verdict keeps one. Once the row is `removing`, no
+        # such bind lands.
         try:
             detail = self._store.worktree_details([row["worktree_id"]]).get(row["worktree_id"])
+            copy = self._store.copy_states([row["worktree_id"]]).get(row["worktree_id"])
         except StateError:
             return self._kept(row, decision, "unknown", back), None
         if detail is not None and detail["pinned"]:
             return self._kept(row, decision, "pinned", back), None
+        if copy is not None and copy["state"] == "bound":
+            return self._kept(row, decision, "bot_chat", back), None
         if decision.reason == "missing":
             return self._remove_missing(code_root, row, decision)
         tree = Path(row["path"])

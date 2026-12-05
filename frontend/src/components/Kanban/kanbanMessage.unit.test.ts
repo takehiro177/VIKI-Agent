@@ -7,6 +7,7 @@ import {
   checkThreadMessage,
   fixThreadMessage,
   resumeThreadMessage,
+  startThreadMessage,
   wakeThreadMessage,
 } from "./kanbanMessage";
 
@@ -272,5 +273,22 @@ describe("fixThreadMessage", () => {
     for (const ch of hidden) {
       expect(fixThreadMessage(`kanban/b${ch}.md`)).toBeNull();
     }
+  });
+});
+
+describe("startThreadMessage", () => {
+  it("builds the start-thread message for kanban/b.md as the one literal text, two lines", () => {
+    const expected = `Kanban: you start a card. Load /kanban, then work the card named on the next line, a JSON string. Work only in the worktree this chat names; commit on its branch; never push; the owner publishes from the card.
+"kanban/b.md"`;
+    const text = startThreadMessage("kanban/b.md");
+    expect(text).toBe(expected);
+    expect((text ?? "").split("\n")).toHaveLength(2);
+  });
+
+  it("keeps a quoted ref alone on the last line, and refuses a hidden character or a long ref", () => {
+    const ref = 'kanban/a "b".md';
+    expect((startThreadMessage(ref) ?? "").split("\n")[1]).toBe(JSON.stringify(ref));
+    expect(startThreadMessage("kanban/b\u{202E}.md")).toBeNull();
+    expect(startThreadMessage(`kanban/${"x".repeat(191)}.md`)).toBeNull();
   });
 });

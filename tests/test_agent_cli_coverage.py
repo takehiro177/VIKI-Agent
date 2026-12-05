@@ -16,11 +16,12 @@ import viki_agent
 from tests.test_server import _p1_app
 from viki_agent.app.agent_api import COVERS
 from viki_agent.automation import routines_api
-from viki_agent.code import pr_actions_api, storage_api
+from viki_agent.code import card_line_api, pr_actions_api, storage_api
 
 # The owner gates: the routes only the window's own token opens, never a grant's. The pull
-# request writes (create, ready, merge) and the storage reclaim (preview, confirm).
-OWNER_GATES = pr_actions_api.OWNER_GATES | storage_api.OWNER_GATES
+# request writes (create, ready, merge), the storage reclaim (preview, confirm) and the Kanban
+# code-card writes (start, publish, release).
+OWNER_GATES = pr_actions_api.OWNER_GATES | storage_api.OWNER_GATES | card_line_api.OWNER_GATES
 
 # (method, route path ending in `{action}`) -> the actions that method serves there (routines_api
 # `perform`). Each action counts as its own route, so covering `enable` never claims `pause`.
@@ -262,9 +263,10 @@ UNCOVERED: list[tuple[str, str]] = [
 def _window_routes(app: Starlette) -> set[tuple[str, str]]:
     """Every `/api/` `Route` the window itself can call: not the agent surface (`/api/agent/`),
     the model gateway's own runtime proxy (`/api/llm/runtime/`), the window's Apply routes
-    (`/api/v2/agent-changes*`) or the owner gates (`OWNER_GATES`, the pull request writes and
-    the storage reclaim) — none of which a `viki-agent` command reaches through a window call, and
-    the last three of which answer only the window's own token, never a grant's."""
+    (`/api/v2/agent-changes*`) or the owner gates (`OWNER_GATES`, the pull request writes, the
+    storage reclaim and the Kanban code-card writes) — none of which a `viki-agent` command
+    reaches through a window call, and the last three of which answer only the window's own
+    token, never a grant's."""
     window: set[tuple[str, str]] = set()
     for route in app.routes:
         if not isinstance(route, Route) or not route.path.startswith("/api/"):
@@ -279,7 +281,7 @@ def _window_routes(app: Starlette) -> set[tuple[str, str]]:
             if method == "HEAD":  # Starlette's own mirror of GET, not a distinct operation
                 continue
             # The owner's own clicks (open a draft, mark ready, merge; preview and confirm a
-            # reclaim): these answer only the
+            # reclaim; start, publish and release a code card): these answer only the
             # window's own token, never a grant's, so no command may ever cover them.
             if (method, route.path) in OWNER_GATES:
                 continue
@@ -340,11 +342,12 @@ def test_covers_never_reaches_the_apply_routes() -> None:
 
 
 def test_covers_never_reaches_the_owner_gates() -> None:
-    assert len(OWNER_GATES) == 5
+    assert len(OWNER_GATES) == 8
     for pairs in COVERS.values():
         assert not pairs & OWNER_GATES
         assert not [path for _method, path in pairs if "/pull-request/" in path]
         assert not [path for _method, path in pairs if "/storage/reclaim" in path]
+        assert not [path for _method, path in pairs if path.startswith("/api/v2/kanban/")]
 
 
 def test_the_agent_surface_imports_nothing_of_the_owner_gates() -> None:
@@ -358,5 +361,5 @@ def test_the_agent_surface_imports_nothing_of_the_owner_gates() -> None:
             elif isinstance(node, ast.Import):
                 named.extend(alias.name for alias in node.names)
         assert named, source.name
-        banned = ("pr_actions", "worktree_reclaim", "storage_api")
+        banned = ("pr_actions", "worktree_reclaim", "storage_api", "card_line", "card_publish")
         assert [name for name in named if any(ban in name for ban in banned)] == [], source.name

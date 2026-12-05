@@ -27,9 +27,10 @@ export const CARD_TEXT_CAP = 200;
  * what it says keeps that read-then-Send step a true check: the preview and the sent text are
  * always the same string.
  *
- * `wakeThreadMessage`, `resumeThreadMessage`, `checkThreadMessage` and `fixThreadMessage` are the
- * other such places: the owner never reads one of them before it is sent. A busy Bot's new task
- * thread and a stopped card's Resume are sent unread by the owner's own choice (2026-11-28); the
+ * `wakeThreadMessage`, `resumeThreadMessage`, `startThreadMessage`, `checkThreadMessage` and
+ * `fixThreadMessage` are the other such places: the owner never reads one of them before it is
+ * sent. A busy Bot's new task thread, a stopped card's Resume and a code card's Start are sent
+ * unread by the owner's own choice (2026-11-28); the
  * window-side Checker launcher's claimed check and fix starts (section 4) are sent unread the
  * same way, bounded instead by its own per-key and per-card caps. Each keeps the same cap and
  * hidden-character refusals, and keeps the ref alone on its own line so it still never shares a
@@ -55,6 +56,7 @@ export function cardMessage(ref: string, answer: CardAnswer, date: string): stri
 type RefThreadKey =
   | "kanban.wake.thread"
   | "kanban.wake.resume_thread"
+  | "kanban.wake.start_thread"
   | "kanban.wake.check_thread"
   | "kanban.wake.fix_thread";
 
@@ -77,6 +79,13 @@ export function wakeThreadMessage(ref: string): string | null {
  * Bot, naming the card from its newest Handoff line. Same F11 rule as `wakeThreadMessage`. */
 export function resumeThreadMessage(ref: string): string | null {
   return refThreadMessage("kanban.wake.resume_thread", ref);
+}
+
+/** The text Kanban sends, unread, to Start a todo code card: the owner Bot's task thread in the
+ * card's worktree, told to work only there, commit on its branch and never push. Same F11 rule as
+ * `wakeThreadMessage`. */
+export function startThreadMessage(ref: string): string | null {
+  return refThreadMessage("kanban.wake.start_thread", ref);
 }
 
 /** The text the window-side Checker launcher sends, unread, to start a claimed check task

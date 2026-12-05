@@ -24,15 +24,17 @@ from viki_agent.automation.routines import card_nameable
 from viki_agent.profiles.service import ProfileError
 from viki_agent.profiles.service import _id as profile_id
 
-# At most this many card_runs rows per workspace (`prune`, oldest ended rows first) and this many
-# distinct cards in one Bot's `rows_for_bot` (its newest run per card, newest first).
+# At most this many card_runs rows per workspace (`prune`, oldest ended rows first; live rows and
+# the task, check and fix rows of a card with a Bot copy not yet `former` may hold it above) and
+# this many distinct cards in one Bot's `rows_for_bot` (its newest run per card, newest first).
 MAX_CARD_RUNS = 256
 MAX_BOT_ROWS = 16
 
 
 class CardRunError(Exception):
-    """`code`: invalid_input | not_found | main_chat | card_held | checked | capped. The last
-    two are raised only by `messaging.card_claims.claim_run`, which reuses this class."""
+    """`code`: invalid_input | not_found | main_chat | card_line | card_held | checked | capped |
+    ungranted. `card_line` is raised only by `bind_run`; the last three only by
+    `messaging.card_claims.claim_run`, which reuses this class."""
 
     def __init__(self, code: str) -> None:
         self.code = code
@@ -84,8 +86,10 @@ def bind_run(
     only. Raises `CardRunError`: `invalid_input` (bad shape, a bad `ref`, a session not of the
     Bot's own profile and vault, or, for a thread, a `(thread_id, session_id)` pair
     `bot_thread_sessions` does not hold), `not_found` (no such Bot or session), `main_chat` (the
-    Bot's own always-open chat never binds), `card_held` (another live run already holds the
-    card, or this session already named a different one). A thread whose own earlier session
+    Bot's own always-open chat never binds), `card_line` (a `task` bind of a card that has a
+    Bot copy not yet `former`: its task run comes only from Start's claim), `card_held`
+    (another live run already holds the card, or this session already named a different one).
+    A thread whose own earlier session
     still holds the card live takes over: that older run ends, this one begins."""
     connection.row_factory = sqlite3.Row
     if kind not in ("thread", "task"):
@@ -126,6 +130,18 @@ def bind_run(
 
     workspace_id = bot["workspace_id"]
     key = card_key(workspace_id, ref)
+
+    # A code card's task run comes only from Start's claim (`card_claims.claim_task`), before its
+    # session starts: a task thread bound later already ran its first turn in a copy of its own.
+    if (
+        kind == "task"
+        and connection.execute(
+            "SELECT 1 FROM worktree_cards l JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
+            "WHERE l.vault_id=? AND l.card_key=? AND c.state<>'former' LIMIT 1",
+            (workspace_id, key),
+        ).fetchone()
+    ):
+        raise CardRunError("card_line")
 
     existing = connection.execute(
         "SELECT run_id,card_key,kind,thread_id FROM card_runs WHERE session_id=?", (session_id,)
@@ -174,7 +190,8 @@ def bind_run(
 def prune(connection: sqlite3.Connection, workspace_id: str) -> None:
     """Delete `workspace_id`'s oldest ended rows until it holds at most `MAX_CARD_RUNS`: its
     ended thread, task and routine rows before its ended check and fix rows, oldest first within
-    each; a live row is never deleted."""
+    each; a live row is never deleted, nor a task, check or fix row of a card that has a Bot copy
+    not yet `former`."""
     connection.row_factory = sqlite3.Row
     (count,) = connection.execute(
         "SELECT count(*) FROM card_runs WHERE workspace_id=?", (workspace_id,)
@@ -182,10 +199,19 @@ def prune(connection: sqlite3.Connection, workspace_id: str) -> None:
     excess = count - MAX_CARD_RUNS
     if excess <= 0:
         return
+    # A card's task, check and fix rows say which sessions reach its Bot copy and which earlier
+    # sessions its spawn refuses (`BotCode.card_of`): deleting one would launch such a session
+    # outside the card's tree, its transcript naming that tree. They are kept while the card has
+    # a copy not yet `former` (one per card, its worktree counted against the worktree cap until
+    # removed), so besides live rows only the rows of cards with such a copy can hold the
+    # workspace past the cap, and they become prunable once that copy settles `former`.
     doomed = connection.execute(
         "SELECT run_id FROM card_runs WHERE workspace_id=? AND state='ended' "
+        "AND NOT (kind IN ('task','check','fix') AND card_key IN (SELECT l.card_key "
+        "FROM worktree_cards l JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
+        "WHERE l.vault_id=? AND c.state<>'former')) "
         "ORDER BY kind IN ('check','fix'),ended_at,run_id LIMIT ?",
-        (workspace_id, excess),
+        (workspace_id, workspace_id, excess),
     ).fetchall()
     connection.executemany(
         "DELETE FROM card_runs WHERE run_id=?", [(row["run_id"],) for row in doomed]

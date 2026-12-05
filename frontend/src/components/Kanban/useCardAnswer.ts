@@ -1,7 +1,9 @@
 /**
  * useCardAnswer: writes an owner's Kanban answer back onto its card, holds the result open for a
  * 10 s undo, then (Decide/Reply/Send back only — `answerWakes`; never Approve, Review as is or
- * Cancel card) wakes the Bot that owns the card so it can continue.
+ * Cancel card) wakes the Bot that owns the card so it can continue. Approve and Cancel card of a
+ * code card (a card with a `project`) instead release its worktree through `release`, once the
+ * window ends with no undo.
  *
  * At most one save is in flight, and at most one undo window is open, at a time, both guarded by a
  * ref set synchronously at the top of `answer` (`busyRef`) so a second call cannot slip in while
@@ -34,6 +36,9 @@ export interface KanbanWrite {
 export interface UseCardAnswerOptions {
   write: KanbanWrite | null;
   wake?: (bot: BotRow, ref: string) => Promise<WakeResult>;
+  /** Frees a code card's worktree (D-5). Called once, best effort and unawaited, when an Approve
+   * or Cancel card of a card with a project ends past its undo window; never otherwise. */
+  release?: (card: KanbanCard) => Promise<void>;
   onSettled: () => void;
   nowMs?: number;
 }
@@ -71,11 +76,15 @@ interface OpenWindow {
   /** `!answerWakes(answer)`: Approve, Review as is and Cancel card all skip the wake. */
   skipWake: boolean;
   target: WakeTarget;
+  /** The card to release when this window ends: set for Approve or Cancel card of a code card
+   * only, and only while a `release` callback exists. */
+  release: KanbanCard | null;
 }
 
 export function useCardAnswer({
   write,
   wake,
+  release,
   onSettled,
   nowMs,
 }: UseCardAnswerOptions): UseCardAnswerResult {
@@ -87,6 +96,8 @@ export function useCardAnswer({
   writeRef.current = write;
   const wakeRef = useRef(wake);
   wakeRef.current = wake;
+  const releaseRef = useRef(release);
+  releaseRef.current = release;
   const onSettledRef = useRef(onSettled);
   onSettledRef.current = onSettled;
   const nowMsRef = useRef(nowMs);
@@ -125,6 +136,17 @@ export function useCardAnswer({
       onSettledRef.current();
     };
     if (open.skipWake) {
+      // Past the undo window: the owner's Approve or Cancel card stands, so the card's worktree
+      // is let go. Best effort: a failure blocks and shows nothing, and the settle never waits.
+      const released = open.release;
+      const releaseFn = releaseRef.current;
+      if (released && releaseFn) {
+        try {
+          releaseFn(released).catch(() => undefined);
+        } catch {
+          // A callback that throws is as best-effort as one that rejects.
+        }
+      }
       settle({ kind: "saved", title: open.title, undo: false });
       return;
     }
@@ -249,6 +271,10 @@ export function useCardAnswer({
           writtenSha,
           skipWake: !answerWakes(value),
           target,
+          release:
+            (value.kind === "approve" || value.kind === "cancel") && card.project !== undefined
+              ? card
+              : null,
         };
         if (!mountedRef.current) {
           void finish();

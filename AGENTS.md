@@ -266,13 +266,16 @@ route or control only once it is implemented and tested. The read and wire contr
    private worktree area (`code/worktrees.py` `worktree_area`) from the one trusted
    (`ordinary`), persistent code folder, at its registered identity, that the user granted that
    Bot in Bot settings (`bot_code_folders`), and bound to that Bot's chat session or to a Bot
-   thread it takes part in (`bot_code_copies`). It is passed only to a Bot-bound session prepared
+   thread it takes part in (`bot_code_copies`), or to a Kanban card whose task, check or fix run
+   the window claimed for that session before it started (`worktree_cards`, `card_runs`). It is
+   passed only to a Bot-bound session prepared
    in an ordinary vault that runs in the launch's own folder, beside that session's `--settings`
    element and, when its profile lists app MCP servers, its `--mcp-config`; never beside
    `Launch.add_dirs` or `--tools`, and never for a routine run, a fork, the inbox suggestion run
    or a chat with a session root. Every spawn, resume included, rechecks the grant, the folder's
-   trust and registered identity and the copy's `ready` state, and refuses the launch rather
-   than pass another path. `scripts/capture.py` may pass one in its synthetic scratch scenario on
+   trust and registered identity and the copy's `ready` state, and for a card's worktree that
+   no other session of that card has a live process, and refuses the launch rather than pass
+   another path. `scripts/capture.py` may pass one in its synthetic scratch scenario on
    the requester's recorded go (ADR-081).
    The fifth: one `--settings=<absolute path>` element naming a private, generated hash-named
    JSON file under `<data>/bot-memory-settings/`, holding only `autoMemoryDirectory`,

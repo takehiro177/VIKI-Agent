@@ -12,6 +12,7 @@ export type PrimaryAction =
   | { kind: "commit" }
   | { kind: "commit_in_chat" }
   | { kind: "start_chat" }
+  | { kind: "open_card" }
   | { kind: "integrate"; base: string }
   | { kind: "fix_conflicts" }
   | { kind: "update_from_base" }
@@ -27,6 +28,10 @@ export type PrimaryAction =
   | { kind: "waiting_checks" }
   | { kind: "waiting_review" }
   | { kind: "merge"; number: number; headOid: string };
+
+/** What the main button reads: a worktree's facts plus whether its Bot copy was made for a Kanban
+ * card. `card` counts only together with `bot`; a card link on a plain worktree changes nothing. */
+export type ActionFacts = ProjectFacts & { card?: boolean };
 
 /** How a draft pull request is opened: through `gh` with what its confirm shows, or, when `gh` is
  * missing or signed out, on GitHub's compare page. */
@@ -45,11 +50,16 @@ function openPr(f: ProjectFacts, base: string, pr: PrFacts | undefined): OpenPr 
   return { via: "gh", branch: f.branch, base, title: f.title };
 }
 
-/** Rows 20 to 26 for a pull request that is not merged at this head. */
-function pullAction(p: PrPull): PrimaryAction {
-  if (p.state === "closed") return { kind: "remove_worktree" };
-  if (p.checks === "failed") return { kind: "send_failures", number: p.number };
-  if (p.review === "changes_requested") return { kind: "send_review", number: p.number };
+/** Rows 20 to 26 for a pull request that is not merged at this head. A card's copy is fixed and
+ * removed through its card, so rows 20 to 22 read Open card there. */
+function pullAction(p: PrPull, cardCopy: boolean): PrimaryAction {
+  if (p.state === "closed") return cardCopy ? { kind: "open_card" } : { kind: "remove_worktree" };
+  if (p.checks === "failed") {
+    return cardCopy ? { kind: "open_card" } : { kind: "send_failures", number: p.number };
+  }
+  if (p.review === "changes_requested") {
+    return cardCopy ? { kind: "open_card" } : { kind: "send_review", number: p.number };
+  }
   if (p.draft) return { kind: "mark_ready", number: p.number };
   if (p.checks === "pending") return { kind: "waiting_checks" };
   if (p.review === "required" || !p.headMatches || p.mergeState === "blocked") {
@@ -59,24 +69,26 @@ function pullAction(p: PrPull): PrimaryAction {
 }
 
 /** The main-button table's rows, first match wins. Merge is row 26: only an open pull request that
- * `stage` calls ready to merge reaches it. A Bot's worktree never gets a git or pull request kind
- * (rows 6, 12, 14-26 and Remove worktree): the worktree page offers it none. */
-export function primaryAction(f: ProjectFacts): PrimaryAction {
+ * `stage` calls ready to merge reaches it. A Bot's worktree never gets a git kind (rows 6, 12, 14,
+ * 16-18): the worktree page offers it none. A plain Bot's worktree gets no pull request kind
+ * either (rows 15, 19 and 20-26). A card's copy (`bot` and `card`) gets rows 23-26, and rows 15, 19
+ * and 20-22 read Open card: Publish, the fixes and the removal live on the Kanban card. */
+export function primaryAction(f: ActionFacts): PrimaryAction {
   if (!f.trusted) return { kind: "trust" };
   if (f.phase === "setting_up") return { kind: "none" };
   if (f.phase === "failed") return { kind: "retry" };
   if (f.missing) return { kind: "remove_from_list" };
   if (isMerged(f)) return { kind: "clean_up" };
   const g = f.git;
-  if (!f.bot && g !== null && ((g.conflicts ?? 0) > 0 || (g.operation ?? null) !== null)) {
-    return { kind: "fix_conflicts" };
-  }
+  const midOperation = g !== null && ((g.conflicts ?? 0) > 0 || (g.operation ?? null) !== null);
+  if (!f.bot && midOperation) return { kind: "fix_conflicts" };
   if (f.chats.waitingId !== null) return { kind: "answer_in_chat" };
   if (f.chats.runningId !== null) return { kind: "open_chat" };
   const chat: PrimaryAction = f.chats.count > 0 ? { kind: "open_chat" } : { kind: "start_chat" };
   if (g === null) return chat;
   if (g.changes > 0) return g.committable ? { kind: "commit" } : { kind: "commit_in_chat" };
-  const pr = f.bot ? undefined : f.pr;
+  const cardCopy = f.bot === true && f.card === true;
+  const pr = f.bot && !cardCopy ? undefined : f.pr;
   // A merged pull request of an older head is none: the branch was reused.
   const readPull = pr?.read === "ok" ? pr.pull : null;
   const pull = readPull !== null && readPull.state !== "merged" ? readPull : null;
@@ -86,20 +98,24 @@ export function primaryAction(f: ProjectFacts): PrimaryAction {
     pull?.state === "open" &&
     (pull.mergeable === "conflicting" || pull.mergeState === "behind")
   ) {
-    return { kind: "update_from_base" };
+    return f.bot ? chat : { kind: "update_from_base" };
   }
   if (!g.remote) {
     if (g.fastForward) return { kind: "integrate", base: g.base };
     return (g.behind ?? 0) > 0 && !f.bot ? { kind: "update_from_base" } : chat;
   }
-  if (up !== null && !f.bot) {
+  if (up !== null && (up.ahead > 0 || up.behind > 0)) {
+    if (f.bot) return chat;
     if (up.ahead > 0 && up.behind > 0) return { kind: "sync" };
     if (up.behind > 0) return { kind: "pull" };
-    if (up.ahead > 0) return { kind: "push", count: up.ahead };
+    return { kind: "push", count: up.ahead };
   }
-  if (pull !== null) return pullAction(pull);
+  // A Bot copy mid-operation has no Fix conflicts button: it stays in chat, never Merge.
+  if (f.bot && midOperation) return chat;
+  if (pull !== null) return pullAction(pull, cardCopy);
   if (pr === undefined || g.upstream === undefined) return chat;
   const open = openPr(f, g.base, pr);
   if (open === null) return chat;
+  if (cardCopy) return { kind: "open_card" };
   return { kind: g.upstream === null ? "publish" : "open_draft", ...open };
 }

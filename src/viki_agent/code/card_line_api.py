@@ -1,0 +1,235 @@
+"""The window's Kanban code-card writes, each the owner's click on a card:
+`POST /api/v2/kanban/{vault_id}/start` (`CardLine.start`, 201), `.../publish`
+(`CardPublish.publish`, 201) and `.../release` (`CardLine.release`, 200).
+
+These are owner gates (`OWNER_GATES`): they answer only the window's own token and a request
+from a listed Origin, no `viki-agent` operation reaches them, and the coverage ratchet leaves
+them out by name. Each takes one exact JSON body (a missing or extra key is `invalid_body`), a
+canonical vault id and no query. Each service call runs in a shielded task of its own, at most
+`MAX_CARD_LINE_REQUESTS` at a time, in the worker set shutdown waits for: a client that leaves
+does not cut a Start between its claim and its copy, or a Publish between its push and its draft.
+Every answer carries `Cache-Control: no-store`, and a refusal holds a fixed message, never a
+path, a ref, a branch, a title, a URL, a token or `gh`'s output; a code with no status here, or
+any other exception, answers `unavailable`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable, Coroutine
+from typing import Any
+
+import anyio
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import Route
+
+from viki_agent.api_json import json_response
+from viki_agent.code import bot_code, pr_actions_api, roots_api
+from viki_agent.code.card_line import MSG_CARD_CLEANING, MSG_CARD_WORKTREE_STUCK, CardLine
+from viki_agent.code.card_publish import CardPublish
+from viki_agent.code.code_api import _canonical
+from viki_agent.code.code_files import CodeError
+from viki_agent.code.roots_api import _body
+from viki_agent.code.worktrees import WorktreeError
+from viki_agent.storage import StateError
+
+START = "/api/v2/kanban/{vault_id}/start"
+PUBLISH = "/api/v2/kanban/{vault_id}/publish"
+RELEASE = "/api/v2/kanban/{vault_id}/release"
+# The routes only the window's own token opens, never a chat's `viki-agent` grant
+# (`tests/test_agent_cli_coverage.py` subtracts exactly these, beside the other owner gates).
+OWNER_GATES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("POST", "/api/v2/kanban/{vault_id}/start"),
+        ("POST", "/api/v2/kanban/{vault_id}/publish"),
+        ("POST", "/api/v2/kanban/{vault_id}/release"),
+    }
+)
+MAX_CARD_LINE_REQUESTS = 2
+MAX_BODY_BYTES = 16_384
+_LOGGER = logging.getLogger(__name__)
+
+_CARD_BUSY = "A Bot is working on this card now. Try again once it stops."
+# B3's pull request map (its push, Git, checkout and `gh` codes), then the card's own codes.
+STATUS = {
+    **pr_actions_api.STATUS,
+    "invalid_input": 400,
+    "card_not_found": 404,
+    **dict.fromkeys(
+        (
+            "vault_not_ordinary",
+            "not_code_card",
+            "several_projects",
+            "unknown_project",
+            "card_changed",
+            "not_granted",
+            "card_cleaning",
+            "card_worktree_stuck",
+            "card_held",
+            "main_chat",
+            "card_ungranted",
+            "untrusted",
+            "missing",
+            "folder_busy",
+            "limit",
+            "card_busy",
+            "not_card_worktree",
+            "branch_not_ours",
+            "nothing_to_publish",
+            "baseline_changed",
+        ),
+        409,
+    ),
+    "failed": 500,
+    **dict.fromkeys(
+        ("vault_unavailable", "push_unknown", "git_settings_unavailable", "unavailable"), 503
+    ),
+}
+MESSAGES = {
+    **pr_actions_api.MESSAGES,
+    "invalid_input": "Check what you sent.",
+    "card_not_found": "Can't find this card. Refresh Kanban.",
+    "vault_not_ordinary": "Cards start only in a vault VIKI Agent may write to.",
+    "not_code_card": "This card names no project, so it has no code to work on.",
+    "several_projects": "This card names more than one project. Keep one project tag.",
+    "unknown_project": "This card's project isn't one of your projects.",
+    "card_changed": "This card changed. Refresh Kanban and try again.",
+    "not_granted": "This Bot isn't given the card's project. Give it the project in Bot settings.",
+    "card_cleaning": MSG_CARD_CLEANING,
+    "card_worktree_stuck": MSG_CARD_WORKTREE_STUCK,
+    "card_held": "Another Bot is working on this card now.",
+    "main_chat": "A Bot's main chat can't work on a card. Start it from the card instead.",
+    "card_ungranted": bot_code.MSG_CARD_UNGRANTED,
+    "untrusted": bot_code.MSG_UNTRUSTED,
+    "missing": bot_code.MSG_MISSING,
+    "folder_busy": bot_code.MSG_FOLDER_BUSY,
+    "limit": bot_code.MSG_LIMIT,
+    "failed": bot_code.MSG_FAILED,
+    "card_busy": _CARD_BUSY,
+    "not_card_worktree": "This isn't the card's worktree any more. Refresh Kanban.",
+    "branch_not_ours": "This branch isn't the card's own branch, so it can't be published.",
+    "nothing_to_publish": "This commit is already in the base branch: nothing to publish.",
+    "baseline_changed": roots_api._MESSAGES["baseline_changed"],
+    "git_settings_unavailable": roots_api._MESSAGES["git_settings_unavailable"],
+    "vault_unavailable": "Can't read the vault right now. Try again in a moment.",
+    "push_unknown": "The push didn't finish in time. Refresh to see whether it went through.",
+}
+
+
+def refusal(code: str) -> Response:
+    if code not in STATUS:
+        code = "unavailable"
+    return json_response({"error": {"code": code, "message": MESSAGES[code]}}, STATUS[code])
+
+
+def _text(value: object) -> bool:
+    """A string; the service checks its shape (a card ref, a canonical id)."""
+    return isinstance(value, str)
+
+
+_START_BODY: dict[str, Callable[[Any], bool]] = {
+    "ref": _text,
+    "bot_id": _text,
+    "session_id": _text,
+}
+_PUBLISH_BODY: dict[str, Callable[[Any], bool]] = {
+    "ref": _text,
+    "worktree_id": _text,
+    "policy_revision": roots_api._revision,
+    "root_physical_id": roots_api._physical_id,
+    "branch": pr_actions_api._base,
+    "base": pr_actions_api._base,
+    "head_oid": pr_actions_api._oid,
+    "title": pr_actions_api._title,
+}
+_RELEASE_BODY: dict[str, Callable[[Any], bool]] = {"ref": _text}
+
+
+def card_line_routes(
+    line: CardLine,
+    publisher: CardPublish,
+    *,
+    authorized: Callable[[Request], bool],
+    origins: frozenset[str],
+    workers: set[asyncio.Task[Any]],
+) -> list[Route]:
+    capacity = anyio.CapacityLimiter(MAX_CARD_LINE_REQUESTS)
+
+    async def start(request: Request, vault_id: str) -> Response:
+        body = await _body(request, _START_BODY, limit=MAX_BODY_BYTES)
+        started = await line.start(vault_id, body["ref"], body["bot_id"], body["session_id"])
+        return json_response(started, 201)
+
+    async def publish(request: Request, vault_id: str) -> Response:
+        body = await _body(request, _PUBLISH_BODY, limit=MAX_BODY_BYTES)
+        published = await publisher.publish(
+            vault_id,
+            body["ref"],
+            body["worktree_id"],
+            body["policy_revision"],
+            body["root_physical_id"],
+            body["branch"],
+            body["base"],
+            body["head_oid"],
+            body["title"],
+        )
+        return json_response(published.as_json(), 201)
+
+    async def release(request: Request, vault_id: str) -> Response:
+        body = await _body(request, _RELEASE_BODY, limit=MAX_BODY_BYTES)
+        return json_response(await line.release(vault_id, body["ref"]))
+
+    def endpoint(
+        perform: Callable[[Request, str], Coroutine[Any, Any, Response]],
+    ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        async def admitted(request: Request) -> Response:
+            if request.headers.get("origin") not in origins:
+                return refusal("forbidden_origin")
+            vault_id = request.path_params["vault_id"]
+            if not _canonical(vault_id):
+                return refusal("unknown_workspace")
+            if request.scope.get("query_string"):
+                return refusal("invalid_query")
+            permit = object()
+            try:
+                capacity.acquire_on_behalf_of_nowait(permit)
+            except anyio.WouldBlock:
+                return refusal("overloaded")
+            # A task of its own, shielded: a client that leaves does not cut a Start between its
+            # claim and its copy, or a Publish between its push and its draft.
+            worker = asyncio.create_task(perform(request, vault_id))
+            workers.add(worker)
+
+            def done(task: asyncio.Task[Response]) -> None:
+                workers.discard(task)
+                capacity.release_on_behalf_of(permit)
+                if not task.cancelled():
+                    task.exception()
+
+            worker.add_done_callback(done)
+            try:
+                return await asyncio.shield(worker)
+            except (CodeError, WorktreeError) as error:
+                if error.code not in STATUS:
+                    _LOGGER.warning("kanban card route refused (%s)", type(error).__name__)
+                return refusal(error.code)
+            except StateError:
+                return refusal("unavailable")
+            except Exception as error:
+                _LOGGER.warning("kanban card route failed (%s)", type(error).__name__)
+                return refusal("unavailable")
+
+        async def handler(request: Request) -> Response:
+            response = await admitted(request) if authorized(request) else refusal("unauthorized")
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
+        return handler
+
+    return [
+        Route(START, endpoint(start), methods=["POST"]),
+        Route(PUBLISH, endpoint(publish), methods=["POST"]),
+        Route(RELEASE, endpoint(release), methods=["POST"]),
+    ]

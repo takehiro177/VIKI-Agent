@@ -145,6 +145,8 @@ export interface WorktreeTableProps {
   outsideApi?: OutsideApi;
   /** The work home's storage read; the Size column shows each row's `tree_bytes` from it. */
   storage?: StorageJson | null;
+  /** A card copy's Open card: the Kanban card its row names. Absent: no Open card button. */
+  onOpenCard?(card: { vault_id: string; ref: string }): void;
 }
 
 /** A row's git words: "2 changed ↑3 ↓1", "clean", or "Git status unknown." when the read failed. */
@@ -204,6 +206,7 @@ export function WorktreeTable({
   onRaiseLimit,
   outsideApi,
   storage,
+  onOpenCard,
 }: WorktreeTableProps): ReactElement {
   const alive = useRef<AbortController | null>(null);
   /** The row or archive a remove, start, finish or restore is running for; one at a time. */
@@ -506,6 +509,13 @@ export function WorktreeTable({
         break;
       case "start_chat":
         if (wt?.state === "ready" && !wt.bot_copy) run = () => void start(row);
+        break;
+      // A card copy publishes from its Kanban card.
+      case "open_card":
+        if (row.card !== null && onOpenCard) {
+          const card = row.card;
+          run = () => onOpenCard(card);
+        }
         break;
       // Nothing to press: GitHub is the one to act.
       case "waiting_checks":

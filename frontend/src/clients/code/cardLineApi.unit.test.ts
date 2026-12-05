@@ -1,0 +1,254 @@
+import { expect, test, vi } from "vitest";
+import {
+  CARD_LINE_REFUSALS,
+  CardLineApiError,
+  type CardPublishBody,
+  type CardStartBody,
+  createCardLineApi,
+} from "./cardLineApi";
+
+const V = "11111111-1111-4111-8111-111111111111";
+const BOT = "22222222-2222-4222-8222-222222222222";
+const SESSION = "33333333-3333-4333-8333-333333333333";
+const RUN = "44444444-4444-4444-8444-444444444444";
+const TREE = "55555555-5555-4555-8555-555555555555";
+const OID = "a".repeat(40);
+const BRANCH = "viki/bot-20261205-a1b2c3";
+const URL_41 = "https://github.com/o/r/pull/41";
+const JSON_HEADERS = { authorization: "Bearer tok", "content-type": "application/json" };
+const start: CardStartBody = { ref: "kanban/Fix login.md", bot_id: BOT, session_id: SESSION };
+const publish: CardPublishBody = {
+  ref: "kanban/Fix login.md",
+  worktree_id: TREE,
+  policy_revision: 3,
+  root_physical_id: "1:2",
+  branch: BRANCH,
+  base: "main",
+  head_oid: OID,
+  title: "Fix login",
+};
+const started = { run_id: RUN, worktree_id: TREE, branch: BRANCH, made: true };
+const published = { outcome: "published", pushed_oid: OID, number: 41, url: URL_41 };
+
+function reply(body: unknown, status = 200): typeof fetch {
+  return vi.fn(async () => new Response(JSON.stringify(body), { status })) as typeof fetch;
+}
+const call = (fetchImpl: typeof fetch) =>
+  vi.mocked(fetchImpl).mock.calls[0] as [string, RequestInit];
+const code = (promise: Promise<unknown>) =>
+  promise.then(
+    () => null,
+    (error: unknown) => (error instanceof CardLineApiError ? error.code : "other"),
+  );
+
+test("start posts the exact body to the vault's route and parses the claimed run", async () => {
+  const fetchImpl = reply(started, 201);
+  expect(await createCardLineApi("tok", fetchImpl).start(V, start)).toEqual(started);
+  const [url, init] = call(fetchImpl);
+  expect(url).toBe(`/api/v2/kanban/${V}/start`);
+  expect(init.method).toBe("POST");
+  expect(init.headers).toEqual(JSON_HEADERS);
+  expect(JSON.parse(String(init.body))).toEqual(start);
+  const reused = { ...started, made: false };
+  expect(await createCardLineApi("tok", reply(reused, 201)).start(V, start)).toEqual(reused);
+});
+
+test("publish posts the eight pinned values and parses the pull request", async () => {
+  const fetchImpl = reply(published, 201);
+  expect(await createCardLineApi("tok", fetchImpl).publish(V, publish)).toEqual(published);
+  const [url, init] = call(fetchImpl);
+  expect(url).toBe(`/api/v2/kanban/${V}/publish`);
+  expect(init.method).toBe("POST");
+  expect(init.headers).toEqual(JSON_HEADERS);
+  expect(JSON.parse(String(init.body))).toEqual(publish);
+});
+
+test("publish accepts a pull request whose link gh did not print: number and url both null", async () => {
+  const unlinked = { ...published, number: null, url: null };
+  expect(await createCardLineApi("tok", reply(unlinked, 201)).publish(V, publish)).toEqual(
+    unlinked,
+  );
+});
+
+test("release posts the ref and parses the released worktrees", async () => {
+  const fetchImpl = reply({ released: [TREE] });
+  expect(await createCardLineApi("tok", fetchImpl).release(V, { ref: start.ref })).toEqual({
+    released: [TREE],
+  });
+  const [url, init] = call(fetchImpl);
+  expect(url).toBe(`/api/v2/kanban/${V}/release`);
+  expect(init.headers).toEqual(JSON_HEADERS);
+  expect(JSON.parse(String(init.body))).toEqual({ ref: start.ref });
+  expect(await createCardLineApi("tok", reply({ released: [] })).release(V, start)).toEqual({
+    released: [],
+  });
+});
+
+test("an answer that is not the contract's shape is unavailable", async () => {
+  const api = (body: unknown, status = 200) => createCardLineApi("tok", reply(body, status));
+  const badStart = [
+    {},
+    { ...started, run_id: "x" },
+    { ...started, worktree_id: "x" },
+    { ...started, branch: "main" },
+    { ...started, branch: "viki/bot-2026-a1b2c3" },
+    { ...started, made: "yes" },
+    { run_id: RUN, worktree_id: TREE, branch: BRANCH },
+    { ...started, extra: 1 },
+  ];
+  for (const body of badStart)
+    expect(await code(api(body, 201).start(V, start))).toBe("unavailable");
+  const badPublish = [
+    {},
+    { ...published, outcome: "created" },
+    { ...published, pushed_oid: "a".repeat(39) },
+    { ...published, pushed_oid: "A".repeat(40) },
+    { ...published, number: 0 },
+    { ...published, number: "41" },
+    { ...published, number: null },
+    { ...published, url: null },
+    { ...published, url: "https://example.test/o/r/pull/41" },
+    { ...published, url: "https://github.com/o/r/pull/42" },
+    { ...published, extra: 1 },
+  ];
+  for (const body of badPublish)
+    expect(await code(api(body, 201).publish(V, publish))).toBe("unavailable");
+  const badRelease = [
+    {},
+    { released: "x" },
+    { released: ["x"] },
+    { released: [TREE, 5] },
+    { released: [TREE], extra: 1 },
+  ];
+  for (const body of badRelease)
+    expect(await code(api(body).release(V, { ref: start.ref }))).toBe("unavailable");
+  expect(await code(api("not json", 500).start(V, start))).toBe("unavailable");
+  expect(await code(api([], 201).publish(V, publish))).toBe("unavailable");
+});
+
+test("every refusal the server names keeps its code", async () => {
+  expect(CARD_LINE_REFUSALS).toEqual(
+    expect.arrayContaining([
+      "card_held",
+      "not_granted",
+      "not_code_card",
+      "several_projects",
+      "unknown_project",
+      "not_card_worktree",
+      "card_changed",
+      "card_busy",
+      "branch_not_ours",
+      "no_base",
+      "pr_changed",
+      "stale_review",
+      "nothing_to_publish",
+      "not_pushed",
+      "pr_exists",
+      "create_refused",
+      "gh_missing",
+      "gh_signed_out",
+      "not_github",
+      "trust_required",
+      "workspace_changed",
+      "worktree_not_ready",
+      "worktree_moved",
+      "gh_timeout",
+      "gh_failed",
+      "overloaded",
+      "invalid_body",
+      "unauthorized",
+      "forbidden_origin",
+      "card_worktree_stuck",
+      "card_cleaning",
+      "card_ungranted",
+      "limit",
+      "untrusted",
+      "missing",
+      "folder_busy",
+      "failed",
+      "git_settings_changed",
+      "git_settings_unavailable",
+      "baseline_changed",
+      "vault_not_ordinary",
+      "vault_unavailable",
+      "card_not_found",
+      "invalid_input",
+      "main_chat",
+      "push_unknown",
+    ]),
+  );
+  for (const refusal of CARD_LINE_REFUSALS) {
+    const api = createCardLineApi("tok", reply({ error: { code: refusal, message: "m" } }, 409));
+    expect(await code(api.start(V, start))).toBe(refusal);
+    expect(await code(api.publish(V, publish))).toBe(refusal);
+    expect(await code(api.release(V, { ref: start.ref }))).toBe(refusal);
+  }
+  const odd = reply({ error: { code: "something_new", message: "m" } }, 409);
+  expect(await code(createCardLineApi("tok", odd).publish(V, publish))).toBe("something_new");
+});
+
+test("a 404 or 405 without a code is an older server, a failure is unavailable", async () => {
+  const text = (status: number) =>
+    vi.fn(async () => new Response("x", { status })) as unknown as typeof fetch;
+  for (const status of [404, 405])
+    expect(await code(createCardLineApi("tok", text(status)).start(V, start))).toBe("not_found");
+  expect(await code(createCardLineApi("tok", text(500)).publish(V, publish))).toBe("unavailable");
+  expect(await code(createCardLineApi("tok", reply({}, 404)).release(V, start))).toBe("not_found");
+});
+
+test("a bad vault id or body is refused before any request", async () => {
+  const fetchImpl = reply({});
+  const api = createCardLineApi("tok", fetchImpl);
+  expect(await code(api.start("../x", start))).toBe("invalid_vault");
+  expect(await code(api.publish("", publish))).toBe("invalid_vault");
+  expect(await code(api.release("nope", start))).toBe("invalid_vault");
+  expect(await code(api.start(V, { ...start, ref: "" }))).toBe("invalid_body");
+  expect(await code(api.start(V, { ...start, bot_id: "x" }))).toBe("invalid_body");
+  expect(await code(api.publish(V, { ...publish, base: "" }))).toBe("invalid_body");
+  expect(await code(api.publish(V, { ...publish, title: "" }))).toBe("invalid_body");
+  expect(await code(api.publish(V, { ...publish, branch: "" }))).toBe("invalid_body");
+  expect(await code(api.publish(V, { ...publish, worktree_id: "x" }))).toBe("invalid_body");
+  expect(await code(api.release(V, { ref: "" }))).toBe("invalid_body");
+  expect(fetchImpl).not.toHaveBeenCalled();
+});
+
+test("start waits 150 seconds, publish 200, release 15", async () => {
+  vi.useFakeTimers();
+  try {
+    const hang = () =>
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          }),
+      ) as unknown as typeof fetch;
+    const runs: [number, (api: ReturnType<typeof createCardLineApi>) => Promise<unknown>][] = [
+      [150_000, (api) => api.start(V, start)],
+      [200_000, (api) => api.publish(V, publish)],
+      [15_000, (api) => api.release(V, { ref: start.ref })],
+    ];
+    for (const [limit, run] of runs) {
+      const fetchImpl = hang();
+      const pending = run(createCardLineApi("tok", fetchImpl));
+      pending.catch(() => undefined);
+      const aborted = () => vi.mocked(fetchImpl).mock.calls[0]?.[1]?.signal?.aborted;
+      await vi.advanceTimersByTimeAsync(limit - 1);
+      expect(aborted()).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(aborted()).toBe(true);
+      await expect(pending).rejects.toThrow("aborted");
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a cancelled signal never reaches the network", async () => {
+  const fetchImpl = reply({});
+  const controller = new AbortController();
+  controller.abort();
+  await expect(
+    createCardLineApi("tok", fetchImpl).start(V, start, controller.signal),
+  ).rejects.toThrow("cancelled");
+  expect(fetchImpl).not.toHaveBeenCalled();
+});

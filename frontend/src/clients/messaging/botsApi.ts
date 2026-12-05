@@ -73,6 +73,8 @@ export interface BotDelivery {
 export interface BotCodeFolder {
   workspace_id: string;
   name: string;
+  /** The project slug of the folder; absent when the server names none. */
+  slug?: string | null;
 }
 export interface BotCardRun {
   ref: string;
@@ -217,7 +219,9 @@ export type BotsErrorCode =
   | "main_chat"
   | "card_held"
   | "checked"
-  | "capped";
+  | "capped"
+  | "ungranted"
+  | "card_line";
 export class BotsApiError extends Error {
   constructor(
     readonly status: number,
@@ -280,6 +284,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const CODE = /^[a-z][a-z0-9_.:-]{0,127}$/;
 const REVIEW_KEY = /^[0-9a-f]{64}$/;
+// A project slug (`projects.py`: lowercase letters, digits and hyphens, at most 32).
+const FOLDER_SLUG = /^[a-z0-9-]{1,32}$/;
 const ENCODER = new TextEncoder();
 const RESPONSE_MAX = 256 << 10;
 const LIST_MAX = 2 << 20;
@@ -379,6 +385,8 @@ const ERRORS = new Set<BotsErrorCode>([
   "card_held",
   "checked",
   "capped",
+  "ungranted",
+  "card_line",
 ]);
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -460,8 +468,12 @@ function receipt(value: unknown): boolean {
 function codeFolder(value: unknown): boolean {
   return (
     value === null ||
-    (exact(value, ["workspace_id", "name"]) &&
+    (object(value) &&
+      exact(value, "slug" in value ? ["workspace_id", "name", "slug"] : ["workspace_id", "name"]) &&
       uuid(value.workspace_id) &&
+      (!("slug" in value) ||
+        value.slug === null ||
+        (typeof value.slug === "string" && FOLDER_SLUG.test(value.slug))) &&
       typeof value.name === "string" &&
       value.name.isWellFormed() &&
       value.name.length >= 1 &&

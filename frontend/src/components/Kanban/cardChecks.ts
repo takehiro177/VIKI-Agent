@@ -11,7 +11,7 @@
  */
 import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
 import { teamRoster } from "../Bots/team";
-import { type CardRead, newestHandoff } from "./kanbanBody";
+import { type CardBody, type CardRead, newestHandoff } from "./kanbanBody";
 import { type KanbanCard, wakeTarget } from "./kanbanCards";
 
 /**
@@ -85,6 +85,18 @@ interface Decision {
 
 const NOTHING: Decision = { action: null, note: null };
 
+/** A check's verdict counts only once the card changed at or after the check started: fail closed
+ * otherwise, same as an unread body or a missing Verdict line. */
+function countedVerdict(
+  check: RunEntry,
+  read: CardRead,
+  modifiedS: number | undefined,
+): CardBody["verdict"] {
+  const counted =
+    modifiedS !== undefined && modifiedS * 1000 >= Date.parse(check.run.started_at) - 999;
+  return counted ? read.body.verdict : null;
+}
+
 /** Section 4's whole decision table for one card, over every Bot's `card_runs` for its ref. */
 function decide(entry: CardCheckEntry, bots: readonly BotRow[], workspaceId: string): Decision {
   const { card, read, modifiedS, key } = entry;
@@ -120,12 +132,8 @@ function decide(entry: CardCheckEntry, bots: readonly BotRow[], workspaceId: str
       : NOTHING;
   }
 
-  // A check already ran for this exact key (and, since no run is live, it has ended). Its
-  // verdict counts only once the card changed at or after the check started — fail closed
-  // otherwise, same as an unread body or a missing Verdict line.
-  const counted =
-    modifiedS !== undefined && modifiedS * 1000 >= Date.parse(checkEntry.run.started_at) - 999;
-  const verdict = counted ? read.body.verdict : null;
+  // A check already ran for this exact key (and, since no run is live, it has ended).
+  const verdict = countedVerdict(checkEntry, read, modifiedS);
   if (verdict === null) return { action: null, note: "missing" };
   if (verdict === "PASS") return NOTHING;
 
@@ -158,6 +166,21 @@ export function checkActions({
     if (action) actions.push(action);
   }
   return actions;
+}
+
+/** True when the review card's Checker run on its current review key has ended with a counted
+ * PASS and no run on the card is live: the window's condition for showing Publish. */
+export function checkPassed(
+  entry: CardCheckEntry,
+  bots: readonly BotRow[],
+  workspaceId: string,
+): boolean {
+  const { card, read, modifiedS, key } = entry;
+  if (card.status !== "review" || read === null || key === null) return false;
+  const runs = runsForRef(bots, workspaceId, card.ref);
+  if (runs.some((r) => r.run.state === "live")) return false;
+  const check = runs.find((r) => r.run.kind === "check" && r.run.review_key === key);
+  return check !== undefined && countedVerdict(check, read, modifiedS) === "PASS";
 }
 
 /** Why a review card with no live or pending action is still waiting, for Kanban's Needs you. */

@@ -64,6 +64,8 @@ export interface ProjectPageProps {
   onRaiseLimit?: () => void;
   /** The work home's storage read, for the table's Size column. */
   storage?: StorageJson | null;
+  /** A card copy row's Open card, for the table. */
+  onOpenCard?(card: { vault_id: string; ref: string }): void;
 }
 
 export function ProjectPage({
@@ -88,6 +90,7 @@ export function ProjectPage({
   onDismiss,
   onRaiseLimit,
   storage,
+  onOpenCard,
 }: ProjectPageProps): ReactElement {
   const ids = useId();
   const workspaceId = folder.workspace_id;
@@ -168,6 +171,7 @@ export function ProjectPage({
             {...(onRaiseLimit ? { onRaiseLimit } : {})}
             {...(outsideApi ? { outsideApi } : {})}
             storage={storage ?? null}
+            {...(onOpenCard ? { onOpenCard } : {})}
           />
         )}
         {tab === "files" && (

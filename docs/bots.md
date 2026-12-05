@@ -129,7 +129,8 @@ Bot conversations don't get the projects you share with vault chats on a project
 A Bot can work in a copy of one project you give it instead (see
 [Code copies for a Bot](#code-copies-for-a-bot)), and Claude Code's permissions decide what else
 a Bot can read or change. Engineer's starter changes code only in the copy its chat names: it
-commits on the copy's branch, never pushes, and leaves review and integration to you in **Code**.
+commits on the copy's branch, and its instructions say never to push; publishing is your click on
+the card, and review and integration happen in **Projects**.
 
 With a persistent vault active, the Bots page (**Manage Bots** under **Add or manage Bots** in
 the left sidebar) lists these groups:

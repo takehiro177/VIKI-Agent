@@ -781,6 +781,112 @@ def test_prune_is_scoped_to_its_workspace(store: SessionStore) -> None:
     assert remaining_b == {b_row["run_id"]}  # untouched by pruning a different workspace
 
 
+def _card_copy(connection: sqlite3.Connection, vault_id: str, key: str, state: str) -> None:
+    """A Bot copy in `state` linked to the card `key` of `vault_id` (`worktree_cards`)."""
+    worktree_id = _id()
+    _insert(
+        connection,
+        "worktree_cards",
+        {
+            "worktree_id": worktree_id,
+            "vault_id": vault_id,
+            "card_ref": "kanban/card.md",
+            "card_key": key,
+            "linked_at": _STAMP,
+        },
+    )
+    _insert(
+        connection,
+        "bot_code_copies",
+        {
+            "worktree_id": worktree_id,
+            "workspace_id": _id(),
+            "bot_id": _id(),
+            "session_id": _id(),
+            "thread_id": None,
+            "state": state,
+            "created_at": _STAMP,
+        },
+    )
+
+
+def test_prune_keeps_the_task_check_and_fix_rows_of_a_card_whose_copy_is_not_former(
+    store: SessionStore,
+) -> None:
+    """A card's task, check and fix rows decide which sessions reach its Bot copy or are refused
+    it, so prune keeps them, even the oldest, while the card has a copy not yet `former`, and
+    deletes the next oldest rows in the usual order instead: the card's thread row, and the rows
+    of a card whose copies are all `former`."""
+    workspace_id = _id()
+    held, settled = "a" * 64, "b" * 64
+    with store._connection(write=True) as connection:
+        _card_copy(connection, workspace_id, held, "released")
+        _card_copy(connection, workspace_id, settled, "former")
+        _card_copy(connection, workspace_id, settled, "former")
+        kept = [
+            _seed(
+                connection,
+                workspace_id=workspace_id,
+                card_key=held,
+                kind=kind,
+                review_key=None if kind == "task" else f"{i:064x}",
+                state="ended",
+                ended_at=_at(i),
+            )
+            for i, kind in enumerate(("task", "check", "fix"))
+        ]
+        held_thread = _seed(
+            connection,
+            workspace_id=workspace_id,
+            card_key=held,
+            kind="thread",
+            thread_id=_id(),
+            state="ended",
+            ended_at=_at(3),
+        )
+        settled_task = _seed(
+            connection,
+            workspace_id=workspace_id,
+            card_key=settled,
+            kind="task",
+            state="ended",
+            ended_at=_at(4),
+        )
+        settled_check = _seed(
+            connection,
+            workspace_id=workspace_id,
+            card_key=settled,
+            kind="check",
+            review_key="d" * 64,
+            state="ended",
+            ended_at=_at(5),
+        )
+        filler = [
+            _seed(
+                connection,
+                workspace_id=workspace_id,
+                card_key=f"{i:064x}",
+                kind="task",
+                state="ended",
+                ended_at=_at(100 + i),
+            )
+            for i in range(card_runs.MAX_CARD_RUNS - 4)
+        ]
+        card_runs.prune(connection, workspace_id)
+        remaining = {
+            item["run_id"]
+            for item in connection.execute(
+                "SELECT run_id FROM card_runs WHERE workspace_id=?", (workspace_id,)
+            ).fetchall()
+        }
+    assert all(row["run_id"] in remaining for row in kept)
+    assert held_thread["run_id"] not in remaining
+    assert settled_task["run_id"] not in remaining
+    assert settled_check["run_id"] in remaining  # check and fix rows go after the others
+    assert all(row["run_id"] in remaining for row in filler)
+    assert len(remaining) == card_runs.MAX_CARD_RUNS
+
+
 # --- bind_routine ---
 
 

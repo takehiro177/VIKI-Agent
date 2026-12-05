@@ -13,6 +13,7 @@ import {
 import { createProviderLoginApi } from "./clients/app/providerLoginApi";
 import { createShellApi } from "./clients/app/shellApi";
 import { createRoutinesApi } from "./clients/automation/routinesApi";
+import { createCardLineApi } from "./clients/code/cardLineApi";
 import { createChecksApi } from "./clients/code/checksApi";
 import { createCodeApi } from "./clients/code/codeApi";
 import { createIssuesApi } from "./clients/code/issuesApi";
@@ -116,6 +117,7 @@ const outsideApi = createOutsideApi(token);
 const reviewApi = createReviewApi(token);
 const syncApi = createSyncApi(token);
 const prActionsApi = createPrActionsApi(token, fetch);
+const cardLineApi = createCardLineApi(token, fetch);
 const checksApi = createChecksApi(token);
 const issuesApi = createIssuesApi(token);
 const pullsApi = createPullsApi(token);
@@ -201,6 +203,7 @@ createRoot(root).render(
                   issuesApi={issuesApi}
                   pullsApi={pullsApi}
                   prActionsApi={prActionsApi}
+                  cardLineApi={cardLineApi}
                   previewsApi={previewsApi}
                   storageApi={storageApi}
                   providerLoginApi={providerLoginApi}

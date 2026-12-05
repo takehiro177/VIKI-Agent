@@ -27,6 +27,11 @@ import {
   type WorkspaceJson,
 } from "./clients/app/shellApi";
 import { openRuns, type RoutineItem, type RoutinesApi } from "./clients/automation/routinesApi";
+import {
+  type CardLineApi,
+  CardLineApiError,
+  type CardPublishJson,
+} from "./clients/code/cardLineApi";
 import type { ChecksApi } from "./clients/code/checksApi";
 import { type CodeApi, CodeApiError } from "./clients/code/codeApi";
 import type { IssuesApi } from "./clients/code/issuesApi";
@@ -190,11 +195,17 @@ import { Icon } from "./components/Icon/Icon";
 import { CardCheckRunner, type CheckLaunchResult } from "./components/Kanban/CardCheckRunner";
 import type { CheckAction } from "./components/Kanban/cardChecks";
 import { KanbanNeedsCount } from "./components/Kanban/KanbanNeedsCount";
-import { KanbanView } from "./components/Kanban/KanbanView";
+import {
+  type CardPublishValues,
+  KanbanView,
+  type KanbanViewProps,
+} from "./components/Kanban/KanbanView";
+import type { KanbanCard } from "./components/Kanban/kanbanCards";
 import {
   checkThreadMessage,
   fixThreadMessage,
   resumeThreadMessage,
+  startThreadMessage,
 } from "./components/Kanban/kanbanMessage";
 import type { WakeResult } from "./components/Kanban/useCardAnswer";
 import { AgentsSection } from "./components/LeftRail/AgentsSection";
@@ -235,6 +246,7 @@ import {
 import { StageMark } from "./components/Projects/StageMark";
 import { StoragePanel, type StorageRowName } from "./components/Projects/StoragePanel";
 import { WorktreeChip } from "./components/Projects/WorktreeChip";
+import { baseBranch } from "./components/Projects/WorktreeFacts";
 import { WorktreePage } from "./components/Projects/WorktreePage";
 import { refusalText } from "./components/Projects/WorktreeTable";
 import { RecoveryView } from "./components/Recovery/RecoveryView";
@@ -788,6 +800,9 @@ export interface AppProps {
   /** A worktree page's Publish draft PR, Open draft PR, Mark ready and Merge. Without it those
    * have no button. */
   prActionsApi?: PrActionsApi;
+  /** A Kanban code card's Start, Publish and release (the card line). Without it Kanban offers
+   * none of them. */
+  cardLineApi?: CardLineApi;
   previewsApi?: PreviewsApi;
   /** The work home's sizes and Reclaim build output: the Projects header's Storage panel. Without
    * it the panel's button is not shown. */
@@ -1692,6 +1707,7 @@ export function App({
   issuesApi,
   pullsApi,
   prActionsApi,
+  cardLineApi,
   previewsApi,
   storageApi,
   providerLoginApi,
@@ -2321,6 +2337,11 @@ export function App({
   // worktree whose Remove worktree… card is open.
   const [projectsNote, setProjectsNote] = useState<{ text: string; alert: boolean } | null>(null);
   const [removing, setRemoving] = useState<WorktreeJson | null>(null);
+  // The card line: a count added to Kanban's change count, so a publish or its refresh reads the
+  // cards again, and the check launcher's last `ungranted` refusal per card, keyed by vault and
+  // ref, shown under that card until a later check of it is claimed.
+  const [kanbanBump, setKanbanBump] = useState(0);
+  const [checkNotes, setCheckNotes] = useState<ReadonlyMap<string, string>>(new Map());
   // A "Trust this project" or project Remove request: the project page remounts (its `key` takes
   // the serial) on its Settings tab, and `focus` holds until the trust button has focus.
   const [projectLanding, setProjectLanding] = useState<{
@@ -7816,7 +7837,10 @@ export function App({
    * read `bots.max_tasks`, answers `busy` exactly as before task threads existed. With room,
    * starts one task thread carrying `threadText` (`startTaskThreads`), binds it to `ref`
    * (`bindTaskRuns`) and answers `thread` once it is sent, else `failed`; with no room, answers
-   * `full`. Never selects or shows the thread. */
+   * `full`. A Bot with a code folder first asks the card line's Start for that thread
+   * (`claimCodeCard`): a code card's task run is then claimed before the thread starts, under the
+   * thread's own id, so it runs in the card's worktree and is never bound late; a card the server
+   * says is not a code card of this Bot goes the old way. Never selects or shows the thread. */
   async function wakeBusy(
     bot: BotRow,
     threadText: string | null,
@@ -7828,6 +7852,9 @@ export function App({
     if (room === null) return "busy";
     if (room === 0) return "full";
     if (!profileLaunchApi) return "failed";
+    const claim = await claimCodeCard(bot, ref);
+    if (claim === "held") return "busy";
+    if (claim === "failed") return "failed";
     const result = await startTaskThreads(
       {
         launch: profileLaunchApi,
@@ -7841,9 +7868,49 @@ export function App({
       bot,
       [threadText],
       new AbortController().signal,
+      claim === null ? undefined : [claim],
     );
-    await bindTaskRuns(bot, ref, result.started);
+    // A claimed code card's run is bound already; the old late bind is only for other cards.
+    if (claim === null) await bindTaskRuns(bot, ref, result.started);
     return result.started.length > 0 ? "thread" : "failed";
+  }
+
+  /** A busy wake's code card (R1): claims its task run through the card line's Start for a fresh
+   * session id, which makes or reuses the card's worktree, and answers that id. Null when the
+   * wake goes the old way: no card-line client, a Bot with no code folder, or a card the server
+   * says is not a code card this Bot is granted (it refuses those before any write), a card or
+   * vault it cannot read as one (`card_changed`, `vault_not_ordinary`), or an older server
+   * without the route. `held` while another Bot works the card; `failed` for any other
+   * refusal or a lost request. */
+  async function claimCodeCard(
+    bot: BotRow,
+    ref: string,
+  ): Promise<string | "held" | "failed" | null> {
+    if (!cardLineApi || !bot.code_folder?.slug) return null;
+    const sessionId = crypto.randomUUID();
+    try {
+      await cardLineApi.start(bot.workspace_id, {
+        ref,
+        bot_id: bot.bot_id,
+        session_id: sessionId,
+      });
+      return sessionId;
+    } catch (error) {
+      const code = error instanceof CardLineApiError ? error.code : "";
+      if (
+        [
+          "not_code_card",
+          "several_projects",
+          "unknown_project",
+          "not_granted",
+          "not_found",
+          "card_changed",
+          "vault_not_ordinary",
+        ].includes(code)
+      )
+        return null;
+      return code === "card_held" ? "held" : "failed";
+    }
   }
 
   /** Kanban's wake (SN §E): one `turn.send` into the seat Bot's own chat, as if the owner typed
@@ -7936,7 +8003,10 @@ export function App({
    * claim fails in any way but a refusal (`card_held`, an aborted or lost request, a timeout, a
    * server error), since a lost claim that did land is refused on a later try; `refused` only for
    * the refusals `checked`, `capped`, `invalid_input`, `not_found` and `main_chat`; then
-   * `started` once the thread is sent, else `failed`. Never selects or shows the thread. */
+   * `started` once the thread is sent, else `failed`. An `ungranted` refusal (a code card whose
+   * project folder the Checker's Bot isn't granted) answers `busy`, so a grant made later lets a
+   * retry through, and puts its words under the card on Kanban; a later claim of that card clears
+   * them. Never selects or shows the thread. */
   async function launchCardCheck(
     action: CheckAction,
     signal: AbortSignal,
@@ -7949,6 +8019,15 @@ export function App({
     if (sessionsBlocked || room === null || room === 0) return "busy";
     if (!botsApi?.cardRun || !profileLaunchApi) return "failed";
     const sessionId = crypto.randomUUID();
+    const noteKey = JSON.stringify([bot.workspace_id, ref]);
+    const putCheckNote = (words: string | null) =>
+      setCheckNotes((notes) => {
+        if (words === null ? !notes.has(noteKey) : notes.get(noteKey) === words) return notes;
+        const next = new Map(notes);
+        if (words === null) next.delete(noteKey);
+        else next.set(noteKey, words);
+        return next;
+      });
     try {
       await botsApi.cardRun(
         bot.bot_id,
@@ -7956,11 +8035,16 @@ export function App({
         signal,
       );
     } catch (error) {
+      if (error instanceof BotsApiError && error.code === "ungranted") {
+        putCheckNote(t("kanban.check.ungranted"));
+        return "busy";
+      }
       const refused =
         error instanceof BotsApiError &&
         ["checked", "capped", "invalid_input", "not_found", "main_chat"].includes(error.code);
       return refused ? "refused" : "busy";
     }
+    putCheckNote(null);
     const result = await startTaskThreads(
       {
         launch: profileLaunchApi,
@@ -7977,6 +8061,187 @@ export function App({
       [sessionId],
     );
     return result.started.length > 0 ? "started" : "failed";
+  }
+
+  /** The Projects row of card `ref`'s worktree in vault `vaultId` that is a Bot copy made for that
+   * card (`facts.card`), or null. */
+  function cardCopyRow(vaultId: string, ref: string): ProjectRow | null {
+    return (
+      projectGroups
+        .flatMap((group) => group.rows)
+        .find(
+          (row) =>
+            row.card?.vault_id === vaultId &&
+            row.card.ref === ref &&
+            row.facts.card === true &&
+            row.worktreeId !== null,
+        ) ?? null
+    );
+  }
+
+  /** What App knows of a card copy may be stale after a card-line write: read the roots again,
+   * and the git health and pull requests of the copy's project. */
+  function refreshCardProjects(workspaceId: string | null): void {
+    if (rootsApi) void refreshRoots(rootsApi).catch(() => {});
+    if (workspaceId === null) return;
+    projectsStore?.gitChanged(workspaceId);
+    projectsStore?.prChanged(workspaceId);
+  }
+
+  /** Kanban's Start on a code card (C3), also a stopped code card's Resume: claims the task run on
+   * the server for a fresh session id (which makes or reuses the card's worktree), then starts the
+   * owner Bot's task thread under exactly that id, as `launchCardCheck` does for a check. The claim
+   * is the run's binding, so nothing binds it again. Rejects with the client's refusal for
+   * KanbanView to word; a thread that does not start rejects with `unavailable`, and the claim
+   * then ends on its own. Never selects or shows the thread. */
+  async function startCardLine(vaultId: string, card: KanbanCard, botId: string): Promise<void> {
+    if (!cardLineApi || !botsApi || !profileLaunchApi) throw new CardLineApiError("unavailable");
+    const { bot } = await botsApi.get(botId);
+    if (
+      bot.bot_id !== botId ||
+      bot.workspace_id !== vaultId ||
+      bot.workspace_id !== shellStore.getSnapshot().workspaces?.active_id
+    )
+      throw new CardLineApiError("unavailable");
+    // A todo card is picked up fresh; a working one was stopped mid-run and continues.
+    const text =
+      card.status === "todo" ? startThreadMessage(card.ref) : resumeThreadMessage(card.ref);
+    const room = botTaskRoom(bot);
+    if (text === null || sessionsBlocked || room === null)
+      throw new CardLineApiError("unavailable");
+    if (room === 0) throw new CardLineApiError("tasks_full");
+    const sessionId = crypto.randomUUID();
+    await cardLineApi.start(vaultId, { ref: card.ref, bot_id: botId, session_id: sessionId });
+    const result = await startTaskThreads(
+      {
+        launch: profileLaunchApi,
+        actions: viki.actions,
+        editors,
+        onPrepared: (preview) => {
+          handleProfileSession(preview.session_id, preview.identity ?? null);
+          markBotSession(preview.session_id, preview.profile_id);
+        },
+      },
+      bot,
+      [text],
+      new AbortController().signal,
+      [sessionId],
+    );
+    if (result.started.length === 0) throw new CardLineApiError("unavailable");
+  }
+
+  /** Publish's one fresh read (C3): the card copy's health read now, giving exactly what the
+   * confirm shows and the server pins: the branch and HEAD checked out in the copy, the base
+   * branch it is compared with (`baseBranch` of the read's base, as the worktree page's Publish
+   * names it), the folder's policy revision and root as the worktree page's pull request actions
+   * send them, and the card's title. */
+  async function readCardPublish(vaultId: string, card: KanbanCard): Promise<CardPublishValues> {
+    const row = cardCopyRow(vaultId, card.ref);
+    if (row === null || row.worktreeId === null) throw new CardLineApiError("not_card_worktree");
+    const worktreeId = row.worktreeId;
+    const folder = codeFolders.find((item) => item.workspace_id === row.workspaceId);
+    const rootPhysicalId = folder?.root_physical_id;
+    if (!syncApi || !folder || rootPhysicalId === undefined)
+      throw new CardLineApiError("unavailable");
+    const health = await syncApi.health(row.workspaceId, worktreeId);
+    const tree = health.worktrees.find((item) => item.worktree_id === worktreeId);
+    if (!tree || "error" in tree || tree.branch === null || health.base === null)
+      throw new CardLineApiError("unavailable");
+    return {
+      worktree_id: worktreeId,
+      policy_revision: folder.policy_revision,
+      root_physical_id: rootPhysicalId,
+      branch: tree.branch,
+      base: baseBranch(health.base),
+      head_oid: tree.head_oid,
+      title: card.title,
+    };
+  }
+
+  /** Sends the confirmed values as read, then reads Projects and Kanban again. */
+  async function publishCard(
+    vaultId: string,
+    card: KanbanCard,
+    values: CardPublishValues,
+  ): Promise<CardPublishJson> {
+    if (!cardLineApi) throw new CardLineApiError("unavailable");
+    const published = await cardLineApi.publish(vaultId, { ref: card.ref, ...values });
+    refreshCardProjects(cardCopyRow(vaultId, card.ref)?.workspaceId ?? null);
+    setKanbanBump((count) => count + 1);
+    return published;
+  }
+
+  /** Approve or Cancel card passed its undo window: let the card's worktree go (D-5). */
+  async function releaseCard(vaultId: string, card: KanbanCard): Promise<void> {
+    if (!cardLineApi) return;
+    const workspaceId = cardCopyRow(vaultId, card.ref)?.workspaceId ?? null;
+    await cardLineApi.release(vaultId, { ref: card.ref });
+    refreshCardProjects(workspaceId);
+  }
+
+  /** A card copy's Open card: Kanban, where the card's Publish lives. A card of another vault
+   * says so above Projects instead. */
+  function openKanbanCard(card: { vault_id: string; ref: string }): void {
+    if (card.vault_id !== activeVault?.workspace_id) {
+      setProjectsNote({ text: t("kanban.open_card.other_vault"), alert: false });
+      return;
+    }
+    navigate({ view: "kanban" });
+  }
+
+  /** Every card-line prop KanbanView takes, for vault `vaultId`; typed `Required` so a prop left
+   * out fails the typecheck instead of going quietly dead. */
+  function cardLineProps(
+    vaultId: string,
+  ): Required<
+    Pick<
+      KanbanViewProps,
+      | "onStartCard"
+      | "cardCopy"
+      | "readPublish"
+      | "onPublishCard"
+      | "onPublishRefresh"
+      | "onReleaseCard"
+    >
+  > {
+    return {
+      onStartCard: (card, botId) => startCardLine(vaultId, card, botId),
+      cardCopy: (ref) => {
+        const row = cardCopyRow(vaultId, ref);
+        if (row === null) return null;
+        const pr = row.facts.pr;
+        return { openPr: pr?.read === "ok" && pr.pull?.state === "open" };
+      },
+      readPublish: (card) => readCardPublish(vaultId, card),
+      onPublishCard: (card, values) => publishCard(vaultId, card, values),
+      onPublishRefresh: () => {
+        // No card here: read every project's health and pull requests, and Kanban.
+        refreshCardProjects(null);
+        for (const group of projectGroups) {
+          projectsStore?.gitChanged(group.workspaceId);
+          projectsStore?.prChanged(group.workspaceId);
+        }
+        setKanbanBump((count) => count + 1);
+      },
+      onReleaseCard: (card) => releaseCard(vaultId, card),
+    };
+  }
+
+  /** What App puts under a Kanban card: the check launcher's refusal words, then the chips. */
+  function cardExtras(vaultId: string, ref: string): ReactNode {
+    const note = checkNotes.get(JSON.stringify([vaultId, ref]));
+    const chips = projectsOn ? cardChips(vaultId, ref) : null;
+    if (!note && chips === null) return null;
+    return (
+      <>
+        {note ? (
+          <p className="kanban-card-note" role="status">
+            {note}
+          </p>
+        ) : null}
+        {chips}
+      </>
+    );
   }
 
   /** What a thread's pane takes besides what names the thread: the store, its snapshot, the vault,
@@ -8114,6 +8379,10 @@ export function App({
         if (row?.worktreeId)
           openProjectsPage({ kind: "worktree", workspaceId, worktreeId: row.worktreeId });
         return;
+      // A card copy publishes from its Kanban card.
+      case "open_card":
+        if (row?.card) openKanbanCard(row.card);
+        return;
       case "waiting_checks":
       case "waiting_review":
         // Words only: nothing to run until GitHub answers.
@@ -8237,6 +8506,7 @@ export function App({
         onOpenFile={openCodeFile}
         onOpenUrl={viki.actions.openUrl}
         onStartSession={(root) => startSessionInRef.current(root)}
+        onOpenCard={openKanbanCard}
         onOpenChat={openRowChat}
         onOpenTrust={(id) => openProjectTrust(id)}
         onRetry={tools.retry}
@@ -8294,6 +8564,7 @@ export function App({
         // The page calls this after its pull request actions and after a push or sync.
         onPrChanged={(workspaceId) => tools.prChanged?.(workspaceId)}
         {...(prActionsApi ? { prActions: prActionsApi } : {})}
+        onOpenCard={openKanbanCard}
         onFixConflicts={({ sessionId, conflicts, operation }) =>
           void fixConflictsInChat(
             sessionId
@@ -8387,16 +8658,15 @@ export function App({
               onOpenSeat={(seat) => {
                 if (showBot(null)) setSeatRequest(seat);
               }}
-              changes={appSnapshot.kanban?.[activeVault.workspace_id] ?? 0}
+              changes={(appSnapshot.kanban?.[activeVault.workspace_id] ?? 0) + kanbanBump}
               online={online}
               {...(writeScope ? { write: { api: vaultApi, ...writeScope } } : {})}
               {...(botsApi ? { onWake: wakeBot, onResume: resumeCard } : {})}
               onOpenChat={(sessionId) => {
                 if (navigate({ view: "chat" })) openSession(sessionId, true);
               }}
-              {...(projectsOn
-                ? { cardChip: (ref: string) => cardChips(activeVault.workspace_id, ref) }
-                : {})}
+              cardChip={(ref: string) => cardExtras(activeVault.workspace_id, ref)}
+              {...(cardLineApi ? cardLineProps(activeVault.workspace_id) : {})}
             />
           ) : (
             <div className="bots-view">
@@ -10379,6 +10649,14 @@ export function App({
                   write={writeScope && vaultApi ? { api: vaultApi, ...writeScope } : null}
                   onWake={wakeBot}
                   onResume={resumeCard}
+                  {...(cardLineApi && homeVault
+                    ? {
+                        onStartCard: (card: KanbanCard, botId: string) =>
+                          startCardLine(homeVault.workspace_id, card, botId),
+                        onReleaseCard: (card: KanbanCard) =>
+                          releaseCard(homeVault.workspace_id, card),
+                      }
+                    : {})}
                   {...(botActivityMemory ? { memory: botActivityMemory } : {})}
                   usage={Boolean(botUsageApi)}
                   folds={folds}
