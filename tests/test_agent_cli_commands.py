@@ -1411,3 +1411,201 @@ def test_outside_refusals_carry_their_own_fixes() -> None:
         code, _out, err = _run(argv, _replying([], status, reply))
         assert code == agent_cli.EXIT_REFUSED
         assert f"fix: {fix}\n" in err, code_name
+
+
+# --- Git sync: health, fetch, update, abort -------------------------------------------------------
+
+HEAD = "a" * 40
+
+
+def _health(head: str = HEAD, error: str | None = None) -> dict[str, Any]:
+    row: dict[str, Any] = (
+        {"worktree_id": TREE, "error": error}
+        if error is not None
+        else {"worktree_id": TREE, "branch": "viki/x", "head_oid": head, "changes": 0}
+    )
+    return {"workspace_id": "w", "base": None, "main": None, "worktrees": [row]}
+
+
+def _scripted(calls: list[Any], *replies: tuple[int, dict[str, Any]]) -> agent_cli._Call:
+    """Answers each call with the next reply, in order."""
+    queue = list(replies)
+
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        calls.append((method, path, body))
+        return queue.pop(0)
+
+    return send
+
+
+def test_project_health_and_fetch_and_worktree_health_send_bodyless_calls() -> None:
+    calls: list[Any] = []
+    reply = {"workspace_id": "w", "base": None, "main": None, "worktrees": []}
+    code, out, _err = _run(["project", "health", "demo", "--json"], _replying(calls, 200, reply))
+    assert (code, json.loads(out)) == (0, reply)
+    fetched = {"outcome": "fetched", "base": "origin/main", "oid": HEAD}
+    assert _run(["project", "fetch", "demo"], _replying(calls, 200, fetched))[0] == 0
+    assert _run(["worktree", "health", TREE], _replying(calls, 200, _health()))[0] == 0
+    assert calls == [
+        ("GET", f"/api/agent/{SAMPLE_GRANT}/projects/demo/health", None),
+        ("POST", f"/api/agent/{SAMPLE_GRANT}/projects/demo/fetch", None),
+        ("GET", f"{TREE_PATH}/{TREE}/health", None),
+    ]
+
+
+def test_worktree_update_reads_the_head_itself_and_sends_it_with_the_source() -> None:
+    merged = {"outcome": "merged", "head_oid": "b" * 40, "fetched": True, "source": "origin/main"}
+    for argv, source in (
+        ([], "base"),
+        (["--from", "remote"], "remote"),
+        (["--from", "base"], "base"),
+    ):
+        calls: list[Any] = []
+        send = _scripted(calls, (200, _health()), (200, merged))
+        code, out, _err = _run(["worktree", "update", TREE, *argv, "--json"], send)
+        assert (code, json.loads(out)) == (0, merged)
+        assert calls == [
+            ("GET", f"{TREE_PATH}/{TREE}/health", None),
+            ("POST", f"{TREE_PATH}/{TREE}/update", {"source": source, "head_oid": HEAD}),
+        ]
+
+
+def test_worktree_abort_reads_the_head_itself_and_sends_it() -> None:
+    calls: list[Any] = []
+    aborted = {"outcome": "aborted", "head_oid": HEAD}
+    send = _scripted(calls, (200, _health()), (200, aborted))
+    code, out, _err = _run(["worktree", "abort", TREE, "--json"], send)
+    assert (code, json.loads(out)) == (0, aborted)
+    assert calls[1] == ("POST", f"{TREE_PATH}/{TREE}/abort", {"head_oid": HEAD})
+
+
+def test_update_and_abort_of_another_chats_tree_are_held_and_exit_3() -> None:
+    pending = {"pending": {"change_id": "c1", "expires_in_s": 600}}
+    for argv in (["worktree", "update", TREE], ["worktree", "abort", TREE]):
+        send = _scripted([], (200, _health()), (202, pending))
+        code, out, _err = _run([*argv, "--json"], send)
+        assert (code, json.loads(out)) == (agent_cli.EXIT_PENDING, pending), argv
+
+
+def test_update_takes_only_base_or_remote() -> None:
+    calls: list[Any] = []
+    argv = ["worktree", "update", TREE, "--from", "main"]
+    assert _run(argv, _unused_send(calls))[0] == agent_cli.EXIT_USAGE
+    for argv in (["worktree", "update"], ["worktree", "abort"], ["worktree", "health"]):
+        assert _run(argv, _unused_send(calls))[0] == agent_cli.EXIT_USAGE, argv
+    for argv in (["project", "health"], ["project", "fetch"]):
+        assert _run(argv, _unused_send(calls))[0] == agent_cli.EXIT_USAGE, argv
+    assert calls == []
+
+
+def test_a_row_git_cannot_read_stops_before_the_change() -> None:
+    for error, fix in (
+        ("worktree_not_ready", "Check its state with viki-agent worktree list."),
+        ("git_unavailable", "Ask the owner to check that Git is installed, then run it again."),
+        ("skipped", "Run it again in a moment."),
+    ):
+        calls: list[Any] = []
+        send = _scripted(calls, (200, _health(error=error)))
+        code, _out, err = _run(["worktree", "update", TREE], send)
+        assert code == agent_cli.EXIT_REFUSED, error
+        assert f"fix: {fix}\n" in err, error
+        assert [call[0] for call in calls] == ["GET"]
+    code, out, _err = _run(
+        ["worktree", "abort", TREE, "--json"],
+        _scripted([], (200, _health(error="git_failed"))),
+    )
+    assert code == agent_cli.EXIT_REFUSED
+    assert json.loads(out)["error"]["code"] == "git_failed"
+
+
+def test_a_health_reply_without_its_row_is_refused_before_the_change() -> None:
+    calls: list[Any] = []
+    empty = {"workspace_id": "w", "base": None, "main": None, "worktrees": []}
+    code, _out, err = _run(["worktree", "update", TREE], _scripted(calls, (200, empty)))
+    assert code == agent_cli.EXIT_REFUSED and len(calls) == 1
+    assert "fix: " in err
+
+
+def test_a_refused_head_read_names_the_listing_command() -> None:
+    reply = {"error": {"code": "unknown_worktree", "message": "refused"}}
+    code, _out, err = _run(["worktree", "update", TREE], _scripted([], (404, reply)))
+    assert code == agent_cli.EXIT_REFUSED
+    assert "fix: Check the ID with viki-agent worktree list.\n" in err
+    reply = {"error": {"code": "bot_copy_root", "message": "refused"}}
+    code, _out, err = _run(["worktree", "health", TREE], _replying([], 409, reply))
+    assert "fix: This is an agent's private copy; it can't be changed from a chat.\n" in err
+
+
+# Every §4 refusal of fetch, update and abort, with the fix line the CLI prints for it.
+SYNC_FIXES = {
+    "bot_copy": "This is a Bot's worktree; only its Bot changes it.",
+    "dirty_worktree": "Commit or discard the worktree's changes, then run it again.",
+    "source_missing": (
+        "Nothing to merge yet: fetch the base with viki-agent project fetch <project>, or push "
+        "the branch before --from remote."
+    ),
+    "update_refused": (
+        "Run git status in the worktree to see what Git refused; nothing changed, so fix that "
+        "and run it again."
+    ),
+    "update_failed": (
+        "Undo the stopped merge with git reset --merge in the worktree, then run it again."
+    ),
+    "update_stopped": (
+        "Abort it with viki-agent worktree abort <id>, or finish the merge in the worktree."
+    ),
+    "merge_committed": (
+        "The merge is already in the branch; check with viki-agent worktree health <id>."
+    ),
+    "no_merge": "Nothing to abort; check with viki-agent worktree health <id>.",
+    "other_operation": (
+        "Finish or abort that rebase, cherry-pick or revert with git in the worktree."
+    ),
+    "abort_failed": "Run git status in the worktree, then git merge --abort there.",
+    "checkout_busy": (
+        "Another chat's turn is running in this worktree; run it again once that turn ends."
+    ),
+    "stale_review": "The worktree moved since its head was read; run the command again.",
+    "in_progress": (
+        "A merge, rebase or cherry-pick is already in progress; check viki-agent worktree "
+        "health <id>."
+    ),
+    "detached_head": "Check out a branch in the worktree, then run it again.",
+    "detached_target": (
+        "The project's main checkout has no branch checked out; ask the owner to check one out."
+    ),
+    "identity_missing": "Ask the owner to set Git's user.name and user.email, then run it again.",
+    "no_remote": "This branch has no remote; push it first, or use --from base.",
+    "remote_unsupported": "VIKI Agent can't fetch from this remote; use git in the worktree.",
+    "unsupported_branch": "VIKI Agent can't use this branch name; use git in the worktree.",
+    "no_commits": "The project's main checkout has no commits yet.",
+    "workspace_changed": "The project changed since it was read; run the command again.",
+    "vault_locked": "VIKI Agent is busy with another change here; run it again in a moment.",
+    "worktree_not_ready": "Check its state with viki-agent worktree list.",
+    "worktree_moved": "The worktree changed while it was read; run the command again.",
+    "git_failed": "Git failed; run git status in the worktree, then run it again.",
+    "git_unavailable": "Ask the owner to check that Git is installed, then run it again.",
+    "git_settings_changed": (
+        "The project's Git settings changed; ask the owner to review them in the window."
+    ),
+    "trust_required": "Ask the owner to trust this project in VIKI Agent.",
+}
+
+
+def test_every_sync_refusal_carries_a_fix_line_in_plain_words() -> None:
+    from tests.test_retired_words import find_retired
+
+    for code_name, fix in SYNC_FIXES.items():
+        assert not find_retired(fix), code_name
+        reply = {"error": {"code": code_name, "message": "refused"}}
+        for argv in (
+            ["worktree", "update", TREE],
+            ["worktree", "abort", TREE],
+        ):
+            send = _scripted([], (200, _health()), (409, reply))
+            code, _out, err = _run(argv, send)
+            assert code == agent_cli.EXIT_REFUSED
+            assert f"fix: {fix}\n" in err, (code_name, argv)
+        for argv in (["project", "fetch", "demo"], ["project", "health", "demo"]):
+            code, _out, err = _run(argv, _replying([], 409, reply))
+            assert f"fix: {fix}\n" in err, (code_name, argv)

@@ -57,6 +57,12 @@ export const catalog = defineCatalog({
     "projects.action.commit_in_chat": "Commit in chat",
     "projects.action.start_chat": "Start chat",
     "projects.action.integrate": "Integrate into {base}",
+    "projects.action.fix_conflicts": "Fix conflicts in chat",
+    "projects.action.update_from_base": "Update from base",
+    "projects.action.sync": "Sync",
+    "projects.action.pull": "Pull",
+    "projects.action.push": "Push {count} commits",
+    "projects.action.push_one": "Push 1 commit",
 
     // A row's one line of why, and the worktree page's lines 3 and 4.
     "projects.why.missing": "The folder is gone. Remove it from the list.",
@@ -67,10 +73,15 @@ export const catalog = defineCatalog({
     "projects.why.working": "A reply is running in a chat here.",
     "projects.why.idle": "Nothing is running here.",
     "projects.why.untrusted": "Trust this project to work in it.",
+    "projects.why.conflicts": "A merge stopped with {n} conflicts.",
+    "projects.why.conflicts_one": "A merge stopped with 1 conflict.",
+    "projects.why.rebase": "A rebase is in progress.",
+    "projects.why.operation": "A {operation} is in progress.",
     "projects.line.from": "{branch} from {base}",
     "projects.line.changed": "{count} changed",
     "projects.line.clean": "clean",
     "projects.line.ahead": "↑{count}",
+    "projects.line.behind": "↓{count}",
     "projects.chats": "Chats",
     "projects.chats.new": "New chat",
     "projects.chats.waiting": "waiting",
@@ -120,12 +131,45 @@ export const catalog = defineCatalog({
     "projects.more.open_in_vs_code": "Open in VS Code",
     "projects.more.copy_path": "Copy path",
     "projects.more.remove": "Remove worktree…",
+    "projects.more.update_from_base": "Update from base",
+    "projects.more.abort_merge": "Abort merge…",
 
     // What Clean up and Remove from list answer.
     "projects.done.removed": "The worktree is removed.",
     "projects.done.archived": "Its work is archived and its branch is kept.",
     "projects.done.working": "Cleaning up…",
     "projects.done.failed": "The worktree could not be cleaned up. Try again.",
+
+    // Abort merge and what the git actions answer.
+    "projects.abort.confirm_label": "Abort merge",
+    "projects.abort.confirm":
+      "This stops the merge and returns the worktree to how it was before. Nothing from the base is kept.",
+    "projects.sync.working": "Working…",
+    "projects.sync.merged": "Updated from {source}.",
+    "projects.sync.merged_offline": "Updated from the last fetched {source}. Fetch was offline.",
+    "projects.sync.up_to_date": "Already up to date.",
+    "projects.sync.conflict": "The merge stopped with {n} conflicts. Fix them in a chat.",
+    "projects.sync.conflict_one": "The merge stopped with 1 conflict. Fix it in a chat.",
+    "projects.sync.pulled": "Pulled from {source}.",
+    "projects.sync.synced": "Synced with {source}.",
+    "projects.sync.pushed": "Pushed {count} commits.",
+    "projects.sync.pushed_one": "Pushed 1 commit.",
+    "projects.sync.aborted": "The merge was aborted.",
+    "projects.sync.pushed_failed_after_pull":
+      "Pulled from {source}. The push did not go through: {reason}",
+    "projects.sync.failed": "That did not work. Nothing changed. Try again.",
+    "projects.sync.push_unknown": "The push may not have finished. Status was read again.",
+    // Fix conflicts in chat's unsent draft.
+    "projects.fix.draft":
+      "A merge into this worktree stopped with {n} conflicts. Resolve them, then commit the merge.",
+    "projects.fix.draft_one":
+      "A merge into this worktree stopped with 1 conflict. Resolve it, then commit the merge.",
+    "projects.fix.draft_rebase":
+      "A rebase in this worktree stopped with {n} conflicts. Resolve them, then continue the rebase.",
+    "projects.fix.draft_rebase_one":
+      "A rebase in this worktree stopped with 1 conflict. Resolve it, then continue the rebase.",
+    "projects.fix.draft_operation":
+      "A {operation} in this worktree stopped partway. Check git status, then finish the {operation}.",
 
     // The worktree table: column headers and its notes.
     "projects.table.stage": "Stage",
@@ -159,6 +203,12 @@ export const catalog = defineCatalog({
     "projects.new.cancel": "Cancel",
     "projects.new.create": "Create worktree",
     "projects.new.creating": "Creating worktree…",
+    "projects.new.start_fetched": "{base}, fetched now",
+    "projects.new.step.fetch": "Fetch {base}",
+    "projects.new.step.create": "Create worktree",
+    "projects.new.fetch_offline": "Fetch {base}: offline.",
+    "projects.new.fetch_retry": "Retry",
+    "projects.new.fetch_use_last": "Use last fetched {base}",
 
     // Why a create was refused.
     "projects.refusal.trust_required": "Trust this project first.",
@@ -176,6 +226,29 @@ export const catalog = defineCatalog({
     "projects.refusal.worktree_in_use": "A chat runs there. Close it first.",
     "projects.refusal.ref_not_found": "Can't find that branch or commit.",
     "projects.refusal.invalid_purpose": "Keep the purpose to 200 characters or fewer.",
+    "projects.refusal.bot_copy": "A Bot's copy changes only through its Bot.",
+    "projects.refusal.dirty_worktree": "Commit or discard this worktree's changes first.",
+    "projects.refusal.source_missing": "There's nothing to update from yet.",
+    "projects.refusal.update_refused": "Git refused the merge. Nothing changed.",
+    "projects.refusal.update_failed":
+      "The merge stopped partway. Undo it in a chat or terminal with git reset --merge, then try again.",
+    "projects.refusal.merge_committed": "This merge was already committed. Nothing was undone.",
+    "projects.refusal.update_stopped":
+      "The merge stopped before it finished. Abort it, or finish it in a chat.",
+    "projects.refusal.no_merge": "No merge is in progress.",
+    "projects.refusal.other_operation":
+      "A rebase or cherry-pick is in progress. Finish it in a chat or terminal.",
+    "projects.refusal.abort_failed": "The merge could not be aborted.",
+    // The push routes' own words (`integration_api.py` `_MESSAGES`).
+    "projects.refusal.push_rejected": "The remote rejected the push.",
+    "projects.refusal.push_failed": "Couldn't connect to the remote.",
+    "projects.refusal.stale_review": "This changed since you reviewed it. Review it again.",
+    "projects.refusal.in_progress": "An operation such as a merge is in progress.",
+    "projects.refusal.detached_head": "No branch is checked out.",
+    "projects.refusal.identity_missing": "Git has no name and email address set.",
+    "projects.refusal.no_remote": "There's no remote.",
+    "projects.refusal.remote_unsupported": "VIKI can't push to this remote.",
+    "projects.refusal.overloaded": "Busy right now. Wait a moment, then try again.",
     "projects.refusal.other": "The worktree could not be made. Try again.",
 
     // A worktree that was made while its chat did not start; the first message stays in the note.

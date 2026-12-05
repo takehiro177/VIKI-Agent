@@ -1,6 +1,6 @@
 ---
 name: viki-agent
-description: Change VIKI Agent's own settings, routines or Bots through its CLI, from inside a chat opened in the VIKI Agent window. Use when the owner asks to change a setting, add or test a routine, turn a routine on, create a Bot, set up or install dictation, read a project's GitHub issues, read its branch's pull request, checks and review comments, or make, list or finish a worktree for code work.
+description: Change VIKI Agent's own settings, routines or Bots through its CLI, from inside a chat opened in the VIKI Agent window. Use when the owner asks to change a setting, add or test a routine, turn a routine on, create a Bot, set up or install dictation, read a project's GitHub issues, read its branch's pull request, checks and review comments, make, list or finish a worktree for code work, or check a worktree's Git state and update it from its base.
 ---
 
 # /viki-agent
@@ -21,6 +21,8 @@ Look first, before any change — `status` again any time, plus:
 - `"$VIKI_AGENT_CLI" project list --json` — the projects VIKI Agent knows.
 - `"$VIKI_AGENT_CLI" project show <project> --json` — one project and its worktrees.
 - `"$VIKI_AGENT_CLI" worktree list --json` — the worktrees VIKI Agent made.
+- `"$VIKI_AGENT_CLI" project health <project> --json` — each worktree's changed files, conflicts, any merge or rebase in progress, and commits ahead and behind the base and its branch's remote copy.
+- `"$VIKI_AGENT_CLI" worktree health <id> --json` — the same for one worktree, with its head commit.
 - `"$VIKI_AGENT_CLI" worktree outside --project <project> --json` — the worktrees Git lists for that project that VIKI Agent did not make, each with a verdict and the actions it offers.
 
 Change, one command at a time:
@@ -34,6 +36,9 @@ Change, one command at a time:
 - `"$VIKI_AGENT_CLI" worktree set <id> --purpose "..." --json` — change a worktree's purpose; `--pin` or `--unpin` in its place pins or unpins it.
 - `"$VIKI_AGENT_CLI" worktree done <id> --json` — finish a worktree; another chat's or a window tree waits for Apply (exit 3).
 - `"$VIKI_AGENT_CLI" worktree restore <id> --json` — bring a finished worktree back.
+- `"$VIKI_AGENT_CLI" project fetch <project> --json` — fetch the project's base branch from its remote; `offline` keeps the last fetched copy, `local` means the base has no remote, or the remote does not have that branch yet.
+- `"$VIKI_AGENT_CLI" worktree update <id> --from base --json` — merge the base (fetched first) into a worktree with no uncommitted changes; `--from remote` merges its branch's own remote copy instead. `"outcome": "conflict"` leaves the merge stopped: resolve and commit, or run `worktree abort`. Another chat's or a window tree waits for Apply (exit 3).
+- `"$VIKI_AGENT_CLI" worktree abort <id> --json` — abort a worktree's stopped merge; another chat's or a window tree waits for Apply (exit 3).
 - `"$VIKI_AGENT_CLI" worktree adopt <path> --project <project> --name <name> --json` — adopt an outside worktree so VIKI Agent tracks it and never cleans it up; waits for Apply (exit 3); `--name` is optional.
 - `"$VIKI_AGENT_CLI" worktree move <id> --name <name> --json` — move an adopted worktree into the work home under that name; waits for Apply (exit 3).
 - `"$VIKI_AGENT_CLI" worktree outside-remove <path> --project <project> --json` — remove an outside worktree, or make Git forget a folder that is gone; waits for Apply (exit 3); `--unlock` also unlocks a locked one, and the owner still decides.

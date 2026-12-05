@@ -321,6 +321,40 @@ test("a remove card reads the ignored field as nothing, a count or unknown; a mi
   });
 });
 
+test("an update worktree_change parses with its source, an abort without one; a bad or missing source drops the update", async () => {
+  const card = (id: string, action: string, patch: Record<string, unknown>) => ({
+    ...OUTSIDE,
+    change_id: id,
+    summary: { ...OUTSIDE.summary, action, ...patch },
+  });
+  const fetchImpl = reply({
+    seq: 1,
+    changes: [
+      card("ub", "update", { source: "base" }),
+      card("ur", "update", { source: "remote" }),
+      card("ux", "update", { source: "elsewhere" }),
+      card("un", "update", {}),
+      card("a", "abort", {}),
+      card("as", "abort", { source: "base" }),
+    ],
+  });
+  const result = await createAgentChangesApi("tok", fetchImpl).list();
+  expect(result.changes.map((change: AgentChange) => change.change_id)).toEqual([
+    "ub",
+    "ur",
+    "a",
+    "as",
+  ]);
+  const summaries = result.changes.map((change) =>
+    change.kind === "worktree_change" ? change.summary : null,
+  );
+  expect(summaries[0]).toMatchObject({ action: "update", source: "base" });
+  expect(summaries[1]).toMatchObject({ action: "update", source: "remote" });
+  expect(summaries[2]).toMatchObject({ action: "abort" });
+  expect(summaries[2] && "source" in summaries[2]).toBe(false);
+  expect(summaries[3] && "source" in summaries[3]).toBe(false);
+});
+
 test("a setup worktree_change parses with check, start and reason; a missing one drops it; other actions carry none", async () => {
   const card = (id: string, action: string, patch: Record<string, unknown>) => ({
     ...OUTSIDE,

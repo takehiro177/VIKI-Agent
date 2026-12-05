@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,7 +13,13 @@ from viki_agent.domain import CanonicalRoot, RootIdentity, Workspace
 from viki_agent.vault_storage import VaultBootstrap
 from viki_agent.vaults.vault_mutation import MutationError
 from viki_agent.vaults.workspace_mutation import WorkspaceMutationResolver, admits_note_writes
-from viki_agent.workspaces import RowKind, WorkspaceError, WorkspaceService, root_key
+from viki_agent.workspaces import (
+    RowKind,
+    WorkspaceError,
+    WorkspaceService,
+    probe_identity,
+    root_key,
+)
 
 
 def _identity(
@@ -310,6 +317,86 @@ def test_policy_change_during_identity_probe_is_refused(
         )
 
 
+_LATER = "2026-09-22T00:00:00.000Z"
+
+
+def _reprobed(workspace: Workspace) -> Workspace:
+    """The row as a re-probe stores it: only `identity.probed_at` and `updated_at` move."""
+    return replace(
+        workspace, identity=replace(workspace.identity, probed_at=_LATER), updated_at=_LATER
+    )
+
+
+class _PinnedRoot(_Workspaces):
+    """The live root stays the one first read, so only the stored row's comparison can refuse."""
+
+    def __init__(self, workspace: Workspace, *others: Workspace) -> None:
+        super().__init__(workspace, *others)
+        self.root = workspace.root
+
+    def current_root(self, workspace: Workspace) -> CanonicalRoot | None:
+        return self.root
+
+
+def test_a_reprobe_stamp_during_the_identity_probe_is_admitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = _workspace(tmp_path)
+    workspaces = _PinnedRoot(workspace)
+
+    def reprobe(*_args: object, **_kwargs: object) -> RootIdentity:
+        workspaces.workspace = _reprobed(workspace)
+        return _identity()
+
+    monkeypatch.setattr("viki_agent.vaults.workspace_mutation.probe_identity", reprobe)
+    admitted = _resolver(workspaces)(
+        workspace.workspace_id, workspace.policy_revision, workspace.root.physical_id
+    )
+    assert admitted.workspace_id == workspace.workspace_id
+    assert workspaces.gets == 2
+
+
+_REGISTRATION_CHANGES: dict[str, Callable[[Workspace], Workspace]] = {
+    "trust": lambda w: replace(w, policy="existing_readonly"),
+    "policy_revision": lambda w: replace(w, policy_revision=w.policy_revision + 1),
+    "revision": lambda w: replace(w, revision=w.revision + 1),
+    "kind": lambda w: replace(w, kind="code"),
+    "path": lambda w: replace(
+        w, root=replace(w.root, key=w.root.key + "-moved", display=w.root.display + "-moved")
+    ),
+    "physical_id": lambda w: replace(w, root=replace(w.root, physical_id="0:0")),
+    "git_root_oids": lambda w: replace(w, identity=replace(w.identity, git_root_oids=("b" * 40,))),
+    "git_common_dir": lambda w: replace(w, identity=replace(w.identity, git_common_dir="x:\\git")),
+    "instruction_hashes": lambda w: replace(
+        w, identity=replace(w.identity, instruction_hashes={"CLAUDE.md": "c" * 64})
+    ),
+    "established": lambda w: replace(w, identity=replace(w.identity, established=True)),
+    "inherits_from": lambda w: replace(w, identity=replace(w.identity, inherits_from="other")),
+}
+
+
+@pytest.mark.parametrize("field", sorted(_REGISTRATION_CHANGES))
+def test_a_registration_change_beside_a_reprobe_stamp_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    """Setting the re-probe stamps aside never hides another change that lands with them."""
+    workspace = _workspace(tmp_path)
+    workspaces = _PinnedRoot(workspace)
+
+    def mutate(*_args: object, **_kwargs: object) -> RootIdentity:
+        workspaces.workspace = _reprobed(_REGISTRATION_CHANGES[field](workspace))
+        return _identity()
+
+    monkeypatch.setattr("viki_agent.vaults.workspace_mutation.probe_identity", mutate)
+    with pytest.raises(MutationError, match="workspace_changed"):
+        _resolver(workspaces)(
+            workspace.workspace_id,
+            workspace.policy_revision,
+            workspace.root.physical_id,
+            kind=None,  # the reader's kind filter must not be what refuses the `kind` case
+        )
+
+
 # --- code folders -----------------------------------------------------------------------------
 
 
@@ -373,6 +460,36 @@ def test_a_code_folder_sharing_identity_with_a_protected_vault_is_refused(
     for kind in (None, "code"):
         with pytest.raises(MutationError, match="ordinary_workspace_required"):
             _resolver(_Workspaces(code, protected))(*snapshot, kind=kind)
+
+
+def test_a_policy_inspection_during_the_identity_probe_is_admitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`GET /vaults/{id}/policy` re-probes the folder and rewrites the row's probe stamps; one
+    landing between the resolver's two reads refuses no unrelated fetch or worktree create."""
+    service = service_at(tmp_path)
+    code = service.get(trusted(service, folder(tmp_path, "repo")), kind="code")
+    stamp = "2099-01-01T00:00:00.000Z"
+
+    def inspect_meanwhile(root: CanonicalRoot, **kwargs: bool) -> RootIdentity:
+        monkeypatch.setattr("viki_agent.workspaces._now", lambda: stamp)
+        service.inspect_policy(code.workspace_id)
+        return probe_identity(root, **kwargs)
+
+    monkeypatch.setattr("viki_agent.vaults.workspace_mutation.probe_identity", inspect_meanwhile)
+    admitted = _resolver_over(service)(
+        code.workspace_id, code.policy_revision, code.root.physical_id, kind="code"
+    )
+    assert (admitted.kind, admitted.workspace_id) == ("code", code.workspace_id)
+    # The inspection did land between the reads, and it moved the two stamps and nothing else.
+    latest = service.get(code.workspace_id, kind="code")
+    assert (latest.identity.probed_at, latest.updated_at) == (stamp, stamp)
+    unstamped = replace(
+        latest,
+        identity=replace(latest.identity, probed_at=code.identity.probed_at),
+        updated_at=code.updated_at,
+    )
+    assert unstamped == code
 
 
 def test_a_vault_resolves_alike_under_either_reading(tmp_path: Path) -> None:

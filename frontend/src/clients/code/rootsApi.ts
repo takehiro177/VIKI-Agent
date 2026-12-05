@@ -11,6 +11,7 @@ const CLEANUP_TIMEOUT = 120_000;
 // A task makes up to 8 worktrees one after another, each as long as one create may take.
 const TASK_TIMEOUT = 8 * CREATE_TIMEOUT;
 const MAX = 1024 * 1024;
+const OVERLOAD_RETRY_MS = 1000;
 const STATES = ["creating", "ready", "removing", "removed", "kept"] as const;
 const OUTCOMES = ["removed", "kept"] as const;
 const REASONS = ["dirty", "git_refused", "unknown_state"] as const;
@@ -335,7 +336,40 @@ function parseList<T>(
 }
 
 export function createRootsApi(token: string, fetchImpl: typeof fetch = fetch): RootsApi {
+  const pause = (ms: number, signal?: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
+      const done = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", stop);
+        resolve();
+      };
+      const stop = () => {
+        clearTimeout(timer);
+        reject(new Error("cancelled"));
+      };
+      const timer = setTimeout(done, ms);
+      signal?.addEventListener("abort", stop, { once: true });
+    });
+  // The server refuses a 429 before doing anything, so a POST is safe to send once more; a GET is
+  // polled by the store anyway.
   async function call(
+    method: "GET" | "POST",
+    url: string,
+    body: unknown,
+    timeout: number,
+    signal?: AbortSignal,
+    maximum = MAX,
+  ): Promise<Record<string, unknown>> {
+    try {
+      return await send(method, url, body, timeout, signal, maximum);
+    } catch (error) {
+      if (method !== "POST" || !(error instanceof RootsApiError) || error.code !== "overloaded")
+        throw error;
+      await pause(OVERLOAD_RETRY_MS, signal);
+      return send(method, url, body, timeout, signal, maximum);
+    }
+  }
+  async function send(
     method: "GET" | "POST",
     url: string,
     body: unknown,

@@ -52,7 +52,7 @@ export interface WorktreeDoneSummary {
 }
 /** A held adopt, move or remove of a worktree the app did not make. `name` is the row's name
  * (for a move, the new one); `path` the tree's folder. */
-export type WorktreeChangeAction = "adopt" | "move" | "remove" | "setup";
+export type WorktreeChangeAction = "adopt" | "move" | "remove" | "setup" | "update" | "abort";
 export interface WorktreeChangeSummary {
   action: WorktreeChangeAction;
   name: string;
@@ -67,6 +67,8 @@ export interface WorktreeChangeSummary {
   check?: string;
   start?: string;
   reason?: string;
+  /** Update only: where the merge comes from; absent for every other action. */
+  source?: "base" | "remote";
 }
 export type AgentChange =
   | {
@@ -123,7 +125,7 @@ const finite = (value: unknown): value is number =>
 const stringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every(str);
 const numberArray = (value: unknown): value is number[] =>
   Array.isArray(value) && value.every(finite);
-const WORKTREE_ACTIONS = new Set(["adopt", "move", "remove", "setup"]);
+const WORKTREE_ACTIONS = new Set(["adopt", "move", "remove", "setup", "update", "abort"]);
 const IGNORED_COUNT = /^[1-9][0-9]{0,8}$/;
 
 /** What a remove hold says of the tree's git-ignored files: `""`, a count above zero, or `"unknown"`. */
@@ -243,7 +245,8 @@ function parseChange(value: unknown): AgentChange | null {
     str(summary.branch) &&
     str(summary.path) &&
     (summary.action !== "setup" ||
-      (str(summary.check) && str(summary.start) && str(summary.reason)))
+      (str(summary.check) && str(summary.start) && str(summary.reason))) &&
+    (summary.action !== "update" || summary.source === "base" || summary.source === "remote")
   ) {
     return {
       change_id: row.change_id,
@@ -263,6 +266,7 @@ function parseChange(value: unknown): AgentChange | null {
               reason: summary.reason as string,
             }
           : {}),
+        ...(summary.action === "update" ? { source: summary.source as "base" | "remote" } : {}),
       },
       expires_in_s: row.expires_in_s,
     };

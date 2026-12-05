@@ -20,6 +20,12 @@
  *    current checkout.
  * 6. The Settings tab's Share with vault chats switch writes the setting, shows the count line and
  *    the page's header chip, and clears them when it is turned off.
+ * 7. Against a bare `origin` that another clone pushes to: New worktree fetches first and starts
+ *    from the fetched `origin/main`; a later push shows as ↓1 on the table row and the page;
+ *    ⋯ More › Update from base merges it ("Updated from origin/main.") and the arrow goes; a
+ *    conflicting push meets a conflicting commit in the worktree, so Update from base leaves the
+ *    worktree on Needs you with Fix conflicts in chat, and Abort merge… › Abort merge returns the
+ *    stage.
  *
  * The server starts with `git: true`: without it the app reports git missing and every code Git
  * route answers 503. The launch wipes the scratch root, so the repository is made after the server
@@ -71,6 +77,8 @@ const OTHER = join(SCRATCH, "other");
 const WORK = join(SCRATCH, "home", "viki-work", "code");
 const OTHER_WORK = join(SCRATCH, "home", "viki-work", "other");
 const REMOTE = join(SCRATCH, "remote.git");
+/** Another clone of `origin`, the way a colleague pushes to it. */
+const PEER = join(SCRATCH, "peer");
 const HOOKS = join(SCRATCH, "hooks");
 const MARKER = join(HOOKS, "ran");
 const FIXTURE = "tests/fixtures/claude/code-write.jsonl";
@@ -147,7 +155,7 @@ function makeOtherRepository(): void {
 }
 
 /**
- * The same, with a `pre-commit` hook that writes the marker file and a bare `origin`. The address
+ * The same, with a `pre-commit` hook that writes the marker file and a bare `origin` holding `main`. The address
  * is built in two parts so the fixture-clean e-mail scan reads no address in this file.
  */
 function makeIntegrateRepository(): void {
@@ -174,6 +182,8 @@ function makeIntegrateRepository(): void {
   mkdirSync(REMOTE, { recursive: true });
   gitIn(REMOTE, "init", "-q", "--bare", "-b", "main");
   git("remote", "add", "origin", REMOTE);
+  // New worktree fetches `origin/main` first: an origin with no `main` yet reads as offline.
+  git("push", "-q", "-u", "origin", "main");
 }
 
 /** A page whose settings read has landed, which is what the app's own DOM writes wait for. */
@@ -586,3 +596,129 @@ test("the Share with vault chats switch writes the setting, shows the count and 
   expect(await sharedProjectIds(page)).toEqual([]);
   await page.close();
 }, 120_000);
+
+/**
+ * A committed repository with `shared.txt`, a bare `origin` it was pushed to, and a second clone of
+ * that remote (`PEER`) standing for a colleague. Addresses are built in two parts, as above.
+ */
+function makeRemoteRepository(): void {
+  makeSharedRepository();
+  git("config", "commit.gpgsign", "false");
+  mkdirSync(REMOTE, { recursive: true });
+  gitIn(REMOTE, "init", "-q", "--bare", "-b", "main");
+  git("remote", "add", "origin", REMOTE);
+  git("push", "-q", "-u", "origin", "main");
+  gitIn(SCRATCH, "clone", "-q", REMOTE, PEER);
+  gitIn(PEER, "config", "user.email", `peer${"@"}example.com`);
+  gitIn(PEER, "config", "user.name", "peer");
+  gitIn(PEER, "config", "commit.gpgsign", "false");
+  gitIn(PEER, "config", "core.autocrlf", "false");
+}
+
+/** The colleague pushes one commit to `origin/main`; answers its id. */
+function peerPush(file: string, text: string, message: string): string {
+  writeFileSync(join(PEER, file), text, "utf-8");
+  gitIn(PEER, "add", "-A");
+  gitIn(PEER, "commit", "-q", "-m", message);
+  gitIn(PEER, "push", "-q", "origin", "main");
+  return gitIn(PEER, "rev-parse", "HEAD").trim();
+}
+
+/**
+ * Waits for `target` while the window keeps being focused: coming back to the window is what
+ * reads the projects' git health again (the store keeps a 10 s gap between reads), and the
+ * Projects view has no always-visible Refresh button.
+ */
+async function untilHealthShows(page: Page, target: Locator): Promise<void> {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    try {
+      await target.waitFor({ timeout: 1_500 });
+      return;
+    } catch {
+      // not read yet: focus again
+    }
+  }
+  await target.waitFor({ timeout: 1_000 });
+}
+
+/** ⋯ More on the worktree's page, then one of its items (the menu is portalled to the body). */
+async function moreItem(page: Page, worktree: Locator, item: string): Promise<void> {
+  await worktree.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: item, exact: true }).click();
+}
+
+test("New worktree fetches and starts from origin/main; Update from base merges it, a conflict needs you, and Abort merge returns the stage", async () => {
+  server = await startServer({ git: true, fixture: FIXTURE });
+  makeRemoteRepository();
+  const base = git("rev-parse", "main").trim();
+  const first = peerPush("remote.txt", "from the peer\n", "peer one");
+  const worktreeDir = join(WORK, "e2e-sync");
+  const here = (...args: string[]) => gitIn(worktreeDir, ...args);
+  const page = await openApp(1440);
+  await addProject(page, CODE);
+
+  // New worktree runs the fetch first: the project's remote-tracking copy and the new branch both
+  // sit on the peer's commit, while the project's own `main` has not moved.
+  await newWorktree(page, "e2e-sync");
+  expect(git("rev-parse", "refs/remotes/origin/main").trim()).toBe(first);
+  expect(here("rev-parse", "HEAD").trim()).toBe(first);
+  expect(here("rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("viki/e2e-sync");
+  expect(git("rev-parse", "main").trim()).toBe(base);
+
+  // A second push lands and the project's own fetch brings it in: the row shows ↓1.
+  const second = peerPush("remote2.txt", "again\n", "peer two");
+  git("fetch", "-q", "origin");
+  let project = await projectTab(page, "Worktrees");
+  await untilHealthShows(page, rowFor(project, "e2e-sync").locator("td", { hasText: "↓1" }));
+
+  // The worktree's page shows it too; Update from base (⋯ More) merges it and the arrow goes.
+  let worktree = await openProjectsPage(page, "e2e-sync");
+  const facts = worktree.locator(".worktree-facts");
+  await facts.getByText("↓1 origin/main", { exact: false }).waitFor();
+  await moreItem(page, worktree, "Update from base");
+  await worktree.locator(".worktree-outcome", { hasText: "Updated from origin/main." }).waitFor();
+  await expect
+    .poll(async () => (await facts.textContent()) ?? "", { timeout: 15_000 })
+    .not.toContain("↓");
+  expect(here("rev-parse", "HEAD").trim()).toBe(second);
+
+  // A conflicting push meets a conflicting commit in the worktree. The page reads its health
+  // again when it opens, so the commit made outside the app is the head Update sends.
+  peerPush("shared.txt", "the peer's line\n", "peer three");
+  writeFileSync(join(worktreeDir, "shared.txt"), "the worktree's line\n", "utf-8");
+  here("add", "-A");
+  here("commit", "-q", "-m", "worktree change");
+  const mine = here("rev-parse", "HEAD").trim();
+  git("fetch", "-q", "origin");
+  project = await openProjectsPage(page, "code");
+  worktree = await openProjectsPage(page, "e2e-sync");
+  await worktree.locator(".worktree-facts", { hasText: "↑1 ↓1 origin/main" }).waitFor();
+
+  // Update from base stops on the conflict: Needs you, the merge left in the tree, and the main
+  // button sends the conflict to a chat.
+  await moreItem(page, worktree, "Update from base");
+  await worktree.locator(".worktree-head", { hasText: "Needs you" }).waitFor();
+  await worktree.getByText("A merge stopped with 1 conflict.", { exact: true }).waitFor();
+  await worktree.getByRole("button", { name: "Fix conflicts in chat", exact: true }).waitFor();
+  expect(here("ls-files", "-u")).toContain("shared.txt");
+  expect(here("rev-parse", "-q", "--verify", "MERGE_HEAD").trim()).not.toBe("");
+  expect(here("rev-parse", "HEAD").trim()).toBe(mine);
+
+  // Abort merge… asks first; Abort merge undoes it and the stage comes back.
+  await moreItem(page, worktree, "Abort merge…");
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Abort merge", exact: true })
+    .click();
+  await worktree.locator(".worktree-outcome", { hasText: "The merge was aborted." }).waitFor();
+  await worktree.locator(".worktree-head", { hasText: "Idle" }).waitFor();
+  await worktree.getByRole("button", { name: "Fix conflicts in chat", exact: true }).waitFor({
+    state: "hidden",
+  });
+  expect(here("ls-files", "-u")).toBe("");
+  expect(here("status", "--porcelain")).toBe("");
+  expect(here("rev-parse", "HEAD").trim()).toBe(mine);
+  expect(readFileSync(join(worktreeDir, "shared.txt"), "utf-8")).toBe("the worktree's line\n");
+  await page.close();
+}, 240_000);

@@ -74,9 +74,12 @@ export function Review({
   checks,
   pulls,
   shown = true,
+  reloadKey = 0,
 }: {
   api: ReviewApi;
   checks?: ChecksApi;
+  /** A change reads the checkout again (a git action elsewhere on the page changed it). */
+  reloadKey?: number;
   /** A worktree's GitHub pull request in the push panel; absent, the panel shows none. */
   pulls?: ReviewPulls;
   /** False while the tab is hidden: the checks evidence waits to read until it shows. */
@@ -162,6 +165,11 @@ export function Review({
       viewCall.current?.abort();
     };
   }, [api, folder.workspace_id, worktreeId, trusted]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new key reads again; the first is the mount's read.
+  useEffect(() => {
+    if (reloadKey !== 0) refresh();
+  }, [reloadKey]);
 
   const viewPath = view?.path ?? null;
   useEffect(() => {

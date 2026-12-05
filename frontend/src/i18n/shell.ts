@@ -49,6 +49,13 @@ export const catalog = defineCatalog({
     "shell.agent_changes.worktree_setup": "Set up worktree {name}",
     "shell.agent_changes.worktree_setup_note":
       "Apply runs your check in this worktree as it is now, with your account's rights.",
+    "shell.agent_changes.worktree_update_base": "Update {name} from its base",
+    "shell.agent_changes.worktree_update_remote": "Pull {name} from its remote",
+    "shell.agent_changes.worktree_update_note":
+      "Apply merges it into this worktree; a conflict stays for you to fix.",
+    "shell.agent_changes.worktree_abort": "Abort the merge in {name}",
+    "shell.agent_changes.worktree_abort_note":
+      "Apply undoes the merge that stopped, if it was not committed.",
     "shell.agent_changes.worktree_check": "Check: {value}",
     "shell.agent_changes.worktree_start": "Start: {value}",
     "shell.agent_changes.worktree_setup_chat_made":

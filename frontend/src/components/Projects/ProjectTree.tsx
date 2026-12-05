@@ -14,7 +14,9 @@ import {
   type ProjectsSummary,
   summaryLine,
 } from "../../state/projects";
+import { PendingSteps } from "./PendingSteps";
 import { StageMark } from "./StageMark";
+import { gitWords, showsSteps } from "./WorktreeTable";
 import "./Projects.css";
 
 /** The page the Projects view shows: a project, or one of its worktrees. */
@@ -39,7 +41,7 @@ export interface ProjectTreeProps {
   onSelect: (selection: ProjectsSelection) => void;
   /** Every main button but a failed creation's Retry. */
   onAction: (action: PrimaryAction, target: ProjectActionTarget) => void;
-  onRetry: (pendingId: string) => void;
+  onRetry: (pendingId: string, options?: { useLast?: boolean }) => void;
   onDismiss: (pendingId: string) => void;
   onRefresh: () => void;
   onNewWorktree: (workspaceId: string) => void;
@@ -56,16 +58,20 @@ function whyText(row: ProjectRow): string {
 function RowLine({
   row,
   selected,
+  base,
   props,
 }: {
   row: ProjectRow;
   selected: boolean;
+  base: string;
   props: ProjectTreeProps;
 }): ReactElement {
   const { action } = row;
   // Under an untrusted project the project line carries the one Trust button; a row keeps its stage.
   const label = action.kind === "trust" ? "" : actionLabel(action);
   const worktreeId = row.worktreeId;
+  const steps = showsSteps(row) && row.pendingId !== null ? row.pendingId : null;
+  const git = gitWords(row);
   return (
     <li className="projects-row" data-stage={row.stage} data-key={row.key}>
       <StageMark stage={row.stage} />
@@ -87,10 +93,22 @@ function RowLine({
           )}
           {row.purpose ? <span className="projects-row-purpose">{row.purpose}</span> : null}
         </div>
-        <p className="projects-row-why">{whyText(row)}</p>
+        {steps !== null ? (
+          <PendingSteps
+            pendingId={steps}
+            step={row.step}
+            error={row.error}
+            fetch={row.fetch}
+            base={base}
+            onRetry={props.onRetry}
+          />
+        ) : (
+          <p className="projects-row-why">{whyText(row)}</p>
+        )}
+        {git ? <p className="projects-row-git">{git}</p> : null}
       </div>
       <div className="projects-row-actions">
-        {label ? (
+        {label && !(row.error === "fetch_offline" && action.kind === "retry") ? (
           <button
             type="button"
             className="btn alt sm"
@@ -166,6 +184,19 @@ function GroupBlock({
           </button>
         ) : null}
       </div>
+      {usable && group.main ? (
+        <p className="projects-note projects-main-line">
+          {[
+            t("projects.main_checkout"),
+            group.main.branch,
+            group.main.changes > 0
+              ? tf("projects.line.changed", { count: group.main.changes })
+              : t("projects.line.clean"),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      ) : null}
       {usable && group.mergedCheck === "failed" ? (
         <p className="projects-note" role="status">
           {t("projects.state.merged_unchecked")}{" "}
@@ -192,6 +223,7 @@ function GroupBlock({
             <RowLine
               key={row.key}
               row={row}
+              base={group.base ?? ""}
               props={props}
               selected={
                 selection?.kind === "worktree" &&

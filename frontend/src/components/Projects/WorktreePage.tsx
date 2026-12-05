@@ -2,9 +2,11 @@
  * its chats, a ⋯ More menu, and the tabs Changes, Checks, Pull request and Previews.
  *
  * The page owns nothing the app owns: opening or starting a chat, trust, retry, a terminal, VS Code
- * and removal are callbacks. Git actions wait while a chat's turn runs here (Changes is switched
- * off, not hidden). Facts come from the worktree's own Review read (`useGitFacts`) and are read
- * again on Refresh, when a tab opens and when a running reply settles. */
+ * and removal are callbacks. Git actions (Update from base, Pull, Sync, Push, Abort merge) run
+ * through `runSyncAction` and wait while a chat's turn runs here (Changes is switched off, not
+ * hidden); a Bot's copy shows its health and offers none. Facts come from the worktree's health
+ * (`useHealth`) and are read again on Refresh, when a tab opens, when a running reply settles and
+ * after every git action. */
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { type ReactElement, useId, useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
@@ -12,18 +14,26 @@ import type { ChecksApi } from "../../clients/code/checksApi";
 import type { PreviewsApi } from "../../clients/code/previewsApi";
 import type { ReviewApi } from "../../clients/code/reviewApi";
 import { type DecisionJson, type RootsApi, RootsApiError } from "../../clients/code/rootsApi";
+import type { SyncApi } from "../../clients/code/syncApi";
 import { en } from "../../i18n";
 import { t, tf } from "../../i18n/t";
-import { primaryAction } from "../../state/primaryAction";
+import { type PrimaryAction, primaryAction } from "../../state/primaryAction";
 import { actionLabel, keptReasonText, type ProjectRow } from "../../state/projects";
 import { useRoots } from "../../state/sessionRoots";
-import { stage } from "../../state/stage";
+import { type GitOperation, stage } from "../../state/stage";
+import {
+  runSyncAction,
+  type SyncKind,
+  type SyncResult,
+  type SyncTarget,
+} from "../../state/syncActions";
+import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import { Checks } from "../Workbench/Checks";
 import { Previews } from "../Workbench/Previews";
 import { PullRequest, type ReviewPulls } from "../Workbench/PullRequest";
 import { Review } from "../Workbench/Review";
 import { StageMark } from "./StageMark";
-import { useGitFacts, WorktreeFacts, whyText } from "./WorktreeFacts";
+import { useHealth, WorktreeFacts, whyText } from "./WorktreeFacts";
 import "./WorktreePage.css";
 
 /** The server's refusal code for a keep reason, back to the reason the cleanup list words. */
@@ -48,6 +58,94 @@ function doneRefusalText(error: unknown): string {
   return t("projects.done.failed");
 }
 
+/** Refusal codes the sync routes answer that share another code's words. */
+const SYNC_ALIASES: Readonly<Record<string, string>> = {
+  checkout_busy: "worktree_in_use",
+  workspace_changed: "folder_changed",
+};
+
+/** The words for a refused git action: the catalog's row for its code, else the generic failure. */
+function syncRefusalText(code: string): string {
+  const name = code.startsWith("git_")
+    ? "git"
+    : Object.hasOwn(SYNC_ALIASES, code)
+      ? (SYNC_ALIASES[code] as string)
+      : code;
+  const key = `projects.refusal.${name}`;
+  if (name !== "other" && name !== "generic" && Object.hasOwn(en, key))
+    return t(key as keyof typeof en);
+  return t("projects.sync.failed");
+}
+
+/** The words for what a git action did. `count` is the commits a push carried. */
+function syncOutcomeText(result: SyncResult, count: number): { text: string; refusal: boolean } {
+  if (!result.ok && result.kind === "sync" && result.step === "push") {
+    return {
+      text: tf("projects.sync.pushed_failed_after_pull", {
+        source: result.update?.source ?? "",
+        reason: syncRefusalText(result.code),
+      }),
+      refusal: true,
+    };
+  }
+  if (!result.ok) return { text: syncRefusalText(result.code), refusal: true };
+  const { update } = result;
+  if (update?.outcome === "conflict") {
+    const n = update.conflicts ?? 0;
+    return {
+      text: n === 1 ? t("projects.sync.conflict_one") : tf("projects.sync.conflict", { n }),
+      refusal: false,
+    };
+  }
+  // The server could not tell whether the remote took the push; the page reads its health again.
+  if (result.push?.outcome === "unknown")
+    return { text: t("projects.sync.push_unknown"), refusal: true };
+  const source = update?.source ?? "";
+  const words = ((): string => {
+    switch (result.kind) {
+      case "abort":
+        return t("projects.sync.aborted");
+      case "push":
+        return result.push?.outcome === "pushed"
+          ? count === 1
+            ? t("projects.sync.pushed_one")
+            : tf("projects.sync.pushed", { count })
+          : "";
+      case "sync":
+        return result.push?.outcome === "pushed" ? tf("projects.sync.synced", { source }) : "";
+      case "pull":
+        return update?.outcome === "up_to_date"
+          ? t("projects.sync.up_to_date")
+          : tf("projects.sync.pulled", { source });
+      case "update":
+        return update?.outcome === "up_to_date"
+          ? t("projects.sync.up_to_date")
+          : tf(
+              update?.fetched === false ? "projects.sync.merged_offline" : "projects.sync.merged",
+              {
+                source,
+              },
+            );
+    }
+  })();
+  return words === ""
+    ? { text: t("projects.sync.failed"), refusal: true }
+    : { text: words, refusal: false };
+}
+
+/** The main button's text; a push names its commits (the shared label leaves `{count}` open). */
+function buttonLabel(action: PrimaryAction): string {
+  if (action.kind === "push") {
+    return action.count === 1
+      ? t("projects.action.push_one")
+      : tf("projects.action.push", { count: action.count });
+  }
+  return actionLabel(action);
+}
+
+/** The git actions that change the tree; Fix conflicts in chat only opens a chat. */
+const GIT_KINDS: readonly PrimaryAction["kind"][] = ["update_from_base", "sync", "pull", "push"];
+
 type TabId = "changes" | "checks" | "pull_request" | "previews";
 
 export interface WorktreePageProps {
@@ -57,6 +155,8 @@ export interface WorktreePageProps {
   /** `done` answers Clean up and Remove from list. */
   api: RootsApi;
   review: { api: ReviewApi; onOpenUrl(url: string): void };
+  /** Absent: no health read and no git action. */
+  sync?: Pick<SyncApi, "health" | "update" | "abort">;
   /** Absent: no Checks tab. */
   checks?: { api: ChecksApi; canRun: boolean };
   /** Absent: no Previews tab. */
@@ -75,6 +175,15 @@ export interface WorktreePageProps {
   onRemove?(): void;
   /** `done` removed or archived the worktree. */
   onFinished?(decision: DecisionJson): void;
+  /** A git action ran (done or refused): the project's health is read again. */
+  onGitChanged?(workspaceId: string): void;
+  /** Fix conflicts in chat: open the worktree's chat (`sessionId`) or start one (null) with an
+   * unsent draft about the stopped operation. Absent: the page opens the chat as Open chat does. */
+  onFixConflicts?(request: {
+    sessionId: string | null;
+    conflicts: number;
+    operation: GitOperation | null;
+  }): void;
 }
 
 export function WorktreePage({
@@ -82,6 +191,7 @@ export function WorktreePage({
   folder,
   api,
   review,
+  sync,
   checks,
   previews,
   pulls,
@@ -94,12 +204,17 @@ export function WorktreePage({
   onOpenInVsCode,
   onRemove,
   onFinished,
+  onGitChanged,
+  onFixConflicts,
 }: WorktreePageProps): ReactElement {
   const ids = useId();
   const [tab, setTab] = useState<TabId>("changes");
   const [refresh, setRefresh] = useState(0);
+  // Counts finished git actions: Changes reads the checkout again after each one.
+  const [gitRuns, setGitRuns] = useState(0);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"done" | "git" | null>(null);
+  const [aborting, setAborting] = useState(false);
   const [outcome, setOutcome] = useState<{ text: string; refusal: boolean } | null>(null);
   const path = useRoots().worktrees.find((wt) => wt.worktree_id === row.worktreeId)?.path ?? null;
 
@@ -107,8 +222,8 @@ export function WorktreePage({
   const whole = row.kind === "worktree" && row.worktreeId !== null;
   const readable = whole && facts.phase === "made" && !facts.missing && facts.trusted;
   const running = facts.chats.runningId !== null;
-  const git = useGitFacts(
-    review.api,
+  const git = useHealth(
+    sync,
     row.workspaceId,
     row.worktreeId ?? "",
     readable,
@@ -117,12 +232,43 @@ export function WorktreePage({
   const withGit = { ...facts, git: git.facts };
   const shownStage = stage(withGit);
   const action = primaryAction(withGit);
-  const label = actionLabel(action);
   const chatToOpen = facts.chats.runningId ?? facts.chats.waitingId ?? chats[0]?.id ?? null;
+  // A Bot's copy changes only through its Bot: it shows its health and offers no git action.
+  const label = row.bot && GIT_KINDS.includes(action.kind) ? "" : buttonLabel(action);
+  const operation = git.health?.operation ?? null;
+  const target: SyncTarget | null =
+    sync !== undefined &&
+    git.health !== null &&
+    git.health.branch !== null &&
+    row.worktreeId !== null &&
+    folder.root_physical_id !== undefined
+      ? {
+          workspaceId: row.workspaceId,
+          worktreeId: row.worktreeId,
+          policyRevision: folder.policy_revision,
+          rootPhysicalId: folder.root_physical_id,
+          headOid: git.health.head_oid,
+          remote: git.health.remote.name ?? "",
+          branch: git.health.branch,
+        }
+      : null;
+  const canGit = target !== null && !running && busy === null && !row.bot;
+
+  async function runGit(kind: SyncKind, count = 0): Promise<void> {
+    if (sync === undefined || target === null || !canGit) return;
+    setBusy("git");
+    setOutcome(null);
+    const result = await runSyncAction({ sync, review: review.api }, target, kind);
+    setOutcome(syncOutcomeText(result, count));
+    setBusy(null);
+    setRefresh((n) => n + 1);
+    setGitRuns((n) => n + 1);
+    onGitChanged?.(row.workspaceId);
+  }
 
   async function finish(): Promise<void> {
-    if (busy || row.worktreeId === null || api.done === undefined) return;
-    setBusy(true);
+    if (busy !== null || row.worktreeId === null || api.done === undefined) return;
+    setBusy("done");
     setOutcome(null);
     try {
       const decision = await api.done(row.worktreeId);
@@ -140,7 +286,7 @@ export function WorktreePage({
     } catch (error) {
       setOutcome({ text: doneRefusalText(error), refusal: true });
     }
-    setBusy(false);
+    setBusy(null);
   }
 
   function press(): void {
@@ -164,6 +310,26 @@ export function WorktreePage({
         break;
       case "start_chat":
         onOpenChat(null);
+        break;
+      case "fix_conflicts": {
+        const request = {
+          sessionId: chatToOpen,
+          conflicts: git.health?.conflicts ?? 0,
+          operation,
+        };
+        if (onFixConflicts) onFixConflicts(request);
+        else onOpenChat(chatToOpen);
+        break;
+      }
+      case "update_from_base":
+        void runGit("update");
+        break;
+      case "sync":
+      case "pull":
+        void runGit(action.kind);
+        break;
+      case "push":
+        void runGit("push", action.count);
         break;
       case "commit":
       case "integrate":
@@ -200,8 +366,17 @@ export function WorktreePage({
       <div className="worktree-why">
         <p>{whyText(withGit, shownStage)}</p>
         {label !== "" ? (
-          <button type="button" className="btn go sm" disabled={busy} onClick={press}>
-            {busy ? t("projects.done.working") : label}
+          <button
+            type="button"
+            className="btn go sm"
+            disabled={busy !== null || (GIT_KINDS.includes(action.kind) && !canGit)}
+            onClick={press}
+          >
+            {busy === "done"
+              ? t("projects.done.working")
+              : busy === "git"
+                ? t("projects.sync.working")
+                : label}
           </button>
         ) : null}
       </div>
@@ -210,7 +385,25 @@ export function WorktreePage({
           {outcome.text}
         </p>
       ) : null}
+      {running && readable ? (
+        <p role="status" className="worktree-waits">
+          {t("projects.git_waits")}
+        </p>
+      ) : null}
       <WorktreeFacts branch={row.branch} git={git} onRefresh={() => setRefresh((n) => n + 1)} />
+      {aborting ? (
+        <ConfirmDialog
+          label={t("projects.more.abort_merge")}
+          body={t("projects.abort.confirm")}
+          confirmLabel={t("projects.abort.confirm_label")}
+          destructive
+          onConfirm={() => {
+            setAborting(false);
+            void runGit("abort");
+          }}
+          onCancel={() => setAborting(false)}
+        />
+      ) : null}
       <div className="worktree-chatline">
         <div className="worktree-chats">
           <span>{t("projects.chats")}</span>
@@ -268,6 +461,20 @@ export function WorktreePage({
                   {t("projects.more.copy_path")}
                 </Dropdown.Item>
               ) : null}
+              {sync !== undefined && !row.bot && git.health !== null ? (
+                <Dropdown.Item
+                  className="mi"
+                  disabled={!canGit || operation !== null}
+                  onSelect={() => void runGit("update")}
+                >
+                  {t("projects.more.update_from_base")}
+                </Dropdown.Item>
+              ) : null}
+              {sync !== undefined && !row.bot && operation === "merge" ? (
+                <Dropdown.Item className="mi" disabled={!canGit} onSelect={() => setAborting(true)}>
+                  {t("projects.more.abort_merge")}
+                </Dropdown.Item>
+              ) : null}
               {onRemove ? (
                 <Dropdown.Item className="mi" onSelect={() => onRemove()}>
                   {t("projects.more.remove")}
@@ -302,17 +509,13 @@ export function WorktreePage({
             aria-labelledby={tabButton("changes")}
             hidden={tab !== "changes"}
           >
-            {running ? (
-              <p role="status" className="worktree-waits">
-                {t("projects.git_waits")}
-              </p>
-            ) : null}
             <fieldset className="worktree-git" disabled={running}>
               <Review
                 api={review.api}
                 folder={folder}
                 initialWorktree={row.worktreeId}
                 shown={tab === "changes"}
+                reloadKey={gitRuns}
                 onOpenUrl={review.onOpenUrl}
                 {...(checks ? { checks: checks.api } : {})}
                 {...(pulls ? { pulls } : {})}

@@ -1,4 +1,4 @@
-"""The six review and integration routes over the real services refuse an untrusted, a
+"""The review, integration and sync routes over the real services refuse an untrusted, a
 protected-bound and a vault workspace before any Git call or file read, and a private path before
 any Git call; a full commit and integrate open nothing under `.git`; and the review modules hold no
 forcing, history-rewriting or hook-skipping Git string."""
@@ -37,15 +37,29 @@ from tests.workspace_code.test_code_git import _git
 from tests.workspace_code.test_roots_api import BEARER, JSON
 from viki_agent import osfs, winproc
 from viki_agent.code.code_commit import CodeCommitter
+from viki_agent.code.code_health import CodeHealth
 from viki_agent.code.code_integration import CodeIntegration
 from viki_agent.code.code_review import CodeReview
+from viki_agent.code.code_update import CodeUpdate
 from viki_agent.code.integration_api import integration_routes
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")
 OID = "a" * 40
 DIGEST = "0" * 64
 PRIVATE = (".git/config", ".GIT/hooks/x", "a/.git/x", ".env")
-ROUTES = ("review", "view", "commit", "integrate", "push", "check")
+ROUTES = (
+    "review",
+    "view",
+    "commit",
+    "integrate",
+    "push",
+    "check",
+    "health",
+    "health_one",
+    "fetch",
+    "update",
+    "abort",
+)
 # Banned Git strings. `code_remote` may hold `--all` for its `remote get-url --all` reads only.
 BANNED = {
     "--force",
@@ -70,6 +84,8 @@ SCANNED = (
     "code_commit",
     "code_integration",
     "integration_api",
+    "code_health",
+    "code_update",
 )
 
 
@@ -84,13 +100,24 @@ def _app(rig: Rig) -> Starlette:
             authorized=lambda request: request.headers.get("authorization") == "Bearer secret",
             origins=frozenset({ORIGIN}),
             workers=set(),
+            sync=(
+                CodeHealth(rig.store, rig.git),
+                CodeUpdate(rig.git, rig.store, rig.coordinator, rig.resolver, busy=idle),
+            ),
         )
     )
 
 
 def _request(
-    client: TestClient, route: str, workspace_id: str, worktree_id: str, path: str = "a.txt"
+    client: TestClient,
+    route: str,
+    workspace_id: str,
+    worktree_id: str,
+    path: str = "a.txt",
+    current: dict[str, Any] | None = None,
 ) -> Any:  # TestClient's response and httpx's are two unrelated types to pyright
+    """`current` is the workspace's own admission, which only `fetch` sends: it admits the root
+    before it resolves trust, so a stale one answers `workspace_changed` first."""
     code = f"/api/v2/code/{workspace_id}"
     admission = {"policy_revision": 1, "root_physical_id": "1:2"}
     target = {"remote": "origin", "branch": "main", "head_oid": OID}
@@ -99,6 +126,10 @@ def _request(
     if route == "view":
         quoted = urllib.parse.quote(path, safe="")
         return client.get(f"{code}/review/file?path={quoted}", headers=BEARER)
+    if route == "health":
+        return client.get(f"{code}/health", headers=BEARER)
+    if route == "health_one":
+        return client.get(f"{code}/health?worktree={worktree_id}", headers=BEARER)
     url, body = {
         "commit": (
             f"{code}/commit",
@@ -117,6 +148,12 @@ def _request(
         ),
         "push": (f"{code}/push", {**admission, **target}),
         "check": (f"{code}/push/check", target),
+        "fetch": (f"{code}/fetch", current or admission),
+        "update": (
+            f"/api/v2/worktrees/{worktree_id}/update",
+            {**admission, "head_oid": OID, "source": "base"},
+        ),
+        "abort": (f"/api/v2/worktrees/{worktree_id}/abort", {**admission, "head_oid": OID}),
     }[route]
     return client.post(url, content=json.dumps(body), headers=JSON)
 
@@ -197,10 +234,15 @@ def test_an_untrusted_protected_or_vault_workspace_is_refused_before_git_or_read
     rig = _rig(tmp_path)
     workspace_id = make(rig)
     worktree_id = _row(rig, workspace_id)
+    workspace = rig.workspaces.get(workspace_id, kind=None)
+    current = {
+        "policy_revision": workspace.policy_revision,
+        "root_physical_id": workspace.root.physical_id,
+    }
     calls, reads = _spy_git(monkeypatch), _spy_reads(monkeypatch)
     with TestClient(_app(rig)) as client:
         for route in ROUTES:
-            refused = _request(client, route, workspace_id, worktree_id)
+            refused = _request(client, route, workspace_id, worktree_id, current=current)
             assert _code(refused, status) == code, route
             assert (calls, reads) == ([], []), route
 
@@ -328,6 +370,31 @@ def _strings(source: str) -> tuple[ast.Module, list[ast.Constant]]:
     ]
 
 
+def _assigned(tree: ast.Module, names: set[str]) -> set[int]:
+    """The ids of the strings assigned to the module-level `names`: words, not Git arguments."""
+    return {
+        id(node)
+        for statement in tree.body
+        if isinstance(statement, ast.Assign | ast.AnnAssign)
+        and any(
+            isinstance(target, ast.Name) and target.id in names
+            for target in (
+                statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+            )
+        )
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+
+
+# The module-level names whose strings are words, not Git arguments: the refusal messages (one
+# names a rebase) and the operation names `code_health` reports.
+WORDS = {
+    "integration_api": {"_MESSAGES"},
+    "code_health": {"Operation", "_OPERATIONS", "_PRECEDENCE"},
+}
+
+
 def _offending(value: str) -> bool:
     return value.startswith("+") or any(token in BANNED for token in value.split())
 
@@ -352,6 +419,7 @@ def test_the_review_modules_hold_no_forcing_or_hook_skipping_git_string(module: 
                     if isinstance(arg, ast.Constant) and arg.value == "--all"
                 }
         assert len(allowed) == 2  # its fetch and push URL reads
+    allowed |= _assigned(tree, WORDS.get(module, set()))
     found = [
         node.value
         for node in strings

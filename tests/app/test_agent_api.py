@@ -44,6 +44,8 @@ from viki_agent.automation.scheduler import Scheduler
 from viki_agent.automation.tasks import Attempt, TaskRunner
 from viki_agent.code import issues_api, pulls_api
 from viki_agent.code.code_files import CodeError
+from viki_agent.code.code_health import CodeHealth
+from viki_agent.code.code_update import CodeUpdate
 from viki_agent.code.issues import Issue, IssueDetail, IssueReader
 from viki_agent.code.projects import ProjectService
 from viki_agent.code.pulls import Check, Comments, LineComment, Pull, PullReader, PullStatus
@@ -136,6 +138,8 @@ class Rig:
         worktrees: object | None = None,
         ready: object | None = None,
         bot_files: object | None = None,
+        code_health: object | None = None,
+        code_update: object | None = None,
     ) -> None:
         self.state = AppState(tmp_path / "data" / "state.json", Prefs())
         store = self.state.store
@@ -209,6 +213,8 @@ class Rig:
             worktrees=lambda: cast(WorktreeService | None, worktrees),
             ready=lambda: cast(WorktreeReady | None, ready),
             bot_files=cast(Callable[[str, Callable[[], bool]], dict[str, Any]] | None, bot_files),
+            code_health=lambda: cast(CodeHealth | None, code_health),
+            code_update=lambda: cast(CodeUpdate | None, code_update),
         )
         routes += self.changes.routes(
             authorized=lambda request: (
@@ -292,6 +298,13 @@ def test_ops_and_their_levels_are_the_pinned_table() -> None:
         ("POST", "worktrees/{id}/set"): "change",
         ("POST", "worktrees/{id}/done"): "change",
         ("POST", "worktrees/{id}/restore"): "change",
+        # Git health reads; a fetch writes only the base's remote-tracking copy; an update or an
+        # abort acts at once on the chat's own `cli` tree and waits for Apply on any other.
+        ("GET", "projects/{project}/health"): "read",
+        ("GET", "worktrees/{id}/health"): "read",
+        ("POST", "projects/{project}/fetch"): "change",
+        ("POST", "worktrees/{id}/update"): "change",
+        ("POST", "worktrees/{id}/abort"): "change",
         # Adopt, move and remove all wait for the window's Apply: a chat never touches a tree
         # the app did not make by itself.
         ("POST", "worktrees/adopt"): "safety",

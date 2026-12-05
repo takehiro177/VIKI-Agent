@@ -40,6 +40,7 @@ import {
   RootsApiError,
   type WorktreeJson,
 } from "./clients/code/rootsApi";
+import type { SyncApi } from "./clients/code/syncApi";
 import type { BetweenChatsApi } from "./clients/conversations/betweenChatsApi";
 import type { ChatArchivesApi } from "./clients/conversations/chatArchivesApi";
 import type { ContextApi } from "./clients/conversations/contextApi";
@@ -318,7 +319,7 @@ import {
   CodeSidebar,
   codeFolderKey,
 } from "./components/Workbench/CodeSidebar";
-import type { ReviewPulls } from "./components/Workbench/PullRequest";
+import type { PullChatTarget, ReviewPulls } from "./components/Workbench/PullRequest";
 import { QuickOpen } from "./components/Workbench/QuickOpen";
 import { ArtifactContext } from "./context/artifactContext";
 import {
@@ -464,6 +465,7 @@ import { shareable, sharedIds } from "./state/sharedProjects";
 import { createShellStore, vaultSurfaces } from "./state/shell";
 import type { SkillProposalsApi } from "./state/skillProposalsApi";
 import { chatDigest } from "./state/sources";
+import type { GitOperation } from "./state/stage";
 import { remainingTasks, taskRoom } from "./state/taskSplit";
 import { useTerminalNotices } from "./state/terminalNotices";
 import type { TerminalRow } from "./state/terminalProtocol";
@@ -573,6 +575,21 @@ const noTerminalsStore = { subscribe: () => () => {}, getSnapshot: () => NO_TERM
 /** What App reads in place of the Projects store when it has no roots client. */
 const NO_PROJECTS: ProjectsSnapshot = { status: "idle", pending: [], decisions: new Map() };
 const noProjectsStore = { subscribe: () => () => {}, getSnapshot: () => NO_PROJECTS };
+
+/** Fix conflicts in chat's unsent draft: what stopped in the worktree and what finishes it. */
+function fixConflictsDraft(conflicts: number, operation: GitOperation | null): string {
+  if (conflicts > 0 && (operation === null || operation === "merge"))
+    return conflicts === 1
+      ? t("projects.fix.draft_one")
+      : tf("projects.fix.draft", { n: conflicts });
+  if (conflicts > 0 && operation === "rebase")
+    return conflicts === 1
+      ? t("projects.fix.draft_rebase_one")
+      : tf("projects.fix.draft_rebase", { n: conflicts });
+  return tf("projects.fix.draft_operation", {
+    operation: (operation ?? "merge").replace("_", "-"),
+  });
+}
 
 /** `done`'s refusal codes for a keep reason, back to the reason the cleanup list words. */
 const DONE_KEEP_CODES: Record<string, DecisionJson["reason"]> = {
@@ -755,6 +772,10 @@ export interface AppProps {
   outsideApi?: OutsideApi;
   /** A worktree's changes on its page. Without it a worktree's page is not drawn. */
   reviewApi?: ReviewApi;
+  /** Git health on every worktree row and page, Update from base, Pull, Sync, Abort merge, and New
+   * worktree's fetch of the base. Without it rows show no git facts and New worktree starts from
+   * the current checkout. */
+  syncApi?: SyncApi;
   checksApi?: ChecksApi;
   /** A project's GitHub issues. Without it a project's page has no Issues tab. */
   issuesApi?: IssuesApi;
@@ -1656,6 +1677,7 @@ export function App({
   rootsApi,
   outsideApi,
   reviewApi,
+  syncApi,
   checksApi,
   issuesApi,
   pullsApi,
@@ -2268,10 +2290,10 @@ export function App({
       sessionStart.current.mounted = false;
     };
   }, []);
-  // The Projects view's own store: creations under way and each project's merge plan.
+  // The Projects view's own store: creations under way, each project's merge plan and git health.
   const projectsStore = useMemo(
-    () => (rootsApi ? createProjectsStore(rootsApi) : null),
-    [rootsApi],
+    () => (rootsApi ? createProjectsStore(rootsApi, syncApi ? { sync: syncApi } : {}) : null),
+    [rootsApi, syncApi],
   );
   const projectsSnapshot = useSnapshot(projectsStore ?? noProjectsStore);
   const [projectsSelection, setProjectsSelection] = useState<ProjectsSelection | null>(null);
@@ -4500,6 +4522,22 @@ export function App({
   const activityKey = activityEntries.map(([id, state]) => `${id}:${state}`).join(",");
   // biome-ignore lint/correctness/useExhaustiveDependencies: the key is the entries' content; a new array each render is not a change.
   const chatActivity = useMemo(() => new Map(activityEntries), [activityKey]);
+  // A turn that ends in a worktree may have changed its git state: the projects it works in read
+  // their health again (the store skips one read less than its gap ago).
+  const workingChats = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const working = new Set<string>();
+    for (const [id, state] of chatActivity) if (state === "working") working.add(id);
+    const projectIds = new Set<string>();
+    for (const id of workingChats.current) {
+      const root = roots.roots.get(id);
+      if (working.has(id) || !root?.worktree_id) continue;
+      projectIds.add(root.workspace_id);
+      for (const extra of root.additional_workspace_ids ?? []) projectIds.add(extra);
+    }
+    workingChats.current = working;
+    if (projectIds.size > 0) projectsStore?.nudge([...projectIds]);
+  }, [chatActivity, roots, projectsStore]);
   // Every project and its worktrees as the Projects tree sorts them; the Work tab, Kanban's chips
   // and Live now read a worktree's name and stage from here.
   const projectGroups = projectsOn
@@ -4509,6 +4547,7 @@ export function App({
         activity: chatActivity,
         pending: projectsSnapshot.pending,
         decisions: projectsSnapshot.decisions,
+        ...(projectsSnapshot.health ? { health: projectsSnapshot.health } : {}),
       })
     : [];
   const projectRowOf = (worktreeId: string | null): ProjectRow | null =>
@@ -8038,6 +8077,12 @@ export function App({
         return;
       case "commit":
       case "integrate":
+      case "fix_conflicts":
+      case "update_from_base":
+      case "sync":
+      case "pull":
+      case "push":
+        // The worktree page runs the git actions and holds their confirms.
         if (row?.worktreeId)
           openProjectsPage({ kind: "worktree", workspaceId, worktreeId: row.worktreeId });
         return;
@@ -8110,6 +8155,17 @@ export function App({
     });
   }
 
+  /** Fix conflicts in chat: the draft goes into the worktree's chat, or a new chat there, unsent;
+   * when it cannot, the note above the view says why. */
+  async function fixConflictsInChat(target: PullChatTarget, draft: string): Promise<void> {
+    const code = await sendPullToChatRef.current(target, draft);
+    if (code === null || currentNavigation.current.view !== "projects") return;
+    setProjectsNote({
+      text: code === "draft_busy" ? t("pulls.draft_busy") : refusalText(code),
+      alert: true,
+    });
+  }
+
   function renderProjectPage(workspaceId: string, tools: ProjectsPageTools): ReactNode {
     const folder = codeFolders.find((row) => row.workspace_id === workspaceId);
     const group = projectGroups.find((row) => row.workspaceId === workspaceId);
@@ -8171,6 +8227,16 @@ export function App({
         folder={folder}
         api={rootsApi}
         review={{ api: reviewApi, onOpenUrl: viki.actions.openUrl }}
+        {...(syncApi ? { sync: syncApi } : {})}
+        onGitChanged={(workspaceId) => projectsStore?.gitChanged(workspaceId)}
+        onFixConflicts={({ sessionId, conflicts, operation }) =>
+          void fixConflictsInChat(
+            sessionId
+              ? { session_id: sessionId }
+              : { workspace_id: row.workspaceId, worktree_id: worktreeId },
+            fixConflictsDraft(conflicts, operation),
+          )
+        }
         {...(worktreeChecks ? { checks: worktreeChecks } : {})}
         {...(worktreePreviews ? { previews: worktreePreviews } : {})}
         {...(worktreePulls ? { pulls: worktreePulls } : {})}

@@ -448,6 +448,153 @@ test("a refused creation says why and offers Retry and Dismiss", async () => {
   expect(onDismiss).toHaveBeenCalledWith("pending-1");
 });
 
+test("a creation fetching its base shows the two steps and no Retry", async () => {
+  await setup(stub(), {
+    extra: {
+      pending: [pending({ step: "fetch" })],
+      patch: (group) => ({ ...group, base: "origin/main" }),
+    },
+  });
+  const row = rowOf("login");
+  expect(row.getByText("Fetch origin/main").closest("li")?.getAttribute("data-state")).toBe(
+    "current",
+  );
+  expect(row.getByText("Create worktree").closest("li")?.getAttribute("data-state")).toBe(
+    "waiting",
+  );
+  expect(row.queryAllByRole("button")).toHaveLength(0);
+});
+
+test("a fetched creation shows the fetch done and Create worktree current", async () => {
+  await setup(stub(), {
+    extra: {
+      pending: [pending({ step: "create", fetch: { base: "origin/main", oid: "c".repeat(40) } })],
+    },
+  });
+  const row = rowOf("login");
+  expect(row.getByText("Fetch origin/main").closest("li")?.getAttribute("data-state")).toBe("done");
+  expect(row.getByText("Create worktree").closest("li")?.getAttribute("data-state")).toBe(
+    "current",
+  );
+});
+
+test("an offline fetch says so once, with Retry and Use last fetched", async () => {
+  const oid = "b".repeat(40);
+  const { onRetry } = await setup(stub(), {
+    extra: {
+      pending: [
+        pending({
+          phase: "failed",
+          step: "fetch",
+          error: "fetch_offline",
+          fetch: { base: "origin/main", oid },
+        }),
+      ],
+    },
+  });
+  const row = rowOf("Fetch origin/main: offline.");
+  expect(row.getAllByRole("button", { name: "Retry" })).toHaveLength(1);
+  expect(row.queryByRole("alert")).toBeNull();
+  fireEvent.click(row.getByRole("button", { name: "Use last fetched origin/main" }));
+  expect(onRetry).toHaveBeenCalledWith("pending-1", { useLast: true });
+  fireEvent.click(row.getByRole("button", { name: "Retry" }));
+  expect(onRetry).toHaveBeenLastCalledWith("pending-1");
+  expect(row.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+});
+
+test("an offline fetch before any fetch offers no Use last fetched", async () => {
+  await setup(stub(), {
+    extra: {
+      pending: [
+        pending({
+          phase: "failed",
+          step: "fetch",
+          error: "fetch_offline",
+          fetch: { base: "origin/main", oid: null },
+        }),
+      ],
+    },
+  });
+  expect(screen.queryByRole("button", { name: /Use last fetched/ })).toBeNull();
+});
+
+test("a create refused after a good fetch shows its refusal, not the steps", async () => {
+  await setup(stub(), {
+    extra: {
+      pending: [
+        pending({
+          phase: "failed",
+          step: "create",
+          error: "name_taken",
+          fetch: { base: "origin/main", oid: "c".repeat(40) },
+        }),
+      ],
+    },
+  });
+  const row = rowOf("login");
+  expect(row.getByRole("alert").textContent).toBe(EN["projects.refusal.name_taken"]);
+  expect(row.queryByText("Fetch origin/main")).toBeNull();
+  expect(row.queryByText("Create worktree")).toBeNull();
+});
+
+test("a git main button on a row opens the worktree page, as Commit does", async () => {
+  const kinds: [string, ProjectRow["action"]][] = [
+    ["Fix conflicts in chat", { kind: "fix_conflicts" }],
+    ["Update from base", { kind: "update_from_base" }],
+    ["Sync", { kind: "sync" }],
+    ["Pull", { kind: "pull" }],
+    ["Push 2 commits", { kind: "push", count: 2 }],
+  ];
+  const row = worktree({ branch: "viki/git" });
+  for (const [label, action] of kinds) {
+    cleanup();
+    resetRoots();
+    const { onOpenWorktree } = await setup(stub([row]), {
+      extra: { patch: (group) => ({ ...group, rows: group.rows.map((r) => ({ ...r, action })) }) },
+    });
+    fireEvent.click(rowOf("viki/git").getByRole("button", { name: label }));
+    expect(onOpenWorktree, label).toHaveBeenCalledTimes(1);
+    expect(onOpenWorktree, label).toHaveBeenCalledWith(row.worktree_id);
+  }
+});
+
+test("the Git column adds commits behind, and says when git could not be read", async () => {
+  const patch = (group: ProjectGroup): ProjectGroup => ({
+    ...group,
+    rows: group.rows.map((row, index) =>
+      index === 0
+        ? {
+            ...row,
+            facts: {
+              ...row.facts,
+              git: {
+                changes: 2,
+                committable: true,
+                ahead: 3,
+                behind: 1,
+                remote: false,
+                fastForward: false,
+                base: "origin/main",
+              },
+            },
+          }
+        : { ...row, gitUnknown: true },
+    ),
+  });
+  await setup(stub([worktree({ branch: "viki/a" }), worktree({ branch: "viki/b" })]), {
+    extra: { patch },
+  });
+  expect(rowOf("viki/a").getByText("2 changed ↑3 ↓1")).toBeTruthy();
+  expect(rowOf("viki/b").getByText("Git status unknown.")).toBeTruthy();
+});
+
+test("the Branch column names the base, not a commit", async () => {
+  await setup(stub([worktree({ branch: "viki/a" })]), {
+    extra: { patch: (group) => ({ ...group, base: "origin/main" }) },
+  });
+  expect(rowOf("viki/a").getByText("viki/a → origin/main")).toBeTruthy();
+});
+
 // --- Clean up and Remove from list -----------------------------------------------------------
 
 const keptDecision = (row: WorktreeJson) => decision(row, { action: "archive", reason: "dirty" });

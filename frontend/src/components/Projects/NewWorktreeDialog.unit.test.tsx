@@ -45,6 +45,31 @@ describe("NewWorktreeDialog", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   });
 
+  test("Start from names the fetched base when the project has one", () => {
+    open({
+      projects: [
+        { workspaceId: APP, name: "app", base: "origin/main", baseRemote: "origin" },
+        { workspaceId: SITE, name: "site" },
+      ],
+    });
+    expect(screen.getByRole("radio", { name: "origin/main, fetched now" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: SITE } });
+    expect(screen.getByRole("radio", { name: "Current checkout" })).toBeTruthy();
+  });
+
+  test("a local base (no remote) reads Current checkout, never fetched now", () => {
+    open({
+      projects: [
+        { workspaceId: APP, name: "app", base: "main", baseRemote: null },
+        { workspaceId: SITE, name: "site", base: "main" },
+      ],
+    });
+    expect(screen.getByRole("radio", { name: "Current checkout" })).toBeTruthy();
+    expect(screen.queryByText(/fetched now/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: SITE } });
+    expect(screen.getByRole("radio", { name: "Current checkout" })).toBeTruthy();
+  });
+
   test("the project list is the projects it was given, the first one chosen", () => {
     open();
     const select = screen.getByLabelText("Project") as HTMLSelectElement;

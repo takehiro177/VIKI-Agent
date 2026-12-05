@@ -151,11 +151,18 @@ class Trees(FakeWorktrees):
 
 
 def trusted_rig(
-    tmp_path: Path, fake: Trees | None = None, *, configured: str | None = ""
+    tmp_path: Path,
+    fake: Trees | None = None,
+    *,
+    configured: str | None = "",
+    code_health: object | None = None,
+    code_update: object | None = None,
 ) -> tuple[Rig, Trees, str, Path]:
     """`rig_with` whose code folder is trusted (ordinary), with its id and the work home."""
     fake = fake or Trees()
-    rig, workspace_id, work, _root = rig_with(tmp_path, fake, configured=configured)
+    rig, workspace_id, work, _root = rig_with(
+        tmp_path, fake, configured=configured, code_health=code_health, code_update=code_update
+    )
 
     def trust(current: WorkspaceRow | None, _rows: list[WorkspaceRow]) -> WorkspaceRow:
         assert current is not None

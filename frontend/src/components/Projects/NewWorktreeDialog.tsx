@@ -21,6 +21,11 @@ const MAX_OTHERS = 7;
 export interface NewWorktreeProject {
   workspaceId: string;
   name: string;
+  /** The base's name from the project's last git read ("origin/main"). */
+  base?: string | null | undefined;
+  /** The base's remote from the same read; the default Start from reads "{base}, fetched now"
+   * only when both are set (a local base is not fetched). */
+  baseRemote?: string | null | undefined;
 }
 
 /** What to fill in when the dialog opens. A project that is not listed falls back to the first. */
@@ -73,6 +78,8 @@ export function NewWorktreeDialog({
     restoreFocus,
   });
 
+  const chosenProject = projects.find((project) => project.workspaceId === workspaceId);
+  const baseName = chosenProject?.baseRemote ? chosenProject.base : null;
   const others = projects.filter((project) => project.workspaceId !== workspaceId);
   const alsoIn = onCreateAcross && !fromBranch;
   const chosen = alsoIn ? others.filter((project) => ticked.has(project.workspaceId)) : [];
@@ -155,7 +162,9 @@ export function NewWorktreeDialog({
               checked={!fromBranch}
               onChange={() => setFromBranch(false)}
             />
-            {t("projects.new.start_head")}
+            {baseName
+              ? tf("projects.new.start_fetched", { base: baseName })
+              : t("projects.new.start_head")}
           </label>
           <label className="projects-dialog-choice">
             <input

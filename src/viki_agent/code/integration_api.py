@@ -1,8 +1,10 @@
-"""Authenticated, admission-bounded routes for review, commit, integrate and push.
+"""Authenticated, admission-bounded routes for review, commit, integrate and push, and the sync
+routes: a code folder's Git health, a fetch of its base, and a worktree's update and merge abort.
 
-Every route resolves trust in its service before any Git call. Commit, integrate and push hold the
-mutation lease while their Git work runs in a thread, so each service call runs in a shielded task
-of its own: a client that leaves does not release the lease under a running merge or push. Every
+Every route resolves trust in its service before any Git call. Commit, integrate, push, fetch,
+update and abort hold the mutation lease while their Git work runs in a thread, so each service
+call runs in a shielded task of its own: a client that leaves does not release the lease under a
+running merge or push. Every
 answer carries `Cache-Control: no-store`, and a refusal holds a fixed message, never a path, a
 branch, a URL, a token, an id or an exception's text.
 """
@@ -27,16 +29,21 @@ from viki_agent.code import roots_api
 from viki_agent.code.code_api import _canonical
 from viki_agent.code.code_commit import MAX_COMMIT_PATHS, MAX_MESSAGE_CHARS, CodeCommitter
 from viki_agent.code.code_files import MAX_REF_CHARS, CodeError
+from viki_agent.code.code_health import CodeHealth
 from viki_agent.code.code_integration import CodeIntegration
 from viki_agent.code.code_range import OID
 from viki_agent.code.code_remote import REMOTE_NAME
 from viki_agent.code.code_review import CodeReview
+from viki_agent.code.code_update import CodeUpdate
 from viki_agent.code.roots_api import _body, _branch, _physical_id, _revision, _uuid_or_null
 from viki_agent.storage import StateError
 from viki_agent.vaults.vault import VaultError
 from viki_agent.vaults.vault_api import _decode_query_value
 
 MAX_INTEGRATION_REQUESTS = 4
+# Health reads have slots of their own: a read per project on a window focus would otherwise
+# take every slot an update, a commit or a push needs.
+MAX_HEALTH_REQUESTS = 2
 MAX_BODY_BYTES = 262_144
 MAX_QUERY_BYTES = 16_384
 _LOGGER = logging.getLogger(__name__)
@@ -56,7 +63,8 @@ _STATUS = {
         "in_progress detached_head detached_target identity_missing unsupported_path "
         "unsupported_change commit_refused checkout_busy dirty_target not_fast_forward "
         "up_to_date merge_refused merge_failed no_remote remote_unsupported push_rejected "
-        "git_settings_changed",
+        "git_settings_changed bot_copy dirty_worktree source_missing update_refused update_failed "
+        "update_stopped no_merge other_operation abort_failed merge_committed",
         413: "too_large",
         423: "vault_locked",
         429: "overloaded",
@@ -95,6 +103,19 @@ _MESSAGES = {
     "remote_unsupported": "VIKI can't push to this remote.",
     "push_rejected": "The remote rejected the push.",
     "push_failed": "Couldn't connect to the remote.",
+    "bot_copy": "A Bot's copy changes only through its Bot.",
+    "dirty_worktree": "Commit or discard this worktree's changes first.",
+    "source_missing": "There's nothing to update from yet.",
+    "update_refused": "Git refused the merge. Nothing changed.",
+    "update_failed": (
+        "The merge stopped partway. Undo it in a chat or terminal with git reset --merge, "
+        "then try again."
+    ),
+    "update_stopped": "The merge stopped before it finished. Abort it, or finish it in a chat.",
+    "no_merge": "No merge is in progress.",
+    "other_operation": "A rebase or cherry-pick is in progress. Finish it in a chat or terminal.",
+    "abort_failed": "The merge could not be aborted.",
+    "merge_committed": "This merge was already committed. Nothing was undone.",
 }
 
 
@@ -164,6 +185,10 @@ def _remote(value: object) -> bool:
     return isinstance(value, str) and REMOTE_NAME.fullmatch(value) is not None
 
 
+def _source(value: object) -> bool:
+    return isinstance(value, str) and value in ("base", "remote")
+
+
 _COMMIT_BODY = {
     "policy_revision": _revision,
     "root_physical_id": _physical_id,
@@ -188,6 +213,9 @@ _PUSH_BODY = {
     "head_oid": _oid,
 }
 _CHECK_BODY = {"remote": _remote, "branch": _branch, "head_oid": _oid}
+_FETCH_BODY = {"policy_revision": _revision, "root_physical_id": _physical_id}
+_ABORT_BODY = {**_FETCH_BODY, "head_oid": _oid}
+_UPDATE_BODY = {**_ABORT_BODY, "source": _source}
 _REVIEW_KEYS = frozenset({b"worktree"})
 _VIEW_KEYS = frozenset({b"path", b"worktree", b"range"})
 
@@ -200,8 +228,11 @@ def integration_routes(
     authorized: Callable[[Request], bool],
     origins: frozenset[str],
     workers: set[asyncio.Task[Any]],
+    sync: tuple[CodeHealth, CodeUpdate] | None = None,
 ) -> list[Route]:
+    """The sync routes (health, fetch, update, abort) exist only with `sync`."""
     capacity = anyio.CapacityLimiter(MAX_INTEGRATION_REQUESTS)
+    health_capacity = anyio.CapacityLimiter(MAX_HEALTH_REQUESTS)
 
     async def get_review(request: Request) -> Response:
         query = _query(request, _REVIEW_KEYS, frozenset())
@@ -273,6 +304,7 @@ def integration_routes(
         *,
         post: bool,
         path_id: tuple[str, str],
+        limiter: anyio.CapacityLimiter = capacity,
     ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         """`path_id` names the path parameter that must be a canonical UUID, and the code
         answered when it is not. A GET reads its own query; a POST takes none."""
@@ -287,7 +319,7 @@ def integration_routes(
                 return _refusal("invalid_query")
             permit = object()
             try:
-                capacity.acquire_on_behalf_of_nowait(permit)
+                limiter.acquire_on_behalf_of_nowait(permit)
             except anyio.WouldBlock:
                 return _refusal("overloaded")
             # A task of its own, shielded: a client that leaves does not cancel a commit, a merge
@@ -297,7 +329,7 @@ def integration_routes(
 
             def done(task: asyncio.Task[Response]) -> None:
                 workers.discard(task)
-                capacity.release_on_behalf_of(permit)
+                limiter.release_on_behalf_of(permit)
                 if not task.cancelled():
                     task.exception()
 
@@ -324,7 +356,8 @@ def integration_routes(
         return handler
 
     workspace = ("workspace_id", "unknown_workspace")
-    return [
+    worktree = ("worktree_id", "unknown_worktree")
+    routes = [
         Route(
             "/api/v2/code/{workspace_id}/review",
             endpoint(get_review, post=False, path_id=workspace),
@@ -342,7 +375,7 @@ def integration_routes(
         ),
         Route(
             "/api/v2/worktrees/{worktree_id}/integrate",
-            endpoint(post_integrate, post=True, path_id=("worktree_id", "unknown_worktree")),
+            endpoint(post_integrate, post=True, path_id=worktree),
             methods=["POST"],
         ),
         Route(
@@ -353,6 +386,68 @@ def integration_routes(
         Route(
             "/api/v2/code/{workspace_id}/push/check",
             endpoint(post_check, post=True, path_id=workspace),
+            methods=["POST"],
+        ),
+    ]
+    if sync is None:
+        return routes
+    health, update = sync
+
+    async def get_health(request: Request) -> Response:
+        query = _query(request, _REVIEW_KEYS, frozenset())
+        found = await run_sync(
+            health.read, request.path_params["workspace_id"], query.get("worktree")
+        )
+        return json_response(found)
+
+    async def post_fetch(request: Request) -> Response:
+        body = await _body(request, _FETCH_BODY, limit=MAX_BODY_BYTES)
+        fetched = await update.fetch_base(
+            request.path_params["workspace_id"], body["policy_revision"], body["root_physical_id"]
+        )
+        return json_response(fetched.as_json())
+
+    async def post_update(request: Request) -> Response:
+        body = await _body(request, _UPDATE_BODY, limit=MAX_BODY_BYTES)
+        updated = await update.update(
+            request.path_params["worktree_id"],
+            body["policy_revision"],
+            body["root_physical_id"],
+            body["head_oid"],
+            body["source"],
+        )
+        return json_response(updated.as_json())
+
+    async def post_abort(request: Request) -> Response:
+        body = await _body(request, _ABORT_BODY, limit=MAX_BODY_BYTES)
+        head_oid = await update.abort(
+            request.path_params["worktree_id"],
+            body["policy_revision"],
+            body["root_physical_id"],
+            body["head_oid"],
+        )
+        return json_response({"outcome": "aborted", "head_oid": head_oid})
+
+    return [
+        *routes,
+        Route(
+            "/api/v2/code/{workspace_id}/health",
+            endpoint(get_health, post=False, path_id=workspace, limiter=health_capacity),
+            methods=["GET"],
+        ),
+        Route(
+            "/api/v2/code/{workspace_id}/fetch",
+            endpoint(post_fetch, post=True, path_id=workspace),
+            methods=["POST"],
+        ),
+        Route(
+            "/api/v2/worktrees/{worktree_id}/update",
+            endpoint(post_update, post=True, path_id=worktree),
+            methods=["POST"],
+        ),
+        Route(
+            "/api/v2/worktrees/{worktree_id}/abort",
+            endpoint(post_abort, post=True, path_id=worktree),
             methods=["POST"],
         ),
     ]

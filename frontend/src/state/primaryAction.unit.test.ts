@@ -37,6 +37,15 @@ const rows: [string, Partial<ProjectFacts>, PrimaryAction][] = [
     { merged: true, chats: { count: 1, waitingId: "a", runningId: null } },
     { kind: "clean_up" },
   ],
+  ["row 6 conflicts", withGit({ conflicts: 2 }), { kind: "fix_conflicts" }],
+  ["row 6 merge in progress", withGit({ operation: "merge" }), { kind: "fix_conflicts" }],
+  [
+    "row 6 beats a waiting card",
+    withGit({ conflicts: 1 }, { count: 1, waitingId: "a", runningId: null }),
+    { kind: "fix_conflicts" },
+  ],
+  ["row 6 beats changes", withGit({ conflicts: 1, changes: 3 }), { kind: "fix_conflicts" }],
+  ["row 5 beats row 6", { merged: true, ...withGit({ conflicts: 1 }) }, { kind: "clean_up" }],
   [
     "row 7 a card waits",
     { chats: { count: 1, waitingId: "a", runningId: null } },
@@ -64,7 +73,59 @@ const rows: [string, Partial<ProjectFacts>, PrimaryAction][] = [
     withGit({ ahead: 2, fastForward: true, base: "develop" }),
     { kind: "integrate", base: "develop" },
   ],
-  ["stand-in: no remote, not fast-forward", withGit({ ahead: 2 }), { kind: "start_chat" }],
+  [
+    "row 14 no remote, not fast-forward",
+    withGit({ ahead: 2, behind: 1 }),
+    { kind: "update_from_base" },
+  ],
+  [
+    "row 13 beats row 14",
+    withGit({ ahead: 2, behind: 0, fastForward: true }),
+    { kind: "integrate", base: "main" },
+  ],
+  [
+    "row 16 behind and ahead of its remote",
+    withGit({ ahead: 2, remote: true, upstream: { ahead: 1, behind: 3 } }),
+    { kind: "sync" },
+  ],
+  [
+    "row 17 behind its remote",
+    withGit({ ahead: 2, remote: true, upstream: { ahead: 0, behind: 3 } }),
+    { kind: "pull" },
+  ],
+  [
+    "row 17 behind its remote, nothing ahead of base",
+    withGit({ ahead: 0, remote: true, upstream: { ahead: 0, behind: 2 } }),
+    { kind: "pull" },
+  ],
+  [
+    "row 18 ahead of its remote",
+    withGit({ ahead: 2, remote: true, upstream: { ahead: 2, behind: 0 } }),
+    { kind: "push", count: 2 },
+  ],
+  [
+    "row 15 stays chat: never pushed",
+    withGit(
+      { ahead: 2, remote: true, upstream: null },
+      { count: 1, waitingId: null, runningId: null },
+    ),
+    { kind: "open_chat" },
+  ],
+  [
+    "remote in sync stays chat",
+    withGit({ ahead: 2, remote: true, upstream: { ahead: 0, behind: 0 } }),
+    { kind: "start_chat" },
+  ],
+  [
+    "row 10 beats row 18",
+    withGit({ changes: 1, remote: true, ahead: 2, upstream: { ahead: 2, behind: 0 } }),
+    { kind: "commit" },
+  ],
+  [
+    "stand-in: no remote, not fast-forward, base not ahead",
+    withGit({ ahead: 2 }),
+    { kind: "start_chat" },
+  ],
   [
     "stand-in: remote, ahead",
     withGit(
@@ -72,6 +133,42 @@ const rows: [string, Partial<ProjectFacts>, PrimaryAction][] = [
       { count: 1, waitingId: null, runningId: null },
     ),
     { kind: "open_chat" },
+  ],
+  [
+    "a Bot worktree ahead of its remote gets no push",
+    { bot: true, ...withGit({ ahead: 2, remote: true, upstream: { ahead: 2, behind: 0 } }) },
+    { kind: "start_chat" },
+  ],
+  [
+    "a Bot worktree behind and ahead of its remote gets no sync",
+    {
+      bot: true,
+      ...withGit(
+        { ahead: 2, remote: true, upstream: { ahead: 1, behind: 3 } },
+        { count: 1, waitingId: null, runningId: null },
+      ),
+    },
+    { kind: "open_chat" },
+  ],
+  [
+    "a Bot worktree behind its remote gets no pull",
+    { bot: true, ...withGit({ remote: true, upstream: { ahead: 0, behind: 3 } }) },
+    { kind: "start_chat" },
+  ],
+  [
+    "a Bot worktree mid-merge gets no Fix conflicts",
+    { bot: true, ...withGit({ conflicts: 2, operation: "merge" }) },
+    { kind: "start_chat" },
+  ],
+  [
+    "a Bot worktree with no remote, behind its base, gets no Update from base",
+    { bot: true, ...withGit({ ahead: 2, behind: 1 }) },
+    { kind: "start_chat" },
+  ],
+  [
+    "a Bot worktree still gets Commit and Integrate",
+    { bot: true, ...withGit({ changes: 2 }) },
+    { kind: "commit" },
   ],
   ["git unknown, no chats", {}, { kind: "start_chat" }],
   [
@@ -97,6 +194,22 @@ function* allFacts(): Generator<ProjectFacts> {
               for (const runningId of ids)
                 for (const g of [
                   null,
+                  ...[0, 1].flatMap((conflicts) =>
+                    ["merge", null].flatMap((operation) =>
+                      [null, { ahead: 2, behind: 3 }].map((upstream) => ({
+                        changes: 0,
+                        ahead: 2,
+                        committable: true,
+                        remote: true,
+                        fastForward: false,
+                        base: "main",
+                        behind: 1,
+                        conflicts,
+                        operation: operation as "merge" | null,
+                        upstream,
+                      })),
+                    ),
+                  ),
                   ...[0, 2].flatMap((changes) =>
                     [0, 2].flatMap((ahead) =>
                       bools.flatMap((committable) =>

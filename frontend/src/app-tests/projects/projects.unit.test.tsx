@@ -28,6 +28,13 @@ import {
   type SessionRootJson,
   type WorktreeJson,
 } from "../../clients/code/rootsApi";
+import {
+  type FetchJson,
+  type HealthJson,
+  type HealthWorktreeJson,
+  type SyncApi,
+  SyncApiError,
+} from "../../clients/code/syncApi";
 import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import { blankProfileDocument, type ProfileApi } from "../../clients/profiles/profileApi";
@@ -1184,4 +1191,316 @@ test("AC-2: Remove from list on a missing project lands on its Settings tab with
       within(page).getByRole("button", { name: "Remove from list" }),
     ),
   );
+}, 30_000);
+
+// B2: git health and the git actions as App wires them (AC-16).
+
+const HEAD = "c".repeat(40);
+const MERGED_HEAD = "d".repeat(40);
+const BASE_OID = "b".repeat(40);
+
+function healthRow(over: Partial<HealthWorktreeJson> = {}): HealthWorktreeJson {
+  return {
+    worktree_id: WORKTREE_ID,
+    branch: "viki/fix-login",
+    head_oid: HEAD,
+    changes: 0,
+    truncated: false,
+    conflicts: 0,
+    operation: null,
+    base_ahead: 0,
+    base_behind: 0,
+    remote: { name: "origin", state: "ready", ahead: 0, behind: 0 },
+    ...over,
+  };
+}
+
+/** A sync client whose one worktree row is `state.row`; a test changes it to change what the
+ * next read answers. */
+function syncApi(row: HealthWorktreeJson, fetched?: FetchJson) {
+  const state = { row };
+  const api = {
+    health: vi.fn(
+      async (workspaceId: string, worktreeId?: string | null): Promise<HealthJson> => ({
+        workspace_id: workspaceId,
+        base: { name: "origin/main", oid: BASE_OID, remote: "origin" },
+        main: worktreeId ? null : { branch: "main", changes: 0, truncated: false },
+        worktrees: workspaceId === CODE_ID ? [state.row] : [],
+      }),
+    ),
+    fetch: vi.fn(
+      async (): Promise<FetchJson> =>
+        fetched ?? { outcome: "fetched", base: "origin/main", oid: BASE_OID },
+    ),
+    update: vi.fn(),
+    abort: vi.fn(),
+  } satisfies SyncApi;
+  return { api, state };
+}
+
+/** Project reads (no `?worktree=`) the sync client has answered so far. */
+const projectReads = (api: { health: SyncApi["health"] }) =>
+  vi.mocked(api.health).mock.calls.filter((call) => !call[1]).length;
+
+const worktreeHead = () =>
+  screen.getByRole("region", { name: "fix-login" }).querySelector(".worktree-head")?.textContent;
+
+async function openMore(): Promise<void> {
+  focusSkipsInert();
+  await click(screen.getByRole("button", { name: "More" }));
+}
+
+test("AC-16: tree rows and the project page's table show changes, ahead and behind", async () => {
+  const { api } = syncApi(healthRow({ changes: 2, base_ahead: 3, base_behind: 1 }));
+  mount({ syncApi: api });
+  await settled();
+  await click(icons().getByRole("button", { name: "Projects" }));
+  await settled();
+  const tree = screen.getByRole("navigation", { name: "Projects" });
+  expect(tree.textContent).toContain("2 changed ↑3 ↓1");
+
+  const page = await openProjectPage();
+  expect(within(page).getByRole("table").textContent).toContain("2 changed ↑3 ↓1");
+}, 30_000);
+
+test("AC-16: Update from base on the worktree page merges, then reads health and Changes again", async () => {
+  const { api, state } = syncApi(healthRow({ base_behind: 2 }));
+  api.update.mockImplementation(async () => {
+    state.row = healthRow({ head_oid: MERGED_HEAD, base_ahead: 1 });
+    return { outcome: "merged", head_oid: MERGED_HEAD, fetched: true, source: "origin/main" };
+  });
+  const review = vi.fn(pending);
+  mount({ syncApi: api, reviewApi: { ...reviewApi, review } });
+  await settled();
+  await openWorktreePage();
+  await settled();
+  expect(screen.getByRole("region", { name: "fix-login" }).textContent).toContain("↓2");
+  const reads = projectReads(api);
+  const reviews = review.mock.calls.length;
+
+  await openMore();
+  await click(screen.getByRole("menuitem", { name: "Update from base" }));
+  await settled();
+
+  expect(api.update).toHaveBeenCalledWith(WORKTREE_ID, {
+    policy_revision: 1,
+    root_physical_id: "12:34",
+    head_oid: HEAD,
+    source: "base",
+  });
+  expect(await screen.findByText("Updated from origin/main.")).toBeTruthy();
+  await waitFor(() => expect(projectReads(api)).toBeGreaterThan(reads));
+  expect(review.mock.calls.length).toBeGreaterThan(reviews);
+  await waitFor(() =>
+    expect(screen.getByRole("region", { name: "fix-login" }).textContent).not.toContain("↓2"),
+  );
+}, 30_000);
+
+test("AC-16: a stopped merge shows Needs you, and Fix conflicts in chat drafts in its chat", async () => {
+  const { socket } = mount({
+    syncApi: syncApi(healthRow({ conflicts: 2, operation: "merge" })).api,
+  });
+  await settled();
+  await click(icons().getByRole("button", { name: "Projects" }));
+  await settled();
+  const tree = screen.getByRole("navigation", { name: "Projects" });
+  expect(tree.querySelector(".projects-row")?.getAttribute("data-stage")).toBe("needs_you");
+
+  await openWorktreePage();
+  await settled();
+  expect(worktreeHead()).toContain("Needs you");
+  await click(
+    within(screen.getByRole("region", { name: "fix-login" })).getByRole("button", {
+      name: "Fix conflicts in chat",
+    }),
+  );
+  await settled();
+
+  await waitFor(() =>
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe(
+      "A merge into this worktree stopped with 2 conflicts. Resolve them, then commit the merge.",
+    ),
+  );
+  expect(socket.sent.filter((sent) => sent.type === "turn.send")).toEqual([]);
+}, 30_000);
+
+test("AC-16: Abort merge asks first, then reads health again and the worktree is Idle", async () => {
+  const { api, state } = syncApi(healthRow({ conflicts: 1, operation: "merge" }));
+  api.abort.mockImplementation(async () => {
+    state.row = healthRow();
+    return { outcome: "aborted", head_oid: HEAD };
+  });
+  mount({ syncApi: api });
+  await settled();
+  await openWorktreePage();
+  await settled();
+  expect(worktreeHead()).toContain("Needs you");
+
+  await openMore();
+  await click(screen.getByRole("menuitem", { name: "Abort merge…" }));
+  const confirm = screen.getByRole("alertdialog");
+  expect(confirm.textContent).toContain("Nothing from the base is kept.");
+  expect(api.abort).not.toHaveBeenCalled();
+  await click(within(confirm).getByRole("button", { name: "Abort merge" }));
+  await settled();
+
+  expect(api.abort).toHaveBeenCalledWith(WORKTREE_ID, {
+    policy_revision: 1,
+    root_physical_id: "12:34",
+    head_oid: HEAD,
+  });
+  expect(await screen.findByText("The merge was aborted.")).toBeTruthy();
+  await waitFor(() => expect(worktreeHead()).toContain("Idle"));
+}, 30_000);
+
+test("AC-16: the main button pushes its commit count; an unknown answer says so", async () => {
+  const { api } = syncApi(
+    healthRow({ base_ahead: 2, remote: { name: "origin", state: "ready", ahead: 2, behind: 0 } }),
+  );
+  const push = vi.fn(async () => ({ outcome: "unknown" as const, remote_oid: null }));
+  mount({ syncApi: api, reviewApi: { ...reviewApi, push } });
+  await settled();
+  await openWorktreePage();
+  await settled();
+  const reads = projectReads(api);
+
+  await click(
+    within(screen.getByRole("region", { name: "fix-login" })).getByRole("button", {
+      name: "Push 2 commits",
+    }),
+  );
+  await settled();
+
+  expect(push).toHaveBeenCalledWith(CODE_ID, {
+    policy_revision: 1,
+    root_physical_id: "12:34",
+    remote: "origin",
+    branch: "viki/fix-login",
+    head_oid: HEAD,
+  });
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "The push may not have finished. Status was read again.",
+  );
+  await waitFor(() => expect(projectReads(api)).toBeGreaterThan(reads));
+}, 30_000);
+
+test("AC-16: a tree row's Push 2 commits opens that worktree's page and pushes nothing yet", async () => {
+  const { api } = syncApi(
+    healthRow({ base_ahead: 2, remote: { name: "origin", state: "ready", ahead: 2, behind: 0 } }),
+  );
+  const push = vi.fn(async () => ({ outcome: "unknown" as const, remote_oid: null }));
+  mount({ syncApi: api, reviewApi: { ...reviewApi, push } });
+  await settled();
+  await click(icons().getByRole("button", { name: "Projects" }));
+  await settled();
+  const tree = screen.getByRole("navigation", { name: "Projects" });
+  expect(screen.queryByRole("region", { name: "fix-login" })).toBeNull();
+
+  await click(within(tree).getByRole("button", { name: "Push 2 commits" }));
+  await settled();
+
+  const page = screen.getByRole("region", { name: "fix-login" });
+  expect(within(page).getByRole("button", { name: "Push 2 commits" })).toBeTruthy();
+  expect(push).not.toHaveBeenCalled();
+}, 30_000);
+
+/** Opens New worktree from the tree's head and creates "add-search" from the default start. */
+async function createAddSearch(): Promise<void> {
+  await click(icons().getByRole("button", { name: "Projects" }));
+  await settled();
+  const head = document.querySelector(".projects-tree-pane .page-actions") as HTMLElement;
+  await click(within(head).getByRole("button", { name: "New worktree" }));
+  const dialog = screen.getByRole("dialog", { name: "New worktree" });
+  fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "add-search" } });
+  await click(within(dialog).getByRole("button", { name: "Create worktree" }));
+  await settled();
+}
+
+test("AC-16: New worktree fetches the base first, then creates from the fetched oid", async () => {
+  const { api } = syncApi(healthRow());
+  const { roots } = mount({ syncApi: api });
+  await settled();
+  await createAddSearch();
+
+  expect(api.fetch).toHaveBeenCalledWith(CODE_ID, {
+    policy_revision: 1,
+    root_physical_id: "12:34",
+  });
+  expect(roots.create).toHaveBeenCalledWith(
+    CODE_ID,
+    expect.objectContaining({ name: "add-search", base: BASE_OID }),
+  );
+}, 30_000);
+
+test("AC-16: an offline fetch offers Retry and Use last fetched, which creates from that oid", async () => {
+  const { api } = syncApi(healthRow(), { outcome: "offline", base: "origin/main", oid: BASE_OID });
+  const { roots } = mount({ syncApi: api });
+  await settled();
+  await createAddSearch();
+
+  expect(roots.create).not.toHaveBeenCalled();
+  const tree = screen.getByRole("navigation", { name: "Projects" });
+  expect(tree.textContent).toContain("Fetch origin/main: offline.");
+  expect(within(tree).getByRole("button", { name: "Retry" })).toBeTruthy();
+  await click(within(tree).getByRole("button", { name: "Use last fetched origin/main" }));
+  await settled();
+
+  expect(api.fetch).toHaveBeenCalledTimes(1);
+  expect(roots.create).toHaveBeenCalledWith(
+    CODE_ID,
+    expect.objectContaining({ name: "add-search", base: BASE_OID }),
+  );
+}, 30_000);
+
+test("AC-16: an older server's 404s read as Git status unknown, and New worktree starts from HEAD", async () => {
+  const { api } = syncApi(healthRow());
+  api.health.mockRejectedValue(new SyncApiError("not_found"));
+  api.fetch.mockRejectedValue(new SyncApiError("not_found"));
+  const { roots } = mount({ syncApi: api });
+  await settled();
+  await openWorktreePage();
+  await settled();
+  expect(screen.getByRole("region", { name: "fix-login" }).textContent).toContain(
+    "Git status unknown.",
+  );
+  expect(screen.getByRole("navigation", { name: "Projects" }).textContent).toContain(
+    "Git status unknown.",
+  );
+
+  await createAddSearch();
+  expect(api.fetch).toHaveBeenCalledTimes(1);
+  expect(roots.create).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(roots.create).mock.calls[0]?.[1]).not.toHaveProperty("base");
+}, 30_000);
+
+test("AC-16: a chat turn ending in a worktree reads its project's health again", async () => {
+  let clock = 1_000_000;
+  vi.spyOn(Date, "now").mockImplementation(() => clock);
+  const { api } = syncApi(healthRow());
+  const { socket } = mount({ syncApi: api });
+  await settled();
+  await click(icons().getByRole("button", { name: "Projects" }));
+  await settled();
+  runLive(socket, TREE_SESSION);
+  await settled();
+  const reads = projectReads(api);
+
+  clock += 60_000;
+  act(() =>
+    socket.receive(
+      frame(TREE_SESSION, 4, "turn.done", {
+        status: "success",
+        usage: {
+          input_tokens: 1,
+          output_tokens: 1,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+        },
+        context_percent: null,
+        duration_ms: 1000,
+      }),
+    ),
+  );
+  await settled();
+  expect(projectReads(api)).toBe(reads + 1);
 }, 30_000);

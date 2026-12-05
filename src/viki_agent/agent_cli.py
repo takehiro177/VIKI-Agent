@@ -122,6 +122,62 @@ _CODE_WORK = (
 )
 _DEFAULT_FIX = "Try again, or use the VIKI Agent window."
 
+# code -> fix, for a refusal of `project health`, `project fetch`, `worktree health`, `update` or
+# `abort` (the window's sync routes' codes), and for a row error in the health a change reads first.
+_SYNC_FIX = {
+    "bot_copy": "This is a Bot's worktree; only its Bot changes it.",
+    "dirty_worktree": "Commit or discard the worktree's changes, then run it again.",
+    "source_missing": (
+        "Nothing to merge yet: fetch the base with viki-agent project fetch <project>, or push "
+        "the branch before --from remote."
+    ),
+    "update_refused": (
+        "Run git status in the worktree to see what Git refused; nothing changed, so fix that "
+        "and run it again."
+    ),
+    "update_failed": (
+        "Undo the stopped merge with git reset --merge in the worktree, then run it again."
+    ),
+    "update_stopped": (
+        "Abort it with viki-agent worktree abort <id>, or finish the merge in the worktree."
+    ),
+    "merge_committed": (
+        "The merge is already in the branch; check with viki-agent worktree health <id>."
+    ),
+    "no_merge": "Nothing to abort; check with viki-agent worktree health <id>.",
+    "other_operation": (
+        "Finish or abort that rebase, cherry-pick or revert with git in the worktree."
+    ),
+    "abort_failed": "Run git status in the worktree, then git merge --abort there.",
+    "checkout_busy": (
+        "Another chat's turn is running in this worktree; run it again once that turn ends."
+    ),
+    "stale_review": "The worktree moved since its head was read; run the command again.",
+    "in_progress": (
+        "A merge, rebase or cherry-pick is already in progress; check viki-agent worktree "
+        "health <id>."
+    ),
+    "detached_head": "Check out a branch in the worktree, then run it again.",
+    "detached_target": (
+        "The project's main checkout has no branch checked out; ask the owner to check one out."
+    ),
+    "identity_missing": "Ask the owner to set Git's user.name and user.email, then run it again.",
+    "no_remote": "This branch has no remote; push it first, or use --from base.",
+    "remote_unsupported": "VIKI Agent can't fetch from this remote; use git in the worktree.",
+    "unsupported_branch": "VIKI Agent can't use this branch name; use git in the worktree.",
+    "no_commits": "The project's main checkout has no commits yet.",
+    "workspace_changed": "The project changed since it was read; run the command again.",
+    "vault_locked": "VIKI Agent is busy with another change here; run it again in a moment.",
+    "worktree_not_ready": "Check its state with viki-agent worktree list.",
+    "worktree_moved": "The worktree changed while it was read; run the command again.",
+    "git_failed": "Git failed; run git status in the worktree, then run it again.",
+    "git_unavailable": "Ask the owner to check that Git is installed, then run it again.",
+    "git_settings_changed": (
+        "The project's Git settings changed; ask the owner to review them in the window."
+    ),
+    "skipped": "Run it again in a moment.",
+}
+
 # A call to the agent surface: method, "op/path" under the grant, optional JSON body -> (status,
 # parsed JSON object). Loose on purpose: callers invoke it with 2 or 3 positional arguments.
 _Call = Callable[..., tuple[int, dict[str, Any]]]
@@ -276,6 +332,20 @@ def parser() -> argparse.ArgumentParser:
     project_show.add_argument("project")
     project_show.set_defaults(handler=_cmd_project_show)
 
+    project_health = _leaf(
+        project_sub,
+        "health",
+        help="Show each worktree's changes, conflicts and commits ahead and behind.",
+    )
+    project_health.add_argument("project")
+    project_health.set_defaults(handler=_cmd_project_health)
+
+    project_fetch = _leaf(
+        project_sub, "fetch", help="Fetch the project's base branch from its remote."
+    )
+    project_fetch.add_argument("project")
+    project_fetch.set_defaults(handler=_cmd_project_fetch)
+
     worktree_parser = sub.add_parser(
         "worktree", help="Make, list, change, finish and restore worktrees."
     )
@@ -312,6 +382,33 @@ def parser() -> argparse.ArgumentParser:
     worktree_restore = _leaf(worktree_sub, "restore", help="Bring an archived worktree back.")
     worktree_restore.add_argument("id")
     worktree_restore.set_defaults(handler=_cmd_worktree_restore)
+
+    worktree_health = _leaf(
+        worktree_sub,
+        "health",
+        help="Show one worktree's changes, conflicts and commits ahead and behind.",
+    )
+    worktree_health.add_argument("id")
+    worktree_health.set_defaults(handler=_cmd_worktree_health)
+
+    worktree_update = _leaf(
+        worktree_sub,
+        "update",
+        help="Merge the base, or the branch's remote copy, into a worktree.",
+    )
+    worktree_update.add_argument("id")
+    worktree_update.add_argument(
+        "--from",
+        dest="source",
+        choices=("base", "remote"),
+        default="base",
+        help="base (default): the project's base branch; remote: this branch's remote copy.",
+    )
+    worktree_update.set_defaults(handler=_cmd_worktree_update)
+
+    worktree_abort = _leaf(worktree_sub, "abort", help="Abort a worktree's stopped merge.")
+    worktree_abort.add_argument("id")
+    worktree_abort.set_defaults(handler=_cmd_worktree_abort)
 
     worktree_outside = _leaf(
         worktree_sub,
@@ -937,6 +1034,10 @@ def _tree_fix(code: str) -> str | None:
     return None
 
 
+def _sync_fix(code: str) -> str | None:
+    return _tree_fix(code) or _SYNC_FIX.get(code)
+
+
 def _cmd_project_list(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
@@ -1025,3 +1126,70 @@ def _cmd_worktree_move(
 ) -> int:
     status, body = call("POST", f"worktrees/{args.id}/move", {"name": args.name})
     return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
+
+
+def _cmd_project_health(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", f"projects/{args.project}/health")
+    return _respond(body, status, as_json, out, err, fix_for=_sync_fix)
+
+
+def _cmd_project_fetch(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("POST", f"projects/{args.project}/fetch")
+    return _respond(body, status, as_json, out, err, fix_for=_sync_fix)
+
+
+def _cmd_worktree_health(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", f"worktrees/{args.id}/health")
+    return _respond(body, status, as_json, out, err, fix_for=_sync_fix)
+
+
+def _head(call: _Call, worktree_id: str) -> tuple[int, dict[str, Any], str | None]:
+    """The worktree's head as its health reads it now, which an update or an abort names, as
+    the window does; on a refused read, its status and body and no head."""
+    status, body = call("GET", f"worktrees/{worktree_id}/health")
+    if not (200 <= status < 300):
+        return status, body, None
+    rows = body.get("worktrees")
+    row = rows[0] if isinstance(rows, list) and len(rows) == 1 else None
+    if not isinstance(row, dict):
+        raise _CliError(
+            "unavailable", "VIKI Agent did not return this worktree's Git state.", _DEFAULT_FIX
+        )
+    error = row.get("error")
+    if isinstance(error, str):
+        raise _CliError(
+            error,
+            "VIKI Agent can't read this worktree's Git state just now.",
+            _sync_fix(error) or _DEFAULT_FIX,
+        )
+    head = row.get("head_oid")
+    if not isinstance(head, str):
+        raise _CliError(
+            "unavailable", "VIKI Agent did not return this worktree's head.", _DEFAULT_FIX
+        )
+    return status, body, head
+
+
+def _cmd_worktree_update(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body, head = _head(call, args.id)
+    if head is not None:
+        update = {"source": args.source, "head_oid": head}
+        status, body = call("POST", f"worktrees/{args.id}/update", update)
+    return _respond(body, status, as_json, out, err, fix_for=_sync_fix)
+
+
+def _cmd_worktree_abort(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body, head = _head(call, args.id)
+    if head is not None:
+        status, body = call("POST", f"worktrees/{args.id}/abort", {"head_oid": head})
+    return _respond(body, status, as_json, out, err, fix_for=_sync_fix)

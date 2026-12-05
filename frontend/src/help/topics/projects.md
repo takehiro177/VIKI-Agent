@@ -13,6 +13,10 @@ The first line says where things stand: **Nothing needs you.**, or counts such a
 Each project shows its name, its worktree count, and **Not trusted** or **Folder not found** when that applies. Under it, each worktree shows its stage, its name, its purpose when it has one, one line of why, and one main button.
 **Refresh** reads everything again. Projects also reads again about once a minute while it is open.
 
+## Changes, ahead and behind
+Every worktree row shows a Git line such as "2 changed ↑3 ↓1": changed files, commits ahead (↑) and behind (↓) its base, such as `origin/main`. **Git status unknown.** means Git couldn't be read; **Refresh** tries again. **Main checkout** shows its branch and change count. VIKI reads this when you open Projects, select **Refresh**, return to the window, or a chat's turn ends in a worktree, at most once every 10 seconds.
+On a worktree's page, the main button can be **Update from base**, **Pull**, **Sync**, **Push 1 commit**, **Push {count} commits** or **Fix conflicts in chat** (an unsent draft in the worktree's chat). **⋯ More** has **Update from base** and, while a merge is stopped, **Abort merge…**, which asks first and covers merges only. These are off while a chat's turn runs there, and a Bot's worktree shows its health with no actions.
+
 ## Stages and the one main button
 A worktree is in one stage. Stages are listed in this order, the order the tree sorts by:
 - **Needs you**: a creation failed, or a chat in this worktree waits for your answer or approval. Button: **Retry** for a failed creation, **Answer in chat** for a waiting chat.
@@ -46,6 +50,7 @@ Select **New worktree**, on **Projects** or on a project's page. Fill in:
 - **Start from**: **Current checkout**, or **Branch**.
 - **Also in**, when you start from **Current checkout** and other trusted projects exist: tick projects to make the same branch `viki/<name>` in each. All are made or none; a refusal names the project, and the name stays used after a failed try, so choose another.
 - **Purpose**, and **First message (not sent)**.
+With a remote and no typed branch, New worktree first fetches the base (**{base}, fetched now**); offline, it offers **Retry** or **Use last fetched {base}**.
 Select **Create worktree**. The dialog closes at once and the worktree shows as **Setting up**. VIKI makes it at `<work home>/<project>/<name>` on the branch `viki/<name>`. The work home is the folder **Settings** › **General** › **Work home** sets (default `viki-work` in your home folder).
 When it can't be made, the row says why and offers **Retry** and **Dismiss**:
 - **Trust this project first.**

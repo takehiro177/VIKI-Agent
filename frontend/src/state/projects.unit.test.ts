@@ -8,6 +8,13 @@ import {
   type SessionRootJson,
   type WorktreeJson,
 } from "../clients/code/rootsApi";
+import {
+  type FetchJson,
+  type HealthJson,
+  type HealthWorktreeJson,
+  type SyncApi,
+  SyncApiError,
+} from "../clients/code/syncApi";
 import { en } from "../i18n";
 import type { PrimaryAction } from "./primaryAction";
 import {
@@ -16,6 +23,7 @@ import {
   createProjectsStore,
   createRefusalText,
   type DecisionRead,
+  type HealthRead,
   keptReasonText,
   type PendingCreation,
   type ProjectGroup,
@@ -109,7 +117,45 @@ function rowsFor(
     activity: input.activity ?? new Map<string, ChatActivity>(),
     pending: input.pending ?? [],
     decisions: input.decisions ?? new Map(),
+    ...(input.health ? { health: input.health } : {}),
   });
+}
+
+const OID_B = "b".repeat(40);
+const NO_REMOTE = { name: null, state: "none", ahead: null, behind: null } as const;
+
+function healthRow(wt: WorktreeJson, over: Partial<HealthWorktreeJson> = {}): HealthWorktreeJson {
+  return {
+    worktree_id: wt.worktree_id,
+    branch: wt.branch,
+    head_oid: OID_B,
+    changes: 0,
+    truncated: false,
+    conflicts: 0,
+    operation: null,
+    base_ahead: 0,
+    base_behind: 0,
+    remote: NO_REMOTE,
+    ...over,
+  };
+}
+
+function healthOf(
+  rows: HealthJson["worktrees"],
+  over: Partial<HealthRead> = {},
+): ReadonlyMap<string, HealthRead> {
+  return new Map([
+    [
+      P1,
+      {
+        status: "ok",
+        base: { name: "main", oid: OID_B, remote: null },
+        main: { branch: "main", changes: 0, truncated: false },
+        byWorktree: new Map(rows.map((row) => [row.worktree_id, row])),
+        ...over,
+      },
+    ],
+  ]);
 }
 
 describe("projectRows", () => {
@@ -333,6 +379,209 @@ describe("projectRows", () => {
     expect(groups.map((g) => g.mergedCheck)).toEqual(["ok", "failed", "unread"]);
   });
 
+  describe("git health", () => {
+    const ready = { name: "origin", state: "ready", ahead: 0, behind: 0 } as const;
+    const gitOf = (row: HealthWorktreeJson, over: Partial<HealthRead> = {}) => {
+      const wt = tree({ branch: "viki/x", name: "x", worktree_id: row.worktree_id });
+      const [group] = rowsFor({ worktrees: [wt], health: healthOf([row], over) });
+      return group?.rows[0];
+    };
+    const wtx = () => tree({ branch: "viki/x", name: "x" });
+
+    test("without health a row has no git facts and is not unknown", () => {
+      const [group] = rowsFor({ worktrees: [wtx()] });
+      expect(group?.rows[0]).toMatchObject({ facts: { git: null }, gitUnknown: false });
+      expect(group?.base).toBeNull();
+      expect(group?.main).toBeNull();
+    });
+
+    test("a local base fills changes, ahead, behind and fast-forward", () => {
+      const wt = wtx();
+      const [group] = rowsFor({
+        worktrees: [wt],
+        health: healthOf([healthRow(wt, { changes: 2, base_ahead: 3, base_behind: 1 })]),
+      });
+      expect(group?.rows[0]?.facts.git).toEqual({
+        changes: 2,
+        committable: true,
+        ahead: 3,
+        behind: 1,
+        conflicts: 0,
+        operation: null,
+        upstream: null,
+        remote: false,
+        fastForward: false,
+        base: "main",
+      });
+      expect(group?.rows[0]?.gitUnknown).toBe(false);
+    });
+
+    test("fast-forward is a local base with nothing behind", () => {
+      const wt = wtx();
+      const [group] = rowsFor({
+        worktrees: [wt],
+        health: healthOf([healthRow(wt, { base_ahead: 2 })]),
+      });
+      expect(group?.rows[0]?.facts.git).toMatchObject({ fastForward: true });
+      expect(group?.rows[0]?.action).toEqual<PrimaryAction>({ kind: "integrate", base: "main" });
+    });
+
+    test("a remote base is never a fast-forward and shows Update from base when behind", () => {
+      const wt = wtx();
+      const [group] = rowsFor({
+        worktrees: [wt],
+        health: healthOf([healthRow(wt, { base_ahead: 1, base_behind: 2 })], {
+          base: { name: "origin/main", oid: OID_B, remote: "origin" },
+        }),
+      });
+      expect(group?.rows[0]?.facts.git).toMatchObject({ fastForward: false, base: "origin/main" });
+      expect(group?.base).toBe("origin/main");
+      expect(group?.rows[0]?.action).toEqual<PrimaryAction>({ kind: "update_from_base" });
+    });
+
+    test("the branch's own remote copy fills upstream and remote", () => {
+      const wt = wtx();
+      const [group] = rowsFor({
+        worktrees: [wt],
+        health: healthOf([
+          healthRow(wt, { base_ahead: 2, remote: { ...ready, ahead: 2, behind: 1 } }),
+        ]),
+      });
+      expect(group?.rows[0]?.facts.git).toMatchObject({
+        remote: true,
+        upstream: { ahead: 2, behind: 1 },
+      });
+      expect(group?.rows[0]?.action).toEqual<PrimaryAction>({ kind: "sync" });
+    });
+
+    test("a ready remote never pushed has no upstream; an unsupported one has no remote", () => {
+      const wt = wtx();
+      const never = gitOf(healthRow(wt, { remote: { ...ready, ahead: null, behind: null } }))?.facts
+        .git;
+      expect(never).toMatchObject({ remote: true, upstream: null });
+      const odd = gitOf(
+        healthRow(wt, {
+          remote: { name: "origin", state: "unsupported", ahead: null, behind: null },
+        }),
+      )?.facts.git;
+      expect(odd).toMatchObject({ remote: false, upstream: null });
+    });
+
+    test("a null base gives zero counts", () => {
+      const wt = wtx();
+      const [group] = rowsFor({
+        worktrees: [wt],
+        health: healthOf([healthRow(wt, { base_ahead: null, base_behind: null })], { base: null }),
+      });
+      expect(group?.rows[0]?.facts.git).toMatchObject({
+        ahead: 0,
+        behind: 0,
+        base: "",
+        fastForward: false,
+      });
+      expect(group?.base).toBeNull();
+    });
+
+    test("a truncated change list or an operation is not committable", () => {
+      const wt = wtx();
+      expect(gitOf(healthRow(wt, { changes: 500, truncated: true }))?.facts.git?.committable).toBe(
+        false,
+      );
+      expect(
+        gitOf(healthRow(wt, { changes: 1, operation: "rebase" }))?.facts.git?.committable,
+      ).toBe(false);
+    });
+
+    test("conflicts or an operation need you and offer Fix conflicts in chat", () => {
+      const wt = wtx();
+      const merging = gitOf(healthRow(wt, { conflicts: 2, operation: "merge" }));
+      expect(merging).toMatchObject({ stage: "needs_you", gitUnknown: false });
+      expect(merging?.action).toEqual<PrimaryAction>({ kind: "fix_conflicts" });
+      expect(gitOf(healthRow(wt, { operation: "rebase" }))?.stage).toBe("needs_you");
+    });
+
+    test("a Bot's worktree ahead of its remote gets no Push, a plain one does", () => {
+      const ahead = (id: string) => ({
+        remote: { name: "origin", state: "ready", ahead: 2, behind: 0 } as const,
+        worktree_id: id,
+      });
+      const plain = tree({ branch: "viki/p", name: "p" });
+      const bot = tree({
+        branch: "viki/b",
+        name: "b",
+        bot_copy: { kind: "task", bot_name: "Chief", title: null, released: false },
+      });
+      const [group] = rowsFor({
+        worktrees: [plain, bot],
+        health: healthOf([
+          healthRow(plain, { ...ahead(plain.worktree_id), base_ahead: 2 }),
+          healthRow(bot, { ...ahead(bot.worktree_id), base_ahead: 2 }),
+        ]),
+      });
+      const byName = (name: string) => group?.rows.find((row) => row.name === name);
+      expect(byName("p")?.action).toEqual<PrimaryAction>({ kind: "push", count: 2 });
+      expect(byName("b")?.action).toEqual<PrimaryAction>({ kind: "start_chat" });
+    });
+
+    test("the group carries the base's remote, null for a local base", () => {
+      const wt = wtx();
+      const [local] = rowsFor({ worktrees: [wt], health: healthOf([healthRow(wt)]) });
+      expect(local).toMatchObject({ base: "main", baseRemote: null });
+      const [remote] = rowsFor({
+        worktrees: [wt],
+        health: healthOf([healthRow(wt)], {
+          base: { name: "origin/main", oid: OID_B, remote: "origin" },
+        }),
+      });
+      expect(remote).toMatchObject({ base: "origin/main", baseRemote: "origin" });
+      expect(rowsFor({ worktrees: [wt] })[0]?.baseRemote).toBeNull();
+    });
+
+    test("a row with a health error has no facts and reads Git status unknown", () => {
+      const wt = wtx();
+      const [group] = rowsFor({
+        worktrees: [wt],
+        health: healthOf([{ worktree_id: wt.worktree_id, error: "git_failed" }]),
+      });
+      expect(group?.rows[0]).toMatchObject({ facts: { git: null }, gitUnknown: true });
+    });
+
+    test("a failed read marks every row unknown even though the last good facts are kept", () => {
+      const wt = wtx();
+      const [group] = rowsFor({
+        worktrees: [wt],
+        health: healthOf([healthRow(wt, { changes: 4 })], { status: "failed" }),
+      });
+      expect(group?.rows[0]).toMatchObject({ facts: { git: null }, gitUnknown: true });
+      expect(group?.main).toBeNull();
+    });
+
+    test("a worktree the read did not list is not unknown, and one still creating is not either", () => {
+      const listed = tree({ branch: "a", name: "a" });
+      const fresh = tree({ branch: "b", name: "b" });
+      const creating = tree({ branch: "c", name: "c", state: "creating" });
+      const [group] = rowsFor({
+        worktrees: [listed, fresh, creating],
+        health: healthOf([
+          healthRow(listed),
+          { worktree_id: creating.worktree_id, error: "worktree_not_ready" },
+        ]),
+      });
+      const by = (id: string) => group?.rows.find((row) => row.worktreeId === id);
+      expect(by(fresh.worktree_id)).toMatchObject({ facts: { git: null }, gitUnknown: false });
+      expect(by(creating.worktree_id)).toMatchObject({ facts: { git: null }, gitUnknown: false });
+    });
+
+    test("the group carries the base name and the main checkout's changes", () => {
+      const [group] = rowsFor({
+        worktrees: [],
+        health: healthOf([], { main: { branch: "main", changes: 3, truncated: false } }),
+      });
+      expect(group?.base).toBe("main");
+      expect(group?.main).toEqual({ branch: "main", changes: 3, truncated: false });
+    });
+  });
+
   describe("pending creations", () => {
     const pending = (over: Partial<PendingCreation> = {}): PendingCreation => ({
       id: "pending-1",
@@ -340,6 +589,7 @@ describe("projectRows", () => {
       target: { workspaceId: P1, policyRevision: 3, rootPhysicalId: "phys-1" },
       form: { name: "issue-1" },
       phase: "setting_up",
+      step: "create",
       error: null,
       ...over,
     });
@@ -357,6 +607,18 @@ describe("projectRows", () => {
         error: null,
       });
       expect(group?.rows[0]?.action).toEqual<PrimaryAction>({ kind: "none" });
+    });
+
+    test("a pending row carries its step and its offline fetch info", () => {
+      const fetch = { base: "origin/main", oid: "a".repeat(40) };
+      const [group] = rowsFor({
+        pending: [pending({ step: "fetch" }), pending({ id: "pending-2", step: "create", fetch })],
+      });
+      const byKey = (key: string) => group?.rows.find((row) => row.key === key);
+      expect(byKey("pending-1")?.step).toBe("fetch");
+      expect(byKey("pending-1")?.fetch).toBeUndefined();
+      expect(byKey("pending-2")?.step).toBe("create");
+      expect(byKey("pending-2")?.fetch).toEqual(fetch);
     });
 
     test("a failed creation needs you, offers Retry and carries its refusal code", () => {
@@ -470,6 +732,9 @@ describe("words", () => {
     expect(actionLabel({ kind: "none" })).toBe("");
     expect(actionLabel({ kind: "integrate", base: "main" })).toBe("Integrate into main");
     expect(actionLabel({ kind: "commit" })).toBe("Commit…");
+    expect(actionLabel({ kind: "push", count: 3 })).toBe("Push 3 commits");
+    expect(actionLabel({ kind: "push", count: 1 })).toBe("Push 1 commit");
+    expect(actionLabel({ kind: "sync" })).toBe("Sync");
   });
 
   test("the five refusals of New worktree read as the design words", () => {
@@ -593,6 +858,7 @@ describe("createProjectsStore", () => {
       status: "idle",
       pending: [],
       decisions: new Map(),
+      health: new Map(),
     });
   });
 
@@ -783,6 +1049,7 @@ describe("createProjectsStore", () => {
             firstMessage: "Fix the redirect loop.",
           },
           phase: "setting_up",
+          step: "create",
           error: null,
         },
       ]);
@@ -914,6 +1181,547 @@ describe("createProjectsStore", () => {
       expect(store.getSnapshot().pending).toEqual([]);
     });
   });
+  describe("git health reads", () => {
+    const wt = tree({
+      branch: "viki/h",
+      name: "h",
+      worktree_id: "10000000-0000-4000-8000-0000000000f1",
+    });
+    const answer = (workspaceId: string, rows: HealthJson["worktrees"] = []): HealthJson => ({
+      workspace_id: workspaceId,
+      base: { name: "main", oid: OID_B, remote: null },
+      main: { branch: "main", changes: 0, truncated: false },
+      worktrees: rows,
+    });
+
+    function withSync() {
+      const sync = {
+        health: vi.fn(async (id: string, _wt?: string | null, _signal?: AbortSignal) =>
+          answer(id, [healthRow(wt, { changes: 1 })]),
+        ),
+        fetch: vi.fn(),
+        update: vi.fn(),
+        abort: vi.fn(),
+      };
+      const clock = { now: 1_000 };
+      const armed = new Map<number, () => void>();
+      let next = 1;
+      const timers = {
+        set: vi.fn((callback: () => void) => {
+          armed.set(next, callback);
+          return next++;
+        }),
+        clear: vi.fn(),
+      };
+      const calls = {
+        roots: vi.fn(async () => ({ roots: [] as SessionRootJson[], truncated: false })),
+        worktrees: vi.fn(async () => ({ worktrees: [wt], truncated: false })),
+        cleanup: vi.fn(async () => []),
+        create: vi.fn(),
+      };
+      const store = createProjectsStore(calls as unknown as RootsApi, {
+        timers,
+        sync: sync as unknown as SyncApi,
+        now: () => clock.now,
+      });
+      return { store, sync, clock, armed, calls };
+    }
+    const healthOfP1 = (store: ReturnType<typeof withSync>["store"]) =>
+      store.getSnapshot().health?.get(P1);
+
+    test("start reads each project's health once, with no worktree filter", async () => {
+      const { store, sync } = withSync();
+      store.start([P1, P2]);
+      await flush();
+      expect(sync.health.mock.calls.map((c) => [c[0], c[1] ?? null]).sort()).toEqual([
+        [P1, null],
+        [P2, null],
+      ]);
+      expect(healthOfP1(store)).toMatchObject({
+        status: "ok",
+        base: { name: "main" },
+        main: { changes: 0 },
+      });
+      expect(healthOfP1(store)?.byWorktree.get(wt.worktree_id)).toMatchObject({ changes: 1 });
+    });
+
+    test("without a sync api nothing reads health and the snapshot map stays empty", async () => {
+      const { store } = setup();
+      store.start([P1]);
+      await flush();
+      store.nudge([P1]);
+      store.gitChanged(P1);
+      await flush();
+      expect(store.getSnapshot().health).toEqual(new Map());
+    });
+
+    test("no timer runs git: the roots poll never reads health", async () => {
+      const { store, sync, armed } = withSync();
+      store.start([P1]);
+      await flush();
+      expect(sync.health).toHaveBeenCalledTimes(1);
+      for (const fire of [...armed.values()]) fire();
+      await flush();
+      expect(sync.health).toHaveBeenCalledTimes(1);
+    });
+
+    test("refresh reads health again at once, whatever the gap", async () => {
+      const { store, sync } = withSync();
+      store.start([P1]);
+      await flush();
+      store.refresh([P1]);
+      await flush();
+      expect(sync.health).toHaveBeenCalledTimes(2);
+    });
+
+    test("gitChanged forces a read inside the gap, also while stopped", async () => {
+      const { store, sync } = withSync();
+      store.gitChanged(P1);
+      await flush();
+      expect(sync.health).toHaveBeenCalledTimes(1);
+      store.start([P1]);
+      await flush();
+      store.gitChanged(P1);
+      await flush();
+      expect(sync.health).toHaveBeenCalledTimes(3);
+    });
+
+    test("nudge reads only projects whose last read is older than the gap", async () => {
+      const { store, sync, clock } = withSync();
+      store.start([P1]);
+      await flush();
+      clock.now += 9_999;
+      store.nudge([P1, P2]);
+      await flush();
+      expect(sync.health.mock.calls.map((c) => c[0])).toEqual([P1, P2]);
+      clock.now += 10_000;
+      store.nudge([P1]);
+      await flush();
+      expect(sync.health.mock.calls.map((c) => c[0])).toEqual([P1, P2, P1]);
+    });
+
+    test("a nudge the gap holds back is not remembered: the next one after the gap reads", async () => {
+      const { store, sync, clock } = withSync();
+      store.start([P1]);
+      await flush();
+      clock.now += 5_000;
+      store.nudge([P1]);
+      clock.now += 5_000;
+      store.nudge([P1]);
+      await flush();
+      expect(sync.health).toHaveBeenCalledTimes(2);
+    });
+
+    test("the gap is the option's value", async () => {
+      const sync = { health: vi.fn(async (id: string) => answer(id)) };
+      const clock = { now: 0 };
+      const store = createProjectsStore(
+        {
+          roots: async () => ({ roots: [], truncated: false }),
+          worktrees: async () => ({ worktrees: [], truncated: false }),
+          cleanup: async () => [],
+        } as unknown as RootsApi,
+        {
+          timers: { set: () => 1, clear: () => undefined },
+          sync: sync as unknown as SyncApi,
+          minGapMs: 500,
+          now: () => clock.now,
+        },
+      );
+      store.start([P1]);
+      await flush();
+      clock.now = 499;
+      store.nudge([P1]);
+      clock.now = 500;
+      store.nudge([P1]);
+      await flush();
+      expect(sync.health).toHaveBeenCalledTimes(2);
+    });
+
+    test("a nudge while a read is in flight starts no second one", async () => {
+      const reads: Deferred<HealthJson>[] = [];
+      const { store, sync, clock } = withSync();
+      sync.health.mockImplementation(deferred(reads) as never);
+      store.start([P1]);
+      await flush();
+      clock.now += 60_000;
+      store.nudge([P1]);
+      await flush();
+      expect(reads).toHaveLength(1);
+    });
+
+    test("the newest read wins and the older one is aborted and ignored", async () => {
+      const reads: Deferred<HealthJson>[] = [];
+      const { store, sync } = withSync();
+      sync.health.mockImplementation(deferred(reads) as never);
+      store.start([P1]);
+      await flush();
+      store.gitChanged(P1);
+      await flush();
+      expect(reads).toHaveLength(2);
+      expect(reads[0]?.signal?.aborted).toBe(true);
+      expect(reads[1]?.signal?.aborted).toBe(false);
+      reads[1]?.resolve(answer(P1, [healthRow(wt, { changes: 7 })]));
+      await flush();
+      reads[0]?.resolve(answer(P1, [healthRow(wt, { changes: 1 })]));
+      await flush();
+      expect(healthOfP1(store)?.byWorktree.get(wt.worktree_id)).toMatchObject({ changes: 7 });
+    });
+
+    test("stopped, a nudge reads one project's health and updates its row; stop and refresh stay quiet", async () => {
+      const { store, sync, clock } = withSync();
+      store.start([P1]);
+      await flush();
+      store.stop();
+      sync.health.mockClear();
+      sync.health.mockImplementationOnce(async (id: string) =>
+        answer(id, [healthRow(wt, { changes: 9 })]),
+      );
+      clock.now += 20_000;
+      store.nudge([P1]);
+      await flush();
+      expect(sync.health).toHaveBeenCalledTimes(1);
+      expect(healthOfP1(store)?.byWorktree.get(wt.worktree_id)).toMatchObject({ changes: 9 });
+      // The minimum gap still holds, and refresh stays a no-op while stopped.
+      store.nudge([P1]);
+      store.refresh([P1]);
+      await flush();
+      expect(sync.health).toHaveBeenCalledTimes(1);
+    });
+
+    test("an overloaded answer keeps the last good read instead of marking the project failed", async () => {
+      const { store, sync } = withSync();
+      store.start([P1]);
+      await flush();
+      sync.health.mockRejectedValueOnce(new SyncApiError("overloaded"));
+      store.gitChanged(P1);
+      await flush();
+      expect(healthOfP1(store)?.status).toBe("ok");
+      expect(healthOfP1(store)?.byWorktree.get(wt.worktree_id)).toMatchObject({ changes: 1 });
+    });
+
+    test("an overloaded answer before any good read still shows unknown", async () => {
+      const { store, sync } = withSync();
+      sync.health.mockRejectedValue(new SyncApiError("overloaded"));
+      store.start([P1]);
+      await flush();
+      expect(healthOfP1(store)).toMatchObject({ status: "failed", base: null, main: null });
+    });
+
+    test("a failed read marks the project failed and keeps the last good rows; the next success clears it", async () => {
+      const { store, sync } = withSync();
+      store.start([P1]);
+      await flush();
+      sync.health.mockRejectedValueOnce(new SyncApiError("unavailable"));
+      store.gitChanged(P1);
+      await flush();
+      expect(healthOfP1(store)?.status).toBe("failed");
+      expect(healthOfP1(store)?.byWorktree.get(wt.worktree_id)).toMatchObject({ changes: 1 });
+      store.gitChanged(P1);
+      await flush();
+      expect(healthOfP1(store)?.status).toBe("ok");
+    });
+
+    test("a first read that fails still marks the project failed", async () => {
+      const { store, sync } = withSync();
+      sync.health.mockRejectedValue(new SyncApiError("not_found"));
+      store.start([P1]);
+      await flush();
+      expect(healthOfP1(store)).toMatchObject({ status: "failed", base: null, main: null });
+      expect(healthOfP1(store)?.byWorktree.size).toBe(0);
+    });
+
+    test("stop aborts a read in flight and drops its answer", async () => {
+      const reads: Deferred<HealthJson>[] = [];
+      const { store, sync } = withSync();
+      sync.health.mockImplementation(deferred(reads) as never);
+      store.start([P1]);
+      await flush();
+      store.stop();
+      expect(reads[0]?.signal?.aborted).toBe(true);
+      reads[0]?.resolve(answer(P1));
+      await flush();
+      expect(healthOfP1(store)).toBeUndefined();
+    });
+
+    test("gitChanged reads only the project it names", async () => {
+      const { store, sync } = withSync();
+      store.start([P1, P2]);
+      await flush();
+      store.gitChanged(P2);
+      await flush();
+      expect(sync.health.mock.calls.map((c) => c[0])).toEqual([P1, P2, P2]);
+    });
+  });
+
+  describe("New worktree fetches the base first", () => {
+    const target = { workspaceId: P1, policyRevision: 3, rootPhysicalId: "phys-1" };
+    const FETCHED = "c".repeat(40);
+
+    function withSync() {
+      const sync = {
+        health: vi.fn(),
+        fetch: vi.fn(
+          async (): Promise<FetchJson> => ({
+            outcome: "fetched",
+            base: "origin/main",
+            oid: FETCHED,
+          }),
+        ),
+        update: vi.fn(),
+        abort: vi.fn(),
+      };
+      const calls = {
+        roots: vi.fn(async () => ({ roots: [] as SessionRootJson[], truncated: false })),
+        worktrees: vi.fn(async () => ({ worktrees: [] as WorktreeJson[], truncated: false })),
+        cleanup: vi.fn(async () => []),
+        create: vi.fn(async (_id: string, _body: unknown) =>
+          tree({ branch: "viki/made", name: "made" }),
+        ),
+      };
+      const store = createProjectsStore(calls as unknown as RootsApi, {
+        timers: { set: () => 1, clear: () => undefined },
+        sync: sync as unknown as SyncApi,
+      });
+      return { store, sync, calls };
+    }
+    const createBody = (calls: ReturnType<typeof withSync>["calls"], at = 0) =>
+      calls.create.mock.calls[at]?.[1];
+
+    test("fetch runs first and the create starts from the fetched oid", async () => {
+      const { store, sync, calls } = withSync();
+      const done = store.create(target, { name: "fix" });
+      expect(store.getSnapshot().pending[0]).toMatchObject({ phase: "setting_up", step: "fetch" });
+      expect(sync.fetch).toHaveBeenCalledWith(P1, {
+        policy_revision: 3,
+        root_physical_id: "phys-1",
+      });
+      await done;
+      expect(createBody(calls)).toEqual({
+        policy_revision: 3,
+        root_physical_id: "phys-1",
+        name: "fix",
+        base: FETCHED,
+      });
+      expect(store.getSnapshot().pending).toEqual([]);
+    });
+
+    test("the step moves to create while the create is in flight", async () => {
+      const { store, calls } = withSync();
+      let release: (made: WorktreeJson) => void = () => {};
+      calls.create.mockImplementationOnce(
+        () => new Promise((resolve) => (release = resolve as typeof release)),
+      );
+      const done = store.create(target, { name: "fix" });
+      await flush();
+      expect(store.getSnapshot().pending[0]).toMatchObject({ phase: "setting_up", step: "create" });
+      release(tree({ branch: "viki/fix", name: "fix" }));
+      await done;
+    });
+
+    test("a fetched base stays on the row while the create runs, so its steps show", async () => {
+      const { store, sync, calls } = withSync();
+      sync.fetch.mockResolvedValueOnce({ outcome: "fetched", base: "origin/main", oid: FETCHED });
+      let release: (made: WorktreeJson) => void = () => {};
+      calls.create.mockImplementationOnce(
+        () => new Promise((resolve) => (release = resolve as typeof release)),
+      );
+      const done = store.create(target, { name: "fix" });
+      await flush();
+      expect(store.getSnapshot().pending[0]).toMatchObject({
+        step: "create",
+        fetch: { base: "origin/main", oid: FETCHED },
+      });
+      release(tree({ branch: "viki/fix", name: "fix" }));
+      await done;
+    });
+
+    test("a local base creates from the current checkout, as before", async () => {
+      const { store, sync, calls } = withSync();
+      sync.fetch.mockResolvedValueOnce({ outcome: "local", base: "main", oid: FETCHED });
+      await store.create(target, { name: "fix" });
+      expect(createBody(calls)).toEqual({
+        policy_revision: 3,
+        root_physical_id: "phys-1",
+        name: "fix",
+      });
+    });
+
+    test("offline fails the row with the base name and the last oid, and makes nothing", async () => {
+      const { store, sync, calls } = withSync();
+      sync.fetch.mockResolvedValueOnce({
+        outcome: "offline" as const,
+        base: "origin/main",
+        oid: FETCHED,
+      });
+      expect(await store.create(target, { name: "fix" })).toBeNull();
+      expect(calls.create).not.toHaveBeenCalled();
+      expect(store.getSnapshot().pending[0]).toMatchObject({
+        phase: "failed",
+        step: "fetch",
+        error: "fetch_offline",
+        fetch: { base: "origin/main", oid: FETCHED },
+      });
+    });
+
+    test("offline with no fetched copy yet keeps a null oid", async () => {
+      const { store, sync } = withSync();
+      sync.fetch.mockResolvedValueOnce({
+        outcome: "offline" as const,
+        base: "origin/main",
+        oid: null,
+      });
+      await store.create(target, { name: "fix" });
+      expect(store.getSnapshot().pending[0]?.fetch).toEqual({ base: "origin/main", oid: null });
+    });
+
+    test("Retry fetches again and creates from the new oid", async () => {
+      const { store, sync, calls } = withSync();
+      sync.fetch.mockResolvedValueOnce({
+        outcome: "offline" as const,
+        base: "origin/main",
+        oid: "d".repeat(40),
+      });
+      await store.create(target, { name: "fix" });
+      const id = store.getSnapshot().pending[0]?.id ?? "";
+      const again = store.retry(id);
+      expect(store.getSnapshot().pending[0]).toMatchObject({
+        phase: "setting_up",
+        step: "fetch",
+        error: null,
+      });
+      expect(store.getSnapshot().pending[0]?.fetch).toBeUndefined();
+      await again;
+      expect(sync.fetch).toHaveBeenCalledTimes(2);
+      expect(createBody(calls)).toMatchObject({ base: FETCHED });
+      expect(store.getSnapshot().pending).toEqual([]);
+    });
+
+    test("Use last fetched creates from the last oid and fetches nothing", async () => {
+      const { store, sync, calls } = withSync();
+      const last = "d".repeat(40);
+      sync.fetch.mockResolvedValueOnce({
+        outcome: "offline" as const,
+        base: "origin/main",
+        oid: last,
+      });
+      await store.create(target, { name: "fix" });
+      const id = store.getSnapshot().pending[0]?.id ?? "";
+      const made = await store.retry(id, { useLast: true });
+      expect(made).not.toBeNull();
+      expect(sync.fetch).toHaveBeenCalledTimes(1);
+      expect(createBody(calls)).toMatchObject({ name: "fix", base: last });
+    });
+
+    test("Use last with no last oid fetches again like a plain Retry", async () => {
+      const { store, sync } = withSync();
+      sync.fetch.mockResolvedValueOnce({
+        outcome: "offline" as const,
+        base: "origin/main",
+        oid: null,
+      });
+      await store.create(target, { name: "fix" });
+      await store.retry(store.getSnapshot().pending[0]?.id ?? "", { useLast: true });
+      expect(sync.fetch).toHaveBeenCalledTimes(2);
+    });
+
+    test("a create that fails after Use last can Retry and fetch", async () => {
+      const { store, sync, calls } = withSync();
+      sync.fetch.mockResolvedValueOnce({
+        outcome: "offline" as const,
+        base: "origin/main",
+        oid: "d".repeat(40),
+      });
+      await store.create(target, { name: "fix" });
+      calls.create.mockRejectedValueOnce(new RootsApiError("name_taken"));
+      await store.retry(store.getSnapshot().pending[0]?.id ?? "", { useLast: true });
+      expect(store.getSnapshot().pending[0]).toMatchObject({
+        phase: "failed",
+        step: "create",
+        error: "name_taken",
+      });
+    });
+
+    test("a refused fetch fails the row at the fetch step with the server's code", async () => {
+      const { store, sync, calls } = withSync();
+      sync.fetch.mockRejectedValueOnce(new SyncApiError("trust_required"));
+      await store.create(target, { name: "fix" });
+      expect(calls.create).not.toHaveBeenCalled();
+      expect(store.getSnapshot().pending[0]).toMatchObject({
+        phase: "failed",
+        step: "fetch",
+        error: "trust_required",
+      });
+    });
+
+    test("a fetch that is not a typed refusal reads as unavailable", async () => {
+      const { store, sync } = withSync();
+      sync.fetch.mockRejectedValueOnce(new Error("network"));
+      await store.create(target, { name: "fix" });
+      expect(store.getSnapshot().pending[0]).toMatchObject({ step: "fetch", error: "unavailable" });
+    });
+
+    test("an older server's 404 skips the step and creates as before", async () => {
+      const { store, sync, calls } = withSync();
+      sync.fetch.mockRejectedValueOnce(new SyncApiError("not_found"));
+      await store.create(target, { name: "fix" });
+      expect(createBody(calls)).toEqual({
+        policy_revision: 3,
+        root_physical_id: "phys-1",
+        name: "fix",
+      });
+      expect(store.getSnapshot().pending).toEqual([]);
+    });
+
+    test.each([["detached_target"], ["unsupported_branch"], ["remote_unsupported"], ["no_remote"]])(
+      "a fetch refused with %s creates from the current checkout, with no fetch step",
+      async (code) => {
+        const { store, sync, calls } = withSync();
+        sync.fetch.mockRejectedValueOnce(new SyncApiError(code));
+        let release: (made: WorktreeJson) => void = () => {};
+        calls.create.mockImplementationOnce(
+          () => new Promise((resolve) => (release = resolve as typeof release)),
+        );
+        const done = store.create(target, { name: "fix" });
+        await flush();
+        const row = store.getSnapshot().pending[0];
+        expect(row).toMatchObject({ phase: "setting_up", step: "create", error: null });
+        expect(row?.fetch).toBeUndefined();
+        release(tree({ branch: "viki/fix", name: "fix" }));
+        await done;
+        expect(createBody(calls)).toEqual({
+          policy_revision: 3,
+          root_physical_id: "phys-1",
+          name: "fix",
+        });
+        expect(store.getSnapshot().pending).toEqual([]);
+      },
+    );
+
+    test("a typed branch or a typed starting branch does not fetch", async () => {
+      const { store, sync, calls } = withSync();
+      await store.create(target, { name: "a", branch: "viki/a" });
+      await store.create(target, { name: "b", base: "dev" });
+      expect(sync.fetch).not.toHaveBeenCalled();
+      expect(createBody(calls, 1)).toMatchObject({ base: "dev" });
+      expect(store.getSnapshot().pending).toEqual([]);
+    });
+
+    test("a typed form's row is at the create step from the start", () => {
+      const { store } = withSync();
+      void store.create(target, { name: "a", base: "dev" });
+      expect(store.getSnapshot().pending[0]?.step).toBe("create");
+    });
+
+    test("Also in does not fetch", async () => {
+      const { store, sync } = withSync();
+      const start = vi.fn(async () => new RootsApiError("low_disk"));
+      await store.createAcross([target], { name: "fix" }, start);
+      expect(sync.fetch).not.toHaveBeenCalled();
+      expect(store.getSnapshot().pending[0]).toMatchObject({ step: "create" });
+    });
+  });
+
   describe("createAcross (Also in)", () => {
     const SESSION = "20000000-0000-4000-8000-000000000001";
     const targets = [
