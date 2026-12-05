@@ -45,7 +45,7 @@ from viki_agent.messaging.bot_threads import BotThreadService
 from viki_agent.messaging.card_run_watch import CardRunWatch
 from viki_agent.session import SessionManager, now_iso
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import WorktreeCardRow
+from viki_agent.storage import StateError, WorktreeCardRow
 
 pytestmark = needs_git
 
@@ -296,7 +296,7 @@ async def test_a_close_slower_than_before_end_still_completes_and_frees_the_card
         for kind, data in (("turn.started", {"turn_id": "t"}), ("turn.done", {})):
             watch.observe(start, {"type": kind, "data": data})
         async with asyncio.timeout(HANG_GUARD_S):  # the end is written once the wait times out
-            while card_run(copies, start)[1] != "ended":
+            while not run_ended(copies, start):
                 await asyncio.sleep(0.02)  # a store read every turn keeps the file busy
         assert old.closing.is_set() and rt.manager.code_copy_held_by(start)  # still closing
         old.close_gate.set()  # the process is gone now
@@ -335,7 +335,7 @@ async def test_a_message_sent_right_after_turn_done_is_not_interrupted_by_the_cl
         for kind, data in (("turn.started", {"turn_id": "t"}), ("turn.done", {})):
             watch.observe(start, {"type": kind, "data": data})
         async with asyncio.timeout(HANG_GUARD_S):  # the end is written once the close returns
-            while card_run(copies, start)[1] != "ended":
+            while not run_ended(copies, start):
                 await asyncio.sleep(0.02)
         assert "interrupt" not in driver.calls and "close" not in driver.calls
         assert engineer.live and rt.manager.get(start) is engineer
@@ -448,6 +448,15 @@ def card_run(copies: Copies, session_id: str) -> tuple[str, str]:
             "SELECT run_id,state FROM card_runs WHERE session_id=?", (session_id,)
         ).fetchone()
     return run_id, state
+
+
+def run_ended(copies: Copies, session_id: str) -> bool:
+    """Whether the session's card run reads ended; a read that finds the store busy (the
+    watch writing the end under load) is "not yet", for a poll that runs to a deadline."""
+    try:
+        return card_run(copies, session_id)[1] == "ended"
+    except StateError:
+        return False
 
 
 async def test_a_task_thread_that_started_on_its_own_is_never_bound_to_a_code_cards_run(
