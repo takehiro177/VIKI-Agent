@@ -315,21 +315,97 @@ async def test_after_the_owner_removes_a_stuck_tree_the_next_start_makes_a_fresh
     assert copy is not None and Path(copy.path).name == started["worktree_id"]
 
 
-async def test_a_released_copy_still_on_disk_refuses_card_cleaning(line: Line) -> None:
+async def test_a_reopened_card_whose_released_tree_is_kept_for_its_pr_goes_on_in_it(
+    copies: Copies, line: Line
+) -> None:
+    """Publish opened a draft, Approve released the copy and the release sweep keeps its tree
+    while the pull request is open. Review comes back, the owner moves the card back to todo and
+    clicks Start: the claim binds that same tree to the new Engineer, on its branch, and the
+    card's Checker reaches it too; the earlier cycle's Engineer no longer does."""
+    first_session = ident()
+    first = await line.start(first_session)
+    line.end_runs()
+    line.card("done")  # Approve
+    assert await line.release() == {"released": [first["worktree_id"]]}
+    line.card("todo")  # reopened after review
+    session_id = ident()
+    again = await line.start(session_id)
+    assert again["made"] is False
+    assert (again["worktree_id"], again["branch"]) == (first["worktree_id"], first["branch"])
+    found = copies.store.card_copy(copies.wid, line.key)
+    assert found is not None
+    assert (found["state"], found["session_id"]) == ("bound", session_id)
+    assert len(copies.rows()) == 1 and len(line.links()) == 1
+    copies.prepare(session_id)
+    engineer = await copies.resolve(session_id)
+    assert engineer is not None and Path(engineer.path).name == first["worktree_id"]
+    line.end_runs()
+    checker = copies.other_bot(copies.folder)
+    check = ident()
+    stamp = now_iso()
+    copies.sql(
+        "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
+        ident(), copies.wid, checker[0], check, line.key, REF, "c" * 64, stamp, stamp,
+    )  # fmt: skip
+    copies.prepare(check, bot=checker)
+    assert await copies.resolve(check) == engineer
+    assert copies.store.card_copy_for_session(first_session) is None
+
+
+@pytest.mark.parametrize("case", ["removing", "tree_gone"])
+async def test_a_released_copy_whose_tree_is_not_kept_ready_refuses_card_cleaning(
+    copies: Copies, line: Line, case: str
+) -> None:
     started = await line.start()
     line.end_runs()
+    line.card("done")
     assert await line.release() == {"released": [started["worktree_id"]]}
+    line.card("todo")
+    if case == "removing":
+        copies.sql(
+            "UPDATE worktrees SET state='removing' WHERE worktree_id=?", started["worktree_id"]
+        )
+    else:
+        _git(
+            copies.repo, "worktree", "remove", "--force", str(copies.area / started["worktree_id"])
+        )
     before = line.state()
     assert await line.refused() == "card_cleaning"
     assert line.state() == before
     assert MSG_CARD_CLEANING == "This card's earlier worktree is still being cleaned up."
 
 
+async def test_a_rebind_refused_in_the_claims_write_takes_the_claim_back(
+    copies: Copies, line: Line
+) -> None:
+    """A session of the card goes live between Start's reads and its claim: the re-bind in the
+    claim's write refuses `card_busy` and the claim goes with it."""
+    first_session = ident()
+    started = await line.start(first_session)
+    line.end_runs()
+    line.card("done")
+    assert await line.release() == {"released": [started["worktree_id"]]}
+    line.card("todo")
+    real = line.line._admit
+
+    def then_live(*args: Any) -> Any:
+        found = real(*args)
+        copies.live[first_session] = Live()  # the old Engineer's chat is reopened meanwhile
+        return found
+
+    line.line._admit = then_live  # type: ignore[method-assign]
+    before = line.state()
+    assert await line.refused() == "card_busy"
+    assert line.state() == before
+
+
 async def test_a_card_with_only_former_copies_starts_fresh(copies: Copies, line: Line) -> None:
     first = await line.start()
     line.end_runs()
+    line.card("done")
     assert await line.release() == {"released": [first["worktree_id"]]}
     assert copies.store.finish_release(first["worktree_id"])  # settled: `former`
+    line.card("todo")
     second = await line.start()
     assert second["made"] is True and second["worktree_id"] != first["worktree_id"]
     found = copies.store.card_copy(copies.wid, line.key)
@@ -345,6 +421,7 @@ async def test_release_refuses_while_live_then_releases_and_nudges(
     session_id = ident()
     started = await line.start(session_id)
     worktree_id = started["worktree_id"]
+    line.card("done")
 
     async def busy() -> None:
         with pytest.raises(CodeError) as refusal:
@@ -363,6 +440,24 @@ async def test_release_refuses_while_live_then_releases_and_nudges(
     # Nothing bound is left: a second release changes nothing and nudges nothing.
     assert await line.release() == {"released": []}
     assert line.nudges == [None]
+
+
+@pytest.mark.parametrize("reads", ["todo", "working", "review", "missing"])
+async def test_release_refuses_a_card_that_does_not_read_done_or_cancelled(
+    copies: Copies, line: Line, reads: str
+) -> None:
+    """A window misfire can't archive a working card's tree: Release reads the card itself."""
+    await line.start()
+    line.end_runs()
+    if reads == "missing":
+        (copies.tmp_path / "vault" / REF).unlink()
+    else:
+        line.card(reads)
+    with pytest.raises(CodeError) as refusal:
+        await line.release()
+    assert refusal.value.code == ("card_not_found" if reads == "missing" else "card_changed")
+    assert [b["state"] for b in copies.bindings()] == ["bound"] and line.nudges == []
+    assert line.line._pending == {}
 
 
 async def test_release_refuses_a_malformed_body(line: Line) -> None:

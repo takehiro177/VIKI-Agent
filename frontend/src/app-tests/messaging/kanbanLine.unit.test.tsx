@@ -16,7 +16,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
 import { fakeRest, fakeViki, GENERATION } from "../../accept/m3b/fakes";
-import type { CardLineApi } from "../../clients/code/cardLineApi";
+import { type CardLineApi, CardLineApiError } from "../../clients/code/cardLineApi";
 import type { CodeApi } from "../../clients/code/codeApi";
 import { type RootsApi, RootsApiError, type WorktreeJson } from "../../clients/code/rootsApi";
 import type { HealthJson, HealthWorktreeJson, SyncApi } from "../../clients/code/syncApi";
@@ -592,3 +592,50 @@ test("R1: a busy wake of a code card claims its run through Start, then opens th
   );
   expect(bots.cardRun).not.toHaveBeenCalled();
 }, 30_000);
+
+test.each(["card_changed", "vault_not_ordinary"])(
+  "a busy wake whose Start answers %s goes the old way: a thread, then the late bind",
+  async (code) => {
+    const { line, launch, socket } = mount({ todoStatus: "blocked" });
+    line.start.mockRejectedValueOnce(new CardLineApiError(code));
+    await settled();
+    for (const seq of [1, 2]) {
+      await act(async () =>
+        socket.receive({
+          v: 2,
+          type: "vault.sessions",
+          session_id: "",
+          generation: "",
+          request_id: "",
+          seq,
+          data: { live: [engineer.chat_session_id], others: [] },
+        }),
+      );
+    }
+    await act(async () =>
+      socket.receive({
+        v: 2,
+        type: "user.message",
+        session_id: engineer.chat_session_id,
+        generation: GENERATION,
+        request_id: "",
+        seq: 1,
+        data: { text: "Working", command: "", at: AT },
+      }),
+    );
+    await openKanban();
+    const timeouts = vi.spyOn(globalThis, "setTimeout");
+    await click(await screen.findByRole("button", { name: "A · Ship now" }));
+    const undo = await waitFor(() => {
+      const call = timeouts.mock.calls.find((args) => args[1] === UNDO_MS);
+      expect(call).toBeTruthy();
+      return call?.[0] as () => void;
+    });
+    await act(async () => undo());
+    await waitFor(() => expect(launch.prepare).toHaveBeenCalledTimes(1));
+    expect(line.start).toHaveBeenCalledTimes(1);
+    // Not claimed: the thread starts under its own session id, not the one Start was sent.
+    expect(launch.prepare.mock.calls[0]?.[2]).not.toBe(line.start.mock.calls[0]?.[1].session_id);
+  },
+  30_000,
+);

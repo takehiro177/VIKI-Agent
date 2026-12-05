@@ -204,10 +204,12 @@ class PullActions:
         )
 
     async def refuse_open_pull(self, workspace_id: str, worktree_id: str, head_oid: str) -> None:
-        """Before `CardPublish` pushes: the worktree's branch at `head_oid` (`stale_review`) and
-        no pull request that may be open on it (`pr_exists`), read as `create` reads it, in a
-        `gh` slot (`overloaded`); a failed read refuses with its code (`gh_failed`,
-        `gh_timeout`, ...)."""
+        """Before `CardPublish` pushes: the worktree's branch at `head_oid` (`stale_review`), the
+        folder's base pushing to the GitHub repository the branch pushes to, as `create` checks
+        it (`no_base`: in a fork whose base tracks another repository no draft could be
+        opened), and no pull request that may be open on it (`pr_exists`), read as `create`
+        reads it, in a `gh` slot (`overloaded`); a failed read refuses with its code
+        (`gh_failed`, `gh_timeout`, ...)."""
         _require_oid(head_oid)
 
         def read() -> None:
@@ -215,6 +217,7 @@ class PullActions:
                 target = self._gh.target(workspace_id, worktree_id)
                 if target.head_oid != head_oid:
                     raise CodeError("stale_review")
+                self._base(workspace_id, target)
                 if _open_on_branch(self._reader.status_of(target)):
                     raise CodeError("pr_exists")
 

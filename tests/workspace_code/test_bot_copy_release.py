@@ -499,6 +499,39 @@ async def test_a_change_after_the_inspection_keeps_the_copy_until_the_next_round
 
 
 @needs_git
+async def test_a_copy_bound_again_after_the_inspection_is_kept_with_its_tree_and_binding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reopened Kanban card's Start binds its released copy again (`rebind_card_copy`)
+    after the release round decided on it as released: the act re-reads the binding under the
+    lease and keeps the tree (`bot_chat`), archiving and removing nothing."""
+    rig = _rig(tmp_path)
+    worktree = await _released(rig)
+    real = worktrees.inspect
+    start = str(uuid.uuid4())
+
+    def inspect_then_bind(git: CodeGit, tree: Path) -> Facts:
+        facts = real(git, tree)
+        with rig.store._connection(write=True) as connection:
+            connection.execute(
+                "UPDATE bot_code_copies SET state='bound',session_id=? WHERE worktree_id=?",
+                (start, worktree.worktree_id),
+            )
+        return facts
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worktrees, "inspect", inspect_then_bind)
+        decisions = await rig.service.release_copies()
+
+    assert _verdicts(decisions) == {worktree.worktree_id: ("keep", "bot_chat")}
+    assert Path(worktree.path).is_dir() and rig.state(worktree.worktree_id) == "ready"
+    assert worktree.branch in _branches(rig) and _archive(rig, worktree.worktree_id) == ""
+    found = rig.store.copy_states([worktree.worktree_id])[worktree.worktree_id]
+    assert (found["state"], found["session_id"]) == ("bound", start)
+    assert not rig.roots.blocked(worktree.worktree_id)
+
+
+@needs_git
 async def test_changed_git_settings_keep_the_copy_pending_until_confirmed(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

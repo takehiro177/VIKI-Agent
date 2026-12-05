@@ -36,6 +36,7 @@ from viki_agent.session import SessionManager
 REF = "kanban/Fix login.md"
 OID = "a" * 40
 BRANCH = "viki/bot-20261205-a1b2c3"
+STAMP = "2026-12-05T00:00:00.000Z"
 
 
 def _vault_id(built: Built) -> str:
@@ -150,14 +151,28 @@ def test_a_stuck_card_worktree_answers_409_with_words_pointing_to_projects() -> 
     }
 
 
-def test_release_of_a_card_with_no_copy_releases_nothing(tmp_path: Path) -> None:
-    built = _build(_folders(tmp_path))
+def _release_card(tmp_path: Path, status: str) -> Any:
+    """Release of the card `REF` of project `demo` (the code folder), reading `status`."""
+    folders = _folders(tmp_path)
+    built = _build(folders)
+    built.manager.app_state.store.ensure_project(folders.code_id, ["demo"], STAMP)
+    card = folders.vault / REF
+    card.parent.mkdir(parents=True)
+    text = f"---\nstatus: {status}\ntags: [owner/engineer, project/demo]\n---\n\n# Fix login\n"
+    card.write_text(text, "utf-8")
     with running(built) as client:
-        vault_id = _vault_id(built)
-        reply = client.post(_url(vault_id, "release"), headers=WINDOW, json={"ref": REF})
+        return client.post(_url(_vault_id(built), "release"), headers=WINDOW, json={"ref": REF})
+
+
+def test_release_of_a_finished_card_with_no_copy_releases_nothing(tmp_path: Path) -> None:
+    reply = _release_card(tmp_path, "done")
     assert reply.status_code == 200, reply.text
     assert reply.json() == {"released": []}
     assert reply.headers["cache-control"] == "no-store"
+
+
+def test_release_of_a_card_that_is_not_done_or_cancelled_is_refused(tmp_path: Path) -> None:
+    _refused(_release_card(tmp_path, "working"), 409, "card_changed")
 
 
 def test_publish_of_a_worktree_that_is_not_the_cards_is_refused(tmp_path: Path) -> None:

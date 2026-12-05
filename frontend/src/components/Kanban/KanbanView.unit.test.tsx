@@ -2179,6 +2179,19 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       },
     );
 
+    it("words an invalid_body refusal as a title problem", async () => {
+      const h = handlers({
+        onPublishCard: vi
+          .fn<NonNullable<KanbanViewProps["onPublishCard"]>>()
+          .mockRejectedValue(new CardLineApiError("invalid_body")),
+      });
+      const dialog = await openConfirm(h);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Publish" }));
+      expect((await tileOf().findByRole("alert")).textContent).toBe(
+        t("kanban.publish.title_invalid"),
+      );
+    });
+
     it("shows a refusal word when the fresh read fails, and opens no confirm", async () => {
       const h = handlers({
         readPublish: vi

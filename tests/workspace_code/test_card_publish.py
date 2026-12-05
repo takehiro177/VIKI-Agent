@@ -584,6 +584,30 @@ async def test_a_base_that_is_the_branch_or_not_on_a_remote_is_refused(
     rig.nothing_left()
 
 
+async def test_a_fork_whose_base_pushes_to_another_repository_is_refused_before_the_push(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`origin` is the owner's fork and `main` tracks `upstream`, another GitHub repository: no
+    draft could be opened into it from the fork's branch, so Publish refuses `no_base` before
+    anything is pushed, not after."""
+    upstream = rig.code.short / "upstream.git"
+    upstream.mkdir()
+    _git(upstream, "init", "-q", "--bare", "-b", "main")
+    _git(rig.code.folder, "remote", "add", "upstream", str(upstream))
+    _git(rig.code.folder, "push", "-q", "upstream", "main")
+    _git(rig.code.folder, "config", "branch.main.remote", "upstream")
+    _git(rig.code.folder, "config", "branch.main.merge", "refs/heads/main")
+    mapped = pr_actions.github_repo
+
+    def github_repo(url: str) -> tuple[str, str] | None:
+        return ("upstream-owner", "repo") if Path(url) == upstream else mapped(url)
+
+    monkeypatch.setattr(pr_actions, "github_repo", github_repo)
+    rig.answer(_out([]), _out([]), Done(stdout=f"{PULL}/41\n"))
+    assert await rig.refused() == "no_base"
+    rig.nothing_left()
+
+
 async def test_a_base_other_than_the_one_shown_is_refused(rig: Rig) -> None:
     assert await rig.refused(base="develop") == "pr_changed"
     rig.nothing_left()

@@ -489,7 +489,19 @@ export function KanbanView({
         onPublishRefresh?.();
       }
     } catch (error) {
-      putNote(ask.card.ref, maybeSent(error) ? t("kanban.publish.timeout") : cardLineWords(error));
+      const invalidBody =
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "invalid_body";
+      putNote(
+        ask.card.ref,
+        maybeSent(error)
+          ? t("kanban.publish.timeout")
+          : invalidBody
+            ? t("kanban.publish.title_invalid")
+            : cardLineWords(error),
+      );
       onPublishRefresh?.();
     }
     markBusy(ask.card.ref, false);

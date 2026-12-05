@@ -3012,12 +3012,19 @@ class WorktreeService:
         goes only with a `proof` that proves it merged (`_delete_proven`)."""
         # The verdict read the pin before the row moved to `removing`; a pin set since lands
         # here, and `set_worktree_detail` refuses any later one.
+        # Likewise a Bot copy bound since the verdict read it released (a reopened Kanban card's
+        # Start binds a released copy whose row is `ready` again, `rebind_card_copy`): it is a
+        # bound copy's tree now, kept as the verdict keeps one. Once the row is `removing`, no
+        # such bind lands.
         try:
             detail = self._store.worktree_details([row["worktree_id"]]).get(row["worktree_id"])
+            copy = self._store.copy_states([row["worktree_id"]]).get(row["worktree_id"])
         except StateError:
             return self._kept(row, decision, "unknown", back), None
         if detail is not None and detail["pinned"]:
             return self._kept(row, decision, "pinned", back), None
+        if copy is not None and copy["state"] == "bound":
+            return self._kept(row, decision, "bot_chat", back), None
         if decision.reason == "missing":
             return self._remove_missing(code_root, row, decision)
         tree = Path(row["path"])

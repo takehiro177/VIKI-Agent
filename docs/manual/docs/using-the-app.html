@@ -1557,18 +1557,21 @@ the Checker share that worktree, one working at a time. A card chat&#x27;s proce
 run ends, and your next message reopens it. A second session of the card is refused until the
 first has fully closed; it doesn&#x27;t wait or queue.</li>
 <li><strong>Publish</strong> appears on a review card the Checker passed. It asks first, naming the branch, the
-base, the title and the commit, then pushes that commit and opens a draft pull request. The
-Engineer never pushes; you publish from the card.</li>
+base, the title and the commit, then pushes that commit and opens a draft pull request.
+The Engineer&#x27;s instructions say never to push; publishing is your click on the card.</li>
 <li><strong>Merge</strong> works from the worktree page, which shows <strong>Open card</strong> for it.</li>
-<li><strong>Approve</strong> or <strong>Cancel</strong> releases the worktree. Cleanup then removes it once its work is proven
-merged, keeps it while its pull request is open, and otherwise archives it with its branch kept.</li>
+<li><strong>Approve</strong> or <strong>Cancel</strong> releases the worktree; the card asks for the release only then. Cleanup
+then removes it once its work is proven merged, keeps it while its pull request is open, and
+otherwise archives it with its branch kept. After a release, while the worktree is still on disk
+(for example kept for its open pull request), a reopened card&#x27;s <strong>Start</strong> continues on the same
+worktree and branch.</li>
 </ol>
-<p>Resetting or deleting the Engineer&#x27;s chat, or the Engineer Bot, also releases the worktree. Until
-the old worktree is settled, <strong>Start</strong> answers &quot;This card&#x27;s earlier worktree is still being cleaned
-up.&quot; A later <strong>Start</strong> then begins from the project folder&#x27;s current branch, not necessarily main,
-and any earlier work that cleanup archived stays with its branch. If a card&#x27;s earlier worktree
-can&#x27;t be removed, Start says &quot;This card&#x27;s worktree couldn&#x27;t be made. Remove it in Projects, then
-Start again.&quot; See
+<p>Resetting or deleting the Engineer&#x27;s chat, or the Engineer Bot, also releases the worktree. A later
+<strong>Start</strong> picks it up again while it is still on disk; once cleanup has removed or archived it,
+<strong>Start</strong> begins from the project folder&#x27;s current branch, not necessarily main, and archived work
+stays with its branch. While cleanup is acting on it, <strong>Start</strong> answers &quot;This card&#x27;s earlier
+worktree is still being cleaned up.&quot; If making the card&#x27;s worktree fails and leaves a folder,
+<strong>Start</strong> says &quot;This card&#x27;s worktree couldn&#x27;t be made. Remove it in Projects, then Start again.&quot; See
 <a href="security.html#bot-worktrees">Security</a> for who can open the worktree.</p>
 </section><section class="manual-section" aria-labelledby="routines-skills-and-context"><h2 id="routines-skills-and-context"><span class="section-number" aria-hidden="true">07</span>Routines, skills and context</h2>
 <p>This section covers routines, subagents, skills and memory, the status bar and the context report.</p>

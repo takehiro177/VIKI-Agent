@@ -745,10 +745,12 @@ class Hook:
         self.release = asyncio.Event()
         self.finished = asyncio.Event()  # set once a call has run to its end
         self.cancelled = False
+        self.idle_only: list[bool] = []
         if not gated:
             self.release.set()
 
-    async def __call__(self, session_id: str) -> None:
+    async def __call__(self, session_id: str, *, idle_only: bool) -> None:
+        self.idle_only.append(idle_only)
         self.calls.append((session_id, row(self.store, self.run_id)))
         self.called.set()
         try:
@@ -779,6 +781,7 @@ async def test_a_card_sessions_run_end_waits_for_before_end(store: SessionStore,
     await drained(watch)
     assert row(store, run_id) == ENDED
     assert hook.calls == [(session, LIVE)]
+    assert hook.idle_only == [True]  # never a close that interrupts a turn
 
 
 @pytest.mark.parametrize("failure", ["raises", "times_out"])
@@ -888,3 +891,33 @@ async def test_runs_that_are_not_a_live_card_sessions_skip_before_end(
     await drained(watch)
     assert row(store, run_id) == ENDED
     assert hook.calls == []
+
+
+async def test_a_turn_started_during_the_copy_lookup_skips_before_end(
+    store: SessionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner sends right after `turn.done`: the session's `turn.started` lands while the
+    watch is still looking up its card copy. The close is skipped, so the new turn is not
+    interrupted and the chat stays open, and the run stays live."""
+    card_copy(store)
+    run_id, session = seed(store)
+    hook = Hook(store, run_id)
+    looking, go_on = threading.Event(), threading.Event()
+    real = store.card_copy_for_session
+
+    def gated(session_id: str) -> Any:
+        looking.set()
+        assert go_on.wait(HANG_GUARD_S)
+        return real(session_id)
+
+    monkeypatch.setattr(store, "card_copy_for_session", gated)
+    watch = CardRunWatch(store, notify=Notes(), now=lambda: STAMP, before_end=hook)
+    watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="task")
+    feed(watch, session, "turn.started", "turn.done")
+    assert await asyncio.to_thread(looking.wait, HANG_GUARD_S)
+    feed(watch, session, "turn.started")  # the owner's next message
+    go_on.set()
+    await drained(watch)
+    assert hook.calls == []
+    assert row(store, run_id) == LIVE
+    await watch.close()

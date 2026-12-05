@@ -1702,18 +1702,21 @@ shows **Start**.
    run ends, and your next message reopens it. A second session of the card is refused until the
    first has fully closed; it doesn't wait or queue.
 2. **Publish** appears on a review card the Checker passed. It asks first, naming the branch, the
-   base, the title and the commit, then pushes that commit and opens a draft pull request. The
-   Engineer never pushes; you publish from the card.
+   base, the title and the commit, then pushes that commit and opens a draft pull request.
+   The Engineer's instructions say never to push; publishing is your click on the card.
 3. **Merge** works from the worktree page, which shows **Open card** for it.
-4. **Approve** or **Cancel** releases the worktree. Cleanup then removes it once its work is proven
-   merged, keeps it while its pull request is open, and otherwise archives it with its branch kept.
+4. **Approve** or **Cancel** releases the worktree; the card asks for the release only then. Cleanup
+   then removes it once its work is proven merged, keeps it while its pull request is open, and
+   otherwise archives it with its branch kept. After a release, while the worktree is still on disk
+   (for example kept for its open pull request), a reopened card's **Start** continues on the same
+   worktree and branch.
 
-Resetting or deleting the Engineer's chat, or the Engineer Bot, also releases the worktree. Until
-the old worktree is settled, **Start** answers "This card's earlier worktree is still being cleaned
-up." A later **Start** then begins from the project folder's current branch, not necessarily main,
-and any earlier work that cleanup archived stays with its branch. If a card's earlier worktree
-can't be removed, Start says "This card's worktree couldn't be made. Remove it in Projects, then
-Start again." See
+Resetting or deleting the Engineer's chat, or the Engineer Bot, also releases the worktree. A later
+**Start** picks it up again while it is still on disk; once cleanup has removed or archived it,
+**Start** begins from the project folder's current branch, not necessarily main, and archived work
+stays with its branch. While cleanup is acting on it, **Start** answers "This card's earlier
+worktree is still being cleaned up." If making the card's worktree fails and leaves a folder,
+**Start** says "This card's worktree couldn't be made. Remove it in Projects, then Start again." See
 [Security](security.md#bot-worktrees) for who can open the worktree.
 
 ## Routines, skills and context

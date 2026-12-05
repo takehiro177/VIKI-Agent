@@ -9,6 +9,7 @@ launch is an ordinary Bot copy's launch: the same single `--add-dir` (AC-4)."""
 from __future__ import annotations
 
 import asyncio
+import threading
 import uuid
 from pathlib import Path
 from typing import Any
@@ -35,7 +36,7 @@ from viki_agent.code.bot_code import (
     MSG_UNAVAILABLE,
     BotCode,
 )
-from viki_agent.drivers.base import StartFacts
+from viki_agent.drivers.base import StartError, StartFacts
 from viki_agent.drivers.claude.control import Launch, build_argv
 from viki_agent.drivers.claude.driver import DriverConfig
 from viki_agent.events import CodeCopy
@@ -299,19 +300,145 @@ async def test_a_close_slower_than_before_end_still_completes_and_frees_the_card
                 await asyncio.sleep(0.02)  # a store read every turn keeps the file busy
         assert old.closing.is_set() and rt.manager.code_copy_held_by(start)  # still closing
         old.close_gate.set()  # the process is gone now
-        async with asyncio.timeout(HANG_GUARD_S):
-            while "close" not in old.calls:
-                await asyncio.sleep(0)
-        for _ in range(20):
-            await asyncio.sleep(0)
-        assert not rt.manager.code_copy_held_by(start)
-        assert rt.manager.get(start) is None  # the close finished: the actor is forgotten
+        async with asyncio.timeout(HANG_GUARD_S):  # polled to a deadline, never a fixed count
+            while rt.manager.code_copy_held_by(start) or rt.manager.get(start) is not None:
+                await asyncio.sleep(0.02)
+        assert "close" in old.calls  # the close finished: the copy is free, the actor forgotten
         checking = rt.actor(check)
         assert await checking.send("synthetic check")
         assert rt.drivers[-1][1].code_worktree == copy.path
     finally:
         await watch.close()
         await rt.aclose()
+
+
+async def test_a_message_sent_right_after_turn_done_is_not_interrupted_by_the_close(
+    copies: Copies, card: Card, tmp_path: Path
+) -> None:
+    """The Engineer's run ends after `turn.done`, but the owner's next message has already
+    started a turn whose `turn.started` the watch has not folded: the one-writer close leaves
+    the running turn alone, the chat stays open and its process keeps the card's tree."""
+    start, copy = await card.start()
+    copies.sql("UPDATE card_runs SET state='live',ended_at=NULL WHERE session_id=?", start)
+    run_id, _state = card_run(copies, start)
+    rt = Runtime(copies, tmp_path)
+    watch = CardRunWatch(
+        copies.store, notify=lambda _w: None, now=now_iso, before_end=rt.manager.close
+    )
+    try:
+        engineer = rt.actor(start)
+        assert await engineer.send("synthetic prompt")
+        driver, launch = rt.drivers[-1]
+        assert launch.code_worktree == copy.path
+        driver.busy = True  # the owner's next turn runs in the process now
+        watch.track(start, run_id=run_id, workspace_id=copies.wid, kind="task")
+        for kind, data in (("turn.started", {"turn_id": "t"}), ("turn.done", {})):
+            watch.observe(start, {"type": kind, "data": data})
+        async with asyncio.timeout(HANG_GUARD_S):  # the end is written once the close returns
+            while card_run(copies, start)[1] != "ended":
+                await asyncio.sleep(0.02)
+        assert "interrupt" not in driver.calls and "close" not in driver.calls
+        assert engineer.live and rt.manager.get(start) is engineer
+        assert rt.manager.code_copy_held_by(start)
+    finally:
+        await watch.close()
+        await rt.aclose()
+
+
+async def test_a_checker_from_an_earlier_cycle_neither_reaches_the_new_copy_nor_blocks_it(
+    copies: Copies, card: Card
+) -> None:
+    """Cycle 1's Checker checked in cycle 1's tree. Approve released it and it settled; the
+    card is reopened and Start makes cycle 2's tree. The old Checker's chat, still open, does
+    not hold off the new Engineer, and reopened it never spawns in the new tree."""
+    _first_start, first = await card.start()
+    check = card.run("check", card.checker)
+    assert await copies.resolve(check) == first
+    old = Path(first.path).name
+    assert copies.store.release_card(copies.wid, card.key, live=lambda _s: False) == [old]
+    assert copies.store.finish_release(old)
+    copies.live[check] = Live()  # its chat idles open
+    start, copy = await card.start()  # cycle 2's Engineer spawns: not held off
+    assert copy != first
+    assert check not in copies.store.card_sessions(copies.wid, card.key)
+    del copies.live[check]
+    await copies.refused(check, MSG_UNAVAILABLE)  # never the new tree, never a copy of its own
+    copies.live[start] = Live()
+    assert copies.store.card_copy_for_session(check) is None
+
+
+async def test_a_rebound_copy_refuses_the_earlier_cycles_sessions_and_serves_the_new_start(
+    copies: Copies, card: Card
+) -> None:
+    """Cycle 1's Engineer and Checker worked in the card's tree. Approve released it, kept for
+    its open pull request; the card is reopened and Start binds the same tree to cycle 2's
+    session and links it again at the claim. The earlier sessions no longer reach the copy, but
+    their transcripts name its tree: each is refused, never launched with no worktree."""
+    first_start, copy = await card.start()
+    check = card.run("check", card.checker)
+    assert await copies.resolve(check) == copy
+    worktree_id = Path(copy.path).name
+    assert copies.store.release_card(copies.wid, card.key, live=lambda _s: False) == [worktree_id]
+    start = card.run("task", card.engineer)
+    stamps = {s: card_run_started(copies, s) for s in (first_start, check, start)}
+    assert max(stamps[first_start], stamps[check]) < stamps[start]
+    with copies.store._connection(write=True) as connection:
+        copies.store.rebind_card_copy(
+            connection, worktree_id=worktree_id, vault_id=copies.wid, card_key=card.key,
+            bot_id=copies.bot_id, session_id=start, now=stamps[start], live=lambda _s: False,
+        )  # fmt: skip
+    rows, bindings = copies.rows(), copies.bindings()
+    for session_id in (first_start, check):
+        assert copies.store.card_copy_for_session(session_id) is None
+        await copies.refused(session_id, MSG_UNAVAILABLE)
+    assert copies.rows() == rows and copies.bindings() == bindings  # nor a copy of their own
+    assert await copies.resolve(start) == copy
+
+
+def card_run_started(copies: Copies, session_id: str) -> str:
+    with copies.store._connection() as connection:
+        (started,) = connection.execute(
+            "SELECT started_at FROM card_runs WHERE session_id=?", (session_id,)
+        ).fetchone()
+    return started
+
+
+async def test_two_card_sessions_racing_at_the_check_boundary_never_both_spawn(
+    copies: Copies, card: Card, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Engineer's spawn reads the card's sessions in a worker thread; a check claimed right
+    after that read spawns before the Engineer's spawn is back on the loop. The card's spawn
+    reservation, taken on the loop before the read, refuses the second: exactly one goes live."""
+    start, copy = await card.start()
+    read, go_on = threading.Event(), threading.Event()
+    real = copies.code._check
+
+    def gated(session_id: str, settings_file: str) -> Any:
+        found = real(session_id, settings_file)
+        if session_id == start:
+            read.set()
+            assert go_on.wait(HANG_GUARD_S)
+        return found
+
+    monkeypatch.setattr(copies.code, "_check", gated)
+
+    async def spawn(session_id: str) -> CodeCopy | str | None:
+        try:
+            found = await copies.resolve(session_id)
+        except StartError as refusal:
+            return refusal.message
+        copies.live[session_id] = Live()  # live with no await after the hook, as session.py is
+        return found
+
+    engineer = asyncio.create_task(spawn(start))
+    try:
+        assert await asyncio.to_thread(read.wait, HANG_GUARD_S)
+        check = card.run("check", card.checker)  # claimed after the Engineer's read
+        checker = await spawn(check)
+    finally:
+        go_on.set()
+    assert [await engineer, checker] == [copy, MSG_CARD_BUSY]
+    assert copies.code._spawning == {}  # released once each resolve returned or raised
 
 
 def card_run(copies: Copies, session_id: str) -> tuple[str, str]:

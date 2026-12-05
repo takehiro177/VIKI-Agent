@@ -9,10 +9,14 @@ the card is a code card of one recorded project (`kanban.code_card`'s codes) in 
 (`not_granted`); a copy the card already has is not released (`card_cleaning`: its earlier
 worktree is still being cleaned up), is of that folder (`card_changed`), is not `kept`
 (`card_worktree_stuck`: a failed add left its folder, which the owner removes in Projects) and is
-ready (`failed`). The one write before the claim: a bound copy whose worktree row is `removed` or
-missing (the owner removed it) is released (`card_busy` while a session of the card is live) and,
-with no tree to settle, settled `former` at once, so Start makes a fresh copy (`card_cleaning`
-when it cannot be settled at once).
+ready (`failed`). A released copy whose worktree row is still `ready` in that folder with its
+tree on disk (kept for its open pull request, not yet settled) is no refusal: the claim's write
+binds it again to this session (`SessionStore.rebind_card_copy`; `card_busy` while a session
+of the card is live, `card_cleaning` when it no longer qualifies), so the reopened card goes on
+on its branch and pull request. The one write before the claim: a bound copy whose worktree row
+is `removed` or missing (the owner removed it) is released (`card_busy` while a session of the
+card is live) and, with no tree to settle, settled `former` at once, so Start makes a fresh copy
+(`card_cleaning` when it cannot be settled at once).
 Then `card_claims.claim_task` claims the session (`card_held`, `main_chat`, `invalid_input`,
 `not_found`; a replay reopens its run unless another live run holds the card); then the card's
 bound copy is reused, rechecked as above, or `BotCode.make_card` makes it (refused under
@@ -20,17 +24,18 @@ bound copy is reused, rechecked as above, or `BotCode.make_card` makes it (refus
 refused or failed Start leaves no live run. Once it holds, the card-run watch tracks the claimed
 run, which ends unless its session starts a turn in time.
 
-Release, after the owner's Approve or Cancel of the card, releases the card's bound copy
-(`SessionStore.release_card`; `card_busy` while a run of the card is live or a session that
-reaches its copy has a live process), then nudges the release sweep (`copies_released`), whose
-rules settle the copy: removed once proven merged, kept while its pull request is open, else
-archived with its branch kept. A release refused `card_busy` is remembered in memory (at most
-`MAX_PENDING_RELEASES`, the oldest dropped) and retried once each time the card-run watch writes
-the end of a task, check or fix run of that card (`run_ended`) while the card still reads `done`
-or `cancelled` (else it is forgotten and the copy stays bound): a success forgets it, another
-`card_busy` keeps it. At launch, after the card runs are reconciled, `release_finished` releases
-the bound copy of every card that reads `done` or `cancelled` (read as `kanban.code_card` reads
-it); a card it cannot read stays bound.
+Release, after the owner's Approve or Cancel of the card, reads the card (`kanban.code_card`'s
+codes) and refuses `card_changed` unless it reads `done` or `cancelled`, then releases the
+card's bound copy (`SessionStore.release_card`; `card_busy` while a run of the card is live or
+a session that reaches its copy has a live process), then nudges the release sweep
+(`copies_released`), whose rules settle the copy: removed once proven merged, kept while its
+pull request is open, else archived with its branch kept. A release refused `card_busy` is
+remembered in memory (at most `MAX_PENDING_RELEASES`, the oldest dropped) and retried once each
+time the card-run watch writes the end of a task, check or fix run of that card (`run_ended`)
+while the card still reads `done` or `cancelled` (else it is forgotten and the copy stays bound):
+a success forgets it, another `card_busy` keeps it. At launch, after the card runs are
+reconciled, `release_finished` releases the bound copy of every card that reads `done` or
+`cancelled` (read as `kanban.code_card` reads it); a card it cannot read stays bound.
 
 A store failure is `unavailable`. Errors carry codes only (`CodeError`), never a path, ref,
 branch or id.
@@ -42,6 +47,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from viki_agent.automation.kanban import card_key, code_card
@@ -103,10 +109,12 @@ class CardLine:
         `{run_id, worktree_id, branch, made}`, `made` false when the copy was reused."""
         _require_body(vault_id, ref, bot_id, session_id)
         key = card_key(vault_id, ref)
-        folder_id = await _off_loop(self._admit, vault_id, ref, bot_id, key)
+        folder_id, rebind = await _off_loop(self._admit, vault_id, ref, bot_id, key)
         held: list[str] = []
         try:
-            await _stored(lambda: self._claim(bot_id, session_id, ref), held.append)
+            await _stored(
+                lambda: self._claim(bot_id, session_id, ref, (vault_id, key, rebind)), held.append
+            )
             row, made = await self._copy(
                 bot_id, session_id, WorktreeCardRow(vault_id=vault_id, card_ref=ref, card_key=key),
                 folder_id,
@@ -126,10 +134,12 @@ class CardLine:
         }
 
     async def release(self, vault_id: str, ref: str) -> dict[str, list[str]]:
-        """Release the card's bound copy: `{released: [worktree ids]}`, empty when it has none
-        bound; the release sweep is nudged when one was released."""
+        """Release the card's bound copy once the card reads `done` or `cancelled` (else
+        `card_changed`): `{released: [worktree ids]}`, empty when it has none bound; the
+        release sweep is nudged when one was released."""
         _require_ref(vault_id, ref)
         key = card_key(vault_id, ref)
+        await _off_loop(self._require_finished, vault_id, ref)
         try:
             released = await asyncio.to_thread(
                 self._store.release_card, vault_id, key, live=self._live
@@ -214,6 +224,16 @@ class CardLine:
             return False
         return found.status in _FINISHED
 
+    def _require_finished(self, vault_id: str, ref: str) -> None:
+        """Release's read of the card: `kanban.code_card`'s refusal, or `card_changed` unless
+        it reads `done` or `cancelled`."""
+        slugs = {project["slug"] for project in self._store.list_projects()}
+        found = code_card(self._reader, vault_id, ref, slugs)
+        if isinstance(found, str):
+            raise CodeError(found)
+        if found.status not in _FINISHED:
+            raise CodeError("card_changed")
+
     def _release_finished(self) -> bool:
         """`release_finished`'s reads and releases, in a worker thread: whether any released."""
         with self._store._connection() as connection:
@@ -243,8 +263,9 @@ class CardLine:
 
     # --- Start's steps --------------------------------------------------------------------
 
-    def _admit(self, vault_id: str, ref: str, bot_id: str, key: str) -> str:
-        """Every refusal before the claim; the card's project folder."""
+    def _admit(self, vault_id: str, ref: str, bot_id: str, key: str) -> tuple[str, str | None]:
+        """Every refusal before the claim; the card's project folder, and the released copy the
+        claim binds again (`_kept_open`), if any."""
         try:
             vault = self._workspaces.get(vault_id)
         except WorkspaceError:
@@ -269,8 +290,24 @@ class CardLine:
             raise CodeError("not_granted")
         copy = self._store.card_copy(vault_id, key)
         if copy is not None and not self._gone(copy):
+            if self._kept_open(copy, folder_id):
+                return folder_id, copy["worktree_id"]
             self._usable(copy, folder_id)
-        return folder_id
+        return folder_id, None
+
+    def _kept_open(self, copy: BotCodeCopyRow, folder_id: str) -> bool:
+        """Whether the card's copy is released but its worktree row is still `ready` in the
+        card's folder with its tree on disk: kept by the release sweep for its open pull
+        request, so a reopened card goes on in it."""
+        if copy["state"] != "released" or copy["workspace_id"] != folder_id:
+            return False
+        row = self._store.get_worktree(copy["worktree_id"])
+        return (
+            row is not None
+            and row["state"] == "ready"
+            and row["workspace_id"] == folder_id
+            and Path(row["path"]).is_dir()
+        )
 
     def _gone(self, copy: BotCodeCopyRow) -> bool:
         """Whether the card's bound copy had no folder left (its worktree row `removed` or
@@ -305,8 +342,13 @@ class CardLine:
             raise CodeError("failed")
         return {"worktree_id": row["worktree_id"], "branch": row["branch"]}
 
-    def _claim(self, bot_id: str, session_id: str, ref: str) -> str:
+    def _claim(
+        self, bot_id: str, session_id: str, ref: str, rebind: tuple[str, str, str | None]
+    ) -> str:
+        """Claim the task run; `rebind` (vault id, card key, released copy or None) binds that
+        copy to the session in the same write."""
         now = self._now()
+        vault_id, key, worktree_id = rebind
         with self._store._connection(write=True) as connection:
             try:
                 run_id, replayed = card_claims.claim_task(
@@ -315,8 +357,17 @@ class CardLine:
                 # A retried Start: its run may have ended with the earlier try.
                 if replayed and not card_runs.set_live(connection, run_id, True, now):
                     raise card_runs.CardRunError("card_held")
+                if worktree_id is not None:
+                    self._store.rebind_card_copy(
+                        connection, worktree_id=worktree_id, vault_id=vault_id, card_key=key,
+                        bot_id=bot_id, session_id=session_id, now=now, live=self._live,
+                    )  # fmt: skip
             except card_runs.CardRunError as exc:
                 raise CodeError(exc.code) from None
+            except StateError as exc:  # the claim goes back with it
+                raise CodeError(
+                    "card_busy" if exc.code == "card_busy" else "card_cleaning"
+                ) from None
         return run_id
 
     async def _copy(

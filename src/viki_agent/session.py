@@ -1578,11 +1578,18 @@ class SessionActor:
         expected_generation: str | None = None,
         expected_turn_id: str | None = None,
         current: Callable[[], bool] | None = None,
-    ) -> None:
+        idle_only: bool = False,
+    ) -> bool:
+        """Close the session: True once closed. With `idle_only`, a session `busy` when the
+        lock is taken is left as it is (False): no turn is interrupted and the session stays
+        open. The test and the interrupt below run with no await between them, under the lock
+        a send takes, so a turn that starts later is never stopped by this close."""
         async with self._lock:
             self._guard(expected_generation, current)
             if expected_turn_id is not None and (self._turn_id != expected_turn_id or self._steers):
                 raise CommandDispatchRejected("runtime_changed")
+            if idle_only and self.busy:
+                return False
             self._closed = True
             driver, token = self._driver, self._token
             if self._driver is not None and self._driver.busy:
@@ -1601,11 +1608,12 @@ class SessionActor:
                 await self._close_driver(driver, finish_cleanup=True)
                 if expected_generation is not None:
                     raise CommandDispatchRejected("stale_generation")
-                return
+                return True
             await self._retire(finish_cleanup=expected_generation is not None)
             if changed:
                 raise CommandDispatchRejected("no_target")
             self._emit(SessionClosed(reason=reason))
+            return True
 
     # --- internals
 
@@ -2277,9 +2285,11 @@ class SessionManager:
         expected_generation: str | None = None,
         expected_turn_id: str | None = None,
         current: Callable[[], bool] | None = None,
+        idle_only: bool = False,
     ) -> None:
         """Close a session and forget it: reopening it later reads its transcript afresh (the
-        user may have continued it elsewhere in between).
+        user may have continued it elsewhere in between). With `idle_only`, a session running a
+        turn is neither interrupted nor closed nor forgotten (`SessionActor.close`).
 
         The id stays reserved until the close finishes. A close is not instant — it interrupts a
         running turn, closes stdin, and waits out two grace periods before reaping — and the
@@ -2295,12 +2305,12 @@ class SessionManager:
         self._closing.add(actor)
         complete = False
         try:
-            await actor.close(
+            complete = await actor.close(
                 expected_generation=expected_generation,
                 expected_turn_id=expected_turn_id,
                 current=current,
+                idle_only=idle_only,
             )
-            complete = True
         finally:
             if complete and self._actors.get(session_id) is actor:
                 self._actors.pop(session_id, None)

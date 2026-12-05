@@ -30,6 +30,12 @@ describe("kanban card-line words", () => {
     );
   });
 
+  it("word a refused Publish title apart from the generic line", () => {
+    expect(en["kanban.publish.title_invalid"]).toBe(
+      "This card's title can't be a pull request title. Keep it to 256 characters or fewer, with no hidden characters, then try again.",
+    );
+  });
+
   it("word every reason Start can be refused", () => {
     for (const reason of ["no_project", "several_projects", "no_owner", "not_granted"]) {
       expect(words[`kanban.start.${reason}`], reason).toBeTruthy();

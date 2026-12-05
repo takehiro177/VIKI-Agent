@@ -13,9 +13,11 @@ origin `bot`, and maps back to this row alone (`branch_not_ours`); the folder's 
 case, and not the branch (`no_base`, else `pr_changed`); the commit is the tree's HEAD on that
 branch (`stale_review`) and not already in the base (`nothing_to_publish`).
 
-Then the branch's pull requests are read as `PullActions.create` reads them, the same `gh pr
-list`, and one that may be open is `pr_exists` with nothing pushed, since a push would move it; a
-failed read refuses with its own code (`PullActions.refuse_open_pull`). Then
+Then, with nothing pushed yet (`PullActions.refuse_open_pull`): the base must push to the
+GitHub repository the branch pushes to, as creation checks it (`no_base`, so a fork whose base
+tracks another repository is refused before its push); the branch's pull requests are read as
+`PullActions.create` reads them, the same `gh pr list`, and one that may be open is `pr_exists`,
+since a push would move it; a failed read refuses with its own code. Then
 `CodeIntegration.push` sends exactly that commit to exactly that branch of the remote the
 branch pushes to (never forced, hooks off for a Bot copy's branch) and `PullActions.create_card`
 opens the draft with the title shown, after B3's own checks. A push whose outcome is unknown opens

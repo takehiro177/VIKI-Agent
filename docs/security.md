@@ -514,8 +514,9 @@ A Bot you gave a project works in a copy of it: a Git worktree of that repositor
   changes files there, and to follow them for that work: an instruction to the model, not a
   check ([Bot rules](bots.md#bot-memory)). The Bot's settings ask Claude Code to skip the vault's
   own instruction files ([What a Bot reads](bots.md#what-a-bot-reads)).
-- **Pushing:** a Bot's instructions can tell it not to push. That is a request to the model.
-  VIKI Agent does not enforce it.
+- **Pushing:** a Bot's instructions can tell it not to push; the Engineer's say never to push, and
+  publishing is your click on the card. That is a request to the model. VIKI Agent does not
+  enforce it.
 - **A code card's worktree:** Start on a code card on Kanban makes one worktree, a Bot copy linked
   to the card. Only a session whose task, check or fix run the window claimed before it started,
   and whose Bot is granted that project folder, can open it; a session with no claim works in its

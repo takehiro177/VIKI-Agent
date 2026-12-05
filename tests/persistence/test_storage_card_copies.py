@@ -390,23 +390,45 @@ def test_a_task_run_started_before_the_copy_was_linked_reaches_no_copy(
 ) -> None:
     """A task thread bound to the card before Start made its copy was not claimed for that
     copy before it started (hard rule 4): it is no card session, so it neither reaches the
-    tree nor holds off the card's sessions and Release. The Start session reaches the copy by
-    its binding although its claim came first; check and fix runs count whenever they began; a
-    task run that began after the link (a later Start's claim) counts."""
-    late, resumed = _id(7), _id(8)
+    tree nor holds off the card's sessions and Release. The same holds for a check or fix
+    claimed before any copy existed (it made its own). The Start session reaches the copy by
+    its binding although its claim came first; a task, check or fix run that began at or after
+    the link counts."""
+    late, early_check, resumed = _id(7), _id(9), _id(8)
     _run(store, late, kind="task", started_at=EARLY)
     _run(store, START, kind="task", started_at=EARLY)
-    _run(store, CHECK, kind="check", started_at=EARLY)
+    _run(store, early_check, kind="check", started_at=EARLY)
     worktree_id = _make(store)  # linked at STAMP
     _run(store, resumed, kind="task")
-    assert store.card_copy_for_session(late) is None
-    for session_id in (START, CHECK, resumed):
+    _run(store, FIX, kind="fix")
+    for session_id in (late, early_check):
+        assert store.card_copy_for_session(session_id) is None
+    for session_id in (START, FIX, resumed):
         assert store.card_copy_for_session(session_id) == _binding(200)
-    expected = sorted([START, CHECK, resumed])
+    expected = sorted([START, FIX, resumed])
     assert store.card_sessions(VAULT, KEY) == expected
     assert store.sessions_using_worktree(worktree_id) == expected
-    # Its process idles in its own tab: the card's copy is still released.
-    assert store.release_card(VAULT, KEY, live=lambda s: s == late) == [worktree_id]
+    # Their processes idle in their own tabs: the card's copy is still released.
+    assert store.release_card(VAULT, KEY, live=lambda s: s in (late, early_check)) == [worktree_id]
+
+
+def test_a_check_from_an_earlier_cycle_reaches_no_later_copy(
+    store: storage.SessionStore,
+) -> None:
+    """Cycle 1's Checker reached cycle 1's copy. Once that copy settled and Start made the
+    card a new one, the old Checker's chat neither reaches the new tree nor holds it off."""
+    first = _make(store, 200)
+    _run(store, CHECK, kind="check", started_at=EARLY)
+    with store._connection(write=True) as connection:  # cycle 1's copy was linked before it
+        connection.execute(
+            "UPDATE worktree_cards SET linked_at=? WHERE worktree_id=?", (EARLY, first)
+        )
+    assert store.card_copy_for_session(CHECK) == _binding(200)
+    _set_state(store, first, "former")
+    store.insert_bot_copy(_worktree(201), _binding(201, session=_id(77)), limit=32, card=_card())
+    assert store.card_copy_for_session(CHECK) is None
+    assert CHECK not in store.card_sessions(VAULT, KEY)
+    assert store.release_card(VAULT, KEY, live=lambda s: s == CHECK) == [_id(201)]
 
 
 def test_card_copy_for_session_refuses_two_copies(store: storage.SessionStore) -> None:
@@ -436,9 +458,9 @@ def test_card_sessions_lists_the_bound_session_and_its_task_check_and_fix_runs(
     assert store.card_sessions(OTHER_VAULT, KEY) == []
 
 
-def test_card_sessions_without_a_copy_lists_the_runs(store: storage.SessionStore) -> None:
+def test_card_sessions_without_a_copy_lists_none(store: storage.SessionStore) -> None:
     _run(store, CHECK, kind="check")
-    assert store.card_sessions(VAULT, KEY) == [CHECK]
+    assert store.card_sessions(VAULT, KEY) == []
 
 
 # --- release_card, release_card_copy ---
@@ -554,3 +576,85 @@ def test_sessions_using_a_plain_copy_or_a_window_tree_are_unchanged(
     _run(store, CHECK, kind="check")
     assert store.sessions_using_worktree(_id(200)) == [START]
     assert store.sessions_using_worktree(_id(300)) == []
+
+
+# --- rebind_card_copy: a reopened card continues in its released tree ---
+
+NEW = _id(10)
+LATER = "2026-12-06T00:00:00.000Z"
+
+
+def _released_ready(store: storage.SessionStore) -> str:
+    """The card's copy released after Approve, its tree still `ready` (kept for its open PR)."""
+    worktree_id = _make(store)
+    store.update_worktree_state(worktree_id, "creating", "ready", STAMP)
+    _run(store, CHECK, kind="check")
+    assert store.release_card(VAULT, KEY, live=_never) == [worktree_id]
+    return worktree_id
+
+
+def _rebind(
+    store: storage.SessionStore,
+    worktree_id: str,
+    *,
+    key: str = KEY,
+    bot_id: str = ENGINEER,
+    live: Any = _never,
+) -> None:
+    with store._connection(write=True) as connection:
+        store.rebind_card_copy(
+            connection, worktree_id=worktree_id, vault_id=VAULT, card_key=key, bot_id=bot_id,
+            session_id=NEW, now=LATER, live=live,
+        )  # fmt: skip
+
+
+def test_a_released_ready_card_copy_is_bound_again_to_the_new_start_session(
+    store: storage.SessionStore,
+) -> None:
+    worktree_id = _released_ready(store)
+    _rebind(store, worktree_id, bot_id=CHECKER)
+    bound = {**_binding(200), "bot_id": CHECKER, "session_id": NEW}
+    assert store.card_copy(VAULT, KEY) == bound
+    assert store.card_copy_for_session(NEW) == bound
+    with store._connection() as connection:
+        assert connection.execute(
+            "SELECT linked_at FROM worktree_cards WHERE worktree_id=?", (worktree_id,)
+        ).fetchone() == (LATER,)
+    # Re-linked: the earlier cycle's Engineer and Checker no longer reach it.
+    for session_id in (START, CHECK):
+        assert store.card_copy_for_session(session_id) is None
+    assert store.card_sessions(VAULT, KEY) == [NEW]
+    _run(store, FIX, kind="fix", started_at=LATER)  # a check or fix of the new cycle reaches it
+    assert store.card_copy_for_session(FIX) == bound
+    assert store.released_copies() == []
+
+
+@pytest.mark.parametrize("case", ["bound", "former", "not_ready", "other_card", "ungranted"])
+def test_rebind_refuses_unless_released_ready_of_that_card_and_granted(
+    store: storage.SessionStore, case: str
+) -> None:
+    worktree_id = _released_ready(store)
+    key, bot_id = KEY, ENGINEER
+    if case in ("bound", "former"):
+        _set_state(store, worktree_id, case)
+    elif case == "not_ready":
+        store.update_worktree_state(worktree_id, "ready", "removing", STAMP)
+    elif case == "other_card":
+        key = OTHER_KEY
+    else:
+        with store._connection(write=True) as connection:
+            connection.execute("DELETE FROM bot_code_folders WHERE bot_id=?", (CHECKER,))
+        bot_id = CHECKER
+    before = store.copy_states([worktree_id])
+    with pytest.raises(storage.StateError) as error:
+        _rebind(store, worktree_id, key=key, bot_id=bot_id)
+    assert error.value.code == "conflict"
+    assert store.copy_states([worktree_id]) == before
+
+
+def test_rebind_refuses_while_a_session_of_the_card_is_live(store: storage.SessionStore) -> None:
+    worktree_id = _released_ready(store)
+    with pytest.raises(storage.StateError) as error:
+        _rebind(store, worktree_id, live=lambda s: s == CHECK)
+    assert error.value.code == "card_busy"
+    assert store.card_copy(VAULT, KEY) == {**_binding(200), "state": "released"}

@@ -7878,8 +7878,9 @@ export function App({
   /** A busy wake's code card (R1): claims its task run through the card line's Start for a fresh
    * session id, which makes or reuses the card's worktree, and answers that id. Null when the
    * wake goes the old way: no card-line client, a Bot with no code folder, or a card the server
-   * says is not a code card this Bot is granted (it refuses those before any write), or an older
-   * server without the route. `held` while another Bot works the card; `failed` for any other
+   * says is not a code card this Bot is granted (it refuses those before any write), a card or
+   * vault it cannot read as one (`card_changed`, `vault_not_ordinary`), or an older server
+   * without the route. `held` while another Bot works the card; `failed` for any other
    * refusal or a lost request. */
   async function claimCodeCard(
     bot: BotRow,
@@ -7903,6 +7904,8 @@ export function App({
           "unknown_project",
           "not_granted",
           "not_found",
+          "card_changed",
+          "vault_not_ordinary",
         ].includes(code)
       )
         return null;

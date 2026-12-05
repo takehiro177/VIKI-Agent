@@ -149,6 +149,8 @@ export const catalog = defineCatalog({
       'Push {branch} and open a draft pull request into {base} on GitHub, titled "{title}", at commit {commit}? Anyone who can see the repository can see it.',
     "kanban.publish.timeout":
       "No answer came. The push or the pull request may have gone through; refresh the card to see.",
+    "kanban.publish.title_invalid":
+      "This card's title can't be a pull request title. Keep it to 256 characters or fewer, with no hidden characters, then try again.",
     "kanban.publish.no_link": "Pushed and opened a draft pull request. Refresh to see its link.",
     "kanban.start.no_project":
       "This card has no project/<slug> tag, so it can't start in a worktree.",
