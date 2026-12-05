@@ -26,6 +26,7 @@ COMMANDS = {
     "pull",
     "project",
     "worktree",
+    "storage",
     "-h",
     "--help",
 }
@@ -461,6 +462,16 @@ def parser() -> argparse.ArgumentParser:
     worktree_move.add_argument("id")
     worktree_move.add_argument("--name", required=True)
     worktree_move.set_defaults(handler=_cmd_worktree_move)
+
+    storage_parser = sub.add_parser(
+        "storage", help="Show how much disk the work home's worktrees use."
+    )
+    storage_sub = storage_parser.add_subparsers(dest="storage_command", required=True)
+
+    storage_show = _leaf(
+        storage_sub, "show", help="Show the work home's size, budget and free space per worktree."
+    )
+    storage_show.set_defaults(handler=_cmd_storage_show)
 
     return top
 
@@ -1154,6 +1165,58 @@ def _cmd_worktree_move(
 ) -> int:
     status, body = call("POST", f"worktrees/{args.id}/move", {"name": args.name})
     return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
+
+
+def _size(value: object) -> str:
+    """`value` bytes in the largest binary unit that keeps it under 1024 ("—" when unknown)."""
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        return "—"
+    amount = float(value)
+    for unit in ("B", "KB", "MB", "GB"):
+        if amount < 1024:
+            return f"{int(amount)} B" if unit == "B" else f"{amount:.1f} {unit}"
+        amount /= 1024
+    return f"{amount:.1f} TB"
+
+
+def _cmd_storage_show(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", "storage")
+    if as_json or not (200 <= status < 300):
+        return _respond(body, status, as_json, out, err)
+    home = body.get("work_home")
+    home = home if isinstance(home, dict) else {}
+    trees = body.get("worktrees")
+    trees = trees if isinstance(trees, list) else []
+    # The reply names no path; the worktree list gives each tree's project and name.
+    listed, listing = call("GET", "worktrees")
+    rows = listing.get("worktrees") if 200 <= listed < 300 else None
+    names = {
+        row.get("worktree_id"): f"{row.get('project')} › {row.get('name')}"
+        for row in rows or []
+        if isinstance(row, dict)
+    }
+    total = _size(home.get("bytes"))
+    if home.get("bytes") is not None and home.get("complete") is False:
+        total = f"at least {total}"
+    budget = home.get("budget_bytes")
+    lines = [
+        f"Work home: {total}"
+        + (f" of {_size(budget)} budget" if budget is not None else "")
+        + (" (over budget)" if home.get("over_budget") else "")
+        + f", {_size(home.get('free_bytes'))} free"
+    ]
+    if body.get("measuring"):
+        lines.append("Still measuring; run it again in a minute.")
+    for row in trees:
+        if not isinstance(row, dict) or not row.get("in_home"):
+            continue
+        name = names.get(row.get("worktree_id")) or str(row.get("worktree_id"))
+        size, scratch = _size(row.get("tree_bytes")), _size(row.get("scratch_bytes"))
+        lines.append(f"{name}  {size}  scratch {scratch}")
+    out.write("\n".join(lines) + "\n")
+    return EXIT_OK
 
 
 def _cmd_project_health(

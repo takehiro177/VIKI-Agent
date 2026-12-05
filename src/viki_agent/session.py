@@ -98,6 +98,7 @@ from viki_agent.llm.gateway import Gateway
 from viki_agent.messaging.bot_fence import FenceResolver, WriteFence
 from viki_agent.profiles.profile_capabilities import steer_supported
 from viki_agent.protection import ProtectionError
+from viki_agent.session_temp import SessionTemp
 from viki_agent.state import MODEL_UNSPECIFIED, AppState, Prefs
 from viki_agent.storage import StateError
 from viki_agent.turn_input import (
@@ -1871,6 +1872,7 @@ class SessionManager:
         self._llm_connections: Connections | None = None
         self._llm_gateway: Gateway | None = None
         self._agent_grants: AgentGrants | None = None
+        self._session_temp: SessionTemp | None = None
         self._actors: dict[str, SessionActor] = {}
         self._closing: set[SessionActor] = set()  # forgotten, but their processes still exiting
         self._copy_uses: dict[AgentDriver, str] = {}  # every actor's (SessionActor._copy_uses)
@@ -2063,6 +2065,11 @@ class SessionManager:
         own CLI key. Until it is installed, no chat gets one."""
         self._agent_grants = grants
 
+    def bind_session_temp(self, temp: SessionTemp) -> None:
+        """Install the root every later spawn's private `CLAUDE_CODE_TMPDIR` folder is made in.
+        Until it is installed, no process gets one."""
+        self._session_temp = temp
+
     def native_model(self) -> str | None:
         """The native model default for a session restricted to subscription inference."""
         model = self._state.defaults.model
@@ -2132,6 +2139,8 @@ class SessionManager:
                     "This model connection is unavailable. Check Providers in Settings.",
                 ) from None
         try:
+            if self._session_temp is not None:
+                config = replace(config, session_temp=self._session_temp.make())
             if (
                 launch.agent_cli
                 and self._agent_grants is not None
@@ -2151,6 +2160,8 @@ class SessionManager:
                 config.llm_route.revoke()
             if config.agent_grant is not None:
                 config.agent_grant.revoke()
+            if config.session_temp is not None:
+                config.session_temp.release()
             raise
 
     def get(self, session_id: str) -> SessionActor | None:

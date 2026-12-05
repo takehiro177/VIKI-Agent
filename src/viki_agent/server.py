@@ -65,7 +65,7 @@ from viki_agent.accounts import ClaudeAccounts
 from viki_agent.api_json import unique_object
 from viki_agent.app import folder_dialog
 from viki_agent.app.agent_api import agent_routes
-from viki_agent.app.agent_changes import AgentChanges
+from viki_agent.app.agent_changes import AgentChangeError, AgentChanges
 from viki_agent.app.agent_grants import AgentGrants
 from viki_agent.app.data_api import LocationsService, ResetService, data_routes
 from viki_agent.app.diagnostics import ProviderChecks, Readiness
@@ -107,14 +107,17 @@ from viki_agent.code.pr_actions_api import pr_action_routes
 from viki_agent.code.preview_windows import PreviewWindows
 from viki_agent.code.previews import PreviewService
 from viki_agent.code.previews_api import preview_routes
-from viki_agent.code.projects import ProjectService
+from viki_agent.code.projects import ProjectError, ProjectService
 from viki_agent.code.pulls import PullIndex, PullReader
 from viki_agent.code.pulls_api import pull_routes
 from viki_agent.code.roots_api import root_routes
 from viki_agent.code.session_roots import RootError, SessionRoots
+from viki_agent.code.storage_api import storage_routes
+from viki_agent.code.storage_sizes import StorageReport, StorageSizes
 from viki_agent.code.terminal_socket import TerminalSocket
 from viki_agent.code.terminals import TerminalService
 from viki_agent.code.worktree_ready import WorktreeReady
+from viki_agent.code.worktree_reclaim import Reclaimer
 from viki_agent.code.worktrees import SWEEP_INTERVAL_S, WorktreeService, worktree_area
 from viki_agent.config import Config
 from viki_agent.conversations.approval_api import approval_routes
@@ -233,6 +236,7 @@ from viki_agent.session import (
     SessionManager,
     _finish_cleanup,
 )
+from viki_agent.session_temp import SessionTemp
 from viki_agent.state import MAX_MODEL_BYTES, MODEL_UNSPECIFIED, Prefs
 from viki_agent.storage import SessionStore, StateError, check_file
 from viki_agent.vault_storage import VaultBootstrap
@@ -968,6 +972,8 @@ def create_app(
     code_health: CodeHealth | None = None
     code_update: CodeUpdate | None = None
     project_service: ProjectService | None = None
+    storage_sizes: StorageSizes | None = None
+    storage_report: StorageReport | None = None
     check_runner: CheckRunner | None = None
     terminals: TerminalService | None = None
     preview_windows: PreviewWindows | None = None
@@ -989,6 +995,11 @@ def create_app(
     manager.bind_assets(assets.resolve)
     plan_limits = PlanLimits()
     manager.bind_limits(plan_limits.observe)
+    # Every Claude process's private `CLAUDE_CODE_TMPDIR`; the names an earlier run left are
+    # noted here and purged by the lifespan, while new folders never reuse one of them.
+    session_temp_root = config.data_dir / "session-tmp"
+    session_temp = SessionTemp(session_temp_root)
+    manager.bind_session_temp(session_temp)
     if settings is not None:
         manager.bind_max_live(settings.max_live_sessions)
     catalog.bind_history_media(assets.find_by_digest)
@@ -2460,6 +2471,15 @@ def create_app(
         # Before serving: an earlier launch's generated MCP config files go. Logs, never raises.
         await asyncio.to_thread(sweep_mcp_directory, config.data_dir / "mcp")
         await asyncio.to_thread(sweep_mcp_directory, config.data_dir / "bot-memory-settings")
+
+        async def purge_session_temp() -> None:
+            try:
+                await asyncio.to_thread(session_temp.purge_leftovers)
+            except Exception:
+                logger.warning("session temp purge unavailable")
+
+        # Beside the first launches: a new folder never takes a name this purge deletes.
+        session_temp_purge = asyncio.create_task(purge_session_temp())
         try:
             # A launch that was killed leaves its Magpie running on macOS and Linux.
             await magpie.reap_leftover()
@@ -2490,6 +2510,10 @@ def create_app(
             except Exception:
                 logger.warning("worktree recovery unavailable")
             worktree_sweep_task = asyncio.create_task(worktree_service.run_sweeps(worktree_sweep_s))
+        # After recovery, so its first pass reads the rows recovery settled.
+        storage_sizes_task = (
+            asyncio.create_task(storage_sizes.run()) if storage_sizes is not None else None
+        )
         if check_runner is not None:
             try:
                 await check_runner.recover()
@@ -2664,6 +2688,10 @@ def create_app(
                     worktree_sweep_task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await worktree_sweep_task
+                if storage_sizes_task is not None:
+                    storage_sizes_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await storage_sizes_task
                 if card_watch is not None:
                     # Before the chats close: their live card runs end at the next start.
                     await card_watch.close()
@@ -2672,6 +2700,7 @@ def create_app(
                 finally:
                     await magpie.close()
                 await tasks.close()
+                await session_temp_purge  # a thread: it finishes rather than cancels
                 if draft_workers:
                     await asyncio.gather(*draft_workers, return_exceptions=True)
                 for pending in (
@@ -2900,6 +2929,14 @@ def create_app(
                 usage_views, authorized=authorized, origins=origins, workers=bot_workers
             )
         )
+
+    async def storage_answer() -> dict[str, Any]:
+        """A chat's `viki-agent storage show`: the window's own storage reply, built below with
+        the worktree service."""
+        if storage_report is None:
+            raise AgentChangeError("unavailable", 503, "Storage isn't available.")
+        return await storage_report.answer()
+
     if settings is not None:
         assert model_connections is not None
         model_gateway = Gateway(before_request=magpie.ensure_connection)
@@ -2949,6 +2986,7 @@ def create_app(
                     code_health=lambda: code_health,
                     code_update=lambda: code_update,
                     bot_files=bot_files.read if bot_files is not None else None,
+                    storage=storage_answer,
                 )
             )
             routes.extend(
@@ -3226,6 +3264,47 @@ def create_app(
                         code_git,
                         resolve_root,
                         finish=worktree_service.finish_merged,
+                    ),
+                    authorized=authorized,
+                    origins=origins,
+                    workers=vault_workers,
+                )
+            )
+            # Storage: the sizes the lifespan's task measures, the reply over them (a chat's
+            # `viki-agent storage show` reads the same one), and the owner's reclaim, a window
+            # gate like the pull request writes. A reclaim measures again at once.
+            places = project_service
+
+            def admitted_home() -> Path | None:
+                try:
+                    return places.work_home()
+                except ProjectError, WorkspaceError, ProtectionError, StateError, OSError:
+                    return None
+
+            def budget_gb() -> int | None:
+                if settings is None:
+                    return None
+                try:
+                    effective = settings.read()
+                except SettingsError, StateError:
+                    return None
+                if effective.document.read_only:
+                    return None
+                value = effective.effective.get("code.storage_budget_gb")
+                return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+            sizes = StorageSizes(
+                manager.app_state.store, work_home=admitted_home, session_temp=session_temp_root
+            )
+            storage_sizes = sizes
+            storage_report = StorageReport(
+                sizes, manager.app_state.store, work_home=admitted_home, budget_gb=budget_gb
+            )
+            routes.extend(
+                storage_routes(
+                    storage_report,
+                    Reclaimer(
+                        worktree_service, code_git, reclaimed=lambda: sizes.nudge(force=True)
                     ),
                     authorized=authorized,
                     origins=origins,

@@ -432,6 +432,7 @@ def test_commands_and_exit_constants_match_the_design() -> None:
         "pull",
         "project",
         "worktree",
+        "storage",
         "-h",
         "--help",
     } == agent_cli.COMMANDS

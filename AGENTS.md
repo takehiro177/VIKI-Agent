@@ -304,7 +304,11 @@ route or control only once it is implemented and tested. The read and wire contr
    chat get none of their own while VIKI is driving them (created without the flag, with
    read-only tools, or with a session root); the owner reopening one of their transcripts from
    the window resumes it like any other chat opened there, key included (decision D-2).
-   `winproc` strips any inherited `VIKI_AGENT_*` variable from every spawn regardless. Sessions
+   `winproc` strips any inherited `VIKI_AGENT_*` variable from every spawn regardless. Every
+   Claude process the session manager starts also gets `CLAUDE_CODE_TMPDIR`, naming a private
+   folder `<data>/session-tmp/<8 hex>` made for that process alone, or none when it cannot be
+   made; the app deletes it with its contents once the process has exited, and at launch deletes
+   what an earlier run left there. Sessions
    without an explicitly
    resolved gateway route start on whatever sign-in the user's Claude Code is set up with while
    **Let Claude Code use its other sign-in methods** (`chat.other_sign_in`, read once at

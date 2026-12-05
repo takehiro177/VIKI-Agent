@@ -199,6 +199,56 @@ export const catalog = defineCatalog({
     "projects.table.action": "Action",
     "projects.table.no_root": "This folder can't be changed now.",
     "projects.table.kept": "Kept: removal did not finish",
+    "projects.table.size": "Size",
+    "projects.header.storage": "Storage",
+
+    // The Storage panel.
+    "projects.storage.title": "Storage",
+    "projects.storage.header": "Work home: {size} of {budget} budget · {free} free",
+    "projects.storage.header_no_budget": "Work home: {size} · {free} free",
+    "projects.storage.header_at_least":
+      "Work home: at least {size} of {budget} budget · {free} free",
+    "projects.storage.header_no_budget_at_least": "Work home: at least {size} · {free} free",
+    "projects.storage.over_budget": "The work home is over its budget by {over}.",
+    "projects.storage.floor": "New worktrees are refused under {floor} free.",
+    "projects.storage.col.worktree": "Worktree",
+    "projects.storage.col.size": "Size",
+    "projects.storage.col.scratch": "Scratch",
+    "projects.storage.col.idle": "Idle since",
+    "projects.storage.col.cleanup": "What cleanup does",
+    "projects.storage.rules": "Rules",
+    "projects.storage.rule.removed":
+      "Removed: clean, proven merged, idle 24 h (72 h for a branch you named)",
+    "projects.storage.rule.archived":
+      "Archived for 30 days: idle, with changes or unproven commits",
+    "projects.storage.rule.kept":
+      "Always kept: a chat, check, preview or terminal runs there · locked · kept (pinned) · adopted · a Git operation in progress · submodules",
+    "projects.storage.rule.matches": "matches {count} now",
+    "projects.storage.cleanup_switch": "Clean up idle worktrees automatically (every 6 hours)",
+    "projects.storage.temp": "Temporary files of running chats: {size}",
+    "projects.storage.empty": "Nothing in the work home yet.",
+    "projects.storage.error": "Sizes could not be measured. Last measured {time}.",
+    "projects.storage.reclaim": "Reclaim build output…",
+    "projects.storage.reclaim_hint":
+      "Deletes build output and caches, such as node_modules, dist, __pycache__ and .venv, in idle worktrees. Other ignored folders, such as notes or editor settings, and ignored files such as .env stay.",
+    "projects.storage.reclaim_confirm.one":
+      "Delete {bytes} of build output and caches in 1 worktree? Other ignored folders and files, and files named in .worktreeinclude, are kept.",
+    "projects.storage.reclaim_confirm.many":
+      "Delete {bytes} of build output and caches in {count} worktrees? Other ignored folders and files, and files named in .worktreeinclude, are kept.",
+    "projects.storage.reclaim_delete": "Delete",
+    "projects.storage.more": "and {n} more folders",
+    "projects.storage.reclaim_none": "No build output or caches to reclaim.",
+    "projects.storage.reclaim_done.one": "Reclaimed {bytes} in 1 worktree.",
+    "projects.storage.reclaim_done.many": "Reclaimed {bytes} in {count} worktrees.",
+    "projects.storage.reclaim_skipped": "{skipped} skipped.",
+    "projects.storage.reclaim_left.one": "1 folder could not be deleted and was left.",
+    "projects.storage.reclaim_left.many": "{left} folders could not be deleted and were left.",
+    "projects.storage.skipped": "Skipped",
+    "projects.storage.skip.include_unreadable": "The .worktreeinclude file could not be read.",
+    "projects.storage.skip.not_reached": "Not reached in time.",
+    "projects.storage.skip.git_failed": "Git failed.",
+    "projects.storage.skip.recent": "Changed recently.",
+    "projects.storage.skip.outside_home": "Not in the work home.",
 
     // Remove worktree.
     "projects.remove.confirm_label": "Remove",
@@ -247,6 +297,10 @@ export const catalog = defineCatalog({
     "projects.refusal.ref_not_found": "Can't find that branch or commit.",
     "projects.refusal.invalid_purpose": "Keep the purpose to 200 characters or fewer.",
     "projects.refusal.bot_copy": "A Bot's copy changes only through its Bot.",
+    "projects.refusal.reclaim_expired": "This preview has expired. Preview again.",
+    "projects.refusal.reclaim_busy": "Storage is already being checked or reclaimed.",
+    "projects.refusal.no_answer":
+      "No answer came. Some folders may already be deleted. Reading the sizes again.",
     "projects.refusal.dirty_worktree": "Commit or discard this worktree's changes first.",
     "projects.refusal.source_missing": "There's nothing to update from yet.",
     "projects.refusal.update_refused": "Git refused the merge. Nothing changed.",

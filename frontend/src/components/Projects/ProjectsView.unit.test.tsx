@@ -171,6 +171,11 @@ function setup(opts: Setup = {}) {
       },
       renderProject: renderPage("project"),
       renderWorktree: renderPage("worktree"),
+      renderStorage: (t) => (
+        <button type="button" onClick={() => t.storageChanged?.()}>
+          storage page
+        </button>
+      ),
       onAction: spies.onAction,
       onAddProject: spies.onAddProject,
       onCreated: spies.onCreated,
@@ -745,5 +750,63 @@ describe("git health", () => {
     });
     fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
     expect(retry).toHaveBeenCalledWith("pending-1", undefined);
+  });
+});
+
+describe("storage", () => {
+  const wt = tree({ branch: "viki/spike", name: "spike" });
+
+  test("the header's Storage button opens the storage pane beside the tree", async () => {
+    setup({ worktrees: [wt] });
+    await screen.findByText("spike");
+    expect(screen.queryByText("storage page")).toBeNull();
+    const root = () => document.querySelector(".projects-view");
+    expect(root()?.getAttribute("data-page")).toBe("none");
+    fireEvent.click(screen.getByRole("button", { name: "Storage" }));
+    expect(screen.getByText("storage page")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "spike" })).toBeTruthy();
+    // The two-column layout keys on this attribute: the pane lands beside the tree, not under it.
+    expect(root()?.getAttribute("data-page")).toBe("open");
+  });
+
+  test("opening the Storage pane reads the sizes again", async () => {
+    const { store } = setup({ worktrees: [wt] });
+    await screen.findByText("spike");
+    const changed = vi.spyOn(store, "storageChanged");
+    fireEvent.click(screen.getByRole("button", { name: "Storage" }));
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  test("picking a row closes the storage pane and shows that row's page", async () => {
+    const { onSelect } = setup({ worktrees: [wt] });
+    await screen.findByText("spike");
+    fireEvent.click(screen.getByRole("button", { name: "Storage" }));
+    fireEvent.click(screen.getByRole("button", { name: "spike" }));
+    expect(screen.queryByText("storage page")).toBeNull();
+    expect(onSelect).toHaveBeenLastCalledWith({
+      kind: "worktree",
+      workspaceId: APP,
+      worktreeId: wt.worktree_id,
+    });
+    expect(screen.getByText(`worktree page ${wt.worktree_id}`)).toBeTruthy();
+  });
+
+  test("the pane's tools reach the store's storageChanged", async () => {
+    const { store } = setup({ worktrees: [wt] });
+    await screen.findByText("spike");
+    const changed = vi.spyOn(store, "storageChanged");
+    fireEvent.click(screen.getByRole("button", { name: "Storage" }));
+    changed.mockClear();
+    fireEvent.click(screen.getByText("storage page"));
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  test("a page chosen elsewhere replaces the storage pane", async () => {
+    setup({ worktrees: [wt] });
+    await screen.findByText("spike");
+    fireEvent.click(screen.getByRole("button", { name: "Storage" }));
+    fireEvent.click(screen.getByRole("button", { name: "app" }));
+    expect(screen.queryByText("storage page")).toBeNull();
+    expect(screen.getByText(`project page ${APP}`)).toBeTruthy();
   });
 });

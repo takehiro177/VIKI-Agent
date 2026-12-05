@@ -50,6 +50,8 @@ import {
   type ProfileLaunchApi,
   ProfileLaunchApiError,
 } from "../../clients/profiles/profileLaunchApi";
+import { formatBytes } from "../../components/Data/formatBytes";
+import { t } from "../../i18n/t";
 import type { Envelope, EventMap, ModelOption } from "../../protocol";
 import { resetRoots } from "../../state/sessionRoots";
 import type { VaultApi } from "../../state/vaultApi";
@@ -63,7 +65,7 @@ import {
   settingsFixture,
   workspaceFixture,
 } from "../../testShell";
-import { fakePrActionsApi, fakePullsApi, pullJson } from "./testProjects";
+import { fakePrActionsApi, fakePullsApi, fakeStorageApi, pullJson } from "./testProjects";
 
 const CODE_ID = "55555555-5555-4555-8555-555555555555";
 const WORKTREE_ID = "77777777-7777-4777-8777-777777777777";
@@ -269,10 +271,20 @@ interface ShellSetup {
   /** More rows after the vault and "app". */
   extra?: WorkspaceJson[];
   settings?: Record<string, unknown>;
+  /** Effective values of keys the settings fixture does not list. */
+  effective?: Record<string, unknown>;
+  readOnly?: boolean;
   inspection?: Partial<PolicyInspection>;
 }
 
-function shellApi({ code: codeOver = {}, extra = [], settings = {}, inspection }: ShellSetup = {}) {
+function shellApi({
+  code: codeOver = {},
+  extra = [],
+  settings = {},
+  effective = {},
+  readOnly = false,
+  inspection,
+}: ShellSetup = {}) {
   const vault = workspaceFixture();
   const code = workspaceFixture({
     workspace_id: CODE_ID,
@@ -282,9 +294,14 @@ function shellApi({ code: codeOver = {}, extra = [], settings = {}, inspection }
     root_physical_id: "12:34",
     ...codeOver,
   });
+  const fixture = settingsFixture({ "onboarding.completed": true, ...settings });
   return fakeShellApi({
     ...(inspection ? { inspection: inspectionFixture(inspection) } : {}),
-    settings: settingsFixture({ "onboarding.completed": true, ...settings }),
+    settings: {
+      ...fixture,
+      effective: { ...fixture.effective, ...effective },
+      read_only: readOnly,
+    },
     capabilities: capabilitiesFixture({
       workspace: {
         active: {
@@ -1743,3 +1760,135 @@ test.each(WAITING)(
   },
   30_000,
 );
+
+// B4: storage as App wires it (AC-18), from the props main.tsx passes.
+
+const RECLAIM_TOKEN = "T".repeat(43);
+const GB = 1024 ** 3;
+
+test("AC-18: main.tsx makes the storage client once and hands it to App", () => {
+  // `here` stays a variable: Vite rewrites `new URL(literal, import.meta.url)` written inline.
+  const here = import.meta.url;
+  const source: string = readFileSync(fileURLToPath(new URL("../../main.tsx", here)), "utf-8");
+  expect(source.match(/createStorageApi\(token\)/g)).toHaveLength(1);
+  expect(source).toContain("storageApi={storageApi}");
+});
+
+/** App with a storage client, cleanup on, a 20 GB budget and a plan that removes the worktree. */
+function mountWithStorage(shellSetup: ShellSetup = {}) {
+  const storage = fakeStorageApi(WORKTREE_ID, CODE_ID, RECLAIM_TOKEN);
+  const cleanup = vi.fn(async () => [
+    {
+      worktree_id: WORKTREE_ID,
+      action: "remove" as const,
+      reason: "merged" as const,
+      idle_since: null,
+      eligible_at: null,
+      bytes: null,
+    },
+  ]);
+  const mounted = mount(
+    { storageApi: storage },
+    { overrides: { cleanup } },
+    {
+      effective: { "workbench.worktree_cleanup": true, "code.storage_budget_gb": 20 },
+      ...shellSetup,
+    },
+  );
+  return { ...mounted, storage };
+}
+
+/** Projects, then the header's Storage button; answers the panel. */
+async function openStorage(): Promise<HTMLElement> {
+  await click(icons().getByRole("button", { name: "Projects" }));
+  await settled();
+  await click(screen.getByRole("button", { name: t("projects.header.storage") }));
+  await settled();
+  return screen.getByRole("region", { name: t("projects.storage.title") });
+}
+
+test("AC-18: the header's Storage opens the panel in the page pane, from the store's read, the plan and the settings", async () => {
+  const { storage } = mountWithStorage();
+  await settled();
+  const panel = await openStorage();
+
+  expect(panel.closest(".projects-page-pane")).not.toBeNull();
+  expect(storage.read).toHaveBeenCalled();
+  expect(panel.textContent).toContain(
+    `Work home: ${formatBytes(14 * GB)} of ${formatBytes(20 * GB)} budget · ${formatBytes(61 * GB)} free`,
+  );
+  // names: the row is labelled project › worktree; decisions: what cleanup does, and the count.
+  const row = within(panel).getByRole("rowheader", { name: "app › fix-login" }).closest("tr");
+  expect(row?.textContent).toContain(formatBytes(2 * GB));
+  expect(row?.textContent).toContain(t("worktrees.action.remove"));
+  expect(panel.textContent).toContain(`${t("projects.storage.rule.removed")} matches 1 now`);
+  // cleanupOn, budgetGb and canEdit.
+  const toggle = within(panel).getByRole<HTMLInputElement>("checkbox", {
+    name: t("projects.storage.cleanup_switch"),
+  });
+  expect(toggle.checked).toBe(true);
+  expect(toggle.disabled).toBe(false);
+  const budget = within(panel).getByLabelText<HTMLInputElement>("Work home budget (GB)");
+  expect(budget.value).toBe("20");
+  expect(budget.disabled).toBe(false);
+}, 30_000);
+
+test("AC-18: read-only settings leave the panel's switch and budget disabled", async () => {
+  mountWithStorage({ readOnly: true });
+  await settled();
+  const panel = await openStorage();
+  expect(
+    within(panel).getByRole<HTMLInputElement>("checkbox", {
+      name: t("projects.storage.cleanup_switch"),
+    }).disabled,
+  ).toBe(true);
+  expect(within(panel).getByLabelText<HTMLInputElement>("Work home budget (GB)").disabled).toBe(
+    true,
+  );
+}, 30_000);
+
+test("AC-18: Reclaim previews, Delete sends exactly the preview's token, then storage is read again", async () => {
+  const { storage } = mountWithStorage();
+  await settled();
+  const panel = await openStorage();
+  const reads = storage.read.mock.calls.length;
+
+  await click(within(panel).getByRole("button", { name: t("projects.storage.reclaim") }));
+  await settled();
+  const confirm = screen.getByRole("alertdialog");
+  expect(storage.preview).toHaveBeenCalledTimes(1);
+  expect(confirm.textContent).toContain(`app › fix-login · ${formatBytes(1_900_000_000)}`);
+  expect(confirm.textContent).toContain("node_modules/");
+  expect(storage.reclaim).not.toHaveBeenCalled();
+  await click(within(confirm).getByRole("button", { name: "Delete" }));
+  await settled();
+
+  expect(storage.reclaim).toHaveBeenCalledTimes(1);
+  expect(storage.reclaim.mock.calls[0]?.[0]).toBe(RECLAIM_TOKEN);
+  await waitFor(() => expect(storage.read.mock.calls.length).toBeGreaterThan(reads));
+}, 30_000);
+
+test("AC-18: the panel's Budget field patches code.storage_budget_gb", async () => {
+  const { shell } = mountWithStorage();
+  await settled();
+  const panel = await openStorage();
+  const budget = within(panel).getByLabelText<HTMLInputElement>("Work home budget (GB)");
+
+  await act(async () => {
+    fireEvent.change(budget, { target: { value: "30" } });
+    fireEvent.submit(budget.closest("form") as HTMLFormElement);
+  });
+  await settled();
+
+  const patch = shell.calls.find((call) => call.method === "patchSettings");
+  expect(patch?.args[2]).toEqual({ "code.storage_budget_gb": 30 });
+}, 30_000);
+
+test("AC-18: the project page's Size column shows each worktree's size from the storage read", async () => {
+  mountWithStorage();
+  await settled();
+  const page = await openProjectPage();
+  await settled();
+  expect(within(page).getByRole("columnheader", { name: t("projects.table.size") })).toBeTruthy();
+  expect(page.querySelector(".wtable-size")?.textContent).toBe(formatBytes(2 * GB));
+}, 30_000);

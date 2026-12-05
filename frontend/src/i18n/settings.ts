@@ -111,6 +111,9 @@ export const catalog = defineCatalog({
     "settings.key.code_work_home.label": "Work home",
     "settings.key.code_work_home.desc":
       "The folder that holds the worktrees chats make, one folder per project. Leave it empty to use viki-work in your home folder.",
+    "settings.key.code_storage_budget_gb.label": "Work home budget (GB)",
+    "settings.key.code_storage_budget_gb.desc":
+      "Whole gigabytes, from 1 to 10000. There is no budget by default (Reset clears it). With one set, the Storage panel warns when the work home is over it.",
     "settings.key.layout_left_rail_width.label": "Left sidebar width",
     "settings.key.layout_left_rail_width.desc":
       "Preferred width in pixels, from 220 to 480. Reset uses 272.",

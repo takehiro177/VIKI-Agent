@@ -326,6 +326,15 @@ class _Folder:
     root: OrdinaryMutationRoot | None = None
 
 
+@dataclass(frozen=True)
+class IdleTree:
+    """A work-home tree Reclaim may touch (`WorktreeService.idle_trees`): its `ready` row and
+    the root of the code folder it belongs to."""
+
+    row: WorktreeRow
+    code_root: Path
+
+
 @dataclass
 class _ProofRun:
     """One sweep's, dry run's, `done`'s or release round's merge proof state: its pull request
@@ -2412,6 +2421,7 @@ class WorktreeService:
         *,
         finishing: bool = False,
         run: _ProofRun,
+        prove: bool = True,
     ) -> tuple[Decision, Facts | None, Proof | None]:
         """One row's cleanup verdict: the cheap checks first, `worktree_probe.inspect` in a
         thread only when the decision order still needs it, and not at all for a row the app
@@ -2422,7 +2432,9 @@ class WorktreeService:
         (`worktree_rules.decide`). Only a verdict a proof can change (`PROOF_REASONS`) is
         decided again with the row's merge proof (`_proof`), so a kept row costs no `gh` call;
         that proof is answered too (None when none was asked), for the act's branch deletion.
-        Shared by `plan` and the acting sweep, so it never leases, renames or writes refs."""
+        Without `prove` (Reclaim) the first verdict is answered as it is: no proof, so `run`'s
+        pull request index is never fetched. Shared by `plan`, the acting sweep and Reclaim, so
+        it never leases, renames or writes refs."""
         worktree_id = row["worktree_id"]
         path = Path(row["path"])
         managed, pinned = await asyncio.to_thread(self._standing, row)
@@ -2473,7 +2485,12 @@ class WorktreeService:
         ):
             decision = replace(decision, action="keep", reason="branch_changed")
         proof: Proof | None = None
-        if decision.reason in PROOF_REASONS and facts is not None and facts.head is not None:
+        if (
+            prove
+            and decision.reason in PROOF_REASONS
+            and facts is not None
+            and facts.head is not None
+        ):
             proof = await self._proof(row, folder, facts, facts.head, run)
             if proof is None:
                 decision = replace(decision, action="keep", reason="unknown")
@@ -2539,6 +2556,116 @@ class WorktreeService:
             _LOGGER.warning("worktree: path not resolved (%s)", type(exc).__name__)
             return False, None
         return True, listing.get(key)
+
+    # --- reclaim: which trees, and the guard ------------------------------------------------
+
+    async def idle_trees(
+        self, deadline: float | None = None
+    ) -> tuple[list[IdleTree], list[tuple[str, str]]]:
+        """The `ready` work-home trees Reclaim may touch, newest first, and every other `ready`
+        row as `(worktree_id, reason)`. A tree is offered only when it is in its project's
+        private work-home folder, managed and not pinned, and its first verdict
+        (`_decide_row(prove=False)`) is one a proof could change (`PROOF_REASONS`): it passed
+        every keep check, so it is not live, bound, locked, recent or switched. A skip carries
+        that verdict's reason; a row outside the work home (in the private area, such as a Bot
+        copy, or adopted) is skipped without a look, as `bot_chat` while a Bot chat holds it,
+        else `outside_home`, and one whose store record cannot be read, or has no detail, as
+        `unknown`. Read-only, as `plan` is, and the pull request index is never fetched. Once
+        `deadline` (a `time.monotonic` moment) has passed, every row not yet reached is skipped
+        as `not_reached` without being looked at."""
+        rows = await asyncio.to_thread(self._store.worktrees_in_states, ("ready",))
+        ready = list(reversed(rows))  # newest first
+        copies = await self._copy_states(ready)
+        try:
+            details = await asyncio.to_thread(
+                self._store.worktree_details, [row["worktree_id"] for row in ready]
+            )
+            slugs = await asyncio.to_thread(self._slugs)
+        except StateError:
+            details, slugs = {}, {}
+        run = _ProofRun(NoPrIndex())  # unused: no proof is asked
+        folders: dict[str, _Folder] = {}
+        trees: list[IdleTree] = []
+        skips: list[tuple[str, str]] = []
+        for row in ready:
+            worktree_id = row["worktree_id"]
+            if deadline is not None and time.monotonic() >= deadline:
+                skips.append((worktree_id, "not_reached"))
+                continue
+            copy = copies.get(worktree_id)
+            detail = details.get(worktree_id)
+            kind = self._kind(row, detail, slugs)
+            if kind != "home":
+                reason = "unknown" if detail is None else "outside_home"
+                skips.append((worktree_id, "bot_chat" if copy == "bound" else reason))
+                continue
+            folder = folders.get(row["workspace_id"])
+            if folder is None:
+                folder = await asyncio.to_thread(self._load_folder, row["workspace_id"])
+                folders[row["workspace_id"]] = folder
+            decision, _facts, _proof = await self._decide_row(
+                row, folder, copy, run=run, prove=False
+            )
+            if decision.reason in PROOF_REASONS and folder.root is not None:
+                trees.append(IdleTree(row, folder.root.path))
+            else:
+                skips.append((worktree_id, decision.reason))
+        return trees, skips
+
+    async def reclaim_in[T](self, worktree_id: str, act: Callable[[Path, Path], T]) -> T | str:
+        """Run `act(tree, code_root)` in a thread on a tree `idle_trees` offered, under
+        `remove`'s guards: this service's claim (`_removing`), the spawn block, a live re-check
+        and the whole-root lease. Under the lease the tree is decided again from a fresh
+        listing and look (`_decide_row(prove=False)`); only a verdict still in `PROOF_REASONS`
+        lets `act` run. Then the row's `updated_at` moves on, `ready` to `ready`, so its setup
+        runs again (`worktree_ready`). The row never leaves `ready`.
+
+        Answers what `act` answered, or, without calling it: `busy` (a removal, move or
+        reclaim of this service holds it), `live` (a session, check, preview or terminal uses
+        it, or on macOS and Linux `has_process_inside` finds a process in it), `untrusted` or
+        `unknown` when its folder cannot be admitted or listed, `unknown` for a tree outside
+        the work home, or the fresh verdict's reason. Raises `_target`'s
+        refusals (`unknown_worktree`, `worktree_not_ready`, `bot_copy_root`, `unavailable`)
+        and the lease's codes; an exception from `act` propagates, `updated_at` left as it
+        was."""
+        row = await asyncio.to_thread(self._target, worktree_id, ready=True)
+        if worktree_id in self._removing:
+            return "busy"
+        # As in `remove`: blocked on the loop before `live_in`, so a spawn is refused or live.
+        self._removing.add(worktree_id)
+        self._roots.block(worktree_id)
+        try:
+            if await self._roots.live_in(worktree_id) or self._in_use(worktree_id):
+                return "live"
+            if sys.platform != "win32" and await asyncio.to_thread(
+                has_process_inside, Path(row["path"])
+            ):  # as `remove` refuses: a process outside VIKI works in the tree
+                return "live"
+            folder = await asyncio.to_thread(self._load_folder, row["workspace_id"])
+            if folder.root is None:
+                return "unknown" if folder.trusted else "untrusted"
+            async with self._lease(folder.root):
+                # Fresh under the lease: admission, listing, pin, live use and the tree's look.
+                folder = await asyncio.to_thread(self._load_folder, row["workspace_id"])
+                kind, _pinned = await asyncio.to_thread(self._classify, row)
+                if kind != "home":
+                    return "unknown"
+                decision, _facts, _proof = await self._decide_row(
+                    row, folder, run=_ProofRun(NoPrIndex()), prove=False
+                )
+                if decision.reason not in PROOF_REASONS or folder.root is None:
+                    return decision.reason
+                answer = await asyncio.to_thread(act, Path(row["path"]), folder.root.path)
+                try:
+                    await asyncio.to_thread(
+                        self._store.update_worktree_state, worktree_id, "ready", "ready", now_iso()
+                    )
+                except StateError as exc:  # the act is done; only setup's rerun is missed
+                    _LOGGER.warning("worktree: reclaimed row not stamped (%s)", exc.code)
+                return answer
+        finally:
+            self._roots.unblock(worktree_id)
+            self._removing.discard(worktree_id)
 
     # --- cleanup sweep ----------------------------------------------------------------------
 
@@ -2635,10 +2762,11 @@ class WorktreeService:
             _LOGGER.warning("worktree: release not finished (%s)", exc.code)
 
     def _purge_trash(self) -> None:
-        """Delete the `.trash-<uuid>` folders an earlier sweep renamed aside but could not
-        delete: every one in the private area, and beside each work-home tree the sweep manages
-        the one named for that row (`_home_trash`). A link, a junction or any other name stays
-        as it is, and so does the folder of a removal still under way."""
+        """Delete the `.trash-<uuid>` folders an earlier sweep renamed aside, or a reclaim moved
+        a folder to, but could not delete: every one in the private area, and beside each
+        work-home tree the sweep manages the one named for that row (`_home_trash`). A link, a
+        junction or any other name stays as it is, and so does the folder of a removal still
+        under way."""
         found = [*self._area_trash(), *self._home_trash(), *self._adopted_trash()]
         for trash in found:
             # Another task's act renames its folder back when `git worktree remove` refuses.

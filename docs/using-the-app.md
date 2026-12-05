@@ -854,7 +854,8 @@ Claude Code reads the instruction files of the folder a chat starts in: its `CLA
 The first line says where things stand: "Nothing needs you.", or counts of worktrees that need
 you, are merged and are working, then **Next:** with the main button of the first worktree that
 needs you and its name. Below it each project shows its name, its worktree count, and **Not
-trusted** or **Folder not found** when that applies. **Refresh** reads again; the view also reads
+trusted** or **Folder not found** when that applies. The worktree table has a **Size** column,
+which reads "—" until the size is measured. **Refresh** reads again; the view also reads
 again about once a minute while it is open. In a window narrower than 800 pixels, the page you
 open replaces the tree, and **← Projects** brings the tree back.
 
@@ -1133,6 +1134,40 @@ and every 6 hours.
   has it checked out, and VIKI Agent never deletes a branch on a remote.
 - **Ignored files:** such as build output, `node_modules` and `.venv`, are not archived. They go
   with the tree.
+
+#### Storage
+
+The **Storage** button in the Projects header opens the Storage panel. Its first line reads, for
+example, "Work home: 12 GB of 50 GB budget · 80 GB free", and says "at least" while a measurement
+is still running. The panel lists each worktree with **Size**, **Scratch**, **Idle since** and
+**What cleanup does**, the **Rules** cleanup follows, and the temporary files of running chats.
+
+- **Budget:** set **Work home budget (GB)** in Settings (key `code.storage_budget_gb`). There is no
+  budget by default. With one set, the panel says when the work home is over it.
+- **Free space:** a new worktree is refused when the drive has less than 5 GB free, and so is a
+  restore ("New worktrees are refused under 5 GB free").
+- **Reclaim build output…:** select it, read the preview of build output and caches in idle
+  worktrees, then select **Delete** to remove them; **Cancel** sends nothing. Reclaim deletes
+  only git-ignored folders an ignore rule names whose own name is a build output or cache name:
+  `node_modules`, `__pycache__`, `dist`, `build`, `out`, `target`, `coverage`, `htmlcov`,
+  `.next`, `.nuxt`, `.svelte-kit`, `.turbo`, `.parcel-cache`, `.vite`, `.angular`, `.gradle`,
+  `.tox`, `.nox`, `.eggs`, `.venv`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache` or a name
+  ending in `.egg-info`, matched exactly, case included. A folder with another name that only
+  ignores itself, with its own `.gitignore` of `*`, is not deleted. Other ignored folders, such
+  as local notes, a plan under an ignored `docs/work/` or editor settings like `.idea`, stay,
+  and so do loose ignored files such as `.env`, folders holding only such files, and folders
+  named in `.worktreeinclude`. A folder that is a link or junction, or sits under one, is left
+  alone. Each folder is moved out of the worktree before it is deleted. On Windows, a folder
+  that can't be moved because a program holds files in it is left whole, and the result counts
+  it as left. The preview expires after 10 minutes; select **Reclaim build output…** again for
+  a new one.
+- **After a reclaim:** setup runs again next time you use the worktree.
+
+A chat can read the same numbers:
+
+```text
+viki-agent storage show [--json]
+```
 
 #### How a merge is proven
 

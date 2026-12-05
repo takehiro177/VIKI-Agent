@@ -55,6 +55,7 @@ const PAGE_OF_KEY: Readonly<Record<string, SettingsPage>> = {
   "workbench.line_wrap": "general",
   "workbench.worktree_cleanup": "general",
   "code.work_home": "general",
+  "code.storage_budget_gb": "general",
   "appearance.theme": "appearance",
   "appearance.density": "appearance",
   "accessibility.font_scale": "appearance",

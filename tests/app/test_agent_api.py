@@ -9,7 +9,7 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -149,6 +149,7 @@ class Rig:
         bot_files: object | None = None,
         code_health: object | None = None,
         code_update: object | None = None,
+        storage: object | None = None,
     ) -> None:
         self.state = AppState(tmp_path / "data" / "state.json", Prefs())
         store = self.state.store
@@ -224,6 +225,7 @@ class Rig:
             bot_files=cast(Callable[[str, Callable[[], bool]], dict[str, Any]] | None, bot_files),
             code_health=lambda: cast(CodeHealth | None, code_health),
             code_update=lambda: cast(CodeUpdate | None, code_update),
+            storage=cast(Callable[[], Awaitable[dict[str, Any]]] | None, storage),
         )
         routes += self.changes.routes(
             authorized=lambda request: (
@@ -315,6 +317,8 @@ def test_ops_and_their_levels_are_the_pinned_table() -> None:
         ("POST", "projects/{project}/fetch"): "change",
         ("POST", "worktrees/{id}/update"): "change",
         ("POST", "worktrees/{id}/abort"): "change",
+        # The work home's disk use: a read.
+        ("GET", "storage"): "read",
         # Adopt, move and remove all wait for the window's Apply: a chat never touches a tree
         # the app did not make by itself.
         ("POST", "worktrees/adopt"): "safety",
@@ -1025,6 +1029,90 @@ def test_without_dictation_setup_every_dictation_operation_gets_503(tmp_path: Pa
             assert code(response) == (503, "unavailable")
             assert response.json()["error"]["message"] == "Dictation setup isn't available."
     assert rig.journal() == []
+
+
+STORAGE_REPLY: dict[str, Any] = {
+    "measured_at": None,
+    "measuring": True,
+    "work_home": {
+        "bytes": None,
+        "complete": False,
+        "free_bytes": 1000,
+        "floor_bytes": 500,
+        "budget_bytes": None,
+        "over_budget": False,
+    },
+    "session_temp": {"bytes": None, "folders": 0},
+    "worktrees": [],
+}
+
+
+def test_storage_reads_the_reply_the_app_gives_and_changes_nothing(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    async def reply() -> dict[str, Any]:
+        calls.append("read")
+        return STORAGE_REPLY
+
+    rig = Rig(tmp_path, storage=reply)
+    with rig.client:
+        response = rig.send("GET", "storage")
+        assert (response.status_code, response.json()) == (200, STORAGE_REPLY)
+        assert code(rig.send("POST", "storage")) == (404, "not_found")
+    assert calls == ["read"]
+    assert rig.journal() == [] and rig.held() == []
+
+
+def test_without_a_storage_reader_the_operation_gets_503(rig: Rig) -> None:
+    response = rig.send("GET", "storage")
+    assert code(response) == (503, "unavailable")
+    assert response.json()["error"]["message"] == "Storage isn't available."
+
+
+def test_a_restore_below_the_floor_is_507_before_any_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.app.test_agent_api_projects import tree
+    from tests.app.test_agent_api_worktrees import post, trusted_rig
+    from viki_agent.code.projects import ProjectError, ProjectService
+
+    asked: list[Path] = []
+
+    def short(_service: ProjectService, path: Path) -> None:
+        asked.append(path)
+        raise ProjectError("low_disk")
+
+    monkeypatch.setattr(ProjectService, "require_space", short)
+    rig, fake, workspace_id, _work = trusted_rig(tmp_path)
+    plain = tree("plain", workspace_id, owner=SESSION, state="removed")
+    adopted = tree("adopted", workspace_id, origin="adopted", state="removed")
+    fake.rows = [plain, adopted]
+    for found in (plain, adopted):
+        response = post(rig, f"worktrees/{found.worktree_id}/restore")
+        assert code(response) == (507, "low_disk")
+        assert response.json()["error"]["message"] == agent_api._TREE_MESSAGES["low_disk"]
+    assert asked == [Path(plain.path), Path(adopted.path)]
+    assert fake.calls_of("restore") == [] and rig.held() == [] and rig.journal() == []
+
+
+def test_an_adopted_restore_held_then_applied_below_the_floor_is_refused_not_restored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.app.test_agent_api_projects import tree
+    from tests.app.test_agent_api_worktrees import post, trusted_rig
+    from viki_agent.code.projects import ProjectError, ProjectService
+
+    rig, fake, workspace_id, _work = trusted_rig(tmp_path)
+    adopted = tree("adopted", workspace_id, origin="adopted", state="removed")
+    fake.rows = [adopted]
+    change_id = post(rig, f"worktrees/{adopted.worktree_id}/restore").json()["pending"]["change_id"]
+
+    def short(_service: ProjectService, _path: Path) -> None:
+        raise ProjectError("low_disk")
+
+    monkeypatch.setattr(ProjectService, "require_space", short)
+    assert code(rig.decide(change_id)) == (507, "low_disk")
+    assert fake.calls_of("restore") == []
 
 
 ISSUE = Issue(

@@ -1,8 +1,8 @@
 /**
  * Shared reach for the app tests that used the Code view: a listed chat to open (the Files tab and
  * the Projects pages follow the chat in front), the right sidebar's Files tab, and the Projects
- * icon. Each helper drives the real `App`. Also the fake pull request clients the Projects tests
- * give it.
+ * icon. Each helper drives the real `App`. Also the fake pull request and storage clients the
+ * Projects tests give it.
  */
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
@@ -10,6 +10,12 @@ import { type FakeRest, fakeRest, sessionRow } from "../../accept/m3b/fakes";
 import type { PrActionsApi } from "../../clients/code/prActionsApi";
 import type { PullJson, PullStatusJson, PullsApi } from "../../clients/code/pullsApi";
 import { type RootsApi, RootsApiError } from "../../clients/code/rootsApi";
+import type {
+  ReclaimJson,
+  ReclaimPreviewJson,
+  StorageApi,
+  StorageJson,
+} from "../../clients/code/storageApi";
 
 export const CODE_CHAT = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
@@ -119,6 +125,75 @@ export function fakePullsApi(worktreeId: string, pull: PullJson | null) {
     })),
   } satisfies PullsApi;
   return { api, state };
+}
+
+const GB = 1024 ** 3;
+
+/** A storage read with one measured worktree `worktreeId` in the work home: a 2 GB tree, 300 MB
+ * of scratch, 14 GB of a 20 GB budget used and 61 GB free. */
+export function storageJson(worktreeId: string, workspaceId: string): StorageJson {
+  return {
+    measured_at: "2026-12-05T10:00:00.000Z",
+    measuring: false,
+    work_home: {
+      bytes: 14 * GB,
+      complete: true,
+      free_bytes: 61 * GB,
+      floor_bytes: 5 * GB,
+      budget_bytes: 20 * GB,
+      over_budget: false,
+    },
+    session_temp: { bytes: null, folders: 0 },
+    worktrees: [
+      {
+        worktree_id: worktreeId,
+        workspace_id: workspaceId,
+        in_home: true,
+        tree_bytes: 2 * GB,
+        scratch_bytes: 300 * 1024 ** 2,
+        measured_at: "2026-12-05T10:00:00.000Z",
+        state: "measured",
+      },
+    ],
+  };
+}
+
+/** A storage client reading `storageJson`, previewing one tree's `node_modules/` under `token`,
+ * and reclaiming whatever a test scripts (by default, that tree). */
+export function fakeStorageApi(worktreeId: string, workspaceId: string, token: string) {
+  const preview: ReclaimPreviewJson = {
+    token,
+    expires_at: "2026-12-05T10:10:00.000Z",
+    bytes: 1_900_000_000,
+    worktrees: [
+      {
+        worktree_id: worktreeId,
+        workspace_id: workspaceId,
+        bytes: 1_900_000_000,
+        entries: [{ name: "node_modules/", bytes: 1_900_000_000 }],
+        more: 0,
+      },
+    ],
+    skipped: [],
+  };
+  return {
+    read: vi.fn(async (_signal?: AbortSignal) => storageJson(worktreeId, workspaceId)),
+    preview: vi.fn(async (_signal?: AbortSignal) => preview),
+    reclaim: vi.fn(
+      async (_token: string, _signal?: AbortSignal): Promise<ReclaimJson> => ({
+        bytes: 1_900_000_000,
+        worktrees: [
+          {
+            worktree_id: worktreeId,
+            outcome: "reclaimed",
+            bytes: 1_900_000_000,
+            deleted: 1,
+            left: 0,
+          },
+        ],
+      }),
+    ),
+  } satisfies StorageApi;
 }
 
 /** A pull request writes client that answers nothing until a test scripts it. */

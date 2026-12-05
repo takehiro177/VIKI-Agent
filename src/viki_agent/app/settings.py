@@ -241,6 +241,11 @@ KEYS: Mapping[str, SettingSpec] = {
     # The folder chats' worktrees live in ("" = the default work home, `work_home()`); an
     # absolute printable path, machine-local.
     "code.work_home": _spec("code.work_home", "string", None, "", "now", True, max_len=1024),
+    # The work home's budget in whole GB (None = no budget); the storage report compares the
+    # work home's size against it. Personal, like the work home it budgets.
+    "code.storage_budget_gb": _spec(
+        "code.storage_budget_gb", "number", None, None, "now", True, bounds=(1, 10000)
+    ),
     "voice.read_aloud_rate": _spec(
         "voice.read_aloud_rate", "number", (0.75, 1, 1.25, 1.5, 2), 1, "now", False
     ),

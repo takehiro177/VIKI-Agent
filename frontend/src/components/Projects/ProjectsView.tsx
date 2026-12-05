@@ -44,6 +44,8 @@ export interface ProjectsPageTools {
   retry(pendingId: string, options?: { useLast?: boolean }): void;
   /** A pull request of the project was changed from the window: read its pull requests again. */
   prChanged?(workspaceId: string): void;
+  /** The work home's storage changed (a cleanup, a reclaim): read it again. */
+  storageChanged?(): void;
 }
 
 export interface ProjectsViewProps {
@@ -57,6 +59,9 @@ export interface ProjectsViewProps {
   onSelect: (selection: ProjectsSelection | null) => void;
   renderProject: (workspaceId: string, tools: ProjectsPageTools) => ReactNode;
   renderWorktree: (worktreeId: string, tools: ProjectsPageTools) => ReactNode;
+  /** The storage page the header's Storage button opens in the page pane; without it the button
+   * is not shown. `tools.close` closes it. */
+  renderStorage?: (tools: ProjectsPageTools) => ReactNode;
   /** A main button the view does not answer itself (everything but a failed creation's Retry). */
   onAction: (action: PrimaryAction, target: ProjectActionTarget) => void;
   onAddProject: () => void;
@@ -91,6 +96,7 @@ export function ProjectsView({
   onSelect,
   renderProject,
   renderWorktree,
+  renderStorage,
   onAction,
   onAddProject,
   onCreated,
@@ -100,6 +106,8 @@ export function ProjectsView({
   const roots = useRoots();
   const narrow = !useLayoutMode().leftDocked;
   const [dialog, setDialog] = useState<NewWorktreeStart | null>(null);
+  // View state: the storage page, which a page chosen from the tree or elsewhere replaces.
+  const [storageOpen, setStorageOpen] = useState(false);
 
   // Merged work is read for the projects a worktree can be cleaned up in, on open and on Refresh.
   const planIds = useMemo(
@@ -175,6 +183,14 @@ export function ProjectsView({
   }, []);
   const here = useRef(selectionKey(selection));
   here.current = selectionKey(selection);
+  const key = selectionKey(selection);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a changed page closes the storage page
+  useEffect(() => setStorageOpen(false), [key]);
+  const showStorage = storageOpen && renderStorage !== undefined;
+  function choose(next: ProjectsSelection | null): void {
+    setStorageOpen(false);
+    onSelect(next);
+  }
 
   function targetOf(workspaceId: string): CreateTarget | null {
     const folder = folders.find((row) => row.workspace_id === workspaceId);
@@ -230,21 +246,37 @@ export function ProjectsView({
     close: () => onSelect(null),
     retry,
     prChanged: store.prChanged,
+    storageChanged: () => store.storageChanged(),
   };
-  const page =
-    selection === null
+  const page = showStorage
+    ? renderStorage({ ...tools, close: () => setStorageOpen(false) })
+    : selection === null
       ? null
       : selection.kind === "project"
         ? renderProject(selection.workspaceId, tools)
         : renderWorktree(selection.worktreeId, tools);
 
   return (
-    <section className="projects-view" data-page={selection ? "open" : "none"}>
-      {narrow && selection ? null : (
+    <section className="projects-view" data-page={selection || showStorage ? "open" : "none"}>
+      {narrow && (selection || showStorage) ? null : (
         <div className="projects-tree-pane">
           <header className="page-head">
             <h1 className="page-title">{t("projects.title")}</h1>
             <div className="page-actions">
+              {renderStorage ? (
+                <button
+                  type="button"
+                  className="btn alt sm"
+                  aria-pressed={showStorage}
+                  onClick={() => {
+                    setStorageOpen(true);
+                    // The panel shows the last read, which may be old: ask for a fresh one.
+                    store.storageChanged();
+                  }}
+                >
+                  {t("projects.header.storage")}
+                </button>
+              ) : null}
               <button type="button" className="btn alt sm" onClick={onAddProject}>
                 {t("projects.add")}
               </button>
@@ -264,7 +296,7 @@ export function ProjectsView({
             loaded={roots.loaded}
             failed={snapshot.status === "error"}
             selection={selection}
-            onSelect={onSelect}
+            onSelect={choose}
             onAction={act}
             onRetry={retry}
             onDismiss={store.dismiss}
@@ -274,14 +306,10 @@ export function ProjectsView({
           />
         </div>
       )}
-      {selection ? (
+      {selection || showStorage ? (
         <div className="projects-page-pane">
           {narrow ? (
-            <button
-              type="button"
-              className="btn txt sm projects-back"
-              onClick={() => onSelect(null)}
-            >
+            <button type="button" className="btn txt sm projects-back" onClick={() => choose(null)}>
               {t("projects.back")}
             </button>
           ) : null}
