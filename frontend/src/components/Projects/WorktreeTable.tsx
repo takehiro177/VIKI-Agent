@@ -27,6 +27,7 @@ import {
 import { noteWorktree, refreshRoots, useRoots } from "../../state/sessionRoots";
 import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import { OutsideList, refusalWords } from "../Workbench/OutsideList";
+import { PendingSteps } from "./PendingSteps";
 import { StageMark } from "./StageMark";
 import "./WorktreeTable.css";
 
@@ -135,11 +136,36 @@ export interface WorktreeTableProps {
   onOpenChat(row: ProjectRow): void;
   /** Trust this project. */
   onTrust(): void;
-  onRetry(pendingId: string): void;
+  onRetry(pendingId: string, options?: { useLast?: boolean }): void;
   onDismiss(pendingId: string): void;
   onRaiseLimit?: () => void;
   /** The list of trees Git holds outside VIKI Agent; shown only when given. */
   outsideApi?: OutsideApi;
+}
+
+/** A row's git words: "2 changed ↑3 ↓1", "clean", or "Git status unknown." when the read failed. */
+export function gitWords(row: ProjectRow): string {
+  const git = row.facts.git;
+  if (git === null) return row.gitUnknown ? t("projects.git_unknown") : "";
+  const parts = [
+    git.changes > 0
+      ? tf("projects.line.changed", { count: git.changes })
+      : t("projects.line.clean"),
+    git.ahead > 0 ? tf("projects.line.ahead", { count: git.ahead }) : "",
+    (git.behind ?? 0) > 0 ? tf("projects.line.behind", { count: git.behind ?? 0 }) : "",
+  ];
+  return parts.filter(Boolean).join(" ");
+}
+
+/** A pending row that shows its steps: reading the base or a fetched base while the worktree is
+ * made, or the fetch could not reach the remote. A create refused after a good fetch shows its
+ * refusal instead. */
+export function showsSteps(row: ProjectRow): boolean {
+  return (
+    row.kind === "pending" &&
+    ((row.facts.phase === "setting_up" && (row.step === "fetch" || row.fetch !== undefined)) ||
+      row.error === "fetch_offline")
+  );
 }
 
 export function WorktreeTable({
@@ -416,7 +442,8 @@ export function WorktreeTable({
         run = onTrust;
         break;
       case "retry":
-        if (row.pendingId !== null) {
+        // An offline fetch has its own Retry in the steps.
+        if (row.pendingId !== null && row.error !== "fetch_offline") {
           const pendingId = row.pendingId;
           run = () => onRetry(pendingId);
         }
@@ -429,10 +456,15 @@ export function WorktreeTable({
       case "open_chat":
         run = () => onOpenChat(row);
         break;
-      // B1 rows carry no git facts, so these do not come up here; the worktree page has them.
+      // The git actions run on the worktree page, which holds their confirms and their words.
       case "commit":
       case "commit_in_chat":
       case "integrate":
+      case "fix_conflicts":
+      case "update_from_base":
+      case "sync":
+      case "pull":
+      case "push":
         if (row.worktreeId !== null) {
           const worktreeId = row.worktreeId;
           run = () => onOpenWorktree(worktreeId);
@@ -456,18 +488,6 @@ export function WorktreeTable({
     );
   }
 
-  function gitWords(row: ProjectRow): string {
-    const git = row.facts.git;
-    if (git === null) return "";
-    const parts = [
-      git.changes > 0
-        ? tf("projects.line.changed", { count: git.changes })
-        : t("projects.line.clean"),
-      git.ahead > 0 ? tf("projects.line.ahead", { count: git.ahead }) : "",
-    ];
-    return parts.filter(Boolean).join(" ");
-  }
-
   function renderRow(row: ProjectRow) {
     const nameId = `worktree-${row.key}`;
     const wt = row.worktreeId === null ? undefined : details.get(row.worktreeId);
@@ -481,6 +501,7 @@ export function WorktreeTable({
         : (`projects.why.${row.stage}` as Key);
     const removable = wt !== undefined && (wt.state === "ready" || wt.state === "kept");
     const failedCreation = row.kind === "pending" && row.facts.phase === "failed";
+    const steps = showsSteps(row) && row.pendingId !== null ? row.pendingId : null;
     const showStart = startRefusal?.id === row.key;
     const showDone = doneRefusal?.id === row.key;
     const showMove = wt !== undefined && moveFor === wt.worktree_id;
@@ -514,12 +535,25 @@ export function WorktreeTable({
             {botLabel !== null && <span className="wtable-reason">{botLabel}</span>}
             {adopted && <span className="wtable-reason">{t("worktrees.adopted_note")}</span>}
             {row.purpose !== "" && <span className="wtable-reason">{row.purpose}</span>}
-            <span className="wtable-reason">{t(whyKey)}</span>
+            {steps !== null ? (
+              <PendingSteps
+                pendingId={steps}
+                step={row.step}
+                error={row.error}
+                fetch={row.fetch}
+                base={group.base ?? ""}
+                onRetry={onRetry}
+              />
+            ) : (
+              <span className="wtable-reason">{t(whyKey)}</span>
+            )}
             {wt && <span className="wtable-path">{wt.path}</span>}
           </td>
           <td>
             {wt
-              ? tf("projects.line.from", { branch: wt.branch, base: wt.base_oid.slice(0, 12) })
+              ? group.base
+                ? `${wt.branch} → ${group.base}`
+                : tf("projects.line.from", { branch: wt.branch, base: wt.base_oid.slice(0, 12) })
               : ""}
           </td>
           <td>{gitWords(row)}</td>
@@ -565,10 +599,14 @@ export function WorktreeTable({
             </div>
           </td>
         </tr>
-        {(failedCreation || showStart || showDone || showMove || showConfirm) && (
+        {((failedCreation && row.error !== "fetch_offline") ||
+          showStart ||
+          showDone ||
+          showMove ||
+          showConfirm) && (
           <tr className="wtable-detail">
             <td colSpan={COLUMNS}>
-              {failedCreation && (
+              {failedCreation && row.error !== "fetch_offline" && (
                 <p role="alert" className="wtable-refusal">
                   {createRefusalText(row.error)}
                 </p>

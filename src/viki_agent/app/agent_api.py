@@ -84,6 +84,18 @@ and a moved row whose path or state changed is refused. A chat may ask for an un
 the held removal, whose card then says the tree is locked; a locked tree without it is refused
 `locked`. A restore of a removed tree whose origin is `adopted` is held the same way, as an
 `adopt`; a `cli` or `ui` tree restores at once.
+
+The sync operations read a project's Git health (`projects/{project}/health`, its rows without a
+Bot's copy) or one worktree's (`worktrees/{id}/health`), fetch the project's base
+(`projects/{project}/fetch`), and update a worktree from its base or its branch's remote copy or
+abort its stopped merge (`worktrees/{id}/update`, `worktrees/{id}/abort`), through the same
+`CodeHealth` and `CodeUpdate` and at the registration current when the chat asks, as the window's
+routes are. An update or an abort names the head the chat read (`head_oid`); it runs at once only
+for a `cli` tree the calling chat owns (where that chat's own running turn does not count as
+busy), and for any other tree it waits for the window's Apply
+(`worktree_change`, action `update` or `abort`), which acts on that same head only while the tree
+is still ready in the same folder. A Bot's copy is refused everywhere. A refusal is the window
+route's own code, status and fixed message (`integration_api`).
 """
 
 from __future__ import annotations
@@ -131,9 +143,12 @@ from viki_agent.automation.routines import (
 from viki_agent.automation.scheduler import Scheduler
 from viki_agent.automation.tasks import TaskRunner
 from viki_agent.catalog import _UUID_RE
-from viki_agent.code import checks_api, issues_api, pulls_api, roots_api
+from viki_agent.code import checks_api, integration_api, issues_api, pulls_api, roots_api
 from viki_agent.code.code_api import _canonical
 from viki_agent.code.code_files import CodeError
+from viki_agent.code.code_health import CodeHealth
+from viki_agent.code.code_range import OID
+from viki_agent.code.code_update import CodeUpdate, Source
 from viki_agent.code.issues import IssueReader, valid_number
 from viki_agent.code.outside_worktrees import OutsideService
 from viki_agent.code.projects import Project, ProjectError, ProjectService
@@ -213,6 +228,13 @@ OPS: dict[tuple[str, str], str] = {
     ("POST", "worktrees/{id}/set"): "change",
     ("POST", "worktrees/{id}/done"): "change",
     ("POST", "worktrees/{id}/restore"): "change",
+    ("GET", "projects/{project}/health"): "read",
+    ("GET", "worktrees/{id}/health"): "read",
+    # A fetch writes only the base's remote-tracking copy. An update or an abort acts at once on
+    # the calling chat's own `cli` tree and waits for Apply on any other, as `done` does.
+    ("POST", "projects/{project}/fetch"): "change",
+    ("POST", "worktrees/{id}/update"): "change",
+    ("POST", "worktrees/{id}/abort"): "change",
     # A tree the app did not make: each waits for Apply, adopt too (it lets chats and terminals
     # run in a folder the owner made).
     ("POST", "worktrees/adopt"): "safety",
@@ -284,6 +306,19 @@ COVERS: dict[tuple[str, str], frozenset[tuple[str, str]]] = {
     ("POST", "worktrees/outside-remove"): frozenset(
         {("POST", "/api/v2/code/{workspace_id}/outside-worktrees/remove")}
     ),
+    ("GET", "projects/{project}/health"): frozenset(
+        {("GET", "/api/v2/code/{workspace_id}/health")}
+    ),
+    ("GET", "worktrees/{id}/health"): frozenset({("GET", "/api/v2/code/{workspace_id}/health")}),
+    ("POST", "projects/{project}/fetch"): frozenset(
+        {("POST", "/api/v2/code/{workspace_id}/fetch")}
+    ),
+    ("POST", "worktrees/{id}/update"): frozenset(
+        {("POST", "/api/v2/worktrees/{worktree_id}/update")}
+    ),
+    ("POST", "worktrees/{id}/abort"): frozenset(
+        {("POST", "/api/v2/worktrees/{worktree_id}/abort")}
+    ),
 }
 
 # The settings a chat changes without Apply. A key is listed only when no value of it can widen
@@ -333,6 +368,8 @@ _BODIES: dict[tuple[str, str], frozenset[str]] = {
     ("POST", "worktrees/adopt"): frozenset({"project", "path", "name"}),
     ("POST", "worktrees/{id}/move"): frozenset({"name"}),
     ("POST", "worktrees/outside-remove"): frozenset({"project", "path", "unlock"}),
+    ("POST", "worktrees/{id}/update"): frozenset({"source", "head_oid"}),
+    ("POST", "worktrees/{id}/abort"): frozenset({"head_oid"}),
 }
 
 _REFUSALS = {
@@ -449,6 +486,13 @@ def _tree_refusal(raised: str) -> tuple[str, int, str]:
     return code, _TREE_STATUS[code], _TREE_MESSAGES[code]
 
 
+def _sync_refusal(error: CodeError) -> AgentChangeError:
+    """A health, fetch, update or abort refusal as the window's sync routes answer it: their own
+    status and fixed message, and `unavailable` for a code their table does not know."""
+    code = error.code if error.code in integration_api._STATUS else "unavailable"
+    return AgentChangeError(code, integration_api._STATUS[code], integration_api._MESSAGES[code])
+
+
 def _setup_refusal(raised: str) -> tuple[str, int, str]:
     """The code, status and fixed message a held setup's refused start is answered with at
     Apply; `unavailable` for a code the table does not know."""
@@ -511,8 +555,8 @@ def _operation(method: str, path: str) -> tuple[tuple[str, str] | None, str | No
         operation, target = (method, "/".join(["pull/{workspace_id}", *parts[2:]])), parts[1]
     elif len(parts) == 2 and parts[0] == "projects":
         operation, target = (method, "projects/{project}"), parts[1]
-    elif len(parts) == 3 and parts[0] == "projects" and parts[2] == "outside":
-        operation, target = (method, "projects/{project}/outside"), parts[1]
+    elif len(parts) == 3 and parts[0] == "projects" and parts[2] in ("outside", "health", "fetch"):
+        operation, target = (method, f"projects/{{project}}/{parts[2]}"), parts[1]
     elif len(parts) == 3 and parts[0] in ("routines", "worktrees"):
         operation, target = (method, f"{parts[0]}/{{id}}/{parts[2]}"), parts[1]
     elif len(parts) == 3 and parts[0] == "usage" and parts[1] == "sessions":
@@ -602,6 +646,8 @@ def agent_routes(
     outside: Callable[[], OutsideService | None] = lambda: None,
     ready: Callable[[], WorktreeReady | None] = lambda: None,
     bot_files: Callable[[str, Callable[[], bool]], dict[str, Any]] | None = None,
+    code_health: Callable[[], CodeHealth | None] = lambda: None,
+    code_update: Callable[[], CodeUpdate | None] = lambda: None,
 ) -> list[Route]:
     """The agent surface's one route; `bots` and `usage` are None when the app has no Bots,
     `status` reports no vault's starter state when `bootstrap` is None, and the dictation
@@ -613,7 +659,9 @@ def agent_routes(
     without one, the outside operations answer 503 `unavailable`. `ready` gives the setup of a
     new or restored worktree the same way; without one, no tree is copied into or set up and
     every worktree reply is as it was before setup existed. `bot_files` reads the files a Bot
-    wrote (`GET bots/{id}/files`); without it that operation answers 503 `unavailable`."""
+    wrote (`GET bots/{id}/files`); without it that operation answers 503 `unavailable`.
+    `code_health` and `code_update` give the sync operations' services the same way as
+    `projects`; without one, its operations answer 503 `unavailable`."""
     capacity = anyio.CapacityLimiter(MAX_IN_FLIGHT)
     # Reads the active vault's Kanban to check a new worktree's card.
     vault = VaultService(workspaces)
@@ -1673,6 +1721,120 @@ def agent_routes(
         summary = change_summary("move", name, found.project or "", found.branch, found.path)
         return hold_change(grant, "worktrees.move", worktree_id, summary, apply)
 
+    def health_service() -> CodeHealth:
+        service = code_health()
+        if service is None:
+            raise AgentChangeError("unavailable", 503, "Projects aren't available.")
+        return service
+
+    def update_service() -> CodeUpdate:
+        service = code_update()
+        if service is None:
+            raise AgentChangeError("unavailable", 503, "Projects aren't available.")
+        return service
+
+    def project_health(ref: str) -> dict[str, Any]:
+        """The project's health as the window reads it, without a Bot's copy's row."""
+        project = resolved(project_service(), ref)
+        shown = {
+            view.worktree_id
+            for view in visible(worktree_service().views(workspace_id=project.workspace_id)[0])
+        }
+        try:
+            found = health_service().read(project.workspace_id)
+        except CodeError as refused:
+            raise _sync_refusal(refused) from None
+        found["worktrees"] = [row for row in found["worktrees"] if row["worktree_id"] in shown]
+        return found
+
+    def tree_health(target: str | None) -> dict[str, Any]:
+        found = not_a_bot_copy(worktree_service().view(tree_id(target)))
+        try:
+            return health_service().read(found.workspace_id, found.worktree_id)
+        except CodeError as refused:
+            raise _sync_refusal(refused) from None
+
+    async def get_project_health(
+        _grant: AgentGrant, target: str | None, _body: dict[str, Any]
+    ) -> Response:
+        return json_response(await run_sync(project_health, target or ""))
+
+    async def get_tree_health(
+        _grant: AgentGrant, target: str | None, _body: dict[str, Any]
+    ) -> Response:
+        return json_response(await run_sync(tree_health, target))
+
+    async def fetch_project(
+        grant: AgentGrant, target: str | None, _body: dict[str, Any]
+    ) -> Response:
+        service = update_service()
+        project = await run_sync(resolved, project_service(), target or "")
+        revision, physical_id = await run_sync(code_registration, project.workspace_id)
+        try:
+            fetched = await service.fetch_base(project.workspace_id, revision, physical_id)
+        except CodeError as refused:
+            raise _sync_refusal(refused) from None
+        changes.record(grant.id, grant.session_id, "projects.fetch", project.workspace_id)
+        return json_response(fetched.as_json())
+
+    async def sync_tree(
+        grant: AgentGrant, target: str | None, action: str, head: object, source: Source | None
+    ) -> Response:
+        """Update (`source` set) or abort on the tree `target` at the head the chat read: at
+        once on the chat's own `cli` tree, else held for the window's Apply."""
+        if not (isinstance(head, str) and OID.fullmatch(head)):
+            raise _refused("invalid_input")
+        worktree_id = tree_id(target)
+        service, trees = update_service(), worktree_service()
+        found = not_a_bot_copy(await run_sync(trees.view, worktree_id))
+        if found.state != "ready":
+            raise WorktreeError("worktree_not_ready")
+        revision, physical_id = await run_sync(code_registration, found.workspace_id)
+
+        async def act(except_session: str | None = None) -> dict[str, Any]:
+            try:
+                if source is None:
+                    after = await service.abort(
+                        worktree_id, revision, physical_id, head, except_session=except_session
+                    )
+                    return {"outcome": "aborted", "head_oid": after}
+                updated = await service.update(
+                    worktree_id, revision, physical_id, head, source, except_session=except_session
+                )
+                return updated.as_json()
+            except CodeError as refused:
+                raise _sync_refusal(refused) from None
+
+        operation = f"worktrees.{action}"
+        if found.origin == "cli" and found.owner_session == grant.session_id:
+            # The turn that ran the command is the owner's own, so it does not hold the tree.
+            result = await act(grant.session_id)
+            changes.record(grant.id, grant.session_id, operation, worktree_id)
+            return json_response(result)
+
+        async def apply() -> dict[str, Any]:
+            # The tree the owner approved: the same folder, still ready and not a Bot's copy.
+            now = await run_sync(trees.view, worktree_id)
+            if now is None or now.origin == "bot" or now.state != "ready" or now.path != found.path:
+                raise AgentChangeError(*_tree_refusal("worktree_not_ready"))
+            return {"worktree_id": worktree_id, **await act()}
+
+        summary: dict[str, str] = change_summary(
+            action, found.name, found.project or "", found.branch, found.path
+        )
+        if source is not None:
+            summary["source"] = source
+        return hold_change(grant, operation, worktree_id, summary, apply)
+
+    async def update_tree(grant: AgentGrant, target: str | None, body: dict[str, Any]) -> Response:
+        source = body["source"]
+        if source not in ("base", "remote"):
+            raise _refused("invalid_input")
+        return await sync_tree(grant, target, "update", body["head_oid"], source)
+
+    async def abort_tree(grant: AgentGrant, target: str | None, body: dict[str, Any]) -> Response:
+        return await sync_tree(grant, target, "abort", body["head_oid"], None)
+
     handlers: dict[tuple[str, str], _Handler] = {
         ("GET", "status"): get_status,
         ("GET", "settings"): get_settings,
@@ -1703,6 +1865,11 @@ def agent_routes(
         ("POST", "worktrees/adopt"): adopt_outside,
         ("POST", "worktrees/{id}/move"): move_worktree,
         ("POST", "worktrees/outside-remove"): remove_outside,
+        ("GET", "projects/{project}/health"): get_project_health,
+        ("GET", "worktrees/{id}/health"): get_tree_health,
+        ("POST", "projects/{project}/fetch"): fetch_project,
+        ("POST", "worktrees/{id}/update"): update_tree,
+        ("POST", "worktrees/{id}/abort"): abort_tree,
     }
 
     async def admitted(request: Request) -> Response:

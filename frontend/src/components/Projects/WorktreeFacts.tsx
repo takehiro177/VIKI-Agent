@@ -1,61 +1,110 @@
-/** The worktree page's facts: what its Review says about git (`gitFacts`, read by `useGitFacts`),
- * the one line of why (`whyText`) and the facts line (`WorktreeFacts`). */
+/** The worktree page's facts: what the project's git health says about one worktree (`healthFacts`,
+ * read by `useHealth`), the one line of why (`whyText`) and the facts line (`WorktreeFacts`). */
 import { type ReactElement, useEffect, useState } from "react";
-import type { ReviewApi, ReviewJson } from "../../clients/code/reviewApi";
+import {
+  type HealthBaseJson,
+  type HealthWorktreeJson,
+  type SyncApi,
+  SyncApiError,
+} from "../../clients/code/syncApi";
 import { t, tf } from "../../i18n/t";
 import type { GitFacts, ProjectFacts, Stage } from "../../state/stage";
 
 /** `committable` is false while a merge, rebase or the like is in progress or the change list was
- * cut short; a fast-forward counts only with a target branch to integrate into. */
-export function gitFacts(review: ReviewJson): GitFacts {
-  const target = review.integration?.target_branch ?? null;
+ * cut short; a fast-forward counts only for a local base the branch is not behind. */
+export function healthFacts(row: HealthWorktreeJson, base: HealthBaseJson | null): GitFacts {
+  const { remote } = row;
   return {
-    changes: review.entries.length,
-    committable: !review.in_progress && !review.truncated,
-    ahead: review.integration?.ahead ?? 0,
-    remote: review.remote !== null,
-    fastForward: target !== null && review.integration?.fast_forward === true,
-    base: target ?? "",
+    changes: row.changes,
+    committable: row.operation === null && !row.truncated,
+    ahead: row.base_ahead ?? 0,
+    behind: row.base_behind ?? 0,
+    remote: remote.state === "ready",
+    fastForward: base !== null && base.remote === null && row.base_behind === 0,
+    base: base?.name ?? "",
+    conflicts: row.conflicts,
+    operation: row.operation,
+    upstream:
+      remote.state === "ready" && remote.ahead !== null && remote.behind !== null
+        ? { ahead: remote.ahead, behind: remote.behind }
+        : null,
   };
 }
 
-/** "idle" before anything is read (or when git is not asked), "unknown" after a failed read. */
+/** "idle" before anything is read (or when git is not asked), "unknown" after a failed read, an
+ * older server's answer included. `health` and `base` are what the facts came from. */
 export interface GitRead {
   status: "idle" | "loading" | "ready" | "unknown";
   facts: GitFacts | null;
+  health: HealthWorktreeJson | null;
+  base: HealthBaseJson | null;
 }
 
-const IDLE: GitRead = { status: "idle", facts: null };
-const LOADING: GitRead = { status: "loading", facts: null };
+const IDLE: GitRead = { status: "idle", facts: null, health: null, base: null };
+const LOADING: GitRead = { ...IDLE, status: "loading" };
+const UNKNOWN: GitRead = { ...IDLE, status: "unknown" };
 
-/** Reads the worktree's Review while `enabled`, and again whenever `stamp` changes. */
-export function useGitFacts(
-  api: ReviewApi,
+/** Reads the worktree's health while `enabled` and `api` is given, and again whenever `stamp`
+ * changes. A row the server could not read (it answers a code) counts as unknown. */
+export function useHealth(
+  api: Pick<SyncApi, "health"> | undefined,
   workspaceId: string,
   worktreeId: string,
   enabled: boolean,
   stamp: string,
 ): GitRead {
-  const [read, setRead] = useState<GitRead>(enabled ? LOADING : IDLE);
+  const on = enabled && api !== undefined;
+  const [read, setRead] = useState<GitRead>(on ? LOADING : IDLE);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new stamp asks again.
   useEffect(() => {
-    if (!enabled) {
+    if (!on || api === undefined) {
       setRead(IDLE);
       return;
     }
     const controller = new AbortController();
     setRead((now) => (now.status === "ready" ? now : LOADING));
-    api.review(workspaceId, worktreeId, controller.signal).then(
-      (review) => {
-        if (!controller.signal.aborted) setRead({ status: "ready", facts: gitFacts(review) });
+    api.health(workspaceId, worktreeId, controller.signal).then(
+      (json) => {
+        if (controller.signal.aborted) return;
+        const row = json.worktrees.find((item) => item.worktree_id === worktreeId);
+        setRead(
+          row === undefined || "error" in row
+            ? UNKNOWN
+            : {
+                status: "ready",
+                facts: healthFacts(row, json.base),
+                health: row,
+                base: json.base,
+              },
+        );
       },
-      () => {
-        if (!controller.signal.aborted) setRead({ status: "unknown", facts: null });
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        // A busy server keeps the last good read, as the projects store does.
+        const busy = error instanceof SyncApiError && error.code === "overloaded";
+        setRead((now) => (busy && now.status === "ready" ? now : UNKNOWN));
       },
     );
     return () => controller.abort();
-  }, [api, workspaceId, worktreeId, enabled, stamp]);
+  }, [api, workspaceId, worktreeId, on, stamp]);
   return read;
+}
+
+/** What a stopped merge or other operation says; null when git stopped nothing. */
+function stoppedGitText(g: GitFacts | null): string | null {
+  const conflicts = g?.conflicts ?? 0;
+  const operation = g?.operation ?? null;
+  if (g === null || (conflicts === 0 && operation === null)) return null;
+  if (operation === "rebase") return t("projects.why.rebase");
+  if (operation === "merge" && conflicts === 0) {
+    return tf("projects.why.operation", { operation: "merge" });
+  }
+  if (operation === null || operation === "merge") {
+    return conflicts === 1
+      ? t("projects.why.conflicts_one")
+      : tf("projects.why.conflicts", { n: conflicts });
+  }
+  return tf("projects.why.operation", { operation: operation.replace("_", "-") });
 }
 
 /** Line 3's words: why the worktree stands where it does. An untrusted project says so first. */
@@ -70,7 +119,9 @@ export function whyText(f: ProjectFacts, s: Stage): string {
     case "merged":
       return t("projects.why.merged");
     case "needs_you":
-      return t("projects.why.needs_you");
+      return f.chats.waitingId === null
+        ? (stoppedGitText(f.git) ?? t("projects.why.needs_you"))
+        : t("projects.why.needs_you");
     case "working":
       return t("projects.why.working");
     case "idle":
@@ -84,13 +135,29 @@ export interface WorktreeFactsProps {
   onRefresh: () => void;
 }
 
-/** Line 4: "{branch} from {base} · {n} changed · ↑{ahead}", or "Git status unknown." and Refresh. */
+/** The base's own branch name: "main" for "origin/main". */
+function baseBranch(base: HealthBaseJson): string {
+  return base.remote !== null && base.name.startsWith(`${base.remote}/`)
+    ? base.name.slice(base.remote.length + 1)
+    : base.name;
+}
+
+/** Line 4: "{branch} from {base} · {n} changed · ↑{ahead} ↓{behind} {base}", or "Git status unknown."
+ * and Refresh. The arrows count commits against the base's name and show only when not zero. */
 export function WorktreeFacts({ branch, git, onRefresh }: WorktreeFactsProps): ReactElement {
   const f = git.facts;
+  const { base } = git;
   const from =
-    branch !== null && f !== null && f.base !== ""
-      ? tf("projects.line.from", { branch, base: f.base })
+    branch !== null && base !== null
+      ? tf("projects.line.from", { branch, base: baseBranch(base) })
       : (branch ?? "");
+  const arrows =
+    f === null
+      ? []
+      : [
+          ...(f.ahead > 0 ? [tf("projects.line.ahead", { count: f.ahead })] : []),
+          ...((f.behind ?? 0) > 0 ? [tf("projects.line.behind", { count: f.behind ?? 0 })] : []),
+        ];
   const parts = [
     from,
     ...(f === null
@@ -99,7 +166,7 @@ export function WorktreeFacts({ branch, git, onRefresh }: WorktreeFactsProps): R
           f.changes > 0
             ? tf("projects.line.changed", { count: f.changes })
             : t("projects.line.clean"),
-          ...(f.ahead > 0 ? [tf("projects.line.ahead", { count: f.ahead })] : []),
+          ...(arrows.length > 0 && base !== null ? [[...arrows, base.name].join(" ")] : []),
         ]),
   ].filter((part) => part !== "");
   return (

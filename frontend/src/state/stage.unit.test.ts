@@ -1,5 +1,12 @@
 import { expect, test } from "vitest";
-import { type ProjectFacts, STAGE_ORDER, type Stage, stage, stageRank } from "./stage";
+import {
+  type GitFacts,
+  type ProjectFacts,
+  STAGE_ORDER,
+  type Stage,
+  stage,
+  stageRank,
+} from "./stage";
 
 const base: ProjectFacts = {
   trusted: true,
@@ -8,6 +15,15 @@ const base: ProjectFacts = {
   merged: false,
   chats: { count: 0, waitingId: null, runningId: null },
   git: null,
+};
+
+const git: GitFacts = {
+  changes: 0,
+  committable: true,
+  ahead: 0,
+  remote: false,
+  fastForward: false,
+  base: "main",
 };
 
 const rows: [string, Partial<ProjectFacts>, Stage][] = [
@@ -24,6 +40,16 @@ const rows: [string, Partial<ProjectFacts>, Stage][] = [
   ["row 5 a card waits", { chats: { count: 1, waitingId: "a", runningId: null } }, "needs_you"],
   ["row 5 beats running", { chats: { count: 2, waitingId: "a", runningId: "b" } }, "needs_you"],
   ["row 6 a reply runs", { chats: { count: 1, waitingId: null, runningId: "b" } }, "working"],
+  ["row 7 conflicts", { git: { ...git, conflicts: 2 } }, "needs_you"],
+  ["row 7 merge in progress", { git: { ...git, operation: "merge" } }, "needs_you"],
+  ["row 7 rebase in progress", { git: { ...git, operation: "rebase" } }, "needs_you"],
+  [
+    "row 6 beats row 7",
+    { git: { ...git, conflicts: 1 }, chats: { count: 1, waitingId: null, runningId: "b" } },
+    "working",
+  ],
+  ["row 4 beats row 7", { merged: true, git: { ...git, conflicts: 1 } }, "merged"],
+  ["row 10 no operation, no conflicts", { git: { ...git, conflicts: 0, operation: null } }, "idle"],
   ["row 10 idle", {}, "idle"],
   ["row 10 idle with chats", { chats: { count: 2, waitingId: null, runningId: null } }, "idle"],
 ];

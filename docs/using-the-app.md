@@ -883,9 +883,78 @@ tree and quick open; a file opens read-only), **Issues** and **Settings** (see
 
 A worktree's page shows its stage, one line of why, the main button, its branch and base, and the
 chats there with **New chat**. Its tabs are **Changes**, **Checks**, **Pull request** and
-**Previews**. **⋯ More** has **Open terminal**, **Copy path** and **Remove worktree…**, and **Open
-in VS Code**, which opens the worktree's folder once it is ready. A Bot's worktree has no **Open in
-VS Code**.
+**Previews**. **⋯ More** has **Open terminal**, **Copy path**, **Update from base**, **Abort merge…** (while a
+merge is stopped) and **Remove worktree…**, and **Open in VS Code**, which opens the worktree's
+folder once it is ready. A Bot's worktree has no **Open in VS Code**.
+
+#### Changes, ahead and behind
+
+Every worktree row, in the tree and in the project's table, has a Git line such as "2 changed ↑3
+↓1": the number of changed files, the commits ahead of the base (↑) and behind it (↓). "clean"
+replaces the count when nothing changed. The table's branch column reads "{branch} → {base}", for
+example `viki/fix-login → origin/main`. The base is the main checkout's branch, or its copy on the
+remote when the project has a remote VIKI Agent can use, such as `origin/main`; its page line reads
+"{branch} from {base} · 2 changed · ↑3 ↓1 origin/main". A worktree with a merge or rebase stopped
+says so, for example "A merge stopped with 2 conflicts." When Git can't be read, the row says
+**Git status unknown.** and the worktree's page offers **Refresh**. Under each project, **Main
+checkout** shows its branch and its change count, or "clean".
+
+VIKI Agent reads this when you open **Projects**, when you select **Refresh**, when you come back
+to the window, when a chat's turn ends in a worktree, and after a Git action of the app. It reads
+a project at most once every 10 seconds, except after **Refresh** or one of its own Git actions, and
+has no timer. Reading changes nothing in the worktree.
+
+On a worktree's page the main button follows its state:
+
+- **Fix conflicts in chat** when a merge or rebase stopped with conflicts. It opens the worktree's
+  chat, or a new one, with an unsent draft that says what stopped; you decide whether to send it.
+- **Update from base** when the branch is behind its base. It fetches the base and merges it into
+  the worktree. If you are offline, it merges the last fetched copy and says "Updated from the last
+  fetched {base}. Fetch was offline."
+- **Pull** when the branch's remote copy is ahead, **Sync** when it is both ahead and behind (pull,
+  then push), and **Push {n} commits** ("Push 1 commit") when only your side is ahead.
+
+**⋯ More** also has **Update from base** at any time, and **Abort merge…** while a merge is stopped.
+Abort asks first ("This stops the merge and returns the worktree to how it was before. Nothing from
+the base is kept."), and it covers merges only; a rebase, cherry-pick or revert is finished in a chat
+or terminal. Update merges and never rebases, resets or stashes. A merge that stops leaves its
+conflicts in the worktree for you or a chat to resolve. While a chat's turn is running in the
+worktree, the Git actions are off and the page says "A chat is working here. Wait until its turn
+ends." A Bot's worktree shows its health and no actions: a Bot's copy changes only through its Bot.
+
+Each answer is one line on the page: "Updated from {source}.", "Already up to date.", "Pulled from
+{source}.", "Synced with {source}.", "Pushed 1 commit.", "The merge was aborted." and, when a merge
+stops, "The merge stopped with 2 conflicts. Fix them in a chat." A refusal says why and changes
+nothing unless noted:
+
+- **Commit or discard this worktree's changes first.** Update, Pull and Sync need no changed tracked
+  files.
+- **There's nothing to update from yet.** The base or the branch's remote copy isn't there; fetch,
+  or push the branch first.
+- **Git refused the merge. Nothing changed.** Git stopped before it began, for example because an
+  ignored file would be overwritten.
+- **The merge stopped partway.** The merge failed after it began. Undo it in a chat or terminal with
+  `git reset --merge`, then try again.
+- **The merge stopped before it finished.** Git left a merge in progress without conflicts. Abort it,
+  or finish it in a chat.
+- **This merge was already committed. Nothing was undone.** Abort found the merge already committed.
+- **No merge is in progress.** Abort found nothing to abort.
+- **A rebase or cherry-pick is in progress. Finish it in a chat or terminal.**
+- **The merge could not be aborted.**
+- **A Bot's copy changes only through its Bot.**
+
+A chat can read and change the same state with `viki-agent` commands:
+
+```text
+viki-agent project health <slug> | project fetch <slug>
+viki-agent worktree health <id>
+viki-agent worktree update <id> [--from base|remote]
+viki-agent worktree abort <id>
+```
+
+`health` reads; `project fetch` fetches the project's base branch. `update` and `abort` name the head
+that `health` just read, and run at once only in a worktree the calling chat made. For any other
+chat's or the window's worktree they wait for your **Apply**. A Bot's copy is refused.
 
 On Windows, macOS and Linux, trusted projects offer checks and terminal controls; previews run on
 Windows. Checks use cmd.exe on Windows and /bin/sh on macOS and Linux; write commands for the
@@ -898,7 +967,11 @@ The app does not require checks to pass before integration or push.
 **New worktree**, on **Projects** or on a project's page, asks for the **Project**, a **Name**
 (lowercase letters, digits, `.`, `_` and `-`, up to 64), **Start from** (**Current checkout** or a
 **Branch**), **Also in** (below), a **Purpose** and a **First message (not sent)**. **Create worktree** closes the
-dialog at once and shows the worktree as **Setting up**; it is made at
+dialog at once and shows the worktree as **Setting up**. When the project has a remote and you
+typed no branch, a first step **Fetch {base}** brings the base up to date and the worktree starts
+from that commit (**Start from** then reads "{base}, fetched now"); a second step, **Create
+worktree**, follows. If you are offline the row says "Fetch {base}: offline." with **Retry** and
+**Use last fetched {base}**. **Also in** does not fetch. The worktree is made at
 `<work home>/<project>/<name>` on the branch `viki/<name>`. A refusal shows on the row with
 **Retry** and **Dismiss**:
 
@@ -1132,7 +1205,12 @@ project list` shows them.
   viki-agent worktree new --project <p> --name <n> [--from REF] [--branch B] [--purpose T] [--card REF]
   viki-agent worktree set <id> [--purpose T] [--pin|--unpin]
   viki-agent worktree done <id> | worktree restore <id>
+  viki-agent project health <p> | project fetch <p> | worktree health <id>
+  viki-agent worktree update <id> [--from base|remote] | worktree abort <id>
   ```
+
+  The last two lines are described under [Changes, ahead and
+  behind](#changes-ahead-and-behind).
 
 - **Finishing:** `worktree done` removes the tree when its work is proven merged
   ([how](#how-a-merge-is-proven)), otherwise archives it

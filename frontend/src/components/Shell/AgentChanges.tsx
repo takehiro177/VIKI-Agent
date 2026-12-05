@@ -70,9 +70,12 @@ function changeText(change: AgentChange, titleOf: (sessionId: string) => string)
   if (change.kind === "worktree_done")
     return tf("shell.agent_changes.worktree_done", { name: visibleLine(change.summary.name) });
   if (change.kind === "worktree_change")
-    return tf(`shell.agent_changes.worktree_${change.summary.action}`, {
-      name: visibleLine(change.summary.name),
-    });
+    return tf(
+      change.summary.action === "update"
+        ? `shell.agent_changes.worktree_update_${change.summary.source ?? "base"}`
+        : `shell.agent_changes.worktree_${change.summary.action}`,
+      { name: visibleLine(change.summary.name) },
+    );
   const title = visibleLine(titleOf(change.session_id) || "Untitled chat");
   if (change.kind === "routine_enable")
     return tf("shell.agent_changes.routine", { title, name: visibleLine(change.summary.name) });

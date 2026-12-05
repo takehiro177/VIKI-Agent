@@ -7,7 +7,17 @@ export type GitFacts = {
   remote: boolean;
   fastForward: boolean;
   base: string;
+  /** Commits the base has that this branch lacks (B2 health); absent counts as 0. */
+  behind?: number;
+  /** Unmerged files; above 0 the worktree is mid-conflict. */
+  conflicts?: number;
+  /** A git operation that stopped partway; null or absent when none. */
+  operation?: GitOperation | null;
+  /** Counts against the branch's own remote copy; null when it was never pushed, absent when unread. */
+  upstream?: { ahead: number; behind: number } | null;
 };
+
+export type GitOperation = "merge" | "rebase" | "cherry_pick" | "revert";
 
 export type ProjectFacts = {
   trusted: boolean;
@@ -16,11 +26,13 @@ export type ProjectFacts = {
   merged: boolean;
   chats: { count: number; waitingId: string | null; runningId: string | null };
   git: GitFacts | null;
+  /** A Bot's worktree: it changes only through its Bot, so no git action is its main button. */
+  bot?: boolean;
 };
 
 export type Stage = "missing" | "setting_up" | "needs_you" | "merged" | "working" | "idle";
 
-/** First match wins: missing, setting up, failed, merged, a card waits, a reply runs, idle. */
+/** First match wins: missing, setting up, failed, merged, a card waits, a reply runs, a conflict or operation, idle. */
 export function stage(f: ProjectFacts): Stage {
   if (f.missing) return "missing";
   if (f.phase === "setting_up") return "setting_up";
@@ -28,6 +40,9 @@ export function stage(f: ProjectFacts): Stage {
   if (f.merged) return "merged";
   if (f.chats.waitingId !== null) return "needs_you";
   if (f.chats.runningId !== null) return "working";
+  if (f.git !== null && ((f.git.conflicts ?? 0) > 0 || (f.git.operation ?? null) !== null)) {
+    return "needs_you";
+  }
   return "idle";
 }
 

@@ -93,9 +93,11 @@ from viki_agent.code.code_checks import CheckService, CodeRunError, trusted_root
 from viki_agent.code.code_commit import CodeCommitter
 from viki_agent.code.code_files import CodeError, CodeFiles, resolve_at
 from viki_agent.code.code_git import CodeGit
+from viki_agent.code.code_health import CodeHealth
 from viki_agent.code.code_integration import CodeIntegration
 from viki_agent.code.code_review import CodeReview
 from viki_agent.code.code_save import CodeSaver
+from viki_agent.code.code_update import CodeUpdate
 from viki_agent.code.integration_api import integration_routes
 from viki_agent.code.issues import IssueReader
 from viki_agent.code.issues_api import issue_routes
@@ -961,6 +963,8 @@ def create_app(
     worktree_service: WorktreeService | None = None
     worktree_ready: WorktreeReady | None = None
     outside_service: OutsideService | None = None
+    code_health: CodeHealth | None = None
+    code_update: CodeUpdate | None = None
     project_service: ProjectService | None = None
     check_runner: CheckRunner | None = None
     terminals: TerminalService | None = None
@@ -2940,6 +2944,8 @@ def create_app(
                     worktrees=lambda: worktree_service,
                     ready=lambda: worktree_ready,
                     outside=lambda: outside_service,
+                    code_health=lambda: code_health,
+                    code_update=lambda: code_update,
                     bot_files=bot_files.read if bot_files is not None else None,
                 )
             )
@@ -3212,6 +3218,16 @@ def create_app(
                 actor = manager.get(session_id)
                 return actor is not None and actor.busy
 
+            # The one health and update services: the window's sync routes and a chat's
+            # `viki-agent` health, fetch, update and abort (`agent_routes`) share them.
+            code_health = CodeHealth(manager.app_state.store, code_git)
+            code_update = CodeUpdate(
+                code_git,
+                manager.app_state.store,
+                coordinator,
+                resolve_root,
+                busy=turn_running,
+            )
             # Every route resolves trust first (`CodeGit.repository`), before any Git call.
             routes.extend(
                 integration_routes(
@@ -3234,6 +3250,7 @@ def create_app(
                     authorized=authorized,
                     origins=origins,
                     workers=vault_workers,
+                    sync=(code_health, code_update),
                 )
             )
         routes.extend(

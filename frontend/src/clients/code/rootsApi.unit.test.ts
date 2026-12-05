@@ -616,3 +616,72 @@ test("a worktree's origin is kept when known and reads as ui otherwise", async (
     .worktrees;
   expect(got.map((row) => row.origin)).toEqual(["adopted", "cli", "bot", "ui", "ui", "ui"]);
 });
+
+const refusal = (code: string, status: number) =>
+  new Response(JSON.stringify({ error: { code, message: code } }), { status });
+const sequence = (...answers: Response[]) => {
+  const queue = [...answers];
+  return vi.fn(async () => queue.shift() as Response) as unknown as typeof fetch;
+};
+const doneBody = { decision: decision() };
+
+test("a POST answered 429 is sent once more after a second", async () => {
+  vi.useFakeTimers();
+  try {
+    const fetchImpl = sequence(
+      refusal("overloaded", 429),
+      new Response(JSON.stringify(doneBody), { status: 200 }),
+    );
+    const result = createRootsApi("t", fetchImpl).done?.(T);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await result)?.worktree_id).toBe(T);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a POST answered 429 twice rejects overloaded", async () => {
+  vi.useFakeTimers();
+  try {
+    const fetchImpl = sequence(refusal("overloaded", 429), refusal("overloaded", 429));
+    const result = code(createRootsApi("t", fetchImpl).done?.(T) as Promise<unknown>);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await result).toBe("overloaded");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a GET answered 429 is not sent again", async () => {
+  const fetchImpl = sequence(refusal("overloaded", 429));
+  expect(await code(createRootsApi("t", fetchImpl).worktrees())).toBe("overloaded");
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
+test("an abort during the wait rejects and sends nothing more", async () => {
+  vi.useFakeTimers();
+  try {
+    const fetchImpl = sequence(refusal("overloaded", 429));
+    const controller = new AbortController();
+    const result = code(
+      createRootsApi("t", fetchImpl).done?.(T, controller.signal) as Promise<unknown>,
+    );
+    await vi.advanceTimersByTimeAsync(500);
+    controller.abort();
+    expect(await result).toBe("other");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a POST answered 409 is not sent again", async () => {
+  const fetchImpl = sequence(refusal("conflict", 409));
+  expect(await code(createRootsApi("t", fetchImpl).done?.(T) as Promise<unknown>)).toBe("conflict");
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});

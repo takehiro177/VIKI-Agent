@@ -15,6 +15,7 @@ from tests.app.test_agent_api import SESSION, Rig, code, ident
 from tests.test_server import _p1_app
 from viki_agent import server
 from viki_agent.app import agent_api
+from viki_agent.code.code_health import CodeHealth
 from viki_agent.code.projects import Project, ProjectError, ProjectService
 from viki_agent.code.worktree_archive import Archive
 from viki_agent.code.worktrees import WorktreeError, WorktreeService, WorktreeView
@@ -108,7 +109,12 @@ class FakeProjects:
 
 
 def rig_with(
-    tmp_path: Path, fake: FakeWorktrees, *, configured: str | None = ""
+    tmp_path: Path,
+    fake: FakeWorktrees,
+    *,
+    configured: str | None = "",
+    code_health: object | None = None,
+    code_update: object | None = None,
 ) -> tuple[Rig, str, Path, Path]:
     """A `Rig` whose project service is real and whose worktrees are `fake`, with the id of the
     one code folder it registered (`Demo App`), the work home the service names and that folder."""
@@ -118,6 +124,8 @@ def rig_with(
         tmp_path,
         projects=_Lazy(holder),
         worktrees=fake,
+        code_health=code_health,
+        code_update=code_update,
     )
     root = tmp_path / "Demo App"
     root.mkdir()
@@ -414,3 +422,4 @@ def test_the_server_wires_one_project_service_into_the_worktrees_and_the_agent_s
     projects, worktrees = seen["projects"](), seen["worktrees"]()
     assert isinstance(projects, ProjectService) and isinstance(worktrees, WorktreeService)
     assert worktrees._project_folder == projects.place_for  # type: ignore[reportPrivateUsage]
+    assert isinstance(seen["code_health"](), CodeHealth)

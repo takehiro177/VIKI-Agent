@@ -401,6 +401,38 @@ CLI (`gh`), found on VIKI Agent's own PATH.
   message box and sends nothing: they reach Claude only when you send them. A chat that runs
   `viki-agent pull` itself reads that text as the command's output.
 
+### Fetch, update and abort in a worktree
+
+The Projects view reads Git health and offers **Update from base**, **Pull**, **Sync** and **Abort
+merge…** (see [Changes, ahead and
+behind](using-the-app.md#changes-ahead-and-behind)). The window sends no ref, path or remote:
+the source is a choice between the base and the branch's remote copy, and branch and remote names
+are checked before they reach Git.
+
+- **Fetch:** `fetch --no-tags --recurse-submodules=no <remote> refs/heads/<branch>`, run in the
+  project folder, for one branch ref, with a 30-second limit. It writes only the remote-tracking
+  ref. When Git refuses the fetch (not when it times out), a read-only `ls-remote --heads
+  <remote> refs/heads/<branch>` follows, with a 10-second limit and no second credential dialog,
+  to tell a remote that lacks the branch from one that is unreachable.
+- **Update:** `merge --no-edit --no-autostash --no-overwrite-ignore <ref>` in the worktree, with
+  a 120-second limit, after the checks that the worktree is ready, no chat's turn is running in
+  it, its head is the one you saw, no operation is in progress and no tracked file is changed.
+  When a chat updates its own worktree, that chat's own running turn does not count; another
+  chat's turn on the worktree still does.
+- **Abort:** `merge --abort`, only when a merge is the operation in progress. `merge --quit`
+  clears a stale merge marker when a merge turns out to be committed already.
+- **Off and unused:** both run with `gc.auto=0` and `maintenance.auto=false`. VIKI Agent's own Git
+  uses no rebase, reset, stash or forced push for these actions.
+- **Your own programs run:** hooks, filter drivers and merge drivers from your Git settings run as
+  in your own `git merge`. With `core.hooksPath` pointing at a tracked folder, a hook that the
+  remote's commit brings runs on **Update**, as it does with `git pull`.
+- **Bot copies:** a Bot's copy refuses these actions, before any Git runs. Reading its health is
+  allowed.
+- **Health reads:** a read runs Git with optional locks off and writes nothing to the index.
+- **From a chat:** `viki-agent worktree update` and `abort` run at once only for a worktree the
+  calling chat made, and wait for your **Apply** otherwise; the Apply acts only on the head the
+  chat read.
+
 ### Bot worktrees
 
 A Bot you gave a project works in a copy of it: a Git worktree of that repository (see

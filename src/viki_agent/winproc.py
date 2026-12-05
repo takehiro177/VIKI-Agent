@@ -1900,11 +1900,14 @@ def git(
 ) -> str:
     """Run a git command: read-only, apart from the worktree service's `worktree add` and
     `worktree remove`, the review services' `add`, `commit`, `merge --ff-only` and
-    `push`, the worktree cleanup's `commit-tree` and `update-ref` of `refs/viki/archive/*`
-    and of a swept branch, a restore's `worktree add --no-checkout`, `read-tree` and
-    `checkout-index`, the merge proof's `merge-tree --write-tree` (it writes objects, never a
-    ref or the worktree), and, when `index` is given, a `read-tree`, `write-tree` or `add -A`
-    into that private temporary index. `--no-optional-locks` keeps git from taking
+    `push`, the update service's `fetch` of one branch ref, `merge --no-edit`,
+    `merge --abort` and `merge --quit` (it clears a committed merge's stale marker, leaving
+    the index and the files as they are), the worktree cleanup's `commit-tree` and
+    `update-ref` of `refs/viki/archive/*` and of a swept branch, a restore's
+    `worktree add --no-checkout`, `read-tree` and `checkout-index`, the merge proof's
+    `merge-tree --write-tree` (it writes objects, never a ref or the worktree), and, when
+    `index` is given, a `read-tree`, `write-tree` or `add -A` into that private temporary
+    index. `--no-optional-locks` keeps git from taking
     index.lock next to a live agent; `core.quotepath=off` keeps non-ASCII paths readable.
 
     `index`, when given, must be an absolute path: a relative one raises ValueError before any

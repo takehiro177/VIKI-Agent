@@ -39,8 +39,9 @@ export interface ProjectsPageTools {
   select(selection: ProjectsSelection): void;
   /** Closes the page: back to the tree. */
   close(): void;
-  /** Sends a failed creation's form again; the chat opens once it is made, as for the tree's Retry. */
-  retry(pendingId: string): void;
+  /** Sends a failed creation's form again; the chat opens once it is made, as for the tree's Retry.
+   * `useLast` creates from the last fetched base after an offline fetch. */
+  retry(pendingId: string, options?: { useLast?: boolean }): void;
 }
 
 export interface ProjectsViewProps {
@@ -110,6 +111,12 @@ export function ProjectsView({
     store.start(planRef.current);
     return () => store.stop();
   }, [store]);
+  // Coming back to the window reads the projects' git health again (the store keeps its own gap).
+  useEffect(() => {
+    const onFocus = () => store.nudge(planRef.current);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [store]);
   const startedKey = useRef(planKey);
   useEffect(() => {
     if (startedKey.current === planKey) return;
@@ -125,8 +132,9 @@ export function ProjectsView({
         activity,
         pending: snapshot.pending,
         decisions: snapshot.decisions,
+        ...(snapshot.health ? { health: snapshot.health } : {}),
       }),
-    [folders, roots, activity, snapshot.pending, snapshot.decisions],
+    [folders, roots, activity, snapshot.pending, snapshot.decisions, snapshot.health],
   );
   const summary = useMemo(() => projectsSummary(groups), [groups]);
 
@@ -135,8 +143,16 @@ export function ProjectsView({
     () =>
       folders
         .filter((folder) => isUsable(folder) && folder.root_physical_id !== undefined)
-        .map((folder) => ({ workspaceId: folder.workspace_id, name: folder.name })),
-    [folders],
+        .map((folder) => {
+          const group = groups.find((entry) => entry.workspaceId === folder.workspace_id);
+          return {
+            workspaceId: folder.workspace_id,
+            name: folder.name,
+            base: group?.base ?? null,
+            baseRemote: group?.baseRemote ?? null,
+          };
+        }),
+    [folders, groups],
   );
 
   const mounted = useRef(true);
@@ -185,10 +201,10 @@ export function ProjectsView({
     void store.createAcross(targets, form, (record) => startSession(record, form.firstMessage));
   }
 
-  function retry(pendingId: string): void {
+  function retry(pendingId: string, options?: { useLast?: boolean }): void {
     const form = snapshot.pending.find((entry) => entry.id === pendingId)?.form;
     const started = here.current;
-    void store.retry(pendingId).then((made) => finish(started, made, form?.firstMessage));
+    void store.retry(pendingId, options).then((made) => finish(started, made, form?.firstMessage));
   }
 
   /** A failed creation's Retry comes back here, from the tree's button and from its summary. */

@@ -625,3 +625,36 @@ describe("New worktree", () => {
     expect(header.disabled).toBe(true);
   });
 });
+
+describe("git health", () => {
+  test("window focus nudges the plan's projects, and stops once the view is gone", async () => {
+    const s = setup({
+      folders: [
+        folder({ workspace_id: APP, name: "app" }),
+        folder({ workspace_id: SITE, name: "site", root_physical_id: "phys-2" }),
+      ],
+    });
+    const nudge = vi.spyOn(s.store, "nudge");
+    await screen.findAllByText("No worktrees yet.");
+    fireEvent.focus(window);
+    expect(nudge).toHaveBeenCalledWith([APP, SITE]);
+    s.view.unmount();
+    nudge.mockClear();
+    fireEvent.focus(window);
+    expect(nudge).not.toHaveBeenCalled();
+  });
+
+  test("Retry passes its options on to the store and still opens the chat", async () => {
+    const s = setup({ create: async () => Promise.reject(new RootsApiError("name_taken")) });
+    const retry = vi.spyOn(s.store, "retry");
+    await screen.findByText("No worktrees yet.");
+    await act(async () => {
+      void s.store.create(
+        { workspaceId: APP, policyRevision: 3, rootPhysicalId: "phys-1" },
+        { name: "fix" },
+      );
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledWith("pending-1", undefined);
+  });
+});

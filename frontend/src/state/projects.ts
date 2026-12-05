@@ -16,6 +16,27 @@
  * - A failed plan read marks that project "failed" and keeps the decisions it knew.
  * - `stop()` aborts the reads, drops a queued refresh and clears the timer. A creation belongs to
  *   no view: it runs to its end after `stop()`.
+ *
+ * Git health (only with a `sync` api):
+ * - One read per project (`sync.health`), never per row. `start` and `refresh` read each listed
+ *   project (both do nothing while stopped), `gitChanged` reads one right after an app git action
+ *   (ignores the gap), and `nudge` reads the projects whose last read began more than `minGapMs`
+ *   ago (window focus, a chat turn ending). `gitChanged` and `nudge` also read while stopped, so
+ *   the Work tab and the chips do not go stale with Projects closed. No timer starts a read: the
+ *   roots poll never asks git.
+ * - One read in flight per project. A nudge while one runs is dropped; a forced read aborts the
+ *   older one and its answer is ignored (the newest wins).
+ * - A failed read marks the project "failed" and keeps the last good rows; `projectRows` then
+ *   shows every row of it as unknown. The next success clears the mark. An `overloaded` answer
+ *   (the server's health limiter) keeps the last good read untouched; with no good read yet the
+ *   project is marked failed as for any other failure.
+ *
+ * New worktree with a `sync` api and no typed branch or starting branch (and not Also in) runs the
+ * fetch route first: the pending row's `step` is "fetch", then "create" with `base: <oid>`. A
+ * "local" answer, or a refusal with `detached_target`, `unsupported_branch`, `remote_unsupported` or
+ * `no_remote`, creates from the current checkout; an "offline" one fails the row (`error`
+ * "fetch_offline", `fetch` the base name and last oid) for `retry`, which fetches again or, with
+ * `useLast` and an oid, creates from that oid; an older server's 404 or 405 skips the step.
  */
 
 import type { WorkspaceJson } from "../clients/app/shellApi";
@@ -26,12 +47,21 @@ import {
   type WorktreeJson,
   type WorktreeOrigin,
 } from "../clients/code/rootsApi";
+import {
+  type HealthBaseJson,
+  type HealthErrorJson,
+  type HealthMainJson,
+  type HealthWorktreeJson,
+  isOlderServer,
+  type SyncApi,
+  SyncApiError,
+} from "../clients/code/syncApi";
 import { en } from "../i18n";
 import { t, tf } from "../i18n/t";
 import type { PrimaryAction } from "./primaryAction";
 import { primaryAction } from "./primaryAction";
 import { noteRoot, noteWorktree, type RootsSnapshot, refreshRoots } from "./sessionRoots";
-import { type ProjectFacts, type Stage, stage, stageRank } from "./stage";
+import { type GitFacts, type ProjectFacts, type Stage, stage, stageRank } from "./stage";
 
 /** What one chat is doing, reduced from `chatState`: a card waits, a reply runs, or neither. */
 export type ChatActivity = "needs" | "working" | "idle";
@@ -59,8 +89,14 @@ export interface PendingCreation {
   target: CreateTarget;
   form: NewWorktreeForm;
   phase: "setting_up" | "failed";
-  /** The refusal's code once failed, else null. */
+  /** Where a creation is: reading the base ("fetch") or making the worktree ("create"). A row
+   * that does not fetch is at "create"; absent reads as "create". */
+  step?: "fetch" | "create";
+  /** The refusal's code once failed, else null; "fetch_offline" when the fetch could not reach
+   * the remote. */
   error: string | null;
+  /** An offline fetch's base name and the last fetched oid (null before a first fetch). */
+  fetch?: { base: string; oid: string | null };
   /** Set on every row of one Also in start, all made or refused together; absent on a single create. */
   group?: string;
 }
@@ -77,11 +113,22 @@ export interface DecisionRead {
   byWorktree: ReadonlyMap<string, DecisionJson>;
 }
 
+/** One project's git health: `byWorktree` and the rest hold the last good read, `status` the newest. */
+export interface HealthRead {
+  status: "ok" | "failed";
+  base: HealthBaseJson | null;
+  main: HealthMainJson | null;
+  byWorktree: ReadonlyMap<string, HealthWorktreeJson | HealthErrorJson>;
+}
+
 export interface ProjectsSnapshot {
   status: "idle" | "loading" | "ready" | "error";
   pending: readonly PendingCreation[];
   /** By project (code folder) id. */
   decisions: ReadonlyMap<string, DecisionRead>;
+  /** By project id; the store always sets it, empty without a sync api. Optional so a snapshot
+   * built by hand still types. */
+  health?: ReadonlyMap<string, HealthRead>;
 }
 
 export interface ProjectsTimers {
@@ -92,6 +139,12 @@ export interface ProjectsTimers {
 export interface ProjectsStoreOptions {
   intervalMs?: number;
   timers?: ProjectsTimers;
+  /** Git health and the New worktree fetch; without it neither runs. */
+  sync?: SyncApi;
+  /** The least time between two unforced health reads of a project (default 10 s). */
+  minGapMs?: number;
+  /** The clock for that gap, in milliseconds. */
+  now?: () => number;
 }
 
 export interface ProjectsStore {
@@ -100,8 +153,14 @@ export interface ProjectsStore {
   /** Reads roots and the plans of `projectIds` now, then the roots every `intervalMs`. */
   start(projectIds: readonly string[]): void;
   stop(): void;
-  /** Reads roots and the plans of `projectIds` again; does nothing while stopped. */
+  /** Reads roots, the plans and the git health of `projectIds` again; does nothing while stopped. */
   refresh(projectIds: readonly string[]): void;
+  /** An app git action changed a project: reads its health now, whatever the gap, also while
+   * stopped. Does nothing without a sync api. */
+  gitChanged(workspaceId: string): void;
+  /** Window focus or a chat turn ending: reads the health of each project whose last read began
+   * more than `minGapMs` ago and that has none running, also while stopped. */
+  nudge(workspaceIds: readonly string[]): void;
   /** Shows a pending row at once. Answers the made worktree, or null when the create was refused
    * (the row stays as failed). */
   create(target: CreateTarget, form: NewWorktreeForm): Promise<WorktreeJson | null>;
@@ -116,10 +175,19 @@ export interface ProjectsStore {
     start: StartSession,
   ): Promise<WorktreeJson[] | null>;
   /** Sends a failed row's form again, a whole Also in start for one of its rows (null, the app
-   * opens the chat); null for a row that is not failed. */
-  retry(pendingId: string): Promise<WorktreeJson | null>;
+   * opens the chat); null for a row that is not failed. `useLast` after an offline fetch creates
+   * from the last fetched oid and fetches nothing; without that oid it is a plain retry. */
+  retry(pendingId: string, options?: { useLast?: boolean }): Promise<WorktreeJson | null>;
   dismiss(pendingId: string): void;
 }
+
+/** Fetch refusals after which a create still starts from the current checkout. */
+const FETCH_SKIPPED: ReadonlySet<string> = new Set([
+  "detached_target",
+  "unsupported_branch",
+  "remote_unsupported",
+  "no_remote",
+]);
 
 const windowTimers: ProjectsTimers = {
   set: (callback, ms) => window.setTimeout(callback, ms),
@@ -128,9 +196,20 @@ const windowTimers: ProjectsTimers = {
 
 export function createProjectsStore(
   api: RootsApi,
-  { intervalMs = 60_000, timers = windowTimers }: ProjectsStoreOptions = {},
+  {
+    intervalMs = 60_000,
+    timers = windowTimers,
+    sync,
+    minGapMs = 10_000,
+    now = Date.now,
+  }: ProjectsStoreOptions = {},
 ): ProjectsStore {
-  let snapshot: ProjectsSnapshot = { status: "idle", pending: [], decisions: new Map() };
+  let snapshot: ProjectsSnapshot = {
+    status: "idle",
+    pending: [],
+    decisions: new Map(),
+    health: new Map(),
+  };
   const listeners = new Set<() => void>();
   let started = false;
   let session: AbortController | null = null;
@@ -140,6 +219,8 @@ export function createProjectsStore(
   let counter = 0;
   let acrossCounter = 0;
   const generations = new Map<string, number>();
+  const healthReads = new Map<string, AbortController>();
+  const healthStarted = new Map<string, number>();
   const across = new Map<
     string,
     { targets: readonly CreateTarget[]; form: NewWorktreeForm; start: StartSession }
@@ -209,20 +290,121 @@ export function createProjectsStore(
     }
   }
 
+  function setHealth(projectId: string, read: HealthRead): void {
+    commit({ health: new Map(snapshot.health).set(projectId, read) });
+  }
+
+  function readHealth(projectIds: readonly string[], force: boolean): void {
+    if (!sync) return;
+    for (const projectId of projectIds) {
+      const running = healthReads.get(projectId);
+      const at = now();
+      if (!force) {
+        const last = healthStarted.get(projectId);
+        if (running || (last !== undefined && at - last < minGapMs)) continue;
+      }
+      running?.abort();
+      const mine = new AbortController();
+      healthReads.set(projectId, mine);
+      healthStarted.set(projectId, at);
+      const current = () => healthReads.get(projectId) === mine && !mine.signal.aborted;
+      sync.health(projectId, null, mine.signal).then(
+        (answer) => {
+          if (!current()) return;
+          healthReads.delete(projectId);
+          setHealth(projectId, {
+            status: "ok",
+            base: answer.base,
+            main: answer.main,
+            byWorktree: new Map(answer.worktrees.map((row) => [row.worktree_id, row])),
+          });
+        },
+        (error: unknown) => {
+          if (!current()) return;
+          healthReads.delete(projectId);
+          const known = snapshot.health?.get(projectId);
+          // A busy server says nothing about git: the last good read stays.
+          if (
+            error instanceof SyncApiError &&
+            error.code === "overloaded" &&
+            known?.status === "ok"
+          )
+            return;
+          setHealth(projectId, {
+            base: known?.base ?? null,
+            main: known?.main ?? null,
+            byWorktree: known?.byWorktree ?? new Map(),
+            status: "failed",
+          });
+        },
+      );
+    }
+  }
+
   function patchPending(id: string, patch: Partial<PendingCreation>): void {
     commit({
       pending: snapshot.pending.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)),
     });
   }
 
-  async function run(entry: PendingCreation): Promise<WorktreeJson | null> {
+  /** A creation reads the base first only when the form names neither branch nor starting branch. */
+  function fetchesFirst(form: NewWorktreeForm, group?: string): boolean {
+    return sync !== undefined && group === undefined && !form.base && !form.branch;
+  }
+
+  /** The fetched oid to start from, null to start from the current checkout; false once the row
+   * failed at the fetch step. */
+  async function fetchBase(entry: PendingCreation): Promise<string | null | false> {
+    const { target } = entry;
+    try {
+      const got = await sync?.fetch(target.workspaceId, {
+        policy_revision: target.policyRevision,
+        root_physical_id: target.rootPhysicalId,
+      });
+      if (got?.outcome === "offline") {
+        patchPending(entry.id, {
+          phase: "failed",
+          error: "fetch_offline",
+          fetch: { base: got.base, oid: got.oid },
+        });
+        return false;
+      }
+      if (got?.outcome !== "fetched") return null;
+      patchPending(entry.id, { fetch: { base: got.base, oid: got.oid } });
+      return got.oid;
+    } catch (error) {
+      // These refusals mean the base cannot be fetched here, not that the create must stop: it
+      // starts from the current checkout, as a local base does.
+      if (isOlderServer(error) || (error instanceof SyncApiError && FETCH_SKIPPED.has(error.code)))
+        return null;
+      patchPending(entry.id, {
+        phase: "failed",
+        error: error instanceof SyncApiError ? error.code : "unavailable",
+      });
+      return false;
+    }
+  }
+
+  /** `startOid` (Use last fetched) is the base to create from, with no fetch. */
+  async function run(
+    entry: PendingCreation,
+    startOid: string | null = null,
+  ): Promise<WorktreeJson | null> {
     const { target, form } = entry;
+    let base = form.base ?? null;
+    if (startOid !== null) base = startOid;
+    else if (fetchesFirst(form, entry.group)) {
+      const fetched = await fetchBase(entry);
+      if (fetched === false) return null;
+      base = fetched;
+      patchPending(entry.id, { step: "create" });
+    }
     const body = {
       policy_revision: target.policyRevision,
       root_physical_id: target.rootPhysicalId,
       name: form.name,
       ...(form.branch ? { branch: form.branch } : {}),
-      ...(form.base ? { base: form.base } : {}),
+      ...(base ? { base } : {}),
       ...(form.purpose ? { purpose: form.purpose } : {}),
     };
     try {
@@ -250,6 +432,7 @@ export function createProjectsStore(
         target,
         form: spec.form,
         phase: "setting_up",
+        step: "create",
         error: null,
         group,
       };
@@ -310,6 +493,7 @@ export function createProjectsStore(
       started = true;
       session = new AbortController();
       readPlans(projectIds);
+      readHealth(projectIds, true);
       void poll();
     },
     stop() {
@@ -320,14 +504,24 @@ export function createProjectsStore(
       request = null;
       session?.abort();
       session = null;
+      for (const read of healthReads.values()) read.abort();
+      healthReads.clear();
+      healthStarted.clear();
       disarm();
       if (snapshot.status === "loading") commit({ status: "idle" });
     },
     refresh(projectIds) {
       if (!started) return;
       readPlans(projectIds);
+      readHealth(projectIds, true);
       if (request) again = true;
       else void poll();
+    },
+    gitChanged(workspaceId) {
+      readHealth([workspaceId], true);
+    },
+    nudge(workspaceIds) {
+      readHealth(workspaceIds, false);
     },
     create(target, form) {
       counter += 1;
@@ -337,6 +531,7 @@ export function createProjectsStore(
         target,
         form,
         phase: "setting_up",
+        step: fetchesFirst(form) ? "fetch" : "create",
         error: null,
       };
       commit({ pending: [...snapshot.pending, entry] });
@@ -349,7 +544,7 @@ export function createProjectsStore(
       setUpAcross(group);
       return runAcross(group);
     },
-    async retry(pendingId) {
+    async retry(pendingId, options) {
       const entry = snapshot.pending.find((row) => row.id === pendingId);
       if (entry?.phase !== "failed") return null;
       if (entry.group) {
@@ -357,9 +552,16 @@ export function createProjectsStore(
         await runAcross(entry.group);
         return null;
       }
-      const next: PendingCreation = { ...entry, phase: "setting_up", error: null };
-      patchPending(pendingId, { phase: "setting_up", error: null });
-      return run(next);
+      const { fetch: lastFetch, ...rest } = entry;
+      const startOid = options?.useLast ? (lastFetch?.oid ?? null) : null;
+      const next: PendingCreation = {
+        ...rest,
+        phase: "setting_up",
+        step: startOid === null && fetchesFirst(entry.form) ? "fetch" : "create",
+        error: null,
+      };
+      commit({ pending: snapshot.pending.map((row) => (row.id === pendingId ? next : row)) });
+      return run(next, startOid);
     },
     dismiss(pendingId) {
       const group = snapshot.pending.find((row) => row.id === pendingId)?.group;
@@ -392,6 +594,13 @@ export interface ProjectRow {
   action: PrimaryAction;
   /** A failed creation's refusal code. */
   error: string | null;
+  /** The project's git health could not be read for this row (a failed read or a row error):
+   * the words are "Git status unknown". False when no health was asked for or the row is new;
+   * `projectRows` always sets it, absent reads as false. */
+  gitUnknown?: boolean;
+  /** A pending row's step and, once its fetch was offline, the base's name and last oid. */
+  step?: PendingCreation["step"];
+  fetch?: PendingCreation["fetch"];
 }
 
 export interface ProjectGroup {
@@ -404,6 +613,13 @@ export interface ProjectGroup {
   /** Whether Merged and Missing were read: "unread" before the first plan answer. */
   mergedCheck: "ok" | "failed" | "unread";
   mainChats: ChatFacts;
+  /** The base's name ("origin/main", "main") from the last health read; null before one. */
+  base?: string | null;
+  /** The base's remote ("origin") from the same read; null for a local base and before a read. */
+  baseRemote?: string | null;
+  /** The main checkout's branch and change count; null before a good read and after a failed one.
+   * `projectRows` always sets both; absent reads as null. */
+  main?: HealthMainJson | null;
   rows: ProjectRow[];
 }
 
@@ -415,6 +631,29 @@ export interface ProjectRowsInput {
   pending: readonly PendingCreation[];
   /** By project id. */
   decisions: ReadonlyMap<string, DecisionRead>;
+  /** By project id; absent or empty, no row has git facts. */
+  health?: ReadonlyMap<string, HealthRead>;
+}
+
+/** What the main button and the stage read from one worktree's health row. */
+function gitFactsOf(row: HealthWorktreeJson, base: HealthBaseJson | null): GitFacts {
+  const behind = row.base_behind ?? 0;
+  const { remote } = row;
+  return {
+    changes: row.changes,
+    committable: row.operation === null && !row.truncated,
+    ahead: row.base_ahead ?? 0,
+    behind,
+    conflicts: row.conflicts,
+    operation: row.operation,
+    upstream:
+      remote.state === "ready" && remote.ahead !== null && remote.behind !== null
+        ? { ahead: remote.ahead, behind: remote.behind }
+        : null,
+    remote: remote.state === "ready",
+    fastForward: base !== null && base.remote === null && behind === 0,
+    base: base?.name ?? "",
+  };
 }
 
 function chatFacts(
@@ -447,15 +686,17 @@ function makeRow(
     origin: "ui" as WorktreeOrigin,
     bot: false,
     error: null,
+    gitUnknown: false,
     ...base,
     facts,
   };
   return { ...row, stage: stage(facts), action: primaryAction(facts) };
 }
 
-/** One group per code folder, its rows sorted by stage then name. Tree rows pass no git facts. */
+/** One group per code folder, its rows sorted by stage then name. A row has git facts only from a
+ * good health read that lists it. */
 export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
-  const { folders, roots, activity, pending, decisions } = input;
+  const { folders, roots, activity, pending, decisions, health } = input;
   const chats = [...roots.roots.values()];
   return folders
     .filter((folder) => folder.kind === "code")
@@ -463,10 +704,17 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
       const id = folder.workspace_id;
       const trusted = folder.policy === "ordinary";
       const plan = decisions.get(id);
+      const read = health?.get(id);
       const rows: ProjectRow[] = [];
       for (const wt of roots.worktrees) {
         if (wt.workspace_id !== id || wt.state === "removed" || wt.state === "removing") continue;
         const verdict = plan?.byWorktree.get(wt.worktree_id)?.reason;
+        const listed = read?.byWorktree.get(wt.worktree_id);
+        const good = read?.status === "ok" && listed && !("error" in listed) ? listed : null;
+        const unknown =
+          wt.state !== "creating" &&
+          read !== undefined &&
+          (read.status === "failed" || (listed !== undefined && "error" in listed));
         const mine = chats
           .filter(
             (root) =>
@@ -489,6 +737,7 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
               card: wt.card ?? null,
               origin: wt.origin ?? "ui",
               bot: wt.bot_copy !== undefined,
+              gitUnknown: unknown,
             },
             {
               trusted,
@@ -496,7 +745,8 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
               missing: verdict === "missing",
               merged: verdict === "merged",
               chats: chatFacts(mine, activity),
-              git: null,
+              git: good ? gitFactsOf(good, read?.base ?? null) : null,
+              bot: wt.bot_copy !== undefined,
             },
           ),
         );
@@ -514,6 +764,8 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
               name: entry.form.name,
               purpose: entry.form.purpose ?? "",
               error: entry.error,
+              ...(entry.step ? { step: entry.step } : {}),
+              ...(entry.fetch ? { fetch: entry.fetch } : {}),
             },
             {
               trusted,
@@ -542,6 +794,9 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
         trusted,
         mergedCheck: plan ? (plan.status === "ok" ? "ok" : "failed") : "unread",
         mainChats: chatFacts(main, activity),
+        base: read?.base?.name ?? null,
+        baseRemote: read?.base?.remote ?? null,
+        main: read?.status === "ok" ? read.main : null,
         rows,
       };
     });
@@ -605,6 +860,11 @@ export function stageLabel(s: Stage): string {
 export function actionLabel(action: PrimaryAction): string {
   if (action.kind === "none") return "";
   if (action.kind === "integrate") return tf("projects.action.integrate", { base: action.base });
+  if (action.kind === "push") {
+    return action.count === 1
+      ? t("projects.action.push_one")
+      : tf("projects.action.push", { count: action.count });
+  }
   return t(`projects.action.${action.kind}`);
 }
 

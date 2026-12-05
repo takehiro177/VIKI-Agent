@@ -45,6 +45,18 @@ def _shares_identity(candidate: RootIdentity, protected: RootIdentity) -> bool:
     )
 
 
+def _same_registration(a: Workspace, b: Workspace) -> bool:
+    """`a == b` with exactly `identity.probed_at` and the row's `updated_at` set aside.
+
+    `WorkspaceService._refresh_identity` rewrites those two on every policy inspection, and
+    observing the folder again is not a change to the registration. Every other field counts,
+    every other identity field included, so a re-probe that observed a change still differs.
+    """
+    return replace(a, identity=replace(a.identity, probed_at=""), updated_at="") == replace(
+        b, identity=replace(b.identity, probed_at=""), updated_at=""
+    )
+
+
 class WorkspaceMutationResolver:
     """Resolve an exact policy snapshot without changing stored workspace evidence."""
 
@@ -91,7 +103,10 @@ class WorkspaceMutationResolver:
             protected_instructions.update(other.identity.instruction_hashes.items())
 
         latest = self._get(workspace_id, kind)
-        if latest != workspace or self._workspaces.current_root(latest) != current:
+        if (
+            not _same_registration(latest, workspace)
+            or self._workspaces.current_root(latest) != current
+        ):
             raise MutationError("workspace_changed")
         if latest.kind == "code":
             root = OrdinaryMutationRoot.from_trusted_code_folder(latest)

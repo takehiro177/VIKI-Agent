@@ -607,6 +607,11 @@ test.each([
     "Remove outside worktree fix-login",
     "Removes it if it is clean; otherwise archives it for 30 days and keeps its branch.",
   ],
+  [
+    "abort",
+    "Abort the merge in fix-login",
+    "Apply undoes the merge that stopped, if it was not committed.",
+  ],
 ])(
   "a worktree_change %s card shows its title, details and note as text",
   async (action, title, note) => {
@@ -619,6 +624,20 @@ test.each([
     expect(screen.getByRole("button", { name: "Apply" })).toBeTruthy();
   },
 );
+
+test.each([
+  ["base", "Update fix-login from its base"],
+  ["remote", "Pull fix-login from its remote"],
+])("an update card from the %s says where it merges from", async (source, title) => {
+  shown(outside("update", "fix-login", "C:/code/fix-login", { source }));
+  expect(await screen.findByText(title)).toBeTruthy();
+  expect(screen.getByText("Folder: C:/code/fix-login")).toBeTruthy();
+  expect(
+    screen.getByText("Apply merges it into this worktree; a conflict stays for you to fix."),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Apply" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Reject" })).toBeTruthy();
+});
 
 test("a worktree_change shows a name or path with markup as plain text", async () => {
   shown(outside("adopt", "<b>x</b>", "C:/a/<img src=x onerror=alert(1)>"));

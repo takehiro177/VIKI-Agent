@@ -1,93 +1,109 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { ReviewApi, ReviewJson } from "../../clients/code/reviewApi";
-import type { ProjectFacts, Stage } from "../../state/stage";
-import { gitFacts, useGitFacts, WorktreeFacts, whyText } from "./WorktreeFacts";
+import {
+  type HealthBaseJson,
+  type HealthJson,
+  type HealthWorktreeJson,
+  type SyncApi,
+  SyncApiError,
+} from "../../clients/code/syncApi";
+import type { GitFacts, ProjectFacts, Stage } from "../../state/stage";
+import { type GitRead, healthFacts, useHealth, WorktreeFacts, whyText } from "./WorktreeFacts";
 
 afterEach(cleanup);
 
 const W = "00000000-0000-4000-8000-0000000000a1";
 const T = "00000000-0000-4000-8000-0000000000b1";
 
-const review = (over: Partial<ReviewJson> = {}): ReviewJson => ({
-  workspace_id: W,
+const row = (over: Partial<HealthWorktreeJson> = {}): HealthWorktreeJson => ({
   worktree_id: T,
   branch: "viki/fix-login",
   head_oid: "1".repeat(40),
-  in_progress: false,
-  entries: [],
+  changes: 0,
   truncated: false,
-  remote: null,
-  remote_state: "none",
-  remote_oid: null,
-  pull_request_url: null,
-  integration: null,
+  conflicts: 0,
+  operation: null,
+  base_ahead: 0,
+  base_behind: 0,
+  remote: { name: null, state: "none", ahead: null, behind: null },
   ...over,
 });
 
-const integration = (over: Partial<NonNullable<ReviewJson["integration"]>> = {}) => ({
-  target_branch: "main",
-  target_oid: "2".repeat(40),
-  merge_base: "3".repeat(40),
-  fast_forward: true,
-  ahead: 3,
-  behind: 0,
-  commits: [],
-  commits_truncated: false,
-  paths: [],
-  paths_truncated: false,
-  ...over,
+const LOCAL: HealthBaseJson = { name: "main", oid: "2".repeat(40), remote: null };
+const REMOTE: HealthBaseJson = { name: "origin/main", oid: "2".repeat(40), remote: "origin" };
+
+const ready = (r: HealthWorktreeJson, base: HealthBaseJson | null): GitRead => ({
+  status: "ready",
+  facts: healthFacts(r, base),
+  health: r,
+  base,
 });
 
-const entry = (path: string) => ({ path, change: "modified" as const, kind: "text" as const });
-
-describe("gitFacts", () => {
-  test("a clean review with no integration has no changes, nothing ahead and no base", () => {
-    expect(gitFacts(review())).toEqual({
+describe("healthFacts", () => {
+  test("a clean row with a local base has no changes, nothing ahead or behind and may fast-forward", () => {
+    expect(healthFacts(row(), LOCAL)).toEqual({
       changes: 0,
       committable: true,
       ahead: 0,
-      remote: false,
-      fastForward: false,
-      base: "",
-    });
-  });
-
-  test("counts the entries and reads ahead, fast-forward and base from integration", () => {
-    expect(
-      gitFacts(
-        review({
-          entries: [entry("a.ts"), entry("b.ts")],
-          integration: integration({ ahead: 3, fast_forward: true, target_branch: "main" }),
-        }),
-      ),
-    ).toEqual({
-      changes: 2,
-      committable: true,
-      ahead: 3,
+      behind: 0,
       remote: false,
       fastForward: true,
       base: "main",
+      conflicts: 0,
+      operation: null,
+      upstream: null,
     });
   });
 
+  test("counts changes, ahead and behind the base, and names the base", () => {
+    const facts = healthFacts(row({ changes: 2, base_ahead: 3, base_behind: 1 }), REMOTE);
+    expect(facts).toMatchObject({
+      changes: 2,
+      ahead: 3,
+      behind: 1,
+      base: "origin/main",
+      fastForward: false,
+    });
+  });
+
+  test("a local base the branch is behind is not a fast-forward", () => {
+    expect(healthFacts(row({ base_ahead: 1, base_behind: 2 }), LOCAL).fastForward).toBe(false);
+  });
+
+  test("no base means no counts and no fast-forward", () => {
+    const facts = healthFacts(row({ base_ahead: null, base_behind: null }), null);
+    expect(facts).toMatchObject({ ahead: 0, behind: 0, base: "", fastForward: false });
+  });
+
   test.each([
-    ["an operation in progress", { in_progress: true }],
+    ["an operation in progress", { operation: "merge" as const }],
     ["a truncated change list", { truncated: true }],
   ])("%s is not committable here", (_name, over) => {
-    expect(gitFacts(review({ entries: [entry("a.ts")], ...over })).committable).toBe(false);
+    expect(healthFacts(row({ changes: 1, ...over }), LOCAL).committable).toBe(false);
   });
 
-  test("a remote name means a remote", () => {
-    expect(gitFacts(review({ remote: "origin", remote_state: "ready" })).remote).toBe(true);
+  test("conflicts and the operation carry over", () => {
+    expect(healthFacts(row({ conflicts: 2, operation: "merge" }), LOCAL)).toMatchObject({
+      conflicts: 2,
+      operation: "merge",
+    });
   });
 
-  test("a fast-forward with no target branch is not an integration target", () => {
-    const facts = gitFacts(
-      review({ integration: integration({ target_branch: null, fast_forward: true }) }),
-    );
-    expect(facts.fastForward).toBe(false);
-    expect(facts.base).toBe("");
+  test("a ready remote gives its counts as upstream; unsupported, none or never pushed give null", () => {
+    const ready = { name: "origin", state: "ready" as const, ahead: 2, behind: 1 };
+    expect(healthFacts(row({ remote: ready }), LOCAL)).toMatchObject({
+      remote: true,
+      upstream: { ahead: 2, behind: 1 },
+    });
+    expect(
+      healthFacts(row({ remote: { ...ready, ahead: null, behind: null } }), LOCAL),
+    ).toMatchObject({ remote: true, upstream: null });
+    expect(
+      healthFacts(
+        row({ remote: { name: "origin", state: "unsupported", ahead: null, behind: null } }),
+        LOCAL,
+      ),
+    ).toMatchObject({ remote: false, upstream: null });
   });
 });
 
@@ -131,112 +147,154 @@ describe("whyText", () => {
   });
 });
 
-const apiOf = (answer: () => Promise<ReviewJson>) => {
-  const read = vi.fn((_ws: string, _wt: string | null, _signal?: AbortSignal) => answer());
-  return { api: { review: read } as unknown as ReviewApi, read };
+describe("whyText for git that stopped", () => {
+  const git = (over: Partial<GitFacts>): GitFacts => ({
+    changes: 0,
+    committable: false,
+    ahead: 0,
+    remote: false,
+    fastForward: false,
+    base: "main",
+    ...over,
+  });
+  test.each<[string, Partial<GitFacts>, string]>([
+    [
+      "a merge with conflicts",
+      { conflicts: 2, operation: "merge" },
+      "A merge stopped with 2 conflicts.",
+    ],
+    [
+      "a merge with one conflict",
+      { conflicts: 1, operation: "merge" },
+      "A merge stopped with 1 conflict.",
+    ],
+    ["conflicts and no operation", { conflicts: 3 }, "A merge stopped with 3 conflicts."],
+    ["a merge without conflicts", { operation: "merge" }, "A merge is in progress."],
+    ["a rebase", { conflicts: 2, operation: "rebase" }, "A rebase is in progress."],
+    ["a cherry-pick", { operation: "cherry_pick" }, "A cherry-pick is in progress."],
+  ])("%s", (_name, over, words) => {
+    expect(whyText(facts({ git: git(over) }), "needs_you")).toBe(words);
+  });
+
+  test("a waiting card keeps its own words", () => {
+    const f = facts({
+      chats: { count: 1, waitingId: "s1", runningId: null },
+      git: git({ conflicts: 2, operation: "merge" }),
+    });
+    expect(whyText(f, "needs_you")).toBe("A card waits in a chat here.");
+  });
+});
+
+const health = (worktrees: HealthJson["worktrees"], base: HealthBaseJson | null = LOCAL) =>
+  ({ workspace_id: W, base, main: null, worktrees }) satisfies HealthJson;
+const apiOf = (answer: () => Promise<HealthJson>) => {
+  const read = vi.fn((_ws: string, _wt?: string | null, _signal?: AbortSignal) => answer());
+  return { api: { health: read } as Pick<SyncApi, "health">, read };
 };
 const flush = () => act(async () => {});
 
-describe("useGitFacts", () => {
-  test("reads the worktree's review and holds its facts", async () => {
-    const { api, read } = apiOf(() => Promise.resolve(review({ entries: [entry("a.ts")] })));
-    const { result } = renderHook(() => useGitFacts(api, W, T, true, "0"));
+describe("useHealth", () => {
+  test("reads the worktree's health and holds its facts", async () => {
+    const { api, read } = apiOf(() => Promise.resolve(health([row({ changes: 1 })], REMOTE)));
+    const { result } = renderHook(() => useHealth(api, W, T, true, "0"));
     expect(result.current.status).toBe("loading");
     await flush();
     expect(read).toHaveBeenCalledWith(W, T, expect.anything());
     expect(result.current.status).toBe("ready");
     expect(result.current.facts?.changes).toBe(1);
+    expect(result.current.health?.head_oid).toBe("1".repeat(40));
+    expect(result.current.base).toEqual(REMOTE);
   });
 
-  test("a failed read is unknown, with no facts", async () => {
+  test("a failed read, an older server's included, is unknown with no facts", async () => {
     const { api } = apiOf(() => Promise.reject(new Error("boom")));
-    const { result } = renderHook(() => useGitFacts(api, W, T, true, "0"));
+    const { result } = renderHook(() => useHealth(api, W, T, true, "0"));
     await flush();
-    expect(result.current.status).toBe("unknown");
-    expect(result.current.facts).toBeNull();
+    expect(result.current).toEqual({ status: "unknown", facts: null, health: null, base: null });
   });
 
-  test("disabled reads nothing", async () => {
-    const { api, read } = apiOf(() => Promise.resolve(review()));
-    const { result } = renderHook(() => useGitFacts(api, W, T, false, "0"));
+  test("a row that answers an error code, or no row, is unknown", async () => {
+    for (const rows of [[{ worktree_id: T, error: "skipped" as const }], []]) {
+      const { api } = apiOf(() => Promise.resolve(health(rows)));
+      const { result, unmount } = renderHook(() => useHealth(api, W, T, true, "0"));
+      await flush();
+      expect(result.current.status).toBe("unknown");
+      unmount();
+    }
+  });
+
+  test("disabled, or without an api, reads nothing", async () => {
+    const { api, read } = apiOf(() => Promise.resolve(health([row()])));
+    const off = renderHook(() => useHealth(api, W, T, false, "0"));
+    const none = renderHook(() => useHealth(undefined, W, T, true, "0"));
     await flush();
     expect(read).not.toHaveBeenCalled();
-    expect(result.current).toEqual({ status: "idle", facts: null });
+    expect(off.result.current).toEqual({ status: "idle", facts: null, health: null, base: null });
+    expect(none.result.current.status).toBe("idle");
   });
 
-  test("a new stamp reads again", async () => {
-    const { api, read } = apiOf(() => Promise.resolve(review()));
-    const { rerender } = renderHook(({ stamp }) => useGitFacts(api, W, T, true, stamp), {
+  test("a busy server keeps the last good facts; with none yet it is unknown", async () => {
+    let call = 0;
+    const { api } = apiOf(() =>
+      call++ === 0
+        ? Promise.resolve(health([row({ changes: 3 })]))
+        : Promise.reject(new SyncApiError("overloaded")),
+    );
+    const { result, rerender } = renderHook(({ stamp }) => useHealth(api, W, T, true, stamp), {
       initialProps: { stamp: "0" },
     });
     await flush();
     rerender({ stamp: "1" });
+    await flush();
+    expect(result.current.status).toBe("ready");
+    expect(result.current.facts?.changes).toBe(3);
+    const busy = apiOf(() => Promise.reject(new SyncApiError("overloaded")));
+    const fresh = renderHook(() => useHealth(busy.api, W, T, true, "0"));
+    await flush();
+    expect(fresh.result.current.status).toBe("unknown");
+  });
+
+  test("a new stamp reads again and keeps the last good facts meanwhile", async () => {
+    const { api, read } = apiOf(() => Promise.resolve(health([row({ changes: 4 })])));
+    const { result, rerender } = renderHook(({ stamp }) => useHealth(api, W, T, true, stamp), {
+      initialProps: { stamp: "0" },
+    });
+    await flush();
+    rerender({ stamp: "1" });
+    expect(result.current.facts?.changes).toBe(4);
     await flush();
     expect(read).toHaveBeenCalledTimes(2);
   });
 });
 
 describe("WorktreeFacts", () => {
-  test("shows the branch from its base, the changes and what is ahead", () => {
-    render(
-      <WorktreeFacts
-        branch="viki/fix-login"
-        git={{
-          status: "ready",
-          facts: {
-            changes: 2,
-            committable: true,
-            ahead: 3,
-            remote: false,
-            fastForward: true,
-            base: "main",
-          },
-        }}
-        onRefresh={vi.fn()}
-      />,
-    );
-    expect(screen.getByText("viki/fix-login from main · 2 changed · ↑3")).toBeTruthy();
+  const show = (git: GitRead, branch: string | null = "viki/x") =>
+    render(<WorktreeFacts branch={branch} git={git} onRefresh={vi.fn()} />);
+
+  test("shows the branch from its base, the changes and the arrows against the base's name", () => {
+    show(ready(row({ changes: 2, base_ahead: 3, base_behind: 1 }), REMOTE), "viki/fix-login");
+    expect(
+      screen.getByText("viki/fix-login from main · 2 changed · ↑3 ↓1 origin/main"),
+    ).toBeTruthy();
   });
 
-  test("a clean worktree says clean and shows no arrow when nothing is ahead", () => {
-    render(
-      <WorktreeFacts
-        branch="viki/x"
-        git={{
-          status: "ready",
-          facts: {
-            changes: 0,
-            committable: true,
-            ahead: 0,
-            remote: false,
-            fastForward: false,
-            base: "main",
-          },
-        }}
-        onRefresh={vi.fn()}
-      />,
-    );
+  test("a local base reads the same words", () => {
+    show(ready(row({ changes: 2, base_ahead: 3 }), LOCAL));
+    expect(screen.getByText("viki/x from main · 2 changed · ↑3 main")).toBeTruthy();
+  });
+
+  test("only behind shows only the down arrow", () => {
+    show(ready(row({ base_behind: 4 }), REMOTE));
+    expect(screen.getByText("viki/x from main · clean · ↓4 origin/main")).toBeTruthy();
+  });
+
+  test("a clean worktree says clean and shows no arrow when nothing is ahead or behind", () => {
+    show(ready(row(), LOCAL));
     expect(screen.getByText("viki/x from main · clean")).toBeTruthy();
   });
 
   test("without a base the branch stands alone", () => {
-    render(
-      <WorktreeFacts
-        branch="viki/x"
-        git={{
-          status: "ready",
-          facts: {
-            changes: 1,
-            committable: true,
-            ahead: 0,
-            remote: false,
-            fastForward: false,
-            base: "",
-          },
-        }}
-        onRefresh={vi.fn()}
-      />,
-    );
+    show(ready(row({ changes: 1, base_ahead: null, base_behind: null }), null));
     expect(screen.getByText("viki/x · 1 changed")).toBeTruthy();
   });
 
@@ -245,7 +303,7 @@ describe("WorktreeFacts", () => {
     render(
       <WorktreeFacts
         branch="viki/x"
-        git={{ status: "unknown", facts: null }}
+        git={{ status: "unknown", facts: null, health: null, base: null }}
         onRefresh={onRefresh}
       />,
     );
@@ -255,16 +313,13 @@ describe("WorktreeFacts", () => {
   });
 
   test("while loading or idle only the branch shows", () => {
+    const base = { facts: null, health: null, base: null } as const;
     const { container, rerender } = render(
-      <WorktreeFacts
-        branch="viki/x"
-        git={{ status: "loading", facts: null }}
-        onRefresh={vi.fn()}
-      />,
+      <WorktreeFacts branch="viki/x" git={{ status: "loading", ...base }} onRefresh={vi.fn()} />,
     );
     expect(container.textContent).toBe("viki/x");
     rerender(
-      <WorktreeFacts branch="viki/x" git={{ status: "idle", facts: null }} onRefresh={vi.fn()} />,
+      <WorktreeFacts branch="viki/x" git={{ status: "idle", ...base }} onRefresh={vi.fn()} />,
     );
     expect(container.textContent).toBe("viki/x");
     expect(screen.queryByRole("button")).toBeNull();

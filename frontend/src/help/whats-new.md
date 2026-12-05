@@ -4,6 +4,7 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **Git health in Projects.** Projects show changes, ahead and behind on every worktree. Update from base, Pull, Push and Abort merge work from the worktree page.
 - **Projects** replaces the earlier page for code: every worktree with its stage and one next step.
 - Settings › Vault keeps your vault; trust, sharing and the Claude account for a project live on its page. New worktree can also make the same branch in other projects.
 - **A Bot's files.** In a Bot's chat, the right panel's **Files** tab lists the files the Bot wrote across its chats under **Written by** the Bot, newest first.
