@@ -17,8 +17,10 @@ from tests.automation.test_brief import WID, service, spy_reads, write
 from viki_agent.automation import kanban
 from viki_agent.automation.kanban import (
     MAX_KANBAN_NOTES,
+    CodeCard,
     card_key,
     card_refusal,
+    code_card,
     read_kanban,
     waiting_cards,
 )
@@ -640,3 +642,42 @@ def test_the_check_leaves_the_card_file_unchanged(tmp_path: Path) -> None:
     before = (path.read_bytes(), path.stat().st_mtime_ns)
     assert refusal(tmp_path) is None
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+SLUGS = frozenset({"viki-agent", "other"})
+
+
+def code(tmp_path: Path, ref: str = REF, slugs: frozenset[str] = SLUGS) -> CodeCard | str:
+    return code_card(service(tmp_path), WID, ref, slugs)
+
+
+def test_a_card_with_one_known_project_tag_is_a_code_card(tmp_path: Path) -> None:
+    write(tmp_path / REF, card("working", "[owner/research, project/viki-agent]"))
+    assert code(tmp_path) == CodeCard(ref=REF, status="working", slug="viki-agent")
+
+
+@pytest.mark.parametrize("text", [card(tags="[owner/research]"), "# No frontmatter\n"])
+def test_a_card_without_a_project_tag_is_not_a_code_card(tmp_path: Path, text: str) -> None:
+    write(tmp_path / REF, text)
+    assert code(tmp_path) == "not_code_card"
+
+
+def test_a_card_without_a_status_is_not_a_code_card(tmp_path: Path) -> None:
+    write(tmp_path / REF, "---\ntags: [project/viki-agent]\n---\n")
+    assert code(tmp_path) == "not_code_card"
+
+
+def test_a_card_of_two_projects_is_refused(tmp_path: Path) -> None:
+    write(tmp_path / REF, card(tags="[project/viki-agent, project/other]"))
+    assert code(tmp_path) == "several_projects"
+
+
+@pytest.mark.parametrize("tag", ["project/missing", "project/", "project/Viki-Agent"])
+def test_a_project_tag_naming_no_project_is_refused(tmp_path: Path, tag: str) -> None:
+    write(tmp_path / REF, card(tags=f"[{tag}]"))
+    assert code(tmp_path) == "unknown_project"
+
+
+def test_code_card_passes_the_read_refusals_through(tmp_path: Path) -> None:
+    assert code(tmp_path, "kanban/none.md") == "card_not_found"
+    assert code(tmp_path, "notes/a.md") == "card_not_found"

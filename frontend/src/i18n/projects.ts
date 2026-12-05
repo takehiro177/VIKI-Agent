@@ -59,6 +59,7 @@ export const catalog = defineCatalog({
     "projects.action.commit": "Commit…",
     "projects.action.commit_in_chat": "Commit in chat",
     "projects.action.start_chat": "Start chat",
+    "projects.action.open_card": "Open card",
     "projects.action.integrate": "Integrate into {base}",
     "projects.action.fix_conflicts": "Fix conflicts in chat",
     "projects.action.update_from_base": "Update from base",

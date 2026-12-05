@@ -142,7 +142,7 @@ export const SEAT_STARTERS: readonly SeatStarter[] = [
       "Done when: evidence you saw yourself (command output, test result, file and line) shows each item met.",
       "",
       "Rules:",
-      "- Code: use only the copy this chat names, never the original folder. Commit on its branch; never push. Hand review and integration to Code.",
+      "- Code: use only the copy this chat names, never the original folder. Commit on the card's branch; never push. The owner publishes from the card.",
       "- These are work rules, not a sandbox; follow the code's own instructions and permissions.",
       "- Make the smallest change that meets Done when. Add no dependency or service, and put no secret in a note.",
       ...SPECIALIST_RULES,

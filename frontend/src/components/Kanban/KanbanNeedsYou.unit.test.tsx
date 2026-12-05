@@ -831,3 +831,37 @@ describe("KanbanNeedsYou embedded", () => {
     expect(screen.getByRole("heading", { level: 2 })).toBeTruthy();
   });
 });
+
+describe("a waiting publish (D-7)", () => {
+  const props = (items: NeedsYouItem[]): KanbanNeedsYouProps => ({
+    items,
+    counts: null,
+    reading: false,
+    canWrite: true,
+    saving: false,
+    lockedRef: null,
+    notice: null,
+    onAnswer: vi.fn(),
+    onUndo: vi.fn(),
+    onOpenNote: vi.fn(),
+    onResume: vi.fn(),
+  });
+
+  it("is said on the item that has one, and only there", () => {
+    render(
+      <KanbanNeedsYou
+        {...props([
+          item({
+            card: card({ ref: "kanban/a.md", title: "One", status: "review" }),
+            publishWaiting: true,
+          }),
+          item({ card: card({ ref: "kanban/b.md", title: "Two", status: "review" }) }),
+        ])}
+      />,
+    );
+    const first = screen.getByRole("heading", { name: "One" }).closest("article") as HTMLElement;
+    const second = screen.getByRole("heading", { name: "Two" }).closest("article") as HTMLElement;
+    expect(within(first).getByText(t("kanban.card.publish_waiting"))).toBeTruthy();
+    expect(within(second).queryByText(t("kanban.card.publish_waiting"))).toBeNull();
+  });
+});

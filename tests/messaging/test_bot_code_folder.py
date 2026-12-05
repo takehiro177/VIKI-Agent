@@ -158,7 +158,7 @@ def test_bound_git_checks_repository_then_head_and_projects_the_grant(
     granted = service.set_code_folder(bot["bot_id"], 1, folder)
     assert fake.calls == [("repository", folder), ("head", ROOT)]
     assert granted["state_revision"] == 2
-    assert granted["code_folder"] == {"workspace_id": folder, "name": "synthetic"}
+    assert granted["code_folder"] == {"workspace_id": folder, "name": "synthetic", "slug": None}
     assert service.list() == [granted]
     assert _grants(service) == [(bot["bot_id"], folder)]
 
@@ -418,7 +418,11 @@ def test_real_code_git_admits_only_a_trusted_committed_top_level_repository(
         workspace_id = trusted(service.workspaces, root)
     if code is None:
         granted = service.set_code_folder(bot["bot_id"], 1, workspace_id)
-        assert granted["code_folder"] == {"workspace_id": workspace_id, "name": "code"}
+        assert granted["code_folder"] == {
+            "workspace_id": workspace_id,
+            "name": "code",
+            "slug": None,
+        }
         return
     with pytest.raises(bots.BotError) as refused:
         service.set_code_folder(bot["bot_id"], 1, workspace_id)
@@ -506,7 +510,11 @@ def test_route_guards_body_and_cas_then_grants_and_clears(rig: ReleaseRig) -> No
             path, headers=WRITE, json={"expected_state_revision": 2, "workspace_id": None}
         )
     assert granted.status_code == 200 and granted.headers["cache-control"] == "no-store"
-    assert granted.json()["bot"]["code_folder"] == {"workspace_id": folder, "name": "synthetic"}
+    assert granted.json()["bot"]["code_folder"] == {
+        "workspace_id": folder,
+        "name": "synthetic",
+        "slug": None,
+    }
     assert granted.json()["bot"]["delivery"]["reason"] == "off"
     assert roster.json()["bots"][0]["code_folder"]["workspace_id"] == folder
     assert cleared.status_code == 200 and cleared.json()["bot"]["code_folder"] is None

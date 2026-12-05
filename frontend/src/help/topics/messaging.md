@@ -86,6 +86,8 @@ it as your message and saves nothing in the vault, and **Cancel** sends nothing.
 turns on a moment after the message appears. Select a card to open its note. Open a routine's
 result with **Open session**; it is separate from the Bot's regular conversation.
 
+A todo card with one `project/<slug>` tag and an owner Bot granted that project shows **Start**. It makes one worktree for the card, and the Engineer and the Checker share it. On a review card the Checker passed, **Publish** asks first, then pushes the card's branch and opens a draft pull request. The Engineer never pushes; you publish from the card. A card chat's process closes when its run ends, and your next message reopens it. A second session of the card is refused until the first has fully closed; it doesn't wait or queue. **Approve** or **Cancel** releases the worktree, and cleanup then removes it once its work is proven merged, keeps it while its pull request is open, and otherwise archives it with its branch kept.
+
 Kanban is optional. New seat profiles include instructions for working without it:
 Chief drafts a task brief, Ops summarizes the notes you name, and specialists handle your requests
 in their own conversation and, in a shared Bot thread, hand finished work to Checker. Saved profiles

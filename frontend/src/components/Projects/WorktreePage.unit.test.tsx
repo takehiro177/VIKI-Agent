@@ -1851,6 +1851,57 @@ describe("pull request actions", () => {
     });
   });
 
+  describe("a card's Bot copy", () => {
+    const CARD = { vault_id: "00000000-0000-4000-8000-0000000000c1", ref: "kanban/fix-login.md" };
+    /** A Bot copy made for a Kanban card: `bot` and `card` both set, as `projectRows` does. */
+    const cardRow = (pull: PrPull | null) => {
+      const f: ProjectFacts & { card: boolean } = {
+        ...prFactsOf(pull, { bot: true }),
+        card: true,
+      };
+      return rowOf(f, { bot: true, origin: "bot", card: CARD });
+    };
+
+    test("keeps Merge, and sends exactly the commit the card named", async () => {
+      const { merge } = setup({ row: cardRow(prPull()) }, SYNCED);
+      await settle();
+      click("Merge #41");
+      inDialog("Merge #41");
+      await settle();
+      expect(merge).toHaveBeenCalledWith(T, {
+        ...body,
+        number: 41,
+        head_oid: PR_HEAD,
+        base: "main",
+      });
+    });
+
+    test("keeps Mark ready for its draft", async () => {
+      const { ready } = setup({ row: cardRow(prPull({ draft: true })) }, SYNCED);
+      await settle();
+      click("Mark ready for review");
+      await settle();
+      expect(ready).toHaveBeenCalledWith(T, { ...body, head_oid: OID, number: 41 });
+    });
+
+    test("with no pull request offers Open card, which opens the card the row names", async () => {
+      const onOpenCard = vi.fn();
+      const { create, push } = setup({ row: cardRow(null), onOpenCard }, PUSHED);
+      await settle();
+      expect(screen.queryByRole("button", { name: /Publish|Open draft/ })).toBeNull();
+      click("Open card");
+      expect(onOpenCard).toHaveBeenCalledWith(CARD);
+      expect(create).not.toHaveBeenCalled();
+      expect(push).not.toHaveBeenCalled();
+    });
+
+    test("offers no Open card without the app's handler", async () => {
+      setup({ row: cardRow(null) }, PUSHED);
+      await settle();
+      expect(screen.queryByRole("button", { name: "Open card" })).toBeNull();
+    });
+  });
+
   describe("the page asks for its project's pull requests again", () => {
     const asked = (onPrChanged: ReturnType<typeof vi.fn>) => onPrChanged.mock.calls.length;
 

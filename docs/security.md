@@ -451,6 +451,13 @@ gh pr merge <number> --repo=<owner>/<name> --squash --match-head-commit=<40-hex 
   moved head, uncommitted or unpushed work, a running chat or a lock keeps the worktree, and the
   page says why. A removal also deletes the worktree's git-ignored files (such as `.env`, build
   output or local notes), and the Merge confirm says so.
+- **Card Publish:** the **Publish** button on a Kanban review card is window only, like the three
+  routes above, and no chat, Bot or `viki-agent` command reaches it. It checks the branch, the base,
+  the title and the commit the confirm showed, that the worktree is the card's own and no Bot is
+  working on the card, and that no open pull request exists on the branch. It then pushes that
+  commit to the card's own branch, never forced, never to the base and with hooks off, and opens a
+  draft with the same `gh pr create` as above. A retry pushes the same commit again, which changes
+  nothing, and then opens the draft.
 - **Missing or signed-out `gh`:** the buttons say so and offer GitHub's own compare page; VIKI
   Agent reads no GitHub token and never runs `gh auth`.
 
@@ -509,6 +516,21 @@ A Bot you gave a project works in a copy of it: a Git worktree of that repositor
   own instruction files ([What a Bot reads](bots.md#what-a-bot-reads)).
 - **Pushing:** a Bot's instructions can tell it not to push. That is a request to the model.
   VIKI Agent does not enforce it.
+- **A code card's worktree:** Start on a code card on Kanban makes one worktree, a Bot copy linked
+  to the card. Only a session whose task, check or fix run the window claimed before it started,
+  and whose Bot is granted that project folder, can open it; a session with no claim works in its
+  own copy, and a Checker without the grant is refused. Hard rule 4 says it this way: a Bot copy is
+  "bound to that Bot's chat session or to a Bot thread it takes part in (`bot_code_copies`), or to
+  a Kanban card whose task, check or fix run the window claimed for that session before it started
+  (`worktree_cards`, `card_runs`)", and "every spawn, resume included, rechecks the grant, the
+  folder's trust and registered identity and the copy's `ready` state, and for a card's worktree
+  that no other session of that card has a live process, and refuses the launch rather than pass
+  another path."
+- **One live process at a time:** a card chat's process closes when its run ends, and a second
+  session of the card is refused until the first has fully closed, and it doesn't wait or queue, so
+  two sessions never write the tree together. Your next message in an ended chat reopens its process. The launch gains no flag,
+  environment, setting, hook or prompt: it is the same single `--add-dir` as any Bot copy, with
+  hooks off.
 - **Hooks off for VIKI Agent's own Git:** its own Git commands in a Bot copy run with an empty
   private hooks folder, Commit and Integrate included, and so does the fast-forward Integrate
   makes of the copy's branch in the main folder. A restored copy is listed as no Bot's copy, and

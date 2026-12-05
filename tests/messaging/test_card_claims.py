@@ -1030,3 +1030,294 @@ def test_claim_run_fix_count_searches_the_review_index(store: SessionStore) -> N
         plan = _plan(connection, sql, params)
     assert any("SEARCH card_runs" in step and "card_runs_review" in step for step in plan), plan
     assert not any("SCAN card_runs" in step for step in plan), plan
+
+
+# --- claim_task: the window's Start claims a fresh session for the card's task run ---
+
+
+def _task(
+    connection: sqlite3.Connection,
+    bot: dict[str, Any],
+    session_id: str,
+    *,
+    ref: object = _REF,
+    now: str = _STAMP,
+) -> tuple[str, bool]:
+    return card_claims.claim_task(
+        connection, bot_id=bot["bot_id"], session_id=session_id, ref=ref, now=now
+    )
+
+
+def test_claim_task_claims_a_fresh_task(store: SessionStore) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        session_id = _id()
+        run_id, replayed = _task(connection, bot, session_id)
+        row = _row(connection, run_id)
+    assert replayed is False
+    assert dict(row) == {
+        "run_id": run_id,
+        "workspace_id": bot["workspace_id"],
+        "bot_id": bot["bot_id"],
+        "session_id": session_id,
+        "thread_id": None,
+        "card_key": _key(bot),
+        "ref": _REF,
+        "kind": "task",
+        "review_key": None,
+        "state": "live",
+        "started_at": _STAMP,
+        "ended_at": None,
+    }
+
+
+def test_claim_task_refuses_while_a_live_run_holds_the_card(store: SessionStore) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        _seed(
+            connection,
+            workspace_id=bot["workspace_id"],
+            card_key=_key(bot),
+            kind="check",
+            review_key="a" * 64,
+        )
+        with pytest.raises(card_claims.CardRunError) as error:
+            _task(connection, bot, _id())
+    assert error.value.code == "card_held"
+
+
+def test_claim_task_maps_a_live_index_conflict_to_card_held(
+    store: SessionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(card_claims, "_live_holder", lambda *a, **k: None)
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        _seed(connection, workspace_id=bot["workspace_id"], card_key=_key(bot))
+        with pytest.raises(card_claims.CardRunError) as error:
+            _task(connection, bot, _id())
+    assert error.value.code == "card_held"
+
+
+def test_claim_task_refuses_a_prepared_session(store: SessionStore) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        session_id = _binding(connection, bot)
+        with pytest.raises(card_claims.CardRunError) as error:
+            _task(connection, bot, session_id)
+    assert error.value.code == "invalid_input"
+
+
+@pytest.mark.parametrize("prepared", [False, True])
+def test_claim_task_refuses_a_main_chat(store: SessionStore, prepared: bool) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        other = _bot(connection)
+        if prepared:
+            _binding(connection, bot, session_id=bot["chat_session_id"])
+        for session_id in (bot["chat_session_id"], other["chat_session_id"]):
+            with pytest.raises(card_claims.CardRunError) as error:
+                _task(connection, bot, session_id)
+            assert error.value.code == "main_chat"
+
+
+def test_claim_task_replays_the_same_claim_even_once_ended(store: SessionStore) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        session_id = _id()
+        run_id, _ = _task(connection, bot, session_id)
+        assert card_runs.set_live(connection, run_id, False, _LATER)
+    with store._connection(write=True) as connection:
+        assert _task(connection, bot, session_id, now=_at(2)) == (run_id, True)
+        (count,) = connection.execute("SELECT count(*) FROM card_runs").fetchone()
+    assert count == 1
+
+
+def test_claim_task_refuses_a_session_replaying_onto_another_card_or_kind(
+    store: SessionStore,
+) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        session_id = _id()
+        run_id, _ = _task(connection, bot, session_id)
+        assert card_runs.set_live(connection, run_id, False, _LATER)
+        with pytest.raises(card_claims.CardRunError) as error:
+            _task(connection, bot, session_id, ref="kanban/other.md")
+        assert error.value.code == "invalid_input"
+        checked = _id()
+        _ended_check(connection, bot, "c" * 64)
+        card_claims.claim_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=checked,
+            ref=_REF,
+            kind="check",
+            review_key="d" * 64,
+            now=_at(3),
+        )
+        with pytest.raises(card_claims.CardRunError) as error:
+            _task(connection, bot, checked)
+    assert error.value.code == "invalid_input"
+
+
+@pytest.mark.parametrize("ref", ["not-kanban/card.md", "kanban/a/b.md", 7])
+def test_claim_task_refuses_a_bad_ref(store: SessionStore, ref: object) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        with pytest.raises(card_claims.CardRunError) as error:
+            _task(connection, bot, _id(), ref=ref)
+    assert error.value.code == "invalid_input"
+
+
+def test_claim_task_refuses_an_unknown_bot(store: SessionStore) -> None:
+    with (
+        store._connection(write=True) as connection,
+        pytest.raises(card_claims.CardRunError) as error,
+    ):
+        _task(connection, {"bot_id": _id()}, _id())
+    assert error.value.code == "not_found"
+
+
+def test_claim_task_inherits_vault_taint(store: SessionStore) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        _taint(connection, workspace_id=bot["workspace_id"], sources="web")
+        session_id = _id()
+        _task(connection, bot, session_id)
+    assert EpisodeStore(store).tainted(session_id) is True
+
+
+# --- check and fix on a card with a card copy need the copy's folder granted ---
+
+_FOLDER, _OTHER_FOLDER = (
+    "00000000-0000-4000-8000-00000000f001",
+    "00000000-0000-4000-8000-00000000f002",
+)
+
+
+def _card_copy(
+    connection: sqlite3.Connection, bot: dict[str, Any], *, state: str = "bound"
+) -> None:
+    """The card's Bot copy in `_FOLDER`, linked in `worktree_cards`, straight through SQLite."""
+    worktree_id = _id()
+    connection.execute(
+        "INSERT INTO bot_code_copies VALUES (?,?,?,?,?,?,?)",
+        (worktree_id, _FOLDER, _id(), _id(), None, state, _STAMP),
+    )
+    connection.execute(
+        "INSERT INTO worktree_cards VALUES (?,?,?,?,?)",
+        (worktree_id, bot["workspace_id"], _REF, _key(bot), _STAMP),
+    )
+
+
+def _grant(connection: sqlite3.Connection, bot: dict[str, Any], folder: str) -> None:
+    connection.execute(
+        "INSERT INTO bot_code_folders VALUES (?,?,?)", (bot["bot_id"], folder, _STAMP)
+    )
+
+
+def _check(connection: sqlite3.Connection, bot: dict[str, Any], **changes: Any) -> tuple[str, bool]:
+    arguments: dict[str, Any] = {
+        "bot_id": bot["bot_id"],
+        "session_id": _id(),
+        "ref": _REF,
+        "kind": "check",
+        "review_key": "a" * 64,
+        "now": _LATER,
+        **changes,
+    }
+    return card_claims.claim_run(connection, **arguments)
+
+
+@pytest.mark.parametrize("grant", [None, _OTHER_FOLDER])
+@pytest.mark.parametrize("state", ["bound", "released"])
+def test_claim_run_refuses_a_check_on_a_card_copy_the_bot_is_not_granted(
+    store: SessionStore, grant: str | None, state: str
+) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        _card_copy(connection, bot, state=state)
+        if grant is not None:
+            _grant(connection, bot, grant)
+        with pytest.raises(card_claims.CardRunError) as error:
+            _check(connection, bot)
+        (count,) = connection.execute("SELECT count(*) FROM card_runs").fetchone()
+    assert error.value.code == "ungranted"
+    assert count == 0
+
+
+def test_claim_run_refuses_a_fix_on_a_card_copy_the_bot_is_not_granted(
+    store: SessionStore,
+) -> None:
+    with store._connection(write=True) as connection:
+        checker = _bot(connection)
+        _grant(connection, checker, _FOLDER)
+        _ended_check(connection, checker, "b" * 64)
+        _card_copy(connection, checker)
+        fixer = _bot(connection, workspace_id=checker["workspace_id"])
+        with pytest.raises(card_claims.CardRunError) as error:
+            _check(connection, fixer, kind="fix", review_key="b" * 64)
+    assert error.value.code == "ungranted"
+
+
+def test_claim_run_claims_a_check_on_a_card_copy_of_its_granted_folder(
+    store: SessionStore,
+) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        _card_copy(connection, bot)
+        _grant(connection, bot, _FOLDER)
+        run_id, replayed = _check(connection, bot)
+        row = _row(connection, run_id)
+    assert replayed is False
+    assert row["state"] == "live"
+
+
+def test_claim_run_needs_no_grant_on_a_card_without_a_copy(store: SessionStore) -> None:
+    """A copy of another card, or a tree of this card that is no Bot copy, does not count."""
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        connection.execute(
+            "INSERT INTO worktree_cards VALUES (?,?,?,?,?)",
+            (_id(), bot["workspace_id"], _REF, _key(bot), _STAMP),
+        )
+        worktree_id = _id()
+        connection.execute(
+            "INSERT INTO bot_code_copies VALUES (?,?,?,?,?,?,?)",
+            (worktree_id, _FOLDER, _id(), _id(), None, "bound", _STAMP),
+        )
+        connection.execute(
+            "INSERT INTO worktree_cards VALUES (?,?,?,?,?)",
+            (worktree_id, bot["workspace_id"], "kanban/other.md", "e" * 64, _STAMP),
+        )
+        run_id, _ = _check(connection, bot)
+    assert run_id
+
+
+def test_claim_run_replays_a_claim_whose_grant_went_since(store: SessionStore) -> None:
+    """A replay returns the run it already holds; the spawn rechecks the grant."""
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        _card_copy(connection, bot)
+        _grant(connection, bot, _FOLDER)
+        session_id = _id()
+        run_id, _ = _check(connection, bot, session_id=session_id)
+        connection.execute("DELETE FROM bot_code_folders")
+        assert _check(connection, bot, session_id=session_id) == (run_id, True)
+
+
+def test_claim_task_needs_no_grant_of_its_own(store: SessionStore) -> None:
+    """Start checks the project grant before it claims; the claim itself does not."""
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        _card_copy(connection, bot)
+        run_id, replayed = _task(connection, bot, _id())
+    assert run_id and replayed is False
+
+
+def test_claim_run_ignores_a_former_copy_of_the_card(store: SessionStore) -> None:
+    """A reopened card's settled (`former`) copy in another folder does not refuse the check."""
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        _card_copy(connection, bot, state="former")
+        run_id, _ = _check(connection, bot)
+    assert run_id

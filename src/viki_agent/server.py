@@ -85,6 +85,9 @@ from viki_agent.automation.seat_host import SeatHost
 from viki_agent.automation.tasks import Attempt, TaskRunner, TaskStore
 from viki_agent.catalog import QUERY_MAX_CHARS, Catalog, HistoryPage, project_dir
 from viki_agent.code.bot_code import BotCode
+from viki_agent.code.card_line import CardLine
+from viki_agent.code.card_line_api import card_line_routes
+from viki_agent.code.card_publish import CardPublish
 from viki_agent.code.check_runs import CheckRunner
 from viki_agent.code.checks_api import check_routes
 from viki_agent.code.code_api import code_routes, code_save_routes
@@ -1100,10 +1103,23 @@ def create_app(
         manager.bind_settle(bot_runtime.revoke_all)
 
     # Kanban card runs (`messaging.card_runs`): one watch ends, reopens and settles each live run
-    # bound to a chat, and tells the run's vault of every change it writes.
+    # bound to a chat, and tells the run's vault of every change it writes. One writer per card
+    # copy: a card session's process is closed before its task, check or fix run's end is written.
+    # Once written, that end retries a card release refused while the card was busy (`CardLine`,
+    # made with the routes below).
+    card_line: CardLine | None = None
+
+    async def card_run_ended(run_id: str) -> None:
+        if card_line is not None:
+            await card_line.run_ended(run_id)
+
     card_watch = (
         CardRunWatch(
-            manager.app_state.store, notify=hub.kanban_changed, now=lambda: stamp(clock.wall())
+            manager.app_state.store,
+            notify=hub.kanban_changed,
+            now=lambda: stamp(clock.wall()),
+            before_end=manager.close,
+            after_end=card_run_ended,
         )
         if bots is not None
         else None
@@ -2537,6 +2553,10 @@ def create_app(
                 await card_watch.reconcile()
             except Exception:
                 logger.warning("card run recovery unavailable")
+        if card_line is not None:
+            # After the card runs are ended: copies of cards done or cancelled whose release the
+            # window could not make. Vault reads, so beside the launch, not before serving.
+            _track(asyncio.create_task(card_line.release_finished()))
         try:
             if bots is not None:
                 await storage_call(bots.recover_deliveries)
@@ -3217,6 +3237,7 @@ def create_app(
                 actor=manager.get,
                 area=worktree_area(config.data_dir),
                 worktrees=worktree_service,
+                copy_held=manager.code_copy_held_by,
             )
             manager.bind_bot_code(bot_code.resolve)
             # The spawn check (`SessionRoots.resolve`, at every spawn) decides where a session
@@ -3255,16 +3276,17 @@ def create_app(
             routes.extend(pull_routes(pull_reader, authorized=authorized, origins=origins))
             # The owner's pull request writes: the window's token only, the same `gh` run limit
             # as the reads, and a merge's cleanup through this one worktree service.
+            pull_actions = PullActions(
+                issue_reader.gh,
+                pull_reader,
+                manager.app_state.store,
+                code_git,
+                resolve_root,
+                finish=worktree_service.finish_merged,
+            )
             routes.extend(
                 pr_action_routes(
-                    PullActions(
-                        issue_reader.gh,
-                        pull_reader,
-                        manager.app_state.store,
-                        code_git,
-                        resolve_root,
-                        finish=worktree_service.finish_merged,
-                    ),
+                    pull_actions,
                     authorized=authorized,
                     origins=origins,
                     workers=vault_workers,
@@ -3326,6 +3348,13 @@ def create_app(
                 resolve_root,
                 busy=turn_running,
             )
+            code_integration = CodeIntegration(
+                code_git,
+                manager.app_state.store,
+                coordinator,
+                resolve_root,
+                busy=turn_running,
+            )
             # Every route resolves trust first (`CodeGit.repository`), before any Git call.
             routes.extend(
                 integration_routes(
@@ -3338,19 +3367,54 @@ def create_app(
                         resolve_root,
                         busy=turn_running,
                     ),
-                    CodeIntegration(
-                        code_git,
-                        manager.app_state.store,
-                        coordinator,
-                        resolve_root,
-                        busy=turn_running,
-                    ),
+                    code_integration,
                     authorized=authorized,
                     origins=origins,
                     workers=vault_workers,
                     sync=(code_health, code_update),
                 )
             )
+            if card_watch is not None:
+
+                def actor_live(session_id: str) -> bool:
+                    """Memory only, never the store: Start's release asks it inside the store's
+                    write transaction. A driver in a Bot code copy still closing counts too."""
+                    actor = manager.get(session_id)
+                    return (actor is not None and actor.live) or manager.code_copy_held_by(
+                        session_id
+                    )
+
+                # The owner's Kanban code-card writes, window gates like the pull request writes:
+                # Start and Release of the card's Bot copy, and Publish through the same push and
+                # the same pull request writes as the window's own.
+                card_line = CardLine(
+                    manager.app_state.store,
+                    workspaces,
+                    reader,
+                    bot_code,
+                    card_watch,
+                    live=actor_live,
+                    copies_released=copies_released,
+                    now=lambda: stamp(clock.wall()),
+                )
+                routes.extend(
+                    card_line_routes(
+                        card_line,
+                        CardPublish(
+                            manager.app_state.store,
+                            code_git,
+                            reader,
+                            resolve_root,
+                            code_integration,
+                            pull_actions,
+                            area=worktree_area(config.data_dir),
+                            live=actor_live,
+                        ),
+                        authorized=authorized,
+                        origins=origins,
+                        workers=vault_workers,
+                    )
+                )
         routes.extend(
             bookmark_routes(
                 BookmarkService(manager.app_state, workspaces),

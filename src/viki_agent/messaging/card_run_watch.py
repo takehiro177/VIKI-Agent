@@ -11,6 +11,18 @@ is written `settle_s` later, unless a new `turn.started` comes first, so a relay
 next member does not show its card stopped; task, routine, check and fix ends are written at
 once. A claimed run whose session starts no turn within `claim_start_s` ends.
 
+One writer (D-1): before the end of a task, check or fix run is written, a session that has not
+closed and reaches a Kanban card's Bot copy (`SessionStore.card_copy_for_session`) is handed to
+`before_end(session_id)` (the server closes its process there), awaited outside the lock for at
+most `before_end_s`. A hook that raises or times out is logged by its type and the end is written
+all the same; a turn started meanwhile keeps the run live, as for any end undone before its
+write. A timeout stops only the wait: the hook runs on to its end in the background, kept until
+it is done (a failure then is logged by its type), and `close` gives it up to `before_end_s`
+more before cancelling it. Other runs and sessions never reach the hook. Once the end of a task,
+check or fix run is written, its run id is handed to `after_end(run_id)` (the server retries a
+card release that was refused while the card was busy), awaited outside the lock; a hook that
+raises is logged by its type.
+
 The first `turn.started` of a session fold that has held no run, with no routine binding
 waiting, looks up that session's run in the store (a session's fold is dropped at its close, and
 after an app restart, whose `reconcile` ended every row, there is none): an ended run reopens
@@ -40,7 +52,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -53,6 +65,8 @@ log = logging.getLogger(__name__)
 
 THREAD_SETTLE_S = 10.0
 CLAIM_START_S = 120.0
+BEFORE_END_S = 15.0  # bounds one card session's close, as `session.CLOSE_TIMEOUT_S` bounds each
+_CARD_KINDS = frozenset({"task", "check", "fix"})  # the runs that reach a card's Bot copy
 MAX_FOLDS = 512
 MAX_PENDING = 64
 _FOLDED = frozenset(
@@ -123,8 +137,14 @@ class CardRunWatch:
         now: Callable[[], str],
         settle_s: float = THREAD_SETTLE_S,
         claim_start_s: float = CLAIM_START_S,
+        before_end: Callable[[str], Awaitable[None]] | None = None,
+        before_end_s: float = BEFORE_END_S,
+        after_end: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self._store = store
+        self._before_end = before_end
+        self._before_end_s = before_end_s
+        self._after_end = after_end
         self._notify = notify
         self._now = now
         self._settle_s = settle_s
@@ -134,6 +154,7 @@ class CardRunWatch:
         self._gone: dict[str, None] = {}  # the closed session ids, oldest first
         self._lock = asyncio.Lock()
         self._tasks: set[asyncio.Task[None]] = set()
+        self._closings: set[asyncio.Future[None]] = set()  # `before_end` calls still running
         self._closed = False
 
     def track(
@@ -207,7 +228,8 @@ class CardRunWatch:
         """Stop watching: cancel every timer and forget every session and pending binding. A
         write or binding still waiting for the lock is dropped (its row stays as the store
         holds it, for the next start's `reconcile`); one already in its store call finishes,
-        without its notify. Later calls of any method do nothing."""
+        without its notify. A `before_end` call still running gets up to `before_end_s` more
+        to finish, then is cancelled. Later calls of any method do nothing."""
         self._closed = True
         for entry in self._sessions.values():
             if entry.run is not None:
@@ -219,6 +241,12 @@ class CardRunWatch:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        closings = list(self._closings)
+        if closings:
+            _done, left = await asyncio.wait(closings, timeout=self._before_end_s)
+            for closing in left:
+                closing.cancel()
+            await asyncio.gather(*closings, return_exceptions=True)
 
     # --- the fold
 
@@ -372,6 +400,9 @@ class CardRunWatch:
         task.add_done_callback(self._tasks.discard)
 
     async def _write(self, session_id: str, run: _Run) -> None:
+        if not run.live and run.kind in _CARD_KINDS:
+            await self._close_first(session_id, run)
+        ended = False
         async with self._lock:
             run.queued = False
             entry = self._sessions.get(session_id)
@@ -387,11 +418,45 @@ class CardRunWatch:
                 else:
                     if applied:
                         run.stored = live
+                        ended = not live and run.kind in _CARD_KINDS
                         self._tell(run.workspace_id)
                     elif entry.run is run:  # taken over, refused or gone: no retry
                         self._stop_timer(run)
                         entry.run = None
             self._forget(session_id, entry)
+        if ended and self._after_end is not None and not self._closed:
+            try:
+                await self._after_end(run.run_id)
+            except Exception as error:
+                log.warning("card run end not handed on: %s", type(error).__name__)
+
+    async def _close_first(self, session_id: str, run: _Run) -> None:
+        """Hand a card session that has not closed to `before_end` before its run's end is
+        written (see the module docstring). Logs instead of raising."""
+        entry = self._sessions.get(session_id)
+        hook = self._before_end
+        if hook is None or self._closed or entry is None or entry.run is not run or entry.closed:
+            return
+        try:
+            if await storage_call(lambda: self._store.card_copy_for_session(session_id)) is None:
+                return
+        except Exception as error:
+            log.warning("card session not closed before its run ended: %s", type(error).__name__)
+            return
+        # A timeout stops the wait, not the close, which a cancel would leave halfway with the
+        # copy still held (`asyncio.wait` cancels nothing; `asyncio.shield` would log the hook's
+        # late failure with its message). The task stays referenced until done (`_hook_done`).
+        closing = asyncio.ensure_future(hook(session_id))
+        self._closings.add(closing)
+        closing.add_done_callback(self._hook_done)
+        done, _left = await asyncio.wait({closing}, timeout=self._before_end_s)
+        if not done:
+            log.warning("card session not closed before its run ended: TimeoutError")
+
+    def _hook_done(self, closing: asyncio.Future[None]) -> None:
+        self._closings.discard(closing)
+        if not closing.cancelled() and (error := closing.exception()) is not None:
+            log.warning("card session not closed before its run ended: %s", type(error).__name__)
 
     async def _bind(self, session_id: str, entry: _Session, pending: _Pending) -> None:
         try:

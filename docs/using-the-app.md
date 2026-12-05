@@ -1677,6 +1677,9 @@ none.
   you remove the folder from the list (**Remove from list…** in Settings). Confirming means you have looked at the
   current settings and accept them as the new baseline.
 
+- **A code card's worktree:** the Engineer and the Checker of a code card share one worktree, a
+  Bot copy linked to the card. See [Kanban](#kanban) for Start, Publish and Merge.
+
 See [Code copies for a Bot](bots.md#code-copies-for-a-bot) for the waits, the 32-worktree limit and
 what happens when a chat is deleted, and [Security](security.md#bot-worktrees) for what a Bot can
 do in a copy.
@@ -1690,6 +1693,28 @@ note. Edit the note or ask a Bot to change it.
 Automatic pickup requires a separately tested and enabled routine and the appropriate start
 settings. Creating a card alone starts no specialist. See
 [From a card to automatic work](bots.md#from-a-card-to-automatic-work).
+
+**Code cards.** A todo card with one `project/<slug>` tag, whose owner Bot is granted that project,
+shows **Start**.
+
+1. **Start** makes one worktree for the card and opens the Engineer's chat in it. The Engineer and
+   the Checker share that worktree, one working at a time. A card chat's process closes when its
+   run ends, and your next message reopens it. A second session of the card is refused until the
+   first has fully closed; it doesn't wait or queue.
+2. **Publish** appears on a review card the Checker passed. It asks first, naming the branch, the
+   base, the title and the commit, then pushes that commit and opens a draft pull request. The
+   Engineer never pushes; you publish from the card.
+3. **Merge** works from the worktree page, which shows **Open card** for it.
+4. **Approve** or **Cancel** releases the worktree. Cleanup then removes it once its work is proven
+   merged, keeps it while its pull request is open, and otherwise archives it with its branch kept.
+
+Resetting or deleting the Engineer's chat, or the Engineer Bot, also releases the worktree. Until
+the old worktree is settled, **Start** answers "This card's earlier worktree is still being cleaned
+up." A later **Start** then begins from the project folder's current branch, not necessarily main,
+and any earlier work that cleanup archived stays with its branch. If a card's earlier worktree
+can't be removed, Start says "This card's worktree couldn't be made. Remove it in Projects, then
+Start again." See
+[Security](security.md#bot-worktrees) for who can open the worktree.
 
 ## Routines, skills and context
 

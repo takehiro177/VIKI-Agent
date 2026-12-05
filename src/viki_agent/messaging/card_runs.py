@@ -31,8 +31,9 @@ MAX_BOT_ROWS = 16
 
 
 class CardRunError(Exception):
-    """`code`: invalid_input | not_found | main_chat | card_held | checked | capped. The last
-    two are raised only by `messaging.card_claims.claim_run`, which reuses this class."""
+    """`code`: invalid_input | not_found | main_chat | card_line | card_held | checked | capped |
+    ungranted. `card_line` is raised only by `bind_run`; the last three only by
+    `messaging.card_claims.claim_run`, which reuses this class."""
 
     def __init__(self, code: str) -> None:
         self.code = code
@@ -84,8 +85,10 @@ def bind_run(
     only. Raises `CardRunError`: `invalid_input` (bad shape, a bad `ref`, a session not of the
     Bot's own profile and vault, or, for a thread, a `(thread_id, session_id)` pair
     `bot_thread_sessions` does not hold), `not_found` (no such Bot or session), `main_chat` (the
-    Bot's own always-open chat never binds), `card_held` (another live run already holds the
-    card, or this session already named a different one). A thread whose own earlier session
+    Bot's own always-open chat never binds), `card_line` (a `task` bind of a card that has a
+    Bot copy not yet `former`: its task run comes only from Start's claim), `card_held`
+    (another live run already holds the card, or this session already named a different one).
+    A thread whose own earlier session
     still holds the card live takes over: that older run ends, this one begins."""
     connection.row_factory = sqlite3.Row
     if kind not in ("thread", "task"):
@@ -126,6 +129,18 @@ def bind_run(
 
     workspace_id = bot["workspace_id"]
     key = card_key(workspace_id, ref)
+
+    # A code card's task run comes only from Start's claim (`card_claims.claim_task`), before its
+    # session starts: a task thread bound later already ran its first turn in a copy of its own.
+    if (
+        kind == "task"
+        and connection.execute(
+            "SELECT 1 FROM worktree_cards l JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
+            "WHERE l.vault_id=? AND l.card_key=? AND c.state<>'former' LIMIT 1",
+            (workspace_id, key),
+        ).fetchone()
+    ):
+        raise CardRunError("card_line")
 
     existing = connection.execute(
         "SELECT run_id,card_key,kind,thread_id FROM card_runs WHERE session_id=?", (session_id,)

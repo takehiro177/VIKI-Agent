@@ -73,7 +73,7 @@ import {
 } from "../clients/code/syncApi";
 import { en } from "../i18n";
 import { t, tf } from "../i18n/t";
-import type { PrimaryAction } from "./primaryAction";
+import type { ActionFacts, PrimaryAction } from "./primaryAction";
 import { primaryAction } from "./primaryAction";
 import { prFacts, prFactsOfRefusal } from "./pullFacts";
 import { noteRoot, noteWorktree, type RootsSnapshot, refreshRoots } from "./sessionRoots";
@@ -753,7 +753,7 @@ export interface ProjectRow {
   origin: WorktreeOrigin;
   /** A Bot's worktree. */
   bot: boolean;
-  facts: ProjectFacts;
+  facts: ActionFacts;
   stage: Stage;
   action: PrimaryAction;
   /** A failed creation's refusal code. */
@@ -846,7 +846,7 @@ function prFactsOfRow(
 }
 
 /** `merged` is also true when the pull request is MERGED at the worktree's head. */
-function withMerged(facts: ProjectFacts): ProjectFacts {
+function withMerged(facts: ActionFacts): ActionFacts {
   return facts.merged ? facts : { ...facts, merged: isMerged(facts) };
 }
 
@@ -859,7 +859,7 @@ function compareRows(a: ProjectRow, b: ProjectRow): number {
 function makeRow(
   base: Pick<ProjectRow, "key" | "kind" | "worktreeId" | "pendingId" | "workspaceId" | "name"> &
     Partial<ProjectRow>,
-  facts: ProjectFacts,
+  facts: ActionFacts,
 ): ProjectRow {
   const row = {
     branch: null,
@@ -933,6 +933,8 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
               chats: chatFacts(mine, activity),
               git: good ? gitFactsOf(good, read?.base ?? null) : null,
               bot: wt.bot_copy !== undefined,
+              // A Bot copy made for a Kanban card: it carries the card link too.
+              card: wt.bot_copy !== undefined && wt.card != null,
               pr,
               branch: wt.branch,
               title: wt.purpose || (wt.name ?? wt.branch),

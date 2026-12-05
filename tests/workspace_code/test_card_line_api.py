@@ -1,0 +1,337 @@
+"""`server.create_app`'s Kanban code-card wiring (AC-9): Start, Publish and Release answer only
+the window's own token from a listed Origin, take exactly their bodies and no query, map the
+services' refusals, run in the worker set shutdown waits for, and the card-run watch closes a
+card session's process (`manager.close`) before its run's end is written."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from starlette.testclient import TestClient
+
+from tests.test_server import BASE, ORIGIN
+from tests.workspace_code.test_roots_server import _folders
+from tests.workspace_code.test_storage_server import (
+    HANG_GUARD_S,
+    WINDOW,
+    Built,
+    _build,
+    _grant_headers,
+    running,
+)
+from viki_agent import server
+from viki_agent.code import card_line_api
+from viki_agent.code.card_line import CardLine
+from viki_agent.code.card_publish import Published
+from viki_agent.messaging.card_run_watch import CardRunWatch
+from viki_agent.session import SessionManager
+
+REF = "kanban/Fix login.md"
+OID = "a" * 40
+BRANCH = "viki/bot-20261205-a1b2c3"
+
+
+def _vault_id(built: Built) -> str:
+    with built.manager.app_state.store._connection() as connection:
+        row = connection.execute(
+            "SELECT workspace_id FROM workspaces WHERE kind='vault'"
+        ).fetchone()
+    assert row is not None
+    return row[0]
+
+
+def _bodies() -> dict[str, dict[str, Any]]:
+    """One well-formed body per route."""
+    return {
+        "start": {"ref": REF, "bot_id": str(uuid.uuid4()), "session_id": str(uuid.uuid4())},
+        "publish": {
+            "ref": REF,
+            "worktree_id": str(uuid.uuid4()),
+            "policy_revision": 1,
+            "root_physical_id": "1:2",
+            "branch": BRANCH,
+            "base": "main",
+            "head_oid": OID,
+            "title": "Fix login",
+        },
+        "release": {"ref": REF},
+    }
+
+
+def _url(vault_id: str, route: str) -> str:
+    return f"/api/v2/kanban/{vault_id}/{route}"
+
+
+def _refused(response: Any, status: int, code: str) -> None:
+    assert response.status_code == status, response.text
+    assert response.json()["error"]["code"] == code
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_a_chats_grant_is_refused_on_all_three_routes(tmp_path: Path) -> None:
+    built = _build(_folders(tmp_path))
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        _grant_id, grant = _grant_headers(built)
+        headers = {**grant, "origin": ORIGIN, "content-type": "application/json"}
+        replies = {
+            route: client.post(_url(vault_id, route), headers=headers, json=body)
+            for route, body in _bodies().items()
+        }
+    for reply in replies.values():
+        _refused(reply, 401, "unauthorized")
+
+
+def test_a_missing_or_unlisted_origin_and_a_query_are_refused(tmp_path: Path) -> None:
+    built = _build(_folders(tmp_path))
+    no_origin = {key: value for key, value in WINDOW.items() if key != "origin"}
+    foreign = {**WINDOW, "origin": "http://example.invalid"}
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        replies = [
+            (
+                client.post(_url(vault_id, route), headers=no_origin, json=body),
+                client.post(_url(vault_id, route), headers=foreign, json=body),
+                client.post(_url(vault_id, route) + "?x=1", headers=WINDOW, json=body),
+            )
+            for route, body in _bodies().items()
+        ]
+    for missing, unlisted, query in replies:
+        _refused(missing, 403, "forbidden_origin")
+        _refused(unlisted, 403, "forbidden_origin")
+        _refused(query, 400, "invalid_query")
+
+
+def test_an_extra_body_key_is_invalid_body(tmp_path: Path) -> None:
+    built = _build(_folders(tmp_path))
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        replies = [
+            client.post(_url(vault_id, route), headers=WINDOW, json={**body, "extra": 1})
+            for route, body in _bodies().items()
+        ]
+    for reply in replies:
+        _refused(reply, 400, "invalid_body")
+
+
+def test_start_on_a_card_naming_no_project_is_refused_not_code_card(tmp_path: Path) -> None:
+    folders = _folders(tmp_path)
+    built = _build(folders)
+    vault_id = _vault_id(built)
+    with built.manager.app_state.store._connection(write=True) as connection:
+        connection.execute(
+            "UPDATE workspaces SET policy='ordinary',bootstrap='complete' WHERE workspace_id=?",
+            (vault_id,),
+        )
+    card = folders.vault / REF
+    card.parent.mkdir(parents=True)
+    card.write_text("---\nstatus: todo\ntags: [owner/engineer]\n---\n\n# Fix login\n", "utf-8")
+    with running(built) as client:
+        reply = client.post(_url(vault_id, "start"), headers=WINDOW, json=_bodies()["start"])
+    _refused(reply, 409, "not_code_card")
+
+
+def test_a_stuck_card_worktree_answers_409_with_words_pointing_to_projects() -> None:
+    reply = card_line_api.refusal("card_worktree_stuck")
+    assert reply.status_code == 409
+    assert json.loads(bytes(reply.body)) == {
+        "error": {
+            "code": "card_worktree_stuck",
+            "message": "This card's worktree couldn't be made. Remove it in Projects, then Start "
+            "again.",
+        }
+    }
+
+
+def test_release_of_a_card_with_no_copy_releases_nothing(tmp_path: Path) -> None:
+    built = _build(_folders(tmp_path))
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        reply = client.post(_url(vault_id, "release"), headers=WINDOW, json={"ref": REF})
+    assert reply.status_code == 200, reply.text
+    assert reply.json() == {"released": []}
+    assert reply.headers["cache-control"] == "no-store"
+
+
+def test_publish_of_a_worktree_that_is_not_the_cards_is_refused(tmp_path: Path) -> None:
+    built = _build(_folders(tmp_path))
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        reply = client.post(_url(vault_id, "publish"), headers=WINDOW, json=_bodies()["publish"])
+    _refused(reply, 409, "not_card_worktree")
+
+
+def test_the_card_run_watch_closes_a_card_session_through_the_manager(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watches: list[CardRunWatch] = []
+
+    class Seen(CardRunWatch):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            watches.append(self)
+
+    closed: list[str] = []
+    close = SessionManager.close
+
+    async def recorded(self: SessionManager, session_id: str, **kwargs: Any) -> None:
+        closed.append(session_id)
+        await close(self, session_id, **kwargs)
+
+    monkeypatch.setattr(server, "CardRunWatch", Seen)
+    monkeypatch.setattr(SessionManager, "close", recorded)
+    built = _build(_folders(tmp_path))
+    session_id = str(uuid.uuid4())
+    with running(built) as client:
+        [watch] = watches
+        hook = watch._before_end
+        assert hook is not None
+        assert hook == built.manager.close
+        client.portal.call(hook, session_id)  # type: ignore[union-attr]
+    assert closed[:1] == [session_id]
+
+
+def test_the_watch_hands_card_run_ends_to_the_card_line_and_launch_releases_finished_cards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watches: list[CardRunWatch] = []
+    reconciled = threading.Event()
+
+    class Seen(CardRunWatch):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            watches.append(self)
+
+        async def reconcile(self) -> None:
+            await super().reconcile()
+            reconciled.set()
+
+    ended: list[str] = []
+    launched: list[bool] = []
+    released = threading.Event()
+
+    class Recorded(CardLine):
+        async def run_ended(self, run_id: str) -> None:
+            ended.append(run_id)
+
+        async def release_finished(self) -> None:
+            launched.append(reconciled.is_set())  # after the launch's card runs are ended
+            released.set()
+
+    monkeypatch.setattr(server, "CardRunWatch", Seen)
+    monkeypatch.setattr(server, "CardLine", Recorded)
+    built = _build(_folders(tmp_path))
+    run_id = str(uuid.uuid4())
+    with running(built) as client:
+        assert released.wait(HANG_GUARD_S), "launch never released finished cards"
+        [watch] = watches
+        hook = watch._after_end
+        assert hook is not None
+        client.portal.call(hook, run_id)  # type: ignore[union-attr]
+    assert launched == [True]
+    assert ended == [run_id]
+
+
+def test_a_card_sessions_driver_still_closing_counts_as_live_for_spawn_release_and_publish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, dict[str, Any]] = {}
+
+    def spy(name: str, real: Callable[..., Any]) -> Callable[..., Any]:
+        def made(*args: Any, **kwargs: Any) -> Any:
+            seen[name] = kwargs
+            return real(*args, **kwargs)
+
+        return made
+
+    for name in ("BotCode", "CardLine", "CardPublish"):
+        monkeypatch.setattr(server, name, spy(name, getattr(server, name)))
+    built = _build(_folders(tmp_path))
+    session_id = str(uuid.uuid4())
+    with running(built):
+        probes = [
+            seen["BotCode"]["copy_held"],
+            seen["CardLine"]["live"],
+            seen["CardPublish"]["live"],
+        ]
+        assert [probe(session_id) for probe in probes] == [False, False, False]
+        # A driver this session made for a Bot code copy whose close has not finished.
+        built.manager._copy_uses[cast(Any, object())] = (str(uuid.uuid4()), session_id)
+        assert [probe(session_id) for probe in probes] == [True, True, True]
+        assert [probe(str(uuid.uuid4())) for probe in probes] == [False, False, False]
+        built.manager._copy_uses.clear()
+
+
+def test_shutdown_waits_for_a_publish_that_is_still_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entered = threading.Event()
+    release = threading.Event()
+    closing = threading.Event()
+    shut = threading.Event()
+
+    class Blocking:
+        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+            pass
+
+        async def publish(self, *_args: Any) -> Published:
+            entered.set()
+            await asyncio.to_thread(release.wait, HANG_GUARD_S)
+            return Published(OID, 41, "https://github.com/o/r/pull/41")
+
+    monkeypatch.setattr(server, "CardPublish", Blocking)
+    built = _build(_folders(tmp_path))
+    vault_id = _vault_id(built)
+    close_all: Callable[[], Any] = built.manager.close_all
+
+    async def closing_all() -> None:
+        closing.set()
+        await close_all()
+
+    monkeypatch.setattr(built.manager, "close_all", closing_all)
+
+    async def watched(scope: Any, receive: Any, send: Any) -> None:
+        async def spy(message: Any) -> None:
+            if message["type"] == "lifespan.shutdown.complete":
+                shut.set()
+            await send(message)
+
+        await built.app(scope, receive, spy if scope["type"] == "lifespan" else send)
+
+    client = TestClient(watched, base_url=BASE)
+    client.__enter__()
+    replies: list[Any] = []
+    request = threading.Thread(
+        target=lambda: replies.append(
+            client.post(_url(vault_id, "publish"), headers=WINDOW, json=_bodies()["publish"])
+        )
+    )
+    closer = threading.Thread(target=lambda: client.__exit__(None, None, None))
+    try:
+        request.start()
+        assert entered.wait(HANG_GUARD_S), "the publish never started"
+        closer.start()
+        assert closing.wait(HANG_GUARD_S), "shutdown never began"
+        # The publish is still blocked, so shutdown must still be waiting for it.
+        assert not shut.wait(1.0), "shutdown finished while a publish was still running"
+    finally:
+        release.set()
+        request.join(HANG_GUARD_S)
+        closer.join(HANG_GUARD_S)
+    assert shut.is_set()
+    assert not request.is_alive() and not closer.is_alive()
+    [reply] = replies
+    assert reply.status_code == 201, reply.text
+    assert reply.json() == {
+        "outcome": "published",
+        "pushed_oid": OID,
+        "number": 41,
+        "url": "https://github.com/o/r/pull/41",
+    }

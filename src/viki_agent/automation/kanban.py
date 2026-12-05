@@ -9,18 +9,20 @@ answer unknown (`None`), so the caller runs the slot rather than skip a card.
 `read_kanban` is the second reader over the same walk (`kanban_notes`, `batches`): every card the
 Decision loop can see, with the refs it could not read listed apart and never guessed, and the
 moment it read them. `card_refusal` is the third: one scan and one metadata call to check that a
-chat-named ref is a readable card of a project.
+chat-named ref is a readable card of a project; `code_card` is the fourth: the same reads, for a
+card of a code project.
 """
 
 from __future__ import annotations
 
 import contextlib
 import hashlib
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
 
+from viki_agent.vaults.note_metadata import DisplayMetadata
 from viki_agent.vaults.vault import (
     NOTE_SUFFIXES,
     UNIX_EPOCH,
@@ -137,6 +139,18 @@ def card_refusal(reader: VaultService, vault_id: str, ref: str, project: str) ->
     `ref`, or the card cannot be read right now: its metadata state is `unknown` or `changed`, or
     `unreadable` with reason `target_busy` or `read_failed`); a card without frontmatter or
     without `project/` tags passes."""
+    display = _card_display(reader, vault_id, ref)
+    if isinstance(display, str):
+        return display
+    tags = [tag for tag in display.tags or () if tag.startswith("project/")]
+    if tags and f"project/{project}" not in tags:
+        return "card_other_project"
+    return None
+
+
+def _card_display(reader: VaultService, vault_id: str, ref: str) -> DisplayMetadata | str:
+    """The card's display metadata (frontmatter ready or absent), or the `card_refusal` code that
+    says it cannot be read."""
     path = PurePosixPath(ref)
     if (
         ref.count("/") != 1
@@ -164,10 +178,40 @@ def card_refusal(reader: VaultService, vault_id: str, ref: str, project: str) ->
     display = item.display_metadata
     if display is None or display.frontmatter_state not in ("ready", "absent"):
         return "card_not_found"
-    tags = [tag for tag in display.tags or () if tag.startswith("project/")]
-    if tags and f"project/{project}" not in tags:
-        return "card_other_project"
-    return None
+    return display
+
+
+@dataclass(frozen=True)
+class CodeCard:
+    """A card of exactly one known code project: its `ref`, its `status` (None when the note
+    names none) and the `slug` of its `project/<slug>` tag."""
+
+    ref: str
+    status: str | None
+    slug: str
+
+
+def code_card(
+    reader: VaultService, vault_id: str, ref: str, slugs: Collection[str]
+) -> CodeCard | str:
+    """The card at `ref` as a card of one code project, or why it is none. `slugs` are the
+    recorded `projects.slug` values. It reads as `card_refusal` does and returns that function's
+    read refusals unchanged (`card_not_found`, `vault_unavailable`); the others are
+    `not_code_card` (no frontmatter, no status or no `project/` tag), `several_projects` (more
+    than one distinct `project/` tag) and `unknown_project` (the one tag names no slug of
+    `slugs`, spelled exactly)."""
+    display = _card_display(reader, vault_id, ref)
+    if isinstance(display, str):
+        return display
+    if display.status is None:
+        return "not_code_card"
+    named = {tag[len("project/") :] for tag in display.tags or () if tag.startswith("project/")}
+    if not named:
+        return "not_code_card"
+    if len(named) > 1:
+        return "several_projects"
+    (slug,) = named
+    return CodeCard(ref, display.status, slug) if slug in slugs else "unknown_project"
 
 
 def read_kanban(reader: VaultService, workspace_id: str, scan: ScanResult) -> KanbanRead:

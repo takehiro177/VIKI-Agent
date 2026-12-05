@@ -758,11 +758,93 @@ async def test_a_bot_copy_is_refused_before_the_admission(
     revision, physical = rig.admission()
     for call in (
         rig.actions.create(rig.worktree_id, revision + 1, physical, rig.head, TITLE, "main"),
+        rig.actions.create_card(rig.worktree_id, revision + 1, physical, rig.head, TITLE, "main"),
         rig.actions.ready(rig.worktree_id, revision + 1, physical, 41, rig.head),
         rig.actions.merge(rig.worktree_id, revision + 1, physical, 41, rig.head, "main"),
     ):
         assert await _refused(call) == "bot_copy"
     assert rig.run.calls == []
+
+
+def _card_copy(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worktree reads as a Kanban card's Bot copy."""
+    monkeypatch.setattr(rig.code.store, "copy_states", lambda ids: {i: {} for i in ids})
+    monkeypatch.setattr(rig.code.store, "is_card_copy", lambda worktree_id: True)
+
+
+async def test_a_card_copy_is_admitted_for_ready_and_merge(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _card_copy(rig, monkeypatch)
+    rig.answer(_out([rig.pr(41, isDraft=True)]), Done(stdout=""))
+    assert await rig.ready() == Readied(41)
+    rig.answer(_out([rig.pr(41)]), Done(stdout=""), _out([rig.pr(41, state="MERGED")]))
+    assert await rig.merge() == Merged("merged", 41, rig.finish.decision)
+    assert [argv[:2] for argv in rig.argvs()] == [
+        ["pr", "list"],
+        ["pr", "ready"],
+        ["pr", "list"],
+        ["pr", "merge"],
+        ["pr", "list"],
+    ]
+
+
+async def test_create_still_refuses_a_card_copy(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Only `create_card`, after `CardPublish`'s pins, opens a card copy's draft.
+    _card_copy(rig, monkeypatch)
+    assert await _refused(rig.create()) == "bot_copy"
+    assert rig.run.calls == []
+
+
+async def _create_card(rig: Rig, title: object = TITLE, base: object = "main") -> Created:
+    return await rig.actions.create_card(
+        rig.worktree_id,
+        *rig.admission(),
+        rig.head,
+        title,  # type: ignore[arg-type]  # a body's field, checked by the service
+        base,  # type: ignore[arg-type]  # a body's field, checked by the service
+    )
+
+
+async def test_create_card_opens_a_card_copys_draft_with_its_exact_argv(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _card_copy(rig, monkeypatch)
+    rig.answer(_out([]), _url())
+    assert await _create_card(rig) == Created(41, f"{PULL}/41")
+    assert rig.argvs()[1] == [
+        "pr",
+        "create",
+        f"--repo={REPO}",
+        "--draft",
+        f"--head={BRANCH}",
+        "--base=main",
+        f"--title={TITLE}",
+        "--body=",
+    ]
+
+
+@pytest.mark.parametrize("title", ["  Fix login", "Fix login ", "Fix​ login", "", 41])
+async def test_create_card_refuses_a_title_it_would_change_before_git_or_gh(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, title: object
+) -> None:
+    # The owner's confirm showed the title: the pull request gets exactly that one or none.
+    _card_copy(rig, monkeypatch)
+    monkeypatch.setattr(rig.code.store, "get_worktree", _unreachable)
+    assert await _refused(_create_card(rig, title)) == "invalid_body"
+    assert rig.run.calls == []
+
+
+async def test_create_card_keeps_the_create_checks(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _card_copy(rig, monkeypatch)
+    rig.answer(_out([rig.pr(40, headRefOid="b" * 40)]))
+    assert await _refused(_create_card(rig)) == "pr_exists"
+    rig.answer(_out([]))
+    assert await _refused(_create_card(rig, base="develop")) == "pr_changed"
+    rig.commit("later\n")
+    assert await _refused(_create_card(rig)) == "stale_review"
 
 
 async def test_a_stale_admission_is_refused_before_gh(rig: Rig) -> None:

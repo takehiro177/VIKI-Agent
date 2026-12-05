@@ -917,6 +917,74 @@ describe("projectRows", () => {
       });
       expect(group?.rows[0]?.action.kind).not.toBe("merge");
     });
+
+    test("a Bot's worktree with a card link and a ready pull request gets Merge, a plain Bot's does not", () => {
+      const copy = { kind: "task", bot_name: "Chief", title: null, released: false } as const;
+      const card = tree({
+        branch: "viki/card",
+        name: "card",
+        card: { vault_id: "v", ref: "kanban/x.md" },
+        bot_copy: copy,
+      });
+      const plain = tree({ branch: "viki/plain", name: "plain", bot_copy: copy });
+      const [group] = rowsFor({
+        worktrees: [card, plain],
+        health: healthOf([
+          published(card, { ahead: 0, behind: 0 }),
+          published(plain, { ahead: 0, behind: 0 }),
+        ]),
+        pulls: pullsOf([pullRow(card), pullRow(plain)]),
+      });
+      const byName = (name: string) => group?.rows.find((row) => row.name === name);
+      expect(byName("card")?.facts).toMatchObject({ bot: true, card: true });
+      expect(byName("card")?.action).toEqual<PrimaryAction>({
+        kind: "merge",
+        number: 41,
+        headOid: HEAD,
+      });
+      expect(byName("plain")?.facts.card).toBeFalsy();
+      expect(byName("plain")?.action.kind).not.toBe("merge");
+    });
+
+    test("a card copy that was never pushed or has no pull request gets Open card, a plain Bot's does not", () => {
+      const copy = { kind: "task", bot_name: "Chief", title: null, released: false } as const;
+      const card = tree({
+        branch: "viki/card",
+        name: "card",
+        card: { vault_id: "v", ref: "kanban/x.md" },
+        bot_copy: copy,
+      });
+      const plain = tree({ branch: "viki/plain", name: "plain", bot_copy: copy });
+      const read = (upstream: { ahead: number; behind: number } | null) =>
+        rowsFor({
+          worktrees: [card, plain],
+          health: healthOf([published(card, upstream), published(plain, upstream)]),
+          pulls: pullsOf([pullRow(card, null, false), pullRow(plain, null, false)]),
+        })[0];
+      for (const upstream of [null, { ahead: 0, behind: 0 }]) {
+        const group = read(upstream);
+        const byName = (name: string) => group?.rows.find((row) => row.name === name);
+        expect(byName("card")?.action, JSON.stringify(upstream)).toEqual<PrimaryAction>({
+          kind: "open_card",
+        });
+        expect(byName("plain")?.action.kind, JSON.stringify(upstream)).toBe("start_chat");
+      }
+    });
+
+    test("a worktree linked to a card but not a Bot copy is an ordinary row", () => {
+      const wt = tree({
+        branch: "viki/pr",
+        name: "pr",
+        card: { vault_id: "v", ref: "kanban/x.md" },
+      });
+      const [group] = rowsFor({
+        worktrees: [wt],
+        health: healthOf([published(wt, null)]),
+        pulls: pullsOf([pullRow(wt, null, false)]),
+      });
+      expect(group?.rows[0]?.facts.bot).toBe(false);
+      expect(group?.rows[0]?.action.kind).toBe("publish");
+    });
   });
 });
 

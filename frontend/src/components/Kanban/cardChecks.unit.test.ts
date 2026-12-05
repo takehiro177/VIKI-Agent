@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
-import { type CardCheckEntry, checkActions, checkNote, reviewKey } from "./cardChecks";
+import { type CardCheckEntry, checkActions, checkNote, checkPassed, reviewKey } from "./cardChecks";
 import type { CardBody, CardRead } from "./kanbanBody";
 import type { KanbanCard } from "./kanbanCards";
 
@@ -459,5 +459,77 @@ describe("checkActions: several cards at once", () => {
     expect(actions).toEqual([
       { kind: "check", ref: "kanban/fresh.md", reviewKey: "key-fresh", bot: CHECKER_BOT },
     ]);
+  });
+});
+
+describe("checkPassed", () => {
+  function checkerWithRun(overrides: Partial<BotCardRun> = {}, workspace = WORKSPACE): BotRow {
+    return bot({
+      bot_id: "checker-bot",
+      profile_id: CHECKER_PROFILE,
+      workspace_id: workspace,
+      card_runs: [
+        run({
+          kind: "check",
+          review_key: "key-current",
+          started_at: CHECK_STARTED_AT,
+          ended_at: "2026-11-20T10:02:00.000Z",
+          ...overrides,
+        }),
+      ],
+    });
+  }
+  const passed = (e: CardCheckEntry, bots: BotRow[]) => checkPassed(e, bots, WORKSPACE);
+  const fresh = (over: Partial<CardCheckEntry> = {}) =>
+    entry({ read: read({ verdict: "PASS" }), modifiedS: FRESH_MODIFIED_S, ...over });
+
+  it("is true for a review card whose Checker run on this review key ended with a PASS", () => {
+    expect(passed(fresh(), [checkerWithRun()])).toBe(true);
+  });
+
+  it("is false for a FAIL or a missing verdict", () => {
+    expect(passed(fresh({ read: read({ verdict: "FAIL" }) }), [checkerWithRun()])).toBe(false);
+    expect(passed(fresh({ read: read({ verdict: null }) }), [checkerWithRun()])).toBe(false);
+  });
+
+  it("is false while the card has not changed since the check started (not counted)", () => {
+    expect(passed(fresh({ modifiedS: STALE_MODIFIED_S }), [checkerWithRun()])).toBe(false);
+    expect(passed(fresh({ modifiedS: undefined }), [checkerWithRun()])).toBe(false);
+  });
+
+  it("is false for a kept verdict no Checker run produced", () => {
+    expect(passed(fresh(), [])).toBe(false);
+    expect(passed(fresh(), [CHECKER_BOT])).toBe(false);
+  });
+
+  it("is false when the Checker's run is on another review key", () => {
+    expect(passed(fresh({ key: "key-other" }), [checkerWithRun()])).toBe(false);
+    expect(passed(fresh({ key: null }), [checkerWithRun()])).toBe(false);
+  });
+
+  it("is false while any run on the card is live", () => {
+    const live = bot({
+      bot_id: "engineer-bot",
+      profile_id: ENGINEER_PROFILE,
+      card_runs: [run({ kind: "fix", state: "live", ended_at: null })],
+    });
+    expect(passed(fresh(), [checkerWithRun(), live])).toBe(false);
+  });
+
+  it("is false for a card that is not in review or was not read", () => {
+    expect(passed(fresh({ card: card({ status: "working" }) }), [checkerWithRun()])).toBe(false);
+    expect(passed(fresh({ read: null }), [checkerWithRun()])).toBe(false);
+  });
+
+  it("ignores a Checker run of another workspace", () => {
+    expect(passed(fresh(), [checkerWithRun({}, OTHER_WORKSPACE)])).toBe(false);
+  });
+
+  it("agrees with checkActions: a PASS that starts nothing is the one that passes", () => {
+    const checker = checkerWithRun();
+    const e = fresh();
+    expect(checkActions({ workspaceId: WORKSPACE, bots: [checker], cards: [e] })).toEqual([]);
+    expect(checkNote(e, [checker], WORKSPACE)).toBeNull();
+    expect(passed(e, [checker])).toBe(true);
   });
 });

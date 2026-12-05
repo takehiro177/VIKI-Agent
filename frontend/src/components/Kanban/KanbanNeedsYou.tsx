@@ -24,6 +24,9 @@ export interface NeedsYouItem {
   /** Present for a stopped card (its newest run ended while the card was still todo/working,
    * `kanbanCards.runStopped`): the Bot whose run stopped, for the item's question and Resume. */
   stopped?: { botName: string };
+  /** True when the card has a Publish waiting (the Kanban card shows the button): the item says
+   * so before the owner approves. */
+  publishWaiting?: true;
 }
 
 /** Message mode's per-item state (present only when `KanbanView` has no `write`): the one open
@@ -238,7 +241,7 @@ function NeedsYouArticle({
   const [replyText, setReplyText] = useState("");
   const [sendBackOpen, setSendBackOpen] = useState(false);
   const [noteText, setNoteText] = useState("");
-  const { card, read, ownerTags, botName: ownerBotName, stopped } = item;
+  const { card, read, ownerTags, botName: ownerBotName, stopped, publishWaiting } = item;
   const isReview = card.status === "review";
   const needs = read?.body.needs ?? null;
   const hasOptions = !isReview && !stopped && needs !== null && needs.options.length > 0;
@@ -477,6 +480,7 @@ function NeedsYouArticle({
         ) : null}
         {read?.body.verdict === "PASS" ? <span>{t("kanban.card.checker_pass")}</span> : null}
         {read?.body.verdict === "FAIL" ? <span>{t("kanban.card.checker_fail")}</span> : null}
+        {publishWaiting ? <span>{t("kanban.card.publish_waiting")}</span> : null}
         <button type="button" className="btn txt sm" onClick={() => onOpenNote(card.ref)}>
           {t("kanban.needs.open")}
         </button>

@@ -837,6 +837,7 @@ _MESSAGES = {
         "The app store was updated by another operation. Check the latest state, then try again."
     ),
     "name_taken": "A worktree of this project already has that name. Choose another name.",
+    "card_busy": "A chat of this card is still running. Wait until it ends, then try again.",
     "attachment_unavailable": (
         "The attached image is no longer on this PC, so it can't be used. "
         "Remove the attachment, then try again."
@@ -938,6 +939,17 @@ class WorktreeCardRow(TypedDict):
 
 
 _WORKTREE_CARD_FIELDS = ("vault_id", "card_ref", "card_key")
+# The `card_runs` kinds whose session reaches its card's Bot copy; a thread or routine run of the
+# card keeps its own copy.
+_CARD_COPY_RUN_KINDS = "('task','check','fix')"
+# Whether the `card_runs` row `r` reaches the card copy linked by `worktree_cards` row `l`, beside
+# that copy's own bound session: a check or fix run, or a task run claimed once the copy was
+# linked. A task thread bound to the card before the copy existed did not start in that copy
+# (hard rule 4: claimed before it started), so it keeps its own.
+_CARD_RUN_REACHES = "(r.kind IN ('check','fix') OR (r.kind='task' AND r.started_at>=l.linked_at))"
+# The card's copy by card (`_card_copies`): a `former` copy, its tree settled, is history and lets
+# the card get a new one.
+_CARD_COPY_OF_CARD = "l.vault_id=? AND l.card_key=? AND c.state<>'former'"
 # The rows a worktree cap counts: an adopted tree was not made by the app and takes no place.
 _COUNTED_WORKTREES = "SELECT count(*) FROM worktrees WHERE state<>'removed' AND origin<>'adopted'"
 _COUNTED_CHAT_WORKTREES = "SELECT count(*) FROM worktrees WHERE state<>'removed' AND origin='cli'"
@@ -3523,12 +3535,24 @@ class SessionStore:
         )
 
     def insert_bot_copy(
-        self, worktree: WorktreeRow, binding: BotCodeCopyRow, *, limit: int
+        self,
+        worktree: WorktreeRow,
+        binding: BotCodeCopyRow,
+        *,
+        limit: int,
+        card: WorktreeCardRow | None = None,
     ) -> None:
         """Reserve a creating worktree and its bound owner in one shared-cap transaction. The
         Bot must still exist with this code folder as its grant, read in the same transaction,
         so a Bot deleted or regranted since the caller's read is `conflict` and leaves no copy
-        that no release reaches."""
+        that no release reaches.
+
+        `card` makes it a Kanban card's copy: bound to a session (not a thread), the card a note
+        of the Bot's own vault (else `invalid_input`), linked in `worktree_cards` in the same
+        transaction with `linked_at` the row's `created_at`. A card already linked to a Bot copy
+        that is not `former` (bound, or released and not yet settled) is `conflict`, so
+        `card_copy` finds at most one; a `former` copy, its tree settled, leaves room for a new
+        one."""
         if (
             set(worktree) != set(_WORKTREE_FIELDS)
             or worktree["state"] != "creating"
@@ -3536,6 +3560,13 @@ class SessionStore:
             or binding["state"] != "bound"
             or binding["worktree_id"] != worktree["worktree_id"]
             or binding["workspace_id"] != worktree["workspace_id"]
+        ):
+            raise StateError("invalid_input")
+        if card is not None and (
+            not isinstance(card, dict)
+            or set(card) != set(_WORKTREE_CARD_FIELDS)
+            or not all(isinstance(card[field], str) for field in _WORKTREE_CARD_FIELDS)
+            or binding["session_id"] is None
         ):
             raise StateError("invalid_input")
         with self._connection(write=True) as connection:
@@ -3550,12 +3581,19 @@ class SessionStore:
                 ),
             ).fetchone()
             granted = connection.execute(
-                "SELECT 1 FROM bots b JOIN bot_code_folders f ON f.bot_id=b.bot_id "
+                "SELECT b.workspace_id FROM bots b JOIN bot_code_folders f ON f.bot_id=b.bot_id "
                 "WHERE b.bot_id=? AND f.workspace_id=?",
                 (binding["bot_id"], binding["workspace_id"]),
             ).fetchone()
             if held or not granted:
                 raise StateError("conflict")
+            if card is not None:
+                if card["vault_id"] != granted[0]:
+                    raise StateError("invalid_input")
+                if self._card_copies(
+                    connection, _CARD_COPY_OF_CARD, card["vault_id"], card["card_key"]
+                ):
+                    raise StateError("conflict")
             (count,) = connection.execute(_COUNTED_WORKTREES).fetchone()
             if count >= limit:
                 raise StateError("capacity")
@@ -3575,6 +3613,144 @@ class SessionStore:
                 f"VALUES ({','.join('?' * len(_BOT_CODE_COPY_FIELDS))})",
                 tuple(binding[field] for field in _BOT_CODE_COPY_FIELDS),
             )
+            if card is not None:
+                connection.execute(
+                    "INSERT INTO worktree_cards "
+                    "(worktree_id,vault_id,card_ref,card_key,linked_at) VALUES (?,?,?,?,?)",
+                    (
+                        worktree["worktree_id"],
+                        *(card[field] for field in _WORKTREE_CARD_FIELDS),
+                        worktree["created_at"],
+                    ),
+                )
+
+    @staticmethod
+    def _card_copies(
+        connection: sqlite3.Connection, where: str, *params: str
+    ) -> list[BotCodeCopyRow]:
+        """The Bot copies linked to a card (`worktree_cards` alias `l`, `bot_code_copies` alias
+        `c`) matching `where`, any state, at most two: a caller refuses more than one."""
+        rows = connection.execute(
+            f"SELECT {','.join(f'c.{field}' for field in _BOT_CODE_COPY_FIELDS)} "
+            "FROM worktree_cards l JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
+            f"WHERE {where} ORDER BY c.worktree_id LIMIT 2",
+            params,
+        ).fetchall()
+        return [
+            cast(BotCodeCopyRow, dict(zip(_BOT_CODE_COPY_FIELDS, row, strict=True))) for row in rows
+        ]
+
+    @staticmethod
+    def _one_copy(rows: list[BotCodeCopyRow]) -> BotCodeCopyRow | None:
+        if len(rows) > 1:
+            raise StateError("conflict")
+        return rows[0] if rows else None
+
+    def card_copy(self, vault_id: str, card_key: str) -> BotCodeCopyRow | None:
+        """The Bot copy linked to the card `card_key` of the vault `vault_id`, bound or released
+        (a `former` one is not chosen); `conflict` when more than one is."""
+        with self._connection() as connection:
+            return self._one_copy(
+                self._card_copies(connection, _CARD_COPY_OF_CARD, vault_id, card_key)
+            )
+
+    def card_copy_for_session(self, session_id: str) -> BotCodeCopyRow | None:
+        """The card copy `session_id` reaches, bound or released (never a `former` one): the one
+        bound to it, or the one linked to the card of its check or fix run, or of its task run
+        started at or after the copy's link (`card_runs`, any run state). A thread or routine
+        run reaches none. `conflict` when it reaches more than one."""
+        with self._connection() as connection:
+            rows = self._card_copies(
+                connection,
+                "c.state<>'former' AND (c.session_id=? OR EXISTS (SELECT 1 FROM card_runs r "
+                f"WHERE r.session_id=? AND {_CARD_RUN_REACHES} "
+                "AND r.workspace_id=l.vault_id AND r.card_key=l.card_key))",
+                session_id,
+                session_id,
+            )
+        return self._one_copy(rows)
+
+    @staticmethod
+    def _card_sessions(connection: sqlite3.Connection, vault_id: str, card_key: str) -> list[str]:
+        rows = connection.execute(
+            "SELECT r.session_id FROM card_runs r WHERE r.workspace_id=? AND r.card_key=? "
+            "AND (r.kind IN ('check','fix') OR EXISTS (SELECT 1 FROM worktree_cards l "
+            "JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
+            "WHERE l.vault_id=r.workspace_id AND l.card_key=r.card_key AND c.state<>'former' "
+            f"AND {_CARD_RUN_REACHES})) "
+            "UNION SELECT c.session_id FROM worktree_cards l "
+            "JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
+            "WHERE l.vault_id=? AND l.card_key=? AND c.session_id IS NOT NULL "
+            "AND c.state<>'former' "
+            "ORDER BY session_id",
+            (vault_id, card_key, vault_id, card_key),
+        ).fetchall()
+        return [row[0] for row in rows]
+
+    def card_sessions(self, vault_id: str, card_key: str) -> list[str]:
+        """Every session that reaches the card's copy (`card_copy_for_session`), by id: the one
+        a bound or released card copy is bound to, each of the card's check and fix runs and
+        each task run started at or after that copy's link, any run state."""
+        with self._connection() as connection:
+            return self._card_sessions(connection, vault_id, card_key)
+
+    def is_card_copy(self, worktree_id: str) -> bool:
+        """Whether the worktree is a Bot copy linked to a Kanban card, in any state."""
+        with self._connection() as connection:
+            return bool(self._card_copies(connection, "l.worktree_id=?", worktree_id))
+
+    def _release_card_copy(
+        self,
+        connection: sqlite3.Connection,
+        copy: BotCodeCopyRow,
+        vault_id: str,
+        card_key: str,
+        live: Callable[[str], bool],
+    ) -> bool:
+        """Release a bound card copy, in the caller's write transaction: `card_busy` while a
+        task, check or fix run of the card is live or `live` names any session of the card;
+        False when it was not bound."""
+        if copy["state"] != "bound":
+            return False
+        if connection.execute(
+            "SELECT 1 FROM card_runs WHERE workspace_id=? AND card_key=? AND state='live' "
+            f"AND kind IN {_CARD_COPY_RUN_KINDS}",
+            (vault_id, card_key),
+        ).fetchone() or any(live(s) for s in self._card_sessions(connection, vault_id, card_key)):
+            raise StateError("card_busy")
+        self._release_copies(connection, [copy["worktree_id"]])
+        return True
+
+    def release_card(
+        self, vault_id: str, card_key: str, *, live: Callable[[str], bool]
+    ) -> list[str]:
+        """Release the card's bound copy for the release sweep: the worktree ids released, empty
+        when the card has no copy or only a released or former one. `card_busy` while a task,
+        check or fix run of the card is live or `live(session_id)` is true for any of
+        `card_sessions`; `live` runs inside the write transaction, so it must not use this
+        store."""
+        with self._connection(write=True) as connection:
+            copy = self._one_copy(
+                self._card_copies(connection, _CARD_COPY_OF_CARD, vault_id, card_key)
+            )
+            if copy is None or not self._release_card_copy(
+                connection, copy, vault_id, card_key, live
+            ):
+                return []
+            return [copy["worktree_id"]]
+
+    def release_card_copy(self, worktree_id: str, *, live: Callable[[str], bool]) -> bool:
+        """Release the card copy `worktree_id` as `release_card` does: True when this call
+        released it, False when it was not bound; `not_found` when the worktree is no card
+        copy."""
+        with self._connection(write=True) as connection:
+            link = connection.execute(
+                "SELECT vault_id,card_key FROM worktree_cards WHERE worktree_id=?", (worktree_id,)
+            ).fetchone()
+            copy = self._one_copy(self._card_copies(connection, "l.worktree_id=?", worktree_id))
+            if link is None or copy is None:
+                raise StateError("not_found")
+            return self._release_card_copy(connection, copy, link[0], link[1], live)
 
     def bound_copy(self, session_id: str) -> BotCodeCopyRow | None:
         with self._connection() as connection:
@@ -3684,7 +3860,8 @@ class SessionStore:
 
     def sessions_using_worktree(self, worktree_id: str) -> list[str]:
         """Primary roots, additional entries that name it (a task across folders), bound
-        sessions and every source session of a bound Bot thread."""
+        sessions, every source session of a bound Bot thread and, for a card copy that is not
+        `former`, every session of its card (`card_sessions`)."""
         with self._connection() as connection:
             rows = connection.execute(
                 "SELECT session_id FROM session_roots WHERE worktree_id=? "
@@ -3696,6 +3873,14 @@ class SessionStore:
                 (worktree_id, worktree_id, worktree_id),
             ).fetchall()
             found = {row[0] for row in rows}
+            link = connection.execute(
+                "SELECT l.vault_id,l.card_key FROM worktree_cards l "
+                "JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
+                "WHERE l.worktree_id=? AND c.state<>'former'",
+                (worktree_id,),
+            ).fetchone()
+            if link is not None:
+                found.update(self._card_sessions(connection, link[0], link[1]))
             # Only a task's rows carry entries beside a worktree root (`_additional_roots_json`).
             for values in connection.execute(
                 f"SELECT {','.join(_SESSION_ROOT_COLUMNS)} FROM session_roots "

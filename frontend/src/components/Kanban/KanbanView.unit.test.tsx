@@ -2,8 +2,10 @@
 // under Vitest, which runs tests through Node, not a bundled browser.
 import { createHash } from "node:crypto";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
+import { CardLineApiError } from "../../clients/code/cardLineApi";
 import type { BotCardRun, BotRow, BotsApi } from "../../clients/messaging/botsApi";
+import { en } from "../../i18n";
 import { t, tf } from "../../i18n/t";
 import type { DisplayMetadata } from "../../state/noteMetadata";
 import type {
@@ -15,11 +17,11 @@ import type {
 import { TEAM } from "../Bots/team";
 import { READINESS_TEXT } from "../Bots/teamReadiness";
 import { SEND_ARM_MS } from "./KanbanNeedsYou";
-import { KanbanView, type KanbanViewProps } from "./KanbanView";
+import { type CardPublishValues, KanbanView, type KanbanViewProps } from "./KanbanView";
 import type { CardAnswer } from "./kanbanBody";
 import { KANBAN_BODY_CAP } from "./kanbanCards";
 import { cardMessage, wakeThreadMessage } from "./kanbanMessage";
-import type { KanbanWrite, WakeResult } from "./useCardAnswer";
+import { type KanbanWrite, UNDO_MS, type WakeResult } from "./useCardAnswer";
 import { KANBAN_RETRY_MS } from "./useKanbanRead";
 
 afterEach(() => {
@@ -1630,5 +1632,602 @@ describe("KanbanView run state: live/stopped tiles, Resume and Needs you", () =>
     setup(api, { botsApi: botsOf([checker]) });
     await screen.findByText("Ship the thing.");
     expect(await screen.findByText(t("kanban.needs.check_capped"))).toBeTruthy();
+  });
+});
+
+describe("KanbanView card line: Start, Publish and release (C3)", () => {
+  /** The words a card-line code reads as: the kanban catalog, then the projects one, else other. */
+  const lookupWord = (code: string): string =>
+    (en as Record<string, string | undefined>)[`kanban.refusal.${code}`] ??
+    (en as Record<string, string | undefined>)[`projects.refusal.${code}`] ??
+    t("kanban.refusal.other");
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const WORKTREE = "11111111-2222-4333-8444-555555555555";
+  const VALUES: CardPublishValues = {
+    worktree_id: WORKTREE,
+    policy_revision: 3,
+    root_physical_id: "1:2",
+    branch: "viki/bot-20261205-a1b2c3",
+    base: "main",
+    head_oid: "0123456789abcdef0123456789abcdef01234567",
+    title: "Fix login",
+  };
+  const VALUE_KEYS = [
+    "base",
+    "branch",
+    "head_oid",
+    "policy_revision",
+    "root_physical_id",
+    "title",
+    "worktree_id",
+  ];
+
+  function runOf(over: Partial<BotCardRun> & { ref: string }): BotCardRun {
+    return {
+      kind: "task",
+      review_key: null,
+      fixes: 0,
+      state: "ended",
+      started_at: "2026-11-01T00:00:00.000Z",
+      ended_at: "2026-11-01T00:05:00.000Z",
+      ...over,
+    };
+  }
+  /** A seat's Bot granted a code folder with the given slug (absent = no slug). */
+  function codeBot(
+    name: string,
+    seat: string,
+    slug: string | null,
+    runs: BotCardRun[] = [],
+  ): BotRow {
+    return {
+      ...botNamed(name, seatProfileId(seat)),
+      code_folder: { workspace_id: "w1", name: "Repo", ...(slug === null ? {} : { slug }) },
+      card_runs: runs,
+    } as BotRow;
+  }
+  const cardApi = (ref: string, status: string, tags: string[], note?: string): Api => ({
+    entries: async () => listingOf([ref]),
+    metadata: async () => batchOf([item(ref, { status, tags })]),
+    note: async () => rawNote(note ?? cardSource(status)),
+  });
+  const todoApi = (tags: string[] = ["owner/engineer", "project/viki"]) =>
+    cardApi("kanban/c.md", "todo", tags);
+
+  describe("Start", () => {
+    it("offers Start on a todo code card and calls onStartCard with the card and the owner Bot", async () => {
+      const engineer = codeBot("Engineer", "engineer", "viki");
+      const onStartCard = vi.fn<NonNullable<KanbanViewProps["onStartCard"]>>();
+      onStartCard.mockResolvedValue(undefined);
+      setup(todoApi(), { botsApi: botsOf([engineer]), onStartCard });
+      const tile = await waitFor(() => {
+        const li = cardOf("kanban/c.md");
+        expect(within(li).getByRole("button", { name: "Start" })).toBeTruthy();
+        return li;
+      });
+      fireEvent.click(within(tile).getByRole("button", { name: "Start" }));
+      await waitFor(() => expect(onStartCard).toHaveBeenCalledTimes(1));
+      expect(onStartCard).toHaveBeenCalledWith(
+        expect.objectContaining({ ref: "kanban/c.md", project: "viki" }),
+        "bot-Engineer",
+      );
+    });
+
+    it("offers Start on a working card with no live run, and none while a run is live", async () => {
+      const idle = codeBot("Engineer", "engineer", "viki", [
+        runOf({ ref: "kanban/c.md", state: "ended" }),
+      ]);
+      const onStartCard = vi.fn().mockResolvedValue(undefined);
+      const api = cardApi("kanban/c.md", "working", ["owner/engineer", "project/viki"]);
+      const { unmount } = setup(api, { botsApi: botsOf([idle]), onStartCard });
+      await within(await waitFor(() => cardOf("kanban/c.md"))).findByRole("button", {
+        name: "Start",
+      });
+      unmount();
+      const busy = codeBot("Engineer", "engineer", "viki", [
+        runOf({ ref: "kanban/c.md", state: "live", ended_at: null }),
+      ]);
+      setup(api, { botsApi: botsOf([busy]), onStartCard });
+      await screen.findByText("Engineer is working on it");
+      expect(within(cardOf("kanban/c.md")).queryByRole("button", { name: "Start" })).toBeNull();
+    });
+
+    it("keeps the button busy while the start runs, and starts once", async () => {
+      const engineer = codeBot("Engineer", "engineer", "viki");
+      const pending = deferred<void>();
+      const onStartCard = vi.fn().mockReturnValue(pending.promise);
+      setup(todoApi(), { botsApi: botsOf([engineer]), onStartCard });
+      const button = await within(await waitFor(() => cardOf("kanban/c.md"))).findByRole("button", {
+        name: "Start",
+      });
+      fireEvent.click(button);
+      fireEvent.click(button);
+      await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(true));
+      expect(button.getAttribute("aria-busy")).toBe("true");
+      expect(onStartCard).toHaveBeenCalledTimes(1);
+      await act(async () => pending.resolve());
+      await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+      expect(button.getAttribute("aria-busy")).toBeNull();
+    });
+
+    it.each([
+      ["card_held", t("kanban.refusal.card_held")],
+      ["trust_required", t("projects.refusal.trust_required")],
+      ["never_heard_of_it", t("kanban.refusal.other")],
+      ["toString", t("kanban.refusal.other")],
+    ])("words a %s refusal by the lookup rule", async (code, words) => {
+      const engineer = codeBot("Engineer", "engineer", "viki");
+      const onStartCard = vi.fn().mockRejectedValue(new CardLineApiError(code));
+      setup(todoApi(), { botsApi: botsOf([engineer]), onStartCard });
+      const tile = await waitFor(() => cardOf("kanban/c.md"));
+      fireEvent.click(await within(tile).findByRole("button", { name: "Start" }));
+      expect((await within(tile).findByRole("alert")).textContent).toBe(words);
+      // The button is free again for a retry.
+      expect(
+        (within(tile).getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
+
+    it("words an error with no code as the other refusal", async () => {
+      const engineer = codeBot("Engineer", "engineer", "viki");
+      const onStartCard = vi.fn().mockRejectedValue(new Error("boom"));
+      setup(todoApi(), { botsApi: botsOf([engineer]), onStartCard });
+      const tile = await waitFor(() => cardOf("kanban/c.md"));
+      fireEvent.click(await within(tile).findByRole("button", { name: "Start" }));
+      expect((await within(tile).findByRole("alert")).textContent).toBe(t("kanban.refusal.other"));
+    });
+
+    it("shows no no_project note when the owner Bot has no code folder", async () => {
+      const plain = botNamed("Engineer", seatProfileId("engineer"));
+      const onStartCard = vi.fn();
+      setup(todoApi(["owner/engineer"]), { botsApi: botsOf([plain]), onStartCard });
+      const tile = await waitFor(() => cardOf("kanban/c.md"));
+      // The owner Bot resolves (its tag shows) before the note would.
+      await waitFor(() => expect(tagName(tile)).toBe("Engineer"));
+      expect(within(tile).queryByText(t("kanban.start.no_project"))).toBeNull();
+      expect(within(tile).queryByRole("button", { name: "Start" })).toBeNull();
+    });
+
+    it("shows the refusal note, not the button, when the card cannot start", async () => {
+      const cases: [string[], BotRow, string][] = [
+        [["owner/engineer"], codeBot("Engineer", "engineer", "viki"), t("kanban.start.no_project")],
+        [
+          ["owner/engineer", "project/a", "project/b"],
+          codeBot("Engineer", "engineer", "a"),
+          t("kanban.start.several_projects"),
+        ],
+        [["project/viki"], codeBot("Engineer", "engineer", "viki"), t("kanban.start.no_owner")],
+        [
+          ["owner/engineer", "project/viki"],
+          codeBot("Engineer", "engineer", "other"),
+          tf("kanban.start.not_granted", { bot: "Engineer", project: "viki" }),
+        ],
+      ];
+      for (const [tags, bot, note] of cases) {
+        const onStartCard = vi.fn();
+        const { unmount } = setup(todoApi(tags), { botsApi: botsOf([bot]), onStartCard });
+        const tile = await waitFor(() => cardOf("kanban/c.md"));
+        await within(tile).findByText(note);
+        expect(within(tile).queryByRole("button", { name: "Start" })).toBeNull();
+        unmount();
+      }
+    });
+
+    it("adds no button and no note without onStartCard", async () => {
+      const engineer = codeBot("Engineer", "engineer", "viki");
+      setup(todoApi(), { botsApi: botsOf([engineer]) });
+      await screen.findByText("Engineer");
+      const tile = cardOf("kanban/c.md");
+      expect(within(tile).queryByRole("button", { name: "Start" })).toBeNull();
+      expect(tile.textContent).not.toContain("start");
+    });
+
+    it("has no Start on a review card", async () => {
+      const engineer = codeBot("Engineer", "engineer", "viki");
+      setup(cardApi("kanban/c.md", "review", ["owner/engineer", "project/viki"]), {
+        botsApi: botsOf([engineer]),
+        onStartCard: vi.fn(),
+      });
+      await waitFor(() => cardOf("kanban/c.md"));
+      await waitFor(() => expect(screen.getAllByText("Engineer").length).toBeGreaterThan(0));
+      expect(within(cardOf("kanban/c.md")).queryByRole("button", { name: "Start" })).toBeNull();
+    });
+  });
+
+  describe("Resume of a stopped code card goes through Start", () => {
+    const stoppedRun = (ref: string) =>
+      runOf({
+        ref,
+        kind: "task",
+        state: "ended",
+        started_at: iso(at(9, 23)),
+        ended_at: iso(at(10, 0, 5)),
+      });
+    const stoppedApi = (tags: string[]): Api => ({
+      entries: async () => ({
+        entries: [{ ref: "kanban/w.md", modified: at(10, 0) / 1000 }],
+        partial: false,
+        partial_reasons: [],
+      }),
+      metadata: async () => batchOf([item("kanban/w.md", { status: "working", tags })]),
+      note: async () => rawNote(cardSource("working")),
+    });
+    const resumeButton = () => screen.findByRole("button", { name: /Resume/ });
+
+    it("calls onStartCard with the owner Bot and not onResume, then shows resumed", async () => {
+      const engineer = codeBot("Engineer", "engineer", "viki", [stoppedRun("kanban/w.md")]);
+      const onResume = vi.fn();
+      const onStartCard = vi.fn().mockResolvedValue(undefined);
+      setup(stoppedApi(["owner/engineer", "project/viki"]), {
+        botsApi: botsOf([engineer]),
+        write: writeOf(vi.fn<VaultApi["saveNote"]>()),
+        onResume,
+        onStartCard,
+        nowMs: at(10, 1),
+      });
+      fireEvent.click(await resumeButton());
+      await waitFor(() => expect(onStartCard).toHaveBeenCalledTimes(1));
+      expect(onStartCard).toHaveBeenCalledWith(
+        expect.objectContaining({ ref: "kanban/w.md" }),
+        "bot-Engineer",
+      );
+      expect(onResume).not.toHaveBeenCalled();
+      expect(
+        await screen.findByText(tf("kanban.notice.resumed", { bot: "Engineer", title: "w" })),
+      ).toBeTruthy();
+    });
+
+    it("shows resume_failed and the refusal word when Start is refused", async () => {
+      const engineer = codeBot("Engineer", "engineer", "viki", [stoppedRun("kanban/w.md")]);
+      const onStartCard = vi.fn().mockRejectedValue(new CardLineApiError("card_busy"));
+      setup(stoppedApi(["owner/engineer", "project/viki"]), {
+        botsApi: botsOf([engineer]),
+        write: writeOf(vi.fn<VaultApi["saveNote"]>()),
+        onResume: vi.fn(),
+        onStartCard,
+        nowMs: at(10, 1),
+      });
+      fireEvent.click(await resumeButton());
+      expect(
+        await screen.findByText(tf("kanban.notice.resume_failed", { bot: "Engineer", title: "w" })),
+      ).toBeTruthy();
+      expect(within(cardOf("kanban/w.md")).getByRole("alert").textContent).toBe(
+        t("kanban.refusal.card_busy"),
+      );
+    });
+
+    it("keeps today's onResume for a card that is not a startable code card", async () => {
+      const engineer = codeBot("Engineer", "engineer", "viki", [stoppedRun("kanban/w.md")]);
+      const onResume = vi.fn().mockResolvedValue("thread");
+      const onStartCard = vi.fn();
+      setup(stoppedApi(["owner/engineer"]), {
+        botsApi: botsOf([engineer]),
+        write: writeOf(vi.fn<VaultApi["saveNote"]>()),
+        onResume,
+        onStartCard,
+        nowMs: at(10, 1),
+      });
+      fireEvent.click(await resumeButton());
+      await waitFor(() => expect(onResume).toHaveBeenCalledWith(engineer, "kanban/w.md"));
+      expect(onStartCard).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Publish", () => {
+    const LINE = "- 2026-11-20 · engineer · review · this card · ready for review · none";
+    const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+    const reviewSource = (verdict: string) =>
+      "---\ntype: card\nstatus: review\nmodified: 2026-11-20\n---\n\n" +
+      "## Summary\nWhat: Ship the thing.\n\n" +
+      `## Check\nVerdict: ${verdict}\n\n` +
+      `## Handoff\n${LINE}\n`;
+    const checker = () =>
+      botWithRunsOf("Checker", "checker", [
+        runOf({
+          ref: "kanban/r.md",
+          kind: "check",
+          review_key: sha(LINE),
+          state: "ended",
+          started_at: "2026-11-20T10:00:00.000Z",
+          ended_at: "2026-11-20T10:05:00.000Z",
+        }),
+      ]);
+    function botWithRunsOf(name: string, seat: string, runs: BotCardRun[]): BotRow {
+      return { ...botNamed(name, seatProfileId(seat)), card_runs: runs } as BotRow;
+    }
+    const reviewApi = (verdict = "PASS"): Api => ({
+      entries: async () => ({
+        entries: [{ ref: "kanban/r.md", modified: Date.parse("2026-11-20T10:00:00.000Z") / 1000 }],
+        partial: false,
+        partial_reasons: [],
+      }),
+      metadata: async () =>
+        batchOf([
+          item("kanban/r.md", { status: "review", tags: ["owner/engineer", "project/viki"] }),
+        ]),
+      note: async () => rawNote(reviewSource(verdict)),
+    });
+    type Spy<K extends "readPublish" | "onPublishCard"> = Mock<NonNullable<KanbanViewProps[K]>>;
+    function handlers(
+      over: { readPublish?: Spy<"readPublish">; onPublishCard?: Spy<"onPublishCard"> } = {},
+    ) {
+      const readPublish =
+        over.readPublish ??
+        vi.fn<NonNullable<KanbanViewProps["readPublish"]>>().mockResolvedValue({ ...VALUES });
+      const onPublishCard =
+        over.onPublishCard ??
+        vi.fn<NonNullable<KanbanViewProps["onPublishCard"]>>().mockResolvedValue(undefined);
+      const onPublishRefresh = vi.fn();
+      const cardCopy = vi.fn(() => ({ openPr: false }));
+      return {
+        cardCopy,
+        readPublish,
+        onPublishCard,
+        onPublishRefresh,
+        props: {
+          cardCopy,
+          readPublish,
+          onPublishCard,
+          onPublishRefresh,
+        } satisfies Partial<KanbanViewProps>,
+      };
+    }
+    const tileOf = () => within(cardOf("kanban/r.md"));
+    const publishButton = () => waitFor(() => tileOf().getByRole("button", { name: "Publish" }));
+    const confirmText = (values = VALUES) =>
+      tf("kanban.publish.confirm", {
+        branch: values.branch,
+        base: values.base,
+        title: values.title,
+        commit: values.head_oid.slice(0, 12),
+      });
+    async function openConfirm(h: ReturnType<typeof handlers>) {
+      setup(reviewApi(), { botsApi: botsOf([checker()]), ...h.props });
+      fireEvent.click(await publishButton());
+      return screen.findByRole("alertdialog");
+    }
+
+    it("offers Publish and says a publish is waiting on a passed review card with a card copy", async () => {
+      const h = handlers();
+      setup(reviewApi(), { botsApi: botsOf([checker()]), ...h.props });
+      await publishButton();
+      expect(tileOf().getByText(t("kanban.card.publish_waiting"))).toBeTruthy();
+      expect(h.cardCopy).toHaveBeenCalledWith("kanban/r.md");
+      expect(h.readPublish).not.toHaveBeenCalled();
+    });
+
+    it("says a publish is waiting in the Needs you item too", async () => {
+      const h = handlers();
+      setup(reviewApi(), { botsApi: botsOf([checker()]), ...h.props });
+      await publishButton();
+      const needs = screen.getByRole("region", { name: /Needs you/ });
+      expect(within(needs).getByText(t("kanban.card.publish_waiting"))).toBeTruthy();
+    });
+
+    it("offers nothing without a counted PASS", async () => {
+      const h = handlers();
+      setup(reviewApi("FAIL"), { botsApi: botsOf([checker()]), ...h.props });
+      await screen.findByText(t("kanban.card.checker_fail"));
+      expect(tileOf().queryByRole("button", { name: "Publish" })).toBeNull();
+      expect(tileOf().queryByText(t("kanban.card.publish_waiting"))).toBeNull();
+    });
+
+    it("withdraws Publish once the card has no card-copy row or its branch has an open pull request", async () => {
+      const h = handlers();
+      const view = setup(reviewApi(), { botsApi: botsOf([checker()]), ...h.props });
+      await publishButton();
+      for (const cardCopy of [() => null, () => ({ openPr: true })]) {
+        view.rerender(<KanbanView {...view.props} {...h.props} cardCopy={cardCopy} />);
+        await waitFor(() => expect(tileOf().queryByRole("button", { name: "Publish" })).toBeNull());
+        expect(tileOf().queryByText(t("kanban.card.publish_waiting"))).toBeNull();
+        view.rerender(<KanbanView {...view.props} {...h.props} />);
+        await publishButton();
+      }
+    });
+
+    it("offers nothing without the handlers, or on a todo card", async () => {
+      setup(reviewApi(), { botsApi: botsOf([checker()]) });
+      await screen.findByText("Ship the thing.");
+      expect(tileOf().queryByRole("button", { name: "Publish" })).toBeNull();
+      expect(tileOf().queryByText(t("kanban.card.publish_waiting"))).toBeNull();
+    });
+
+    it("reads once, confirms with exactly the read branch, base, title and 12-hex commit, and sends exactly those values", async () => {
+      const h = handlers();
+      const dialog = await openConfirm(h);
+      expect(h.readPublish).toHaveBeenCalledTimes(1);
+      expect(h.readPublish).toHaveBeenCalledWith(
+        expect.objectContaining({ ref: "kanban/r.md", project: "viki" }),
+      );
+      expect(dialog.textContent).toContain(confirmText());
+      expect(dialog.textContent).toContain("0123456789ab");
+      expect(dialog.textContent).not.toContain("0123456789abc");
+      expect(h.onPublishCard).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Publish" }));
+      await waitFor(() => expect(h.onPublishCard).toHaveBeenCalledTimes(1));
+      const [sentCard, sent] = h.onPublishCard.mock.calls[0] ?? [];
+      expect(sentCard).toEqual(expect.objectContaining({ ref: "kanban/r.md" }));
+      expect(sent).toEqual(VALUES);
+      expect(Object.keys(sent ?? {}).sort()).toEqual(VALUE_KEYS);
+      // Nothing was read again between the confirm and the send.
+      expect(h.readPublish).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    });
+
+    it("shows and sends the values it was handed even when they are not what a second read would give", async () => {
+      // Every field differs from the other read, so any substituted value shows.
+      const first: CardPublishValues = {
+        worktree_id: "99999999-2222-4333-8444-555555555555",
+        policy_revision: 8,
+        root_physical_id: "7:9",
+        branch: "viki/bot-20261206-ffffff",
+        base: "develop",
+        head_oid: "fedcba9876543210fedcba9876543210fedcba98",
+        title: "Other title",
+      };
+      const h = handlers({
+        readPublish: vi
+          .fn<NonNullable<KanbanViewProps["readPublish"]>>()
+          .mockResolvedValueOnce({ ...first })
+          .mockResolvedValue({ ...VALUES }),
+      });
+      const dialog = await openConfirm(h);
+      expect(dialog.textContent).toContain(confirmText(first));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Publish" }));
+      await waitFor(() => expect(h.onPublishCard).toHaveBeenCalledTimes(1));
+      expect(h.onPublishCard.mock.calls[0]?.[1]).toEqual(first);
+    });
+
+    it("sends nothing on Cancel and closes the dialog", async () => {
+      const h = handlers();
+      const dialog = await openConfirm(h);
+      fireEvent.click(within(dialog).getByRole("button", { name: t("common.button.cancel") }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(h.onPublishCard).not.toHaveBeenCalled();
+      expect(h.onPublishRefresh).not.toHaveBeenCalled();
+    });
+
+    it("sends once however often Publish is confirmed while it runs", async () => {
+      const pending = deferred<void>();
+      const h = handlers({
+        onPublishCard: vi
+          .fn<NonNullable<KanbanViewProps["onPublishCard"]>>()
+          .mockReturnValue(pending.promise),
+      });
+      const dialog = await openConfirm(h);
+      const confirm = within(dialog).getByRole("button", { name: "Publish" });
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+      await waitFor(() => expect(h.onPublishCard).toHaveBeenCalledTimes(1));
+      expect(confirm.getAttribute("aria-disabled")).toBe("true");
+      await act(async () => pending.resolve());
+      expect(h.onPublishCard).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["AbortError", new DOMException("aborted", "AbortError")],
+      ["TimeoutError", new DOMException("timed out", "TimeoutError")],
+    ])("words a %s as maybe gone through and asks App to refresh", async (_name, error) => {
+      const h = handlers({
+        onPublishCard: vi
+          .fn<NonNullable<KanbanViewProps["onPublishCard"]>>()
+          .mockRejectedValue(error),
+      });
+      const dialog = await openConfirm(h);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Publish" }));
+      expect((await tileOf().findByRole("alert")).textContent).toBe(t("kanban.publish.timeout"));
+      expect(h.onPublishRefresh).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+
+    it.each([
+      ["an unavailable answer", new CardLineApiError("unavailable")],
+      ["push_unknown", new CardLineApiError("push_unknown")],
+      ["a dropped connection (TypeError)", new TypeError("Failed to fetch")],
+    ])("words %s as maybe gone through and asks App to refresh", async (_name, error) => {
+      const h = handlers({
+        onPublishCard: vi
+          .fn<NonNullable<KanbanViewProps["onPublishCard"]>>()
+          .mockRejectedValue(error),
+      });
+      const dialog = await openConfirm(h);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Publish" }));
+      expect((await tileOf().findByRole("alert")).textContent).toBe(t("kanban.publish.timeout"));
+      expect(h.onPublishRefresh).toHaveBeenCalledTimes(1);
+    });
+
+    it("words a published pull request without a link", async () => {
+      const noLink = handlers({
+        onPublishCard: vi
+          .fn<NonNullable<KanbanViewProps["onPublishCard"]>>()
+          .mockResolvedValue({ number: null, url: null }),
+      });
+      const dialog = await openConfirm(noLink);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Publish" }));
+      expect((await tileOf().findByRole("alert")).textContent).toBe(
+        "Pushed and opened a draft pull request. Refresh to see its link.",
+      );
+      expect(noLink.onPublishRefresh).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows no note when the published pull request has its link", async () => {
+      const linked = handlers({
+        onPublishCard: vi
+          .fn<NonNullable<KanbanViewProps["onPublishCard"]>>()
+          .mockResolvedValue({ number: 41, url: "https://github.com/o/r/pull/41" }),
+      });
+      const dialog = await openConfirm(linked);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Publish" }));
+      await waitFor(() => expect(linked.onPublishCard).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(tileOf().queryByRole("alert")).toBeNull();
+    });
+
+    it.each(["stale_review", "card_changed", "pr_changed", "worktree_moved", "no_such_code"])(
+      "words a %s refusal and sends nothing more",
+      async (code) => {
+        const h = handlers({
+          onPublishCard: vi
+            .fn<NonNullable<KanbanViewProps["onPublishCard"]>>()
+            .mockRejectedValue(new CardLineApiError(code)),
+        });
+        const dialog = await openConfirm(h);
+        fireEvent.click(within(dialog).getByRole("button", { name: "Publish" }));
+        expect((await tileOf().findByRole("alert")).textContent).toBe(lookupWord(code));
+        expect(h.onPublishCard).toHaveBeenCalledTimes(1);
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+      },
+    );
+
+    it("shows a refusal word when the fresh read fails, and opens no confirm", async () => {
+      const h = handlers({
+        readPublish: vi
+          .fn<NonNullable<KanbanViewProps["readPublish"]>>()
+          .mockRejectedValue(new CardLineApiError("worktree_not_ready")),
+      });
+      setup(reviewApi(), { botsApi: botsOf([checker()]), ...h.props });
+      fireEvent.click(await publishButton());
+      expect((await tileOf().findByRole("alert")).textContent).toBe(
+        lookupWord("worktree_not_ready"),
+      );
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(h.onPublishCard).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Release", () => {
+    it("releases a code card after Approve once the undo window passes, and not when undone", async () => {
+      vi.spyOn(crypto.subtle, "digest").mockImplementation(
+        async (_algorithm, data) =>
+          Uint8Array.from(
+            createHash("sha256")
+              .update(ArrayBuffer.isView(data) ? data : new Uint8Array(data))
+              .digest(),
+          ).buffer,
+      );
+      const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(saveOutcome());
+      const onReleaseCard = vi.fn().mockResolvedValue(undefined);
+      setup(cardApi("kanban/r.md", "review", ["owner/engineer", "project/viki"]), {
+        botsApi: botsOf([botNamed("Engineer", seatProfileId("engineer"))]),
+        write: writeOf(saveNote),
+        onReleaseCard,
+        nowMs: at(20, 9),
+      });
+      const approve = await screen.findByRole("button", { name: t("kanban.needs.approve") });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      fireEvent.click(approve);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(saveNote).toHaveBeenCalledTimes(1);
+      expect(onReleaseCard).not.toHaveBeenCalled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(UNDO_MS);
+      });
+      expect(onReleaseCard).toHaveBeenCalledTimes(1);
+      expect(onReleaseCard).toHaveBeenCalledWith(
+        expect.objectContaining({ ref: "kanban/r.md", project: "viki" }),
+      );
+    });
   });
 });

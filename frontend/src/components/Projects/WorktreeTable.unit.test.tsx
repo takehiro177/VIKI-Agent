@@ -103,6 +103,7 @@ interface Handlers {
   onDismiss: (pendingId: string) => void;
   onRaiseLimit?: () => void;
   outsideApi?: OutsideApi;
+  onOpenCard?: (card: { vault_id: string; ref: string }) => void;
 }
 
 /** What the Projects page does: rows from the roots store, the group from `projectRows`. */
@@ -141,6 +142,7 @@ function handlersOf(props: {
   start?: () => Promise<string | null>;
   onRaiseLimit?: () => void;
   outsideApi?: OutsideApi;
+  onOpenCard?: (card: { vault_id: string; ref: string }) => void;
 }) {
   const handlers = {
     onOpenWorktree: vi.fn(),
@@ -151,6 +153,7 @@ function handlersOf(props: {
     onDismiss: vi.fn(),
     ...(props.onRaiseLimit ? { onRaiseLimit: props.onRaiseLimit } : {}),
     ...(props.outsideApi ? { outsideApi: props.outsideApi } : {}),
+    ...(props.onOpenCard ? { onOpenCard: props.onOpenCard } : {}),
   };
   return handlers;
 }
@@ -162,6 +165,7 @@ async function setup(
     start?: () => Promise<string | null>;
     onRaiseLimit?: () => void;
     outsideApi?: OutsideApi;
+    onOpenCard?: (card: { vault_id: string; ref: string }) => void;
     extra?: Extra;
   } = {},
 ) {
@@ -1778,4 +1782,22 @@ test("the outside list is mounted only with its client", async () => {
   cleanup();
   await setup(stub());
   expect(screen.queryByText(EN["worktrees.outside.empty"])).toBeNull();
+});
+
+test("a card copy's Open card opens the card its row names; without the handler it is no button", async () => {
+  const card = { vault_id: "00000000-0000-4000-8000-0000000000c1", ref: "kanban/fix-login.md" };
+  const patch = (group: ProjectGroup): ProjectGroup => ({
+    ...group,
+    rows: group.rows.map((r) => ({ ...r, card, action: { kind: "open_card" as const } })),
+  });
+  const row = worktree({ branch: "viki/card" });
+  const onOpenCard = vi.fn();
+  const { onOpenWorktree } = await setup(stub([row]), { onOpenCard, extra: { patch } });
+  fireEvent.click(rowOf("viki/card").getByRole("button", { name: "Open card" }));
+  expect(onOpenCard).toHaveBeenCalledWith(card);
+  expect(onOpenWorktree).not.toHaveBeenCalled();
+  cleanup();
+  resetRoots();
+  await setup(stub([row]), { extra: { patch } });
+  expect(rowOf("viki/card").queryByRole("button", { name: "Open card" })).toBeNull();
 });

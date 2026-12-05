@@ -295,8 +295,9 @@ class BotService:
                 chat = self._chat(connection, row, workspace)
                 latest = self._latest(connection, row["bot_id"])
                 folder = connection.execute(
-                    "SELECT f.workspace_id,w.name,w.kind FROM bot_code_folders f "
-                    "JOIN workspaces w ON w.workspace_id=f.workspace_id WHERE f.bot_id=?",
+                    "SELECT f.workspace_id,w.name,w.kind,p.slug FROM bot_code_folders f "
+                    "JOIN workspaces w ON w.workspace_id=f.workspace_id "
+                    "LEFT JOIN projects p ON p.workspace_id=f.workspace_id WHERE f.bot_id=?",
                     (row["bot_id"],),
                 ).fetchone()
                 if folder is not None and folder["kind"] != "code":
@@ -325,7 +326,11 @@ class BotService:
                     "latest_delivery": latest,
                     "code_folder": None
                     if folder is None
-                    else {"workspace_id": folder["workspace_id"], "name": folder["name"]},
+                    else {
+                        "workspace_id": folder["workspace_id"],
+                        "name": folder["name"],
+                        "slug": folder["slug"],
+                    },
                     # This Bot's newest run per Kanban card, newest first, at most 16.
                     "card_runs": runs,
                 }

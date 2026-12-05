@@ -18,6 +18,7 @@ import {
   kanbanLanes,
   type NeedsYouSet,
   needsYouSet,
+  startTarget,
   wakeTarget,
 } from "../Kanban/kanbanCards";
 import { wakeThreadMessage } from "../Kanban/kanbanMessage";
@@ -44,6 +45,11 @@ export interface BotHomeProps {
   write: KanbanWrite | null;
   onWake?: KanbanViewProps["onWake"];
   onResume?: KanbanViewProps["onResume"];
+  /** A stopped code card's Resume goes through Start, as on Kanban, so its worktree is reused. */
+  onStartCard?: KanbanViewProps["onStartCard"];
+  /** Lets a code card's worktree go once Approve or Cancel card passed its undo window, as on
+   * Kanban. */
+  onReleaseCard?: KanbanViewProps["onReleaseCard"];
   memory?: BotMemoryAccess;
   usage: boolean;
   folds: ReadonlyMap<string, boolean>;
@@ -151,6 +157,8 @@ function BotHomeRead({
   write,
   onWake,
   onResume,
+  onStartCard,
+  onReleaseCard,
   memory,
   usage,
   folds,
@@ -195,6 +203,7 @@ function BotHomeRead({
           wake: (target: BotRow, ref: string) =>
             onWake(target, t("kanban.wake.message"), wakeThreadMessage(ref), ref),
         }),
+    ...(onReleaseCard === undefined ? {} : { release: onReleaseCard }),
     onSettled: () => request(),
     ...(nowMs === undefined ? {} : { nowMs }),
   });
@@ -231,23 +240,35 @@ function BotHomeRead({
   }
 
   /** A stopped card's Resume: the run's own Bot (never the card's current wake target), at most
-   * one in flight, as KanbanView's `resumeItem`. */
+   * one in flight, as KanbanView's `resumeItem`. A code card (`startTarget` answers start)
+   * resumes through Start with its owner Bot instead, so its worktree is reused. */
   async function resumeItem(item: NeedsYouItem): Promise<void> {
-    if (!onResume || resumingRef.current) return;
+    if (resumingRef.current) return;
     const view = runs.get(item.card.ref);
     if (!view) return;
+    const target = onStartCard ? startTarget(item.card, bots, workspaceId) : null;
+    const starting = target?.kind === "start" ? target : null;
+    if (!starting && !onResume) return;
     resumingRef.current = true;
     setResuming(true);
     let result: WakeResult;
+    let runBot = view.bot;
     try {
-      result = await onResume(view.bot, item.card.ref);
+      if (starting && onStartCard) {
+        runBot = starting.bot;
+        await onStartCard(item.card, starting.botId);
+        result = "thread";
+      } else if (onResume) {
+        result = await onResume(view.bot, item.card.ref);
+      } else {
+        result = "failed";
+      }
     } catch {
       result = "failed";
     }
     resumingRef.current = false;
     if (!mountedRef.current) return;
     setResuming(false);
-    const { bot: runBot } = view;
     setResumeNotice(
       result === "thread"
         ? { kind: "resumed", title: item.card.title, bot: runBot }

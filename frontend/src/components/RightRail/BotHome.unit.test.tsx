@@ -507,3 +507,89 @@ describe("BotHome Resume", () => {
     ).toBeTruthy();
   });
 });
+
+describe("BotHome Resume of a code card", () => {
+  const stoppedRun = runOf({
+    ref: "kanban/w.md",
+    state: "ended",
+    started_at: new Date(2026, 10, 9, 23).toISOString(),
+    ended_at: new Date(2026, 10, 10, 0, 5).toISOString(),
+  });
+  const codeApi: Api = {
+    entries: async () => ({
+      entries: [{ ref: "kanban/w.md", modified: new Date(2026, 10, 10, 0).getTime() / 1000 }],
+      partial: false,
+      partial_reasons: [],
+    }),
+    metadata: async () =>
+      batchOf([item("kanban/w.md", { status: "working", tags: [...OWN, "project/app"] })]),
+    note: async () => rawNote(cardSource("working")),
+  };
+
+  it("resumes through Start with the owner Bot, never the plain Resume, and shows the notice", async () => {
+    const coder = botNamed("Engineer", "engineer", {
+      card_runs: [stoppedRun],
+      code_folder: { workspace_id: "c1", name: "app", slug: "app" },
+    });
+    const onStartCard = vi.fn<NonNullable<BotHomeProps["onStartCard"]>>().mockResolvedValue();
+    const onResume = vi.fn<(bot: BotRow, ref: string) => Promise<WakeResult>>();
+    setup(codeApi, {
+      bot: coder,
+      botsApi: botsOf([coder]),
+      write: writeOf(vi.fn<VaultApi["saveNote"]>()),
+      onResume,
+      onStartCard,
+      nowMs: new Date(2026, 10, 10, 1).getTime(),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /Resume/ }));
+    await waitFor(() => expect(onStartCard).toHaveBeenCalledTimes(1));
+    expect(onStartCard).toHaveBeenCalledWith(
+      expect.objectContaining({ ref: "kanban/w.md", project: "app" }),
+      coder.bot_id,
+    );
+    expect(onResume).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText(tf("kanban.notice.resumed", { bot: "Engineer", title: "w" })),
+    ).toBeTruthy();
+  });
+
+  it("says the resume failed when Start is refused", async () => {
+    const coder = botNamed("Engineer", "engineer", {
+      card_runs: [stoppedRun],
+      code_folder: { workspace_id: "c1", name: "app", slug: "app" },
+    });
+    const onStartCard = vi
+      .fn<NonNullable<BotHomeProps["onStartCard"]>>()
+      .mockRejectedValue(new Error("card_held"));
+    setup(codeApi, {
+      bot: coder,
+      botsApi: botsOf([coder]),
+      write: writeOf(vi.fn<VaultApi["saveNote"]>()),
+      onStartCard,
+      nowMs: new Date(2026, 10, 10, 1).getTime(),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /Resume/ }));
+    expect(
+      await screen.findByText(tf("kanban.notice.resume_failed", { bot: "Engineer", title: "w" })),
+    ).toBeTruthy();
+  });
+
+  it("keeps the plain Resume for a code card its Bot isn't granted", async () => {
+    const plain = botNamed("Engineer", "engineer", { card_runs: [stoppedRun] });
+    const onStartCard = vi.fn<NonNullable<BotHomeProps["onStartCard"]>>();
+    const onResume = vi
+      .fn<(bot: BotRow, ref: string) => Promise<WakeResult>>()
+      .mockResolvedValue("thread");
+    setup(codeApi, {
+      bot: plain,
+      botsApi: botsOf([plain]),
+      write: writeOf(vi.fn<VaultApi["saveNote"]>()),
+      onResume,
+      onStartCard,
+      nowMs: new Date(2026, 10, 10, 1).getTime(),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /Resume/ }));
+    await waitFor(() => expect(onResume).toHaveBeenCalledTimes(1));
+    expect(onStartCard).not.toHaveBeenCalled();
+  });
+});

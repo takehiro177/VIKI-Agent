@@ -107,11 +107,12 @@ describe("seat starters", () => {
     expect(checker?.instructions).not.toMatch(/(^|\s)\/kanban\b/);
   });
 
-  it("keep Engineer code work in the named copy and leave integration to Code", () => {
+  it("keep Engineer code work in the named copy, commit only and leave publishing to the owner", () => {
     const engineer = SEAT_STARTERS.find((starter) => starter.name === "Engineer");
     expect(engineer?.instructions).toContain(
-      "- Code: use only the copy this chat names, never the original folder. Commit on its branch; never push. Hand review and integration to Code.",
+      "- Code: use only the copy this chat names, never the original folder. Commit on the card's branch; never push. The owner publishes from the card.",
     );
+    expect(engineer?.instructions).not.toContain("Hand review and integration to Code");
     expect(engineer?.instructions).toContain(
       "These are work rules, not a sandbox; follow the code's own instructions and permissions.",
     );

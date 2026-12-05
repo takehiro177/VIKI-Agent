@@ -9,7 +9,8 @@ argument list each, every value in equals form so none can become a flag:
 `pr ready <n> --repo=<o>/<r>` and `pr merge <n> --repo=<o>/<r> --squash --match-head-commit=<oid>`.
 Nothing else is written to GitHub. The checks before a write, in order, each a fixed code: the
 body (`invalid_body`), the worktree row `ready` (`unknown_worktree`, `worktree_not_ready`), not a
-Bot code copy (`bot_copy`), the folder's admission (`code_checkout.admit`), one action per worktree
+Bot code copy, though a Kanban card's Bot copy passes for `ready`, `merge` and `create_card`
+(`bot_copy`), the folder's admission (`code_checkout.admit`), one action per worktree
 at a time (`pr_busy`), a `gh` slot shared with the reads, waited for up to `GH_TIMEOUT_S`
 (`overloaded`), the worktree on its row's branch at the commit the window showed (`stale_review`),
 then the branch's pull request as `PullReader.status_of` reads it. A merge needs that pull request
@@ -169,11 +170,73 @@ class PullActions:
         the window showed: the folder's base branch now must be the same (any letter case), else
         `pr_changed`. Refuses `no_base`, `not_pushed`, `pr_exists` and `create_refused` besides
         the shared checks."""
-        text = _title(title)
+        return await self._open_draft(
+            worktree_id,
+            policy_revision,
+            root_physical_id,
+            head_oid,
+            _title(title),
+            base,
+            card=False,
+        )
+
+    async def create_card(
+        self,
+        worktree_id: str,
+        policy_revision: int,
+        root_physical_id: str,
+        head_oid: str,
+        title: str,
+        base: str,
+    ) -> Created:
+        """`create` for a Kanban card's Bot copy, which `create` refuses (`bot_copy`), called
+        only by `CardPublish.publish` once its pins hold and the branch is pushed. The title is
+        the one the owner's confirm showed, sent as it is: one `_title` would change is
+        `invalid_body`, so the pull request's title is that one or there is none."""
+        return await self._open_draft(
+            worktree_id,
+            policy_revision,
+            root_physical_id,
+            head_oid,
+            exact_title(title),
+            base,
+            card=True,
+        )
+
+    async def refuse_open_pull(self, workspace_id: str, worktree_id: str, head_oid: str) -> None:
+        """Before `CardPublish` pushes: the worktree's branch at `head_oid` (`stale_review`) and
+        no pull request that may be open on it (`pr_exists`), read as `create` reads it, in a
+        `gh` slot (`overloaded`); a failed read refuses with its code (`gh_failed`,
+        `gh_timeout`, ...)."""
+        _require_oid(head_oid)
+
+        def read() -> None:
+            with self._gh.slot(wait=GH_TIMEOUT_S):
+                target = self._gh.target(workspace_id, worktree_id)
+                if target.head_oid != head_oid:
+                    raise CodeError("stale_review")
+                if _open_on_branch(self._reader.status_of(target)):
+                    raise CodeError("pr_exists")
+
+        await asyncio.to_thread(read)
+
+    async def _open_draft(
+        self,
+        worktree_id: str,
+        policy_revision: int,
+        root_physical_id: str,
+        head_oid: str,
+        text: str,
+        base: str,
+        *,
+        card: bool,
+    ) -> Created:
         _require_oid(head_oid)
         if not isinstance(base, str) or not valid_branch(base):
             raise CodeError("invalid_body")
-        workspace_id, branch = await self._admitted(worktree_id, policy_revision, root_physical_id)
+        workspace_id, branch = await self._admitted(
+            worktree_id, policy_revision, root_physical_id, card=card
+        )
         with self._one_action(worktree_id):
             return await asyncio.to_thread(
                 self._create, workspace_id, worktree_id, branch, head_oid, text, base
@@ -190,7 +253,9 @@ class PullActions:
         """Mark draft `number`, the branch's pull request at `head_oid`, ready for review."""
         _require_number(number)
         _require_oid(head_oid)
-        workspace_id, branch = await self._admitted(worktree_id, policy_revision, root_physical_id)
+        workspace_id, branch = await self._admitted(
+            worktree_id, policy_revision, root_physical_id, card=True
+        )
         with self._one_action(worktree_id):
             await asyncio.to_thread(
                 self._ready, workspace_id, worktree_id, branch, number, head_oid
@@ -214,7 +279,9 @@ class PullActions:
         _require_oid(head_oid)
         if not isinstance(base, str) or not valid_branch(base):
             raise CodeError("invalid_body")
-        workspace_id, branch = await self._admitted(worktree_id, policy_revision, root_physical_id)
+        workspace_id, branch = await self._admitted(
+            worktree_id, policy_revision, root_physical_id, card=True
+        )
         with self._one_action(worktree_id):
             after = await asyncio.to_thread(
                 self._merge, workspace_id, worktree_id, branch, number, head_oid, base
@@ -240,16 +307,18 @@ class PullActions:
     # --- the shared checks --------------------------------------------------------------------
 
     async def _admitted(
-        self, worktree_id: str, policy_revision: int, root_physical_id: str
+        self, worktree_id: str, policy_revision: int, root_physical_id: str, *, card: bool = False
     ) -> tuple[str, str]:
-        """The row ready, not a Bot copy, then the folder admitted: its workspace id and the row's
-        branch."""
+        """The row ready, not a Bot copy (with `card`, a Kanban card's Bot copy passes), then the
+        folder admitted: its workspace id and the row's branch."""
         row = await asyncio.to_thread(self._store.get_worktree, worktree_id)
         if row is None:
             raise CodeError("unknown_worktree")
         if row["state"] != "ready":
             raise CodeError("worktree_not_ready")
-        if await asyncio.to_thread(is_bot_copy, self._store, worktree_id):
+        if await asyncio.to_thread(is_bot_copy, self._store, worktree_id) and not (
+            card and await asyncio.to_thread(self._store.is_card_copy, worktree_id)
+        ):
             raise CodeError("bot_copy")
         workspace_id = row["workspace_id"]
         await asyncio.to_thread(
@@ -396,6 +465,15 @@ def _title(title: object) -> str:
         raise CodeError("invalid_body")
     text = (_plain(title, len(title)) or "").strip()
     if not text or len(text) > MAX_TITLE_CHARS:
+        raise CodeError("invalid_body")
+    return text
+
+
+def exact_title(title: object) -> str:
+    """`title` when `_title` keeps it as it is, else `invalid_body`: a title the owner was
+    shown is sent unchanged or not at all."""
+    text = _title(title)
+    if text != title:
         raise CodeError("invalid_body")
     return text
 

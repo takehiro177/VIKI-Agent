@@ -110,6 +110,8 @@ export const catalog = defineCatalog({
       "Kanban: I answered one of your cards. Load /kanban, then continue the card named on the next line, a JSON string; its newest Handoff line is mine.\n{card}",
     "kanban.wake.resume_thread":
       "Kanban: your earlier run stopped before it finished a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line.\n{card}",
+    "kanban.wake.start_thread":
+      "Kanban: you start a card. Load /kanban, then work the card named on the next line, a JSON string. Work only in the worktree this chat names; commit on its branch; never push; the owner publishes from the card.\n{card}",
     "kanban.wake.check_thread":
       "Kanban: a card is ready for review. Check the card named on the next line, a JSON string, against its Done when list. Write your whole verdict under its ## Check in place of any earlier one, ending with one line Verdict: PASS or Verdict: FAIL, and change nothing else on the card.\n{card}",
     "kanban.wake.fix_thread":
@@ -140,6 +142,89 @@ export const catalog = defineCatalog({
       "Kanban: I answered one of your cards. Load /kanban, find the card named on the next line, write the answer on the line after it under that card's question, word for word, set status: todo, then continue the card. Both lines are JSON strings.\n{card}\n{line}",
     "kanban.message.done":
       "Kanban: I approved one of your cards. Load /kanban, find the card named on the next line, write the answer on the line after it under that card's question, word for word, and set status: done. Both lines are JSON strings.\n{card}\n{line}",
+    "kanban.card.start": "Start",
+    "kanban.card.publish": "Publish",
+    "kanban.card.publish_waiting": "A publish is waiting",
+    "kanban.publish.confirm":
+      'Push {branch} and open a draft pull request into {base} on GitHub, titled "{title}", at commit {commit}? Anyone who can see the repository can see it.',
+    "kanban.publish.timeout":
+      "No answer came. The push or the pull request may have gone through; refresh the card to see.",
+    "kanban.publish.no_link": "Pushed and opened a draft pull request. Refresh to see its link.",
+    "kanban.start.no_project":
+      "This card has no project/<slug> tag, so it can't start in a worktree.",
+    "kanban.start.several_projects":
+      "This card has more than one project/ tag. Keep one, and it can start.",
+    "kanban.start.no_owner": "No Bot works this card's owner seat, so it can't start.",
+    "kanban.start.not_granted":
+      "{bot} isn't granted the {project} project, so the card can't start. Grant it in {bot}'s settings.",
+    // Refusal codes of the card-line routes that `projects.refusal.*` doesn't word.
+    "kanban.refusal.card_held": "Another Bot is working on this card now.",
+    "kanban.refusal.not_granted": "That Bot isn't granted this card's project.",
+    "kanban.refusal.not_code_card":
+      "This card needs exactly one project/<slug> tag to start in a worktree.",
+    "kanban.refusal.several_projects": "This card has more than one project/ tag.",
+    "kanban.refusal.unknown_project": "No project here has this card's project/ tag.",
+    "kanban.refusal.not_card_worktree": "This isn't the card's worktree.",
+    "kanban.refusal.card_changed": "The card changed since you looked. Refresh and try again.",
+    "kanban.refusal.card_busy": "A Bot is still working on this card. Try again when it stops.",
+    "kanban.refusal.branch_not_ours": "This branch isn't one VIKI Agent made for a Bot.",
+    "kanban.refusal.nothing_to_publish": "This branch has no commit beyond its base.",
+    "kanban.refusal.card_worktree_stuck":
+      "This card's worktree couldn't be made. Remove it in Projects, then Start again.",
+    "kanban.refusal.card_cleaning": "This card's earlier worktree is still being cleaned up.",
+    "kanban.refusal.card_ungranted":
+      "This card's worktree is in a project that Bot isn't given. Give it the project in Bot settings, then try again.",
+    "kanban.refusal.card_line": "This card's work runs in its own worktree. Use Start on the card.",
+    "kanban.refusal.limit":
+      "VIKI Agent keeps at most 32 worktrees. Remove one in Projects, then Start again.",
+    "kanban.refusal.untrusted":
+      "This card's project is no longer trusted or was removed. Trust it again in Settings.",
+    "kanban.refusal.missing":
+      "This card's project isn't where it was registered. Put the folder back, then Start again.",
+    "kanban.refusal.folder_busy":
+      "VIKI Agent is busy with this project for another task. Start again when it finishes.",
+    "kanban.refusal.failed":
+      "VIKI Agent couldn't make this card's worktree. The Worktrees tab on the project page shows anything left behind.",
+    "kanban.refusal.git_settings_changed":
+      "This folder's Git settings or hooks changed, so VIKI Agent stopped its own Git actions here. Review them in the Worktrees tab.",
+    "kanban.refusal.git_settings_unavailable":
+      "VIKI Agent can't read this folder's Git settings safely.",
+    "kanban.refusal.baseline_changed":
+      "These settings changed in another window. Review them again.",
+    "kanban.refusal.vault_not_ordinary": "Cards start only in a vault VIKI Agent may write to.",
+    "kanban.refusal.vault_unavailable": "Can't read the vault right now. Try again in a moment.",
+    "kanban.refusal.card_not_found": "Can't find this card. Refresh Kanban.",
+    "kanban.refusal.invalid_input": "That request wasn't valid. Refresh Kanban and try again.",
+    "kanban.refusal.main_chat":
+      "A Bot's main chat can't work on a card. Start it from the card instead.",
+    "kanban.refusal.push_unknown":
+      "The push didn't finish in time. Refresh to see whether it went through.",
+    "kanban.refusal.unavailable": "Couldn't complete that. Try again.",
+    "kanban.refusal.not_found":
+      "This version of VIKI Agent can't do that yet. Restart it, then try again.",
+    "kanban.refusal.disconnected": "The connection was interrupted. Try again.",
+    "kanban.refusal.intake_timeout": "The connection timed out. Try again.",
+    "kanban.refusal.vault_locked": "The folder is in use. Wait a moment, then try again.",
+    "kanban.refusal.unknown_workspace": "Can't find the project.",
+    "kanban.refusal.root_unavailable": "Can't read the project's folder. Check its location.",
+    "kanban.refusal.checkout_busy": "A chat is working in this folder. Try again once it stops.",
+    "kanban.refusal.stale_base":
+      "The folder's branch moved since you reviewed it. Review it again.",
+    "kanban.refusal.unsupported_branch": "VIKI can't use this branch name.",
+    "kanban.refusal.unsupported_filesystem": "Push isn't supported in this environment.",
+    "kanban.refusal.git_failed": "Git couldn't complete this. Try again in a moment.",
+    "kanban.refusal.git_unavailable": "Git couldn't complete this. Try again in a moment.",
+    "kanban.refusal.git_common_unavailable": "Git couldn't complete this. Try again in a moment.",
+    "kanban.refusal.gh_invalid_output":
+      "The GitHub CLI (gh) gave an answer VIKI Agent can't read. Refresh to see whether it went through.",
+    "kanban.refusal.other": "That did not work. Try again.",
+    // Window-side card-line words: a Start with no task room, the check launcher's grant
+    // refusal, and a card copy's Open card for a card of another vault.
+    "kanban.refusal.tasks_full":
+      "That Bot is full (Tasks at once per Bot). Start again when one of its tasks ends.",
+    "kanban.check.ungranted": "The Checker isn't granted this card's project folder.",
+    "kanban.open_card.other_vault":
+      "This card is in another vault. Switch to that vault to see it on Kanban.",
     "kanban.reader.fold_done_when": "Done when",
     "kanban.reader.fold_done_when_count": "Done when · {done} of {total} done",
     "kanban.reader.fold_handoff": "Handoff",

@@ -596,6 +596,29 @@ describe("Bots API", () => {
         expect(await api(row).list()).toEqual(listing(row));
     });
 
+    it("accepts a code_folder slug, and a missing or null one is absent, never an error", async () => {
+      const api = (row: unknown) =>
+        createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row))));
+      for (const slug of ["app", "a-1", "x".repeat(32)]) {
+        const row = { ...bot, code_folder: { workspace_id: FOLDER, name: "App", slug } };
+        expect(await api(row).list()).toEqual(listing(row));
+      }
+      const nulled = { ...bot, code_folder: { workspace_id: FOLDER, name: "App", slug: null } };
+      expect(await api(nulled).list()).toEqual(listing(nulled));
+    });
+
+    it.each([
+      { ...bot, code_folder: { workspace_id: FOLDER, name: "App", slug: "" } },
+      { ...bot, code_folder: { workspace_id: FOLDER, name: "App", slug: "Up" } },
+      { ...bot, code_folder: { workspace_id: FOLDER, name: "App", slug: "a b" } },
+      { ...bot, code_folder: { workspace_id: FOLDER, name: "App", slug: "x".repeat(33) } },
+      { ...bot, code_folder: { workspace_id: FOLDER, name: "App", slug: 7 } },
+    ])("rejects a malformed code_folder slug %#", async (row) => {
+      await expect(
+        createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row)))).list(),
+      ).rejects.toMatchObject({ code: "invalid_response" });
+    });
+
     it.each([
       { ...bot, code_folder: {} },
       { ...bot, code_folder: "App" },

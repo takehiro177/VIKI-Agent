@@ -67,6 +67,10 @@ export interface KanbanCard {
   ref: string;
   title: string;
   owners: string[];
+  /** The slug of the card's one `project/<slug>` tag; absent with none or with several. */
+  project?: string;
+  /** True when the card has several different `project/` tags, so `project` is absent. */
+  severalProjects?: true;
   status: string | null;
   ageDays: number | null;
   stale: boolean;
@@ -93,6 +97,15 @@ function localDay(ms: number): number {
 
 function owners(tags: readonly string[]): string[] {
   return tags.filter((tag) => tag.startsWith("owner/") && tag.length > 6).map((t) => t.slice(6));
+}
+
+function projectOf(tags: readonly string[]): Pick<KanbanCard, "project" | "severalProjects"> {
+  const slugs = new Set(
+    tags.filter((tag) => tag.startsWith("project/") && tag.length > 8).map((t) => t.slice(8)),
+  );
+  const [only] = slugs;
+  if (slugs.size > 1) return { severalProjects: true };
+  return only === undefined ? {} : { project: only };
 }
 
 function unreadOf(
@@ -130,6 +143,7 @@ export function kanbanLanes(
       ref,
       title: meta?.display_title ?? fallbackTitle(ref),
       owners: readable ? owners(meta.tags ?? []) : [],
+      ...(readable ? projectOf(meta.tags ?? []) : {}),
       status,
       ageDays: time === undefined ? null : Math.max(0, localDay(nowMs) - localDay(time * 1000)),
       stale:
@@ -310,6 +324,32 @@ export function wakeTarget(
   }
   const [first] = owners;
   return first === undefined ? null : { seat: first };
+}
+
+export type StartRefusal = "no_project" | "several_projects" | "no_owner" | "not_granted";
+
+export type StartTarget =
+  | { kind: "start"; botId: string; bot: BotRow }
+  | { kind: "refused"; reason: StartRefusal; bot?: BotRow };
+
+/** Where Start on a todo or working card goes: the card's owner Bot (`wakeTarget`'s pick) when
+ * its granted folder's slug is the card's one project, else why not. `bot` names the owner Bot on
+ * a `not_granted` refusal. Null for a card in any other status: it has no Start. */
+export function startTarget(
+  card: KanbanCard,
+  bots: readonly BotRow[],
+  workspaceId: string,
+): StartTarget | null {
+  if (card.status !== "todo" && card.status !== "working") return null;
+  if (card.project === undefined) {
+    return { kind: "refused", reason: card.severalProjects ? "several_projects" : "no_project" };
+  }
+  const owner = wakeTarget(card.owners, bots, workspaceId);
+  if (owner === null || !("bot" in owner)) return { kind: "refused", reason: "no_owner" };
+  const { bot } = owner;
+  if (bot.code_folder?.slug !== card.project)
+    return { kind: "refused", reason: "not_granted", bot };
+  return { kind: "start", botId: bot.bot_id, bot };
 }
 
 export type KanbanNotice =

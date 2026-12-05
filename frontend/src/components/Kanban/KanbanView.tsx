@@ -1,15 +1,17 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { CardLineApiError, type CardPublishBody } from "../../clients/code/cardLineApi";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
-import type { Key } from "../../i18n";
+import { en, type Key } from "../../i18n";
 import { t, tf } from "../../i18n/t";
 import type { VaultApi } from "../../state/vaultApi";
 import { BotTag, type ThreadBot } from "../Bots/BotThreadParts";
 import { botName, type SeatId, seatFace, teamRoster } from "../Bots/team";
 import { READINESS_TEXT, type TeamReadiness } from "../Bots/teamReadiness";
+import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import { Icon, type IconName } from "../Icon/Icon";
 import { Loading } from "../Loading/Loading";
 import "./Kanban.css";
-import { type CardCheckEntry, checkNote, reviewKey } from "./cardChecks";
+import { type CardCheckEntry, checkNote, checkPassed, reviewKey } from "./cardChecks";
 import { KanbanNeedsYou, type NeedsYouItem, updatedText } from "./KanbanNeedsYou";
 import { type CardRead, cardDate, handoffKeyText, readCard } from "./kanbanBody";
 import {
@@ -25,12 +27,20 @@ import {
   type NeedsYouSet,
   needsYouSet,
   runStopped,
+  type StartRefusal,
+  type StartTarget,
+  startTarget,
   type UnreadCode,
   wakeTarget,
 } from "./kanbanCards";
 import { cardMessage, wakeThreadMessage } from "./kanbanMessage";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "./useCardAnswer";
 import { useKanbanRead } from "./useKanbanRead";
+
+/** Everything the Publish confirm shows and the server pins, read in one fresh health read of
+ * the card copy's row: the confirm names `branch`, `base`, `title` and `head_oid`, and those
+ * same values are what `onPublishCard` sends. */
+export type CardPublishValues = Omit<CardPublishBody, "ref">;
 
 export interface KanbanViewProps {
   api: Pick<VaultApi, "entries" | "metadata"> & Partial<Pick<VaultApi, "note">>;
@@ -57,6 +67,27 @@ export interface KanbanViewProps {
   nowMs?: number;
   /** Extra chip under a card's meta line, keyed by the card ref; null or no prop adds nothing. */
   cardChip?: (ref: string) => ReactNode;
+  /** Start on a todo or working card whose `startTarget` answers start, and a stopped code
+   * card's Resume. App claims the run on the server, then opens the thread with the claimed
+   * session. Resolves once the thread is open; rejects with the refusal (an error carrying a
+   * string `code`). The button is busy meanwhile; without the prop a card shows neither the
+   * button nor a note. */
+  onStartCard?: (card: KanbanCard, botId: string) => Promise<void>;
+  /** The card's card-copy row in the Projects facts, by card ref: null with none, `openPr` true
+   * once its branch has an open pull request. App computes it. */
+  cardCopy?: (ref: string) => { openPr: boolean } | null;
+  /** One fresh health read of the card copy's row for a Publish click: exactly the values the
+   * confirm shows and `onPublishCard` sends. Rejects when the row cannot be read. */
+  readPublish?: (card: KanbanCard) => Promise<CardPublishValues>;
+  /** Sends the confirmed values, exactly as read, to the server's publish. Rejects with the
+   * refusal (a string `code`) or the abort error of a timeout. It may resolve with the pull
+   * request's `{ number, url }`, both null when `gh` printed no link: the card then says so. */
+  onPublishCard?: (card: KanbanCard, values: CardPublishValues) => Promise<unknown>;
+  /** A publish ended in a timeout or a refusal, so what App knows of the row may be stale. */
+  onPublishRefresh?: () => void;
+  /** Lets a code card's worktree go once Approve or Cancel card passed its undo window (D-5);
+   * best effort, its failure is ignored. */
+  onReleaseCard?: (card: KanbanCard) => Promise<void>;
 }
 
 /** Message mode's one open draft (P3): composed from a tile, previewed, and sent only by the
@@ -206,6 +237,53 @@ function ownerTagsWithCheckNote(
   );
 }
 
+/** A card-line refusal in words: the kanban catalog's row for the code, else the projects one,
+ * else the generic line. Own keys only, so a code like "toString" reads as generic. */
+function cardLineWords(error: unknown): string {
+  const code =
+    typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
+      ? error.code
+      : "";
+  for (const key of [`kanban.refusal.${code}`, `projects.refusal.${code}`]) {
+    if (Object.hasOwn(en, key)) return t(key as Key);
+  }
+  return t("kanban.refusal.other");
+}
+
+/** A publish that may have gone through: the request timed out or was aborted, its answer was
+ * unreadable, the server could not tell whether the push landed (`push_unknown`), or the
+ * connection dropped (any error that is not the server's own refusal), so the push or the pull
+ * request may exist. A retry stays safe: the push is then a no-op and an open pull request is
+ * refused. */
+function maybeSent(error: unknown): boolean {
+  if (!(error instanceof CardLineApiError)) return true;
+  return error.code === "unavailable" || error.code === "push_unknown";
+}
+
+/** A publish answer that created the draft but carries no link (`url: null`). */
+function noLink(published: unknown): boolean {
+  return (
+    typeof published === "object" &&
+    published !== null &&
+    "url" in published &&
+    published.url === null
+  );
+}
+
+const START_NOTE: Record<StartRefusal, Key> = {
+  no_project: "kanban.start.no_project",
+  several_projects: "kanban.start.several_projects",
+  no_owner: "kanban.start.no_owner",
+  not_granted: "kanban.start.not_granted",
+};
+
+function startNote(card: KanbanCard, target: Extract<StartTarget, { kind: "refused" }>): string {
+  return tf(START_NOTE[target.reason], {
+    bot: target.bot ? botName(target.bot) : "",
+    project: card.project ?? "",
+  });
+}
+
 function focusHeading(node: HTMLHeadingElement | null) {
   node?.focus();
 }
@@ -225,6 +303,12 @@ export function KanbanView({
   onOpenChat,
   nowMs,
   cardChip,
+  onStartCard,
+  cardCopy,
+  readPublish,
+  onPublishCard,
+  onPublishRefresh,
+  onReleaseCard,
 }: KanbanViewProps) {
   const id = useId();
   const { state, bots, request } = useKanbanRead({
@@ -263,9 +347,21 @@ export function KanbanView({
           wake: (bot: BotRow, ref: string) =>
             onWake(bot, t("kanban.wake.message"), wakeThreadMessage(ref), ref),
         }),
+    ...(onReleaseCard === undefined ? {} : { release: onReleaseCard }),
     onSettled: () => request(),
     ...(nowMs === undefined ? {} : { nowMs }),
   });
+  // The card line (C3): Start and Publish are one click each per card, tracked by card ref. A ref
+  // in `lineBusy` has a start, a fresh read or a publish in flight; `lineBusyRef` is the same set
+  // read synchronously, so a second click cannot slip in before the next render.
+  const lineBusyRef = useRef(new Set<string>());
+  const [lineBusy, setLineBusy] = useState<ReadonlySet<string>>(new Set());
+  const [lineNotes, setLineNotes] = useState<ReadonlyMap<string, string>>(new Map());
+  // The one open Publish confirm: the card and the exact values it shows and will send.
+  const [publishAsk, setPublishAsk] = useState<{
+    card: KanbanCard;
+    values: CardPublishValues;
+  } | null>(null);
   // A stopped card's Resume (section 4): at most one in flight, disabling the whole panel like
   // message mode's own `sending` — `onResume` itself can take as long as launching a task thread.
   const [resuming, setResuming] = useState(false);
@@ -296,23 +392,108 @@ export function KanbanView({
     return text === null ? null : (reviewKeys.get(text) ?? null);
   }
 
-  function buildNeedsYouItem(card: KanbanCard, stoppedBot?: BotRow): NeedsYouItem {
+  function checkEntry(card: KanbanCard): CardCheckEntry {
     const read = ready?.bodies.get(card.ref) ?? null;
-    const target = wakeTarget(card.owners, bots, workspaceId);
-    const entry: CardCheckEntry = {
+    return {
       card,
       read,
       modifiedS: ready?.listing.modified.get(card.ref),
       key: card.status === "review" ? reviewKeyFor(read) : null,
     };
+  }
+
+  /** Publish is available (D-7's "a publish is waiting"): a review card whose Checker passed on
+   * its current key, with a card-copy row and no open pull request, and the three props. */
+  function publishAvailable(entry: CardCheckEntry): boolean {
+    if (!cardCopy || !readPublish || !onPublishCard) return false;
+    if (entry.card.status !== "review") return false;
+    const copy = cardCopy(entry.card.ref);
+    return copy !== null && !copy.openPr && checkPassed(entry, bots, workspaceId);
+  }
+
+  function buildNeedsYouItem(card: KanbanCard, stoppedBot?: BotRow): NeedsYouItem {
+    const entry = checkEntry(card);
+    const target = wakeTarget(card.owners, bots, workspaceId);
     const note = card.status === "review" ? checkNote(entry, bots, workspaceId) : null;
     return {
       card,
-      read,
+      read: entry.read,
       ownerTags: ownerTagsWithCheckNote(card, bots, workspaceId, note),
       botName: target && "bot" in target ? target.name : null,
       ...(stoppedBot === undefined ? {} : { stopped: { botName: botName(stoppedBot) } }),
+      ...(publishAvailable(entry) ? { publishWaiting: true as const } : {}),
     };
+  }
+
+  function markBusy(ref: string, on: boolean): void {
+    if (on) lineBusyRef.current.add(ref);
+    else lineBusyRef.current.delete(ref);
+    if (mountedRef.current) setLineBusy(new Set(lineBusyRef.current));
+  }
+
+  function putNote(ref: string, text: string | null): void {
+    if (!mountedRef.current) return;
+    setLineNotes((prev) => {
+      const next = new Map(prev);
+      if (text === null) next.delete(ref);
+      else next.set(ref, text);
+      return next;
+    });
+  }
+
+  /** Start (and a stopped code card's Resume): App claims and opens the thread. True once it
+   * did, false with the refusal's words on the card, null when this card already has one in
+   * flight. Kanban reads again either way: the claim changes the card's runs. */
+  async function startCard(card: KanbanCard, botId: string): Promise<boolean | null> {
+    if (!onStartCard || lineBusyRef.current.has(card.ref)) return null;
+    markBusy(card.ref, true);
+    putNote(card.ref, null);
+    let started = true;
+    try {
+      await onStartCard(card, botId);
+    } catch (error) {
+      started = false;
+      putNote(card.ref, cardLineWords(error));
+    }
+    markBusy(card.ref, false);
+    if (mountedRef.current) request();
+    return started;
+  }
+
+  /** Publish's first click: one fresh read of the card copy's row, then the confirm with exactly
+   * those values. Nothing is sent here. */
+  async function askPublish(card: KanbanCard): Promise<void> {
+    if (!readPublish || publishAsk !== null || lineBusyRef.current.has(card.ref)) return;
+    markBusy(card.ref, true);
+    putNote(card.ref, null);
+    try {
+      const values = await readPublish(card);
+      if (mountedRef.current) setPublishAsk({ card, values });
+    } catch (error) {
+      putNote(card.ref, cardLineWords(error));
+    }
+    markBusy(card.ref, false);
+  }
+
+  /** The confirm's button: sends the values the confirm showed, as read, and nothing else. A
+   * timeout reads as "may have gone through"; a timeout or a refusal asks App to refresh. */
+  async function confirmPublish(): Promise<void> {
+    const ask = publishAsk;
+    if (!ask || !onPublishCard || lineBusyRef.current.has(ask.card.ref)) return;
+    markBusy(ask.card.ref, true);
+    putNote(ask.card.ref, null);
+    try {
+      const published = await onPublishCard(ask.card, ask.values);
+      if (noLink(published)) {
+        putNote(ask.card.ref, t("kanban.publish.no_link"));
+        onPublishRefresh?.();
+      }
+    } catch (error) {
+      putNote(ask.card.ref, maybeSent(error) ? t("kanban.publish.timeout") : cardLineWords(error));
+      onPublishRefresh?.();
+    }
+    markBusy(ask.card.ref, false);
+    if (mountedRef.current) setPublishAsk(null);
   }
 
   // Section 4: `needsYouSet` leaves a review card whose newest run is a live check or fix out of
@@ -366,27 +547,132 @@ export function KanbanView({
    * `onResume` prop (App's `resumeCard`), mapped to its matching notice. At most one in flight,
    * disabling the whole panel the same way message mode's `sending` already does. */
   async function resumeItem(item: NeedsYouItem): Promise<void> {
-    if (!onResume || resumingRef.current) return;
+    if (resumingRef.current) return;
     const view = runs.get(item.card.ref);
     if (!view) return;
+    // A code card (section 4's Start target) resumes through Start, so its worktree is reused;
+    // any other card keeps `onResume`, with the run's own Bot.
+    const target = onStartCard ? startTarget(item.card, bots, workspaceId) : null;
+    const starting = target?.kind === "start" ? target : null;
+    if (!starting && !onResume) return;
     resumingRef.current = true;
     setResuming(true);
     let result: WakeResult;
-    try {
-      result = await onResume(view.bot, item.card.ref);
-    } catch {
-      result = "failed";
+    let bot = view.bot;
+    if (starting) {
+      bot = starting.bot;
+      const started = await startCard(item.card, starting.botId);
+      if (started === null) {
+        // This card already has a start in flight; that one reports its own result.
+        resumingRef.current = false;
+        if (mountedRef.current) setResuming(false);
+        return;
+      }
+      result = started ? "thread" : "failed";
+    } else {
+      try {
+        result = await (onResume as NonNullable<typeof onResume>)(view.bot, item.card.ref);
+      } catch {
+        result = "failed";
+      }
     }
     resumingRef.current = false;
     if (!mountedRef.current) return;
     setResuming(false);
-    const { bot } = view;
     setMessageNotice(
       result === "thread"
         ? { kind: "resumed", title: item.card.title, bot }
         : result === "full"
           ? { kind: "resume_full", title: item.card.title, bot }
           : { kind: "resume_failed", title: item.card.title, bot },
+    );
+  }
+
+  /** Whether the card's owner Bot has a code folder: only then can a card without a project tag
+   * be one that should have had one, so only then does its `no_project` note show. */
+  function ownerCodes(card: KanbanCard): boolean {
+    const owner = wakeTarget(card.owners, bots, workspaceId);
+    return owner !== null && "bot" in owner && Boolean(owner.bot.code_folder);
+  }
+
+  /** A lane card's Start and Publish controls (C3): Start where `startTarget` answers start (the
+   * refusal's note instead where it refuses, a `no_project` one only when the owner Bot has a
+   * code folder), Publish where it is available, the card's last refusal or timeout words, and
+   * the open Publish confirm. Nothing without its props, and no Start while a Bot's run on the
+   * card is live. */
+  function cardLine(card: KanbanCard, runView: CardRunView | undefined): ReactNode {
+    const busy = lineBusy.has(card.ref);
+    const live = runView?.run.state === "live";
+    const target = onStartCard && !live ? startTarget(card, bots, workspaceId) : null;
+    const publishable = publishAvailable(checkEntry(card));
+    const asking = publishAsk?.card.ref === card.ref ? publishAsk : null;
+    const lineNote = lineNotes.get(card.ref);
+    const hasControl = target?.kind === "start" || publishable;
+    return (
+      <>
+        {publishable ? (
+          <p className="kanban-card-note">{t("kanban.card.publish_waiting")}</p>
+        ) : null}
+        {hasControl ? (
+          <p className="kanban-card-meta">
+            {target?.kind === "start" ? (
+              <button
+                type="button"
+                className="btn alt sm"
+                disabled={busy}
+                aria-busy={busy || undefined}
+                onClick={() => {
+                  void startCard(card, target.botId);
+                }}
+              >
+                <Icon name="statusWorking" size={14} />
+                {t("kanban.card.start")}
+              </button>
+            ) : null}
+            {publishable ? (
+              <button
+                type="button"
+                className="btn alt sm"
+                disabled={busy || publishAsk !== null}
+                aria-busy={busy || undefined}
+                onClick={() => {
+                  void askPublish(card);
+                }}
+              >
+                <Icon name="statusReview" size={14} />
+                {t("kanban.card.publish")}
+              </button>
+            ) : null}
+          </p>
+        ) : null}
+        {target?.kind === "refused" && (target.reason !== "no_project" || ownerCodes(card)) ? (
+          <p className="kanban-card-note">{startNote(card, target)}</p>
+        ) : null}
+        {lineNote ? (
+          <p className="kanban-card-note" role="alert">
+            {lineNote}
+          </p>
+        ) : null}
+        {asking ? (
+          <ConfirmDialog
+            label={t("kanban.card.publish")}
+            body={tf("kanban.publish.confirm", {
+              branch: asking.values.branch,
+              base: asking.values.base,
+              title: asking.values.title,
+              commit: asking.values.head_oid.slice(0, 12),
+            })}
+            confirmLabel={t("kanban.card.publish")}
+            busy={busy}
+            onConfirm={() => {
+              void confirmPublish();
+            }}
+            onCancel={() => {
+              if (!busy) setPublishAsk(null);
+            }}
+          />
+        ) : null}
+      </>
     );
   }
 
@@ -689,6 +975,7 @@ export function KanbanView({
                                 ) : null}
                               </p>
                             )}
+                            {cardLine(card, runView)}
                             {cardChip?.(card.ref) ?? null}
                             <small id={refId} className="kanban-card-ref">
                               {card.ref}
