@@ -8,16 +8,20 @@ afterEach(cleanup);
 const WORDS: Record<Stage, string> = {
   needs_you: "Needs you",
   working: "Working",
+  ready_to_merge: "Ready to merge",
+  in_review: "In review",
   merged: "Merged",
   missing: "Missing",
   setting_up: "Setting up",
   idle: "Idle",
 };
 
+const GLYPH: Partial<Record<Stage, string>> = { ready_to_merge: "◆", in_review: "◇" };
+
 test.each(Object.entries(WORDS) as [Stage, string][])("%s always shows its word", (stage, word) => {
   const { container } = render(<StageMark stage={stage} />);
   expect(screen.getByText(word)).toBeTruthy();
-  expect(container.textContent).toBe(word);
+  expect(container.textContent).toBe(`${GLYPH[stage] ?? ""}${word}`);
 });
 
 test("marks follow R-1: working is a dot, needs/merged/missing an icon, setting up and idle none", () => {

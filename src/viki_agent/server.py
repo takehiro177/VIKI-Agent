@@ -102,6 +102,8 @@ from viki_agent.code.integration_api import integration_routes
 from viki_agent.code.issues import IssueReader
 from viki_agent.code.issues_api import issue_routes
 from viki_agent.code.outside_worktrees import OutsideService
+from viki_agent.code.pr_actions import PullActions
+from viki_agent.code.pr_actions_api import pr_action_routes
 from viki_agent.code.preview_windows import PreviewWindows
 from viki_agent.code.previews import PreviewService
 from viki_agent.code.previews_api import preview_routes
@@ -3213,6 +3215,23 @@ def create_app(
             # The issue reader's `gh`, so issue and pull request reads share one run limit.
             pull_reader = PullReader(issue_reader.gh)
             routes.extend(pull_routes(pull_reader, authorized=authorized, origins=origins))
+            # The owner's pull request writes: the window's token only, the same `gh` run limit
+            # as the reads, and a merge's cleanup through this one worktree service.
+            routes.extend(
+                pr_action_routes(
+                    PullActions(
+                        issue_reader.gh,
+                        pull_reader,
+                        manager.app_state.store,
+                        code_git,
+                        resolve_root,
+                        finish=worktree_service.finish_merged,
+                    ),
+                    authorized=authorized,
+                    origins=origins,
+                    workers=vault_workers,
+                )
+            )
 
             def turn_running(session_id: str) -> bool:
                 actor = manager.get(session_id)

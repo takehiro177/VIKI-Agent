@@ -177,3 +177,111 @@ test("a bad id is refused before any request", async () => {
   expect(await code(api.comments(W, "nope"))).toBe("invalid_workspace");
   expect(fetchImpl).not.toHaveBeenCalled();
 });
+
+test("the merge facts are optional, so an older server's pull still parses", async () => {
+  const old = await createPullsApi("tok", reply(status())).status(W, T);
+  expect(old.pull?.mergeable).toBeUndefined();
+  expect(old.pull?.merge_state).toBeUndefined();
+  expect(old.pull?.base_ref_name).toBeUndefined();
+  const facts = { mergeable: "MERGEABLE", merge_state: "CLEAN", base_ref_name: "main" };
+  const fresh = await createPullsApi("tok", reply(status({ pull: pull(facts) }))).status(W, T);
+  expect(fresh.pull).toMatchObject(facts);
+  const nulls = { mergeable: null, merge_state: null, base_ref_name: null };
+  const unknown = await createPullsApi("tok", reply(status({ pull: pull(nulls) }))).status(W, T);
+  expect(unknown.pull).toMatchObject(nulls);
+  for (const over of [
+    { mergeable: "MAYBE" },
+    { merge_state: "FINE" },
+    { base_ref_name: 3 },
+    { mergeable: 1 },
+  ]) {
+    expect(
+      await code(createPullsApi("tok", reply(status({ pull: pull(over) }))).status(W, T)),
+    ).toBe("unavailable");
+  }
+});
+
+const W2 = "44444444-4444-4444-8444-444444444444";
+const projectRows = (over: Record<string, unknown> = {}) => ({
+  workspace_id: W,
+  worktrees: [
+    { worktree_id: T, ...status({ pull: pull({ mergeable: "MERGEABLE" }) }) },
+    { worktree_id: W2, pull: null, others: [], head_matches: false },
+    { worktree_id: W2, error: "not_listed" },
+  ],
+  ...over,
+});
+
+test("project reads every worktree's pull request in one call", async () => {
+  const fetchImpl = reply(projectRows());
+  expect(await createPullsApi("tok", fetchImpl).project(W)).toEqual(projectRows());
+  const [url, init] = call(fetchImpl);
+  expect(url).toBe(`/api/v2/code/${W}/pulls`);
+  expect(init.method).toBe("GET");
+  expect(init.headers).toEqual(AUTH);
+  for (const error of ["not_listed", "branch_missing", "not_github", "git_failed"]) {
+    const rows = projectRows({ worktrees: [{ worktree_id: T, error }] });
+    expect(await createPullsApi("tok", reply(rows)).project(W)).toEqual(rows);
+  }
+});
+
+test("project refuses shapes the contract does not allow", async () => {
+  const bad = [
+    {},
+    projectRows({ workspace_id: "x" }),
+    projectRows({ worktrees: "none" }),
+    projectRows({ worktrees: [{ worktree_id: "x", error: "not_listed" }] }),
+    projectRows({ worktrees: [{ worktree_id: T, error: "Not-Listed" }] }),
+    projectRows({ worktrees: [{ worktree_id: T, error: 5 }] }),
+    projectRows({ worktrees: [{ worktree_id: T, ...status({ head_matches: "yes" }) }] }),
+    projectRows({ worktrees: [{ worktree_id: T, ...status({ pull: pull({ number: 0 }) }) }] }),
+    projectRows({ worktrees: [status()] }),
+  ];
+  for (const body of bad) {
+    expect(await code(createPullsApi("tok", reply(body)).project(W))).toBe("unavailable");
+  }
+  expect(await code(createPullsApi("tok", reply({}, 409)).project("nope"))).toBe(
+    "invalid_workspace",
+  );
+});
+
+test("project keeps a refusal's code and tells an older server from a failure", async () => {
+  const refused = reply({ error: { code: "gh_signed_out", message: "x" } }, 409);
+  expect(await code(createPullsApi("tok", refused).project(W))).toBe("gh_signed_out");
+  expect(await code(createPullsApi("tok", reply({ detail: "Not Found" }, 404)).project(W))).toBe(
+    "not_found",
+  );
+  const text = vi.fn(async () => new Response("Method Not Allowed", { status: 405 }));
+  expect(await code(createPullsApi("tok", text as typeof fetch).project(W))).toBe("not_found");
+  expect(await code(createPullsApi("tok", reply({}, 500)).project(W))).toBe("unavailable");
+});
+
+test("project gives up after 75 seconds and a cancelled signal never reaches the network", async () => {
+  vi.useFakeTimers();
+  try {
+    const hang = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+    ) as unknown as typeof fetch;
+    const read = createPullsApi("tok", hang).project(W);
+    const settled = read.then(
+      () => "done",
+      () => "failed",
+    );
+    await vi.advanceTimersByTimeAsync(74_999);
+    expect(vi.mocked(hang).mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await settled).toBe("failed");
+  } finally {
+    vi.useRealTimers();
+  }
+  const fetchImpl = reply(projectRows());
+  const controller = new AbortController();
+  controller.abort();
+  await expect(createPullsApi("tok", fetchImpl).project(W, controller.signal)).rejects.toThrow(
+    "cancelled",
+  );
+  expect(fetchImpl).not.toHaveBeenCalled();
+});

@@ -2,7 +2,19 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { ChecksApi } from "../../clients/code/checksApi";
+import {
+  PR_ACTION_REFUSALS,
+  type PrActionsApi,
+  PrActionsApiError,
+} from "../../clients/code/prActionsApi";
 import type { PreviewsApi } from "../../clients/code/previewsApi";
+import type {
+  PullCheckJson,
+  PullCommentsJson,
+  PullJson,
+  PullsApi,
+} from "../../clients/code/pullsApi";
+import { PullsApiError } from "../../clients/code/pullsApi";
 import { type PushJson, type ReviewApi, ReviewApiError } from "../../clients/code/reviewApi";
 import { type DecisionJson, type RootsApi, RootsApiError } from "../../clients/code/rootsApi";
 import {
@@ -12,11 +24,14 @@ import {
   SyncApiError,
   type UpdateJson,
 } from "../../clients/code/syncApi";
+import { en } from "../../i18n";
 import { primaryAction } from "../../state/primaryAction";
 import type { ProjectRow } from "../../state/projects";
+import type { PrPull } from "../../state/pullFacts";
 import { noteWorktree, resetRoots } from "../../state/sessionRoots";
 import { type ProjectFacts, stage } from "../../state/stage";
-import type { ReviewPulls } from "../Workbench/PullRequest";
+import { GH_INSTALL_URL } from "../Workbench/Issues";
+import { failuresDraft, pullDraft, type ReviewPulls } from "../Workbench/PullRequest";
 import { WorktreePage, type WorktreePageProps } from "./WorktreePage";
 
 const seen = vi.hoisted(() => ({
@@ -44,7 +59,9 @@ vi.mock("../Workbench/Previews", () => ({
     return <p>previews-inner</p>;
   },
 }));
-vi.mock("../Workbench/PullRequest", () => ({
+// The draft builders and the words are the real ones; only the tab's component is stubbed.
+vi.mock("../Workbench/PullRequest", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../Workbench/PullRequest")>()),
   PullRequest: (props: Record<string, unknown>) => {
     seen.pull.push(props);
     return <p>pull-inner</p>;
@@ -117,6 +134,7 @@ const rowOf = (f: ProjectFacts = facts(), over: Partial<ProjectRow> = {}): Proje
 });
 
 const OID = "1".repeat(40);
+const PR_URL = "https://github.com/o/r/pull/41";
 const NEW_OID = "3".repeat(40);
 const LOCAL: HealthBaseJson = { name: "main", oid: "2".repeat(40), remote: null };
 const REMOTE: HealthBaseJson = { name: "origin/main", oid: "2".repeat(40), remote: "origin" };
@@ -162,7 +180,7 @@ const decision = (over: Partial<DecisionJson> = {}): DecisionJson => ({
 function setup(
   over: Partial<WorktreePageProps> = {},
   answer: HealthJson | Error = healthOf(),
-  without: readonly ("checks" | "previews" | "pulls" | "sync")[] = [],
+  without: readonly ("checks" | "previews" | "pulls" | "sync" | "prActions")[] = [],
 ) {
   const health = vi.fn(() =>
     answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer),
@@ -171,6 +189,13 @@ function setup(
   const abort = vi.fn(() => Promise.resolve({ outcome: "aborted" as const, head_oid: OID }));
   const push = vi.fn(() => Promise.resolve({ outcome: "pushed", remote_oid: NEW_OID } as PushJson));
   const done = vi.fn(() => Promise.resolve(decision()));
+  const create = vi.fn(() =>
+    Promise.resolve({ outcome: "created", number: 41, url: PR_URL } as const),
+  );
+  const ready = vi.fn(() => Promise.resolve({ outcome: "ready", number: 41 } as const));
+  const merge = vi.fn(() =>
+    Promise.resolve({ outcome: "merged", number: 41, cleanup: decision() } as const),
+  );
   const props: WorktreePageProps = {
     row: rowOf(),
     folder: folder(),
@@ -178,6 +203,8 @@ function setup(
     review: { api: { push } as unknown as ReviewApi, onOpenUrl: vi.fn() },
     sync: { health, update, abort },
     onGitChanged: vi.fn(),
+    onPrChanged: vi.fn(),
+    prActions: { create, ready, merge } as PrActionsApi,
     checks: { api: {} as ChecksApi, canRun: true },
     previews: { api: {} as PreviewsApi, canRun: true },
     pulls: {} as ReviewPulls,
@@ -188,7 +215,9 @@ function setup(
   };
   for (const key of without) delete props[key];
   const view = render(<WorktreePage {...props} />);
-  return { props, done, health, update, abort, push, ...view };
+  // Opening asks for the project's pull requests; a test that is not about that starts from none.
+  if (over.onPrChanged === undefined) (props.onPrChanged as ReturnType<typeof vi.fn>).mockClear();
+  return { props, done, health, update, abort, push, create, ready, merge, ...view };
 }
 
 const settle = () => act(async () => {});
@@ -959,5 +988,917 @@ describe("a Bot's copy", () => {
     expect(screen.queryByRole("button", { name: /Update from base|Pull|Sync|Push/ })).toBeNull();
     openMore();
     expect(screen.queryByRole("menuitem", { name: /Update from base|Abort merge/ })).toBeNull();
+  });
+});
+
+const PR_HEAD = "4".repeat(40);
+const COMPARE = "https://github.com/o/r/compare/main...viki/fix-login?quick_pull=1";
+const TITLE = "Fix login redirect";
+const RUN = "https://github.com/o/r/actions/runs/5/job/6";
+const SENT_WORDS = "The review is in the chat's message box. Nothing is sent until you send it.";
+
+const prPull = (over: Partial<PrPull> = {}): PrPull => ({
+  number: 41,
+  state: "open",
+  draft: false,
+  headMatches: true,
+  headOid: PR_HEAD,
+  title: "Fix login",
+  base: "main",
+  checks: "passed",
+  review: "approved",
+  mergeable: "yes",
+  mergeState: "clean",
+  url: PR_URL,
+  ...over,
+});
+const prFactsOf = (pull: PrPull | null, over: Partial<ProjectFacts> = {}): ProjectFacts =>
+  facts({ branch: "viki/fix-login", title: TITLE, pr: { read: "ok", pull }, ...over });
+const ghFacts = (read: "gh_missing" | "gh_signed_out"): ProjectFacts =>
+  facts({ branch: "viki/fix-login", title: TITLE, pr: { read, compareUrl: COMPARE } });
+
+/** Pushed with nothing new: an open pull request decides the button. */
+const SYNCED = healthOf(healthRow({ remote: { ...READY, ahead: 0, behind: 0 } }), REMOTE);
+/** A branch with commits and no copy on the remote: Publish. */
+const UNPUBLISHED = healthOf(healthRow({ base_ahead: 1, remote: READY }), REMOTE);
+/** A pushed branch with commits and no pull request: Open draft PR. */
+const PUSHED = healthOf(
+  healthRow({ base_ahead: 1, remote: { ...READY, ahead: 0, behind: 0 } }),
+  REMOTE,
+);
+const body = { policy_revision: 3, root_physical_id: "1:2" };
+const dialog = () => screen.getByRole("alertdialog");
+const inDialog = (name: string) => fireEvent.click(within(dialog()).getByRole("button", { name }));
+
+describe("pull request actions", () => {
+  // A browser never focuses inside an `inert` subtree and jsdom does (as in the More menu tests).
+  beforeEach(() => {
+    const focus = HTMLElement.prototype.focus;
+    vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+      this: HTMLElement,
+      ...args: Parameters<HTMLElement["focus"]>
+    ) {
+      if (!this.closest("[inert]")) focus.apply(this, args);
+    });
+  });
+
+  describe("Publish draft PR", () => {
+    const publish = () => setup({ row: rowOf(prFactsOf(null)) }, UNPUBLISHED);
+    const CONFIRM = `Push viki/fix-login and open a draft pull request into main on GitHub, titled "${TITLE}"? Anyone who can see the repository can see it.`;
+
+    test("asks first in the amendment's words, and Cancel does nothing", async () => {
+      const { push, create } = publish();
+      await settle();
+      click("Publish draft PR");
+      expect(dialog().textContent).toContain(CONFIRM);
+      inDialog("Cancel");
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(push).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    test("confirming pushes, then creates, then tells the app", async () => {
+      const order: string[] = [];
+      const { push, create, health, props } = publish();
+      push.mockImplementation(async () => {
+        order.push("push");
+        return { outcome: "pushed", remote_oid: OID } as PushJson;
+      });
+      create.mockImplementation(async () => {
+        order.push("create");
+        return { outcome: "created", number: 41, url: PR_URL } as const;
+      });
+      await settle();
+      click("Publish draft PR");
+      inDialog("Publish draft PR");
+      await settle();
+      expect(order).toEqual(["push", "create"]);
+      expect(push).toHaveBeenCalledWith(W, {
+        ...body,
+        remote: "origin",
+        branch: "viki/fix-login",
+        head_oid: OID,
+      });
+      expect(create).toHaveBeenCalledWith(T, {
+        ...body,
+        head_oid: OID,
+        title: TITLE,
+        base: "main",
+      });
+      expect(statusText("Draft pull request #41 is open on GitHub.")).toBeTruthy();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(health).toHaveBeenCalledTimes(2);
+      expect(props.onGitChanged).toHaveBeenCalledWith(W);
+      expect(props.onPrChanged).toHaveBeenCalledWith(W);
+    });
+
+    test.each([TITLE, 'Fix "login" redirect, v2 (wip)'])(
+      "the title in the confirm is the title sent: %s",
+      async (title) => {
+        const { create } = setup({ row: rowOf(prFactsOf(null, { title })) }, UNPUBLISHED);
+        await settle();
+        click("Publish draft PR");
+        expect(dialog().textContent).toContain(`titled "${title}"?`);
+        inDialog("Publish draft PR");
+        await settle();
+        expect(create).toHaveBeenCalledTimes(1);
+        expect((create.mock.calls[0] as unknown[])[1]).toMatchObject({ title });
+      },
+    );
+
+    test("the title stays the one shown even when the row's title changes under the card", async () => {
+      const { create, props, rerender } = publish();
+      await settle();
+      click("Publish draft PR");
+      rerender(<WorktreePage {...props} row={rowOf(prFactsOf(null, { title: "Another" }))} />);
+      inDialog("Publish draft PR");
+      await settle();
+      expect((create.mock.calls[0] as unknown[])[1]).toMatchObject({ title: TITLE });
+    });
+
+    test("the base stays the one shown even when the row's base changes under the card", async () => {
+      const { create, props, rerender } = publish();
+      await settle();
+      click("Publish draft PR");
+      expect(dialog().textContent).toContain("into main on GitHub");
+      const moved = { name: "origin/develop", oid: "2".repeat(40), remote: "origin" } as const;
+      const health = vi.fn(() =>
+        Promise.resolve(healthOf(healthRow({ base_ahead: 1, remote: READY }), moved)),
+      );
+      rerender(<WorktreePage {...props} sync={{ ...props.sync, health } as never} />);
+      await settle();
+      inDialog("Publish draft PR");
+      await settle();
+      expect(health).toHaveBeenCalled();
+      const sent = (create.mock.calls[0] as unknown[])[1] as { base: string };
+      expect(sent.base).toBe("main");
+    });
+
+    const BRANCH_CHANGED =
+      "This worktree is on another branch now. Review it again before you publish.";
+    test("another branch checked out since the card opened: no push, no pull request, and why", async () => {
+      const { push, create, props, rerender } = publish();
+      await settle();
+      click("Publish draft PR");
+      const moved = healthOf(
+        healthRow({ branch: "viki/other", base_ahead: 1, remote: READY }),
+        REMOTE,
+      );
+      const health = vi.fn(() => Promise.resolve(moved));
+      rerender(<WorktreePage {...props} sync={{ ...props.sync, health } as never} />);
+      await settle();
+      inDialog("Publish draft PR");
+      await settle();
+      expect(health).toHaveBeenCalled();
+      expect(push).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+      expect(alertText()).toBe(BRANCH_CHANGED);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+
+    test("health that became unknown since the card opened refuses the same way", async () => {
+      const { push, create, props, rerender } = publish();
+      await settle();
+      click("Publish draft PR");
+      const health = vi.fn(() => Promise.reject(new Error("down")));
+      rerender(<WorktreePage {...props} sync={{ ...props.sync, health } as never} />);
+      await settle();
+      inDialog("Publish draft PR");
+      await settle();
+      expect(push).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+      expect(alertText()).toBe(BRANCH_CHANGED);
+    });
+
+    test("a refused push stops before the pull request and says why", async () => {
+      const { push, create } = publish();
+      push.mockRejectedValueOnce(new ReviewApiError("push_rejected"));
+      await settle();
+      click("Publish draft PR");
+      inDialog("Publish draft PR");
+      await settle();
+      expect(create).not.toHaveBeenCalled();
+      expect(alertText()).toBe("The remote rejected the push.");
+    });
+
+    test("a push that may not have gone through stops before the pull request", async () => {
+      const { push, create } = publish();
+      push.mockResolvedValueOnce({ outcome: "unknown", remote_oid: null } as PushJson);
+      await settle();
+      click("Publish draft PR");
+      inDialog("Publish draft PR");
+      await settle();
+      expect(create).not.toHaveBeenCalled();
+      expect(alertText()).toBe(en["projects.sync.push_unknown"]);
+    });
+
+    test("a refused create says its words, and the push still counts as done", async () => {
+      const { create, health, props } = publish();
+      create.mockRejectedValueOnce(new PrActionsApiError("pr_exists"));
+      await settle();
+      click("Publish draft PR");
+      inDialog("Publish draft PR");
+      await settle();
+      expect(alertText()).toBe("This branch already has an open pull request.");
+      expect(health).toHaveBeenCalledTimes(2);
+      expect(props.onGitChanged).toHaveBeenCalledWith(W);
+      expect(props.onPrChanged).toHaveBeenCalledWith(W);
+    });
+
+    test("the button is off while it runs and a second press does nothing", async () => {
+      let resolve!: () => void;
+      const { create } = publish();
+      create.mockImplementationOnce(
+        () =>
+          new Promise((r) => {
+            resolve = () => r({ outcome: "created", number: 41, url: PR_URL } as never);
+          }),
+      );
+      await settle();
+      click("Publish draft PR");
+      inDialog("Publish draft PR");
+      await settle();
+      const busy = screen.getByRole("button", { name: "Working…" }) as HTMLButtonElement;
+      expect(busy.disabled).toBe(true);
+      fireEvent.click(busy);
+      expect(create).toHaveBeenCalledTimes(1);
+      resolve();
+      await settle();
+    });
+
+    test("a created pull request with no address still reads again", async () => {
+      const { create, props } = publish();
+      create.mockResolvedValueOnce({ outcome: "created", number: null, url: null } as never);
+      await settle();
+      click("Publish draft PR");
+      inDialog("Publish draft PR");
+      await settle();
+      expect(props.onPrChanged).toHaveBeenCalledWith(W);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByText("The draft pull request is open on GitHub.")).toBeTruthy();
+    });
+
+    test("without the pull request client there is no button", async () => {
+      setup({ row: rowOf(prFactsOf(null)) }, UNPUBLISHED, ["prActions"]);
+      await settle();
+      expect(screen.queryByRole("button", { name: "Publish draft PR" })).toBeNull();
+    });
+  });
+
+  describe("Open draft PR", () => {
+    const open = () => setup({ row: rowOf(prFactsOf(null)) }, PUSHED);
+
+    test("asks first, then creates without pushing", async () => {
+      const { push, create, props } = open();
+      await settle();
+      click("Open draft PR");
+      expect(dialog().textContent).toContain(
+        `Open a draft pull request from viki/fix-login into main on GitHub, titled "${TITLE}"? Anyone who can see the repository can see it.`,
+      );
+      inDialog("Open draft PR");
+      await settle();
+      expect(push).not.toHaveBeenCalled();
+      expect(create).toHaveBeenCalledWith(T, {
+        ...body,
+        head_oid: OID,
+        title: TITLE,
+        base: "main",
+      });
+      expect(statusText("Draft pull request #41 is open on GitHub.")).toBeTruthy();
+      expect(props.onPrChanged).toHaveBeenCalledWith(W);
+    });
+
+    test("the base stays the one shown even when the row's base changes under the card", async () => {
+      const { create, props, rerender } = open();
+      await settle();
+      click("Open draft PR");
+      expect(dialog().textContent).toContain("into main on GitHub");
+      const moved = { name: "origin/develop", oid: "2".repeat(40), remote: "origin" } as const;
+      const pushed = healthRow({ base_ahead: 1, remote: { ...READY, ahead: 0, behind: 0 } });
+      const health = vi.fn(() => Promise.resolve(healthOf(pushed, moved)));
+      rerender(<WorktreePage {...props} sync={{ ...props.sync, health } as never} />);
+      await settle();
+      inDialog("Open draft PR");
+      await settle();
+      expect(health).toHaveBeenCalled();
+      const sent = (create.mock.calls[0] as unknown[])[1] as { base: string };
+      expect(sent.base).toBe("main");
+    });
+
+    test("Cancel creates nothing", async () => {
+      const { create } = open();
+      await settle();
+      click("Open draft PR");
+      inDialog("Cancel");
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    test("a refusal reads in the catalog's words", async () => {
+      const { create } = open();
+      create.mockRejectedValueOnce(new PrActionsApiError("not_pushed"));
+      await settle();
+      click("Open draft PR");
+      inDialog("Open draft PR");
+      await settle();
+      expect(alertText()).toBe("Push this branch first.");
+    });
+  });
+
+  describe("Mark ready for review", () => {
+    test("acts at once, with no card, on the pull request and the commit shown", async () => {
+      const { ready, props } = setup({ row: rowOf(prFactsOf(prPull({ draft: true }))) }, SYNCED);
+      await settle();
+      click("Mark ready for review");
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      await settle();
+      expect(ready).toHaveBeenCalledWith(T, { ...body, number: 41, head_oid: OID });
+      expect(statusText("Pull request #41 is ready for review.")).toBeTruthy();
+      expect(props.onPrChanged).toHaveBeenCalledWith(W);
+    });
+
+    test("a refusal says its words", async () => {
+      const { ready } = setup({ row: rowOf(prFactsOf(prPull({ draft: true }))) }, SYNCED);
+      ready.mockRejectedValueOnce(new PrActionsApiError("pr_changed"));
+      await settle();
+      click("Mark ready for review");
+      await settle();
+      expect(alertText()).toBe("The pull request changed on GitHub. Refresh and try again.");
+    });
+  });
+
+  describe("Merge", () => {
+    const merging = (pull: PrPull = prPull()) => setup({ row: rowOf(prFactsOf(pull)) }, SYNCED);
+    const CONFIRM =
+      'Squash-merge PR #41 "Fix login" into main at commit 444444444444? VIKI Agent then removes this worktree, its scratch folder, its local branch and the files Git ignores there, such as .env or local notes.';
+
+    test("is offered for a pull request that is ready, as Merge #41", async () => {
+      merging();
+      await settle();
+      expect(screen.getByText("Ready to merge")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Merge #41" })).toBeTruthy();
+    });
+
+    test("asks first, naming the pull request, its title, the base and the 12-hex commit", async () => {
+      const { merge } = merging();
+      await settle();
+      click("Merge #41");
+      const text = dialog().textContent ?? "";
+      expect(text).toContain(CONFIRM);
+      for (const part of ["#41", '"Fix login"', "into main", "444444444444"]) {
+        expect(text).toContain(part);
+      }
+      expect(text).not.toContain(PR_HEAD);
+      inDialog("Cancel");
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(merge).not.toHaveBeenCalled();
+    });
+
+    test("sends exactly the commit the card named, not the checkout's own head", async () => {
+      const { merge } = merging();
+      await settle();
+      click("Merge #41");
+      inDialog("Merge #41");
+      await settle();
+      expect(merge).toHaveBeenCalledTimes(1);
+      expect(merge).toHaveBeenCalledWith(T, {
+        ...body,
+        number: 41,
+        head_oid: PR_HEAD,
+        base: "main",
+      });
+      const sent = (merge.mock.calls[0] as unknown[])[1] as { head_oid: string };
+      expect(sent.head_oid).toBe(PR_HEAD);
+      expect(sent.head_oid).not.toBe(OID);
+    });
+
+    test("sends exactly the base the card showed, not the checkout's own base or a later one", async () => {
+      const pull = prPull({ base: "release/2" });
+      const { merge, props, rerender } = merging(pull);
+      await settle();
+      click("Merge #41");
+      expect(dialog().textContent).toContain("into release/2");
+      rerender(<WorktreePage {...props} row={rowOf(prFactsOf(prPull({ base: "develop" })))} />);
+      inDialog("Merge #41");
+      await settle();
+      const sent = (merge.mock.calls[0] as unknown[])[1] as { base: string };
+      expect(sent.base).toBe("release/2");
+      expect(sent.base).not.toBe("main");
+      expect(sent.base).not.toBe("develop");
+    });
+
+    test("the card keeps its pull request and commit when the row changes under it", async () => {
+      const { merge, props, rerender } = merging();
+      await settle();
+      click("Merge #41");
+      rerender(
+        <WorktreePage
+          {...props}
+          row={rowOf(prFactsOf(prPull({ number: 42, headOid: "5".repeat(40), title: "Other" })))}
+        />,
+      );
+      expect(dialog().textContent).toContain(CONFIRM);
+      inDialog("Merge #41");
+      await settle();
+      expect(merge).toHaveBeenCalledWith(T, {
+        ...body,
+        number: 41,
+        head_oid: PR_HEAD,
+        base: "main",
+      });
+    });
+
+    test("a merge with its worktree removed says so and calls onFinished with the decision", async () => {
+      const onFinished = vi.fn();
+      const { merge } = setup({ row: rowOf(prFactsOf(prPull())), onFinished }, SYNCED);
+      const cleanup = decision({ worktree_id: T, reason: "merged" });
+      merge.mockResolvedValueOnce({ outcome: "merged", number: 41, cleanup } as never);
+      await settle();
+      click("Merge #41");
+      inDialog("Merge #41");
+      await settle();
+      expect(statusText("Merged PR #41 and cleaned up the worktree.")).toBeTruthy();
+      expect(onFinished).toHaveBeenCalledWith(cleanup);
+    });
+
+    test("a merge whose worktree is kept says why and does not call onFinished", async () => {
+      const onFinished = vi.fn();
+      const { merge, props } = setup({ row: rowOf(prFactsOf(prPull())), onFinished }, SYNCED);
+      merge.mockResolvedValueOnce({
+        outcome: "merged",
+        number: 41,
+        cleanup: decision({ action: "keep", reason: "live" }),
+      } as never);
+      await settle();
+      click("Merge #41");
+      inDialog("Merge #41");
+      await settle();
+      expect(
+        statusText("Merged PR #41. The worktree stays: A session, check or preview is using it."),
+      ).toBeTruthy();
+      expect(onFinished).not.toHaveBeenCalled();
+      expect(props.onPrChanged).toHaveBeenCalledWith(W);
+    });
+
+    test("a merge with no cleanup answer points to Clean up", async () => {
+      const { merge } = merging();
+      merge.mockResolvedValueOnce({ outcome: "merged", number: 41, cleanup: null } as never);
+      await settle();
+      click("Merge #41");
+      inDialog("Merge #41");
+      await settle();
+      expect(
+        statusText("Merged PR #41. The worktree stays: Its work is merged. Clean up to remove it."),
+      ).toBeTruthy();
+    });
+
+    test("a queued merge says it is queued", async () => {
+      const { merge } = merging();
+      merge.mockResolvedValueOnce({ outcome: "queued", number: 41, cleanup: null } as never);
+      await settle();
+      click("Merge #41");
+      inDialog("Merge #41");
+      await settle();
+      expect(
+        statusText("PR #41 is in GitHub's merge queue. It merges when the queue gets to it."),
+      ).toBeTruthy();
+    });
+
+    test("a refusal says its words and reads the pull request again", async () => {
+      const { merge, props } = merging();
+      merge.mockRejectedValueOnce(new PrActionsApiError("merge_refused"));
+      await settle();
+      click("Merge #41");
+      inDialog("Merge #41");
+      await settle();
+      expect(alertText()).toBe(
+        "GitHub didn't accept it. Open the pull request on GitHub to see why.",
+      );
+      expect(props.onPrChanged).toHaveBeenCalledWith(W);
+    });
+
+    test("a folder without its identity cannot merge", async () => {
+      const bare = folder();
+      delete bare.root_physical_id;
+      setup({ row: rowOf(prFactsOf(prPull())), folder: bare }, SYNCED);
+      await settle();
+      expect(
+        (screen.getByRole("button", { name: "Merge #41" }) as HTMLButtonElement).disabled,
+      ).toBe(true);
+    });
+
+    test("without the pull request client there is no button", async () => {
+      setup({ row: rowOf(prFactsOf(prPull())) }, SYNCED, ["prActions"]);
+      await settle();
+      expect(screen.queryByRole("button", { name: "Merge #41" })).toBeNull();
+    });
+  });
+
+  describe("Send failures and Send review to chat", () => {
+    const failing: PullCheckJson = {
+      name: "test",
+      kind: "check_run",
+      status: "COMPLETED",
+      conclusion: "FAILURE",
+      link: RUN,
+    };
+    const apiPull = (over: Partial<PullJson> = {}): PullJson => ({
+      number: 41,
+      title: "Fix login",
+      url: PR_URL,
+      state: "OPEN",
+      is_draft: false,
+      review_decision: null,
+      head_ref_name: "viki/fix-login",
+      head_ref_oid: PR_HEAD,
+      updated_at: null,
+      checks: [failing],
+      ...over,
+    });
+    const said: PullCommentsJson = {
+      reviews: [
+        {
+          author: "alice",
+          state: "CHANGES_REQUESTED",
+          body: "Please split it.",
+          submitted_at: null,
+        },
+      ],
+      comments: [],
+      line_comments: [],
+      cut: false,
+    };
+    function sending(
+      chats: { session_id: string; title: string }[] = [],
+      answer: string | null = null,
+    ) {
+      const onSendToChat = vi.fn(async (_target: unknown, _text: string) => answer);
+      const status = vi.fn(async () => ({ pull: apiPull(), others: [], head_matches: true }));
+      const comments = vi.fn(async () => ({
+        pull: apiPull({ review_decision: "CHANGES_REQUESTED" }),
+        others: [],
+        head_matches: true,
+        ...said,
+      }));
+      const api = { status, comments, project: vi.fn() } as unknown as PullsApi;
+      const pulls: ReviewPulls = { api, chatsIn: vi.fn(() => chats), onSendToChat };
+      return { api, status, pulls, onSendToChat };
+    }
+    const failed = () => rowOf(prFactsOf(prPull({ checks: "failed" })));
+    const changes = () => rowOf(prFactsOf(prPull({ review: "changes_requested" })));
+
+    test("Send failures to chat puts the failed checks in a new chat's box and sends nothing", async () => {
+      const { pulls, api, onSendToChat } = sending();
+      const { create, ready, merge } = setup({ row: failed(), pulls }, SYNCED);
+      await settle();
+      click("Send failures to chat");
+      await settle();
+      expect(api.status).toHaveBeenCalledWith(W, T, expect.anything());
+      expect(onSendToChat).toHaveBeenCalledWith(
+        { workspace_id: W, worktree_id: T },
+        failuresDraft(apiPull()),
+      );
+      expect(statusText(SENT_WORDS)).toBeTruthy();
+      for (const write of [create, ready, merge]) expect(write).not.toHaveBeenCalled();
+    });
+
+    test("with one chat in the worktree the draft goes to that chat", async () => {
+      const { pulls, onSendToChat } = sending([{ session_id: "s1", title: "Fix login redirect" }]);
+      setup({ row: failed(), pulls }, SYNCED);
+      await settle();
+      click("Send failures to chat");
+      await settle();
+      expect(onSendToChat).toHaveBeenCalledWith({ session_id: "s1" }, failuresDraft(apiPull()));
+    });
+
+    test("with several chats it asks which one, and Cancel puts nothing anywhere", async () => {
+      const { pulls, onSendToChat } = sending([
+        { session_id: "s1", title: "One" },
+        { session_id: "s2", title: "Two" },
+      ]);
+      setup({ row: failed(), pulls }, SYNCED);
+      await settle();
+      click("Send failures to chat");
+      await settle();
+      expect(onSendToChat).not.toHaveBeenCalled();
+      click("Cancel");
+      expect(onSendToChat).not.toHaveBeenCalled();
+      click("Send failures to chat");
+      await settle();
+      click("Two");
+      await settle();
+      expect(onSendToChat).toHaveBeenCalledWith({ session_id: "s2" }, failuresDraft(apiPull()));
+      expect(statusText(SENT_WORDS)).toBeTruthy();
+    });
+
+    test("Send review to chat reads the comments and puts the review in the box", async () => {
+      const { pulls, api, onSendToChat } = sending();
+      setup({ row: changes(), pulls }, SYNCED);
+      await settle();
+      click("Send review to chat");
+      await settle();
+      expect(api.comments).toHaveBeenCalledWith(W, T, expect.anything());
+      expect(onSendToChat).toHaveBeenCalledWith(
+        { workspace_id: W, worktree_id: T },
+        pullDraft(apiPull({ review_decision: "CHANGES_REQUESTED" }), said),
+      );
+      expect(statusText(SENT_WORDS)).toBeTruthy();
+    });
+
+    test("nothing to send says so", async () => {
+      const { pulls, status, onSendToChat } = sending();
+      status.mockResolvedValueOnce({
+        pull: apiPull({ checks: [] }),
+        others: [],
+        head_matches: true,
+      });
+      setup({ row: failed(), pulls }, SYNCED);
+      await settle();
+      click("Send failures to chat");
+      await settle();
+      expect(onSendToChat).not.toHaveBeenCalled();
+      expect(statusText("There are no review comments or failed checks to send.")).toBeTruthy();
+    });
+
+    test("a pull request that is no longer the one shown is not sent", async () => {
+      const { pulls, status, onSendToChat } = sending();
+      status.mockResolvedValueOnce({
+        pull: apiPull({ number: 42 }),
+        others: [],
+        head_matches: true,
+      });
+      setup({ row: failed(), pulls }, SYNCED);
+      await settle();
+      click("Send failures to chat");
+      await settle();
+      expect(onSendToChat).not.toHaveBeenCalled();
+      expect(alertText()).toBe("The pull request changed on GitHub. Refresh and try again.");
+    });
+
+    test("a chat whose box is busy says so", async () => {
+      const { pulls } = sending([], "draft_busy");
+      setup({ row: failed(), pulls }, SYNCED);
+      await settle();
+      click("Send failures to chat");
+      await settle();
+      expect(alertText()).toBe(
+        "That chat's message box is busy. Wait until it is saved or sent, then try again.",
+      );
+    });
+
+    test("a read that fails says why", async () => {
+      const { pulls, status } = sending();
+      status.mockRejectedValueOnce(new PullsApiError("gh_failed"));
+      setup({ row: failed(), pulls }, SYNCED);
+      await settle();
+      click("Send failures to chat");
+      await settle();
+      expect(alertText()).toBe(
+        "The GitHub CLI (gh) couldn't read the pull request. Try again later.",
+      );
+    });
+
+    test("without the pull request reader there is no button", async () => {
+      setup({ row: failed() }, SYNCED, ["pulls"]);
+      await settle();
+      expect(screen.queryByRole("button", { name: "Send failures to chat" })).toBeNull();
+    });
+  });
+
+  describe("waiting", () => {
+    test("Waiting for checks is text with no button", async () => {
+      setup({ row: rowOf(prFactsOf(prPull({ checks: "pending" }))) }, SYNCED);
+      await settle();
+      expect(screen.getByText("Waiting for checks")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /Waiting/ })).toBeNull();
+    });
+
+    test("Waiting for review is text with no button", async () => {
+      setup({ row: rowOf(prFactsOf(prPull({ review: "required" }))) }, SYNCED);
+      await settle();
+      expect(screen.getByText("Waiting for review")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /Waiting/ })).toBeNull();
+    });
+  });
+
+  describe("Remove worktree", () => {
+    test("for a pull request closed without merging opens the remove dialog", async () => {
+      const onRemove = vi.fn();
+      setup({ row: rowOf(prFactsOf(prPull({ state: "closed" }))), onRemove }, SYNCED);
+      await settle();
+      click("Remove worktree");
+      expect(onRemove).toHaveBeenCalledTimes(1);
+    });
+
+    test("without a way to remove there is no button", async () => {
+      setup({ row: rowOf(prFactsOf(prPull({ state: "closed" }))) }, SYNCED);
+      await settle();
+      expect(screen.queryByRole("button", { name: "Remove worktree" })).toBeNull();
+    });
+  });
+
+  describe("when the GitHub CLI is missing or signed out", () => {
+    const INSTALL = "Install the GitHub CLI (gh) to open pull requests from here.";
+    const SIGNED_OUT =
+      "The GitHub CLI (gh) isn't signed in. Run gh auth login in a terminal, or open the pull request on GitHub.";
+
+    test("missing: says to install gh, with an Install gh link", async () => {
+      const { props } = setup({ row: rowOf(ghFacts("gh_missing")) }, UNPUBLISHED);
+      await settle();
+      expect(screen.getByText(INSTALL)).toBeTruthy();
+      click("Install gh");
+      expect(props.review.onOpenUrl).toHaveBeenCalledWith(GH_INSTALL_URL);
+    });
+
+    test("signed out: says to sign in, with no install link", async () => {
+      setup({ row: rowOf(ghFacts("gh_signed_out")) }, UNPUBLISHED);
+      await settle();
+      expect(screen.getByText(SIGNED_OUT)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Install gh" })).toBeNull();
+    });
+
+    test("Push, then open on GitHub pushes first, then opens the compare page", async () => {
+      const { push, create, props } = setup({ row: rowOf(ghFacts("gh_missing")) }, UNPUBLISHED);
+      await settle();
+      click("Push, then open on GitHub");
+      await settle();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(push).toHaveBeenCalledWith(W, {
+        ...body,
+        remote: "origin",
+        branch: "viki/fix-login",
+        head_oid: OID,
+      });
+      const open = props.review.onOpenUrl as ReturnType<typeof vi.fn>;
+      expect(open).toHaveBeenCalledWith(COMPARE);
+      expect(push.mock.invocationCallOrder[0]).toBeLessThan(open.mock.invocationCallOrder[0] ?? 0);
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    test("a refused push opens nothing", async () => {
+      const { push, props } = setup({ row: rowOf(ghFacts("gh_missing")) }, UNPUBLISHED);
+      push.mockRejectedValueOnce(new ReviewApiError("push_rejected"));
+      await settle();
+      click("Push, then open on GitHub");
+      await settle();
+      expect(props.review.onOpenUrl).not.toHaveBeenCalled();
+      expect(alertText()).toBe("The remote rejected the push.");
+    });
+
+    test("Open on GitHub opens the compare page and pushes nothing", async () => {
+      const { push, create, props } = setup({ row: rowOf(ghFacts("gh_signed_out")) }, PUSHED);
+      await settle();
+      click("Open on GitHub");
+      expect(props.review.onOpenUrl).toHaveBeenCalledWith(COMPARE);
+      expect(push).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    test("needs no pull request client", async () => {
+      const { props } = setup({ row: rowOf(ghFacts("gh_signed_out")) }, PUSHED, ["prActions"]);
+      await settle();
+      click("Open on GitHub");
+      expect(props.review.onOpenUrl).toHaveBeenCalledWith(COMPARE);
+    });
+  });
+
+  describe("refusals", () => {
+    test.each(PR_ACTION_REFUSALS)("%s shows its projects.refusal text", async (code) => {
+      const key = `projects.refusal.${code}` as keyof typeof en;
+      expect(Object.hasOwn(en, key)).toBe(true);
+      const { ready } = setup({ row: rowOf(prFactsOf(prPull({ draft: true }))) }, SYNCED);
+      ready.mockRejectedValueOnce(new PrActionsApiError(code));
+      await settle();
+      click("Mark ready for review");
+      await settle();
+      expect(alertText()).toBe(en[key]);
+    });
+
+    test("a code the catalog does not know, and a failure with no code, read as the generic line", async () => {
+      const { ready } = setup({ row: rowOf(prFactsOf(prPull({ draft: true }))) }, SYNCED);
+      ready.mockRejectedValueOnce(new PrActionsApiError("something_new"));
+      await settle();
+      click("Mark ready for review");
+      await settle();
+      expect(alertText()).toBe("That did not work. Try again.");
+    });
+
+    const MAYBE = "GitHub may have finished it. Refresh to see whether it went through.";
+    test.each([
+      ["gh_failed", new PrActionsApiError("gh_failed")],
+      ["unavailable", new PrActionsApiError("unavailable")],
+      ["a network error", new TypeError("Failed to fetch")],
+      // A Chromium DOMException is an Error with a numeric `code` (20 for AbortError).
+      [
+        "the client's timeout",
+        Object.assign(new Error("The operation was aborted."), { name: "AbortError", code: 20 }),
+      ],
+    ])("%s on a merge says GitHub may have finished it", async (_name, error) => {
+      const { merge } = setup({ row: rowOf(prFactsOf(prPull())) }, SYNCED);
+      merge.mockRejectedValueOnce(error);
+      await settle();
+      click("Merge #41");
+      inDialog("Merge #41");
+      await settle();
+      expect(alertText()).toBe(MAYBE);
+    });
+
+    test("a create that cannot be read says GitHub may have finished it", async () => {
+      const { create } = setup({ row: rowOf(prFactsOf(null)) }, PUSHED);
+      create.mockRejectedValueOnce(new PrActionsApiError("unavailable"));
+      await settle();
+      click("Open draft PR");
+      inDialog("Open draft PR");
+      await settle();
+      expect(alertText()).toBe(MAYBE);
+    });
+  });
+
+  describe("while a chat's turn runs here", () => {
+    const running = () =>
+      prFactsOf(prPull(), { chats: { count: 1, waitingId: null, runningId: "s1" } });
+
+    test("no pull request action is offered", async () => {
+      setup({ row: rowOf(running()), chats: [chat1] }, SYNCED);
+      await settle();
+      expect(
+        screen.queryByRole("button", { name: /Merge|Publish|Open draft|Mark ready/ }),
+      ).toBeNull();
+      expect(screen.getByRole("button", { name: "Open chat" })).toBeTruthy();
+    });
+
+    test("a reply that starts while Merge asks closes the card, and nothing is sent", async () => {
+      const { merge, props, rerender } = setup({ row: rowOf(prFactsOf(prPull())) }, SYNCED);
+      await settle();
+      click("Merge #41");
+      expect(screen.getByRole("alertdialog")).toBeTruthy();
+      rerender(<WorktreePage {...props} row={rowOf(running())} chats={[chat1]} />);
+      await settle();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      rerender(<WorktreePage {...props} row={rowOf(prFactsOf(prPull()))} />);
+      await settle();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(merge).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a Bot's copy", () => {
+    test("is offered no pull request action", async () => {
+      setup({ row: rowOf(prFactsOf(prPull(), { bot: true }), { bot: true }) }, SYNCED);
+      await settle();
+      expect(
+        screen.queryByRole("button", { name: /Merge|Publish|Open draft|Mark ready/ }),
+      ).toBeNull();
+    });
+  });
+
+  describe("the page asks for its project's pull requests again", () => {
+    const asked = (onPrChanged: ReturnType<typeof vi.fn>) => onPrChanged.mock.calls.length;
+
+    test("when it opens, on Refresh and on a tab change", async () => {
+      const onPrChanged = vi.fn();
+      // Refresh shows while Git is unknown.
+      setup({ onPrChanged }, new Error("boom"));
+      await settle();
+      expect(onPrChanged).toHaveBeenCalledWith(W);
+      expect(asked(onPrChanged)).toBe(1);
+      click("Refresh");
+      await settle();
+      expect(asked(onPrChanged)).toBe(2);
+      tab("Previews");
+      await settle();
+      expect(asked(onPrChanged)).toBe(3);
+      tab("Previews");
+      await settle();
+      expect(asked(onPrChanged)).toBe(3);
+    });
+
+    test("not when a chat's reply starts or settles", async () => {
+      const onPrChanged = vi.fn();
+      const { props, rerender } = setup({ onPrChanged });
+      await settle();
+      const run = (runningId: string | null) =>
+        rerender(
+          <WorktreePage
+            {...props}
+            row={rowOf(facts({ chats: { count: 1, waitingId: null, runningId } }))}
+          />,
+        );
+      run("s1");
+      await settle();
+      run(null);
+      await settle();
+      expect(asked(onPrChanged)).toBe(1);
+    });
+  });
+
+  test("a push from the main button tells the app the pull request may have changed", async () => {
+    const { props } = setup(
+      {},
+      healthOf(healthRow({ base_ahead: 2, remote: { ...READY, ahead: 2, behind: 0 } }), REMOTE),
+    );
+    await settle();
+    click("Push 2 commits");
+    await settle();
+    expect(props.onPrChanged).toHaveBeenCalledWith(W);
   });
 });

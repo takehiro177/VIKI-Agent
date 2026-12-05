@@ -22,7 +22,13 @@ from viki_agent.code.code_git import CodeGit, _subcommand_at
 from viki_agent.code.code_health import CodeHealth, operation, sync_base
 
 READ_ONLY = {"rev-parse", "status", "rev-list", "config", "remote", "symbolic-ref"}
-NO_REMOTE = {"name": None, "state": "none", "ahead": None, "behind": None}
+NO_REMOTE = {
+    "name": None,
+    "state": "none",
+    "ahead": None,
+    "behind": None,
+    "compare_url": None,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -307,7 +313,13 @@ def test_a_never_pushed_branch_is_ready_with_null_counts(tmp_path: Path) -> None
     _bare(rig)
     worktree_id, _ = _add(rig, "a")
     remote = _rows(_read(rig))[worktree_id]["remote"]
-    assert remote == {"name": "origin", "state": "ready", "ahead": None, "behind": None}
+    assert remote == {
+        "name": "origin",
+        "state": "ready",
+        "ahead": None,
+        "behind": None,
+        "compare_url": None,
+    }
 
 
 @needs_git
@@ -321,7 +333,13 @@ def test_a_pushed_branch_counts_against_its_own_remote_copy(tmp_path: Path) -> N
     _advance(rig, bare, "viki/a", "up1")
     _advance(rig, bare, "viki/a", "up2")
     remote = _rows(_read(rig))[worktree_id]["remote"]
-    assert remote == {"name": "origin", "state": "ready", "ahead": 1, "behind": 2}
+    assert remote == {
+        "name": "origin",
+        "state": "ready",
+        "ahead": 1,
+        "behind": 2,
+        "compare_url": None,
+    }
 
 
 @needs_git
@@ -331,7 +349,13 @@ def test_an_unsupported_remote_has_its_name_and_null_counts(tmp_path: Path) -> N
     worktree_id, _ = _add(rig, "a")
     _git(rig.folder, "config", "remote.origin.pushurl", str(rig.short / "other.git"))
     remote = _rows(_read(rig))[worktree_id]["remote"]
-    assert remote == {"name": "origin", "state": "unsupported", "ahead": None, "behind": None}
+    assert remote == {
+        "name": "origin",
+        "state": "unsupported",
+        "ahead": None,
+        "behind": None,
+        "compare_url": None,
+    }
 
 
 @needs_git
@@ -430,6 +454,58 @@ def test_a_main_checkout_on_a_branch_viki_cannot_name_still_reads_its_rows(tmp_p
     assert found["main"] == {"branch": None, "changes": 1, "truncated": False}
     assert list(_rows(found)) == [worktree_id]
     assert "error" not in found["worktrees"][0]
+
+
+@needs_git
+def test_a_ready_github_remote_has_a_compare_url_and_a_baseless_row_has_none(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    _bare(rig)
+    worktree_id, _ = _add(rig, "a")
+    _git(rig.folder, "remote", "set-url", "origin", "https://github.com/octo/repo.git")
+    remote = _rows(_read(rig))[worktree_id]["remote"]
+    assert (
+        remote["compare_url"] == "https://github.com/octo/repo/compare/main...viki/a?quick_pull=1"
+    )
+    _git(rig.folder, "switch", "-q", "--detach")
+    assert _rows(_read(rig))[worktree_id]["remote"]["compare_url"] is None
+
+
+@needs_git
+@pytest.mark.parametrize(
+    "failure", [CodeError("git_failed"), ValueError("bad"), OSError("gone")], ids=repr
+)
+def test_a_main_status_failure_is_no_main_block_and_the_rows_still_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    rig = _rig(tmp_path)
+    worktree_id, _ = _add(rig, "a")
+
+    def fail(git: CodeGit, folder: Path) -> Any:
+        raise failure
+
+    monkeypatch.setattr(code_health, "_main", fail)
+    found = _read(rig)
+    assert found["main"] is None
+    assert list(_rows(found)) == [worktree_id]
+    assert "error" not in found["worktrees"][0]
+
+
+@needs_git
+def test_a_changed_git_setting_in_the_main_status_still_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    _add(rig, "a")
+
+    def fail(git: CodeGit, folder: Path) -> Any:
+        raise CodeError("git_settings_changed")
+
+    monkeypatch.setattr(code_health, "_main", fail)
+    with pytest.raises(CodeError) as raised:
+        _read(rig)
+    assert raised.value.code == "git_settings_changed"
 
 
 @needs_git

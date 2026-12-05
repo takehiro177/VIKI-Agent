@@ -1001,7 +1001,7 @@ def test_dictation_install_invalid_input_exits_1_with_its_fix() -> None:
     assert "fix: Use small-q8_0, or large-v3-turbo-q8_0 for Japanese.\n" in err
 
 
-# --- issues: list/view op paths, the active-workspace default, and their fixes -----------------
+# --- issues: list/view op paths, the project they need, and their fixes -----------------
 
 FOLDER = "22222222-2222-4222-8222-222222222222"
 
@@ -1019,21 +1019,23 @@ def test_issues_list_names_the_folder_and_prints_the_reply() -> None:
     assert calls == [("GET", f"/api/agent/{SAMPLE_GRANT}/issues/{FOLDER}", None)]
 
 
-def test_issues_view_names_the_number_and_defaults_to_the_active_workspace() -> None:
+def test_issues_view_names_the_number_and_needs_a_project() -> None:
     calls: list[Any] = []
 
     def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
         calls.append((method, path, body))
-        if path.endswith("/status"):
-            return 200, {"workspaces": [{"workspace_id": FOLDER, "active": True}]}
         return 200, {"issue": {"number": 12}}
 
-    code, out, _err = _run(["issues", "view", "12", "--json"], send)
+    code, out, _err = _run(["issues", "view", "12", "--workspace", FOLDER, "--json"], send)
     assert (code, json.loads(out)) == (0, {"issue": {"number": 12}})
     assert [path for _method, path, _body in calls] == [
-        f"/api/agent/{SAMPLE_GRANT}/status",
-        f"/api/agent/{SAMPLE_GRANT}/issues/{FOLDER}/12",
+        f"/api/agent/{SAMPLE_GRANT}/issues/{FOLDER}/12"
     ]
+    # Without --workspace there is no fallback to the active vault: it is refused before sending.
+    unsent: list[Any] = []
+    code, out, _err = _run(["issues", "view", "12", "--json"], _unused_send(unsent))
+    assert code == agent_cli.EXIT_REFUSED and unsent == []
+    assert json.loads(out)["error"]["code"] == "workspace_required"
 
 
 def test_issues_view_refuses_a_number_below_one_without_sending() -> None:
@@ -1071,7 +1073,7 @@ def test_issues_refusals_carry_their_own_fixes() -> None:
         assert f"fix: {fix}\n" in err
 
 
-# --- pull: the status and comments op paths, and the active-workspace default -----------------
+# --- pull: the status and comments op paths, and the project they need -----------------
 
 
 def test_pull_names_the_folder_and_prints_the_reply() -> None:
@@ -1087,21 +1089,23 @@ def test_pull_names_the_folder_and_prints_the_reply() -> None:
     assert calls == [("GET", f"/api/agent/{SAMPLE_GRANT}/pull/{FOLDER}", None)]
 
 
-def test_pull_comments_defaults_to_the_active_workspace() -> None:
+def test_pull_comments_names_the_project_and_needs_one() -> None:
     calls: list[Any] = []
 
     def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
         calls.append((method, path, body))
-        if path.endswith("/status"):
-            return 200, {"workspaces": [{"workspace_id": FOLDER, "active": True}]}
         return 200, {"pull": {"number": 7}, "reviews": []}
 
-    code, out, _err = _run(["pull", "--comments", "--json"], send)
+    code, out, _err = _run(["pull", "--comments", "--workspace", FOLDER, "--json"], send)
     assert (code, json.loads(out)) == (0, {"pull": {"number": 7}, "reviews": []})
     assert [path for _method, path, _body in calls] == [
-        f"/api/agent/{SAMPLE_GRANT}/status",
-        f"/api/agent/{SAMPLE_GRANT}/pull/{FOLDER}/comments",
+        f"/api/agent/{SAMPLE_GRANT}/pull/{FOLDER}/comments"
     ]
+    # Without --workspace there is no fallback to the active vault: it is refused before sending.
+    unsent: list[Any] = []
+    code, out, _err = _run(["pull", "--comments", "--json"], _unused_send(unsent))
+    assert code == agent_cli.EXIT_REFUSED and unsent == []
+    assert json.loads(out)["error"]["code"] == "workspace_required"
 
 
 def test_pull_refusals_carry_the_gh_fixes() -> None:

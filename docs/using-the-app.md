@@ -863,8 +863,12 @@ button:
 
 - **Needs you:** a creation failed (**Retry**, with **Dismiss**), or a chat there waits for your
   answer or approval (**Answer in chat**).
+- **Ready to merge:** the pull request is open, not a draft, its checks passed, it is approved
+  or needs no review, and its head is the worktree's latest commit. **Merge #n**.
 - **Merged:** its work is proven merged ([below](#how-a-merge-is-proven)). **Clean up**.
 - **Working:** a reply is running in a chat there. **Open chat**.
+- **In review:** the pull request is open and waiting on checks or review. **Mark ready for
+  review** for a draft, **Waiting for checks** or **Waiting for review** (text, no action).
 - **Setting up:** the worktree is being made. No button.
 - **Idle:** nothing is running. **Open chat** when a chat exists there, else **Start chat**.
 - **Missing:** the folder is gone. **Remove from list**.
@@ -873,7 +877,39 @@ An untrusted project has one button, **Trust this project**, on the project's li
 own page reads Git and can also offer **Commit…**, **Commit in chat** (when VIKI Agent cannot
 commit itself because an operation is in progress or the change list is truncated) and
 **Integrate into** the base branch (when the branch is ahead, has no remote and can fast-forward).
-There is no Merge button, and **Clean up** appears only for a merged worktree.
+**Clean up** appears only for a merged worktree. **Needs you** also covers an open pull request
+with failed checks, changes requested or a conflict (**Send failures to chat**, **Send review to
+chat**, **Update from base**).
+
+#### Pull request buttons
+
+Once Projects has read the worktree's pull request, the main button follows it (a Bot's worktree
+gets none of these):
+
+- **Publish draft PR:** the branch has no remote copy yet. A confirm shows the branch, the base
+  and the title, then VIKI Agent pushes and opens a draft pull request.
+- **Open draft PR:** the branch is pushed and has no pull request. The same confirm, then the draft
+  opens. The title is the worktree's purpose, else its name; the body is empty.
+- **Mark ready for review:** a draft that is open at the branch's latest commit. No confirm.
+- **Merge #n:** only at **Ready to merge**. The confirm reads "Squash-merge PR #n "title" into
+  base at commit (12 characters)? VIKI Agent then removes this worktree, its scratch folder, its
+  local branch and the files Git ignores there, such as .env or local notes." GitHub merges only
+  that commit, into that base.
+- **Send failures to chat** and **Send review to chat:** put the failed checks or the review in
+  the worktree's chat as an unsent draft.
+- **Waiting for checks** and **Waiting for review:** text only.
+- **Remove worktree:** the pull request was closed without a merge; it opens the remove dialog.
+
+After **Merge #n** VIKI Agent removes the worktree at once, but only when the merge proof holds
+and nothing is uncommitted, unpushed or in use; its git-ignored files go with it. Otherwise the
+worktree stays and the page says why. A merge queue reads "in GitHub's merge queue". When `gh` is missing the button reads
+**Push, then open on GitHub** or **Open on GitHub**, with **Install gh**; when it isn't signed in
+the row says to run `gh auth login` in a terminal. These write to GitHub only on your click, and
+never run `--admin`, `--auto`, close, comment or review
+([Pull request writes from the window](security.md#pull-request-writes-from-the-window)).
+
+A chat can read every worktree's pull request in one project with `viki-agent project pulls
+<project-id>`.
 
 A project's page has the tabs **Worktrees** (a table with stage, branch and base, Git state and
 the main button, plus archived changes with **Restore**, and
@@ -1033,7 +1069,8 @@ opens and each time Review reads the worktree again, such as on **Refresh**; it 
 a timer. It shows the pull request whose head is the branch's latest commit, else the newest open
 one from that branch, marked as not on this commit, and names the branch's other pull requests by
 number; with none, the panel says the branch has no pull request on GitHub, and **Open pull
-request page** stays. VIKI Agent changes nothing on GitHub.
+request page** stays. This tab only reads; the pull request buttons below are the only writes
+to GitHub.
 
 - **Send to chat:** reads the pull request's review comments, then puts them, quoted as text from
   GitHub, with the names and links of the failed checks, in the message box of the worktree's
@@ -1074,6 +1111,8 @@ empty search lists every open issue again.
 
 A chat opened in the VIKI Agent window can read the same issues with its `viki-agent issues`
 command ([The viki-agent command in chats](security.md#the-viki-agent-command-in-chats)).
+`viki-agent issues` and `viki-agent pull` need `--workspace` with a project's ID, which
+`viki-agent project list` shows; without it they refuse and say so.
 
 ### Worktree cleanup
 

@@ -2,6 +2,13 @@ import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { WorkspaceJson } from "../clients/app/shellApi";
 import {
+  type PullJson,
+  type PullProjectJson,
+  type PullProjectRowJson,
+  type PullsApi,
+  PullsApiError,
+} from "../clients/code/pullsApi";
+import {
   type DecisionJson,
   type RootsApi,
   RootsApiError,
@@ -25,8 +32,10 @@ import {
   type DecisionRead,
   type HealthRead,
   keptReasonText,
+  nextLine,
   type PendingCreation,
   type ProjectGroup,
+  type PullRead,
   projectRows,
   projectsSummary,
   stageLabel,
@@ -118,7 +127,60 @@ function rowsFor(
     pending: input.pending ?? [],
     decisions: input.decisions ?? new Map(),
     ...(input.health ? { health: input.health } : {}),
+    ...(input.pulls ? { pulls: input.pulls } : {}),
   });
+}
+
+const HEAD = "c".repeat(40);
+
+function pullJson(over: Partial<PullJson> = {}): PullJson {
+  return {
+    number: 41,
+    title: "Fix login",
+    url: "https://github.com/o/r/pull/41",
+    state: "OPEN",
+    is_draft: false,
+    review_decision: "APPROVED",
+    head_ref_name: "viki/pr",
+    head_ref_oid: HEAD,
+    updated_at: null,
+    checks: [],
+    mergeable: "MERGEABLE",
+    merge_state: "CLEAN",
+    base_ref_name: "main",
+    ...over,
+  };
+}
+
+/** One row of a `/pulls` answer: the worktree's pull request, which matches its head by default. */
+function pullRow(
+  wt: WorktreeJson,
+  over: Partial<PullJson> | null = {},
+  headMatches = true,
+): PullProjectRowJson {
+  return {
+    worktree_id: wt.worktree_id,
+    pull: over === null ? null : pullJson(over),
+    others: [],
+    head_matches: headMatches,
+  };
+}
+
+function pullsOf(
+  rows: PullProjectRowJson[],
+  over: Partial<PullRead> = {},
+): ReadonlyMap<string, PullRead> {
+  return new Map([
+    [
+      P1,
+      {
+        status: "ok",
+        refusal: null,
+        byWorktree: new Map(rows.map((row) => [row.worktree_id, row])),
+        ...over,
+      },
+    ],
+  ]);
 }
 
 const OID_B = "b".repeat(40);
@@ -187,11 +249,13 @@ describe("projectRows", () => {
     ]);
   });
 
-  test("rows sort needs_you, merged, working, setting_up, idle, missing, with one of each", () => {
+  test("rows sort by STAGE_ORDER: needs_you, merged, ready_to_merge, working, in_review, setting_up, idle, missing", () => {
     const idle = tree({ branch: "viki/idle", name: "idle" });
     const waiting = tree({ branch: "viki/fix", name: "fix" });
     const working = tree({ branch: "viki/bot", name: "bot" });
     const merged = tree({ branch: "viki/dark", name: "dark" });
+    const ready = tree({ branch: "viki/ready", name: "ready" });
+    const review = tree({ branch: "viki/review", name: "review" });
     const creating = tree({ branch: "viki/new", name: "new", state: "creating" });
     const gone = tree({ branch: "viki/gone", name: "gone" });
     const roots = rootsOf(
@@ -200,7 +264,7 @@ describe("projectRows", () => {
         root("s-run", P1, working.worktree_id),
         root("s-idle", P1, idle.worktree_id),
       ],
-      [idle, waiting, working, merged, creating, gone],
+      [idle, waiting, working, merged, ready, review, creating, gone],
     );
     const [group] = rowsFor({
       roots,
@@ -212,16 +276,31 @@ describe("projectRows", () => {
       decisions: new Map([
         [P1, ok(decision(merged, "merged", "remove"), decision(gone, "missing"))],
       ]),
+      pulls: pullsOf([
+        pullRow(ready, { checks: [] }),
+        pullRow(review, { review_decision: "REVIEW_REQUIRED" }),
+      ]),
     });
     expect(group?.rows.map((r) => [r.name, r.stage])).toEqual([
       ["fix", "needs_you"],
       ["dark", "merged"],
+      ["ready", "ready_to_merge"],
       ["bot", "working"],
+      ["review", "in_review"],
       ["new", "setting_up"],
       ["idle", "idle"],
       ["gone", "missing"],
     ]);
-    expect(STAGE_ORDER).toHaveLength(6);
+    expect(STAGE_ORDER).toEqual([
+      "needs_you",
+      "merged",
+      "ready_to_merge",
+      "working",
+      "in_review",
+      "setting_up",
+      "idle",
+      "missing",
+    ]);
   });
 
   test("equal stages keep a stable order by name; a row without a name shows its branch", () => {
@@ -644,6 +723,200 @@ describe("projectRows", () => {
       expect(groups.map((g) => g.rows.length)).toEqual([0, 1]);
     });
   });
+
+  describe("pull requests", () => {
+    const COMPARE = "https://github.com/o/r/compare/main...viki/pr?quick_pull=1";
+    const remote = { name: "origin", state: "ready", ahead: null, behind: null } as const;
+    const published = (wt: WorktreeJson, upstream: { ahead: number; behind: number } | null) =>
+      healthRow(wt, {
+        branch: wt.branch,
+        base_ahead: 1,
+        remote: {
+          ...remote,
+          ahead: upstream?.ahead ?? null,
+          behind: upstream?.behind ?? null,
+          compare_url: COMPARE,
+        },
+      });
+
+    test("rows carry the worktree's branch, and its purpose as the title when it has one", () => {
+      const a = tree({ branch: "viki/a", name: "alpha", purpose: "Fix the login redirect" });
+      const b = tree({ branch: "viki/b", name: "beta", purpose: "" });
+      const c = tree({ branch: "viki/c", name: "gamma" });
+      const [group] = rowsFor({ worktrees: [a, b, c] });
+      const by = (name: string) => group?.rows.find((r) => r.name === name)?.facts;
+      expect(by("alpha")).toMatchObject({ branch: "viki/a", title: "Fix the login redirect" });
+      expect(by("beta")).toMatchObject({ branch: "viki/b", title: "beta" });
+      expect(by("gamma")).toMatchObject({ branch: "viki/c", title: "gamma" });
+    });
+
+    test("a pending creation has no branch or title to open a pull request from", () => {
+      const [group] = rowsFor({
+        pending: [
+          {
+            id: "pending-1",
+            workspaceId: P1,
+            target: { workspaceId: P1, policyRevision: 3, rootPhysicalId: "phys-1" },
+            form: { name: "n", purpose: "p" },
+            phase: "setting_up",
+            error: null,
+          },
+        ],
+      });
+      expect(group?.rows[0]?.facts.branch).toBeUndefined();
+      expect(group?.rows[0]?.facts.title).toBeUndefined();
+    });
+
+    test("without a pull read a row has no pull request facts", () => {
+      const wt = tree({ branch: "viki/pr", name: "pr" });
+      const [group] = rowsFor({ worktrees: [wt] });
+      expect(group?.rows[0]?.facts.pr).toBeUndefined();
+    });
+
+    test("a read row carries its pull request, and a row the read left out is unread", () => {
+      const wt = tree({ branch: "viki/pr", name: "pr" });
+      const other = tree({ branch: "viki/other", name: "other" });
+      const [group] = rowsFor({
+        worktrees: [wt, other],
+        pulls: pullsOf([pullRow(wt, { number: 7 })]),
+      });
+      expect(group?.rows.find((r) => r.name === "pr")?.facts.pr).toMatchObject({
+        read: "ok",
+        pull: { number: 7, state: "open", headMatches: true },
+      });
+      expect(group?.rows.find((r) => r.name === "other")?.facts.pr).toEqual({ read: "unread" });
+    });
+
+    test("row errors read as unread, and not_github says the folder is not on GitHub", () => {
+      const a = tree({ branch: "viki/a", name: "a" });
+      const b = tree({ branch: "viki/b", name: "b" });
+      const [group] = rowsFor({
+        worktrees: [a, b],
+        pulls: pullsOf([
+          { worktree_id: a.worktree_id, error: "not_listed" },
+          { worktree_id: b.worktree_id, error: "not_github" },
+        ]),
+      });
+      expect(group?.rows.map((r) => [r.name, r.facts.pr])).toEqual([
+        ["a", { read: "unread" }],
+        ["b", { read: "not_github" }],
+      ]);
+    });
+
+    test("gh missing or signed out gives every row the page to open from its health row", () => {
+      const wt = tree({ branch: "viki/pr", name: "pr", purpose: "Fix login" });
+      for (const code of ["gh_missing", "gh_signed_out"] as const) {
+        const [group] = rowsFor({
+          worktrees: [wt],
+          health: healthOf([published(wt, null)]),
+          pulls: pullsOf([], { refusal: code }),
+        });
+        const row = group?.rows[0];
+        expect(row?.facts.pr, code).toEqual({ read: code, compareUrl: COMPARE });
+        expect(row?.action, code).toEqual({
+          kind: "publish",
+          via: "page",
+          reason: code,
+          compareUrl: COMPARE,
+        });
+      }
+    });
+
+    test("gh missing without a compare link falls back to the chat button", () => {
+      const wt = tree({ branch: "viki/pr", name: "pr" });
+      const [group] = rowsFor({
+        worktrees: [wt],
+        health: healthOf([healthRow(wt, { base_ahead: 1, remote })]),
+        pulls: pullsOf([], { refusal: "gh_missing" }),
+      });
+      expect(group?.rows[0]?.facts.pr).toEqual({ read: "gh_missing", compareUrl: null });
+      expect(group?.rows[0]?.action).toEqual({ kind: "start_chat" });
+    });
+
+    test("an unpublished branch with a good read offers Publish, titled by its purpose", () => {
+      const wt = tree({ branch: "viki/pr", name: "pr", purpose: "Fix login" });
+      const [group] = rowsFor({
+        worktrees: [wt],
+        health: healthOf([published(wt, null)]),
+        pulls: pullsOf([pullRow(wt, null, false)]),
+      });
+      expect(group?.rows[0]?.action).toEqual({
+        kind: "publish",
+        via: "gh",
+        branch: "viki/pr",
+        base: "main",
+        title: "Fix login",
+      });
+    });
+
+    test("a pushed branch with no pull request offers Open draft PR, titled by its name", () => {
+      const wt = tree({ branch: "viki/pr", name: "pr" });
+      const [group] = rowsFor({
+        worktrees: [wt],
+        health: healthOf([published(wt, { ahead: 0, behind: 0 })]),
+        pulls: pullsOf([pullRow(wt, null, false)]),
+      });
+      expect(group?.rows[0]?.action).toEqual({
+        kind: "open_draft",
+        via: "gh",
+        branch: "viki/pr",
+        base: "main",
+        title: "pr",
+      });
+    });
+
+    test("a ready pull request is Ready to merge with the Merge button at its head", () => {
+      const wt = tree({ branch: "viki/pr", name: "pr" });
+      const [group] = rowsFor({
+        worktrees: [wt],
+        health: healthOf([published(wt, { ahead: 0, behind: 0 })]),
+        pulls: pullsOf([pullRow(wt)]),
+      });
+      expect(group?.rows[0]).toMatchObject({
+        stage: "ready_to_merge",
+        action: { kind: "merge", number: 41, headOid: HEAD },
+      });
+    });
+
+    test("a merged pull request at the head makes the row merged; at another head it does not", () => {
+      const wt = tree({ branch: "viki/pr", name: "pr" });
+      const at = rowsFor({
+        worktrees: [wt],
+        pulls: pullsOf([pullRow(wt, { state: "MERGED" })]),
+      })[0]?.rows[0];
+      expect(at).toMatchObject({ stage: "merged", action: { kind: "clean_up" } });
+      expect(at?.facts.merged).toBe(true);
+      const elsewhere = rowsFor({
+        worktrees: [wt],
+        pulls: pullsOf([pullRow(wt, { state: "MERGED" }, false)]),
+      })[0]?.rows[0];
+      expect(elsewhere?.facts.merged).toBe(false);
+      expect(elsewhere?.stage).toBe("idle");
+    });
+
+    test("the cleanup plan's merged verdict still makes a row merged with no pull read", () => {
+      const wt = tree({ branch: "viki/pr", name: "pr" });
+      const [group] = rowsFor({
+        worktrees: [wt],
+        decisions: new Map([[P1, ok(decision(wt, "merged", "remove"))]]),
+      });
+      expect(group?.rows[0]?.facts.merged).toBe(true);
+    });
+
+    test("a Bot's worktree never gets a pull request button", () => {
+      const wt = tree({
+        branch: "viki/pr",
+        name: "pr",
+        bot_copy: { kind: "task", bot_name: "Chief", title: null, released: false },
+      });
+      const [group] = rowsFor({
+        worktrees: [wt],
+        health: healthOf([published(wt, { ahead: 0, behind: 0 })]),
+        pulls: pullsOf([pullRow(wt)]),
+      });
+      expect(group?.rows[0]?.action.kind).not.toBe("merge");
+    });
+  });
 });
 
 describe("projectsSummary", () => {
@@ -677,6 +950,46 @@ describe("projectsSummary", () => {
     expect(summaryLine(summary)).toBe("2 need you · 1 merged · 1 working");
   });
 
+  test("counts the rows that are ready to merge", () => {
+    const a = tree({ branch: "a", name: "a" });
+    const b = tree({ branch: "b", name: "b" });
+    const c = tree({ branch: "c", name: "c" });
+    const summary = projectsSummary(
+      rowsFor({
+        worktrees: [a, b, c],
+        pulls: pullsOf([
+          pullRow(a),
+          pullRow(b, { number: 42 }),
+          pullRow(c, { review_decision: "REVIEW_REQUIRED" }),
+        ]),
+      }),
+    );
+    expect(summary).toMatchObject({ readyToMerge: 2, needsYou: 0, merged: 0, working: 0 });
+    expect(summaryLine(summary)).toBe("2 ready to merge");
+  });
+
+  test("with nothing needing you, a ready row's Merge is the next action", () => {
+    const a = tree({ branch: "a", name: "a" });
+    const pushed = {
+      name: "origin",
+      state: "ready",
+      ahead: 0,
+      behind: 0,
+      compare_url: null,
+    } as const;
+    const summary = projectsSummary(
+      rowsFor({
+        worktrees: [a],
+        health: healthOf([healthRow(a, { base_ahead: 1, remote: pushed })], {
+          base: { name: "origin/main", oid: OID_B, remote: "origin" },
+        }),
+        pulls: pullsOf([pullRow(a, { number: 42 })]),
+      }),
+    );
+    expect(summary.next).toMatchObject({ name: "a", action: { kind: "merge", number: 42 } });
+    expect(nextLine(summary)).toBe("Next: Merge #42 — a");
+  });
+
   test("with a merged row first, the next action is Clean up", () => {
     const done = tree({ branch: "d", name: "done" });
     const summary = projectsSummary(
@@ -690,7 +1003,13 @@ describe("projectsSummary", () => {
 
   test("with nothing to do the line is quiet and there is no next action", () => {
     const summary = projectsSummary(rowsFor({ worktrees: [tree({ branch: "i", name: "i" })] }));
-    expect(summary).toMatchObject({ needsYou: 0, merged: 0, working: 0, next: null });
+    expect(summary).toMatchObject({
+      needsYou: 0,
+      merged: 0,
+      readyToMerge: 0,
+      working: 0,
+      next: null,
+    });
     expect(summaryLine(summary)).toBe("Nothing needs you.");
   });
 
@@ -735,6 +1054,27 @@ describe("words", () => {
     expect(actionLabel({ kind: "push", count: 3 })).toBe("Push 3 commits");
     expect(actionLabel({ kind: "push", count: 1 })).toBe("Push 1 commit");
     expect(actionLabel({ kind: "sync" })).toBe("Sync");
+  });
+
+  test("the pull request kinds read through the catalog's keys", () => {
+    const gh = { via: "gh", branch: "viki/pr", base: "main", title: "Fix login" } as const;
+    const page = {
+      via: "page",
+      reason: "gh_missing",
+      compareUrl: "https://github.com/o/r/compare/main...viki/pr?quick_pull=1",
+    } as const;
+    const label = (action: PrimaryAction) => actionLabel(action);
+    expect(label({ kind: "publish", ...gh })).toBe("Publish draft PR");
+    expect(label({ kind: "publish", ...page })).toBe("Push, then open on GitHub");
+    expect(label({ kind: "open_draft", ...gh })).toBe("Open draft PR");
+    expect(label({ kind: "open_draft", ...page })).toBe("Open on GitHub");
+    expect(label({ kind: "mark_ready", number: 41 })).toBe("Mark ready for review");
+    expect(label({ kind: "merge", number: 41, headOid: HEAD })).toBe("Merge #41");
+    expect(label({ kind: "remove_worktree" })).toBe("Remove worktree");
+    expect(label({ kind: "send_failures", number: 41 })).toBe("Send failures to chat");
+    expect(label({ kind: "send_review", number: 41 })).toBe("Send review to chat");
+    expect(label({ kind: "waiting_checks" })).toBe("Waiting for checks");
+    expect(label({ kind: "waiting_review" })).toBe("Waiting for review");
   });
 
   test("the five refusals of New worktree read as the design words", () => {
@@ -859,6 +1199,7 @@ describe("createProjectsStore", () => {
       pending: [],
       decisions: new Map(),
       health: new Map(),
+      pulls: new Map(),
     });
   });
 
@@ -1451,6 +1792,250 @@ describe("createProjectsStore", () => {
       store.gitChanged(P2);
       await flush();
       expect(sync.health.mock.calls.map((c) => c[0])).toEqual([P1, P2, P2]);
+    });
+  });
+
+  describe("pull request reads", () => {
+    const wt = tree({
+      branch: "viki/p",
+      name: "p",
+      worktree_id: "10000000-0000-4000-8000-0000000000e1",
+    });
+    const answer = (workspaceId: string, rows: PullProjectRowJson[] = []): PullProjectJson => ({
+      workspace_id: workspaceId,
+      worktrees: rows,
+    });
+
+    function withPulls() {
+      const pulls = {
+        project: vi.fn(async (id: string, _signal?: AbortSignal) =>
+          answer(id, [pullRow(wt, { number: 41 })]),
+        ),
+      };
+      const sync = {
+        health: vi.fn(async (id: string, _wt?: string | null, _signal?: AbortSignal) => ({
+          workspace_id: id,
+          base: { name: "main", oid: OID_B, remote: null },
+          main: { branch: "main", changes: 0, truncated: false },
+          worktrees: [],
+        })),
+      };
+      const clock = { now: 1_000 };
+      const armed = new Map<number, () => void>();
+      let next = 1;
+      const timers = {
+        set: vi.fn((callback: () => void) => {
+          armed.set(next, callback);
+          return next++;
+        }),
+        clear: vi.fn(),
+      };
+      const calls = {
+        roots: vi.fn(async () => ({ roots: [] as SessionRootJson[], truncated: false })),
+        worktrees: vi.fn(async () => ({ worktrees: [wt], truncated: false })),
+        cleanup: vi.fn(async () => []),
+        create: vi.fn(),
+      };
+      const store = createProjectsStore(calls as unknown as RootsApi, {
+        timers,
+        sync: sync as unknown as SyncApi,
+        pulls: pulls as unknown as PullsApi,
+        now: () => clock.now,
+      });
+      return { store, pulls, sync, clock, armed };
+    }
+    type Setup = ReturnType<typeof withPulls>;
+    const readOf = (store: Setup["store"], id = P1) => store.getSnapshot().pulls?.get(id);
+    const ids = (pulls: Setup["pulls"]) => pulls.project.mock.calls.map((c) => c[0]);
+
+    test("start reads each project's pull requests once, one project at a time", async () => {
+      const { store, pulls } = withPulls();
+      const reads: Deferred<PullProjectJson>[] = [];
+      pulls.project.mockImplementation(deferred(reads) as never);
+      store.start([P1, P2]);
+      await flush();
+      expect(ids(pulls)).toEqual([P1]);
+      reads[0]?.resolve(answer(P1, [pullRow(wt, { number: 7 })]));
+      await flush();
+      expect(ids(pulls)).toEqual([P1, P2]);
+      expect(readOf(store)).toMatchObject({ status: "ok", refusal: null });
+      expect(readOf(store)?.byWorktree.get(wt.worktree_id)).toMatchObject({ pull: { number: 7 } });
+      reads[1]?.resolve(answer(P2));
+      await flush();
+      expect(readOf(store, P2)?.byWorktree.size).toBe(0);
+    });
+
+    test("refresh reads again, and does nothing while stopped", async () => {
+      const { store, pulls } = withPulls();
+      store.refresh([P1]);
+      await flush();
+      expect(pulls.project).not.toHaveBeenCalled();
+      store.start([P1]);
+      await flush();
+      store.refresh([P1, P2]);
+      await flush();
+      expect(ids(pulls)).toEqual([P1, P1, P2]);
+    });
+
+    test("prChanged reads the one project it names at once, also while stopped", async () => {
+      const { store, pulls } = withPulls();
+      store.prChanged(P2);
+      await flush();
+      expect(ids(pulls)).toEqual([P2]);
+      expect(readOf(store, P2)?.status).toBe("ok");
+      store.start([P1]);
+      await flush();
+      store.prChanged(P1);
+      await flush();
+      expect(ids(pulls)).toEqual([P2, P1, P1]);
+    });
+
+    test("focus, a turn's end, the roots poll and every timer read no pull request", async () => {
+      const { store, pulls, sync, clock, armed } = withPulls();
+      store.start([P1, P2]);
+      await flush();
+      expect(pulls.project).toHaveBeenCalledTimes(2);
+      pulls.project.mockClear();
+      sync.health.mockClear();
+      clock.now += 60_000;
+      store.nudge([P1, P2]);
+      store.nudge([P1]);
+      store.gitChanged(P1);
+      for (const fire of [...armed.values()]) fire();
+      clock.now += 60_000;
+      store.nudge([P1, P2]);
+      await flush();
+      expect(sync.health.mock.calls.length).toBeGreaterThan(0);
+      expect(pulls.project).not.toHaveBeenCalled();
+    });
+
+    test("a nudge while stopped reads health but no pull request", async () => {
+      const { store, pulls, sync } = withPulls();
+      store.nudge([P1]);
+      await flush();
+      expect(sync.health).toHaveBeenCalledTimes(1);
+      expect(pulls.project).not.toHaveBeenCalled();
+    });
+
+    test("single flight: one read runs at a time, and a project already waiting is read once", async () => {
+      const { store, pulls } = withPulls();
+      let running = 0;
+      let most = 0;
+      pulls.project.mockImplementation(async (id: string) => {
+        running += 1;
+        most = Math.max(most, running);
+        await Promise.resolve();
+        running -= 1;
+        return answer(id);
+      });
+      store.start([P1, P2]);
+      store.prChanged(P2);
+      store.prChanged(P2);
+      await flush();
+      expect(most).toBe(1);
+      expect(ids(pulls)).toEqual([P1, P2]);
+    });
+
+    test("a request during a running read lets it finish, then reads once more; the newest wins", async () => {
+      const { store, pulls } = withPulls();
+      const reads: Deferred<PullProjectJson>[] = [];
+      pulls.project.mockImplementation(deferred(reads) as never);
+      store.start([P1]);
+      await flush();
+      store.prChanged(P1);
+      store.prChanged(P1);
+      store.refresh([P1]);
+      await flush();
+      expect(reads).toHaveLength(1);
+      expect(reads[0]?.signal?.aborted).toBe(false);
+      reads[0]?.resolve(answer(P1, [pullRow(wt, { number: 1 })]));
+      await flush();
+      expect(reads).toHaveLength(2);
+      expect(readOf(store)?.byWorktree.get(wt.worktree_id)).toMatchObject({ pull: { number: 1 } });
+      reads[1]?.resolve(answer(P1, [pullRow(wt, { number: 9 })]));
+      await flush();
+      expect(reads).toHaveLength(2);
+      expect(readOf(store)?.byWorktree.get(wt.worktree_id)).toMatchObject({ pull: { number: 9 } });
+    });
+
+    test("stop aborts a running read even when another read was asked for", async () => {
+      const { store, pulls } = withPulls();
+      const reads: Deferred<PullProjectJson>[] = [];
+      pulls.project.mockImplementation(deferred(reads) as never);
+      store.start([P1]);
+      await flush();
+      store.prChanged(P1);
+      store.stop();
+      expect(reads[0]?.signal?.aborted).toBe(true);
+      reads[0]?.resolve(answer(P1));
+      await flush();
+      expect(reads).toHaveLength(1);
+      expect(readOf(store)).toBeUndefined();
+    });
+
+    test("a failed read keeps the last good one; the next success clears the mark", async () => {
+      const { store, pulls } = withPulls();
+      store.start([P1]);
+      await flush();
+      pulls.project.mockRejectedValueOnce(new PullsApiError("overloaded"));
+      store.prChanged(P1);
+      await flush();
+      expect(readOf(store)?.status).toBe("failed");
+      expect(readOf(store)?.byWorktree.get(wt.worktree_id)).toMatchObject({ pull: { number: 41 } });
+      store.prChanged(P1);
+      await flush();
+      expect(readOf(store)?.status).toBe("ok");
+    });
+
+    test("an older server's not_found leaves the rows unread", async () => {
+      const { store, pulls } = withPulls();
+      pulls.project.mockRejectedValue(new PullsApiError("not_found"));
+      store.start([P1]);
+      await flush();
+      expect(readOf(store)).toMatchObject({ status: "failed", refusal: null });
+      expect(readOf(store)?.byWorktree.size).toBe(0);
+      const [group] = rowsFor({ worktrees: [wt], pulls: store.getSnapshot().pulls ?? new Map() });
+      expect(group?.rows[0]?.facts.pr).toEqual({ read: "unread" });
+    });
+
+    test("gh missing, signed out and not on GitHub are kept as the project's answer", async () => {
+      const { store, pulls } = withPulls();
+      store.start([P1]);
+      await flush();
+      for (const code of ["gh_missing", "gh_signed_out", "not_github"]) {
+        pulls.project.mockRejectedValueOnce(new PullsApiError(code));
+        store.prChanged(P1);
+        await flush();
+        expect(readOf(store), code).toMatchObject({ status: "ok", refusal: code });
+        expect(readOf(store)?.byWorktree.size, code).toBe(0);
+      }
+      store.prChanged(P1);
+      await flush();
+      expect(readOf(store)).toMatchObject({ status: "ok", refusal: null });
+      expect(readOf(store)?.byWorktree.size).toBe(1);
+    });
+
+    test("stop aborts the read in flight, drops its answer and the reads waiting", async () => {
+      const { store, pulls } = withPulls();
+      const reads: Deferred<PullProjectJson>[] = [];
+      pulls.project.mockImplementation(deferred(reads) as never);
+      store.start([P1, P2]);
+      await flush();
+      store.stop();
+      expect(reads[0]?.signal?.aborted).toBe(true);
+      reads[0]?.resolve(answer(P1));
+      await flush();
+      expect(readOf(store)).toBeUndefined();
+      expect(ids(pulls)).toEqual([P1]);
+    });
+
+    test("without a pulls api nothing reads and the snapshot map stays empty", async () => {
+      const { store } = setup();
+      store.start([P1]);
+      store.prChanged(P1);
+      store.refresh([P1]);
+      await flush();
+      expect(store.getSnapshot().pulls).toEqual(new Map());
     });
   });
 

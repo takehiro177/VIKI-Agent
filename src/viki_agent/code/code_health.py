@@ -5,7 +5,7 @@ Reads only. No lease, no fetch, no write: every Git call is `status`, `rev-parse
 `config`, `remote get-url` or `symbolic-ref`, through `CodeGit`. A row costs at most
 `MAX_ROW_PROCESSES` Git processes, at most `MAX_PARALLEL` rows run at once, and a row not
 started `ROW_START_BUDGET_S` after the read began answers `skipped`; a row that fails answers its
-own code and the others go on.
+own code and the others go on, and a main checkout that fails to read is `main: null`.
 
 The base is the main checkout's branch: its remote-tracking copy when that branch's remote is
 `ready` (`code_remote.select_remote`), else the local branch. Counts against it use the base's
@@ -25,7 +25,13 @@ from typing import Any, Literal
 from viki_agent.code.code_checkout import _worktree
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import MAX_CHANGES, CodeGit, StatusRecord, status_records
-from viki_agent.code.code_remote import DEFAULT_REMOTE, REMOTE_NAME, select_remote, tracking_oid
+from viki_agent.code.code_remote import (
+    DEFAULT_REMOTE,
+    REMOTE_NAME,
+    compare_url,
+    select_remote,
+    tracking_oid,
+)
 from viki_agent.code.worktree_archive import LONG_PATHS
 from viki_agent.code.worktrees import valid_branch
 from viki_agent.storage import SessionStore
@@ -160,8 +166,16 @@ def _remote_name(git: CodeGit, root: Path, branch: str) -> str | None:
     return name if name is not None and REMOTE_NAME.fullmatch(name) else None
 
 
-def _remote(git: CodeGit, root: Path, branch: str | None) -> dict[str, Any]:
-    none: dict[str, Any] = {"name": None, "state": "none", "ahead": None, "behind": None}
+def _remote(git: CodeGit, root: Path, branch: str | None, base: Base | None) -> dict[str, Any]:
+    """The branch's remote. `compare_url` is the host's page to open a pull request against the
+    base, null without a ready remote, a base or a host VIKI can name."""
+    none: dict[str, Any] = {
+        "name": None,
+        "state": "none",
+        "ahead": None,
+        "behind": None,
+        "compare_url": None,
+    }
     if branch is None:
         return none
     remote, state = select_remote(git, root, branch)
@@ -172,7 +186,13 @@ def _remote(git: CodeGit, root: Path, branch: str | None) -> dict[str, Any]:
     ahead = behind = None
     if tracking_oid(git, root, remote.name, branch) is not None:
         ahead, behind = _counts(git, root, f"refs/remotes/{remote.name}/{branch}")
-    return {"name": remote.name, "state": "ready", "ahead": ahead, "behind": behind}
+    return {
+        "name": remote.name,
+        "state": "ready",
+        "ahead": ahead,
+        "behind": behind,
+        "compare_url": None if base is None else compare_url(remote.url, branch, base.branch),
+    }
 
 
 def _row(
@@ -209,7 +229,7 @@ def _row(
             "operation": found,
             "base_ahead": ahead,
             "base_behind": behind,
-            "remote": _remote(git, root, branch),
+            "remote": _remote(git, root, branch, base),
         }
 
 
@@ -249,7 +269,14 @@ class CodeHealth:
             folder = self._git.repository(workspace_id)
             main: dict[str, Any] | None = None
             if worktree_id is None:
-                main = _main(self._git, folder)
+                try:
+                    main = _main(self._git, folder)
+                except CodeError as exc:
+                    if exc.code == "git_settings_changed":
+                        raise
+                    main = None  # the rows still read without the main checkout's block
+                except ValueError, OSError:
+                    main = None
                 # The rows `WorktreeService.views` lists (its limit too), not the app's newest.
                 rows = [
                     row

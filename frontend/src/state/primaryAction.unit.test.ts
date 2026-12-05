@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { type PrimaryAction, primaryAction } from "./primaryAction";
-import type { GitFacts, ProjectFacts } from "./stage";
+import type { PrFacts, PrPull } from "./pullFacts";
+import { type GitFacts, isMerged, type ProjectFacts, stage } from "./stage";
 
 const git: GitFacts = {
   changes: 0,
@@ -24,6 +25,43 @@ const withGit = (g: Partial<GitFacts>, chats = base.chats): Partial<ProjectFacts
   git: { ...git, ...g },
   chats,
 });
+
+const pull: PrPull = {
+  number: 41,
+  state: "open",
+  draft: false,
+  headMatches: true,
+  headOid: "a".repeat(40),
+  title: "Fix login",
+  base: "main",
+  checks: "passed",
+  review: "approved",
+  mergeable: "yes",
+  mergeState: "clean",
+  url: "https://github.com/o/r/pull/41",
+};
+const COMPARE = "https://github.com/o/r/compare/main...viki/fix-login?quick_pull=1";
+const named = { branch: "viki/fix-login", title: "Fix login" };
+const pr = (patch: Partial<PrPull> | null): PrFacts => ({
+  read: "ok",
+  pull: patch === null ? null : { ...pull, ...patch },
+});
+/** Pushed and in sync with its remote branch, two commits past the base, a pull request read. */
+const pushed = (read: PrFacts | undefined, rest: Partial<ProjectFacts> = {}) => ({
+  ...withGit({ ahead: 2, remote: true, upstream: { ahead: 0, behind: 0 } }),
+  ...named,
+  pr: read,
+  ...rest,
+});
+const never = (read: PrFacts | undefined, rest: Partial<ProjectFacts> = {}) => ({
+  ...withGit({ ahead: 2, remote: true, upstream: null }),
+  ...named,
+  pr: read,
+  ...rest,
+});
+const open = (patch: Partial<PrPull> = {}, rest: Partial<ProjectFacts> = {}) =>
+  pushed(pr(patch), rest);
+const chatBusy = { count: 1, waitingId: null, runningId: null };
 
 const rows: [string, Partial<ProjectFacts>, PrimaryAction][] = [
   ["row 1 not trusted", { trusted: false }, { kind: "trust" }],
@@ -170,6 +208,260 @@ const rows: [string, Partial<ProjectFacts>, PrimaryAction][] = [
     { bot: true, ...withGit({ changes: 2 }) },
     { kind: "commit" },
   ],
+  [
+    "row 5 a MERGED pull request at the head",
+    pushed(pr({ state: "merged" })),
+    { kind: "clean_up" },
+  ],
+  [
+    "row 5 a MERGED pull request beats a waiting card",
+    pushed(pr({ state: "merged" }), { chats: { count: 1, waitingId: "a", runningId: null } }),
+    { kind: "clean_up" },
+  ],
+  [
+    "row 11 no pull request, nothing ahead",
+    { ...withGit({ upstream: { ahead: 0, behind: 0 } }), ...named, pr: pr(null) },
+    { kind: "start_chat" },
+  ],
+  ["row 12 open, conflicting", open({ mergeable: "conflicting" }), { kind: "update_from_base" }],
+  ["row 12 open, behind", open({ mergeState: "behind" }), { kind: "update_from_base" }],
+  [
+    "row 12 a draft that conflicts",
+    open({ draft: true, mergeable: "conflicting" }),
+    { kind: "update_from_base" },
+  ],
+  [
+    "row 12 beats row 18 push",
+    pushed(pr({ mergeable: "conflicting" }), {
+      ...withGit({ ahead: 2, remote: true, upstream: { ahead: 1, behind: 0 } }),
+    }),
+    { kind: "update_from_base" },
+  ],
+  [
+    "row 12 beats row 21",
+    open({ mergeable: "conflicting", checks: "failed" }),
+    { kind: "update_from_base" },
+  ],
+  ["row 12 beats row 26", open({ mergeState: "behind" }), { kind: "update_from_base" }],
+  [
+    "row 6 beats row 12",
+    open({ mergeable: "conflicting" }, withGit({ conflicts: 1, remote: true, ahead: 2 })),
+    { kind: "fix_conflicts" },
+  ],
+  [
+    "row 7 beats row 12",
+    open({ mergeable: "conflicting" }, { chats: { count: 1, waitingId: "a", runningId: null } }),
+    { kind: "answer_in_chat" },
+  ],
+  [
+    "row 9 beats row 12",
+    open(
+      { mergeable: "conflicting" },
+      withGit({ changes: 1, ahead: 2, remote: true, upstream: { ahead: 0, behind: 0 } }),
+    ),
+    { kind: "commit" },
+  ],
+  [
+    "row 15 never pushed, gh answered no pull request",
+    never(pr(null)),
+    { kind: "publish", via: "gh", branch: "viki/fix-login", base: "main", title: "Fix login" },
+  ],
+  [
+    "row 15 carries the base of the git facts",
+    never(pr(null), withGit({ ahead: 2, remote: true, upstream: null, base: "develop" })),
+    { kind: "publish", via: "gh", branch: "viki/fix-login", base: "develop", title: "Fix login" },
+  ],
+  [
+    "row 15 gh missing, with a compare link",
+    never({ read: "gh_missing", compareUrl: COMPARE }),
+    { kind: "publish", via: "page", reason: "gh_missing", compareUrl: COMPARE },
+  ],
+  [
+    "row 15 gh signed out, with a compare link",
+    never({ read: "gh_signed_out", compareUrl: COMPARE }),
+    { kind: "publish", via: "page", reason: "gh_signed_out", compareUrl: COMPARE },
+  ],
+  [
+    "row 15 gh missing, no compare link: chat",
+    never({ read: "gh_missing", compareUrl: null }, { chats: chatBusy }),
+    { kind: "open_chat" },
+  ],
+  ["row 15 unread: chat", never({ read: "unread" }, { chats: chatBusy }), { kind: "open_chat" }],
+  ["row 15 not GitHub: chat", never({ read: "not_github" }), { kind: "start_chat" }],
+  ["row 15 pull request facts absent: chat", never(undefined), { kind: "start_chat" }],
+  ["row 15 no branch name: chat", never(pr(null), { branch: undefined }), { kind: "start_chat" }],
+  ["row 15 empty branch name: chat", never(pr(null), { branch: "" }), { kind: "start_chat" }],
+  ["row 15 no title: chat", never(pr(null), { title: undefined }), { kind: "start_chat" }],
+  ["row 15 empty title: chat", never(pr(null), { title: "" }), { kind: "start_chat" }],
+  [
+    "row 15 the page link needs no title",
+    never({ read: "gh_missing", compareUrl: COMPARE }, { title: undefined }),
+    { kind: "publish", via: "page", reason: "gh_missing", compareUrl: COMPARE },
+  ],
+  [
+    "row 15 a MERGED pull request of an older head counts as none",
+    never(pr({ state: "merged", headMatches: false })),
+    { kind: "publish", via: "gh", branch: "viki/fix-login", base: "main", title: "Fix login" },
+  ],
+  [
+    "row 19 pushed, no pull request",
+    pushed(pr(null)),
+    { kind: "open_draft", via: "gh", branch: "viki/fix-login", base: "main", title: "Fix login" },
+  ],
+  [
+    "row 19 gh missing, with a compare link",
+    pushed({ read: "gh_missing", compareUrl: COMPARE }),
+    { kind: "open_draft", via: "page", reason: "gh_missing", compareUrl: COMPARE },
+  ],
+  [
+    "row 19 gh signed out, with a compare link",
+    pushed({ read: "gh_signed_out", compareUrl: COMPARE }),
+    { kind: "open_draft", via: "page", reason: "gh_signed_out", compareUrl: COMPARE },
+  ],
+  [
+    "row 19 gh signed out, no compare link: chat",
+    pushed({ read: "gh_signed_out", compareUrl: null }),
+    { kind: "start_chat" },
+  ],
+  ["row 19 unread: chat", pushed({ read: "unread" }), { kind: "start_chat" }],
+  ["row 19 not GitHub: chat", pushed({ read: "not_github" }), { kind: "start_chat" }],
+  ["row 19 pull request facts absent: chat", pushed(undefined), { kind: "start_chat" }],
+  ["row 19 no title: chat", pushed(pr(null), { title: undefined }), { kind: "start_chat" }],
+  [
+    "row 19 a MERGED pull request of an older head counts as none",
+    pushed(pr({ state: "merged", headMatches: false })),
+    { kind: "open_draft", via: "gh", branch: "viki/fix-login", base: "main", title: "Fix login" },
+  ],
+  [
+    "row 18 beats row 19",
+    pushed(pr(null), withGit({ ahead: 2, remote: true, upstream: { ahead: 2, behind: 0 } })),
+    { kind: "push", count: 2 },
+  ],
+  [
+    "row 17 beats row 26",
+    open({}, withGit({ ahead: 2, remote: true, upstream: { ahead: 0, behind: 1 } })),
+    { kind: "pull" },
+  ],
+  [
+    "row 16 beats row 20",
+    open(
+      { state: "closed" },
+      withGit({ ahead: 2, remote: true, upstream: { ahead: 1, behind: 1 } }),
+    ),
+    { kind: "sync" },
+  ],
+  ["row 20 closed without merge", open({ state: "closed" }), { kind: "remove_worktree" }],
+  ["row 20 beats row 21", open({ state: "closed", checks: "failed" }), { kind: "remove_worktree" }],
+  [
+    "row 20 with nothing ahead of the base",
+    {
+      ...withGit({ ahead: 0, remote: true, upstream: { ahead: 0, behind: 0 } }),
+      pr: pr({ state: "closed" }),
+    },
+    { kind: "remove_worktree" },
+  ],
+  ["row 21 checks failed", open({ checks: "failed" }), { kind: "send_failures", number: 41 }],
+  [
+    "row 21 beats row 22",
+    open({ checks: "failed", review: "changes_requested" }),
+    { kind: "send_failures", number: 41 },
+  ],
+  [
+    "row 21 beats row 23",
+    open({ checks: "failed", draft: true }),
+    { kind: "send_failures", number: 41 },
+  ],
+  [
+    "row 22 changes requested",
+    open({ review: "changes_requested" }),
+    { kind: "send_review", number: 41 },
+  ],
+  [
+    "row 22 beats row 23",
+    open({ review: "changes_requested", draft: true }),
+    { kind: "send_review", number: 41 },
+  ],
+  ["row 23 a draft", open({ draft: true }), { kind: "mark_ready", number: 41 }],
+  [
+    "row 23 beats row 24",
+    open({ draft: true, checks: "pending" }),
+    { kind: "mark_ready", number: 41 },
+  ],
+  ["row 24 checks pending", open({ checks: "pending" }), { kind: "waiting_checks" }],
+  [
+    "row 24 beats row 25",
+    open({ checks: "pending", review: "required" }),
+    { kind: "waiting_checks" },
+  ],
+  ["row 25 review required", open({ review: "required" }), { kind: "waiting_review" }],
+  ["row 25 head differs", open({ headMatches: false }), { kind: "waiting_review" }],
+  ["row 25 GitHub blocks it", open({ mergeState: "blocked" }), { kind: "waiting_review" }],
+  ["row 26 merge", open(), { kind: "merge", number: 41, headOid: "a".repeat(40) }],
+  [
+    "row 26 no review rule",
+    open({ review: "none", number: 7, headOid: "b".repeat(40) }),
+    { kind: "merge", number: 7, headOid: "b".repeat(40) },
+  ],
+  [
+    "row 26 mergeable unknown still merges",
+    open({ mergeable: "unknown", mergeState: "other" }),
+    { kind: "merge", number: 41, headOid: "a".repeat(40) },
+  ],
+  [
+    "row 26 needs no title or branch name",
+    open({}, { branch: undefined, title: undefined }),
+    { kind: "merge", number: 41, headOid: "a".repeat(40) },
+  ],
+  [
+    "a pull request row stays chat while the pull request read is unread",
+    pushed({ read: "unread" }, { chats: chatBusy }),
+    { kind: "open_chat" },
+  ],
+  [
+    "a pull request with the upstream unread reaches the pull request rows",
+    {
+      ...withGit({ ahead: 2, remote: true }),
+      ...named,
+      pr: pr({ draft: true }),
+    },
+    { kind: "mark_ready", number: 41 },
+  ],
+  [
+    "a pull request with no remote stays on rows 13 and 14",
+    { ...withGit({ ahead: 2, fastForward: true }), ...named, pr: pr({}) },
+    { kind: "integrate", base: "main" },
+  ],
+  [
+    "a Bot worktree with a ready pull request gets no Merge",
+    open({}, { bot: true }),
+    { kind: "start_chat" },
+  ],
+  [
+    "a Bot worktree with a conflicting pull request gets no Update from base",
+    open({ mergeable: "conflicting" }, { bot: true }),
+    { kind: "start_chat" },
+  ],
+  [
+    "a Bot worktree, pushed, no pull request, gets no Open draft PR",
+    pushed(pr(null), { bot: true }),
+    { kind: "start_chat" },
+  ],
+  [
+    "a Bot worktree never pushed gets no Publish",
+    never(pr(null), { bot: true }),
+    { kind: "start_chat" },
+  ],
+  [
+    "a Bot worktree with a closed pull request gets no Remove worktree",
+    open({ state: "closed" }, { bot: true }),
+    { kind: "start_chat" },
+  ],
+  [
+    "a Bot worktree with a MERGED pull request still cleans up",
+    pushed(pr({ state: "merged" }), { bot: true }),
+    { kind: "clean_up" },
+  ],
+  ["git unknown with a pull request", { pr: pr({}) }, { kind: "start_chat" }],
   ["git unknown, no chats", {}, { kind: "start_chat" }],
   [
     "git unknown, has chats",
@@ -249,4 +541,91 @@ test("no input yields Merge, and Clean up appears only at merged", () => {
     if (f.merged && f.trusted && f.phase === "made" && !f.missing) expect(kind).toBe("clean_up");
   }
   expect(n).toBeGreaterThan(1000);
+});
+
+const PR_KINDS = new Set([
+  "publish",
+  "open_draft",
+  "mark_ready",
+  "merge",
+  "remove_worktree",
+  "send_failures",
+  "send_review",
+  "waiting_checks",
+  "waiting_review",
+]);
+
+function* pullVariants(): Generator<PrFacts | undefined> {
+  yield undefined;
+  yield { read: "unread" };
+  yield { read: "not_github" };
+  yield { read: "gh_missing", compareUrl: COMPARE };
+  yield { read: "gh_missing", compareUrl: null };
+  yield { read: "gh_signed_out", compareUrl: COMPARE };
+  yield pr(null);
+  for (const state of ["open", "closed", "merged"] as const)
+    for (const draft of [false, true])
+      for (const headMatches of [false, true])
+        for (const checks of ["passed", "failed", "pending"] as const)
+          for (const review of ["approved", "changes_requested", "required", "none"] as const)
+            for (const mergeable of ["yes", "conflicting", "unknown"] as const)
+              for (const mergeState of ["behind", "blocked", "clean", "other"] as const)
+                yield pr({ state, draft, headMatches, checks, review, mergeable, mergeState });
+}
+
+function* prFacts(): Generator<ProjectFacts> {
+  const gits: (GitFacts | null)[] = [
+    null,
+    { ...git, changes: 2 },
+    { ...git, ahead: 2, conflicts: 1, remote: true },
+    { ...git, ahead: 2, remote: true, fastForward: true },
+    { ...git, ahead: 2, remote: true, upstream: null },
+    { ...git, ahead: 2, remote: true },
+    { ...git, ahead: 2, remote: true, upstream: { ahead: 0, behind: 0 } },
+    { ...git, ahead: 0, remote: true, upstream: { ahead: 0, behind: 0 } },
+    { ...git, ahead: 2, remote: true, upstream: { ahead: 1, behind: 0 } },
+    { ...git, ahead: 2, remote: true, upstream: { ahead: 0, behind: 2 } },
+  ];
+  const chats = [
+    base.chats,
+    { count: 1, waitingId: "a", runningId: null },
+    { count: 1, waitingId: null, runningId: "b" },
+  ];
+  for (const readOfPr of pullVariants())
+    for (const g of gits)
+      for (const c of chats)
+        for (const bot of [false, true])
+          for (const merged of [false, true])
+            yield { ...base, ...named, git: g, chats: c, bot, merged, pr: readOfPr };
+}
+
+test("exhaustive pull request facts: Merge only at Ready to merge, Clean up only at Merged, no Bot PR kind", () => {
+  const violations: string[] = [];
+  let n = 0;
+  let merges = 0;
+  for (const f of prFacts()) {
+    n += 1;
+    const a = primaryAction(f);
+    const s = stage(f);
+    const why = () => `${JSON.stringify(f)} -> ${JSON.stringify(a)} at ${s}`;
+    if (a.kind === "merge") {
+      merges += 1;
+      if (s !== "ready_to_merge") violations.push(`merge outside ready_to_merge: ${why()}`);
+      const p = f.pr?.read === "ok" ? f.pr.pull : null;
+      if (p === null || a.number !== p.number || a.headOid !== p.headOid) {
+        violations.push(`merge names the wrong pull request: ${why()}`);
+      }
+    }
+    if ((a.kind === "clean_up") !== (s === "merged")) {
+      violations.push(`clean_up and merged differ: ${why()}`);
+    }
+    if (isMerged(f) !== (s === "merged")) violations.push(`isMerged and stage differ: ${why()}`);
+    if (f.bot && PR_KINDS.has(a.kind)) {
+      violations.push(`Bot row with a pull request kind: ${why()}`);
+    }
+    if (violations.length > 5) break;
+  }
+  expect(violations).toEqual([]);
+  expect(n).toBeGreaterThan(100_000);
+  expect(merges).toBeGreaterThan(30);
 });

@@ -232,6 +232,7 @@ const pullsApi: PullsApi = {
     comments: [{ author: "carol", body: "Looks close.", created_at: null, url: "" }],
     cut: false,
   })),
+  project: vi.fn(async () => ({ workspace_id: "", worktrees: [] })),
 };
 
 const pullTab = () => screen.queryByRole("tab", { name: "Pull request" });

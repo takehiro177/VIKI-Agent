@@ -376,9 +376,15 @@ CLI (`gh`), found on VIKI Agent's own PATH.
   pull requests with their checks), `gh pr view` (its reviews and conversation comments) and
   `gh api repos/<owner>/<name>/pulls/<number>/comments --paginate` (its line comments, a fixed
   read with no method, field or input option), for the github.com repository the branch pushes
-  to, with `gh`'s prompts and update notice turned off. Nothing is written to GitHub. Each run
-  waits at most 20 seconds; at most two reads run at once, issues and pull requests together; and
-  nothing is tried again after a failure.
+  to, with `gh`'s prompts and update notice turned off. These reads write nothing to GitHub; the
+  three writes are the window-only ones below. Each run waits at most 20 seconds; at most two runs
+  go at once, reads and writes together; and nothing is tried again after a failure.
+- **The project read:** the Projects view reads the pull request of every ready worktree of a
+  project with one `gh pr list --repo <owner>/<name> --state all --limit 100` per GitHub
+  repository, at most 2 repositories. It runs when Projects opens, on **Refresh**, and after a
+  window pull request action, push or sync, never on a timer, on returning to the window or when
+  a turn ends. A chat can read the same answer with `viki-agent project pulls <project-id>`
+  (Bot copies left out).
 - **Sign-in:** `gh` contacts GitHub with its own sign-in. VIKI Agent reads no GitHub token and
   never runs `gh auth`; sign `gh` in or out yourself in a terminal.
 - **What it keeps:** nothing. Issues are read when you open the tab or search, and a pull request
@@ -400,6 +406,53 @@ CLI (`gh`), found on VIKI Agent's own PATH.
   github.com. **Send to chat** puts the review comments and the failed checks into the chat's
   message box and sends nothing: they reach Claude only when you send them. A chat that runs
   `viki-agent pull` itself reads that text as the command's output.
+
+#### Pull request writes from the window
+
+Three buttons on a worktree's page write to GitHub, each only when you select it and confirm. VIKI
+Agent runs exactly these `gh` commands, in the worktree, with every value in one `--name=value`
+argument and no shell:
+
+```text
+gh pr create --repo=<owner>/<name> --draft --head=<branch> --base=<base branch> --title=<title> --body=
+gh pr ready <number> --repo=<owner>/<name>
+gh pr merge <number> --repo=<owner>/<name> --squash --match-head-commit=<40-hex commit>
+```
+
+- **Window only:** the three routes answer only the window's own token and refuse a foreign
+  Origin. A chat's or a Bot's grant never reaches them, and no `viki-agent` command does.
+- **Never run:** `--admin`, `--auto`, `--delete-branch`, `gh pr close`, `gh pr comment`,
+  `gh pr review` and `gh api` for a write. VIKI Agent never closes, comments on or reviews a pull
+  request and never deletes a remote branch. A test scans the code and every recorded command for
+  these.
+- **Pre-checks, in order:** the worktree is ready and not a Bot's copy, the project is trusted and
+  unchanged, no other pull request action runs on the worktree, a run slot is free, the worktree's
+  head is the commit the window showed, and the pull request read agrees. **Publish draft PR** and
+  **Open draft PR** also need the base branch on the same GitHub repository and the base the
+  confirm showed (a main checkout switched to another branch before the click is refused), the
+  branch pushed at that head and no open pull request already on the branch. Every action also
+  needs the worktree still on the branch it was made for. **Mark ready for review** and **Merge**
+  need the pull request still open at that head, a draft for ready and not a draft for merge.
+  **Merge** also needs, on a fresh read just before it runs, the pull request into the base the
+  confirm showed, no review required or changes requested, not blocked, and no check failed or
+  still pending. Each refusal has a fixed message; nothing is retried.
+- **Publish and Open draft PR confirms:** the confirm shows the branch, the base and the title the
+  pull request will carry, and says anyone who can see the repository can see it. The window sends
+  that title and base, and the draft has an empty body. The title is the worktree's purpose when it
+  has one, else its name, so read it before you confirm.
+- **Merge confirm:** it names the pull request number, its title, the base and the first 12
+  characters of the commit. The window sends that commit's full id, `gh` merges only if the pull
+  request's head is still that commit (`--match-head-commit`), and VIKI Agent reads the pull
+  request again afterwards: merged at that head into that base reads as merged (into another base:
+  merged, with no cleanup), still open as in GitHub's merge queue.
+- **Cleanup after a merge:** only for a merge it just saw, VIKI Agent removes the worktree, its
+  scratch folder and its local branch. It is remove-only and goes through the same merge proof as
+  **Clean up**: unmerged commits and changes to tracked files are never archived or deleted here. A
+  moved head, uncommitted or unpushed work, a running chat or a lock keeps the worktree, and the
+  page says why. A removal also deletes the worktree's git-ignored files (such as `.env`, build
+  output or local notes), and the Merge confirm says so.
+- **Missing or signed-out `gh`:** the buttons say so and offer GitHub's own compare page; VIKI
+  Agent reads no GitHub token and never runs `gh auth`.
 
 ### Fetch, update and abort in a worktree
 

@@ -10,6 +10,7 @@ import json
 import logging
 import uuid
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,7 +49,15 @@ from viki_agent.code.code_health import CodeHealth
 from viki_agent.code.code_update import CodeUpdate
 from viki_agent.code.issues import Issue, IssueDetail, IssueReader
 from viki_agent.code.projects import ProjectService
-from viki_agent.code.pulls import Check, Comments, LineComment, Pull, PullReader, PullStatus
+from viki_agent.code.pulls import (
+    Check,
+    Comments,
+    LineComment,
+    ProjectRow,
+    Pull,
+    PullReader,
+    PullStatus,
+)
 from viki_agent.code.worktree_ready import WorktreeReady
 from viki_agent.code.worktrees import WorktreeService
 from viki_agent.domain import SettingsDocument
@@ -301,6 +310,7 @@ def test_ops_and_their_levels_are_the_pinned_table() -> None:
         # Git health reads; a fetch writes only the base's remote-tracking copy; an update or an
         # abort acts at once on the chat's own `cli` tree and waits for Apply on any other.
         ("GET", "projects/{project}/health"): "read",
+        ("GET", "projects/{project}/pulls"): "read",
         ("GET", "worktrees/{id}/health"): "read",
         ("POST", "projects/{project}/fetch"): "change",
         ("POST", "worktrees/{id}/update"): "change",
@@ -1141,6 +1151,9 @@ PULL = Pull(
     "b" * 40,
     "2026-11-20T10:00:00Z",
     (Check("build", "check_run", "COMPLETED", "FAILURE", None),),
+    "MERGEABLE",
+    "CLEAN",
+    "main",
 )
 
 
@@ -1188,6 +1201,9 @@ def test_pull_operations_read_the_folder_s_pull_request_and_change_nothing(
                 "link": None,
             }
         ],
+        "mergeable": "MERGEABLE",
+        "merge_state": "CLEAN",
+        "base_ref_name": "main",
     }
     assert (status.status_code, status.json()) == (
         200,
@@ -1394,3 +1410,98 @@ def test_a_starter_plan_that_raises_oserror_gives_none_and_status_still_answers(
     response = rig.send("GET", "status")
     assert response.status_code == 200
     assert workspace_entry(response, rig.workspace_id)["starter"] is None
+
+
+class FakeProjectPulls:
+    """Stands in for `PullReader.project`: records each call and answers fixed rows, or raises."""
+
+    def __init__(self, rows: tuple[ProjectRow, ...] = (), raises: Exception | None = None) -> None:
+        self.rows = rows
+        self.raises = raises
+        self.calls: list[str] = []
+
+    def project(self, workspace_id: str) -> tuple[ProjectRow, ...]:
+        self.calls.append(workspace_id)
+        if self.raises is not None:
+            raise self.raises
+        return self.rows
+
+
+def project_pulls_rig(tmp_path: Path, reader: object | None) -> tuple[Rig, str, Any]:
+    """A rig with one real project (`Demo App`, slug `demo-app`), a stand-in worktree service and
+    `reader` as the pull request reader; the project's id and the worktree service come with it."""
+    from tests.app.test_agent_api_projects import FakeWorktrees, _Lazy
+
+    trees = FakeWorktrees()
+    holder: dict[str, ProjectService] = {}
+    rig = Rig(tmp_path, projects=_Lazy(holder), worktrees=trees, pulls=reader)
+    root = tmp_path / "Demo App"
+    root.mkdir()
+    workspace, _ = rig.workspaces.register_existing(ident(), str(root), kind="code")
+    holder["service"] = ProjectService(
+        rig.state.store, rig.workspaces, configured=lambda: str(tmp_path / "work")
+    )
+    return rig, workspace.workspace_id, trees
+
+
+def test_project_pulls_reads_every_row_but_a_bot_copy_and_changes_nothing(tmp_path: Path) -> None:
+    from tests.app.test_agent_api_projects import OTHER, tree
+
+    mine, bot = ident(), ident()
+    rows = (
+        ProjectRow(mine, PullStatus(PULL, (), True, None), None),
+        ProjectRow(bot, PullStatus(None, (), False, None), None),
+        ProjectRow("c" * 8, None, "not_listed"),
+    )
+    reader = FakeProjectPulls(rows)
+    rig, workspace_id, trees = project_pulls_rig(tmp_path, reader)
+    views = [tree("mine", workspace_id), tree("bot-copy", workspace_id, origin="bot", owner=OTHER)]
+    views[0] = replace(views[0], worktree_id=mine)
+    views[1] = replace(views[1], worktree_id=bot)
+    trees.rows = views
+    with rig.client:
+        response = rig.send("GET", "projects/demo-app/pulls")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    body = response.json()
+    assert body["workspace_id"] == workspace_id
+    # The window's own shape, minus a Bot's copy's row; a row that is not a listed worktree's
+    # stays out as well.
+    shaped = {"worktree_id": mine, **pulls_api.answer(PullStatus(PULL, (), True, None))}
+    assert body["worktrees"] == [json.loads(json.dumps(shaped))]
+    assert body["worktrees"][0]["pull"]["merge_state"] == "CLEAN"
+    assert reader.calls == [workspace_id]
+    assert rig.journal() == [] and rig.held() == []
+
+
+def test_project_pulls_of_an_unknown_project_asks_no_reader(tmp_path: Path) -> None:
+    reader = FakeProjectPulls()
+    rig, _workspace_id, _trees = project_pulls_rig(tmp_path, reader)
+    with rig.client:
+        assert code(rig.send("GET", "projects/nope/pulls")) == (404, "unknown_workspace")
+        assert code(rig.send("POST", "projects/demo-app/pulls")) == (404, "not_found")
+    assert reader.calls == []
+
+
+@pytest.mark.parametrize(
+    ("raised", "status"),
+    [("gh_missing", 409), ("gh_signed_out", 409), ("overloaded", 429), ("gh_failed", 503)],
+)
+def test_a_project_pulls_refusal_keeps_the_window_route_s_code_and_message(
+    tmp_path: Path, raised: str, status: int
+) -> None:
+    rig, _workspace_id, _trees = project_pulls_rig(
+        tmp_path, FakeProjectPulls(raises=CodeError(raised))
+    )
+    with rig.client:
+        response = rig.send("GET", "projects/demo-app/pulls")
+    assert code(response) == (status, raised)
+    assert response.json()["error"]["message"] == pulls_api.MESSAGES[raised]
+
+
+def test_without_code_folders_project_pulls_gets_503(tmp_path: Path) -> None:
+    rig, _workspace_id, _trees = project_pulls_rig(tmp_path, None)
+    with rig.client:
+        response = rig.send("GET", "projects/demo-app/pulls")
+    assert code(response) == (503, "unavailable")
+    assert response.json()["error"]["message"] == "Projects aren't available."

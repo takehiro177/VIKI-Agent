@@ -118,7 +118,7 @@ const archivedAt = (archive: ArchiveJson) => new Date(archive.archived_at).toLoc
 
 const confirmWords = (branch: string) => tf("projects.remove.confirm", { branch });
 
-const COLUMNS = 5;
+const COLUMNS = 6;
 
 export interface WorktreeTableProps {
   api: RootsApi;
@@ -155,6 +155,25 @@ export function gitWords(row: ProjectRow): string {
     (git.behind ?? 0) > 0 ? tf("projects.line.behind", { count: git.behind ?? 0 }) : "",
   ];
   return parts.filter(Boolean).join(" ");
+}
+
+/** A row's pull request words: "PR #41 ✓", "PR #41 ✗", "PR #41 ○" for its checks, "PR #41 draft",
+ * or "" when no open pull request is known. A closed or merged one is just its number. */
+export function prWords(row: ProjectRow): string {
+  const pr = row.facts.pr;
+  if (pr?.read !== "ok" || pr.pull === null) return "";
+  const { number, state, draft, checks } = pr.pull;
+  const key =
+    state !== "open"
+      ? "projects.pr.row_plain"
+      : draft
+        ? "projects.pr.row_draft"
+        : checks === "failed"
+          ? "projects.pr.row_failed"
+          : checks === "pending"
+            ? "projects.pr.row_pending"
+            : "projects.pr.row_passed";
+  return tf(key, { number });
 }
 
 /** A pending row that shows its steps: reading the base or a fetched base while the worktree is
@@ -465,6 +484,13 @@ export function WorktreeTable({
       case "sync":
       case "pull":
       case "push":
+      case "publish":
+      case "open_draft":
+      case "mark_ready":
+      case "merge":
+      case "send_failures":
+      case "send_review":
+      case "remove_worktree":
         if (row.worktreeId !== null) {
           const worktreeId = row.worktreeId;
           run = () => onOpenWorktree(worktreeId);
@@ -473,6 +499,10 @@ export function WorktreeTable({
       case "start_chat":
         if (wt?.state === "ready" && !wt.bot_copy) run = () => void start(row);
         break;
+      // Nothing to press: GitHub is the one to act.
+      case "waiting_checks":
+      case "waiting_review":
+        return <span className="wtable-reason">{actionLabel(action)}</span>;
     }
     if (run === null) return null;
     return (
@@ -557,6 +587,7 @@ export function WorktreeTable({
               : ""}
           </td>
           <td>{gitWords(row)}</td>
+          <td>{prWords(row) || t("projects.table.no_pr")}</td>
           <td>
             <div className="wtable-actions">
               {mainButton(row, wt, nameId)}
@@ -749,6 +780,7 @@ export function WorktreeTable({
                 <th scope="col">{t("projects.table.worktree")}</th>
                 <th scope="col">{t("projects.table.branch")}</th>
                 <th scope="col">{t("projects.table.git")}</th>
+                <th scope="col">{t("projects.table.pr")}</th>
                 <th scope="col">
                   <span className="sr-only">{t("projects.table.action")}</span>
                 </th>

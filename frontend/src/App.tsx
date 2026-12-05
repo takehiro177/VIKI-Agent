@@ -31,6 +31,7 @@ import type { ChecksApi } from "./clients/code/checksApi";
 import { type CodeApi, CodeApiError } from "./clients/code/codeApi";
 import type { IssuesApi } from "./clients/code/issuesApi";
 import type { OutsideApi } from "./clients/code/outsideApi";
+import type { PrActionsApi } from "./clients/code/prActionsApi";
 import type { PreviewsApi } from "./clients/code/previewsApi";
 import type { PullsApi } from "./clients/code/pullsApi";
 import type { ReviewApi } from "./clients/code/reviewApi";
@@ -779,8 +780,12 @@ export interface AppProps {
   checksApi?: ChecksApi;
   /** A project's GitHub issues. Without it a project's page has no Issues tab. */
   issuesApi?: IssuesApi;
-  /** A worktree branch's GitHub pull request in Review's push panel, and its Send to chat. */
+  /** A worktree branch's GitHub pull request in Review's push panel, and its Send to chat; the
+   * Projects rows' pull requests, one read per project. */
   pullsApi?: PullsApi;
+  /** A worktree page's Publish draft PR, Open draft PR, Mark ready and Merge. Without it those
+   * have no button. */
+  prActionsApi?: PrActionsApi;
   previewsApi?: PreviewsApi;
   /** Opens Claude Code's sign-in console from a not-signed-in card; without it, or
    * off Windows, the card's own words are all. */
@@ -1681,6 +1686,7 @@ export function App({
   checksApi,
   issuesApi,
   pullsApi,
+  prActionsApi,
   previewsApi,
   providerLoginApi,
   agentChangesApi,
@@ -2290,10 +2296,17 @@ export function App({
       sessionStart.current.mounted = false;
     };
   }, []);
-  // The Projects view's own store: creations under way, each project's merge plan and git health.
+  // The Projects view's own store: creations under way, each project's merge plan, git health
+  // and pull requests.
   const projectsStore = useMemo(
-    () => (rootsApi ? createProjectsStore(rootsApi, syncApi ? { sync: syncApi } : {}) : null),
-    [rootsApi, syncApi],
+    () =>
+      rootsApi
+        ? createProjectsStore(rootsApi, {
+            ...(syncApi ? { sync: syncApi } : {}),
+            ...(pullsApi ? { pulls: pullsApi } : {}),
+          })
+        : null,
+    [rootsApi, syncApi, pullsApi],
   );
   const projectsSnapshot = useSnapshot(projectsStore ?? noProjectsStore);
   const [projectsSelection, setProjectsSelection] = useState<ProjectsSelection | null>(null);
@@ -4548,6 +4561,7 @@ export function App({
         pending: projectsSnapshot.pending,
         decisions: projectsSnapshot.decisions,
         ...(projectsSnapshot.health ? { health: projectsSnapshot.health } : {}),
+        ...(projectsSnapshot.pulls ? { pulls: projectsSnapshot.pulls } : {}),
       })
     : [];
   const projectRowOf = (worktreeId: string | null): ProjectRow | null =>
@@ -8082,9 +8096,20 @@ export function App({
       case "sync":
       case "pull":
       case "push":
-        // The worktree page runs the git actions and holds their confirms.
+      case "publish":
+      case "open_draft":
+      case "mark_ready":
+      case "merge":
+      case "send_failures":
+      case "send_review":
+      case "remove_worktree":
+        // The worktree page runs the git and pull request actions and holds their confirms.
         if (row?.worktreeId)
           openProjectsPage({ kind: "worktree", workspaceId, worktreeId: row.worktreeId });
+        return;
+      case "waiting_checks":
+      case "waiting_review":
+        // Words only: nothing to run until GitHub answers.
         return;
       case "retry":
         // The Projects view answers a failed creation's Retry itself (`ProjectsView`'s `act`), so
@@ -8229,6 +8254,9 @@ export function App({
         review={{ api: reviewApi, onOpenUrl: viki.actions.openUrl }}
         {...(syncApi ? { sync: syncApi } : {})}
         onGitChanged={(workspaceId) => projectsStore?.gitChanged(workspaceId)}
+        // The page calls this after its pull request actions and after a push or sync.
+        onPrChanged={(workspaceId) => tools.prChanged?.(workspaceId)}
+        {...(prActionsApi ? { prActions: prActionsApi } : {})}
         onFixConflicts={({ sessionId, conflicts, operation }) =>
           void fixConflictsInChat(
             sessionId
@@ -10231,7 +10259,10 @@ export function App({
           {tf("projects.line.from", { branch: workRow.branch, base: workBase })}
         </p>
       ) : null}
-      {workAction && actionLabel(workAction) !== "" ? (
+      {workAction?.kind === "waiting_checks" || workAction?.kind === "waiting_review" ? (
+        // GitHub is the one to act: words, as the tree's row shows them, not a button.
+        <p className="rail-worktree-branch">{actionLabel(workAction)}</p>
+      ) : workAction && actionLabel(workAction) !== "" ? (
         <button
           type="button"
           className="btn alt sm"

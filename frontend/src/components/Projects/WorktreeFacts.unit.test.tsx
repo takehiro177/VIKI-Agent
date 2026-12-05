@@ -142,8 +142,68 @@ describe("whyText", () => {
       "A reply is running in a chat here.",
     ],
     ["idle", facts(), "idle", "Nothing is running here."],
+    [
+      "ready to merge",
+      facts(),
+      "ready_to_merge",
+      "Checks passed and the pull request is ready to merge.",
+    ],
+    [
+      "in review",
+      facts(),
+      "in_review",
+      "The pull request is open and waiting on checks or review.",
+    ],
   ])("%s", (_name, f, s, words) => {
     expect(whyText(f, s)).toBe(words);
+  });
+});
+
+describe("whyText when the GitHub CLI cannot open the pull request", () => {
+  const COMPARE = "https://github.com/o/r/compare/main...viki/fix-login?quick_pull=1";
+  const unpublished = (pr: ProjectFacts["pr"]): ProjectFacts =>
+    facts({
+      branch: "viki/fix-login",
+      title: "Fix login",
+      pr,
+      git: {
+        changes: 0,
+        committable: true,
+        ahead: 1,
+        behind: 0,
+        remote: true,
+        fastForward: false,
+        base: "origin/main",
+        upstream: null,
+      },
+    });
+
+  test("gh missing says to install it", () => {
+    const f = unpublished({ read: "gh_missing", compareUrl: COMPARE });
+    expect(whyText(f, "idle")).toBe("Install the GitHub CLI (gh) to open pull requests from here.");
+  });
+
+  test("gh signed out says to sign in or open GitHub", () => {
+    const f = unpublished({ read: "gh_signed_out", compareUrl: COMPARE });
+    expect(whyText(f, "idle")).toBe(
+      "The GitHub CLI (gh) isn't signed in. Run gh auth login in a terminal, or open the pull request on GitHub.",
+    );
+  });
+
+  test("with no compare link the button is the chat's, so the line stays the idle one", () => {
+    const f = unpublished({ read: "gh_missing", compareUrl: null });
+    expect(whyText(f, "idle")).toBe("Nothing is running here.");
+  });
+
+  test("a read that worked says nothing about gh", () => {
+    expect(whyText(unpublished({ read: "ok", pull: null }), "idle")).toBe(
+      "Nothing is running here.",
+    );
+  });
+
+  test("another stage keeps its own words", () => {
+    const f = unpublished({ read: "gh_missing", compareUrl: COMPARE });
+    expect(whyText(f, "working")).toBe("A reply is running in a chat here.");
   });
 });
 

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { type ReactElement, useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
+import type { PullProjectRowJson, PullsApi } from "../../clients/code/pullsApi";
 import {
   type DecisionJson,
   type RootsApi,
@@ -9,6 +10,7 @@ import {
   type SessionRootJson,
   type WorktreeJson,
 } from "../../clients/code/rootsApi";
+import type { SyncApi } from "../../clients/code/syncApi";
 import { type ChatActivity, createProjectsStore } from "../../state/projects";
 import { resetRoots } from "../../state/sessionRoots";
 import {
@@ -73,6 +75,8 @@ interface Setup {
   create?: RootsApi["create"];
   startTask?: RootsApi["startTask"];
   selection?: ProjectsSelection | null;
+  /** The project's pull request rows; without it the store has no pulls api. */
+  pulls?: PullProjectRowJson[];
   /** Also in's start; without it the view offers no Also in. */
   startSession?: ProjectsViewProps["startSession"];
 }
@@ -91,8 +95,40 @@ function setup(opts: Setup = {}) {
       opts.startTask ?? (async () => Promise.reject(new RootsApiError("unavailable"))),
     ),
   };
+  const pullsApi = opts.pulls
+    ? {
+        project: vi.fn(async (id: string) => ({
+          workspace_id: id,
+          worktrees: opts.pulls as PullProjectRowJson[],
+        })),
+      }
+    : null;
+  // With pull requests the rows also have git facts: pushed, one commit ahead of the base.
+  const syncApi = opts.pulls
+    ? {
+        health: vi.fn(async (id: string) => ({
+          workspace_id: id,
+          base: { name: "main", oid: "b".repeat(40), remote: null },
+          main: { branch: "main", changes: 0, truncated: false },
+          worktrees: worktrees.map((wt) => ({
+            worktree_id: wt.worktree_id,
+            branch: wt.branch,
+            head_oid: "c".repeat(40),
+            changes: 0,
+            truncated: false,
+            conflicts: 0,
+            operation: null,
+            base_ahead: 1,
+            base_behind: 0,
+            remote: { name: "origin", state: "ready", ahead: 0, behind: 0 },
+          })),
+        })),
+      }
+    : null;
   const store = createProjectsStore(api as unknown as RootsApi, {
     timers: { set: () => 1, clear: () => {} },
+    ...(pullsApi ? { pulls: pullsApi as unknown as PullsApi } : {}),
+    ...(syncApi ? { sync: syncApi as unknown as SyncApi } : {}),
   });
   const spies = {
     onSelect: vi.fn(),
@@ -112,6 +148,9 @@ function setup(opts: Setup = {}) {
         </button>
         <button type="button" onClick={() => t.select({ kind: "project", workspaceId: SITE })}>
           page to site
+        </button>
+        <button type="button" onClick={() => t.prChanged?.(APP)}>
+          page pr changed
         </button>
         <button type="button" onClick={() => t.retry(store.getSnapshot().pending[0]?.id ?? "")}>
           page retry
@@ -141,7 +180,7 @@ function setup(opts: Setup = {}) {
     return <ProjectsView {...props} />;
   }
   const view = render(<Harness />);
-  return { api, store, view, ...spies };
+  return { api, store, view, pullsApi, ...spies };
 }
 
 const rowOf = (name: string) =>
@@ -187,6 +226,56 @@ describe("the tree", () => {
       { kind: "answer_in_chat" },
       { workspaceId: APP, row: expect.objectContaining({ name: "fix-login" }) },
     );
+  });
+
+  test("a pull request that can merge shows in the first line and on its row", async () => {
+    const wt = tree({ branch: "viki/dark-mode", name: "dark-mode" });
+    const { onAction } = setup({
+      worktrees: [wt],
+      pulls: [
+        {
+          worktree_id: wt.worktree_id,
+          pull: {
+            number: 41,
+            title: "Dark mode",
+            url: "https://github.com/o/r/pull/41",
+            state: "OPEN",
+            is_draft: false,
+            review_decision: "APPROVED",
+            head_ref_name: "viki/dark-mode",
+            head_ref_oid: "c".repeat(40),
+            updated_at: null,
+            checks: [],
+            mergeable: "MERGEABLE",
+            merge_state: "CLEAN",
+            base_ref_name: "main",
+          },
+          others: [],
+          head_matches: true,
+        },
+      ],
+    });
+    await screen.findByText("1 ready to merge");
+    const row = rowOf("dark-mode");
+    expect(within(row).getByText("PR #41 ✓")).toBeTruthy();
+    fireEvent.click(within(row).getByRole("button", { name: "Merge #41" }));
+    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ kind: "merge", number: 41 }), {
+      workspaceId: APP,
+      row: expect.objectContaining({ name: "dark-mode" }),
+    });
+  });
+
+  test("a page's prChanged reads the project's pull requests again", async () => {
+    const wt = tree({ branch: "viki/dark-mode", name: "dark-mode" });
+    const { pullsApi } = setup({
+      worktrees: [wt],
+      pulls: [],
+      selection: { kind: "worktree", workspaceId: APP, worktreeId: wt.worktree_id },
+    });
+    await screen.findByText("page new");
+    await waitFor(() => expect(pullsApi?.project).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "page pr changed" }));
+    await waitFor(() => expect(pullsApi?.project).toHaveBeenCalledTimes(2));
   });
 
   test("with nothing to do the first line is quiet and has no next action", async () => {

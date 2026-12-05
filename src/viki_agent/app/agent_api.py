@@ -85,6 +85,10 @@ the held removal, whose card then says the tree is locked; a locked tree without
 `locked`. A restore of a removed tree whose origin is `adopted` is held the same way, as an
 `adopt`; a `cli` or `ui` tree restores at once.
 
+`projects/{project}/pulls` reads the pull request of each of a project's worktrees, without a
+Bot's copy's row, through the same `PullReader.project` and `pulls_api` shape as the window's
+`/pulls` route, and refuses with that route's own code and fixed message.
+
 The sync operations read a project's Git health (`projects/{project}/health`, its rows without a
 Bot's copy) or one worktree's (`worktrees/{id}/health`), fetch the project's base
 (`projects/{project}/fetch`), and update a worktree from its base or its branch's remote copy or
@@ -229,6 +233,7 @@ OPS: dict[tuple[str, str], str] = {
     ("POST", "worktrees/{id}/done"): "change",
     ("POST", "worktrees/{id}/restore"): "change",
     ("GET", "projects/{project}/health"): "read",
+    ("GET", "projects/{project}/pulls"): "read",
     ("GET", "worktrees/{id}/health"): "read",
     # A fetch writes only the base's remote-tracking copy. An update or an abort acts at once on
     # the calling chat's own `cli` tree and waits for Apply on any other, as `done` does.
@@ -309,6 +314,7 @@ COVERS: dict[tuple[str, str], frozenset[tuple[str, str]]] = {
     ("GET", "projects/{project}/health"): frozenset(
         {("GET", "/api/v2/code/{workspace_id}/health")}
     ),
+    ("GET", "projects/{project}/pulls"): frozenset({("GET", "/api/v2/code/{workspace_id}/pulls")}),
     ("GET", "worktrees/{id}/health"): frozenset({("GET", "/api/v2/code/{workspace_id}/health")}),
     ("POST", "projects/{project}/fetch"): frozenset(
         {("POST", "/api/v2/code/{workspace_id}/fetch")}
@@ -555,7 +561,17 @@ def _operation(method: str, path: str) -> tuple[tuple[str, str] | None, str | No
         operation, target = (method, "/".join(["pull/{workspace_id}", *parts[2:]])), parts[1]
     elif len(parts) == 2 and parts[0] == "projects":
         operation, target = (method, "projects/{project}"), parts[1]
-    elif len(parts) == 3 and parts[0] == "projects" and parts[2] in ("outside", "health", "fetch"):
+    elif (
+        len(parts) == 3
+        and parts[0] == "projects"
+        and parts[2]
+        in (
+            "outside",
+            "health",
+            "pulls",
+            "fetch",
+        )
+    ):
         operation, target = (method, f"projects/{{project}}/{parts[2]}"), parts[1]
     elif len(parts) == 3 and parts[0] in ("routines", "worktrees"):
         operation, target = (method, f"{parts[0]}/{{id}}/{parts[2]}"), parts[1]
@@ -1092,6 +1108,14 @@ def agent_routes(
         shown = await run_sync(issue_reader().issue, workspace_id, None, number)
         return json_response({"issue": asdict(shown)})
 
+    def pull_refusal(error: CodeError) -> CodeError | AgentChangeError:
+        """The pull routes' own refusal: a fixed message, never `gh`'s output; a code their table
+        does not know stays the error it was."""
+        if error.code not in pulls_api.STATUS:
+            return error
+        code = error.code
+        return AgentChangeError(code, pulls_api.STATUS[code], pulls_api.MESSAGES[code])
+
     async def get_pull(target: str | None, *, comments: bool) -> Response:
         workspace_id = target or ""
         if not _canonical(workspace_id):
@@ -1102,11 +1126,7 @@ def agent_routes(
         try:
             found = await run_sync(lambda: reader.pull(workspace_id, None, comments=comments))
         except CodeError as error:
-            if error.code not in pulls_api.STATUS:
-                raise
-            # The pull route's own refusal: a fixed message, never `gh`'s output.
-            code = error.code
-            raise AgentChangeError(code, pulls_api.STATUS[code], pulls_api.MESSAGES[code]) from None
+            raise pull_refusal(error) from None
         return json_response(pulls_api.answer(found))
 
     async def get_pull_status(
@@ -1759,6 +1779,29 @@ def agent_routes(
     ) -> Response:
         return json_response(await run_sync(project_health, target or ""))
 
+    def project_pulls(ref: str) -> dict[str, Any]:
+        """The project's pull requests as the window reads them, without a Bot's copy's row."""
+        project = resolved(project_service(), ref)
+        reader = pulls()
+        if reader is None:
+            raise AgentChangeError("unavailable", 503, "Projects aren't available.")
+        shown = {
+            view.worktree_id
+            for view in visible(worktree_service().views(workspace_id=project.workspace_id)[0])
+        }
+        try:
+            rows = reader.project(project.workspace_id)
+        except CodeError as error:
+            raise pull_refusal(error) from None
+        return pulls_api.project_answer(
+            project.workspace_id, [row for row in rows if row.worktree_id in shown]
+        )
+
+    async def get_project_pulls(
+        _grant: AgentGrant, target: str | None, _body: dict[str, Any]
+    ) -> Response:
+        return json_response(await run_sync(project_pulls, target or ""))
+
     async def get_tree_health(
         _grant: AgentGrant, target: str | None, _body: dict[str, Any]
     ) -> Response:
@@ -1866,6 +1909,7 @@ def agent_routes(
         ("POST", "worktrees/{id}/move"): move_worktree,
         ("POST", "worktrees/outside-remove"): remove_outside,
         ("GET", "projects/{project}/health"): get_project_health,
+        ("GET", "projects/{project}/pulls"): get_project_pulls,
         ("GET", "worktrees/{id}/health"): get_tree_health,
         ("POST", "projects/{project}/fetch"): fetch_project,
         ("POST", "worktrees/{id}/update"): update_tree,

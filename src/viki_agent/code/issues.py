@@ -3,13 +3,14 @@
 VIKI reads no token and never runs `gh auth`: `gh` signs in to GitHub on its own. The folder,
 or one of its ready worktrees, is admitted as a review admits it (`code_checkout.checkout`), and
 the repository is the github.com remote its branch pushes to (`code_remote.select_remote`,
-`github_repo`); a detached head or any other remote is `not_github`. Every `gh` run is read-only
-(`issue list`, `issue view`), goes through `winproc.run` with prompts and the update notice off,
-is bounded in time and output, and is never retried; at most `MAX_GH_RUNS` run at once. Its error
-output is never returned or logged. Each field of its JSON is checked before it leaves: an item
-whose link is not that repository's issue page is dropped from a list and refuses a view.
-Nothing is stored. `GhCli` holds these run rules for every reader of a folder's GitHub items
-(`pulls.PullReader` too); readers that share one `GhCli` share its `MAX_GH_RUNS`.
+`github_repo`); a detached head or any other remote is `not_github`. This module's `gh` runs are
+reads (`issue list`, `issue view`); each goes through `winproc.run` with prompts and the update
+notice off, is bounded in time and output, and is never retried; at most `MAX_GH_RUNS` run at
+once. Its error output is never returned or logged. Each field of its JSON is checked before it
+leaves: an item whose link is not that repository's issue page is dropped from a list and refuses
+a view. Nothing is stored. `GhCli` holds these run rules for every user of a folder's GitHub
+items: the readers here and in `pulls` (reads), and the pull request writes in `pr_actions`
+(each its own fixed argument list); users that share one `GhCli` share its `MAX_GH_RUNS`.
 """
 
 from __future__ import annotations
@@ -53,7 +54,14 @@ LIST_FIELDS = "number,title,labels,author,updatedAt,url"
 VIEW_FIELDS = "number,title,body,labels,author,updatedAt,url,state"
 
 _LOGGER = logging.getLogger(__name__)
-_ENV = {"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"}
+# GH_HOST: every repository here is a github.com one (`github_repo`), whatever host the server's
+# own environment names.
+_ENV = {
+    "GH_PROMPT_DISABLED": "1",
+    "GH_NO_UPDATE_NOTIFIER": "1",
+    "NO_COLOR": "1",
+    "GH_HOST": "github.com",
+}
 _UPDATED = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z")
 _STATE = re.compile(r"[A-Z_]{1,16}")
 _ISSUE_URL = re.compile(
@@ -137,10 +145,12 @@ class GhTarget:
 
 
 class GhCli:
-    """Runs the user's own `gh`, read-only, for the readers of a code folder's GitHub items, at
-    most `MAX_GH_RUNS` reads at once across every reader that shares it. `environ` is the
-    environment `gh` is found in and starts from (the server's own by default); `run` stands in
-    for `winproc.run`."""
+    """Runs the user's own `gh` for a code folder's GitHub items: the readers' reads (`issues`,
+    `pulls`) and the pull request writes (`pr_actions`, which gives each its own argument list),
+    at most `MAX_GH_RUNS` at once across every user that shares it. `environ` is the environment
+    `gh` is found in and starts from (the server's own by default); `run` stands in for
+    `winproc.run`. `store` and `git` are the stores the target is admitted through, for a caller
+    that works on the same folders."""
 
     def __init__(
         self,
@@ -156,9 +166,17 @@ class GhCli:
         self._run = run
         self._runs = threading.BoundedSemaphore(MAX_GH_RUNS)
 
+    @property
+    def store(self) -> SessionStore:
+        return self._store
+
+    @property
+    def git(self) -> CodeGit:
+        return self._git
+
     @contextmanager
     def slot(self, wait: float = 0.0) -> Iterator[None]:
-        """One of `MAX_GH_RUNS` reads at once, from its Git admission to `gh`'s last exit; none
+        """One of `MAX_GH_RUNS` uses at once, from its Git admission to `gh`'s last exit; none
         free is `overloaded`, at once, or after waiting up to `wait` seconds for one."""
         if wait > 0:
             acquired = self._runs.acquire(timeout=min(wait, threading.TIMEOUT_MAX))
@@ -191,7 +209,8 @@ class GhCli:
             raise CodeError("gh_invalid_output") from None
 
     def output(self, cwd: Path, args: Sequence[str], limit: int) -> str:
-        """`gh`'s output, at most `limit` characters, from one run that exited 0."""
+        """`gh`'s output, at most `limit` characters, from one run that exited 0. `args` is the
+        caller's whole argument list: this method adds no flag and checks none."""
         program = winproc.find_on_path(
             "gh.exe" if sys.platform == "win32" else "gh", self._environ.get("PATH")
         )

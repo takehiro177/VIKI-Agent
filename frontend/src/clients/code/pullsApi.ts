@@ -11,6 +11,9 @@ const MAX_NUMBER = 2 ** 31 - 1;
 const MAX_LINK = 2048;
 // At most 64 Ki characters of comment text, each escaped at worst six times, and 100 checks.
 const MAX_ANSWER = 4 * 1024 * 1024;
+// A project read carries up to MAX_ROWS rows, each with its pull request and checks.
+const MAX_PROJECT_ANSWER = 8 * 1024 * 1024;
+const ROW_ERROR = /^[a-z_]+$/;
 // `gh` itself is given 20 s per run on the server, and a read with comments runs it three times.
 const TIMEOUT = 75_000;
 
@@ -22,6 +25,17 @@ const REVIEW_STATES = [
   "COMMENTED",
   "DISMISSED",
   "PENDING",
+] as const;
+const MERGEABLE = ["MERGEABLE", "CONFLICTING", "UNKNOWN"] as const;
+const MERGE_STATES = [
+  "BEHIND",
+  "BLOCKED",
+  "CLEAN",
+  "DIRTY",
+  "DRAFT",
+  "HAS_HOOKS",
+  "UNKNOWN",
+  "UNSTABLE",
 ] as const;
 const KINDS = ["check_run", "status"] as const;
 const CHECK_STATUSES = [
@@ -49,6 +63,8 @@ const CONCLUSIONS = [
 
 export type PullState = (typeof STATES)[number];
 export type ReviewDecision = (typeof DECISIONS)[number];
+export type PullMergeable = (typeof MERGEABLE)[number];
+export type PullMergeState = (typeof MERGE_STATES)[number];
 export type PullReviewState = (typeof REVIEW_STATES)[number];
 export type CheckConclusion = (typeof CONCLUSIONS)[number];
 export type CheckStatus = (typeof CHECK_STATUSES)[number];
@@ -72,6 +88,10 @@ export interface PullJson {
   head_ref_oid: string;
   updated_at: string | null;
   checks: PullCheckJson[];
+  /** The three below are absent from an older server's answer. */
+  mergeable?: PullMergeable | null;
+  merge_state?: PullMergeState | null;
+  base_ref_name?: string | null;
 }
 export interface PullReviewJson {
   author: string | null;
@@ -101,6 +121,15 @@ export interface PullStatusJson {
   others: number[];
   head_matches: boolean;
 }
+/** One worktree of a project read: its pull request, or why it could not be read
+ * (`not_listed`, `branch_missing`, `not_github`, `git_failed`, and any other `^[a-z_]+$` code). */
+export type PullProjectRowJson =
+  | ({ worktree_id: string } & PullStatusJson)
+  | { worktree_id: string; error: string };
+export interface PullProjectJson {
+  workspace_id: string;
+  worktrees: PullProjectRowJson[];
+}
 
 /** The server's typed code, or "unavailable" when the answer carries none. */
 export class PullsApiError extends Error {
@@ -122,6 +151,9 @@ export interface PullsApi {
     worktreeId: string | null,
     signal?: AbortSignal,
   ): Promise<PullStatusJson & PullCommentsJson>;
+  /** Every worktree's pull request in one read (`GET /api/v2/code/{id}/pulls`). A server without
+   * the route answers with the code `not_found`. */
+  project(workspaceId: string, signal?: AbortSignal): Promise<PullProjectJson>;
 }
 
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -193,6 +225,17 @@ function parsePull(value: unknown): PullJson {
     throw unavailable();
   // The link is the pull request's own page, so opening it never leads elsewhere.
   if (PULL_URL.exec(row.url)?.[1] !== String(row.number)) throw unavailable();
+  // Added later: absent from an older server's answer, null when GitHub has not said.
+  if (
+    (row.mergeable !== undefined && !orNull(oneOf(MERGEABLE), row.mergeable)) ||
+    (row.merge_state !== undefined && !orNull(oneOf(MERGE_STATES), row.merge_state)) ||
+    (row.base_ref_name !== undefined && !orNull(str, row.base_ref_name))
+  )
+    throw unavailable();
+  const facts: Pick<PullJson, "mergeable" | "merge_state" | "base_ref_name"> = {};
+  if (row.mergeable !== undefined) facts.mergeable = row.mergeable as PullMergeable | null;
+  if (row.merge_state !== undefined) facts.merge_state = row.merge_state as PullMergeState | null;
+  if (row.base_ref_name !== undefined) facts.base_ref_name = row.base_ref_name as string | null;
   return {
     number: row.number,
     title: row.title,
@@ -204,6 +247,7 @@ function parsePull(value: unknown): PullJson {
     head_ref_oid: row.head_ref_oid,
     updated_at: row.updated_at,
     checks: row.checks.map(parseCheck),
+    ...facts,
   };
 }
 
@@ -215,6 +259,24 @@ function parseStatus(answer: Record<string, unknown>): PullStatusJson {
     pull: answer.pull === null ? null : parsePull(answer.pull),
     others: [...others],
     head_matches: headMatches,
+  };
+}
+
+function parseProject(answer: Record<string, unknown>): PullProjectJson {
+  const { workspace_id: workspaceId, worktrees } = answer;
+  if (!str(workspaceId) || !UUID.test(workspaceId) || !Array.isArray(worktrees))
+    throw unavailable();
+  return {
+    workspace_id: workspaceId,
+    worktrees: worktrees.map((value): PullProjectRowJson => {
+      const row = record(value);
+      if (!row || !str(row.worktree_id) || !UUID.test(row.worktree_id)) throw unavailable();
+      if ("error" in row) {
+        if (!str(row.error) || !ROW_ERROR.test(row.error)) throw unavailable();
+        return { worktree_id: row.worktree_id, error: row.error };
+      }
+      return { worktree_id: row.worktree_id, ...parseStatus(row) };
+    }),
   };
 }
 
@@ -287,7 +349,38 @@ function parseComments(answer: Record<string, unknown>, pull: PullJson | null): 
 }
 
 export function createPullsApi(token: string, fetchImpl: typeof fetch = fetch): PullsApi {
-  async function get(
+  async function send(
+    path: string,
+    max: number,
+    olderServer: boolean,
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>> {
+    if (signal?.aborted) throw new Error("cancelled");
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal?.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(abort, TIMEOUT);
+    try {
+      const response = await fetchImpl(path, {
+        method: "GET",
+        signal: controller.signal,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const answer = record(await boundedJson(response, max).catch(() => null));
+      if (response.ok && answer) return answer;
+      // A refusal carries {error: {code, message}}; the code alone is acted on.
+      const error = record(answer?.error);
+      if (error && str(error.code) && error.code) throw new PullsApiError(error.code);
+      // A 404 or 405 without a typed code: the server predates the route.
+      throw olderServer && (response.status === 404 || response.status === 405)
+        ? new PullsApiError("not_found")
+        : unavailable();
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+    }
+  }
+  function get(
     workspaceId: string,
     worktreeId: string | null,
     comments: boolean,
@@ -300,27 +393,8 @@ export function createPullsApi(token: string, fetchImpl: typeof fetch = fetch): 
       query.set("worktree", worktreeId);
     }
     if (comments) query.set("comments", "1");
-    if (signal?.aborted) throw new Error("cancelled");
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    signal?.addEventListener("abort", abort, { once: true });
-    const timer = setTimeout(abort, TIMEOUT);
     const suffix = query.size ? `?${query}` : "";
-    try {
-      const response = await fetchImpl(`/api/v2/code/${workspaceId}/pull${suffix}`, {
-        method: "GET",
-        signal: controller.signal,
-        headers: { authorization: `Bearer ${token}` },
-      });
-      const answer = record(await boundedJson(response, MAX_ANSWER).catch(() => null));
-      if (response.ok && answer) return answer;
-      // A refusal carries {error: {code, message}}; the code alone is acted on.
-      const error = record(answer?.error);
-      throw error && str(error.code) && error.code ? new PullsApiError(error.code) : unavailable();
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", abort);
-    }
+    return send(`/api/v2/code/${workspaceId}/pull${suffix}`, MAX_ANSWER, false, signal);
   }
   return {
     async status(workspaceId, worktreeId, signal) {
@@ -330,6 +404,11 @@ export function createPullsApi(token: string, fetchImpl: typeof fetch = fetch): 
       const answer = await get(workspaceId, worktreeId, true, signal);
       const status = parseStatus(answer);
       return { ...status, ...parseComments(answer, status.pull) };
+    },
+    async project(workspaceId, signal) {
+      if (!UUID.test(workspaceId)) throw new PullsApiError("invalid_workspace");
+      const path = `/api/v2/code/${workspaceId}/pulls`;
+      return parseProject(await send(path, MAX_PROJECT_ANSWER, true, signal));
     },
   };
 }

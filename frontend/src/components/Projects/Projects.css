@@ -182,6 +182,11 @@ button.projects-row-name {
   cursor: pointer;
 }
 
+.projects-row-wait {
+  font-size: 12px;
+  color: var(--t3);
+}
+
 .projects-row-purpose {
   font-size: 12px;
   color: var(--t3);

@@ -1452,6 +1452,20 @@ class WorktreeService:
             raise WorktreeError(_DONE_REFUSED.get(decision.reason, decision.reason))
         return decision
 
+    async def finish_merged(self, worktree_id: str, prs: PrIndex) -> Decision:
+        """Clean up after a merge the window just saw: `done`'s removal, asked of `prs` (an
+        index that knows that merge) and Git's own proofs, but remove-only
+        (`_sweep_row(..., remove_only=True)`). Work neither proves merged is kept with the
+        reason `done` would archive it for (`dirty`, `unpushed`, `not_merged`), so nothing is
+        archived and the branch stays. Every keep is answered, not raised; refuses only as
+        `_target` does (`unknown_worktree`, `worktree_not_ready`, `bot_copy_root`,
+        `unavailable`)."""
+        row = await asyncio.to_thread(self._target, worktree_id, ready=True)
+        folder = await asyncio.to_thread(self._load_folder, row["workspace_id"])
+        return await self._sweep_row(
+            row, folder, finishing=True, remove_only=True, run=_ProofRun(prs)
+        )
+
     def _target(self, worktree_id: str, *, ready: bool) -> WorktreeRow:
         """The row `set_detail` (any state but `removed`) or `done` (`ready` only) works on:
         `unknown_worktree`, `worktree_not_ready`, `bot_copy_root`, or `unavailable` when the
@@ -2724,16 +2738,20 @@ class WorktreeService:
         copy: Literal["bound", "released"] | None = None,
         *,
         finishing: bool = False,
+        remove_only: bool = False,
         run: _ProofRun | None = None,
     ) -> Decision:
         """One `ready` row: its verdict, acted on at once when it removes or archives; an
         archive keeps the branch. `finishing` is for a row its owner is done with: no idle
-        window. `run` is the round's merge proof state, a new one when None."""
+        window. `remove_only` keeps an archive verdict, under its own reason, instead of acting
+        on it. `run` is the round's merge proof state, a new one when None."""
         if run is None:
             run = self._proof_run()
         decision, facts, proof = await self._decide_row(
             row, folder, copy, finishing=finishing, run=run
         )
+        if remove_only and decision.action == "archive":
+            return replace(decision, action="keep")
         root = folder.root
         if decision.action == "keep" or root is None:
             return decision

@@ -381,6 +381,46 @@ def test_timeout_after_the_request_was_sent_exits_4_with_its_own_message(
     assert "fix: Run `viki-agent status --json` to check before running it again.\n" in err
 
 
+WS = "11111111-2222-4333-8444-555555555555"  # a project's id, as `project list` names it
+
+
+@pytest.mark.parametrize(
+    "argv", [["issues", "list"], ["issues", "view", "3"], ["pull"], ["pull", "--comments"]]
+)
+def test_issues_and_pull_need_a_project_id_and_send_nothing(argv: list[str]) -> None:
+    calls: list[Any] = []
+    code, out, _err = _run([*argv, "--json"], _status_env(), _unused_send(calls))
+    assert code == agent_cli.EXIT_REFUSED
+    error = json.loads(out)["error"]
+    assert error["code"] == "workspace_required"
+    assert "viki-agent project list" in error["fix"]
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("argv", "operation"),
+    [
+        (["issues", "list", "--workspace", WS], f"issues/{WS}"),
+        (["issues", "view", "3", "--workspace", WS], f"issues/{WS}/3"),
+        (["pull", "--workspace", WS], f"pull/{WS}"),
+        (["pull", "--comments", "--workspace", WS], f"pull/{WS}/comments"),
+        (["project", "pulls", "demo"], "projects/demo/pulls"),
+    ],
+)
+def test_issues_pull_and_project_pulls_call_their_operation(
+    argv: list[str], operation: str
+) -> None:
+    calls: list[tuple[str, str]] = []
+
+    def send(method: str, path: str, body: dict[str, Any] | None = None) -> tuple[int, Any]:
+        calls.append((method, path))
+        return 200, {}
+
+    code, _out, _err = _run([*argv, "--json"], _status_env(), send)
+    assert code == agent_cli.EXIT_OK
+    assert calls == [("GET", f"/api/agent/{SAMPLE_GRANT}/{operation}")]
+
+
 def test_commands_and_exit_constants_match_the_design() -> None:
     assert {
         "status",

@@ -13,7 +13,9 @@ import json
 import logging
 import os
 import threading
+import uuid
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -24,7 +26,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from tests.workspace_code.test_code_api import ORIGIN
-from tests.workspace_code.test_code_git import _git
+from tests.workspace_code.test_code_git import _git, _repo
 from tests.workspace_code.test_issues import (
     AT,
     REMOTE,
@@ -44,7 +46,9 @@ from tests.workspace_code.test_roots_api import (
     _rig,
     needs_git,
 )
+from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent import winproc
+from viki_agent.code import pulls
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.issues import GH_TIMEOUT_S, MAX_GH_RUNS, GhCli, IssueReader
 from viki_agent.code.pulls import (
@@ -56,9 +60,12 @@ from viki_agent.code.pulls import (
     MAX_COMMENTS_TOTAL_CHARS,
     MAX_OUTPUT_CHARS,
     MAX_PATH_CHARS,
+    PROJECT_LIMIT,
+    ProjectRow,
     PullReader,
+    PullStatus,
 )
-from viki_agent.code.pulls_api import MESSAGES, pull_routes
+from viki_agent.code.pulls_api import MESSAGES, project_answer, pull_routes
 
 pytestmark = needs_git
 
@@ -114,6 +121,77 @@ class Setup:
     def pull(self, *, comments: bool = False, worktree: str | None = None) -> Any:
         return self.reader.pull(self.rig.workspace_id, worktree, comments=comments)
 
+    def project(self) -> Any:
+        """The project read's rows, typed loosely like `pull`: tests read through `status`."""
+        return self.reader.project(self.rig.workspace_id)
+
+    def add_worktree(
+        self,
+        branch: str,
+        *,
+        stamp: str = "2026-11-20T00:00:00.000Z",
+        state: str = "ready",
+        workspace_id: str | None = None,
+        make_branch: bool = True,
+    ) -> str:
+        """A worktree row for `branch` (made in the folder's Git when `make_branch`). The project
+        read never enters a worktree, so the row's folder is never made."""
+        wid = str(uuid.uuid4())
+        if make_branch:
+            _git(self.rig.root, "branch", branch)
+        self.rig.store.insert_worktree(
+            {
+                "worktree_id": wid,
+                "workspace_id": workspace_id or self.rig.workspace_id,
+                "path": str(self.rig.tmp_path / f"wt-{wid}"),
+                "branch": branch,
+                "base_oid": self.head,
+                "state": "creating",
+                "created_at": stamp,
+                "updated_at": stamp,
+            },
+            limit=512,
+        )
+        if state != "creating":
+            self.rig.store.update_worktree_state(wid, "creating", state, stamp)
+        return wid
+
+    def add_remote(self, name: str, repo: str, *branches: str) -> None:
+        """A second github.com remote `name`, which each of `branches` pushes to."""
+        _git(self.rig.root, "remote", "add", name, f"https://github.com/{repo}.git")
+        for branch in branches:
+            _git(self.rig.root, "config", f"branch.{branch}.remote", name)
+
+    def spy_git(self, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
+        """Records the arguments of every `output` and `answer` question put to Git."""
+        asked: list[tuple[str, ...]] = []
+        git = self.rig.git
+        output, answer = git.output, git.answer
+
+        def spy_output(root: Path, *args: str, **kwargs: Any) -> str:
+            asked.append(args)
+            return output(root, *args, **kwargs)
+
+        def spy_answer(root: Path, *args: str) -> str | None:
+            asked.append(args)
+            return answer(root, *args)
+
+        monkeypatch.setattr(git, "output", spy_output)
+        monkeypatch.setattr(git, "answer", spy_answer)
+        return asked
+
+
+def _no_git_process(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
+    """Records every `winproc.git` start, so a test can say none happened."""
+    started: list[tuple[Any, ...]] = []
+
+    def record(*args: Any, **kwargs: Any) -> str:
+        started.append(args)
+        raise RuntimeError("git must not run here")
+
+    monkeypatch.setattr(winproc, "git", record)
+    return started
+
 
 def _out(value: Any) -> Done:
     return Done(stdout=json.dumps(value))
@@ -133,6 +211,9 @@ def _pr(number: int = 7, **fields: Any) -> dict[str, Any]:
         "updatedAt": "2026-11-20T10:00:00Z",
         "isCrossRepository": False,
         "statusCheckRollup": [],
+        "mergeable": "MERGEABLE",
+        "mergeStateStatus": "CLEAN",
+        "baseRefName": "main",
         **fields,
     }
 
@@ -199,7 +280,7 @@ def test_a_status_read_runs_one_pr_list_read_only_in_the_folder(tmp_path: Path) 
         *("pr", "list", "--repo", REPO, "--head", "main", "--state", "all", "--limit", "20"),
         "--json",
         "number,title,url,state,isDraft,reviewDecision,headRefName,headRefOid,updatedAt,"
-        "isCrossRepository,statusCheckRollup",
+        "isCrossRepository,statusCheckRollup,mergeable,mergeStateStatus,baseRefName",
     ]
     assert call["argv"][-1] == LIST_FIELDS
     assert (call["cwd"], call["timeout"]) == (setup.rig.root, GH_TIMEOUT_S)
@@ -223,11 +304,68 @@ def test_a_status_read_runs_one_pr_list_read_only_in_the_folder(tmp_path: Path) 
             "head_ref_oid": setup.head,
             "updated_at": "2026-11-20T10:00:00Z",
             "checks": (),
+            "mergeable": "MERGEABLE",
+            "merge_state": "CLEAN",
+            "base_ref_name": "main",
         },
         "others": (),
         "head_matches": True,
         "comments": None,
     }
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "expected"),
+    [
+        ("mergeable", "CONFLICTING", "CONFLICTING"),
+        ("mergeable", "UNKNOWN", "UNKNOWN"),
+        ("mergeable", "mergeable", None),
+        ("mergeable", "MAYBE", None),
+        ("mergeable", "", None),
+        ("mergeable", None, None),
+        ("mergeable", True, None),
+        ("mergeable", ["MERGEABLE"], None),
+        ("mergeStateStatus", "BEHIND", "BEHIND"),
+        ("mergeStateStatus", "BLOCKED", "BLOCKED"),
+        ("mergeStateStatus", "DIRTY", "DIRTY"),
+        ("mergeStateStatus", "DRAFT", "DRAFT"),
+        ("mergeStateStatus", "HAS_HOOKS", "HAS_HOOKS"),
+        ("mergeStateStatus", "UNKNOWN", "UNKNOWN"),
+        ("mergeStateStatus", "UNSTABLE", "UNSTABLE"),
+        ("mergeStateStatus", "clean", None),
+        ("mergeStateStatus", "MERGED", None),
+        ("mergeStateStatus", 3, None),
+        ("mergeStateStatus", None, None),
+        ("baseRefName", "release/1.2", "release/1.2"),
+        ("baseRefName", "-x", None),
+        ("baseRefName", "a..b", None),
+        ("baseRefName", "a b", None),
+        ("baseRefName", "main.lock", None),
+        ("baseRefName", "", None),
+        ("baseRefName", 5, None),
+        ("baseRefName", None, None),
+    ],
+)
+def test_the_merge_fields_are_one_of_a_fixed_set_else_null(
+    tmp_path: Path, field: str, value: Any, expected: str | None
+) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(_out([_pr(7, headRefOid=setup.head, **{field: value})]))
+    pull = setup.pull().pull
+    key = {"mergeStateStatus": "merge_state", "baseRefName": "base_ref_name"}.get(field, field)
+    assert getattr(pull, key) == expected
+    # One field that is not usable never drops the pull request.
+    assert pull.number == 7
+
+
+def test_an_older_gh_answer_without_the_merge_fields_reads_them_as_null(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    item = _pr(7, headRefOid=setup.head)
+    for name in ("mergeable", "mergeStateStatus", "baseRefName"):
+        del item[name]
+    setup.answer(_out([item]))
+    pull = setup.pull().pull
+    assert (pull.mergeable, pull.merge_state, pull.base_ref_name) == (None, None, None)
 
 
 def test_comments_add_a_pr_view_and_a_get_only_gh_api_read(tmp_path: Path) -> None:
@@ -858,6 +996,9 @@ def test_the_route_answers_the_status_and_with_comments_the_comments(tmp_path: P
                 "link": None,
             }
         ],
+        "mergeable": "MERGEABLE",
+        "merge_state": "CLEAN",
+        "base_ref_name": "main",
     }
     assert all(r.headers["cache-control"] == "no-store" for r in (plain, talked))
     assert (plain.status_code, plain.json()) == (
@@ -991,3 +1132,485 @@ async def test_a_third_read_in_flight_gets_429(tmp_path: Path) -> None:
             setup.run.gate.set()
         assert [r.status_code for r in await asyncio.gather(*calls)] == [200] * MAX_GH_RUNS
     assert len(setup.run.calls) == MAX_GH_RUNS
+
+
+# --- the shared GhCli and status_of ------------------------------------------------------------
+
+
+def test_gh_cli_hands_out_its_store_and_git(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    assert setup.cli.store is setup.rig.store
+    assert setup.cli.git is setup.rig.git
+
+
+def test_status_of_a_target_holds_no_slot_and_reads_what_a_pull_read_does(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(_out([_pr(7, headRefOid=setup.head)]))
+    target = setup.cli.target(setup.rig.workspace_id, None)
+    with setup.cli.slot(), setup.cli.slot():
+        found: Any = setup.reader.status_of(target)
+    assert (found.pull.number, found.head_matches, found.comments) == (7, True, None)
+    assert [call["argv"][1:4] for call in setup.run.calls] == [["pr", "list", "--repo"]]
+    # `pull` keeps its own slot: with none free it still refuses.
+    with setup.cli.slot(), setup.cli.slot():
+        _refuses("overloaded", setup.pull)
+    assert setup.pull() == found
+
+
+def test_status_of_a_target_can_read_the_comments_too(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(_out([_pr(7, headRefOid=setup.head)]), _talk([_review()]), _out([]))
+    target = setup.cli.target(setup.rig.workspace_id, None)
+    found: Any = setup.reader.status_of(target, comments=True)
+    assert [review.body for review in found.comments.reviews] == ["Looks close."]
+
+
+# --- the project read --------------------------------------------------------------------------
+
+
+def _listing(*items: Any) -> Done:
+    return _out(list(items))
+
+
+def test_a_project_read_lists_every_row_with_one_for_each_ref_and_one_pr_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = Setup(tmp_path)
+    old = setup.add_worktree("feat/old", stamp="2026-11-01T00:00:00.000Z")
+    new = setup.add_worktree("feat/new", stamp="2026-11-03T00:00:00.000Z")
+    mid = setup.add_worktree("feat/mid", stamp="2026-11-02T00:00:00.000Z")
+    setup.answer(
+        _listing(
+            _pr(7, headRefName="feat/new", headRefOid=setup.head),
+            _pr(8, headRefName="feat/mid", headRefOid="c" * 40),
+            _pr(9, headRefName="elsewhere", headRefOid=setup.head),
+        )
+    )
+    asked = setup.spy_git(monkeypatch)
+    rows = setup.project()
+    [call] = setup.run.calls
+    assert call["argv"] == [
+        str(setup.program),
+        *("pr", "list", "--repo", REPO, "--state", "all", "--limit", "100"),
+        *("--json", LIST_FIELDS),
+    ]
+    assert PROJECT_LIMIT == 100
+    assert (call["cwd"], call["timeout"]) == (setup.rig.root, GH_TIMEOUT_S)
+    env = call["env"]
+    assert (env["GH_PROMPT_DISABLED"], env["GH_NO_UPDATE_NOTIFIER"], env["NO_COLOR"]) == (
+        "1",
+        "1",
+        "1",
+    )
+    assert "VIKI_AGENT_KEY" not in env
+    refs = [args for args in asked if args[0] == "for-each-ref"]
+    assert refs == [("for-each-ref", "--format=%(refname)%00%(objectname)", "refs/heads/")]
+    # The newest row first, each with the answer a single read of its branch would give.
+    assert [row.worktree_id for row in rows] == [new, mid, old]
+    assert [row.error for row in rows] == [None, None, None]
+    new_row, mid_row, old_row = (row.status for row in rows)
+    assert (new_row.pull.number, new_row.head_matches, new_row.comments) == (7, True, None)
+    assert (mid_row.pull.number, mid_row.head_matches) == (8, False)
+    assert (old_row.pull, old_row.others, old_row.head_matches) == (None, (), False)
+    assert new_row.pull.mergeable == "MERGEABLE" and new_row.pull.base_ref_name == "main"
+
+
+def test_a_row_s_head_is_its_branch_s_commit_in_the_folder(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.add_worktree("feat/a")
+    _git(setup.rig.root, "switch", "-q", "-c", "feat/moved")
+    (setup.rig.root / "c.txt").write_text("c\n", encoding="utf-8")
+    _git(setup.rig.root, "add", "c.txt")
+    _git(setup.rig.root, "commit", "-q", "-m", "second")
+    moved = _git(setup.rig.root, "rev-parse", "HEAD").strip()
+    setup.add_worktree("feat/moved", make_branch=False)
+    setup.answer(
+        _listing(
+            _pr(7, headRefName="feat/a", headRefOid=setup.head),
+            _pr(8, headRefName="feat/moved", headRefOid=moved),
+        )
+    )
+    matches = {row.status.pull.number: row.status.head_matches for row in setup.project()}
+    assert matches == {7: True, 8: True}
+
+
+def test_each_row_picks_its_pull_request_as_a_single_read_does(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.add_worktree("feat/a")
+    setup.answer(
+        _listing(
+            _pr(9, headRefName="feat/a", updatedAt="2026-11-25T00:00:00Z"),
+            _pr(5, state="MERGED", headRefName="feat/a", headRefOid=setup.head),
+            _pr(6, headRefName="feat/a", isCrossRepository=True),
+            _pr(30, headRefName="feat/a", url="https://github.com/octo/other/pull/30"),
+            _pr(31, headRefName="feat/a", state="DRAFT"),
+        )
+    )
+    [row] = setup.project()
+    assert (row.status.pull.number, row.status.head_matches, row.status.others) == (5, True, (9,))
+
+
+def test_a_project_without_ready_rows_reads_nothing_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = Setup(tmp_path)
+    setup.add_worktree("feat/a", state="creating")
+    asked = setup.spy_git(monkeypatch)
+    assert setup.project() == ()
+    assert setup.run.calls == []
+    assert not any(args[0] == "for-each-ref" for args in asked)
+
+
+def test_only_this_folder_s_ready_rows_are_read(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    other = trusted(setup.rig.workspaces, _repo(tmp_path / "other-code"))
+    ready = setup.add_worktree("feat/a")
+    setup.add_worktree("feat/b", state="creating")
+    setup.add_worktree("feat/c", workspace_id=other)
+    rows = setup.project()
+    assert [row.worktree_id for row in rows] == [ready]
+
+
+def test_no_more_than_the_row_limit_is_read_newest_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pulls, "MAX_ROWS", 2)
+    setup = Setup(tmp_path)
+    setup.add_worktree("feat/a", stamp="2026-11-01T00:00:00.000Z")
+    newest = setup.add_worktree("feat/b", stamp="2026-11-03T00:00:00.000Z")
+    second = setup.add_worktree("feat/c", stamp="2026-11-02T00:00:00.000Z")
+    assert [row.worktree_id for row in setup.project()] == [newest, second]
+
+
+def test_each_row_that_cannot_be_read_answers_its_own_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = Setup(tmp_path)
+    _git(setup.rig.root, "remote", "add", "gl", "https://gitlab.com/octo/repo.git")
+    _git(setup.rig.root, "config", "branch.feat/gitlab.remote", "gl")
+    good = setup.add_worktree("feat/good", stamp="2026-11-05T00:00:00.000Z")
+    gone = setup.add_worktree("feat/gone", stamp="2026-11-04T00:00:00.000Z", make_branch=False)
+    gitlab = setup.add_worktree("feat/gitlab", stamp="2026-11-03T00:00:00.000Z")
+    broken = setup.add_worktree("feat/broken", stamp="2026-11-02T00:00:00.000Z")
+    answer = setup.rig.git.answer
+
+    def failing(root: Path, *args: str) -> str | None:
+        if args[:3] == ("config", "--get", "branch.feat/broken.remote"):
+            raise CodeError("git_unavailable")
+        return answer(root, *args)
+
+    monkeypatch.setattr(setup.rig.git, "answer", failing)
+    setup.answer(_listing(_pr(7, headRefName="feat/good", headRefOid=setup.head)))
+    rows = setup.project()
+    assert [(row.worktree_id, row.error) for row in rows] == [
+        (good, None),
+        (gone, "branch_missing"),
+        (gitlab, "not_github"),
+        (broken, "git_failed"),
+    ]
+    assert [row.status is None for row in rows] == [False, True, True, True]
+    assert len(setup.run.calls) == 1
+
+
+def test_rows_none_of_which_is_on_github_run_no_gh(tmp_path: Path) -> None:
+    setup = Setup(tmp_path, remote="https://gitlab.com/octo/repo.git", gh=False)
+    setup.add_worktree("feat/a")
+    [row] = setup.project()
+    assert (row.status, row.error) == (None, "not_github")
+    assert setup.run.calls == []
+
+
+def test_a_full_page_makes_the_rows_it_does_not_show_not_listed(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    shown = setup.add_worktree("feat/a", stamp="2026-11-02T00:00:00.000Z")
+    unseen = setup.add_worktree("feat/b", stamp="2026-11-01T00:00:00.000Z")
+    items = [_pr(n, headRefName=f"other-{n}") for n in range(200, 200 + PROJECT_LIMIT - 2)]
+    items += [_pr(7, headRefName="feat/a", headRefOid=setup.head), "not a pull request"]
+    assert len(items) == PROJECT_LIMIT
+    setup.answer(_listing(*items))
+    rows = setup.project()
+    assert [(row.worktree_id, row.error) for row in rows] == [(shown, None), (unseen, "not_listed")]
+    assert rows[0].status.pull.number == 7
+    # One short of a full page lists everything: no match is then a plain "no pull request".
+    setup.answer(_listing(*items[1:]))
+    rows = setup.project()
+    assert [row.error for row in rows] == [None, None]
+    assert rows[1].status.pull is None
+
+
+def test_at_most_two_repositories_are_listed_one_run_each(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.add_remote("two", "octo/other", "feat/b")
+    setup.add_remote("three", "octo/third", "feat/c")
+    setup.add_remote("dup", "Octo/Repo", "feat/d")
+    a = setup.add_worktree("feat/a", stamp="2026-11-04T00:00:00.000Z")
+    b = setup.add_worktree("feat/b", stamp="2026-11-03T00:00:00.000Z")
+    c = setup.add_worktree("feat/c", stamp="2026-11-02T00:00:00.000Z")
+    d = setup.add_worktree("feat/d", stamp="2026-11-01T00:00:00.000Z")
+    other = "https://github.com/octo/other/pull/9"
+    setup.answer(
+        _listing(_pr(7, headRefName="feat/a", headRefOid=setup.head)),
+        _listing(_pr(9, headRefName="feat/b", headRefOid=setup.head, url=other)),
+    )
+    rows = setup.project()
+    assert [call["argv"][4] for call in setup.run.calls] == [REPO, "octo/other"]
+    assert [(row.worktree_id, row.error) for row in rows] == [
+        (a, None),
+        (b, None),
+        (c, "not_listed"),
+        (d, None),
+    ]
+    assert rows[0].status.pull.number == 7 and rows[1].status.pull.number == 9
+    # Another spelling of the first repository is the same repository: its rows share the list.
+    assert rows[3].status.pull is None
+
+
+def test_a_project_read_holds_one_slot_through_all_its_runs(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.add_remote("two", "octo/other", "feat/b")
+    setup.add_worktree("feat/a", stamp="2026-11-02T00:00:00.000Z")
+    setup.add_worktree("feat/b", stamp="2026-11-01T00:00:00.000Z")
+    seen: list[str] = []
+
+    def during(_argv: list[str]) -> None:
+        with setup.cli.slot():
+            try:
+                with setup.cli.slot():
+                    seen.append("free")
+            except CodeError as error:
+                seen.append(error.code)
+
+    setup.run.during = during
+    setup.project()
+    assert seen == ["overloaded"] * 2
+    with setup.cli.slot(), setup.cli.slot():
+        pass
+
+
+def test_a_project_read_waits_for_a_slot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(tmp_path)
+    setup.add_worktree("feat/a")
+    held = ExitStack()
+    held.enter_context(setup.cli.slot())
+    held.enter_context(setup.cli.slot())
+    slot = setup.cli.slot
+    waits: list[float] = []
+
+    def slot_after_a_wait(wait: float = 0.0) -> Any:
+        waits.append(wait)
+        if wait > 0:
+            held.close()  # the other uses finish while this read waits
+        return slot(wait)
+
+    monkeypatch.setattr(setup.cli, "slot", slot_after_a_wait)
+    try:
+        [row] = setup.project()
+    finally:
+        held.close()
+    assert waits == [GH_TIMEOUT_S] and row.error is None and len(setup.run.calls) == 1
+
+
+def test_a_project_read_that_finds_no_slot_in_time_is_overloaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pulls, "GH_TIMEOUT_S", 0.05)
+    setup = Setup(tmp_path)
+    setup.add_worktree("feat/a")
+    with setup.cli.slot(), setup.cli.slot():
+        _refuses("overloaded", setup.project)
+    assert setup.run.calls == []
+
+
+def test_a_project_read_checks_trust_before_any_git_or_gh_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path, _committed(tmp_path), trust=False, git=True)
+    run = FakeRuns()
+    cli = GhCli(rig.store, rig.git, environ={"PATH": str(_gh(tmp_path).parent)}, run=run)
+    reader = PullReader(cli)
+    started = _no_git_process(monkeypatch)
+    _refuses("trust_required", reader.project, rig.workspace_id)
+    _refuses("unknown_workspace", reader.project, ALPHA)
+    assert (started, run.calls) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("done", "raises", "code"),
+    [
+        (Done(returncode=4, stderr=STDERR), None, "gh_signed_out"),
+        (Done(returncode=1, stderr=STDERR), None, "gh_failed"),
+        (Done(stdout="nope"), None, "gh_invalid_output"),
+        (Done(stdout=json.dumps({"pulls": []})), None, "gh_invalid_output"),
+        (None, winproc.subprocess.TimeoutExpired(["gh"], 1.0), "gh_timeout"),
+    ],
+)
+def test_a_gh_failure_refuses_the_whole_project_read(
+    tmp_path: Path, done: Done | None, raises: BaseException | None, code: str
+) -> None:
+    setup = Setup(tmp_path)
+    setup.add_worktree("feat/a")
+    if done is not None:
+        setup.answer(done)
+    setup.run.raises = raises
+    _refuses(code, setup.project)
+    assert len(setup.run.calls) == 1
+
+
+def test_without_gh_a_project_read_with_github_rows_is_gh_missing(tmp_path: Path) -> None:
+    setup = Setup(tmp_path, gh=False)
+    setup.add_worktree("feat/a")
+    _refuses("gh_missing", setup.project)
+    assert setup.run.calls == []
+
+
+# --- the project route -------------------------------------------------------------------------
+
+
+def _wire_pull(number: int, oid: str, **fields: Any) -> dict[str, Any]:
+    return {
+        "number": number,
+        "title": f"Pull {number}",
+        "url": f"{PULL_URL}/{number}",
+        "state": "OPEN",
+        "is_draft": False,
+        "review_decision": "REVIEW_REQUIRED",
+        "head_ref_name": "feat/a",
+        "head_ref_oid": oid,
+        "updated_at": "2026-11-20T10:00:00Z",
+        "checks": [],
+        "mergeable": "MERGEABLE",
+        "merge_state": "CLEAN",
+        "base_ref_name": "main",
+        **fields,
+    }
+
+
+def test_project_answer_is_the_wire_shape() -> None:
+    status = PullStatus(pull=None, others=(), head_matches=False, comments=None)
+    rows = (ProjectRow("w1", status, None), ProjectRow("w2", None, "not_listed"))
+    assert project_answer("ws", rows) == {
+        "workspace_id": "ws",
+        "worktrees": [
+            {"worktree_id": "w1", "pull": None, "others": [], "head_matches": False},
+            {"worktree_id": "w2", "error": "not_listed"},
+        ],
+    }
+
+
+def test_the_project_route_answers_every_row(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    a = setup.add_worktree("feat/a", stamp="2026-11-03T00:00:00.000Z")
+    b = setup.add_worktree("feat/b", stamp="2026-11-02T00:00:00.000Z")
+    c = setup.add_worktree("feat/c", stamp="2026-11-01T00:00:00.000Z", make_branch=False)
+    setup.answer(
+        _listing(
+            _pr(7, headRefName="feat/a", headRefOid=setup.head),
+            _pr(8, headRefName="feat/a", headRefOid="d" * 40),
+        )
+    )
+    url = f"/api/v2/code/{setup.rig.workspace_id}/pulls"
+    with TestClient(_app(setup.reader)) as client:
+        response = client.get(url, headers=AUTH)
+    assert response.headers["cache-control"] == "no-store"
+    assert (response.status_code, response.json()) == (
+        200,
+        {
+            "workspace_id": setup.rig.workspace_id,
+            "worktrees": [
+                {
+                    "worktree_id": a,
+                    "pull": _wire_pull(7, setup.head),
+                    "others": [8],
+                    "head_matches": True,
+                },
+                {"worktree_id": b, "pull": None, "others": [], "head_matches": False},
+                {"worktree_id": c, "error": "branch_missing"},
+            ],
+        },
+    )
+    assert len(setup.run.calls) == 1
+
+
+def test_the_project_route_admits_as_the_pull_route_does(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    url = f"/api/v2/code/{setup.rig.workspace_id}/pulls"
+    with TestClient(_app(setup.reader)) as client:
+        _refused(client.get(url), 401, "unauthorized")
+        _refused(
+            client.get(url, headers={**AUTH, "Authorization": "Bearer wrong"}), 401, "unauthorized"
+        )
+        _refused(
+            client.get(url, headers={**AUTH, "Origin": "https://evil.example"}),
+            403,
+            "forbidden_origin",
+        )
+        _refused(client.get("/api/v2/code/not-an-id/pulls", headers=AUTH), 404, "unknown_workspace")
+        _refused(client.get(f"/api/v2/code/{ALPHA}/pulls", headers=AUTH), 404, "unknown_workspace")
+        assert client.post(url, headers=AUTH).status_code == 405
+        assert client.get(url, headers={"Authorization": "Bearer secret"}).status_code == 200
+    assert setup.run.calls == []
+
+
+@pytest.mark.parametrize(
+    "query", ["?worktree=" + ALPHA, "?comments=1", "?other=1", "?a", "?worktree=not-a-uuid"]
+)
+def test_the_project_route_takes_no_query(tmp_path: Path, query: str) -> None:
+    setup = Setup(tmp_path)
+    setup.add_worktree("feat/a")
+    with TestClient(_app(setup.reader)) as client:
+        response = client.get(f"/api/v2/code/{setup.rig.workspace_id}/pulls{query}", headers=AUTH)
+    _refused(response, 400, "invalid_query")
+    assert setup.run.calls == []
+
+
+def test_the_project_route_refuses_an_untrusted_folder_before_any_run(tmp_path: Path) -> None:
+    rig = _rig(tmp_path, _committed(tmp_path), trust=False, git=True)
+    run = FakeRuns()
+    cli = GhCli(rig.store, rig.git, environ={"PATH": str(_gh(tmp_path).parent)}, run=run)
+    with TestClient(_app(PullReader(cli))) as client:
+        response = client.get(f"/api/v2/code/{rig.workspace_id}/pulls", headers=AUTH)
+    _refused(response, 409, "trust_required")
+    assert run.calls == []
+
+
+@pytest.mark.parametrize(
+    ("done", "raises", "status", "code"),
+    [
+        (Done(returncode=4, stderr=STDERR), None, 409, "gh_signed_out"),
+        (Done(returncode=1, stderr=STDERR), None, 503, "gh_failed"),
+        (Done(stdout="nope"), None, 503, "gh_invalid_output"),
+        (None, winproc.subprocess.TimeoutExpired(["gh"], 1.0), 503, "gh_timeout"),
+    ],
+)
+def test_the_project_route_answers_each_refusal_with_a_fixed_message(
+    tmp_path: Path, done: Done | None, raises: BaseException | None, status: int, code: str
+) -> None:
+    setup = Setup(tmp_path)
+    setup.add_worktree("feat/a")
+    if done is not None:
+        setup.answer(done)
+    setup.run.raises = raises
+    with TestClient(_app(setup.reader)) as client:
+        url = f"/api/v2/code/{setup.rig.workspace_id}/pulls"
+        error = _refused(client.get(url, headers=AUTH), status, code)
+    assert error["message"] == MESSAGES[code]
+
+
+def test_the_project_route_names_gh_missing(tmp_path: Path) -> None:
+    setup = Setup(tmp_path, gh=False)
+    setup.add_worktree("feat/a")
+    with TestClient(_app(setup.reader)) as client:
+        url = f"/api/v2/code/{setup.rig.workspace_id}/pulls"
+        assert "gh" in _refused(client.get(url, headers=AUTH), 409, "gh_missing")["message"]
+
+
+def test_the_project_route_without_a_free_slot_is_429(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pulls, "GH_TIMEOUT_S", 0.05)
+    setup = Setup(tmp_path)
+    setup.add_worktree("feat/a")
+    with setup.cli.slot(), setup.cli.slot(), TestClient(_app(setup.reader)) as client:
+        url = f"/api/v2/code/{setup.rig.workspace_id}/pulls"
+        _refused(client.get(url, headers=AUTH), 429, "overloaded")
+    assert setup.run.calls == []

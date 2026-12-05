@@ -122,6 +122,15 @@ _CODE_WORK = (
 )
 _DEFAULT_FIX = "Try again, or use the VIKI Agent window."
 
+# code -> fix, for a refusal of `project pulls` that `_FIX_BY_CODE` does not already cover.
+_PULLS_FIX = {
+    "gh_failed": "Run it again in a moment; if it keeps failing, ask the owner to check gh.",
+    "gh_timeout": "Run it again in a moment.",
+    "gh_invalid_output": "Run it again in a moment.",
+    "overloaded": "Another read is running; run it again in a moment.",
+    "not_github": "This project's remote is not on GitHub, so it has no pull requests to read.",
+}
+
 # code -> fix, for a refusal of `project health`, `project fetch`, `worktree health`, `update` or
 # `abort` (the window's sync routes' codes), and for a row error in the health a change reads first.
 _SYNC_FIX = {
@@ -303,12 +312,12 @@ def parser() -> argparse.ArgumentParser:
     issues_sub = issues_parser.add_subparsers(dest="issues_command", required=True)
 
     issues_list = _leaf(issues_sub, "list", help="List up to 50 open issues.")
-    issues_list.add_argument("--workspace")
+    issues_list.add_argument("--workspace", help="The project's ID (required).")
     issues_list.set_defaults(handler=_cmd_issues_list)
 
     issues_view = _leaf(issues_sub, "view", help="Show one issue, its text included.")
     issues_view.add_argument("number", type=int)
-    issues_view.add_argument("--workspace")
+    issues_view.add_argument("--workspace", help="The project's ID (required).")
     issues_view.set_defaults(handler=_cmd_issues_view)
 
     pull = _leaf(
@@ -316,7 +325,7 @@ def parser() -> argparse.ArgumentParser:
         "pull",
         help="Read a project's branch pull request and its checks through the owner's gh.",
     )
-    pull.add_argument("--workspace")
+    pull.add_argument("--workspace", help="The project's ID (required).")
     pull.add_argument(
         "--comments", action="store_true", help="Include its reviews and review comments."
     )
@@ -339,6 +348,14 @@ def parser() -> argparse.ArgumentParser:
     )
     project_health.add_argument("project")
     project_health.set_defaults(handler=_cmd_project_health)
+
+    project_pulls = _leaf(
+        project_sub,
+        "pulls",
+        help="Show each worktree's pull request, its checks and whether it can merge.",
+    )
+    project_pulls.add_argument("project")
+    project_pulls.set_defaults(handler=_cmd_project_pulls)
 
     project_fetch = _leaf(
         project_sub, "fetch", help="Fetch the project's base branch from its remote."
@@ -996,14 +1013,21 @@ def _cmd_dictation_cancel(
     return _respond(body, status, as_json, out, err)
 
 
-def _code_workspace(args: argparse.Namespace, call: _Call) -> str:
-    return args.workspace if args.workspace is not None else _active_workspace(_get(call, "status"))
+def _project_id(args: argparse.Namespace) -> str:
+    """The project id `issues` and `pull` read; the active vault is never one."""
+    if args.workspace is None:
+        raise _CliError(
+            "workspace_required",
+            "This command needs --workspace with a project's ID.",
+            "Run viki-agent project list for the project's ID, then pass it as --workspace.",
+        )
+    return str(args.workspace)
 
 
 def _cmd_issues_list(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("GET", f"issues/{_code_workspace(args, call)}")
+    status, body = call("GET", f"issues/{_project_id(args)}")
     return _respond(body, status, as_json, out, err)
 
 
@@ -1014,14 +1038,14 @@ def _cmd_issues_view(
         raise _CliError(
             "invalid_number", "An issue number is 1 or more.", "Use the issue's number."
         )
-    status, body = call("GET", f"issues/{_code_workspace(args, call)}/{args.number}")
+    status, body = call("GET", f"issues/{_project_id(args)}/{args.number}")
     return _respond(body, status, as_json, out, err)
 
 
 def _cmd_pull(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    operation = f"pull/{_code_workspace(args, call)}" + ("/comments" if args.comments else "")
+    operation = f"pull/{_project_id(args)}" + ("/comments" if args.comments else "")
     status, body = call("GET", operation)
     return _respond(body, status, as_json, out, err)
 
@@ -1032,6 +1056,10 @@ def _tree_fix(code: str) -> str | None:
     if code == "unknown_worktree":
         return "Check the ID with viki-agent worktree list."
     return None
+
+
+def _pulls_fix(code: str) -> str | None:
+    return _tree_fix(code) or _PULLS_FIX.get(code)
 
 
 def _sync_fix(code: str) -> str | None:
@@ -1133,6 +1161,13 @@ def _cmd_project_health(
 ) -> int:
     status, body = call("GET", f"projects/{args.project}/health")
     return _respond(body, status, as_json, out, err, fix_for=_sync_fix)
+
+
+def _cmd_project_pulls(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", f"projects/{args.project}/pulls")
+    return _respond(body, status, as_json, out, err, fix_for=_pulls_fix)
 
 
 def _cmd_project_fetch(

@@ -375,23 +375,32 @@ def test_bots_trace_matches_the_sessions_window_route(tmp_path: Path) -> None:
 
 
 def test_issues_list_reaches_the_app_s_reader_and_its_admission(tmp_path: Path) -> None:
-    """The active workspace is a vault, not a code folder, so the reader the app made refuses it
-    before any Git call or `gh` run, with the window route's own code."""
+    """A vault is not a code folder, so the reader the app made refuses its id before any Git
+    call or `gh` run, with the window route's own code. Without `--workspace` the CLI refuses
+    first and names `project list`."""
     agent = _agent_app(tmp_path)
     with agent.client:
+        code, out = _run(agent, _ident(), ["issues", "list", "--workspace", agent.workspace_id])
+        assert code == agent_cli.EXIT_REFUSED
+        assert json.loads(out)["error"]["code"] == "unknown_workspace"
         code, out = _run(agent, _ident(), ["issues", "list"])
     assert code == agent_cli.EXIT_REFUSED
-    assert json.loads(out)["error"]["code"] == "unknown_workspace"
+    error = json.loads(out)["error"]
+    assert error["code"] == "workspace_required"
+    assert "viki-agent project list" in error["fix"]
 
 
 def test_pull_reaches_the_app_s_reader_and_its_admission(tmp_path: Path) -> None:
-    """As for issues: the active workspace is a vault, so the app's pull request reader refuses
-    it before any Git call or `gh` run, with the window route's own code."""
+    """As for issues: a vault's id is refused by the app's pull request reader before any Git
+    call or `gh` run, and a missing `--workspace` is refused by the CLI."""
     agent = _agent_app(tmp_path)
     with agent.client:
+        code, out = _run(agent, _ident(), ["pull", "--comments", "--workspace", agent.workspace_id])
+        assert code == agent_cli.EXIT_REFUSED
+        assert json.loads(out)["error"]["code"] == "unknown_workspace"
         code, out = _run(agent, _ident(), ["pull", "--comments"])
     assert code == agent_cli.EXIT_REFUSED
-    assert json.loads(out)["error"]["code"] == "unknown_workspace"
+    assert json.loads(out)["error"]["code"] == "workspace_required"
 
 
 # --- project and worktree: the operations exist on the surface --------------------------------
@@ -409,6 +418,7 @@ def test_project_and_worktree_commands_reach_their_operations(tmp_path: Path) ->
         assert (code, json.loads(out)) == (agent_cli.EXIT_OK, {"worktrees": [], "truncated": False})
         for argv, refused in (
             (["project", "show", "demo"], "unknown_workspace"),
+            (["project", "pulls", "demo"], "unknown_workspace"),
             (["worktree", "new", "--project", "demo", "--name", "x"], "unknown_workspace"),
             (["worktree", "set", tree, "--pin"], "unknown_worktree"),
             (["worktree", "done", tree], "unknown_worktree"),
