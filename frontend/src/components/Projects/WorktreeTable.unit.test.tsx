@@ -10,6 +10,7 @@ import {
   type SessionRootJson,
   type WorktreeJson,
 } from "../../clients/code/rootsApi";
+import type { StorageJson, StorageWorktreeJson } from "../../clients/code/storageApi";
 import { en as EN } from "../../i18n/index";
 import {
   type ChatActivity,
@@ -87,6 +88,7 @@ interface Extra {
   pending?: PendingCreation[];
   decisions?: ReadonlyMap<string, DecisionRead>;
   patch?: (group: ProjectGroup) => ProjectGroup;
+  storage?: StorageJson | null;
 }
 
 interface Handlers {
@@ -129,6 +131,7 @@ function Harness({
       api={api}
       folder={shown}
       group={extra.patch ? extra.patch(group) : group}
+      {...(extra.storage !== undefined ? { storage: extra.storage } : {})}
       {...handlers}
     />
   );
@@ -227,8 +230,58 @@ test("the table has its column headers", async () => {
     "Branch → base",
     "Git",
     "PR",
+    "Size",
     "Action",
   ]);
+});
+
+const storageOf = (...rows: Partial<StorageWorktreeJson>[]): StorageJson => ({
+  measured_at: null,
+  measuring: false,
+  work_home: {
+    bytes: null,
+    complete: false,
+    free_bytes: null,
+    floor_bytes: 0,
+    budget_bytes: null,
+    over_budget: false,
+  },
+  session_temp: { bytes: null, folders: 0 },
+  worktrees: rows.map((row) => ({
+    worktree_id: "",
+    workspace_id: W,
+    in_home: true,
+    tree_bytes: null,
+    scratch_bytes: null,
+    measured_at: null,
+    state: "pending",
+    ...row,
+  })),
+});
+
+test("the Size column shows the measured tree size, a dash while unmeasured or absent", async () => {
+  const a = worktree({ branch: "viki/a" });
+  const b = worktree({ branch: "viki/b" });
+  const c = worktree({ branch: "viki/c" });
+  await setup(stub([a, b, c]), {
+    extra: {
+      storage: storageOf(
+        { worktree_id: a.worktree_id, tree_bytes: 3 * 1024 * 1024, state: "measured" },
+        { worktree_id: b.worktree_id, tree_bytes: null, state: "pending" },
+      ),
+    },
+  });
+  const size = (branch: string) =>
+    text(screen.getByText(branch).closest("tbody")?.querySelector(".wtable-size") as Element);
+  expect(size("viki/a")).toBe("3.0 MB");
+  expect(size("viki/b")).toBe("—");
+  expect(size("viki/c")).toBe("—");
+});
+
+test("without a storage read every Size cell is a dash", async () => {
+  await setup(stub([worktree({ branch: "viki/a" })]));
+  expect(document.querySelectorAll(".wtable-size")).toHaveLength(1);
+  expect(text(document.querySelector(".wtable-size") as Element)).toBe("—");
 });
 
 test("a row shows its stage word, name, branch from base commit and path", async () => {
@@ -605,7 +658,8 @@ test("the PR column reads PR #41 with a mark for its checks, or draft, or a dash
     resetRoots();
     await setup(stub([worktree({ branch: "viki/pr" })]), { extra: { patch: withPr(pr) } });
     expect(screen.getByRole("columnheader", { name: "PR" })).toBeTruthy();
-    expect(rowOf("viki/pr").getByText(words), words).toBeTruthy();
+    // The Size column also shows a dash here, so a dash is found once for each column.
+    expect(rowOf("viki/pr").getAllByText(words).length, words).toBeGreaterThan(0);
   }
 });
 

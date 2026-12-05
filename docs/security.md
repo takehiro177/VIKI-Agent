@@ -1373,6 +1373,23 @@ chat image in the vault.
   holds the note open for writing. See [Known issues](known-issues.md).
 - **Protected places:** VIKI Agent does not save to a protected vault or to Claude Code's own
   folders (`~/.claude`). Changes made by Claude Code tools follow Claude Code's own permissions.
+- **Session temp folder:** each Claude process gets its own private folder,
+  `<data>/session-tmp/<8 hex>`, passed to it as `CLAUDE_CODE_TMPDIR`. VIKI Agent deletes it after
+  the process exits, or when the process's start is refused, and removes leftovers at launch.
+- **Reclaim build output:** the Storage panel's **Reclaim build output…** works from the window
+  only; a chat's token is refused.
+  - It reaches only idle worktrees in the work home. Pinned, Bot and adopted worktrees are never
+    touched.
+  - It deletes folders an ignore rule names, such as `node_modules` or `build`, and cache folders
+    that ignore themselves with their own `.gitignore` of `*`, such as `.venv`. Loose ignored
+    files such as `.env` and logs stay, and so do folders holding only such files. Folders named
+    by `.worktreeinclude` are kept.
+  - The preview is pinned by a single-use token that lasts 10 minutes. Only folders that were both
+    previewed and still ignored at delete time go.
+  - It touches nothing tracked or untracked-but-not-ignored. A folder that is a link or junction,
+    or sits under one, is refused. On Windows, a link made inside a folder while it is being
+    deleted can still be followed: a residual race open only to someone who can already write in
+    that worktree.
 - **Backup restore:** a backup restore makes a new read-only vault folder.
 
 ### Sealed app storage

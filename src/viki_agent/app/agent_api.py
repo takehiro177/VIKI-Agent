@@ -108,7 +108,7 @@ import asyncio
 import json
 import logging
 from collections import Counter
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -240,6 +240,7 @@ OPS: dict[tuple[str, str], str] = {
     ("POST", "projects/{project}/fetch"): "change",
     ("POST", "worktrees/{id}/update"): "change",
     ("POST", "worktrees/{id}/abort"): "change",
+    ("GET", "storage"): "read",
     # A tree the app did not make: each waits for Apply, adopt too (it lets chats and terminals
     # run in a folder the owner made).
     ("POST", "worktrees/adopt"): "safety",
@@ -325,6 +326,7 @@ COVERS: dict[tuple[str, str], frozenset[tuple[str, str]]] = {
     ("POST", "worktrees/{id}/abort"): frozenset(
         {("POST", "/api/v2/worktrees/{worktree_id}/abort")}
     ),
+    ("GET", "storage"): frozenset({("GET", "/api/v2/storage")}),
 }
 
 # The settings a chat changes without Apply. A key is listed only when no value of it can widen
@@ -664,6 +666,7 @@ def agent_routes(
     bot_files: Callable[[str, Callable[[], bool]], dict[str, Any]] | None = None,
     code_health: Callable[[], CodeHealth | None] = lambda: None,
     code_update: Callable[[], CodeUpdate | None] = lambda: None,
+    storage: Callable[[], Awaitable[dict[str, Any]]] | None = None,
 ) -> list[Route]:
     """The agent surface's one route; `bots` and `usage` are None when the app has no Bots,
     `status` reports no vault's starter state when `bootstrap` is None, and the dictation
@@ -677,7 +680,9 @@ def agent_routes(
     every worktree reply is as it was before setup existed. `bot_files` reads the files a Bot
     wrote (`GET bots/{id}/files`); without it that operation answers 503 `unavailable`.
     `code_health` and `code_update` give the sync operations' services the same way as
-    `projects`; without one, its operations answer 503 `unavailable`."""
+    `projects`; without one, its operations answer 503 `unavailable`. `storage` answers
+    `GET storage` (the window's storage reply); without it that operation answers 503
+    `unavailable`."""
     capacity = anyio.CapacityLimiter(MAX_IN_FLIGHT)
     # Reads the active vault's Kanban to check a new worktree's card.
     vault = VaultService(workspaces)
@@ -1054,6 +1059,13 @@ def agent_routes(
         if dictation is None:
             raise AgentChangeError("unavailable", 503, "Dictation setup isn't available.")
         return json_response({"setup": await dictation.status()})
+
+    async def get_storage(
+        _grant: AgentGrant, _target: str | None, _body: dict[str, Any]
+    ) -> Response:
+        if storage is None:
+            raise AgentChangeError("unavailable", 503, "Storage isn't available.")
+        return json_response(await storage())
 
     async def install_dictation(
         grant: AgentGrant, _target: str | None, body: dict[str, Any]
@@ -1518,11 +1530,14 @@ def agent_routes(
         trees = worktree_service()
         found = not_a_bot_copy(await run_sync(trees.view, worktree_id))
         revision, physical_id = await run_sync(code_registration, found.workspace_id)
+        # Room first, as a new tree's: a restore checks the tree out again.
+        space = project_service().require_space
         if found.origin == "adopted":
             # Restoring an adopted tree puts a folder the app did not make back to work, which
             # adopting holds for Apply: so does this, calling the same restore when applied.
             if found.state != "removed":
                 raise WorktreeError("worktree_not_ready")
+            await run_sync(space, Path(found.path))
 
             async def apply() -> dict[str, Any]:
                 now = await run_sync(trees.view, worktree_id)
@@ -1534,8 +1549,9 @@ def agent_routes(
                 ):
                     raise AgentChangeError(*_tree_refusal("worktree_not_ready"))
                 try:
+                    await run_sync(project_service().require_space, Path(now.path))
                     await trees.restore(worktree_id, revision, physical_id)
-                except WorktreeError as refused:
+                except (ProjectError, WorktreeError) as refused:
                     raise AgentChangeError(*_tree_refusal(refused.code)) from None
                 return {"worktree_id": worktree_id}
 
@@ -1543,6 +1559,7 @@ def agent_routes(
                 "adopt", found.name, found.project or "", found.branch, found.path
             )
             return hold_change(grant, "worktrees.restore", worktree_id, summary, apply)
+        await run_sync(space, Path(found.path))
         await trees.restore(worktree_id, revision, physical_id)
         changes.record(grant.id, grant.session_id, "worktrees.restore", worktree_id)
         after = await run_sync(trees.view, worktree_id) or found
@@ -1914,6 +1931,7 @@ def agent_routes(
         ("POST", "projects/{project}/fetch"): fetch_project,
         ("POST", "worktrees/{id}/update"): update_tree,
         ("POST", "worktrees/{id}/abort"): abort_tree,
+        ("GET", "storage"): get_storage,
     }
 
     async def admitted(request: Request) -> Response:

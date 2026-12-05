@@ -2109,6 +2109,77 @@ def test_code_work_home_is_none_when_read_only(tmp_path: Path) -> None:
     assert _service(store).work_home() is None
 
 
+def test_code_storage_budget_gb_sits_after_the_work_home_with_its_bounds() -> None:
+    keys = list(KEYS)
+    assert keys.index("code.storage_budget_gb") == keys.index("code.work_home") + 1
+    spec = KEYS["code.storage_budget_gb"]
+    assert (spec.kind, spec.allowed, spec.default) == ("number", None, None)
+    # Personal: machine-local, as the work home it budgets.
+    assert (spec.applies, spec.personal, spec.bounds) == ("now", True, (1, 10000))
+
+
+def test_code_storage_budget_gb_saves_whole_numbers_in_bounds_and_null_resets_to_none(
+    tmp_path: Path,
+) -> None:
+    service = _service(_store(tmp_path))
+    unset = service.read()
+    assert unset.effective["code.storage_budget_gb"] is None
+    assert unset.sources["code.storage_budget_gb"] == "default"
+    revision = 0
+    for value in (1, 20, 10000):
+        saved, _replayed = service.patch(ident(), revision, {"code.storage_budget_gb": value})
+        assert saved.effective["code.storage_budget_gb"] == value
+        assert saved.sources["code.storage_budget_gb"] == "setting"
+        revision = saved.document.revision
+    reset, _replayed = service.patch(ident(), revision, {"code.storage_budget_gb": None})
+    assert reset.effective["code.storage_budget_gb"] is None
+    assert reset.sources["code.storage_budget_gb"] == "default"
+    assert "code.storage_budget_gb" not in (reset.document.values or {})
+
+
+@pytest.mark.parametrize(
+    ("bad", "code"),
+    [
+        (0, "not_allowed"),
+        (10001, "not_allowed"),
+        (-1, "not_allowed"),
+        (20.0, "invalid_type"),
+        (2.5, "invalid_type"),
+        (True, "invalid_type"),
+        ("20", "invalid_type"),
+    ],
+)
+def test_code_storage_budget_gb_refuses_out_of_bounds_and_non_integers(
+    tmp_path: Path, bad: object, code: str
+) -> None:
+    service = _service(_store(tmp_path))
+    before = service.read()
+    with pytest.raises(SettingsError) as failure:
+        service.patch(ident(), 0, {"code.storage_budget_gb": bad})
+    assert failure.value.fields == {"code.storage_budget_gb": code}
+    assert service.read() == before
+
+
+@pytest.mark.parametrize("raw", [0, 10001, 2.5, "20", True])
+def test_code_storage_budget_gb_stored_bad_value_reads_as_none(tmp_path: Path, raw: object) -> None:
+    store = _store(tmp_path)
+    with sqlite_connection(store) as connection:
+        connection.execute(
+            "INSERT INTO settings (scope,version,revision,document,updated_at) "
+            "VALUES ('app',?,?,?,?)",
+            (
+                settings_module.SETTINGS_VERSION,
+                1,
+                json.dumps({"code.storage_budget_gb": raw}),
+                "2026-01-01T00:00:00.000Z",
+            ),
+        )
+        connection.commit()
+    read = _service(store).read()
+    assert read.effective["code.storage_budget_gb"] is None
+    assert read.sources["code.storage_budget_gb"] == "default"
+
+
 def test_decision_plan_brake_sits_after_limit_changes() -> None:
     keys = list(KEYS)
     assert keys.index("decision.plan_brake") == keys.index("decision.limit.changes") + 1

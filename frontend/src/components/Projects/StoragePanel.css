@@ -1,0 +1,83 @@
+.storage {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.storage p,
+.storage h2,
+.storage h3,
+.storage ul {
+  margin: 0;
+}
+
+.storage-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.storage-subtitle {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.storage-header {
+  color: var(--t0);
+}
+
+.storage-note {
+  color: var(--t2);
+}
+
+.storage-warning {
+  color: var(--err);
+  font-weight: 600;
+}
+
+.storage-scroll {
+  overflow-x: auto;
+}
+
+.storage-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.storage-table th,
+.storage-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.storage-table thead th {
+  font-weight: 500;
+  color: var(--t2);
+}
+
+.storage-table tbody th {
+  font-weight: 400;
+}
+
+.storage-rules ul,
+.storage-controls,
+.storage-reclaim,
+.storage-budget {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.storage-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.storage-budget input {
+  box-sizing: border-box;
+  width: 6em;
+}

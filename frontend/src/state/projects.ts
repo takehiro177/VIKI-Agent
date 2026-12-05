@@ -61,6 +61,7 @@ import {
   type WorktreeJson,
   type WorktreeOrigin,
 } from "../clients/code/rootsApi";
+import { type StorageApi, StorageApiError, type StorageJson } from "../clients/code/storageApi";
 import {
   type HealthBaseJson,
   type HealthErrorJson,
@@ -145,6 +146,13 @@ export interface PullRead {
   byWorktree: ReadonlyMap<string, PullProjectRowJson>;
 }
 
+/** The work home's storage read: `data` holds the last good answer, `status` the newest read.
+ * `unread` is the state before a read answers and after an older server's `not_found`. */
+export interface StorageRead {
+  status: "ok" | "failed" | "unread";
+  data: StorageJson | null;
+}
+
 export interface ProjectsSnapshot {
   status: "idle" | "loading" | "ready" | "error";
   pending: readonly PendingCreation[];
@@ -155,6 +163,8 @@ export interface ProjectsSnapshot {
   health?: ReadonlyMap<string, HealthRead>;
   /** By project id; the store always sets it, empty without a pulls api. */
   pulls?: ReadonlyMap<string, PullRead>;
+  /** The store always sets it, unread without a storage api. */
+  storage?: StorageRead;
 }
 
 export interface ProjectsTimers {
@@ -169,6 +179,8 @@ export interface ProjectsStoreOptions {
   sync?: SyncApi;
   /** Pull requests of each project's worktrees (`project`); without it no row has any. */
   pulls?: Pick<PullsApi, "project">;
+  /** The work home's storage (`read`), read on start, refresh and `storageChanged` only. */
+  storage?: Pick<StorageApi, "read">;
   /** The least time between two unforced health reads of a project (default 10 s). */
   minGapMs?: number;
   /** The clock for that gap, in milliseconds. */
@@ -189,6 +201,9 @@ export interface ProjectsStore {
   /** A window pull request action, push or sync changed a project: reads its pull requests now,
    * also while stopped. Does nothing without a pulls api. */
   prChanged(workspaceId: string): void;
+  /** Something changed the work home's storage (a cleanup, a reclaim): reads it again, also while
+   * stopped. Does nothing without a storage api. */
+  storageChanged(): void;
   /** Window focus or a chat turn ending: reads the health of each project whose last read began
    * more than `minGapMs` ago and that has none running, also while stopped. */
   nudge(workspaceIds: readonly string[]): void;
@@ -235,6 +250,7 @@ export function createProjectsStore(
     timers = windowTimers,
     sync,
     pulls,
+    storage,
     minGapMs = 10_000,
     now = Date.now,
   }: ProjectsStoreOptions = {},
@@ -245,6 +261,7 @@ export function createProjectsStore(
     decisions: new Map(),
     health: new Map(),
     pulls: new Map(),
+    storage: { status: "unread", data: null },
   };
   const listeners = new Set<() => void>();
   let started = false;
@@ -260,6 +277,8 @@ export function createProjectsStore(
   const pullQueue: string[] = [];
   let pullRunning: { id: string; read: AbortController } | null = null;
   let pulling = false;
+  let storageRunning: AbortController | null = null;
+  let storageQueued = false;
   const across = new Map<
     string,
     { targets: readonly CreateTarget[]; form: NewWorktreeForm; start: StartSession }
@@ -434,6 +453,44 @@ export function createProjectsStore(
     void pumpPulls();
   }
 
+  /** Reads storage; null when `mine` was aborted, answered or not. */
+  function readStorageOnce(mine: AbortController): Promise<StorageRead | null> {
+    return new Promise<StorageRead | null>((resolve) => {
+      mine.signal.addEventListener("abort", () => resolve(null), { once: true });
+      storage?.read(mine.signal).then(
+        (data) => resolve({ status: "ok", data }),
+        (error: unknown) =>
+          resolve(
+            error instanceof StorageApiError && error.code === "not_found"
+              ? { status: "unread", data: null }
+              : { data: null, ...snapshot.storage, status: "failed" },
+          ),
+      );
+    });
+  }
+
+  async function pumpStorage(): Promise<void> {
+    if (storageRunning) return;
+    try {
+      while (storageQueued) {
+        storageQueued = false;
+        const mine = new AbortController();
+        storageRunning = mine;
+        const read = await readStorageOnce(mine);
+        if (read !== null && !mine.signal.aborted) commit({ storage: read });
+      }
+    } finally {
+      storageRunning = null;
+    }
+  }
+
+  function readStorage(): void {
+    if (!storage) return;
+    // A running read is not aborted: one more read waits and runs when it ends.
+    storageQueued = true;
+    void pumpStorage();
+  }
+
   function patchPending(id: string, patch: Partial<PendingCreation>): void {
     commit({
       pending: snapshot.pending.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)),
@@ -588,6 +645,7 @@ export function createProjectsStore(
       readPlans(projectIds);
       readHealth(projectIds, true);
       readPulls(projectIds);
+      readStorage();
       void poll();
     },
     stop() {
@@ -601,6 +659,8 @@ export function createProjectsStore(
       for (const read of healthReads.values()) read.abort();
       pullRunning?.read.abort();
       pullQueue.length = 0;
+      storageRunning?.abort();
+      storageQueued = false;
       healthReads.clear();
       healthStarted.clear();
       disarm();
@@ -611,6 +671,7 @@ export function createProjectsStore(
       readPlans(projectIds);
       readHealth(projectIds, true);
       readPulls(projectIds);
+      readStorage();
       if (request) again = true;
       else void poll();
     },
@@ -619,6 +680,9 @@ export function createProjectsStore(
     },
     prChanged(workspaceId) {
       readPulls([workspaceId]);
+    },
+    storageChanged() {
+      readStorage();
     },
     nudge(workspaceIds) {
       readHealth(workspaceIds, false);

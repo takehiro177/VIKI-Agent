@@ -146,10 +146,16 @@ describe("keysOnPage", () => {
 
   it("puts the work home key on General right after the worktree cleanup key", () => {
     const keys: Record<string, KeySpec> = {};
-    for (const key of ["workbench.worktree_cleanup", "code.work_home"]) keys[key] = {} as KeySpec;
+    for (const key of ["workbench.worktree_cleanup", "code.work_home", "code.storage_budget_gb"])
+      keys[key] = {} as KeySpec;
     const { known, other } = keysOnPage("general", keys);
-    expect(known).toEqual(["workbench.worktree_cleanup", "code.work_home"]);
+    expect(known).toEqual([
+      "workbench.worktree_cleanup",
+      "code.work_home",
+      "code.storage_budget_gb",
+    ]);
     expect(other).toEqual([]);
+    expect(keyLabel("code.storage_budget_gb")).toBe("Work home budget (GB)");
     expect(keyLabel("code.work_home")).toBe("Work home");
     expect(keyDesc("code.work_home")).toBe(
       "The folder that holds the worktrees chats make, one folder per project. Leave it empty to use viki-work in your home folder.",

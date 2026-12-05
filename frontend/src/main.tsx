@@ -22,6 +22,7 @@ import { createPreviewsApi } from "./clients/code/previewsApi";
 import { createPullsApi } from "./clients/code/pullsApi";
 import { createReviewApi } from "./clients/code/reviewApi";
 import { createRootsApi } from "./clients/code/rootsApi";
+import { createStorageApi } from "./clients/code/storageApi";
 import { createSyncApi } from "./clients/code/syncApi";
 import { createBetweenChatsApi } from "./clients/conversations/betweenChatsApi";
 import { createChatArchivesApi } from "./clients/conversations/chatArchivesApi";
@@ -119,6 +120,7 @@ const checksApi = createChecksApi(token);
 const issuesApi = createIssuesApi(token);
 const pullsApi = createPullsApi(token);
 const previewsApi = createPreviewsApi(token);
+const storageApi = createStorageApi(token);
 const providerLoginApi = createProviderLoginApi(token);
 const agentChangesApi = createAgentChangesApi(token);
 const modelConnectionsApi = createModelConnectionsApi(token);
@@ -200,6 +202,7 @@ createRoot(root).render(
                   pullsApi={pullsApi}
                   prActionsApi={prActionsApi}
                   previewsApi={previewsApi}
+                  storageApi={storageApi}
                   providerLoginApi={providerLoginApi}
                   agentChangesApi={agentChangesApi}
                   decisionApi={decisionApi}

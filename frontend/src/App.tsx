@@ -41,6 +41,7 @@ import {
   RootsApiError,
   type WorktreeJson,
 } from "./clients/code/rootsApi";
+import type { StorageApi } from "./clients/code/storageApi";
 import type { SyncApi } from "./clients/code/syncApi";
 import type { BetweenChatsApi } from "./clients/conversations/betweenChatsApi";
 import type { ChatArchivesApi } from "./clients/conversations/chatArchivesApi";
@@ -232,6 +233,7 @@ import {
   ProjectsView,
 } from "./components/Projects/ProjectsView";
 import { StageMark } from "./components/Projects/StageMark";
+import { StoragePanel, type StorageRowName } from "./components/Projects/StoragePanel";
 import { WorktreeChip } from "./components/Projects/WorktreeChip";
 import { WorktreePage } from "./components/Projects/WorktreePage";
 import { refusalText } from "./components/Projects/WorktreeTable";
@@ -787,6 +789,9 @@ export interface AppProps {
    * have no button. */
   prActionsApi?: PrActionsApi;
   previewsApi?: PreviewsApi;
+  /** The work home's sizes and Reclaim build output: the Projects header's Storage panel. Without
+   * it the panel's button is not shown. */
+  storageApi?: StorageApi;
   /** Opens Claude Code's sign-in console from a not-signed-in card; without it, or
    * off Windows, the card's own words are all. */
   providerLoginApi?: ProviderLoginApi;
@@ -1688,6 +1693,7 @@ export function App({
   pullsApi,
   prActionsApi,
   previewsApi,
+  storageApi,
   providerLoginApi,
   agentChangesApi,
   contextApi,
@@ -2297,16 +2303,17 @@ export function App({
     };
   }, []);
   // The Projects view's own store: creations under way, each project's merge plan, git health
-  // and pull requests.
+  // and pull requests, and the work home's storage.
   const projectsStore = useMemo(
     () =>
       rootsApi
         ? createProjectsStore(rootsApi, {
             ...(syncApi ? { sync: syncApi } : {}),
             ...(pullsApi ? { pulls: pullsApi } : {}),
+            ...(storageApi ? { storage: storageApi } : {}),
           })
         : null,
-    [rootsApi, syncApi, pullsApi],
+    [rootsApi, syncApi, pullsApi, storageApi],
   );
   const projectsSnapshot = useSnapshot(projectsStore ?? noProjectsStore);
   const [projectsSelection, setProjectsSelection] = useState<ProjectsSelection | null>(null);
@@ -8235,6 +8242,36 @@ export function App({
         onRetry={tools.retry}
         onDismiss={(pendingId) => projectsStore?.dismiss(pendingId)}
         onRaiseLimit={() => openLimitSettingRef.current()}
+        storage={projectsSnapshot.storage?.data ?? null}
+      />
+    );
+  }
+
+  /** The Projects header's Storage panel: the store's storage read, every project's cleanup plan,
+   * the worktrees' names as the tree shows them, and the two settings it writes. */
+  function renderStoragePanel(api: StorageApi, tools: ProjectsPageTools): ReactNode {
+    const decisions = new Map<string, DecisionJson>();
+    for (const read of projectsSnapshot.decisions.values())
+      for (const [id, decision] of read.byWorktree) decisions.set(id, decision);
+    const names = new Map<string, StorageRowName>();
+    for (const group of projectGroups)
+      for (const row of group.rows)
+        if (row.worktreeId !== null)
+          names.set(row.worktreeId, { project: group.name, name: row.name });
+    const settings = shellSnapshot.settings;
+    const budget = settings?.effective["code.storage_budget_gb"];
+    return (
+      <StoragePanel
+        storage={projectsSnapshot.storage ?? { status: "unread", data: null }}
+        decisions={decisions}
+        names={names}
+        cleanupOn={settings?.effective["workbench.worktree_cleanup"] === true}
+        budgetGb={typeof budget === "number" ? budget : null}
+        // The settings page's own rule: a read-only document takes no edit.
+        canEdit={settings !== null && settings.read_only !== true}
+        patchSettings={shellStore.patch}
+        api={api}
+        onChanged={() => tools.storageChanged?.()}
       />
     );
   }
@@ -8893,6 +8930,12 @@ export function App({
             }}
             renderProject={(workspaceId, tools) => renderProjectPage(workspaceId, tools)}
             renderWorktree={(worktreeId, tools) => renderWorktreePage(worktreeId, tools)}
+            {...(storageApi
+              ? {
+                  renderStorage: (tools: ProjectsPageTools) =>
+                    renderStoragePanel(storageApi, tools),
+                }
+              : {})}
             onAction={projectAction}
             onAddProject={() => setAddingProject(true)}
             onCreated={(made, firstMessage) => void openCreatedWorktree(made, firstMessage)}

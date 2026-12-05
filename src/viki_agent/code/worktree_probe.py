@@ -281,6 +281,18 @@ def _walk(root: Path) -> tuple[int | None, datetime, bool]:
     return (total if complete else None), activity, embedded
 
 
+def tree_bytes(root: Path) -> int | None:
+    """Regular-file bytes under `root` by the same bounded walk as `Facts.bytes`, None when the
+    walk is incomplete or `root` is not a plain folder: `_walk` lists a root that is itself a link
+    or junction, so it is refused here, and a root that is gone or unreadable is None too."""
+    try:
+        if _reparse(info := root.lstat()) or not stat.S_ISDIR(info.st_mode):
+            return None
+        return _walk(root)[0]
+    except OSError:
+        return None
+
+
 def has_process_inside(path: Path) -> bool:
     """Whether a process has `path`, or anything beneath it, as its cwd or an open file: Linux
     walks `/proc`, macOS asks `lsof`, Windows always answers False (the rename the sweep does

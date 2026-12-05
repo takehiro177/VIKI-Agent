@@ -63,23 +63,32 @@ def _under(name: str, folders: set[str]) -> bool:
     return any(name[: at + 1] in folders for at, char in enumerate(name) if char == "/")
 
 
+def readable_include(root: Path) -> Path | None:
+    """`root`'s `.worktreeinclude`, None when there is none. One that cannot be read, is a link,
+    is not a plain file or is over `MAX_INCLUDE_BYTES` is `include_unreadable`."""
+    path = root / INCLUDE_FILE
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise CodeError("include_unreadable") from None
+    if _reparse(info) or not stat.S_ISREG(info.st_mode) or info.st_size > MAX_INCLUDE_BYTES:
+        raise CodeError("include_unreadable")
+    return path
+
+
 def include_list(git: CodeGit, root: Path) -> list[str]:
     """The main checkout's files that Git ignores and `.worktreeinclude` names, sorted. Two
     reads of the same untracked files: one with the include file's patterns, one with the
     repository's own ignore rules (`--directory`, so a wholly ignored folder is one entry); a
     name stays when the second lists it or a folder above it. Git decides both, so a `**/`
     pattern reaches into an ignored folder, and a tracked file is never listed. No include
-    file lists nothing; one that is a link, not a plain file or over `MAX_INCLUDE_BYTES` is
-    `include_unreadable`. A name with U+FFFD (Git's output was not UTF-8) is left out."""
-    path = root / INCLUDE_FILE
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
+    file lists nothing; an unreadable one is `include_unreadable` (`readable_include`). A name
+    with U+FFFD (Git's output was not UTF-8) is left out."""
+    path = readable_include(root)
+    if path is None:
         return []
-    except OSError:
-        raise CodeError("include_unreadable") from None
-    if _reparse(info) or not stat.S_ISREG(info.st_mode) or info.st_size > MAX_INCLUDE_BYTES:
-        raise CodeError("include_unreadable")
     matching = _listed(git, root, f"--exclude-from={os.fspath(path)}")
     if not matching:
         return []
@@ -100,17 +109,17 @@ def include_list(git: CodeGit, root: Path) -> list[str]:
 # --- the copy ------------------------------------------------------------------------------------
 
 
-def _parts(name: str) -> list[str] | None:
+def parts(name: str) -> list[str] | None:
     """The name's folders and file, or None when any part could leave the tree, reach Git's own
     folder or stand for another file on Windows (`split_ref`'s rules, plus `.git` and its 8.3
     short name)."""
     try:
-        parts = list(split_ref(name))
+        found = list(split_ref(name))
     except CodeError:
         return None
-    if not parts or any(part.casefold() == ".git" or _SHORT_GIT.fullmatch(part) for part in parts):
+    if not found or any(part.casefold() == ".git" or _SHORT_GIT.fullmatch(part) for part in found):
         return None
-    return parts
+    return found
 
 
 def _regular_source(root: Path, parts: list[str]) -> os.stat_result | None:
@@ -239,19 +248,19 @@ def copy_included(git: CodeGit, root: Path, tree: Path) -> Included:
     skipped = 0
     wanted: list[tuple[list[str], os.stat_result]] = []
     for name in names:
-        parts = _parts(name)
-        measured = None if parts is None else _regular_source(root, parts)
-        if parts is None or measured is None:
+        split = parts(name)
+        measured = None if split is None else _regular_source(root, split)
+        if split is None or measured is None:
             skipped += 1
         else:
-            wanted.append((parts, measured))
+            wanted.append((split, measured))
     sizes = [measured.st_size for _parts_, measured in wanted]
     if any(size > MAX_FILE_BYTES for size in sizes) or sum(sizes) > MAX_TOTAL_BYTES:
         return Included(0, 0, "too_large")
     real_tree = os.path.realpath(tree)
     copied = 0
-    for parts, measured in wanted:
-        if _copy_one(root, tree, real_tree, parts, measured):
+    for split, measured in wanted:
+        if _copy_one(root, tree, real_tree, split, measured):
             copied += 1
         else:
             skipped += 1

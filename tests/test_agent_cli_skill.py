@@ -81,6 +81,7 @@ def _leaf_of(namespace: argparse.Namespace) -> tuple[str, ...]:
         "issues_command",
         "project_command",
         "worktree_command",
+        "storage_command",
     ):
         value = getattr(namespace, sub_dest, None)
         if value is not None:

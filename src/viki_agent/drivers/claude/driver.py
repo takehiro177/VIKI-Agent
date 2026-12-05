@@ -110,6 +110,8 @@ from viki_agent.events import (
 from viki_agent.llm.connections import PREFIX
 from viki_agent.llm.gateway import RuntimeRoute
 from viki_agent.profiles.mcp_config import SERVER_PREFIX
+from viki_agent.session_temp import ENV as TEMP_ENV
+from viki_agent.session_temp import TempFolder
 from viki_agent.turn_input import Attachment, AttachmentUnavailable, TurnInput
 
 log = logging.getLogger(__name__)
@@ -213,6 +215,9 @@ class DriverConfig:
     # This process's VIKI Agent CLI key: its variables join the spawn environment after the
     # route's, and _close_control or the process's exit revokes it.
     agent_grant: AgentGrant | None = None
+    # This process's private temp folder (`CLAUDE_CODE_TMPDIR`), joining the environment after
+    # the grant's variables; released once the process has ended (_close_control, _on_exit).
+    session_temp: TempFolder | None = None
 
 
 def check_billing(info: Mapping[str, Any]) -> None:
@@ -535,6 +540,7 @@ class ClaudeDriver:
         # The same read's context report (context_report.py); None until the first turn ends.
         self._context_report: dict[str, object] | None = None
         self._control_close_task: asyncio.Task[None] | None = None
+        self._temp_release: asyncio.Future[None] | None = None  # _on_exit's, kept while it runs
         route = config.llm_route
         if model and model.startswith(PREFIX) and (route is None or route.connection.ref != model):
             raise StartError(
@@ -560,6 +566,7 @@ class ClaudeDriver:
                 ),
                 **(route.environment() if route else {}),
                 **(config.agent_grant.environment() if config.agent_grant else {}),
+                **({TEMP_ENV: str(config.session_temp.path)} if config.session_temp else {}),
             },
             sink=self._enqueue_frame,
             spawner=config.spawner,
@@ -1030,6 +1037,9 @@ class ClaudeDriver:
         if self._control_close_task is None:
             self._control_close_task = asyncio.create_task(self._control.close())
         await self._control_close_task
+        # The control close has reaped the process tree, on a failed open as on close().
+        if self._config.session_temp is not None:
+            await asyncio.to_thread(self._config.session_temp.release)
 
     def _on_overflow(self) -> None:
         self.alive = False
@@ -1446,6 +1456,11 @@ class ClaudeDriver:
         # _close_control, which _closing then keeps the pump from calling.
         if self._config.agent_grant is not None:
             self._config.agent_grant.revoke()
+        # EXIT comes after the transport reaped the tree, so the temp folder can go too; off the
+        # loop, the future kept so the release is not dropped.
+        if self._config.session_temp is not None:
+            loop = asyncio.get_running_loop()
+            self._temp_release = loop.run_in_executor(None, self._config.session_temp.release)
         self._steer_change.set()
         self._permission_inputs.clear()
         self._cancel_stop()  # nothing left to stop; a pending kill would outlive the process

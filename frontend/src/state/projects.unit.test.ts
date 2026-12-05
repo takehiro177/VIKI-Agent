@@ -15,6 +15,7 @@ import {
   type SessionRootJson,
   type WorktreeJson,
 } from "../clients/code/rootsApi";
+import { StorageApiError, type StorageJson } from "../clients/code/storageApi";
 import {
   type FetchJson,
   type HealthJson,
@@ -1200,6 +1201,7 @@ describe("createProjectsStore", () => {
       decisions: new Map(),
       health: new Map(),
       pulls: new Map(),
+      storage: { status: "unread", data: null },
     });
   });
 
@@ -2036,6 +2038,185 @@ describe("createProjectsStore", () => {
       store.refresh([P1]);
       await flush();
       expect(store.getSnapshot().pulls).toEqual(new Map());
+    });
+  });
+
+  describe("storage reads", () => {
+    const stored = (bytes: number | null): StorageJson => ({
+      measured_at: null,
+      measuring: false,
+      work_home: {
+        bytes,
+        complete: true,
+        free_bytes: null,
+        floor_bytes: 0,
+        budget_bytes: null,
+        over_budget: false,
+      },
+      session_temp: { bytes: null, folders: 0 },
+      worktrees: [],
+    });
+
+    function withStorage() {
+      const storage = {
+        read: vi.fn(async (_signal?: AbortSignal) => stored(100)),
+      };
+      const sync = {
+        health: vi.fn(async (id: string, _wt?: string | null, _signal?: AbortSignal) => ({
+          workspace_id: id,
+          base: { name: "main", oid: OID_B, remote: null },
+          main: { branch: "main", changes: 0, truncated: false },
+          worktrees: [],
+        })),
+      };
+      const clock = { now: 1_000 };
+      const armed = new Map<number, () => void>();
+      let next = 1;
+      const timers = {
+        set: vi.fn((callback: () => void) => {
+          armed.set(next, callback);
+          return next++;
+        }),
+        clear: vi.fn(),
+      };
+      const calls = {
+        roots: vi.fn(async () => ({ roots: [] as SessionRootJson[], truncated: false })),
+        worktrees: vi.fn(async () => ({ worktrees: [], truncated: false })),
+        cleanup: vi.fn(async () => []),
+        create: vi.fn(),
+      };
+      const store = createProjectsStore(calls as unknown as RootsApi, {
+        timers,
+        sync: sync as unknown as SyncApi,
+        storage,
+        now: () => clock.now,
+      });
+      return { store, storage, sync, clock, armed };
+    }
+    const readOf = (store: ReturnType<typeof withStorage>["store"]) => store.getSnapshot().storage;
+
+    test("start and refresh read storage once each; refresh does nothing while stopped", async () => {
+      const { store, storage } = withStorage();
+      store.refresh([P1]);
+      await flush();
+      expect(storage.read).not.toHaveBeenCalled();
+      store.start([P1]);
+      await flush();
+      expect(storage.read).toHaveBeenCalledTimes(1);
+      expect(readOf(store)).toEqual({ status: "ok", data: stored(100) });
+      store.refresh([P1]);
+      await flush();
+      expect(storage.read).toHaveBeenCalledTimes(2);
+    });
+
+    test("storageChanged reads again, also while stopped", async () => {
+      const { store, storage } = withStorage();
+      store.storageChanged();
+      await flush();
+      expect(storage.read).toHaveBeenCalledTimes(1);
+      expect(readOf(store)?.status).toBe("ok");
+    });
+
+    test("the poll, focus, a turn's end and every timer read no storage", async () => {
+      const { store, storage, sync, clock, armed } = withStorage();
+      store.start([P1, P2]);
+      await flush();
+      expect(storage.read).toHaveBeenCalledTimes(1);
+      storage.read.mockClear();
+      sync.health.mockClear();
+      clock.now += 60_000;
+      store.nudge([P1, P2]);
+      store.nudge([P1]);
+      store.gitChanged(P1);
+      store.prChanged(P1);
+      for (const fire of [...armed.values()]) fire();
+      clock.now += 60_000;
+      store.nudge([P1, P2]);
+      await flush();
+      expect(sync.health.mock.calls.length).toBeGreaterThan(0);
+      expect(storage.read).not.toHaveBeenCalled();
+    });
+
+    test("a nudge while stopped reads no storage", async () => {
+      const { store, storage } = withStorage();
+      store.nudge([P1]);
+      await flush();
+      expect(storage.read).not.toHaveBeenCalled();
+    });
+
+    test("single flight: requests during a read queue one more, and the newest wins", async () => {
+      const { store, storage } = withStorage();
+      const reads: Deferred<StorageJson>[] = [];
+      storage.read.mockImplementation(deferred(reads) as never);
+      store.start([P1]);
+      await flush();
+      store.storageChanged();
+      store.storageChanged();
+      store.refresh([P1]);
+      await flush();
+      expect(reads).toHaveLength(1);
+      expect(reads[0]?.signal?.aborted).toBe(false);
+      reads[0]?.resolve(stored(1));
+      await flush();
+      expect(reads).toHaveLength(2);
+      expect(readOf(store)?.data?.work_home.bytes).toBe(1);
+      reads[1]?.resolve(stored(9));
+      await flush();
+      expect(reads).toHaveLength(2);
+      expect(readOf(store)?.data?.work_home.bytes).toBe(9);
+    });
+
+    test("stop aborts the read in flight, drops its answer and the queued read", async () => {
+      const { store, storage } = withStorage();
+      const reads: Deferred<StorageJson>[] = [];
+      storage.read.mockImplementation(deferred(reads) as never);
+      store.start([P1]);
+      await flush();
+      store.storageChanged();
+      store.stop();
+      expect(reads[0]?.signal?.aborted).toBe(true);
+      reads[0]?.resolve(stored(5));
+      await flush();
+      expect(reads).toHaveLength(1);
+      expect(readOf(store)).toEqual({ status: "unread", data: null });
+    });
+
+    test("a failed read keeps the last good one; the next success clears the mark", async () => {
+      const { store, storage } = withStorage();
+      store.start([P1]);
+      await flush();
+      storage.read.mockRejectedValueOnce(new StorageApiError("unavailable"));
+      store.storageChanged();
+      await flush();
+      expect(readOf(store)).toEqual({ status: "failed", data: stored(100) });
+      store.storageChanged();
+      await flush();
+      expect(readOf(store)?.status).toBe("ok");
+    });
+
+    test("a first read that fails is failed with no data", async () => {
+      const { store, storage } = withStorage();
+      storage.read.mockRejectedValue(new Error("boom"));
+      store.start([P1]);
+      await flush();
+      expect(readOf(store)).toEqual({ status: "failed", data: null });
+    });
+
+    test("an older server's not_found leaves storage unread", async () => {
+      const { store, storage } = withStorage();
+      storage.read.mockRejectedValue(new StorageApiError("not_found"));
+      store.start([P1]);
+      await flush();
+      expect(readOf(store)).toEqual({ status: "unread", data: null });
+    });
+
+    test("without a storage api nothing reads and storage stays unread", async () => {
+      const { store } = setup();
+      store.start([P1]);
+      store.storageChanged();
+      store.refresh([P1]);
+      await flush();
+      expect(readOf(store as never)).toEqual({ status: "unread", data: null });
     });
   });
 

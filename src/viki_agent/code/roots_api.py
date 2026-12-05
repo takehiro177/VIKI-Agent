@@ -620,8 +620,17 @@ def root_routes(
 
     async def restore_worktree(request: Request) -> Response:
         body = await _body(request, _REMOVE_BODY)
+        worktree_id = request.path_params["worktree_id"]
+        if require_space is not None:
+            # Room first, as a new tree's. An unknown tree is left to `restore`'s own refusal.
+            view = await run_sync(worktrees.view, worktree_id)
+            if view is not None:
+                try:
+                    await run_sync(require_space, Path(view.path))
+                except ProjectError as refused:
+                    raise WorktreeError(refused.code) from None
         worktree = await worktrees.restore(
-            request.path_params["worktree_id"], body["policy_revision"], body["root_physical_id"]
+            worktree_id, body["policy_revision"], body["root_physical_id"]
         )
         await made_ready(worktree, start=False)
         return json_response({"worktree": (await wired(worktree))[0]})

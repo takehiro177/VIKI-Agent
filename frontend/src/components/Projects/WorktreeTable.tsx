@@ -14,6 +14,7 @@ import {
   RootsApiError,
   type WorktreeJson,
 } from "../../clients/code/rootsApi";
+import type { StorageJson } from "../../clients/code/storageApi";
 import { en } from "../../i18n";
 import type { Key } from "../../i18n/index";
 import { t, tf } from "../../i18n/t";
@@ -25,6 +26,7 @@ import {
   type ProjectRow,
 } from "../../state/projects";
 import { noteWorktree, refreshRoots, useRoots } from "../../state/sessionRoots";
+import { formatBytes } from "../Data/formatBytes";
 import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import { OutsideList, refusalWords } from "../Workbench/OutsideList";
 import { PendingSteps } from "./PendingSteps";
@@ -118,7 +120,7 @@ const archivedAt = (archive: ArchiveJson) => new Date(archive.archived_at).toLoc
 
 const confirmWords = (branch: string) => tf("projects.remove.confirm", { branch });
 
-const COLUMNS = 6;
+const COLUMNS = 7;
 
 export interface WorktreeTableProps {
   api: RootsApi;
@@ -141,6 +143,8 @@ export interface WorktreeTableProps {
   onRaiseLimit?: () => void;
   /** The list of trees Git holds outside VIKI Agent; shown only when given. */
   outsideApi?: OutsideApi;
+  /** The work home's storage read; the Size column shows each row's `tree_bytes` from it. */
+  storage?: StorageJson | null;
 }
 
 /** A row's git words: "2 changed ↑3 ↓1", "clean", or "Git status unknown." when the read failed. */
@@ -199,6 +203,7 @@ export function WorktreeTable({
   onDismiss,
   onRaiseLimit,
   outsideApi,
+  storage,
 }: WorktreeTableProps): ReactElement {
   const alive = useRef<AbortController | null>(null);
   /** The row or archive a remove, start, finish or restore is running for; one at a time. */
@@ -234,6 +239,9 @@ export function WorktreeTable({
   latest.current = { api, workspaceId: folder.workspace_id };
   const archiveRead = useRef(0);
   const roots = useRoots();
+  const sizes = new Map(
+    (storage?.worktrees ?? []).map((item) => [item.worktree_id, item.tree_bytes]),
+  );
   const details = new Map(roots.worktrees.map((row) => [row.worktree_id, row]));
   const rows = group.rows;
   const rootId = folder.root_physical_id;
@@ -588,6 +596,11 @@ export function WorktreeTable({
           </td>
           <td>{gitWords(row)}</td>
           <td>{prWords(row) || t("projects.table.no_pr")}</td>
+          <td className="wtable-size">
+            {(row.worktreeId === null ? null : sizes.get(row.worktreeId)) == null
+              ? "—"
+              : formatBytes(sizes.get(row.worktreeId ?? "") as number)}
+          </td>
           <td>
             <div className="wtable-actions">
               {mainButton(row, wt, nameId)}
@@ -781,6 +794,7 @@ export function WorktreeTable({
                 <th scope="col">{t("projects.table.branch")}</th>
                 <th scope="col">{t("projects.table.git")}</th>
                 <th scope="col">{t("projects.table.pr")}</th>
+                <th scope="col">{t("projects.table.size")}</th>
                 <th scope="col">
                   <span className="sr-only">{t("projects.table.action")}</span>
                 </th>

@@ -8,6 +8,7 @@ import type { CodeApi } from "../../clients/code/codeApi";
 import type { IssuesApi } from "../../clients/code/issuesApi";
 import type { OutsideApi } from "../../clients/code/outsideApi";
 import type { RootsApi } from "../../clients/code/rootsApi";
+import type { StorageJson } from "../../clients/code/storageApi";
 import { t, tf } from "../../i18n/t";
 import type { ProjectGroup, ProjectRow } from "../../state/projects";
 import { type CodeOpenRequest, CodeSidebar, codeFolderKey } from "../Workbench/CodeSidebar";
@@ -61,6 +62,8 @@ export interface ProjectPageProps {
   onRetry(pendingId: string): void;
   onDismiss(pendingId: string): void;
   onRaiseLimit?: () => void;
+  /** The work home's storage read, for the table's Size column. */
+  storage?: StorageJson | null;
 }
 
 export function ProjectPage({
@@ -84,6 +87,7 @@ export function ProjectPage({
   onRetry,
   onDismiss,
   onRaiseLimit,
+  storage,
 }: ProjectPageProps): ReactElement {
   const ids = useId();
   const workspaceId = folder.workspace_id;
@@ -163,6 +167,7 @@ export function ProjectPage({
             onDismiss={onDismiss}
             {...(onRaiseLimit ? { onRaiseLimit } : {})}
             {...(outsideApi ? { outsideApi } : {})}
+            storage={storage ?? null}
           />
         )}
         {tab === "files" && (
