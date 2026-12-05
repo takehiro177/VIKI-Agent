@@ -428,7 +428,13 @@ def _row(oid: str, worktree_id: str, *, conflicts: int = 0, changes: int = 0) ->
         "base_ahead": 1 if conflicts else 0,
         "base_behind": 1 if conflicts else 0,
         # An app-made branch has never been pushed: its remote is ready, its counts null.
-        "remote": {"name": "origin", "state": "ready", "ahead": None, "behind": None},
+        "remote": {
+            "name": "origin",
+            "state": "ready",
+            "ahead": None,
+            "behind": None,
+            "compare_url": None,
+        },
     }
 
 

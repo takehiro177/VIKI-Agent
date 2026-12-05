@@ -1,0 +1,448 @@
+"""A worktree's GitHub pull request writes, each the owner's click in the window: open a draft
+(`create`), mark it ready for review (`ready`) and squash-merge it at the commit the window showed
+(`merge`), then clean up after a merge.
+
+Every write runs the user's own `gh` through `issues.GhCli` (`winproc.run` in the worktree, prompts
+and the update notice off, 20 s, never retried, its error output never kept), with one fixed
+argument list each, every value in equals form so none can become a flag:
+`pr create --repo=<o>/<r> --draft --head=<branch> --base=<base> --title=<title> --body=`,
+`pr ready <n> --repo=<o>/<r>` and `pr merge <n> --repo=<o>/<r> --squash --match-head-commit=<oid>`.
+Nothing else is written to GitHub. The checks before a write, in order, each a fixed code: the
+body (`invalid_body`), the worktree row `ready` (`unknown_worktree`, `worktree_not_ready`), not a
+Bot code copy (`bot_copy`), the folder's admission (`code_checkout.admit`), one action per worktree
+at a time (`pr_busy`), a `gh` slot shared with the reads, waited for up to `GH_TIMEOUT_S`
+(`overloaded`), the worktree on its row's branch at the commit the window showed (`stale_review`),
+then the branch's pull request as `PullReader.status_of` reads it. A merge needs that pull request
+open, not a draft, at that commit and into the base the window showed, and what the window's Merge
+gate needs: no review required or changes requested, a merge state other than `BLOCKED`, and no
+check failed or pending (`pr_changed`); GitHub pins
+the same commit, and the pull request is read again after `gh` exits 0: merged at that commit into
+that base, the worktree is cleaned up remove-only through `finish` with a `KnownMerge` (a cleanup
+that fails answers `merged` with none); merged into another base, it is `merged` with no
+cleanup; still open into that base (a merge queue), it is `queued`; anything else is
+`gh_failed`. Logs carry a code or `gh`'s exit code only, never its output or the title.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import threading
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Literal, TypeGuard
+
+from viki_agent.code.code_checkout import admit, is_bot_copy
+from viki_agent.code.code_files import CodeError
+from viki_agent.code.code_git import CodeGit
+from viki_agent.code.code_health import sync_base
+from viki_agent.code.code_remote import github_repo, select_remote, tracking_oid
+from viki_agent.code.issues import (
+    GH_TIMEOUT_S,
+    MAX_OUTPUT_CHARS,
+    MAX_TITLE_CHARS,
+    GhCli,
+    GhTarget,
+    _plain,
+    valid_number,
+)
+from viki_agent.code.merge_proof import PrAnswer, PrIndex
+from viki_agent.code.pulls import _PULL_URL, Check, Pull, PullReader, PullStatus
+from viki_agent.code.worktree_rules import Decision
+from viki_agent.code.worktrees import WorktreeError, valid_branch
+from viki_agent.storage import SessionStore
+from viki_agent.vaults.workspace_mutation import WorkspaceMutationResolver
+
+Finish = Callable[[str, PrIndex], Awaitable[Decision]]
+
+_LOGGER = logging.getLogger(__name__)
+_OID = re.compile(r"[0-9a-f]{40}")
+# The conclusions that count as a failed check; the window's twin is `FAILED` in
+# frontend/src/state/pullFacts.ts, which decides whether the Merge button shows.
+FAILED_CONCLUSIONS = frozenset(
+    {"FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"}
+)
+# Not finished or not settled, as in the window; no conclusion yet counts as pending too.
+_PENDING_CONCLUSIONS = frozenset({"PENDING", "EXPECTED", "STALE"})
+_BLOCKING_REVIEWS = frozenset({"CHANGES_REQUESTED", "REVIEW_REQUIRED"})
+
+
+@dataclass(frozen=True)
+class Created:
+    """The new draft's number and link, both None when `gh` printed no link to it."""
+
+    number: int | None
+    url: str | None
+
+    def as_json(self) -> dict[str, Any]:
+        return {"outcome": "created", "number": self.number, "url": self.url}
+
+
+@dataclass(frozen=True)
+class Readied:
+    number: int
+
+    def as_json(self) -> dict[str, Any]:
+        return {"outcome": "ready", "number": self.number}
+
+
+@dataclass(frozen=True)
+class Merged:
+    """`merged` with the cleanup verdict (None when the cleanup itself was refused), or `queued`
+    with none."""
+
+    outcome: Literal["merged", "queued"]
+    number: int
+    cleanup: Decision | None
+
+    def as_json(self) -> dict[str, Any]:
+        cleanup = None if self.cleanup is None else asdict(self.cleanup)
+        return {"outcome": self.outcome, "number": self.number, "cleanup": cleanup}
+
+
+@dataclass(frozen=True)
+class KnownMerge:
+    """A `PrIndex` of one answer: the pull request `number` merged `head` of `branch` into
+    `base_ref_name`. Asked about that branch and head with that base among the base names, it
+    answers that merge; about anything else, nothing is known. It runs nothing."""
+
+    branch: str
+    head: str
+    number: int
+    base_ref_name: str | None
+
+    def fetch(self, code_root: Path, branch: str) -> None:
+        return None
+
+    def answer(
+        self, code_root: Path, branch: str, head: str, names: frozenset[str]
+    ) -> PrAnswer | None:
+        if (
+            branch != self.branch
+            or head != self.head
+            or self.base_ref_name is None
+            or self.base_ref_name.casefold() not in names
+        ):
+            return None
+        return PrAnswer(merged=self.number)
+
+
+class PullActions:
+    """The three pull request writes for a trusted code folder's ready worktrees. `gh` is the
+    `GhCli` the readers share (and its run limit), `reader` reads the branch's pull request,
+    `resolve_root` admits the folder, and `finish` cleans up a worktree after a merge
+    (`WorktreeService.finish_merged`)."""
+
+    def __init__(
+        self,
+        gh: GhCli,
+        reader: PullReader,
+        store: SessionStore,
+        git: CodeGit,
+        resolve_root: WorkspaceMutationResolver,
+        finish: Finish,
+    ) -> None:
+        self._gh = gh
+        self._reader = reader
+        self._store = store
+        self._git = git
+        self._resolve_root = resolve_root
+        self._finish = finish
+        self._lock = threading.Lock()
+        self._acting: set[str] = set()
+
+    async def create(
+        self,
+        worktree_id: str,
+        policy_revision: int,
+        root_physical_id: str,
+        head_oid: str,
+        title: str,
+    ) -> Created:
+        """Open a draft pull request of the worktree's branch, pushed at `head_oid`, into the
+        folder's base branch on the same GitHub repository, titled `title` (hidden characters
+        removed, then stripped: 1 to `MAX_TITLE_CHARS`), with an empty body. Refuses `no_base`,
+        `not_pushed`, `pr_exists` and `create_refused` besides the shared checks."""
+        text = _title(title)
+        _require_oid(head_oid)
+        workspace_id, branch = await self._admitted(worktree_id, policy_revision, root_physical_id)
+        with self._one_action(worktree_id):
+            return await asyncio.to_thread(
+                self._create, workspace_id, worktree_id, branch, head_oid, text
+            )
+
+    async def ready(
+        self,
+        worktree_id: str,
+        policy_revision: int,
+        root_physical_id: str,
+        number: int,
+        head_oid: str,
+    ) -> Readied:
+        """Mark draft `number`, the branch's pull request at `head_oid`, ready for review."""
+        _require_number(number)
+        _require_oid(head_oid)
+        workspace_id, branch = await self._admitted(worktree_id, policy_revision, root_physical_id)
+        with self._one_action(worktree_id):
+            await asyncio.to_thread(
+                self._ready, workspace_id, worktree_id, branch, number, head_oid
+            )
+        return Readied(number)
+
+    async def merge(
+        self,
+        worktree_id: str,
+        policy_revision: int,
+        root_physical_id: str,
+        number: int,
+        head_oid: str,
+        base: str,
+    ) -> Merged:
+        """Squash-merge `number`, the branch's open pull request at `head_oid` into `base` (the
+        base the window showed), pinned to that commit; once GitHub shows it merged at that commit
+        into `base`, clean the worktree up (remove-only). Merged into another base, it answers
+        `merged` with no cleanup. The worktree stays busy until its cleanup ends."""
+        _require_number(number)
+        _require_oid(head_oid)
+        if not isinstance(base, str) or not valid_branch(base):
+            raise CodeError("invalid_body")
+        workspace_id, branch = await self._admitted(worktree_id, policy_revision, root_physical_id)
+        with self._one_action(worktree_id):
+            after = await asyncio.to_thread(
+                self._merge, workspace_id, worktree_id, branch, number, head_oid, base
+            )
+            if after.state == "OPEN":
+                return Merged("queued", number, None)
+            if after.base_ref_name != base:
+                _LOGGER.warning("merged into a base other than the one shown: %s", "pr_changed")
+                return Merged("merged", number, None)
+            known = KnownMerge(after.head_ref_name, head_oid, number, after.base_ref_name)
+            try:
+                cleanup: Decision | None = await self._finish(worktree_id, known)
+            except (WorktreeError, CodeError) as exc:
+                # The merge stands; only the cleanup did not run.
+                _LOGGER.warning("cleanup after a merge refused: %s", exc.code)
+                cleanup = None
+            except Exception as exc:
+                # The type alone: an error's text may name a path.
+                _LOGGER.warning("cleanup after a merge failed (%s)", type(exc).__name__)
+                cleanup = None
+            return Merged("merged", number, cleanup)
+
+    # --- the shared checks --------------------------------------------------------------------
+
+    async def _admitted(
+        self, worktree_id: str, policy_revision: int, root_physical_id: str
+    ) -> tuple[str, str]:
+        """The row ready, not a Bot copy, then the folder admitted: its workspace id and the row's
+        branch."""
+        row = await asyncio.to_thread(self._store.get_worktree, worktree_id)
+        if row is None:
+            raise CodeError("unknown_worktree")
+        if row["state"] != "ready":
+            raise CodeError("worktree_not_ready")
+        if await asyncio.to_thread(is_bot_copy, self._store, worktree_id):
+            raise CodeError("bot_copy")
+        workspace_id = row["workspace_id"]
+        await asyncio.to_thread(
+            admit, self._resolve_root, workspace_id, policy_revision, root_physical_id
+        )
+        return workspace_id, row["branch"]
+
+    @contextmanager
+    def _one_action(self, worktree_id: str) -> Iterator[None]:
+        with self._lock:
+            if worktree_id in self._acting:
+                raise CodeError("pr_busy")
+            self._acting.add(worktree_id)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._acting.discard(worktree_id)
+
+    def _target(
+        self, workspace_id: str, worktree_id: str, branch: str, head_oid: str
+    ) -> tuple[GhTarget, PullStatus]:
+        """Inside the caller's slot: the worktree's target on its row's `branch` at `head_oid`,
+        and its pull request."""
+        target = self._gh.target(workspace_id, worktree_id)
+        if target.branch != branch or target.head_oid != head_oid:
+            raise CodeError("stale_review")
+        return target, self._reader.status_of(target)
+
+    def _run(self, target: GhTarget, args: list[str], refused: str) -> str:
+        """`gh`'s output for one write; a non-zero exit but a sign-in is `refused`."""
+        try:
+            return self._gh.output(target.root, args, MAX_OUTPUT_CHARS)
+        except CodeError as exc:
+            if exc.code == "gh_invalid_output":  # exit 0 with more output than kept
+                return ""
+            if exc.code != "gh_failed":
+                raise
+            _LOGGER.warning("pull request write refused: %s", refused)
+            raise CodeError(refused) from None
+
+    # --- the writes ---------------------------------------------------------------------------
+
+    def _create(
+        self, workspace_id: str, worktree_id: str, branch: str, head_oid: str, title: str
+    ) -> Created:
+        with self._gh.slot(wait=GH_TIMEOUT_S):
+            target, status = self._target(workspace_id, worktree_id, branch, head_oid)
+            base = self._base(workspace_id, target)
+            self._pushed(target)
+            if _open_on_branch(status):
+                raise CodeError("pr_exists")
+            repo = "/".join(target.repo)
+            args = ["pr", "create", f"--repo={repo}", "--draft", f"--head={target.branch}"]
+            args += [f"--base={base}", f"--title={title}", "--body="]
+            out = self._run(target, args, "create_refused")
+        return _created(out, target.repo)
+
+    def _base(self, workspace_id: str, target: GhTarget) -> str:
+        """The folder's base branch, when it pushes to the target's own GitHub repository and
+        is not the target's branch."""
+        with self._git.scope():
+            folder = self._git.repository(workspace_id)
+            base = sync_base(self._git, folder)
+            if base is None or base.remote is None:
+                raise CodeError("no_base")
+            remote, state = select_remote(self._git, folder, base.branch)
+        repo = github_repo(remote.url) if remote is not None and state == "ready" else None
+        if (
+            repo is None
+            or (repo[0].lower(), repo[1].lower()) != tuple(part.lower() for part in target.repo)
+            or base.branch.casefold() == target.branch.casefold()
+        ):
+            raise CodeError("no_base")
+        return base.branch
+
+    def _pushed(self, target: GhTarget) -> None:
+        """The branch's remote-tracking copy is at the target's head."""
+        with self._git.scope():
+            remote, state = select_remote(self._git, target.root, target.branch)
+            if remote is None or state != "ready":
+                raise CodeError("not_pushed")
+            pushed = tracking_oid(self._git, target.root, remote.name, target.branch)
+        if pushed != target.head_oid:
+            raise CodeError("not_pushed")
+
+    def _ready(
+        self, workspace_id: str, worktree_id: str, branch: str, number: int, head_oid: str
+    ) -> None:
+        with self._gh.slot(wait=GH_TIMEOUT_S):
+            target, status = self._target(workspace_id, worktree_id, branch, head_oid)
+            pull = status.pull
+            if not _is(pull, number, head_oid) or not pull.is_draft:
+                raise CodeError("pr_changed")
+            repo = "/".join(target.repo)
+            self._run(target, ["pr", "ready", str(number), f"--repo={repo}"], "ready_refused")
+
+    def _merge(
+        self,
+        workspace_id: str,
+        worktree_id: str,
+        branch: str,
+        number: int,
+        head_oid: str,
+        base: str,
+    ) -> Pull:
+        """The pull request as GitHub shows it after the merge: merged at `head_oid` (into any
+        base: the caller compares it with `base`) or still open at `head_oid` into `base`, else
+        `gh_failed`."""
+        with self._gh.slot(wait=GH_TIMEOUT_S):
+            target, status = self._target(workspace_id, worktree_id, branch, head_oid)
+            pull = status.pull
+            if not _is(pull, number, head_oid) or pull.is_draft or pull.base_ref_name != base:
+                raise CodeError("pr_changed")
+            # The window's Merge button may be older than this read.
+            if not _merge_ready(pull):
+                raise CodeError("pr_changed")
+            repo = "/".join(target.repo)
+            args = ["pr", "merge", str(number), f"--repo={repo}", "--squash"]
+            args += [f"--match-head-commit={head_oid}"]
+            self._run(target, args, "merge_refused")
+            after = self._reader.status_of(target).pull
+        if after is None or after.number != number or after.head_ref_oid != head_oid:
+            raise CodeError("gh_failed")
+        if after.state not in ("MERGED", "OPEN"):
+            raise CodeError("gh_failed")
+        if after.state == "OPEN" and after.base_ref_name != base:
+            _LOGGER.warning("still open on a base other than the one shown: %s", "gh_failed")
+            raise CodeError("gh_failed")
+        return after
+
+
+def _title(title: object) -> str:
+    if not isinstance(title, str):
+        raise CodeError("invalid_body")
+    text = (_plain(title, len(title)) or "").strip()
+    if not text or len(text) > MAX_TITLE_CHARS:
+        raise CodeError("invalid_body")
+    return text
+
+
+def _require_oid(head_oid: object) -> None:
+    if not isinstance(head_oid, str) or _OID.fullmatch(head_oid) is None:
+        raise CodeError("invalid_body")
+
+
+def _require_number(number: object) -> None:
+    if not valid_number(number):
+        raise CodeError("invalid_body")
+
+
+def _is(pull: Pull | None, number: int, head_oid: str) -> TypeGuard[Pull]:
+    """Whether the branch's pull request is `number`, open, at `head_oid`."""
+    return (
+        pull is not None
+        and pull.number == number
+        and pull.state == "OPEN"
+        and pull.head_ref_oid == head_oid
+    )
+
+
+def _merge_ready(pull: Pull) -> bool:
+    """Whether the window's Merge gate would show `pull`: no review required and no changes
+    requested, its merge state not `BLOCKED`, and its checks passed (none at all counts)."""
+    return (
+        pull.review_decision not in _BLOCKING_REVIEWS
+        and pull.merge_state != "BLOCKED"
+        and all(_passed(check) for check in pull.checks)
+    )
+
+
+def _passed(check: Check) -> bool:
+    """Done and not failed: a conclusion neither failed nor pending, and no unfinished status (a
+    commit status has none)."""
+    return (
+        check.conclusion is not None
+        and check.conclusion not in FAILED_CONCLUSIONS
+        and check.conclusion not in _PENDING_CONCLUSIONS
+        and check.status in (None, "COMPLETED")
+    )
+
+
+def _open_on_branch(status: PullStatus) -> bool:
+    """Whether the branch may already have an open pull request: the chosen one is open, or
+    there are other candidates (open ones, or others at the head, which the numbers alone do not
+    tell apart). `gh` refuses a second open one anyway."""
+    return (status.pull is not None and status.pull.state == "OPEN") or bool(status.others)
+
+
+def _created(out: str, repo: tuple[str, str]) -> Created:
+    """The first line of `gh`'s output that is a pull request link of `repo` (names in any
+    letter case)."""
+    for line in out.splitlines():
+        link = _PULL_URL.fullmatch(line.strip())
+        if (
+            link is not None
+            and valid_number(int(link[3]))
+            and (link[1].lower(), link[2].lower()) == (repo[0].lower(), repo[1].lower())
+        ):
+            return Created(int(link[3]), link[0])
+    return Created(None, None)

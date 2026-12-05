@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
+import type { WorktreeJson } from "../../clients/code/rootsApi";
 import {
   type HealthRead,
   type PendingCreation,
@@ -8,6 +9,7 @@ import {
   projectRows,
   projectsSummary,
 } from "../../state/projects";
+import type { PrFacts, PrPull } from "../../state/pullFacts";
 import { ProjectTree } from "./ProjectTree";
 
 afterEach(cleanup);
@@ -148,4 +150,97 @@ test("a fetched creation still being made shows its steps", () => {
   expect(screen.getByText("Create worktree").closest("li")?.getAttribute("data-state")).toBe(
     "current",
   );
+});
+
+const OID = "c".repeat(40);
+const wt: WorktreeJson = {
+  worktree_id: "10000000-0000-4000-8000-000000000001",
+  workspace_id: W,
+  branch: "viki/dark-mode",
+  base_oid: "a".repeat(40),
+  path: "C:/home/me/work/alpha/dark-mode",
+  state: "ready",
+  created_at: "2026-12-01T00:00:00.000Z",
+  updated_at: "2026-12-01T00:00:00.000Z",
+  origin: "ui",
+};
+
+const prPull = (over: Partial<PrPull> = {}): PrFacts => ({
+  read: "ok",
+  pull: {
+    number: 41,
+    state: "open",
+    draft: false,
+    headMatches: true,
+    headOid: OID,
+    title: "Dark mode",
+    base: "main",
+    checks: "passed",
+    review: "approved",
+    mergeable: "yes",
+    mergeState: "clean",
+    url: "https://github.com/o/r/pull/41",
+    ...over,
+  },
+});
+
+/** The worktree's row with these pull request facts and this main button. */
+function prGroups(pr: PrFacts | undefined, action: ProjectGroup["rows"][number]["action"]) {
+  const [group] = projectRows({
+    folders: [folder],
+    roots: { roots: new Map(), worktrees: [wt], loaded: true, rootsComplete: true },
+    activity: new Map(),
+    pending: [],
+    decisions: new Map(),
+  });
+  if (!group) throw new Error("no group");
+  return [
+    {
+      ...group,
+      rows: group.rows.map((row) => ({
+        ...row,
+        facts: { ...row.facts, ...(pr ? { pr } : {}) },
+        action,
+      })),
+    },
+  ];
+}
+
+test("a row shows PR #41 with a mark for its checks, or draft", () => {
+  const cases: [string, PrFacts][] = [
+    ["PR #41 ✓", prPull()],
+    ["PR #41 ✗", prPull({ checks: "failed" })],
+    ["PR #41 ○", prPull({ checks: "pending" })],
+    ["PR #41 draft", prPull({ draft: true })],
+  ];
+  for (const [words, pr] of cases) {
+    cleanup();
+    show(prGroups(pr, { kind: "none" }));
+    expect(screen.getByText(words), words).toBeTruthy();
+  }
+  cleanup();
+  show(prGroups(undefined, { kind: "none" }));
+  expect(screen.queryByText(/PR #/)).toBeNull();
+});
+
+test("a row's Merge #41 reports the merge action with its row", () => {
+  const action = { kind: "merge", number: 41, headOid: OID } as const;
+  const { onAction } = show(prGroups(prPull(), action));
+  fireEvent.click(screen.getByRole("button", { name: "Merge #41" }));
+  expect(onAction).toHaveBeenCalledWith(action, {
+    workspaceId: W,
+    row: expect.objectContaining({ worktreeId: wt.worktree_id }),
+  });
+});
+
+test("a waiting kind is text on the row, with no button", () => {
+  for (const [label, kind] of [
+    ["Waiting for checks", "waiting_checks"],
+    ["Waiting for review", "waiting_review"],
+  ] as const) {
+    cleanup();
+    show(prGroups(prPull({ checks: "pending" }), { kind }));
+    expect(screen.getByText(label)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: label })).toBeNull();
+  }
 });

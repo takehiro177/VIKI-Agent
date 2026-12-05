@@ -26,7 +26,14 @@ A worktree is in one stage. Stages are listed in this order, the order the tree 
 - **Idle**: nothing is running. Button: **Open chat** when a chat exists there, otherwise **Start chat**.
 - **Missing**: the folder is gone. Button: **Remove from list**.
 The worktree's own page can offer more, once it has read Git: **Commit…** when there are changes, **Commit in chat** when VIKI cannot commit them itself (a Git operation is in progress, or the change list is too long), and **Integrate into** the base branch when the branch is ahead, has no remote and can fast-forward. **Commit…** and **Integrate** take you to the **Changes** tab.
-There is no Merge button. **Clean up** appears only for a merged worktree.
+**Clean up** appears only for a merged worktree.
+
+## Pull requests
+Two more stages follow the pull request: **Ready to merge** (open, checks passed, approved or no review needed, head matches) with **Merge** and the pull request's number (Merge #41, for example), and **In review** with **Mark ready for review** for a draft, or **Waiting for checks** and **Waiting for review** as text.
+**Publish draft PR** pushes the branch and opens a draft; **Open draft PR** opens one for a branch already pushed. Both ask first, showing the branch, the base and the title, which is the worktree's purpose or name; anyone who can see the repository can see it.
+**Merge** with the number (Merge #41, for example) asks first, naming the pull request, its title, the base and the commit, then squash-merges only that commit and removes the worktree, its scratch folder, its local branch and the files Git ignores there, such as .env or local notes, when its work is proven merged. Otherwise the worktree stays and the page says why.
+A failed check or a review sends nothing by itself: **Send failures to chat** and **Send review to chat** leave an unsent draft. **Remove worktree** appears when the pull request was closed without a merge.
+Without `gh`, or signed out, the buttons read **Push, then open on GitHub** or **Open on GitHub**, with **Install gh**. VIKI Agent never uses `--admin` or `--auto`, and never closes, comments on or reviews a pull request.
 
 ## A project's page
 Select a project's name. Its page shows the folder, the branch of the main checkout when known, **Trusted** or **Not trusted**, and **New worktree**. Its tabs:

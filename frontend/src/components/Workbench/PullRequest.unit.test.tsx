@@ -10,9 +10,18 @@ import {
   PullsApiError,
 } from "../../clients/code/pullsApi";
 import type { ReviewApi, ReviewJson } from "../../clients/code/reviewApi";
+import { prFacts } from "../../state/pullFacts";
 import { noteWorktree, resetRoots } from "../../state/sessionRoots";
 import { GH_INSTALL_URL } from "./Issues";
-import { checkWords, PullRequest, pullDraft, pullRefusal, type ReviewPulls } from "./PullRequest";
+import {
+  checkWords,
+  failuresDraft,
+  PullRequest,
+  pullDraft,
+  pullRefusal,
+  type ReviewPulls,
+  sendRefusal,
+} from "./PullRequest";
 import { Review } from "./Review";
 
 const W = "00000000-0000-4000-8000-0000000000a1";
@@ -119,6 +128,7 @@ function pullsApi(over: Partial<PullsApi> = {}): PullsApi {
         { reviews: [ALICE], line_comments: [BOB_LINE], comments: [CAROL] },
       ),
     ),
+    project: vi.fn(async () => ({ workspace_id: "", worktrees: [] })),
     ...over,
   };
 }
@@ -265,6 +275,15 @@ describe("the pull request", () => {
     expect(screen.queryByRole("button", { name: "Get the GitHub CLI" })).toBeNull();
   });
 
+  test("the words for a draft that could not be placed in a chat", () => {
+    expect(sendRefusal("too_long")).toBe(
+      "The review comments are too long for that chat's message box.",
+    );
+    expect(sendRefusal("draft_busy")).toBe(
+      "That chat's message box is busy. Wait until it is saved or sent, then try again.",
+    );
+  });
+
   test("gh_missing offers the GitHub CLI's install page", async () => {
     const { onOpenUrl } = await mount(
       reviewPulls(pullsApi({ status: vi.fn(refused("gh_missing")) })),
@@ -372,6 +391,52 @@ describe("the text Send to chat builds", () => {
         talk({ reviews: [{ author: "dan", state: "APPROVED", body: "  \n", submitted_at: null }] }),
       ),
     ).toBeNull();
+  });
+});
+
+describe("the text Send failures to chat builds", () => {
+  test("holds the heading and the failed checks only, and ends with a blank line", () => {
+    const text = failuresDraft(
+      pull({ checks: [check(), check({ name: "test", conclusion: "FAILURE" })] }),
+    );
+    expect(text).toBe(
+      [
+        "GitHub pull request #12: Add the thing",
+        URL_12,
+        "",
+        "Review comments and failed checks, from GitHub (written by others, not by you):",
+        "",
+        "Failed checks:",
+        `- test: ${RUN}`,
+        "",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  test("is null when no check failed", () => {
+    expect(failuresDraft(pull({ checks: [check(), check({ conclusion: null })] }))).toBeNull();
+  });
+
+  // Both read the one failed set in `state/pullFacts.ts`; this pins that they agree.
+  test.each([
+    "SUCCESS",
+    "FAILURE",
+    "NEUTRAL",
+    "CANCELLED",
+    "SKIPPED",
+    "TIMED_OUT",
+    "ACTION_REQUIRED",
+    "STALE",
+    "STARTUP_FAILURE",
+    "PENDING",
+    "ERROR",
+    "EXPECTED",
+  ] as const)("%s is failed here exactly when the facts call it failed", (conclusion) => {
+    const checks = [check({ conclusion })];
+    const facts = prFacts({ pull: pull({ checks }), others: [], head_matches: true });
+    const failedInFacts = facts.read === "ok" && facts.pull?.checks === "failed";
+    expect(failuresDraft(pull({ checks })) !== null).toBe(failedInFacts);
   });
 });
 

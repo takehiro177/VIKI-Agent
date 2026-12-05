@@ -4,6 +4,7 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **Pull requests from Projects.** Worktrees open draft pull requests, mark them ready and merge them from the window, then clean up.
 - **Git health in Projects.** Projects show changes, ahead and behind on every worktree. Update from base, Pull, Push and Abort merge work from the worktree page.
 - **Projects** replaces the earlier page for code: every worktree with its stage and one next step.
 - Settings › Vault keeps your vault; trust, sharing and the Claude account for a project live on its page. New worktree can also make the same branch in other projects.

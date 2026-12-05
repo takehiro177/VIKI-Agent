@@ -17,7 +17,7 @@ const row = (over: Record<string, unknown> = {}) => ({
   operation: null,
   base_ahead: 3,
   base_behind: 1,
-  remote: { name: "origin", state: "ready", ahead: 0, behind: 0 },
+  remote: { name: "origin", state: "ready", ahead: 0, behind: 0, compare_url: null },
   ...over,
 });
 const health = (over: Record<string, unknown> = {}) => ({
@@ -52,6 +52,48 @@ test("health parses the contract's body and sends the worktree query", async () 
   expect(call(one)[0]).toBe(`/api/v2/code/${W}/health?worktree=${T}`);
 });
 
+const COMPARE = "https://github.com/o/r/compare/main...viki/fix-login?quick_pull=1";
+
+test("a health row's compare link is kept only when it is a github or gitlab page, else null", async () => {
+  const remote = (compare_url: unknown) => ({
+    name: "origin",
+    state: "ready",
+    ahead: 0,
+    behind: 0,
+    compare_url,
+  });
+  const read = async (compare_url: unknown) =>
+    (
+      (
+        await createSyncApi(
+          "tok",
+          reply(health({ worktrees: [row({ remote: remote(compare_url) })] })),
+        ).health(W)
+      ).worktrees[0] as { remote: { compare_url: string | null } }
+    ).remote.compare_url;
+  expect(await read(COMPARE)).toBe(COMPARE);
+  expect(await read("https://gitlab.com/o/r/-/merge_requests/new")).toBe(
+    "https://gitlab.com/o/r/-/merge_requests/new",
+  );
+  for (const bad of [
+    "http://github.com/o/r/compare/a...b",
+    "https://example.test/o/r/compare/a...b",
+    "https://github.com.example.test/o/r",
+    "javascript:alert(1)",
+    "https://github.com/o r",
+    "https://github.com/",
+    "",
+    7,
+    null,
+  ]) {
+    expect(await read(bad)).toBeNull();
+  }
+  // An older server's row has no field at all.
+  const old = row({ remote: { name: "origin", state: "ready", ahead: 0, behind: 0 } });
+  const parsed = await createSyncApi("tok", reply(health({ worktrees: [old] }))).health(W);
+  expect((parsed.worktrees[0] as { remote: unknown }).remote).toEqual(remote(null));
+});
+
 test("health accepts the null-count shapes the contract allows", async () => {
   const body = health({
     base: null,
@@ -69,7 +111,13 @@ test("health accepts the null-count shapes the contract allows", async () => {
       row({ remote: { name: "origin", state: "ready", ahead: null, behind: null } }),
     ],
   });
-  expect(await createSyncApi("tok", reply(body)).health(W)).toEqual(body);
+  const parsed = await createSyncApi("tok", reply(body)).health(W);
+  // Every ready or other remote parses with the link null when the row carries none.
+  const rows = (body.worktrees as ReturnType<typeof row>[]).map((entry) => ({
+    ...entry,
+    remote: { ...entry.remote, compare_url: null },
+  }));
+  expect(parsed).toEqual({ ...body, worktrees: rows });
 });
 
 test("health rejects shapes the contract does not allow", async () => {
@@ -334,6 +382,41 @@ test("an overloaded health answer is retried once after about a second, then thr
     await vi.advanceTimersByTimeAsync(2000);
     expect(await failed).toBe("overloaded");
     expect(busy).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("update waits up to 180 seconds and fetch up to 60, past the server's worst case", async () => {
+  vi.useFakeTimers();
+  try {
+    const hang = () =>
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          }),
+      ) as unknown as typeof fetch;
+    const aborted = (fetchImpl: typeof fetch) =>
+      vi.mocked(fetchImpl).mock.calls[0]?.[1]?.signal?.aborted;
+    const update = hang();
+    const slow = createSyncApi("tok", update).update(T, upBody);
+    slow.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(179_999);
+    expect(aborted(update)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(aborted(update)).toBe(true);
+    await expect(slow).rejects.toThrow("aborted");
+
+    const fetched = hang();
+    const body = { policy_revision: 3, root_physical_id: "1:2" };
+    const pending = createSyncApi("tok", fetched).fetch(W, body);
+    pending.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(aborted(fetched)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(aborted(fetched)).toBe(true);
+    await expect(pending).rejects.toThrow("aborted");
   } finally {
     vi.useRealTimers();
   }

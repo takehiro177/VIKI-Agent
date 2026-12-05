@@ -6,7 +6,14 @@
  * B1b: Settings › Vault behind Switch vault, the project page's Settings tab and its trust
  * landing, Add project…, Also in, the chat header's place chip, New chat in this worktree and
  * Open in VS Code on a worktree page.
+ * B3: a tree row's pull request button opens the worktree page, where Merge, Publish draft PR and
+ * Send failures to chat run through the clients main.tsx passes.
  */
+// @ts-expect-error no @types/node in this browser-focused tsconfig; Node itself is present
+// under Vitest, which runs tests through Node, not a bundled browser.
+import { readFileSync } from "node:fs";
+// @ts-expect-error see above
+import { fileURLToPath } from "node:url";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
@@ -20,6 +27,7 @@ import {
 import type { PolicyInspection, WorkspaceJson } from "../../clients/app/shellApi";
 import type { CodeApi } from "../../clients/code/codeApi";
 import type { IssuesApi } from "../../clients/code/issuesApi";
+import type { PullJson } from "../../clients/code/pullsApi";
 import type { ReviewApi } from "../../clients/code/reviewApi";
 import {
   type RemovalJson,
@@ -55,6 +63,7 @@ import {
   settingsFixture,
   workspaceFixture,
 } from "../../testShell";
+import { fakePrActionsApi, fakePullsApi, pullJson } from "./testProjects";
 
 const CODE_ID = "55555555-5555-4555-8555-555555555555";
 const WORKTREE_ID = "77777777-7777-4777-8777-777777777777";
@@ -1504,3 +1513,232 @@ test("AC-16: a chat turn ending in a worktree reads its project's health again",
   await settled();
   expect(projectReads(api)).toBe(reads + 1);
 }, 30_000);
+
+// B3: pull requests as App wires them (AC-13), from the props main.tsx passes.
+
+test("AC-13: main.tsx makes the pull request writes client once and hands it to App", () => {
+  // `here` stays a variable: Vite rewrites `new URL(literal, import.meta.url)` written inline.
+  const here = import.meta.url;
+  const source: string = readFileSync(fileURLToPath(new URL("../../main.tsx", here)), "utf-8");
+  expect(source.match(/createPrActionsApi\(token, fetch\)/g)).toHaveLength(1);
+  expect(source).toContain("prActionsApi={prActionsApi}");
+  expect(source).toContain("pullsApi={pullsApi}");
+});
+
+const CLEAN_REMOTE = { name: "origin", state: "ready", ahead: 0, behind: 0 } as const;
+
+/** App with git health, a pulls client answering `pull` and a scripted writes client. */
+function mountWithPull(pull: PullJson | null, row: HealthWorktreeJson = healthRow()) {
+  const sync = syncApi(row);
+  const pulls = fakePullsApi(WORKTREE_ID, pull);
+  const prActions = fakePrActionsApi();
+  const push = vi.fn(async () => ({ outcome: "pushed" as const, remote_oid: HEAD }));
+  const mounted = mount({
+    syncApi: sync.api,
+    pullsApi: pulls.api,
+    prActionsApi: prActions,
+    reviewApi: { ...reviewApi, push },
+  });
+  return { ...mounted, sync, pulls, prActions, push };
+}
+
+const worktreePage = () => screen.getByRole("region", { name: "fix-login" });
+
+test("AC-13: a tree row's Merge #41 opens the worktree page and merges nothing yet", async () => {
+  const { prActions } = mountWithPull(pullJson(HEAD), healthRow({ remote: CLEAN_REMOTE }));
+  await settled();
+  await click(icons().getByRole("button", { name: "Projects" }));
+  await settled();
+  const tree = screen.getByRole("navigation", { name: "Projects" });
+  expect(screen.queryByRole("region", { name: "fix-login" })).toBeNull();
+
+  await click(within(tree).getByRole("button", { name: "Merge #41" }));
+  await settled();
+
+  expect(within(worktreePage()).getByRole("button", { name: "Merge #41" })).toBeTruthy();
+  expect(prActions.merge).not.toHaveBeenCalled();
+}, 30_000);
+
+test("AC-13: the Merge confirm names the PR and commit, and sends that commit", async () => {
+  const { prActions } = mountWithPull(pullJson(HEAD), healthRow({ remote: CLEAN_REMOTE }));
+  prActions.merge.mockResolvedValue({ outcome: "queued", number: 41, cleanup: null });
+  await settled();
+  await openWorktreePage();
+  await settled();
+
+  await click(within(worktreePage()).getByRole("button", { name: "Merge #41" }));
+  const confirm = screen.getByRole("alertdialog");
+  expect(confirm.textContent).toContain('Squash-merge PR #41 "Fix login" into main');
+  expect(confirm.textContent).toContain(`at commit ${HEAD.slice(0, 12)}?`);
+  expect(prActions.merge).not.toHaveBeenCalled();
+  await click(within(confirm).getByRole("button", { name: "Merge #41" }));
+  await settled();
+
+  expect(prActions.merge).toHaveBeenCalledTimes(1);
+  expect(prActions.merge.mock.calls[0]?.[0]).toBe(WORKTREE_ID);
+  expect(prActions.merge.mock.calls[0]?.[1]).toEqual(
+    expect.objectContaining({
+      policy_revision: 1,
+      root_physical_id: "12:34",
+      head_oid: HEAD,
+      number: 41,
+    }),
+  );
+  expect(await screen.findByText(/PR #41 is in GitHub's merge queue/)).toBeTruthy();
+}, 30_000);
+
+test("AC-13: Merge answered merged with cleanup remove lands on the project with the note", async () => {
+  const { prActions, pulls } = mountWithPull(pullJson(HEAD), healthRow({ remote: CLEAN_REMOTE }));
+  prActions.merge.mockResolvedValue({
+    outcome: "merged",
+    number: 41,
+    cleanup: {
+      worktree_id: WORKTREE_ID,
+      action: "remove",
+      reason: "merged",
+      idle_since: null,
+      eligible_at: null,
+      bytes: null,
+    },
+  });
+  await settled();
+  await openWorktreePage();
+  await settled();
+  const reads = pulls.api.project.mock.calls.length;
+
+  await click(within(worktreePage()).getByRole("button", { name: "Merge #41" }));
+  await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Merge #41" }));
+  await settled();
+
+  expect(prActions.merge).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("region", { name: "fix-login" })).toBeNull();
+  expect(screen.getByRole("region", { name: "app" }).querySelector("h2")?.textContent).toBe("app");
+  expect(document.querySelector(".projects-note")?.textContent).toBe("The worktree is removed.");
+  // The project's pull requests are read again after the write.
+  await waitFor(() => expect(pulls.api.project.mock.calls.length).toBeGreaterThan(reads));
+}, 30_000);
+
+test("AC-13: Publish draft PR asks first, then pushes, then creates with the shown title", async () => {
+  const { prActions, pulls, push } = mountWithPull(
+    null,
+    healthRow({
+      base_ahead: 2,
+      remote: { name: "origin", state: "ready", ahead: null, behind: null },
+    }),
+  );
+  prActions.create.mockResolvedValue({
+    outcome: "created",
+    number: 42,
+    url: "https://github.com/o/r/pull/42",
+  });
+  await settled();
+  await openWorktreePage();
+  await settled();
+  const reads = pulls.api.project.mock.calls.length;
+
+  await click(within(worktreePage()).getByRole("button", { name: "Publish draft PR" }));
+  const confirm = screen.getByRole("alertdialog");
+  expect(confirm.textContent).toContain('titled "Login fails on Safari"?');
+  expect(push).not.toHaveBeenCalled();
+  await click(within(confirm).getByRole("button", { name: "Publish draft PR" }));
+  await settled();
+
+  expect(push).toHaveBeenCalledWith(CODE_ID, expect.objectContaining({ head_oid: HEAD }));
+  expect(prActions.create).toHaveBeenCalledTimes(1);
+  expect(prActions.create.mock.calls[0]?.slice(0, 2)).toEqual([
+    WORKTREE_ID,
+    {
+      policy_revision: 1,
+      root_physical_id: "12:34",
+      head_oid: HEAD,
+      title: "Login fails on Safari",
+    },
+  ]);
+  expect(push.mock.invocationCallOrder[0]).toBeLessThan(
+    prActions.create.mock.invocationCallOrder[0] ?? 0,
+  );
+  expect(await screen.findByText("Draft pull request #42 is open on GitHub.")).toBeTruthy();
+  await waitFor(() => expect(pulls.api.project.mock.calls.length).toBeGreaterThan(reads));
+}, 30_000);
+
+test("AC-13: Send failures to chat puts the draft in the worktree's chat, unsent", async () => {
+  const failed = pullJson(HEAD, {
+    checks: [
+      { name: "unit", kind: "check_run", status: "COMPLETED", conclusion: "FAILURE", link: null },
+    ],
+  });
+  const { socket, pulls } = mountWithPull(failed, healthRow({ remote: CLEAN_REMOTE }));
+  await settled();
+  await click(icons().getByRole("button", { name: "Projects" }));
+  await settled();
+  // The tree row's button opens the page, where the draft is made.
+  await click(
+    within(screen.getByRole("navigation", { name: "Projects" })).getByRole("button", {
+      name: "Send failures to chat",
+    }),
+  );
+  await settled();
+  await click(within(worktreePage()).getByRole("button", { name: "Send failures to chat" }));
+  await settled();
+
+  expect(pulls.api.status).toHaveBeenCalled();
+  await waitFor(() =>
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toContain(
+      "GitHub pull request #41: Fix login",
+    ),
+  );
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toContain("unit");
+  expect(socket.sent.filter((sent) => sent.type === "turn.send")).toEqual([]);
+}, 30_000);
+
+test("R2: a tab change on the worktree page reads the project's pull requests, and a review that asked for changes removes Merge", async () => {
+  const { pulls } = mountWithPull(pullJson(HEAD), healthRow({ remote: CLEAN_REMOTE }));
+  await settled();
+  await openWorktreePage();
+  await settled();
+  expect(within(worktreePage()).getByRole("button", { name: "Merge #41" })).toBeTruthy();
+  const reads = pulls.api.project.mock.calls.length;
+
+  // GitHub's answer changes after the store's last read.
+  pulls.state.pull = pullJson(HEAD, { review_decision: "CHANGES_REQUESTED" });
+  await click(within(worktreePage()).getByRole("tab", { name: "Pull request" }));
+  await settled();
+
+  await waitFor(() => expect(pulls.api.project.mock.calls.length).toBeGreaterThan(reads));
+  await waitFor(() =>
+    expect(within(worktreePage()).queryByRole("button", { name: "Merge #41" })).toBeNull(),
+  );
+  expect(within(worktreePage()).getByRole("button", { name: "Send review to chat" })).toBeTruthy();
+}, 30_000);
+
+const WAITING: [string, string, Partial<PullJson>][] = [
+  ["waiting_review", "Waiting for review", { review_decision: "REVIEW_REQUIRED" }],
+  [
+    "waiting_checks",
+    "Waiting for checks",
+    {
+      checks: [
+        { name: "unit", kind: "check_run", status: "IN_PROGRESS", conclusion: null, link: null },
+      ],
+    },
+  ],
+];
+
+test.each(WAITING)(
+  "R3: the Work tab shows %s as plain text, not a button",
+  async (_kind, words, over) => {
+    mountWithPull(pullJson(HEAD, over), healthRow({ remote: CLEAN_REMOTE }));
+    await settled();
+    // The store reads pull requests while Projects is open; the stage is known when the chat opens.
+    await click(icons().getByRole("button", { name: "Projects" }));
+    await settled();
+    await click(icons().getByRole("button", { name: "Chat" }));
+    await settled();
+    await openChat(TREE_SESSION);
+    const work = await railTab("Work");
+    const slot = within(work).getByRole("region", { name: "fix-login" });
+    expect(within(slot).getByText(words)).toBeTruthy();
+    expect(within(slot).queryByRole("button", { name: words })).toBeNull();
+  },
+  30_000,
+);

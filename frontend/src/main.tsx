@@ -17,6 +17,7 @@ import { createChecksApi } from "./clients/code/checksApi";
 import { createCodeApi } from "./clients/code/codeApi";
 import { createIssuesApi } from "./clients/code/issuesApi";
 import { createOutsideApi } from "./clients/code/outsideApi";
+import { createPrActionsApi } from "./clients/code/prActionsApi";
 import { createPreviewsApi } from "./clients/code/previewsApi";
 import { createPullsApi } from "./clients/code/pullsApi";
 import { createReviewApi } from "./clients/code/reviewApi";
@@ -113,6 +114,7 @@ const rootsApi = createRootsApi(token);
 const outsideApi = createOutsideApi(token);
 const reviewApi = createReviewApi(token);
 const syncApi = createSyncApi(token);
+const prActionsApi = createPrActionsApi(token, fetch);
 const checksApi = createChecksApi(token);
 const issuesApi = createIssuesApi(token);
 const pullsApi = createPullsApi(token);
@@ -196,6 +198,7 @@ createRoot(root).render(
                   checksApi={checksApi}
                   issuesApi={issuesApi}
                   pullsApi={pullsApi}
+                  prActionsApi={prActionsApi}
                   previewsApi={previewsApi}
                   providerLoginApi={providerLoginApi}
                   agentChangesApi={agentChangesApi}

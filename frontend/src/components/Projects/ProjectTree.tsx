@@ -16,7 +16,7 @@ import {
 } from "../../state/projects";
 import { PendingSteps } from "./PendingSteps";
 import { StageMark } from "./StageMark";
-import { gitWords, showsSteps } from "./WorktreeTable";
+import { gitWords, prWords, showsSteps } from "./WorktreeTable";
 import "./Projects.css";
 
 /** The page the Projects view shows: a project, or one of its worktrees. */
@@ -72,6 +72,9 @@ function RowLine({
   const worktreeId = row.worktreeId;
   const steps = showsSteps(row) && row.pendingId !== null ? row.pendingId : null;
   const git = gitWords(row);
+  const pr = prWords(row);
+  // Nothing to press while GitHub is the one to act: the words stand in for the button.
+  const waiting = action.kind === "waiting_checks" || action.kind === "waiting_review";
   return (
     <li className="projects-row" data-stage={row.stage} data-key={row.key}>
       <StageMark stage={row.stage} />
@@ -106,9 +109,11 @@ function RowLine({
           <p className="projects-row-why">{whyText(row)}</p>
         )}
         {git ? <p className="projects-row-git">{git}</p> : null}
+        {pr ? <p className="projects-row-git">{pr}</p> : null}
       </div>
       <div className="projects-row-actions">
-        {label && !(row.error === "fetch_offline" && action.kind === "retry") ? (
+        {waiting ? <span className="projects-row-wait">{label}</span> : null}
+        {label && !waiting && !(row.error === "fetch_offline" && action.kind === "retry") ? (
           <button
             type="button"
             className="btn alt sm"

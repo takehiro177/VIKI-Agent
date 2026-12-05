@@ -31,6 +31,19 @@
  *   (the server's health limiter) keeps the last good read untouched; with no good read yet the
  *   project is marked failed as for any other failure.
  *
+ * Pull requests (only with a `pulls` api):
+ * - One `pulls.project` read per project, never per row. `start` and `refresh` read each listed
+ *   project (both do nothing while stopped) and `prChanged` reads one right after a window pull
+ *   request action, push or sync (also while stopped). Nothing else asks: not `nudge` (window
+ *   focus, a chat turn ending), not the roots poll, not a timer, because each read runs `gh`.
+ * - One read runs at a time across projects, in the order asked. A project asked again while its
+ *   read runs does not abort it: it is read once more when that read ends, however many times it
+ *   was asked; asked while it waits, it is read once.
+ * - A failed read marks the project "failed" and keeps the last good rows (an older server's
+ *   `not_found` leaves the rows unread). `gh_missing`, `gh_signed_out` and `not_github` are the
+ *   project's answer: they replace the rows and are kept as `refusal`. `stop()` aborts the read
+ *   and drops the waiting ones.
+ *
  * New worktree with a `sync` api and no typed branch or starting branch (and not Also in) runs the
  * fetch route first: the pending row's `step` is "fetch", then "create" with `base: <oid>`. A
  * "local" answer, or a refusal with `detached_target`, `unsupported_branch`, `remote_unsupported` or
@@ -40,6 +53,7 @@
  */
 
 import type { WorkspaceJson } from "../clients/app/shellApi";
+import { type PullProjectRowJson, type PullsApi, PullsApiError } from "../clients/code/pullsApi";
 import {
   type DecisionJson,
   type RootsApi,
@@ -60,8 +74,9 @@ import { en } from "../i18n";
 import { t, tf } from "../i18n/t";
 import type { PrimaryAction } from "./primaryAction";
 import { primaryAction } from "./primaryAction";
+import { prFacts, prFactsOfRefusal } from "./pullFacts";
 import { noteRoot, noteWorktree, type RootsSnapshot, refreshRoots } from "./sessionRoots";
-import { type GitFacts, type ProjectFacts, type Stage, stage, stageRank } from "./stage";
+import { type GitFacts, isMerged, type ProjectFacts, type Stage, stage, stageRank } from "./stage";
 
 /** What one chat is doing, reduced from `chatState`: a card waits, a reply runs, or neither. */
 export type ChatActivity = "needs" | "working" | "idle";
@@ -121,6 +136,15 @@ export interface HealthRead {
   byWorktree: ReadonlyMap<string, HealthWorktreeJson | HealthErrorJson>;
 }
 
+/** One project's pull requests: `byWorktree` and `refusal` hold the last good answer, `status` the
+ * newest. `refusal` is `gh_missing`, `gh_signed_out` or `not_github` when the project's read said
+ * so (then `byWorktree` is empty), else null. */
+export interface PullRead {
+  status: "ok" | "failed";
+  refusal: string | null;
+  byWorktree: ReadonlyMap<string, PullProjectRowJson>;
+}
+
 export interface ProjectsSnapshot {
   status: "idle" | "loading" | "ready" | "error";
   pending: readonly PendingCreation[];
@@ -129,6 +153,8 @@ export interface ProjectsSnapshot {
   /** By project id; the store always sets it, empty without a sync api. Optional so a snapshot
    * built by hand still types. */
   health?: ReadonlyMap<string, HealthRead>;
+  /** By project id; the store always sets it, empty without a pulls api. */
+  pulls?: ReadonlyMap<string, PullRead>;
 }
 
 export interface ProjectsTimers {
@@ -141,6 +167,8 @@ export interface ProjectsStoreOptions {
   timers?: ProjectsTimers;
   /** Git health and the New worktree fetch; without it neither runs. */
   sync?: SyncApi;
+  /** Pull requests of each project's worktrees (`project`); without it no row has any. */
+  pulls?: Pick<PullsApi, "project">;
   /** The least time between two unforced health reads of a project (default 10 s). */
   minGapMs?: number;
   /** The clock for that gap, in milliseconds. */
@@ -158,6 +186,9 @@ export interface ProjectsStore {
   /** An app git action changed a project: reads its health now, whatever the gap, also while
    * stopped. Does nothing without a sync api. */
   gitChanged(workspaceId: string): void;
+  /** A window pull request action, push or sync changed a project: reads its pull requests now,
+   * also while stopped. Does nothing without a pulls api. */
+  prChanged(workspaceId: string): void;
   /** Window focus or a chat turn ending: reads the health of each project whose last read began
    * more than `minGapMs` ago and that has none running, also while stopped. */
   nudge(workspaceIds: readonly string[]): void;
@@ -189,6 +220,9 @@ const FETCH_SKIPPED: ReadonlySet<string> = new Set([
   "no_remote",
 ]);
 
+/** Codes a project's pull request read answers with that describe the project, not a failed read. */
+const PULL_ANSWERS: ReadonlySet<string> = new Set(["gh_missing", "gh_signed_out", "not_github"]);
+
 const windowTimers: ProjectsTimers = {
   set: (callback, ms) => window.setTimeout(callback, ms),
   clear: (handle) => window.clearTimeout(handle),
@@ -200,6 +234,7 @@ export function createProjectsStore(
     intervalMs = 60_000,
     timers = windowTimers,
     sync,
+    pulls,
     minGapMs = 10_000,
     now = Date.now,
   }: ProjectsStoreOptions = {},
@@ -209,6 +244,7 @@ export function createProjectsStore(
     pending: [],
     decisions: new Map(),
     health: new Map(),
+    pulls: new Map(),
   };
   const listeners = new Set<() => void>();
   let started = false;
@@ -221,6 +257,9 @@ export function createProjectsStore(
   const generations = new Map<string, number>();
   const healthReads = new Map<string, AbortController>();
   const healthStarted = new Map<string, number>();
+  const pullQueue: string[] = [];
+  let pullRunning: { id: string; read: AbortController } | null = null;
+  let pulling = false;
   const across = new Map<
     string,
     { targets: readonly CreateTarget[]; form: NewWorktreeForm; start: StartSession }
@@ -339,6 +378,60 @@ export function createProjectsStore(
         },
       );
     }
+  }
+
+  function setPulls(projectId: string, read: PullRead): void {
+    commit({ pulls: new Map(snapshot.pulls).set(projectId, read) });
+  }
+
+  /** Reads one project's pull requests; null when `mine` was aborted, answered or not. */
+  function readPull(projectId: string, mine: AbortController): Promise<PullRead | null> {
+    return new Promise<PullRead | null>((resolve) => {
+      mine.signal.addEventListener("abort", () => resolve(null), { once: true });
+      pulls?.project(projectId, mine.signal).then(
+        (answer) =>
+          resolve({
+            status: "ok",
+            refusal: null,
+            byWorktree: new Map(answer.worktrees.map((row) => [row.worktree_id, row])),
+          }),
+        (error: unknown) => {
+          const code = error instanceof PullsApiError ? error.code : "unavailable";
+          const known = snapshot.pulls?.get(projectId);
+          resolve(
+            PULL_ANSWERS.has(code)
+              ? { status: "ok", refusal: code, byWorktree: new Map() }
+              : { refusal: null, byWorktree: new Map(), ...known, status: "failed" },
+          );
+        },
+      );
+    });
+  }
+
+  async function pumpPulls(): Promise<void> {
+    if (pulling) return;
+    pulling = true;
+    try {
+      for (let id = pullQueue.shift(); id !== undefined; id = pullQueue.shift()) {
+        const mine = new AbortController();
+        pullRunning = { id, read: mine };
+        const read = await readPull(id, mine);
+        pullRunning = null;
+        if (read !== null && !mine.signal.aborted) setPulls(id, read);
+      }
+    } finally {
+      pulling = false;
+    }
+  }
+
+  function readPulls(projectIds: readonly string[]): void {
+    if (!pulls) return;
+    for (const projectId of projectIds) {
+      // A running read of this project is not aborted (the server keeps its gh slot until it ends):
+      // the project waits in the queue once and is read again when that read ends.
+      if (!pullQueue.includes(projectId)) pullQueue.push(projectId);
+    }
+    void pumpPulls();
   }
 
   function patchPending(id: string, patch: Partial<PendingCreation>): void {
@@ -494,6 +587,7 @@ export function createProjectsStore(
       session = new AbortController();
       readPlans(projectIds);
       readHealth(projectIds, true);
+      readPulls(projectIds);
       void poll();
     },
     stop() {
@@ -505,6 +599,8 @@ export function createProjectsStore(
       session?.abort();
       session = null;
       for (const read of healthReads.values()) read.abort();
+      pullRunning?.read.abort();
+      pullQueue.length = 0;
       healthReads.clear();
       healthStarted.clear();
       disarm();
@@ -514,11 +610,15 @@ export function createProjectsStore(
       if (!started) return;
       readPlans(projectIds);
       readHealth(projectIds, true);
+      readPulls(projectIds);
       if (request) again = true;
       else void poll();
     },
     gitChanged(workspaceId) {
       readHealth([workspaceId], true);
+    },
+    prChanged(workspaceId) {
+      readPulls([workspaceId]);
     },
     nudge(workspaceIds) {
       readHealth(workspaceIds, false);
@@ -633,6 +733,8 @@ export interface ProjectRowsInput {
   decisions: ReadonlyMap<string, DecisionRead>;
   /** By project id; absent or empty, no row has git facts. */
   health?: ReadonlyMap<string, HealthRead>;
+  /** By project id; absent or empty, no row has pull request facts. */
+  pulls?: ReadonlyMap<string, PullRead>;
 }
 
 /** What the main button and the stage read from one worktree's health row. */
@@ -667,6 +769,23 @@ function chatFacts(
   };
 }
 
+/** A worktree's pull request facts from its project's read: the project's refusal, else its row. */
+function prFactsOfRow(
+  read: PullRead,
+  worktreeId: string,
+  compareUrl: string | null,
+): NonNullable<ProjectFacts["pr"]> {
+  if (read.refusal !== null) return prFactsOfRefusal(read.refusal, compareUrl);
+  const row = read.byWorktree.get(worktreeId);
+  if (row === undefined) return { read: "unread" };
+  return "error" in row ? prFactsOfRefusal(row.error, compareUrl) : prFacts(row);
+}
+
+/** `merged` is also true when the pull request is MERGED at the worktree's head. */
+function withMerged(facts: ProjectFacts): ProjectFacts {
+  return facts.merged ? facts : { ...facts, merged: isMerged(facts) };
+}
+
 function compareRows(a: ProjectRow, b: ProjectRow): number {
   const byStage = stageRank(a.stage) - stageRank(b.stage);
   if (byStage !== 0) return byStage;
@@ -696,7 +815,7 @@ function makeRow(
 /** One group per code folder, its rows sorted by stage then name. A row has git facts only from a
  * good health read that lists it. */
 export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
-  const { folders, roots, activity, pending, decisions, health } = input;
+  const { folders, roots, activity, pending, decisions, health, pulls } = input;
   const chats = [...roots.roots.values()];
   return folders
     .filter((folder) => folder.kind === "code")
@@ -705,6 +824,7 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
       const trusted = folder.policy === "ordinary";
       const plan = decisions.get(id);
       const read = health?.get(id);
+      const pullRead = pulls?.get(id);
       const rows: ProjectRow[] = [];
       for (const wt of roots.worktrees) {
         if (wt.workspace_id !== id || wt.state === "removed" || wt.state === "removing") continue;
@@ -715,6 +835,8 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
           wt.state !== "creating" &&
           read !== undefined &&
           (read.status === "failed" || (listed !== undefined && "error" in listed));
+        const compareUrl = good?.remote.compare_url ?? null;
+        const pr = pullRead ? prFactsOfRow(pullRead, wt.worktree_id, compareUrl) : undefined;
         const mine = chats
           .filter(
             (root) =>
@@ -739,7 +861,7 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
               bot: wt.bot_copy !== undefined,
               gitUnknown: unknown,
             },
-            {
+            withMerged({
               trusted,
               phase: wt.state === "creating" ? "setting_up" : "made",
               missing: verdict === "missing",
@@ -747,7 +869,10 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
               chats: chatFacts(mine, activity),
               git: good ? gitFactsOf(good, read?.base ?? null) : null,
               bot: wt.bot_copy !== undefined,
-            },
+              pr,
+              branch: wt.branch,
+              title: wt.purpose || (wt.name ?? wt.branch),
+            }),
           ),
         );
       }
@@ -805,22 +930,26 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
 export interface ProjectsSummary {
   needsYou: number;
   merged: number;
+  readyToMerge: number;
   working: number;
-  /** The first row that needs you or is merged, with its main button; null when none does. */
+  /** The first row that needs you, is merged or is ready to merge, with its main button; null when
+   * none is. */
   next: { key: string; workspaceId: string; name: string; action: PrimaryAction } | null;
 }
+
+/** The stages whose main button is the next thing to do, in the tree's order. */
+const NEXT_STAGES: ReadonlySet<Stage> = new Set(["needs_you", "merged", "ready_to_merge"]);
 
 export function projectsSummary(groups: readonly ProjectGroup[]): ProjectsSummary {
   const rows = groups.flatMap((group) => group.rows);
   const count = (s: Stage) => rows.filter((row) => row.stage === s).length;
   const next = [...rows]
     .sort((a, b) => stageRank(a.stage) - stageRank(b.stage))
-    .find(
-      (row) => (row.stage === "needs_you" || row.stage === "merged") && row.action.kind !== "none",
-    );
+    .find((row) => NEXT_STAGES.has(row.stage) && row.action.kind !== "none");
   return {
     needsYou: count("needs_you"),
     merged: count("merged"),
+    readyToMerge: count("ready_to_merge"),
     working: count("working"),
     next: next
       ? { key: next.key, workspaceId: next.workspaceId, name: next.name, action: next.action }
@@ -828,7 +957,7 @@ export function projectsSummary(groups: readonly ProjectGroup[]): ProjectsSummar
   };
 }
 
-/** "2 need you · 1 merged · 1 working", or the quiet sentence when all three are zero. */
+/** "2 need you · 1 ready to merge · 1 merged · 1 working", or the quiet sentence when all are zero. */
 export function summaryLine(summary: ProjectsSummary): string {
   const parts = [
     summary.needsYou === 1
@@ -836,6 +965,9 @@ export function summaryLine(summary: ProjectsSummary): string {
       : summary.needsYou > 0
         ? tf("projects.summary.needs_you", { count: summary.needsYou })
         : "",
+    summary.readyToMerge > 0
+      ? tf("projects.summary.ready_to_merge", { count: summary.readyToMerge })
+      : "",
     summary.merged > 0 ? tf("projects.summary.merged", { count: summary.merged }) : "",
     summary.working > 0 ? tf("projects.summary.working", { count: summary.working }) : "",
   ].filter(Boolean);
@@ -860,6 +992,12 @@ export function stageLabel(s: Stage): string {
 export function actionLabel(action: PrimaryAction): string {
   if (action.kind === "none") return "";
   if (action.kind === "integrate") return tf("projects.action.integrate", { base: action.base });
+  if ((action.kind === "publish" || action.kind === "open_draft") && action.via === "page") {
+    return t(
+      action.kind === "publish" ? "projects.action.publish_page" : "projects.action.open_page",
+    );
+  }
+  if (action.kind === "merge") return tf("projects.action.merge", { number: action.number });
   if (action.kind === "push") {
     return action.count === 1
       ? t("projects.action.push_one")

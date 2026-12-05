@@ -42,6 +42,8 @@ export interface ProjectsPageTools {
   /** Sends a failed creation's form again; the chat opens once it is made, as for the tree's Retry.
    * `useLast` creates from the last fetched base after an offline fetch. */
   retry(pendingId: string, options?: { useLast?: boolean }): void;
+  /** A pull request of the project was changed from the window: read its pull requests again. */
+  prChanged?(workspaceId: string): void;
 }
 
 export interface ProjectsViewProps {
@@ -133,8 +135,17 @@ export function ProjectsView({
         pending: snapshot.pending,
         decisions: snapshot.decisions,
         ...(snapshot.health ? { health: snapshot.health } : {}),
+        ...(snapshot.pulls ? { pulls: snapshot.pulls } : {}),
       }),
-    [folders, roots, activity, snapshot.pending, snapshot.decisions, snapshot.health],
+    [
+      folders,
+      roots,
+      activity,
+      snapshot.pending,
+      snapshot.decisions,
+      snapshot.health,
+      snapshot.pulls,
+    ],
   );
   const summary = useMemo(() => projectsSummary(groups), [groups]);
 
@@ -218,6 +229,7 @@ export function ProjectsView({
     select: onSelect,
     close: () => onSelect(null),
     retry,
+    prChanged: store.prChanged,
   };
   const page =
     selection === null

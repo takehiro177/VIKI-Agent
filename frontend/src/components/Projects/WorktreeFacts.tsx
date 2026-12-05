@@ -8,6 +8,7 @@ import {
   SyncApiError,
 } from "../../clients/code/syncApi";
 import { t, tf } from "../../i18n/t";
+import { primaryAction } from "../../state/primaryAction";
 import type { GitFacts, ProjectFacts, Stage } from "../../state/stage";
 
 /** `committable` is false while a merge, rebase or the like is in progress or the change list was
@@ -107,6 +108,16 @@ function stoppedGitText(g: GitFacts | null): string | null {
   return tf("projects.why.operation", { operation: operation.replace("_", "-") });
 }
 
+/** Why the button opens GitHub's page instead of a pull request: `gh` is missing or signed out.
+ * Null when the main button is anything else (no compare link gives the chat's button). */
+function ghText(f: ProjectFacts): string | null {
+  const action = primaryAction(f);
+  if ((action.kind !== "publish" && action.kind !== "open_draft") || action.via !== "page") {
+    return null;
+  }
+  return t(`projects.why.${action.reason}`);
+}
+
 /** Line 3's words: why the worktree stands where it does. An untrusted project says so first. */
 export function whyText(f: ProjectFacts, s: Stage): string {
   if (!f.trusted) return t("projects.why.untrusted");
@@ -124,8 +135,12 @@ export function whyText(f: ProjectFacts, s: Stage): string {
         : t("projects.why.needs_you");
     case "working":
       return t("projects.why.working");
+    case "ready_to_merge":
+      return t("projects.why.ready_to_merge");
+    case "in_review":
+      return t("projects.why.in_review");
     case "idle":
-      return t("projects.why.idle");
+      return ghText(f) ?? t("projects.why.idle");
   }
 }
 
@@ -136,7 +151,7 @@ export interface WorktreeFactsProps {
 }
 
 /** The base's own branch name: "main" for "origin/main". */
-function baseBranch(base: HealthBaseJson): string {
+export function baseBranch(base: HealthBaseJson): string {
   return base.remote !== null && base.name.startsWith(`${base.remote}/`)
     ? base.name.slice(base.remote.length + 1)
     : base.name;

@@ -11,12 +11,15 @@ const SMALL_MAX = 64 * 1024;
 const HEALTH_TIMEOUT = 45_000;
 const HEALTH_SLOTS = 2;
 const OVERLOAD_RETRY_MS = 1000;
-const FETCH_TIMEOUT = 45_000;
-const UPDATE_TIMEOUT = 150_000;
+// The server gives `git` and `gh` up to about 50 s (fetch) and 165 s (update); stay past that.
+const FETCH_TIMEOUT = 60_000;
+const UPDATE_TIMEOUT = 180_000;
 const ABORT_TIMEOUT = 90_000;
 const OPERATIONS = ["merge", "rebase", "cherry_pick", "revert"] as const;
 const REMOTE_STATES = ["ready", "none", "unsupported"] as const;
 const ROW_ERROR = /^[a-z_]+$/;
+// A page on a hosting site, as `reviewApi.ts` accepts one before the app opens it.
+const PAGE_URL = /^https:\/\/(github\.com|gitlab\.com)\/\S+$/;
 const UPDATE_OUTCOMES = ["merged", "up_to_date", "conflict"] as const;
 const FETCH_OUTCOMES = ["fetched", "offline", "local"] as const;
 
@@ -40,6 +43,9 @@ export interface HealthRemoteJson {
   state: (typeof REMOTE_STATES)[number];
   ahead: number | null;
   behind: number | null;
+  /** The hosting site's page for opening a pull request from this branch; null when there is none
+   * (an older server's row lacks the field and reads as null). */
+  compare_url?: string | null;
 }
 export interface HealthWorktreeJson {
   worktree_id: string;
@@ -165,7 +171,8 @@ function parseRemote(value: unknown): HealthRemoteJson {
   if (row.state === "none" && name !== null) throw unavailable();
   if (row.state === "ready" && name === null) throw unavailable();
   if (row.state !== "ready" && row.ahead !== null) throw unavailable();
-  return { name, state: row.state, ahead: row.ahead, behind: row.behind };
+  const link = str(row.compare_url) && PAGE_URL.test(row.compare_url) ? row.compare_url : null;
+  return { name, state: row.state, ahead: row.ahead, behind: row.behind, compare_url: link };
 }
 
 function parseWorktree(value: unknown): HealthWorktreeJson | HealthErrorJson {

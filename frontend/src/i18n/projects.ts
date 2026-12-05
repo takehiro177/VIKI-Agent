@@ -20,6 +20,7 @@ export const catalog = defineCatalog({
     "projects.summary.quiet": "Nothing needs you.",
     "projects.summary.needs_you": "{count} need you",
     "projects.summary.needs_you_one": "1 needs you",
+    "projects.summary.ready_to_merge": "{count} ready to merge",
     "projects.summary.merged": "{count} merged",
     "projects.summary.working": "{count} working",
     "projects.summary.next": "Next: {action} — {name}",
@@ -45,6 +46,8 @@ export const catalog = defineCatalog({
     "projects.stage.merged": "Merged",
     "projects.stage.working": "Working",
     "projects.stage.idle": "Idle",
+    "projects.stage.ready_to_merge": "Ready to merge",
+    "projects.stage.in_review": "In review",
 
     // The main button, one row per kind of `primaryAction`. Setting up has no button.
     "projects.action.trust": "Trust this project",
@@ -63,6 +66,18 @@ export const catalog = defineCatalog({
     "projects.action.pull": "Pull",
     "projects.action.push": "Push {count} commits",
     "projects.action.push_one": "Push 1 commit",
+    "projects.action.publish": "Publish draft PR",
+    "projects.action.open_draft": "Open draft PR",
+    "projects.action.mark_ready": "Mark ready for review",
+    "projects.action.merge": "Merge #{number}",
+    "projects.action.remove_worktree": "Remove worktree",
+    "projects.action.send_failures": "Send failures to chat",
+    "projects.action.send_review": "Send review to chat",
+    "projects.action.waiting_checks": "Waiting for checks",
+    "projects.action.waiting_review": "Waiting for review",
+    "projects.action.publish_page": "Push, then open on GitHub",
+    "projects.action.open_page": "Open on GitHub",
+    "projects.action.install_gh": "Install gh",
 
     // A row's one line of why, and the worktree page's lines 3 and 4.
     "projects.why.missing": "The folder is gone. Remove it from the list.",
@@ -72,6 +87,11 @@ export const catalog = defineCatalog({
     "projects.why.needs_you": "A card waits in a chat here.",
     "projects.why.working": "A reply is running in a chat here.",
     "projects.why.idle": "Nothing is running here.",
+    "projects.why.ready_to_merge": "Checks passed and the pull request is ready to merge.",
+    "projects.why.in_review": "The pull request is open and waiting on checks or review.",
+    "projects.why.gh_missing": "Install the GitHub CLI (gh) to open pull requests from here.",
+    "projects.why.gh_signed_out":
+      "The GitHub CLI (gh) isn't signed in. Run gh auth login in a terminal, or open the pull request on GitHub.",
     "projects.why.untrusted": "Trust this project to work in it.",
     "projects.why.conflicts": "A merge stopped with {n} conflicts.",
     "projects.why.conflicts_one": "A merge stopped with 1 conflict.",
@@ -266,5 +286,60 @@ export const catalog = defineCatalog({
     "projects.refusal.busy": "The folder is busy. Try again in a moment.",
     "projects.refusal.unsupported_drive":
       "This folder's drive doesn't support worktrees from VIKI Agent.",
+
+    // Pull request confirms and outcomes.
+    "projects.pr.publish_confirm":
+      'Push {branch} and open a draft pull request into {base} on GitHub, titled "{title}"? Anyone who can see the repository can see it.',
+    "projects.pr.open_draft_confirm":
+      'Open a draft pull request from {branch} into {base} on GitHub, titled "{title}"? Anyone who can see the repository can see it.',
+    "projects.pr.merge_confirm":
+      'Squash-merge PR #{number} "{title}" into {base} at commit {commit}? VIKI Agent then removes this worktree, its scratch folder, its local branch and the files Git ignores there, such as .env or local notes.',
+    "projects.pr.created": "Draft pull request #{number} is open on GitHub.",
+    "projects.pr.created_plain": "The draft pull request is open on GitHub.",
+    "projects.pr.ready": "Pull request #{number} is ready for review.",
+    "projects.pr.merged_cleaned": "Merged PR #{number} and cleaned up the worktree.",
+    "projects.pr.merged_kept": "Merged PR #{number}. The worktree stays: {reason}",
+    "projects.pr.queued":
+      "PR #{number} is in GitHub's merge queue. It merges when the queue gets to it.",
+
+    // Refusal codes of the pull request routes.
+    "projects.refusal.pr_busy": "This pull request is already being changed.",
+    "projects.refusal.not_pushed": "Push this branch first.",
+    "projects.refusal.pr_exists": "This branch already has an open pull request.",
+    "projects.refusal.no_base": "This project's base branch isn't on the same GitHub repository.",
+    "projects.refusal.pr_changed": "The pull request changed on GitHub. Refresh and try again.",
+    "projects.refusal.create_refused":
+      "GitHub didn't accept it. Open the pull request on GitHub to see why.",
+    "projects.refusal.ready_refused":
+      "GitHub didn't accept it. Open the pull request on GitHub to see why.",
+    "projects.refusal.merge_refused":
+      "GitHub didn't accept it. Open the pull request on GitHub to see why.",
+    "projects.refusal.gh_missing": "Install the GitHub CLI (gh) to open pull requests from here.",
+    "projects.refusal.gh_signed_out":
+      "The GitHub CLI (gh) isn't signed in. Run gh auth login in a terminal, or open the pull request on GitHub.",
+    "projects.refusal.not_github": "This project's remote isn't on GitHub.",
+    "projects.refusal.workspace_changed": "This project changed. Reopen it and try again.",
+    "projects.refusal.worktree_not_ready": "This worktree is not ready.",
+    "projects.refusal.worktree_moved": "This worktree moved. Refresh and try again.",
+    "projects.refusal.gh_timeout":
+      "GitHub didn't answer in time. Refresh to see whether it went through.",
+    "projects.refusal.gh_failed":
+      "GitHub may have finished it. Refresh to see whether it went through.",
+    "projects.refusal.may_have_finished":
+      "GitHub may have finished it. Refresh to see whether it went through.",
+    "projects.refusal.branch_changed":
+      "This worktree is on another branch now. Review it again before you publish.",
+    "projects.refusal.unknown_worktree": "That worktree is no longer in the list.",
+    "projects.refusal.invalid_body": "That request was not valid. Try again.",
+    "projects.refusal.unauthorized":
+      "The window isn't signed in to VIKI Agent. Reload it and try again.",
+    "projects.refusal.forbidden_origin": "That request didn't come from the VIKI Agent window.",
+    "projects.table.pr": "PR",
+    "projects.table.no_pr": "—",
+    "projects.pr.row_passed": "PR #{number} ✓",
+    "projects.pr.row_failed": "PR #{number} ✗",
+    "projects.pr.row_pending": "PR #{number} ○",
+    "projects.pr.row_draft": "PR #{number} draft",
+    "projects.pr.row_plain": "PR #{number}",
   },
 });

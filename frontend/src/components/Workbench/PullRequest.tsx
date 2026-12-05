@@ -10,6 +10,7 @@ import {
 } from "../../clients/code/pullsApi";
 import { t, tf } from "../../i18n/t";
 import { draftFits, trimTrailingNewlines } from "../../state/editors";
+import { FAILED } from "../../state/pullFacts";
 import { GH_INSTALL_URL, issueRefusal } from "./Issues";
 import { rootRefusal } from "./rootRefusal";
 
@@ -27,15 +28,6 @@ export interface ReviewPulls {
   onSendToChat(target: PullChatTarget, text: string): Promise<string | null>;
 }
 
-/** A check that ended without passing, the ones Send to chat lists. */
-const FAILED: ReadonlySet<CheckConclusion> = new Set([
-  "FAILURE",
-  "TIMED_OUT",
-  "CANCELLED",
-  "STARTUP_FAILURE",
-  "ACTION_REQUIRED",
-  "ERROR",
-]);
 const PENDING: ReadonlySet<CheckConclusion> = new Set(["PENDING", "EXPECTED"]);
 // The mark beside a check's result, so the result does not rest on its colour alone.
 const MARKS = { passed: "✓", failed: "✗", pending: "○", neutral: "–" } as const;
@@ -51,7 +43,7 @@ export function pullRefusal(code: string): string {
 }
 
 /** Why Send to chat could not put the text in a chat. */
-function sendRefusal(code: string): string {
+export function sendRefusal(code: string): string {
   if (code === "too_long") return t("pulls.too_long");
   if (code === "draft_busy") return t("pulls.draft_busy");
   return rootRefusal(code);
@@ -130,6 +122,13 @@ export function pullDraft(pull: PullJson, read: PullCommentsJson): string | null
     t("pulls.draft.intro"),
   ].join("\n");
   return `${[head, ...items].join("\n\n")}\n\n`;
+}
+
+/** What Send failures to chat puts in a chat's message box: `pullDraft` with no comments, so the
+ * pull request's heading and its failed checks; null when no check failed. The failed set is the
+ * one `state/pullFacts.ts` keeps for the stage and the button (a test pins that they agree). */
+export function failuresDraft(pull: PullJson): string | null {
+  return pullDraft(pull, { reviews: [], line_comments: [], comments: [], cut: false });
 }
 
 type Reading =

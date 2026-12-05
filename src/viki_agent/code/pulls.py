@@ -3,17 +3,25 @@ user's own `gh` CLI.
 
 The folder or worktree, its github.com repository and the run rules are the issue reader's
 (`issues.GhCli`): admitted as a review admits it, `not_github` for a detached head or any other
-remote, read-only runs through `winproc.run` with prompts and the update notice off, bounded in
-time and output, never retried, its error output never returned or logged, and at most
-`MAX_GH_RUNS` reads at once across the readers that share one `GhCli`. A read holds one slot for
-all of its runs. The runs are `gh pr list` (the branch's pull requests and their checks), and,
-only when asked, `gh pr view` (reviews and conversation comments) and a fixed GET of `gh api`
-(line comments). VIKI writes nothing to GitHub and stores nothing; it reads only when asked.
+remote, runs through `winproc.run` with prompts and the update notice off, bounded in time and
+output, never retried, its error output never returned or logged, and at most `MAX_GH_RUNS` runs
+at once across the readers that share one `GhCli`. This module only reads; the writes are in
+`pr_actions`. A read holds one slot for all of its runs. The runs are `gh pr list` (the branch's
+pull requests and their checks), and, only when asked, `gh pr view` (reviews and conversation
+comments) and a fixed GET of `gh api` (line comments). Nothing is stored; a read happens only
+when asked.
+
+`PullReader.pull` reads one checkout's branch (and holds its own slot); `status_of` does the same
+for an admitted `GhTarget` and holds none, for a caller that holds a slot already. `project`
+reads every ready worktree of a folder: one `for-each-ref` for the branch heads and one
+`gh pr list` per GitHub repository (`PROJECT_REPOS` at most), the pull request of each row chosen
+as a single read chooses it.
 
 Every field of `gh`'s JSON is checked before it leaves: a pull request whose number, state, draft
 flag, head commit or link is not usable is dropped, a comment whose link is not on its pull
 request's page is dropped, text loses its control and bidi characters and is cut with a visible
-marker, and a check keeps only fields from fixed sets and a github.com link.
+marker, a check keeps only fields from fixed sets and a github.com link, and the merge fields
+(`mergeable`, `mergeStateStatus`, `baseRefName`) are one of a fixed set or null.
 
 `PullIndex` answers the merge proof's question about a branch: is there a merged pull request of
 that very head commit. Each run (`PullIndex.run`) keeps its answers in memory for that run only:
@@ -36,11 +44,13 @@ from urllib.parse import urlsplit
 
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit
+from viki_agent.code.code_health import MAX_ROWS
 from viki_agent.code.code_remote import github_repo, select_remote
 from viki_agent.code.issues import (
     GH_TIMEOUT_S,
     MAX_TITLE_CHARS,
     GhCli,
+    GhTarget,
     _login,
     _plain,
     _updated,
@@ -65,9 +75,14 @@ MAX_PATH_CHARS = 1024
 COMMENT_CUT = "\n\n[VIKI Agent shows only the start of this comment.]"
 LIST_FIELDS = (
     "number,title,url,state,isDraft,reviewDecision,headRefName,headRefOid,updatedAt,"
-    "isCrossRepository,statusCheckRollup"
+    "isCrossRepository,statusCheckRollup,mergeable,mergeStateStatus,baseRefName"
 )
 VIEW_FIELDS = "reviews,comments"
+# A folder's pull requests for all its worktrees: one page of a repository's newest, in any
+# state, for at most this many repositories (the rows of any other are `not_listed`).
+PROJECT_LIMIT = 100
+PROJECT_REPOS = 2
+_HEADS_FORMAT = "--format=%(refname)%00%(objectname)"
 # The merge proof's index: a repository's newest pull requests, in any state.
 INDEX_LIMIT = 200
 INDEX_MAX_CHARS = 1 << 20
@@ -75,6 +90,10 @@ INDEX_FIELDS = "number,state,headRefName,headRefOid,isCrossRepository,baseRefNam
 
 STATES = frozenset({"OPEN", "CLOSED", "MERGED"})
 REVIEW_DECISIONS = frozenset({"APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"})
+MERGEABLE = frozenset({"MERGEABLE", "CONFLICTING", "UNKNOWN"})
+MERGE_STATES = frozenset(
+    {"BEHIND", "BLOCKED", "CLEAN", "DIRTY", "DRAFT", "HAS_HOOKS", "UNKNOWN", "UNSTABLE"}
+)
 REVIEW_STATES = frozenset({"APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"})
 CHECK_KINDS = {"CheckRun": "check_run", "StatusContext": "status"}
 CHECK_STATUSES = frozenset(
@@ -125,6 +144,9 @@ class Pull:
     head_ref_oid: str
     updated_at: str | None
     checks: tuple[Check, ...]
+    mergeable: str | None = None
+    merge_state: str | None = None
+    base_ref_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -172,8 +194,19 @@ class PullStatus:
     comments: Comments | None
 
 
+@dataclass(frozen=True)
+class ProjectRow:
+    """One ready worktree of a project read: its pull request answer, or the code of why it has
+    none (`not_listed`, `branch_missing`, `not_github`, `git_failed`)."""
+
+    worktree_id: str
+    status: PullStatus | None
+    error: str | None
+
+
 class PullReader:
-    """Reads the pull request of a folder's or worktree's branch through `gh` (`GhCli`)."""
+    """Reads the pull request of a folder's or worktree's branch through `gh` (`GhCli`), or of
+    every ready worktree of a folder (`project`). Reads only; the writes are `pr_actions`'s."""
 
     def __init__(self, gh: GhCli) -> None:
         self._gh = gh
@@ -184,35 +217,134 @@ class PullReader:
         """The branch's pull request: the one whose head is the branch's head commit (an open one
         first, then the most recently updated), else the most recently updated open one on that
         branch; None when there is neither. Other candidates come back as numbers. With
-        `comments`, its reviews, conversation comments and line comments too."""
+        `comments`, its reviews, conversation comments and line comments too. Holds one `gh`
+        slot, none free is `overloaded` at once."""
         with self._gh.slot():
             target = self._gh.target(workspace_id, worktree_id)
-            repo = "/".join(target.repo)
-            args = ["pr", "list", "--repo", repo, "--head", target.branch, "--state", "all"]
-            args += ["--limit", str(MAX_PULLS), "--json", LIST_FIELDS]
-            found = self._gh.read(target.root, args, MAX_OUTPUT_CHARS)
-            if not isinstance(found, list):
-                raise CodeError("gh_invalid_output")
-            pulls = (_pull(item, target.repo) for item in found[:MAX_PULLS])
-            on_branch = [p for p in pulls if p is not None and p[0].head_ref_name == target.branch]
-            chosen, others = _choose(on_branch, target.head_oid)
-            read: Comments | None = None
-            if comments and chosen is not None:
-                number = str(chosen.number)
-                view = ["pr", "view", number, "--repo", repo, "--json", VIEW_FIELDS]
-                talk = self._gh.read(target.root, view, MAX_OUTPUT_CHARS)
-                # GET only: `gh api` gets no method, field or input flag.
-                api = ["api", f"repos/{repo}/pulls/{number}/comments", "--paginate"]
-                lines = _pages(self._gh.output(target.root, api, MAX_OUTPUT_CHARS))
-                read = _comments(talk, lines, chosen.url)
-            elif comments:
-                read = Comments((), (), (), cut=False)
+            return self.status_of(target, comments=comments)
+
+    def status_of(self, target: GhTarget, *, comments: bool = False) -> PullStatus:
+        """What `pull` answers for an admitted `target`. Holds no slot: the caller holds one for
+        as long as it uses the answer and its own runs."""
+        repo = "/".join(target.repo)
+        args = ["pr", "list", "--repo", repo, "--head", target.branch, "--state", "all"]
+        args += ["--limit", str(MAX_PULLS), "--json", LIST_FIELDS]
+        found = self._gh.read(target.root, args, MAX_OUTPUT_CHARS)
+        if not isinstance(found, list):
+            raise CodeError("gh_invalid_output")
+        pulls = (_pull(item, target.repo) for item in found[:MAX_PULLS])
+        on_branch = [p for p in pulls if p is not None and p[0].head_ref_name == target.branch]
+        chosen, others = _choose(on_branch, target.head_oid)
+        read: Comments | None = None
+        if comments and chosen is not None:
+            number = str(chosen.number)
+            view = ["pr", "view", number, "--repo", repo, "--json", VIEW_FIELDS]
+            talk = self._gh.read(target.root, view, MAX_OUTPUT_CHARS)
+            # GET only: `gh api` gets no method, field or input flag.
+            api = ["api", f"repos/{repo}/pulls/{number}/comments", "--paginate"]
+            lines = _pages(self._gh.output(target.root, api, MAX_OUTPUT_CHARS))
+            read = _comments(talk, lines, chosen.url)
+        elif comments:
+            read = Comments((), (), (), cut=False)
         return PullStatus(
             pull=chosen,
             others=others,
             head_matches=chosen is not None and chosen.head_ref_oid == target.head_oid,
             comments=read,
         )
+
+    def project(self, workspace_id: str) -> tuple[ProjectRow, ...]:
+        """The pull request of every ready worktree of a trusted code folder, its newest
+        `MAX_ROWS` rows (`code_health.CodeHealth`'s choice), each chosen as `pull` chooses.
+        Trust comes before any Git or `gh` call; no ready row runs nothing more. Branch heads
+        come from one `for-each-ref`, and each GitHub repository the rows push to (at most
+        `PROJECT_REPOS`, in row order) from one `gh pr list` of `PROJECT_LIMIT`, all under one
+        `gh` slot that waits up to `GH_TIMEOUT_S`. A row's own failure is its `error`; the rows
+        of a repository past the limit are `not_listed`, and so are unmatched rows when a listing
+        came back full. A `gh` failure refuses the whole read."""
+        git = self._gh.git
+        with git.scope():
+            folder = git.repository(workspace_id)
+            rows = [
+                row
+                for row in self._gh.store.worktrees_in_states(("ready",))
+                if row["workspace_id"] == workspace_id
+            ]
+            rows.sort(key=lambda row: row["worktree_id"])
+            rows.sort(key=lambda row: row["created_at"], reverse=True)
+            rows = rows[:MAX_ROWS]
+            if not rows:
+                return ()
+            heads = _heads(git.output(folder, "for-each-ref", _HEADS_FORMAT, "refs/heads/"))
+            sources = {
+                row["worktree_id"]: _source(git, folder, row["branch"], heads) for row in rows
+            }
+            repos: dict[tuple[str, str], tuple[str, str]] = {}
+            for source in sources.values():
+                if not isinstance(source, str):
+                    repos.setdefault((source[0].lower(), source[1].lower()), source)
+            listed: dict[tuple[str, str], tuple[list[tuple[Pull, bool]], bool]] = {}
+            if repos:
+                with self._gh.slot(wait=GH_TIMEOUT_S):
+                    for key, repo in list(repos.items())[:PROJECT_REPOS]:
+                        listed[key] = self._listing(folder, repo)
+        return tuple(_row(row, sources[row["worktree_id"]], heads, listed) for row in rows)
+
+    def _listing(self, folder: Path, repo: tuple[str, str]) -> tuple[list[tuple[Pull, bool]], bool]:
+        """A repository's newest `PROJECT_LIMIT` pull requests, and whether that was a full page."""
+        args = ["pr", "list", "--repo", "/".join(repo), "--state", "all"]
+        args += ["--limit", str(PROJECT_LIMIT), "--json", LIST_FIELDS]
+        found = self._gh.read(folder, args, MAX_OUTPUT_CHARS)
+        if not isinstance(found, list):
+            raise CodeError("gh_invalid_output")
+        items = (_pull(item, repo) for item in found[:PROJECT_LIMIT])
+        return [item for item in items if item is not None], len(found) >= PROJECT_LIMIT
+
+
+def _heads(raw: str) -> dict[str, str]:
+    """Branch name to commit id from `for-each-ref` in `_HEADS_FORMAT`; a line that is not a
+    branch with a 40-hex commit is left out."""
+    heads: dict[str, str] = {}
+    for line in raw.splitlines():
+        ref, separator, oid = line.partition("\0")
+        if separator and ref.startswith("refs/heads/") and _OID.fullmatch(oid) is not None:
+            heads[ref.removeprefix("refs/heads/")] = oid
+    return heads
+
+
+def _source(
+    git: CodeGit, folder: Path, branch: str, heads: dict[str, str]
+) -> tuple[str, str] | str:
+    """The github.com repository `branch` pushes to, else the code of why a row has none."""
+    if branch not in heads:
+        return "branch_missing"
+    try:
+        remote, state = select_remote(git, folder, branch)
+    except CodeError, ValueError, RuntimeError:
+        return "git_failed"
+    found = github_repo(remote.url) if remote is not None and state == "ready" else None
+    return "not_github" if found is None else found
+
+
+def _row(
+    row: Any,
+    source: tuple[str, str] | str,
+    heads: dict[str, str],
+    listed: dict[tuple[str, str], tuple[list[tuple[Pull, bool]], bool]],
+) -> ProjectRow:
+    worktree_id, branch = row["worktree_id"], row["branch"]
+    if isinstance(source, str):
+        return ProjectRow(worktree_id, None, source)
+    found = listed.get((source[0].lower(), source[1].lower()))
+    if found is None:
+        return ProjectRow(worktree_id, None, "not_listed")
+    pulls, full = found
+    on_branch = [p for p in pulls if p[0].head_ref_name == branch]
+    chosen, others = _choose(on_branch, heads[branch])
+    if chosen is None and full:
+        return ProjectRow(worktree_id, None, "not_listed")
+    matches = chosen is not None and chosen.head_ref_oid == heads[branch]
+    return ProjectRow(worktree_id, PullStatus(chosen, others, matches, None), None)
 
 
 @dataclass(frozen=True)
@@ -379,6 +511,7 @@ def _pull(item: object, repo: tuple[str, str]) -> tuple[Pull, bool] | None:
     state = _one_of(item.get("state"), STATES)
     draft, oid, head = item.get("isDraft"), item.get("headRefOid"), item.get("headRefName")
     title = _plain(item.get("title"), MAX_TITLE_CHARS)
+    base = item.get("baseRefName")
     if (
         not valid_number(number)
         or title is None
@@ -408,6 +541,9 @@ def _pull(item: object, repo: tuple[str, str]) -> tuple[Pull, bool] | None:
         head_ref_oid=oid,
         updated_at=_updated(item.get("updatedAt")),
         checks=_checks(item.get("statusCheckRollup")),
+        mergeable=_one_of(item.get("mergeable"), MERGEABLE),
+        merge_state=_one_of(item.get("mergeStateStatus"), MERGE_STATES),
+        base_ref_name=base if isinstance(base, str) and valid_branch(base) else None,
     )
     return pull, item.get("isCrossRepository") is not False
 

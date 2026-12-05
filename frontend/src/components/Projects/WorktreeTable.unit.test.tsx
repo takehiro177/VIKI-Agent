@@ -19,6 +19,7 @@ import {
   type ProjectRow,
   projectRows,
 } from "../../state/projects";
+import type { PrFacts, PrPull } from "../../state/pullFacts";
 import { refreshRoots, resetRoots, useRoots } from "../../state/sessionRoots";
 import { WorktreeTable } from "./WorktreeTable";
 
@@ -225,6 +226,7 @@ test("the table has its column headers", async () => {
     "Worktree",
     "Branch → base",
     "Git",
+    "PR",
     "Action",
   ]);
 });
@@ -555,6 +557,90 @@ test("a git main button on a row opens the worktree page, as Commit does", async
     fireEvent.click(rowOf("viki/git").getByRole("button", { name: label }));
     expect(onOpenWorktree, label).toHaveBeenCalledTimes(1);
     expect(onOpenWorktree, label).toHaveBeenCalledWith(row.worktree_id);
+  }
+});
+
+const prPull = (over: Partial<PrPull> = {}): PrFacts => ({
+  read: "ok",
+  pull: {
+    number: 41,
+    state: "open",
+    draft: false,
+    headMatches: true,
+    headOid: OID,
+    title: "Fix login",
+    base: "main",
+    checks: "passed",
+    review: "approved",
+    mergeable: "yes",
+    mergeState: "clean",
+    url: "https://github.com/o/r/pull/41",
+    ...over,
+  },
+});
+
+/** Every row gets these pull request facts and this main button. */
+const withPr =
+  (pr: PrFacts | undefined, action?: ProjectRow["action"]) =>
+  (group: ProjectGroup): ProjectGroup => ({
+    ...group,
+    rows: group.rows.map((r) => ({
+      ...r,
+      facts: { ...r.facts, ...(pr ? { pr } : {}) },
+      ...(action ? { action } : {}),
+    })),
+  });
+
+test("the PR column reads PR #41 with a mark for its checks, or draft, or a dash", async () => {
+  const cases: [string, PrFacts | undefined][] = [
+    ["PR #41 ✓", prPull()],
+    ["PR #41 ✗", prPull({ checks: "failed" })],
+    ["PR #41 ○", prPull({ checks: "pending" })],
+    ["PR #41 draft", prPull({ draft: true })],
+    ["—", undefined],
+    ["—", { read: "unread" }],
+  ];
+  for (const [words, pr] of cases) {
+    cleanup();
+    resetRoots();
+    await setup(stub([worktree({ branch: "viki/pr" })]), { extra: { patch: withPr(pr) } });
+    expect(screen.getByRole("columnheader", { name: "PR" })).toBeTruthy();
+    expect(rowOf("viki/pr").getByText(words), words).toBeTruthy();
+  }
+});
+
+test("a pull request main button opens the worktree page; a waiting kind is text", async () => {
+  const kinds: [string, ProjectRow["action"]][] = [
+    [
+      "Publish draft PR",
+      { kind: "publish", via: "gh", branch: "viki/pr", base: "main", title: "T" },
+    ],
+    ["Open draft PR", { kind: "open_draft", via: "gh", branch: "b", base: "m", title: "T" }],
+    ["Mark ready for review", { kind: "mark_ready", number: 41 }],
+    ["Merge #41", { kind: "merge", number: 41, headOid: OID }],
+    ["Send failures to chat", { kind: "send_failures", number: 41 }],
+    ["Send review to chat", { kind: "send_review", number: 41 }],
+    ["Remove worktree", { kind: "remove_worktree" }],
+  ];
+  const row = worktree({ branch: "viki/pr" });
+  for (const [label, action] of kinds) {
+    cleanup();
+    resetRoots();
+    const { onOpenWorktree } = await setup(stub([row]), {
+      extra: { patch: withPr(prPull(), action) },
+    });
+    fireEvent.click(rowOf("viki/pr").getByRole("button", { name: label }));
+    expect(onOpenWorktree, label).toHaveBeenCalledWith(row.worktree_id);
+  }
+  for (const [label, action] of [
+    ["Waiting for checks", { kind: "waiting_checks" }],
+    ["Waiting for review", { kind: "waiting_review" }],
+  ] as const) {
+    cleanup();
+    resetRoots();
+    await setup(stub([row]), { extra: { patch: withPr(prPull(), action) } });
+    expect(rowOf("viki/pr").getByText(label)).toBeTruthy();
+    expect(rowOf("viki/pr").queryByRole("button", { name: label })).toBeNull();
   }
 });
 

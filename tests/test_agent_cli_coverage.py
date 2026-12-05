@@ -1,7 +1,7 @@
 """AC-11's coverage ratchet: `agent_api.COVERS` stays inside the real window API surface (every
-`/api/` route but the agent surface itself, the model gateway's runtime proxy and the window's
-Apply routes), and the routes no `viki-agent` command reaches yet are exactly the frozen,
-sorted list below. A route in `ACTIONS` counts once per action it serves."""
+`/api/` route but the agent surface itself, the model gateway's runtime proxy, the window's
+Apply routes and the owner gates), and the routes no `viki-agent` command reaches yet are
+exactly the frozen, sorted list below. A route in `ACTIONS` counts once per action it serves."""
 
 from __future__ import annotations
 
@@ -12,9 +12,11 @@ from pathlib import Path
 from starlette.applications import Starlette
 from starlette.routing import Route
 
+import viki_agent
 from tests.test_server import _p1_app
 from viki_agent.app.agent_api import COVERS
 from viki_agent.automation import routines_api
+from viki_agent.code.pr_actions_api import OWNER_GATES
 
 # (method, route path ending in `{action}`) -> the actions that method serves there (routines_api
 # `perform`). Each action counts as its own route, so covering `enable` never claims `pause`.
@@ -255,9 +257,10 @@ UNCOVERED: list[tuple[str, str]] = [
 
 def _window_routes(app: Starlette) -> set[tuple[str, str]]:
     """Every `/api/` `Route` the window itself can call: not the agent surface (`/api/agent/`),
-    the model gateway's own runtime proxy (`/api/llm/runtime/`) or the window's Apply routes
-    (`/api/v2/agent-changes*`) — none of which a `viki-agent` command reaches through a window
-    call, and the last two of which answer only the window's own token, never a grant's."""
+    the model gateway's own runtime proxy (`/api/llm/runtime/`), the window's Apply routes
+    (`/api/v2/agent-changes*`) or the owner gates (`pr_actions_api.OWNER_GATES`, the pull
+    request writes) — none of which a `viki-agent` command reaches through a window call, and
+    the last three of which answer only the window's own token, never a grant's."""
     window: set[tuple[str, str]] = set()
     for route in app.routes:
         if not isinstance(route, Route) or not route.path.startswith("/api/"):
@@ -270,6 +273,10 @@ def _window_routes(app: Starlette) -> set[tuple[str, str]]:
             continue
         for method in route.methods or set():
             if method == "HEAD":  # Starlette's own mirror of GET, not a distinct operation
+                continue
+            # The owner's own clicks (open a draft, mark ready, merge): these answer only the
+            # window's own token, never a grant's, so no command may ever cover them.
+            if (method, route.path) in OWNER_GATES:
                 continue
             actions = ACTIONS.get((method, route.path))
             if actions is None:
@@ -311,9 +318,38 @@ def test_uncovered_window_routes_match_the_frozen_ratchet(tmp_path: Path) -> Non
     app = _p1_app(tmp_path, agent_cli=tmp_path / "viki-agent")
     uncovered = sorted(_window_routes(app) - _covered())
     assert uncovered == UNCOVERED
+    # The owner gates are real routes of the app, so leaving them out hides no typo.
+    mounted = {
+        (method, route.path)
+        for route in app.routes
+        if isinstance(route, Route)
+        for method in route.methods or set()
+    }
+    assert mounted >= OWNER_GATES
 
 
 def test_covers_never_reaches_the_apply_routes() -> None:
     for pairs in COVERS.values():
         for _method, path in pairs:
             assert not path.startswith("/api/v2/agent-changes")
+
+
+def test_covers_never_reaches_the_owner_gates() -> None:
+    assert len(OWNER_GATES) == 3
+    for pairs in COVERS.values():
+        assert not pairs & OWNER_GATES
+        assert not [path for _method, path in pairs if "/pull-request/" in path]
+
+
+def test_the_agent_surface_imports_nothing_of_the_pull_request_writes() -> None:
+    package = Path(viki_agent.__file__).parent
+    for source in (package / "app" / "agent_api.py", package / "agent_cli.py"):
+        named: list[str] = []
+        for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom):
+                named.append(node.module or "")
+                named.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.Import):
+                named.extend(alias.name for alias in node.names)
+        assert named, source.name
+        assert [name for name in named if "pr_actions" in name] == [], source.name

@@ -47,6 +47,29 @@
   justify-content: space-between;
 }
 
+.worktree-wait,
+.worktree-waits {
+  color: var(--t3);
+  font-size: 12px;
+}
+
+.worktree-choose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.worktree-choose > legend {
+  padding: 0;
+  margin-bottom: 4px;
+  color: var(--t2);
+  font-size: 12px;
+}
+
 .worktree-chats > span {
   color: var(--t2);
 }

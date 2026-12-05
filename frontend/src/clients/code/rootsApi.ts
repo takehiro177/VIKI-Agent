@@ -303,7 +303,7 @@ function parseArchive(value: unknown): ArchiveJson {
   return { worktree_id: row.worktree_id, oid: row.oid, archived_at: row.archived_at };
 }
 
-function parseDecision(value: unknown): DecisionJson {
+export function parseDecision(value: unknown): DecisionJson {
   const row = record(value);
   if (!row || !uuid(row.worktree_id)) throw unavailable();
   const { action, reason, idle_since, eligible_at, bytes } = row;
