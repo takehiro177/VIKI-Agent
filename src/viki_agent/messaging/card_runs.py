@@ -24,8 +24,9 @@ from viki_agent.automation.routines import card_nameable
 from viki_agent.profiles.service import ProfileError
 from viki_agent.profiles.service import _id as profile_id
 
-# At most this many card_runs rows per workspace (`prune`, oldest ended rows first) and this many
-# distinct cards in one Bot's `rows_for_bot` (its newest run per card, newest first).
+# At most this many card_runs rows per workspace (`prune`, oldest ended rows first; live rows and
+# the task, check and fix rows of a card with a Bot copy not yet `former` may hold it above) and
+# this many distinct cards in one Bot's `rows_for_bot` (its newest run per card, newest first).
 MAX_CARD_RUNS = 256
 MAX_BOT_ROWS = 16
 
