@@ -1380,10 +1380,20 @@ chat image in the vault.
   only; a chat's token is refused.
   - It reaches only idle worktrees in the work home. Pinned, Bot and adopted worktrees are never
     touched.
-  - It deletes folders an ignore rule names, such as `node_modules` or `build`, and cache folders
-    that ignore themselves with their own `.gitignore` of `*`, such as `.venv`. Loose ignored
-    files such as `.env` and logs stay, and so do folders holding only such files. Folders named
-    by `.worktreeinclude` are kept.
+  - It deletes only build output and caches: git-ignored folders an ignore rule names whose own
+    name is on a fixed list (such as `node_modules`, `dist`, `__pycache__`, `.venv`,
+    `.pytest_cache`, or a name ending in `.egg-info`; `BUILD_OUTPUT` in
+    `code/worktree_reclaim.py`, matched exactly). A folder that merely ignores itself with its
+    own `.gitignore` of `*` is not one, unless its name is on the list. Other ignored folders,
+    such as local notes or editor settings, stay; so do loose ignored files such as `.env` and
+    logs, and folders holding only such files. Folders named by `.worktreeinclude` are kept.
+  - Each folder is first moved out of the worktree, beside it as the `.trash-<worktree_id>`
+    folder worktree removal uses, then deleted. On Windows, a folder that can't be moved
+    because a program holds files in it is left whole. What a failed delete leaves in the trash
+    folder is deleted at the start of the next cleanup sweep. A moved folder that turns out to
+    be something else than what was checked, and cannot be moved back, is renamed
+    `.reclaim-held-<worktree_id>-<8 hex>` beside the worktree; the sweep never deletes that
+    name, and nothing is deleted in it.
   - The preview is pinned by a single-use token that lasts 10 minutes. Only folders that were both
     previewed and still ignored at delete time go.
   - It touches nothing tracked or untracked-but-not-ignored. A folder that is a link or junction,

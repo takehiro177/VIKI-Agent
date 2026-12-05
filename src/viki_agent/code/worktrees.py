@@ -2762,10 +2762,11 @@ class WorktreeService:
             _LOGGER.warning("worktree: release not finished (%s)", exc.code)
 
     def _purge_trash(self) -> None:
-        """Delete the `.trash-<uuid>` folders an earlier sweep renamed aside but could not
-        delete: every one in the private area, and beside each work-home tree the sweep manages
-        the one named for that row (`_home_trash`). A link, a junction or any other name stays
-        as it is, and so does the folder of a removal still under way."""
+        """Delete the `.trash-<uuid>` folders an earlier sweep renamed aside, or a reclaim moved
+        a folder to, but could not delete: every one in the private area, and beside each
+        work-home tree the sweep manages the one named for that row (`_home_trash`). A link, a
+        junction or any other name stays as it is, and so does the folder of a removal still
+        under way."""
         found = [*self._area_trash(), *self._home_trash(), *self._adopted_trash()]
         for trash in found:
             # Another task's act renames its folder back when `git worktree remove` refuses.

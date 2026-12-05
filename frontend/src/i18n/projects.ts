@@ -217,7 +217,8 @@ export const catalog = defineCatalog({
     "projects.storage.col.idle": "Idle since",
     "projects.storage.col.cleanup": "What cleanup does",
     "projects.storage.rules": "Rules",
-    "projects.storage.rule.removed": "Removed: clean, proven merged, idle 72 h",
+    "projects.storage.rule.removed":
+      "Removed: clean, proven merged, idle 24 h (72 h for a branch you named)",
     "projects.storage.rule.archived":
       "Archived for 30 days: idle, with changes or unproven commits",
     "projects.storage.rule.kept":
@@ -229,14 +230,14 @@ export const catalog = defineCatalog({
     "projects.storage.error": "Sizes could not be measured. Last measured {time}.",
     "projects.storage.reclaim": "Reclaim build output…",
     "projects.storage.reclaim_hint":
-      "Deletes git-ignored folders, such as build output, in idle worktrees.",
+      "Deletes build output and caches, such as node_modules, dist, __pycache__ and .venv, in idle worktrees. Other ignored folders, such as notes or editor settings, and ignored files such as .env stay.",
     "projects.storage.reclaim_confirm.one":
-      "Delete {bytes} of ignored folders in 1 worktree? Files named in .worktreeinclude are kept.",
+      "Delete {bytes} of build output and caches in 1 worktree? Other ignored folders and files, and files named in .worktreeinclude, are kept.",
     "projects.storage.reclaim_confirm.many":
-      "Delete {bytes} of ignored folders in {count} worktrees? Files named in .worktreeinclude are kept.",
+      "Delete {bytes} of build output and caches in {count} worktrees? Other ignored folders and files, and files named in .worktreeinclude, are kept.",
     "projects.storage.reclaim_delete": "Delete",
     "projects.storage.more": "and {n} more folders",
-    "projects.storage.reclaim_none": "No ignored folders to reclaim.",
+    "projects.storage.reclaim_none": "No build output or caches to reclaim.",
     "projects.storage.reclaim_done.one": "Reclaimed {bytes} in 1 worktree.",
     "projects.storage.reclaim_done.many": "Reclaimed {bytes} in {count} worktrees.",
     "projects.storage.reclaim_skipped": "{skipped} skipped.",

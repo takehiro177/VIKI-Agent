@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import shutil
 import stat
 import sys
@@ -43,7 +44,7 @@ NOW = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
 WORKSPACE = "00000000-0000-4000-8000-0000000000c0"
 TREE_A = "00000000-0000-4000-8000-0000000000a1"
 TREE_B = "00000000-0000-4000-8000-0000000000b2"
-IGNORE = "node_modules/\nbuild/\n*.o\n*.log\n.env\nvendor/\ndata/\nout/\na/\nb/\nc/\nd/\nf*/\n"
+IGNORE = "node_modules/\nbuild/\n*.o\n*.log\n.env\nout/\ndist/\ntarget/\ncoverage/\nhtmlcov/\n"
 
 
 def _write(root: Path, rel: str, data: bytes = b"x\n") -> Path:
@@ -91,7 +92,8 @@ def test_only_ignored_untracked_folders_are_listed(tmp_path: Path) -> None:
     _write(tree, ".env")  # an ignored file: D-1 keeps files
     _write(tree, "src/debug.log")  # an ignored file in a tracked folder
 
-    assert ignored_folders(git, tree, main) == ["build/sub/", "node_modules/"]
+    # `build/sub/` is ignored under `build/`, but `sub` is not a build output or cache name.
+    assert ignored_folders(git, tree, main) == ["node_modules/"]
 
 
 RULES = "node_modules/\n/build\n__pycache__/\nneg/*\n!neg/keep.txt\n.env\n*.pem\n*.log\n"
@@ -101,13 +103,16 @@ RULES = "node_modules/\n/build\n__pycache__/\nneg/*\n!neg/keep.txt\n.env\n*.pem\
 def test_only_folders_an_ignore_rule_names_or_that_ignore_themselves_are_listed(
     tmp_path: Path,
 ) -> None:
+    """A cache name that ignores itself with its own `*` is named without a root pattern."""
     git, main, tree = _trees(tmp_path, RULES)
+    _write(tree, "private/.gitignore", b"*\n")  # ignores itself, but is no cache name
+    _write(tree, "private/notes.md")
     _write(tree, "node_modules/pkg/index.js")  # `node_modules/`
     _write(tree, "build/out.bin")  # `/build`
     _write(tree, "src/__pycache__/a.pyc")  # `__pycache__/`, in a tracked folder
     _write(tree, "pkg/sub/__pycache__/m.pyc")  # in folders that hold nothing else
     _write(tree, "neg/keep.txt")
-    _write(tree, "neg/d/x.bin")  # `neg/*`
+    _write(tree, "neg/d/x.bin")  # `neg/*`, but `d` is not build output
     _write(tree, ".venv/.gitignore", b"*\n")  # a cache folder that ignores itself
     _write(tree, ".venv/lib/site.py")
     _write(tree, ".pytest_cache/.gitignore", b"# Created by pytest automatically.\n*\n")
@@ -121,11 +126,65 @@ def test_only_folders_an_ignore_rule_names_or_that_ignore_themselves_are_listed(
         ".pytest_cache/",
         ".venv/",
         "build/",
-        "neg/d/",
         "node_modules/",
         "pkg/sub/__pycache__/",
         "src/__pycache__/",
     ]
+
+
+BUILD_RULES = (
+    "docs/work/\n.idea/\nnotes/\ndist/\nnode_modules/\n__pycache__/\n.venv/\n.pytest_cache/\n"
+    "*.egg-info/\nBuild/\n.env\n.ruff_cache/\n.mypy_cache/\n"
+)
+
+
+@needs_git
+def test_only_build_output_and_caches_are_listed(tmp_path: Path) -> None:
+    git, main, tree = _trees(tmp_path, BUILD_RULES)
+    _write(tree, "docs/work/plan.md")  # ignored by name, but a plan, not build output
+    _write(tree, ".idea/workspace.xml")
+    _write(tree, "notes/today.md")
+    _write(tree, "frontend/dist/app.js")
+    _write(tree, "node_modules/pkg/index.js")
+    _write(tree, "pkg/__pycache__/m.pyc")
+    _write(tree, ".venv/lib/site.py")  # named by a rule, no `.gitignore` of its own
+    _write(tree, "tool/.venv/.gitignore", b"*\n")  # named by a rule and ignores itself
+    _write(tree, "tool/.venv/lib/site.py")
+    # Named by a rule, which hides its own `*` from `check-ignore`.
+    _write(tree, ".pytest_cache/.gitignore", b"# Created by pytest automatically.\n*\n")
+    _write(tree, ".pytest_cache/v/cache/nodeids")
+    _write(tree, "foo.egg-info/PKG-INFO")
+    _write(tree, "Build/out.bin")  # `build` compares case and all
+    _write(tree, ".env")
+    _write(tree, ".ruff_cache/0.1/x")  # named by a root pattern
+    _write(tree, "pkg/.mypy_cache/3.12/y")
+
+    assert ignored_folders(git, tree, main) == [
+        ".pytest_cache/",
+        ".ruff_cache/",
+        ".venv/",
+        "foo.egg-info/",
+        "frontend/dist/",
+        "node_modules/",
+        "pkg/.mypy_cache/",
+        "pkg/__pycache__/",
+        "tool/.venv/",
+    ]
+
+
+@needs_git
+@pytest.mark.parametrize(
+    "rules", ["node_modules/\n", "node_modules/\nprivate/\n"], ids=["own", "rule"]
+)
+def test_a_folder_that_ignores_itself_is_not_a_cache_by_that_alone(
+    tmp_path: Path, rules: str
+) -> None:
+    git, main, tree = _trees(tmp_path, rules)
+    _write(tree, "private/.gitignore", b"*\n")
+    _write(tree, "private/notes.md")
+    _write(tree, "node_modules/pkg/index.js")
+
+    assert ignored_folders(git, tree, main) == ["node_modules/"]
 
 
 def _z(tree: Path, *args: str) -> set[str]:
@@ -144,23 +203,30 @@ def _files_under(tree: Path, folder: str) -> list[str]:
     return found
 
 
-def _named_by_a_rule(tree: Path, folder: str) -> bool:
-    """A pattern matches the folder itself, or its own `.gitignore` is `*`."""
+def _reclaimable_by_rule(tree: Path, folder: str) -> bool:
+    """A pattern matches the folder itself, or its own `.gitignore` is `*`, and its last part is
+    a build output or cache name."""
     asked = winproc.run(["git", "check-ignore", "-q", "--", folder[:-1]], cwd=tree)
     own = tree / folder / ".gitignore"
-    return asked.returncode == 0 or (own.is_file() and own.read_bytes().split() == [b"*"])
+    rules = own.is_file() and [
+        line for line in own.read_text().splitlines() if line and not line.startswith("#")
+    ]
+    last = folder[:-1].rsplit("/", 1)[-1]
+    built = last in worktree_reclaim.BUILD_OUTPUT or last.endswith(".egg-info")
+    return built and (asked.returncode == 0 or rules == ["*"])
 
 
 HOSTILE = (
     "node_modules/\n*.o\n*.log\n.env\n*.pem\nneg/*\n!neg/keep.txt\nnegdir/\n!negdir/keep.txt\n"
-    "bld/\nodd*\n-dash/\ntrail*\njn\njn/\nvendor2/\nBuild/\ncache/\n"
+    "bld/\nodd*\n-dash/\ntrail*\njn\njn/\nvendor2/\nBuild/\ncache/\ndist/\n__pycache__/\n"
 )
 
 
 @needs_git
 def test_every_file_a_listed_folder_holds_is_untracked_and_ignored(tmp_path: Path) -> None:
     """Hostile layouts against real Git: whatever is listed holds only untracked, ignored files
-    and is named by a rule; nothing outside the tree is reachable through a listed name."""
+    and is build output or a cache a rule names; nothing outside the tree is reachable through a
+    listed name."""
     git, main, tree = _trees(tmp_path, HOSTILE)
     outside = tmp_path / "outside"
     _write(outside, "precious.txt")
@@ -175,7 +241,8 @@ def test_every_file_a_listed_folder_holds_is_untracked_and_ignored(tmp_path: Pat
     _git(tree, "commit", "-q", "-m", "tracked")
     for rel in (
         "bld/x/y/z.bin", "bld/q/r.bin", "pkg/cache/blob.bin", "odd name ü#[1]/f.bin",
-        "-dash/f.bin", "vendor2/dep/a.js", "build/out.bin",
+        "-dash/f.bin", "vendor2/dep/a.js", "Build/out.bin", "bld/coverage/r.bin",
+        "wéird [x]/dist/f.bin", "-dash2/__pycache__/m.pyc", "notes.d/__pycache__/x.pyc",
     ):  # fmt: skip
         _write(tree, rel)
     if sys.platform == "win32":  # a trailing dot only the `\\?\` form can make
@@ -191,16 +258,22 @@ def test_every_file_a_listed_folder_holds_is_untracked_and_ignored(tmp_path: Pat
     ignored = _z(tree, "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
     plain = _z(tree, "ls-files", "-z", "--others", "--exclude-standard")
     for folder in folders:
-        assert _named_by_a_rule(tree, folder), folder
+        assert _reclaimable_by_rule(tree, folder), folder
         for name in _files_under(tree, folder):
             covered = name in ignored or any(
                 found.endswith("/") and name.startswith(found) for found in ignored
             )
             assert name not in tracked and name not in plain and covered, (folder, name)
-    for kept in ("mixed/", "deep/", "neg/", "trail./", "pkg/", "bld/", "onlyenv/", "secrets/"):
+    for kept in (
+        "mixed/", "deep/", "neg/", "trail./", "pkg/", "bld/", "onlyenv/", "secrets/",
+        # Named by a rule, but neither build output nor a cache that ignores itself.
+        "neg/d/", "bld/q/", "pkg/cache/", "-dash/", "odd name ü#[1]/", "Build/", "vendor2/",
+        "selfign/",  # ignores itself, but is no cache name
+    ):  # fmt: skip
         assert kept not in folders
     for listed in (
-        "node_modules/", "neg/d/", "selfign/", "bld/q/", "pkg/cache/", "-dash/", "odd name ü#[1]/",
+        "node_modules/", "bld/coverage/", "wéird [x]/dist/", "-dash2/__pycache__/",
+        "notes.d/__pycache__/",
     ):  # fmt: skip
         assert listed in folders
     assert folder_bytes(tree, "jn/") is None  # listed or not, a link is never measured or pinned
@@ -210,18 +283,18 @@ def test_every_file_a_listed_folder_holds_is_untracked_and_ignored(tmp_path: Pat
 @needs_git
 def test_folders_a_worktreeinclude_names_are_kept_whole(tmp_path: Path) -> None:
     git, main, tree = _trees(tmp_path)
-    _write(tree, "vendor/lib/keep.json")
-    _write(tree, "vendor/lib/other.json")
-    _write(tree, "data/a.bin")
+    _write(tree, "target/lib/keep.json")
+    _write(tree, "target/lib/other.json")
+    _write(tree, "coverage/a.bin")
     _write(tree, "out/x.bin")
     _write(tree, "node_modules/pkg/index.js")
-    _write(main, ".worktreeinclude", b"vendor/**/keep.json\n")  # the main checkout's
-    _write(tree, ".worktreeinclude", b"data/\n")  # the tree's own
+    _write(main, ".worktreeinclude", b"target/**/keep.json\n")  # the main checkout's
+    _write(tree, ".worktreeinclude", b"coverage/\n")  # the tree's own
 
     assert ignored_folders(git, tree, main) == ["node_modules/", "out/"]
 
     (main / ".worktreeinclude").unlink()
-    assert ignored_folders(git, tree, main) == ["node_modules/", "out/", "vendor/"]
+    assert ignored_folders(git, tree, main) == ["node_modules/", "out/", "target/"]
 
 
 @needs_git
@@ -248,8 +321,9 @@ def test_names_that_could_leave_the_tree_or_repeat_are_dropped(
             "a/.GIT/",
             "git~1/",
             "bad�/",
-            "a/",
-            "a/inner/",  # under a listed folder
+            "notes/",  # named, but not build output
+            "out/",
+            "out/dist/",  # under a listed folder
             "file.txt",
             "",
         ]
@@ -268,14 +342,14 @@ def test_names_that_could_leave_the_tree_or_repeat_are_dropped(
     monkeypatch.setattr(git, "output", output)
     monkeypatch.setattr(git, "answer", answer)
 
-    assert ignored_folders(git, tree, main) == ["a/"]
+    assert ignored_folders(git, tree, main) == ["out/"]
     assert len(calls) == 1  # no include file: one listing
     assert calls[0][-6:] == (
         "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory",
     )  # fmt: skip
     # One batched question for the names that survived, none for a folder's own `.gitignore`.
     assert [args[args.index("--no-literal-pathspecs") :] for args in asked] == [
-        ("--no-literal-pathspecs", "check-ignore", "--", "a", "a/inner")
+        ("--no-literal-pathspecs", "check-ignore", "--", "notes", "out", "out/dist")
     ]
 
 
@@ -304,13 +378,18 @@ def _outside(tmp_path: Path) -> Path:
     return target
 
 
+def _trash(tree: Path) -> Path:
+    """Where the worktree service puts the tree's trash: `.trash-<worktree_id>` beside it."""
+    return tree.parent / f".trash-{TREE_A}"
+
+
 def test_a_folder_that_is_a_link_is_not_deleted(tmp_path: Path) -> None:
     tree = tmp_path / "tree"
     tree.mkdir()
     target = _outside(tmp_path)
     _link(tree / "out", target)
 
-    assert not delete_folder(tree, "out/")
+    assert not delete_folder(tree, "out/", _trash(tree))
     assert folder_bytes(tree, "out/") is None
     assert (target / "lib" / "precious.txt").is_file()
     assert os.path.lexists(tree / "out")
@@ -322,7 +401,7 @@ def test_a_folder_under_a_link_is_not_deleted(tmp_path: Path) -> None:
     target = _outside(tmp_path)
     _link(tree / "via", target)
 
-    assert not delete_folder(tree, "via/lib/")
+    assert not delete_folder(tree, "via/lib/", _trash(tree))
     assert folder_bytes(tree, "via/lib/") is None
     assert (target / "lib" / "precious.txt").is_file()
 
@@ -332,7 +411,7 @@ def test_a_tree_that_is_a_link_is_not_entered(tmp_path: Path) -> None:
     _write(real, "build/x.bin")
     _link(tmp_path / "tree", real)
 
-    assert not delete_folder(tmp_path / "tree", "build/")
+    assert not delete_folder(tmp_path / "tree", "build/", _trash(tmp_path / "tree"))
     assert (real / "build" / "x.bin").is_file()
 
 
@@ -343,7 +422,7 @@ def test_a_name_that_is_not_a_plain_folder_name_is_refused(tmp_path: Path, name:
     _write(tree, "lib/x")
     _outside(tmp_path)
 
-    assert not delete_folder(tree, name)
+    assert not delete_folder(tree, name, _trash(tree))
     assert (tmp_path / "outside" / "lib" / "precious.txt").is_file()
     assert (tree / ".git" / "config").is_file() and (tree / "lib" / "x").is_file()
 
@@ -362,27 +441,72 @@ def test_a_name_that_reaches_another_folder_is_refused(tmp_path: Path) -> None:
     if not short or short.casefold() == "longfoldername":
         pytest.skip("this volume makes no 8.3 short names")
 
-    assert not delete_folder(tree, f"{short}/")
+    assert not delete_folder(tree, f"{short}/", _trash(tree))
     assert (tree / "longfoldername" / "blob.bin").is_file()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="the path-walking rmtree is the Windows one")
-def test_a_link_swapped_in_after_the_chain_check_is_not_reported_deleted(
+def test_a_link_swapped_in_before_the_move_is_moved_back_and_not_deleted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tree = tmp_path / "tree"
     _write(tree, "node_modules/a.js")
     target = _outside(tmp_path)
+    real = os.path.lexists
 
-    def swap(folder: Path) -> None:  # runs just before rmtree
-        shutil.rmtree(folder)
-        _link(folder, target)
+    def swap(path: Any) -> bool:  # the last look before the move: the trash is free
+        if Path(path) == _trash(tree):
+            shutil.rmtree(tree / "node_modules")
+            _link(tree / "node_modules", target)
+        return real(path)
 
-    monkeypatch.setattr(worktree_reclaim, "_open_folders", swap)
+    monkeypatch.setattr(os.path, "lexists", swap)
+    found = delete_folder(tree, "node_modules/", _trash(tree))
+    monkeypatch.undo()
 
-    assert not delete_folder(tree, "node_modules/")
-    assert os.path.lexists(tree / "node_modules")
+    assert not found
+    assert os.path.lexists(tree / "node_modules") and not os.path.lexists(_trash(tree))
     assert (target / "lib" / "precious.txt").is_file()
+
+
+def test_a_swapped_in_folder_that_cannot_be_moved_back_is_kept_out_of_the_purge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    tree = tmp_path / "tree"
+    _write(tree, "node_modules/a.js")
+    target = _outside(tmp_path)
+    real = os.path.lexists
+    rename = os.rename
+    renames: list[tuple[str, str]] = []
+
+    def swap(path: Any) -> bool:  # the last look before the move: the trash is free
+        if Path(path) == _trash(tree):
+            shutil.rmtree(tree / "node_modules")
+            _link(tree / "node_modules", target)
+        return real(path)
+
+    def second_refused(source: Any, destination: Any) -> None:  # the move back is refused
+        renames.append((str(source), str(destination)))
+        if len(renames) == 2:
+            raise PermissionError(13, "in use")
+        rename(source, destination)
+
+    monkeypatch.setattr(os.path, "lexists", swap)
+    monkeypatch.setattr(os, "rename", second_refused)
+    caplog.set_level(logging.WARNING)
+    found = delete_folder(tree, "node_modules/", _trash(tree))
+    monkeypatch.undo()
+
+    assert not found and len(renames) == 3
+    held = Path(renames[2][1])
+    assert held.parent == tree.parent and held.name != _trash(tree).name
+    assert re.fullmatch(rf"\.reclaim-held-{TREE_A}-[0-9a-f]{{8}}", held.name)
+    assert os.path.lexists(held) and not os.path.lexists(_trash(tree))
+    assert not os.path.lexists(tree / "node_modules")
+    assert (target / "lib" / "precious.txt").is_file()
+    assert caplog.records and all(
+        str(tmp_path) not in record.getMessage() and held.name not in record.getMessage()
+        for record in caplog.records
+    )
 
 
 def test_inner_links_are_removed_as_links_and_their_targets_stay(tmp_path: Path) -> None:
@@ -391,7 +515,7 @@ def test_inner_links_are_removed_as_links_and_their_targets_stay(tmp_path: Path)
     target = _outside(tmp_path)
     _link(tree / "node_modules" / "linked", target)
 
-    assert delete_folder(tree, "node_modules/")
+    assert delete_folder(tree, "node_modules/", _trash(tree))
 
     assert not os.path.lexists(tree / "node_modules")
     assert (target / "lib" / "precious.txt").is_file()
@@ -404,7 +528,7 @@ def test_read_only_entries_go(tmp_path: Path) -> None:
     if sys.platform != "win32":
         os.chmod(tree / "build" / "sub", stat.S_IRUSR | stat.S_IXUSR)
 
-    assert delete_folder(tree, "build/")
+    assert delete_folder(tree, "build/", _trash(tree))
     assert not os.path.lexists(tree / "build")
 
 
@@ -421,30 +545,75 @@ def test_the_parents_times_are_put_back(tmp_path: Path) -> None:
     _write(tree, "pkg/keep.txt")
     before = _stamp(tree, tree / "pkg")
 
-    assert delete_folder(tree, "pkg/cache/")
+    assert delete_folder(tree, "pkg/cache/", _trash(tree))
 
     assert not os.path.lexists(tree / "pkg" / "cache")
     assert {path: os.lstat(path).st_mtime_ns for path in before} == before
 
 
-def test_a_failed_delete_is_false_and_leaves_the_rest(
+def test_the_folder_is_moved_out_of_the_tree_to_its_trash_before_it_is_deleted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tree = tmp_path / "tree"
     _write(tree, "build/one.bin")
     _write(tree, "build/two.bin")
     before = _stamp(tree)
+    deleted: list[Path] = []
 
     def halfway(path: Any, **_kwargs: Any) -> None:
+        deleted.append(Path(path))
         os.unlink(Path(path) / "one.bin")
         raise PermissionError("in use")
 
     monkeypatch.setattr(shutil, "rmtree", halfway)
 
-    assert not delete_folder(tree, "build/")
-    assert (tree / "build" / "two.bin").is_file()
-    assert not (tree / "build" / "one.bin").exists()
+    # Gone from the tree; what the failed delete left waits in the trash for the sweep's purge.
+    assert delete_folder(tree, "build/", _trash(tree))
+    assert deleted == [_trash(tree)]
+    assert not os.path.lexists(tree / "build")
+    assert (_trash(tree) / "two.bin").is_file() and not (_trash(tree) / "one.bin").exists()
     assert os.lstat(tree).st_mtime_ns == before[tree]
+
+
+def _refuse_moves(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A move refused as Windows refuses one while a program holds a file open inside."""
+
+    def refused(*_args: Any, **_kwargs: Any) -> None:
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(os, "rename", refused)
+
+
+def test_a_refused_move_deletes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tree = tmp_path / "tree"
+    held = _write(tree, "node_modules/pkg/index.js")
+    before = _stamp(tree, tree / "node_modules")
+    rmtree = shutil.rmtree
+    deleted: list[Any] = []
+    monkeypatch.setattr(
+        shutil, "rmtree", lambda path, **kw: deleted.append(path) or rmtree(path, **kw)
+    )
+    if sys.platform == "win32":
+        with held.open("rb"):  # a program holds a file open inside
+            found = delete_folder(tree, "node_modules/", _trash(tree))
+    else:
+        _refuse_moves(monkeypatch)
+        found = delete_folder(tree, "node_modules/", _trash(tree))
+        monkeypatch.undo()
+
+    assert not found and deleted == []
+    assert held.read_bytes() == b"x\n" and not os.path.lexists(_trash(tree))
+    assert {path: os.lstat(path).st_mtime_ns for path in before} == before
+
+
+def test_a_trash_already_there_deletes_nothing(tmp_path: Path) -> None:
+    tree = tmp_path / "tree"
+    _write(tree, "node_modules/a.js")
+    _write(_trash(tree), "left/over.bin")  # an earlier delete's leftover, not purged yet
+
+    assert not delete_folder(tree, "node_modules/", _trash(tree))
+    assert (tree / "node_modules" / "a.js").is_file()
+    assert (_trash(tree) / "left" / "over.bin").is_file()
 
 
 def test_folder_bytes_counts_regular_file_bytes(tmp_path: Path) -> None:
@@ -549,7 +718,7 @@ async def _refused(call: Any) -> str:
 async def test_the_preview_pins_folders_biggest_first_and_shows_twenty(tmp_path: Path) -> None:
     rig = Setup(tmp_path)
     for at in range(25):
-        _write(rig.tree, f"f{at:02}/blob.bin", b"x" * (100 + at))
+        _write(rig.tree, f"p{at:02}/dist/blob.bin", b"x" * (100 + at))
     other = tmp_path / "other"
     _git(rig.main, "worktree", "add", "-q", "-b", "other", str(other))
     _write(other, "node_modules/x.js", b"x" * 7)
@@ -572,7 +741,8 @@ async def test_the_preview_pins_folders_biggest_first_and_shows_twenty(tmp_path:
                 "workspace_id": WORKSPACE,
                 "bytes": sum(sizes),
                 "entries": [
-                    {"name": f"f{24 - at:02}/", "bytes": size} for at, size in enumerate(sizes[:20])
+                    {"name": f"p{24 - at:02}/dist/", "bytes": size}
+                    for at, size in enumerate(sizes[:20])
                 ],
                 "more": 5,
             }
@@ -590,13 +760,15 @@ async def test_a_confirm_deletes_only_pinned_folders_a_fresh_listing_still_names
     tmp_path: Path,
 ) -> None:
     rig = Setup(tmp_path)
-    for name, size in (("a", 30), ("b", 20), ("c", 10)):
+    for name, size in (("dist", 30), ("target", 20), ("coverage", 10)):
         _write(rig.tree, f"{name}/blob.bin", b"x" * size)
     preview = await rig.reclaimer.preview()
-    assert [entry["name"] for entry in preview["worktrees"][0]["entries"]] == ["a/", "b/", "c/"]
-    _write(rig.tree, "d/new.bin")  # made after the preview: ignored, but never pinned
-    # `b/` no longer ignored after the preview.
-    _write(rig.tree, ".gitignore", IGNORE.replace("\nb/\n", "\n").encode())
+    assert [entry["name"] for entry in preview["worktrees"][0]["entries"]] == [
+        "dist/", "target/", "coverage/",
+    ]  # fmt: skip
+    _write(rig.tree, "htmlcov/new.bin")  # made after the preview: ignored, but never pinned
+    # `target/` no longer ignored after the preview.
+    _write(rig.tree, ".gitignore", IGNORE.replace("\ntarget/\n", "\n").encode())
 
     reply = await rig.reclaimer.reclaim(preview["token"])
 
@@ -606,9 +778,9 @@ async def test_a_confirm_deletes_only_pinned_folders_a_fresh_listing_still_names
             {"worktree_id": TREE_A, "outcome": "partial", "bytes": 40, "deleted": 2, "left": 1}
         ],
     }
-    assert not (rig.tree / "a").exists() and not (rig.tree / "c").exists()
-    assert (rig.tree / "b" / "blob.bin").is_file()
-    assert (rig.tree / "d" / "new.bin").is_file()
+    assert not (rig.tree / "dist").exists() and not (rig.tree / "coverage").exists()
+    assert (rig.tree / "target" / "blob.bin").is_file()
+    assert (rig.tree / "htmlcov" / "new.bin").is_file()
     assert (rig.tree / "src" / "a.txt").is_file()
     assert rig.reclaims == 1
 
@@ -634,24 +806,24 @@ async def test_a_whole_confirm_is_reclaimed(tmp_path: Path) -> None:
 @needs_git
 async def test_the_token_is_single_use(tmp_path: Path) -> None:
     rig = Setup(tmp_path)
-    _write(rig.tree, "a/blob.bin")
+    _write(rig.tree, "dist/blob.bin")
     preview = await rig.reclaimer.preview()
     token = preview["token"]
 
     assert await _refused(rig.reclaimer.reclaim("0" * 43)) == "reclaim_expired"
-    assert (rig.tree / "a").is_dir()  # a wrong token deletes nothing
+    assert (rig.tree / "dist").is_dir()  # a wrong token deletes nothing
     await rig.reclaimer.reclaim(token)
-    _write(rig.tree, "a/blob.bin")  # back again
+    _write(rig.tree, "dist/blob.bin")  # back again
 
     assert await _refused(rig.reclaimer.reclaim(token)) == "reclaim_expired"
-    assert (rig.tree / "a" / "blob.bin").is_file()
+    assert (rig.tree / "dist" / "blob.bin").is_file()
     assert rig.fake.acted == [TREE_A]
 
 
 @needs_git
 async def test_an_expired_plan_deletes_nothing(tmp_path: Path) -> None:
     rig = Setup(tmp_path)
-    _write(rig.tree, "a/blob.bin")
+    _write(rig.tree, "dist/blob.bin")
     preview = await rig.reclaimer.preview()
     rig.clock.t += 600
 
@@ -659,22 +831,22 @@ async def test_an_expired_plan_deletes_nothing(tmp_path: Path) -> None:
 
     rig.clock.t = 0  # dropped, not just late
     assert await _refused(rig.reclaimer.reclaim(preview["token"])) == "reclaim_expired"
-    assert (rig.tree / "a" / "blob.bin").is_file()
+    assert (rig.tree / "dist" / "blob.bin").is_file()
     assert rig.fake.acted == [] and rig.reclaims == 0
 
 
 @needs_git
 async def test_the_newest_preview_replaces_the_held_plan(tmp_path: Path) -> None:
     rig = Setup(tmp_path)
-    _write(rig.tree, "a/blob.bin")
+    _write(rig.tree, "dist/blob.bin")
     first = await rig.reclaimer.preview()
     second = await rig.reclaimer.preview()
     assert first["token"] != second["token"]
 
     assert await _refused(rig.reclaimer.reclaim(first["token"])) == "reclaim_expired"
-    assert (rig.tree / "a").is_dir()
+    assert (rig.tree / "dist").is_dir()
 
-    shutil.rmtree(rig.tree / "a")
+    shutil.rmtree(rig.tree / "dist")
     third = await rig.reclaimer.preview()  # nothing to reclaim: no token, no plan
     assert third == {"token": None, "expires_at": None, "bytes": 0, "worktrees": [], "skipped": []}
     assert await _refused(rig.reclaimer.reclaim(second["token"])) == "reclaim_expired"
@@ -684,7 +856,7 @@ async def test_the_newest_preview_replaces_the_held_plan(tmp_path: Path) -> None
 @needs_git
 async def test_one_operation_at_a_time(tmp_path: Path) -> None:
     rig = Setup(tmp_path)
-    _write(rig.tree, "a/blob.bin")
+    _write(rig.tree, "dist/blob.bin")
     held = await rig.reclaimer.preview()
     rig.fake.gate = asyncio.Event()
     running = asyncio.create_task(rig.reclaimer.preview())
@@ -692,13 +864,13 @@ async def test_one_operation_at_a_time(tmp_path: Path) -> None:
 
     assert await _refused(rig.reclaimer.reclaim(held["token"])) == "reclaim_busy"
     assert await _refused(rig.reclaimer.preview()) == "reclaim_busy"
-    assert (rig.tree / "a" / "blob.bin").is_file() and rig.fake.acted == []
+    assert (rig.tree / "dist" / "blob.bin").is_file() and rig.fake.acted == []
 
     rig.fake.gate.set()
     newest = await running
     rig.fake.gate = None
     await rig.reclaimer.reclaim(newest["token"])
-    assert not (rig.tree / "a").exists()
+    assert not (rig.tree / "dist").exists()
 
 
 @needs_git
@@ -706,7 +878,7 @@ async def test_trees_past_the_deadline_are_not_reached(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rig = Setup(tmp_path)
-    _write(rig.tree, "a/blob.bin")
+    _write(rig.tree, "dist/blob.bin")
     rig.fake.trees.append(_idle(TREE_B, rig.tree, rig.main))
     rig.fake.idle_cost = 100  # `idle_trees` used the whole budget
 
@@ -738,8 +910,8 @@ async def test_refused_and_failed_trees_are_skipped_or_partial(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     rig = Setup(tmp_path)
-    _write(rig.tree, "a/blob.bin", b"x" * 3)
-    _write(rig.tree, "b/blob.bin", b"x" * 2)
+    _write(rig.tree, "dist/blob.bin", b"x" * 3)
+    _write(rig.tree, "target/blob.bin", b"x" * 2)
     for worktree_id in (TREE_B, "tree-c", "tree-d"):
         rig.fake.trees.append(_idle(worktree_id, rig.tree, rig.main))
     preview = await rig.reclaimer.preview()
@@ -751,7 +923,9 @@ async def test_refused_and_failed_trees_are_skipped_or_partial(
     }
     real = worktree_reclaim.delete_folder
     monkeypatch.setattr(
-        worktree_reclaim, "delete_folder", lambda tree, name: name != "b/" and real(tree, name)
+        worktree_reclaim,
+        "delete_folder",
+        lambda tree, name, trash: name != "target/" and real(tree, name, trash),
     )
     caplog.set_level(logging.WARNING)
 
@@ -767,7 +941,7 @@ async def test_refused_and_failed_trees_are_skipped_or_partial(
             {"worktree_id": "tree-d", **skipped, "reason": "git_settings_changed"},
         ],
     }
-    assert (rig.tree / "b" / "blob.bin").is_file()
+    assert (rig.tree / "target" / "blob.bin").is_file()
     assert rig.reclaims == 1
     assert caplog.records and all(
         str(tmp_path) not in record.getMessage() and "blob" not in record.getMessage()
@@ -776,9 +950,41 @@ async def test_refused_and_failed_trees_are_skipped_or_partial(
 
 
 @needs_git
+async def test_a_folder_a_program_holds_is_left_and_the_rest_go(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Setup(tmp_path)
+    _write(rig.tree, "dist/blob.bin", b"x" * 3)
+    held = _write(rig.tree, "node_modules/pkg/index.js", b"x" * 5)
+    beside = _write(rig.tree, "node_modules/a/other.js", b"x" * 5)  # not half-deleted either
+    preview = await rig.reclaimer.preview()
+    rename = os.rename
+
+    def refuse_held(source: Any, target: Any) -> None:
+        if Path(source).name == "node_modules":
+            raise PermissionError(13, "in use")
+        rename(source, target)
+
+    if sys.platform == "win32":
+        with held.open("rb"):  # a program holds a file open inside
+            reply = await rig.reclaimer.reclaim(preview["token"])
+    else:
+        monkeypatch.setattr(os, "rename", refuse_held)
+        reply = await rig.reclaimer.reclaim(preview["token"])
+        monkeypatch.undo()
+
+    assert reply["worktrees"] == [
+        {"worktree_id": TREE_A, "outcome": "partial", "bytes": 3, "deleted": 1, "left": 1}
+    ]
+    assert held.read_bytes() == b"x" * 5 and beside.is_file()
+    assert not (rig.tree / "dist").exists()
+    assert not os.path.lexists(_trash(rig.tree))
+
+
+@needs_git
 async def test_a_tree_whose_include_file_turns_unreadable_is_skipped(tmp_path: Path) -> None:
     rig = Setup(tmp_path)
-    _write(rig.tree, "a/blob.bin")
+    _write(rig.tree, "dist/blob.bin")
     preview = await rig.reclaimer.preview()
     _write(rig.tree, ".worktreeinclude", b"#" * (64 * 1024 + 1))
 
@@ -794,7 +1000,7 @@ async def test_a_tree_whose_include_file_turns_unreadable_is_skipped(tmp_path: P
             "left": 0,
         }
     ]
-    assert (rig.tree / "a" / "blob.bin").is_file()
+    assert (rig.tree / "dist" / "blob.bin").is_file()
 
 
 @needs_git
@@ -833,3 +1039,32 @@ async def test_preview_and_confirm_through_the_real_guard(tmp_path: Path) -> Non
     # The tree's own times were put back: it still reads as idle.
     trees, _skips = await rig.service.idle_trees()
     assert [found.row["worktree_id"] for found in trees] == [worktree.worktree_id]
+
+
+@needs_git
+async def test_what_a_failed_delete_leaves_is_purged_with_the_sweeps_trash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _home(tmp_path)
+    rig = home.rig
+    worktree = await home.make("clean")
+    tree = Path(worktree.path)
+    exclude = Path(_git(rig.repo, "rev-parse", "--git-path", "info/exclude").strip())
+    exclude = exclude if exclude.is_absolute() else rig.repo / exclude
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    exclude.write_text("node_modules/\n", encoding="utf-8")
+    _write(tree, "node_modules/pkg/index.js", b"x" * 64)
+    _age(tree, OLD)
+    rig.store.update_worktree_state(worktree.worktree_id, "ready", "ready", STAMP)
+    monkeypatch.setattr(worktree_reclaim, "_delete_trash", lambda _trash: None)  # it fails
+    reclaimer = Reclaimer(rig.service, rig.git)
+
+    preview = await reclaimer.preview()
+    reply = await reclaimer.reclaim(preview["token"])
+
+    assert reply["worktrees"][0]["outcome"] == "reclaimed"
+    assert not (tree / "node_modules").exists()
+    trash = tree.parent / f".trash-{worktree.worktree_id}"  # the name the service purges
+    assert (trash / "pkg" / "index.js").is_file()
+    await asyncio.to_thread(rig.service._purge_trash)  # pyright: ignore[reportPrivateUsage]
+    assert not os.path.lexists(trash) and tree.is_dir()

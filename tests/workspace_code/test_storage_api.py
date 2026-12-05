@@ -594,7 +594,7 @@ async def test_a_cancelled_reclaim_keeps_the_guard_until_the_deletion_ends(
     started, release = threading.Event(), threading.Event()
     deleted: list[str] = []
 
-    def delete(tree: Path, name: str) -> bool:
+    def delete(tree: Path, name: str, _trash: Path) -> bool:
         started.set()
         assert release.wait(HANG_GUARD_S)
         deleted.append(name)

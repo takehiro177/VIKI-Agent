@@ -1,12 +1,17 @@
-"""Reclaim build output: delete the git-ignored folders of idle work-home worktrees, previewed
-first and confirmed by an opaque single-use token.
+"""Reclaim build output: delete the build output and cache folders of idle work-home worktrees,
+previewed first and confirmed by an opaque single-use token.
 
 Only folders are deleted (a git-ignored file such as `.env` stays), only those Git lists as
 ignored and untracked that an ignore rule names (a pattern naming the folder, or the folder's own
-`*` `.gitignore`), never one that holds a file a `.worktreeinclude` names. A folder that is, or
-sits under, a link, junction or other reparse point is refused; on Windows `rmtree` walks by
-path, so a link made inside a folder while it is being deleted can still be followed. The server
-keeps the previewed plan; a confirm deletes
+`*` `.gitignore`), and of those only build output and caches by name: a folder whose last name is
+in `BUILD_OUTPUT` or ends in `.egg-info`. Other ignored folders (local notes, editor settings,
+a folder that only ignores itself) stay, and so does one that holds a file a `.worktreeinclude`
+names. A folder that is, or sits under, a link, junction or other reparse point is refused. A
+folder is moved out of the tree into the worktree service's `.trash-<worktree_id>` before it is
+deleted, so on Windows a folder that cannot be moved because a program holds files in it is left
+whole; on Windows `rmtree` walks by path, so a link made inside the moved folder while it is
+being deleted can still be followed.
+The server keeps the previewed plan; a confirm deletes
 only what that plan pinned and a fresh listing, taken under the tree's guard
 (`WorktreeService.reclaim_in`), still names. A log line names a code or an exception type, never
 a path.
@@ -19,7 +24,6 @@ import logging
 import os
 import re
 import secrets
-import shutil
 import stat
 import time
 from collections.abc import Callable
@@ -33,17 +37,22 @@ from viki_agent.code.code_git import CodeGit, chunks
 from viki_agent.code.worktree_archive import LONG_PATHS
 from viki_agent.code.worktree_probe import tree_bytes
 from viki_agent.code.worktree_ready import LIST_TIMEOUT_S, parts, readable_include
-from viki_agent.code.worktrees import (
-    WorktreeError,
-    WorktreeService,
-    _open_folders,
-    _writable_again,
-)
+from viki_agent.code.worktrees import WorktreeError, WorktreeService, _delete_trash
 from viki_agent.workspaces import _reparse
 
 PREVIEW_DEADLINE_S = 100.0
 PLAN_TTL_S = 600.0
 SHOWN_ENTRIES = 20
+# The last name of a folder Reclaim may delete once an ignore rule names it: build output and
+# dependency or tool caches, compared exactly (`Build` is not `build`). A name ending in
+# `.egg-info` counts too; no other name does, however the folder ignores itself.
+BUILD_OUTPUT = frozenset(
+    {
+        "node_modules", "__pycache__", "dist", "build", "out", "target", "coverage", "htmlcov",
+        ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", ".vite", ".angular",
+        ".gradle", ".tox", ".nox", ".eggs", ".venv", ".pytest_cache", ".ruff_cache", ".mypy_cache",
+    }
+)  # fmt: skip
 
 _LOGGER = logging.getLogger(__name__)
 _LOST = chr(0xFFFD)
@@ -100,14 +109,22 @@ def _named(git: CodeGit, tree: Path, listed: set[str]) -> set[str]:
     return named
 
 
+def _build_output(name: str) -> bool:
+    """Whether the folder `name` (ending in `/`) is build output or a cache: its last name is in
+    `BUILD_OUTPUT` or ends in `.egg-info`."""
+    last = name[:-1].rpartition("/")[2]
+    return last in BUILD_OUTPUT or last.endswith(".egg-info")
+
+
 def ignored_folders(git: CodeGit, tree: Path, main_root: Path) -> list[str]:
     """The folders of `tree` Git lists as untracked and ignored (`--directory`, so a wholly
-    ignored folder is one entry) that an ignore rule names (`_named`), sorted, each ending in
-    `/`. A file is never listed, nor a name with U+FFFD (Git's output was not UTF-8), one
-    `parts` refuses (`..`, `.git`, `git~N`), one no rule names (a folder holding only `.env`
-    under a `.env` pattern), or one under another listed folder. A folder that is, or holds, a
-    file the main checkout's or the tree's `.worktreeinclude` names is left out whole; an
-    unreadable include file is `include_unreadable` before any listing (`readable_include`).
+    ignored folder is one entry) that an ignore rule names (`_named`) and that are build output
+    or a cache by name (`_build_output`), sorted, each ending in `/`. A file is never listed, nor a
+    name with U+FFFD (Git's output was not UTF-8), one `parts` refuses (`..`, `.git`, `git~N`),
+    one no rule names (a folder holding only `.env` under a `.env` pattern), another ignored
+    folder (`docs/work/`, `.idea/`), or one under another listed folder. A folder that is, or
+    holds, a file the main checkout's or the tree's `.worktreeinclude` names is left out whole;
+    an unreadable include file is `include_unreadable` before any listing (`readable_include`).
     Git's refusals of the listing are `CodeError`s."""
     includes = [
         f"--exclude-from={os.fspath(path)}"
@@ -120,7 +137,9 @@ def ignored_folders(git: CodeGit, tree: Path, main_root: Path) -> list[str]:
             for name in _listed(git, tree, "--exclude-standard", "--directory")
             if name.endswith("/") and _LOST not in name and parts(name[:-1]) is not None
         }
-        named = _named(git, tree, listed) if listed else set()
+        named = {
+            name for name in (_named(git, tree, listed) if listed else set()) if _build_output(name)
+        }
         folders = sorted(name for name in named if not _under(name, named))
         if not includes or not folders:
             return folders
@@ -160,31 +179,73 @@ def folder_bytes(tree: Path, name: str) -> int | None:
     return None if chain is None else tree_bytes(chain[-1][0])
 
 
-def delete_folder(tree: Path, name: str) -> bool:
-    """Delete the folder `tree/<name>` with everything in it; True when it is gone. `tree`, each
-    folder on the way and the folder itself must be plain folders, and the folder's real path
-    must be `tree`'s real path joined with `name`, so nothing outside `tree` is reached. A link
-    inside is removed as a link, its target left alone; a read-only entry is made writable first.
-    The times of `tree` and the folders on the way are put back afterwards, so the tree's idle
-    time holds. Any failure is False, and what is left stays."""
+def _same_folder(path: Path, info: os.stat_result) -> bool:
+    """Whether `path` is still the plain folder `info` was taken from."""
+    try:
+        moved = path.lstat()
+    except OSError:
+        return False
+    return not _reparse(moved) and stat.S_ISDIR(moved.st_mode) and os.path.samestat(moved, info)
+
+
+def _hold(trash: Path) -> None:
+    """Rename a moved folder that could not be moved back, so it is not what it was swapped for
+    and the purge, which looks up only `.trash-<worktree_id>`, never deletes it: to
+    `.reclaim-held-<worktree_id>-<8 hex>` beside it. A refusal leaves it where it is."""
+    held = trash.with_name(
+        f".reclaim-held-{trash.name.removeprefix('.trash-')}-{secrets.token_hex(4)}"
+    )
+    try:
+        os.rename(trash, held)
+    except OSError as exc:
+        _LOGGER.warning("reclaim: moved folder not held aside (%s)", type(exc).__name__)
+        return
+    _LOGGER.warning("reclaim: moved folder held aside")
+
+
+def delete_folder(tree: Path, name: str, trash: Path) -> bool:
+    """Move the folder `tree/<name>` out of the tree to `trash`, then delete it there with
+    everything in it; True when it is gone from the tree. `trash` is the `.trash-<worktree_id>`
+    the worktree service names beside the tree, on the same volume, so what a failed delete
+    leaves there is purged with the sweep's other trash (`WorktreeService._purge_trash`); it
+    must not exist yet. `tree`, each folder on the way and the folder itself must be plain
+    folders, and the folder's real path must be `tree`'s real path joined with `name`, so
+    nothing outside `tree` is reached. A refused move (on Windows, a program holds a file open
+    inside) deletes nothing and is False. The moved folder must still be the plain folder
+    checked, else it is moved back and the answer is False; when it cannot be moved back it
+    is renamed `.reclaim-held-<worktree_id>-<8 hex>` beside the trash (`_hold`), which the purge
+    never touches, and the answer is still False. A link inside is removed as a link,
+    its target left alone; a read-only entry is made writable first (`_delete_trash`). The times
+    of `tree` and the folders on the way are put back afterwards, so the tree's idle time
+    holds."""
     try:
         chain = _plain_chain(tree, name)
         if chain is None:
             return False
-        folder = chain[-1][0]
+        folder, info = chain[-1]
         wanted = os.path.join(os.path.realpath(tree), *name[:-1].split("/"))
         if os.path.normcase(os.path.realpath(folder)) != os.path.normcase(wanted):
             return False
     except OSError, ValueError:
         return False
     try:
-        _open_folders(folder)
-        shutil.rmtree(folder, onexc=_writable_again)
-        # A link swapped in after the check makes `rmtree` return having deleted nothing.
+        if os.path.lexists(trash):  # an earlier leftover the purge has not deleted yet
+            _LOGGER.warning("reclaim: folder kept (trash in the way)")
+            return False
+        try:
+            os.rename(folder, trash)
+        except OSError as exc:
+            _LOGGER.warning("reclaim: folder in use, kept (%s)", type(exc).__name__)
+            return False
+        if not _same_folder(trash, info):  # something else was swapped in before the move
+            try:
+                os.rename(trash, folder)
+            except OSError as exc:
+                _LOGGER.warning("reclaim: move not undone (%s)", type(exc).__name__)
+                _hold(trash)
+            return False
+        _delete_trash(trash)
         return not os.path.lexists(folder)
-    except OSError as exc:
-        _LOGGER.warning("reclaim: folder not deleted (%s)", type(exc).__name__)
-        return False
     finally:
         for path, info in chain[:-1]:
             try:
@@ -353,8 +414,9 @@ class Reclaimer:
                 _LOGGER.warning("reclaim: tree not listed again (%s)", exc.code)
                 return _skipped(_reason(exc.code))
             deleted = left = size = 0
+            trash = tree.parent / f".trash-{pinned.worktree_id}"
             for name, measured in pinned.entries:
-                if name in fresh and delete_folder(tree, name):
+                if name in fresh and delete_folder(tree, name, trash):
                     deleted += 1
                     size += measured
                 elif os.path.lexists(tree / name):

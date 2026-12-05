@@ -1145,14 +1145,22 @@ is still running. The panel lists each worktree with **Size**, **Scratch**, **Id
 - **Budget:** set **Work home budget (GB)** in Settings (key `code.storage_budget_gb`). There is no
   budget by default. With one set, the panel says when the work home is over it.
 - **Free space:** a new worktree is refused when the drive has less than 5 GB free, and so is a
-  restore ("New worktrees are refused under {floor} free").
-- **Reclaim build output…:** select it, read the preview of git-ignored folders in idle worktrees,
-  then select **Delete** to remove them; **Cancel** sends nothing. Reclaim deletes folders an
-  ignore rule names, such as `node_modules` or `build`, and cache folders that ignore themselves,
-  such as `.venv`. Loose ignored files such as `.env`, folders holding only such files, and
-  folders named in `.worktreeinclude` stay. A folder that is a link or junction, or sits under
-  one, is left alone. The preview expires after 10 minutes; select **Reclaim build output…**
-  again for a new one.
+  restore ("New worktrees are refused under 5 GB free").
+- **Reclaim build output…:** select it, read the preview of build output and caches in idle
+  worktrees, then select **Delete** to remove them; **Cancel** sends nothing. Reclaim deletes
+  only git-ignored folders an ignore rule names whose own name is a build output or cache name:
+  `node_modules`, `__pycache__`, `dist`, `build`, `out`, `target`, `coverage`, `htmlcov`,
+  `.next`, `.nuxt`, `.svelte-kit`, `.turbo`, `.parcel-cache`, `.vite`, `.angular`, `.gradle`,
+  `.tox`, `.nox`, `.eggs`, `.venv`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache` or a name
+  ending in `.egg-info`, matched exactly, case included. A folder with another name that only
+  ignores itself, with its own `.gitignore` of `*`, is not deleted. Other ignored folders, such
+  as local notes, a plan under an ignored `docs/work/` or editor settings like `.idea`, stay,
+  and so do loose ignored files such as `.env`, folders holding only such files, and folders
+  named in `.worktreeinclude`. A folder that is a link or junction, or sits under one, is left
+  alone. Each folder is moved out of the worktree before it is deleted. On Windows, a folder
+  that can't be moved because a program holds files in it is left whole, and the result counts
+  it as left. The preview expires after 10 minutes; select **Reclaim build output…** again for
+  a new one.
 - **After a reclaim:** setup runs again next time you use the worktree.
 
 A chat can read the same numbers:

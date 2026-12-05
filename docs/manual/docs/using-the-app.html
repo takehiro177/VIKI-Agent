@@ -994,14 +994,22 @@ is still running. The panel lists each worktree with <strong>Size</strong>, <str
 <li><strong class="label-term">Budget</strong><div class="label-body">set <strong>Work home budget (GB)</strong> in Settings (key <code>code.storage_budget_gb</code>). There is no
 budget by default. With one set, the panel says when the work home is over it.</div></li>
 <li><strong class="label-term">Free space</strong><div class="label-body">a new worktree is refused when the drive has less than 5 GB free, and so is a
-restore (&quot;New worktrees are refused under {floor} free&quot;).</div></li>
-<li><strong class="label-term">Reclaim build output…</strong><div class="label-body">select it, read the preview of git-ignored folders in idle worktrees,
-then select <strong>Delete</strong> to remove them; <strong>Cancel</strong> sends nothing. Reclaim deletes folders an
-ignore rule names, such as <code>node_modules</code> or <code>build</code>, and cache folders that ignore themselves,
-such as <code>.venv</code>. Loose ignored files such as <code>.env</code>, folders holding only such files, and
-folders named in <code>.worktreeinclude</code> stay. A folder that is a link or junction, or sits under
-one, is left alone. The preview expires after 10 minutes; select <strong>Reclaim build output…</strong>
-again for a new one.</div></li>
+restore (&quot;New worktrees are refused under 5 GB free&quot;).</div></li>
+<li><strong class="label-term">Reclaim build output…</strong><div class="label-body">select it, read the preview of build output and caches in idle
+worktrees, then select <strong>Delete</strong> to remove them; <strong>Cancel</strong> sends nothing. Reclaim deletes
+only git-ignored folders an ignore rule names whose own name is a build output or cache name:
+<code>node_modules</code>, <code>__pycache__</code>, <code>dist</code>, <code>build</code>, <code>out</code>, <code>target</code>, <code>coverage</code>, <code>htmlcov</code>,
+<code>.next</code>, <code>.nuxt</code>, <code>.svelte-kit</code>, <code>.turbo</code>, <code>.parcel-cache</code>, <code>.vite</code>, <code>.angular</code>, <code>.gradle</code>,
+<code>.tox</code>, <code>.nox</code>, <code>.eggs</code>, <code>.venv</code>, <code>.pytest_cache</code>, <code>.ruff_cache</code>, <code>.mypy_cache</code> or a name
+ending in <code>.egg-info</code>, matched exactly, case included. A folder with another name that only
+ignores itself, with its own <code>.gitignore</code> of <code>*</code>, is not deleted. Other ignored folders, such
+as local notes, a plan under an ignored <code>docs/work/</code> or editor settings like <code>.idea</code>, stay,
+and so do loose ignored files such as <code>.env</code>, folders holding only such files, and folders
+named in <code>.worktreeinclude</code>. A folder that is a link or junction, or sits under one, is left
+alone. Each folder is moved out of the worktree before it is deleted. On Windows, a folder
+that can&#x27;t be moved because a program holds files in it is left whole, and the result counts
+it as left. The preview expires after 10 minutes; select <strong>Reclaim build output…</strong> again for
+a new one.</div></li>
 <li><strong class="label-term">After a reclaim</strong><div class="label-body">setup runs again next time you use the worktree.</div></li>
 </ul>
 <p>A chat can read the same numbers:</p>

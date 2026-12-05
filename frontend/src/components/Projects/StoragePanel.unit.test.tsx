@@ -295,7 +295,9 @@ describe("the rows", () => {
       ]),
     });
     const rules = screen.getAllByRole("listitem");
-    expect(rules[0]?.textContent).toContain("Removed: clean, proven merged, idle 72 h");
+    expect(rules[0]?.textContent).toContain(
+      "Removed: clean, proven merged, idle 24 h (72 h for a branch you named)",
+    );
     expect(rules[0]?.textContent).toContain("matches 2 now");
     expect(rules[1]?.textContent).toContain("matches 1 now");
     expect(rules[2]?.textContent).toContain("Always kept:");
@@ -419,7 +421,7 @@ describe("Reclaim build output", () => {
     expect(api.reclaim).not.toHaveBeenCalled();
     const text = dialog.textContent ?? "";
     expect(text).toContain(
-      `Delete ${formatBytes(3_328_599_654)} of ignored folders in 2 worktrees? Files named in .worktreeinclude are kept.`,
+      `Delete ${formatBytes(3_328_599_654)} of build output and caches in 2 worktrees? Other ignored folders and files, and files named in .worktreeinclude, are kept.`,
     );
     expect(text).toContain(`app › dark-mode · ${formatBytes(2_100_000_000)}`);
     expect(text).toContain(`node_modules/ · ${formatBytes(1_900_000_000)}`);
@@ -500,7 +502,7 @@ describe("Reclaim build output", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     const second = await openConfirm();
     expect(second.textContent).toContain(
-      `Delete ${formatBytes(500_000_000)} of ignored folders in 1 worktree?`,
+      `Delete ${formatBytes(500_000_000)} of build output and caches in 1 worktree?`,
     );
     expect(second.textContent).not.toContain("node_modules/");
     fireEvent.click(within(second).getByRole("button", { name: "Delete" }));
@@ -568,7 +570,7 @@ describe("Reclaim build output", () => {
       preview({ token: null, expires_at: null, bytes: 0, worktrees: [] }),
     );
     fireEvent.click(reclaimButton());
-    expect(await screen.findByText("No ignored folders to reclaim.")).toBeTruthy();
+    expect(await screen.findByText("No build output or caches to reclaim.")).toBeTruthy();
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(api.reclaim).not.toHaveBeenCalled();
   });
@@ -620,7 +622,7 @@ describe("Reclaim build output", () => {
     );
     const dialog = await openConfirm();
     expect(dialog.textContent).toContain(
-      `${formatBytes(500_000_000)} of ignored folders in 1 worktree?`,
+      `${formatBytes(500_000_000)} of build output and caches in 1 worktree?`,
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     expect(
@@ -628,10 +630,12 @@ describe("Reclaim build output", () => {
     ).toBeTruthy();
   });
 
-  test("the hint says folders", () => {
+  test("the hint names build output and caches, and what stays", () => {
     setup();
     expect(
-      screen.getByText("Deletes git-ignored folders, such as build output, in idle worktrees."),
+      screen.getByText(
+        "Deletes build output and caches, such as node_modules, dist, __pycache__ and .venv, in idle worktrees. Other ignored folders, such as notes or editor settings, and ignored files such as .env stay.",
+      ),
     ).toBeTruthy();
   });
 
