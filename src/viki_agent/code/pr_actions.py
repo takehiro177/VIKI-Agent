@@ -161,17 +161,22 @@ class PullActions:
         root_physical_id: str,
         head_oid: str,
         title: str,
+        base: str,
     ) -> Created:
         """Open a draft pull request of the worktree's branch, pushed at `head_oid`, into the
         folder's base branch on the same GitHub repository, titled `title` (hidden characters
-        removed, then stripped: 1 to `MAX_TITLE_CHARS`), with an empty body. Refuses `no_base`,
-        `not_pushed`, `pr_exists` and `create_refused` besides the shared checks."""
+        removed, then stripped: 1 to `MAX_TITLE_CHARS`), with an empty body. `base` is the base
+        the window showed: the folder's base branch now must be the same (any letter case), else
+        `pr_changed`. Refuses `no_base`, `not_pushed`, `pr_exists` and `create_refused` besides
+        the shared checks."""
         text = _title(title)
         _require_oid(head_oid)
+        if not isinstance(base, str) or not valid_branch(base):
+            raise CodeError("invalid_body")
         workspace_id, branch = await self._admitted(worktree_id, policy_revision, root_physical_id)
         with self._one_action(worktree_id):
             return await asyncio.to_thread(
-                self._create, workspace_id, worktree_id, branch, head_oid, text
+                self._create, workspace_id, worktree_id, branch, head_oid, text, base
             )
 
     async def ready(
@@ -289,11 +294,20 @@ class PullActions:
     # --- the writes ---------------------------------------------------------------------------
 
     def _create(
-        self, workspace_id: str, worktree_id: str, branch: str, head_oid: str, title: str
+        self,
+        workspace_id: str,
+        worktree_id: str,
+        branch: str,
+        head_oid: str,
+        title: str,
+        shown: str,
     ) -> Created:
         with self._gh.slot(wait=GH_TIMEOUT_S):
             target, status = self._target(workspace_id, worktree_id, branch, head_oid)
             base = self._base(workspace_id, target)
+            # The main checkout may have switched branch since the window showed its confirm.
+            if base.casefold() != shown.casefold():
+                raise CodeError("pr_changed")
             self._pushed(target)
             if _open_on_branch(status):
                 raise CodeError("pr_exists")

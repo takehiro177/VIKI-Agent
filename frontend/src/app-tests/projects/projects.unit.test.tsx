@@ -1652,6 +1652,7 @@ test("AC-13: Publish draft PR asks first, then pushes, then creates with the sho
       root_physical_id: "12:34",
       head_oid: HEAD,
       title: "Login fails on Safari",
+      base: "main",
     },
   ]);
   expect(push.mock.invocationCallOrder[0]).toBeLessThan(

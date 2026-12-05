@@ -34,7 +34,7 @@ const code = (promise: Promise<unknown>) =>
     () => null,
     (error: unknown) => (error instanceof PrActionsApiError ? error.code : "other"),
   );
-const create = { ...base, title: "Fix login redirect" };
+const create = { ...base, title: "Fix login redirect", base: "main" };
 
 test("create posts the exact body, title included, and parses the new pull request", async () => {
   const fetchImpl = reply({ outcome: "created", number: 41, url: URL_41 }, 201);
@@ -48,6 +48,17 @@ test("create posts the exact body, title included, and parses the new pull reque
   expect(init.method).toBe("POST");
   expect(init.headers).toEqual(JSON_HEADERS);
   expect(JSON.parse(String(init.body))).toEqual(create);
+});
+
+test("create sends the base branch the confirm showed and refuses an empty one locally", async () => {
+  const fetchImpl = reply({ outcome: "created", number: 41, url: URL_41 }, 201);
+  await createPrActionsApi("tok", fetchImpl).create(T, { ...create, base: "release/2" });
+  expect(JSON.parse(String(call(fetchImpl)[1].body))).toMatchObject({ base: "release/2" });
+  const refused = reply({});
+  const api = createPrActionsApi("tok", refused);
+  for (const bad of ["", undefined, 5])
+    expect(await code(api.create(T, { ...create, base: bad as never }))).toBe("invalid_body");
+  expect(refused).not.toHaveBeenCalled();
 });
 
 test("create accepts a pull request whose address gh did not print", async () => {

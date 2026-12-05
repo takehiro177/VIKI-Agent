@@ -9,7 +9,7 @@
  * after every git action.
  *
  * It is also the Merge gate: Publish draft PR, Open draft PR and Merge ask first with a card that
- * keeps what it showed (the title, the pull request and the commit) and sends exactly that; Mark
+ * keeps what it showed (the title, the base, the pull request and the commit) and sends exactly that; Mark
  * ready runs at once; Send failures and Send review put an unsent draft in a chat's box; the
  * waiting kinds are text. Each of them waits while a chat's turn runs here. */
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
@@ -420,8 +420,8 @@ export function WorktreePage({
       ? { text: t("projects.pr.created_plain"), refusal: false }
       : { text: tf("projects.pr.created", { number }), refusal: false };
 
-  /** Publish pushes the branch first, then both create the draft pull request with the title the
-   * card showed. */
+  /** Publish pushes the branch first, then both create the draft pull request with the title and
+   * base the card showed. */
   async function createDraft(card: PrConfirm & { kind: "publish" | "open_draft" }): Promise<void> {
     if (prActions === undefined || row.worktreeId === null || !canPr) return;
     const publishing = card.kind === "publish";
@@ -450,7 +450,11 @@ export function WorktreePage({
       }
       const body = head === null ? null : prBody(head);
       if (body === null) return null;
-      const made = await prActions.create(worktreeId, { ...body, title: card.title });
+      const made = await prActions.create(worktreeId, {
+        ...body,
+        title: card.title,
+        base: card.base,
+      });
       return created(made.number);
     }, publishing);
   }

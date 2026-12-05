@@ -1079,7 +1079,12 @@ describe("pull request actions", () => {
         branch: "viki/fix-login",
         head_oid: OID,
       });
-      expect(create).toHaveBeenCalledWith(T, { ...body, head_oid: OID, title: TITLE });
+      expect(create).toHaveBeenCalledWith(T, {
+        ...body,
+        head_oid: OID,
+        title: TITLE,
+        base: "main",
+      });
       expect(statusText("Draft pull request #41 is open on GitHub.")).toBeTruthy();
       expect(screen.queryByRole("alertdialog")).toBeNull();
       expect(health).toHaveBeenCalledTimes(2);
@@ -1109,6 +1114,24 @@ describe("pull request actions", () => {
       inDialog("Publish draft PR");
       await settle();
       expect((create.mock.calls[0] as unknown[])[1]).toMatchObject({ title: TITLE });
+    });
+
+    test("the base stays the one shown even when the row's base changes under the card", async () => {
+      const { create, props, rerender } = publish();
+      await settle();
+      click("Publish draft PR");
+      expect(dialog().textContent).toContain("into main on GitHub");
+      const moved = { name: "origin/develop", oid: "2".repeat(40), remote: "origin" } as const;
+      const health = vi.fn(() =>
+        Promise.resolve(healthOf(healthRow({ base_ahead: 1, remote: READY }), moved)),
+      );
+      rerender(<WorktreePage {...props} sync={{ ...props.sync, health } as never} />);
+      await settle();
+      inDialog("Publish draft PR");
+      await settle();
+      expect(health).toHaveBeenCalled();
+      const sent = (create.mock.calls[0] as unknown[])[1] as { base: string };
+      expect(sent.base).toBe("main");
     });
 
     const BRANCH_CHANGED =
@@ -1235,9 +1258,31 @@ describe("pull request actions", () => {
       inDialog("Open draft PR");
       await settle();
       expect(push).not.toHaveBeenCalled();
-      expect(create).toHaveBeenCalledWith(T, { ...body, head_oid: OID, title: TITLE });
+      expect(create).toHaveBeenCalledWith(T, {
+        ...body,
+        head_oid: OID,
+        title: TITLE,
+        base: "main",
+      });
       expect(statusText("Draft pull request #41 is open on GitHub.")).toBeTruthy();
       expect(props.onPrChanged).toHaveBeenCalledWith(W);
+    });
+
+    test("the base stays the one shown even when the row's base changes under the card", async () => {
+      const { create, props, rerender } = open();
+      await settle();
+      click("Open draft PR");
+      expect(dialog().textContent).toContain("into main on GitHub");
+      const moved = { name: "origin/develop", oid: "2".repeat(40), remote: "origin" } as const;
+      const pushed = healthRow({ base_ahead: 1, remote: { ...READY, ahead: 0, behind: 0 } });
+      const health = vi.fn(() => Promise.resolve(healthOf(pushed, moved)));
+      rerender(<WorktreePage {...props} sync={{ ...props.sync, health } as never} />);
+      await settle();
+      inDialog("Open draft PR");
+      await settle();
+      expect(health).toHaveBeenCalled();
+      const sent = (create.mock.calls[0] as unknown[])[1] as { base: string };
+      expect(sent.base).toBe("main");
     });
 
     test("Cancel creates nothing", async () => {

@@ -62,7 +62,7 @@ ADMISSION = {"policy_revision": 7, "root_physical_id": "12:345"}
 ROUTES: dict[str, tuple[str, dict[str, Any]]] = {
     "create": (
         f"/api/v2/worktrees/{WT}/pull-request/create",
-        {**ADMISSION, "head_oid": OID, "title": TITLE},
+        {**ADMISSION, "head_oid": OID, "title": TITLE, "base": "main"},
     ),
     "ready": (
         f"/api/v2/worktrees/{WT}/pull-request/ready",
@@ -205,7 +205,7 @@ def test_each_route_answers_the_contract_and_passes_the_body_as_sent() -> None:
     assert kept["cleanup"]["action"] == "keep" and kept["cleanup"]["reason"] == "live"
     assert queued == {"outcome": "queued", "number": 41, "cleanup": None}
     assert stub.calls == [
-        ("create", (WT, 7, "12:345", OID, TITLE)),
+        ("create", (WT, 7, "12:345", OID, TITLE, "main")),
         ("ready", (WT, 7, "12:345", 41, OID)),
         *[("merge", (WT, 7, "12:345", 41, OID, "main"))] * 3,
     ]
@@ -298,10 +298,10 @@ def _bad_bodies() -> list[Any]:
             for index, value in enumerate([DROP, *BAD_VALUES[key]]):
                 cases.append(pytest.param(route, key, value, id=f"{route}-{key}-{index}"))
         cases.append(pytest.param(route, "extra", 1, id=f"{route}-extra"))
-    # A title only create takes; a number only ready and merge take; a base only merge takes.
+    # A title only create takes; a number only ready and merge take; a base only create and merge
+    # take.
     cases.append(pytest.param("ready", "title", TITLE, id="ready-title"))
     cases.append(pytest.param("ready", "base", "main", id="ready-base"))
-    cases.append(pytest.param("create", "base", "main", id="create-base"))
     cases.append(pytest.param("merge", "title", TITLE, id="merge-title"))
     cases.append(pytest.param("create", "number", 41, id="create-number"))
     return cases
@@ -497,7 +497,7 @@ def test_an_untrusted_project_is_refused_before_any_gh_run(tmp_path: Path) -> No
     rig = Rig(tmp_path, trust=False)
     with TestClient(_app(rig.actions)) as client:
         for route, fields in (
-            ("create", {"head_oid": rig.head, "title": TITLE}),
+            ("create", {"head_oid": rig.head, "title": TITLE, "base": "main"}),
             ("ready", {"number": 41, "head_oid": rig.head}),
             ("merge", {"number": 41, "head_oid": rig.head, "base": "main"}),
         ):
@@ -510,7 +510,10 @@ def test_a_real_create_sends_the_title_it_was_given(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
     rig.answer(_out([]), Done(stdout=f"{PULL}/41\n"))
     with TestClient(_app(rig.actions)) as client:
-        body = _answer(post(client, *_real(rig, "create", head_oid=rig.head, title=TITLE)), 201)
+        body = _answer(
+            post(client, *_real(rig, "create", head_oid=rig.head, title=TITLE, base="main")),
+            201,
+        )
         stale = post(client, *_real(rig, "merge", number=41, head_oid="c" * 40, base="main"))
     assert body == {"outcome": "created", "number": 41, "url": f"{PULL}/41"}
     assert rig.argvs()[1] == [
@@ -525,6 +528,18 @@ def test_a_real_create_sends_the_title_it_was_given(tmp_path: Path) -> None:
     ]
     _refused(stale, 409, "stale_review")
     assert len(rig.run.calls) == 2
+
+
+@needs_git
+def test_a_real_create_for_another_base_than_the_checkouts_is_409_pr_changed(
+    tmp_path: Path,
+) -> None:
+    rig = Rig(tmp_path)
+    rig.answer(_out([]))
+    fields = {"head_oid": rig.head, "title": TITLE, "base": "release/2.0"}
+    with TestClient(_app(rig.actions)) as client:
+        _refused(post(client, *_real(rig, "create", **fields)), 409, "pr_changed")
+    assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"]]
 
 
 # --- mounted in the real app --------------------------------------------------------------------
@@ -563,7 +578,7 @@ def test_the_real_app_mounts_the_gates_for_the_window_token_only(
 
 # The bodies exactly as the window sends them: frontend/src/clients/code/prActionsApi.ts posts
 # `JSON.stringify(body)` of what WorktreePage builds, `{...prBody(head), number, base}` for a merge
-# and `{...prBody(head), title}` for a create, `prBody` being
+# and `{...prBody(head), title, base}` for a create, `prBody` being
 # `{policy_revision, root_physical_id, head_oid}`.
 WINDOW_MERGE = (
     '{"policy_revision":7,"root_physical_id":"12:345","head_oid":"' + OID + '",'
@@ -571,7 +586,7 @@ WINDOW_MERGE = (
 )
 WINDOW_CREATE = (
     '{"policy_revision":7,"root_physical_id":"12:345","head_oid":"' + OID + '",'
-    '"title":"Fix login redirect"}'
+    '"title":"Fix login redirect","base":"main"}'
 )
 
 
@@ -604,5 +619,5 @@ def test_the_windows_exact_bodies_reach_the_service_in_the_real_app(
     assert _answer(created, 201) == {"outcome": "created", "number": 41, "url": URL}
     assert calls == [
         ("merge", (WT, 7, "12:345", 41, OID, "main")),
-        ("create", (WT, 7, "12:345", OID, TITLE)),
+        ("create", (WT, 7, "12:345", OID, TITLE, "main")),
     ]

@@ -122,13 +122,19 @@ class Rig:
         return [call["argv"][1:] for call in self.run.calls]
 
     async def create(
-        self, title: object = TITLE, *, head: str | None = None, worktree_id: str | None = None
+        self,
+        title: object = TITLE,
+        *,
+        head: str | None = None,
+        worktree_id: str | None = None,
+        base: object = "main",
     ) -> Created:
         return await self.actions.create(
             worktree_id or self.worktree_id,
             *self.admission(),
             self.head if head is None else head,
             title,  # type: ignore[arg-type]  # a body's field, checked by the service
+            base,  # type: ignore[arg-type]  # a body's field, checked by the service
         )
 
     async def ready(self, number: int = 41, *, head: str | None = None) -> Readied:
@@ -368,6 +374,39 @@ async def test_create_refuses_a_folder_with_no_base(
     monkeypatch.setattr(pr_actions, "sync_base", lambda _git, _folder: None)
     rig.answer(_out([]))
     assert await _refused(rig.create()) == "no_base"
+
+
+async def test_create_refuses_when_the_main_checkouts_branch_changed_since_the_confirm(
+    rig: Rig,
+) -> None:
+    # The owner's confirm showed `main`; a switch in the main checkout then moved the base.
+    _git(rig.code.folder, "switch", "-q", "-c", "release/2.0")
+    rig.answer(_out([]), _url())
+    assert await _refused(rig.create(base="main")) == "pr_changed"
+    assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"]]
+
+
+async def test_create_opens_the_draft_into_the_base_the_confirm_showed(rig: Rig) -> None:
+    _git(rig.code.folder, "switch", "-q", "-c", "release/2.0")
+    rig.answer(_out([]), _url())
+    assert (await rig.create(base="release/2.0")).number == 41
+    assert "--base=release/2.0" in rig.argvs()[1]
+
+
+async def test_create_compares_the_base_without_letter_case(rig: Rig) -> None:
+    rig.answer(_out([]), _url())
+    assert (await rig.create(base="MAIN")).number == 41
+    assert "--base=main" in rig.argvs()[1]
+
+
+@pytest.mark.parametrize("base", ["", "-main", "a..b", "HEAD", "x" * 101, "main\n", 5, None])
+async def test_create_refuses_a_bad_base_before_git_or_gh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: object
+) -> None:
+    rig = Rig(tmp_path)
+    monkeypatch.setattr(rig.code.store, "get_worktree", _unreachable)
+    assert await _refused(rig.create(base=base)) == "invalid_body"
+    assert rig.run.calls == []
 
 
 async def test_create_answers_gh_refusals_by_their_codes(
@@ -718,7 +757,7 @@ async def test_a_bot_copy_is_refused_before_the_admission(
     monkeypatch.setattr(rig.code.store, "copy_states", lambda ids: {i: {} for i in ids})
     revision, physical = rig.admission()
     for call in (
-        rig.actions.create(rig.worktree_id, revision + 1, physical, rig.head, TITLE),
+        rig.actions.create(rig.worktree_id, revision + 1, physical, rig.head, TITLE, "main"),
         rig.actions.ready(rig.worktree_id, revision + 1, physical, 41, rig.head),
         rig.actions.merge(rig.worktree_id, revision + 1, physical, 41, rig.head, "main"),
     ):

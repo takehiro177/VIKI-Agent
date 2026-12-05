@@ -98,12 +98,12 @@ def _title(value: object) -> bool:
 
 
 def _base(value: object) -> bool:
-    """The base branch the merge confirm showed."""
+    """The base branch the confirm showed."""
     return isinstance(value, str) and valid_branch(value)
 
 
 _ADMISSION = {"policy_revision": _revision, "root_physical_id": _physical_id}
-_CREATE_BODY = {**_ADMISSION, "head_oid": _oid, "title": _title}
+_CREATE_BODY = {**_ADMISSION, "head_oid": _oid, "title": _title, "base": _base}
 _NUMBERED_BODY = {**_ADMISSION, "number": valid_number, "head_oid": _oid}
 _MERGE_BODY = {**_NUMBERED_BODY, "base": _base}
 
@@ -125,6 +125,7 @@ def pr_action_routes(
             body["root_physical_id"],
             body["head_oid"],
             body["title"],
+            body["base"],
         )
         return json_response(created.as_json(), 201)
 

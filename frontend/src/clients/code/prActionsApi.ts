@@ -53,6 +53,8 @@ export interface PrActionBase {
 export interface PrCreateBody extends PrActionBase {
   /** The title the window showed on its confirm, sent as is. */
   title: string;
+  /** The base branch the confirm showed; the server refuses `pr_changed` when its own differs. */
+  base: string;
 }
 export interface PrActionBody extends PrActionBase {
   number: number;
@@ -165,6 +167,7 @@ export function createPrActionsApi(token: string, fetchImpl: typeof fetch = fetc
   }
   return {
     async create(worktreeId, body, signal) {
+      if (!str(body.base) || !body.base) throw new PrActionsApiError("invalid_body");
       return parseCreate(await post(worktreeId, "create", body, CREATE_TIMEOUT, signal));
     },
     async ready(worktreeId, body, signal) {

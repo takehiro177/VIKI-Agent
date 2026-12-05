@@ -428,17 +428,18 @@ gh pr merge <number> --repo=<owner>/<name> --squash --match-head-commit=<40-hex 
 - **Pre-checks, in order:** the worktree is ready and not a Bot's copy, the project is trusted and
   unchanged, no other pull request action runs on the worktree, a run slot is free, the worktree's
   head is the commit the window showed, and the pull request read agrees. **Publish draft PR** and
-  **Open draft PR** also need the base branch on the same GitHub repository, the branch pushed at
-  that head and no open pull request already on the branch. Every action also needs the worktree
-  still on the branch it was made for. **Mark ready for review** and **Merge** need the pull request
-  still open at that head, a draft for ready and not a draft for merge. **Merge** also needs, on a
-  fresh read just before it runs, the pull request into the base the confirm showed, no review
-  required or changes requested, not blocked, and no check failed or still pending. Each refusal
-  has a fixed message; nothing is retried.
+  **Open draft PR** also need the base branch on the same GitHub repository and the base the
+  confirm showed (a main checkout switched to another branch before the click is refused), the
+  branch pushed at that head and no open pull request already on the branch. Every action also
+  needs the worktree still on the branch it was made for. **Mark ready for review** and **Merge**
+  need the pull request still open at that head, a draft for ready and not a draft for merge.
+  **Merge** also needs, on a fresh read just before it runs, the pull request into the base the
+  confirm showed, no review required or changes requested, not blocked, and no check failed or
+  still pending. Each refusal has a fixed message; nothing is retried.
 - **Publish and Open draft PR confirms:** the confirm shows the branch, the base and the title the
   pull request will carry, and says anyone who can see the repository can see it. The window sends
-  that title, and the draft has an empty body. The title is the worktree's purpose when it has one,
-  else its name, so read it before you confirm.
+  that title and base, and the draft has an empty body. The title is the worktree's purpose when it
+  has one, else its name, so read it before you confirm.
 - **Merge confirm:** it names the pull request number, its title, the base and the first 12
   characters of the commit. The window sends that commit's full id, `gh` merges only if the pull
   request's head is still that commit (`--match-head-commit`), and VIKI Agent reads the pull
