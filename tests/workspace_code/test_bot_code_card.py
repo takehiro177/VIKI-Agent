@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,7 @@ from tests.workspace_code.test_worktrees import (
 )
 from viki_agent import events
 from viki_agent.automation.kanban import card_key
+from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.code.bot_code import (
     MSG_CARD_BUSY,
     MSG_CARD_UNGRANTED,
@@ -77,10 +79,15 @@ class Card:
         return self.copies.prepare(session_id, bot=bot)
 
     async def start(self) -> tuple[str, CodeCopy]:
-        """Start: the task run's session, the card's copy made for it, then its first spawn."""
-        session_id = self.run("task", self.engineer)
+        """Start: the task run's session, its claim live while the card's copy is made for it
+        (`CardLine.start` claims, then makes), the run's end, then its first spawn."""
+        session_id = self.run("task", self.engineer, live=True)
         made = await self.copies.code.make_card(self.copies.bot_id, session_id, self.row)
         assert made is not None
+        ended = now_iso()
+        self.copies.sql(
+            "UPDATE card_runs SET state='ended',ended_at=? WHERE session_id=?", ended, session_id
+        )
         copy = await self.copies.resolve(session_id)
         assert copy is not None and Path(copy.path).name == made["worktree_id"]
         return session_id, copy
@@ -517,6 +524,88 @@ async def test_a_task_thread_bound_before_start_made_the_copy_is_no_card_session
         Path(copy.path).name
     ]
     assert start in copies.store.card_sessions(copies.wid, card.key)
+
+
+def bind_before_start(copies: Copies, session_id: str, bot_id: str) -> str:
+    """Bind the prepared `session_id` to the card `task` a moment after its preparation, as a
+    Kanban wake binds a task thread while the card has no copy, then end its run: the run id."""
+    with copies.store._connection() as connection:
+        (prepared,) = connection.execute(
+            "SELECT created_at FROM session_profile_bindings WHERE session_id=?", (session_id,)
+        ).fetchone()
+    bound = stamp(parse_stamp(prepared) + timedelta(milliseconds=1))
+    with copies.store._connection(write=True) as connection:
+        run_id, _replayed = card_runs.bind_run(
+            connection, bot_id=bot_id, session_id=session_id, ref=REF, kind="task",
+            thread_id=None, now=bound,
+        )  # fmt: skip
+        assert card_runs.set_live(connection, run_id, False, bound)
+    return run_id
+
+
+def next_turn(copies: Copies, run_id: str) -> None:
+    """The session's next turn as the card-run watch writes it: its ended run reopens (no other
+    run of the card is live) and ends again once the session is quiet, after the card's tree."""
+    with copies.store._connection(write=True) as connection:
+        assert card_runs.set_live(connection, run_id, True, now_iso())
+        assert card_runs.set_live(connection, run_id, False, now_iso())
+
+
+@pytest.mark.parametrize("bot", ["engineer_before_its_grant", "planner"])
+async def test_a_task_thread_with_no_copy_bound_before_start_stays_an_ordinary_chat(
+    copies: Copies, card: Card, bot: str
+) -> None:
+    """A Kanban wake bound a task thread to the card while the card had no copy: its Bot had no
+    code folder then (the Engineer, given the folder later) or has none (a planner), so the
+    thread has no copy row. Start then makes the card's tree. The thread was bound, not claimed,
+    and its run ended before that tree, so it never ran there: it launches as the ordinary Bot
+    chat it was, also once its next turn reopened and ended its run after the tree, and after
+    the tree settles `former`."""
+    if bot == "planner":
+        owner = copies.other_bot(None)
+    else:
+        owner = card.engineer
+        copies.grant(copies.bot_id, None)
+    thread = copies.prepare(bot=owner)
+    assert await copies.resolve(thread) is None  # no code folder: no copy
+    copies.sql("UPDATE session_profile_bindings SET native_started=1 WHERE session_id=?", thread)
+    run_id = bind_before_start(copies, thread, owner[0])
+    copies.grant(copies.bot_id, copies.folder)
+    _start, copy = await card.start()
+    with copies.store._connection() as connection:
+        (ended,) = connection.execute(
+            "SELECT ended_at FROM card_runs WHERE run_id=?", (run_id,)
+        ).fetchone()
+    assert ended < copies.copy_of(copy)["created_at"]
+    bindings = len(copies.bindings())
+    assert await copies.resolve(thread) is None
+    next_turn(copies, run_id)
+    assert await copies.resolve(thread) is None
+    worktree_id = Path(copy.path).name
+    assert copies.store.release_card(copies.wid, card.key, live=lambda _s: False) == [worktree_id]
+    assert copies.store.finish_release(worktree_id)
+    assert await copies.resolve(thread) is None
+    assert len(copies.bindings()) == bindings  # never a copy of its own
+
+
+async def test_a_check_claimed_and_ended_before_start_made_the_copy_keeps_what_it_had(
+    copies: Copies, card: Card
+) -> None:
+    """Checkers were launched on the card before it had a tree, and their runs ended before
+    Start made one, so neither ran there. One whose Bot has no code folder launches as an
+    ordinary chat after Start; one that got a copy of its own keeps it, also once its next turn
+    reopened and ended its run after the tree."""
+    planner = copies.other_bot(None)
+    bare, checked = card.run("check", planner), card.run("check", card.checker)
+    assert await copies.resolve(bare) is None
+    own = await copies.resolve(checked)
+    assert own is not None
+    _start, copy = await card.start()
+    assert own != copy
+    assert await copies.resolve(bare) is None
+    assert await copies.resolve(checked) == own
+    next_turn(copies, card_run(copies, checked)[0])
+    assert await copies.resolve(checked) == own
 
 
 @pytest.mark.parametrize("state", ["bound", "released", "former"])

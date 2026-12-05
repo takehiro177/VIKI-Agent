@@ -189,7 +189,8 @@ def bind_run(
 def prune(connection: sqlite3.Connection, workspace_id: str) -> None:
     """Delete `workspace_id`'s oldest ended rows until it holds at most `MAX_CARD_RUNS`: its
     ended thread, task and routine rows before its ended check and fix rows, oldest first within
-    each; a live row is never deleted."""
+    each; a live row is never deleted, nor a task, check or fix row of a card that has a Bot copy
+    not yet `former`."""
     connection.row_factory = sqlite3.Row
     (count,) = connection.execute(
         "SELECT count(*) FROM card_runs WHERE workspace_id=?", (workspace_id,)
@@ -197,10 +198,19 @@ def prune(connection: sqlite3.Connection, workspace_id: str) -> None:
     excess = count - MAX_CARD_RUNS
     if excess <= 0:
         return
+    # A card's task, check and fix rows say which sessions reach its Bot copy and which earlier
+    # sessions its spawn refuses (`BotCode.card_of`): deleting one would launch such a session
+    # outside the card's tree, its transcript naming that tree. They are kept while the card has
+    # a copy not yet `former` (one per card, its worktree counted against the worktree cap until
+    # removed), so besides live rows only the rows of cards with such a copy can hold the
+    # workspace past the cap, and they become prunable once that copy settles `former`.
     doomed = connection.execute(
         "SELECT run_id FROM card_runs WHERE workspace_id=? AND state='ended' "
+        "AND NOT (kind IN ('task','check','fix') AND card_key IN (SELECT l.card_key "
+        "FROM worktree_cards l JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
+        "WHERE l.vault_id=? AND c.state<>'former')) "
         "ORDER BY kind IN ('check','fix'),ended_at,run_id LIMIT ?",
-        (workspace_id, excess),
+        (workspace_id, workspace_id, excess),
     ).fetchall()
     connection.executemany(
         "DELETE FROM card_runs WHERE run_id=?", [(row["run_id"],) for row in doomed]

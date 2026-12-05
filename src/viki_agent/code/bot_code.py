@@ -414,9 +414,12 @@ class BotCode:
         or linked to the card of its task, check or fix run started at or after that copy's
         link), in any state, with every session of that card. A card whose copies are all
         `former` still counts, with no copy, as does a card with a copy that the session's task,
-        check or fix run reaches none of, unless the session has a copy row of its own (a run
-        bound before the card had a copy keeps its own copy). None for a session with no card
-        link, which keeps its own copies as before; more than one copy refuses."""
+        check or fix run reaches none of, if that run was live at or began after the making of
+        one of the card's trees (`worktrees.created_at`, which a re-bind keeps while it moves
+        the link), unless the run was bound to a session prepared before it began or the
+        session has a copy row of its own. None for a session with no card link, or whose run
+        ended before every tree of its card was made, which keeps its own copies as before;
+        more than one copy refuses."""
         try:
             copy = self._store.card_copy_for_session(session_id)
         except StateError:
@@ -437,15 +440,24 @@ class BotCode:
                     (session_id, session_id),
                 ).fetchone()
             if copy is None and link is None:
-                # A task, check or fix run of a card with a copy that reaches none of it (a
-                # re-bind linked the copy after it, or took its binding), by a session with no
-                # copy row of its own: its transcript may name the card's tree.
+                # A task, check or fix run that reaches none of its card's copies (a re-bind
+                # linked the copy after it, or took its binding) but was live when one of the
+                # card's trees was made, or began after: its transcript may name that tree. Not
+                # one that ended before every tree was made, nor one bound to a session already
+                # prepared when it began (`bind_run`, which refuses a task bind while the card
+                # has a copy not yet `former`), whose end its later turns may move past a tree
+                # (`card_run_watch` reopens an ended run), nor a session with a copy row of its
+                # own (made on a send that reached no card tree).
                 link = connection.execute(
                     "SELECT r.workspace_id,r.card_key FROM card_runs r "
                     f"WHERE r.session_id=? AND r.kind IN {_CARD_COPY_RUN_KINDS} "
                     "AND EXISTS(SELECT 1 FROM worktree_cards l JOIN bot_code_copies c "
                     "ON c.worktree_id=l.worktree_id "
-                    "WHERE l.vault_id=r.workspace_id AND l.card_key=r.card_key) "
+                    "JOIN worktrees w ON w.worktree_id=l.worktree_id "
+                    "WHERE l.vault_id=r.workspace_id AND l.card_key=r.card_key "
+                    "AND (r.ended_at IS NULL OR r.ended_at>=w.created_at)) "
+                    "AND NOT EXISTS(SELECT 1 FROM session_profile_bindings p "
+                    "WHERE p.session_id=r.session_id AND p.created_at<r.started_at) "
                     "AND NOT EXISTS(SELECT 1 FROM bot_code_copies c WHERE c.session_id=?) "
                     "LIMIT 1",
                     (session_id, session_id),
