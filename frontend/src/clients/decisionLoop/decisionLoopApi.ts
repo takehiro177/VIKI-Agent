@@ -203,6 +203,15 @@ export function createDecisionLoopApi(
     async stopAllMissions() {
       return send(`${BASE}/missions/stop`, "POST", undefined, undefined, parsePageMissions);
     },
+    async stopWorker(sessionId) {
+      return send(
+        `${BASE}/workers/${encodeURIComponent(sessionId)}/stop`,
+        "POST",
+        undefined,
+        undefined,
+        parsePageMissions,
+      );
+    },
     async startSeat(routineId) {
       if (!UUID.test(routineId)) throw new DecisionLoopApiError("invalid_input", 0);
       return send(

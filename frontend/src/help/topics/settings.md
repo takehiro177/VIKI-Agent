@@ -45,6 +45,8 @@ On the **Chat** page, **Default mode**, **Default effort** and **Default model**
 
 **Tasks at once per Bot**: how many tasks one Bot works on at the same time, 5 by default, from 1 to 10: runs of a routine set to **Only when a card is waiting**, one per card, and task threads sent from a list in its chat or opened for a Kanban answer while its main chat is busy.
 
+**Worker chats**: chats VIKI starts in worktrees it made, up to 3 at once. **Off** (the default): VIKI can't start them. **Ask**: they ask before edits and commands, like Manual. **Auto**: they act on what VIKI sends them without asking. They run without MCP servers and their file edits stay inside their worktree, and VIKI Agent refuses their pushes and GitHub changes in the spellings it recognises; VIKI pushes and opens pull requests. It applies at once.
+
 **Claude accounts** lists the Claude subscriptions VIKI Agent can run on (up to 8). Select **Add account**, restart VIKI Agent, then sign in. Pick one per vault in **Vault**, per project in **Projects**, per Bot in **Bot settings**, or per new chat.
 
 ## Connecting your own model

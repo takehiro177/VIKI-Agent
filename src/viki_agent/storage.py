@@ -637,8 +637,29 @@ CARD_LINK_SCHEMAS = {
     FOREIGN KEY (vault_id) REFERENCES workspaces(workspace_id)
 ) STRICT""",
 }
+# Step 49: a worker chat (`session_id`) started by the chat `parent_session` in one of its
+# worktrees, at most one worker a tree, in the vault `vault_id`. Ids and times only, no text and
+# no foreign keys. A row marks its session a worker: it is ended (`ended_by` 'chat', 'owner' or
+# 'failed', set with `ended_at`), and workspace removal keeps it. The index serves a chat's own
+# workers.
+WORKER_SCHEMA_STEP = 49
+WORKER_SCHEMAS = {
+    "worker_chats": """CREATE TABLE worker_chats (
+    session_id TEXT PRIMARY KEY NOT NULL CHECK(length(session_id) = 36),
+    parent_session TEXT NOT NULL CHECK(length(parent_session) = 36),
+    worktree_id TEXT NOT NULL UNIQUE CHECK(length(worktree_id) = 36),
+    vault_id TEXT NOT NULL CHECK(length(vault_id) = 36),
+    created_at TEXT NOT NULL CHECK(length(created_at) = 24),
+    ended_at TEXT CHECK(ended_at IS NULL OR length(ended_at) = 24),
+    ended_by TEXT CHECK(ended_by IS NULL OR ended_by IN ('chat','owner','failed')),
+    CHECK((ended_at IS NULL) = (ended_by IS NULL))
+) STRICT""",
+}
+WORKER_INDEXES = {
+    "worker_chats_parent": "CREATE INDEX worker_chats_parent ON worker_chats(parent_session)",
+}
 # Qualified model refs must be fenced from subscription-only readers through version 37.
-SCHEMA_VERSION = CARD_LINK_SCHEMA_STEP
+SCHEMA_VERSION = WORKER_SCHEMA_STEP
 _SETTING_COMMAND_LIMIT = 1024
 _SETTINGS_FIELDS = ("version", "revision", "document", "updated_at")
 _SETTING_COMMAND_FIELDS = ("command_id", "revision", "patch_hash", "applied_at")
@@ -712,6 +733,7 @@ _RECOGNISED_VERSIONS = (
     BOT_CARD_RUN_SCHEMA_STEP,
     WORK_HOME_SCHEMA_STEP,
     SETUP_SCHEMA_STEP,
+    CARD_LINK_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -1259,6 +1281,12 @@ class SessionStore:
         if version >= CARD_LINK_SCHEMA_STEP:
             expected.extend(("table", name, name, sql) for name, sql in CARD_LINK_SCHEMAS.items())
             expected.sort(key=lambda value: value[1])
+        if version >= WORKER_SCHEMA_STEP:
+            expected.extend(("table", name, name, sql) for name, sql in WORKER_SCHEMAS.items())
+            expected.extend(
+                ("index", name, "worker_chats", sql) for name, sql in WORKER_INDEXES.items()
+            )
+            expected.sort(key=lambda value: value[1])
         if JEV_SCHEMA_STEP <= version < DECISION_LOOP_SCHEMA_STEP:
             expected.extend(("table", name, name, sql) for name, sql in JEV_SCHEMAS.items())
             expected.sort(key=lambda value: value[1])
@@ -1436,6 +1464,8 @@ class SessionStore:
             ):
                 connection.execute(sql)
             for sql in (*CHECK_SCHEMAS_V47.values(), *CHECK_INDEXES_V47.values()):
+                connection.execute(sql)
+            for sql in (*WORKER_SCHEMAS.values(), *WORKER_INDEXES.values()):
                 connection.execute(sql)
             for sql in SKILL_SCHEMAS.values():
                 connection.execute(sql)
@@ -1955,6 +1985,14 @@ class SessionStore:
             for sql in CARD_LINK_SCHEMAS.values():
                 connection.execute(sql)
             target, added = CARD_LINK_SCHEMA_STEP, tuple(CARD_LINK_SCHEMAS)
+        elif version == CARD_LINK_SCHEMA_STEP:
+            # Step 49 adds worker_chats, empty, and its parent index; no row moves. A build
+            # through 48 refuses the store by its header: rollback means reverting to that build
+            # and restoring this step's verified backup (app.sqlite3.v48-backup-<id>.sqlite3),
+            # which loses every change made since the upgrade.
+            for sql in (*WORKER_SCHEMAS.values(), *WORKER_INDEXES.values()):
+                connection.execute(sql)
+            target, added = WORKER_SCHEMA_STEP, tuple(WORKER_SCHEMAS)
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN

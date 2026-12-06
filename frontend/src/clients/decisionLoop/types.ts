@@ -325,8 +325,18 @@ export interface PageChecks {
   running: number;
 }
 
+/** A worker chat VIKI started in its own worktree. */
+export interface WorkerView {
+  session_id: string;
+  worktree: string;
+  project: string;
+  started_at: string;
+}
+
 export interface PageMissions {
   running: MissionView[];
+  /** Running worker chats; the client reads `[]` when an older server sends no `workers`. */
+  workers: WorkerView[];
   today: Record<MissionWork, number>;
   limits: Record<MissionWork, number>;
   hold: PlanHold | null;
@@ -914,6 +924,8 @@ export interface DecisionLoopApi {
   stopMission(missionId: string): Promise<MissionView>;
   /** POST missions/stop: stops every running mission; the missions after it. */
   stopAllMissions(): Promise<PageMissions>;
+  /** POST workers/{session_id}/stop: stop that worker chat; the missions after it. */
+  stopWorker(sessionId: string): Promise<PageMissions>;
   /** POST seats/{routine_id}/start: start that routine's seat; the missions after it. */
   startSeat(routineId: string): Promise<PageMissions>;
   /** POST seats/{routine_id}/stop. */

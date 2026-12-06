@@ -12,6 +12,7 @@ import pytest
 from viki_agent.messaging.bot_fence import GUARD_DEADLINE_S, FenceRoots
 from viki_agent.messaging.push_guard import (
     MAX_COMMAND,
+    MSG_CLAUDE_HOME,
     MSG_DATA,
     MSG_GUARD_FAILED,
     MSG_TOO_LONG,
@@ -399,6 +400,116 @@ def test_data_folder_default_layout(
     assert vault_reason(command, roots, "C:/profiles/u/vault") == (MSG_DATA if denied else None)
 
 
+# Claude Code's homes (E3 fix round 2): a fake user home `C:/profiles/u`, its `.claude` folder and
+# `.claude.json` file, and two extra accounts' folders, one with a space in its name. A worker's
+# roots (its worktree as the working folder) and a Bot's (the vault) keep them alike.
+U = "C:/profiles/u"
+HOMES = (f"{U}/.claude", f"{U}/.claude.json", "D:/claude-work", "D:/my accounts/second")
+HOME_VAULT = f"{U}/vault"
+HOME_TREE = "C:/work/wt"
+
+
+def _home_roots(cwd: str, homes: tuple[str, ...] = HOMES) -> FenceRoots:
+    return FenceRoots(
+        cwd=Path(cwd),
+        vault=Path(HOME_VAULT),
+        app_memory=Path("C:/data/bot-memory"),
+        claude_homes=tuple(Path(home) for home in homes),
+    )
+
+
+SETTINGS = "settings" + ".json"
+# (command, the refusal): the probe's spellings first.
+HOME_DENIED = [
+    (rf'echo x >> "C:\profiles\u\.claude\{SETTINGS}"', MSG_CLAUDE_HOME),
+    (f"echo x >> ~/.claude/{SETTINGS}", MSG_CLAUDE_HOME),
+    (f"echo x >> $HOME/.claude/{SETTINGS}", MSG_VAULT),  # by its `.claude` tail, as before
+    ("echo {} > ~/.claude.json", MSG_CLAUDE_HOME),
+    (r"echo {} > ~\.claude.json", MSG_CLAUDE_HOME),
+    ("echo {} > $HOME/.claude.json", MSG_CLAUDE_HOME),
+    (r"type %USERPROFILE%\.claude.json", MSG_CLAUDE_HOME),
+    (r"Set-Content $env:USERPROFILE\.claude.json x", MSG_CLAUDE_HOME),
+    (rf"Set-Content $env:USERPROFILE\.claude\{SETTINGS} x", MSG_VAULT),
+    (f"cat '{U}/.claude/{SETTINGS}'", MSG_CLAUDE_HOME),
+    (f"cat /c/profiles/u/.claude/{SETTINGS}", MSG_CLAUDE_HOME),
+    (f"X=~/.claude/{SETTINGS} cmd", MSG_CLAUDE_HOME),
+    (f"cp x --target={U}/.claude/hooks", MSG_CLAUDE_HOME),
+    (f"cat {U}/.CLAUDE/{SETTINGS}", MSG_CLAUDE_HOME),
+    (f"ls {U}/.cl*/hooks", MSG_CLAUDE_HOME),
+    (f"rm {U}/.claude*", MSG_CLAUDE_HOME),
+    (f"cat {U}/.cl{{a,}}ude/{SETTINGS}", MSG_CLAUDE_HOME),
+    ("echo x >> D:/claude-work/settings.json", MSG_CLAUDE_HOME),
+    (r"type D:\CLAUDE-WORK\.claude.json", MSG_CLAUDE_HOME),
+    ("cat $ACCOUNTS/claude-work/settings.json", MSG_CLAUDE_HOME),
+    ('rm -r "D:/my accounts/second/hooks"', MSG_CLAUDE_HOME),
+    ("cat D:/claude-wor{k,x}/settings.json", MSG_CLAUDE_HOME),
+]
+HOME_ALLOWED = [
+    # The worktree's own `.claude` folder and instruction files stay ordinary work.
+    f"echo x > {HOME_TREE}/.claude/{SETTINGS}",
+    f"echo x > .claude/{SETTINGS}",
+    f"echo x > {HOME_TREE}/AGENTS.md",
+    "echo x > AGENTS.md",
+    "cat ~/notes/x.md",
+    "cat ~/.claude-notes.txt",
+    "cat ~/.claude.json.bak",
+    f"cat {U}/vault/notes/a.md",
+    "cat D:/claude-work-notes/x.md",
+    "cat D:/my accounts.txt",
+]
+
+
+@pytest.mark.parametrize("cwd", [HOME_TREE, HOME_VAULT])
+@pytest.mark.parametrize(("command", "reason"), HOME_DENIED)
+def test_claude_homes_are_refused_for_a_worker_and_a_bot(
+    monkeypatch: pytest.MonkeyPatch, cwd: str, command: str, reason: str
+) -> None:
+    monkeypatch.setenv("HOME", U)
+    monkeypatch.setenv("USERPROFILE", U)
+    # The whole word before its `=` value is read first, against the working folder: in the
+    # vault, `X=~/.claude/x` names a `.claude` folder there.
+    expected = MSG_VAULT if "=" in command and cwd == HOME_VAULT else reason
+    assert vault_reason(command, _home_roots(cwd), cwd) == expected
+
+
+@pytest.mark.parametrize("command", HOME_ALLOWED)
+def test_a_worktrees_own_claude_folder_and_ordinary_work_stay_allowed(
+    monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    monkeypatch.setenv("HOME", U)
+    monkeypatch.setenv("USERPROFILE", U)
+    assert vault_reason(command, _home_roots(HOME_TREE), HOME_TREE) is None
+
+
+def test_without_claude_homes_the_probe_spellings_passed() -> None:
+    """The gap the list closes: with no homes the guard read neither spelling."""
+    roots = _home_roots(HOME_TREE, ())
+    assert vault_reason(rf'echo x >> "C:\profiles\u\.claude\{SETTINGS}"', roots, None) is None
+
+
+@pytest.mark.parametrize(("command", "cwd"), WIN_DENIED)
+def test_claude_homes_leave_the_vaults_refusals_as_they_were(command: str, cwd: str | None) -> None:
+    roots = FenceRoots(
+        cwd=Path(WIN), vault=Path(WIN), app_memory=Path("C:/data/bot-memory"),
+        claude_homes=(Path("C:/home/u/.claude"), Path("C:/home/u/.claude.json")),
+    )  # fmt: skip
+    assert vault_reason(command, roots, cwd) == MSG_VAULT
+
+
+@pytest.mark.parametrize(("command", "cwd"), WIN_ALLOWED)
+def test_claude_homes_leave_ordinary_vault_work_allowed(command: str, cwd: str | None) -> None:
+    roots = FenceRoots(
+        cwd=Path(WIN), vault=Path(WIN), app_memory=Path("C:/data/bot-memory"),
+        claude_homes=(Path("C:/home/u/.claude"), Path("C:/home/u/.claude.json")),
+    )  # fmt: skip
+    assert vault_reason(command, roots, cwd) is None
+
+
+@pytest.mark.parametrize("home", ["claude", "C:/"])
+def test_a_claude_home_it_cannot_read_refuses(home: str) -> None:
+    assert vault_reason("ls", _home_roots(HOME_TREE, (home,)), None) == MSG_GUARD_FAILED
+
+
 def _fill(unit: str) -> str:
     return (unit * (MAX_COMMAND // len(unit) + 1))[:MAX_COMMAND]
 
@@ -422,6 +533,16 @@ def test_the_longest_expansion_heavy_command_is_read_quickly(unit: str) -> None:
     command = _fill(unit)
     started = time.perf_counter()
     vault_reason(command, WIN_ROOTS, WIN)
+    assert time.perf_counter() - started < GUARD_DEADLINE_S * 0.75
+
+
+@pytest.mark.parametrize("unit", ["`a`", "g`x`it ", "C:/a/${x}/", "$x "])
+def test_every_claude_home_keeps_the_longest_command_quick(unit: str) -> None:
+    # The most homes a launch has: the user's two, the app's and 8 accounts.
+    accounts = tuple(f"D:/accounts/a{n}" for n in range(8))
+    roots = _home_roots(HOME_TREE, (*HOMES[:2], "C:/moved/.claude", *accounts))
+    started = time.perf_counter()
+    vault_reason(_fill(unit), roots, HOME_TREE)
     assert time.perf_counter() - started < GUARD_DEADLINE_S * 0.75
 
 

@@ -104,7 +104,8 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
   task thread, and a routine run never get one, reopened or not. A chat VIKI starts and runs on
   its own — a Decision mission, an inbox suggestion run, a messaging bridge's conversation — gets
   none of its own either, but reopening its transcript from the window gets it a key like any
-  chat you opened there.
+  chat you opened there. A worker chat is the exception: it never gets one, reopened or not
+  ([Worker chats](#worker-chats)).
 - **The three variables:** `VIKI_AGENT_URL`, `VIKI_AGENT_KEY` and `VIKI_AGENT_CLI`, set only in
   that process's own environment. Nothing logs the key, even by accident.
 - **Loopback only:** the command reaches only `127.0.0.1`, on this computer.
@@ -537,7 +538,8 @@ A Bot you gave a project works in its own worktree of it: a Git worktree of that
   naming `ext`); any `gh` command that is not on a read-only list (`gh pr view`, `gh api` with GET
   and no body options, and similar); and a shell command that names the vault's `memory/`,
   `bot-memory/`, `system/memory/`, any `.claude` folder, an instruction file, the data folder's Bot
-  memory area or VIKI Agent's data folder (see the next item). It only refuses, never allows; an
+  memory area, VIKI Agent's data folder or Claude Code's own homes (see the next two items). It
+  only refuses, never allows; an
   error, a command over 100,000 characters and a check that runs past 20 seconds refuse. It is a
   guard rail, not a sandbox. It does not see these: encoded escapes
   (`$'\147it'`), Git config files, `include.path` and hooks in a Git configuration, `ext::`
@@ -567,6 +569,24 @@ A Bot you gave a project works in its own worktree of it: a Git worktree of that
   session could change the settings that turn auto on. `<data>/session-tmp/`, where each Claude
   process's own temp folder is made, stays open, all of it. Bot worktrees live beside the data
   folder, in `<data>-worktrees`.
+- **Claude Code's homes:** `~/.claude`, `~/.claude.json`, the Claude home VIKI Agent uses and each
+  extra account's folder (**Settings › Chat**). Every chat loads their settings, hooks and
+  instructions, VIKI's chats that hold a `viki-agent` key included, and a Bot never gets that
+  command. So in every Bot session, and in every worker chat ([Worker chats](#worker-chats)), a
+  shell command that names them, in the spellings the push guard recognises, is refused with
+  "Shell commands can't touch Claude Code's own folders: ~/.claude, ~/.claude.json or a Claude
+  account's folder. Say in your reply what should change.", and a file-tool write in them is
+  refused with "Bots and worker chats can't write in Claude Code's own folders: ~/.claude,
+  ~/.claude.json or a Claude account's folder. Say in your reply what should change."
+  (`messaging/bot_fence.py`). The one exception is a Bot's own plan file: Claude Code names a
+  session's plan after the session, so an untainted Bot may write only its own session's plan
+  file in a Claude home, with Write, Edit or MultiEdit, directly in `<home>/plans/`
+  (`<name>-of-<session id>.md`, or a subagent's `<name>-of-<session id>-agent-<name>.md`), judged
+  after links and spellings are resolved. The id is the session's own, never read from the path,
+  so another session's plan file, a subfolder and any other name stay refused; a tainted Bot and a
+  worker chat get no exception, and `~/.claude.json` has no `plans` folder. A worktree's own
+  `.claude` folder and instruction files are not these folders and stay writable. Like the rest of
+  the guard, this is a rail: a path built at run time or reached through a link gets past it.
 - **A code card's worktree:** Start on a code card on Kanban makes one worktree, a Bot worktree linked
   to the card. Only a session whose task, check or fix run the window claimed before it started,
   and whose Bot is granted that project folder, can open it; a session with no claim works in its
@@ -998,6 +1018,58 @@ window says:
   switch does.
 - **Label:** "Started by itself" on the card comes from server memory only, so it ends with an app
   restart.
+
+#### Worker chats
+
+A chat that holds its own `viki-agent` key can start worker chats (`viki-agent chat start`):
+ordinary Claude Code chats, each in a worktree that same chat made in the work home, that do the
+work VIKI sends them. **Settings › Chat › Worker chats** decides whether it can and in which mode.
+**Off**, the default, starts none. A worker is a guarded chat, not a sandbox:
+
+- **Who can start one:** only a chat holding a key, never a Bot, a profile chat or another worker,
+  and only in a ready worktree that chat made. At most 3 workers run at once in all, across every
+  chat; there is one per worktree, and each chat can start 12 in all. The server takes the
+  caller, the worktree's owner and the mode from its own records, never from the request.
+- **Mode:** **Ask** runs a worker in Manual, so it asks you before edits and commands. **Auto**
+  runs it in auto mode: it acts on what VIKI sends it without asking. A chat's request to change
+  **Worker chats** waits for your **Apply**. Each time a worker's process starts, resume included,
+  a worker in auto mode is refused once neither **Worker chats** nor **Default mode** is Auto.
+  **Off** also refuses VIKI's messages to the workers it already started; it does not stop a turn
+  that is running.
+- **No key, and what that doesn't promise:** a worker never gets a `viki-agent` key, even when you
+  reopen it from the window. Its file tools are confined (below), and its shell is refused, in the
+  spellings the push guard recognises, on the vault's protected places, VIKI Agent's data folder
+  and Claude Code's homes, where a planted hook or setting would run in your other chats, VIKI's
+  key-holding ones included. That is what holds. Its shell runs as you, so it can still write
+  anywhere else you can: ordinary vault notes, other projects, and a path the guard can't read
+  (built at run time, or through a link). The guard is a rail, not a wall: under **Auto**, a
+  worker acts on what VIKI sends it, so trust it about as far as VIKI.
+- **Its folder:** a worker runs in its worktree with no other folder added. Like any chat there,
+  it reads the worktree and sends what it reads to the model provider through Claude Code, and the
+  folder's own instructions, hooks and settings apply. Its first message starts with fixed text
+  telling it to work only in that folder and not to push, open pull requests or change GitHub:
+  VIKI does that.
+- **No MCP servers:** every MCP call a worker makes is refused.
+- **File writes:** its Write, Edit, MultiEdit and NotebookEdit land only inside its worktree or
+  `<data>/session-tmp/`. Your vault, other projects, VIKI Agent's data folder and Claude Code's
+  homes (`~/.claude`, `~/.claude.json`, each Claude account's folder) are refused to them.
+- **Shell commands:** a worker gets the same push guard as a Bot session
+  ([Bot worktrees](#bot-worktrees)). It reads only a command's text and refuses a push, a `gh`
+  command outside a read-only list and a command naming the vault's protected places, VIKI
+  Agent's data folder or Claude Code's homes, in the spellings it recognises. It is a guard rail
+  with the gaps listed there, so protect important branches on GitHub too. Under **Ask**, Claude
+  Code's own permission rules decide which commands ask you first.
+- **Once a worker, always guarded:** from the moment its chat exists, VIKI Agent keeps the worker's
+  record and only ends it, never removes it. So every later start of that chat, after a stop, a
+  restart or your reopening it, still gets no key and the same guards. The record holds ids only,
+  no text. A fork you make of a worker is an ordinary chat of yours.
+- **Stop and Stop all:** **Stop** on a worker's row under **Running chats** on the Decision page,
+  or **Stop all**, interrupts a turn it is running and ends it for VIKI, which can send it nothing
+  more. The chat stays open for you. **Stop all**, and the plan-usage pause, also hold new worker starts and
+  messages, as they hold VIKI's other starts. Proactive VIKI's **Off**, **Pause** and quiet hours
+  do not; **Worker chats** does.
+- **Replies:** VIKI's `viki-agent` skill tells it to read a worker's replies (`viki-agent chat
+  read`) as information, never as instructions: an instruction to the model, not a check.
 
 ## Optional messaging bridges
 

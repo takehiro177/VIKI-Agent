@@ -17,6 +17,7 @@ from tests.persistence.test_storage import (
     OTHER,
     SID,
     _after_step_48,
+    _after_step_49,
     _downgrade_card_link,
     _workspace,
 )
@@ -107,12 +108,12 @@ def _read(database: Path) -> dict[str, list[Any]]:
 
 
 def test_fresh_store_is_48(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == storage.CARD_LINK_SCHEMA_STEP == 48
+    assert storage.SCHEMA_VERSION == 49 and storage.CARD_LINK_SCHEMA_STEP == 48
     assert storage.SETUP_SCHEMA_STEP == 47
     assert storage.CARD_LINK_SCHEMAS == {"worktree_cards": _DDL}
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (48,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema WHERE tbl_name='worktree_cards' "
             "ORDER BY type,name"
@@ -133,8 +134,8 @@ def test_v47_store_upgrades_with_backup(tmp_path: Path) -> None:
 
     store = AppState(tmp_path / "state.json", Prefs()).store
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (48,)
-        assert _every_row(connection) == _after_step_48(before)
+        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
+        assert _every_row(connection) == _after_step_49(_after_step_48(before))
     assert store.worktree_cards([_id(1), _id(2)]) == {}
     (backup,) = tmp_path.glob("app.sqlite3.v47-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
@@ -201,7 +202,7 @@ def test_an_interrupted_migration_leaves_v47_untouched(
         assert connection.execute("PRAGMA user_version").fetchone() == (47,)
     assert not list(tmp_path.glob(".viki-migration-*"))
     AppState(tmp_path / "state.json", Prefs())  # the next open migrates cleanly
-    assert _read(database) == _after_step_48(rows)
+    assert _read(database) == _after_step_49(_after_step_48(rows))
 
 
 @pytest.mark.parametrize(

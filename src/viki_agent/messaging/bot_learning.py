@@ -100,8 +100,12 @@ class BotLearning:
         *,
         tasks: set[asyncio.Task[Any]],
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        claude_homes: tuple[Path, ...] = (),
     ) -> None:
+        """`claude_homes` (`bot_fence.claude_code_homes`) go into every Bot session's fence and
+        guard."""
         self.store = store
+        self.claude_homes = claude_homes
         self.workspaces = workspaces
         self.bots = bots
         self.memories = memories
@@ -144,7 +148,12 @@ class BotLearning:
             lessons = self._recalled.get(session_id, ())
         self.recorder.watch(session_id, info, lessons)
         return WriteFence(
-            FenceRoots(cwd=vault, vault=vault, app_memory=self.data_dir / BOT_MEMORY_FOLDER),
+            FenceRoots(
+                cwd=vault,
+                vault=vault,
+                app_memory=self.data_dir / BOT_MEMORY_FOLDER,
+                claude_homes=self.claude_homes,
+            ),
             tainted=lambda: self.episodes.tainted(session_id),
             mark=lambda source: self._mark(session_id, info, source),
             mcp_off=lambda: mcp_off(info.bot_id),

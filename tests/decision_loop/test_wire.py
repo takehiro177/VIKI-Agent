@@ -1241,6 +1241,7 @@ def test_missions_block_lists_running_chats_with_the_limits() -> None:
     block = wire.missions_view([_mission()], settings, prepare_today=1, run_today=0)
     assert block == {
         "running": [wire.mission_view(_mission())],
+        "workers": [],
         "today": {"prepare": 1, "run": 0},
         "limits": {"prepare": 2, "run": 0},
         "hold": None,

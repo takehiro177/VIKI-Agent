@@ -1,6 +1,7 @@
 """The Decision routes' JSON: views built from the loop's records, and parsers of client bodies.
 
-Views (`item_view`, `launcher_view`, `page_view`, `missions_view`, `mission_view`, `calls_view`,
+Views (`item_view`, `launcher_view`, `page_view`, `missions_view`, `mission_view`, `worker_view`,
+`calls_view`,
 `call_detail_view`, `test_view`, `question_proposal_view`, `change_act_view`, `data_summary_view`,
 `data_records_view`, `data_calls_view`, `data_decision_view`, `data_suggestion_view`,
 `data_deleted_view`) are plain dicts
@@ -94,6 +95,7 @@ from viki_agent.decision_loop.contracts import (
     SuggestHint,
     TrialStats,
     TriggerYield,
+    WorkerChat,
     canonical_json,
     item_key,
 )
@@ -127,6 +129,7 @@ MAX_NOTE_REF = 512
 MAX_SKILL_SESSIONS = 10  # a page's own skill hint
 MAX_SUGGEST_USED = 32  # the skills a page reports as already used in the chat in view
 MAX_STARTED = 50  # chats VIKI started, on the launcher
+MAX_WORKERS = 20  # running worker chats in the missions block, parse.ts's MAX_RUNNING
 MAX_HELD_BACK = AUDIT_SIZE
 MAX_RECENT = 20
 MAX_PROPOSAL_REASON = 200  # a question proposal act's reason, in UTF-16 units
@@ -496,6 +499,17 @@ def mission_view(mission: MissionRecord) -> dict[str, Any]:
     }
 
 
+def worker_view(worker: WorkerChat) -> dict[str, Any]:
+    """One running worker chat; a worktree outside any project shows its `project` as "". The
+    names are cut to `MAX_TEXT` (`_client_safe`); `started_at` is its row's stamp."""
+    return {
+        "session_id": worker.session_id,
+        "worktree": _client_safe(worker.worktree, MAX_TEXT),
+        "project": _client_safe(worker.project or "", MAX_TEXT),
+        "started_at": worker.started_at,
+    }
+
+
 def missions_view(
     running: Sequence[MissionRecord],
     settings: DecisionSettings,
@@ -510,8 +524,10 @@ def missions_view(
     inbox_today: int = 0,
     check_today: int | None = None,
     check_running: int = 0,
+    workers: Sequence[WorkerChat] = (),
 ) -> dict[str, Any]:
-    """The page's `missions` block: the running chats, today's starts by work, the daily
+    """The page's `missions` block: the running chats, the first `MAX_WORKERS` running
+    `workers` (`worker_view`), today's starts by work, the daily
     limits the settings set, the plan brake's `hold` on VIKI's own starts: None, or the stamp
     it ends at (None when it names no end), and the `team`'s starts today against
     `settings.limit_team` and its runs open now (0 and 0 without a `team`), and `look_today`
@@ -523,6 +539,7 @@ def missions_view(
     and the `check_running` runs VIKI started that are still going."""
     return {
         "running": [mission_view(mission) for mission in running],
+        "workers": [worker_view(worker) for worker in workers[:MAX_WORKERS]],
         "today": {"prepare": prepare_today, "run": run_today},
         "limits": {"prepare": settings.limit_drafts, "run": settings.limit_chats},
         "hold": None if hold is None else {"until": _stamp(hold.until)},
@@ -805,6 +822,7 @@ def page_view(
     message_draft_today: int = 0,
     check_today: int | None = None,
     check_running: int = 0,
+    workers: Sequence[WorkerChat] = (),
 ) -> dict[str, Any]:
     """The Decision page at `now`.
 
@@ -823,6 +841,7 @@ def page_view(
     and `inbox_today`, as `missions_view` shows them. `message_drafts` is `message_draft_today`
     against `settings.limit_message_draft`. `missions.checks` is `check_today` and
     `check_running`, as `missions_view` shows them: null without a `check_today`.
+    `missions.workers` is `workers`, as `missions_view` shows them.
     """
     return {
         "enabled": settings.enabled,
@@ -877,6 +896,7 @@ def page_view(
             inbox_today=inbox_today,
             check_today=check_today,
             check_running=check_running,
+            workers=workers,
         ),
         "changes": {"today": changes_today, "limit": settings.limit_changes},
         "message_drafts": {"today": message_draft_today, "limit": settings.limit_message_draft},

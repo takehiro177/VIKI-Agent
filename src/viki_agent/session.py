@@ -172,6 +172,10 @@ MSG_CLI_SHIM = (
     "Claude Code can't start because VIKI_CLAUDE_CLI points to a .cmd/.bat wrapper. "
     "Point it at claude.exe itself, then open VIKI Agent again."
 )
+MSG_WORKER_AUTO_OFF = (
+    "Worker chats are no longer set to Auto. Pick a mode for this chat, or set Settings › "
+    "Chat › Worker chats to Auto."
+)
 
 
 Envelope = dict[str, Any]
@@ -194,6 +198,20 @@ BotCodeResolver = Callable[[str, str], Awaitable[CodeCopy | None]]
 # session id, its launch and the account it was created with (None: none chosen). Asked per spawn;
 # raises StartError for an account that is no longer set up.
 AccountResolver = Callable[[str, Launch, str | None], Awaitable[str | None]]
+
+
+@dataclass(frozen=True)
+class WorkerLaunch:
+    """A worker chat's spawn (E3): its fence, whose `worker_hooks()` ride every process, and
+    whether the chat may run in auto mode."""
+
+    fence: WriteFence
+    auto_allowed: bool
+
+
+# The worker launch of a session a worker row names, or None for any other session. Asked first
+# at every spawn of an ordinary chat; raises StartError when it can't tell.
+WorkerResolver = Callable[[str], Awaitable[WorkerLaunch | None]]
 
 
 def now_iso() -> str:
@@ -415,6 +433,7 @@ class SessionActor:
         agent_cli: bool = False,
         account: str | None = None,
         account_resolver: AccountResolver | None = None,
+        worker_resolver: WorkerResolver | None = None,
     ) -> None:
         self.session_id = session_id
         # The Claude account this chat was created with ("default" or an account id), or None;
@@ -443,6 +462,8 @@ class SessionActor:
         self._bot_prompt_resolver = bot_prompt_resolver
         self._bot_fence_resolver = bot_fence_resolver
         self._bot_code_resolver = bot_code_resolver
+        # Asked at every spawn of a non-profile, writable chat, before its root (bind_workers).
+        self._worker_resolver = worker_resolver
         self._root_resolver = root_resolver
         self._root_context = root_context
         self._folder_resolver = folder_resolver
@@ -723,6 +744,26 @@ class SessionActor:
         if self._launch.resume and (holder := await self._holder(self.session_id)):
             self._emit(SessionBlocked(reason="live_elsewhere", holder=holder))
             return False
+        worker: WorkerLaunch | None = None
+        if (
+            self._worker_resolver is not None
+            and not self._profile
+            and not self._launch.read_only_tools
+        ):
+            # Asked first, so no await enters between the root check below and going live. A
+            # possible worker never starts without its hooks: any failure refuses the spawn.
+            try:
+                worker = await self._worker_resolver(self.session_id)
+            except StateError as exc:
+                self.report_state_error(exc)
+                return False
+            except StartError as exc:
+                self._start_refused(exc)
+                return False
+            except Exception:
+                log.warning("could not check worker chat %s", self.session_id, exc_info=True)
+                self._emit(Error(code="internal", message=MSG_START_FAILED, recoverable=True))
+                return False
         cwd: Path | None = None
         if self._root_resolver is not None:
             # Asked again for every spawn and kept only in this launch, like the MCP config.
@@ -811,6 +852,9 @@ class SessionActor:
             except StateError as exc:
                 self.report_state_error(exc)
                 return False
+        if worker is not None and prefs.mode == "auto" and not worker.auto_allowed:
+            self._start_refused(StartError("bad_request", MSG_WORKER_AUTO_OFF))
+            return False
         if not self._admit(self):
             self._emit(
                 Error(
@@ -875,9 +919,16 @@ class SessionActor:
                 bot_memory_settings=bot_memory,
                 code_worktree=code_copy.path if code_copy is not None else None,
                 append_system_prompt=bot_prompt,
-                hooks=None if fence is None else fence.hooks(),
-                agent_cli=self._agent_cli,
+                hooks=(
+                    worker.fence.worker_hooks()
+                    if worker is not None
+                    else None
+                    if fence is None
+                    else fence.hooks()
+                ),
+                agent_cli=self._agent_cli and worker is None,
                 claude_config_dir=config_dir,
+                worker=worker is not None,
             )
             driver = self._make_driver(launch, prefs, lambda e: self._emit_from(token, e))
             if code_copy is not None:
@@ -1894,6 +1945,7 @@ class SessionManager:
         self._bot_prompt_resolver: McpResolver | None = None
         self._bot_fence_resolver: FenceResolver | None = None
         self._bot_code_resolver: BotCodeResolver | None = None
+        self._worker_resolver: WorkerResolver | None = None
         self._root_resolver: RootResolver | None = None
         self._root_context: RootContextResolver | None = None
         self._folders: FolderResolver | None = None
@@ -1951,6 +2003,14 @@ class SessionManager:
         self._bot_code_resolver = resolver
         for actor in self._actors.values():
             actor._bot_code_resolver = resolver
+
+    def bind_workers(self, resolver: WorkerResolver) -> None:
+        """Install the worker check for existing and future actors: every spawn of a
+        non-profile, writable chat asks it first. Until it is installed, no chat gets a CLI key
+        (`_claude_driver`), since a spawn cannot tell a worker from an ordinary chat."""
+        self._worker_resolver = resolver
+        for actor in self._actors.values():
+            actor._worker_resolver = resolver
 
     async def _resolve_bot_memory(self, session_id: str) -> str | None:
         return await self._bot_memory_resolver(session_id) if self._bot_memory_resolver else None
@@ -2072,7 +2132,8 @@ class SessionManager:
 
     def bind_agent_cli(self, grants: AgentGrants) -> None:
         """Install the registry that gives each later spawn of a chat made with `agent_cli` its
-        own CLI key. Until it is installed, no chat gets one."""
+        own CLI key. Until it and the worker check (bind_workers) are installed, no chat gets
+        one; a worker chat never does."""
         self._agent_grants = grants
 
     def bind_session_temp(self, temp: SessionTemp) -> None:
@@ -2154,6 +2215,8 @@ class SessionManager:
             if (
                 launch.agent_cli
                 and self._agent_grants is not None
+                and self._worker_resolver is not None
+                and not launch.worker
                 and launch.bot_memory_settings is None
             ):
                 config = replace(config, agent_grant=self._agent_grants.issue(launch.session_id))
@@ -2456,6 +2519,7 @@ class SessionManager:
             ),
             account=account,
             account_resolver=self._resolve_account,
+            worker_resolver=self._worker_resolver,
         )
         actor._observer = self._observer
         return actor

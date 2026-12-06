@@ -58,6 +58,10 @@ MSG_VAULT = (
 MSG_DATA = (
     "Shell commands can't touch VIKI Agent's data folder. Say in your reply what should change."
 )
+MSG_CLAUDE_HOME = (
+    "Shell commands can't touch Claude Code's own folders: ~/.claude, ~/.claude.json or a Claude "
+    "account's folder. Say in your reply what should change."
+)
 MSG_GUARD_FAILED = "VIKI Agent couldn't check this command, so it was refused. Try again."
 MSG_TOO_LONG = "This command is too long for VIKI Agent to check. Split it."
 

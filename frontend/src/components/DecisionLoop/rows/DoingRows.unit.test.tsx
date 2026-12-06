@@ -5,7 +5,7 @@ import {
   decisionLoopExamples,
   type FakeDecisionLoopApi,
 } from "../../../clients/decisionLoop/fake";
-import type { MissionView, PageView } from "../../../clients/decisionLoop/types";
+import type { MissionView, PageView, WorkerView } from "../../../clients/decisionLoop/types";
 import { DoRow, HowRow } from "./DoingRows";
 
 afterEach(cleanup);
@@ -549,6 +549,74 @@ test("a failed Stop shows one plain error line", async () => {
   await waitFor(() =>
     expect(screen.getByRole("alert").textContent).toBe("Could not stop that chat. Try again."),
   );
+});
+
+const WORKER: WorkerView = {
+  session_id: "0b1f4e5a-6c7d-4e8f-9a0b-1c2d3e4f5a6b",
+  worktree: "fix-login-1a2b",
+  project: "viki-agent",
+  started_at: "2026-10-21T13:00:00.000Z",
+};
+
+function workerPage(): PageView {
+  const page = basePage();
+  page.missions.running = [];
+  page.missions.team.running = 0;
+  page.missions.workers = [WORKER];
+  return page;
+}
+
+test("a worker row shows its worktree and how long it has run, with Open and Stop", () => {
+  mountDoRow({ page: workerPage(), nowMs: Date.parse("2026-10-21T13:05:00.000Z") });
+  expect(screen.getByText("Worker in fix-login-1a2b — running 5m 0s")).toBeTruthy();
+  expect(screen.getByText("Running chats")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Open" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Stop all" })).toBeNull();
+});
+
+test("Open on a worker row opens its chat by session id", () => {
+  const { onOpenChat } = mountDoRow({ page: workerPage() });
+  fireEvent.click(screen.getByRole("button", { name: "Open" }));
+  expect(onOpenChat).toHaveBeenCalledWith(WORKER.session_id);
+});
+
+test("Stop on a worker row calls api.stopWorker with its session id, then onRefresh", async () => {
+  const api = createFakeDecisionLoopApi();
+  const page = workerPage();
+  api.data.page.missions.workers = [WORKER];
+  const { onRefresh } = mountDoRow({ api, page });
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
+  expect(api.requests.at(-1)).toEqual({ method: "stopWorker", args: [WORKER.session_id] });
+  expect(api.data.page.missions.workers).toEqual([]);
+});
+
+test("a refused worker Stop shows the same plain error line", async () => {
+  const api = createFakeDecisionLoopApi();
+  api.fail("stopWorker", "unknown_item");
+  const { onRefresh } = mountDoRow({ api, page: workerPage() });
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toBe("Could not stop that chat. Try again."),
+  );
+  expect(onRefresh).not.toHaveBeenCalled();
+});
+
+test("workers count toward running chats and Stop all", () => {
+  const page = workerPage();
+  page.missions.workers = [
+    WORKER,
+    { ...WORKER, session_id: "2c2f4e5a-6c7d-4e8f-9a0b-1c2d3e4f5a6b" },
+  ];
+  mountDoRow({ page });
+  expect(screen.getByRole("status").textContent).toBe("2 running");
+  expect(screen.getByRole("button", { name: "Stop all" })).toBeTruthy();
+});
+
+test("with no workers, no worker rows show", () => {
+  mountDoRow();
+  expect(screen.queryByText(/Worker in /)).toBeNull();
 });
 
 test("DoRow disables its own controls while a stop request is in flight, then recovers", async () => {

@@ -119,6 +119,7 @@ from viki_agent.code.storage_api import storage_routes
 from viki_agent.code.storage_sizes import StorageReport, StorageSizes
 from viki_agent.code.terminal_socket import TerminalSocket
 from viki_agent.code.terminals import TerminalService
+from viki_agent.code.worker_chats import WorkerChats
 from viki_agent.code.worktree_ready import WorktreeReady
 from viki_agent.code.worktree_reclaim import Reclaimer
 from viki_agent.code.worktrees import SWEEP_INTERVAL_S, WorktreeService, worktree_area
@@ -166,6 +167,7 @@ from viki_agent.decision_loop.contracts import (
     DecisionLoopError,
     DecisionSettings,
     ModelPort,
+    WorkerChat,
     parse_settings,
 )
 from viki_agent.decision_loop.engine import DecisionLoopEngine
@@ -192,7 +194,7 @@ from viki_agent.media.assets_api import asset_routes
 from viki_agent.media.avatars import AvatarService
 from viki_agent.media.avatars_api import avatar_routes
 from viki_agent.messaging import card_claims, card_runs
-from viki_agent.messaging.bot_fence import WriteFence
+from viki_agent.messaging.bot_fence import WriteFence, claude_code_homes
 from viki_agent.messaging.bot_files import BotFiles
 from viki_agent.messaging.bot_learning import BotLearning, LearningError
 from viki_agent.messaging.bot_learning_api import bot_learning_routes
@@ -237,6 +239,7 @@ from viki_agent.session import (
     Envelope,
     SessionActor,
     SessionManager,
+    WorkerLaunch,
     _finish_cleanup,
 )
 from viki_agent.session_temp import SessionTemp
@@ -853,6 +856,57 @@ def storage_readiness(
     return StorageReadiness(state="ready", reason=None, private=True)
 
 
+MSG_WORKERS_UNAVAILABLE = (
+    "Worker chats aren't available in this launch, so this worker chat can't start. "
+    "Restart VIKI Agent, then open it again."
+)
+
+
+def worker_row_refuses(store: SessionStore, session_id: str) -> None:
+    """The spawn check without the worker service: a `worker_chats` row names a worker, which
+    cannot run without its hooks, so its spawn is refused (`StartError`); no row lets the chat
+    spawn as it is. A store failure raises its StateError, which refuses the spawn too."""
+    with store._connection() as connection:
+        found = connection.execute(
+            "SELECT 1 FROM worker_chats WHERE session_id=?", (session_id,)
+        ).fetchone()
+    if found is not None:
+        raise StartError("bad_request", MSG_WORKERS_UNAVAILABLE)
+
+
+class DecisionWorkers:
+    """Decision's port to the worker chats (`contracts.WorkerStops`): the running workers with
+    their worktree's display name and project, read on the caller's thread, and the owner's
+    stops passed through. A worker whose tree is gone shows the tree's id and no project."""
+
+    def __init__(self, chats: WorkerChats, trees: WorktreeService) -> None:
+        self._chats = chats
+        self._trees = trees
+
+    def running(self) -> list[WorkerChat]:
+        found: list[WorkerChat] = []
+        for row in self._chats.running():
+            view = self._trees.view(row.worktree_id)
+            found.append(
+                WorkerChat(
+                    row.session_id,
+                    row.worktree_id if view is None else view.name,
+                    None if view is None else view.project,
+                    row.created_at,
+                )
+            )
+        return found
+
+    def started_since(self, since: datetime) -> list[str]:
+        return self._chats.started_since(since)
+
+    async def stop_owner(self, session_id: str) -> bool:
+        return await self._chats.stop_owner(session_id)
+
+    async def stop_all(self) -> int:
+        return await self._chats.stop_all()
+
+
 def create_app(
     *,
     config: Config,
@@ -902,7 +956,9 @@ def create_app(
     and runs on `decision_clock`, by default the system clock: not `routine_clock`, which the
     scheduler waits on. The agent surface and the window's Apply routes register together with
     `agent_cli` and `settings` (ADR-086); every ordinary chat's spawn then carries a grant into
-    that surface (`manager.bind_agent_cli`). With `window_host` and `settings`, the lifespan
+    that surface (`manager.bind_agent_cli`), and the worker check, bound in every launch
+    (`manager.bind_workers`), gives a worker chat's spawn its hooks and no grant. With
+    `window_host` and `settings`, the lifespan
     runs `run_update_checks` on `update_check_s` (first, every) seconds. With `accounts`, every
     spawn runs on the Claude account `accounts.ClaudeAccounts` resolves
     (`manager.bind_accounts`), a new chat's prefs route takes its account, a sign-in can name
@@ -925,6 +981,8 @@ def create_app(
         # "The launch owner" is one fact, not two arguments that happen to agree.
         raise ValueError("create_app's owner must match the owner its ResetService was built with")
     vault = config.vault
+    # Claude Code's own homes, which every Bot session's and worker chat's fence and guard keep.
+    claude_homes = claude_code_homes(config.claude_home, accounts.extra_homes if accounts else ())
     magpie = Magpie(config.data_dir, host=window_host, opener=opener)
     hub = _VaultHub(live=lambda: [actor.session_id for actor in manager.live()])
     background: set[asyncio.Task[None]] = set()
@@ -977,6 +1035,9 @@ def create_app(
     project_service: ProjectService | None = None
     storage_sizes: StorageSizes | None = None
     storage_report: StorageReport | None = None
+    # Built with the worktree service, after Decision's engine; the worker spawn check, bound
+    # with the CLI keys, reads it at each spawn.
+    worker_chats: WorkerChats | None = None
     check_runner: CheckRunner | None = None
     terminals: TerminalService | None = None
     preview_windows: PreviewWindows | None = None
@@ -2963,6 +3024,19 @@ def create_app(
             raise AgentChangeError("unavailable", 503, "Storage isn't available.")
         return await storage_report.answer()
 
+    async def resolve_worker(session_id: str) -> WorkerLaunch | None:
+        # The worker service is looked up at each spawn, so it may be built below; without it
+        # a worker row alone refuses, so no worker spawns without its hooks.
+        service = worker_chats
+        if service is not None:
+            return await asyncio.to_thread(service.spawn_guard, session_id)
+        await asyncio.to_thread(worker_row_refuses, manager.app_state.store, session_id)
+        return None
+
+    # In every launch, with or without the keys, the settings or the CLI binary: a worker row's
+    # spawn is always guarded, and until a worker check is bound no chat gets a key (B8).
+    manager.bind_workers(resolve_worker)
+
     if settings is not None:
         assert model_connections is not None
         model_gateway = Gateway(before_request=magpie.ensure_connection)
@@ -3013,6 +3087,8 @@ def create_app(
                     code_update=lambda: code_update,
                     bot_files=bot_files.read if bot_files is not None else None,
                     storage=storage_answer,
+                    chats=lambda: worker_chats,
+                    history=catalog.history,
                 )
             )
             routes.extend(
@@ -3540,6 +3616,27 @@ def create_app(
             card_line.bind_hold(decision_engine.starts_held, decision_engine.stop_alls)
             if bots is not None:
                 bots.bind_auto_cards(card_line.auto_cards)
+        # VIKI's worker chats in the worktrees a chat made (E3): none without the worktree service
+        # or the settings (the agent ops then answer `unavailable`).
+        if worktree_service is not None and settings is not None:
+            worker_chats = WorkerChats(
+                manager.app_state.store,
+                workspaces,
+                session_roots,
+                manager,
+                manager.app_state,
+                worktree_service,
+                settings,
+                config.data_dir,
+                exists=catalog.exists,
+                claude_homes=claude_homes,
+            )
+        decision_workers: DecisionWorkers | None = None
+        if worker_chats is not None and worktree_service is not None:
+            # A worker's start and send wait out Stop all and the plan pause, as a card's
+            # automatic Start does, and Decision lists and stops the running workers.
+            worker_chats.bind_hold(decision_engine.starts_held, decision_engine.stop_alls)
+            decision_workers = DecisionWorkers(worker_chats, worktree_service)
         routes.extend(
             decision_loop_routes(
                 DecisionLoopService(
@@ -3558,6 +3655,7 @@ def create_app(
                     checks=check_host,
                     inbox=inbox_host,
                     cards=card_line,
+                    workers=decision_workers,
                 ),
                 authorized=authorized,
                 origins=origins,
@@ -3647,6 +3745,7 @@ def create_app(
                     config.data_dir,
                     tasks=learning_tasks,
                     now=clock.wall,
+                    claude_homes=claude_homes,
                 )
                 bot_learning.skills = skill_proposals
                 learning_runner = LearningRunner(

@@ -309,6 +309,15 @@ route or control only once it is implemented and tested. The read and wire contr
    chat get none of their own while VIKI is driving them (created without the flag, with
    read-only tools, or with a session root); the owner reopening one of their transcripts from
    the window resumes it like any other chat opened there, key included (decision D-2).
+   A worker chat, which a key-holding chat starts through `viki-agent chat start` in a worktree
+   that chat made (`code/worker_chats.py`), is the exception to that resume: it never gets them,
+   reopened from the window or not. Every spawn of a writable, non-profile chat, resume included,
+   first asks the worker check (`SessionManager.bind_workers`, the session's `worker_chats` row),
+   and a worker's launch (`Launch.worker`) drops `agent_cli`; until that check is bound, no chat
+   gets a key. A worker runs at its worktree root (a session root), with no `--add-dir`:
+   `build_argv` refuses a worker launch without its hooks and that folder, or beside Bot memory
+   settings, `add_dirs`, an app MCP config, read-only tools, a Bot code copy, a fork, a system
+   prompt or a CLI key, and adds no element for it.
    `winproc` strips any inherited `VIKI_AGENT_*` variable from every spawn regardless. Every
    Claude process the session manager starts also gets `CLAUDE_CODE_TMPDIR`, naming a private
    folder `<data>/session-tmp/<8 hex>` made for that process alone, or none when it cannot be
@@ -333,8 +342,13 @@ route or control only once it is implemented and tested. The read and wire contr
    (`messaging/bot_recall.py`, ADR-087), resolved before every spawn, resume included
    (`ProfileLaunchService.bot_system_prompt`, ADR-084, ADR-085). No other session gets a system
    prompt, and no argv element or file carries one. The SDK's own `initialize` names hook
-   callbacks only for a Bot-bound session (routine runs included): the `PreToolUse` matchers of its
-   write fence, MCP gate and push guard (`messaging/bot_fence.py`, ADR-089, ADR-094). The MCP gate
+   callbacks only for a Bot-bound session (routine runs included) and a worker chat (hard rule 4).
+   A Bot-bound session's are the `PreToolUse` matchers of its
+   write fence, MCP gate and push guard (`messaging/bot_fence.py`, ADR-089, ADR-094). A worker's
+   are three, from `WriteFence.for_worker(...).worker_hooks()`, rebuilt at every spawn: the write
+   fence, which besides its every-session rules lets a Write, Edit, MultiEdit or NotebookEdit land
+   only inside the worker's worktree or `<data>/session-tmp/`; the MCP gate with every server off,
+   so it refuses every MCP call; and the push guard. A worker has no taint hook. The MCP gate
    refuses a call to a server the owner turned off for that Bot in Bot settings (`bots.mcp_off`),
    read at each call. The push guard (`messaging/push_guard.py`, `messaging/shell_paths.py`) is the
    fourth `PreToolUse` callback beside them. It reads only a command's text and refuses what it
@@ -342,9 +356,13 @@ route or control only once it is implemented and tested. The read and wire contr
    an environment value, in the text after `::` of a remote-helper transport, in a PowerShell
    `(...)` at Git's subcommand place, or hidden by an expansion inside the word or by PowerShell's
    typographic quotes, and any switch that turns on Git's `ext::` transport), a `gh`
-   command outside a read-only list, and a command naming the vault's protected places or VIKI
-   Agent's data folder (`<data>`). The write fence refuses a Bot's file-tool write in `<data>`,
-   except under `<data>/session-tmp/`. The guard's check runs off the event loop and refuses past
+   command outside a read-only list, and a command naming the vault's protected places, VIKI
+   Agent's data folder (`<data>`) or Claude Code's homes. Claude Code's homes are `~/.claude`,
+   `~/.claude.json`, the app's Claude home and each `chat.claude_accounts` folder
+   (`bot_fence.claude_code_homes`, `FenceRoots.claude_homes`), kept for Bots and workers alike in
+   a list apart from the vault's places, so a worktree's own `.claude` folder and instruction
+   files stay writable. The write fence refuses a Bot's or a worker's file-tool write in `<data>`,
+   except under `<data>/session-tmp/`, and in Claude Code's homes. The guard's check runs off the event loop and refuses past
    `GUARD_DEADLINE_S`. It is a guard rail, not a sandbox. It does not see encoded
    escapes (`$'\147it'`), Git config files, `include.path` and hooks, `ext::` already allowed in
    your own Git config, `git lfs pre-push`, Git plugins, `curl` with a token, `xargs` reading the
@@ -363,7 +381,13 @@ route or control only once it is implemented and tested. The read and wire contr
    profile pins no mode, and the session's own card run (or the copy bound to this session)
    belongs to that Bot; it is neither a header pick nor a permission update. Every start and
    resume rechecks the switch and the project's trust (`auto_off`) unless the default mode is
-   Auto.
+   Auto. A worker chat's mode comes only from the owner's **Worker chats** setting
+   (`chat.worker_mode`, outside `CHANGE_SETTINGS`): when `WorkerChats.start` admits the worker it
+   stores Ask as `manual` and Auto as `auto`, and Off (the default) starts none; the calling chat
+   names no mode. Every spawn of a worker, resume included, refuses `auto` unless Worker chats or
+   the default mode is Auto (`MSG_WORKER_AUTO_OFF`), and `chat send` answers
+   `worker_mode_changed` before sending. Storing that mode is neither a header pick nor a
+   permission update.
 7. **Security.** Per-launch token, kept in `sessionStorage`, never logged: on Windows it rides the
    `--app` URL's fragment; on macOS and Linux the browser's argv names only a private
    redirect page (a fresh 0600 file in the 0700 `<data>/run` folder) whose meta refresh carries the

@@ -433,6 +433,7 @@ def test_commands_and_exit_constants_match_the_design() -> None:
         "project",
         "worktree",
         "storage",
+        "chat",
         "-h",
         "--help",
     } == agent_cli.COMMANDS

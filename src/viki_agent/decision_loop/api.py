@@ -16,9 +16,9 @@ route with parameters takes one JSON object without a duplicate key, sent as unc
 parser, which takes exactly its keys; a route without
 parameters takes no body and no content type, as the client sends it. A wrong representation is
 415, a body past its cap 413, one not read within `BODY_TIMEOUT_S` 408 (`intake_timeout`), and
-any other refused body 400. A path id (a call's, a mission's, a proposal's, a seat's routine or a
-code folder's) is a canonical UUID, else 404 `unknown_item`. The service's methods are awaited on
-the event loop, the presence report's included.
+any other refused body 400. A path id (a call's, a mission's, a worker chat's session, a
+proposal's, a seat's routine or a code folder's) is a canonical UUID, else 404 `unknown_item`.
+The service's methods are awaited on the event loop, the presence report's included.
 
 Every response, refusals included, is `Cache-Control: no-store`, and a refusal is
 `{"error": {"code", "message"}}` with a fixed English message. A `DecisionLoopError` keeps its
@@ -264,6 +264,11 @@ def decision_loop_routes(
         await _no_body(request)
         return json_response(await service.stop_missions())
 
+    async def stop_worker(request: Request) -> Response:
+        session_id = _path_id(request, "session_id")
+        await _no_body(request)
+        return json_response(await service.stop_worker(session_id))
+
     async def start_seat(request: Request) -> Response:
         routine_id = _path_id(request, "routine_id")
         await _no_body(request)
@@ -391,6 +396,9 @@ def decision_loop_routes(
             "/api/v2/decision/missions/{mission_id}/stop",
             admitted(stop_mission),
             methods=["POST"],
+        ),
+        Route(
+            "/api/v2/decision/workers/{session_id}/stop", admitted(stop_worker), methods=["POST"]
         ),
         Route("/api/v2/decision/seats/{routine_id}/start", admitted(start_seat), methods=["POST"]),
         Route("/api/v2/decision/seats/{routine_id}/stop", admitted(stop_seat), methods=["POST"]),

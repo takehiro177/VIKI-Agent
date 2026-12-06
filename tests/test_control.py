@@ -450,6 +450,69 @@ def test_a_system_prompt_is_refused_outside_a_bot_session(launch: Launch) -> Non
         build_argv(["claude.exe"], launch, mode="auto", effort="low")
 
 
+# A worker chat (E3): its fence hooks ride a launch with a cwd and nothing else of a Bot's.
+WORKER_HOOKS: Any = {"PreToolUse": []}
+
+
+def _worker(tmp_path: Path, **changes: Any) -> Launch:
+    launch = Launch(NEW, cwd=tmp_path / "tree", hooks=WORKER_HOOKS, worker=True)
+    return replace(launch, **changes)
+
+
+def test_a_worker_launch_carries_hooks_and_adds_no_argv_element(tmp_path: Path) -> None:
+    for resume in (False, True):
+        for config_dir in (None, str(tmp_path / "home2")):
+            worker = _worker(tmp_path, resume=resume, claude_config_dir=config_dir)
+            plain = Launch(NEW, resume=resume)
+            assert build_argv(["claude.exe"], worker, mode="auto", effort="low") == build_argv(
+                ["claude.exe"], plain, mode="auto", effort="low"
+            )
+    assert Launch(NEW).worker is False
+
+
+@pytest.mark.parametrize(
+    "companion",
+    [
+        "bot_memory_settings",
+        "add_dirs",
+        "mcp_config",
+        "read_only_tools",
+        "code_worktree",
+        "fork_of",
+        "append_system_prompt",
+        "agent_cli",
+        "no_cwd",
+        "no_hooks",
+    ],
+)
+def test_a_worker_launch_refuses_every_forbidden_companion(tmp_path: Path, companion: str) -> None:
+    values: dict[str, dict[str, Any]] = {
+        "bot_memory_settings": {
+            "bot_memory_settings": str(tmp_path / "bot-memory-settings" / f"{'a' * 64}.json")
+        },
+        "add_dirs": {"add_dirs": (str(tmp_path / "extra"),)},
+        "mcp_config": {"mcp_config": str(tmp_path / "mcp.json")},
+        "read_only_tools": {"read_only_tools": True},
+        "code_worktree": {
+            "code_worktree": str(tmp_path / "b-worktrees" / "6c1a4f2e-0d6b-4c8b-9b1e-2f3a4b5c6d7e")
+        },
+        "fork_of": {"fork_of": OLD},
+        "append_system_prompt": {"append_system_prompt": "Be brief."},
+        "agent_cli": {"agent_cli": True},
+        "no_cwd": {"cwd": None},
+        "no_hooks": {"hooks": None},
+    }
+    with pytest.raises(ValueError, match="worker"):
+        build_argv(
+            ["claude.exe"], _worker(tmp_path, **values[companion]), mode="auto", effort="low"
+        )
+
+
+def test_hooks_without_the_worker_flag_still_need_a_bot_session(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="app hooks"):
+        build_argv(["claude.exe"], _worker(tmp_path, worker=False), mode="auto", effort="low")
+
+
 async def _allow(
     tool: str, tool_input: dict[str, Any], ctx: ToolPermissionContext
 ) -> PermissionResultAllow | PermissionResultDeny:

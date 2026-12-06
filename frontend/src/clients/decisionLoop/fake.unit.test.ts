@@ -224,6 +224,12 @@ const VIEWS: Record<string, Shape> = {
     },
     missions: {
       running: arrayOf(MISSION),
+      workers: arrayOf({
+        session_id: "uuid",
+        worktree: "string",
+        project: "string",
+        started_at: "stamp",
+      }),
       today: BY_WORK,
       limits: BY_WORK,
       hold: orNull({ until: orNull("stamp") }),
@@ -595,6 +601,14 @@ const NULL_IN_EXAMPLES: Record<string, string> = {
   "data_calls.next.at": "model calls are never paged",
   "data_calls.next.id": "model calls are never paged",
 };
+// The array members an example leaves out because its list is empty.
+const EMPTY_IN_EXAMPLES: Record<string, string> = {
+  "page.missions.workers[]": "the example runs no worker chats",
+  "page.missions.workers[].session_id": "the example runs no worker chats",
+  "page.missions.workers[].worktree": "the example runs no worker chats",
+  "page.missions.workers[].project": "the example runs no worker chats",
+  "page.missions.workers[].started_at": "the example runs no worker chats",
+};
 
 /** Every member path `shape` names, into `all`, and those that may be null, into `nullable`. */
 function paths(shape: Shape, path: string, all: Set<string>, nullable: Set<string>): void {
@@ -684,9 +698,9 @@ describe("examples.json", () => {
     expect([...examples._nullable].sort()).toEqual([...nullable].sort());
   });
 
-  it("fills every member, every optional one and every array, but the four held null", () => {
+  it("fills every member, every optional one and every array, but those held null or empty", () => {
     expect([...all].filter((path) => !filled.has(path)).sort()).toEqual(
-      Object.keys(NULL_IN_EXAMPLES).sort(),
+      [...Object.keys(NULL_IN_EXAMPLES), ...Object.keys(EMPTY_IN_EXAMPLES)].sort(),
     );
   });
 
@@ -942,6 +956,41 @@ describe("createFakeDecisionLoopApi", () => {
       code: "unknown_item",
       status: 404,
     });
+  });
+
+  it("has no workers by default, and stopWorker removes one and answers the missions block", async () => {
+    const api = createFakeDecisionLoopApi();
+    expect((await api.missions()).workers).toEqual([]);
+    const worker = {
+      session_id: "802cfd61-3418-4373-8d49-3f5e5b019d92",
+      worktree: "C:/tmp/worker-1",
+      project: "viki-agent",
+      started_at: "2026-10-21T14:00:00.000Z",
+    };
+    const other = { ...worker, session_id: "902cfd61-3418-4373-8d49-3f5e5b019d92" };
+    api.data.page.missions.workers = [worker, other];
+    const after = await api.stopWorker(worker.session_id);
+    expect(after.workers).toEqual([other]);
+    expect((await api.missions()).workers).toEqual([other]);
+    expect(api.requests.at(-2)).toEqual({ method: "stopWorker", args: [worker.session_id] });
+    expect(await refusal(api.stopWorker(worker.session_id))).toMatchObject({
+      code: "unknown_item",
+      status: 404,
+    });
+  });
+
+  it("stopAllMissions ends the workers too, like the server's Stop all", async () => {
+    const api = createFakeDecisionLoopApi();
+    api.data.page.missions.workers = [
+      {
+        session_id: "802cfd61-3418-4373-8d49-3f5e5b019d92",
+        worktree: "C:/tmp/worker-1",
+        project: "viki-agent",
+        started_at: "2026-10-21T14:00:00.000Z",
+      },
+    ];
+    expect((await api.stopAllMissions()).workers).toEqual([]);
+    expect((await api.missions()).workers).toEqual([]);
   });
 
   it("records both seat calls and answers the example missions", async () => {

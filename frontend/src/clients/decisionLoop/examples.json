@@ -1015,6 +1015,7 @@
           "reason": ""
         }
       ],
+      "workers": [],
       "today": { "prepare": 2, "run": 1 },
       "limits": { "prepare": 5, "run": 3 },
       "hold": null,
