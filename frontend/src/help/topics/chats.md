@@ -42,6 +42,10 @@ Rows that need you or failed come first, then the rest by title. A row shows a s
 
 A session's row menu offers **Rename…**, **Pin**, **Color label** and **Mark as unread**. It also offers **Fork**, **Select turns to export**, **Archive** and **Close session**. **Archive** hides a chat from the list but keeps no transcript. **Close session** also closes its tab. The left sidebar's **Archived** count shows how many chats you have archived.
 
+## Chat status and Outline
+
+In a chat that is not a Bot's or a thread's, the right sidebar's **Home** tab opens with the chat's status (needs you, working, done, failed or stopped), how long the turn has run or how long ago it ended when that is known (a chat that needs you, a turn loaded from history and a turn Claude Code started itself show no time), and one line of what it asks, does or finished. **Outline** lists your prompts, with a mark on a turn that changed files or asked you something. With more than six prompts it shows the newest five, and **Show all** lists the rest. Select a prompt to scroll the chat to it. Background commands show under **Working** on the same tab, only in a chat that is not a Bot's or a thread's and only those Claude Code reports.
+
 ## Between chats
 
 In the right sidebar's **Home** tab, **Between chats** starts folded and reads nothing until you open it. It shows the messages your recent chats received from other Claude Code sessions, newest first. Select one to open the chat it went to. It only reads; it sends nothing.

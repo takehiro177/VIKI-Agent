@@ -652,6 +652,16 @@ Use the arrow keys to move through search results and `Enter` to open the select
 Bookmarks in the Vault view keep a note's exact reference. If you move or delete the note, the
 bookmark does not follow it.
 
+### Chat status and Outline
+
+In a chat that is not a Bot's or a thread's, the right panel's **Home** tab opens with the chat's
+status: needs you, working, done, failed or stopped. When it is known, it shows how long the turn
+has run, or how long ago it ended; a chat that needs you, a turn loaded from history and a turn
+that Claude Code started itself show no time. It also shows one line of what the chat asks, does
+or finished. **Outline** lists your prompts with a mark on a turn that changed files or asked you
+something. With more than six prompts it shows the newest five and **Show all** lists the rest.
+Select a prompt to scroll the chat to it. Earlier prompts load as you scroll up the chat.
+
 ### Between chats
 
 **Between chats**, folded in the right panel's **Home** tab, lists the newest messages your recent chats received from
@@ -1826,7 +1836,9 @@ See [Create and run routines](bots.md#create-and-run-routines) and
 ### Subagents and running work
 
 **Capabilities → Subagents** and **Skills** show the available native helpers. Running subagents
-appear on the right panel's **Home** tab.
+appear on the right panel's **Home** tab. In a chat that is not a Bot's or a thread's, so do
+background commands, while they run, but only those that Claude Code reports; a command it does
+not report does not show.
 
 Under **Capabilities**, choose **Subagents** for **Running work**. It lists chats open in VIKI,
 including idle ones, with **Open**, **Stop** and **Close** controls. Work shown as running

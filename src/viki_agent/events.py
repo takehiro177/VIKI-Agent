@@ -578,13 +578,33 @@ class RateLimit(Event):
 
 
 @dataclass(frozen=True, kw_only=True)
+class BackgroundShell:
+    """A shell command Claude Code runs in the background, from its own task frame."""
+
+    block_id: str  # the Bash or PowerShell tool_use id
+    description: str  # one line, at most 160 characters
+    started_at: str  # ISO 8601 UTC, when the driver saw the task start
+
+
+@dataclass(frozen=True, kw_only=True)
 class BackgroundChanged(Event):
     """The chat's agents running in the background, plus one while the driver waits for the turn
-    Claude Code may start after one of them ended. Sent when the count changes; 0 when the
-    process ends or the session drops it."""
+    Claude Code may start after one of them ended, and its running background shells (the newest
+    ten, in start order), which never count. Sent when either changes; 0 and no shells when the
+    process ends or the session drops it. data() leaves `shells` out while there are none, so a
+    chat with no background shell sends the frame it always did."""
 
     TYPE: ClassVar[str] = "background.changed"
     agents: int
+    shells: tuple[BackgroundShell, ...] = ()
+
+    def data(self) -> dict[str, Any]:
+        data = asdict(self)
+        if self.shells:
+            data["shells"] = list(data["shells"])
+        else:
+            data.pop("shells")
+        return data
 
 
 @dataclass(frozen=True, kw_only=True)

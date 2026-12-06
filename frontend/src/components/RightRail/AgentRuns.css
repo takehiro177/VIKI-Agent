@@ -191,6 +191,63 @@ button.run-open:focus-visible {
   outline-offset: 1px;
 }
 
+/* A background shell row (state/backgroundShells.ts): the command is mono and truncates so the row
+   holds at 240px; Jump keeps its width. Its own classes, not `.run-line`, whose first-line rule
+   wraps to two lines. */
+.chat-home-shell {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+/* 18px, the subagent face's width, so a shell row's text lines up with the rows above it. */
+.chat-home-shell-icon {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  width: 18px;
+  color: var(--t3);
+}
+
+.chat-home-shell > .run-body {
+  flex: 1 1 0;
+}
+
+.chat-home-shell-command {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--t1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-home-shell-meta {
+  display: flex;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 18px;
+  color: var(--t3);
+  white-space: nowrap;
+}
+
+.chat-home-shell-chat {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* pre keeps the " · " that opens the age: a flex item's leading space would collapse. */
+.chat-home-shell-age {
+  flex: none;
+  white-space: pre;
+}
+
+.chat-home-shell .run-jump {
+  flex: none;
+}
+
 /* Peek stands in for the whole runs list: its own transcript lines run much longer than a run
    row's three, so it keeps within 70% of its tab and scrolls there instead of pushing the rest
    of the tab away. No vh: Electron's frameless window makes that unit answer the OS display,
