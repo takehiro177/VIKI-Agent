@@ -179,7 +179,7 @@ describe("wakeThreadMessage", () => {
 
 describe("resumeThreadMessage", () => {
   it("builds the resume-thread message for kanban/b.md as the one literal text, two lines", () => {
-    const expected = `Kanban: your earlier run stopped before it finished a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line.
+    const expected = `Kanban: your earlier run stopped before it finished a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line. Never push or open a pull request; VIKI Agent publishes from the card.
 "kanban/b.md"`;
     const text = resumeThreadMessage("kanban/b.md");
     expect(text).toBe(expected);
@@ -212,7 +212,7 @@ describe("resumeThreadMessage", () => {
 
 describe("checkThreadMessage", () => {
   it("builds the check-thread message for kanban/b.md as the one literal text, two lines", () => {
-    const expected = `Kanban: a card is ready for review. Check the card named on the next line, a JSON string, against its Done when list. Write your whole verdict under its ## Check in place of any earlier one, ending with one line Verdict: PASS or Verdict: FAIL, and change nothing else on the card.
+    const expected = `Kanban: a card is ready for review. Check the card named on the next line, a JSON string, against its Done when list. Write your whole verdict under its ## Check in place of any earlier one, ending with one line Verdict: PASS or Verdict: FAIL, and change nothing else on the card. Never push or open a pull request; VIKI Agent publishes from the card.
 "kanban/b.md"`;
     const text = checkThreadMessage("kanban/b.md");
     expect(text).toBe(expected);
@@ -245,7 +245,7 @@ describe("checkThreadMessage", () => {
 
 describe("fixThreadMessage", () => {
   it("builds the fix-thread message for kanban/b.md as the one literal text, two lines", () => {
-    const expected = `Kanban: Checker failed a card you set to review. Load /kanban, then fix the card named on the next line, a JSON string, as its ## Check says, and set it to review again.
+    const expected = `Kanban: Checker failed a card you set to review. Load /kanban, then fix the card named on the next line, a JSON string, as its ## Check says, and set it to review again. Never push or open a pull request; VIKI Agent publishes from the card.
 "kanban/b.md"`;
     const text = fixThreadMessage("kanban/b.md");
     expect(text).toBe(expected);
@@ -278,7 +278,7 @@ describe("fixThreadMessage", () => {
 
 describe("startThreadMessage", () => {
   it("builds the start-thread message for kanban/b.md as the one literal text, two lines", () => {
-    const expected = `Kanban: you start a card. Load /kanban, then work the card named on the next line, a JSON string. Work only in the worktree this chat names; commit on its branch; never push; the owner publishes from the card.
+    const expected = `Kanban: you start a card. Load /kanban, then work the card named on the next line, a JSON string. Work only in the worktree this chat names; commit on its branch. Never push or open a pull request; VIKI Agent publishes from the card.
 "kanban/b.md"`;
     const text = startThreadMessage("kanban/b.md");
     expect(text).toBe(expected);
@@ -291,4 +291,23 @@ describe("startThreadMessage", () => {
     expect(startThreadMessage("kanban/b\u{202E}.md")).toBeNull();
     expect(startThreadMessage(`kanban/${"x".repeat(191)}.md`)).toBeNull();
   });
+});
+
+describe("publish clause in the four ref-only card-work messages", () => {
+  const CLAUSE = "Never push or open a pull request; VIKI Agent publishes from the card.";
+  const cases = [
+    ["resumeThreadMessage", resumeThreadMessage],
+    ["checkThreadMessage", checkThreadMessage],
+    ["fixThreadMessage", fixThreadMessage],
+    ["startThreadMessage", startThreadMessage],
+  ] as const;
+  for (const [name, build] of cases) {
+    it(`${name} ends its instruction line with the clause and keeps the ref alone on its own line`, () => {
+      const ref = 'kanban/a "b".md';
+      const lines = (build(ref) ?? "").split("\n");
+      expect(lines).toHaveLength(2);
+      expect(lines[0]?.endsWith(CLAUSE)).toBe(true);
+      expect(lines[1]).toBe(JSON.stringify(ref));
+    });
+  }
 });

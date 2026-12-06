@@ -1,13 +1,15 @@
 r"""The write fence: PreToolUse hooks every Bot-bound session runs with (ADR-089).
 
-Claude Code calls three hooks of the app's before a Bot session's tool runs, through the SDK's
+Claude Code calls four hooks of the app's before a Bot session's tool runs, through the SDK's
 initialize request, so they hold in every permission mode a Bot runs in:
 
 - The taint hook (`TAINT_MATCHER`) records a session as tainted (`bot_taint`) before its first
   WebFetch or WebSearch call runs, and lets the call go on to its permission card.
 - The fence hook (`WRITE_MATCHER`) refuses a Write, Edit, MultiEdit or NotebookEdit whose target
-  is Bot memory (`<vault>/bot-memory/`, `<data>/bot-memory/`) or the owner's memory records
-  (`<vault>/memory/`) in any session, and, in a tainted one, also the vault's learned memory
+  is Bot memory (`<vault>/bot-memory/`, `<data>/bot-memory/`), the owner's memory records
+  (`<vault>/memory/`) or anything else in the app's data folder (`<data>`, the Bot memory area's
+  parent) but `<data>/session-tmp/`, where each Claude process's own temp folder is made, in any
+  session, and, in a tainted one, also the vault's learned memory
   (`system/memory/`), anything under a `.claude` folder and an instruction file (`CLAUDE.md`,
   `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`) at any depth.
 - The MCP gate (`MCP_MATCHER`) refuses a call to an MCP server the owner turned off for this Bot
@@ -16,6 +18,14 @@ initialize request, so they hold in every permission mode a Bot runs in:
   call it lets go on (an own server's included) is recorded as `mcp` taint first, exactly as the
   taint hook records a web call; a refused call never reaches a server and records nothing. So
   each MCP call gets one decision, from one read of the switches.
+- The push guard (`GUARD_MATCHER`, every tool) reads the string `command` of any tool that has one
+  (Bash, PowerShell, Monitor, an MCP shell) and refuses a command that pushes or changes anything
+  on GitHub (`push_guard.push_reason`) or names Bot memory, the owner's memory records, learned
+  memory, a `.claude` folder, an instruction file or the app's data folder outside
+  `session-tmp` (`shell_paths.vault_reason`, a relative name read against the hook's `cwd`). A
+  call with no `command` is not its concern. It checks in a thread, off the event loop. Like the
+  others it answers only nothing or a refusal, and a check that fails, or runs past
+  `GUARD_DEADLINE_S`, refuses.
 
 A path is compared after resolving links and with letter case folded. On Windows, that
 comparison alone is not enough, two ways:
@@ -29,7 +39,8 @@ comparison alone is not enough, two ways:
 
 So, on Windows, any target whose raw or resolved path has such a component, or such a drive, is
 refused outright, rule or not. A hook that fails refuses the write rather than let it through. The
-hooks see only the file tools: a Bash command that writes a file is not stopped here.
+fence hook sees only the file tools; a shell command that writes a file is read by the guard, from
+its text only (`push_guard.py` says what that cannot see).
 """
 
 from __future__ import annotations
@@ -43,12 +54,15 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any, cast
 
+from anyio import fail_after
 from anyio.to_thread import run_sync
 from claude_agent_sdk import HookContext, HookInput, HookJSONOutput, HookMatcher
 from claude_agent_sdk.types import HookEvent
 
 from viki_agent.app.settings import McpOff
 from viki_agent.messaging.bot_taint import MCP_RESOURCE_TOOLS, taint_source
+from viki_agent.messaging.push_guard import MSG_GUARD_FAILED, command_of, push_reason
+from viki_agent.messaging.shell_paths import SESSION_TMP, vault_reason
 
 log = logging.getLogger(__name__)
 
@@ -56,9 +70,16 @@ WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 WRITE_MATCHER = "Write|Edit|MultiEdit|NotebookEdit"
 TAINT_MATCHER = "WebFetch|WebSearch"
 MCP_MATCHER = "mcp__.*|ListMcpResourcesTool|ReadMcpResourceTool"
+# Every tool: Claude Code runs a hook whose matcher is empty, `*` or `.*` for any tool name, and
+# the guard reads whichever tool carries a string `command` (Bash, PowerShell, Monitor, an MCP
+# shell, a tool not yet invented), so no name list can leave one out.
+GUARD_MATCHER = ".*"
 # The settings store can be busy for a moment while the app writes it; a read that fails this
 # many times in a row refuses the call.
 MCP_READS = 3
+# Seconds the push guard's check may take in its thread before the call is refused: well under
+# the SDK's 60-second hook timeout.
+GUARD_DEADLINE_S = 20.0
 INSTRUCTION_NAMES = frozenset(
     {"claude.md", "claude.local.md", "agents.md", "agents.override.md", "gemini.md"}
 )
@@ -70,6 +91,9 @@ MSG_BOT_MEMORY = (
 MSG_RECORDS = (
     "memory/ holds the owner's approved memory records. Only VIKI Agent writes them, after the "
     "owner approves."
+)
+MSG_DATA_WRITE = (
+    "Bots can't write in VIKI Agent's data folder. Say in your reply what should change."
 )
 MSG_TAINTED = (
     "This session read web or MCP content, so it can't change instruction, skill or memory "
@@ -95,7 +119,8 @@ def msg_mcp_off(name: str) -> str:
 @dataclass(frozen=True)
 class FenceRoots:
     """Where a Bot session runs and the folders the fence keeps: its working folder (the vault),
-    the vault, and the app's own Bot memory area (`<data>/bot-memory`)."""
+    the vault, and the app's own Bot memory area (`<data>/bot-memory`), whose parent is the app's
+    data folder."""
 
     cwd: Path
     vault: Path
@@ -156,6 +181,9 @@ def fence_reason(
         return MSG_BOT_MEMORY
     if _within(resolved, roots.vault / "memory"):
         return MSG_RECORDS
+    data = roots.app_memory.parent
+    if _within(resolved, data) and not _within(resolved, data / SESSION_TMP):
+        return MSG_DATA_WRITE
     if not tainted:
         return None
     parts = Path(resolved).parts
@@ -299,6 +327,7 @@ class WriteFence:
                 HookMatcher(matcher=TAINT_MATCHER, hooks=[self.observe]),
                 HookMatcher(matcher=WRITE_MATCHER, hooks=[self.fence]),
                 HookMatcher(matcher=MCP_MATCHER, hooks=[self.gate]),
+                HookMatcher(matcher=GUARD_MATCHER, hooks=[self.guard]),
             ]
         }
 
@@ -367,6 +396,32 @@ class WriteFence:
                 return _deny(reason)
         await self._record(taint_source(tool))
         return {}
+
+    async def guard(
+        self, input_data: HookInput, tool_use_id: str | None, context: HookContext
+    ) -> HookJSONOutput:
+        """Deny-only: `{}` lets the call go on to its permission card, never allows it. Refuses a
+        command that pushes, changes anything on GitHub or names a place the vault keeps (the
+        hook's `cwd` reads a relative name). A call with no string `command` is not its concern;
+        a check that fails refuses."""
+        data = cast(Mapping[str, Any], input_data)
+        command = command_of(data.get("tool_input"))
+        if command is None:
+            return {}
+        cwd = data.get("cwd")
+
+        def check() -> str | None:
+            return push_reason(command) or vault_reason(command, self.roots, cwd)
+
+        try:
+            # Off the event loop, under a deadline: a check still running is left to finish in
+            # its thread, and the call is refused.
+            with fail_after(GUARD_DEADLINE_S):
+                reason = await run_sync(check, abandon_on_cancel=True)
+        except Exception as error:
+            log.warning("Bot push guard failed: %s", type(error).__name__)
+            return _deny(MSG_GUARD_FAILED)
+        return {} if reason is None else _deny(reason)
 
 
 FenceResolver = Callable[[str], Awaitable[WriteFence | None]]

@@ -36,7 +36,13 @@ function bot(
       ? {
           revision: 1,
           archived: false,
-          identity: { name, purpose: "", avatar_asset_id: null, accent: "slate", shape: "rounded" },
+          identity: {
+            name,
+            purpose: "",
+            avatar_asset_id: null,
+            accent: "slate",
+            shape: "rounded",
+          },
         }
       : null,
     ...(runs === undefined ? {} : { card_runs: runs }),
@@ -59,7 +65,15 @@ function run(ref: string, over: Partial<BotCardRun> = {}): BotCardRun {
 
 /** A bare `KanbanCard`, for `runStopped`/`kanbanStopped` tests that don't need `kanbanLanes`. */
 function bareCard(status: string | null, ref = "kanban/x.md"): KanbanCard {
-  return { ref, title: "t", owners: [], status, ageDays: null, stale: false, unread: null };
+  return {
+    ref,
+    title: "t",
+    owners: [],
+    status,
+    ageDays: null,
+    stale: false,
+    unread: null,
+  };
 }
 
 const meta = (over: Partial<DisplayMetadata> = {}): DisplayMetadata => ({
@@ -137,7 +151,10 @@ describe("kanbanListing", () => {
     expect([...listing.modified]).toEqual([["kanban/a.md", 1700000000.5]]);
     for (const modified of ["1", null, Number.NaN, Number.POSITIVE_INFINITY])
       expect(() =>
-        kanbanListing({ ...envelope, entries: [{ ref: "kanban/a.md", modified }] }),
+        kanbanListing({
+          ...envelope,
+          entries: [{ ref: "kanban/a.md", modified }],
+        }),
       ).toThrow("invalid_response");
   });
 
@@ -291,8 +308,14 @@ describe("kanbanLanes", () => {
   it("reports cards past the read cap", () => {
     const refs = Array.from({ length: 129 }, (_, i) => `kanban/n${i}.md`);
     const g = kanbanLanes(listingOf(refs), new Map(), NOW);
-    expect(group(g, "unread")?.cards[128]?.unread).toEqual({ code: "cap", reason: null });
-    expect(group(g, "unread")?.cards[0]?.unread).toEqual({ code: "retry", reason: null });
+    expect(group(g, "unread")?.cards[128]?.unread).toEqual({
+      code: "cap",
+      reason: null,
+    });
+    expect(group(g, "unread")?.cards[0]?.unread).toEqual({
+      code: "retry",
+      reason: null,
+    });
   });
 
   it("heading truncation keeps a known status", () => {
@@ -312,7 +335,10 @@ describe("kanbanLanes", () => {
       item(
         "kanban/a.md",
         {},
-        { tags: ["owner/research", "project/x", "owner/", "Owner/ops"], status: "todo" },
+        {
+          tags: ["owner/research", "project/x", "owner/", "Owner/ops"],
+          status: "todo",
+        },
       ),
       item("kanban/b.md", {}, { tags: ["owner/a", "owner/b", "owner/a"], status: "todo" }),
     ]);
@@ -417,7 +443,9 @@ describe("card age and stale", () => {
 
   it("ages unread cards too", () => {
     const g = kanbanLanes(
-      listingOf(["kanban/a.md"], { modified: new Map([["kanban/a.md", ago(2 * 24 * H)]]) }),
+      listingOf(["kanban/a.md"], {
+        modified: new Map([["kanban/a.md", ago(2 * 24 * H)]]),
+      }),
       new Map(),
       NOW,
     );
@@ -534,16 +562,22 @@ describe("wakeTarget", () => {
   });
 
   it("falls back to the card's first owner's seat when no owner has a Bot", () => {
-    expect(wakeTarget(["research", "writer"], [], "w1")).toEqual({ seat: "research" });
+    expect(wakeTarget(["research", "writer"], [], "w1")).toEqual({
+      seat: "research",
+    });
   });
 
   it("falls back to the first owner even when it names no known seat", () => {
-    expect(wakeTarget(["editor", "research"], [], "w1")).toEqual({ seat: "editor" });
+    expect(wakeTarget(["editor", "research"], [], "w1")).toEqual({
+      seat: "editor",
+    });
   });
 
   it("ignores a Bot claiming that seat in another workspace", () => {
     const away = bot("a", "p-research", "Research", "w2");
-    expect(wakeTarget(["research"], [away], "w1")).toEqual({ seat: "research" });
+    expect(wakeTarget(["research"], [away], "w1")).toEqual({
+      seat: "research",
+    });
   });
 
   it("is null for a card with no owners", () => {
@@ -593,7 +627,13 @@ describe("startTarget", () => {
       ...bot("e1", "p-engineer", "Engineer", ws),
       ...(slug === undefined
         ? {}
-        : { code_folder: { workspace_id: ws, name: "Repo", ...(slug === null ? {} : { slug }) } }),
+        : {
+            code_folder: {
+              workspace_id: ws,
+              name: "Repo",
+              ...(slug === null ? {} : { slug }),
+            },
+          }),
     }) as BotRow;
   const todo = (over: Partial<KanbanCard> = {}): KanbanCard => ({
     ...bareCard("todo"),
@@ -626,7 +666,10 @@ describe("startTarget", () => {
 
   it("refuses no_project and several_projects before looking at an owner", () => {
     const { project: _drop, ...bare } = todo();
-    expect(startTarget(bare, [], "w1")).toEqual({ kind: "refused", reason: "no_project" });
+    expect(startTarget(bare, [], "w1")).toEqual({
+      kind: "refused",
+      reason: "no_project",
+    });
     expect(startTarget({ ...bare, severalProjects: true }, [], "w1")).toEqual({
       kind: "refused",
       reason: "several_projects",
@@ -638,7 +681,10 @@ describe("startTarget", () => {
       kind: "refused",
       reason: "no_owner",
     });
-    expect(startTarget(todo(), [], "w1")).toEqual({ kind: "refused", reason: "no_owner" });
+    expect(startTarget(todo(), [], "w1")).toEqual({
+      kind: "refused",
+      reason: "no_owner",
+    });
     expect(startTarget(todo(), [engineer("viki", "w2")], "w1")).toEqual({
       kind: "refused",
       reason: "no_owner",
@@ -655,7 +701,9 @@ describe("startTarget", () => {
       });
     }
     const noFolder = { ...engineer("viki"), code_folder: null } as BotRow;
-    expect(startTarget(todo(), [noFolder], "w1")).toMatchObject({ reason: "not_granted" });
+    expect(startTarget(todo(), [noFolder], "w1")).toMatchObject({
+      reason: "not_granted",
+    });
   });
 
   it("goes only to the owner Bot, not to another Bot granted the project", () => {
@@ -756,7 +804,10 @@ describe("kanbanStopped", () => {
       ["kanban/b.md", { bot: engineer, run: run("kanban/b.md", { ended_at: endedAt(1) }) }],
       [
         "kanban/blocked.md",
-        { bot: engineer, run: run("kanban/blocked.md", { ended_at: endedAt(5) }) },
+        {
+          bot: engineer,
+          run: run("kanban/blocked.md", { ended_at: endedAt(5) }),
+        },
       ],
     ]);
     // "a" ended longest ago (5h) so sorts before "b" (1h); "blocked" is excluded by lane alone.
@@ -785,9 +836,18 @@ describe("kanbanStopped", () => {
     const runs = new Map<string, CardRunView>([
       [
         "kanban/live.md",
-        { bot: engineer, run: run("kanban/live.md", { state: "live", ended_at: null }) },
+        {
+          bot: engineer,
+          run: run("kanban/live.md", { state: "live", ended_at: null }),
+        },
       ],
-      ["kanban/fresh.md", { bot: engineer, run: run("kanban/fresh.md", { ended_at: endedAt(2) }) }],
+      [
+        "kanban/fresh.md",
+        {
+          bot: engineer,
+          run: run("kanban/fresh.md", { ended_at: endedAt(2) }),
+        },
+      ],
     ]);
     expect(kanbanStopped(lanes, listing, runs)).toEqual([]);
   });
@@ -805,7 +865,10 @@ describe("needsYouSet", () => {
       entries.map((e) => e.ref),
       over,
     );
-    return { listing, lanes: kanbanLanes(listing, new Map(entries.map((e) => [e.ref, e])), NOW) };
+    return {
+      listing,
+      lanes: kanbanLanes(listing, new Map(entries.map((e) => [e.ref, e])), NOW),
+    };
   };
   const refs = (cards: KanbanCard[]) => cards.map((c) => c.ref);
 
@@ -857,6 +920,88 @@ describe("needsYouSet", () => {
     expect(refs(set.stopped)).toEqual(["kanban/s.md"]);
     expect(refs(set.cards)).toEqual(["kanban/r.md"]);
     expect(set.cards.length + set.stopped.length).toBe(2);
+  });
+
+  describe("asking", () => {
+    const S1 = "11111111-1111-4111-8111-111111111111";
+    const S2 = "22222222-2222-4222-8222-222222222222";
+    const liveIn = (
+      ref: string,
+      session_id: string | undefined,
+      kind: BotCardRun["kind"] = "task",
+    ): [string, CardRunView] => [
+      ref,
+      {
+        bot: checker,
+        run: run(ref, {
+          kind,
+          state: "live",
+          ended_at: null,
+          ...(session_id === undefined ? {} : { session_id }),
+        }),
+      },
+    ];
+
+    it("takes todo, working and review cards with a live run in an asking chat, once each", () => {
+      const { listing, lanes } = lanesOf({
+        "kanban/t.md": "todo",
+        "kanban/w.md": "working",
+        "kanban/r.md": "review",
+        "kanban/plain.md": "review",
+      });
+      const runs = new Map([
+        liveIn("kanban/t.md", S1),
+        liveIn("kanban/w.md", S1),
+        liveIn("kanban/r.md", S1),
+      ]);
+      const set = needsYouSet(lanes, listing, runs, undefined, new Set([S1]));
+      expect(refs(set.asking)).toEqual(["kanban/t.md", "kanban/w.md", "kanban/r.md"]);
+      expect(refs(set.cards)).toEqual(["kanban/plain.md"]);
+      expect(set.cards.length + set.stopped.length + set.asking.length).toBe(4);
+    });
+
+    it("takes a review card out of held when its live check's chat asks", () => {
+      const { listing, lanes } = lanesOf({ "kanban/r.md": "review" });
+      const runs = new Map([liveIn("kanban/r.md", S1, "check")]);
+      const set = needsYouSet(lanes, listing, runs, undefined, new Set([S1]));
+      expect(refs(set.asking)).toEqual(["kanban/r.md"]);
+      expect(set.held).toEqual([]);
+      expect(set.cards).toEqual([]);
+    });
+
+    it("ignores an ended run, another chat, a run with no session_id and a blocked card", () => {
+      const endedAt = new Date(NOW - 2 * H).toISOString();
+      const { listing, lanes } = lanesOf(
+        {
+          "kanban/e.md": "working",
+          "kanban/o.md": "working",
+          "kanban/n.md": "todo",
+          "kanban/b.md": "blocked",
+        },
+        { modified: new Map([["kanban/e.md", (NOW - 2 * H) / 1000 - 60]]) },
+      );
+      const runs = new Map<string, CardRunView>([
+        [
+          "kanban/e.md",
+          {
+            bot: checker,
+            run: run("kanban/e.md", { ended_at: endedAt, session_id: S1 }),
+          },
+        ],
+        liveIn("kanban/o.md", S2),
+        liveIn("kanban/n.md", undefined),
+        liveIn("kanban/b.md", S1),
+      ]);
+      const set = needsYouSet(lanes, listing, runs, undefined, new Set([S1]));
+      expect(set.asking).toEqual([]);
+      expect(refs(set.stopped)).toEqual(["kanban/e.md"]);
+      expect(refs(set.cards)).toEqual(["kanban/b.md"]);
+    });
+
+    it("is empty with no asking set", () => {
+      const { listing, lanes } = lanesOf({ "kanban/t.md": "todo" });
+      expect(needsYouSet(lanes, listing, new Map([liveIn("kanban/t.md", S1)])).asking).toEqual([]);
+    });
   });
 
   it("orders by waitingSince when given, else by the listing's modified time", () => {

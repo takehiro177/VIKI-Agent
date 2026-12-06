@@ -105,6 +105,7 @@ export const HIDDEN_KEYS: ReadonlySet<string> = new Set([
   "bots.mcp_off",
   "bots.auto_reflect",
   "bots.auto_dream",
+  "bots.auto_projects",
   "updates.check",
   "layout.left_rail_width",
   "layout.right_rail_width",

@@ -124,6 +124,50 @@ describe("KanbanNeedsCount", () => {
     counted.unmount();
   });
 
+  it("counts a waiting card's chat, and KanbanView lists the same number", async () => {
+    const api = fixtureApi();
+    const session = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    const waiting: BotRow[] = bots.map((bot) => ({
+      ...bot,
+      card_runs: [
+        ...(bot.card_runs ?? []),
+        run("kanban/plain.md", { state: "live", ended_at: null, session_id: session }),
+      ],
+    }));
+    const asking = new Set([session]);
+    const onCount = vi.fn();
+    const counted = render(
+      <KanbanNeedsCount
+        api={api}
+        workspaceId={WS}
+        bots={waiting}
+        asking={asking}
+        changes={0}
+        online
+        onCount={onCount}
+      />,
+    );
+    await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(4));
+    const view = render(
+      <KanbanView
+        api={{ entries: api.entries, metadata: api.metadata }}
+        workspaceId={WS}
+        onOpenNote={vi.fn()}
+        botsApi={{ list: async () => ({ bots: waiting, scheduler }) }}
+        readiness="unknown"
+        onOpenSeat={vi.fn()}
+        asking={asking}
+        onOpenChat={vi.fn()}
+        changes={0}
+        online
+      />,
+    );
+    await waitFor(() =>
+      expect(view.container.querySelectorAll("article.kanban-needs-item")).toHaveLength(4),
+    );
+    counted.unmount();
+  });
+
   it("never calls api.note, even when the api has one", async () => {
     const api = fixtureApi();
     const onCount = vi.fn();

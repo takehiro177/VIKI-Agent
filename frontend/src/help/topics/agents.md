@@ -55,7 +55,7 @@ In a Bot's chat or task thread, a message that is one list of two or more items 
 ## Project for a Bot
 On the Bots page, in **Bot settings**, **Project** gives a Bot one trusted project; the default is **None**. The Bot's main chat and each task thread then work in their own worktree of it, made when you send the first message, and the Bots of a Bot thread share one worktree. Routine runs get none.
 The first send takes longer while the worktree is made. VIKI keeps at most 32 worktrees. The chat's review says **Gets a copy of** the project **when you send**, then **Works in a copy of** it with its branch.
-VIKI gives Claude Code only that copy, and Claude Code's permissions decide the rest. A copy shares its repository's branches, tags and config with the folder and its other worktrees, and Claude Code loads the copy's `.claude` skills, commands, agents and plugin settings. Telling a Bot not to push is a request, not something VIKI enforces.
+VIKI gives Claude Code only that copy, and Claude Code's permissions decide the rest. A copy shares its repository's branches, tags and config with the folder and its other worktrees, and Claude Code loads the copy's `.claude` skills, commands, agents and plugin settings. A push guard refuses a Bot's pushes and GitHub changes in the spellings it recognises, in every Bot session. It is a guard rail, so protect important branches on GitHub too.
 
 ## Skills
 Under **Connectors** in the right panel, the **Skills** section lists up to three of your Skills, and shows whether it could read all of them.

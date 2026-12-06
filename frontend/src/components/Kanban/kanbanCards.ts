@@ -277,11 +277,14 @@ export function kanbanStopped(
 }
 
 /** What needs the owner right now: the one rule KanbanView's Needs you and every other count of it
- * share. The count is `cards.length + stopped.length`; `held` is not counted. */
+ * share. The count is `cards.length + stopped.length + asking.length`; `held` is not counted. */
 export interface NeedsYouSet {
   cards: KanbanCard[];
   held: KanbanCard[];
   stopped: KanbanCard[];
+  /** Todo, working and review cards whose live run's chat waits on the owner (a permission card
+   * or a question): counted, and taken out of `cards` and `held` so a card shows once. */
+  asking: KanbanCard[];
 }
 
 /** `waitingSince` (the read's per-card first-seen-waiting time) replaces the listing's modified
@@ -294,11 +297,29 @@ export function needsYouSet(
   listing: KanbanListing,
   runs: ReadonlyMap<string, CardRunView>,
   waitingSince?: ReadonlyMap<string, number>,
+  asking?: ReadonlySet<string>,
 ): NeedsYouSet {
-  const waiting = kanbanNeedsYou(lanes, { ...listing, modified: waitingSince ?? listing.modified });
+  const waiting = kanbanNeedsYou(lanes, {
+    ...listing,
+    modified: waitingSince ?? listing.modified,
+  });
   const cards: KanbanCard[] = [];
   const held: KanbanCard[] = [];
+  const askingCards: KanbanCard[] = [];
+  const isAsking = (card: KanbanCard) => {
+    const view = runs.get(card.ref);
+    const sessionId = view?.run.state === "live" ? view.run.session_id : undefined;
+    return sessionId !== undefined && asking?.has(sessionId) === true;
+  };
+  for (const lane of lanes) {
+    if (lane.id === "todo" || lane.id === "working")
+      askingCards.push(...lane.cards.filter(isAsking));
+  }
   for (const card of waiting) {
+    if (card.status === "review" && isAsking(card)) {
+      askingCards.push(card);
+      continue;
+    }
     const view = runs.get(card.ref);
     const checking =
       card.status === "review" &&
@@ -306,7 +327,12 @@ export function needsYouSet(
       (view.run.kind === "check" || view.run.kind === "fix");
     (checking ? held : cards).push(card);
   }
-  return { cards, held, stopped: kanbanStopped(lanes, listing, runs) };
+  return {
+    cards,
+    held,
+    stopped: kanbanStopped(lanes, listing, runs),
+    asking: askingCards,
+  };
 }
 
 export type WakeTarget = { bot: BotRow; name: string } | { seat: string } | null;
@@ -342,7 +368,10 @@ export function startTarget(
 ): StartTarget | null {
   if (card.status !== "todo" && card.status !== "working") return null;
   if (card.project === undefined) {
-    return { kind: "refused", reason: card.severalProjects ? "several_projects" : "no_project" };
+    return {
+      kind: "refused",
+      reason: card.severalProjects ? "several_projects" : "no_project",
+    };
   }
   const owner = wakeTarget(card.owners, bots, workspaceId);
   if (owner === null || !("bot" in owner)) return { kind: "refused", reason: "no_owner" };

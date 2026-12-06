@@ -250,7 +250,8 @@ skills, hooks and permission rules.
   produce no app card.
 - **Permission modes:** an ordinary chat starts in its selected permission mode. The mode chip in
   its header switches the running chat to Manual, Accept edits, Auto or Plan, never to
-  `bypassPermissions` or `dontAsk`. A profile chat keeps its profile's mode.
+  `bypassPermissions` or `dontAsk`. A profile chat keeps its profile's mode, except that a Bot's card session can start in
+  auto ([Bot worktrees](#bot-worktrees)).
 - **Checks and previews:** in a trusted project, these run with your account's rights.
   Inspect commands and changes before running them.
 - **MCP server switches:** turning a server on or off in the chat bar's **MCP servers** dialog
@@ -514,9 +515,46 @@ A Bot you gave a project works in a copy of it: a Git worktree of that repositor
   changes files there, and to follow them for that work: an instruction to the model, not a
   check ([Bot rules](bots.md#bot-memory)). The Bot's settings ask Claude Code to skip the vault's
   own instruction files ([What a Bot reads](bots.md#what-a-bot-reads)).
-- **Pushing:** a Bot's instructions can tell it not to push; the Engineer's say never to push, and
-  publishing is your click on the card. That is a request to the model. VIKI Agent does not
-  enforce it.
+- **Pushing:** a Bot's instructions can tell it not to push, and publishing is your click on the
+  card. Beyond that request, every Bot session (routine runs included) has a push guard, a
+  `PreToolUse` hook that runs before each tool call whose input has a `command`
+  (`messaging/push_guard.py`, `messaging/shell_paths.py`). It reads only the command's text, and
+  it refuses what it recognises: `git push` in the spellings it recognises (`git -C <dir> push`,
+  `git -c k=v push`, an environment prefix, a full path to `git`, `bash -c` around it); a push
+  carried in an environment value (`NAME=value`, `$env:NAME=`, cmd `set NAME=`), in the text after
+  `::` of a remote-helper transport, in `$'...'` or `$"..."` quoting or in a PowerShell `(...)`
+  in the place of git's subcommand; a `git` or `gh` hidden by an expansion inside the word
+  (`g${x}it push`, `git${IFS}push`, ``gi`true`t push``, nested up to 8 levels) or by PowerShell's
+  typographic quotes; any switch that turns on
+  Git's `ext::` transport
+  (`protocol.ext.allow` or `protocol.allow` set to anything but `never`, `GIT_ALLOW_PROTOCOL`
+  naming `ext`); any `gh` command that is not on a read-only list (`gh pr view`, `gh api` with GET
+  and no body options, and similar); and a shell command that names the vault's `memory/`,
+  `bot-memory/`, `system/memory/`, any `.claude` folder, an instruction file, the data folder's Bot
+  memory area or VIKI Agent's data folder (see the next item). It only refuses, never allows; an
+  error, a command over 100,000 characters and a check that runs past 20 seconds refuse. It is a
+  guard rail, not a sandbox. It does not see these: encoded escapes
+  (`$'\147it'`), Git config files, `include.path` and hooks in a Git configuration, `ext::`
+  already allowed in your own Git config, `git lfs pre-push`, Git plugins, `curl` with a token,
+  `xargs` reading the subcommand from a file, links and junctions (for example
+  `C:\Documents and Settings`), a command on a folder that holds a protected place (copying into
+  the vault root, removing the data folder's parent), and bare names after `cd`
+  (`cd memory && echo x > a.md`). Variables, `eval`, text assembled at run time
+  and a script written and then run are also out of its sight, as are an alias already in your Git
+  config and a renamed copy of `git` or `gh`. It also refuses more than it must: a command that
+  names `git` or `gh` as a word, such as `echo git push`, is read as that command, and removing an
+  expansion can join a protected name (`cat ${X}memory/a.md`). Branch
+  protection on GitHub guards `main`, but this guard is the main stop for a push to any other
+  branch, so protect other important branches on GitHub too.
+- **VIKI Agent's data folder:** the data folder (`<data>`: `%LOCALAPPDATA%\viki-agent` on Windows,
+  `~/Library/Application Support/viki-agent` on macOS, `$XDG_DATA_HOME/viki-agent` on Linux)
+  holds the app's database and settings. In every Bot session, a shell command that names it is
+  refused with "Shell commands can't touch VIKI Agent's data folder. Say in your reply what should
+  change.", and a file-tool write in it is refused with "Bots can't write in VIKI Agent's data
+  folder. Say in your reply what should change." (`messaging/bot_fence.py`). Without this, an auto
+  session could change the settings that turn auto on. `<data>/session-tmp/`, where each Claude
+  process's own temp folder is made, stays open, all of it. Bot worktrees live beside the data
+  folder, in `<data>-worktrees`.
 - **A code card's worktree:** Start on a code card on Kanban makes one worktree, a Bot copy linked
   to the card. Only a session whose task, check or fix run the window claimed before it started,
   and whose Bot is granted that project folder, can open it; a session with no claim works in its
@@ -527,6 +565,22 @@ A Bot you gave a project works in a copy of it: a Git worktree of that repositor
   folder's trust and registered identity and the copy's `ready` state, and for a card's worktree
   that no other session of that card has a live process, and refuses the launch rather than pass
   another path."
+- **Auto mode for card sessions:** the project switch **Bots work on their own** (project
+  **Settings**; `bots.auto_projects`, off by default; a chat's change to it waits for Apply) puts
+  a card's task, check and fix sessions in auto mode when the Bot's profile pins no permission
+  mode and the session's own card run (or the copy bound to that session) belongs to that Bot.
+  VIKI Agent chooses the mode when it prepares the session, not through the header's mode
+  pick or a permission update, and never sends `bypassPermissions` or `dontAsk`. In auto mode
+  Claude Code's own auto-mode classifier decides most calls instead of permission cards. A call
+  still asks you when an explicit ask rule covers it, when it targets a protected path, when the
+  Bot asks a question, or after repeated blocks, when auto mode falls back to asking; Kanban shows
+  that card as Needs you. Every start and resume rechecks the switch: switching the project off
+  refuses the next start or resume of such a session (`auto_off`), unless your default mode is
+  Auto. A copy that has gone `former` leaves that recheck, but a spawn on it is refused
+  (`unavailable`). A process that is already running continues until its turn ends or you stop it.
+  Auto mode can fall back to Manual for a model it does not support, and then every call asks. The
+  push guard above applies in auto mode as in any Bot session; it is the one VIKI Agent check on
+  a command the classifier approves, so its gaps count there.
 - **One live process at a time:** a card chat's process closes when its run ends, and a second
   session of the card is refused until the first has fully closed, and it doesn't wait or queue, so
   two sessions never write the tree together. Your next message in an ended chat reopens its process. The launch gains no flag,
@@ -1182,7 +1236,8 @@ Claude Code's effective settings.
   used, never its text.
 - **Write fence:** each Bot session's Claude Code asks VIKI Agent through a `PreToolUse` hook
   before its `Write`, `Edit`, `MultiEdit` and `NotebookEdit` tools run. VIKI Agent refuses a write
-  into `memory/`, `bot-memory/` or the data folder's Bot memory area, and, once the session or its
+  into `memory/`, `bot-memory/`, the data folder's Bot memory area or VIKI Agent's data folder
+  (`<data>`, except `<data>/session-tmp/`), and, once the session or its
   Bot thread has used `WebFetch`, `WebSearch`, an MCP tool, or Claude Code's built-in
   `ListMcpResourcesTool` or `ReadMcpResourceTool` (which also read MCP server text, without the
   `mcp__` prefix), also into `system/memory/`, any `.claude` folder or an instruction file. On
@@ -1193,7 +1248,15 @@ Claude Code's effective settings.
   a `\\?\`, `\\.\`, UNC (`\\server\share\...`) or `\\?\UNC\...` path can land inside a kept folder
   without its spelling ever matching that folder's own. It never allows a call by itself:
   everything else still meets Claude Code's permission check, and an error refuses. It does not
-  inspect shell commands.
+  inspect shell commands; the push guard below does.
+- **Push guard:** the same hook also runs before every tool call whose input has a `command`,
+  and refuses a push in the spellings it recognises (also one carried in an environment value,
+  after `::` in a remote-helper transport, in `$'...'` quoting, in a PowerShell `(...)`, or
+  hidden by an expansion inside the word or by typographic quotes), a
+  switch that turns on Git's `ext::` transport, a `gh` command outside a read-only list, or a shell
+  command naming the vault's protected places or VIKI Agent's data folder, with a short fixed
+  message. It reads only the command's text. It is a guard rail with gaps and over-refusals,
+  named under Pushing in [Bot worktrees](#bot-worktrees).
 - **MCP gate:** the same hook also runs before each MCP tool call. It refuses a tool or resource
   call to a server you turned off for that Bot in Bot settings (`bots.mcp_off`), reading the
   setting at each call, and refuses the call when it cannot read it. It only refuses: it never

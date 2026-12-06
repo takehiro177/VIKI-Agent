@@ -13,7 +13,12 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from viki_agent import protection
-from viki_agent.app.settings import SettingsService
+from viki_agent.app.settings import (
+    EffectiveSettings,
+    SettingsError,
+    SettingsService,
+    auto_project_ids,
+)
 from viki_agent.conversations.drafts import (
     MAX_DRAFT_KEYS,
     MAX_NONEMPTY_DRAFTS,
@@ -56,7 +61,7 @@ from viki_agent.profiles.service import (
     _revision,
 )
 from viki_agent.state import Prefs
-from viki_agent.storage import MAX_SESSION_METADATA
+from viki_agent.storage import MAX_SESSION_METADATA, StateError
 from viki_agent.turn_input import TurnInput
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
@@ -359,8 +364,19 @@ class ProfileLaunchService:
         launch_document = document
         if routine and connection_ref:
             launch_document = {**document, "runtime": {**runtime, "model": None}}
+        mode = runtime["permission_mode"] or str(settings.effective["chat.default_mode"])
+        # A Bot's Kanban card task, check or fix run starts in auto mode while its project's
+        # Bots work on their own; the spec hash freezes it and validate_launch rechecks it.
+        if (
+            bot_id is not None
+            and not routine
+            and launch_origin == "interactive"
+            and runtime["permission_mode"] is None
+            and self._auto_card(session_id, bot_id, settings)
+        ):
+            mode = "auto"
         prefs = Prefs(
-            mode=runtime["permission_mode"] or str(settings.effective["chat.default_mode"]),
+            mode=mode,
             effort=runtime["effort"],
             model=launch_document["runtime"]["model"]
             or self.settings.native_chat_model(
@@ -541,6 +557,63 @@ class ProfileLaunchService:
                         (self.scope, session_id, cipher, turn.text_bytes, now),
                     )
         return self.inspect_session(session_id)
+
+    def _card_project(self, session_id: str) -> str | None:
+        """The code folder of the Kanban card copy `session_id` reaches
+        (`card_copy_for_session`), or None. Raises the store's StateError."""
+        copy = self.store.card_copy_for_session(session_id)
+        return copy["workspace_id"] if copy is not None else None
+
+    def _auto_card(self, session_id: str, bot_id: str, settings: EffectiveSettings) -> bool:
+        """Whether `session_id` is `bot_id`'s own and reaches a card copy whose project
+        `settings` lets its Bots work on their own (`bots.auto_projects`). Its own: the
+        session's card run (task, check or fix) is `bot_id`'s, and so is the copy when it is
+        bound to this session. A Checker's check run reaches the Engineer's copy, so the copy's
+        Bot alone does not decide. A copy or run that cannot be read is not auto."""
+        try:
+            copy = self.store.card_copy_for_session(session_id)
+            if copy is None:
+                return False
+            with self.store._connection() as connection:
+                run = connection.execute(
+                    "SELECT bot_id FROM card_runs WHERE session_id=?", (session_id,)
+                ).fetchone()
+        except StateError:
+            return False
+        owners = {run[0]} if run is not None else set()
+        if copy["session_id"] == session_id:
+            owners.add(copy["bot_id"])
+        if owners != {bot_id}:
+            return False
+        return copy["workspace_id"] in auto_project_ids(settings.effective["bots.auto_projects"])
+
+    def _require_auto_allowed(
+        self, binding: dict[str, Any], document: dict[str, Any], prefs: Prefs
+    ) -> None:
+        """Raise `auto_off` when an unpinned Bot session bound in auto mode reaches a card copy
+        whose project no longer lets its Bots work on their own, unless the default mode is auto
+        now (D-1), or when the settings cannot be read; `launch_changed` when the copy cannot."""
+        if (
+            prefs.mode != "auto"
+            or binding["bot_id"] is None
+            or document["runtime"]["permission_mode"] is not None
+        ):
+            return
+        try:
+            project = self._card_project(binding["session_id"])
+        except StateError:
+            raise ProfileError("launch_changed") from None
+        if project is None:
+            return
+        try:
+            settings = self.settings.read()
+        except SettingsError:
+            raise ProfileError("auto_off") from None
+        if settings.document.read_only or (
+            project not in auto_project_ids(settings.effective["bots.auto_projects"])
+            and settings.effective["chat.default_mode"] != "auto"
+        ):
+            raise ProfileError("auto_off")
 
     def inspect_session(self, session_id: str) -> dict[str, Any]:
         binding, document, prefs = self._binding(session_id)
@@ -968,6 +1041,7 @@ class ProfileLaunchService:
         ):
             raise ProfileError("capability_changed")
         self._require_unchanged(binding, document, prefs, workspace, catalog)
+        self._require_auto_allowed(binding, document, stored_prefs)
         if connection_route:
             with self.store._connection() as connection:
                 routine = connection.execute(

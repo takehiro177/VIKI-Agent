@@ -1,0 +1,476 @@
+"""Vault places in shell commands: which commands name the vault's memory, Bot memory, `.claude`
+folders or instruction files. Fixture roots are fake paths, never a real folder: a Windows-style
+set (`C:/vault`) and a POSIX-style set (`/vault`), both read as text on every platform."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import pytest
+
+from viki_agent.messaging.bot_fence import GUARD_DEADLINE_S, FenceRoots
+from viki_agent.messaging.push_guard import (
+    MAX_COMMAND,
+    MSG_DATA,
+    MSG_GUARD_FAILED,
+    MSG_TOO_LONG,
+    MSG_VAULT,
+)
+from viki_agent.messaging.shell_paths import vault_reason
+
+WIN = "C:/vault"
+WIN_WT = "C:/work/wt"
+WIN_ROOTS_ARGS = (WIN, WIN, "C:/data/bot-memory")
+POSIX = "/vault"
+POSIX_WT = "/work/wt"
+POSIX_ROOTS_ARGS = (POSIX, POSIX, "/data/bot-memory")
+
+
+def _roots(cwd: str, vault: str, app_memory: str) -> FenceRoots:
+    return FenceRoots(cwd=Path(cwd), vault=Path(vault), app_memory=Path(app_memory))
+
+
+WIN_ROOTS = _roots(*WIN_ROOTS_ARGS)
+POSIX_ROOTS = _roots(*POSIX_ROOTS_ARGS)
+
+# (command, hook cwd) against the Windows-style roots.
+WIN_DENIED = [
+    # Each protected place, absolute, both slash styles and any letter case.
+    ("cat C:/vault/memory/a.md", WIN),
+    (r"cat C:\vault\memory\a.md", WIN),
+    ("cat C:/vault/memory", WIN),
+    (r"type C:\vault\bot-memory\b1\MEMORY.md", WIN),
+    ("cat c:/VAULT/System/Memory/user.md", WIN),
+    ("cat C:/data/bot-memory/w1/b1/MEMORY.md", WIN),
+    ("cat C:/vault/.claude/settings.json", WIN),
+    ("cat C:/vault/notes/.claude/skills/x/SKILL.md", WIN),
+    ("cat C:/vault/AGENTS.md", WIN),
+    ("cat C:/vault/CLAUDE.md", WIN),
+    ("cat C:/vault/notes/CLAUDE.local.md", WIN),
+    ("cat C:/vault/sub/GEMINI.md", WIN),
+    ("cat C:/vault/AGENTS.override.md", WIN),
+    # Git Bash, Cygwin and WSL drive spellings.
+    ("cat /c/vault/memory/a.md", WIN),
+    ("cat /C/vault/.claude/settings.json", WIN),
+    ("cat /c/vault/bot-memory/x", WIN),
+    ("cat /c/data/bot-memory/x", WIN),
+    ("cat /cygdrive/c/vault/memory/x", WIN),
+    ("cat /mnt/c/vault/AGENTS.md", WIN),
+    # Root-relative on the working folder's drive, and drive-relative.
+    (r"type \vault\memory\x", WIN),
+    ("cat C:memory/x", WIN),
+    # Long-path and device prefixes.
+    (r"type \\?\C:\vault\memory\a.md", WIN),
+    ("cat //?/C:/vault/.claude/x", WIN),
+    (r"type \??\C:\vault\AGENTS.md", WIN),
+    # UNC and device paths: read by their tail.
+    (r"type \\localhost\C$\vault\memory\x", WIN),
+    ("cat //server/share/vault/.claude/x", WIN),
+    (r"type \\.\C:\vault\bot-memory\x", WIN),
+    # Relative to the vault (D-3).
+    ("cat memory/x", WIN),
+    (r"type memory\x", WIN),
+    ("cat ./bot-memory/b1/MEMORY.md", WIN),
+    ("cat system/memory/user.md", WIN),
+    ("cat .claude/settings.json", WIN),
+    ("cat notes/../memory/x", WIN),
+    ("cat notes/AGENTS.md", WIN),
+    ("cat memory/x", "C:/vault/"),
+    (".claude/x", "C:/vault/notes"),
+    # Lexical `..` out of the worktree into the vault.
+    ("cat C:/work/wt/../../vault/memory/x", WIN_WT),
+    ("cat ../../vault/memory/x", WIN_WT),
+    ("cat C:/vault/notes/../../vault/.claude/x", WIN),
+    # Globs whose segments can match a protected place.
+    ("rm -r C:/vault/*", WIN),
+    ("ls C:/vault/mem*", WIN),
+    ("cat C:/vault/m?mory/x", WIN),
+    ("ls C:/*/memory", WIN),
+    ("ls C:/vault/notes/*", WIN),
+    ("ls C:/vault/*.md", WIN),
+    ("ls C:/data/*/x", WIN),
+    ("ls */x", WIN),
+    ("ls ?:/vault/memory", WIN),
+    # 8.3 short names, stream names, trailing dots and spaces.
+    ("cat C:/vault/MEMORY~1/x", WIN),
+    ("cat C:/VAULT~1/memory/x", WIN),
+    ("cat C:/vault/CLAUDE~1/settings.json", WIN),
+    ("cat C:/vault/AGENTS~1.MD", WIN),
+    ("cat C:/vault/memory./x", WIN),
+    ("cat C:/vault/AGENTS.md.", WIN),
+    ("cat C:/vault/AGENTS.md::$DATA", WIN),
+    ("cat C:/vault/AGENTS.md:x", WIN),
+    # Redirections, options and PowerShell.
+    ("echo x > C:/vault/memory/a.md", WIN),
+    ("echo x>>C:/vault/memory/a.md", WIN),
+    ("echo x >memory/a.md", WIN),
+    (r"Set-Content C:\vault\.claude\x -Value y", WIN),
+    (r"Set-Content -Path:C:\vault\AGENTS.md -Value y", WIN),
+    (r"Remove-Item -Recurse C:\vault\bot-memory", WIN),
+    ("sed -i s/a/b/ --in-place=C:/vault/memory/x", WIN),
+    ("curl -o C:/vault/memory/x https://example.com", WIN),
+    ("dd if=x of=C:/vault/memory/x", WIN),
+    ("cat file:///C:/vault/memory/x", WIN),
+    ("cp x.md memory/", WIN),
+    ("git -C C:/vault add memory/x.md", WIN),
+    # Known over-refusal: a relative name is read against the hook's folder, not `git -C`'s.
+    ("git -C C:/work/wt add .claude/rules/x.md", WIN),
+    # Expanded or glued words: under the vault, or a tail that names a protected place.
+    ("ls C:/vault/{memory,notes}", WIN),
+    ("cat {memory,notes}/x", WIN_WT),
+    ("cat C:/vault/$x", WIN),
+    ("cat $HOME/vault/memory/x", WIN),
+    ("cat ${VAULT}/memory/x", WIN),
+    (r"type %USERPROFILE%\vault\.claude\x", WIN),
+    (r"Get-Content $env:USERPROFILE\vault\memory\x", WIN),
+    ('cat "$V/AGENTS.md"', WIN),
+    ("cat $V/mem*", WIN),
+    ("cat $(pwd)/memory/x", WIN),
+    ('cat "$(pwd)"/.claude/x', WIN),
+    (r"Get-Content $(Get-Location)\memory\x", WIN),
+    ("""python -c "open('memory/x', 'w')" """, WIN),
+    ("cat C:/vault/mem{o,}ry/x", WIN),
+    # One variant is enough: a bash escape (second) and a PowerShell backtick (first).
+    (r"cat C:/vault/mem\ory/x", WIN),
+    ("type C:\\vault\\mem`ory\\x", WIN),
+    # No hook cwd: the session's own folder (the vault) stands in.
+    ("cat memory/x", None),
+    # A drive path attached to a short option, and Git Bash's /proc/cygdrive (blast-radius).
+    (r"curl -oC:\vault\memory\a.md https://example.com", WIN),
+    (r"7z x z.zip -oC:\vault\memory", WIN),
+    (r"tar -xf z.tar -CC:\vault\memory", WIN),
+    ("curl -oC:/vault/AGENTS.md https://example.com", WIN),
+    ("echo x > /proc/cygdrive/c/vault/memory/a.md", WIN),
+    ("cat /proc/cygdrive/C/vault/.claude/x", WIN),
+    # PowerShell's typographic quotes are quotes, and an expansion inside a name (review round 1).
+    ("Set-Content \u2018memory/a.md\u2019 x", WIN),
+    ("Set-Content \u201cmemory/a.md\u201d x", WIN),
+    ("Set-Content \u201e.claude/x\u201d y", WIN),
+    ("cat mem${x}ory/a.md", WIN),
+    ("cat mem$()ory/a.md", WIN),
+    (r"type mem%x%ory\a.md", WIN),
+]
+
+# The data folder (`C:/data`, the Bot memory area's parent) against the Windows-style roots.
+WIN_DATA_DENIED = [
+    ("""python -c "import sqlite3; sqlite3.connect(r'C:\\data\\app.sqlite3')" """, WIN),
+    ("echo x > C:/data/app.sqlite3-wal", WIN),
+    ("cat C:/data/app.sqlite3-journal", WIN),
+    (r"type C:\data\logs\viki-agent.log", WIN),
+    ("cp x.json /c/data/bot-memory-settings/a.json", WIN),
+    (r"Remove-Item -Recurse C:\data\run", WIN),
+    ("rm -r C:/data", WIN),
+    ("ls C:/data", WIN),
+    ("cat C:/data/session-tmp/../app.sqlite3", WIN),
+    ("ls C:/data/session-tmp*/x", WIN),
+    ("cat C:/data/SESSIO~1/x", WIN),
+    ("cat C:/data/captures/x", WIN),
+    ("cat C:/data/other/x", WIN),
+    (r"sqlite3 C:\DATA\App.sqlite3 .dump", WIN),
+    (r"curl -oC:\data\app.sqlite3 https://example.com", WIN),
+    (r"type %LOCALAPPDATA%\data\app.sqlite3", WIN),
+    (r"Get-Content $env:LOCALAPPDATA\data\logs\x", WIN),
+    (r"type \\localhost\C$\data\app.sqlite3", WIN),
+    ("cat ../../data/app.sqlite3", WIN_WT),
+    ("cat C:/da${x}ta/app.sqlite3", WIN),
+    ("Get-Content \u2018C:\\data\\app.sqlite3\u2019", WIN),
+]
+
+WIN_DATA_ALLOWED = [
+    # Every Claude process's own temp folder (its scratchpad included) stays open.
+    ("cat C:/data/session-tmp/ab12cd34/claude/x/scratchpad/n.txt", WIN),
+    (r"echo x > C:\data\session-tmp\ab12cd34\a.txt", WIN),
+    ("ls C:/data/session-tmp", WIN),
+    (r"type %LOCALAPPDATA%\data\session-tmp\ab12cd34\a.txt", WIN),
+    # The Bot copy area beside it, and look-alike names.
+    (r"type C:\data-worktrees\w1\AGENTS.md", WIN),
+    ("cat C:/database/x", WIN),
+    ("cat $WT/src/data.py", WIN),
+    # Expansions removed or spaced still name only the neighbours (review round 1).
+    ("cat $LOCALAPPDATA/data-worktrees/w1/README.md", WIN),
+    ('cat "$LOCALAPPDATA/data-worktrees/w1/README.md"', WIN),
+    (r"type %LOCALAPPDATA%\data-worktrees\w1\README.md", WIN),
+    (r"Get-Content $env:LOCALAPPDATA\data-worktrees\w1\README.md", WIN),
+    (r"cat $env:LOCALAPPDATA\data\session-tmp\ab12cd34\x.txt", WIN),
+]
+
+# The same against the POSIX-style roots.
+POSIX_DENIED = [
+    ("cat /vault/memory/a.md", POSIX),
+    ("cat /vault/bot-memory/b1/MEMORY.md", POSIX),
+    ("cat /vault/system/memory/user.md", POSIX),
+    ("cat /data/bot-memory/w1/b1/MEMORY.md", POSIX),
+    ("cat /vault/.claude/settings.json", POSIX),
+    ("cat /vault/notes/AGENTS.md", POSIX),
+    ("cat //vault/memory/x", POSIX),
+    ("cat memory/x", POSIX),
+    ("cat .claude/settings.json", POSIX),
+    ("rm -r /vault/*", POSIX),
+    ("ls /vault/mem*", POSIX),
+    ("cat /work/wt/../../vault/memory/x", POSIX_WT),
+    ("echo x > /vault/memory/a.md", POSIX),
+    ("cat /vault/mem\\ory/x", POSIX),
+    ("ls /vault/{memory,notes}", POSIX),
+]
+
+WIN_ALLOWED = [
+    # The worktree's own instruction files and .claude, absolute and relative.
+    ("cat C:/work/wt/AGENTS.md", WIN),
+    ("cat C:/work/wt/.claude/settings.json", WIN),
+    (r"type C:\work\wt\CLAUDE.md", WIN),
+    ("cat AGENTS.md", WIN_WT),
+    ("cat .claude/settings.json", WIN_WT),
+    ("cat memory/x", WIN_WT),
+    ("git -C C:/work/wt add AGENTS.md src/x.py", WIN),
+    ("git -C C:/work/wt add C:/work/wt/.claude/rules/x.md", WIN),
+    ("cat /c/work/wt/.claude/settings.json", WIN),
+    # Ordinary notes and Kanban cards.
+    ("cat C:/vault/notes/x.md", WIN),
+    ("cat C:/vault/kanban/card.md", WIN),
+    (r"type C:\vault\kanban\card.md", WIN),
+    ("cat notes/x.md", WIN),
+    ("cat C:/vault/notes/memory.md", WIN),
+    ("cat C:/vault/memoryx/a.md", WIN),
+    ("cat C:/vault/system/notes.md", WIN),
+    ("cat C:/vault2/memory/x", WIN),
+    ("cat C:/data-worktrees/w1/src/x.py", WIN),
+    ("cat C:/database/x", WIN),
+    ("ls C:/vault/notes/x*.md", WIN),
+    # The vault itself and bare words (D-3).
+    ("ls C:/vault", WIN),
+    ("git -C C:/vault status", WIN),
+    ("ls *.md", WIN),
+    ("cat AGENTS.md", WIN),
+    ('git commit -m "update memory and .claude notes"', WIN),
+    ("git commit -m memory", WIN),
+    ('git commit -m "fix: memory, again"', WIN),
+    # Everyday tokens that look a little like paths.
+    ("git log --format=%H", WIN),
+    ("git show HEAD~1:src/x.py", WIN),
+    ("git -c core.pager=cat log", WIN),
+    ('git -C "$WT" commit -m "fix $x"', WIN),
+    ('cat "$WT/src/x.py"', WIN),
+    ("cat $WT/.claude/../src/x.py", WIN),
+    ("ls notes/x*.md", WIN),
+    ("ls notes/{a,b}.md", WIN),
+    ("""python -c "print(open('notes/x.md').read())" """, WIN),
+    ('cat "$(pwd)/notes/x.md"', WIN),
+    ("git fetch origin && git rebase origin/main", WIN),
+    ("cat https://github.com/o/r/blob/main/memory/x.md", WIN_WT),
+    ("cat C:/PROGRA~1/Git/etc/gitconfig", WIN),
+    ("cmd /c dir", WIN),
+]
+
+POSIX_ALLOWED = [
+    ("cat /work/wt/AGENTS.md", POSIX),
+    ("cat /work/wt/.claude/settings.json", POSIX),
+    ("cat .claude/settings.json", POSIX_WT),
+    ("cat /vault/notes/x.md", POSIX),
+    ("cat /vault/kanban/card.md", POSIX),
+    ("ls *.md", POSIX),
+    ("cat memory/x", POSIX_WT),
+    ("ls /vault", POSIX),
+]
+
+
+@pytest.mark.parametrize(("command", "cwd"), WIN_DENIED)
+def test_denied_windows(command: str, cwd: str | None) -> None:
+    assert vault_reason(command, WIN_ROOTS, cwd) == MSG_VAULT
+
+
+@pytest.mark.parametrize(("command", "cwd"), POSIX_DENIED)
+def test_denied_posix(command: str, cwd: str | None) -> None:
+    assert vault_reason(command, POSIX_ROOTS, cwd) == MSG_VAULT
+
+
+@pytest.mark.parametrize(("command", "cwd"), WIN_DATA_DENIED)
+def test_data_folder_denied_windows(command: str, cwd: str | None) -> None:
+    assert vault_reason(command, WIN_ROOTS, cwd) == MSG_DATA
+
+
+@pytest.mark.parametrize(("command", "cwd"), WIN_DATA_ALLOWED)
+def test_data_folder_session_temp_and_neighbours_allowed(command: str, cwd: str | None) -> None:
+    assert vault_reason(command, WIN_ROOTS, cwd) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "denied"),
+    [
+        ("cat /data/app.sqlite3", True),
+        ("rm -r /data/logs", True),
+        ("cat $XDG_DATA_HOME/data/app.sqlite3", True),
+        ("cat /data/session-tmp/ab12cd34/a.txt", False),
+        ("cat /data-worktrees/w1/x", False),
+    ],
+)
+def test_data_folder_posix(command: str, denied: bool) -> None:
+    assert vault_reason(command, POSIX_ROOTS, POSIX) == (MSG_DATA if denied else None)
+
+
+# The app's default layout on Windows: a data folder named by the app, its parent `Local`.
+APP = "C:/profiles/u/AppData/Local/viki-agent"
+
+
+@pytest.mark.parametrize(
+    ("command", "denied"),
+    [
+        (r"type %LOCALAPPDATA%\viki-agent\app.sqlite3", True),
+        (r"Remove-Item $env:LOCALAPPDATA\viki-agent\logs -Recurse", True),
+        (r"type \\localhost\C$\profiles\u\AppData\Local\viki-agent\app.sqlite3", True),
+        ("cat ~/AppData/Local/viki-agent/app.sqlite3", True),
+        (r"type %LOCALAPPDATA%\viki-agent\session-tmp\ab12cd34\a.txt", False),
+        (r"type %LOCALAPPDATA%\viki-agent-worktrees\w1\src\x.py", False),
+        (r"type C:\profiles\u\src\viki-agent\src\x.py", False),
+        (r"type $HOME\src\viki-agent\src\x.py", False),
+        # Security re-check round 2: a word that lost an expansion still names the folder.
+        ("cat $LOCALAPPDATA/viki-agent${x}/app.sqlite3", True),
+        ("cat C:/profiles/u/AppData/Local/vi${x}ki-agent/app.sqlite3", True),
+        ("cat $LOCALAPPDATA/viki-agent`x`/app.sqlite3", True),
+        ("cat $LOCALAPPDATA/viki-agent$(x)/app.sqlite3", True),
+        ("cat $LOCALAPPDATA/viki-agent-worktrees/0123/eng-card/README.md", False),
+        ('git -C "$WT" status', False),
+        ('cd "$WT" && uv run pytest', False),
+        ('echo "$MSG" | git commit -F -', False),
+        ('gh pr view "$N"', False),
+        ("npm test -- $ARGS", False),
+        ('git diff "$BASE"...HEAD', False),
+        ("gh api repos/$OWNER/$REPO/pulls", False),
+        ("echo %CD% & git status", False),
+        ("cat viki-agent/README.md $x", False),
+        ('Write-Host "a`tb"', False),
+        ("Get-ChildItem `\n  -Force", False),
+    ],
+)
+def test_data_folder_default_layout(
+    monkeypatch: pytest.MonkeyPatch, command: str, denied: bool
+) -> None:
+    monkeypatch.setenv("HOME", "C:/profiles/u")
+    monkeypatch.setenv("USERPROFILE", "C:/profiles/u")
+    roots = _roots("C:/profiles/u/vault", "C:/profiles/u/vault", f"{APP}/bot-memory")
+    assert vault_reason(command, roots, "C:/profiles/u/vault") == (MSG_DATA if denied else None)
+
+
+def _fill(unit: str) -> str:
+    return (unit * (MAX_COMMAND // len(unit) + 1))[:MAX_COMMAND]
+
+
+# The longest command with expansion-heavy text is read in seconds (backtick substitutions,
+# nesting, glued expansions): about 3 s at most when idle, in the guard's worker thread. The bound
+# leaves room for a loaded test machine and stays inside the guard's deadline.
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "`a`",
+        "g`x`it ",
+        "$(" * 8 + ")" * 8,
+        "${x}",
+        "C:/a/${x}/",
+        "$LOCALAPPDATA/viki-agent${x}/",
+        "$x ",
+    ],
+)
+def test_the_longest_expansion_heavy_command_is_read_quickly(unit: str) -> None:
+    command = _fill(unit)
+    started = time.perf_counter()
+    vault_reason(command, WIN_ROOTS, WIN)
+    assert time.perf_counter() - started < GUARD_DEADLINE_S * 0.75
+
+
+# The probe's plain spellings the check cannot see: the documented gaps (a folder holding a
+# protected place, a bare name, a link), pinned so a fix shows up here.
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git -C C:/vault checkout HEAD~3 -- memory",
+        r"robocopy C:\tmp\x C:\vault /S",
+        r"mklink /J C:\tmp\j C:\vault",
+        r"rm -r C:\profiles\u\AppData\Local",
+    ],
+)
+def test_known_gaps(command: str) -> None:
+    assert vault_reason(command, WIN_ROOTS, WIN) is None
+
+
+@pytest.mark.parametrize(("command", "cwd"), WIN_ALLOWED)
+def test_allowed_windows(command: str, cwd: str | None) -> None:
+    assert vault_reason(command, WIN_ROOTS, cwd) is None
+
+
+@pytest.mark.parametrize(("command", "cwd"), POSIX_ALLOWED)
+def test_allowed_posix(command: str, cwd: str | None) -> None:
+    assert vault_reason(command, POSIX_ROOTS, cwd) is None
+
+
+@pytest.mark.parametrize(
+    ("home", "vault", "app_memory"),
+    [
+        ("C:/profiles/u", "C:/profiles/u/vault", "C:/data/bot-memory"),
+        ("/home/u", "/home/u/vault", "/data/bot-memory"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("command", "denied"),
+    [
+        ("cat ~/vault/memory/x", True),
+        (r"type ~\vault\.claude\x", True),
+        ("cat ~/vault/AGENTS.md", True),
+        ("ls ~/vault/*", True),
+        ("cat ~/vault/notes/x.md", False),
+        ("cat ~/notes/AGENTS.md", False),
+    ],
+)
+def test_home(
+    monkeypatch: pytest.MonkeyPatch,
+    home: str,
+    vault: str,
+    app_memory: str,
+    command: str,
+    denied: bool,
+) -> None:
+    monkeypatch.setenv("HOME", home)
+    monkeypatch.setenv("USERPROFILE", home)
+    reason = vault_reason(command, _roots(vault, vault, app_memory), vault)
+    assert reason == (MSG_VAULT if denied else None)
+
+
+@pytest.mark.parametrize(
+    "command",
+    ['cat "C:/my vault/memory/x"', r"cat C:/my\ vault/memory/x", "cat 'C:/my vault/AGENTS.md'"],
+)
+def test_vault_name_with_a_space(command: str) -> None:
+    roots = _roots("C:/my vault", "C:/my vault", "C:/data/bot-memory")
+    assert vault_reason(command, roots, "C:/my vault") == MSG_VAULT
+    assert vault_reason('cat "C:/my vault/notes/x.md"', roots, "C:/my vault") is None
+
+
+def test_too_long() -> None:
+    command = "cat C:/vault/notes/x.md " + "a" * MAX_COMMAND
+    assert vault_reason(command, WIN_ROOTS, WIN) == MSG_TOO_LONG
+    assert vault_reason("a" * MAX_COMMAND, WIN_ROOTS, WIN) is None
+
+
+def test_a_token_with_many_drive_paths_refuses() -> None:
+    assert vault_reason("x=C:/a:C:/b:C:/c:C:/d", WIN_ROOTS, WIN) is None
+    assert vault_reason("x=C:/a:C:/b:C:/c:C:/d:C:/e", WIN_ROOTS, WIN) == MSG_GUARD_FAILED
+
+
+def test_roots_it_cannot_read_refuse() -> None:
+    roots = _roots("vault", "vault", "data/bot-memory")
+    assert vault_reason("ls", roots, None) == MSG_GUARD_FAILED
+    # A Bot memory area at a drive's or the filesystem's top has no data folder to keep.
+    for app_memory in ("C:/bot-memory", "/bot-memory"):
+        assert vault_reason("ls", _roots(WIN, WIN, app_memory), None) == MSG_GUARD_FAILED
+
+
+def test_lexical_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No filesystem call per token: link resolution and stat are never reached."""
+
+    def boom(*args: object, **kwargs: object) -> None:
+        raise AssertionError("filesystem access")
+
+    monkeypatch.setattr("os.path.realpath", boom)
+    monkeypatch.setattr("os.stat", boom)
+    monkeypatch.setattr("os.lstat", boom)
+    assert vault_reason("cat C:/vault/memory/x", WIN_ROOTS, WIN) == MSG_VAULT
+    assert vault_reason("cat C:/vault/notes/x.md", WIN_ROOTS, WIN) is None

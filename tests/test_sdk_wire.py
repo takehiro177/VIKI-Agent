@@ -20,6 +20,7 @@ from viki_agent.drivers.claude.control import ClaudeControl, Launch, build_argv
 from viki_agent.drivers.claude.driver import ClaudeDriver, DriverConfig
 from viki_agent.drivers.claude.transport import ClaudeTransport
 from viki_agent.messaging.bot_fence import (
+    GUARD_MATCHER,
     MCP_MATCHER,
     TAINT_MATCHER,
     WRITE_MATCHER,
@@ -130,9 +131,9 @@ async def test_a_bot_driver_sends_its_system_prompt_in_initialize_and_no_flag() 
 
 
 async def test_a_bot_driver_names_its_write_fence_hooks_in_initialize() -> None:
-    # ADR-089: the fence's three PreToolUse hooks (web taint, write fence, MCP gate) ride the
-    # SDK's own initialize request as callback ids; nothing reaches argv, and the transport's own
-    # amendments stay as they were.
+    # ADR-089: the fence's four PreToolUse hooks (web taint, write fence, MCP gate, push guard)
+    # ride the SDK's own initialize request as callback ids; nothing reaches argv, and the
+    # transport's own amendments stay as they were.
     settings = Path.cwd() / "bot-memory-settings" / f"{'a' * 64}.json"
     fence = WriteFence(
         FenceRoots(Path.cwd(), Path.cwd(), Path.cwd() / "data" / "bot-memory"),
@@ -163,7 +164,12 @@ async def test_a_bot_driver_names_its_write_fence_hooks_in_initialize() -> None:
         request = spawner.children[0].process.replayer.seen[0]["request"]
         assert request["perTaskStopAffordance"] is True
         matchers = request["hooks"]["PreToolUse"]
-        assert [m["matcher"] for m in matchers] == [TAINT_MATCHER, WRITE_MATCHER, MCP_MATCHER]
+        assert [m["matcher"] for m in matchers] == [
+            TAINT_MATCHER,
+            WRITE_MATCHER,
+            MCP_MATCHER,
+            GUARD_MATCHER,
+        ]
         assert all(len(m["hookCallbackIds"]) == 1 for m in matchers)
         assert set(request) == {"subtype", "hooks", "perTaskStopAffordance"}
     finally:
