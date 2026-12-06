@@ -5,7 +5,7 @@
  * per-group ordering.
  */
 import { expect, test } from "vitest";
-import { chatDigest, noteLabel, turnSources } from "./sources";
+import { changedFile, chatDigest, noteLabel, turnSources } from "./sources";
 import type { Block, RoutingBlock, ToolBlock, ToolRowView, Turn } from "./view";
 
 function readRow(
@@ -467,4 +467,14 @@ test("chatDigest still digests a Read with an unknown path_state, falling back t
       source: null,
     },
   ]);
+});
+
+test("changedFile is true only for a finished, successful Write/Edit/MultiEdit/NotebookEdit", () => {
+  for (const tool of ["Write", "Edit", "MultiEdit", "NotebookEdit"]) {
+    expect(changedFile(toolRow("c1", tool, "a.ts"))).toBe(true);
+  }
+  expect(changedFile(toolRow("c2", "Read", "a.ts"))).toBe(false);
+  expect(changedFile(toolRow("c3", "Edit", "a.ts", { done: false }))).toBe(false);
+  expect(changedFile(toolRow("c4", "Edit", "a.ts", { isError: true }))).toBe(false);
+  expect(changedFile(fileRow("c5", "Edit", "a.ts", { observation: "error" }))).toBe(false);
 });

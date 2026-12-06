@@ -11,6 +11,18 @@ const SPECIAL_STEMS = new Set(["skill", "readme", "index"]);
 const SEARCH_TOOLS = new Set(["Grep", "Glob"]);
 const CHANGED_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
+/** The success guard every digest bucket and source shares: finished, not an error, no errored
+ * artifact. */
+function succeeded(row: ToolRowView): boolean {
+  return row.done && !row.isError && row.artifactResult?.observation !== "error";
+}
+
+/** True for a successful Write/Edit/MultiEdit/NotebookEdit row: the rule behind the digest's
+ * "changed" bucket, exported so the chat outline marks the same turns without a second copy. */
+export function changedFile(row: ToolRowView): boolean {
+  return succeeded(row) && CHANGED_TOOLS.has(row.tool);
+}
+
 export interface Source {
   kind: "note" | "search" | "web";
   key: string;
@@ -36,7 +48,7 @@ export function noteLabel(ref: string): string {
  * Grep/Glob, or a non-empty WebFetch. `vault` gates note and search; a web fetch counts from any
  * session. */
 function sourceFromRow(row: ToolRowView, agent: string, vault: boolean): Source | null {
-  if (!row.done || row.isError || row.artifactResult?.observation === "error") return null;
+  if (!succeeded(row)) return null;
   const start = row.artifactStart;
   if (
     vault &&
@@ -145,7 +157,7 @@ interface Classified {
  * result resolves against the vault the same way a note read does; a web fetch's `source` is
  * always set, matching `sourceFromRow`. */
 function classifyRow(row: ToolRowView, vault: boolean): Classified | null {
-  if (!row.done || row.isError || row.artifactResult?.observation === "error") return null;
+  if (!succeeded(row)) return null;
   const rest = row.row.rest;
   if (row.tool === "WebFetch") {
     if (rest === "") return null;
@@ -187,7 +199,7 @@ function classifyRow(row: ToolRowView, vault: boolean): Classified | null {
         : null,
     };
   }
-  const changed = CHANGED_TOOLS.has(row.tool);
+  const changed = changedFile(row);
   if (!changed && row.tool !== "Read") return null;
   const start = row.artifactStart;
   const path =

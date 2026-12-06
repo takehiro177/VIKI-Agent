@@ -167,7 +167,9 @@ test("reconnect equality: a snapshot bucketing turn records, waiting steers, the
         { type: "user.message", data: { text: "hi", command: "", at: AT } },
         { type: "turn.started", data: { turn_id: "t1" } },
         pendingSteer,
-        permission,
+        // StreamState._card_item adds the index of the turn that was last when the card
+        // arrived; the window marks that turn as asked.
+        { ...permission, turn_index: 0 },
       ],
       state: {
         live: true,
