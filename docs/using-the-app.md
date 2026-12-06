@@ -610,8 +610,8 @@ On restart:
 
 A build older than this one, opened while a thread tab is saved, starts with a single pane and then
 saves its own layout, so the saved tabs are forgotten. The same holds when a pane mixes file tabs
-with chat, terminal or thread tabs, or holds only file tabs. This matters only when going back to
-an older build.
+with chat, terminal or thread tabs, or when every pane holds file tabs alone. This matters only
+when going back to an older build.
 
 #### Close a tab or a chat
 
