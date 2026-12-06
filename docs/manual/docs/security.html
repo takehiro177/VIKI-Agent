@@ -519,8 +519,10 @@ already allowed in your own Git config, <code>git lfs pre-push</code>, Git plugi
 the vault root, removing the data folder&#x27;s parent), and bare names after <code>cd</code>
 (<code>cd memory &amp;&amp; echo x &gt; a.md</code>). Variables, <code>eval</code>, text assembled at run time
 and a script written and then run are also out of its sight, as are an alias already in your Git
-config and a renamed copy of <code>git</code> or <code>gh</code>. It also refuses more than it must: a command that
-names <code>git</code> or <code>gh</code> as a word, such as <code>echo git push</code>, is read as that command, and removing an
+config and a renamed copy of <code>git</code> or <code>gh</code>. An MSYS2 or Cygwin build of <code>git</code> run from
+PowerShell reads <code>&#x27;</code> as a quote too, which the guard doesn&#x27;t follow (it reads a <code>&#x27;</code> inside
+double quotes as text, as Git for Windows&#x27; <code>git.exe</code> does). It also refuses more than it must:
+a command that names <code>git</code> or <code>gh</code> as a word, such as <code>echo git push</code>, is read as that command, and removing an
 expansion can join a protected name (<code>cat ${X}memory/a.md</code>). A relative name is read against
 the session&#x27;s working folder (the vault for a card session), even after <code>cd</code> or <code>git -C</code> in the
 same command, so <code>cd &lt;worktree&gt; &amp;&amp; git add .claude/agents/x.md</code> is refused; the refusal tells

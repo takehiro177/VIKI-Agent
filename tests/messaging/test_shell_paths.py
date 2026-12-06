@@ -349,6 +349,33 @@ APP = "C:/profiles/u/AppData/Local/viki-agent"
         ("cat ${X}viki-agent/app.sqlite3", True),
         (r"dir %LOCALAPPDATA%\viki-agent", True),
         ("cat $X/viki-agent/", True),
+        # Security review of public main (fix2): the name first in an odd word, an expansion's
+        # end right before it, is the data folder; it is the app's command only as a command
+        # word (a command's first word, or a `$(` or backtick substitution's).
+        ("rm -r ${D}viki-agent", True),
+        ("rm -r %D%viki-agent", True),
+        ("rm -r $(echo C:/x/)viki-agent", True),
+        ("cat ${D}viki-agent/app.sqlite3", True),
+        ("rm -r `echo C:/x/`viki-agent", True),
+        ("rm -r $1viki-agent", True),
+        ("rm -r C:/profiles/u/AppData/Local/{viki-agent,y}", True),
+        ("x=`viki-agent kanban list`", False),
+        ("`viki-agent kanban list`", False),
+        ("$(viki-agent kanban list)", False),
+        ("viki-agent kanban list", False),
+        ("cat ./viki-agent-notes.md", False),
+        ("rm -r $Dviki-agent", False),
+        ("cat %D%viki-agent-notes.md", False),
+        # Re-check round 2: brace or bracket glue inside the data folder's own name.
+        ("rm -r C:/profiles/u/AppData/Local/viki-ag{e,x}nt", True),
+        ("rm -r C:/profiles/u/AppData/Local/viki-agen[t]", True),
+        ("rm -r C:/profiles/u/AppData/Local/viki[-]agent", True),
+        ("rm -r C:/profiles/u/AppData/Local/[v]iki-agent", True),
+        ("rm -r C:/profiles/u/AppData/Local/viki-agent*", True),
+        ("ls C:/profiles/u/AppData/Local/viki-agent-worktrees/x/src/*.py", False),
+        ("ls C:/profiles/u/AppData/Local/viki-agent-worktrees/{a,b}", False),
+        ("ls C:/profiles/u/AppData/Local/viki-agent-wor*", False),
+        (r"ls %LOCALAPPDATA%\Temp\*.log", False),
     ],
 )
 def test_data_folder_default_layout(

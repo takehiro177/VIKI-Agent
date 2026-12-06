@@ -547,8 +547,10 @@ A Bot you gave a project works in its own worktree of it: a Git worktree of that
   the vault root, removing the data folder's parent), and bare names after `cd`
   (`cd memory && echo x > a.md`). Variables, `eval`, text assembled at run time
   and a script written and then run are also out of its sight, as are an alias already in your Git
-  config and a renamed copy of `git` or `gh`. It also refuses more than it must: a command that
-  names `git` or `gh` as a word, such as `echo git push`, is read as that command, and removing an
+  config and a renamed copy of `git` or `gh`. An MSYS2 or Cygwin build of `git` run from
+  PowerShell reads `'` as a quote too, which the guard doesn't follow (it reads a `'` inside
+  double quotes as text, as Git for Windows' `git.exe` does). It also refuses more than it must:
+  a command that names `git` or `gh` as a word, such as `echo git push`, is read as that command, and removing an
   expansion can join a protected name (`cat ${X}memory/a.md`). A relative name is read against
   the session's working folder (the vault for a card session), even after `cd` or `git -C` in the
   same command, so `cd <worktree> && git add .claude/agents/x.md` is refused; the refusal tells
