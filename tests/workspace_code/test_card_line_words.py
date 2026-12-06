@@ -71,6 +71,11 @@ def test_the_allowlist_holds_only_unworded_codes_the_routes_still_name() -> None
     assert sorted(code for code in NEVER_ON_THE_CARD if code in worded) == []
 
 
+def test_an_automatic_starts_codes_answer_409() -> None:
+    for code in ("auto_off", "auto_held", "auto_full", "card_started"):
+        assert STATUS[code] == 409, code
+
+
 def test_the_codes_the_owner_can_fix_are_worded() -> None:
     worded = _worded()
     for code in ("card_worktree_stuck", "card_cleaning", "push_unknown", "main_chat", "limit"):

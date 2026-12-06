@@ -28,7 +28,7 @@ What lives here:
 - the inbox triage's `INBOX_TRIAGE`, `TRIAGE_PHASES` and `INBOX_SETTLE`, with their records
   `InboxRun` and `InboxLook`;
 - protocols `ModelPort`, `MissionHost`, `MissionSession`, `SeatHost`, `LookHost`, `CodeHost`,
-  `CheckHost` and `InboxHost`; errors
+  `CheckHost`, `CardStops` and `InboxHost`; errors
   `ModelError` and `DecisionLoopError`;
 - pure helpers `canonical_json`, `sha256_hex`, `item_key`, `parse_settings` and `quiet_until`.
 
@@ -996,6 +996,14 @@ class CodeHost(Protocol):
     thread, and never raises."""
 
     def read(self, now: datetime) -> CodeLook: ...
+
+
+class CardStops(Protocol):
+    """What Stop all reaches of the cards that start by themselves: `stop_auto` interrupts every
+    live run of a card the window started without the user's click and answers how many it
+    stopped. It runs on the event loop, and the caller treats a failure as logged, not raised."""
+
+    async def stop_auto(self) -> int: ...
 
 
 @dataclass(frozen=True)

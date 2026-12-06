@@ -50,7 +50,9 @@ policy allows its work (`detectors.POLICY_WORK`), as the user's other starts rea
 
 Stop all (`stop_missions`) tells the engine first (`engine.note_stop_all`), so a cycle in flight
 starts nothing more, then stops the missions, the seat runs and the check runs, each even when one
-before it failed; the first failure is then its answer.
+before it failed; the first failure is then its answer. With a `cards` port (`CardStops`) it
+stops, last and whatever failed before, the live runs of the cards that started by themselves; that
+stop is logged as one fixed line when it fails and is never the answer.
 
 The user's Start on a seat (`start_seat`) goes to the `seats` port (`SeatHost`) and, like the
 user's mission start, runs while the plan brake holds and in quiet hours. It needs Decision on
@@ -120,7 +122,7 @@ the lock, so no candidate counted from rows read before them reaches a cycle. Ea
 `observe` wakes the engine: a presence change with "context", a mission start or stop with
 "mission", the others with "change". Refusals are the components' `DecisionLoopError` and
 `MissionError` codes. No view holds the key or a model id: a version is `wire.display_version`
-output. Nothing here logs.
+output. Nothing here logs, except Stop all's one fixed line when the cards' stop fails.
 """
 
 from __future__ import annotations
@@ -128,6 +130,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -158,6 +161,7 @@ from viki_agent.decision_loop.contracts import (
     SECOND_LOOKS,
     CallBody,
     CallRecord,
+    CardStops,
     CheckFolder,
     CheckHost,
     DecisionLoopError,
@@ -183,6 +187,8 @@ from viki_agent.decision_loop.stats import DecisionLoopStats
 from viki_agent.decision_loop.store import DecisionLoopStore, Usage
 from viki_agent.decision_loop.wire import FeedbackRequest
 from viki_agent.workspaces import WorkspaceService
+
+log = logging.getLogger(__name__)
 
 STARTED_DAYS = 30  # the launcher's `started`: the chats VIKI started in this many days
 REPORT_TRIGGER = "change"  # the trigger a user's report is recorded with, outside any cycle
@@ -255,10 +261,12 @@ class DecisionLoopService:
         seats: SeatHost | None = None,
         checks: CheckHost | None = None,
         inbox: InboxHost | None = None,
+        cards: CardStops | None = None,
     ) -> None:
         self._plan_reading = plan_reading
         self._seats = seats
         self._checks = checks
+        self._cards = cards
         self._inbox = inbox
         self._workspaces = workspaces
         self._engine = engine
@@ -508,6 +516,11 @@ class DecisionLoopService:
                 await stop()
             except Exception as exc:
                 failure = failure or exc
+        if self._cards is not None:  # last, and a courtesy: it fails the answer of no earlier stop
+            try:
+                await self._cards.stop_auto()
+            except Exception:
+                log.warning("decision stop of the cards started by themselves failed")
         self._engine.wake("mission")
         if failure is not None:
             raise failure

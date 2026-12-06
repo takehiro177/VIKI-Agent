@@ -821,7 +821,9 @@ Select a project's name, then **Settings**. It holds:
   project is not trusted, is missing, is read-only or 3 are already shared. It applies to chats you
   start from now on; open chats keep theirs. A shared project shows **Shared with vault chats** in
   its page header. Untrusting or removing a project stops sharing it.
-- **Bots work on their own:** off by default. When it is on, the Engineer, Checker and fix
+- **Bots work on their own:** off by default. When it is on, a todo code card whose Bot has this
+  project starts by itself while a VIKI Agent window is open on the vault, at most 2 at once; a
+  stopped card waits for your Start. The Engineer, Checker and fix
   sessions of this project's code cards run in auto mode, so Claude Code's auto mode decides most
   of their commands instead of you (see [Kanban](#kanban)). The push guard refuses pushes and
   GitHub changes in the spellings it recognises; it is a guard rail, so protect important branches
@@ -1755,8 +1757,17 @@ instead of you, unless the Bot's profile pins a mode. What it still asks shows i
 **Needs you** as
 "<Bot> is waiting for you in its chat." with **Open chat**. Switching the project off stops a
 card's auto chat at its next start or resume, with "Bots work on their own is off for this card's
-project, so this auto-mode chat can't continue", unless your default mode is Auto. **Start** is
-still your click in this release.
+project, so this auto-mode chat can't continue", unless your default mode is Auto.
+
+In that project a card can also start by itself. While a VIKI Agent window is open on the vault, a
+todo code card with exactly one `project/<slug>` tag, whose owner Bot has that project, starts
+within about a minute. At most 2 such cards run at once; your own **Start** clicks don't count.
+Only a card that has never started does this: a stopped or failed card waits for your **Start**.
+Decision's **Stop all** stops the cards that started by themselves and holds new automatic starts
+for one check interval, and the plan-usage pause holds them too. After an app restart, no card
+starts by itself until a chat has run a turn. **Proactive VIKI** Off or Pause and quiet hours don't
+hold these starts; the project switch does. A card that started by itself shows "Started by
+itself" until the app restarts.
 
 Resetting or deleting the Engineer's chat, or the Engineer Bot, also releases the worktree. A later
 **Start** picks it up again while it is still on disk; once cleanup has removed or archived it,

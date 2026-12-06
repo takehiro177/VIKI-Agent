@@ -1010,6 +1010,9 @@ export function KanbanView({
                                 ) : null}
                               </p>
                             )}
+                            {runView?.run.auto && lane.id !== "done" && lane.id !== "cancelled" ? (
+                              <p className="kanban-card-note">{t("kanban.card.started_itself")}</p>
+                            ) : null}
                             {cardLine(card, runView)}
                             {cardChip?.(card.ref) ?? null}
                             <small id={refId} className="kanban-card-ref">

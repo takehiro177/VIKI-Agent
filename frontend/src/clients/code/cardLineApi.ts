@@ -79,12 +79,18 @@ export const CARD_LINE_REFUSALS = [
   "git_unavailable",
   "git_common_unavailable",
   "gh_invalid_output",
+  "auto_off",
+  "auto_held",
+  "auto_full",
+  "card_started",
 ] as const;
 
 export interface CardStartBody {
   ref: string;
   bot_id: string;
   session_id: string;
+  /** Sent only when true; the body never carries `auto: false`. */
+  auto?: true;
 }
 /** Every value the confirm showed, plus the policy revision and root the window saw. The server
  * pins each one. */
@@ -233,7 +239,16 @@ export function createCardLineApi(token: string, fetchImpl: typeof fetch = fetch
   return {
     async start(vaultId, body, signal) {
       if (!text(body.ref) || !uuid(body.bot_id) || !uuid(body.session_id)) throw invalidBody();
-      return parseStart(await post(vaultId, "start", body, START_TIMEOUT, signal));
+      const { auto, ...rest } = body;
+      return parseStart(
+        await post(
+          vaultId,
+          "start",
+          auto === true ? { ...rest, auto } : rest,
+          START_TIMEOUT,
+          signal,
+        ),
+      );
     },
     async publish(vaultId, body, signal) {
       if (
