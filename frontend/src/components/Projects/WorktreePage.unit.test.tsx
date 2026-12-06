@@ -1915,7 +1915,7 @@ describe("pull request actions", () => {
         const onCardMerged = vi.fn(() => Promise.resolve(true));
         await mergeCard(onCardMerged);
         expect(onCardMerged).toHaveBeenCalledTimes(1);
-        expect(onCardMerged).toHaveBeenCalledWith(CARD, 41);
+        expect(onCardMerged).toHaveBeenCalledWith(CARD, 41, T);
         expect(
           statusText("Merged PR #41 and cleaned up the worktree. The card is done."),
         ).toBeTruthy();
@@ -1997,7 +1997,7 @@ describe("pull request actions", () => {
         click("Merge #41");
         inDialog("Merge #41");
         await settle();
-        expect(onCardMerged).toHaveBeenCalledWith(CARD, 41);
+        expect(onCardMerged).toHaveBeenCalledWith(CARD, 41, T);
         expect(
           statusText(
             "Merged PR #41. The worktree stays: Its work is merged. Clean up to remove it. The card is done.",
@@ -2033,6 +2033,17 @@ describe("pull request actions", () => {
       test("a worktree that is not a card's copy never calls it", async () => {
         const onCardMerged = vi.fn(() => Promise.resolve(true));
         setup({ row: rowOf(prFactsOf(prPull())), onCardMerged }, SYNCED);
+        await settle();
+        click("Merge #41");
+        inDialog("Merge #41");
+        await settle();
+        expect(onCardMerged).not.toHaveBeenCalled();
+        expect(statusText("Merged PR #41 and cleaned up the worktree.")).toBeTruthy();
+      });
+
+      test("a worktree linked to a card but not its Bot copy never calls it", async () => {
+        const onCardMerged = vi.fn(() => Promise.resolve(true));
+        setup({ row: rowOf(prFactsOf(prPull()), { card: CARD }), onCardMerged }, SYNCED);
         await settle();
         click("Merge #41");
         inDialog("Merge #41");

@@ -1789,8 +1789,8 @@ itself" until the app restarts.
 A card the Checker passed also publishes by itself in that project, within about a minute while a
 window is open: the commit the check started from is pushed and a draft pull request opens, with
 no look from you. It happens at most once per check. The project switch and **Stop all** (or the
-plan-usage pause) hold it; so does a branch that moved after the check, carries commits from
-another branch, changes `.github/` or a private file, or has a workflow that runs on a push or a
+plan-usage pause) hold it; so does a branch that moved after the check, has a commit that also
+sits on another local branch (work that may never have left this computer), changes `.github/` or a private file, or has a workflow that runs on a push or a
 pull request. A held card waits for your **Publish**, and so does every card after an app restart.
 This applies to every code card in the project, including ones you started; services connected to
 the repository, such as preview deploys, can run on the pull request, and on a public repository

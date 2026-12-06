@@ -466,7 +466,8 @@ successfully (a turn that failed or was stopped does not count);</li>
 published before (at most once per check, whoever clicked);</li>
 <li>the branch has never had a pull request, open, closed or merged: a branch that had one
 waits for your <strong>Publish</strong>;</li>
-<li>no commit on the branch comes from another branch;</li>
+<li>no commit on the branch also sits on another local branch (work that may never have left this
+computer; a remote branch&#x27;s commits are already on that branch&#x27;s remote);</li>
 <li>the change touches nothing under <code>.github/</code> and no private file, and every workflow file in
 both the branch&#x27;s tree and the base&#x27;s tree provably cannot start on a push or a pull request
 (a small fail-closed reader of each file&#x27;s <code>on:</code> key; anything it cannot read refuses);</li>
@@ -553,7 +554,8 @@ own instruction files (<a href="bots.html#what-a-bot-reads">What a Bot reads</a>
 <li><strong class="label-term">Pushing</strong><div class="label-body">a Bot&#x27;s instructions can tell it not to push; the Engineer&#x27;s say never to push, and
 publishing is not the Bot&#x27;s: it is your click on the card, or, once the Checker passes a card in
 a project switched to <strong>Bots work on their own</strong>, the app&#x27;s own automatic Publish (see
-<strong>Automatic Card Publish</strong> in <a href="#bot-worktrees">Bot worktrees</a>). The instruction not to push is
+<strong>Automatic Card Publish</strong> in
+<a href="#pull-request-writes-from-the-window">Pull request writes from the window</a>). The instruction not to push is
 a request to the model. Beyond it, every Bot
 session (routine runs included) has a push guard, a
 <code>PreToolUse</code> hook that runs before each tool call whose input has a <code>command</code>
@@ -939,6 +941,9 @@ to review while no window is open is still checked once one is.</div></li>
 <li><strong class="label-term">Message</strong><div class="label-body">the same unread, task-thread card-name message <strong>Resume</strong> sends (see
 <a href="#card-names-in-a-bots-own-message">Card names in a Bot&#x27;s own message</a>), never the card&#x27;s own
 text.</div></li>
+<li><strong class="label-term">Publishes a passed card</strong><div class="label-body">in a project switched to <strong>Bots work on their own</strong>, the launcher
+also publishes a card the Checker passed, after fetching the base: the automatic Publish in
+<a href="#pull-request-writes-from-the-window">Automatic Card Publish</a>.</div></li>
 <li><strong class="label-term">What it sends</strong><div class="label-body">each check or send-back is an ordinary Bot task thread that reads the card
 and the notes it names and sends what it reads to the model provider through Claude Code, like
 any Bot chat, with the Bot profile&#x27;s own tools and permissions.</div></li>

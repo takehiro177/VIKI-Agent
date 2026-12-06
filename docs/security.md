@@ -475,7 +475,8 @@ gh pr merge <number> --repo=<owner>/<name> --squash --match-head-commit=<40-hex 
     published before (at most once per check, whoever clicked);
   - the branch has never had a pull request, open, closed or merged: a branch that had one
     waits for your **Publish**;
-  - no commit on the branch comes from another branch;
+  - no commit on the branch also sits on another local branch (work that may never have left this
+    computer; a remote branch's commits are already on that branch's remote);
   - the change touches nothing under `.github/` and no private file, and every workflow file in
     both the branch's tree and the base's tree provably cannot start on a push or a pull request
     (a small fail-closed reader of each file's `on:` key; anything it cannot read refuses);
@@ -562,7 +563,8 @@ A Bot you gave a project works in its own worktree of it: a Git worktree of that
 - **Pushing:** a Bot's instructions can tell it not to push; the Engineer's say never to push, and
   publishing is not the Bot's: it is your click on the card, or, once the Checker passes a card in
   a project switched to **Bots work on their own**, the app's own automatic Publish (see
-  **Automatic Card Publish** in [Bot worktrees](#bot-worktrees)). The instruction not to push is
+  **Automatic Card Publish** in
+  [Pull request writes from the window](#pull-request-writes-from-the-window)). The instruction not to push is
   a request to the model. Beyond it, every Bot
   session (routine runs included) has a push guard, a
   `PreToolUse` hook that runs before each tool call whose input has a `command`
@@ -979,6 +981,9 @@ what it leaves out.
 - **Message:** the same unread, task-thread card-name message **Resume** sends (see
   [Card names in a Bot's own message](#card-names-in-a-bots-own-message)), never the card's own
   text.
+- **Publishes a passed card:** in a project switched to **Bots work on their own**, the launcher
+  also publishes a card the Checker passed, after fetching the base: the automatic Publish in
+  [Automatic Card Publish](#pull-request-writes-from-the-window).
 - **What it sends:** each check or send-back is an ordinary Bot task thread that reads the card
   and the notes it names and sends what it reads to the model provider through Claude Code, like
   any Bot chat, with the Bot profile's own tools and permissions.

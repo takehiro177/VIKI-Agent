@@ -275,10 +275,15 @@ export interface WorktreePageProps {
   }): void;
   /** A card copy's Open card: the Kanban card its row names. Absent: no Open card button. */
   onOpenCard?(card: { vault_id: string; ref: string }): void;
-  /** A card copy's Merge went through (never a queued one): the app finishes the card and answers
-   * `true` when it wrote it done, `false` when it did not, `null` when the card was not in review
-   * (nothing to finish, so no sentence). Absent: the card is left as it was. */
-  onCardMerged?(card: { vault_id: string; ref: string }, number: number): Promise<boolean | null>;
+  /** A card's Bot copy (`worktreeId`) had its Merge go through (never a queued one, never a
+   * worktree a chat linked to the card): the app finishes the card and answers `true` when it wrote
+   * it done, `false` when it did not, `null` when the card was not in review (nothing to finish, so
+   * no sentence). Absent: the card is left as it was. */
+  onCardMerged?(
+    card: { vault_id: string; ref: string },
+    number: number,
+    worktreeId: string,
+  ): Promise<boolean | null>;
 }
 
 export function WorktreePage({
@@ -523,10 +528,11 @@ export function WorktreePage({
   /** A card copy's merge finishes its card: the sentence to show, or "" for a worktree that is no
    * card's or a card that was not in review. A write that fails or says no leaves the owner's cue. */
   async function finishCard(number: number): Promise<string> {
-    if (row.card === null || onCardMerged === undefined) return "";
+    if (!cardCopy || row.card === null || row.worktreeId === null || onCardMerged === undefined)
+      return "";
     let done: boolean | null;
     try {
-      done = await onCardMerged(row.card, number);
+      done = await onCardMerged(row.card, number, row.worktreeId);
     } catch {
       done = false;
     }

@@ -1439,14 +1439,15 @@ review card the Checker passed gets its draft pull request within about a minute
 the Checker's check started from, and shows "Draft PR opened by itself" until the app restarts.
 It holds only if the project switch is on, **Stop all** and the plan-usage pause aren't holding
 automatic starts, the check ran a turn and nothing was added to the branch after it, and the branch
-has no commits from another branch, no change under `.github/` or to a private file, and no
+has no commit that also sits on another local branch (work that may never have left this
+computer), no change under `.github/` or to a private file, and no
 workflow that can run on a push or a pull request. It happens at most once per check. Any other
 card, and every card after an app restart, waits for your **Publish**.
 This applies to every code card in a switched-on project, including cards you started yourself.
 Every automatic publish pushes the Bot's checked commit and opens a draft pull request with no look
 from you. Services connected to the repository, such as preview deploys, can run on it, and on a
-public repository the work becomes public. See [Bot worktrees](security.md#bot-worktrees) for
-what the server checks first.
+public repository the work becomes public. See
+[Security](security.md#pull-request-writes-from-the-window) for what the server checks first.
 
 **Merge #n** on the card's worktree page also finishes the card: it says "The card is done." and
 the card moves to Done with a Handoff line. A merge that is only queued, or one made on GitHub,

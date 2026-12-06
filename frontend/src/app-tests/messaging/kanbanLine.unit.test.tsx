@@ -944,6 +944,8 @@ async function openMergeConfirm(
     cleanup?: "remove";
     /** The vault the card copy's card names, when not the active one. */
     cardVault?: string;
+    /** The worktree is one a chat linked to the card, not the card's Bot copy. */
+    linkedOnly?: boolean;
     /** Runs before the Merge click, with the mounted fakes. */
     before?: (mounted: ReturnType<typeof mount>) => void;
   } = {},
@@ -965,17 +967,23 @@ async function openMergeConfirm(
         : null,
   } as never);
   const cardVault = extra.cardVault;
+  const { bot_copy: _copy, ...linked } = cardCopy;
   const mounted = mount({
     over: {
       pullsApi: fakePullsApi(WORKTREE_ID, pullJson(HEAD)).api,
       prActionsApi: prActions,
       reviewApi: mergeReview,
-      ...(cardVault
+      ...(cardVault || extra.linkedOnly
         ? {
             rootsApi: {
               ...rootsApi,
               worktrees: async () => ({
-                worktrees: [{ ...cardCopy, card: { vault_id: cardVault, ref: REVIEW_REF } }],
+                worktrees: [
+                  {
+                    ...(extra.linkedOnly ? { ...linked, origin: "ui" as const } : cardCopy),
+                    card: { vault_id: cardVault ?? FAKE_WORKSPACE_ID, ref: REVIEW_REF },
+                  },
+                ],
                 truncated: false,
               }),
             },
@@ -1092,6 +1100,17 @@ test("a merge that removes the worktree says the card is done once it was writte
   const note = await screen.findByText(/The worktree is removed\./);
   expect(note.textContent).toBe("The worktree is removed. The card is done.");
   expect(vault.saveNote).toHaveBeenCalledTimes(1);
+}, 30_000);
+
+test("a merge of a worktree a chat linked to the card, not its Bot copy, writes and releases nothing", async () => {
+  const { vault, line, prActions } = await openMergeConfirm(undefined, "merged", {
+    linkedOnly: true,
+  });
+  expect(prActions.merge).toHaveBeenCalledTimes(1);
+  await settled();
+  expect(vault.saveNote).not.toHaveBeenCalled();
+  expect(line.release).not.toHaveBeenCalled();
+  expect(screen.queryByText(/The card is done\./)).toBeNull();
 }, 30_000);
 
 test("a merged card of another vault is not written, and the page says to approve on Kanban", async () => {

@@ -1631,11 +1631,7 @@ test("AC-13: Merge answered merged with cleanup remove lands on the project with
   expect(prActions.merge).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("region", { name: "fix-login" })).toBeNull();
   expect(screen.getByRole("region", { name: "app" }).querySelector("h2")?.textContent).toBe("app");
-  // This worktree is a card's copy and this app has no vault to write, so the note also says to
-  // finish the card on Kanban (E2 merge sentence, carried to the note by `onFinished`).
-  expect(document.querySelector(".projects-note")?.textContent).toBe(
-    "The worktree is removed. Approve the card on Kanban to finish.",
-  );
+  expect(document.querySelector(".projects-note")?.textContent).toBe("The worktree is removed.");
   // The project's pull requests are read again after the write.
   await waitFor(() => expect(pulls.api.project.mock.calls.length).toBeGreaterThan(reads));
 }, 30_000);

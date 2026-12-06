@@ -8322,16 +8322,19 @@ export function App({
   /** The worktree page's Merge of a card copy went through (`onCardMerged`): the card's file is
    * written done with `mergedCard`, only from `review` and against the sha just read, then the
    * card's worktree is let go, best effort (a merge with no cleanup left the copy bound). True only
-   * when the card file was written; false for any refusal or failure; null when the card was not
+   * when the card file was written; false for any refusal or failure (also when `worktreeId` is not
+   * the card's Bot copy, matched through `cardCopyRow`); null when the card was not
    * in review (nothing to finish). Never throws. */
   async function finishMergedCard(
     card: { vault_id: string; ref: string },
     number: number,
+    worktreeId: string,
   ): Promise<boolean | null> {
     try {
       if (
         !vaultApi ||
         !writeScope ||
+        cardCopyRow(card.vault_id, card.ref)?.worktreeId !== worktreeId ||
         card.vault_id !== writeScope.workspaceId ||
         card.vault_id !== shellStore.getSnapshot().workspaces?.active_id
       )
