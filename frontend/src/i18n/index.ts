@@ -44,6 +44,7 @@ import { catalog as shell } from "./shell";
 import { catalog as terminals } from "./terminals";
 import { catalog as vault } from "./vault";
 import { catalog as workspaces } from "./workspaces";
+import { catalog as workTab } from "./workTab";
 import { catalog as worktrees } from "./worktrees";
 
 export { defineCatalog } from "./defineCatalog";
@@ -82,6 +83,7 @@ export const en = {
   ...liveNow.en,
   ...pulls.en,
   ...projects.en,
+  ...workTab.en,
 };
 
 /** Every catalog key, merged from every module. */
@@ -124,4 +126,5 @@ export const modules = {
   liveNow,
   pulls,
   projects,
+  workTab,
 };

@@ -126,9 +126,13 @@ def _refusal(code: str) -> Response:
 
 
 def _query(
-    request: Request, allowed: frozenset[bytes], required: frozenset[bytes]
+    request: Request,
+    allowed: frozenset[bytes],
+    required: frozenset[bytes],
+    range_value: str = "integration",
 ) -> dict[str, str]:
-    """Each listed key at most once as `key=value`, the required ones present, nothing else."""
+    """Each listed key at most once as `key=value`, the required ones present, nothing else.
+    `range`, when allowed, takes only `range_value` and needs a worktree."""
     raw: bytes = request.scope.get("query_string", b"")
     if len(raw) > MAX_QUERY_BYTES:
         raise CodeError("invalid_query")
@@ -145,7 +149,7 @@ def _query(
         raise CodeError("invalid_query")
     if "worktree" in fields and not _canonical(fields["worktree"]):
         raise CodeError("invalid_query")
-    if "range" in fields and (fields["range"] != "integration" or "worktree" not in fields):
+    if "range" in fields and (fields["range"] != range_value or "worktree" not in fields):
         raise CodeError("invalid_query")
     return fields
 
@@ -217,6 +221,7 @@ _FETCH_BODY = {"policy_revision": _revision, "root_physical_id": _physical_id}
 _ABORT_BODY = {**_FETCH_BODY, "head_oid": _oid}
 _UPDATE_BODY = {**_ABORT_BODY, "source": _source}
 _REVIEW_KEYS = frozenset({b"worktree"})
+_REVIEW_READ_KEYS = frozenset({b"worktree", b"range"})
 _VIEW_KEYS = frozenset({b"path", b"worktree", b"range"})
 
 
@@ -235,9 +240,14 @@ def integration_routes(
     health_capacity = anyio.CapacityLimiter(MAX_HEALTH_REQUESTS)
 
     async def get_review(request: Request) -> Response:
-        query = _query(request, _REVIEW_KEYS, frozenset())
+        query = _query(request, _REVIEW_READ_KEYS, frozenset(), "base")
         found = await run_sync(
-            review.review, request.path_params["workspace_id"], query.get("worktree")
+            partial(
+                review.review,
+                request.path_params["workspace_id"],
+                query.get("worktree"),
+                against_base="range" in query,
+            )
         )
         return json_response(asdict(found))
 

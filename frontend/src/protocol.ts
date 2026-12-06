@@ -158,6 +158,18 @@ export interface GitChip {
   ref_state: "branch" | "detached" | "unknown";
 }
 
+export interface ChangedPath {
+  /** Repository-relative with "/" separators; an untracked folder keeps its trailing "/". */
+  path: string;
+  change: "added" | "modified" | "deleted" | "untracked" | "conflicted";
+}
+
+export interface VaultChanges {
+  /** At most 200; private names are never listed, though the git chip's `dirty` counts them. */
+  paths: ChangedPath[];
+  truncated: boolean;
+}
+
 export interface Rails {
   agents: AgentInfo[];
   /** Always [] — the gate feature is retired, but the field stays on the wire for frozen fakes
@@ -167,6 +179,8 @@ export interface Rails {
   counts: VaultCounts;
   git: GitChip;
   counts_state?: "ready" | "error" | "unknown";
+  /** Present only after a successful status read of the vault. */
+  changes?: VaultChanges;
 }
 
 export type TurnStatus = "success" | "cancelled" | "error";

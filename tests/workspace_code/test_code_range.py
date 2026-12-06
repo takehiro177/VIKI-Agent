@@ -22,6 +22,7 @@ from viki_agent.code.code_range import (
     MAX_RANGE_PATHS,
     MAX_SUBJECT_CHARS,
     _filters_from_index,
+    _numstat,
     filters,
     integration,
     name_kind,
@@ -35,6 +36,7 @@ B = "b" * 40
 Answer = str | Exception | Callable[[tuple[str, ...]], str]
 Call = tuple[tuple[str, ...], Path | None]
 UNUSED = Path("unused")
+DATE = "2026-12-06T09:12:00+09:00"
 
 
 @pytest.fixture(autouse=True)
@@ -847,6 +849,154 @@ def test_51_commits_list_50_and_cut_subjects(tmp_path: Path) -> None:
     assert (len(result.commits), result.commits_truncated, result.ahead) == (50, False, 50)
 
 
+@needs_git
+def test_range_paths_carry_line_counts_and_none_for_binary(tmp_path: Path) -> None:
+    root = _repo(tmp_path / "r")
+    (root / "m.txt").write_text("1\n2\n3\n", encoding="utf-8")
+    base = _commit_all(root, "base")
+    (root / "m.txt").write_text("1\nx\n3\n4\n", encoding="utf-8")
+    (root / "new.txt").write_text("a\nb\n", encoding="utf-8")
+    (root / "bin.dat").write_bytes(b"a\0b\n")
+    (root / ".env").write_text("K=v\n", encoding="utf-8")  # listed by numstat, never shown
+    head = _commit_all(root, "head")
+
+    found, _ = range_paths(_code_git(tmp_path), root, base, head)
+
+    assert {p.path: (p.added, p.deleted) for p in found} == {
+        "m.txt": (2, 1),
+        "new.txt": (2, 0),
+        "bin.dat": (None, None),
+        ".env": (None, None),
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "modes", "kind"),
+    [
+        (".env", "100644 100644", "private"),
+        ("aux.c", "100644 100644", "unsupported_name"),
+        ("vendored", "000000 160000", "submodule"),
+    ],
+)
+def test_a_range_path_of_a_kind_that_cannot_be_shown_carries_no_counts(
+    monkeypatch: pytest.MonkeyPatch, git: CodeGit, path: str, modes: str, kind: str
+) -> None:
+    """The worktree half gives null counts for these kinds; numstat still lists the path."""
+    _script(
+        monkeypatch,
+        raw=_raw(path, status="A", modes=modes),
+        numstat=f"7\t3\t{path}\0",
+        **{
+            "ls-tree": f"100644 blob {A} {'12'.rjust(8)}\t{path}\0",
+            "check-attr": f"{path}\0filter\0unspecified\0",
+        },
+    )
+    found, _ = range_paths(git, UNUSED, A, B)
+    assert [(p.kind, p.added, p.deleted) for p in found] == [(kind, None, None)]
+
+
+def test_a_text_path_keeps_its_counts_zeros_included_and_a_binary_one_keeps_null(
+    monkeypatch: pytest.MonkeyPatch, git: CodeGit
+) -> None:
+    _script(
+        monkeypatch,
+        raw=_raw("e.txt", status="A") + _raw("b.dat", status="A") + _raw("t.txt"),
+        numstat="".join(["0\t0\te.txt\0", "-\t-\tb.dat\0", "4\t0\tt.txt\0"]),
+        **{
+            "ls-tree": "".join(
+                f"100644 blob {A} {'1'.rjust(8)}\t{name}\0" for name in ("e.txt", "b.dat", "t.txt")
+            ),
+            "check-attr": "".join(
+                f"{name}\0filter\0unspecified\0" for name in ("e.txt", "b.dat", "t.txt")
+            ),
+        },
+    )
+    found, _ = range_paths(git, UNUSED, A, B)
+    assert [(p.path, p.kind, p.added, p.deleted) for p in found] == [
+        ("e.txt", "text", 0, 0),
+        ("b.dat", "binary", None, None),
+        ("t.txt", "text", 4, 0),
+    ]
+
+
+def test_numstat_reads_counts_and_marks_binary() -> None:
+    assert _numstat("3\t1\ta.txt\0-\t-\tb.bin\0") == {"a.txt": (3, 1), "b.bin": None}
+    assert _numstat("") == {}
+    with pytest.raises(Exception, match="git_failed"):
+        _numstat("-\t1\ta.txt\0")
+
+
+def test_an_unlisted_path_has_no_counts(monkeypatch: pytest.MonkeyPatch, git: CodeGit) -> None:
+    _script(
+        monkeypatch,
+        raw=_raw(),
+        numstat="",
+        **{
+            "ls-tree": f"100644 blob {A} {'12'.rjust(8)}\tf.txt\0",
+            "check-attr": "f.txt\0filter\0unspecified\0",
+        },
+    )
+    found, _ = range_paths(git, UNUSED, A, B)
+    assert [(p.added, p.deleted) for p in found] == [(None, None)]
+
+
+@needs_git
+def test_integration_commits_carry_their_commit_date(tmp_path: Path) -> None:
+    git, root, c0 = _folder_with_history(tmp_path)
+    _git(root, "switch", "-q", "-c", "side", c0)
+    (root / "s.txt").write_text("s\n", encoding="utf-8")
+    tip = _commit_all(root, "side")
+    _git(root, "switch", "-q", "main")
+
+    result = integration(git, root, tip)
+
+    expected = _git(root, "log", "-1", "--format=%cI", tip).strip()
+    assert [c.committed_at for c in result.commits] == [expected]
+    assert expected.startswith("20")
+
+
+@needs_git
+def test_integration_against_a_given_base_lists_paths_from_the_merge_base(
+    tmp_path: Path,
+) -> None:
+    git, root, c0 = _folder_with_history(tmp_path)
+    base_oid = git.head(root)  # main moved on: c1 added b.txt
+    _git(root, "switch", "-q", "-c", "side", c0)
+    (root / "s.txt").write_text("s\n", encoding="utf-8")
+    tip = _commit_all(root, "side")
+    _git(root, "switch", "-q", "-c", "elsewhere")
+
+    result = integration(git, root, tip, base=("origin/main", base_oid))
+
+    assert (result.target_branch, result.target_oid) == ("origin/main", base_oid)
+    assert (result.merge_base, result.fast_forward) == (c0, False)
+    assert (result.ahead, result.behind) == (1, 1)
+    assert [c.subject for c in result.commits] == ["side"]
+    assert [(p.path, p.change, p.added, p.deleted) for p in result.paths] == [
+        ("s.txt", "added", 1, 0)
+    ]
+
+
+def test_integration_against_a_base_without_merge_base_lists_paths_from_the_base(
+    monkeypatch: pytest.MonkeyPatch, git: CodeGit
+) -> None:
+    calls = _script(
+        monkeypatch,
+        **{
+            "merge-base": RuntimeError("no merge base"),
+            "rev-list": "2\t1\n",
+            "log": "",
+            "raw": "",
+        },
+    )
+
+    result = integration(git, UNUSED, B, base=("origin/main", A))
+
+    assert (result.target_branch, result.merge_base) == ("origin/main", None)
+    assert [c[0][0] for c in calls] == ["merge-base", "rev-list", "log", "diff"]
+    assert A in calls[-1][0] and B in calls[-1][0]
+
+
 # --- integration on scripted output ---------------------------------------------------------
 
 
@@ -856,7 +1006,7 @@ def _integration_script(monkeypatch: pytest.MonkeyPatch, **answers: Answer) -> N
         "rev-parse": f"{A}\n",
         "merge-base": f"{A}\n",
         "rev-list": "0\t1\n",
-        "log": f"{B}\0subject\0",
+        "log": f"{B}\0{DATE}\0subject\0",
         "raw": "",
     }
     _script(monkeypatch, **(base | answers))
@@ -867,7 +1017,7 @@ def test_integration_reads_scripted_output(monkeypatch: pytest.MonkeyPatch, git:
 
     result = integration(git, UNUSED, B)
 
-    assert result.commits == (type(result.commits[0])(B, "subject"),)
+    assert result.commits == (type(result.commits[0])(B, "subject", DATE),)
     assert (result.fast_forward, result.ahead, result.behind) == (True, 1, 0)
 
 
@@ -883,10 +1033,12 @@ def test_integration_reads_scripted_output(monkeypatch: pytest.MonkeyPatch, git:
         {"rev-list": "a\tb\n"},
         {"rev-list": "1\t2\t3\n"},
         {"rev-list": RuntimeError("git rev-list failed")},
-        {"log": f"{B}\0subject"},
-        {"log": f"{B}\0"},
-        {"log": "xyz\0subject\0"},
-        {"log": f"{B}\0subject\0" * (MAX_COMMITS + 2)},
+        {"log": f"{B}\0{DATE}\0subject"},
+        {"log": f"{B}\0{DATE}\0"},
+        {"log": f"{B}\0subject\0"},
+        {"log": "xyz\0" + DATE + "\0subject\0"},
+        {"log": f"{A}\0{DATE}\0subject\0{B[:39]}\0{DATE}\0second\0"},  # one short oid among good
+        {"log": f"{B}\0{DATE}\0subject\0" * (MAX_COMMITS + 2)},
         {"log": RuntimeError("git log failed")},
         {"raw": f":100644 100644 {A} {B} R\0f.txt\0"},
     ],
@@ -897,6 +1049,25 @@ def test_integration_refuses_malformed_output(
     _integration_script(monkeypatch, **answers)
 
     assert _refusal(lambda: integration(git, UNUSED, B)) == "git_failed"
+
+
+@pytest.mark.parametrize(
+    "date", ["", "yesterday", "+12345-01-01T00:00:00+09:00", "2026-12-06T09:12:00+0900"]
+)
+def test_a_commit_date_off_the_pattern_gives_none_and_the_review_still_answers(
+    monkeypatch: pytest.MonkeyPatch, git: CodeGit, date: str
+) -> None:
+    good = f"{B}\0{DATE}\0first\0"
+    odd = f"{A}\0{date}\0second\0"
+    _integration_script(monkeypatch, log=good + odd + good)
+
+    result = integration(git, UNUSED, B)
+
+    assert [(c.subject, c.committed_at) for c in result.commits] == [
+        ("first", DATE),
+        ("second", None),
+        ("first", DATE),
+    ]
 
 
 def test_integration_refuses_an_unnameable_branch_before_any_other_call(

@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import threading
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
@@ -16,7 +17,7 @@ import pytest
 
 from tests.test_server import BEARER, running
 from viki_agent import rails, server, winproc
-from viki_agent.events import AgentInfo, GitChip, Rails, VaultCounts
+from viki_agent.events import AgentInfo, ChangedPath, GitChip, Rails, VaultChanges, VaultCounts
 
 SID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 
@@ -351,7 +352,315 @@ def test_git_chip_logs_one_line_per_subcommand_and_exception_type_per_launch(
     ]
 
 
+# --- vault_git: the changed paths ---------------------------------------------------------------
+
+
+def _commit(vault: Path, message: str) -> None:
+    _git(vault, "add", "-A")
+    _git(vault, "-c", "commit.gpgsign=false", "commit", "-q", "-m", message)
+
+
+def _by_path(changes: VaultChanges | None) -> dict[str, str]:
+    assert changes is not None
+    return {row.path: row.change for row in changes.paths}
+
+
+def _fake_git(monkeypatch: pytest.MonkeyPatch, status: str | Exception) -> list[str]:
+    """winproc.git answering the three metadata lookups with fixed text and `status` as given.
+    Returns the subcommands it was asked, in order."""
+    asked: list[str] = []
+    metadata = {"branch": "main\n", "rev-parse": "abc1234\n", "log": "2026-01-01T00:00:00+00:00\n"}
+
+    def fake(cwd: Path, *args: str, timeout: float = 15.0) -> str:
+        asked.append(args[0])
+        if args[0] != "status":
+            return metadata[args[0]]
+        if isinstance(status, Exception):
+            raise status
+        return status
+
+    monkeypatch.setattr(rails.winproc, "git", fake)
+    return asked
+
+
+def test_vault_git_lists_each_changed_path_with_its_kind(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    _init_repo_with_one_commit(vault)
+    _write(vault / "Gone.md", "gone")
+    _write(vault / "30-knowledge" / "Deny rules hold.md", "old")
+    _commit(vault, "more")
+    _write(vault / "30-knowledge" / "Deny rules hold.md", "new")  # modified, unstaged
+    (vault / "Gone.md").unlink()  # deleted
+    _write(vault / "Added.md", "a")
+    _git(vault, "add", "Added.md")  # added, staged
+    _write(vault / "00-inbox" / "capture.md", "c")  # untracked folder, listed as the folder
+    _write(vault / "Loose.md", "l")  # untracked file
+    chip, changes = rails.vault_git(vault)
+    assert _by_path(changes) == {
+        "30-knowledge/Deny rules hold.md": "modified",
+        "Gone.md": "deleted",
+        "Added.md": "added",
+        "00-inbox/": "untracked",
+        "Loose.md": "untracked",
+    }
+    assert changes is not None and changes.truncated is False
+    assert chip.dirty == 5 and chip.state == "known"
+
+
+def test_vault_git_marks_a_merge_conflict_as_conflicted(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    _init_repo_with_one_commit(vault)
+    _git(vault, "checkout", "-q", "-b", "other")
+    _write(vault / "Home.md", "# Theirs\n")
+    _commit(vault, "theirs")
+    _git(vault, "checkout", "-q", "main")
+    _write(vault / "Home.md", "# Mine\n")
+    _commit(vault, "mine")
+    winproc.run(["git", "merge", "other"], cwd=vault)  # stops on the conflict, by design
+    _, changes = rails.vault_git(vault)
+    assert _by_path(changes) == {"Home.md": "conflicted"}
+
+
+def test_vault_git_leaves_private_names_out_of_the_list_but_keeps_them_in_the_count(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    vault = tmp_path / "vault"
+    _init_repo_with_one_commit(vault)
+    _write(vault / "notes" / "a.md", "a")
+    _commit(vault, "notes")
+    _write(vault / ".env", "TOKEN=x")
+    _write(vault / ".claude" / "settings.json", "{}")
+    _write(vault / "notes" / ".env.local", "x")
+    _write(vault / "Visible.md", "v")
+    _write(vault / "AGENTS.md", "a")  # write-only for the app's editor, but readable: listed
+    with caplog.at_level(logging.WARNING):
+        chip, changes = rails.vault_git(vault)
+    assert _by_path(changes) == {"Visible.md": "untracked", "AGENTS.md": "untracked"}
+    assert chip.dirty == 5  # `.env`, `.claude/`, `notes/.env.local`, `Visible.md`, `AGENTS.md`
+    assert changes is not None
+    leaked = json.dumps([asdict(row) for row in changes.paths])
+    leaked += " ".join(record.getMessage() for record in caplog.records)
+    assert ".env" not in leaked and ".claude" not in leaked
+
+
+@pytest.mark.parametrize(("count", "truncated"), [(200, False), (201, True)])
+def test_vault_git_caps_the_list_at_200_and_says_so_while_counting_every_path(
+    tmp_path: Path, count: int, truncated: bool
+) -> None:
+    vault = tmp_path / "vault"
+    _init_repo_with_one_commit(vault)
+    _write(vault / "many" / "keep.md", "k")
+    _commit(vault, "keep")
+    for number in range(count):
+        _write(vault / "many" / f"n{number:03}.md", "x")
+    chip, changes = rails.vault_git(vault)
+    assert changes is not None and len(changes.paths) == 200
+    assert changes.truncated is truncated
+    assert chip.dirty == count
+
+
+def test_vault_git_drops_paths_that_are_too_long_or_hold_control_or_surrogate_characters(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    status = "\0".join(
+        [
+            " M " + "x" * 1025,  # one over the 1024-character cap
+            "?? ctl\x07.md",
+            "?? lone\ud800.md",
+            "A  " + "y" * 1024,  # exactly at the cap: kept
+            "?? ok.md",
+            "",
+        ]
+    )
+    _fake_git(monkeypatch, status)
+    chip, changes = rails.vault_git(_top_of_a_work_tree(tmp_path))
+    assert chip.dirty == 5
+    assert changes is not None
+    assert [row.change for row in changes.paths] == ["added", "untracked"]
+    assert changes.paths[1].path == "ok.md"
+
+
+def _top_of_a_work_tree(tmp_path: Path) -> Path:
+    """A vault folder holding a `.git` entry, for the tests whose git answers are faked: the
+    list is only offered when the vault itself is the top of its work tree."""
+    vault = tmp_path / "vault"
+    (vault / ".git").mkdir(parents=True)
+    return vault
+
+
+def test_vault_git_counts_the_paths_it_filters_but_never_lists_or_logs_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The list names every changed file, so the private-name rule of the code reader applies,
+    not only the vault reader's: credential files and key files stay out of it. An untracked
+    folder arrives with a trailing slash (an empty last part) and must neither raise nor hide."""
+    status = "\0".join(
+        [
+            "?? .npmrc",
+            "?? .netrc",
+            "?? .ssh/",
+            "?? .aws/",
+            "?? keys/a.pem",
+            "?? deep/id_ed25519.key",
+            "?? deep/.git-credentials",
+            "?? ok.md",
+            "?? docs/",
+            "",
+        ]
+    )
+    _fake_git(monkeypatch, status)
+    with caplog.at_level(logging.WARNING):
+        chip, changes = rails.vault_git(_top_of_a_work_tree(tmp_path))
+    assert chip.dirty == 9
+    assert _by_path(changes) == {"ok.md": "untracked", "docs/": "untracked"}
+    assert changes is not None and changes.truncated is False
+    leaked = json.dumps([asdict(row) for row in changes.paths])
+    leaked += " ".join(record.getMessage() for record in caplog.records)
+    for name in (".npmrc", ".netrc", ".ssh", ".aws", ".pem", "id_ed25519", ".git-credentials"):
+        assert name not in leaked
+
+
+def test_vault_git_says_not_truncated_when_the_only_surplus_path_is_private(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`truncated` counts the paths that qualified for the list, so 200 listed plus one filtered
+    path has nothing the list left out."""
+    status = "\0".join([*(f"?? n{number:03}.md" for number in range(200)), "?? .env", ""])
+    _fake_git(monkeypatch, status)
+    chip, changes = rails.vault_git(_top_of_a_work_tree(tmp_path))
+    assert chip.dirty == 201
+    assert changes is not None and len(changes.paths) == 200 and changes.truncated is False
+
+
+@pytest.mark.parametrize("xy", ["AA", "DD", "UU", "AU", "UD"])
+def test_vault_git_reads_both_added_both_deleted_and_any_unmerged_pair_as_conflicted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, xy: str
+) -> None:
+    _fake_git(monkeypatch, f"{xy} Home.md\0")
+    _, changes = rails.vault_git(_top_of_a_work_tree(tmp_path))
+    assert _by_path(changes) == {"Home.md": "conflicted"}
+
+
+@pytest.mark.parametrize(
+    "status", ["ab\0", "XYZabc\0", "?? ok.md\0\0", "?? ok.md\0?!x.md\0"], ids=lambda s: repr(s)
+)
+def test_vault_git_counts_a_malformed_status_as_a_failed_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    _fake_git(monkeypatch, status)
+    chip, changes = rails.vault_git(_top_of_a_work_tree(tmp_path))
+    assert chip.dirty is None and chip.state == "unknown"
+    assert chip.branch == "main"  # the independent lookups keep their answers
+    assert changes is None
+
+
+def test_vault_git_logs_no_record_text_when_the_status_answer_is_malformed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(rails, "_LOGGED_GIT_FAILURES", set())  # per launch, not per test
+    _fake_git(monkeypatch, "?? fine.md\0zz-record-text-from-git\0")
+    with caplog.at_level(logging.DEBUG):
+        chip, changes = rails.vault_git(_top_of_a_work_tree(tmp_path))
+    assert chip.dirty is None and changes is None
+    assert [record.getMessage() for record in caplog.records] == [
+        "rails: git status failed (ValueError)"
+    ]
+    assert "zz-record-text" not in caplog.text and "fine.md" not in caplog.text
+
+
+def test_vault_git_reads_a_clean_status_as_an_empty_list_and_a_failed_one_as_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = _top_of_a_work_tree(tmp_path)
+    _fake_git(monkeypatch, "")
+    chip, changes = rails.vault_git(vault)
+    assert chip.dirty == 0 and changes == VaultChanges(paths=[], truncated=False)
+    asked = _fake_git(monkeypatch, _SimulatedTimeout("git status wedged"))
+    chip, changes = rails.vault_git(vault)
+    assert chip.dirty is None and changes is None
+    assert asked == ["branch", "rev-parse", "log", "status"]
+
+
+def test_vault_git_lists_nothing_but_keeps_the_chip_when_the_vault_is_not_the_top(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Porcelain prints paths relative to the repository's root, so a vault inside a bigger
+    repository would list files outside itself. The chip stays what it is."""
+    vault = tmp_path / "vault"
+    vault.mkdir()  # no `.git` of its own
+    asked = _fake_git(monkeypatch, "?? sibling.md\0 M vault/Home.md\0")
+    chip, changes = rails.vault_git(vault)
+    assert changes is None
+    assert chip == GitChip(
+        branch="main",
+        head="abc1234",
+        committed_at="2026-01-01T00:00:00+00:00",
+        dirty=2,
+        state="known",
+        ref_state="branch",
+    )
+    assert asked == ["branch", "rev-parse", "log", "status"]  # no fifth lookup
+
+
+def test_vault_git_counts_a_git_file_as_the_top_of_a_linked_work_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = tmp_path / "vault"
+    _write(vault / ".git", "gitdir: C:/code/elsewhere\n")  # a linked worktree's marker is a file
+    _fake_git(monkeypatch, "?? ok.md\0")
+    assert _by_path(rails.vault_git(vault)[1]) == {"ok.md": "untracked"}
+
+
+def test_vault_git_inside_a_bigger_repository_lists_no_file_from_outside_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    outer = tmp_path / "outer"
+    _init_repo_with_one_commit(outer)
+    vault = outer / "inner"
+    _write(vault / "Note.md", "n")
+    _write(outer / "sibling-zq.md", "s")
+    with caplog.at_level(logging.DEBUG):
+        chip, changes = rails.vault_git(vault)
+        route_json = json.dumps(asdict(rails.rails_read(vault, tmp_path / "project")))
+    assert changes is None
+    assert chip.state == "known" and chip.dirty is not None  # the chip is what it was
+    assert "sibling-zq" not in json.dumps(asdict(chip)) + route_json + caplog.text
+
+
+def test_the_rails_route_lists_no_file_from_outside_a_vault_inside_a_bigger_repository(
+    tmp_path: Path,
+) -> None:
+    _git(tmp_path, "init", "-q", "-b", "main")  # the folder `running` puts the vault in
+    _write(tmp_path / "sibling-zq.md", "s")
+    with running(tmp_path) as app:
+        response = app.client.get("/api/rails", headers=BEARER)
+    assert response.status_code == 200
+    assert "sibling-zq" not in response.text
+    assert "changes" not in response.json()
+
+
+def test_git_chip_is_the_first_item_of_vault_git(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    _init_repo_with_one_commit(vault)
+    _write(vault / "Loose.md", "l")
+    assert rails.git_chip(vault) == rails.vault_git(vault)[0]
+
+
 # --- rails_read -------------------------------------------------------------------------------
+
+
+def test_rails_read_carries_the_changes_and_leaves_them_none_when_git_is_absent(
+    tmp_path: Path,
+) -> None:
+    vault = tmp_path / "vault"
+    _init_repo_with_one_commit(vault)
+    _write(vault / "Loose.md", "l")
+    assert rails.rails_read(vault, tmp_path / "project").changes == VaultChanges(
+        paths=[ChangedPath(path="Loose.md", change="untracked")], truncated=False
+    )
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert rails.rails_read(plain, tmp_path / "project").changes is None
 
 
 def test_rails_read_has_no_gates_beside_a_pending_retro_row(tmp_path: Path) -> None:
@@ -380,23 +689,24 @@ def test_rails_read_logs_the_exception_type_never_a_path_for_any_failing_part(
     assert not any(str(vault) in message for message in messages)
 
 
-def test_rails_read_keeps_the_other_parts_when_git_chip_itself_raises(
+def test_rails_read_keeps_the_other_parts_when_vault_git_itself_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """git_chip catches each lookup failure itself and degrades field by field, so nothing it
+    """vault_git catches each lookup failure itself and degrades field by field, so nothing it
     does today reaches rails_read's git handler — this is what that handler is kept for, and
-    the only way to reach it is to make git_chip raise. A chip that goes down must not take the
+    the only way to reach it is to make vault_git raise. A chip that goes down must not take the
     agents, gates and counts beside it down too."""
     vault = tmp_path / "vault"
     _write(vault / "30-knowledge" / "a.md", "x")
 
-    def boom(_: Path, **_kwargs: object) -> GitChip:
+    def boom(_: Path, **_kwargs: object) -> tuple[GitChip, VaultChanges | None]:
         raise MemoryError("no room for a chip")
 
-    monkeypatch.setattr(rails, "git_chip", boom)
+    monkeypatch.setattr(rails, "vault_git", boom)
     with caplog.at_level(logging.WARNING):
         out = rails.rails_read(vault, tmp_path / "project")
     assert out.git == GitChip(branch="", head="", committed_at="", dirty=None)
+    assert out.changes is None
     assert out.counts == VaultCounts(knowledge=1, sources=0, inbox=0)
     assert out.agents == [] and out.gates == [] and out.routines == rails.routines()
     messages = [record.getMessage() for record in caplog.records]
@@ -428,8 +738,8 @@ def test_count_observation_reports_the_single_existing_file_count(
     monkeypatch.setattr(rails, "counts", observed)
     monkeypatch.setattr(
         rails,
-        "git_chip",
-        lambda *_args, **_kwargs: GitChip(branch="", head="", committed_at="", dirty=0),
+        "vault_git",
+        lambda *_args, **_kwargs: (GitChip(branch="", head="", committed_at="", dirty=0), None),
     )
     out = rails.rails_read(vault, tmp_path / "project")
     assert seen == [vault]
@@ -455,7 +765,7 @@ def test_failed_count_observation_keeps_raw_fallback_and_other_parts_without_ret
 
     monkeypatch.setattr(rails, "last_runs", lambda _project: {})
     monkeypatch.setattr(rails, "agents", lambda *_args: agent_list)
-    monkeypatch.setattr(rails, "git_chip", lambda *_args, **_kwargs: chip)
+    monkeypatch.setattr(rails, "vault_git", lambda *_args, **_kwargs: (chip, None))
     monkeypatch.setattr(rails, "counts", failed)
     with caplog.at_level(logging.WARNING):
         out = rails.rails_read(vault, tmp_path / "project")
@@ -469,7 +779,7 @@ def test_failed_count_observation_keeps_raw_fallback_and_other_parts_without_ret
     ]
 
 
-@pytest.mark.parametrize("part", ["agents", "git_chip"])
+@pytest.mark.parametrize("part", ["agents", "vault_git"])
 def test_other_part_failure_cannot_invalidate_returned_count_observation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, part: str
 ) -> None:
@@ -488,8 +798,8 @@ def test_other_part_failure_cannot_invalidate_returned_count_observation(
     monkeypatch.setattr(rails, "counts", observed)
     monkeypatch.setattr(
         rails,
-        "git_chip",
-        lambda *_args, **_kwargs: GitChip(branch="", head="", committed_at="", dirty=0),
+        "vault_git",
+        lambda *_args, **_kwargs: (GitChip(branch="", head="", committed_at="", dirty=0), None),
     )
     monkeypatch.setattr(rails, part, failed)
     out = rails.rails_read(vault, tmp_path / "project")

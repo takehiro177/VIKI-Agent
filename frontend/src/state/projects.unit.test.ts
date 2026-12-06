@@ -2057,6 +2057,40 @@ describe("createProjectsStore", () => {
       expect(readOf(store)?.status).toBe("ok");
     });
 
+    test("readAt is the store clock at an ok answer or a refusal; a failed read keeps the known one", async () => {
+      const { store, pulls, clock } = withPulls();
+      store.start([P1]);
+      await flush();
+      expect(readOf(store)?.readAt).toBe(1_000);
+      clock.now = 5_000;
+      pulls.project.mockRejectedValueOnce(new PullsApiError("overloaded"));
+      store.prChanged(P1);
+      await flush();
+      expect(readOf(store)).toMatchObject({ status: "failed", readAt: 1_000 });
+      clock.now = 9_000;
+      pulls.project.mockRejectedValueOnce(new PullsApiError("gh_signed_out"));
+      store.prChanged(P1);
+      await flush();
+      expect(readOf(store)).toMatchObject({
+        status: "ok",
+        refusal: "gh_signed_out",
+        readAt: 9_000,
+      });
+      clock.now = 12_000;
+      store.prChanged(P1);
+      await flush();
+      expect(readOf(store)).toMatchObject({ status: "ok", refusal: null, readAt: 12_000 });
+    });
+
+    test("a project never answered has no readAt", async () => {
+      const { store, pulls } = withPulls();
+      pulls.project.mockRejectedValue(new PullsApiError("overloaded"));
+      store.start([P1]);
+      await flush();
+      expect(readOf(store)?.status).toBe("failed");
+      expect(readOf(store)?.readAt).toBeUndefined();
+    });
+
     test("an older server's not_found leaves the rows unread", async () => {
       const { store, pulls } = withPulls();
       pulls.project.mockRejectedValue(new PullsApiError("not_found"));

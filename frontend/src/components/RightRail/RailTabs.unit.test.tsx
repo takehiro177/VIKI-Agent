@@ -125,6 +125,58 @@ describe("RailTabs", () => {
     expect(container.textContent).not.toMatch(/here now/i);
   });
 
+  test("a mark is drawn after the label inside its tab, and the label text stays", () => {
+    const { container } = render(
+      <RailTabs
+        id="r"
+        selected="home"
+        onSelect={() => {}}
+        home={null}
+        work={null}
+        connectors={null}
+        files={null}
+        marks={{ work: <i data-testid="mark" /> }}
+      />,
+    );
+    const work = tabEls(container)[1] as HTMLElement;
+    const mark = screen.getByTestId("mark");
+    expect(mark.parentElement?.className).toBe("rail-tab-mark");
+    expect(work.contains(mark)).toBe(true);
+    expect(work.firstChild?.textContent).toBe("Work");
+    expect(work.lastElementChild).toBe(mark.parentElement);
+    expect(tabEls(container).map((el) => el.querySelector(".rail-tab-mark") !== null)).toEqual([
+      false,
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  test("no marks, a null mark or a false mark draws no mark wrapper", () => {
+    const { container } = render(
+      <RailTabs
+        id="r"
+        selected="home"
+        onSelect={() => {}}
+        home={null}
+        work={null}
+        connectors={null}
+        files={null}
+        marks={{ work: null, files: false }}
+      />,
+    );
+    expect(container.querySelector(".rail-tab-mark")).toBeNull();
+  });
+
+  test("the mark stays on the label's row and adds no height", () => {
+    const css = readCss(import.meta.url, "RailTabs.css");
+    const rule = ruleIn(css, ".rail-tab-mark");
+    expect(rule).toMatch(/margin-left:\s*3px/);
+    expect(rule).toMatch(/flex:\s*none/);
+    expect(rule).toMatch(/white-space:\s*nowrap/);
+    expect(rule).toMatch(/max-height:\s*1em/);
+  });
+
   test("the tab strip wraps", () => {
     const rule = ruleIn(readCss(import.meta.url, "RailTabs.css"), ".rail-tabs");
     expect(rule).toMatch(/flex-wrap:\s*wrap/);

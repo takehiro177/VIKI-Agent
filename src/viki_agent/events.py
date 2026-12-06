@@ -240,6 +240,18 @@ class GitChip:
 
 
 @dataclass(frozen=True, kw_only=True)
+class ChangedPath:
+    path: str  # repository-relative, "/" separators; an untracked folder keeps its trailing "/"
+    change: Literal["added", "modified", "deleted", "untracked", "conflicted"]
+
+
+@dataclass(frozen=True, kw_only=True)
+class VaultChanges:
+    paths: list[ChangedPath]  # private names are left out, still counted in GitChip.dirty
+    truncated: bool  # more eligible paths existed than the list holds
+
+
+@dataclass(frozen=True, kw_only=True)
 class Rails:
     agents: list[AgentInfo]
     gates: list[GateRow]  # always []
@@ -247,6 +259,7 @@ class Rails:
     counts: VaultCounts
     git: GitChip
     counts_state: Literal["ready", "error", "unknown"] = "unknown"
+    changes: VaultChanges | None = None  # None when the status read failed; absent on the wire
 
 
 # --- session lifecycle ----------------------------------------------------------------------------

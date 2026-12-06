@@ -1827,6 +1827,8 @@ def create_app(
         payload = dataclasses.asdict(data)
         if data.counts_state == "unknown":
             payload.pop("counts_state")
+        if data.changes is None:
+            payload.pop("changes")  # absent, not null: the frozen wire shape has no such key
         body = _dumps(payload)
         return Response(body, status_code=200, media_type="application/json")
 

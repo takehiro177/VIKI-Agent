@@ -1760,3 +1760,33 @@ test("the pane body takes the remaining height and may shrink", () => {
   expect(body).toMatch(/min-height:\s*0/);
   expect(body).toMatch(/padding:\s*0/);
 });
+
+test("onRightCollapsedChange reports the right rail's collapse and expand, and not a collapse the drawer hides", () => {
+  const seen = vi.fn();
+  const view = renderShell({ onRightCollapsedChange: seen });
+  expect(seen).toHaveBeenLastCalledWith(false);
+  const right = screen.getByRole("separator", { name: "Resize right rail" });
+  fireEvent.keyDown(right, { key: "Enter" });
+  expect(seen).toHaveBeenLastCalledWith(true);
+  fireEvent.keyDown(right, { key: "Enter" });
+  expect(seen).toHaveBeenLastCalledWith(false);
+
+  // Collapsed, then the window narrows: the drawer shows the tabs, so the flag must not stay true.
+  fireEvent.keyDown(right, { key: "Enter" });
+  expect(seen).toHaveBeenLastCalledWith(true);
+  view.rerender(
+    <Shell
+      topBar={<div data-region="topbar">top</div>}
+      leftRail={<nav data-region="left-rail">sessions</nav>}
+      header={<span>header</span>}
+      messages={<p>messages</p>}
+      composer={<div data-region="composer" />}
+      rightRail={<aside data-region="right-rail">VIKI</aside>}
+      statusBar={<footer data-region="statusbar">status</footer>}
+      layout={{ leftDocked: true, rightDocked: false }}
+      rails={{ drawer: "right", onClose: () => undefined }}
+      onRightCollapsedChange={seen}
+    />,
+  );
+  expect(seen).toHaveBeenLastCalledWith(false);
+});
