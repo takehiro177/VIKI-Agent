@@ -1552,7 +1552,8 @@ Unsaved code edits stay in the current window when you browse other files, retur
 navigate elsewhere.
 
 - **Finding them:** the **Files** tab's **Unsaved changes** list shows their file references. The
-  Explorer reads its lists when the tab shows, on a view switch and after a reply.
+  Explorer reads its lists when the tab shows, on a view switch and after a reply, and while you
+  type in **Find a file** or open a folder.
 - **Resuming:** reopen a file, then choose **Edit**.
 - **A retained file that cannot be opened here:** open the file again from its project's **Files** tab to recover its edit.
 - **A save that needs recovery:** points to **Stopped saves**.

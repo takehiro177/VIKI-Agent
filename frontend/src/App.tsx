@@ -11975,10 +11975,8 @@ export function App({
     fileRequests.current.set(tab, request);
     return request;
   }
-  /** What the Files tab's tree marks as the open file: the middle preview's file, else the file tab
-   * in front of the focused pane, as a request with the sidebar's own client (the tree takes only
-   * a request read through `codeApi`). */
-  /** The file the Explorer marks: the one the Files tab's tree marked before it (S3's rule). */
+  /** The file the Explorer marks: the code file `sidebarFileRequest` names, else a note tab of the
+   * open vault in front of the focused pane. */
   function explorerCurrent(): { workspaceId: string; ref: string } | null {
     const front = sidebarFileRequest();
     if (front) return { workspaceId: front.folder.workspace_id, ref: front.path };
@@ -11990,6 +11988,9 @@ export function App({
       ? { workspaceId: note.workspaceId, ref: note.ref }
       : null;
   }
+  /** The open code file the sidebar marks: the middle preview's file, else the file tab in front of
+   * the focused pane, as a request with the sidebar's own client (only a request read through
+   * `codeApi` counts). */
   function sidebarFileRequest(): CodeOpenRequest | null {
     if (codeRequest) return codeRequest;
     const tab = drawnPanes && codeApi ? focusedGroup(panes.layout).active : null;
