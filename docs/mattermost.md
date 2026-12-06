@@ -7,7 +7,7 @@ webhook, or additional package installation is required.
 VIKI Agent makes outbound HTTPS and WSS connections to the configured server. Its local listener
 stays on loopback; do not forward its port or expose it through a tunnel.
 
-Open **Messaging** in the sidebar to set up and connect the bridge:
+Select the **Messaging** icon in the left sidebar to set up and connect the bridge:
 
 1. Select **Set up** on the Mattermost card.
 2. Fill in its fields.
@@ -27,8 +27,8 @@ What each status means:
 While a card is connecting or connected, it updates on its own. **Refresh status** reads state
 without connecting.
 
-A bot you leave on reconnects on its own the next time VIKI Agent starts in the folder you turned
-it on in. In any other folder it stays off until you turn it on there.
+A bot you leave on reconnects on its own the next time VIKI Agent starts in the vault you turned
+it on in. In any other vault it stays off until you turn it on there.
 
 The status shows no token, server URL or account ID. The card can show the saved Server URL and user
 ID, but never the bot token again, only a placeholder. Slack and Discord setup is in
@@ -93,7 +93,7 @@ The bridge requires an active bot, a different active non-bot owner, and their d
 
 Enter the server, owner and bot details on the Mattermost card, then turn the bot on.
 
-1. Open **Messaging** and select **Set up** on the Mattermost card.
+1. Select the **Messaging** icon in the left sidebar and select **Set up** on the Mattermost card.
 2. Fill in **Server URL**, **Your user ID** and **Bot token**.
 3. Select **Save changes**. Saved settings apply without restart.
 4. Turn the bot on with its switch.
@@ -115,7 +115,7 @@ Enter the server, owner and bot details on the Mattermost card, then turn the bo
 - **Token storage:** the bot token is sealed in the local app database and is never shown again,
   only a placeholder.
 
-### Desktop host and folder
+### Desktop host and vault
 
 Keep the desktop host awake and VIKI Agent running:
 
@@ -126,7 +126,7 @@ Keep the desktop host awake and VIKI Agent running:
 The bridge works in the vault selected when VIKI Agent started. Changing the desktop's selected vault does
 not move the bridge conversation.
 
-If the startup folder moves, or its registration or policy changes, the bridge refuses to start a
+If the startup vault, its folder or its policy changes, the bridge refuses to start a
 conversation there. Fix the problem, then restart VIKI Agent.
 
 ### Permission mode
@@ -234,7 +234,7 @@ is a separate opt-in for each Bot:
 
 1. Complete the setup above and wait for **Messaging** to show **Connected**.
 2. Select the Bot on the Bots page (**Manage Bots** under **Add or manage Bots** in the left
-   sidebar). It must use the Messaging bridge's startup folder.
+   sidebar). It must use the vault the Messaging bridge started in.
 3. Choose **Enable Mattermost delivery for this launch** before starting a routine.
 
 Delivery starts off at each launch. A run started while delivery was off is not sent when you enable
@@ -420,7 +420,7 @@ To connect again:
 
 - **Same launch:** turn the bot on again after a stop, or after turning it off, to create a fresh
   bridge in the same launch. Opening a window or refreshing status does not connect it.
-- **Restart requested:** if Messaging asks you to restart VIKI Agent, because the startup folder
+- **Restart requested:** if Messaging asks you to restart VIKI Agent, because the startup vault
   changed or the bridge could not shut down cleanly, fix the problem and restart.
 - **No automatic recovery:** there is no automatic reconnect within a launch or turn retry, and
   offline messages are not backfilled.

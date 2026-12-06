@@ -23,7 +23,7 @@ only VIKI's own reads.
 ## Save or revisit what VIKI read
 **Save as note** turns a reply into a new vault note. In an ordinary vault it opens a
 prefilled editor for you to review before **Create note**; in a protected vault it opens a chat
-draft asking VIKI to save it instead — nothing is written until you confirm. In the right panel's
+draft asking VIKI to save it instead — nothing is written until you confirm. In the right sidebar's
 **Files** tab, **Files in this chat** lists every file VIKI changed or read, every page it fetched and every
 search it ran this chat, newest first, with anything only an agent touched filed under
 **By agents**. In a Bot's chat, **Written by** the Bot below it lists the files that Bot wrote in

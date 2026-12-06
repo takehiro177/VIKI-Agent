@@ -2,8 +2,8 @@
 
 A walk through the seven parts of the VIKI Agent window, in the order you will use them.
 
-## The left rail
-Your starting point. **New session** opens a chat, and **Search sessions** finds past chats. Under them, a row of icons opens the areas of the app, such as **Chat**, **Kanban**, **Vault** and **Routines**: hover an icon to read its name, and a number on an icon counts what needs you there. Each icon appears when that part of the app is available. Below the icons, the **Bots** section lists your Bots; select one to open its main chat, or use its arrow to see its other chats. The “+” button there, **Add or manage Bots**, offers **New Bot** and **Manage Bots**. Your other chats are listed under **Chats**, and the vault name at the bottom opens the vault settings. In a narrow window the rail becomes a drawer: open it with the button at the top left.
+## The left sidebar
+Your starting point. **New session** opens a chat, and **Search sessions** finds past chats. Under them, a row of icons opens the areas of the app, such as **Chat**, **Kanban**, **Vault** and **Routines**: hover an icon to read its name, and a number on an icon counts what needs you there. Each icon appears when that part of the app is available. Under the icons, **Live now** lists chats, runs and terminals that need you or are working. It shows only while it has rows. Below that, the **Bots** section lists your Bots; select one to open its main chat, or use its arrow to see its other chats. The “+” button there, **Add or manage Bots**, offers **New Bot** and **Manage Bots**. Your other chats are listed under **Chats**, and the vault name at the bottom opens the vault settings. In a narrow window the left sidebar becomes a drawer: open it with the button at the top left.
 
 ## Start a chat
 Select **New session**, or press `Alt`+`N`. The terminal button beside it opens a terminal in a new tab: pick **Shell** or an installed coding agent. If Claude Code is not ready, the button does nothing and a note above the chat says why.
@@ -14,11 +14,11 @@ Type and press `Enter` to send; `Shift`+`Enter` adds a line. Type `/` for comman
 ## The conversation
 VIKI's replies appear here, with tool steps folded into groups you can expand. A request that needs you shows a card with **Allow once** and **Deny**. Under a finished reply, chips show what VIKI read. Open chats are tabs in the conversation header; in a wide window, drag a tab to a pane's edge to see up to four chats side by side.
 
-## The right panel
-The right panel keeps **Needs you** above four tabs. **Home** shows the Bot's header, cards and automations when a Bot's chat is open, what subagents are doing, **Between chats** and your routines. **Work** shows your note counts and this chat's code. **Connectors** lists the chat's **MCP servers** and your skills. **Files** shows **Files in this chat**. How full the chat's context window is shows as a ring beside the model in the message box. In a narrow window it becomes a drawer: open it with the panel button near the top right.
+## The right sidebar
+The right sidebar keeps **Needs you** above four tabs. **Home** shows the Bot's header, cards and automations when a Bot's chat is open, what subagents are doing, **Between chats** and your routines. **Work** shows your note counts and this chat's code. **Connectors** lists the chat's **MCP servers** and your skills. **Files** shows **Files in this chat**. How full the chat's context window is shows as a ring beside the model in the message box. In a narrow window it becomes a drawer: open it with the panel button near the top right.
 
 ## The top bar
 At the top right, `?` opens this help, and the gear (**App menu**) holds **Settings**, **Switch vault**, **Diagnostics** and your data tools.
 
 ## The status bar
-Along the bottom, the Git chip shows the branch and state of your vault; click it for details. A plan-limit meter and short notices follow when there is something to report, such as Claude Code being signed out or Git missing. While the right panel is hidden, or a tab other than **Work** is showing, your note counts show here instead. App readiness and Claude Code's version are in **Diagnostics**.
+Along the bottom, the Git chip shows the branch and state of your vault; click it for details. A plan-limit meter and short notices follow when there is something to report, such as Claude Code being signed out or Git missing. While the right sidebar is hidden, or a tab other than **Work** is showing, your note counts show here instead. App readiness and Claude Code's version are in **Diagnostics**.

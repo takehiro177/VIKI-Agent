@@ -335,7 +335,7 @@ with an <strong>Open Windows voice settings</strong> button on Windows.</div></l
 <p>If you edit the message box while voice input is finishing, the edited draft stays unsent. Review
 it and send it yourself.</p>
 <h3 id="needs-you-and-approvals">Needs you and Approvals</h3>
-<p>In a chat and on a project&#x27;s page, <strong>Needs you</strong> stays at the top of the right panel, above its tabs, and shows the number of waiting items.</p>
+<p>In a chat, <strong>Needs you</strong> stays at the top of the right sidebar, above its tabs, and shows the number of waiting items.</p>
 <p>A tool permission from a chat that&#x27;s off screen can be answered in the list with <strong>Allow once</strong> or <strong>Deny</strong>. The row shows the whole command beside the buttons, on the lines it was written on. A long command scrolls, and a line under it says when part of it is out of view. For half a second after the buttons appear or move, a mouse click on <strong>Allow once</strong> or <strong>Deny</strong> is ignored and the buttons look dimmed; the keyboard still works. An agent run opened from the VIKI panel lists its waiting tool requests the same way, with the same buttons. Other tool permissions, plans and questions open their chat; selecting a plan or question focuses its exact card. New requests are announced once per batch: a single request gets a short description, while several get a count.</p>
 <p>When the window is too narrow to dock the right panel, the <strong>VIKI panel</strong> toggle shows a dot when something needs you. Its accessible description and tooltip give the waiting count.</p>
 <p>The <strong>Turn on desktop notices</strong> button in <strong>Needs you</strong> enables the same notification setting used for routine notices. VIKI Agent offers desktop notices only while it is in the background. Browser notification permission and quiet hours still apply.</p>
@@ -444,7 +444,7 @@ vault&#x27;s starter update state.</div></li>
 <li><strong class="label-term">Permission</strong><div class="label-body">running it is an ordinary tool call, so it shows the chat&#x27;s usual permission
 card in every mode except <strong>Auto</strong>.</div></li>
 <li><strong class="label-term">What changes right away</strong><div class="label-body">how the window looks (theme, density, font scale, reduced
-motion), the rails&#x27; and launcher&#x27;s layout, the code editor&#x27;s font and wrap, a Bot&#x27;s color and
+motion), the sidebars&#x27; and launcher&#x27;s layout, the code editor&#x27;s font and wrap, a Bot&#x27;s color and
 icon, and read-aloud speed and voice.</div></li>
 <li><strong class="label-term">Everything else waits for your Apply</strong><div class="label-body">every other setting, and turning a routine on, adds
 a banner naming the chat and the exact change — a setting&#x27;s whole current and new value (for a
@@ -465,10 +465,11 @@ it from the window. A profile chat, a Bot&#x27;s chat or task thread, and a rout
 reopened or not.</div></li>
 </ul>
 </section><section class="manual-section" aria-labelledby="read-and-organize-conversations"><h2 id="read-and-organize-conversations"><span class="section-number" aria-hidden="true">03</span>Read and organize conversations</h2>
-<p>The left rail lists sessions; opening an old session resumes its conversation. Above the list,
-<strong>New session</strong> and <strong>Search sessions</strong> come first, then a row of icons for the app&#x27;s areas, such
-as <strong>Chat</strong>, <strong>Kanban</strong> and <strong>Vault</strong>. Hover an icon to read its name; a number on an icon counts
-what needs you there.</p>
+<p>The left sidebar lists sessions; opening an old session resumes its conversation. Above the list,
+<strong>New session</strong> and <strong>Search sessions</strong> come first, then a row of icons for the app&#x27;s areas, in
+this order: <strong>Chat</strong>, <strong>Kanban</strong>, <strong>Projects</strong>, <strong>Vault</strong>, <strong>Decision</strong>, <strong>Routines</strong>,
+<strong>Capabilities</strong> and <strong>Messaging</strong>. <strong>Agents</strong> shows only when the team is not in the sidebar.
+Hover an icon to read its name; a number on an icon counts what needs you there.</p>
 <p>Below the icons, and below <strong>Live now</strong> while it shows, comes a <strong>Bots</strong> section: one row for each
 Bot of the active vault, each unfolding to that Bot&#x27;s chats (see <a href="#bots">Bots</a> and
 <a href="bots.html#bots-in-the-left-sidebar">Bots in the left sidebar</a>). The dated list under it sits under
@@ -632,7 +633,7 @@ together <strong>Featured</strong>, <strong>Latest</strong>, <strong>Topics</str
 <strong>Latest</strong> groups recently added or updated notes by day. <strong>Rediscover</strong> lists Knowledge files whose
 modification time is at least 30 days old. A newer note in another folder does not appear in <strong>Latest</strong>.</p>
 <p><strong>Featured</strong>, <strong>Latest</strong>, <strong>Topics</strong> and <strong>This week</strong> cover notes read from Knowledge, Sources and
-Maps; when that read is partial, their counts are lower bounds. The rail&#x27;s Knowledge, Sources and
+Maps; when that read is partial, their counts are lower bounds. The <strong>Work</strong> tab&#x27;s Knowledge, Sources and
 Inbox tiles count listed files, so their counts can differ from front-page note counts. <strong>Topics</strong>
 lists maps and their linked-note counts, plus tags found in the covered notes; tag counts do not
 cover the whole vault. <strong>Rediscover</strong> uses Knowledge file modification times. <strong>Bookmarks</strong> use
@@ -675,7 +676,7 @@ proposal.</p>
 <h3 id="projects">Projects</h3>
 <p>A project is a code repository you added with <strong>Add project…</strong>. Its <strong>Main checkout</strong> is the folder
 you added; its <strong>Worktrees</strong> are the separate working folders VIKI Agent makes for chats. Select
-<strong>Projects</strong> in the left rail to see every project with its worktrees, each with a stage and one
+<strong>Projects</strong> in the left sidebar to see every project with its worktrees, each with a stage and one
 main button.</p>
 <p><strong>Add project…</strong> on <strong>Projects</strong> opens a dialog over the view. Pick a folder with your system&#x27;s
 folder picker (<code>Ctrl</code> (⌘ on macOS) or <code>Shift</code> selects several at once) or type a path instead; an
@@ -689,8 +690,8 @@ there), a chat that shares it gets that folder too, so it reaches every worktree
 of the project (see
 <a href="#worktrees-a-chat-makes-in-the-work-home">Worktrees a chat makes in the work home</a>). A folder made
 after a chat started reaches it at its next start.</p>
-<p>Bot conversations and routine runs don&#x27;t get shared projects. A Bot can instead work in a copy of
-one folder you give it (see <a href="#code-copies-for-a-bot">Code copies for a Bot</a>).</p>
+<p>Bot conversations and routine runs don&#x27;t get shared projects. A Bot can instead work in its own worktree of
+one project you give it (see <a href="#bot-worktrees">Bot worktrees</a>).</p>
 <h4 id="a-projects-settings-tab">A project&#x27;s Settings tab</h4>
 <p>Select a project&#x27;s name, then <strong>Settings</strong>. It holds:</p>
 <ul>
@@ -724,23 +725,23 @@ Checks and previews are not sandboxes.</p>
 <li><strong>A chat in a project&#x27;s folder or worktree</strong>, and a <strong>Look on my behalf</strong> chat, starts in that
 folder or worktree. It reads that folder&#x27;s instructions, not your vault&#x27;s.</li>
 <li><strong>A chat from New session</strong>, or from the <strong>Message VIKI</strong> box in VIKI&#x27;s launcher, starts in
-your vault and reads the vault&#x27;s instructions. The folders you ticked join it, but Claude Code
+your vault and reads the vault&#x27;s instructions. The projects shared with vault chats join it, but Claude Code
 loads no <code>AGENTS.md</code> from an added folder, and its <code>CLAUDE.md</code> only when your own Claude Code
 setting turns that on. With no vault set, chats start in VIKI Agent&#x27;s own folder instead.</li>
 <li><strong>A Bot</strong>, in its chats, task threads, Bot-thread turns and routine runs, starts in your vault
 but does not read the vault&#x27;s instructions: VIKI Agent asks Claude Code to skip them. It gets
 its profile&#x27;s instructions, VIKI Agent&#x27;s memory rule and its Bot rules instead
-(<a href="bots.html#what-a-bot-reads">What a Bot reads</a>). For a Bot working in a code copy, its Bot rules
-tell it to read the copy&#x27;s <code>CLAUDE.md</code> and <code>AGENTS.md</code> before it reads or changes files there.</li>
+(<a href="bots.html#what-a-bot-reads">What a Bot reads</a>). For a Bot working in its worktree, its Bot rules
+tell it to read the worktree&#x27;s <code>CLAUDE.md</code> and <code>AGENTS.md</code> before it reads or changes files there.</li>
 <li><strong>A vault made with Start with VIKI</strong> tells your own chats, in its <code>AGENTS.md</code>, to read a
 folder&#x27;s <code>CLAUDE.md</code> and <code>AGENTS.md</code> before working there. In another vault, add that rule to
 your instructions, or ask Claude to read them.</li>
 </ul>
 <h4 id="the-projects-view">The Projects view</h4>
 <p>The first line says where things stand: &quot;Nothing needs you.&quot;, or counts of worktrees that need
-you, are merged and are working, then <strong>Next:</strong> with the main button of the first worktree that
-needs you and its name. Below it each project shows its name, its worktree count, and <strong>Not
-trusted</strong> or <strong>Folder not found</strong> when that applies. The worktree table has a <strong>Size</strong> column,
+you, are ready to merge, are merged and are working, then <strong>Next:</strong> with the main button of the
+first worktree that needs you, is merged or is ready to merge, and its name. Below it each
+project shows its name, its worktree count, and <strong>Not trusted</strong> or <strong>Folder not found</strong> when that applies. The worktree table has a <strong>Size</strong> column,
 which reads &quot;—&quot; until the size is measured. <strong>Refresh</strong> reads again; the view also reads
 again about once a minute while it is open. In a window narrower than 800 pixels, the page you
 open replaces the tree, and <strong>← Projects</strong> brings the tree back.</p>
@@ -749,9 +750,9 @@ button:</p>
 <ul class="label-list">
 <li><strong class="label-term">Needs you</strong><div class="label-body">a creation failed (<strong>Retry</strong>, with <strong>Dismiss</strong>), or a chat there waits for your
 answer or approval (<strong>Answer in chat</strong>).</div></li>
+<li><strong class="label-term">Merged</strong><div class="label-body">its work is proven merged (<a href="#how-a-merge-is-proven">below</a>). <strong>Clean up</strong>.</div></li>
 <li><strong class="label-term">Ready to merge</strong><div class="label-body">the pull request is open, not a draft, its checks passed, it is approved
 or needs no review, and its head is the worktree&#x27;s latest commit. <strong>Merge #n</strong>.</div></li>
-<li><strong class="label-term">Merged</strong><div class="label-body">its work is proven merged (<a href="#how-a-merge-is-proven">below</a>). <strong>Clean up</strong>.</div></li>
 <li><strong class="label-term">Working</strong><div class="label-body">a reply is running in a chat there. <strong>Open chat</strong>.</div></li>
 <li><strong class="label-term">In review</strong><div class="label-body">the pull request is open and waiting on checks or review. <strong>Mark ready for
 review</strong> for a draft, <strong>Waiting for checks</strong> or <strong>Waiting for review</strong> (text, no action).</div></li>
@@ -792,8 +793,8 @@ the row says to run <code>gh auth login</code> in a terminal. These write to Git
 never run <code>--admin</code>, <code>--auto</code>, close, comment or review
 (<a href="security.html#pull-request-writes-from-the-window">Pull request writes from the window</a>).</p>
 <p>A chat can read every worktree&#x27;s pull request in one project with <code>viki-agent project pulls &lt;project-id&gt;</code>.</p>
-<p>A project&#x27;s page has the tabs <strong>Worktrees</strong> (a table with stage, branch and base, Git state and
-the main button, plus archived changes with <strong>Restore</strong>, and
+<p>A project&#x27;s page has the tabs <strong>Worktrees</strong> (a table with stage, worktree, branch and base, Git state,
+pull request, size and the main button, plus archived changes with <strong>Restore</strong>, and
 <a href="#worktrees-made-outside-viki-agent">worktrees made outside VIKI Agent</a>), <strong>Files</strong> (the folder&#x27;s
 tree and quick open; a file opens read-only), <strong>Issues</strong> and <strong>Settings</strong> (see
 <a href="#a-projects-settings-tab">A project&#x27;s Settings tab</a>).</p>
@@ -862,11 +863,10 @@ viki-agent worktree abort &lt;id&gt;
 </code></pre>
 <p><code>health</code> reads; <code>project fetch</code> fetches the project&#x27;s base branch. <code>update</code> and <code>abort</code> name the head
 that <code>health</code> just read, and run at once only in a worktree the calling chat made. For any other
-chat&#x27;s or the window&#x27;s worktree they wait for your <strong>Apply</strong>. A Bot&#x27;s copy is refused.</p>
-<p>On Windows, macOS and Linux, trusted projects offer checks and terminal controls; previews run on
+chat&#x27;s or the window&#x27;s worktree they wait for your <strong>Apply</strong>. A Bot&#x27;s worktree is refused.</p>
+<p>On Windows, macOS and Linux, trusted projects offer checks and terminals; previews run on
 Windows. Checks use cmd.exe on Windows and /bin/sh on macOS and Linux; write commands for the
-computer where they run. On Linux, opening a terminal needs <code>xdg-terminal-exec</code> or
-<code>x-terminal-emulator</code>. Review the branch, changed files and command before using these controls.
+computer where they run. Review the branch, changed files and command before using these controls.
 The app does not require checks to pass before integration or push.</p>
 <h4 id="new-worktree">New worktree</h4>
 <p><strong>New worktree</strong>, on <strong>Projects</strong> or on a project&#x27;s page, asks for the <strong>Project</strong>, a <strong>Name</strong>
@@ -892,7 +892,7 @@ projects to make the same branch <code>viki/&lt;name&gt;</code> at <code>&lt;wor
 too; the dialog shows &quot;One branch: viki/&quot;. Every worktree is made or none: a refusal names
 the project it came from, and a worktree already made is removed again. Its branch stays, and the
 name stays used after a failed try, so choose another name to retry. The chat that starts is in
-the first project&#x27;s worktree only.</p>
+the first project&#x27;s worktree only. Up to 8 projects at once: the one you chose and 7 more.</p>
 <h4 id="clean-up-and-remove-from-list">Clean up and Remove from list</h4>
 <p><strong>Clean up</strong> on a merged worktree removes it with its local branch; when the proof does not hold at
 that moment, it archives the worktree for 30 days with its branch kept. The page says &quot;The
@@ -914,10 +914,10 @@ project&#x27;s own folder shows &quot;{project} · main checkout&quot; instead.<
 <li>&quot;{n} projects&quot; (&quot;1 project&quot;), for a vault chat that also works in shared projects;</li>
 <li>no chip, otherwise.</li>
 </ul>
-<p>A chat&#x27;s menu in the left rail offers <strong>New chat in this worktree</strong>, or <strong>New chat in main
-checkout</strong>, which starts a chat in that same place.
-The <strong>Files</strong> tab shows that
-folder&#x27;s tree and quick open, with <strong>Open in Projects</strong>. A Kanban card shows a chip &quot;name · stage&quot;
+<p>A chat&#x27;s menu in the left sidebar offers <strong>New chat in this worktree</strong>, or <strong>New chat in main
+checkout</strong>, which starts a chat in that same place. The right sidebar&#x27;s <strong>Files</strong> tab shows the
+chat&#x27;s project folder, with quick open and <strong>Open in Projects</strong>. For a chat in a worktree it shows
+the project&#x27;s main folder; the worktree&#x27;s own changes are on its page. A Kanban card shows a chip &quot;name · stage&quot;
 for each worktree made for it; the chip opens the worktree&#x27;s page. In <strong>Live now</strong>, a chat that
 works in a worktree reads &quot;name · stage&quot; under its title.</p>
 <h4 id="review-the-pull-request">Review: the pull request</h4>
@@ -956,10 +956,10 @@ VIKI Agent reads them when you open the tab, select <strong>Refresh</strong> or 
 search words in the search box, such as <code>label:bug</code>, then press Enter or select <strong>Search</strong>; an
 empty search lists every open issue again.</p>
 <ul class="label-list">
-<li><strong class="label-term">Open a chat</strong><div class="label-body">reads that issue, then starts a new chat in the folder, or in the worktree the
-tab shows, with the issue&#x27;s number, title, link and text in the message box. The text is quoted
-and marked as written by others on GitHub. Nothing is sent until you send it, so read it and
-change it first. If the issue can&#x27;t be read, no chat starts and the tab says why.</div></li>
+<li><strong class="label-term">New worktree from issue</strong><div class="label-body">reads that issue, then opens <strong>New worktree</strong> named
+<code>issue-&lt;number&gt;</code>, with the issue&#x27;s number, title, link and text in <strong>First message (not sent)</strong>.
+The text is quoted and marked as written by others on GitHub. Nothing is sent until you send it.
+If the issue can&#x27;t be read, nothing opens and the tab says why.</div></li>
 <li><strong class="label-term">What it needs</strong><div class="label-body">the GitHub CLI (<code>gh</code>) installed and signed in (<code>gh auth login</code> in a
 terminal). VIKI Agent runs your own <code>gh</code> to read the issues, and never signs it in or out.
 Without <code>gh</code>, the tab offers <strong>Get the GitHub CLI</strong>, which opens its install page.</div></li>
@@ -1046,7 +1046,8 @@ and cannot see an open pull request. A worktree only that check could prove is t
 never removed. The two Git checks still work.</p>
 <p><strong>Restore</strong> an archived worktree from its project&#x27;s <strong>Worktrees</strong> tab for 30 days.</p>
 <p>A chat whose worktree was archived says so when you send to it, and points to the <strong>Worktrees</strong>
-tab. <strong>Settings › General › Clean up idle worktrees</strong> turns this off. A worktree folder VIKI Agent
+tab. <strong>Settings › General › Clean up idle worktrees</strong> turns this off, and the Storage panel has
+the same switch. A worktree folder VIKI Agent
 could not delete after removing the worktree is deleted at the start of the next sweep, also with
 <strong>Clean up idle worktrees</strong> off.</p>
 <p>A copy of a project that a Bot chat or Bot thread still uses is kept, and the <strong>Worktrees</strong> tab
@@ -1171,18 +1172,19 @@ A worktree you make with <strong>New worktree</strong> in the window goes in the
 <li><strong class="label-term">Upgrade</strong><div class="label-body">
 <p>the first start with this version moves the database to schema 48 and leaves a
 backup beside it, <code>app.sqlite3.v47-backup-&lt;id&gt;.sqlite3</code>. An older VIKI Agent refuses the
-upgraded database; going back means restoring the backup, which loses what changed since.
-Archived changes list under <strong>Archived changes</strong> with <strong>Restore</strong>, and a restored copy is no longer
-labeled as a Bot&#x27;s.</p>
+upgraded database; going back means restoring the backup, which loses what changed since.</p>
 </div></li>
 </ul>
+<h3 id="bot-worktrees-in-the-worktrees-tab">Bot worktrees in the Worktrees tab</h3>
+<p>Archived changes of a Bot worktree list under <strong>Archived changes</strong> with <strong>Restore</strong>, and a restored
+copy is no longer labeled as a Bot&#x27;s.</p>
 <p>Cleanup leaves such a released copy in place, marked <strong>Released</strong>, when it cannot handle it safely:
 the repository has a submodule, the copy&#x27;s branch was switched or its HEAD detached, a merge,
 rebase, cherry-pick or revert is in progress, a bisect is in progress or it holds per-worktree or
 rewritten refs, it contains another repository, it has files hidden
 from Git status (assume-unchanged or skip-worktree), it has large untracked files (over 50 MB in
 one file or 200 MB in total), or a change it holds is under a Git filter other than Git LFS&#x27;s,
-which VIKI Agent&#x27;s own Git does not run in a Bot copy. The copy stays on disk and
+which VIKI Agent&#x27;s own Git does not run in a Bot worktree. The copy stays on disk and
 counts toward the limit of at most 32 worktrees until you remove it. <strong>Remove</strong> in the
 <strong>Worktrees</strong> tab works when Git status shows no changes in the copy, for a switched branch or an
 uninitialised submodule, for example. With changes, conflicts, untracked files or an initialised
@@ -1326,9 +1328,8 @@ git-ignored files with the worktree, as the window&#x27;s Remove does.</p>
 <h3 id="code-preview-from-a-chat">Code preview from a chat</h3>
 <p>To inspect code from a chat:</p>
 <ol>
-<li>Select <strong>Work</strong> in the right panel&#x27;s tabs.</li>
-<li>Choose a registered <strong>Project</strong>.</li>
-<li>Open a file from <strong>Files</strong>, or a change from <strong>Changes</strong>.</li>
+<li>Select <strong>Files</strong> in the right sidebar&#x27;s tabs. It shows the chat&#x27;s project folder.</li>
+<li>Open a file from its <strong>Files</strong> list or quick open, or a change from <strong>Changes</strong>.</li>
 </ol>
 <p>The read-only preview opens in a pane beside the chat when there is room, else in the middle pane.
 Changes have <strong>File</strong> and <strong>Diff</strong> views. One file can be open in two panes, with one editor at a
@@ -1361,7 +1362,7 @@ another drive, such as a network drive, Save says the drive does not support sav
 <p>Unsaved code edits stay in the current window when you browse other files, return to chat or
 navigate elsewhere.</p>
 <ul class="label-list">
-<li><strong class="label-term">Finding them</strong><div class="label-body">the <strong>Project</strong> menu marks projects with <code>(unsaved)</code>. The
+<li><strong class="label-term">Finding them</strong><div class="label-body">the <strong>Project</strong> menu in the <strong>Files</strong> tab marks its project with <code>(unsaved)</code>. The
 <strong>Unsaved changes</strong> list shows their file references.</div></li>
 <li><strong class="label-term">Resuming</strong><div class="label-body">reopen a file, then choose <strong>Edit</strong>.</div></li>
 <li><strong class="label-term">A retained file that cannot be opened here</strong><div class="label-body">open the file again from its project&#x27;s <strong>Files</strong> tab to recover its edit.</div></li>
@@ -1377,10 +1378,10 @@ counts as an unsaved edit.</div></li>
 <h3 id="code-quotes-and-vault-excerpts">Code quotes and vault excerpts</h3>
 <p>Select lines and use <strong>Quote in chat</strong> to append their exact file reference to the draft.</p>
 <ul>
-<li>Only the active project can supply a quote.</li>
+<li>The right sidebar&#x27;s <strong>Files</strong> tab supplies the quote. It browses the chat&#x27;s project folder, and
+for a chat in a worktree that is the main folder, not the worktree&#x27;s own files. Add a project
+with <strong>Add project…</strong> on <strong>Projects</strong> if the chat has none.</li>
 <li>Quoting does not send the message.</li>
-<li>The sidebar browses registered folders. It does not automatically follow a chat&#x27;s session
-worktree. Add a project with <strong>Add project…</strong> on <strong>Projects</strong> if it is not listed.</li>
 </ul>
 <p>A vault excerpt in the message box shows its exact note reference, line range, character count and
 destination.
@@ -1396,8 +1397,8 @@ limit.</div></li>
 <p>A terminal runs your shell, or a coding agent, inside VIKI Agent&#x27;s own window, as a tab beside
 your chat tabs. Open one from the terminal button beside <strong>New session</strong>, or press
 <code>Alt</code>+<code>Shift</code>+<code>N</code>.
-It is separate from <strong>Open terminal</strong> in a worktree&#x27;s <strong>⋯ More</strong> menu, which opens your system&#x27;s own
-terminal in a window of its own, outside VIKI Agent.</p>
+<strong>Open terminal</strong> in a worktree&#x27;s <strong>⋯ More</strong> menu, and <strong>Open terminal here</strong> in a chat&#x27;s place
+chip, start a <strong>Shell</strong> tab in that worktree.</p>
 <h3 id="start-a-terminal">Start a terminal</h3>
 <p>The terminal button opens a menu. Choose a program in it and the terminal starts at once.
 <code>Alt</code>+<code>Shift</code>+<code>N</code> opens the same menu on the program you used last, so <code>Enter</code> repeats it. The
@@ -1487,7 +1488,7 @@ prepared with. The right panel shows <strong>Needs you</strong> first; its <stro
 header (<strong>Memory</strong>, <strong>Settings</strong> and a <strong>⋯</strong> menu), then the Bot&#x27;s Kanban cards by state, answered
 in place, then <strong>Automations</strong>: the Bot&#x27;s routines with <strong>Run now</strong>, and the latest run with
 <strong>Open latest run chat</strong>. <strong>Context &amp; loadout</strong> opens from the context ring in the message box.
-The Kanban icon in the left rail shows how many cards wait for you, and its name reads &quot;Kanban, N
+The Kanban icon in the left sidebar shows how many cards wait for you, and its name reads &quot;Kanban, N
 need you&quot;. See <a href="bots.html#task-threads">Bots</a> for the groups and the header menu.</p>
 <p>Each row says what its Bot is doing, and shows the same status when you point at one. See
 <a href="bots.html">Bots</a> for profile revisions, context limits, routine controls and removal.</p>
@@ -1511,7 +1512,7 @@ message box has its own Stop control.</li>
 <li>Unsent thread text clears on refresh.</li>
 </ul>
 <p>See <a href="bots.html#shared-bot-threads">Shared Bot threads</a> for its limits.</p>
-<h3 id="code-copies-for-a-bot">Code copies for a Bot</h3>
+<h3 id="bot-worktrees">Bot worktrees</h3>
 <p>In <strong>Bot settings</strong> on the Bots page, <strong>Project</strong> gives a Bot one trusted project; the default is
 <strong>None</strong>. Its main chat and each task thread then work in their own copy of that folder, made
 when you send the chat&#x27;s first message, and a Bot thread&#x27;s Bots share one copy. Routine runs get
@@ -1519,23 +1520,22 @@ none.</p>
 <ul class="label-list">
 <li><strong class="label-term">Before the first send</strong><div class="label-body">
 <p>the chat&#x27;s review says <strong>Gets a copy of</strong> the folder <strong>when you send</strong>.
-Afterwards it says <strong>Works in a copy of</strong> the folder with its branch, and the chat&#x27;s folders chip
-reads <strong>Code copy of</strong> the folder with the branch.</p>
+Afterwards it says <strong>Works in a copy of</strong> the folder with its branch, and the chat&#x27;s place chip
+reads &quot;{project} · Bot worktree&quot;.</p>
 </div></li>
 <li><strong class="label-term">In Projects</strong><div class="label-body">
-<p>a project&#x27;s <strong>Worktrees</strong> tab labels each copy <strong>Bot copy</strong> with its Bot and chat,
-or <strong>Bot thread copy</strong>, and <strong>Released</strong> once its owner is gone.</p>
+<p>a project&#x27;s <strong>Worktrees</strong> tab labels each one <strong>Bot worktree: {Bot} · {chat}</strong>,
+or <strong>Bot thread copy: {thread}</strong> for a shared thread, and <strong>Released</strong> once its owner is gone.</p>
 </div></li>
 <li><strong class="label-term">If the folder&#x27;s Git settings change</strong><div class="label-body">
-<p>once a folder has had a Bot copy, any change to its Git
+<p>once a folder has had a Bot worktree, any change to its Git
 settings, included files, worktree settings, hooks or attributes makes VIKI Agent&#x27;s own Git
 actions on the folder and its worktrees refuse until you undo the change or select <strong>Confirm the
 current settings</strong> in the project&#x27;s <strong>Worktrees</strong> tab. This is expected after ordinary commands, whether you
 or Claude Code in the copy runs them: publishing a branch with upstream tracking (<code>git push -u</code>,
 an editor&#x27;s publish action), switching to a branch that sets upstream tracking, adding or changing
 a remote, or <code>git config</code> for your name or e-mail. VIKI Agent&#x27;s Git actions in Projects and a new Bot chat
-refuse, the status bar&#x27;s Git chip shows an unknown status with no branch, commit or change count
-while that folder is the active vault, the <strong>Worktrees</strong> tab shows the confirm control as soon
+refuse, the <strong>Worktrees</strong> tab shows the confirm control as soon
 as it opens, and <strong>Project</strong> in Bot settings shows a sentence that names the same way out when
 saving a project is refused. The check continues after the folder&#x27;s last copy is gone, until
 you remove the folder from the list (<strong>Remove from list…</strong> in Settings). Confirming means you have looked at the
@@ -1543,16 +1543,18 @@ current settings and accept them as the new baseline.</p>
 </div></li>
 <li><strong class="label-term">A code card&#x27;s worktree</strong><div class="label-body">
 <p>the Engineer and the Checker of a code card share one worktree, a
-Bot copy linked to the card. See <a href="#kanban">Kanban</a> for Start, Publish and Merge.</p>
+Bot worktree linked to the card. See <a href="#kanban">Kanban</a> for Start, Publish and Merge.</p>
 </div></li>
 </ul>
-<p>See <a href="bots.html#code-copies-for-a-bot">Code copies for a Bot</a> for the waits, the 32-worktree limit and
+<p>See <a href="bots.html#bot-worktrees">Bot worktrees</a> for the waits, the 32-worktree limit and
 what happens when a chat is deleted, and <a href="security.html#bot-worktrees">Security</a> for what a Bot can
 do in a copy.</p>
 <h3 id="kanban">Kanban</h3>
 <p>The sidebar&#x27;s <strong>Kanban</strong> is a Kanban view of notes directly in <code>kanban/</code>, and it updates on its own
 as cards change. Select a card to open its
-note. Edit the note or ask a Bot to change it.</p>
+note. Edit the note or ask a Bot to change it. A card a Bot has worked on has <strong>Open chat</strong>, which
+opens the chat of that Bot&#x27;s run as a tab. A Bot that stops before it finishes a card shows &quot;{Bot} stopped before finishing&quot;
+with <strong>Resume</strong> (see <a href="bots.html#kanban">Kanban</a>).</p>
 <p>Automatic pickup requires a separately tested and enabled routine and the appropriate start
 settings. Creating a card alone starts no specialist. See
 <a href="bots.html#from-a-card-to-automatic-work">From a card to automatic work</a>.</p>
@@ -1650,11 +1652,10 @@ selected chat, separately from the catalog.</div></li>
 <p>Calls show <strong>Calling</strong>, <strong>Invoked</strong>, <strong>Failed</strong> or <strong>Result unknown</strong>. A slash expansion may not
 produce a recorded Skill tool call. These call rows do not identify a native source or ref.</p>
 <h3 id="status-bar">Status bar</h3>
-<p>The status bar starts with the Git chip: the branch and state of the vault, or of the project
-the open chat runs in.</p>
+<p>The status bar starts with the Git chip: the branch and state of your vault.</p>
 <ul class="label-list">
-<li><strong class="label-term">Clicking the chip</strong><div class="label-body">shows the repository, branch, HEAD and last commit. For a project, it
-lists up to 10 changed files, each opening in the middle pane.</div></li>
+<li><strong class="label-term">Clicking the chip</strong><div class="label-body">shows the repository, branch, HEAD and last commit. A project&#x27;s changes
+are on its worktree page in <strong>Projects</strong>.</div></li>
 <li><strong class="label-term">After the chip</strong><div class="label-body">a plan-limit meter and short notices follow, including a warning when Claude
 Code is signed out or Git is missing.</div></li>
 </ul>
@@ -1719,7 +1720,7 @@ chats.</p>
 Opening the panel ends a voice conversation running in your main chat.</div></li>
 </ul>
 <h3 id="decision-settings">Decision settings</h3>
-<p>Open <strong>Decision</strong> in the left rail for the full settings. Decision checks for proactive work only
+<p>Open <strong>Decision</strong> in the left sidebar for the full settings. Decision checks for proactive work only
 while all of these hold:</p>
 <ul>
 <li><strong>Proactive VIKI</strong> is enabled. The <strong>Proactive VIKI</strong> card at the top of the page says VIKI

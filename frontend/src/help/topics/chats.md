@@ -1,10 +1,10 @@
 # Chats and tabs
 
-Chats are Claude Code conversations you start, answer and organize from the left rail.
+Chats are Claude Code conversations you start, answer and organize from the left sidebar.
 
 ## Start a chat
 
-Select **New session** at the top of the left rail, or press `Alt`+`N` (also `Ctrl`+`Shift`+`O`, or `⌘`+`Shift`+`O` on macOS). Type your message and press `Enter`; press `Shift`+`Enter` for a new line. Type `/` to pick a command or skill. Press `↑` in an empty message box to recall your last message. You can also paste or drop an image onto the chat bar. VIKI Agent runs up to 30 sessions at once by default; chats, routines and Bots all count. To change that, set **Sessions running at once** in Settings › Chat to any whole number from 1 to 999. At the limit, starting another chat lists the running ones so you can close one, and **Change limit** opens that setting.
+Select **New session** at the top of the left sidebar, or press `Alt`+`N` (also `Ctrl`+`Shift`+`O`, or `⌘`+`Shift`+`O` on macOS). Type your message and press `Enter`; press `Shift`+`Enter` for a new line. With more than one Claude account set up, **Claude account for this chat** beside the message box picks the account for a chat that has not started. Type `/` to pick a command or skill. Press `↑` in an empty message box to recall your last message. You can also paste or drop an image onto the chat bar. VIKI Agent runs up to 30 sessions at once by default; chats, routines and Bots all count. To change that, set **Sessions running at once** in Settings › Chat to any whole number from 1 to 999. At the limit, starting another chat lists the running ones so you can close one, and **Change limit** opens that setting.
 
 ## Send, steer and stop
 
@@ -20,26 +20,30 @@ Tabs sit in the conversation header. A tab shows a state mark after its title wh
 
 A terminal opens as a tab beside your chats, from the terminal button next to **New session** or with `Alt`+`Shift`+`N`. Its tab has no pin, and it splits and moves like a chat tab. Closing the tab keeps the terminal running; **End terminal** in the tab's menu stops it. **Open in terminal** on a chat's menu starts a shell in that chat's folder.
 
+## Terminals
+
+The terminal button beside **New session** opens a menu with **Shell**, each coding agent VIKI Agent finds installed, **More agents** (agents it did not find, with a link to get each) and **Run in**, which picks the main checkout or a worktree of a trusted project. Without a trusted project the menu says to add one in Projects. A terminal tab shows a state mark: **Working**, **Needs input**, **Ready** or **Ended**. VIKI Agent keeps at most 16 terminals, ended ones included; at the limit, end or close one first. **End terminal** in a tab's menu, or in the row's menu in **Live now**, stops it. **Open terminal** in a worktree's **⋯ More** menu on its page starts a **Shell** tab there.
+
 ## Find a past chat
 
 Press **Search sessions** (`Ctrl`+`K`, or `⌘`+`K` on macOS) to search session titles, your messages and finished replies — not tool output, and not **Other**. Use the arrow keys to move through results, and `Enter` to open one. Opening an old session resumes its conversation.
 
 ## Live now
 
-**Live now** sits at the top of the left list, under **Search sessions**. It shows only while it has rows. It holds your chats, Bots' chats (also listed under their Bot in the **Bots** section), task threads, Bot-thread turns and routine runs that need you, are working (background agents included), have failed, or finished since you last opened them. A chat another program holds is left out. Its header counts the rows that need you or failed.
+**Live now** sits at the top of the left list, under the row of icons. It shows only while it has rows. It holds your chats, Bots' chats (also listed under their Bot in the **Bots** section), task threads, Bot-thread turns, routine runs and open terminals that need you, are working (background agents included), have failed, or finished since you last opened them. A chat another program holds is left out. Its header counts the rows that need you or failed.
 
 While a chat is in **Live now**, it is not in the list below. It goes back to its place there, with its pin, date group and color label, once it has settled and you have seen it. The chat on screen keeps its place until you open another chat or leave Chat.
 
-Rows that need you or failed come first, then the rest by title. A row shows a state mark, the title, and the time it entered its state when the window knows it. Under the title you see the Bot's name, the routine's name or the folder, and one line on what the chat is doing or waiting for. Point at the line to read more of it, up to 120 characters. Select a row to open that chat. Its actions button (⋯) offers **Stop** while a reply runs, and **Close session**. Below 800 px wide, where the list is a drawer, the button that opens it shows a dot and how many rows wait for you.
+Rows that need you or failed come first, then the rest by title. A row shows a state mark, the title, and the time it entered its state when the window knows it. Under the title you see the Bot's name, the routine's name or the folder, and one line on what the chat is doing or waiting for. Point at the line to read more of it, up to 120 characters. Select a row to open that chat. Its actions button (⋯) offers **Stop** while a reply runs, and **Close session**. A terminal's menu offers **End terminal** instead of **Close session**. Below 800 px wide, where the list is a drawer, the button that opens it shows a dot and how many rows wait for you.
 
 ## Tidy the list
 
-A session's row menu offers **Rename…**, **Pin**, **Color label** and **Mark as unread**. It also offers **Fork**, **Select turns to export**, **Archive** and **Close session**. **Archive** hides a chat from the list but keeps no transcript. **Close session** also closes its tab. The left rail's **Archived** count shows how many chats you have archived.
+A session's row menu offers **Rename…**, **Pin**, **Color label** and **Mark as unread**. It also offers **Fork**, **Select turns to export**, **Archive** and **Close session**. **Archive** hides a chat from the list but keeps no transcript. **Close session** also closes its tab. The left sidebar's **Archived** count shows how many chats you have archived.
 
 ## Between chats
 
-In the right panel's **Home** tab, **Between chats** starts folded and reads nothing until you open it. It shows the messages your recent chats received from other Claude Code sessions, newest first. Select one to open the chat it went to. It only reads; it sends nothing.
+In the right sidebar's **Home** tab, **Between chats** starts folded and reads nothing until you open it. It shows the messages your recent chats received from other Claude Code sessions, newest first. Select one to open the chat it went to. It only reads; it sends nothing.
 
 ## Good to know
 
-When you close the last window, a turn that is still running may finish first, for up to five minutes. The chat bar's **MCP** button opens **MCP servers** for the current chat's connections. The right panel's **Connectors** tab lists this chat's MCP servers and their state. In a Bot's chat it follows that Bot's own switches: a server turned off for the Bot reads **Off**, and **Change in Bot settings** opens the switches.
+When you close the last window, a turn that is still running may finish first, for up to five minutes. The chat bar's **MCP** button opens **MCP servers** for the current chat's connections. The right sidebar's **Connectors** tab lists this chat's MCP servers and their state. In a Bot's chat it follows that Bot's own switches: a server turned off for the Bot reads **Off**, and **Change in Bot settings** opens the switches.

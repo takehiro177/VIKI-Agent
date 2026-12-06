@@ -10,7 +10,7 @@ Select **Settings** from the gear (**App menu**) in the top bar, or press `Ctrl`
 
 Settings opens on these pages, in this order:
 
-- **General** — names and avatars, code display and setup.
+- **General** — names and avatars, and **Projects** settings: code font size, line wrap, idle-worktree cleanup, **Work home** and **Work home budget (GB)**.
 - **Appearance and Accessibility** — theme, display size, spacing and motion.
 - **Chat** — defaults for new chats, voice input and reading replies aloud.
 - **Providers** — Claude Code setup, Magpie routing and chat models.
@@ -33,7 +33,7 @@ preview immediately; select **Apply** to keep them or **Cancel** to return to th
 
 ## Proactive suggestions and automation
 
-Open **Decision** in the left rail to choose what VIKI watches, how it reaches you and what
+Open **Decision** in the left sidebar to choose what VIKI watches, how it reaches you and what
 work it can start. **Learning** explains how your feedback affects suggestions. Scheduled work
 is in **Routines**, and chat bridges are in **Messaging**.
 
@@ -44,6 +44,8 @@ On the **Chat** page, **Default mode**, **Default effort** and **Default model**
 **Sessions running at once**: how many sessions can run Claude Code at the same time, 30 by default, any whole number from 1 to 999. Chats, routines and Bots all count. It applies to the next chat you start, with no restart. A lower number stops nothing that is running; new sessions can start once enough have closed. Each running session is its own Claude Code process and uses memory.
 
 **Tasks at once per Bot**: how many tasks one Bot works on at the same time, 5 by default, from 1 to 10: runs of a routine set to **Only when a card is waiting**, one per card, and task threads sent from a list in its chat or opened for a Kanban answer while its main chat is busy.
+
+**Claude accounts** lists the Claude subscriptions VIKI Agent can run on (up to 8). Select **Add account**, restart VIKI Agent, then sign in. Pick one per vault in **Vault**, per project in **Projects**, per Bot in **Bot settings**, or per new chat.
 
 ## Connecting your own model
 
@@ -83,8 +85,8 @@ Adding a model does not change your default. Select **Use for new chats** beside
 or choose it under **Default model** on **Chat**. New chats use that default, including chats
 started by automation.
 Before starting a chat, its model menu also offers saved connections for that chat alone.
-Inbox suggestions and Agents › Profiles chats use Claude Code's native models. In
-**Bot settings** on the Bots page (**Manage Bots** under **Add or manage Bots** in the left rail), a Bot can pin a saved connection for its chats, task threads and
+Inbox suggestions and chats started with **Try it in a chat** in Bot settings use Claude Code's native models. In
+**Bot settings** on the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar), a Bot can pin a saved connection for its chats, task threads and
 Bot-thread turns; its routine runs use the native default. The endpoint can receive the prompts, attachments, earlier
 replies, recalled Bot memory records, project instructions, skills, tool results and files a chat reads. Changing
 the default does not retarget saved chats or a Bot that pins a connection. When an existing terminal conversation has no saved VIKI model choice,
@@ -205,7 +207,7 @@ On the **Vault** page, **Change vault…** opens your system's folder picker on 
 
 On **General**, **Names and avatars** sets your name, the assistant name and their
 avatars. **Your avatar** appears beside your messages. **Assistant avatar** appears
-beside replies and on its row in the right panel's subagent library. Bots and profiles
+beside replies and on its row in the right sidebar's subagent library. Bots and profiles
 use their own pictures.
 
 ## Vault and project details
@@ -215,7 +217,8 @@ is selected for the next launch.
 
 **Details** on your vault shows what VIKI Agent found in the folder, with a preview of its `CLAUDE.md` and `AGENTS.md` unless **Hide instruction previews** is on under **Privacy and Storage**. **Git identity** and **Git root commits found** show whether VIKI Agent could read the folder's Git history. With the instruction files' contents, that is how it recognises a copy of a protected vault, and **Inherits from** names the protected vault a copy came from. **Overlapping folders** lists other registered folders that sit inside or around the folder, and **Paths note saves never write** lists `CLAUDE.md`, `.claude/` and `.git/`.
 
-For projects, **Files the Code editor won't save** lists protected paths such as
+On a project's **Settings** tab in **Projects**, the **Trust** card lists
+**Files the Code editor won't save**, protected paths such as
 `.git/`, `.claude/`, `.codex/`, `.viki/`, `.env` and credential or key files. Trust
 controls which projects chats can use, and which folder you can give a Bot in
 **Bot settings** on the Bots page. Claude Code still applies its own permissions to actions in a trusted

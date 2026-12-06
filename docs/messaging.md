@@ -1,23 +1,23 @@
 # Slack and Discord messaging
 
 The optional Slack and Discord bridges let one configured owner send text and answer current
-requests in a private direct message. Each uses a separate conversation, pinned to the folder
-selected when VIKI Agent launched. Desktop chats and the other providers remain separate.
+requests in a private direct message. Each uses a separate conversation, pinned to the vault
+VIKI Agent started in. Desktop chats and the other providers remain separate.
 
 - **`auto` mode:** each conversation uses Claude Code's `auto` permission mode. Claude Code's
   classifier reviews its actions, and a request it still makes arrives as a permission card.
 - **Manual mode:** where `auto` mode is unavailable, Claude Code starts the conversation in Manual
   mode, and every action arrives as a card.
 
-Set up and turn on each bridge from **Messaging**. Saved settings apply without restart.
+Set up and turn on each bridge from the **Messaging** icon in the left sidebar. Saved settings apply without restart.
 
 1. Select **Set up** on its card, or select the provider's name to open the card.
 2. Fill in its fields.
 3. Select **Save changes**.
 4. Turn the bot on with the switch beside its status.
 
-A bot you leave on reconnects on its own the next time VIKI Agent starts in the folder you
-turned it on in. In any other folder it stays off until you turn it on there. Mattermost setup
+A bot you leave on reconnects on its own the next time VIKI Agent starts in the vault you
+turned it on in. In any other vault it stays off until you turn it on there. Mattermost setup
 is in [Mattermost mobile access](mattermost.md).
 
 Cards start closed. An open card also shows whether anything is saved: **Needs setup**,

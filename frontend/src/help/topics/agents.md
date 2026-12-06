@@ -3,9 +3,9 @@
 See your agent profiles, what they're running, the Skills and tools available, and how much context a chat has left.
 
 ## Bots and capabilities
-Open **Bot settings** on the Bots page (**Manage Bots** under **Add or manage Bots** in the left rail) to create or edit a Bot's profile. **Team** shows the Bots in your vault. **Usage** shows how many tokens your Bots used: choose **Last 7 days**, **Last 30 days** or **Last 90 days**, then **Trace** or **Open** a conversation.
+Open **Bot settings** on the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar) to create or edit a Bot's profile. **Team** shows the Bots in your vault. **Usage** shows how many tokens your Bots used: choose **Last 7 days**, **Last 30 days** or **Last 90 days**, then **Trace** or **Open** a conversation.
 Open **Capabilities**, then choose **Subagents** or **Skills** to browse the native helpers available to your chats.
-The right panel shows running subagents for the loaded chat.
+The right sidebar shows running subagents for the loaded chat.
 Under **Subagents**, **Running work** lists chats open in VIKI, including idle ones. Use **Open**, **Stop** or **Close** on a chat; work shown as **Running elsewhere** is read-only.
 
 ## Profiles
@@ -14,7 +14,7 @@ Native subagents handle tasks delegated inside a chat. Research Bot can use the 
 Select **New profile** and fill in its identity, model, effort and permission mode, then choose which vaults it may open in.
 To build a team, pick a seat under **Start from a seat** first: it fills in that seat's job description for you to edit.
 Select **Create profile** for a new one, or **Save revision** once you've changed an existing one.
-Once a profile is running, watch it in the right panel: **Working** while it runs, **Ready for review** once it's done.
+Once a profile is running, watch it in the right sidebar: **Working** while it runs, **Ready for review** once it's done.
 
 On the Bots page, in **Bot settings**, **Choose icon** opens the emblem gallery. Choose **Automatic** or an emblem, then select **Use icon**; this saves right away. **Bot color** offers eight colors and also saves right away. Both apply to every Bot on that profile. An uploaded picture stays in the profile draft until **Save revision**. **Reset** clears the custom emblem immediately and stages picture removal; save the revision to finish removing the picture.
 
@@ -27,7 +27,7 @@ Bots keep no Claude Code auto memory: each Bot chat, task thread, Bot-thread tur
 
 The Bot page's **Learning** card, for a Bot in an ordinary vault, has **Reflect now**, which reviews the Bot's latest finished work, and **Dream now**, which reviews all of its records against recent work. A run is a separate read-only Claude Code session that writes nothing; it proposes lessons, facts, corrections and retirements, each quoting the conversation it came from. **Apply** saves one as a record in `memory/`, **Reject** drops it, and **Undo** retires a record an addition wrote. **Import earlier memory** offers each note the Bot saved before as a proposal. Two settings, off by default, start runs on their own when the Bot is quiet. Chats that read web or MCP content are never evidence; **Clear** removes that mark from one you have checked. Each Bot session also refuses Claude Code's file-writing tools in `memory/` and `bot-memory/`, and in a chat that read web or MCP content, in `.claude` folders and instruction files.
 
-On the Bot page, the memory card shows the Bot's auto memory notes, if it has any. It names the Bot's own folder and offers **Ask to review**, **Ask to forget all…** and the dynamic Ask [Bot name] to change… action (the Bot's name fills in for [Bot name]). The change action opens an unsent draft in the Bot's main chat; review and forget open unsent task-thread drafts. The card's **View memory** opens the file dialog. In a main chat or task thread, the **Memory** button in the Bot's Home header (the right panel) opens the dialog when the active vault's policy matches the Bot's. In the dialog, **Open in Vault** (only for memory kept in the vault) opens the selected file read-only; **Open in VS Code** opens it in VS Code, which edits it directly; **Refresh memory** reloads the list and **Close** closes it. The list shows exact paths. An incomplete list, failed scan or file read, and unsupported, cut-off or unread title details each have a status.
+On the Bot page, the memory card shows the Bot's auto memory notes, if it has any. It names the Bot's own folder and offers **Ask to review**, **Ask to forget all…** and the dynamic Ask [Bot name] to change… action (the Bot's name fills in for [Bot name]). The change action opens an unsent draft in the Bot's main chat; review and forget open unsent task-thread drafts. The card's **View memory** opens the file dialog. In a main chat or task thread, the **Memory** button in the Bot's Home header (the right sidebar) opens the dialog when the active vault's policy matches the Bot's. In the dialog, **Open in Vault** (only for memory kept in the vault) opens the selected file read-only; **Open in VS Code** opens it in VS Code, which edits it directly; **Refresh memory** reloads the list and **Close** closes it. The list shows exact paths. An incomplete list, failed scan or file read, and unsupported, cut-off or unread title details each have a status.
 
 **Edit** opens an in-app editor. Its **Save** does not write the file: it prepares an unsent request asking the Bot to replace the file with your text, only if the file's SHA-256 still matches the one you were shown. From a Bot chat the request is appended to that chat's unsent draft and is never sent; from the Bots page it becomes a new task thread's draft. The Bot changes the file only after you send it, under Claude Code's own permission settings. If **Save** cannot place the draft, the editor keeps your text and shows an error; Esc and **Close** ask before discarding typed text. A file with CRLF line endings or a byte order mark shows a note, and the request asks the Bot to keep them. A file with a lone CR, or with CRLF and LF mixed, can't be edited here: open it in your own editor or ask the Bot. A request over 1 MiB is refused.
 
@@ -49,7 +49,7 @@ check Claude Code's effective memory settings.
 Open a Bot's **Open conversation** for its main chat, or **New task thread** for a separate topic. A new thread uses the current profile without copying other chats; it recalls the same approved memory records. Opening either sends no message.
 The Bot's **Task threads** list includes other interactive chats with the same profile in the same vault, up to 50, newest by creation time. Routine runs and the turns of a shared Bot thread are separate.
 A new Bot chat or task thread opens with the Bot's icon in place of the VIKI AGENT mark. Its header shows the Bot's name, its seat's role, **Main Bot chat** or **Task thread** with the revision the chat was prepared with.
-In a Bot chat the right panel shows **Needs you** first; its **Home** tab starts with the Bot's header (**Memory**, **Settings** and a **⋯** menu), then the Bot's Kanban cards by state (**Needs you** and **In progress** open, **Planned** and **Closed** folded, five rows then **Show N more**), which you answer in place, then **Automations**: the Bot's routines with **Run now**, and the latest run with **Open latest run chat**. The Kanban icon in the left rail shows how many cards wait for you. The Bots themselves are in the left rail's **Bots** section.
+In a Bot chat the right sidebar shows **Needs you** first; its **Home** tab starts with the Bot's header (**Memory**, **Settings** and a **⋯** menu), then the Bot's Kanban cards by state (**Needs you** and **In progress** open, **Planned** and **Closed** folded, five rows then **Show N more**), which you answer in place, then **Automations**: the Bot's routines with **Run now**, and the latest run with **Open latest run chat**. The Kanban icon in the left sidebar shows how many cards wait for you. The Bots themselves are in the left sidebar's **Bots** section.
 In a Bot's chat or task thread, a message that is one list of two or more items offers to send it as task threads: each item, after any text above the list, starts its own task thread at once, up to **Tasks at once per Bot** less the Bot's chats with a reply running and its routine runs. A longer list starts nothing and says how many places are free.
 
 ## Project for a Bot
@@ -58,17 +58,20 @@ The first send takes longer while the worktree is made. VIKI keeps at most 32 wo
 VIKI gives Claude Code only that copy, and Claude Code's permissions decide the rest. A copy shares its repository's branches, tags and config with the folder and its other worktrees, and Claude Code loads the copy's `.claude` skills, commands, agents and plugin settings. A push guard refuses a Bot's pushes and GitHub changes in the spellings it recognises, in every Bot session. It is a guard rail, so protect important branches on GitHub too.
 
 ## Skills
-Under **Connectors** in the right panel, the **Skills** section lists up to three of your Skills, and shows whether it could read all of them.
+Under **Connectors** in the right sidebar, the **Skills** section lists up to three of your Skills, and shows whether it could read all of them.
 Select **Browse Skills** for a searchable list showing each one's exact ref and source.
 Below it, **Recent Skill calls · loaded chat** shows up to three recent calls for this chat. Each one is marked **Calling**, **Invoked**, **Failed** or **Result unknown**.
 From a reply, **Make this a skill** drafts a chat request, and **Propose this skill** sends its exact text to Approvals. A skill offer's reason shows as that item's **Why now** line in the launcher, not under the chat reply.
 A vault `SKILL.md` note is just a note — it installs nothing on its own.
 
 ## MCP servers for a Bot
-In **Bot settings** on the Bots page, then **MCP servers**, switch the servers from your Claude Code on or off for that Bot, and add servers that only that Bot uses. A change counts from the Bot's next tool call. **Agents › Profiles** shows a profile's servers read-only.
+In **Bot settings** on the Bots page, then **MCP servers**, switch the servers from your Claude Code on or off for that Bot, and add servers that only that Bot uses. A change counts from the Bot's next tool call. The profile form in **Bot settings** shows the profile's servers read-only.
+
+## Claude account for a Bot
+With more than one Claude account set up, **Claude account** in **Bot settings** picks the account a Bot's new chats run on. Its choice comes before its project's.
 
 ## Capabilities
-Open **Capabilities** in the left rail to explore **Skills**, **Subagents**, **Tools** and **Plugins** for your next session.
+Open **Capabilities** in the left sidebar to explore **Skills**, **Subagents**, **Tools** and **Plugins** for your next session.
 It does not install plugins for you.
 
 ## Context and Decision

@@ -28,8 +28,8 @@ For Between chats, VIKI Agent also reads Claude Code's list of running sessions 
 
 ### The app's own data folder
 
-The app's own data folder holds `app.sqlite3`, images used by drafts and submitted turns, logs and
-a browser profile. The **Data locations** view shows the active paths.
+The app's own data folder holds `app.sqlite3`, images used by drafts and submitted turns, logs,
+a browser profile and `session-tmp/`, the private temp folders of running Claude processes. The **Data locations** view shows the active paths.
 
 The database holds vault and project registrations, settings, session labels and bookmarks, sealed drafts
 and submitted text, recorded card answers, queues, routines, task records, Bot usage counts and
@@ -53,6 +53,12 @@ To make a cold copy:
 
 Sealed values depend on the Windows account or on the matching macOS/Linux keychain item, so
 copying the files alone may not make those values readable under another account or path.
+
+### Worktrees and the work home
+
+Worktrees VIKI makes live in the work home, outside the app-data folder. **Reset** and the vault
+backup do not touch them. Archived worktrees are kept as Git refs under `refs/viki/archive/` for
+30 days. The app-data folder also holds `session-tmp/`, which VIKI clears at launch.
 
 ### Bot usage log
 

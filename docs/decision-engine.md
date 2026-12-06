@@ -9,7 +9,7 @@ VIKI and these grants; see [A team using Kanban](bots.md#a-team-using-kanban).
 
 ## Turning it on
 
-Open **Decision** in the left rail. The page opens with the **Proactive VIKI** card:
+Select the **Decision** icon in the left sidebar. The page opens with the **Proactive VIKI** card:
 
 - **While it's off:** the card says VIKI checks nothing and starts nothing until you turn it on,
   and that Kanban's automatic Checker is separate: it runs while a Bot holds the Checker seat. It
@@ -382,7 +382,7 @@ While **Look on my behalf** is not **Off** and a vault whose policy is **Ordinar
 **Protected** is open, VIKI also checks your trusted projects. It checks one project at each
 check, and each project at most every half hour.
 
-- **When it shows:** a folder whose uncommitted changes to tracked files have not changed for a day
+- **When it shows:** a project whose uncommitted changes to tracked files have not changed for a day
   or more shows as a **Suggestion**. New files not yet added to Git and deleted files don't count.
 - **Order and limit:** most recently changed first, and at most three.
 - **Actions:** **Open in Code** and, while the grant is **Ask first**, **Take a look**.
@@ -472,8 +472,8 @@ each time it checks, and at each project at most every five minutes.
   runs it.
 - **When it closes:** once the folder moves to another commit.
 
-The item names the project, not its checks. The project page's **Checks** tab shows each check and
-its output.
+The item names the project, not its checks. A worktree's page, under **Checks**, shows each check
+and its output.
 
 ### Inbox suggestions
 
@@ -666,7 +666,9 @@ which wait in **Approvals** instead.
 At most two chats that Decision starts run at once, each against its own daily limit. VIKI starts
 none of its own while one is open, so one stays free for yours.
 
-- **Session list:** a chat VIKI started shows a **Started by VIKI** chip in your session list.
+- **Session list:** while its plan waits, the chat shows in **Live now**, marked **Needs you**, with
+  **Waiting for plan approval**; the chip appears once it settles back into the list. A chat VIKI started shows a **Started by VIKI**
+  chip in your session list.
 - **Stop and Stop all:** stop one on its own with **Stop**, or all together with **Stop all**.
   **Stop all** also keeps VIKI from starting chats or Bot runs of its own for one check interval
   after you press it, as **How often VIKI checks** sets it.

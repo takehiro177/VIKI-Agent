@@ -80,29 +80,33 @@ These rows cover saving and Git in projects, managing folders and previews, and 
 |---|---|
 | Removing a project that still has a worktree | VIKI Agent refuses until every worktree under it is removed on the project page first. |
 | Removing a project while its preview is running | The preview keeps running, and the project page can no longer list or stop it. It stops when VIKI Agent closes. Stop a folder's preview before you remove the folder. |
-| Unticking a folder in Settings while a chat is using it | The open chat keeps its folders until its process stops. The new tick set applies once it restarts or a new chat opens. |
+| Turning off **Share with vault chats** on a project's **Settings** tab while a chat is using it | The open chat keeps the projects it started with until its process stops. The change applies to chats started afterwards. |
 | The folder picker (**Browse…**) is left open | On Windows it has no timeout, so closing VIKI Agent waits until the picker closes. Off Windows, the picker program is stopped after 600 seconds. |
 
 ### Worktrees and cleanup
 
 | Situation | What to expect |
 |---|---|
-| Inspecting a chat's worktree in the Code sidebar | The sidebar browses the selected registered project. It does not automatically follow the chat's session worktree. The worktree's files can differ from the registered folder's files. |
+| Inspecting a chat's worktree in the right sidebar's **Files** tab | The tab browses the chat's project folder, not its worktree, so the worktree's files can differ. Its changes are on the worktree's page in **Projects**. |
 | Restoring an archived worktree | A restored file comes back with the line endings a checkout writes. So a file whose endings differed from that comes back converted. |
 | `git push --mirror` on a trusted project | It also sends `refs/viki/archive/*`, worktree cleanup's archive refs, to the remote. |
 | An editor or dev server has an idle worktree's folder open | Watching the folder for changes does not keep it from cleanup. Only a process whose working folder or an open file is inside the worktree does. |
 | Worktree cleanup can't tell whether a program is using an idle worktree | It keeps the worktree, and the **Worktrees** tab says "A program has a file or folder open inside it." |
 | A worktree whose open-program check cannot finish (macOS) | VIKI keeps it when its folder or the system's open-file query cannot be read. |
-| A Bot chat that started before its Bot had a project, and a Bot's routine run | It gets no copy. |
-| A Bot worktree's first send | It takes longer while the copy is made. It waits up to 10 seconds for VIKI Agent's other work in that folder. VIKI Agent keeps at most 32 worktrees, so a 33rd copy is refused until you remove one in the **Worktrees** tab. |
-| Git settings of a folder that has had a Bot copy change | Any change does it, including an ordinary `git push -u`, a branch that sets upstream tracking, a changed remote or `git config` for your name or e-mail, run by you or by Claude Code in the copy. VIKI Agent's own Git actions on that folder and its worktrees refuse, and the status bar's Git chip shows an unknown status, until you undo the change or select **Confirm the current settings** in the **Worktrees** tab. The check goes on after the last copy is removed, until you remove the folder from the list. See [Bot worktrees](security.md#bot-worktrees) for the limits that remain. |
-| The identity read of a trusted project that has had a Bot copy | When you open the folder's trust or policy page, VIKI Agent reads its Git identity (root commits and Git directory) without first comparing its Git settings with the Bot copy's, unlike the actions listed under [Bot worktrees](security.md#bot-worktrees), so that read follows the folder's current settings. |
-| A Bot whose project's hooks folder holds a subfolder or a hard-linked file (the layout of husky 5 to 8) | Every first message answers "VIKI Agent can't read this folder's Git settings safely." and no copy is made. Change the hooks layout, or clear the Bot's project in **Bot settings**. |
-| A released Bot copy cleanup can't handle safely | It stays on disk, marked **Released** in the **Worktrees** tab, and counts toward the 32-worktree limit until you remove it. This happens, for example, with a submodule, a switched branch, a merge in progress, or a changed file under a Git filter other than Git LFS. See [Worktree cleanup](using-the-app.md#worktree-cleanup) to remove one. |
-| A Bot copy in a folder whose Git filter rewrites files on checkout (not Git LFS) | The project page can list unchanged files as changed, and **Remove** then reports changes. Running `git status` in the copy yourself clears it. |
-| Restoring an archived Bot copy that holds Git LFS files | A file whose object is not in the repository's own LFS store comes back as its pointer file. Nothing is downloaded. |
-| Commit in a Bot copy when commits are signed by a program named by a relative path | VIKI Agent does not start that program there, so Commit is refused. |
-| A worktree not made by VIKI Agent | Cleanup sweeps, archives and offers **Restore** only for the worktrees VIKI made in its own area. |
+| A Bot chat that started before its Bot had a project, and a Bot's routine run | It gets no worktree. |
+| A Bot worktree's first send | It takes longer while the worktree is made. It waits up to 10 seconds for VIKI Agent's other work in that folder. VIKI Agent keeps at most 32 worktrees, so a 33rd worktree is refused until you remove one in the **Worktrees** tab. |
+| Git settings of a folder that has had a Bot worktree change | Any change does it, including an ordinary `git push -u`, a branch that sets upstream tracking, a changed remote or `git config` for your name or e-mail, run by you or by Claude Code in the worktree. VIKI Agent's own Git actions on that folder and its worktrees refuse until you undo the change or select **Confirm the current settings** in the **Worktrees** tab. The check goes on after the last Bot worktree is removed, until you remove the folder from the list. See [Bot worktrees](security.md#bot-worktrees) for the limits that remain. |
+| The identity read of a trusted project that has had a Bot worktree | When you open the folder's trust or policy page, VIKI Agent reads its Git identity (root commits and Git directory) without first comparing its Git settings with the Bot worktree's, unlike the actions listed under [Bot worktrees](security.md#bot-worktrees), so that read follows the folder's current settings. |
+| A Bot whose project's hooks folder holds a subfolder or a hard-linked file (the layout of husky 5 to 8) | Every first message answers "VIKI Agent can't read this folder's Git settings safely." and no worktree is made. Change the hooks layout, or clear the Bot's project in **Bot settings**. |
+| A released Bot worktree cleanup can't handle safely | It stays on disk, marked **Released** in the **Worktrees** tab, and counts toward the 32-worktree limit until you remove it. This happens, for example, with a submodule, a switched branch, a merge in progress, or a changed file under a Git filter other than Git LFS. See [Worktree cleanup](using-the-app.md#worktree-cleanup) to remove one. |
+| A Bot worktree in a folder whose Git filter rewrites files on checkout (not Git LFS) | The project page can list unchanged files as changed, and **Remove** then reports changes. Running `git status` in the worktree yourself clears it. |
+| Restoring an archived Bot worktree that holds Git LFS files | A file whose object is not in the repository's own LFS store comes back as its pointer file. Nothing is downloaded. |
+| Commit in a Bot worktree when commits are signed by a program named by a relative path | VIKI Agent does not start that program there, so Commit is refused. |
+| A worktree not made by VIKI Agent | Cleanup sweeps, archives and offers **Restore** only for the worktrees VIKI made in its own area. Worktrees made outside VIKI Agent are listed under **Worktrees made outside VIKI Agent**; an adopted one is never cleaned up by itself. |
+| **Update from base** in a worktree | It only merges, never rebases, and it needs a clean tracked tree. When the fetch is offline, it merges the last fetched copy of the base. |
+| The proven-merged check on an older Git | It needs Git 2.38 or later. With an older Git, the same-content check (as after a squash merge) reads "not proven"; the other checks still apply. |
+| A worktree that only its pull request could prove merged, with `gh` missing or signed out | Cleanup archives it and never removes it. |
+| **Reclaim build output…** on Windows | A folder that a program holds files in can't be moved out of the worktree, so it is left whole and counted as left. |
 | A worktree recorded from before VIKI Agent's data folder last moved | Restoring it from the **Worktrees** tab is refused, since its folder no longer sits in the current data area. Restore it with Git by hand. |
 
 ## Terminals
@@ -190,7 +194,7 @@ like this:
 | A project with only new, untracked files | VIKI checks changes to files Git already tracks, so such a folder gets no look. |
 | A project selection stored by an earlier version | VIKI Agent starts with Chat only. **Look on my behalf** checks projects only while a vault is the active one. |
 | A project's look item that closes and comes back | VIKI lists a project only from a check in the last half hour that found its changes idle for a day. It checks one folder at a time. So an item can close until that folder's next check. This can happen after VIKI Agent starts, after a failed check, or with more trusted folders than checks in half an hour. |
-| A project that uses Git LFS or another Git filter | VIKI's check runs `git status` there, as the Code tab does. So the folder's own Git filters run and may update their cache under `.git`. In a Bot copy, only Git LFS's own commands run. |
+| A project that uses Git LFS or another Git filter | VIKI's check runs `git status` there, as **Projects** does. So the folder's own Git filters run and may update their cache under `.git`. In a Bot worktree, only Git LFS's own commands run. |
 | A trusted project whose `.claude` settings or `.mcp.json` change after you trusted it | Chats there, VIKI's looks included, run the new hooks and servers without asking again. Set **Look on my behalf** to **Ask first** to start every look yourself. |
 
 ### Second looks and project plans
@@ -284,6 +288,7 @@ it.
 | Situation | What to expect |
 |---|---|
 | Optional voice on a new machine | Dictation may take longer on first start, especially when a GPU driver builds its cache. |
+| Dictation with the larger model on a computer without a GPU | It shows no words while you speak. The recognized text appears once you stop. |
 | Linux: **Read aloud** or hands-free finds no voice | System voices need speech-dispatcher and an output module, such as espeak-ng, installed. The voice list can also arrive after VIKI Agent checks it, so the first press may find none; a second press may then find it. |
 | Choosing Natural voices as the speech engine | Natural voices need Windows x64, an NVIDIA graphics card with 4 GB of memory and driver 570.65 or later. |
 | Natural voices for Japanese, Korean, German or Russian | Kokoro does not read them. Qwen3 or the system voice does. |

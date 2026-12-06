@@ -29,6 +29,8 @@ the Claude Agent SDK. The compiled app and installer builds run your own Claude 
 with Anthropic&#x27;s installer. On Windows: <code>irm https://claude.ai/install.ps1 | iex</code>. On macOS or
 Linux: <code>curl -fsSL https://claude.ai/install.sh | bash</code>. See
 <a href="https://code.claude.com/docs/en/setup">Anthropic&#x27;s setup guide</a>.</div></li>
+<li><strong class="label-term">GitHub CLI (<code>gh</code>)</strong><div class="label-body">optional. It reads a project&#x27;s issues and pull requests; without it the
+buttons read <strong>Push, then open on GitHub</strong>.</div></li>
 </ul>
 <p>The app uses the existing Claude Code CLI without installing or modifying it. Connect a model
 through either route:</p>
@@ -75,7 +77,7 @@ uv run viki-agent
 <ol>
 <li><strong>Install Claude Code</strong> (needed). VIKI Agent runs every chat through Claude Code and doesn&#x27;t install it. Anthropic&#x27;s setup guide and the install commands are in <strong>Settings → Providers</strong>. Restart VIKI Agent after installing.</li>
 <li><strong>Sign in to Claude, or connect a model</strong> (needed). <strong>Sign in</strong> opens Claude Code&#x27;s own sign-in, and VIKI Agent checks it when a chat starts. Or save a model connection and select <strong>Use for new chats</strong>.</li>
-<li><strong>Create or open a vault</strong> (needed for notes, Bots, Kanban and the persona). Choose <strong>Create a vault</strong>, <strong>Open a folder</strong> or <strong>Set up later</strong>. <strong>Open a folder</strong> registers an existing folder read-only: you can browse its notes and chat about them, and the app&#x27;s own note saving stays off there. A folder that already has its own Claude Code instructions, hooks, settings or Git repository asks you to confirm them before chats run there. Without a vault, chats still run in a shared temporary folder. A vault you create or open starts being used after the next restart.</li>
+<li><strong>Create or open a vault</strong> (needed for notes, Bots, Kanban and the persona). Choose <strong>Create a vault</strong>, <strong>Open a folder</strong> or <strong>Set up later</strong>. <strong>Open a folder</strong> registers an existing folder read-only: you can browse its notes and chat about them, and the app&#x27;s own note saving stays off there. A folder that already has its own Claude Code instructions, hooks, settings or Git repository asks you to confirm them before chats run there. Without a vault, chats still run in a shared temporary folder. A vault you create or open starts being used after the next restart. To work on code, open <strong>Projects</strong>, choose <strong>Add project…</strong> and trust the folder on its <strong>Settings</strong> tab.</li>
 </ol>
 <p>The guide also lists optional features: Bots and Kanban, model connections, projects, routines, voice and messaging. To open the guide again, use <strong>Help → Setup guide</strong>.</p>
 <p>A new vault can start from either of these:</p>
@@ -133,7 +135,7 @@ package lists.</div></li>
 macOS and Linux. This needs a supported drive: NTFS on Windows, APFS on macOS, or ext4, XFS, Btrfs
 or tmpfs on Linux. On another drive, such as a network drive, the vault stays read-only.</p>
 <h3 id="voice">Voice</h3>
-<p>Voice is optional. Dictation&#x27;s CPU model installs from <strong>Settings › Chat</strong> with <strong>Install
+<p>Voice is optional. <strong>Hands-free</strong> needs dictation and a system voice; it needs no GPU. Dictation&#x27;s CPU model installs from <strong>Settings › Chat</strong> with <strong>Install
 dictation</strong>, on Windows, macOS and Linux, needing no GPU and no checkout; see
 <a href="using-the-app.html#dictation">Dictation</a>. This checkout&#x27;s <code>scripts/voice_setup.py</code> remains the way
 to install the GPU (CUDA) backend&#x27;s files, and to list or check what is installed. To inspect

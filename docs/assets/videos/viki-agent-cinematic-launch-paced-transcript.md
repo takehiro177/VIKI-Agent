@@ -38,6 +38,5 @@ and the relevant grants and activity limits. A look at your code runs in plan mo
 nothing until you approve its plan; in this example the project's Claude Code settings allow the
 edit and the test command, so the approved change and its checks run without further prompts.
 This example has the optional Kanban skill configured for Chief.
-The Kanban view shows task status and ownership; opening a card does not start a Bot.
-The specialist chats are opened explicitly. Engineer prepares plans and briefs for a regular
-coding chat.
+The Kanban view shows task status and ownership; opening a card does not start a Bot; **Start** on a code card does.
+In this example Engineer prepares plans and briefs for a regular coding chat.
