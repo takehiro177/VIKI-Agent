@@ -11289,7 +11289,7 @@ export function App({
                         api={codeApi}
                         folders={[chatFilesFolder]}
                         activeId={chatFilesFolder.workspace_id}
-                        selected={codeRequest}
+                        selected={sidebarFileRequest()}
                         onOpen={openCodeFile}
                         {...(projectsOn
                           ? {
@@ -11645,6 +11645,15 @@ export function App({
     };
     fileRequests.current.set(tab, request);
     return request;
+  }
+  /** What the Files tab's tree marks as the open file: the middle preview's file, else the file tab
+   * in front of the focused pane, as a request with the sidebar's own client (the tree takes only
+   * a request read through `codeApi`). */
+  function sidebarFileRequest(): CodeOpenRequest | null {
+    if (codeRequest) return codeRequest;
+    const tab = drawnPanes && codeApi ? focusedGroup(panes.layout).active : null;
+    const request = tab === null ? null : paneRequest(tab);
+    return request && codeApi ? { ...request, api: codeApi } : null;
   }
   /** The pane holding file tab `owner`, by its label, for a refused Edit's sentence. */
   function paneLabelOf(owner: string): string {

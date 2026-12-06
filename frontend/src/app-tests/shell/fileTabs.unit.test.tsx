@@ -363,6 +363,46 @@ test("a Code tree file opens as a kept tab at the end of the chat's own strip, i
   expect(tabOf("f1").getAttribute("aria-selected")).toBe("true");
 });
 
+test("the Files tab's tree marks the file whose tab is in front, and no row once the chat is back", async () => {
+  await mount({ stored: chatAlone() });
+  await openFilesTab();
+  const marked = () =>
+    ["a.ts", "b.ts"].filter((name) => treeFile(name).getAttribute("aria-current") === "true");
+  expect(marked()).toEqual([]);
+
+  await click(treeFile("a.ts"));
+  expect(marked()).toEqual(["a.ts"]);
+
+  await click(treeFile("b.ts"));
+  expect(marked()).toEqual(["b.ts"]);
+
+  // The mark follows the tab in front, however it came there.
+  await click(tabOf("f1"));
+  expect(marked()).toEqual(["a.ts"]);
+
+  await click(tabOf(CHAT));
+  expect(marked()).toEqual([]);
+});
+
+test("closing the front file tab beside another file tab shows that file, and closing it shows the chat", async () => {
+  await mount({ stored: chatAlone() });
+  await openFilesTab();
+  await click(treeFile("a.ts"));
+  await click(treeFile("b.ts"));
+  await click(tabOf("f1"));
+  expect(stripIds()).toEqual([CHAT, "f1", "f2"]);
+
+  // D-11: the side-tab rule, so the file beside it comes to the front, not the chat.
+  await click(screen.getByRole("button", { name: "Close file" }));
+  expect(stripIds()).toEqual([CHAT, "f2"]);
+  expect(tabOf("f2").getAttribute("aria-selected")).toBe("true");
+  expect(screen.queryByLabelText("Message")).toBeNull();
+
+  await click(screen.getByRole("button", { name: "Close file" }));
+  expect(stripIds()).toEqual([CHAT]);
+  expect(screen.getByLabelText("Message")).toBeTruthy();
+});
+
 test("a click on a Files in this chat row opens a preview tab, and a click on another row replaces it in place", async () => {
   await chatWithFiles();
 

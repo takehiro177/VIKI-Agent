@@ -936,8 +936,15 @@ test.each([1200, 700])(
         .poll(() => code.locator(".cm-line").allTextContents())
         .toEqual(dirtyText.split("\n"));
       expect(wire.saves).toHaveLength(1);
+      // D-11: closing the file in front brings the tab beside it to the front. That is the next
+      // file here, so the chat stays behind it until that tab closes too.
+      await content.getByRole("button", { name: "Close file", exact: true }).click();
+      await fileTab(page, REF).waitFor({ state: "detached" });
+      await content.getByRole("listbox", { name: NEXT_REF, exact: true }).waitFor();
+      expect(await composer.count()).toBe(0);
       await content.getByRole("button", { name: "Close file", exact: true }).click();
       await content.waitFor({ state: "detached" });
+      expect(await fileTab(page, NEXT_REF).count()).toBe(0);
       expect(await composer.isVisible()).toBe(true);
       expect(await composer.inputValue()).toBe(DRAFT);
       expect(await chat?.evaluate((node) => node.isConnected)).toBe(true);
