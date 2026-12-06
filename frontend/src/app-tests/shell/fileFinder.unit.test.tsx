@@ -25,6 +25,7 @@ import type { TerminalRow } from "../../state/terminalProtocol";
 import type { TerminalStreams } from "../../state/terminalStreams";
 import type { Terminals } from "../../state/terminals";
 import { PANES_STORAGE_KEY } from "../../state/usePanes";
+import type { ToolRowView } from "../../state/view";
 import { fakeDurable } from "../../testDurable";
 import {
   capabilitiesFixture,
@@ -317,6 +318,93 @@ test("a pick leaves the focus on the new file tab, not on the tab that had it be
   expect(document.getElementById("session-tab-f1")?.getAttribute("aria-selected")).toBe("true");
   expect(document.activeElement).not.toBe(chatTab);
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: "src/a.ts" }));
+});
+
+/** Ctrl+P from tab f1 (the file in front, already open) and a pick of that same file. */
+async function pickFrontFile(): Promise<HTMLElement> {
+  const fileTab = document.getElementById("session-tab-f1") as HTMLElement;
+  expect(fileTab.getAttribute("aria-selected")).toBe("true");
+  fileTab.focus();
+  ctrlP(fileTab);
+  await settled();
+  await search("a.ts");
+  await act(async () => {
+    fireEvent.click(within(palette() as HTMLElement).getByRole("button", { name: "src/a.ts" }));
+  });
+  await settled();
+  expect(palette()).toBeNull();
+  return fileTab;
+}
+
+/** The chat's one turn read src/a.ts, so "Files in this chat" lists it. */
+async function chatRead(viki: ReturnType<typeof fakeViki>["viki"]): Promise<void> {
+  const rowView: ToolRowView = {
+    id: "r0",
+    tool: "Read",
+    row: { head: "Read", rest: "src/a.ts", tail: "" },
+    done: true,
+    isError: false,
+    summary: "read",
+    preview: "",
+    artifactStart: {
+      artifact_id: "r0",
+      kind: "file",
+      operation: "read",
+      path: "src/a.ts",
+      path_state: "workspace_relative",
+    },
+    artifactResult: {
+      artifact_id: "r0",
+      observation: "result",
+      byte_size: 1,
+      sha256: "",
+      preview: "",
+      truncated: false,
+      source_revision: "",
+      detail_ref: null,
+    },
+  };
+  await act(async () => {
+    viki.store.update(CHAT, (view) => ({
+      ...view,
+      turns: [
+        {
+          id: "t1",
+          user: null,
+          blocks: [{ kind: "tools", id: "r0", rows: [rowView] }],
+          status: "success",
+          usage: null,
+          durationMs: 0,
+          history: false,
+        },
+      ],
+    }));
+  });
+  await settled();
+}
+
+test("a pick of the file whose kept tab is already in front leaves the focus on that tab", async () => {
+  const stored = openFileTab(chatPane(), { workspaceId: W, ref: "src/a.ts" }, "keep");
+  await mount({ stored: must(stored) });
+  const fileTab = await pickFrontFile();
+
+  expect(document.activeElement).not.toBe(document.body);
+  expect(document.activeElement).toBe(fileTab);
+});
+
+test("a pick of the file whose preview tab is already in front leaves the focus on that tab", async () => {
+  // A preview is never written, so it opens from a "Files in this chat" row.
+  const { viki } = await mount({ stored: chatPane() });
+  await chatRead(viki);
+  await act(async () => {
+    fireEvent.click(document.querySelector(".digest-open[title='src/a.ts']") as HTMLElement);
+  });
+  await settled();
+  expect(document.querySelector(".session-tab[data-preview]")).not.toBeNull();
+  const fileTab = await pickFrontFile();
+
+  expect(document.activeElement).not.toBe(document.body);
+  expect(document.activeElement).toBe(fileTab);
 });
 
 test("Esc gives the focus back to the element that had it", async () => {

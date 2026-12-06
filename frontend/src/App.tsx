@@ -4003,6 +4003,9 @@ export function App({
       held.closest("textarea, input, select, .cm-editor, [contenteditable]")
     )
       return;
+    focusFileTabButton(tab);
+  }
+  function focusFileTabButton(tab: string): void {
     document.getElementById(`session-tab-${tab}`)?.focus();
   }
   /** Puts chat `id` in pane `groupId` at `zone` (in the centre, before tab `before`) and shows
@@ -6441,7 +6444,12 @@ export function App({
     const held = fileRequests.current.get(tab);
     if (held?.folder.workspace_id !== target.workspaceId || held.path !== target.ref)
       fileRequests.current.set(tab, { ...request, api: fileApi });
-    if (kept === "keep") focusOpenedFile(before);
+    // The pick of a file whose tab already fronts the pane mounts nothing new, so the focus goes
+    // to that tab's button, where Keep open sends it, as the Ctrl+P palette does not restore it.
+    if (kept === "keep") {
+      if (focusedGroup(before).active === tab) focusFileTabButton(tab);
+      else focusOpenedFile(before);
+    }
     if (currentCodeRequest.current) selectCodeRequest(null);
     if (drawer === "right") setDrawer(null);
   }
