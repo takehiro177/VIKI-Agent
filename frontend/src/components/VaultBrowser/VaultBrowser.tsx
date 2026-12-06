@@ -109,7 +109,7 @@ type Marks = {
   items: readonly VaultBookmark[];
 };
 type Link = { target: string; state: string; candidates: string[] };
-type Note = {
+export type Note = {
   ref: string;
   title: string;
   text: string;
@@ -425,7 +425,7 @@ function bookmarkItems(raw: Record<string, unknown>): VaultBookmark[] {
 const folderOf = (ref: string): string | null =>
   ref.includes("/") ? ref.slice(0, ref.indexOf("/")) : null;
 
-function displayTitle(note: { ref: string; title: string }): string {
+export function displayTitle(note: { ref: string; title: string }): string {
   if (!/^(skill|readme|index)(?:\.(?:md|markdown))?$/i.test(note.title)) return note.title;
   const parts = note.ref.split("/");
   const filename = parts.pop() ?? note.ref;
@@ -433,7 +433,7 @@ function displayTitle(note: { ref: string; title: string }): string {
   return parent ? `${parent} / ${filename}` : filename;
 }
 
-function noteResult(
+export function noteResult(
   raw: Record<string, unknown>,
   requestedRef: string,
 ): { note: Note; coverage: Coverage } {

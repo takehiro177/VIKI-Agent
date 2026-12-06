@@ -171,6 +171,12 @@ async function click(element: Element): Promise<void> {
   });
   await settled();
 }
+async function doubleClick(element: Element): Promise<void> {
+  await act(async () => {
+    fireEvent.doubleClick(element);
+  });
+  await settled();
+}
 
 const paneSections = () => [...document.querySelectorAll<HTMLElement>("section.conversation.pane")];
 const pane = (index: number) => paneSections()[index] as HTMLElement;
@@ -255,8 +261,8 @@ test("with a file tab in front of the chat, the right sidebar still shows the la
     }),
   );
 
-  await click(
-    within(screen.getByRole("region", { name: "Code sidebar" })).getByRole("button", {
+  await doubleClick(
+    within(screen.getByRole("region", { name: "Explorer" })).getByRole("button", {
       name: "a.ts",
     }),
   );
@@ -266,7 +272,7 @@ test("with a file tab in front of the chat, the right sidebar still shows the la
   expect(screen.getByRole("heading", { name: "a.ts" })).toBeTruthy();
   expect(screen.getByText("Files in this chat")).toBeTruthy();
   expect(document.querySelector('.digest-open[title="src/b.ts"]')).not.toBeNull();
-  expect(screen.getByRole("region", { name: "Code sidebar" })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Explorer" })).toBeTruthy();
 });
 
 test("closing the chat tab with two file panes open keeps the Message box in the chat pane, now empty", async () => {

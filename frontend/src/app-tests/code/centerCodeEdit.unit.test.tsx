@@ -102,7 +102,8 @@ async function click(element: HTMLElement) {
   await settled();
 }
 const content = () => screen.getByRole("region", { name: "Code content" });
-const sidebar = () => screen.getByRole("region", { name: "Code sidebar" });
+const sidebar = () => screen.getByRole("region", { name: "Explorer" });
+const unsaved = () => within(screen.getByRole("group", { name: "Unsaved changes" }));
 const area = () => screen.getByRole("textbox", { name: "Edit a.ts" }) as HTMLTextAreaElement;
 const composer = () => {
   const box = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
@@ -319,7 +320,6 @@ test.each([
   "back",
   "close",
   "escape",
-  "refresh",
   "file",
   "navigation",
   "session",
@@ -346,8 +346,6 @@ test.each([
       const close = within(content()).getByRole("button", { name: "Close code preview" });
       close.focus();
       await act(async () => fireEvent.keyDown(close, { key: "Escape" }));
-    } else if (exit === "refresh") {
-      await click(within(sidebar()).getByRole("button", { name: "Refresh" }));
     } else if (exit === "file") {
       await click(within(sidebar()).getByRole("button", { name: "b.ts" }));
     } else if (exit === "navigation") {
@@ -389,7 +387,7 @@ test.each([
       }),
     );
     await click(
-      within(screen.getByRole("group", { name: "Unsaved changes" })).getByRole("button", {
+      unsaved().getByRole("button", {
         name: "a.ts",
       }),
     );
@@ -436,7 +434,7 @@ test("old Save preserves newest RAM text and unload protection in a still-dirty 
   await click(within(sidebar()).getByRole("button", { name: "b.ts" }));
   await click(within(content()).getByRole("button", { name: "Edit" }));
   await click(
-    within(screen.getByRole("group", { name: "Unsaved changes" })).getByRole("button", {
+    unsaved().getByRole("button", {
       name: "a.ts",
     }),
   );

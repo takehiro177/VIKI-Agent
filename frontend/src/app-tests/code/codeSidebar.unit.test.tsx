@@ -53,7 +53,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function codeApi(): CodeApi {
+// `changed`: a.ts carries a git letter, so the Explorer opens it with its diff (Am-1); without it the
+// file opens plain, as every test of the file view expects.
+function codeApi(options: { changed?: boolean } = {}): CodeApi {
   return {
     tree: vi.fn<CodeApi["tree"]>(async (_id, path) => ({
       path,
@@ -77,16 +79,18 @@ function codeApi(): CodeApi {
       upstream: null,
       ahead: null,
       behind: null,
-      entries: [
-        {
-          path: "a.ts",
-          orig_path: null,
-          index: ".",
-          worktree: "M",
-          kind: "tracked",
-          private: false,
-        },
-      ],
+      entries: options.changed
+        ? [
+            {
+              path: "a.ts",
+              orig_path: null,
+              index: ".",
+              worktree: "M",
+              kind: "tracked",
+              private: false,
+            },
+          ]
+        : [],
       truncated: false,
     })),
     diff: vi.fn<CodeApi["diff"]>(async (_id, path) => ({
@@ -353,9 +357,7 @@ test("test_chat_remains_mounted_while_code_rail_opens", async () => {
   expect(container.querySelector('[data-region="center-pane"]')?.contains(codeContent())).toBe(
     true,
   );
-  expect(fileTexts(screen.getByRole("region", { name: "Code sidebar" }))).not.toContain(
-    "first line",
-  );
+  expect(fileTexts(screen.getByRole("region", { name: "Explorer" }))).not.toContain("first line");
   expect(composer()).toBe(box);
   expect(box.value).toBe("keep this draft");
   expect(fileTexts(codeContent())).toContain("first line");
@@ -368,7 +370,8 @@ test("test_chat_remains_mounted_while_code_rail_opens", async () => {
   expect(sessionStorage.getItem("viki.view")).toBe(persisted);
   await click(railTab("Files"));
   expect(fileTexts(codeContent())).toContain("first line");
-  expect(code.tree).toHaveBeenCalledTimes(1);
+  // One tree read for the first show and one for this re-show: the Explorer reads whenever it shows.
+  expect(code.tree).toHaveBeenCalledTimes(2);
   expect(shell.calls.filter((call) => call.method === "workspaces")).toHaveLength(1);
   expect(socket.sent.some((message) => message.type === "turn.send")).toBe(false);
   expect(code.save).not.toHaveBeenCalled();
@@ -466,7 +469,8 @@ test("App rechecks the current workspace even through an older preview callback"
   );
 });
 
-test.each(["refresh", "close", "registration"] as const)(
+// The Explorer has no Refresh button (it reads on show and after a reply), so that case is gone.
+test.each(["close", "registration"] as const)(
   "older preview callbacks cannot quote or open the editor after %s",
   async (invalidated) => {
     const { shell, socket, viki } = await mount();
@@ -474,11 +478,7 @@ test.each(["refresh", "close", "registration"] as const)(
     await openCodeFile();
     const stale = observedPreview();
     socket.sent.length = 0;
-    if (invalidated === "refresh") {
-      await click(screen.getByRole("button", { name: "Refresh" }));
-      await settled();
-      expect(observedPreview().request).not.toBe(stale.request);
-    } else if (invalidated === "close") {
+    if (invalidated === "close") {
       await click(screen.getByRole("button", { name: "Close code preview" }));
     } else {
       const registered = shell.data.workspaces.workspaces.find((row) => row.workspace_id === A);
@@ -521,16 +521,24 @@ test.each([false, true])(
   },
 );
 
-test("the Code rail is absent without a client and an empty registration set explains Settings", async () => {
+test("without a client or with no registration the Files tab says there is nothing to browse, and the Code rail is absent", async () => {
   await mount({ client: false });
   expect(screen.queryByRole("tab", { name: "Code" })).toBeNull();
   await click(railTab("Files"));
   expect(screen.getByRole("tab", { name: "Files" }).getAttribute("aria-selected")).toBe("true");
-  expect(screen.queryByRole("region", { name: "Code sidebar" })).toBeNull();
+  expect(
+    within(screen.getByRole("region", { name: "Explorer" })).getByText(
+      "Nothing to browse in this chat.",
+    ),
+  ).toBeTruthy();
   cleanup();
   const { code } = await mount({ empty: true });
   await click(railTab("Files"));
-  expect(screen.queryByRole("region", { name: "Code sidebar" })).toBeNull();
+  expect(
+    within(screen.getByRole("region", { name: "Explorer" })).getByText(
+      "Nothing to browse in this chat.",
+    ),
+  ).toBeTruthy();
   expect(code.tree).not.toHaveBeenCalled();
   expect(composer()).toBeTruthy();
 });
@@ -551,12 +559,18 @@ test("opening Code retries an unavailable listing once and reuses the existing s
 });
 
 test("changes open in center and the Files tab links to Projects", async () => {
-  await mount({ projects: true });
+  const { code } = await mount({ projects: true, service: codeApi({ changed: true }) });
   await click(railTab("Files"));
-  await click(screen.getByRole("tab", { name: "Changes" }));
   await settled();
-  await click(screen.getByRole("button", { name: ".M a.ts" }));
+  await click(screen.getByRole("button", { name: "Changed only" }));
   await settled();
+  expect(screen.getByRole("button", { name: "Changed only" }).getAttribute("aria-pressed")).toBe(
+    "true",
+  );
+  // Am-1: a file shown with a git letter opens with its diff, as the Changes sub-tab did.
+  await click(screen.getByRole("button", { name: "a.ts" }));
+  await settled();
+  expect(code.diff).toHaveBeenCalledWith(A, "a.ts", expect.anything());
   expect(within(codeContent()).getByText("+changed line")).toBeTruthy();
   expect(composer()).toBeTruthy();
   expect(
@@ -581,10 +595,10 @@ test("the same Code panel works through the existing drawer and rail tabs suppor
   await settled();
   expect(document.activeElement).toBe(railTab("Work"));
   expect(railTab("Work").getAttribute("aria-selected")).toBe("true");
-  expect(within(dialog).queryByRole("region", { name: "Code sidebar" })).toBeNull();
+  expect(within(dialog).queryByRole("region", { name: "Explorer" })).toBeNull();
   fireEvent.keyDown(railTab("Work"), { key: "End" });
   expect(document.activeElement).toBe(railTab("Files"));
-  expect(within(dialog).getByRole("region", { name: "Code sidebar" })).toBeTruthy();
+  expect(within(dialog).getByRole("region", { name: "Explorer" })).toBeTruthy();
   fireEvent.keyDown(railTab("Files"), { key: "Home" });
   expect(document.activeElement).toBe(home);
   await click(within(dialog).getByRole("button", { name: "Close" }));

@@ -15,6 +15,7 @@ Bots that learn only what you approve, a Vault and Kanban that are easier to rea
 - **Storage.** See how much space each worktree takes, set a budget, and reclaim build output from idle worktrees.
 - **Projects** replaces the earlier page for code: every worktree with its stage and one next step.
 - Settings › Vault keeps your vault; trust, sharing and the Claude account for a project live on its page. **Also in** on **New worktree** makes the same branch in other trusted projects.
+- **One Explorer in Files.** The right sidebar's **Files** tab browses this chat's folder, the project, the vault or the Bot, with Git letters and marks for what the chat changed or read. A click previews a file as a tab and a double click keeps it, and a vault note opens as a tab with its title and body, with **Edit** to open it in **Vault**.
 - **A Bot's files.** In a Bot's chat, the right sidebar's **Files** tab lists the files the Bot wrote across its chats under **Written by** the Bot, newest first.
 - **Small fixes.** A Bot's **Files** list and **Search sessions** now include a chat whose reply is still running. The right sidebar's four tabs stay on one row when the sidebar is narrow, and a Bot's chat no longer shows a plain chat's **Home** for a moment while it opens.
 - **Bots learn only what you approve.** On a Bot's page, **Reflect now** and **Dream now** propose what the Bot should remember, with the evidence quoted. Nothing is kept until you **Apply** it. **Import earlier memory** offers a Bot's older memory files the same way.

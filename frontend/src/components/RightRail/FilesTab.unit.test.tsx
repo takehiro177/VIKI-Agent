@@ -38,22 +38,42 @@ describe("FilesTab", () => {
     expect(line.compareDocumentPosition(written) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  test("the code folder alone shows without the empty line", () => {
-    render(<FilesTab folder={<i data-testid="folder" />} />);
-    expect(screen.getByTestId("folder")).toBeTruthy();
+  test("the explorer alone shows without the empty line", () => {
+    render(<FilesTab explorer={<i data-testid="explorer" />} />);
+    expect(screen.getByTestId("explorer")).toBeTruthy();
     expect(screen.queryByText("No files in this chat yet.")).toBeNull();
   });
 
-  test("a Bot chat in a worktree shows its code folder, then the written section", () => {
-    render(<FilesTab folder={<i data-testid="folder" />} written={<b data-testid="written" />} />);
-    const folder = screen.getByTestId("folder");
+  test("a Bot chat in a worktree shows its explorer, then the written section", () => {
+    render(
+      <FilesTab explorer={<i data-testid="explorer" />} written={<b data-testid="written" />} />,
+    );
+    const explorer = screen.getByTestId("explorer");
     const written = screen.getByTestId("written");
-    expect(folder.compareDocumentPosition(written) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      explorer.compareDocumentPosition(written) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(screen.queryByText("No files in this chat yet.")).toBeNull();
   });
 
   test("a shared thread in front never draws the written section", () => {
     render(<FilesTab thread written={<b data-testid="written" />} />);
     expect(screen.queryByTestId("written")).toBeNull();
+  });
+
+  test("explorer before sources before written", () => {
+    render(
+      <FilesTab
+        explorer={<i data-testid="explorer" />}
+        sources={<i data-testid="src" />}
+        written={<b data-testid="written" />}
+      />,
+    );
+    const explorer = screen.getByTestId("explorer");
+    const src = screen.getByTestId("src");
+    const written = screen.getByTestId("written");
+    expect(explorer.compareDocumentPosition(src) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(src.compareDocumentPosition(written) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText("No files in this chat yet.")).toBeNull();
   });
 });
