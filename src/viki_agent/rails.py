@@ -31,6 +31,16 @@ Rules (tests/acceptance/test_rails_accept.py pins them):
   and exception type, once per kind. Every lookup runs in
   `winproc.untrusted_git` (a vault's own repository settings are nobody's to trust, at any
   policy), and status stays out of submodules.
+- vault_git(vault): the same four lookups, giving the chip and, from the same status answer
+  (`--porcelain -z --no-renames`, read unstripped), the changed paths. `dirty` counts every
+  record. The list holds at most 200 paths (`truncated` when more qualified) and leaves out a
+  path longer than 1024 characters, one with a control character or lone surrogate, and one
+  with any part the code reader treats as private (`code.code_files.is_private`): private
+  names are counted, never listed or logged. A record that is not `XY path` makes the whole
+  status read fail (dirty None, changes None). The list is offered only when the vault folder
+  holds its own `.git` (a file in a linked worktree counts): below a bigger repository's top the
+  paths would be relative to that top, so changes is None and the chip is unchanged.
+  git_chip(vault) is its first item.
 - read(vault, project_dir): a Rails from the four parts, each computed on its own; a part that
   raises is logged at WARNING (the exception type, never a path) and replaced by its empty
   value ([], routines(), VaultCounts(0, 0, 0), the empty chip), so one bad file never blanks
@@ -49,11 +59,23 @@ from pathlib import Path
 from typing import Literal
 
 from viki_agent import winproc
-from viki_agent.events import AgentInfo, GitChip, Rails, Routine, VaultCounts
+from viki_agent.events import (
+    AgentInfo,
+    ChangedPath,
+    GitChip,
+    Rails,
+    Routine,
+    VaultChanges,
+    VaultCounts,
+)
 
-__all__ = ["agents", "counts", "git_chip", "last_runs", "rails_read", "routines"]
+__all__ = ["agents", "counts", "git_chip", "last_runs", "rails_read", "routines", "vault_git"]
 
 _LOGGER = logging.getLogger(__name__)
+
+# The changed-path list is for a narrow rail row list: past this the rest is only counted.
+_MAX_CHANGES = 200
+_MAX_CHANGED_PATH = 1024
 
 # Log each failed Git subcommand and exception type once per launch. A 60 s rail refresh
 # should not fill the rotating log with repeated expected failures; no path or stderr enters
@@ -228,8 +250,54 @@ def counts(vault: Path) -> VaultCounts:
 
 
 def git_chip(vault: Path) -> GitChip:
+    return vault_git(vault)[0]
+
+
+def _parse_status(raw: str) -> tuple[int, VaultChanges] | None:
+    """The record count and the listable paths of a `status --porcelain -z --no-renames` answer,
+    None when any record is not `XY path`. A private name is dropped from the list here and
+    nowhere else, so what leaves this function is already safe to send."""
+    # code_files imports the vault module, which imports this one: load it on first use.
+    from viki_agent.code.code_files import is_private
+
+    records = raw.split("\0")
+    if records[-1] == "":
+        records.pop()  # the terminator of the last record, or the whole of a clean answer
+    listed: list[ChangedPath] = []
+    eligible = 0
+    for record in records:
+        if len(record) < 4 or record[2] != " ":
+            return None
+        xy, path = record[:2], record[3:]
+        if (
+            len(path) > _MAX_CHANGED_PATH
+            or any(ord(char) < 32 or 0xD800 <= ord(char) <= 0xDFFF for char in path)
+            # An untracked folder ends with "/": cut it so no empty last part is tested.
+            or is_private(path.removesuffix("/").split("/"))
+        ):
+            continue
+        eligible += 1
+        if len(listed) < _MAX_CHANGES:
+            listed.append(ChangedPath(path=path, change=_change_kind(xy)))
+    return len(records), VaultChanges(paths=listed, truncated=eligible > _MAX_CHANGES)
+
+
+def _change_kind(xy: str) -> Literal["added", "modified", "deleted", "untracked", "conflicted"]:
+    if "U" in xy or xy in ("AA", "DD"):
+        return "conflicted"
+    if xy == "??":
+        return "untracked"
+    if "D" in xy:
+        return "deleted"
+    return "added" if "A" in xy else "modified"
+
+
+def vault_git(vault: Path) -> tuple[GitChip, VaultChanges | None]:
+    """The git chip and the vault's changed paths from the same four lookups. The changes are
+    None whenever the status read failed or its answer was malformed (the chip's dirty count is
+    then None too); `dirty` counts every record, the list leaves private names out."""
     if _has_git_scope_override():
-        return GitChip(branch="", head="", committed_at="", dirty=None)
+        return GitChip(branch="", head="", committed_at="", dirty=None), None
     # A vault's own repository settings are nobody's to trust, at any policy, so its lookups run
     # untrusted, and status stays out of submodules: their own settings name filter drivers
     # this read does not switch off.
@@ -237,12 +305,13 @@ def git_chip(vault: Path) -> GitChip:
     # Each normal lookup has a 5 s cap. A repo without detectable metadata needs one more
     # capped Git availability check, so the worst case is 25 s within the 60 s rail refresh.
     # These calls run in the read worker pool and must not strand the next poll.
-    def try_git(*args: str) -> str | None:
+    def try_git(*args: str, strip: bool = True) -> str | None:
         try:
-            return winproc.git(vault, *args, timeout=5.0).strip()
+            out = winproc.git(vault, *args, timeout=5.0)
         except Exception as exc:
             _warn_once(args[0], exc)
             return None
+        return out.strip() if strip else out
 
     with winproc.untrusted_git():
         # --show-current succeeds with an empty value on detached HEAD and still names an
@@ -250,7 +319,10 @@ def git_chip(vault: Path) -> GitChip:
         branch_read = try_git("branch", "--show-current")
         head_read = try_git("rev-parse", "--short", "HEAD")
         date_read = try_git("log", "-1", "--format=%cI")
-        status = try_git("status", "--porcelain", "--ignore-submodules=all")
+        # Unstripped: the first record of an unstaged change starts with a space.
+        status = try_git(
+            "status", "--porcelain", "-z", "--no-renames", "--ignore-submodules=all", strip=False
+        )
         absent = (
             status is None
             and branch_read is None
@@ -258,18 +330,35 @@ def git_chip(vault: Path) -> GitChip:
             and date_read is None
             and _proved_not_repository(vault)
         )
+    parsed = _parse_status(status) if status is not None else None
+    if status is not None and parsed is None:
+        # No record text reaches the log: only the fixed subcommand and a fixed type.
+        _warn_once("status", ValueError())
+    # Porcelain paths are relative to the repository's root, so below a bigger repository's top
+    # they would name files outside the vault: list only when the vault is the top itself.
+    # `.git` is a file in a linked worktree, and still marks its top. No extra git call.
+    listable = parsed is not None and _is_work_tree_top(vault)
     branch = branch_read or ""
     head = head_read or ""
     ref_state = "branch" if branch else "detached" if branch_read == "" and head else "unknown"
-    state = "known" if status is not None else "not_repository" if absent else "unknown"
-    return GitChip(
+    state = "known" if parsed is not None else "not_repository" if absent else "unknown"
+    chip = GitChip(
         branch=branch,
         head=head,
         committed_at=date_read or "",
-        dirty=len(status.splitlines()) if status is not None else None,
+        dirty=parsed[0] if parsed is not None else None,
         state=state,
         ref_state=ref_state,
     )
+    return chip, parsed[1] if parsed is not None and listable else None
+
+
+def _is_work_tree_top(vault: Path) -> bool:
+    try:
+        (vault / ".git").lstat()
+    except OSError:
+        return False
+    return True
 
 
 def _warn_once(subcommand: str, exc: Exception) -> None:
@@ -309,6 +398,7 @@ def rails_read(vault: Path, project_dir: Path) -> Rails:
     count = VaultCounts(knowledge=0, sources=0, inbox=0)
     counts_state: Literal["ready", "error"] = "error"
     chip = GitChip(branch="", head="", committed_at="", dirty=None)
+    changes: VaultChanges | None = None
     try:
         agent_list = agents(vault, last_runs(project_dir))
     except Exception as exc:
@@ -319,7 +409,7 @@ def rails_read(vault: Path, project_dir: Path) -> Rails:
     except Exception as exc:
         _LOGGER.warning("rails: counts failed (%s)", type(exc).__name__)
     try:
-        chip = git_chip(vault)
+        chip, changes = vault_git(vault)
     except Exception as exc:
         # Keep the other rails when an unexpected Git observation step raises outside
         # try_git. The fallback remains unknown and cannot certify a clean vault.
@@ -331,4 +421,5 @@ def rails_read(vault: Path, project_dir: Path) -> Rails:
         counts=count,
         git=chip,
         counts_state=counts_state,
+        changes=changes,
     )

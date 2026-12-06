@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -133,6 +134,8 @@ def test_a_worktree_change_goes_from_review_to_push_through_the_app(tmp_path: Pa
             "path": "a.txt",
             "change": "modified",
             "kind": "text",
+            "added": 1,
+            "deleted": 1,
         }
         assert len(entry["digest"]) == 64
         assert {key: before[key] for key in REVIEW_KEYS - {"entries", "integration"}} == {
@@ -181,8 +184,13 @@ def test_a_worktree_change_goes_from_review_to_push_through_the_app(tmp_path: Pa
         assert (after["head_oid"], after["entries"]) == (head, [])
         integration = after["integration"]
         assert (integration["ahead"], integration["behind"]) == (1, 0)
-        assert integration["commits"] == [{"oid": head, "subject": "Change a"}]
-        assert integration["paths"] == [{"path": "a.txt", "change": "modified", "kind": "text"}]
+        [commit] = integration["commits"]
+        assert (commit["oid"], commit["subject"]) == (head, "Change a")
+        # The commit's own date, as git prints it with an offset; its value is the test's clock.
+        assert datetime.fromisoformat(commit["committed_at"]).tzinfo is not None
+        assert integration["paths"] == [
+            {"path": "a.txt", "change": "modified", "kind": "text", "added": 1, "deleted": 1}
+        ]
         ranged = _answer(
             client.get(
                 f"{code}/review/file?path=a.txt&worktree={worktree_id}&range=integration",

@@ -15,9 +15,9 @@ const integration = (over: Record<string, unknown> = {}) => ({
   fast_forward: true,
   ahead: 1,
   behind: 0,
-  commits: [{ oid: OID, subject: "Add x" }],
+  commits: [{ oid: OID, subject: "Add x", committed_at: null }],
   commits_truncated: false,
-  paths: [{ path: "a.ts", change: "added", kind: "text" }],
+  paths: [{ path: "a.ts", change: "added", kind: "text", added: null, deleted: null }],
   paths_truncated: false,
   ...over,
 });
@@ -28,8 +28,8 @@ const review = (over: Record<string, unknown> = {}) => ({
   head_oid: OID,
   in_progress: false,
   entries: [
-    { path: "a.ts", change: "added", kind: "text", digest: DIGEST },
-    { path: "b.bin", change: "modified", kind: "binary" },
+    { path: "a.ts", change: "added", kind: "text", digest: DIGEST, added: null, deleted: null },
+    { path: "b.bin", change: "modified", kind: "binary", added: null, deleted: null },
   ],
   truncated: false,
   remote: "origin",
@@ -304,4 +304,51 @@ test("an aborted signal stops the call", async () => {
   const running = createReviewApi("t", pending).review(W, null, live.signal);
   live.abort();
   await expect(running).rejects.toThrow("aborted");
+});
+
+test("review asks for the base range and parses counts and commit dates", async () => {
+  const body = review({
+    entries: [
+      { path: "a.ts", change: "added", kind: "text", digest: DIGEST, added: 12, deleted: 3 },
+    ],
+    integration: integration({
+      commits: [{ oid: OID, subject: "Add x", committed_at: "2026-12-06T09:12:00+09:00" }],
+      paths: [{ path: "a.ts", change: "added", kind: "text", added: 80, deleted: 4 }],
+    }),
+  });
+  const fetchImpl = reply(body);
+  expect(
+    await createReviewApi("tok", fetchImpl).review(W, T, undefined, { range: "base" }),
+  ).toEqual(body);
+  expect(call(fetchImpl)[0]).toBe(
+    `/api/v2/code/${W}/review?${new URLSearchParams({ worktree: T, range: "base" })}`,
+  );
+});
+
+test("review treats absent counts and dates as null and rejects bad ones", async () => {
+  const raw = review({
+    entries: [{ path: "a.ts", change: "added", kind: "text", digest: DIGEST }],
+    integration: integration({
+      commits: [{ oid: OID, subject: "s" }],
+      paths: [{ path: "a", change: "added", kind: "text" }],
+    }),
+  });
+  const parsed = await createReviewApi("tok", reply(raw)).review(W, T);
+  expect(parsed.entries[0]).toMatchObject({ added: null, deleted: null });
+  expect(parsed.integration?.commits[0]?.committed_at).toBeNull();
+  expect(parsed.integration?.paths[0]).toMatchObject({ added: null, deleted: null });
+  for (const over of [
+    { entries: [{ path: "a", change: "added", kind: "binary", added: -1 }] },
+    { entries: [{ path: "a", change: "added", kind: "binary", deleted: "3" }] },
+    {
+      integration: integration({
+        paths: [{ path: "a", change: "added", kind: "text", added: 1.5 }],
+      }),
+    },
+    { integration: integration({ commits: [{ oid: OID, subject: "s", committed_at: 5 }] }) },
+  ]) {
+    expect(await code(createReviewApi("tok", reply(review(over))).review(W, T))).toBe(
+      "unavailable",
+    );
+  }
 });

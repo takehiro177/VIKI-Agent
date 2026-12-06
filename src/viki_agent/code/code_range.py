@@ -48,9 +48,13 @@ _RAW = re.compile(
 )
 _NUMSTAT = re.compile(r"([0-9]+|-)\t([0-9]+|-)\t(.+)", re.DOTALL)
 _SIZE = re.compile(r"[0-9]+")
+_ISO_DATE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z|[+-][0-9]{2}:[0-9]{2})"
+)
 _COUNTS = re.compile(r"([0-9]+)\t([0-9]+)\n")
 _OBJECT_TYPES = ("blob", "tree", "commit")
 _UNFILTERED = ("unspecified", "unset")
+_NO_COUNT_KINDS: frozenset[Kind] = frozenset({"private", "unsupported_name", "submodule"})
 _CHANGE: dict[str, Change] = {"A": "added", "M": "modified", "T": "modified", "D": "deleted"}
 
 
@@ -66,6 +70,7 @@ class TreeEntry:
 class Commit:
     oid: str
     subject: str
+    committed_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -73,6 +78,8 @@ class RangePath:
     path: str
     change: Change
     kind: Kind
+    added: int | None = None
+    deleted: int | None = None
 
 
 @dataclass(frozen=True)
@@ -239,14 +246,19 @@ def _deltas(raw: str) -> list[_Delta]:
     return deltas
 
 
-def _binary_by_path(raw: str) -> dict[str, bool]:
-    binary: dict[str, bool] = {}
+def _numstat(raw: str) -> dict[str, tuple[int, int] | None]:
+    """Each path's (added, deleted) lines from `diff --numstat -z`; None marks a binary path."""
+    counts: dict[str, tuple[int, int] | None] = {}
     for field in _fields(raw):
         match = _NUMSTAT.fullmatch(field)
-        if match is None or (match[1] == "-") != (match[2] == "-") or match[3] in binary:
+        if match is None or (match[1] == "-") != (match[2] == "-") or match[3] in counts:
             raise CodeError("git_failed")
-        binary[match[3]] = match[1] == "-"
-    return binary
+        counts[match[3]] = None if match[1] == "-" else (int(match[1]), int(match[2]))
+    return counts
+
+
+def _binary_by_path(raw: str) -> dict[str, bool]:
+    return {path: count is None for path, count in _numstat(raw).items()}
 
 
 def _kind(
@@ -284,60 +296,70 @@ def range_paths(
     )
     if not deltas:
         return (), False
-    binary = _binary_by_path(
+    counts = _numstat(
         git.output(
             root,
             *("diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"),
             *(base, head, "--"),
         )
     )
-    if not binary.keys() <= {delta.path for delta in deltas}:
+    if not counts.keys() <= {delta.path for delta in deltas}:
         raise CodeError("git_failed")
+    binary = {path: count is None for path, count in counts.items()}
     kept = deltas[:MAX_RANGE_PATHS]
     paths = [delta.path for delta in kept]
     before = tree_entries(git, root, base, paths)
     after = tree_entries(git, root, head, paths)
     attributes = filters(git, root, paths, source=head)
-    return (
-        tuple(
-            RangePath(
-                delta.path,
-                _CHANGE[delta.status],
-                _kind(
-                    delta,
-                    binary,
-                    (before.get(delta.path), after.get(delta.path)),
-                    attributes[delta.path],
-                ),
-            )
-            for delta in kept
-        ),
-        len(deltas) > MAX_RANGE_PATHS,
-    )
+    found: list[RangePath] = []
+    for delta in kept:
+        kind = _kind(
+            delta, binary, (before.get(delta.path), after.get(delta.path)), attributes[delta.path]
+        )
+        # The worktree half shows no counts for a path it will not show; numstat still lists
+        # these, so they are left out here.
+        shown = kind not in _NO_COUNT_KINDS
+        added, deleted = (counts.get(delta.path) or (None, None)) if shown else (None, None)
+        found.append(RangePath(delta.path, _CHANGE[delta.status], kind, added, deleted))
+    return tuple(found), len(deltas) > MAX_RANGE_PATHS
 
 
 def _commits(raw: str) -> tuple[tuple[Commit, ...], bool]:
     fields = _fields(raw)
-    if len(fields) % 2 or len(fields) > 2 * (MAX_COMMITS + 1):
+    if len(fields) % 3 or len(fields) > 3 * (MAX_COMMITS + 1):
         raise CodeError("git_failed")
+    # A date off the pattern (a five-digit year, a malformed offset) is only that field's loss:
+    # the commit still lists, without a time.
     commits = [
-        Commit(oid, subject) for oid, subject in zip(fields[0::2], fields[1::2], strict=True)
+        Commit(oid, subject, date if _ISO_DATE.fullmatch(date) else None)
+        for oid, date, subject in zip(fields[0::3], fields[1::3], fields[2::3], strict=True)
     ]
     if not all(OID.fullmatch(commit.oid) for commit in commits):
         raise CodeError("git_failed")
     return (
-        tuple(Commit(c.oid, c.subject[:MAX_SUBJECT_CHARS]) for c in commits[:MAX_COMMITS]),
+        tuple(
+            Commit(c.oid, c.subject[:MAX_SUBJECT_CHARS], c.committed_at)
+            for c in commits[:MAX_COMMITS]
+        ),
         len(commits) > MAX_COMMITS,
     )
 
 
-def integration(git: CodeGit, folder: Path, head_oid: str) -> Integration:
-    """What integrating `head_oid` into the folder's current branch would bring in."""
+def integration(
+    git: CodeGit, folder: Path, head_oid: str, *, base: tuple[str, str] | None = None
+) -> Integration:
+    """What integrating `head_oid` into the folder's current branch would bring in. With
+    `base=(name, oid)` the target is that commit under that name and the folder's branch is not
+    read; the paths then run from the merge base (the base commit when there is none)."""
     _rev(head_oid)
-    target_branch = git.branch(folder)
-    if target_branch is not None and not valid_branch(target_branch):
-        raise CodeError("unsupported_branch")
-    target = git.head(folder)
+    if base is None:
+        target_branch = git.branch(folder)
+        if target_branch is not None and not valid_branch(target_branch):
+            raise CodeError("unsupported_branch")
+        target = git.head(folder)
+    else:
+        target_branch, target = base
+        _rev(target)
     found = git.answer(folder, "merge-base", target, head_oid)
     merge_base = None if found is None else _one_oid(found)
     counts = _COUNTS.fullmatch(
@@ -348,11 +370,12 @@ def integration(git: CodeGit, folder: Path, head_oid: str) -> Integration:
     commits, commits_truncated = _commits(
         git.output(
             folder,
-            *("log", "-z", "--format=%H%x00%s", f"--max-count={MAX_COMMITS + 1}"),
+            *("log", "-z", "--format=%H%x00%cI%x00%s", f"--max-count={MAX_COMMITS + 1}"),
             *(f"{target}..{head_oid}", "--"),
         )
     )
-    paths, paths_truncated = range_paths(git, folder, target, head_oid)
+    paths_from = target if base is None else (merge_base or target)
+    paths, paths_truncated = range_paths(git, folder, paths_from, head_oid)
     return Integration(
         target_branch=target_branch,
         target_oid=target,

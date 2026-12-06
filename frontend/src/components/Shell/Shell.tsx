@@ -95,6 +95,10 @@ export interface ShellProps {
   /** Personal positive preferences; null or omitted uses the default width. */
   railWidths?: { left: number | null; right: number | null };
   onRailWidthCommit?: (side: "left" | "right", width: number | null) => void;
+  /** Reports whether the docked right rail is collapsed to nothing. False whenever the rail is not
+   * docked (a drawer shows its tabs whatever the docked rail's collapse), so it tracks what is
+   * on screen. */
+  onRightCollapsedChange?: (collapsed: boolean) => void;
 }
 
 const BOTH_DOCKED: LayoutMode = { leftDocked: true, rightDocked: true };
@@ -124,6 +128,7 @@ export function Shell({
   onPaneModeChange,
   railWidths,
   onRailWidthCommit,
+  onRightCollapsedChange,
 }: ShellProps) {
   const id = useId();
   const leftRequest = railWidths?.left ?? null;
@@ -134,6 +139,11 @@ export function Shell({
     right: clampResize(rightRequest ?? 320, 240, 560),
   });
   const [collapsed, setCollapsed] = useState({ left: false, right: false });
+  const rightCollapsed = collapsed.right && layout.rightDocked;
+  useLayoutEffect(
+    () => onRightCollapsedChange?.(rightCollapsed),
+    [rightCollapsed, onRightCollapsedChange],
+  );
   const [preview, setPreview] = useState<{ left: number | null; right: number | null }>({
     left: null,
     right: null,

@@ -41,6 +41,7 @@ from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import DriverConfig
 from viki_agent.events import (
     AgentInfo,
+    ChangedPath,
     Event,
     GitChip,
     Rails,
@@ -49,6 +50,7 @@ from viki_agent.events import (
     SessionRow,
     SessionsResult,
     SessionStarted,
+    VaultChanges,
     VaultCounts,
 )
 from viki_agent.profiles.profile_capabilities import FIXTURE_VERSION
@@ -2140,6 +2142,40 @@ def test_rails_wire_reports_explicit_count_state_but_preserves_legacy_shape(
         assert seen[0][1] != app.client.portal.call(threading.get_ident)
 
 
+@pytest.mark.parametrize("listed", [False, True], ids=["status-failed", "status-listed"])
+def test_rails_route_shows_the_vault_changes_only_when_the_status_read_gave_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listed: bool
+) -> None:
+    changes = VaultChanges(
+        paths=[
+            ChangedPath(path="30-knowledge/Deny rules hold.md", change="modified"),
+            ChangedPath(path="00-inbox/", change="untracked"),
+        ],
+        truncated=False,
+    )
+    value = Rails(
+        agents=[],
+        gates=[],
+        routines=rails.routines(),
+        counts=VaultCounts(knowledge=0, sources=0, inbox=0),
+        git=GitChip(branch="main", head="abc123", committed_at="", dirty=2 if listed else None),
+        changes=changes if listed else None,
+    )
+    monkeypatch.setattr(rails, "rails_read", lambda _vault, _project: value)
+    with running(tmp_path) as app:
+        body = app.client.get("/api/rails", headers=BEARER).json()
+    if listed:
+        assert body["changes"] == {
+            "paths": [
+                {"path": "30-knowledge/Deny rules hold.md", "change": "modified"},
+                {"path": "00-inbox/", "change": "untracked"},
+            ],
+            "truncated": False,
+        }
+    else:
+        assert "changes" not in body
+
+
 @pytest.mark.parametrize("fails", [False, True], ids=["count-returned", "count-raised"])
 def test_rails_route_reports_the_actual_count_call_outcome(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: bool
@@ -2156,8 +2192,8 @@ def test_rails_route_reports_the_actual_count_call_outcome(
     monkeypatch.setattr(rails, "counts", observed)
     monkeypatch.setattr(
         rails,
-        "git_chip",
-        lambda *_args, **_kwargs: GitChip(branch="", head="", committed_at="", dirty=0),
+        "vault_git",
+        lambda *_args, **_kwargs: (GitChip(branch="", head="", committed_at="", dirty=0), None),
     )
     with running(tmp_path) as app:
         response = app.client.get("/api/rails", headers=BEARER)
