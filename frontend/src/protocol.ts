@@ -371,11 +371,23 @@ export interface RateLimitData {
   kind: string;
   resets_at: number;
 }
+/** A shell command Claude Code runs in the background, from its own task frame (events.py
+ * `BackgroundShell`). */
+export interface BackgroundShell {
+  /** The Bash or PowerShell tool_use id. */
+  block_id: string;
+  /** One line, at most 160 characters. */
+  description: string;
+  /** ISO 8601 UTC, when the driver saw the task start. */
+  started_at: string;
+}
 /** The chat's agents running in the background, plus one while the driver waits for the turn
- * Claude Code may start after one of them ended. Sent when the count changes; 0 when the process
- * ends or the session drops it. */
+ * Claude Code may start after one of them ended, and its running background shells (the newest
+ * ten, in start order), which never count. Sent when either changes; 0 and no shells when the
+ * process ends or the session drops it. `shells` is left out while there are none. */
 export interface BackgroundChangedData {
   agents: number;
+  shells?: BackgroundShell[];
 }
 export interface VaultSessionsData {
   others: OtherSession[];
@@ -454,7 +466,14 @@ export type Envelope = {
 }[EventType];
 
 export type HistoryItem = { [K in EventType]: { type: K; data: EventMap[K] } }[EventType];
-export type SnapshotItem = HistoryItem & { native_request?: NativeRequest };
+export type SnapshotItem = HistoryItem & {
+  native_request?: NativeRequest;
+  /** On an open card (question.asked, permission.requested) only: the 0-based position, among
+   * the turns this snapshot holds, of the turn that was last when the card arrived
+   * (stream_state.py `StreamState._card_item`). Left out when that turn is gone or there was
+   * none, and by an older server. */
+  turn_index?: number;
+};
 
 export interface SnapshotState {
   live: boolean;
@@ -469,6 +488,8 @@ export interface SnapshotState {
   rate_limit: RateLimitData | null;
   /** The last background.changed count (stream_state.py `StreamState.state`). */
   background?: number;
+  /** The last background.changed shells, present only while non-empty. */
+  shells?: BackgroundShell[];
 }
 
 export interface SessionSnapshot {

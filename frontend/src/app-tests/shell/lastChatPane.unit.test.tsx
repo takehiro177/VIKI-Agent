@@ -4,6 +4,7 @@
  * focused chat pane correctly (the new-conversation landing plus the Message box); this pins
  * the model-level fix (`state/panes.ts`'s `shape`/`canonicalize` keep one empty chat group alive
  * while a file group survives) through the real App. Pattern: `src/app-tests/shell/filePanes.unit.test.tsx`.
+ * A file tab in front of the chat's own pane likewise leaves the sidebar on the last chat.
  */
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -123,7 +124,7 @@ async function settled(): Promise<void> {
   });
 }
 
-async function mount(stored: PaneLayout): Promise<void> {
+async function mount(stored: PaneLayout): Promise<ReturnType<typeof fakeViki>> {
   window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(stored));
   const fake = fakeViki();
   const shell = fakeShellApi({
@@ -161,6 +162,7 @@ async function mount(stored: PaneLayout): Promise<void> {
   });
   await settled();
   await settled();
+  return fake;
 }
 
 async function click(element: Element): Promise<void> {
@@ -203,6 +205,68 @@ test("closing the chat tab with one file pane open keeps the Message box in the 
   await click(screen.getByRole("button", { name: "New session" }));
   expect(within(pane(0)).getAllByRole("tab")).toHaveLength(1); // the new chat lands back in pane 0
   expect(screen.getByLabelText("Message").closest("section.pane")).toBe(pane(0));
+});
+
+test("with a file tab in front of the chat, the right sidebar still shows the last chat's files", async () => {
+  const { viki } = await mount(chatAlone());
+  // The chat's one turn read src/b.ts, so its Files tab lists it.
+  await act(async () => {
+    viki.store.update(CHAT, (view) => ({
+      ...view,
+      turns: [
+        {
+          id: "t1",
+          user: null,
+          blocks: [
+            {
+              kind: "tools",
+              id: "r1",
+              rows: [
+                {
+                  id: "r1",
+                  tool: "Read",
+                  row: { head: "Read", rest: "src/b.ts", tail: "" },
+                  done: true,
+                  isError: false,
+                  summary: "read",
+                  preview: "",
+                  artifactStart: {
+                    artifact_id: "r1",
+                    kind: "file",
+                    operation: "read",
+                    path: "src/b.ts",
+                    path_state: "workspace_relative",
+                  },
+                },
+              ],
+            },
+          ],
+          status: "success",
+          usage: null,
+          durationMs: 0,
+          history: false,
+        },
+      ],
+    }));
+  });
+  await click(
+    within(screen.getByRole("tablist", { name: "Right sidebar" })).getByRole("tab", {
+      name: "Files",
+    }),
+  );
+
+  await click(
+    within(screen.getByRole("region", { name: "Code sidebar" })).getByRole("button", {
+      name: "a.ts",
+    }),
+  );
+
+  // a.ts is in front of the chat's own pane, and the sidebar stays on the chat.
+  expect(document.getElementById("session-tab-f1")?.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("heading", { name: "a.ts" })).toBeTruthy();
+  expect(screen.getByText("Files in this chat")).toBeTruthy();
+  expect(document.querySelector('.digest-open[title="src/b.ts"]')).not.toBeNull();
+  expect(screen.getByRole("region", { name: "Code sidebar" })).toBeTruthy();
 });
 
 test("closing the chat tab with two file panes open keeps the Message box in the chat pane, now empty", async () => {

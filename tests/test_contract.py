@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import re
 from pathlib import Path
 from typing import Literal, get_args, get_origin, get_type_hints
 
 from viki_agent import events, session
 from viki_agent.conversations.artifacts import ArtifactDetailRef, ArtifactResult, ArtifactStart
+from viki_agent.conversations.stream_state import StreamState
 from viki_agent.turn_input import Attachment
 
 PROTOCOL = (Path(__file__).parents[1] / "frontend" / "src" / "protocol.ts").read_text(
@@ -29,6 +31,7 @@ NESTED = (
     events.ToolRow,
     events.Usage,
     events.OtherSession,
+    events.BackgroundShell,
     events.SessionRow,
     events.SearchHit,
     events.SessionsResult,
@@ -186,6 +189,41 @@ def test_envelopes_serialise() -> None:
             "parent_id": "",
         },
     }
+
+
+def test_background_changed_leaves_shells_out_until_there_is_one() -> None:
+    assert events.BackgroundChanged(agents=1).data() == {"agents": 1}
+    shell = events.BackgroundShell(
+        block_id="toolu_01ABC", description="npm run dev", started_at="2026-12-07T09:14:03.120Z"
+    )
+    envelope = events.BackgroundChanged(agents=0, shells=(shell,)).envelope("s1", 3)
+    assert json.loads(json.dumps(envelope))["data"] == {
+        "agents": 0,
+        "shells": [
+            {
+                "block_id": "toolu_01ABC",
+                "description": "npm run dev",
+                "started_at": "2026-12-07T09:14:03.120Z",
+            }
+        ],
+    }
+
+
+def test_a_snapshot_card_carries_the_turn_index_protocol_ts_names() -> None:
+    state = StreamState()
+    for seq, event in enumerate(
+        (
+            events.UserMessage(text="one"),
+            events.PermissionRequested(tool_use_id="toolu_1", kind="tool", tool="Read", summary=""),
+            events.UserMessage(text="two"),
+        ),
+        start=1,
+    ):
+        state.append(event.envelope("s1", seq))
+    card = state.snapshot()["events"][-1]
+    assert card["type"] == "permission.requested" and card["turn_index"] == 0
+    declared = re.search(r"export type SnapshotItem = (.*?)\};", PROTOCOL, flags=re.S)
+    assert declared and re.search(r"^\s*turn_index\?: number;", declared.group(1), flags=re.M)
 
 
 def test_steer_events_serialise() -> None:

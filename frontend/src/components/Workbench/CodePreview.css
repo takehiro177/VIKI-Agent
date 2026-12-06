@@ -74,3 +74,10 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.file-tab-preview-note {
+  --preview-note: var(--t3);
+  color: var(--preview-note);
+  font-size: 12px;
+  font-style: italic;
+}

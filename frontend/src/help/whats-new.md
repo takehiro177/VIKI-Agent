@@ -4,6 +4,7 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **A chat's Home shows its status, an outline of your prompts and the background commands Claude Code reports.** The commands show in a chat that is not a Bot's or a thread's.
 - **A fuller Work tab.** In a worktree chat, the right sidebar's **Work** tab shows the pull request with its checks, the **Changes** against the base and the **Commits** ahead of it, and its name carries a mark while the worktree needs you; it ends with **Branches · {project}**, the project's worktrees as a branch tree. In a vault chat it lists the notes changed since the last commit and the projects shared with the chat.
 - **Bots work on their own.** A project switch lets a To do code card start by itself while a window is open, at most 2 at once (a stopped card waits for your **Start**), and lets Claude Code's auto mode decide most commands of a code card's Bots instead of you; a push guard refuses their pushes and GitHub changes in the spellings it recognises, so protect important branches on GitHub too. **Needs you** also shows a card whose chat waits for you.
 - **Start a code card on Kanban.** Engineer and Checker share one worktree, and you publish its draft pull request from the card.
@@ -18,6 +19,7 @@ Bots that learn only what you approve, a Vault and Kanban that are easier to rea
 - **Bots learn only what you approve.** On a Bot's page, **Reflect now** and **Dream now** propose what the Bot should remember, with the evidence quoted. Nothing is kept until you **Apply** it. **Import earlier memory** offers a Bot's older memory files the same way.
 - **Vault reader.** On **Knowledge**, **Sources**, **Maps** and **Everything else**, an opened note sits beside the list in a wide window. With no note open, **Knowledge**, **Sources** and **Maps** show the section at a glance.
 - **Kanban answers.** **Needs you** lists the cards waiting for you, with one-click answers and 10 seconds to undo. In a vault VIKI Agent doesn't save to, your answer goes to the card's Bot as a message you see before it is sent.
+- **Files open as tabs.** Files open as tabs beside your chats, with a preview tab, **Keep open** and `Ctrl`+`P` to find a file.
 - **Shared threads open as tabs.** A shared Bot thread is a tab beside your chats: open it from the **Bots** section in the left sidebar, or start one with its **+** menu's **New shared thread**. The **Bot threads** screen and its icon are gone, and **Participants** now sit in the right sidebar's **Home** tab. The thread tab comes back after a restart, paused. A build older than this one that starts while a thread tab is saved opens with a single pane and then saves its own layout, so the saved tabs are forgotten.
 - **Bot threads.** A working Bot shows one status line, and a finished Bot shows its message; **Open Bot chat** still shows every step.
 - **More chats at once.** Up to 30 Claude Code sessions run at the same time, up from 8. Change it in **Settings › Chat › Sessions running at once**.

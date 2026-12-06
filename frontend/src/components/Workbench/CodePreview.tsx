@@ -43,6 +43,9 @@ export interface CodePreviewProps {
   inPane?: boolean;
   /** Whether the heading takes the keyboard focus on mount; read at mount only. */
   autoFocus?: boolean;
+  /** Given for a preview tab: the view says so and offers Keep open, and a first real edit calls
+   * it too. A kept tab or the middle preview passes nothing. */
+  onKeep?: () => void;
 }
 
 type Shown = { request: CodeOpenRequest } & (
@@ -78,6 +81,7 @@ export function CodePreview({
   onShowEditor,
   inPane = false,
   autoFocus = true,
+  onKeep,
 }: CodePreviewProps) {
   const [shown, setShown] = useState<Shown | null>(null);
   const [mode, setMode] = useState<"file" | "diff">("file");
@@ -159,6 +163,23 @@ export function CodePreview({
     claimEditor(request.folder.workspace_id, request.path, owner);
     return () => releaseEditor(request.folder.workspace_id, request.path, owner);
   }, [isEditing, request.folder.workspace_id, request.path, owner]);
+  // A real edit is the file's unsaved buffer appearing while this view edits a file that had none
+  // when Edit was chosen: opening the editor, a resumed draft and a Revert are not one. One call per
+  // editing session, so typing back and forth cannot keep twice.
+  const keepRef = useRef(onKeep);
+  keepRef.current = onKeep;
+  const editStart = useRef<{ request: CodeOpenRequest; clean: boolean } | null>(null);
+  useEffect(() => {
+    if (!isEditing) {
+      editStart.current = null;
+      return;
+    }
+    if (editStart.current?.request !== request) editStart.current = { request, clean: !retained };
+    if (editStart.current.clean && retained) {
+      editStart.current.clean = false;
+      keepRef.current?.();
+    }
+  }, [isEditing, retained, request]);
   // A save changed the file: a view that is not editing it reads it again, keeping the content it
   // shows, with its mode and scroll, until the new read lands; an editing view reads it again at
   // its editor's Close.
@@ -345,6 +366,14 @@ export function CodePreview({
           {request.path}
         </h2>
         <div className="code-preview-actions">
+          {onKeep && (
+            <>
+              <span className="file-tab-preview-note">Preview · the next file replaces it</span>
+              <button type="button" className="btn txt sm" onClick={onKeep}>
+                Keep open
+              </button>
+            </>
+          )}
           {!isEditing && file?.text !== null && file && (
             <button
               ref={editButton}

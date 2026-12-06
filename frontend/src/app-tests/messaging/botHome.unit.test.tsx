@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
-import { fakeRest, fakeViki, sessionRow } from "../../accept/m3b/fakes";
+import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
 import type { RoutineItem, RoutinesApi } from "../../clients/automation/routinesApi";
 import type { BotCardRun, BotRow, BotsApi, BotThreads } from "../../clients/messaging/botsApi";
 import type { SavedBotThread } from "../../clients/messaging/botThreadGroups";
@@ -18,6 +18,7 @@ import {
   ProfileLaunchApiError,
 } from "../../clients/profiles/profileLaunchApi";
 import { t } from "../../i18n/t";
+import type { Envelope } from "../../protocol";
 import { serializeLayout } from "../../state/paneFormat";
 import { openTab, openThread, singlePane } from "../../state/panes";
 import { PANES_STORAGE_KEY } from "../../state/usePanes";
@@ -408,6 +409,109 @@ test("a shared thread tab in front of a Bot's chat shows Participants, not the B
   // Up next stays beside a thread: only a Bot's chat without a thread tab drops it for Home, and
   // this is the line that tells `botHomeShown` apart from a thread (Participants win either way).
   expect(app.container.querySelector(".rail-up-next")).not.toBeNull();
+});
+
+const OTHER = "00000000-0000-4000-8000-000000000009";
+
+/** A background shell reported for `sessionId`, as the window receives it. */
+let shellSeq = 0;
+function shellFrame(sessionId: string): Envelope {
+  shellSeq += 1;
+  return {
+    v: 2,
+    generation: GENERATION,
+    request_id: "",
+    type: "background.changed",
+    session_id: sessionId,
+    seq: shellSeq,
+    data: {
+      agents: 0,
+      shells: [
+        {
+          block_id: "toolu_01",
+          description: "npm run dev",
+          started_at: "2026-12-07T09:00:00.000Z",
+        },
+      ],
+    },
+  } as Envelope;
+}
+const chatHomeParts = (app: { container: HTMLElement }) => ({
+  card: app.container.querySelector(".chat-home-card"),
+  shell: app.container.querySelector(".chat-home-shell"),
+  outline: app.container.querySelector(".chat-home-outline-row"),
+});
+
+test("a Bot's chat Home has no status card, Outline or shell row, with a shell running in another chat", async () => {
+  const app = setup(cardVault([NEEDS]), [], {
+    rest: fakeRest({
+      sessions: [
+        sessionRow({ session_id: OTHER, title: "Other chat" }),
+        sessionRow({ session_id: SESSION, title: "Research" }),
+      ],
+    }),
+  });
+  await settled();
+  // The plain chat in front first, so the shell is known to the window and listed on its Home.
+  await act(async () =>
+    fireEvent.click(app.container.querySelector(`.sess[data-session-id="${OTHER}"]`) as Element),
+  );
+  await settled();
+  act(() => app.socket.receive(shellFrame(OTHER)));
+  await settled();
+  expect(chatHomeParts(app).card).not.toBeNull();
+  expect(chatHomeParts(app).shell).not.toBeNull();
+
+  await openBotChat();
+  expect(activity()).not.toBeNull();
+  expect(chatHomeParts(app)).toEqual({ card: null, shell: null, outline: null });
+  // The order a Bot's Home always had: its activity, then its agents; no Up next.
+  const rail = app.container.querySelector(".rail-agents") as Element;
+  expect((activity() as Node).compareDocumentPosition(rail)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(app.container.querySelector(".rail-up-next")).toBeNull();
+});
+
+test("a thread's Home has no status card, Outline or shell row, even with a shell in its chat", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    media: query,
+    matches: 1440 >= Number(/min-width:\s*(\d+)px/.exec(query)?.[1] ?? "0"),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  const withThread = openThread(openTab(singlePane(), SESSION), THREAD);
+  if (!withThread) throw new Error("no room for the thread tab");
+  sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(openTab(withThread, SESSION)));
+  const app = setup(cardVault([NEEDS, LATER]), [], {
+    threads: [savedThread],
+    rest: fakeRest({ sessions: [sessionRow({ session_id: SESSION, title: "Research" })] }),
+    tabs: {
+      organization: {
+        list: async () => [],
+        patch: async () => {
+          throw new Error("unused");
+        },
+        remove: async () => true,
+      },
+      sessionWindowsApi: { open: async () => {} },
+    },
+  });
+  await settled();
+  act(() => app.socket.receive(shellFrame(SESSION)));
+  await settled();
+  await act(async () => fireEvent.click(document.getElementById("session-tab-b1") as HTMLElement));
+  await settled();
+  expect(screen.getByText("Participants")).toBeTruthy();
+  expect(chatHomeParts(app)).toEqual({ card: null, shell: null, outline: null });
+  // Participants lead, then agents, then Up next: the order before the chat slot existed.
+  const parts = [
+    screen.getByText("Participants"),
+    app.container.querySelector(".rail-agents") as Element,
+    app.container.querySelector(".rail-up-next") as Element,
+  ];
+  for (let i = 1; i < parts.length; i++)
+    expect((parts[i - 1] as Node).compareDocumentPosition(parts[i] as Node)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
 });
 
 /** The vault reads a window makes from the moment `panel` is selected until a Bot's chat is in

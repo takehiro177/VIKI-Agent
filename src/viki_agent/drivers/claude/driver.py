@@ -10,7 +10,8 @@ and the mapper (frames → events), and adds what the protocol needs on top:
 - turns the CLI starts by itself: a background agent's completion wakes the parent for a
   continuation turn with no user frame; it runs and stops like any other turn;
 - the background count (`background.changed`): agents running in the background, plus one from
-  such an agent's end until the CLI starts a turn of its own or `wake_grace_s` passes;
+  such an agent's end until the CLI starts a turn of its own or `wake_grace_s` passes; the same
+  frame lists the shells running in the background, which never count;
 - steers (`steer`): each one is ended by its own command_lifecycle frames, as started or
   dropped, or dropped by an exit; one the CLI starts after its turn has ended opens a turn,
   which `settle_steers` interrupts before a close;
@@ -89,6 +90,7 @@ from viki_agent.drivers.claude.transport import (
 )
 from viki_agent.events import (
     BackgroundChanged,
+    BackgroundShell,
     Command,
     Error,
     ErrorCode,
@@ -127,6 +129,32 @@ WAKE = "viki.wake"
 # SDK's own query tracks (claude_agent_sdk 0.2.189, `_track_task_lifecycle`; hard rule 5 bars
 # importing it). A background shell or monitor may never end, so it is left out.
 DEFERRING_TASK_TYPES = frozenset({"local_agent", "local_workflow"})
+# Background shells ride on background.changed without counting. Only the CLI's own
+# `local_bash` task_started lists one, so a missing frame shows nothing rather than a guess.
+# The frame carries the newest SHELLS_SENT; the driver remembers at most SHELL_IDS running
+# shells, flagged tool ids and ended task ids, so a CLI that never ends its shells cannot grow it.
+SHELL_TASK = "local_bash"
+SHELL_TOOLS = frozenset({"Bash", "PowerShell"})
+SHELLS_SENT = 10
+SHELL_IDS = 64
+SHELL_TEXT = 160
+# A tool use id the window keys a row by: at most this many characters and UTF-8 bytes, the bound
+# the Bot runtime puts on a block id. A longer one lists no shell.
+SHELL_ID_CHARS = 128
+
+
+def _shell_id(value: object) -> str | None:
+    """`value` when it is a usable tool use id, else None (fail closed)."""
+    if (
+        isinstance(value, str)
+        and value
+        and len(value) <= SHELL_ID_CHARS
+        and len(value.encode("utf-8", "replace")) <= SHELL_ID_CHARS
+    ):
+        return value
+    return None
+
+
 # The bytes are retained NDJSON input (plus canonical JSON for local cards), not Python heap.
 # A single valid frame above the queue budget also ends the attempt. EXIT and the private
 # overflow sentinel have one reserved slot each and never compete with ordinary output.
@@ -440,8 +468,15 @@ def mcp_server_rows(status: Mapping[str, Any]) -> list[dict[str, object]] | None
 
 def _utc_stamp() -> str:
     """Now, to millisecond precision, Z-suffixed: the 24-character stamp `_context_percent`
-    writes, reused for a card's `raised_at`."""
+    writes, reused for a card's `raised_at` and a background shell's `started_at`."""
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _keep_newest[V](entries: dict[str, V], key: str, value: V) -> None:
+    """Add or replace `key`, then forget the oldest entries past SHELL_IDS."""
+    entries[key] = value
+    while len(entries) > SHELL_IDS:
+        del entries[next(iter(entries))]
 
 
 def _permission_json(tool: str, tool_input: dict[str, Any]) -> str | None:
@@ -602,6 +637,15 @@ class ClaudeDriver:
         self._wake: asyncio.TimerHandle | None = None
         self._holds = 0
         self._background = 0  # the count last emitted
+        # Background shells. Like `_live`, only the pump task reads or writes them (`_watch`,
+        # `_drop_tool_task`, `_end_tasks`, `_count`), with no await inside an update, so no two
+        # updates interleave. Bash and PowerShell tool_use ids whose input asked for the
+        # background, oldest first; running shells by task id, in start order; task ids already
+        # ended, so a start written after its end lists nothing; the list last emitted.
+        self._shell_inputs: dict[str, None] = {}
+        self._shells: dict[str, BackgroundShell] = {}
+        self._shells_ended: dict[str, None] = {}
+        self._shells_sent: tuple[BackgroundShell, ...] = ()
         self._mode_before_plan = mode if mode in RESTORE_MODES else "default"
         self._busy = False  # a turn is running (sent by us or started by the CLI)
         # Pending steers in write order: added before the write, ended by a lifecycle frame or
@@ -1186,6 +1230,8 @@ class ClaudeDriver:
             return
         if kind == "command_lifecycle":
             self._steer_lifecycle(frame.get("command_uuid"), frame.get("state"))
+        if kind == "assistant":
+            self._note_shell_inputs(frame)
         if kind == "user":
             self._note_launch(frame)
         if kind != "system":
@@ -1205,6 +1251,7 @@ class ClaudeDriver:
             if isinstance(tool_use_id, str) and tool_use_id:
                 self._task_tools[task_id] = tool_use_id
                 self._tool_tasks[tool_use_id] = task_id
+            self._note_shell(task_id, frame)  # before _track_task, whose _count sends it
             self._track_task(task_id, frame)
         elif subtype == "task_notification":
             self._drop_tool_task(frame.get("task_id"))
@@ -1259,13 +1306,15 @@ class ClaudeDriver:
     def _drop_tool_task(self, task_id: object) -> None:
         """`_tool_tasks` holds a task only while it runs; this ends its entry once it is not. A
         tracked task that ran in the background arms the wake hold: its completion may wake the
-        parent for a continuation turn."""
+        parent for a continuation turn. A shell leaves the list."""
         if isinstance(task_id, str) and task_id:
             tool_use_id = self._task_tools.get(task_id)
             if tool_use_id is not None:
                 self._tool_tasks.pop(tool_use_id, None)
             if self._live.pop(task_id, False):
                 self._arm_hold()
+            self._shells.pop(task_id, None)
+            _keep_newest(self._shells_ended, task_id, None)
             self._count()
 
     def _track_task(self, task_id: str, frame: Mapping[str, Any]) -> None:
@@ -1277,6 +1326,49 @@ class ClaudeDriver:
             self._tracked.add(task_id)
             self._live[task_id] = frame.get("is_backgrounded") is True
         self._count()
+
+    def _note_shell(self, task_id: str, frame: Mapping[str, Any]) -> None:
+        """A task_started frame: a `local_bash` task with a tool_use id is a background shell
+        when the frame says it is backgrounded or its Bash or PowerShell call asked for the
+        background. A repeat start keeps the entry; a start after the task's end lists nothing.
+        The caller's `_count` sends the change."""
+        tool_use_id = _shell_id(frame.get("tool_use_id"))
+        if frame.get("task_type") != SHELL_TASK or tool_use_id is None:
+            return
+        asked = tool_use_id in self._shell_inputs
+        self._shell_inputs.pop(tool_use_id, None)
+        if task_id in self._shells or task_id in self._shells_ended:
+            return
+        # The window keys a row by this id: a second task for a listed one would repeat the key.
+        if any(shell.block_id == tool_use_id for shell in self._shells.values()):
+            return
+        if not asked and frame.get("is_backgrounded") is not True:
+            return
+        description = frame.get("description")
+        line = " ".join(description.split()) if isinstance(description, str) else ""
+        if len(line) > SHELL_TEXT:
+            line = line[: SHELL_TEXT - 1] + "…"
+        shell = BackgroundShell(block_id=tool_use_id, description=line, started_at=_utc_stamp())
+        _keep_newest(self._shells, task_id, shell)
+
+    def _note_shell_inputs(self, frame: Mapping[str, Any]) -> None:
+        """An assistant frame: remember each Bash or PowerShell call whose input asks for the
+        background, for the task_started that may follow it (`_note_shell`)."""
+        message = frame.get("message")
+        content = message.get("content") if isinstance(message, Mapping) else None
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, Mapping) or block.get("type") != "tool_use":
+                continue
+            name, tool_input = block.get("name"), block.get("input")
+            tool_use_id = _shell_id(block.get("id"))
+            if (
+                isinstance(name, str)
+                and name in SHELL_TOOLS
+                and isinstance(tool_input, Mapping)
+                and tool_input.get("run_in_background") is True
+                and tool_use_id is not None
+            ):
+                _keep_newest(self._shell_inputs, tool_use_id, None)
 
     def _note_launch(self, frame: Mapping[str, Any]) -> None:
         """A user frame whose structured result is `async_launched`: the running tracked task
@@ -1316,17 +1408,23 @@ class ClaudeDriver:
             self._wake = None
 
     def _end_tasks(self) -> None:
-        """The process is gone, and its tasks with it: the count drops to 0."""
+        """The process is gone, and its tasks with it: the count drops to 0 and no shell is
+        left."""
         self._live.clear()
+        self._shells.clear()
+        self._shell_inputs.clear()
+        self._shells_ended.clear()
         self._clear_hold()
         self._count()
 
     def _count(self) -> None:
-        """Emit the count when it changed: running background tasks, plus one while held."""
+        """Emit the count and the shells when either changed: running background tasks, plus one
+        while held; the newest SHELLS_SENT running shells."""
         count = sum(self._live.values()) + (self._hold is not None)
-        if count != self._background:
-            self._background = count
-            self._emit(BackgroundChanged(agents=count))
+        shells = tuple(self._shells.values())[-SHELLS_SENT:]
+        if count != self._background or shells != self._shells_sent:
+            self._background, self._shells_sent = count, shells
+            self._emit(BackgroundChanged(agents=count, shells=shells))
 
     async def _stop_when_ready(self) -> None:
         """Wait for system/init or status before sending an early interrupt, then kill the

@@ -674,3 +674,101 @@ test("a reused registration row cannot retarget an already selected preview", as
   expect(api.file).toHaveBeenCalledTimes(1);
   expect(fileTexts()).not.toContain("original root content");
 });
+
+// Keep open and keep-on-edit: a preview tab (onKeep given) turns into a kept tab on the first real
+// edit. Opening the editor, a read-only file and a Revert back to the saved text are not edits.
+async function previewOf(keepable = true, readFile?: Partial<CodeFile>) {
+  loader.create.mockImplementation(async (options: EditorOptions): Promise<EditorHandle> => {
+    const area = document.createElement("textarea");
+    area.setAttribute("aria-label", options.label);
+    area.value = options.text;
+    area.addEventListener("input", () => options.onChange?.(area.value));
+    options.parent.append(area);
+    return {
+      text: () => area.value,
+      setText: (text) => {
+        area.value = text;
+        options.onChange?.(text);
+      },
+      setBase: () => {},
+      setFontSize: vi.fn(),
+      setWrap: vi.fn(),
+      focus: () => area.focus(),
+      destroy: () => area.remove(),
+    };
+  });
+  const api = fakeApi({
+    file: vi.fn().mockImplementation(async (_id: string, path: string) => ({
+      ...file(path),
+      ...readFile,
+    })),
+  });
+  const registration = folder(A, "Code");
+  const request: CodeOpenRequest = {
+    api,
+    folder: { ...registration },
+    folderKey: codeFolderKey(registration),
+    path: "a.ts",
+    withDiff: false,
+  };
+  const onKeep = vi.fn();
+  render(
+    <CodePreview
+      api={api}
+      folders={[registration]}
+      activeId={A}
+      request={request}
+      onQuote={vi.fn()}
+      onOpenInEditor={vi.fn()}
+      onClose={vi.fn()}
+      fontSize={13}
+      lineWrap={false}
+      {...(keepable ? { onKeep } : {})}
+    />,
+  );
+  await act(async () => {});
+  return { onKeep };
+}
+const settleAll = () => act(async () => {});
+
+test("the preview line and Keep open show only with onKeep, and Keep open calls it once", async () => {
+  const { onKeep } = await previewOf();
+  expect(screen.getByText("Preview · the next file replaces it")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Keep open" }));
+  expect(onKeep).toHaveBeenCalledTimes(1);
+  cleanup();
+  await previewOf(false);
+  expect(screen.queryByText("Preview · the next file replaces it")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Keep open" })).toBeNull();
+});
+
+test("opening the editor does not keep a preview; the first typed change keeps it once", async () => {
+  const { onKeep } = await previewOf();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  await settleAll();
+  expect(onKeep).not.toHaveBeenCalled();
+  const area = screen.getByRole("textbox", { name: "Edit a.ts" });
+  fireEvent.input(area, { target: { value: "changed" } });
+  await settleAll();
+  expect(onKeep).toHaveBeenCalledTimes(1);
+  fireEvent.input(area, { target: { value: "changed more" } });
+  await settleAll();
+  expect(onKeep).toHaveBeenCalledTimes(1);
+});
+
+test("a read-only file cannot be edited and so never keeps a preview", async () => {
+  const { onKeep } = await previewOf(true, { text: null, reason: "binary" });
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(onKeep).not.toHaveBeenCalled();
+});
+
+test("typing back to the saved text before any change landed does not keep a preview", async () => {
+  const { onKeep } = await previewOf();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  await settleAll();
+  fireEvent.input(screen.getByRole("textbox", { name: "Edit a.ts" }), {
+    target: { value: "first\nsecond\nthird" },
+  });
+  await settleAll();
+  expect(onKeep).not.toHaveBeenCalled();
+});

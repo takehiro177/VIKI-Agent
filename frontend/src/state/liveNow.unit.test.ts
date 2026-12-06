@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import type { OtherSession, PermissionRequestedData } from "../protocol";
 import {
+  chatLine,
   chatState,
   cutLine,
   LINE_CHARS,
@@ -14,6 +15,7 @@ import {
   liveNowOf,
   orderLiveNow,
   type Pin,
+  turnEnd,
 } from "./liveNow";
 import type { RunRequests } from "./runGroups";
 import type { AppSnapshot } from "./store";
@@ -533,6 +535,31 @@ describe("the line", () => {
     expect(only(liveNowOf(snapshot([nothing]), NEVER, null)).line).toBe("");
   });
 
+  it("puts a failed last turn's own error before an older turn's reply", () => {
+    const errorNotice: Block = {
+      kind: "notice",
+      id: "e1",
+      tone: "error",
+      subject: "rate_limited",
+      detail: "Usage limit reached",
+    };
+    const failedLast = view(A, {
+      turns: [
+        turn({ id: "t1", blocks: [text("Older answer")] }),
+        turn({ id: "t2", status: "error", blocks: [errorNotice] }),
+      ],
+    });
+    expect(only(liveNowOf(snapshot([failedLast]), NEVER, null)).line).toBe("Usage limit reached");
+    // A failed last turn with no words of its own still falls back to an older turn's reply.
+    const silent = view(A, {
+      turns: [
+        turn({ id: "t1", blocks: [text("Older answer")] }),
+        turn({ id: "t2", status: "error" }),
+      ],
+    });
+    expect(only(liveNowOf(snapshot([silent]), NEVER, null)).line).toBe("Older answer");
+  });
+
   it("cuts a long line at LINE_CHARS with an ellipsis, on one line", () => {
     expect(cutLine("a\n  b\tc")).toBe("a b c");
     const long = "x".repeat(LINE_CHARS + 30);
@@ -690,5 +717,20 @@ describe("order", () => {
   it("counts needs and failed rows for the header", () => {
     const rows = [item("1", "needs", "a"), item("2", "failed", "b"), item("3", "done", "c")];
     expect(liveNowAttention(rows)).toBe(2);
+  });
+});
+
+describe("exports the chat Home shares", () => {
+  it("chatLine is the uncut line Live now cuts", () => {
+    const long = "y".repeat(300);
+    const v = view(A, { cards: [question(long)] });
+    expect(chatLine(v)).toBe(long);
+    expect(only(liveNowOf(snapshot([v]), lookups(), null)).line).toBe(cutLine(long));
+  });
+
+  it("turnEnd is the prompt time plus the duration, null when unknown", () => {
+    expect(turnEnd(turn({ durationMs: 1000 }))).toBe(Date.parse(AT) + 1000);
+    expect(turnEnd(turn({ durationMs: 0 }))).toBeNull();
+    expect(turnEnd(turn({ user: null, durationMs: 1000 }))).toBeNull();
   });
 });

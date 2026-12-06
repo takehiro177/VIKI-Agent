@@ -26,10 +26,16 @@
  * setting's in the last digit (rounding), which re-saves the same structure. Thread tabs are
  * part of that form, so opening, moving or closing one marks the layout dirty and saves it, as a
  * chat tab does.
+ *
+ * Either form is v5 when its layout mixes tab kinds in one pane or holds file panes alone (see
+ * `paneFormat.ts`'s `olderBuildsRead`), so one form can be v5 while the other is not. A preview
+ * tab is in neither form and in no shape: opening or replacing one writes the same text as
+ * before and never marks the layout dirty, while keeping it (`keepTab`) adds a file tab to the
+ * shape and saves once. A window with only a preview open leaves the setting as it was.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type SettingsView, ShellApiError } from "../clients/app/shellApi";
-import { parseLayout, serializeLayout, withoutTerminals } from "./paneFormat";
+import { parseLayout, serializeLayout, withoutPreviews, withoutTerminals } from "./paneFormat";
 import { groups, type PaneLayout, type PaneNode, singlePane } from "./panes";
 
 export const PANES_STORAGE_KEY = "viki.panes";
@@ -108,15 +114,17 @@ function withoutActive(node: PaneNode): PaneNode {
     : { ...node, children: node.children.map(withoutActive) };
 }
 
-/** The setting's form of `l` (no terminal tabs, see `withoutTerminals`; thread tabs kept), shape
- * alone: which tabs sit in which group and split, pinned, sized — with `focused` and every
- * group's `active` cleared. Comparing this instead of the full serialized text is what keeps a
- * tab click or a pane focus from ever scheduling a save, and most terminal tab changes too (see
+/** The setting's form of `l` (no preview tab, see `withoutPreviews`; no terminal tabs, see
+ * `withoutTerminals`; thread tabs kept), shape alone: which tabs sit in which group and split,
+ * pinned, sized — with `focused` and every group's `active` cleared. Previews go first, before
+ * `focused` and `active` are cleared, because closing one canonicalizes the layout and would
+ * otherwise rewrite the cleared `focused` on one side of the comparison only. Comparing this
+ * instead of the full serialized text is what keeps a tab click or a pane focus from ever scheduling a save, and most terminal tab changes too (see
  * the module doc for the one exception), while a split, move, close, pin or resize of a chat or
  * file tab, or opening, moving or closing a thread tab, still does. Comparison only: never parsed
  * back or stored. */
 function structureOf(l: PaneLayout): string {
-  const stripped = withoutTerminals(l);
+  const stripped = withoutTerminals(withoutPreviews(l));
   return serializeLayout({ ...stripped, focused: "", root: withoutActive(stripped.root) });
 }
 
