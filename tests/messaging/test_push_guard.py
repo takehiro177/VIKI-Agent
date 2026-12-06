@@ -565,6 +565,38 @@ EMPTY_ALLOWED = [
 ]
 
 
+# PR #72 review (pre-existing since #70): with an expansion removed (`-C "$WT"` read as `-C ""`,
+# then dropped, or `-C $WT` read as `-C`), `-C` took the subcommand as its value, so the next word
+# sat in the subcommand place and an ordinary commit refused. Such a variant now refuses only on
+# a pushing word, a PowerShell `(...)` there, or a later push after an unsure option.
+SHIFTED_ALLOWED = [
+    'git -C "$WT" commit -m "fix: x"',
+    'git -C "$WT" commit -m "feat(ui): x"',
+    'git -C "${WT}" commit -m "docs: y"',
+    'git -C $WT commit -m "fix: x"',
+    'git -C "$WT" checkout -b viki/x',
+    'git -C "$WT" rebase origin/main',
+]
+SHIFTED_PUSH = [
+    'git -C "$E" x push',
+    "git -C $E x push",
+    'git -C "$E" x (echo push)',
+    'git -C "$E" "a b" push',
+    "gi${x}t -C a push",
+    "git pu${x}sh",
+]
+
+
+@pytest.mark.parametrize("command", SHIFTED_ALLOWED)
+def test_a_removed_expansion_does_not_shift_an_ordinary_command(command: str) -> None:
+    assert push_reason(command) is None
+
+
+@pytest.mark.parametrize("command", SHIFTED_PUSH)
+def test_a_removed_expansion_still_finds_a_shifted_push(command: str) -> None:
+    assert push_reason(command) == MSG_PUSH
+
+
 @pytest.mark.parametrize("command", EMPTY_PUSH)
 def test_an_empty_quoted_word_is_read_kept_and_dropped(command: str) -> None:
     assert push_reason(command) == MSG_PUSH

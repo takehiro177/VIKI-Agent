@@ -78,6 +78,12 @@ _EXPANSION = re.compile(
 # The field separator reads as a space (`git${IFS}p${x}ush`), also when it is removed alongside
 # another expansion.
 _IFS = re.compile(r"\$\{IFS[^{}]*\}|\$IFS(?![A-Za-z0-9_])")
+# A plain braced variable no name character follows: `${WT}` is `$WT`, and the braces no longer
+# split it into glued pieces (`git -C "${WT}" commit`). Not after `$` (`$${D}` is `$$` then
+# `{D}`) or an escape.
+_BRACED = re.compile(r"(?<![$\\`])\$\{([A-Za-z_][A-Za-z0-9_]*)\}(?![A-Za-z0-9_])")
+# An expansion that is a whole word, whitespace or the command's edge on both sides.
+_WHOLE_EXPANSION = re.compile(rf"(?<!\S)(?:{_EXPANSION.pattern})(?!\S)")
 _SPLIT = re.compile(r"([\s;|&(){}\[\]<>,\x00]+)")
 _SPLIT_TICK = re.compile(r"([\s;|&(){}\[\]<>,\x00`]+)")
 # Separators a shell may not split a word at: brace expansion, globs, a PowerShell array and a
@@ -292,9 +298,10 @@ def shell_variants(command: str) -> tuple[list[str], list[str]]:
 
 def _settle(text: str, replacement: str) -> str:
     """`text` with each expansion replaced, again until nothing changes or `EXPANSION_PASSES`
-    passes are done."""
+    passes are done. An expansion that is a whole word (`-C $WT`) becomes an empty word (`""`),
+    as `-C "$WT"` does, so an option keeps its value in place."""
     for _ in range(EXPANSION_PASSES):
-        replaced = _EXPANSION.sub(replacement, text)
+        replaced = _EXPANSION.sub(replacement, _WHOLE_EXPANSION.sub('""', text))
         if replaced == text:
             break
         text = replaced
@@ -374,14 +381,22 @@ class _Facts:
     each worked out once, from the end backwards. Every git or gh word then costs a lookup, so the
     check stays linear in the command's length however many such words it holds."""
 
-    def __init__(self, pieces: list[_Piece]) -> None:
+    def __init__(self, pieces: list[_Piece], shifted: bool = False) -> None:
         self.pieces = pieces
         self.folded = [p.text.casefold() for p in pieces]
         self.git_seen: dict[tuple[int, bool], str | None] = {}
+        # The PowerShell reading of a variant whose expansion became an empty word and was
+        # dropped: git's later words may sit one place early (`_subcommand_reason`).
+        self.shifted = shifted
 
     @cached_property
     def any_push(self) -> bool:
         return any(map(_pushes, self.folded))
+
+    @cached_property
+    def push_from(self) -> list[bool]:
+        """Entry k: a token at k or later is a pushing word."""
+        return _any_from([_pushes(f) for f in self.folded])
 
     @cached_property
     def odd_or_push(self) -> list[bool]:
@@ -541,6 +556,10 @@ def _subcommand_reason(facts: _Facts, i: int, unsure: bool) -> str | None:
     reason = _tool_reason(word, facts, i + 1)
     if reason is not None:
         return reason
+    if facts.shifted:
+        # `-C "$WT" commit -m "fix: x"` read as `-C commit -m "fix: x"`: only a push counts here;
+        # the reading that keeps the empty word applies the rest.
+        return MSG_PUSH if sub.opened or (unsure and facts.push_from[i]) else None
     if sub.odd or sub.opened or not _SUBCOMMAND.fullmatch(word):
         return MSG_PUSH
     if unsure and facts.odd_or_push[i]:
@@ -593,8 +612,8 @@ def _names_alias(token: str) -> bool:
     return folded.startswith("alias.") or "=alias." in folded
 
 
-def _variant_reason(pieces: list[_Piece]) -> str | None:
-    facts = _Facts(pieces)
+def _variant_reason(pieces: list[_Piece], shifted: bool = False) -> str | None:
+    facts = _Facts(pieces, shifted)
     uses_git = False
     for at, piece in enumerate(pieces):
         for word in _command_words(piece.text):
@@ -632,13 +651,15 @@ def _readings(text: str, tick_splits: bool) -> list[list[_Piece]]:
 def push_reason(command: str) -> str | None:
     """Why the guard refuses this shell command, or None. Any variant refusing refuses: each
     expansion variant (`expansion_variants`), split both ways (`shell_variants`), each read with
-    an empty quoted word kept and dropped (`_readings`)."""
+    an empty quoted word kept and dropped (`_readings`). The dropped reading of a variant with an
+    expansion removed reads git's subcommand place for a push only (`_Facts.shifted`)."""
     if len(command) > MAX_COMMAND:
         return MSG_TOO_LONG
+    command = _BRACED.sub(r"$\1", command)
     for text in expansion_variants(command):
         for tick_splits in (False, True):
-            for pieces in _readings(text, tick_splits):
-                reason = _variant_reason(pieces)
+            for n, pieces in enumerate(_readings(text, tick_splits)):
+                reason = _variant_reason(pieces, n == 1 and text != command)
                 if reason is not None:
                     return reason
     return None
