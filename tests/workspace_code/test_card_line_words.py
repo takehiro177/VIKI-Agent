@@ -41,6 +41,10 @@ NEVER_ON_THE_CARD: dict[str, str] = {
         ),
         _INHERITED,
     ),
+    **dict.fromkeys(
+        ("auto_off", "auto_held", "auto_full", "card_started"),
+        "only an automatic first start (E1b) gets it, and the window's card starter shows none",
+    ),
     "invalid_query": "the window sends no query string on these routes",
     "too_large": "the three bodies are fixed-shape and far below the size limit",
 }
@@ -69,6 +73,11 @@ def test_the_allowlist_holds_only_unworded_codes_the_routes_still_name() -> None
     worded = _worded()
     assert sorted(code for code in NEVER_ON_THE_CARD if code not in STATUS) == []
     assert sorted(code for code in NEVER_ON_THE_CARD if code in worded) == []
+
+
+def test_an_automatic_starts_codes_answer_409() -> None:
+    for code in ("auto_off", "auto_held", "auto_full", "card_started"):
+        assert STATUS[code] == 409, code
 
 
 def test_the_codes_the_owner_can_fix_are_worded() -> None:

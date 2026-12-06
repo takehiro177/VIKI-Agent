@@ -7,6 +7,12 @@ refuses while a card session is live, else releases the copy and nudges the rele
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
+import json
+import logging
+import threading
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -26,8 +32,11 @@ from tests.workspace_code.test_worktrees import (
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
     needs_git,
 )
+from viki_agent.app.settings import SettingsError
 from viki_agent.automation.kanban import card_key
 from viki_agent.code.card_line import (
+    MAX_AUTO_CARDS,
+    MAX_AUTO_REMEMBERED,
     MAX_PENDING_RELEASES,
     MSG_CARD_CLEANING,
     MSG_CARD_WORKTREE_STUCK,
@@ -58,23 +67,61 @@ class Line:
         self.watch = watch
         self.notified = notified
         self.nudges: list[None] = []
+        self.interrupted: list[str] = []
+        self.held = False
+        self.stops = 0  # Stop alls since launch, as Decision counts them
         self.key = card_key(copies.wid, REF)
         assert copies.store.ensure_project(copies.folder, ["demo"], now_iso()) == "demo"
         self.card()
-        self.line = CardLine(
-            copies.store, copies.workspaces, VaultService(copies.workspaces), copies.code, watch,
-            live=lambda session_id: session_id in copies.live,
-            copies_released=lambda: self.nudges.append(None), now=now_iso,
+        self.line = self.wired()
+        self.line.bind_hold(lambda: self.held, lambda: self.stops)
+
+    def wired(self, **changes: Any) -> CardLine:
+        """A CardLine wired as the server wires it, its hold not yet bound."""
+
+        async def interrupt(session_id: str) -> None:
+            self.interrupted.append(session_id)
+
+        copies = self.copies
+        kwargs: dict[str, Any] = {
+            "live": lambda session_id: session_id in copies.live,
+            "copies_released": lambda: self.nudges.append(None),
+            "now": now_iso,
+            "settings": copies.launch.settings,
+            "interrupt": interrupt,
+            **changes,
+        }
+        return CardLine(
+            copies.store, copies.workspaces, VaultService(copies.workspaces), copies.code,
+            self.watch, **kwargs,
         )  # fmt: skip
 
-    def card(self, status: str = "todo", tags: str = "owner/engineer, project/demo") -> None:
-        write(self.copies.tmp_path / "vault" / REF, card_text(status, tags))
+    def card(
+        self, status: str = "todo", tags: str = "owner/engineer, project/demo", ref: str = REF
+    ) -> None:
+        write(self.copies.tmp_path / "vault" / ref, card_text(status, tags))
+
+    def switch(self, on: bool = True) -> None:
+        """The card's project lets its Bots work on their own (`bots.auto_projects`)."""
+        settings = self.copies.launch.settings
+        revision = settings.read().document.revision
+        value = json.dumps([self.copies.folder] if on else [])
+        settings.patch(ident(), revision, {"bots.auto_projects": value})
 
     async def start(
-        self, session_id: str | None = None, *, bot_id: str | None = None, ref: str = REF
+        self,
+        session_id: str | None = None,
+        *,
+        bot_id: str | None = None,
+        ref: str = REF,
+        auto: bool = False,
     ) -> dict[str, Any]:
+        if not auto:  # the owner's Start sends no `auto`
+            return await self.line.start(
+                self.copies.wid, ref, bot_id or self.copies.bot_id, session_id or ident()
+            )
         return await self.line.start(
-            self.copies.wid, ref, bot_id or self.copies.bot_id, session_id or ident()
+            self.copies.wid, ref, bot_id or self.copies.bot_id, session_id or ident(), auto=True
         )
 
     async def refused(self, session_id: str | None = None, **kwargs: Any) -> str:
@@ -410,6 +457,408 @@ async def test_a_card_with_only_former_copies_starts_fresh(copies: Copies, line:
     assert second["made"] is True and second["worktree_id"] != first["worktree_id"]
     found = copies.store.card_copy(copies.wid, line.key)
     assert found is not None and found["worktree_id"] == second["worktree_id"]
+
+
+# --- Automatic Start (E1b) -----------------------------------------------------------------------
+
+
+def cards(line: Line, count: int) -> list[str]:
+    """`count` more todo code cards of project `demo`, beside `REF`."""
+    refs = [f"kanban/Card {n}.md" for n in range(count)]
+    for ref in refs:
+        line.card(ref=ref)
+    return refs
+
+
+def gated(line: Line, claims: int) -> None:
+    """Hold every Start's copy until `claims` claims were tried, so each claim's checks run with
+    the other claims' runs already live and before any copy is made."""
+    real_claim, real_copy = line.line._claim, line.line._copy
+    tried = [0]
+    lock = threading.Lock()
+
+    def claim(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return real_claim(*args, **kwargs)
+        finally:
+            with lock:
+                tried[0] += 1
+
+    async def copy(*args: Any) -> Any:
+        async with asyncio.timeout(30):
+            while tried[0] < claims:
+                await asyncio.sleep(0.01)
+        return await real_copy(*args)
+
+    line.line._claim = claim  # type: ignore[method-assign]
+    line.line._copy = copy  # type: ignore[method-assign]
+
+
+async def outcome(line: Line, **kwargs: Any) -> str:
+    try:
+        await line.start(**kwargs)
+    except CodeError as refusal:
+        return refusal.code
+    return "started"
+
+
+async def test_auto_start_first_card(copies: Copies, line: Line) -> None:
+    line.switch()
+    session_id = ident()
+    started = await line.start(session_id, auto=True)
+    assert started["made"] is True and BOT_BRANCH.fullmatch(started["branch"])
+    assert line.runs() == [(started["run_id"], session_id, "task", "live")]
+    assert line.links() == [(started["worktree_id"], copies.wid, REF, line.key)]
+    assert line.line.auto_cards() == frozenset({(copies.wid, line.key)})
+    assert line.notified == [copies.wid]  # the watch took the claimed run
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "ran_before",
+        "linked",
+        "working",
+        "off",
+        "read_only",
+        "settings_unreadable",
+        "settings_unwired",
+        "untrusted",
+    ],
+)
+async def test_auto_start_refusals(
+    copies: Copies, line: Line, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Each leaves no claim, copy or link, and nothing remembered as started by itself."""
+    line.switch()
+    expected = {"ran_before": "card_started", "linked": "card_started", "working": "card_changed"}
+    if case == "ran_before":  # an ended check run: the card has run before
+        checker, stamp = copies.other_bot(copies.folder), now_iso()
+        copies.sql(
+            "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
+            ident(), copies.wid, checker[0], ident(), line.key, REF, "c" * 64, stamp, stamp,
+        )  # fmt: skip
+    elif case == "linked":  # a card link with no run left (an owner's Start, its run gone)
+        await line.start()
+        copies.sql("DELETE FROM card_runs")
+        assert len(line.links()) == 1
+    elif case == "working":
+        line.card("working")
+    elif case == "off":
+        line.switch(False)
+    elif case == "read_only":
+        real = copies.launch.settings.read
+
+        def read_only() -> Any:
+            found = real()
+            document = dataclasses.replace(found.document, read_only=True)
+            return dataclasses.replace(found, document=document)
+
+        monkeypatch.setattr(copies.launch.settings, "read", read_only)
+    elif case == "settings_unreadable":
+
+        def unreadable() -> Any:
+            raise SettingsError("storage_unavailable")
+
+        monkeypatch.setattr(copies.launch.settings, "read", unreadable)
+    elif case == "settings_unwired":
+        line.line = line.wired(settings=None)
+        line.line.bind_hold(lambda: False, lambda: 0)
+    elif case == "untrusted":  # trust changed outside Project settings: still switched on
+        copies.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", copies.folder)
+    before = line.state()
+    assert await line.refused(auto=True) == expected.get(case, "auto_off")
+    assert line.state() == before
+    assert line.line.auto_cards() == frozenset()
+
+
+@pytest.mark.parametrize("hold", ["held", "unbound", "failing"])
+async def test_auto_start_held(copies: Copies, line: Line, hold: str) -> None:
+    """Stop all and the plan pause hold automatic Starts; an unbound or failing hold holds too.
+    The owner's Start is never held."""
+    line.switch()
+    if hold == "held":
+        line.held = True
+    elif hold == "unbound":
+        line.line = line.wired()
+    else:
+
+        def failing() -> bool:
+            raise RuntimeError("synthetic failure")
+
+        line.line.bind_hold(failing, lambda: 0)
+    before = line.state()
+    assert await line.refused(auto=True) == "auto_held"
+    assert line.state() == before
+    assert (await line.start())["made"] is True
+
+
+async def test_auto_start_cap(copies: Copies, line: Line) -> None:
+    """At most MAX_AUTO_CARDS cards started by themselves have a live run; the owner's Starts
+    are not counted, and an ended auto card frees its place."""
+    assert MAX_AUTO_CARDS == 2
+    line.switch()
+    first, second, third, manual = cards(line, 4)
+    await line.start(ref=manual)  # the owner's Start: not counted
+    one = await line.start(ref=first, auto=True)
+    await line.start(ref=second, auto=True)
+    before = line.state()
+    assert await line.refused(ref=third, auto=True) == "auto_full"
+    assert line.state() == before
+    assert line.line.auto_cards() == frozenset(
+        {(copies.wid, card_key(copies.wid, first)), (copies.wid, card_key(copies.wid, second))}
+    )
+    copies.sql(
+        "UPDATE card_runs SET state='ended',ended_at=? WHERE run_id=?", now_iso(), one["run_id"]
+    )
+    assert (await line.start(ref=third, auto=True))["made"] is True
+
+
+async def test_auto_start_cap_race(copies: Copies, line: Line) -> None:
+    """Three automatic Starts of three cards at once: two start, one is `auto_full` (A1)."""
+    line.switch()
+    refs = cards(line, 3)
+    gated(line, 3)
+    results = await asyncio.gather(*(outcome(line, ref=ref, auto=True) for ref in refs))
+    assert sorted(results) == ["auto_full", "started", "started"]
+    assert len([run for run in line.runs() if run[3] == "live"]) == 2
+    assert len(line.line.auto_cards()) == 2
+
+
+async def test_auto_start_race(copies: Copies, line: Line) -> None:
+    """Two automatic Starts of one card at once, by two sessions: one starts."""
+    line.switch()
+    gated(line, 2)
+    results = await asyncio.gather(outcome(line, auto=True), outcome(line, auto=True))
+    assert sorted(results) == ["card_started", "started"]
+    assert len(line.runs()) == 1 and len(line.links()) == 1
+
+
+async def test_an_auto_start_replays_only_its_own_live_claim(copies: Copies, line: Line) -> None:
+    """A lost answer: the window retries with the same session and gets the same claim and copy
+    (A2). Any other session's automatic Start, and the same session's once its run ended, is
+    `card_started`."""
+    line.switch()
+    session_id = ident()
+    started = await line.start(session_id, auto=True)
+    assert await line.start(session_id, auto=True) == {**started, "made": False}
+    assert len(line.runs()) == 1 and len(line.links()) == 1
+    before = line.state()
+    assert await line.refused(auto=True) == "card_started"
+    assert line.state() == before
+    line.end_runs()
+    before = line.state()
+    assert await line.refused(session_id, auto=True) == "card_started"
+    assert line.state() == before
+
+
+async def test_an_auto_start_does_not_replay_an_owners_claim(copies: Copies, line: Line) -> None:
+    line.switch()
+    session_id = ident()
+    await line.start(session_id)  # the owner's Start
+    before = line.state()
+    assert await line.refused(session_id, auto=True) == "card_started"
+    assert line.state() == before
+    assert line.line.auto_cards() == frozenset()
+
+
+async def test_an_auto_start_replays_its_claim_while_another_auto_card_is_live(
+    copies: Copies, line: Line
+) -> None:
+    """A lost answer at the cap's edge: the card's own live claim is not counted against it."""
+    line.switch()
+    (other,) = cards(line, 1)
+    session_id = ident()
+    started = await line.start(session_id, auto=True)
+    await line.start(ref=other, auto=True)
+    assert await line.start(session_id, auto=True) == {**started, "made": False}
+    assert len(line.line.auto_cards()) == 2
+
+
+async def test_a_replay_during_the_first_starts_copy_leaves_that_start_its_claim(
+    copies: Copies, line: Line, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The window replays a session (a remount after an unmount abort) while that session's first
+    automatic Start still makes the copy: the replay is `card_busy` and takes nothing back, so
+    the first Start's run, link and memory stay, and the next replay gets the claim."""
+    line.switch()
+    add = copies.worktrees._git_add
+
+    def slow(root: Path, row: Any, hooks: bool) -> None:
+        time.sleep(1.5)  # a worktree add that takes a moment
+        add(root, row, hooks)
+
+    monkeypatch.setattr(copies.worktrees, "_git_add", slow)
+    session_id = ident()
+
+    async def attempt(delay: float) -> dict[str, Any] | str:
+        await asyncio.sleep(delay)
+        try:
+            return await line.start(session_id, auto=True)
+        except CodeError as refusal:
+            return refusal.code
+
+    first, replay = await asyncio.gather(attempt(0), attempt(0.5))
+    assert replay == "card_busy" and isinstance(first, dict)
+    assert line.runs() == [(first["run_id"], session_id, "task", "live")]
+    assert len(line.links()) == 1
+    assert line.line.auto_cards() == frozenset({(copies.wid, line.key)})
+    monkeypatch.setattr(copies.worktrees, "_git_add", add)
+    assert await line.start(session_id, auto=True) == {**first, "made": False}
+
+
+async def test_an_auto_start_past_the_memory_bound_keeps_a_live_oldest_card(
+    copies: Copies, line: Line
+) -> None:
+    """The 65th card started by itself drops the oldest remembered card with no live run, not the
+    oldest one, whose run is live."""
+    line.switch()
+    (other,) = cards(line, 1)
+    await line.start(auto=True)  # the oldest entry, its run live
+    for n in range(MAX_AUTO_REMEMBERED - 1):
+        line.line._remember((copies.wid, f"{n:064x}"), ident())
+    await line.start(ref=other, auto=True)
+    remembered = line.line.auto_cards()
+    assert len(remembered) == MAX_AUTO_REMEMBERED
+    assert (copies.wid, line.key) in remembered
+    assert (copies.wid, f"{0:064x}") not in remembered
+
+
+@pytest.mark.parametrize("left", [False, True])
+async def test_a_failed_auto_start_forgets_the_card(
+    copies: Copies, line: Line, monkeypatch: pytest.MonkeyPatch, left: bool
+) -> None:
+    """With no copy and no link, the failed claim's run goes and the card is never-started again,
+    so a later automatic Start with a fresh session starts it; a failure that left a linked tree
+    keeps its ended run, and the card waits for the owner's Start."""
+    line.switch()
+    add = copies.worktrees._git_add
+
+    def failing(root: Path, row: Any, hooks: bool) -> None:
+        if left:
+            add(root, row, hooks)
+        raise RuntimeError("synthetic failure")
+
+    monkeypatch.setattr(copies.worktrees, "_git_add", failing)
+    assert await line.refused(auto=True) == "failed"
+    assert line.line.auto_cards() == frozenset()
+    monkeypatch.setattr(copies.worktrees, "_git_add", add)
+    if left:
+        assert [run[3] for run in line.runs()] == ["ended"] and len(line.links()) == 1
+        assert await line.refused(auto=True) == "card_started"
+        return
+    assert line.runs() == [] and line.links() == []
+    session_id = ident()
+    started = await line.start(session_id, auto=True)
+    assert line.runs() == [(started["run_id"], session_id, "task", "live")]
+
+
+@pytest.mark.parametrize("moved", ["stop_all", "held"])
+async def test_a_hold_that_lands_during_an_auto_starts_copy_stops_it(
+    copies: Copies, line: Line, moved: str
+) -> None:
+    """Stop all (the count moves, even once its cadence is over) or the plan pause lands while the
+    copy is made: the claim ends, the card is forgotten and the answer is `auto_held`; the copy
+    and its link stay, so the window's replay of that session is `card_started` and the card
+    waits for the owner's Start."""
+    line.switch()
+    real_copy = line.line._copy
+
+    async def copy(*args: Any) -> Any:
+        if moved == "stop_all":
+            line.stops += 1
+        else:
+            line.held = True
+        return await real_copy(*args)
+
+    line.line._copy = copy  # type: ignore[method-assign]
+    session_id = ident()
+    assert await line.refused(session_id, auto=True) == "auto_held"
+    assert [run[1:] for run in line.runs()] == [(session_id, "task", "ended")]
+    assert len(line.links()) == 1
+    assert line.line.auto_cards() == frozenset()
+    assert line.notified == []  # the watch never took the run
+    line.line._copy = real_copy  # type: ignore[method-assign]
+    line.held = False
+    assert await line.refused(session_id, auto=True) == "card_started"
+
+
+async def test_a_stop_all_before_an_auto_cards_first_turn_interrupts_that_turn(
+    copies: Copies, line: Line
+) -> None:
+    """Stop all after the 201, before the thread's first turn runs (nothing to interrupt yet):
+    that first `turn.started` is interrupted. A card admitted after the Stop all, and any later
+    turn, is not."""
+    line.switch()
+    first, second = cards(line, 2)
+    stopped, fresh = ident(), ident()
+    await line.start(stopped, ref=first, auto=True)
+    line.stops += 1  # Stop all, the card's thread not started yet
+    await line.start(fresh, ref=second, auto=True)
+    line.interrupted.clear()
+    for session_id in (fresh, stopped, stopped):
+        line.line.observe(session_id, {"type": "turn.started", "data": {}})
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert line.interrupted == [stopped]
+
+
+def test_at_most_max_auto_remembered_cards_are_kept_and_a_live_one_is_not_dropped(
+    copies: Copies, line: Line
+) -> None:
+    keys = [(copies.wid, f"{n:064x}") for n in range(MAX_AUTO_REMEMBERED + 2)]
+    for key in keys[:MAX_AUTO_REMEMBERED]:
+        line.line._remember(key, ident())
+    line.line._remember(keys[-2], ident(), {keys[0]})  # the oldest has a live run: kept
+    assert line.line.auto_cards() == frozenset([keys[0], *keys[2:-1]])
+    line.line._remember(keys[-1], ident(), set(keys))  # every one live: the oldest goes
+    assert line.line.auto_cards() == frozenset([*keys[2:]])
+
+
+async def test_the_owners_start_of_an_auto_card_forgets_it(copies: Copies, line: Line) -> None:
+    """Resume by the owner: the card no longer counts as started by itself."""
+    line.switch()
+    await line.start(auto=True)
+    line.end_runs()
+    line.card("working")
+    await line.start()
+    assert line.line.auto_cards() == frozenset()
+
+
+async def test_stop_auto_interrupts_only_live_auto_cards(
+    copies: Copies, line: Line, caplog: pytest.LogCaptureFixture
+) -> None:
+    line.switch()
+    first, second, manual = cards(line, 3)
+    one, two = ident(), ident()
+    await line.start(one, ref=first, auto=True)
+    ended = await line.start(two, ref=second, auto=True)
+    await line.start(ref=manual)  # the owner's: not stopped here
+    copies.sql(
+        "UPDATE card_runs SET state='ended',ended_at=? WHERE run_id=?", now_iso(), ended["run_id"]
+    )
+    assert await line.line.stop_auto() == 1
+    assert line.interrupted == [one]
+    assert len(line.line.auto_cards()) == 2  # still remembered for the label
+
+    async def failing(session_id: str) -> None:
+        raise RuntimeError("synthetic failure")
+
+    caplog.set_level(logging.WARNING)
+    line.line._interrupt = failing
+    assert await line.line.stop_auto() == 0  # logs, never raises
+    assert "RuntimeError" in caplog.text and one not in caplog.text
+    line.line._interrupt = None  # not wired: logs, interrupts nothing
+    assert await line.line.stop_auto() == 0
+
+
+def test_at_most_max_auto_remembered_cards_are_kept_and_the_oldest_is_dropped(
+    copies: Copies, line: Line
+) -> None:
+    keys = [(copies.wid, f"{n:064x}") for n in range(MAX_AUTO_REMEMBERED + 1)]
+    for key in keys:
+        line.line._remember(key, ident())
+    assert line.line.auto_cards() == frozenset(keys[1:])
 
 
 # --- Release -------------------------------------------------------------------------------------

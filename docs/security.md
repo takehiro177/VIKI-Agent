@@ -944,6 +944,51 @@ what it leaves out.
   under that Bot's **Sessions that read web or MCP content** on its Learning card, where
   **Clear** removes it like any other.
 
+#### The card starter
+
+While a VIKI Agent window is open on a vault whose Kanban saves to it, the window can start a
+code card by itself, in a project whose **Bots work on their own** switch is on. It sends the same
+Start the Start button sends, with `auto: true`, so it is a third automatic start path beside
+Decision's routine and the Checker launcher. Like Start, it takes the window token only: no
+Bot, routine or other client can send it. The server decides every time and trusts nothing the
+window says:
+
+- **What it checks:** the card is a `todo` card with one project tag, its owner Bot is granted that
+  project folder, the project is switched on, trusted, persistent and registered, the card was
+  never started (no card run and no card worktree link, for any kind of run), and VIKI is not
+  holding automatic starts.
+- **At most 2 cards:** no more than two automatic cards have a live run at once, counted in the
+  same write that claims the card, so concurrent starts cannot pass the limit. Your own Starts are
+  not counted.
+- **Refusals:** `auto_off` (project not switched on or not trusted, or settings unreadable or
+  read-only), `auto_held`, `auto_full` and `card_started`. A card that is no longer `todo` gets
+  `card_changed`.
+- **What the window asks again:** it asks again, with the same session id, after `auto_held`,
+  `auto_full`, `card_held`, `card_busy`, `tasks_full`, `overloaded` (other card requests in
+  flight), `card_cleaning` (the card's earlier worktree is still being cleaned up), `limit` (VIKI
+  Agent keeps at most 32 worktrees, until you remove one), `folder_busy` (VIKI Agent is busy
+  with the project for another task), a Bot with no room for another task chat or blocked sessions, and an
+  answer that did not arrive. It tries those cards again on each new Kanban read, and about a
+  minute after the answer if no newer read comes first. While a card waits for any of these but
+  `auto_held` and `auto_full`, the window moves on to the next card, so a card whose Bot is free
+  is not held up behind it. After `auto_held` or
+  `auto_full`, which every card would get, the pass stops: no other card is asked until the next
+  read or the minute is up. A start still in flight when the card starter stops (another vault or a code project is
+  opened, the window goes offline, or the switch is turned off) is asked again when it next runs,
+  unless it had started. Any other refusal, and a card whose claim landed but whose task chat did
+  not start, is not asked again in that window until it reloads. A start refused after its claim
+  that made no worktree takes its claim back, so the card still counts as never started.
+- **Held:** **Stop all** holds new automatic starts for one check interval and interrupts the cards
+  that started by themselves. A start that Stop all or the plan-usage pause lands on while the
+  server makes its worktree is refused `auto_held` and ends; the card keeps its worktree and waits
+  for your Start. A card whose start was answered before Stop all, but whose task chat had not yet
+  begun its first turn, is interrupted when that turn begins. The plan-usage pause holds them. After a restart there is no plan
+  reading, so none start until a chat has run a turn.
+- **Not held by Proactive VIKI:** **Off**, **Pause** and quiet hours do not hold it; the project
+  switch does.
+- **Label:** "Started by itself" on the card comes from server memory only, so it ends with an app
+  restart.
+
 ## Optional messaging bridges
 
 [Mattermost](mattermost.md) and [Slack or Discord](messaging.md) each serve one configured human

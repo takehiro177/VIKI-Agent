@@ -145,7 +145,9 @@ counted, reach their limit (`_limited`: `MissionService.count_looks`, `count_sec
 `second_look`, `project_plan`, `drafts` and `chats`), read with the running missions in the
 inputs' worker thread; a failed read fails the cycle. The holds shape only the items: each start
 still reads its own gates just before it, as above, so an item may name a hold one cycle after
-it began or ended.
+it began or ended. `starts_held` answers the same Stop all and plan brake holds for a start outside
+the cycles (a card start): True within a cadence of a Stop all, or while the plan brake holds over
+the settings read then and `plan_reading()`; a read error is True, and it never raises.
 
 Second looks. Each cycle lists, on the event loop, one finding item (`second_looks.finding`) for
 each second look of the scope whose plan card waits (`MissionService.findings`), whatever the grants
@@ -675,6 +677,26 @@ class DecisionLoopEngine:
         Synchronous and never raises, so Stop all calls it before it stops anything."""
         self._stop_alls += 1
         self._stopped_at = self._clock.monotonic()
+
+    def stop_alls(self) -> int:
+        """How many times Stop all ran since launch (`note_stop_all`), as `CheckHost.stops`
+        counts its own: a start outside the cycles that read the count when it was admitted
+        knows a Stop all ran since once the count moved, even after `starts_held`'s cadence."""
+        return self._stop_alls
+
+    def starts_held(self) -> bool:
+        """Whether VIKI's own starts are held now, for a start that is not a cycle's (a card
+        start): within a cadence of a Stop all, or while the plan brake holds over the newest plan
+        reading and the settings read again (no reading yet holds). Synchronous, reads the
+        settings on the calling thread, and never raises: a settings or clock error holds."""
+        try:
+            if self._clock.monotonic() - self._stopped_at < self._cadence_s:
+                return True
+            settings = self._read_settings()
+            hold = plan_hold(self._plan_reading(), settings.plan_brake, self._clock.wall())
+            return hold is not None
+        except Exception:
+            return True
 
     def forget_improve(self, scope: str) -> None:
         """Drop the self-improvement candidates the last beat kept for `scope`; cycles decide

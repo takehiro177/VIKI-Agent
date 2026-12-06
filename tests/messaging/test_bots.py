@@ -17,6 +17,7 @@ import pytest
 from tests.automation.test_routines import _document_raw
 from tests.persistence.test_storage import _workspace
 from tests.profiles.test_profile_document import document
+from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import RoutineService, parse_stamp, stamp
 from viki_agent.automation.tasks import Attempt, TaskStore
 from viki_agent.messaging import bots, card_claims, card_runs
@@ -802,6 +803,41 @@ def test_rows_carry_each_bots_newest_card_runs_with_review_key_and_card_fix_coun
     assert [(run["kind"], run["fixes"]) for run in listed[other["bot_id"]]] == [("fix", 1)]
     assert all(client_accepts(runs) for runs in listed.values())
     assert service.get(_bot(service)["bot_id"])["card_runs"] == []
+
+
+def test_bind_auto_cards_marks_remembered_runs_and_failures_read_empty(
+    service: bots.BotService,
+) -> None:
+    bot = _bot(service)
+    session_id = _owned_chat(service, bot)
+    ref = "kanban/a.md"
+    with service.store._connection(write=True) as connection:
+        card_runs.bind_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=session_id,
+            ref=ref,
+            kind="task",
+            thread_id=None,
+            now=_STAMP,
+        )
+    key = card_key(bot["workspace_id"], ref)
+
+    def runs() -> list[dict[str, Any]]:
+        return service.get(bot["bot_id"])["card_runs"]
+
+    assert "auto" not in runs()[0]  # unbound
+    service.bind_auto_cards(lambda: frozenset({(bot["workspace_id"], key)}))
+    assert runs()[0]["auto"] is True
+    service.bind_auto_cards(lambda: frozenset())
+    assert "auto" not in runs()[0]
+
+    def failing() -> frozenset[tuple[str, str]]:
+        raise RuntimeError("boom")
+
+    service.bind_auto_cards(failing)
+    assert "auto" not in runs()[0]
+    assert len(service.list()) == 1
 
 
 def test_remove_and_reset_delete_only_the_removed_bots_card_runs(

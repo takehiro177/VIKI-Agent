@@ -193,7 +193,9 @@ import { WRAP_UP_PROMPT } from "./components/Header/wrapUp";
 import { HelpCenter } from "./components/Help/HelpCenter";
 import { Icon } from "./components/Icon/Icon";
 import { CardCheckRunner, type CheckLaunchResult } from "./components/Kanban/CardCheckRunner";
+import { CardStartRunner, type StartLaunchResult } from "./components/Kanban/CardStartRunner";
 import type { CheckAction } from "./components/Kanban/cardChecks";
+import type { StartAction } from "./components/Kanban/cardStarts";
 import { KanbanNeedsCount } from "./components/Kanban/KanbanNeedsCount";
 import {
   type CardPublishValues,
@@ -8099,8 +8101,15 @@ export function App({
    * owner Bot's task thread under exactly that id, as `launchCardCheck` does for a check. The claim
    * is the run's binding, so nothing binds it again. Rejects with the client's refusal for
    * KanbanView to word; a thread that does not start rejects with `unavailable`, and the claim
-   * then ends on its own. Never selects or shows the thread. */
-  async function startCardLine(vaultId: string, card: KanbanCard, botId: string): Promise<void> {
+   * then ends on its own. Never selects or shows the thread. With `auto` (the start runner's
+   * automatic first start), the claim carries `auto: true` under the given session id, and a
+   * thread that does not start rejects with `no_thread`. */
+  async function startCardLine(
+    vaultId: string,
+    card: KanbanCard,
+    botId: string,
+    auto?: { sessionId: string; signal: AbortSignal },
+  ): Promise<void> {
     if (!cardLineApi || !botsApi || !profileLaunchApi) throw new CardLineApiError("unavailable");
     const { bot } = await botsApi.get(botId);
     if (
@@ -8116,8 +8125,12 @@ export function App({
     if (text === null || sessionsBlocked || room === null)
       throw new CardLineApiError("unavailable");
     if (room === 0) throw new CardLineApiError("tasks_full");
-    const sessionId = crypto.randomUUID();
-    await cardLineApi.start(vaultId, { ref: card.ref, bot_id: botId, session_id: sessionId });
+    const sessionId = auto?.sessionId ?? crypto.randomUUID();
+    await cardLineApi.start(
+      vaultId,
+      { ref: card.ref, bot_id: botId, session_id: sessionId, ...(auto ? { auto: true } : {}) },
+      auto?.signal,
+    );
     const result = await startTaskThreads(
       {
         launch: profileLaunchApi,
@@ -8130,10 +8143,47 @@ export function App({
       },
       bot,
       [text],
-      new AbortController().signal,
+      auto?.signal ?? new AbortController().signal,
       [sessionId],
     );
-    if (result.started.length === 0) throw new CardLineApiError("unavailable");
+    if (result.started.length === 0) throw new CardLineApiError(auto ? "no_thread" : "unavailable");
+  }
+
+  /** The start runner's one start (E1b, `CardStartRunner`): `startCardLine` with `auto: true`
+   * under the runner's session id, so a retry after `busy` replays the same claim. `busy` for the
+   * refusals that clear by themselves or once the owner frees worktrees (`card_held`,
+   * `card_busy`, `tasks_full`, `overloaded`, `card_cleaning`, `limit`, `folder_busy`), blocked
+   * sessions or no task-thread room (`unavailable` from the shared body) and a lost request (any
+   * error that is not the client's own); `held` for `auto_held` and `auto_full`, which every card
+   * would get, so the runner stops that pass; `refused` for every other refusal code; `failed`
+   * when the claim landed but no thread started; else `started`. */
+  async function launchCardStart(
+    action: StartAction,
+    signal: AbortSignal,
+    sessionId: string,
+  ): Promise<StartLaunchResult> {
+    try {
+      await startCardLine(action.bot.workspace_id, action.card, action.bot.bot_id, {
+        sessionId,
+        signal,
+      });
+      return "started";
+    } catch (error) {
+      if (!(error instanceof CardLineApiError)) return "busy";
+      if (error.code === "no_thread") return "failed";
+      if (error.code === "auto_held" || error.code === "auto_full") return "held";
+      const waits = [
+        "card_held",
+        "card_busy",
+        "tasks_full",
+        "unavailable",
+        "overloaded",
+        "card_cleaning",
+        "limit",
+        "folder_busy",
+      ];
+      return waits.includes(error.code) ? "busy" : "refused";
+    }
   }
 
   /** Publish's one fresh read (C3): the card copy's health read now, giving exactly what the
@@ -10981,6 +11031,32 @@ export function App({
       />
     ) : null;
 
+  // The window-side card starter (E1b), mounted like the Checker launcher without the seat, and
+  // only while some project is switched to Bots work on their own.
+  const autoIds = new Set(sharedIds(shellSnapshot.settings?.effective["bots.auto_projects"]));
+  const cardStartRunner =
+    autoIds.size > 0 &&
+    writeScope &&
+    vaultApi &&
+    activeVault?.kind === "vault" &&
+    !codeActive &&
+    botsApi &&
+    botsAvailable &&
+    profileLaunchApi &&
+    cardLineApi &&
+    online ? (
+      <CardStartRunner
+        key={`start-${writeScope.workspaceId}`}
+        api={vaultApi}
+        workspaceId={writeScope.workspaceId}
+        botsApi={botsApi}
+        changes={appSnapshot.kanban?.[writeScope.workspaceId] ?? 0}
+        online={online}
+        autoIds={autoIds}
+        launch={launchCardStart}
+      />
+    ) : null;
+
   if (view !== "chat")
     return withFolderPicker(
       <IdentityContext.Provider value={identity}>
@@ -11025,6 +11101,7 @@ export function App({
         {helpCenter}
         {decisionLauncher}
         {cardCheckRunner}
+        {cardStartRunner}
       </IdentityContext.Provider>,
     );
 
@@ -12130,6 +12207,7 @@ export function App({
       {helpCenter}
       {decisionLauncher}
       {cardCheckRunner}
+      {cardStartRunner}
     </IdentityContext.Provider>
   );
 

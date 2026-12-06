@@ -1222,6 +1222,35 @@ def test_rows_for_bot_returns_the_newest_run_per_card_newest_first(store: Sessio
     assert rows[1]["started_at"] == _at(5)
 
 
+def test_rows_for_bot_marks_only_remembered_cards_auto(store: SessionStore) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        auto = _seed(connection, bot_id=bot["bot_id"], card_key="a" * 64, ref="kanban/a.md")
+        _seed(
+            connection,
+            bot_id=bot["bot_id"],
+            card_key="b" * 64,
+            ref="kanban/b.md",
+            started_at=_at(1),
+        )
+        # Same key under another workspace id is not the remembered pair.
+        _seed(
+            connection,
+            bot_id=bot["bot_id"],
+            card_key="c" * 64,
+            ref="kanban/c.md",
+            started_at=_at(2),
+        )
+        remembered = frozenset({(auto["workspace_id"], "a" * 64), (_id(), "c" * 64)})
+        rows = card_runs.rows_for_bot(connection, bot["bot_id"], auto=remembered)
+        plain = card_runs.rows_for_bot(connection, bot["bot_id"])
+    by_ref = {row["ref"]: row for row in rows}
+    assert by_ref["kanban/a.md"]["auto"] is True
+    assert "auto" not in by_ref["kanban/b.md"]
+    assert "auto" not in by_ref["kanban/c.md"]
+    assert all("auto" not in row for row in plain)
+
+
 def test_rows_for_bot_counts_fix_rows_as_fixes_for_the_card_across_bots(
     store: SessionStore,
 ) -> None:

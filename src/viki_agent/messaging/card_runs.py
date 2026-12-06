@@ -327,11 +327,16 @@ def end_live(connection: sqlite3.Connection, now: str) -> list[str]:
     return workspace_ids
 
 
-def rows_for_bot(connection: sqlite3.Connection, bot_id: str) -> list[dict[str, Any]]:
+def rows_for_bot(
+    connection: sqlite3.Connection,
+    bot_id: str,
+    *,
+    auto: frozenset[tuple[str, str]] = frozenset(),
+) -> list[dict[str, Any]]:
     """This Bot's newest run per card, newest first, at most `MAX_BOT_ROWS`: `ref`, `kind`,
     `review_key`, `fixes` (the card's own fix-row count, any Bot), `state`, `started_at`,
     `ended_at`, `session_id` (the run's own chat, never the Bot's main chat, so the window can
-    open it)."""
+    open it), and `auto: True` only when the row's `(workspace_id, card_key)` is in `auto`."""
     connection.row_factory = sqlite3.Row
     newest: dict[str, sqlite3.Row] = {}
     order: list[str] = []
@@ -356,16 +361,17 @@ def rows_for_bot(connection: sqlite3.Connection, bot_id: str) -> list[dict[str, 
             "AND review_key IS NOT NULL",
             (row["workspace_id"], key),
         ).fetchone()
-        result.append(
-            {
-                "ref": row["ref"],
-                "kind": row["kind"],
-                "review_key": row["review_key"],
-                "fixes": fixes,
-                "state": row["state"],
-                "started_at": row["started_at"],
-                "ended_at": row["ended_at"],
-                "session_id": row["session_id"],
-            }
-        )
+        entry: dict[str, Any] = {
+            "ref": row["ref"],
+            "kind": row["kind"],
+            "review_key": row["review_key"],
+            "fixes": fixes,
+            "state": row["state"],
+            "started_at": row["started_at"],
+            "ended_at": row["ended_at"],
+            "session_id": row["session_id"],
+        }
+        if (row["workspace_id"], key) in auto:
+            entry["auto"] = True
+        result.append(entry)
     return result

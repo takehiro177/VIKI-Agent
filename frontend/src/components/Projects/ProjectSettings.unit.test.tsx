@@ -619,11 +619,12 @@ describe("ProjectSettings Bots work on their own", () => {
     setup();
     expect(auto().getAttribute("aria-checked")).toBe("false");
     expect(auto().getAttribute("aria-disabled")).toBe("false");
-    expect(
-      screen.getByText(
-        /^Claude Code's auto mode decides most commands of this project's code cards/,
-      ),
-    ).toBeTruthy();
+    const words = screen.getByText(/^While a VIKI Agent window is open on this vault/).textContent;
+    expect(words).toContain(
+      "While a VIKI Agent window is open on this vault, a todo code card whose Bot has this project starts by itself, at most 2 at once; a stopped card waits for your Start.",
+    );
+    expect(words).toContain("Claude Code's auto mode decides most commands");
+    expect(words).not.toContain("Starts from the next card session");
   });
 
   test("turning it on writes the sorted ids, keeping the other projects", () => {
