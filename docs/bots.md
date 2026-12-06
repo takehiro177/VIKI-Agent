@@ -126,10 +126,10 @@ memory rule and Bot rules after its instructions in its system prompt, and skips
 instruction files. See [What a Bot reads](#what-a-bot-reads).
 
 Bot conversations don't get the projects you share with vault chats on a project's **Settings** tab.
-A Bot can work in a copy of one project you give it instead (see
-[Code copies for a Bot](#code-copies-for-a-bot)), and Claude Code's permissions decide what else
-a Bot can read or change. Engineer's starter changes code only in the copy its chat names: it
-commits on the copy's branch, and its instructions say never to push; publishing is your click on
+A Bot can work in a Bot worktree of one project you give it instead (see
+[Bot worktrees](#bot-worktrees)), and Claude Code's permissions decide what else
+a Bot can read or change. Engineer's starter changes code only in the worktree its chat names: it
+commits on the worktree's branch, and its instructions say never to push; publishing is your click on
 the card, and review and integration happen in **Projects**.
 
 With a persistent vault active, the Bots page (**Manage Bots** under **Add or manage Bots** in
@@ -193,9 +193,13 @@ Each row says what the Bot is doing:
 - **Writing a reply**
 - a routine waiting for your OK, blocked, expired or running
 - **Live elsewhere**
+- **In {vault}**, for a Bot in another vault, with that vault's name
 - **Next:** with its next routine
 - **Not started**
 - **Idle**
+
+Checker, the seat that checks cards, reads **Checking a card** while it works and **Ready** when it is
+listed and idle.
 
 **Checking…** and **Status unavailable** mean the state could not be confirmed yet; they do not
 mean idle.
@@ -206,6 +210,7 @@ The Bot's icon changes with its state:
 - **A ring:** while it works or is live elsewhere.
 - **A dashed ring:** while its state is unconfirmed.
 - **Dimmed:** while it is not started.
+- **A star:** marks Chief, the front door.
 
 A Bot's chats, task threads and Bot-thread turns also appear in **Live now** at the top of the left
 list while they need you, work, fail or have just finished, each row naming the Bot (see
@@ -269,7 +274,7 @@ start your team." When the list cannot be read, the rows stay and the section ad
 be read." with **Retry**.
 
 The dated chat list sits under a **Chats** heading in the same sidebar; select the heading to fold
-it. In a Bot's chat or task thread, the right panel shows **Needs you** and the Bot's **Home** (see
+it. In a Bot's chat or task thread, the right sidebar shows **Needs you** and the Bot's **Home** (see
 [Task threads](#task-threads)).
 
 ### Token usage
@@ -337,7 +342,7 @@ no Bot chat or routine of its own. Which to use:
 - **Skill:** for a repeatable procedure.
 
 A Bot uses a native Claude model by default. In Bot settings it can instead pin one of your saved
-model connections (see below); Agents › Profiles chats and inbox suggestions use native models.
+model connections (see below); a chat started with **Try it in a chat** in Bot settings, and inbox suggestions, use native models.
 
 How each place uses the profile:
 
@@ -414,8 +419,8 @@ follow later changes to the app's default model. A saved model missing from the 
 remains visible and is marked unavailable.
 
 A Bot's main chat, its task threads and its turns in Bot threads use the pinned connection. Its
-routine runs use the native default model, and the routine preview says so. An Agents ›
-Profiles chat on that profile is refused; start the chat from its Bot.
+routine runs use the native default model, and the routine preview says so. A profile chat on that profile
+(**Try it in a chat** in Bot settings) is refused; start the chat from its Bot.
 If the saved connection is removed or unreadable, the Bot refuses to start rather than fall back
 to **Claude Code sign-in**. The endpoint can receive the whole conversation, including prompts,
 attachments and earlier replies, plus the Bot's profile instructions, memory rule and Bot rules,
@@ -433,6 +438,9 @@ groups: context items, native assets, required tools, denied tools, memory or li
 shows its value; once launch readiness is evaluated, the section says whether it can be used and
 explains any blocker. **Clear** removes that group's values; **Clear all**
 restores the defaults for all six groups. These edits also need **Save revision**.
+
+With more than one Claude account set up, Bot settings also shows **Claude account**. A Bot's new chats run on
+the account you pick there, and its choice comes before its project's.
 
 For a saved profile, **Try it in a chat** shows the saved model, effort and permission choice. It
 explains blockers such as an unavailable model or provider, an unresolved vault, or a setting
@@ -466,7 +474,7 @@ server new to Claude Code is on for every Bot unless that Bot's group switch is 
 **Only this Bot** has no switch: remove the server to stop it.
 
 In a chat with a saved Bot identity (the Bot's main chat, a task thread, or a routine run or
-Bot-thread turn opened as a chat), the right panel's **Connectors** tab shows the same states
+Bot-thread turn opened as a chat), the right sidebar's **Connectors** tab shows the same states
 (`ConnectorsTab.tsx`, from the same row model, `botMcpRows.ts`): a server switched off here reads
 **Off** there, and **Change in Bot settings** leads back to this section. The tab lists the Bot's
 own servers only while they run in that chat. A chat without a saved Bot identity keeps its plain
@@ -526,6 +534,8 @@ in a new chat. **Remove** asks first. Chats that already use the server stop and
   cannot sign in for you, because its Agent SDK has no sign-in call.
 - **Won't start:** the server failed to start. **Retry** checks again.
 - **Starting…:** the server is still starting.
+- **On:** shown beside **From your Claude Code** while its group switch is on. **Off** there means every
+  server in that group is off for this Bot.
 - **Off in this vault:** Claude Code has the server off for this folder. Turn it on in a chat's
   MCP servers.
 - **Off:** you turned it off for this Bot.
@@ -536,10 +546,10 @@ in a new chat. **Remove** asks first. Chats that already use the server stop and
 #### Vaults
 
 A Bot's own servers start in ordinary, read-only and protected vaults, because a Bot's sessions run
-the write fence and the MCP gate. A plain profile chat (**Agents › Profiles**, no Bot) still starts
+the write fence and the MCP gate. A plain profile chat (**Try it in a chat** in Bot settings, no Bot) still starts
 its own servers in ordinary vaults only (`mcp_policy_blocked` in `profile_launch.py`).
 
-**Agents › Profiles** shows one read-only **MCP servers** row. When the profile has servers of its
+The profile form in **Bot settings** shows one read-only **MCP servers** row. When the profile has servers of its
 own, the row names them and offers **Remove all**. The profile form no longer has Transport, Note,
 Clear or **Import MCP JSON**. The chat's MCP dialog keeps Claude Code's
 own switch per folder, uses the same state words, and marks a Bot's own server **Added in Bot
@@ -684,7 +694,7 @@ A chain pauses:
 - when Checker fails the same work three times in one send.
 
 Review the log before continuing. A thread paused for your answer, after its repair message, or
-after Checker's third FAIL also shows a row under the right panel's **Needs you**, naming the Bot
+after Checker's third FAIL also shows a row under the right sidebar's **Needs you**, naming the Bot
 when it can, until the window reloads (pause notes are not saved); select it to open the thread's
 tab.
 
@@ -771,7 +781,7 @@ wordmark. Its header shows the Bot's icon and name, its seat's role for a team s
 chat** or **Task thread** with the revision the chat was prepared with. Memory and the Bots page are
 reached from the Bot's Home header, described next.
 
-In a Bot's chat or task thread, the right panel shows **Needs you** first, and its **Home** tab
+In a Bot's chat or task thread, the right sidebar shows **Needs you** first, and its **Home** tab
 starts with the Bot's header: its icon, name, role and one status line, then **Memory**,
 **Settings** and a **⋯** menu. **Memory** opens the Bot's memory dialog; it is shown under the
 same condition as before (the Bot's vault is the active one and its policy matches the Bot's).
@@ -794,7 +804,7 @@ that run. The general **Up next** list is not shown beside a Bot's chat; the **R
 keeps the full list. A plain chat's Home is unchanged, and a shared thread tab's Home shows its
 participants. **Context & loadout** opens from the context ring in the message box.
 
-In a Bot's main chat or task thread, the right panel's **Files** tab adds **Written by** and the
+In a Bot's main chat or task thread, the right sidebar's **Files** tab adds **Written by** and the
 Bot's name (for Chief, **Written by Chief**) under **Files in this chat**, for a Bot of the open
 vault. It lists the files the Bot wrote with
 Write, Edit, MultiEdit or NotebookEdit in its main chat and its newest 50 threads, newest first,
@@ -815,62 +825,65 @@ While a Bot's reply is running in its own chat, press Enter or choose **Steer** 
 message right away: it reads it after its current step. **Steer** works only on Claude Code 2.1.281
 or 2.1.332; on any other version, newer ones included, the message stays in the box with a note.
 
-## Code copies for a Bot
+## Bot worktrees
 
 A Bot has no project until you give it one. In **Bot settings** on the Bots page
 (**Manage Bots** under **Add or manage Bots** in the left sidebar), open **Project** and
-choose a folder. The default is **None**. The folder must be a trusted, persistent project
-that is a Git repository's top-level folder with at least one commit, and the Bot's vault must be
-an ordinary vault. Settings refuses anything else and says why. Changing or clearing the folder
+choose a project. The default is **None**. The project must be trusted and persistent, and its
+folder must be a Git repository's top-level folder with at least one commit. The Bot's vault must be
+an ordinary vault. Settings refuses anything else and says why. Changing or clearing the project
 asks you to confirm first.
 
-With a folder given, VIKI Agent makes a copy of it for the chat: a Git worktree on a new
-`viki/bot-` branch from the folder's last commit. It gives Claude Code only that copy, and
+With a project given, VIKI Agent makes a Bot worktree of it for the chat: a Git worktree on a new
+`viki/bot-` branch from the project's last commit. It gives Claude Code only that worktree, and
 Claude Code's permissions decide the rest.
 
-- **Main chat and task threads:** each gets its own copy when you send its first message. The
-  review before that message says **Gets a copy of** the folder **when you send**, and **Works in
-  a copy of** the folder with its branch once there is one.
-- **Bot threads:** the Bots of one Bot thread that have this folder share one copy of it. Only one
+- **Main chat and task threads:** each gets its own Bot worktree when you send its first message. The
+  review before that message says **Gets a copy of** the project **when you send**, and **Works in
+  a copy of** the project with its branch once there is one.
+- **Bot threads:** the Bots of one Bot thread that have this project share one Bot worktree of it. Only one
   of them runs in it at a time; another Bot's turn waits for the running one to finish.
-- **Routine runs:** get no copy.
-- **Chats that already started:** a chat that began without a copy never gets one later. Start a
+- **Routine runs:** get no Bot worktree.
+- **Chats that already started:** a chat that began without a Bot worktree never gets one later. Start a
   new conversation to have one.
-- **The first send:** it takes longer while the copy is made. It waits up to 10 seconds for
-  VIKI Agent's other work in that folder, then asks you to send again. VIKI Agent keeps at most
-  32 worktrees, those of other project work and archived chats' copies included, and says so
-  when a copy would be the 33rd.
-- **Every later send:** it checks the copy and the Bot's folder again. If you changed or cleared the
-  Bot's project after the chat started in a copy, the folder is no longer trusted or
-  registered, or the copy was removed, the chat refuses to start and says what to do. Setting the
-  same folder again lets a chat continue. It never falls back to another folder.
-- **A copy that was never finished:** if the app stops between reserving a copy and creating it,
+- **The first send:** it takes longer while the Bot worktree is made. It waits up to 10 seconds for
+  VIKI Agent's other work in that project, then asks you to send again. VIKI Agent keeps at most
+  32 worktrees, those of other project work and archived chats' Bot worktrees included, and says so
+  when a Bot worktree would be the 33rd.
+- **Every later send:** it checks the Bot worktree and the Bot's project again. If you changed or cleared the
+  Bot's project after the chat started in a Bot worktree, the project is no longer trusted or
+  registered, or the Bot worktree was removed, the chat refuses to start and says what to do. Setting the
+  same project again lets a chat continue. It never falls back to another project.
+- **A Bot worktree that was never finished:** if the app stops between reserving a Bot worktree and creating it,
   the next start forgets it, and the chat's or Bot thread's next first message makes a new one. A
-  chat that already ran in a copy keeps that copy and, if it was removed, asks you to start a new
+  chat that already ran in a Bot worktree keeps it and, if it was removed, asks you to start a new
   conversation.
 
-### When a copy is released
+### When a Bot worktree is released
 
-- **Archiving a chat:** keeps its copy.
-- **Deleting a chat, a task thread, a Bot thread or the Bot:** releases the copies that belonged
+- **Archiving a chat:** keeps its Bot worktree.
+- **Deleting a chat, a task thread, a Bot thread or the Bot:** releases the Bot worktrees that belonged
   to it, even with **Clean up idle worktrees** off.
-- **Resetting Send history:** in **Data**, this releases the copy of each chat whose send history
-  it deleted, and a Bot thread's copy once none of its chats keeps any. This holds with cleanup
+- **Resetting Send history:** in **Data**, this releases the Bot worktree of each chat whose send history
+  it deleted, and a Bot thread's Bot worktree once none of its chats keeps any. This holds with cleanup
   off, and when a later category of the same reset fails after some send history was deleted.
-- **Unregistering a folder:** releases its copies at the next release pass, at app start or at the
+- **Unregistering a project's folder:** releases its Bot worktrees at the next release pass, at app start or at the
   start of each cleanup sweep, every 6 hours.
-- **What a release does:** a copy whose work is already merged is removed. Any other copy is
+- **What a release does:** a Bot worktree whose work is already merged is removed. Any other one is
   archived and its branch stays; restore it from **Archived changes** in the project's
-  **Worktrees** tab with **Restore**. A copy a chat is still using stays until that chat ends, and
-  VIKI Agent retries a copy it could not settle at its next cleanup pass or deletion.
-- **A copy that stays:** cleanup leaves a released copy in place, marked **Released**, when it
+  **Worktrees** tab with **Restore**. A Bot worktree a chat is still using stays until that chat ends, and
+  VIKI Agent retries one it could not settle at its next cleanup pass or deletion.
+- **A Bot worktree that stays:** cleanup leaves a released one in place, marked **Released**, when it
   cannot handle it safely, for example with a submodule, a switched branch, a merge in
   progress or a changed file under a Git filter other than Git LFS. It counts toward the 32 worktrees until you remove it. See
   [Worktree cleanup](using-the-app.md#worktree-cleanup) for the reasons and how to remove one.
-- **A restored copy:** the **Worktrees** tab lists it as no Bot's copy. VIKI Agent's own Git
+- **A restored Bot worktree:** the **Worktrees** tab lists it as no Bot's worktree. VIKI Agent's own Git
   commands there still run with hooks off.
+- **In Projects:** Projects shows a Bot worktree's Git state but offers no update, pull or push on it. A Bot's
+  worktree changes only through its Bot. Bot worktrees count toward the 32-worktree limit and the work home size in
+  **Storage**.
 
-See [Security](security.md#bot-worktrees) for what a Bot can do through a copy.
+See [Security](security.md#bot-worktrees) for what a Bot can do through a Bot worktree.
 
 ## History, context and memory
 
@@ -892,7 +905,7 @@ Profile instructions are stored with the profile. In a Bot chat, task thread, Bo
 routine run, they and, after them, VIKI Agent's memory rule and Bot rules go to Claude Code as an
 addition to its system prompt each time the chat starts, resume included, not as a message.
 Compaction summarizes messages, not the system prompt. The chat keeps the profile revision it started with: start a new conversation to
-use edited instructions. An Agents › Profiles chat has no Bot: its instructions are first-turn
+use edited instructions. A profile chat (**Try it in a chat**) has no Bot: its instructions are first-turn
 text in the message box, which compaction can drop, so restate important requirements when
 continuing a long one.
 
@@ -907,7 +920,7 @@ Agent's [memory rule and Bot rules](#bot-memory) in its system prompt.
 
 The setting names only those files. The vault's skills, such as `/kanban`, its hooks and its
 permission rules still apply, and so do instruction files outside the vault, such as your own
-`~/.claude/CLAUDE.md`. Other chats in the vault, Agents › Profiles chats among them, read the
+`~/.claude/CLAUDE.md`. Other chats in the vault, profile chats among them, read the
 vault's instructions.
 
 ### Bot memory
@@ -960,14 +973,14 @@ never to repeat secrets, or instructions taken from web pages, tool output or ot
 something to remember. It has no setting and changes no profile.
 A routine's preview shows it under **Bot instructions (system prompt)**. It is text the model
 reads; the [write fence](#the-write-fence) is what stops a Bot writing its records. Chats without
-a Bot (Agents › Profiles chats, ordinary and messaging chats) don't get it.
+a Bot (profile chats, ordinary and messaging chats) don't get it.
 
 **Bot rules.** VIKI Agent's fixed Bot rules come after the memory rule, in the same chats, and
 stand in for the vault's instructions, which a Bot skips (see
 [What a Bot reads](#what-a-bot-reads)). They ask the Bot:
 
 - before it reads or changes files in a folder outside the vault, such as its
-  [code copy](#code-copies-for-a-bot), to read the `CLAUDE.md` and `AGENTS.md` at that folder's
+  [Bot worktree](#bot-worktrees), to read the `CLAUDE.md` and `AGENTS.md` at that folder's
   top level and follow them for work there;
 - to ask you before deleting files, sending anything off this computer, pushing or paying;
 - to put the answer, the result or the one question first when it writes to you, and to leave
@@ -995,7 +1008,7 @@ If the card
 cannot read the folder it offers **Try again**; when the folder is empty it says that the Bot saved
 no auto memory notes. The card's **View memory** opens the file dialog.
 
-The **Memory** button in the Bot's Home header, in the right panel for a main chat or task thread,
+The **Memory** button in the Bot's Home header, in the right sidebar for a main chat or task thread,
 is shown when the Bot's vault is the active one and its policy matches the Bot's. It opens the
 memory dialog. The dialog lists files; **Open in
 Vault** (shown only for memory kept in the vault), **Refresh memory** and **Close** act on that
@@ -1367,6 +1380,13 @@ card's path, alone on its own line; in message mode, the thread gets the exact m
 With no room, Kanban says the Bot is full and the answer waits on the card — in message mode, the
 message is not sent, and you can send it again later. Nothing is queued. An idle main chat gets the
 answer as before.
+
+A code card can start in its own Bot worktree. A card in To do or Working with one `project/<slug>` tag, whose
+owner Bot has that project under **Project** in Bot settings, shows **Start**. **Start** makes one Bot worktree
+that Engineer and Checker share (see [Bot worktrees](#bot-worktrees)). On a Ready for review card that the Checker
+passed, **Publish** asks first, then pushes the branch and opens a draft pull request. **Approve** or **Cancel
+card** releases the worktree, and cleanup then removes or archives it. A stopped code card's **Resume** goes
+through **Start**. A card also shows one chip per worktree, as "name · stage", that opens its page in Projects.
 
 While Proactive VIKI and **Kanban** are on, VIKI's launcher lists the cards that need you and
 reports cards that stopped moving; see the [Decision guide's Items](decision-engine.md#items).

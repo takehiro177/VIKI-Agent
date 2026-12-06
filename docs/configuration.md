@@ -45,6 +45,17 @@ By default, VIKI Agent keeps its local app data here:
 App data includes local application state and logs. `VIKI_DATA_DIR` moves only this folder;
 Claude Code's own login and configuration stay where Claude Code keeps them.
 
+## Work home and storage
+
+Set **Work home**, **Work home budget (GB)** and **Clean up idle worktrees** in **Settings ›
+General** (keys `code.work_home`, `code.storage_budget_gb` and `workbench.worktree_cleanup`). The
+work home defaults to `viki-work` in your home folder. The budget is 1 to 10000 GB and has no
+default. See [Worktrees a chat makes in the work
+home](using-the-app.md#worktrees-a-chat-makes-in-the-work-home) for what lives there.
+
+Each Claude process gets a private temp folder, `<data>/session-tmp/<8 hex>`, set as
+`CLAUDE_CODE_TMPDIR` and removed when the process ends.
+
 ## Optional messaging
 
 Set up Mattermost, Slack and Discord entirely in **Messaging**. Settings apply without restart.

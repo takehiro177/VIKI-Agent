@@ -64,7 +64,7 @@ press Send yourself.
 
 ## The coding example
 
-The example uses `ingest-pipeline`, a trusted code folder whose `ingest/loader.py` holds a change
+The example uses `ingest-pipeline`, a trusted project whose `ingest/loader.py` holds a change
 left uncommitted for a day: the retry now reads a saved offset, but it still restarts at row 0 and
 never saves the offset. While **Look on my behalf** is **Ask first**, its launcher item offers
 **Take a look** and leaves the start to you. With **Allowed**, VIKI starts the chat itself at its
@@ -73,7 +73,7 @@ too). In the film, quiet hours (22:00 to 07:00 on the app's clock) hold that sta
 **Why now** line says so and that you can start it yourself; VIKI starts the chat once they end.
 The film condenses the wait and labels the cut.
 
-VIKI checks code folders while **Look on my behalf** is not **Off** and a vault whose policy is
+VIKI checks projects while **Look on my behalf** is not **Off** and a vault whose policy is
 **Ordinary** or **Protected** is open, and it starts work of its own only while **Proactive VIKI**
 is on and not paused and an app window is open. At most two chats that Decision starts run at
 once, and VIKI starts none of its own while one is open, so one stays free for yours. A chat VIKI

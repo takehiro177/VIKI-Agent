@@ -7,7 +7,7 @@ prompt. For a profile that has a Bot in the routine's vault, the instructions an
 its regular conversation. Use **Open session** on a run to read its result or answer a request.
 
 ## Find your routines
-Open **Routines** in the left rail — its badge flags routines that need you.
+Open **Routines** in the left sidebar — its badge flags routines that need you.
 
 ## Create and test
 Select **New routine** and write its prompt. Then pick a profile, a vault, and a schedule — **Manual only**, **Daily** or **Weekly**.

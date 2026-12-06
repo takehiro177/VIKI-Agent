@@ -4,7 +4,7 @@ Chat with VIKI from your phone through Mattermost, Slack or Discord, or give an 
 
 ## Messaging
 
-Open **Messaging** in the left rail. It lists one row for each provider: Mattermost, Slack and Discord.
+Open **Messaging** in the left sidebar. It lists one row for each provider: Mattermost, Slack and Discord.
 
 Each row shows the provider's state, **Not configured**, **Disabled**, **Connecting**, **Connected** or **Stopped**, and an On/Off switch. Select the provider's name to open its settings; an open row's source pill shows **Needs setup**, **Saved settings** or **Settings unreadable**.
 

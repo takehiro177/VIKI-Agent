@@ -22,7 +22,7 @@ You need Claude Code [installed](https://code.claude.com/docs/en/setup). For the
 
 1. On **Welcome to VIKI**, follow the setup guide: **Install Claude Code**, select **Sign in** or connect a model, then choose **Create a vault**, **Open a folder**, or **Set up later**. Open the guide again from **Help** › **Setup guide**.
 2. Creating a vault offers **Start with VIKI (recommended)**, which also adds your team's Bots, or **Blank folder**; opening a folder registers it read-only.
-3. Select **New session** at the top of the left rail, or press `Alt`+`N`.
+3. Select **New session** at the top of the left sidebar, or press `Alt`+`N`.
 4. The new chat opens with a greeting. Type your message and press `Enter`.
 5. On a **Waiting for approval** card, read the tool and its target, then choose **Allow once** or **Deny**.
 6. Read the chips under the reply to see what VIKI used. Press `?` for shortcuts, or take the tour from the Help menu.
@@ -52,7 +52,7 @@ Not from VIKI Agent. Chats use the sign-in your Claude Code is set up with: your
 Choose **Set up later**. You can keep chatting and pick a vault another time.
 
 ### Where are my Bots?
-Bots need an active vault. **Start with VIKI (recommended)** adds the team when you create the vault. The Bots appear in the **Bots** section of the left rail after the restart that starts using the vault.
+Bots need an active vault. **Start with VIKI (recommended)** adds the team when you create the vault. The Bots appear in the **Bots** section of the left sidebar after the restart that starts using the vault.
 
 ### Is anything VIKI Agent does sandboxed?
 No. Read every **Waiting for approval** card before choosing **Allow once**.

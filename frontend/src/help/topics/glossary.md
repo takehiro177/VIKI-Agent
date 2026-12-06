@@ -14,7 +14,7 @@ default still decides how long the original is kept.
 
 ### Between chats
 
-A folded section of the right panel's **Home** tab, a read-only list of messages your chats received from other Claude Code sessions.
+A folded section of the right sidebar's **Home** tab, a read-only list of messages your chats received from other Claude Code sessions.
 
 ### Kanban
 The notes directly in a vault's `kanban/` folder, each one a card. **Kanban** groups them by
@@ -53,6 +53,12 @@ An outcome you choose. Decision reads active project overview titles from
 `10-projects/<slug>/<slug>.md` as goal context when their front matter has `type: project`
 and `status: active`. Chat and Bots can be used without a goal note.
 
+### Live now
+A section at the top of the left sidebar's list of chats. It shows the chats, routine runs and terminals that need you or are working, and only while it has rows.
+
+### Main checkout
+The folder you added as a project, as opposed to a worktree of it. A chat there reads **{project} · main checkout**.
+
 ### MCP server
 A tool server Claude Code can call during a chat. Turn one on or off from the chat bar's **MCP servers** dialog, or for one Bot in **Bot settings** on the Bots page, then **MCP servers**.
 
@@ -72,7 +78,7 @@ diff. You decide whether it is applied.
 
 ### Routine
 A job VIKI runs on a schedule while the app is open. Open **Routines** in the left
-rail; a count shows when one needs you.
+sidebar; a count shows when one needs you.
 
 ### Seat
 A Bot's role on Kanban, such as `research`, named in its profile's instructions and in its
@@ -84,11 +90,23 @@ A single conversation with Claude Code, the CLI — its turns, tool use and runn
 process all track to one session, whether or not a chat tab is open for it.
 
 ### Skill
-Packaged instructions Claude Code can load for a task. See what is installed under **Browse Skills** in the right panel's **Connectors** tab.
+Packaged instructions Claude Code can load for a task. See what is installed under **Browse Skills** in the right sidebar's **Connectors** tab.
+
+### Stage
+Where a worktree stands: Needs you, Merged, Ready to merge, Working, In review, Setting up, Idle or Missing. Most stages have one main button in **Projects**.
 
 ### Subagent
-An agent a chat calls for one task, such as the checker in your vault's `.claude/agents/`. The right panel's **Home** tab lists them under VIKI and subagents (your **Assistant name** in place of VIKI, if you changed it), and the header counts the ones running.
+An agent a chat calls for one task, such as the checker in your vault's `.claude/agents/`. The right sidebar's **Home** tab lists them under VIKI and subagents (your **Assistant name** in place of VIKI, if you changed it), and the header counts the ones running.
+
+### Terminal
+A shell or coding agent that runs on this computer in a tab beside your chats. Start one from the terminal button beside **New session**; **End terminal** stops it.
 
 ### Vault
 Your plain-markdown second brain. An ordinary vault allows direct note saves; a vault with the
 **Protected** policy only changes through a proposal you approve. Switch to another vault from the **App menu**.
+
+### Work home
+The folder that holds the worktrees VIKI Agent makes, one folder per project. Set it under **Work home** in **Settings** › **General**; **Storage** in **Projects** shows its size.
+
+### Worktree
+A separate working copy of a project on its own branch, so a chat or a Bot can change code without touching your main checkout. VIKI Agent makes them in the work home; you manage them in **Projects**.

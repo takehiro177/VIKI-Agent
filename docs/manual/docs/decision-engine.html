@@ -7,7 +7,7 @@ while <strong>Proactive VIKI</strong> is enabled, proactivity is unpaused and an
 its own. The table there lists each kind. Kanban&#x27;s automatic Checker runs outside both Proactive
 VIKI and these grants; see <a href="bots.html#a-team-using-kanban">A team using Kanban</a>.</p>
 </header><details class="manual-toc"><summary>On this page</summary><ol><li><a href="#turning-it-on"><span class="toc-number" aria-hidden="true">01</span><span class="toc-label">Turning it on</span></a></li><li><a href="#what-jev-contributes"><span class="toc-number" aria-hidden="true">02</span><span class="toc-label">What JEV contributes</span></a></li><li><a href="#where-goals-come-from"><span class="toc-number" aria-hidden="true">03</span><span class="toc-label">Where goals come from</span></a></li><li><a href="#examples-of-proactive-work"><span class="toc-number" aria-hidden="true">04</span><span class="toc-label">Examples of proactive work</span></a></li><li><a href="#the-launcher"><span class="toc-number" aria-hidden="true">05</span><span class="toc-label">The launcher</span></a></li><li><a href="#items"><span class="toc-number" aria-hidden="true">06</span><span class="toc-label">Items</span></a></li><li><a href="#vikis-chat"><span class="toc-number" aria-hidden="true">07</span><span class="toc-label">VIKI&#x27;s chat</span></a></li><li><a href="#what-leaves-this-computer"><span class="toc-number" aria-hidden="true">08</span><span class="toc-label">What leaves this computer</span></a></li><li><a href="#how-viki-may-reach-you"><span class="toc-number" aria-hidden="true">09</span><span class="toc-label">How VIKI may reach you</span></a></li><li><a href="#what-viki-may-do"><span class="toc-number" aria-hidden="true">10</span><span class="toc-label">What VIKI may do</span></a></li><li><a href="#learning"><span class="toc-number" aria-hidden="true">11</span><span class="toc-label">Learning</span></a></li><li><a href="#weekly-check"><span class="toc-number" aria-hidden="true">12</span><span class="toc-label">Weekly check</span></a></li><li><a href="#self-improvement"><span class="toc-number" aria-hidden="true">13</span><span class="toc-label">Self-improvement</span></a></li><li><a href="#better-questions"><span class="toc-number" aria-hidden="true">14</span><span class="toc-label">Better questions</span></a></li><li><a href="#data"><span class="toc-number" aria-hidden="true">15</span><span class="toc-label">Data</span></a></li></ol></details><section class="manual-section" aria-labelledby="turning-it-on"><h2 id="turning-it-on"><span class="section-number" aria-hidden="true">01</span>Turning it on</h2>
-<p>Open <strong>Decision</strong> in the left rail. The page opens with the <strong>Proactive VIKI</strong> card:</p>
+<p>Select the <strong>Decision</strong> icon in the left sidebar. The page opens with the <strong>Proactive VIKI</strong> card:</p>
 <ul class="label-list">
 <li><strong class="label-term">While it&#x27;s off</strong><div class="label-body">the card says VIKI checks nothing and starts nothing until you turn it on,
 and that Kanban&#x27;s automatic Checker is separate: it runs while a Bot holds the Checker seat. It
@@ -326,7 +326,7 @@ clears.</p>
 <strong>Protected</strong> is open, VIKI also checks your trusted projects. It checks one project at each
 check, and each project at most every half hour.</p>
 <ul class="label-list">
-<li><strong class="label-term">When it shows</strong><div class="label-body">a folder whose uncommitted changes to tracked files have not changed for a day
+<li><strong class="label-term">When it shows</strong><div class="label-body">a project whose uncommitted changes to tracked files have not changed for a day
 or more shows as a <strong>Suggestion</strong>. New files not yet added to Git and deleted files don&#x27;t count.</div></li>
 <li><strong class="label-term">Order and limit</strong><div class="label-body">most recently changed first, and at most three.</div></li>
 <li><strong class="label-term">Actions</strong><div class="label-body"><strong>Open in Code</strong> and, while the grant is <strong>Ask first</strong>, <strong>Take a look</strong>.</div></li>
@@ -404,8 +404,8 @@ VIKI does not try it again on that commit while VIKI Agent stays open; the <stro
 runs it.</div></li>
 <li><strong class="label-term">When it closes</strong><div class="label-body">once the folder moves to another commit.</div></li>
 </ul>
-<p>The item names the project, not its checks. The project page&#x27;s <strong>Checks</strong> tab shows each check and
-its output.</p>
+<p>The item names the project, not its checks. A worktree&#x27;s page, under <strong>Checks</strong>, shows each check
+and its output.</p>
 <h3 id="inbox-suggestions">Inbox suggestions</h3>
 <p>While <strong>Suggest destinations for my inbox</strong> is not <strong>Off</strong>, <strong>Inbox</strong> is on in
 <strong>What VIKI watches</strong> and a vault whose policy is <strong>Ordinary</strong> or <strong>Protected</strong> is open, VIKI also
@@ -578,7 +578,9 @@ which wait in <strong>Approvals</strong> instead.</p>
 <p>At most two chats that Decision starts run at once, each against its own daily limit. VIKI starts
 none of its own while one is open, so one stays free for yours.</p>
 <ul class="label-list">
-<li><strong class="label-term">Session list</strong><div class="label-body">a chat VIKI started shows a <strong>Started by VIKI</strong> chip in your session list.</div></li>
+<li><strong class="label-term">Session list</strong><div class="label-body">while its plan waits, the chat shows in <strong>Live now</strong>, marked <strong>Needs you</strong>, with
+<strong>Waiting for plan approval</strong>; the chip appears once it settles back into the list. A chat VIKI started shows a <strong>Started by VIKI</strong>
+chip in your session list.</div></li>
 <li><strong class="label-term">Stop and Stop all</strong><div class="label-body">stop one on its own with <strong>Stop</strong>, or all together with <strong>Stop all</strong>.
 <strong>Stop all</strong> also keeps VIKI from starting chats or Bot runs of its own for one check interval
 after you press it, as <strong>How often VIKI checks</strong> sets it.</div></li>

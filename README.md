@@ -68,9 +68,10 @@ set.
 
 ### Looks VIKI starts while you work
 
-While you work in your own chat, VIKI looks over code you left half-done in a chat of its own,
-marked **Started by VIKI**. Its plan waits under **Needs you**: what it found comes first, and the
-evidence is folded under **Details**.
+While you work in your own chat, VIKI looks over code you left half-done in a chat of its own.
+**Live now**, in the left sidebar, marks it **Needs you** with **Waiting for plan approval**. Its
+plan puts what it found first, with the evidence folded under **Details**. Once it settles, the
+chat in your list is marked **Started by VIKI**.
 
 [Look on my behalf →](docs/decision-engine.md#look-on-my-behalf)
 
@@ -82,10 +83,11 @@ evidence is folded under **Details**.
 <tr>
 <td width="50%" valign="middle">
 
-### Tabs and panes
+### Tabs, panes and terminals
 
 Keep chats open as tabs and show up to four side by side: drag a tab onto a pane's edge to split
-it. Each pane keeps its own draft and Stop, and a file from the Code panel opens beside the chat.
+it. A terminal opens as a tab too, from the terminal button beside **New session**. Each pane keeps
+its own draft and Stop, and a file from the right sidebar's **Files** tab opens beside the chat.
 
 [Tabs and panes →](docs/using-the-app.md#tabs-and-panes)
 
@@ -114,7 +116,9 @@ Claude Code reads the notes it needs, and the reply lists them as its sources.
 
 ### Projects
 
-Open a project: browse files, see what changed and read each diff.
+Add a project and see every worktree with its stage and one next step. Each worktree shows its git
+line, **Changes** holds the diff, and the main button takes you from **Publish draft PR** to
+**Merge #N** and cleanup.
 
 [Projects →](docs/using-the-app.md#projects)
 
@@ -128,8 +132,8 @@ Open a project: browse files, see what changed and read each diff.
 
 ### Bot thread with Chief
 
-Give Chief one outcome in a shared Bot thread. Bots hand the work to one another until Checker
-reports PASS with evidence, or the thread needs you.
+Give Chief one outcome in a shared Bot thread, which opens as a tab beside your chats. Bots hand
+the work to one another until Checker reports PASS with evidence, or the thread needs you.
 
 [Shared Bot threads →](docs/bots.md#shared-bot-threads)
 
@@ -143,8 +147,9 @@ reports PASS with evidence, or the thread needs you.
 
 ### Bots and Kanban
 
-Bots work the Kanban cards tagged for them, and Checker checks finished work against its Done when
-items. Kanban updates as cards change; approve the result or send it back.
+Bots work the Kanban cards tagged for them. **Start** on a code card gives Engineer and Checker one
+worktree; Checker checks the work against **Done when**, and you **Publish** the draft pull request
+from the card, then approve it or send it back.
 
 [Bots guide →](docs/bots.md)
 
@@ -174,7 +179,8 @@ Routines run while VIKI Agent is open.
 ### Choose the model
 
 Use your Claude plan, or pick another tool-calling model for a chat: one routed through Magpie, or
-a local or cloud endpoint you connect directly.
+a local or cloud endpoint you connect directly. Run several Claude accounts: add them under
+**Settings › Chat**, then pick one per project, per vault, per Bot or per chat.
 
 [Using your own model →](docs/using-the-app.md#using-your-own-model)
 
@@ -246,7 +252,7 @@ from the notice of a Bot whose delivery you turned on.
 | Turn notes into a next step | Browse the Vault view and quote a note into chat | The source note, its exact ref and a proposed draft |
 | Reuse a working setup | Create an agent profile and test a routine | The profile, vault, first message and schedule before enabling it |
 | Investigate a code change | Open a project | Files, changes and the conversation beside them |
-| Hand an outcome to your Bot team | Open Chief on the Bots page (or in the left sidebar's **Bots** section once Chief has a Bot), or start a **Bot thread** | The card or task brief, each Bot's replies and handoffs, and Checker's verdict |
+| Hand an outcome to your Bot team | Open Chief in the left sidebar's **Bots** section, or start a shared thread with **+** › **New shared thread** | The card or task brief, each Bot's replies and handoffs, and Checker's verdict |
 | Pick up earlier work | Search sessions with `Ctrl`+`K` (`⌘`+`K` on macOS) | Matching conversation text and its original session |
 
 [Chat and approve work](docs/using-the-app.md#chat-and-approve-work) walks you through your first
@@ -356,14 +362,15 @@ after building the interface, run `npm --prefix desktop ci` and
 
 Saving a note and the note actions work in an ordinary vault on NTFS on Windows, on APFS on
 macOS, and on ext4, XFS, Btrfs or tmpfs on Linux; on any other filesystem the vault stays
-read-only. Code-folder editing, worktrees and commit, integrate and push work on the same
+read-only. Project file editing, worktrees and commit, integrate and push work on the same
 filesystems. Checks and the terminal work on all three OSes; previews work on Windows.
 VIKI Agent's own saves do not reach a protected vault (one whose policy is **Protected**) or
 Claude Code's own folders (`~/.claude`).
 
 VIKI cleans up the worktrees it made: after 24 hours idle (72 hours for one you named) it removes
-a clean one, and archives one with uncommitted or unpushed work first. Restore an archive from the
-**Worktrees** tab for 30 days, or turn cleanup off in **Settings › General**.
+one whose work is proven merged, keeps one whose pull request is open, and archives any other for
+30 days with its branch kept. Restore an archive from a project's **Worktrees** tab, see what the
+next sweep does under **Storage** in **Projects**, or turn cleanup off in **Settings › General**.
 
 ## Documentation
 
