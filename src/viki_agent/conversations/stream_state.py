@@ -47,6 +47,7 @@ class _Record:
     item: dict[str, Any]
     size: int
     characters: int = 0
+    turn: int | None = None  # a card's `_Turn.number` of the last turn when it arrived
 
 
 @dataclass
@@ -54,6 +55,7 @@ class _Turn:
     records: list[_Record] = field(default_factory=list)
     started: bool = False
     finished: bool = False
+    number: int = 0  # counts up for the life of the projection, so eviction never renumbers
 
 
 class StreamState:
@@ -62,6 +64,7 @@ class StreamState:
         self.replay_bytes = 0
         self.replay_floor = 0
         self.turns: list[_Turn] = []
+        self._turns_made = 0
         self.content_bytes = 0
         self.content_records = 0
         self.cards: dict[str, _Record] = {}
@@ -125,7 +128,7 @@ class StreamState:
     def snapshot(self) -> dict[str, Any]:
         items = [record.item for turn in self.turns for record in turn.records]
         items.extend(record.item for record in self.steers.values())
-        items.extend(record.item for record in self.cards.values())
+        items.extend(self._card_item(record) for record in self.cards.values())
         result = {
             "events": copy.deepcopy(items),
             "state": copy.deepcopy(self.state),
@@ -135,6 +138,16 @@ class StreamState:
         # assertion at the construction boundary so a future field cannot weaken the cap.
         assert encoded_size(result) < MAX_SNAPSHOT_BYTES
         return result
+
+    def _card_item(self, record: _Record) -> dict[str, Any]:
+        """The card as a snapshot lists it: after every turn record, so it also says which turn
+        was the last one when it arrived (`turn_index`, 0 = the oldest turn the snapshot holds).
+        The window marks that turn as asked, not the one that happens to be last by now. The
+        field is left out when that turn is gone or there was none."""
+        index = record.turn - self.turns[0].number if record.turn is not None and self.turns else -1
+        if not 0 <= index < len(self.turns):
+            return record.item
+        return {**record.item, "turn_index": index}
 
     def pending_request(self, tool_use_id: str) -> dict[str, Any] | None:
         """The projected card item, deep-copied so a caller that keeps it cannot mutate the
@@ -157,7 +170,8 @@ class StreamState:
         self.card_bytes = 0
 
     def _new_turn(self) -> _Turn:
-        turn = _Turn()
+        self._turns_made += 1
+        turn = _Turn(number=self._turns_made)
         self.turns.append(turn)
         self.state["error"] = self.state["rate_limit"] = None
         return turn
@@ -171,10 +185,17 @@ class StreamState:
             self.state["blocked"] = data
         elif kind == "session.closed":
             self.state.update(closed=True, background=0)
+            self.state.pop("shells", None)
             self.clear_cards()
             self.steers.clear()
         elif kind == "background.changed":
             self.state["background"] = data["agents"]
+            # The key exists only while the list is non-empty, so a snapshot with no shells keeps
+            # its old keys.
+            if data.get("shells"):
+                self.state["shells"] = data["shells"]
+            else:
+                self.state.pop("shells", None)
         elif kind == "status":
             if data["mode"]:
                 self.state["mode"] = data["mode"]
@@ -183,7 +204,9 @@ class StreamState:
             self.state["rate_limit"] = data
         elif kind in {"question.asked", "permission.requested"}:
             self._remove_card(data["tool_use_id"])
-            record = _Record(item, encoded_size(item))
+            record = _Record(
+                item, encoded_size(item), turn=self.turns[-1].number if self.turns else None
+            )
             self.cards[data["tool_use_id"]] = record
             self.card_bytes += record.size
         elif kind in {"request.answered", "request.cancelled"}:

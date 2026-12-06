@@ -263,6 +263,7 @@ import { BetweenChats } from "./components/RightRail/BetweenChats";
 import { BotHome } from "./components/RightRail/BotHome";
 import { BotWrittenFiles } from "./components/RightRail/BotWrittenFiles";
 import { BranchTree, TREE_FOLD } from "./components/RightRail/BranchTree";
+import { ChatHome, OUTLINE_FOLD } from "./components/RightRail/ChatHome";
 import { ConnectorsTab } from "./components/RightRail/ConnectorsTab";
 import { FilesTab } from "./components/RightRail/FilesTab";
 import { HomeTab } from "./components/RightRail/HomeTab";
@@ -361,6 +362,7 @@ import { t, tf } from "./i18n/t";
 import { isMac, platformKind } from "./platform";
 import type { SessionHandoff } from "./sessionHandoff";
 import { type AnswerOutcome, createApprovalStore } from "./state/approvals";
+import { shellRows } from "./state/backgroundShells";
 import { startTaskThreads } from "./state/botTasks";
 import {
   createBotThreadStore,
@@ -9768,6 +9770,11 @@ export function App({
   const [rightRailCollapsed, setRightRailCollapsed] = useState(false);
   const workShown =
     rightRailPanel === "work" && rightPanelShown && docVisible && !rightRailCollapsed;
+  // The chat Home's status card, Outline and shell rows are built only while Home itself is on
+  // screen, from the same pieces as `workShown`, so a streamed token costs nothing with Work
+  // selected, the sidebar shut or collapsed, or the window hidden.
+  const homeShown =
+    rightRailPanel === "home" && rightPanelShown && docVisible && !rightRailCollapsed;
   const cue = `${selectedId ?? ""}:${replyLanded}`;
   const pullRefresh = usePullRefresh({
     active: workShown && workRow?.worktreeId != null,
@@ -11000,6 +11007,13 @@ export function App({
           : [];
       })
     : [];
+  // A plain chat's Home: not a thread's, not a Bot's (shown or still loading).
+  const plainHome =
+    homeShown &&
+    railThreadId === null &&
+    !botHomeShown &&
+    !botPending &&
+    selectedView !== undefined;
   const rightRail = (
     <RightRail pinned={pinnedNeeds}>
       <RailTabs
@@ -11097,6 +11111,24 @@ export function App({
                 </p>
               ) : null
             }
+            {...(plainHome && selectedView
+              ? {
+                  chat: (
+                    <ChatHome
+                      view={selectedView}
+                      nowMs={now}
+                      outlineOpen={foldOpen(folds, OUTLINE_FOLD, true)}
+                      onToggleOutline={() =>
+                        setFold(OUTLINE_FOLD, !foldOpen(folds, OUTLINE_FOLD, true))
+                      }
+                      onJump={(turnId) => {
+                        setDrawer(null);
+                        setTurnJump({ turnId, request: Date.now() });
+                      }}
+                    />
+                  ),
+                }
+              : {})}
             agents={
               <section
                 className="rail-agents"
@@ -11116,6 +11148,7 @@ export function App({
                   reviewed={reviewedRuns}
                   onReviewed={markReviewed}
                   onJump={jumpToRun}
+                  {...(plainHome ? { shells: shellRows(appSnapshot.sessions) } : {})}
                   api={subagentsApi}
                   hideNeeds
                   runs={runsApi}
