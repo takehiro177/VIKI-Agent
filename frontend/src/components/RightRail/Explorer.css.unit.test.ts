@@ -62,6 +62,10 @@ test("in a container of 266px or less the note narrows to 64px", () => {
   expect(block).toMatch(/\.explorer-note\s*\{[^}]*max-width:\s*64px/);
 });
 
+test("a row's focus ring sits inside the row, where the panel's clip cannot cut its sides", () => {
+  expect(css).toMatch(/button\.explorer-row:focus-visible\s*\{\s*outline-offset:\s*-2px;\s*\}/);
+});
+
 test("no colour literal and no hue word in a colour declaration", () => {
   expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
   expect(css).not.toMatch(

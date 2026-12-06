@@ -314,6 +314,11 @@ button.explorer-row:focus-visible {
   outline-offset: 2px;
 }
 
+/* A row spans the list's width and the panel clips what spills past it, so its ring sits inside. */
+button.explorer-row:focus-visible {
+  outline-offset: -2px;
+}
+
 @media (forced-colors: active) {
   .explorer-seg:focus-visible,
   .explorer-toggle:focus-visible,
