@@ -24,8 +24,9 @@ cut from each segment, as Windows stores the name.
 - Where the split cannot tell what the word is (an expansion, brace or parenthesis glue), the
   word refuses when its literal absolute start reaches under the vault, or when its literal tail
   (after the last expanded segment) has a segment matching `memory`, `bot-memory`, `.claude` or an
-  instruction file name, or names the data folder (`%LOCALAPPDATA%\viki-agent\x`: its name first,
-  or after its parent's name). A word of an expansion variant that the command itself does not
+  instruction file name, or names the data folder (`%LOCALAPPDATA%\viki-agent\x`: its name first
+  in a word holding a separator, or after its parent's name; the name alone is the app's command,
+  `$(viki-agent kanban list)`). A word of an expansion variant that the command itself does not
   hold (it lost an expansion: `viki-agent${x}/app.sqlite3` read as `viki-agent/app.sqlite3`)
   is read the same way. A UNC, device or drive-relative path is read by that same tail
   test. A token holding more than four drive paths refuses as unchecked.
@@ -243,10 +244,15 @@ def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None
             len(place) > len(data) and place[len(data)] == SESSION_TMP
         )
 
-    def data_tail(tail: _Place) -> bool:
-        """A tail naming the data folder: its name first, or after its parent's name."""
+    def data_tail(tail: _Place, text: str) -> bool:
+        """A tail naming the data folder: its name after its parent's name, or first when the
+        word holds a separator (`$X/viki-agent`, `viki-agent/x`); the name alone is the app's
+        command (`$(viki-agent kanban list)`)."""
+        separated = "/" in text or "\\" in text
         for k, segment in enumerate(tail):
-            if fnmatchcase(data[-1], segment) and (k == 0 or tail[k - 1] == data[-2]):
+            if not fnmatchcase(data[-1], segment):
+                continue
+            if (k == 0 and separated) or (k > 0 and tail[k - 1] == data[-2]):
                 rest = tail[k + 1 :]
                 if not rest or rest[0] != SESSION_TMP:
                     return True
@@ -277,6 +283,6 @@ def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None
                     tail = _tail(text)
                     if _matches(tail, marks):
                         return MSG_VAULT
-                    if data_tail(tail):
+                    if data_tail(tail, text):
                         return MSG_DATA
     return None

@@ -359,10 +359,11 @@ route or control only once it is implemented and tested. The read and wire contr
    permission update: it is the SDK's `set_permission_mode` control request
    (`ClaudeControl.set_permission_mode`), only to a mode in `PERMISSION_MODES`, never for a
    profile chat. A Bot's card session gets `auto` another way: `ProfileLaunchService.prepare`
-   chooses it when the card's project is switched on in `bots.auto_projects`, the Bot's profile
-   pins no mode, and the session's own card run (or the copy bound to this session) belongs to
-   that Bot; it is neither a header pick nor a permission update. Every start and resume rechecks
-   the switch (`auto_off`) unless the default mode is Auto.
+   chooses it when the card's trusted project is switched on in `bots.auto_projects`, the Bot's
+   profile pins no mode, and the session's own card run (or the copy bound to this session)
+   belongs to that Bot; it is neither a header pick nor a permission update. Every start and
+   resume rechecks the switch and the project's trust (`auto_off`) unless the default mode is
+   Auto.
 7. **Security.** Per-launch token, kept in `sessionStorage`, never logged: on Windows it rides the
    `--app` URL's fragment; on macOS and Linux the browser's argv names only a private
    redirect page (a fresh 0600 file in the 0700 `<data>/run` folder) whose meta refresh carries the

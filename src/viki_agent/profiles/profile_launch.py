@@ -564,8 +564,17 @@ class ProfileLaunchService:
         copy = self.store.card_copy_for_session(session_id)
         return copy["workspace_id"] if copy is not None else None
 
+    def _trusted(self, project: str) -> bool:
+        """Whether `project` is still a trusted (`ordinary`), persistent code folder: a trust
+        change outside Project settings leaves its id in `bots.auto_projects`."""
+        try:
+            folder = self.workspaces.get(project, kind="code")
+        except WorkspaceError:
+            return False
+        return folder.policy == "ordinary" and folder.persistent
+
     def _auto_card(self, session_id: str, bot_id: str, settings: EffectiveSettings) -> bool:
-        """Whether `session_id` is `bot_id`'s own and reaches a card copy whose project
+        """Whether `session_id` is `bot_id`'s own and reaches a card copy whose trusted project
         `settings` lets its Bots work on their own (`bots.auto_projects`). Its own: the
         session's card run (task, check or fix) is `bot_id`'s, and so is the copy when it is
         bound to this session. A Checker's check run reaches the Engineer's copy, so the copy's
@@ -585,14 +594,18 @@ class ProfileLaunchService:
             owners.add(copy["bot_id"])
         if owners != {bot_id}:
             return False
-        return copy["workspace_id"] in auto_project_ids(settings.effective["bots.auto_projects"])
+        project = copy["workspace_id"]
+        return project in auto_project_ids(
+            settings.effective["bots.auto_projects"]
+        ) and self._trusted(project)
 
     def _require_auto_allowed(
         self, binding: dict[str, Any], document: dict[str, Any], prefs: Prefs
     ) -> None:
         """Raise `auto_off` when an unpinned Bot session bound in auto mode reaches a card copy
-        whose project no longer lets its Bots work on their own, unless the default mode is auto
-        now (D-1), or when the settings cannot be read; `launch_changed` when the copy cannot."""
+        whose project no longer lets its Bots work on their own or is no longer trusted, unless
+        the default mode is auto now (D-1), or when the settings cannot be read; `launch_changed`
+        when the copy cannot."""
         if (
             prefs.mode != "auto"
             or binding["bot_id"] is None
@@ -609,8 +622,9 @@ class ProfileLaunchService:
             settings = self.settings.read()
         except SettingsError:
             raise ProfileError("auto_off") from None
+        switched = project in auto_project_ids(settings.effective["bots.auto_projects"])
         if settings.document.read_only or (
-            project not in auto_project_ids(settings.effective["bots.auto_projects"])
+            not (switched and self._trusted(project))
             and settings.effective["chat.default_mode"] != "auto"
         ):
             raise ProfileError("auto_off")

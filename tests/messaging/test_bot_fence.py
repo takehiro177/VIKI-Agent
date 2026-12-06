@@ -792,6 +792,70 @@ async def test_the_guard_sees_git_through_an_expansion_or_typographic_quotes(
         assert output == _denied_with(reason), (tool, command)
 
 
+# Fresh review R4: an empty quoted option value. Bash passes it on (git reads an empty `-C` as
+# "stay here"); Windows PowerShell 5.1 drops it, so the next word becomes the value.
+@pytest.mark.parametrize(
+    ("command", "reason", "tools"),
+    [
+        ('git -C "" push origin main', MSG_PUSH, ("Bash", "PowerShell")),
+        ("git -C '' push origin main", MSG_PUSH, ("Bash", "PowerShell")),
+        ("git -C $'' push origin main", MSG_PUSH, ("Bash",)),
+        ('git --namespace "" push origin HEAD:x', MSG_PUSH, ("Bash", "PowerShell")),
+        ('git -c "" push origin main', MSG_PUSH, ("Bash", "PowerShell")),
+        ('git --git-dir "" push origin main', MSG_PUSH, ("Bash", "PowerShell")),
+        ('git -C "" x push', MSG_PUSH, ("PowerShell", "Bash")),
+        ('git -C "" status', None, ("Bash", "PowerShell")),
+        ('git commit -m ""', None, ("Bash", "PowerShell")),
+        ('echo "" && git status', None, ("Bash",)),
+    ],
+)
+async def test_the_guard_reads_an_empty_quoted_word_both_ways(
+    roots: FenceRoots, command: str, reason: str | None, tools: tuple[str, ...]
+) -> None:
+    fence = _fence(roots, _Taint())
+    for tool in tools:
+        output = await fence.guard(_input(tool, {"command": command}), "t", _CONTEXT)
+        assert output == ({} if reason is None else _denied_with(reason)), (tool, command)
+
+
+# Fresh review R5: the shell removes a redirection before git sees its words, so a redirection
+# in git's option area must not stand in the subcommand's place.
+@pytest.mark.parametrize(
+    ("command", "reason", "tools"),
+    [
+        ("git >x push origin", MSG_PUSH, ("Bash", "PowerShell")),
+        ("git -C a >x push origin", MSG_PUSH, ("Bash", "PowerShell")),
+        ("git 2>x push", MSG_PUSH, ("Bash", "PowerShell")),
+        ("git 2>&1 push", MSG_PUSH, ("Bash", "PowerShell")),
+        ("git >>x push", MSG_PUSH, ("Bash", "PowerShell")),
+        ("git <in push", MSG_PUSH, ("Bash",)),
+        ("git &>x push", MSG_PUSH, ("Bash",)),
+        ("git *>x push", MSG_PUSH, ("PowerShell",)),
+        ("git 2>$null push", MSG_PUSH, ("PowerShell",)),
+        ("cmd /c git >nul push", MSG_PUSH, ("Bash", "PowerShell")),
+        ("cmd /c git 2>nul push", MSG_PUSH, ("Bash", "PowerShell")),
+        ('git -C "" >x push', MSG_PUSH, ("Bash", "PowerShell")),
+        ("git -c a=b 2>/dev/null push", MSG_PUSH, ("Bash",)),
+        ("gh 2>x pr create", MSG_GITHUB, ("Bash", "PowerShell")),
+        ("gh >x api -X POST y", MSG_GITHUB, ("Bash", "PowerShell")),
+        ("git status >x", None, ("Bash", "PowerShell")),
+        ("git log --oneline >log.txt 2>&1", None, ("Bash", "PowerShell")),
+        ("git diff > a.patch", None, ("Bash", "PowerShell")),
+        ("git commit -m x 2>&1 | tail -3", None, ("Bash",)),
+        ("gh pr view 1 >x", None, ("Bash", "PowerShell")),
+        ("git rev-parse HEAD 2>/dev/null", None, ("Bash",)),
+        ("git rev-parse HEAD 2>$null", None, ("PowerShell",)),
+    ],
+)
+async def test_the_guard_skips_a_redirection_in_the_option_area(
+    roots: FenceRoots, command: str, reason: str | None, tools: tuple[str, ...]
+) -> None:
+    fence = _fence(roots, _Taint())
+    for tool in tools:
+        output = await fence.guard(_input(tool, {"command": command}), "t", _CONTEXT)
+        assert output == ({} if reason is None else _denied_with(reason)), (tool, command)
+
+
 async def test_the_guard_reads_typographic_quotes_around_a_vault_place(roots: FenceRoots) -> None:
     fence = _fence(roots, _Taint())
     call = cast(dict[str, Any], _input("PowerShell", {"command": "Set-Content ‘memory/a.md’ x"}))
