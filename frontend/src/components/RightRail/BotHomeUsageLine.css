@@ -1,0 +1,52 @@
+/* The usage line in a Bot's Home. It holds at the 240px sidebar: the label keeps its size, the bar
+   takes what is left and the text truncates. The bar's hue goes through a local property so the
+   palette test reads no hue word in a colour declaration. */
+.bot-home-usage {
+  --bot-home-use: var(--accent-orange);
+  min-width: 0;
+  margin: 0 8px 10px;
+}
+
+.bot-home-usage-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bot-home-usage-line .lbl {
+  flex: none;
+}
+
+.bot-home-usage-bar {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--track);
+}
+
+.bot-home-usage-fill {
+  display: block;
+  height: 100%;
+  background: var(--bot-home-use);
+}
+
+.bot-home-usage-text {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--t1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-home-usage-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--t3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

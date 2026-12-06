@@ -76,6 +76,7 @@
 
 .bot-home-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-height: 32px;
@@ -127,6 +128,50 @@
 
 .bot-home-row-chat:hover {
   color: var(--t1);
+}
+
+/* The chip, the started-by-itself words and a closed result sit under the title line, indented
+   past the mark's gutter (14px mark + 8px gap). A row without them is one 32px line. */
+.bot-home-row-extra {
+  flex: 0 0 100%;
+  min-width: 0;
+  padding: 0 0 6px 22px;
+}
+
+.bot-home-chip {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bot-home-chip .worktree-chip {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.bot-home-chip .worktree-chip-name,
+.bot-home-chip .worktree-chip-facts {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-home-chip .stage-mark {
+  flex: none;
+}
+
+.bot-home-chip .work-pr-glyph {
+  flex: none;
+}
+
+.bot-home-auto,
+.bot-home-result {
+  margin: 2px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--t3);
 }
 
 .bot-home-more {

@@ -3,8 +3,9 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { KanbanCard } from "../Kanban/kanbanCards";
-import { BotHomeCards, type BotHomeCardsProps } from "./BotHomeCards";
+import { BotHomeCards, type BotHomeCardsProps, BotHomeChip } from "./BotHomeCards";
 import type { BotCardGroup } from "./botHomeGroups";
+import type { CardWorktree } from "./botHomeWork";
 
 afterEach(cleanup);
 
@@ -163,4 +164,105 @@ test("marks: working and done draw one, planned and cancelled none", () => {
   const rows = screen.getAllByRole("listitem");
   const marked = rows.map((row) => row.querySelector(".state-mark") !== null);
   expect(marked).toEqual([true, true, false, false]);
+});
+
+function worktree(over: Partial<CardWorktree> = {}): CardWorktree {
+  return {
+    workspaceId: "ws1",
+    worktreeId: "wt1",
+    name: "login-fix",
+    stage: "in_review",
+    row: {
+      worktreeId: "wt1",
+      name: "login-fix",
+      stage: "in_review",
+      depth: 0,
+      here: false,
+      arrows: "↑3",
+      pull: { kind: "open", number: 41, checks: "passed" },
+      who: null,
+      openChat: null,
+    },
+    ...over,
+  };
+}
+
+const WORKING: BotCardGroup[] = [{ id: "working", cards: [card("kanban/w1.md", "working")] }];
+
+test("a working row draws the chip with facts and checks, and opening it names the worktree", () => {
+  const onOpenWorktree = vi.fn();
+  setup(WORKING, {
+    worktreeOf: (ref) => (ref === "kanban/w1.md" ? worktree() : null),
+    onOpenWorktree,
+  });
+  const chip = screen.getByRole("button", { name: /^login-fix/ });
+  expect(chip.closest("div.bot-home-chip")).not.toBeNull();
+  expect(chip.getAttribute("title")).toBe("Open the worktree page");
+  expect(chip.querySelector(".worktree-chip-facts")?.textContent).toContain("#41");
+  expect(chip.querySelector(".work-pr-glyph.is-passed")).not.toBeNull();
+  fireEvent.click(chip);
+  expect(onOpenWorktree).toHaveBeenCalledWith("ws1", "wt1");
+});
+
+test("no worktree for a ref, no chip", () => {
+  setup(WORKING, { worktreeOf: () => null });
+  expect(document.querySelector(".bot-home-chip")).toBeNull();
+});
+
+test("a chip with no facts draws no facts slot", () => {
+  const { container } = render(<BotHomeChip worktree={worktree({ row: null })} onOpen={vi.fn()} />);
+  expect(container.querySelector(".worktree-chip-facts")).toBeNull();
+});
+
+test("a worktree name is drawn as text, not markup", () => {
+  setup(WORKING, { worktreeOf: () => worktree({ name: "<i>x</i>" }), onOpenWorktree: vi.fn() });
+  expect(screen.getByText("<i>x</i>")).toBeTruthy();
+});
+
+test("the started-by-itself words show under working rows only, and only when non-empty", () => {
+  setup(
+    [
+      { id: "working", cards: [card("kanban/w1.md", "working"), card("kanban/w2.md", "working")] },
+      { id: "planned", cards: [card("kanban/p1.md", "todo")] },
+      { id: "closed", cards: [card("kanban/c1.md", "done")] },
+    ],
+    {
+      folds: new Map([
+        ["home:planned", true],
+        ["home:closed", true],
+      ]),
+      autoOf: (ref) =>
+        ref === "kanban/w1.md" || ref.startsWith("kanban/p") || ref.startsWith("kanban/c")
+          ? "Started by itself"
+          : "",
+    },
+  );
+  const autos = document.querySelectorAll("p.bot-home-auto");
+  expect(autos).toHaveLength(1);
+  expect(autos[0]?.textContent).toBe("Started by itself");
+});
+
+test("a closed row draws its result when there is one", () => {
+  setup([{ id: "closed", cards: [card("kanban/c1.md", "done"), card("kanban/c2.md", "done")] }], {
+    folds: new Map([["home:closed", true]]),
+    resultOf: (ref) => (ref === "kanban/c1.md" ? "Checker passed · #41 merged" : ""),
+  });
+  const results = document.querySelectorAll("p.bot-home-result");
+  expect(results).toHaveLength(1);
+  expect(results[0]?.textContent).toBe("Checker passed · #41 merged");
+});
+
+test("Show N more tells the parent which group grew", () => {
+  const onExpand = vi.fn();
+  setup([{ id: "closed", cards: cards("kanban/c", "done", 7) }], {
+    folds: new Map([["home:closed", true]]),
+    onExpand,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Show 2 more" }));
+  expect(onExpand).toHaveBeenCalledWith("closed");
+});
+
+test("a row with nothing added draws no extra block", () => {
+  setup(WORKING);
+  expect(document.querySelector(".bot-home-row-extra")).toBeNull();
 });

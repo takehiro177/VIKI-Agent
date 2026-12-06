@@ -33,8 +33,9 @@ export interface PullRefreshInput {
   timers?: ProjectsTimers;
 }
 
-/** The wait after `failures` failed reads in a row: 120, 240, 480, then 600 s. */
-function backoff(failures: number): number {
+/** The wait after `failures` failed reads in a row: 120, 240, 480, then 600 s. Exported so the Bot
+ * Home hook (`RightRail/botHomeRefresh.ts`) keeps one copy of the rule. */
+export function backoff(failures: number): number {
   return Math.min(PULL_OPEN_MS * 2 ** failures, PULL_MAX_MS);
 }
 
