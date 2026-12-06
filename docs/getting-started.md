@@ -30,6 +30,8 @@ Check these requirements before you install.
   with Anthropic's installer. On Windows: `irm https://claude.ai/install.ps1 | iex`. On macOS or
   Linux: `curl -fsSL https://claude.ai/install.sh | bash`. See
   [Anthropic's setup guide](https://code.claude.com/docs/en/setup).
+- **GitHub CLI (`gh`):** optional. It reads a project's issues and pull requests; without it the
+  buttons read **Push, then open on GitHub**.
 
 The app uses the existing Claude Code CLI without installing or modifying it. Connect a model
 through either route:
@@ -86,7 +88,7 @@ The first launch opens the setup guide on **Welcome to VIKI**. It lists the step
 
 1. **Install Claude Code** (needed). VIKI Agent runs every chat through Claude Code and doesn't install it. Anthropic's setup guide and the install commands are in **Settings → Providers**. Restart VIKI Agent after installing.
 2. **Sign in to Claude, or connect a model** (needed). **Sign in** opens Claude Code's own sign-in, and VIKI Agent checks it when a chat starts. Or save a model connection and select **Use for new chats**.
-3. **Create or open a vault** (needed for notes, Bots, Kanban and the persona). Choose **Create a vault**, **Open a folder** or **Set up later**. **Open a folder** registers an existing folder read-only: you can browse its notes and chat about them, and the app's own note saving stays off there. A folder that already has its own Claude Code instructions, hooks, settings or Git repository asks you to confirm them before chats run there. Without a vault, chats still run in a shared temporary folder. A vault you create or open starts being used after the next restart.
+3. **Create or open a vault** (needed for notes, Bots, Kanban and the persona). Choose **Create a vault**, **Open a folder** or **Set up later**. **Open a folder** registers an existing folder read-only: you can browse its notes and chat about them, and the app's own note saving stays off there. A folder that already has its own Claude Code instructions, hooks, settings or Git repository asks you to confirm them before chats run there. Without a vault, chats still run in a shared temporary folder. A vault you create or open starts being used after the next restart. To work on code, open **Projects**, choose **Add project…** and trust the folder on its **Settings** tab.
 
 The guide also lists optional features: Bots and Kanban, model connections, projects, routines, voice and messaging. To open the guide again, use **Help → Setup guide**.
 
@@ -151,7 +153,7 @@ or tmpfs on Linux. On another drive, such as a network drive, the vault stays re
 
 ### Voice
 
-Voice is optional. Dictation's CPU model installs from **Settings › Chat** with **Install
+Voice is optional. **Hands-free** needs dictation and a system voice; it needs no GPU. Dictation's CPU model installs from **Settings › Chat** with **Install
 dictation**, on Windows, macOS and Linux, needing no GPU and no checkout; see
 [Dictation](using-the-app.md#dictation). This checkout's `scripts/voice_setup.py` remains the way
 to install the GPU (CUDA) backend's files, and to list or check what is installed. To inspect

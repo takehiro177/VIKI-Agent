@@ -6,7 +6,7 @@ to a dedicated VIKI Agent conversation and answer its current requests. No Matte
 webhook, or additional package installation is required.</p>
 <p>VIKI Agent makes outbound HTTPS and WSS connections to the configured server. Its local listener
 stays on loopback; do not forward its port or expose it through a tunnel.</p>
-<p>Open <strong>Messaging</strong> in the sidebar to set up and connect the bridge:</p>
+<p>Select the <strong>Messaging</strong> icon in the left sidebar to set up and connect the bridge:</p>
 <ol>
 <li>Select <strong>Set up</strong> on the Mattermost card.</li>
 <li>Fill in its fields.</li>
@@ -25,8 +25,8 @@ save or remove its settings.</div></li>
 </ul>
 <p>While a card is connecting or connected, it updates on its own. <strong>Refresh status</strong> reads state
 without connecting.</p>
-<p>A bot you leave on reconnects on its own the next time VIKI Agent starts in the folder you turned
-it on in. In any other folder it stays off until you turn it on there.</p>
+<p>A bot you leave on reconnects on its own the next time VIKI Agent starts in the vault you turned
+it on in. In any other vault it stays off until you turn it on there.</p>
 <p>The status shows no token, server URL or account ID. The card can show the saved Server URL and user
 ID, but never the bot token again, only a placeholder. Slack and Discord setup is in
 <a href="messaging.html">Messaging</a>.</p>
@@ -86,7 +86,7 @@ MFA. See Mattermost&#x27;s
 </section><section class="manual-section" aria-labelledby="configure-and-enable"><h2 id="configure-and-enable"><span class="section-number" aria-hidden="true">02</span>Configure and enable</h2>
 <p>Enter the server, owner and bot details on the Mattermost card, then turn the bot on.</p>
 <ol>
-<li>Open <strong>Messaging</strong> and select <strong>Set up</strong> on the Mattermost card.</li>
+<li>Select the <strong>Messaging</strong> icon in the left sidebar and select <strong>Set up</strong> on the Mattermost card.</li>
 <li>Fill in <strong>Server URL</strong>, <strong>Your user ID</strong> and <strong>Bot token</strong>.</li>
 <li>Select <strong>Save changes</strong>. Saved settings apply without restart.</li>
 <li>Turn the bot on with its switch.</li>
@@ -108,7 +108,7 @@ the card reads <strong>Stopped</strong> and says so.</div></li>
 <li><strong class="label-term">Token storage</strong><div class="label-body">the bot token is sealed in the local app database and is never shown again,
 only a placeholder.</div></li>
 </ul>
-<h3 id="desktop-host-and-folder">Desktop host and folder</h3>
+<h3 id="desktop-host-and-vault">Desktop host and vault</h3>
 <p>Keep the desktop host awake and VIKI Agent running:</p>
 <ul class="label-list">
 <li><strong class="label-term">Windows and Linux</strong><div class="label-body">keep an app window open.</div></li>
@@ -117,7 +117,7 @@ keep a window open.</div></li>
 </ul>
 <p>The bridge works in the vault selected when VIKI Agent started. Changing the desktop&#x27;s selected vault does
 not move the bridge conversation.</p>
-<p>If the startup folder moves, or its registration or policy changes, the bridge refuses to start a
+<p>If the startup vault, its folder or its policy changes, the bridge refuses to start a
 conversation there. Fix the problem, then restart VIKI Agent.</p>
 <h3 id="permission-mode">Permission mode</h3>
 <p>Each fresh bridge conversation starts in Claude Code&#x27;s <code>auto</code> permission mode on the sign-in
@@ -206,7 +206,7 @@ is a separate opt-in for each Bot:</p>
 <ol>
 <li>Complete the setup above and wait for <strong>Messaging</strong> to show <strong>Connected</strong>.</li>
 <li>Select the Bot on the Bots page (<strong>Manage Bots</strong> under <strong>Add or manage Bots</strong> in the left
-sidebar). It must use the Messaging bridge&#x27;s startup folder.</li>
+sidebar). It must use the vault the Messaging bridge started in.</li>
 <li>Choose <strong>Enable Mattermost delivery for this launch</strong> before starting a routine.</li>
 </ol>
 <p>Delivery starts off at each launch. A run started while delivery was off is not sent when you enable
@@ -370,7 +370,7 @@ and an unexpected error.</p>
 <ul class="label-list">
 <li><strong class="label-term">Same launch</strong><div class="label-body">turn the bot on again after a stop, or after turning it off, to create a fresh
 bridge in the same launch. Opening a window or refreshing status does not connect it.</div></li>
-<li><strong class="label-term">Restart requested</strong><div class="label-body">if Messaging asks you to restart VIKI Agent, because the startup folder
+<li><strong class="label-term">Restart requested</strong><div class="label-body">if Messaging asks you to restart VIKI Agent, because the startup vault
 changed or the bridge could not shut down cleanly, fix the problem and restart.</div></li>
 <li><strong class="label-term">No automatic recovery</strong><div class="label-body">there is no automatic reconnect within a launch or turn retry, and
 offline messages are not backfilled.</div></li>

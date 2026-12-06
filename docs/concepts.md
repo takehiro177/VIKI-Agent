@@ -18,7 +18,8 @@ VIKI Agent's parts form a workflow rather than one automatic authority.
 |---|---|---|
 | Decision | Evaluates supported signals with a model, current context, history and local gates; falls back to rules | Can raise a suggestion or start eligible work within your grants |
 | Claude Code, run by VIKI Agent | Runs Anthropic's unmodified `claude` executable for each chat and presents its conversation, tools, questions, permissions and status | Keeps execution visible alongside the work it concerns |
-| Project | Connects a trusted code repository to chat, file inspection and the supported review tools | Lets you inspect a change in its project context |
+| Project | Connects a trusted code repository to chat, its worktrees, git health and pull requests | Lets you inspect a change in its project context |
+| Worktree | A separate working folder VIKI Agent makes for a chat, with a git line, pull request buttons and cleanup | Keeps each chat's changes apart from the main checkout |
 | Markdown vault | Holds notes you can read, link, search and attach as explicit excerpts | Keeps decisions and source material in files you can use outside the app |
 | Review and recovery controls | Bind supported actions to the version you reviewed and preserve recoverable state | Help you notice changed inputs and recover interrupted work |
 
@@ -225,7 +226,7 @@ The [demonstration in the guide](index.html#chat-launcher-demo) shows both at wo
 
 ## Proactive attention: Decision
 
-Open **Decision** in the left rail to set up the proactive loop:
+Select the **Decision** icon in the left sidebar to set up the proactive loop:
 
 - **Proactive VIKI:** enables the loop.
 - **Decision model:** saves its key and selects a version.
@@ -474,7 +475,7 @@ framework distinguishes four failure mechanisms:
 | Aging mechanism | Related controls | What these controls do not establish |
 |---|---|---|
 | Compression: useful details are lost during summarization | Last-reported context and compaction visibility; explicit source selection | That a summary retained every detail a later task will need |
-| Interference: similar memories obstruct the intended fact | Exact workspace/ref identity and deliberately selected passages | Reliable memory retrieval as similar records accumulate |
+| Interference: similar memories obstruct the intended fact | Exact vault and ref identity and deliberately selected passages | Reliable memory retrieval as similar records accumulate |
 | Revision: changes do not propagate correctly | Passage/revision checks and explicit memory correction and retirement | Current factual truth or automatic updates to dependent claims |
 | Maintenance: lifecycle changes introduce regressions | Recovery controls and the option to start a fresh conversation | Preserved knowledge after every compaction or other lifecycle event |
 
@@ -486,9 +487,10 @@ controls do not establish prevention of agent aging.
 The steps below show how you might work on a coding goal in your own project. For example,
 suppose you want to fix a settings panel that loses a draft when the user changes tabs.
 
-1. **Open and inspect the project.** Add the project, review the trust information and
-   select it as the session's folder. Its instructions and commands deserve the same review as
-   a project opened directly in Claude Code.
+1. **Open and inspect the project.** In **Projects**, choose **Add project…**, trust it on its
+   **Settings** tab, then make a **New worktree** and **Start chat**. The chat header shows where
+   it works. The project's instructions and commands deserve the same review as a project opened
+   directly in Claude Code.
 2. **Define a result.** Ask the agent to preserve a draft across tab changes, explain the cause
    and run the project's existing checks. Name the files or behavior that should stay outside
    the task.
@@ -496,8 +498,9 @@ suppose you want to fix a settings panel that loses a draft when the user change
    context. Reattach an excerpt if its source changes.
 4. **Follow the work.** Read the plan and tool activity, answer questions and review requested
    permissions in context. Inspect agent-run results before using them as the basis for a change.
-5. **Review the result.** Read the changed files and diff. A project's page can commit selected
-   files, review a worktree and run saved checks. A displayed check
+5. **Review the result.** Read the changed files and diff. A worktree's page has **Changes**,
+   **Checks** and **Pull request** tabs: commit, run saved checks, then **Publish draft PR** and
+   **Merge #N**. A displayed check
    result does not make other checks unnecessary or establish that the whole change is correct.
 6. **Keep what will help later.** Record the cause, the decision and the evidence in a note, or
    prepare a proposal for a protected vault. Use the save or proposal flow that fits the vault's

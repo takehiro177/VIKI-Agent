@@ -8,7 +8,7 @@ a model key does not grant permission to act.
 
 1. Start with [Getting started](getting-started.md).
 2. Then open the [Decision guide](decision-engine.md) to set what VIKI watches, what it may share,
-   and what work it may start. In the app, **Decision** is the page in the left rail.
+   and what work it may start. In the app, **Decision** is the icon in the left sidebar's row.
 
 For the relationship between profiles, Bots, routines and Claude Code, start with
 [How VIKI Agent works](concepts.md#how-profiles-bots-and-routines-fit-together). For common
@@ -23,7 +23,7 @@ workflow questions, see:
 | Guide | What it covers |
 |---|---|
 | [Getting started](getting-started.md) | Source installation, the browser window, VIKI Agent’s own desktop window, voice and optional local builds |
-| [Using VIKI Agent](using-the-app.md) | Chats, permissions, vaults, notes, projects, Bots, routines and Decision |
+| [Using VIKI Agent](using-the-app.md) | Chats, permissions, vaults, notes, projects with worktrees and pull requests, terminals, Bots, routines and Decision |
 | [Decision](decision-engine.md) | JEV's inputs and outputs, goals, proactive examples, the launcher, grants, sharing and learning |
 | [Configuration](configuration.md) | Launch settings, app data, saved messaging setup and your Claude Code installation |
 
