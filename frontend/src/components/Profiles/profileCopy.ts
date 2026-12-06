@@ -47,6 +47,7 @@ const chatCodes = new Set([
   "launch_blocked",
   "launch_changed",
   "capability_changed",
+  "auto_off",
   "app_closing",
   "provider_unavailable",
   "profile_missing",

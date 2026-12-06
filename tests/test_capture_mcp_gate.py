@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import capture  # noqa: E402
 
 from viki_agent.messaging.bot_fence import (  # noqa: E402
+    GUARD_MATCHER,
     MCP_MATCHER,
     MSG_MCP_ALL,
     TAINT_MATCHER,
@@ -59,7 +60,12 @@ async def test_45_opens_a_gated_bot_session_before_any_provider(tmp_path: Path) 
     assert kwargs == {"mode": "default"}
     assert launch.mcp_config and launch.bot_memory_settings
     matchers = launch.hooks["PreToolUse"]
-    assert [m.matcher for m in matchers] == [TAINT_MATCHER, WRITE_MATCHER, MCP_MATCHER]
+    assert [m.matcher for m in matchers] == [
+        TAINT_MATCHER,
+        WRITE_MATCHER,
+        MCP_MATCHER,
+        GUARD_MATCHER,
+    ]
     assert not (root / ".mcp.json").exists()  # removed even though the turn never ran
     (gate,) = matchers[2].hooks
     context = cast(HookContext, {"signal": None})

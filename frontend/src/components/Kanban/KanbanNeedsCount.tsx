@@ -9,6 +9,8 @@ export interface KanbanNeedsCountProps {
   workspaceId: string;
   /** The rail's Bots: their `card_runs` stand in for the Bots list `KanbanView` reads itself. */
   bots: readonly BotRow[];
+  /** Session ids of the chats waiting on the owner; a card whose live run is one counts. */
+  asking?: ReadonlySet<string>;
   changes: UseKanbanReadOptions["changes"];
   online: UseKanbanReadOptions["online"];
   /** `null` until the read is ready for this workspace and again on unmount. */
@@ -22,6 +24,7 @@ export function KanbanNeedsCount({
   api,
   workspaceId,
   bots,
+  asking,
   changes,
   online,
   onCount,
@@ -42,9 +45,15 @@ export function KanbanNeedsCount({
   const count = useMemo(() => {
     if (state.phase !== "ready" || state.workspaceId !== workspaceId) return null;
     const lanes = kanbanLanes(state.listing, state.items, Date.now());
-    const set = needsYouSet(lanes, state.listing, cardRuns(bots, workspaceId), state.waitingSince);
-    return set.cards.length + set.stopped.length;
-  }, [state, bots, workspaceId]);
+    const set = needsYouSet(
+      lanes,
+      state.listing,
+      cardRuns(bots, workspaceId),
+      state.waitingSince,
+      asking,
+    );
+    return set.cards.length + set.stopped.length + set.asking.length;
+  }, [state, bots, workspaceId, asking]);
 
   const onCountRef = useRef(onCount);
   onCountRef.current = onCount;

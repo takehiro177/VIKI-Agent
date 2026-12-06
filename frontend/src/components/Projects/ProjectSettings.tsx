@@ -1,5 +1,6 @@
 /** A project's Settings tab: Trust (the policy panel), the Share with vault chats switch (writes
- * `chat.workspace_ids`, at most `MAX_SHARED`), the Claude account pick, Open in VS Code and Remove
+ * `chat.workspace_ids`, at most `MAX_SHARED`), the Bots work on their own switch (writes
+ * `bots.auto_projects`), the Claude account pick, Open in VS Code and Remove
  * from list. The app owns navigation: this section only reports a removal, a finished focus
  * request and an Open in VS Code click. */
 import { type ReactElement, useId, useLayoutEffect, useRef, useState } from "react";
@@ -19,6 +20,7 @@ import { describedBy, ReasonHint, reasonTitle } from "../Settings/ReasonHint";
 import "../Settings/Settings.css";
 
 const SHARE_KEY = "chat.workspace_ids";
+const AUTO_KEY = "bots.auto_projects";
 
 export interface ProjectSettingsProps {
   /** The project's folder, as the listing holds it. */
@@ -87,6 +89,7 @@ export function ProjectSettings({
   const removeRef = useRef<HTMLButtonElement>(null);
   const [writing, setWriting] = useState(false);
   const [shareError, setShareError] = useState<ShellApiError | null>(null);
+  const [autoError, setAutoError] = useState<ShellApiError | null>(null);
   const [removing, setRemoving] = useState(false);
   const [removeBusy, setRemoveBusy] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
@@ -105,6 +108,19 @@ export function ProjectSettings({
   const reasonId = `${ids}-share-reason`;
   const titleId = `${ids}-share-title`;
   const descId = `${ids}-share-desc`;
+  const autoStored = sharedIds(snapshot.settings?.effective[AUTO_KEY]);
+  const autoChecked = shareable(folder) && autoStored.includes(id);
+  const autoReason = shareable(folder)
+    ? blocked
+      ? "error.read_only"
+      : null
+    : folder.root_available
+      ? "projects.why.untrusted"
+      : "projects.why.missing";
+  const autoState: CommandState = { enabled: autoReason === null, reason: autoReason };
+  const autoReasonId = `${ids}-auto-reason`;
+  const autoTitleId = `${ids}-auto-title`;
+  const autoDescId = `${ids}-auto-desc`;
   const picking = accountPicking(store, snapshot);
   const canRemove = folder.policy !== "protected";
 
@@ -169,9 +185,35 @@ export function ProjectSettings({
     void writeShares(withShare(pruned(stored, rows), id, !checked, rows));
   }
 
+  async function writeAuto(next: readonly string[]): Promise<void> {
+    setWriting(true);
+    setAutoError(null);
+    try {
+      await store.patch({ [AUTO_KEY]: JSON.stringify(next) });
+    } catch (error) {
+      setAutoError(error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable"));
+    } finally {
+      setWriting(false);
+    }
+  }
+
+  function toggleAuto(): void {
+    if (!autoState.enabled) return;
+    const rest = autoStored.filter((other) => other !== id);
+    void writeAuto((autoChecked ? rest : [...rest, id]).sort());
+  }
+
   function handlePolicyChanged(): void {
     void store.refreshWorkspaces().then(() => {
-      void pruneShares(store.getSnapshot().workspaces?.workspaces ?? []);
+      const kept = store.getSnapshot().workspaces?.workspaces ?? [];
+      void pruneShares(kept).then(() => {
+        // A project that is no longer trusted must not keep its auto id, or trusting it again
+        // would turn auto back on unseen.
+        const row = kept.find((candidate) => candidate.workspace_id === id);
+        if (autoStored.includes(id) && (row === undefined || !shareable(row))) {
+          return writeAuto(autoStored.filter((other) => other !== id));
+        }
+      });
     });
   }
 
@@ -186,6 +228,7 @@ export function ProjectSettings({
         if (!(error instanceof ShellApiError && error.status === 404)) throw error;
       }
       await pruneShares(rows.filter((row) => row.workspace_id !== id));
+      if (autoStored.includes(id)) await writeAuto(autoStored.filter((other) => other !== id));
       await store.afterMutation(["capabilities", "workspaces"]);
       setRemoving(false);
       onRemoved?.();
@@ -244,6 +287,35 @@ export function ProjectSettings({
         {shareError !== null ? (
           <p className="settings-error" role="alert">
             {errorText(shareError)}
+          </p>
+        ) : null}
+      </section>
+
+      <section className="settings-card">
+        <div className="settings-card-head">
+          <h3 id={autoTitleId}>{t("projects.settings.auto")}</h3>
+          <input
+            type="checkbox"
+            role="switch"
+            className="settings-switch"
+            checked={autoChecked}
+            aria-checked={autoChecked}
+            aria-disabled={!autoState.enabled}
+            aria-labelledby={autoTitleId}
+            aria-describedby={[autoDescId, describedBy(autoReasonId, autoState)]
+              .filter(Boolean)
+              .join(" ")}
+            title={reasonTitle(autoState)}
+            onChange={toggleAuto}
+          />
+        </div>
+        <ReasonHint id={autoReasonId} state={autoState} />
+        <p className="settings-row-desc" id={autoDescId}>
+          {t("projects.settings.auto_desc")}
+        </p>
+        {autoError !== null ? (
+          <p className="settings-error" role="alert">
+            {errorText(autoError)}
           </p>
         ) : null}
       </section>

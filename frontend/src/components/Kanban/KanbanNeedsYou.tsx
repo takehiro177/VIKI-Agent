@@ -24,6 +24,9 @@ export interface NeedsYouItem {
   /** Present for a stopped card (its newest run ended while the card was still todo/working,
    * `kanbanCards.runStopped`): the Bot whose run stopped, for the item's question and Resume. */
   stopped?: { botName: string };
+  /** Present for an asking card (`needsYouSet().asking`): the Bot whose live run's chat waits on
+   * the owner, and that chat's session id for Open chat. */
+  asking?: { botName: string; sessionId: string };
   /** True when the card has a Publish waiting (the Kanban card shows the button): the item says
    * so before the owner approves. */
   publishWaiting?: true;
@@ -46,7 +49,12 @@ export interface KanbanNeedsYouProps {
   /** `stopped` absent (an older caller) keeps the plain blocked/review summary; present — 0
    * included — folds it into the title count and switches the summary to its stopped-aware
    * wording. */
-  counts: { blocked: number; review: number; stopped?: number } | null;
+  counts: {
+    blocked: number;
+    review: number;
+    stopped?: number;
+    asking?: number;
+  } | null;
   /** Card bodies are still being read: an item with no `read` is not yet known to be unreadable. */
   reading: boolean;
   canWrite: boolean;
@@ -64,6 +72,9 @@ export interface KanbanNeedsYouProps {
    * Offered in both write and message mode (section 4: "Message mode offers Resume and Open
    * card only"). */
   onResume(item: NeedsYouItem): void;
+  /** An asking item's Open chat: the session id of the chat that waits. Optional so existing
+   * callers compile; without it an asking item draws no button. */
+  onOpenChat?(sessionId: string): void;
   /** Mounted inside the right sidebar's Bot Home: no section, heading, counts or no-write line,
    * one-column controls (Kanban.css), and with no write scope a stopped item draws no Resume. */
   embedded?: boolean;
@@ -139,11 +150,17 @@ function noticeText(notice: KanbanNotice): string {
     case "message_failed":
       return tf("kanban.notice.message_failed", { bot: botName(notice.bot) });
     case "resumed":
-      return tf("kanban.notice.resumed", { bot: botName(notice.bot), title: notice.title });
+      return tf("kanban.notice.resumed", {
+        bot: botName(notice.bot),
+        title: notice.title,
+      });
     case "resume_full":
       return tf("kanban.notice.resume_full", { bot: botName(notice.bot) });
     case "resume_failed":
-      return tf("kanban.notice.resume_failed", { title: notice.title, bot: botName(notice.bot) });
+      return tf("kanban.notice.resume_failed", {
+        title: notice.title,
+        bot: botName(notice.bot),
+      });
     case "no_bot":
       return tf("kanban.notice.no_bot", { seat: notice.seat });
   }
@@ -226,6 +243,7 @@ function NeedsYouArticle({
   onAnswer,
   onOpenNote,
   onResume,
+  onOpenChat,
 }: {
   item: NeedsYouItem;
   disabled: boolean;
@@ -236,12 +254,13 @@ function NeedsYouArticle({
   onAnswer(item: NeedsYouItem, answer: CardAnswer): void;
   onOpenNote(ref: string): void;
   onResume(item: NeedsYouItem): void;
+  onOpenChat: ((sessionId: string) => void) | undefined;
 }) {
   const [replyOpen, setReplyOpen] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [sendBackOpen, setSendBackOpen] = useState(false);
   const [noteText, setNoteText] = useState("");
-  const { card, read, ownerTags, botName: ownerBotName, stopped, publishWaiting } = item;
+  const { card, read, ownerTags, botName: ownerBotName, stopped, asking, publishWaiting } = item;
   const isReview = card.status === "review";
   const needs = read?.body.needs ?? null;
   const hasOptions = !isReview && !stopped && needs !== null && needs.options.length > 0;
@@ -259,7 +278,7 @@ function NeedsYouArticle({
   const done = read?.body.done ?? null;
   const stage: NeedsStage = isReview
     ? "review"
-    : stopped
+    : stopped || asking
       ? card.status === "working"
         ? "working"
         : "todo"
@@ -486,7 +505,24 @@ function NeedsYouArticle({
         </button>
       </div>
       <h3>{card.title}</h3>
-      {read ? (
+      {asking ? (
+        <>
+          <p className="kanban-needs-question">
+            {tf("kanban.needs.asking_question", { bot: asking.botName })}
+          </p>
+          {onOpenChat ? (
+            <div className="kanban-needs-actions">
+              <button
+                type="button"
+                className="btn go sm"
+                onClick={() => onOpenChat(asking.sessionId)}
+              >
+                {t("kanban.needs.open_chat")}
+              </button>
+            </div>
+          ) : null}
+        </>
+      ) : read ? (
         <>
           {read.body.what ? <p>{read.body.what}</p> : null}
           {read.body.now ? <p>{read.body.now}</p> : null}
@@ -521,6 +557,7 @@ export function KanbanNeedsYou({
   onUndo,
   onOpenNote,
   onResume,
+  onOpenChat,
   embedded = false,
 }: KanbanNeedsYouProps) {
   const id = useId();
@@ -555,6 +592,7 @@ export function KanbanNeedsYou({
       onAnswer={onAnswer}
       onOpenNote={onOpenNote}
       onResume={onResume}
+      onOpenChat={onOpenChat}
     />
   ));
 
@@ -572,14 +610,20 @@ export function KanbanNeedsYou({
       <h2 id={headingId}>
         {counts
           ? tf("kanban.needs.title_count", {
-              count: counts.blocked + counts.review + (stoppedCount ?? 0),
+              count: counts.blocked + counts.review + (stoppedCount ?? 0) + (counts.asking ?? 0),
             })
           : t("kanban.needs.title")}
         {counts ? (
           <span className="kanban-needs-summary">
             {" "}
             {tf(
-              stoppedCount === undefined ? "kanban.needs.summary" : "kanban.needs.summary_stopped",
+              counts.asking
+                ? stoppedCount === undefined
+                  ? "kanban.needs.summary_asking"
+                  : "kanban.needs.summary_stopped_asking"
+                : stoppedCount === undefined
+                  ? "kanban.needs.summary"
+                  : "kanban.needs.summary_stopped",
               counts,
             )}
           </span>

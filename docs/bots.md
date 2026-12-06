@@ -129,8 +129,10 @@ Bot conversations don't get the projects you share with vault chats on a project
 A Bot can work in a Bot worktree of one project you give it instead (see
 [Bot worktrees](#bot-worktrees)), and Claude Code's permissions decide what else
 a Bot can read or change. Engineer's starter changes code only in the worktree its chat names: it
-commits on the worktree's branch, and its instructions say never to push; publishing is your click on
-the card, and review and integration happen in **Projects**.
+commits on the worktree's branch, and its instructions say never to push. The push guard refuses
+pushes and GitHub changes in the spellings it recognises (see [The write fence](#the-write-fence));
+it is a guard rail, so protect important branches on GitHub too. Publishing is your click on the
+card, and review and integration happen in **Projects**.
 
 With a persistent vault active, the Bots page (**Manage Bots** under **Add or manage Bots** in
 the left sidebar) lists these groups:
@@ -1119,9 +1121,38 @@ without its spelling ever matching that folder's own. Any other write goes on to
 usual permission check; the fence never allows anything by itself, and if it fails it refuses. The
 same fence holds the MCP gate: before each MCP tool call it refuses a tool or resource call to a
 server you turned off for that Bot in [MCP servers for a Bot](#mcp-servers-for-a-bot), reading the
-setting at each call, and it refuses when it cannot read it. It checks only those tools: a shell
-command still goes to its own permission card, so read what a Bash command writes before you allow
-it.
+setting at each call, and it refuses when it cannot read it. The push guard
+(`messaging/push_guard.py`) runs in the same hook before each tool call whose input has a
+`command`. It reads only the command's text, and it refuses what it recognises: `git push` in the
+spellings it recognises (also one carried in an environment value such as `NAME=value`,
+`$env:NAME=` or cmd `set NAME=`, in the text after `::` of a remote-helper transport, in
+`$'...'` or `$"..."` quoting, in a PowerShell `(...)` in git's subcommand place, or hidden by an
+expansion inside the word such as `g${x}it` or ``gi`true`t``, nested up to 8 levels, or by
+PowerShell's typographic quotes), any switch
+that turns on Git's `ext::` transport (`protocol.ext.allow` or `protocol.allow` set to anything
+but `never`, `GIT_ALLOW_PROTOCOL` naming `ext`), a `gh` command outside a read-only list and a
+shell command naming `memory/`, `bot-memory/`, `system/memory/`, a `.claude` folder or an
+instruction file; an error, a command over 100,000 characters and a check that runs past 20
+seconds refuse. A shell command that names VIKI Agent's data folder
+(`%LOCALAPPDATA%\viki-agent` on Windows, `~/Library/Application Support/viki-agent` on macOS,
+`$XDG_DATA_HOME/viki-agent` on Linux) is refused too, and so is a file-tool write in it; the
+fence leaves `session-tmp/` under it open. Bot worktrees live beside it, in `<data>-worktrees`.
+The data folder holds the app's database and settings, and an auto session could otherwise change
+the settings that turn auto on.
+
+The guard is a guard rail, not a sandbox. It does not see encoded escapes (`$'\147it'`), Git
+config files, `include.path` and hooks, `ext::` already allowed in your own Git config,
+`git lfs pre-push`, Git plugins, `curl` with a token, `xargs` reading the subcommand from a file,
+links and junctions (for example
+`C:\Documents and Settings`), a command on a folder that holds a protected place (copying into the
+vault root, removing the data folder's parent), or bare names after `cd`
+(`cd memory && echo x > a.md`). Variables, `eval` and a script written then run are out of its
+sight too. It also refuses a command that merely names `git` or `gh` as a word, such as
+`echo git push`. Protect important branches on GitHub as well: branch protection guards `main`,
+and the guard is the main stop for a push to any other branch
+([Bot worktrees](security.md#bot-worktrees)). Any other shell command still meets Claude Code's
+permission check (a card, or in auto mode its classifier), so read what a Bash command writes
+before you allow it.
 
 ## Create and run routines
 

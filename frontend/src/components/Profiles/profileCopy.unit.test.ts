@@ -102,6 +102,7 @@ describe("problemText", () => {
       "launch_blocked",
       "launch_changed",
       "capability_changed",
+      "auto_off",
       "app_closing",
       "provider_unavailable",
       "profile_missing",
@@ -119,6 +120,12 @@ describe("problemText", () => {
       expect(text).not.toBe(`This setting cannot be used (${code}).`);
       expect(text).not.toContain(`Other (${code})`);
     }
+  });
+
+  it("says why an auto-mode card chat stopped once its project's switch is off", () => {
+    expect(problemText("auto_off")).toBe(
+      "Bots work on their own is off for this card's project, so this auto-mode chat can't continue. Turn it back on in the project's Settings, or start the card again.",
+    );
   });
 
   it("explains the model connection refusals in plain sentences, bare or on the model field", () => {

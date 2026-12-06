@@ -1269,6 +1269,9 @@ def create_app(
                     "connections_unavailable": "Check model connections in Providers.",
                     "connection_invalid": "Choose a valid model connection in Providers.",
                     "connection_bot_only": "Start this profile from its Bot.",
+                    "auto_off": "Bots work on their own is off for this card's project, so this "
+                    "auto-mode chat can't continue. Turn it back on in the project's Settings, "
+                    "or start the card again.",
                 }.get(
                     error.code,
                     "Open the Bot's Bot settings, or Agents › Profiles for a profile chat, and "
@@ -1586,6 +1589,7 @@ def create_app(
                 "launch_blocked",
                 "launch_changed",
                 "capability_changed",
+                "auto_off",
             }:
                 state = "blocked"
             else:
