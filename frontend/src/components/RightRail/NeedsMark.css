@@ -1,0 +1,14 @@
+.needs-mark {
+  display: inline-flex;
+  align-items: center;
+  color: var(--or);
+}
+
+/* 4px wide: RailTabs.css adds this to the mark's 3px margin and pins the sum under the row's spare
+   9.5px at a 240px sidebar. */
+.needs-mark svg {
+  display: block;
+  flex: none;
+  width: 4px;
+  height: 13px;
+}

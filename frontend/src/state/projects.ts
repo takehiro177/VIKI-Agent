@@ -42,7 +42,7 @@
  * - A failed read marks the project "failed" and keeps the last good rows (an older server's
  *   `not_found` leaves the rows unread). `gh_missing`, `gh_signed_out` and `not_github` are the
  *   project's answer: they replace the rows and are kept as `refusal`. `stop()` aborts the read
- *   and drops the waiting ones.
+ *   and drops the waiting ones. `readAt` is the store clock at each ok answer or refusal.
  *
  * New worktree with a `sync` api and no typed branch or starting branch (and not Also in) runs the
  * fetch route first: the pending row's `step` is "fetch", then "create" with `base: <oid>`. A
@@ -144,6 +144,9 @@ export interface PullRead {
   status: "ok" | "failed";
   refusal: string | null;
   byWorktree: ReadonlyMap<string, PullProjectRowJson>;
+  /** The store clock (ms) at the last ok answer or refusal; a failed read keeps the known one.
+   * Absent until the project has answered. */
+  readAt?: number;
 }
 
 /** The work home's storage read: `data` holds the last good answer, `status` the newest read.
@@ -238,7 +241,7 @@ const FETCH_SKIPPED: ReadonlySet<string> = new Set([
 /** Codes a project's pull request read answers with that describe the project, not a failed read. */
 const PULL_ANSWERS: ReadonlySet<string> = new Set(["gh_missing", "gh_signed_out", "not_github"]);
 
-const windowTimers: ProjectsTimers = {
+export const windowTimers: ProjectsTimers = {
   set: (callback, ms) => window.setTimeout(callback, ms),
   clear: (handle) => window.clearTimeout(handle),
 };
@@ -413,13 +416,14 @@ export function createProjectsStore(
             status: "ok",
             refusal: null,
             byWorktree: new Map(answer.worktrees.map((row) => [row.worktree_id, row])),
+            readAt: now(),
           }),
         (error: unknown) => {
           const code = error instanceof PullsApiError ? error.code : "unavailable";
           const known = snapshot.pulls?.get(projectId);
           resolve(
             PULL_ANSWERS.has(code)
-              ? { status: "ok", refusal: code, byWorktree: new Map() }
+              ? { status: "ok", refusal: code, byWorktree: new Map(), readAt: now() }
               : { refusal: null, byWorktree: new Map(), ...known, status: "failed" },
           );
         },

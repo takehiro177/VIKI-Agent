@@ -1,0 +1,168 @@
+/* The Work tab's pull request card. Every row must hold at the 240px sidebar: the title wraps,
+   counts keep their glyph on one line, failed names truncate. Colour sits on the three glyphs only. */
+.work-pr {
+  min-width: 0;
+  margin-top: 16px;
+}
+
+.work-pr-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 0;
+}
+
+.work-pr-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.work-pr-age {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--t3);
+  white-space: nowrap;
+}
+
+.work-pr-card {
+  min-width: 0;
+  margin-top: 4px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.work-pr-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.work-pr-number {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--t2);
+}
+
+.work-pr-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 19px;
+  color: var(--t0);
+}
+
+.work-pr-state {
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--t2);
+  overflow-wrap: anywhere;
+}
+
+.work-pr-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+  font-size: 12.5px;
+}
+
+.work-pr-count {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--t1);
+  white-space: nowrap;
+}
+
+.work-pr-count.is-failed {
+  font-weight: 500;
+  color: var(--t0);
+}
+
+.work-pr-glyph {
+  /* Local names, as LineDiff.css does: the palette test reads a colour word in a colour
+     declaration as a literal, and the accent tokens are named after their hue. */
+  --work-pass: var(--accent-green);
+  --work-fail: var(--accent-red);
+  flex: none;
+  font-family: var(--font-mono);
+}
+
+.work-pr-glyph.is-passed {
+  color: var(--work-pass);
+}
+
+.work-pr-glyph.is-failed {
+  color: var(--work-fail);
+}
+
+.work-pr-glyph.is-running {
+  color: var(--t2);
+}
+
+.work-pr-failed-list {
+  margin: 6px 0 0;
+  padding: 6px 0 0;
+  border-top: 1px solid var(--hair);
+  list-style: none;
+}
+
+.work-pr-failed,
+.work-pr-more {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--t1);
+}
+
+.work-pr-failed {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-pr-more {
+  color: var(--t3);
+}
+
+.work-pr-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--t3);
+  overflow-wrap: anywhere;
+}
+
+.work-pr-link {
+  display: block;
+  margin-top: 6px;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--or);
+  text-align: left;
+  cursor: pointer;
+}
+
+.work-pr-link:hover {
+  color: var(--or-hi);
+}
+
+.work-pr-link:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .work-pr-link:focus-visible {
+    outline-color: Highlight;
+  }
+}

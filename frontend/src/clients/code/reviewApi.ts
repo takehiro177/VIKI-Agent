@@ -50,6 +50,10 @@ export interface ReviewEntryJson {
   kind: ReviewKind;
   /** SHA-256 of the reviewed bytes: present exactly for `text` entries. */
   digest?: string;
+  /** Line counts against HEAD; null for binary, untracked and unlisted paths. Optional in the type so
+   * older fixtures still compile; the parser always fills them. */
+  added?: number | null;
+  deleted?: number | null;
 }
 export interface IntegrationJson {
   target_branch: string | null;
@@ -58,9 +62,15 @@ export interface IntegrationJson {
   fast_forward: boolean;
   ahead: number;
   behind: number;
-  commits: { oid: string; subject: string }[];
+  commits: { oid: string; subject: string; committed_at?: string | null }[];
   commits_truncated: boolean;
-  paths: { path: string; change: ReviewChange; kind: ReviewKind }[];
+  paths: {
+    path: string;
+    change: ReviewChange;
+    kind: ReviewKind;
+    added?: number | null;
+    deleted?: number | null;
+  }[];
   paths_truncated: boolean;
 }
 export interface ReviewJson {
@@ -132,7 +142,12 @@ export class ReviewApiError extends Error {
   }
 }
 export interface ReviewApi {
-  review(workspaceId: string, worktreeId: string | null, signal?: AbortSignal): Promise<ReviewJson>;
+  review(
+    workspaceId: string,
+    worktreeId: string | null,
+    signal?: AbortSignal,
+    options?: { range: "base" },
+  ): Promise<ReviewJson>;
   view(
     workspaceId: string,
     path: string,
@@ -167,16 +182,30 @@ const strings = (value: unknown): value is string[] => Array.isArray(value) && v
 const remoteName = (value: unknown): value is string => str(value) && REMOTE.test(value);
 const pageUrl = (value: unknown): value is string => str(value) && PAGE_URL.test(value);
 
+// An absent field reads as null; a present one must be a count.
+function counts(row: Record<string, unknown>): { added: number | null; deleted: number | null } {
+  const added = row.added ?? null;
+  const deleted = row.deleted ?? null;
+  if (!orNull(count, added) || !orNull(count, deleted)) throw unavailable();
+  return { added, deleted };
+}
+
 function parseEntry(value: unknown): ReviewEntryJson {
   const row = record(value);
   if (!row || !str(row.path) || !oneOf(CHANGES, row.change) || !oneOf(KINDS, row.kind))
     throw unavailable();
   if (row.kind === "text") {
     if (!str(row.digest) || !SHA256.test(row.digest)) throw unavailable();
-    return { path: row.path, change: row.change, kind: row.kind, digest: row.digest };
+    return {
+      path: row.path,
+      change: row.change,
+      kind: row.kind,
+      digest: row.digest,
+      ...counts(row),
+    };
   }
   if (row.digest !== undefined && row.digest !== null) throw unavailable();
-  return { path: row.path, change: row.change, kind: row.kind };
+  return { path: row.path, change: row.change, kind: row.kind, ...counts(row) };
 }
 
 function parseIntegration(value: unknown): IntegrationJson {
@@ -204,15 +233,17 @@ function parseIntegration(value: unknown): IntegrationJson {
     behind: row.behind,
     commits: row.commits.map((item) => {
       const commit = record(item);
-      if (!commit || !oid(commit.oid) || !str(commit.subject)) throw unavailable();
-      return { oid: commit.oid, subject: commit.subject };
+      const committedAt = commit?.committed_at ?? null;
+      if (!commit || !oid(commit.oid) || !str(commit.subject) || !orNull(str, committedAt))
+        throw unavailable();
+      return { oid: commit.oid, subject: commit.subject, committed_at: committedAt };
     }),
     commits_truncated: row.commits_truncated,
     paths: row.paths.map((item) => {
       const path = record(item);
       if (!path || !str(path.path) || !oneOf(CHANGES, path.change) || !oneOf(KINDS, path.kind))
         throw unavailable();
-      return { path: path.path, change: path.change, kind: path.kind };
+      return { path: path.path, change: path.change, kind: path.kind, ...counts(path) };
     }),
     paths_truncated: row.paths_truncated,
   };
@@ -326,13 +357,14 @@ export function createReviewApi(token: string, fetchImpl: typeof fetch = fetch):
     return { outcome: answer.outcome, remote_oid: answer.remote_oid };
   };
   return {
-    async review(workspaceId, worktreeId, signal) {
+    async review(workspaceId, worktreeId, signal, options) {
       needId(workspaceId);
       const query = new URLSearchParams();
       if (worktreeId !== null) {
         needId(worktreeId);
         query.set("worktree", worktreeId);
       }
+      if (options?.range === "base") query.set("range", "base");
       const suffix = query.size ? `?${query}` : "";
       const answer = await call(
         "GET",

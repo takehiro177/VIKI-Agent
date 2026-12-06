@@ -131,8 +131,27 @@
 
 .tile-l {
   margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11.5px;
   color: var(--t3);
+}
+
+/* At the narrowest sidebar a tile is about 64px wide: less side padding and a slightly smaller
+   label keep "knowledge" whole. The ellipsis above stays as the fallback at a large font scale. */
+@container (max-width: 238px) {
+  .tiles {
+    gap: 6px;
+  }
+
+  .tile {
+    padding: 8px 4px;
+  }
+
+  .tile-l {
+    font-size: 10.5px;
+  }
 }
 
 .tile-hot {

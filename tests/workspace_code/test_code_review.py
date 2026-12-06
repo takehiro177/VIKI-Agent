@@ -120,7 +120,9 @@ def test_a_digest_follows_the_worktree_bytes(tmp_path: Path) -> None:
     blob = _blob(rig.folder, "a.txt")
     target.write_text("changed\n", encoding="utf-8")
     first = _entries(rig)["a.txt"]
-    assert first == ReviewEntry("a.txt", "modified", "text", digest("a.txt", blob, _sha(target)))
+    assert first == ReviewEntry(
+        "a.txt", "modified", "text", digest("a.txt", blob, _sha(target)), 1, 1
+    )
 
     target.write_text("changed again\n", encoding="utf-8")
     second = _entries(rig)["a.txt"]
@@ -142,14 +144,43 @@ def test_modified_added_deleted_and_untracked_text_carry_their_digests(tmp_path:
     found = _found(rig)
 
     assert found.items == (
-        ReviewEntry("a.txt", "modified", "text", digest("a.txt", a_blob, _sha(folder / "a.txt"))),
         ReviewEntry(
-            "added.txt", "added", "text", digest("added.txt", None, _sha(folder / "added.txt"))
+            "a.txt", "modified", "text", digest("a.txt", a_blob, _sha(folder / "a.txt")), 1, 1
         ),
-        ReviewEntry("dir/b.txt", "deleted", "text", digest("dir/b.txt", b_blob, None)),
+        ReviewEntry(
+            "added.txt",
+            "added",
+            "text",
+            digest("added.txt", None, _sha(folder / "added.txt")),
+            1,
+            0,
+        ),
+        ReviewEntry("dir/b.txt", "deleted", "text", digest("dir/b.txt", b_blob, None), 0, 1),
         ReviewEntry("new.txt", "added", "text", digest("new.txt", None, _sha(folder / "new.txt"))),
     )
     assert (found.truncated, found.unmerged) == (False, False)
+
+
+@needs_git
+def test_entries_carry_line_counts_and_none_where_git_lists_none(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    folder = rig.folder
+    (folder / "a.txt").write_text("alpha 2\nmore\n", encoding="utf-8")
+    (folder / "dir" / "b.txt").unlink()
+    (folder / "added.txt").write_text("1\n2\n3\n", encoding="utf-8")
+    (folder / "image.bin").write_bytes(b"\x00\x01\x02")
+    _git(folder, "add", "--", "added.txt", "image.bin")
+    (folder / "new.txt").write_text("new\n", encoding="utf-8")
+
+    found = _entries(rig)
+
+    assert {path: (entry.added, entry.deleted) for path, entry in found.items()} == {
+        "a.txt": (2, 1),
+        "added.txt": (3, 0),
+        "dir/b.txt": (0, 1),
+        "image.bin": (None, None),
+        "new.txt": (None, None),  # untracked: not in `diff HEAD`
+    }
 
 
 @needs_git
@@ -522,6 +553,42 @@ def test_a_worktrees_review_carries_its_integration_and_the_folders_none(tmp_pat
 
 
 @needs_git
+def test_against_base_compares_with_the_sync_base_and_answers_none_without_one(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    worktree_id, path = rig.worktree()
+    (path / "a.txt").write_text("worktree\nmore\n", encoding="utf-8")
+    _commit(path, "in the worktree")
+    review = _review(rig)
+
+    based = review.review(rig.workspace_id, worktree_id, against_base=True).integration
+    assert based is not None
+    assert (based.target_branch, based.target_oid, based.ahead) == ("main", _head(rig.folder), 1)
+    assert [(c.subject, c.committed_at is not None) for c in based.commits] == [
+        ("in the worktree", True)
+    ]
+    assert [(p.path, p.added, p.deleted) for p in based.paths] == [("a.txt", 2, 1)]
+    assert review.review(rig.workspace_id, None, against_base=True).integration is None
+
+    # No branch in the folder: the default read still compares with its head; the base read has
+    # no base to name.
+    _git(rig.folder, "switch", "-q", "--detach")
+    assert review.review(rig.workspace_id, worktree_id).integration is not None
+    assert review.review(rig.workspace_id, worktree_id, against_base=True).integration is None
+
+
+@needs_git
+def test_against_base_is_none_while_the_base_has_no_commit_yet(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    _git(rig.folder, "remote", "add", "origin", "https://github.com/o/r.git")  # never fetched
+    worktree_id, _ = rig.worktree()
+    review = _review(rig)
+    assert review.review(rig.workspace_id, worktree_id, against_base=True).integration is None
+    assert review.review(rig.workspace_id, worktree_id).integration is not None
+
+
+@needs_git
 def test_a_local_bare_origin_is_ready_with_its_tracking_oid_and_no_page(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     bare = rig.short / "origin.git"
@@ -566,6 +633,24 @@ def test_a_worktree_on_a_known_host_gets_its_pull_request_page(tmp_path: Path) -
         worktree.pull_request_url == f"https://github.com/o/r/compare/main...{BRANCH}?quick_pull=1"
     )
     assert review.review(rig.workspace_id, None).pull_request_url is None  # the folder's own
+
+
+@needs_git
+def test_against_base_builds_its_pull_request_page_from_the_branch_the_host_has(
+    tmp_path: Path,
+) -> None:
+    """The base read names its target by the remote-tracking copy (`origin/main`), which the
+    host has no branch of: the page still compares with `main`."""
+    rig = _rig(tmp_path)
+    _git(rig.folder, "remote", "add", "origin", "https://github.com/o/r.git")
+    _git(rig.folder, "update-ref", "refs/remotes/origin/main", "HEAD")  # as a fetch leaves it
+    worktree_id, _ = rig.worktree()
+    review = _review(rig)
+
+    based = review.review(rig.workspace_id, worktree_id, against_base=True)
+
+    assert based.integration is not None and based.integration.target_branch == "origin/main"
+    assert based.pull_request_url == f"https://github.com/o/r/compare/main...{BRANCH}?quick_pull=1"
 
 
 @needs_git

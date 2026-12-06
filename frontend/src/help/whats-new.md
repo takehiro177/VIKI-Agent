@@ -4,6 +4,7 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **A fuller Work tab.** In a worktree chat, the right sidebar's **Work** tab shows the pull request with its checks, the **Changes** against the base and the **Commits** ahead of it, and its name carries a mark while the worktree needs you. In a vault chat it lists the notes changed since the last commit and the projects shared with the chat.
 - **Bots work on their own.** A project switch lets Claude Code's auto mode decide most commands of a code card's Bots instead of you; a push guard refuses their pushes and GitHub changes in the spellings it recognises, so protect important branches on GitHub too. **Needs you** also shows a card whose chat waits for you.
 - **Start a code card on Kanban.** Engineer and Checker share one worktree, and you publish its draft pull request from the card.
 - **Pull requests from Projects.** Worktrees open draft pull requests, mark them ready and merge them from the window, then clean up.
