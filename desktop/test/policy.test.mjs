@@ -407,7 +407,7 @@ test("package.json pins exactly two devDependencies and one dependency", () => {
 test("package.json overrides only the vulnerable ranges of cross-spawn, minimatch and tar, each with a release that has no open advisory", () => {
   assert.deepEqual(pkg.overrides, {
     "cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
-    "minimatch@>=7.0.0 <11.0.8": "11.0.8",
+    "minimatch@>=7.0.0 <11.0.10": "11.0.10",
     "tar@>=7.0.0 <8.0.2": "8.0.2",
   });
 });
@@ -446,5 +446,5 @@ const npmrc = readFileSync(join(DESKTOP_ROOT, ".npmrc"), "utf8");
 test(".npmrc pins the supply-chain gates", () => {
   assert.match(npmrc, /^ignore-scripts=true$/m);
   assert.match(npmrc, /^save-exact=true$/m);
-  assert.match(npmrc, /^before=2026-11-29T00:00:00Z$/m);
+  assert.match(npmrc, /^before=2026-12-01T00:00:00Z$/m);
 });

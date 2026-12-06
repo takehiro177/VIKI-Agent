@@ -428,9 +428,9 @@ route or control only once it is implemented and tested. The read and wire contr
   `scripts/compiled_smoke_app.py` on Windows for its test stand-ins (ADR-054); it is never a
   runtime import. `electron-builder` 26.17.0, pinned exactly in `desktop/package.json` as a
   build-only devDependency, run only by `desktop/build/dist.mjs` to build the installers
-  (ADR-055); that file's `overrides` give it cross-spawn 7.1.1, minimatch 11.0.8 and tar 8.0.2,
-  releases with no advisory open against them on 2026-12-03 (the advisories cover cross-spawn 7
-  below 7.1.0, minimatch 7 to 11.0.7 and tar below 8.0.2). The tar override also reaches
+  (ADR-055); that file's `overrides` give it cross-spawn 7.1.1, minimatch 11.0.10 and tar 8.0.2,
+  releases with no advisory open against them on 2026-12-06 (the advisories cover cross-spawn 7
+  below 7.1.0, minimatch 7 to 11.0.9 and tar below 8.0.2). The tar override also reaches
   node-gyp, whose header download needs tar 7's stream form, and on Windows cross-spawn 7.1.1
   runs a batch file it finds in PATH with the working folder in `%~dp0` (fixed in 7.1.2),
   which breaks `npm.cmd` and `node-gyp.cmd`; both overrides hold only while `npmRebuild`

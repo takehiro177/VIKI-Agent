@@ -126,8 +126,8 @@ class _ClosingStream(httpx2.AsyncByteStream):
         return self.stream.__aiter__()
 
     async def aclose(self) -> None:
-        # httpx marks a response closed before awaiting its stream's close. Protect
-        # that first close too; retrying response.aclose after cancellation is a no-op.
+        # httpx2 marks a response closed before awaiting its stream's close. Shield that
+        # first close too, so a cancellation cannot stop it halfway.
         await finish_cleanup(self.stream.aclose())
 
 
