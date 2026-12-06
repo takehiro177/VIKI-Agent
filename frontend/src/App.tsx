@@ -259,12 +259,7 @@ import { BotWrittenFiles } from "./components/RightRail/BotWrittenFiles";
 import { BranchTree, TREE_FOLD } from "./components/RightRail/BranchTree";
 import { ChatHome, OUTLINE_FOLD } from "./components/RightRail/ChatHome";
 import { ConnectorsTab } from "./components/RightRail/ConnectorsTab";
-import {
-  Explorer,
-  type ExplorerTarget,
-  type ProjectViewData,
-  type WorktreeLine,
-} from "./components/RightRail/Explorer";
+import { Explorer, type ProjectViewData, type WorktreeLine } from "./components/RightRail/Explorer";
 import { heldWorktrees } from "./components/RightRail/explorerSources";
 import { FilesTab } from "./components/RightRail/FilesTab";
 import { HomeTab } from "./components/RightRail/HomeTab";
@@ -343,6 +338,7 @@ import {
   type VaultNavigationHandle,
   type VaultNavigationSnapshot,
 } from "./components/VaultBrowser/VaultBrowser";
+import { VaultNoteTab } from "./components/VaultBrowser/VaultNoteTab";
 import { CodePreview } from "./components/Workbench/CodePreview";
 import {
   type CodeOpenRequest,
@@ -3443,11 +3439,20 @@ export function App({
     const unchecked = [...uncheckedFiles.current];
     if (unchecked.length === 0) return;
     const listed = Boolean(codeApi && shell);
-    if (listed && shellSnapshot.workspacesStatus !== "ready") return;
+    // The open vault's notes are file tabs too (`VaultNoteTab`).
+    const notesListed = Boolean(vaultApi && shell);
+    if ((listed || notesListed) && shellSnapshot.workspacesStatus !== "ready") return;
     uncheckedFiles.current.clear();
     const admitted = new Set(
-      (listed ? (shellSnapshot.workspaces?.workspaces ?? []) : [])
-        .filter((folder) => folder.kind === "code" && folder.root_available)
+      (listed || notesListed ? (shellSnapshot.workspaces?.workspaces ?? []) : [])
+        .filter(
+          (folder) =>
+            folder.root_available &&
+            ((listed && folder.kind === "code") ||
+              (notesListed &&
+                folder.kind === "vault" &&
+                folder.workspace_id === shellSnapshot.workspaces?.active_id)),
+        )
         .map((folder) => folder.workspace_id),
     );
     const files = newestPanes.current.files;
@@ -3466,6 +3471,7 @@ export function App({
   }, [
     panes.restored,
     codeApi,
+    vaultApi,
     shell,
     shellSnapshot.workspaces,
     shellSnapshot.workspacesStatus,
@@ -4018,6 +4024,7 @@ export function App({
     const file = fileOf(newestPanes.current.files, id);
     const request = file ? codeRequestFor(file) : null;
     if (request) openCodeRequest(request);
+    else if (file && file.workspaceId === vaultViewId) openVaultNote(file.ref);
   }
   /** Preview tab `tab` kept: a double click on it, its Keep open, or a first real edit in it. */
   function keepFileTab(tab: string): void {
@@ -6440,18 +6447,21 @@ export function App({
    * tab the next preview replaces, or a kept one, which also takes the keyboard; a file with
    * unsaved changes always opens kept. The middle preview and a right drawer then close. Without
    * panes, when no tab fits, or when only a file pane nobody sees would show it, the file opens in
-   * the middle preview. Nothing for a file outside a registered folder with its root available. */
+   * the middle preview. A note of the open vault opens as such a tab too (`VaultNoteTab`), or in
+   * the Vault view where no tab fits. Nothing for a file outside a registered folder with its root
+   * available. */
   function openFile(
     target: { workspaceId: string; ref: string },
     intent: OpenIntent,
     options: { withDiff?: boolean } = {},
   ): void {
     const found = codeRequestFor(target);
-    if (!found) return;
+    if (!found && target.workspaceId !== vaultViewId) return;
     if (view !== "chat" && !navigate({ view: "chat" })) return;
-    const request = { ...found, withDiff: options.withDiff ?? false };
-    if (!organization || staleWindow || archiveOpen || !fileApi) {
-      openCodeRequest(request);
+    const request = found ? { ...found, withDiff: options.withDiff ?? false } : null;
+    const noRoom = () => (request ? openCodeRequest(request) : openVaultNote(target.ref));
+    if (!organization || staleWindow || archiveOpen || (request && !fileApi)) {
+      noRoom();
       return;
     }
     const kept = getBuffer(target.workspaceId, target.ref) !== undefined ? "keep" : intent;
@@ -6464,12 +6474,16 @@ export function App({
     const tab = focusedGroup(next).active;
     const shown = tab === null ? undefined : fileOf(next.files, tab);
     if (tab === null || shown?.workspaceId !== target.workspaceId || shown.ref !== target.ref) {
-      openCodeRequest(request);
+      noRoom();
       return;
     }
     // A new tab starts from this request, its diff included; a tab already open keeps its own.
     const held = fileRequests.current.get(tab);
-    if (held?.folder.workspace_id !== target.workspaceId || held.path !== target.ref)
+    if (
+      request &&
+      fileApi &&
+      (held?.folder.workspace_id !== target.workspaceId || held.path !== target.ref)
+    )
       fileRequests.current.set(tab, { ...request, api: fileApi });
     // The pick of a file whose tab already fronts the pane mounts nothing new, so the focus goes
     // to that tab's button, where Keep open sends it, as the Ctrl+P palette does not restore it.
@@ -10918,13 +10932,6 @@ export function App({
     ? explorerChoice(explorerMemory, explorerChatId, explorerInput)
     : null;
 
-  /** The Explorer's file open: a registered code folder's file through today's opener (with its diff
-   * when the row carries a git letter, Am-1), a vault note in the Vault view. Both intents alike. */
-  function openExplorerFile(target: ExplorerTarget, _intent: OpenIntent): void {
-    const request = codeRequestFor(target);
-    if (request) openCodeFile({ ...request, withDiff: target.diff });
-    else if (target.workspaceId === activeVault?.workspace_id) openVaultNote(target.ref);
-  }
   // Renderless and rendered beside `{palette}` in both returns, not in a sidebar slot some views
   // drop, so a view switch does not restart its read. Its key is prefixed: `cardCheckRunner`, a
   // sibling there, is keyed by the bare workspace id, and two siblings with one key remount each
@@ -11604,8 +11611,10 @@ export function App({
                       bot={explorerInput.bot ? botData : null}
                       codeApi={codeApi ?? NO_CODE_API}
                       current={explorerCurrent()}
-                      hint={false}
-                      onOpen={openExplorerFile}
+                      hint
+                      onOpen={(target, intent) =>
+                        openFile(target, intent, { withDiff: target.diff })
+                      }
                       onOpenWorktree={(workspaceId, worktreeId) =>
                         openProjectsPage({ kind: "worktree", workspaceId, worktreeId })
                       }
@@ -11996,6 +12005,21 @@ export function App({
    * says so and offers Keep open (`keepFileTab`). "Loading file…" until the folder listing holds
    * its folder. */
   function fileView(tab: string, request: CodeOpenRequest | null): ReactNode {
+    // A note of the open vault: no code folder lists it, so it is drawn before the request is asked.
+    const file = fileOf(panes.layout.files, tab);
+    if (vaultApi && file?.workspaceId === vaultViewId)
+      return (
+        <VaultNoteTab
+          key={tab}
+          api={vaultApi}
+          workspaceId={file.workspaceId}
+          ref={file.ref}
+          onOpenUrl={viki.actions.openUrl}
+          onOpenNote={(ref) => openFile({ workspaceId: file.workspaceId, ref }, "preview")}
+          onEdit={(ref) => openVaultNote(ref)}
+          {...(panes.layout.preview.includes(tab) ? { onKeep: () => keepFileTab(tab) } : {})}
+        />
+      );
     if (!request) return <p role="status">Loading file…</p>;
     return (
       <CodePreview

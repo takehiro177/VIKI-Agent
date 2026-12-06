@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
 import { type FakeRest, fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
 import type { CodeApi } from "../../clients/code/codeApi";
+import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
 import type { BotFiles, BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import {
   blankProfileDocument,
@@ -19,6 +20,9 @@ import type {
 } from "../../clients/profiles/profileLaunchApi";
 import type { Envelope, EventMap } from "../../protocol";
 import * as explorerTree from "../../state/explorerTree";
+import { serializeLayout } from "../../state/paneFormat";
+import { openFileTab, openTab, singlePane } from "../../state/panes";
+import { PANES_STORAGE_KEY } from "../../state/usePanes";
 import type { VaultApi } from "../../state/vaultApi";
 import { fakeDurable } from "../../testDurable";
 import {
@@ -273,6 +277,20 @@ function codeApi(options: { changed?: boolean; names?: string[] } = {}) {
   } satisfies CodeApi;
 }
 
+/** A session-organization client: with it the panes are drawn and a file opens as a tab. */
+function organization(): SessionMetadataApi {
+  return {
+    list: async () => [],
+    patch: async () => {
+      throw new Error("unused");
+    },
+    remove: async () => true,
+  };
+}
+/** The strip's tab names; a preview tab's reads "name (preview)". */
+const tabLabels = () =>
+  [...document.querySelectorAll(".session-tab-label")].map((label) => label.textContent);
+
 async function mountCode(
   options: {
     client?: boolean;
@@ -280,6 +298,8 @@ async function mountCode(
     width?: number;
     changed?: boolean;
     names?: string[];
+    /** Draw the panes, so the Explorer's file opens as a tab of the chat's strip. */
+    tabs?: boolean;
   } = {},
 ) {
   const viewport = options.width ? stubViewport(options.width) : null;
@@ -321,6 +341,7 @@ async function mountCode(
         rest={restWithChat()}
         durable={fakeDurable()}
         shell={shell}
+        {...(options.tabs ? { organization: organization() } : {})}
         {...(options.client === false ? {} : { codeApi: code })}
       />,
     );
@@ -482,6 +503,49 @@ test("a file with a git letter opens with its diff, by click and by double click
   expect(code.diff).toHaveBeenCalledTimes(2);
 });
 
+test("with the panes drawn a click opens a preview tab and a double click a kept one (AC-10)", async () => {
+  const { code } = await mountCode({ tabs: true, names: ["a.ts", "b.ts"] });
+  await railTab("Files");
+  await click(within(explorer()).getByRole("button", { name: "a.ts" }));
+  expect(tabLabels()).toContain("a.ts (preview)");
+  expect(screen.getByRole("button", { name: "Keep open" })).toBeTruthy();
+  expect(code.file.mock.calls.map((call) => call[1])).toEqual(["a.ts"]);
+
+  // The next click replaces the preview in place.
+  await click(within(explorer()).getByRole("button", { name: "b.ts" }));
+  expect(tabLabels()).toContain("b.ts (preview)");
+  expect(tabLabels().some((label) => label?.startsWith("a.ts"))).toBe(false);
+
+  // A double click opens a kept tab beside the preview, and the preview stays.
+  await act(async () => {
+    fireEvent.doubleClick(within(explorer()).getByRole("button", { name: "a.ts" }));
+  });
+  await settled();
+  expect(tabLabels()).toContain("a.ts");
+  expect(tabLabels()).toContain("b.ts (preview)");
+  expect(screen.queryByRole("button", { name: "Keep open" })).toBeNull();
+});
+
+test("with the panes drawn a changed file opens its diff in a preview tab and in a kept one (Am-1)", async () => {
+  const { code } = await mountCode({ tabs: true, changed: true, names: ["a.ts", "b.ts"] });
+  await railTab("Files");
+  await click(within(explorer()).getByRole("button", { name: "a.ts" }));
+  expect(tabLabels()).toContain("a.ts (preview)");
+  expect(code.diff).toHaveBeenLastCalledWith(A, "a.ts", expect.anything());
+  expect(screen.getByText("+changed line")).toBeTruthy();
+
+  // b.ts is unchanged: it replaces the preview and reads no diff.
+  await click(within(explorer()).getByRole("button", { name: "b.ts" }));
+  expect(code.diff).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    fireEvent.doubleClick(within(explorer()).getByRole("button", { name: "a.ts" }));
+  });
+  await settled();
+  expect(code.diff).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("+changed line")).toBeTruthy();
+});
+
 test("a code chat's marks reach the Explorer: a dot on the file it changed, a ring on the one it read", async () => {
   const { socket } = await mountCode({ names: ["a.ts", "b.ts"] });
   await touch(socket, CODE_CHAT, "Edit", "a.ts", "e1");
@@ -564,7 +628,23 @@ const NOTE = "idea.md";
 const MEMORY = `bot-memory/${BOT}/remember.md`;
 /** Where a Bot's memory lives when the app keeps it, not the vault (an activated-by-the-app vault). */
 const APP_MEMORY = `${BOT}/remember.md`;
-function fakeVault(memory = MEMORY) {
+/** What the vault answers for `idea.md` when a test reads it: a note with a title and a body. */
+const NOTE_TEXT = "---\ntype: note\n---\n\n# Idea\n\nA fresh idea about the plan.";
+const noteAnswer = (ref: string) => ({
+  note: {
+    ref,
+    title: "Idea",
+    text: NOTE_TEXT,
+    source: NOTE_TEXT,
+    sha256: "a".repeat(64),
+    frontmatter_error: null,
+  },
+  resolved_links: [],
+  partial: false,
+  partial_reasons: [],
+  omitted: 0,
+});
+function fakeVault(memory = MEMORY, readable = false) {
   const listing = {
     entries: [
       { ref: NOTE, modified: 2 },
@@ -583,15 +663,24 @@ function fakeVault(memory = MEMORY) {
       read_bytes: 0,
       omitted: 0,
     }),
-    note: vi.fn(() => new Promise<never>(() => {})),
+    note: vi.fn((_id: string, ref: string) =>
+      readable && ref === NOTE ? Promise.resolve(noteAnswer(ref)) : new Promise<never>(() => {}),
+    ),
     backlinks: vi.fn(() => new Promise<never>(() => {})),
     history: vi.fn(() => new Promise<never>(() => {})),
     bookmarks: vi.fn().mockResolvedValue({ bookmarks: [] }),
   };
 }
 
-function mountVault(options: { kept?: "app"; project?: boolean } = {}) {
-  const vault = fakeVault(options.kept === "app" ? APP_MEMORY : MEMORY);
+function mountVault(
+  options: {
+    kept?: "app";
+    project?: boolean;
+    /** Draw the panes, so a note opens as a tab; the vault then answers a read of `idea.md`. */
+    tabs?: boolean;
+  } = {},
+) {
+  const vault = fakeVault(options.kept === "app" ? APP_MEMORY : MEMORY, options.tabs);
   const rest: FakeRest = fakeRest({
     sessions: [
       sessionRow({ session_id: BOT_CHAT, title: "Research" }),
@@ -690,6 +779,7 @@ function mountVault(options: { kept?: "app"; project?: boolean } = {}) {
     rest,
     durable: fakeDurable(),
     shell,
+    ...(options.tabs ? { organization: organization() } : {}),
     botsApi: bots,
     profileApi: profiles,
     profileLaunchApi: launch,
@@ -791,7 +881,7 @@ test("with Home selected neither the notes nor the Bot's memory are read", async
   expect(vault.metadata).toHaveBeenCalledTimes(1);
 });
 
-test("a vault note opens in the Vault view, by click", async () => {
+test("with no room for a tab a vault note opens in the Vault view, by click (AC-16)", async () => {
   mountVault();
   await settled();
   await openListedChat(PLAIN);
@@ -801,6 +891,73 @@ test("a vault note opens in the Vault view, by click", async () => {
   // The Vault page is in front (the Explorer's sidebar is not part of it) and starts reading.
   expect(screen.getByText("Browse your notes and their context.")).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Explorer" })).toBeNull();
+});
+
+/** A note tab as the chat's strip shows it: its title as the heading, its body as text. */
+function expectNoteTab() {
+  expect(screen.getByRole("heading", { name: "Idea" })).toBeTruthy();
+  expect(screen.getByText("A fresh idea about the plan.")).toBeTruthy();
+}
+
+test("a vault note opens as a tab with its title and body, and Edit opens it in the Vault view (AC-16)", async () => {
+  const { vault } = mountVault({ tabs: true });
+  await settled();
+  await openListedChat(PLAIN);
+  await railTab("Files");
+  await click(within(explorer()).getByRole("button", { name: NOTE }));
+  expect(tabLabels()).toContain("idea.md (preview)");
+  expectNoteTab();
+  expect(vault.note).toHaveBeenCalledWith(FAKE_WORKSPACE_ID, NOTE, expect.any(AbortSignal));
+  expect(screen.queryByText("Browse your notes and their context.")).toBeNull();
+  // The note's own first heading is the title, shown once.
+  expect(screen.getAllByText("Idea")).toHaveLength(1);
+
+  await click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByText("Browse your notes and their context.")).toBeTruthy();
+});
+
+test("a double click keeps the note tab, and a kept note tab survives a reload (AC-16)", async () => {
+  mountVault({ tabs: true });
+  await settled();
+  await openListedChat(PLAIN);
+  await railTab("Files");
+  await act(async () => {
+    fireEvent.doubleClick(within(explorer()).getByRole("button", { name: NOTE }));
+  });
+  await settled();
+  expect(tabLabels()).toContain("idea.md");
+  expectNoteTab();
+
+  // The window loads again from the layout it saved.
+  cleanup();
+  mountVault({ tabs: true });
+  await settled();
+  expect(tabLabels()).toContain("idea.md");
+  expectNoteTab();
+});
+
+test("a restored note tab of a folder this window does not hold drops, one of the open vault stays (AC-16)", async () => {
+  const OTHER = "66666666-6666-4666-8666-666666666666";
+  const stored = (workspaceId: string) => {
+    const layout = openFileTab(openTab(singlePane(), PLAIN), { workspaceId, ref: NOTE }, "keep");
+    if (!layout) throw new Error("no file tab");
+    window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(layout));
+  };
+  stored(OTHER);
+  mountVault({ tabs: true });
+  await settled();
+  await settled();
+  expect(tabLabels()).not.toContain("idea.md");
+  expect(screen.queryByRole("heading", { name: "Idea" })).toBeNull();
+
+  cleanup();
+  window.sessionStorage.clear();
+  stored(FAKE_WORKSPACE_ID);
+  mountVault({ tabs: true });
+  await settled();
+  await settled();
+  expect(tabLabels()).toContain("idea.md");
+  expectNoteTab();
 });
 
 test("a vault chat's marks reach the notes of the Vault view", async () => {

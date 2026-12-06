@@ -282,6 +282,13 @@ async function click(element: Element): Promise<void> {
   });
   await settled();
 }
+/** A double click: the Explorer's row asks for a kept tab, a click only for a preview. */
+async function dblclick(element: Element): Promise<void> {
+  await act(async () => {
+    fireEvent.doubleClick(element);
+  });
+  await settled();
+}
 /** A real press: the pointerdown that focuses a pane, then the click on the same element. */
 async function press(element: Element): Promise<void> {
   await act(async () => {
@@ -453,7 +460,7 @@ test("narrower than the panes need, a Code sidebar file opens as a tab of the ch
   await mount({ stored: chatAndFile() });
   await openTree();
   stubRoom(500);
-  await click(treeFile("b.ts"));
+  await dblclick(treeFile("b.ts"));
   expect(document.querySelector('[data-region="view"]')).toBeNull();
   expect(paneSections()).toHaveLength(0);
   expect(centerPane()).toBeNull();
@@ -597,7 +604,7 @@ test("the Code tree opens a file in the chat's own pane beside a file pane, with
   await openTree();
 
   // jsdom measures nothing, so no pane could split off: the file joins the chat's strip.
-  await click(treeFile("b.ts"));
+  await dblclick(treeFile("b.ts"));
 
   expect(centerPane()).toBeNull();
   expect(paneSections()).toHaveLength(2);
@@ -685,7 +692,7 @@ test("opening a file tab saves the layout; choosing between the strip's tabs alo
   await openTree();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
-  await click(treeFile("a.ts"));
+  await dblclick(treeFile("a.ts"));
   await advance(1000);
 
   const saves = layoutPatches(shell);
@@ -792,7 +799,7 @@ test("a file the Code tree or a drop opens takes the keyboard focus; the same pr
   await mount({ stored: chatAlone() });
   await openTree();
 
-  await click(treeFile("a.ts"));
+  await dblclick(treeFile("a.ts"));
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: "a.ts" }));
 
   // The chat's tab, then the file's again: the same preview mounts again.
