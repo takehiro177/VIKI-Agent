@@ -5,10 +5,28 @@ export interface HomeTabProps {
   activity?: ReactNode;
   agents: ReactNode;
   betweenChats?: ReactNode;
+  /** A plain chat's status card and Outline. With it, Up next comes before Between chats. */
+  chat?: ReactNode;
   upNext: ReactNode;
 }
 
-export function HomeTab({ activity, agents, betweenChats, upNext }: HomeTabProps): ReactElement {
+export function HomeTab({
+  activity,
+  agents,
+  betweenChats,
+  chat,
+  upNext,
+}: HomeTabProps): ReactElement {
+  if (chat)
+    return (
+      <>
+        {activity}
+        {chat}
+        {agents}
+        {upNext}
+        {betweenChats}
+      </>
+    );
   return (
     <>
       {activity}
