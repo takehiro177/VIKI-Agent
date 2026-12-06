@@ -1,10 +1,8 @@
-/** Bot Home's usage line: the account's plan use, this Bot's tokens today and its next run, as
- * pure data (the clock comes in as `nowMs`). */
+/** Bot Home's usage line: the account's plan use and the next routine run, as pure data (the
+ * clock comes in as `nowMs`). */
 import type { PlanLimitReading } from "../../clients/conversations/limitsApi";
-import type { UsageSummary } from "../../clients/messaging/botUsageApi";
-import { t, tf } from "../../i18n/t";
+import { tf } from "../../i18n/t";
 import { whenLabel } from "../../state/routines";
-import { compactCount } from "../Bots/usage/usageFormat";
 import { formatT, pct, planWindows } from "../StatusBar/PlanLimitMeter";
 
 export interface UsageLine {
@@ -56,18 +54,6 @@ function planPart(reading: PlanLimitReading | null | undefined, nowMs: number): 
   return { bar: percent, text: tf("bots.home.usage.plan", { percent }), title };
 }
 
-/** Today's words for this Bot; null when unknown (its row may sit in the folded-away Bots). */
-function todayPart(summary: UsageSummary | null, botId: string): string | null {
-  if (summary === null) return null;
-  const today = summary.dates[summary.dates.length - 1];
-  if (today === undefined) return null;
-  const row = summary.daily.find((r) => r.date === today && r.bot_id === botId);
-  if (row === undefined) return summary.bots_omitted === 0 ? t("bots.home.usage.none") : null;
-  return row.tokens > 0
-    ? tf("bots.home.usage.today", { tokens: compactCount(row.tokens) })
-    : t("bots.home.usage.none");
-}
-
 function earliest(stamps: readonly string[]): string | null {
   let best: string | null = null;
   let bestMs = Number.POSITIVE_INFINITY;
@@ -83,14 +69,10 @@ function earliest(stamps: readonly string[]): string | null {
 
 export function usageLine(i: {
   reading: PlanLimitReading | null | undefined;
-  summary: UsageSummary | null;
-  summaryFailed: boolean;
-  botId: string;
   nextRuns: readonly string[];
   nowMs: number;
 }): UsageLine | null {
   const plan = planPart(i.reading, i.nowMs);
-  const today = todayPart(i.summary, i.botId);
   const nextStamp = earliest(i.nextRuns);
   const nextTime = nextStamp === null ? "" : whenLabel(nextStamp, i.nowMs);
   const hasNext = nextTime !== "";
@@ -104,18 +86,14 @@ export function usageLine(i: {
           : nextTime,
     });
 
-  const lead = plan?.text ?? today ?? (i.summaryFailed ? t("bots.home.usage.failed") : null);
-  if (lead === null) {
+  if (plan === null) {
     if (!hasNext) return null;
     return { bar: null, text: next("bots.home.usage.nextFirst"), title: null, sub: "" };
   }
-  const rest: string[] = [];
-  if (plan !== null && today !== null) rest.push(today);
-  if (hasNext) rest.push(next("bots.home.usage.next"));
   return {
-    bar: plan?.bar ?? null,
-    text: lead,
-    title: plan?.title ?? null,
-    sub: rest.join(" · "),
+    bar: plan.bar,
+    text: plan.text,
+    title: plan.title,
+    sub: hasNext ? next("bots.home.usage.next") : "",
   };
 }

@@ -11249,7 +11249,6 @@ export function App({
                         },
                       }
                     : {})}
-                  {...(botUsageApi ? { usageApi: botUsageApi } : {})}
                   {...(limitsApi && normalMode ? { limitsApi } : {})}
                   {...(botLearningApi ? { learningApi: botLearningApi } : {})}
                   nextRuns={botNextRuns}

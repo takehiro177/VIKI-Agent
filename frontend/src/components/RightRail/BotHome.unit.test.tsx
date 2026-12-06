@@ -9,7 +9,6 @@ import type {
   BotRow,
   BotsApi,
 } from "../../clients/messaging/botsApi";
-import type { BotUsageApi } from "../../clients/messaging/botUsageApi";
 import { t, tf } from "../../i18n/t";
 import type { DisplayMetadata } from "../../state/noteMetadata";
 import type {
@@ -706,20 +705,21 @@ function fakeTimers() {
   return { timers, delays: () => [...armed.values()] };
 }
 
-const SUMMARY = {
-  dates: ["2026-11-08", "2026-11-09"],
-  daily: [{ date: "2026-11-09", bot_id: "bot-Engineer", tokens: 1_200_000, calls: 3 }],
-  bots_omitted: 0,
-};
-function usageApis() {
-  const get = vi.fn(async () => null);
-  const summary = vi.fn(async () => SUMMARY);
-  return {
-    get,
-    summary,
-    limitsApi: { get } as unknown as LimitsApi,
-    usageApi: { summary } as unknown as BotUsageApi,
+/** A plan reading with 38% of the five-hour limit used, so the usage line has something to say. */
+function limitsOf() {
+  const reading = {
+    observed_at: new Date().toISOString(),
+    status: "allowed",
+    limiting: null,
+    utilization: null,
+    resets_at: null,
+    windows: {
+      five_hour: { utilization: 0.38, resets_at: Date.now() / 1000 + 3 * 3600 },
+      seven_day: null,
+    },
   };
+  const get = vi.fn(async () => reading);
+  return { get, limitsApi: { get } as unknown as LimitsApi };
 }
 const proposal = (id: string, over: Partial<LearningProposal> = {}): LearningProposal => ({
   proposal_id: id,
@@ -778,19 +778,18 @@ describe("BotHome order and the new parts", () => {
   ]);
 
   it("draws header, Usage, Lessons, Needs you, In progress, Planned, Closed, Automations", async () => {
-    const u = usageApis();
+    const u = limitsOf();
     const l = learningOf([proposal("p1")]);
     setup(closedApi(cards).api, {
       bot: ready(),
       botsApi: botsOf([ready()]),
       folds: allOpen,
-      usageApi: u.usageApi,
       limitsApi: u.limitsApi,
       learningApi: l.api,
       routines: <p className="slot">Routine slot</p>,
     });
     await screen.findByText("Claim p1");
-    await screen.findByText("1.2M tokens today");
+    await screen.findByText(tf("bots.home.usage.plan", { percent: 38 }));
     const r = region();
     const order = [
       r.querySelector(".bot-home-header") ?? within(r).getByText("Engineer"),
@@ -967,7 +966,7 @@ describe("BotHome reads while shown", () => {
   const rows = () => [wtRow("w-work", "kanban/w.md")];
 
   it("asks for roots, health and pull requests when shown, and not when hidden", async () => {
-    const u = usageApis();
+    const u = limitsOf();
     const l = learningOf([]);
     const askPulls = vi.fn();
     const work = workOf(rows(), { askPulls });
@@ -975,7 +974,6 @@ describe("BotHome reads while shown", () => {
       bot: ready(),
       botsApi: botsOf([ready()]),
       work,
-      usageApi: u.usageApi,
       limitsApi: u.limitsApi,
       learningApi: l.api,
       shown: false,
@@ -987,15 +985,13 @@ describe("BotHome reads while shown", () => {
     expect(work.nudge).not.toHaveBeenCalled();
     expect(askPulls).not.toHaveBeenCalled();
     expect(u.get).not.toHaveBeenCalled();
-    expect(u.summary).not.toHaveBeenCalled();
     expect(l.overview).not.toHaveBeenCalled();
     expect(region().querySelector(".bot-home-usage")).toBeNull();
     view.rerender(<BotHome {...view.props} {...props} shown={true} />);
     await waitFor(() => expect(askPulls).toHaveBeenCalledWith("ws"));
     expect(work.refreshRoots).toHaveBeenCalledTimes(1);
     expect(work.nudge).toHaveBeenCalledWith(["ws"]);
-    await waitFor(() => expect(u.summary).toHaveBeenCalledTimes(1));
-    expect(u.get).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(u.get).toHaveBeenCalledTimes(1));
     expect(l.overview).toHaveBeenCalledTimes(1);
   });
 
@@ -1074,7 +1070,7 @@ describe("BotHome reads while shown", () => {
   });
 
   it("reads usage and lessons again on a new cue", async () => {
-    const u = usageApis();
+    const u = limitsOf();
     const l = learningOf([]);
     const props = {
       bot: ready(),
@@ -1092,14 +1088,13 @@ describe("BotHome reads while shown", () => {
 
   it("draws no usage or lessons and reads nothing for a Bot of another vault", async () => {
     const away = botNamed("Engineer", "engineer", { workspace_id: "w2", workspace: ordinary });
-    const u = usageApis();
+    const u = limitsOf();
     const l = learningOf([proposal("p1")]);
     const work = workOf(rows());
     setup(closedApi(cards).api, {
       bot: away,
       botsApi: botsOf([away]),
       work,
-      usageApi: u.usageApi,
       limitsApi: u.limitsApi,
       learningApi: l.api,
       nextRuns: ["2026-11-09T13:00:00.000Z"],
@@ -1108,7 +1103,6 @@ describe("BotHome reads while shown", () => {
     expect(region().querySelector(".bot-home-usage")).toBeNull();
     expect(region().querySelector(".bot-home-lessons")).toBeNull();
     expect(u.get).not.toHaveBeenCalled();
-    expect(u.summary).not.toHaveBeenCalled();
     expect(l.overview).not.toHaveBeenCalled();
     expect(work.refreshRoots).not.toHaveBeenCalled();
     expect(work.nudge).not.toHaveBeenCalled();

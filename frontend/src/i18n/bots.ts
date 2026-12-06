@@ -223,9 +223,6 @@ export const catalog = defineCatalog({
     "bots.home.usage.planTitle":
       "Your Claude plan's limit, shared by every chat. Reported by Claude Code at {time}.",
     "bots.home.usage.paused": "Paused until {time}",
-    "bots.home.usage.today": "{tokens} tokens today",
-    "bots.home.usage.none": "No use today",
-    "bots.home.usage.failed": "Couldn't read today's use",
     "bots.home.usage.next": "next run {time}",
     "bots.home.usage.nextFirst": "Next run {time}",
     "bots.home.lessons.title": "Lessons waiting for you",

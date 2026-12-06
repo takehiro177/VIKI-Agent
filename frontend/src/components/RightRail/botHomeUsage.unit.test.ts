@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlanLimitReading } from "../../clients/conversations/limitsApi";
-import type { UsageSummary } from "../../clients/messaging/botUsageApi";
-import { t, tf } from "../../i18n/t";
+import { tf } from "../../i18n/t";
 import { whenLabel } from "../../state/routines";
 import { formatT } from "../StatusBar/PlanLimitMeter";
 import { usageLine } from "./botHomeUsage";
@@ -22,19 +21,8 @@ function reading(over: Partial<PlanLimitReading> = {}): PlanLimitReading {
   };
 }
 
-function summary(rows: { bot_id: string | null; tokens: number }[], omitted = 0): UsageSummary {
-  return {
-    dates: ["2026-12-06", "2026-12-07"],
-    daily: rows.map((r) => ({ date: "2026-12-07", calls: 1, ...r })),
-    bots_omitted: omitted,
-  } as unknown as UsageSummary;
-}
-
 const base = {
   reading: null,
-  summary: null,
-  summaryFailed: false,
-  botId: "bot-1",
   nextRuns: [] as string[],
   nowMs: NOW,
 };
@@ -138,47 +126,6 @@ describe("usageLine plan part", () => {
   });
 });
 
-describe("usageLine today part", () => {
-  it("counts tokens from this Bot's row of the last date", () => {
-    const s = summary([
-      { bot_id: "bot-2", tokens: 5 },
-      { bot_id: "bot-1", tokens: 1_200_000 },
-    ]);
-    const line = usageLine({ ...base, summary: s });
-    expect(line).toEqual({ bar: null, text: "1.2M tokens today", title: null, sub: "" });
-  });
-
-  it("ignores rows of other dates", () => {
-    const s = summary([]);
-    s.daily.push({ date: "2026-12-06", bot_id: "bot-1", tokens: 9, calls: 1 });
-    expect(usageLine({ ...base, summary: s })?.text).toBe(t("bots.home.usage.none"));
-  });
-
-  it("says no use for 0 tokens", () => {
-    const line = usageLine({ ...base, summary: summary([{ bot_id: "bot-1", tokens: 0 }], 3) });
-    expect(line?.text).toBe(t("bots.home.usage.none"));
-  });
-
-  it("says no use for an absent row when no Bot was folded away", () => {
-    expect(usageLine({ ...base, summary: summary([]) })?.text).toBe(t("bots.home.usage.none"));
-  });
-
-  it("says nothing for an absent row while Bots were folded away", () => {
-    expect(usageLine({ ...base, summary: summary([], 2) })).toBeNull();
-  });
-
-  it("says it could not read when nothing else leads", () => {
-    expect(usageLine({ ...base, summaryFailed: true })?.text).toBe(t("bots.home.usage.failed"));
-  });
-
-  it("does not show the failure after the plan or today", () => {
-    const line = usageLine({ ...base, reading: reading(), summaryFailed: true });
-    expect(line?.sub).toBe("");
-    const today = usageLine({ ...base, summary: summary([{ bot_id: "bot-1", tokens: 3 }]) });
-    expect(today?.text).toBe("3 tokens today");
-  });
-});
-
 describe("usageLine next run and order", () => {
   it("takes the earliest next run", () => {
     const line = usageLine({ ...base, nextRuns: [stamp(15), stamp(11, 30), stamp(12)] });
@@ -190,42 +137,27 @@ describe("usageLine next run and order", () => {
     expect(usageLine({ ...base })).toBeNull();
   });
 
-  it("puts today then next run in the sub-line after the plan", () => {
-    const line = usageLine({
-      ...base,
-      reading: reading(),
-      summary: summary([{ bot_id: "bot-1", tokens: 2000 }]),
-      nextRuns: [stamp(11)],
-    });
-    expect(line?.sub).toBe(`2K tokens today · ${tf("bots.home.usage.next", { time: "11:00" })}`);
+  it("puts the next run in the sub-line after the plan, with no tokens words", () => {
+    const line = usageLine({ ...base, reading: reading(), nextRuns: [stamp(11)] });
+    expect(line?.text).toBe(tf("bots.home.usage.plan", { percent: 38 }));
+    expect(line?.sub).toBe(tf("bots.home.usage.next", { time: "11:00" }));
+    expect(`${line?.text} ${line?.sub}`).not.toContain("tokens");
   });
 
-  it("puts next run in the sub-line after today", () => {
-    const line = usageLine({
-      ...base,
-      summary: summary([]),
-      nextRuns: [stamp(11)],
-    });
-    expect(line?.text).toBe(t("bots.home.usage.none"));
-    expect(line?.sub).toBe(tf("bots.home.usage.next", { time: "11:00" }));
+  it("has no sub-line for the plan alone", () => {
+    expect(usageLine({ ...base, reading: reading() })?.sub).toBe("");
   });
 
   it("lowercases a day word after another part and keeps it when the next run leads", () => {
     const tomorrow = new Date(2026, 11, 8, 9, 0, 0).toISOString();
     const later = new Date(2026, 11, 11, 9, 0, 0).toISOString();
-    const after = usageLine({ ...base, summary: summary([]), nextRuns: [tomorrow] });
+    const after = usageLine({ ...base, reading: reading(), nextRuns: [tomorrow] });
     expect(after?.sub).toBe("next run tomorrow 09:00");
     const lead = usageLine({ ...base, nextRuns: [tomorrow] });
     expect(lead?.text).toBe("Next run Tomorrow 09:00");
     // A date or weekday keeps its own capital: only Today and Tomorrow are lowercased.
-    const far = usageLine({ ...base, summary: summary([]), nextRuns: [later] });
+    const far = usageLine({ ...base, reading: reading(), nextRuns: [later] });
     expect(far?.sub).toBe(`next run ${whenLabel(later, NOW)}`);
     expect(far?.sub).not.toMatch(/^next run [a-z]/);
-  });
-
-  it("puts next run after the failure line", () => {
-    const line = usageLine({ ...base, summaryFailed: true, nextRuns: [stamp(11)] });
-    expect(line?.text).toBe(t("bots.home.usage.failed"));
-    expect(line?.sub).toBe(tf("bots.home.usage.next", { time: "11:00" }));
   });
 });

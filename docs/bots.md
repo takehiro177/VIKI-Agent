@@ -804,9 +804,9 @@ with no cards shows one line and **Open Kanban**.
 
 Under the header and above the cards, **Usage** shows how much of the Claude plan's 5-hour limit is
 used (for example "38% of the 5-hour limit"), which every chat on the account shares, or **Paused
-until** a time when the plan refuses. The Bot's tokens today ("No use today" when there are none)
-and its next routine run follow, and lead the line when the plan's use is not known. The block is
-not drawn when none of these is known. **Lessons waiting for you** lists the Bot's open Learning
+until** a time when the plan refuses. The Bot's next routine run follows, and leads the line when
+the plan's use is not known. The block is not drawn when neither is known. Today's use, in tokens,
+is on the Bots page's **Usage**. **Lessons waiting for you** lists the Bot's open Learning
 proposals, newest first, five rows, then **Show N more**; six show all six. A new lesson, fact or
 fact about you has **Apply** and **Reject** in place, when Learning would allow them; a correction
 or a retirement, and any row Learning would not let you answer, has **Open Learning** instead, and

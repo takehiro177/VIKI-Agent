@@ -478,10 +478,12 @@ test("a Bot's Home shows a chip with facts, the usage line, a lesson with Apply 
   expect(chip.textContent).toContain(`${UP_ARROW}1`);
   expect(chip.textContent).toContain("no PR");
 
-  // Usage: the plan's five-hour use and the Bot's tokens today.
+  // Usage: the plan's five-hour use; today's use is on Bots > Usage, whose summary a Home never
+  // asks for (it runs a full server capture under the store's write lock).
   const usage = home().getByRole("region", { name: "Usage" });
   expect(usage.textContent).toContain("38% of the 5-hour limit");
-  expect(usage.textContent).toContain("1.2M tokens today");
+  expect(usage.textContent).not.toContain("tokens today");
+  expect(app.usage.summary).not.toHaveBeenCalled();
 
   // The lesson: its source is the card whose run holds the evidence session; Apply decides it.
   expect(home().getByText("Check the label before filing a ticket")).toBeTruthy();
@@ -508,20 +510,19 @@ test("the chip opens the worktree's page", async () => {
   expect(document.querySelector(".projects-view, [data-view='projects']")).not.toBeNull();
 });
 
-test("a Home that is not on screen reads no usage, lessons or pull requests; on screen it reads", async () => {
+test("a Home that is not on screen reads no lessons or pull requests; on screen it reads", async () => {
   setVisibility("hidden");
   const app = mount();
   await settled();
   await openBotChat();
   expect(homeOrNull()).not.toBeNull();
   const hidden = homeReads(app);
-  expect(hidden.usage).toBe(0);
   expect(hidden.pulls).toBe(0);
 
   setVisibility("visible");
   await settled();
   const shown = homeReads(app);
-  expect(shown.usage).toBe(1);
+  expect(shown.usage).toBe(0);
   expect(shown.overview).toBe(hidden.overview + 1);
   expect(shown.pulls).toBe(1);
   expect(shown.roots).toBeGreaterThan(hidden.roots);
@@ -532,7 +533,7 @@ test("Work selected and a plain chat in front make no Bot Home read; back on Hom
   await settled();
   await openBotChat();
   const first = homeReads(app);
-  expect(first.usage).toBe(1);
+  expect(first.usage).toBe(0);
   expect(first.pulls).toBe(1);
 
   // Work selected: the Bot's Home is not drawn, so nothing is read for it.

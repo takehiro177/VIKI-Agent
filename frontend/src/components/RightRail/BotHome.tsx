@@ -6,7 +6,6 @@ import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "
 import type { LimitsApi } from "../../clients/conversations/limitsApi";
 import type { BotLearningApi } from "../../clients/messaging/botLearningApi";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
-import type { BotUsageApi } from "../../clients/messaging/botUsageApi";
 import { t } from "../../i18n/t";
 import type { HealthRead, ProjectGroup, ProjectsTimers, PullRead } from "../../state/projects";
 import type { VaultApi } from "../../state/vaultApi";
@@ -105,7 +104,6 @@ export interface BotHomeProps {
   /** App's refresh cue (`${selectedId}:${replyLanded}`): a new value reads the facts again. */
   cue?: string;
   work?: BotHomeWork;
-  usageApi?: BotUsageApi;
   limitsApi?: LimitsApi;
   learningApi?: BotLearningApi;
   /** ISO stamps of this Bot's next routine runs, for the usage line. */
@@ -232,7 +230,6 @@ function BotHomeRead({
   shown = true,
   cue = "",
   work,
-  usageApi,
   limitsApi,
   learningApi,
   nextRuns = [],
@@ -537,8 +534,6 @@ function BotHomeRead({
       top={
         <>
           <BotHomeUsage
-            botId={bot.bot_id}
-            {...(usageApi === undefined ? {} : { usageApi })}
             {...(limitsApi === undefined ? {} : { limitsApi })}
             nextRuns={nextRuns}
             shown={shown}
