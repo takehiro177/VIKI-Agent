@@ -667,3 +667,32 @@ test("an open pull request is read again each minute, and a merged one is not", 
   });
   expect(pulls.api.project).toHaveBeenCalledTimes(3);
 });
+
+test("with the docked sidebar collapsed by its separator, nothing is read, and expanding it reads once", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { pulls, review, socket } = mount();
+  await settled();
+  await openChat(TREE_SESSION);
+  await railTab("Work");
+  expect(pulls.api.project).toHaveBeenCalledTimes(1);
+  expect(review).toHaveBeenCalledTimes(1);
+
+  const separator = screen.getByRole("separator", { name: "Resize right rail" });
+  await act(async () => {
+    fireEvent.keyDown(separator, { key: "Enter" });
+  });
+  await settled();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  await reply(socket, TREE_SESSION, "t1");
+  expect(pulls.api.project).toHaveBeenCalledTimes(1);
+  expect(review).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    fireEvent.keyDown(separator, { key: "Enter" });
+  });
+  await settled();
+  expect(pulls.api.project).toHaveBeenCalledTimes(2);
+  expect(review).toHaveBeenCalledTimes(2);
+});

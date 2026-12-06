@@ -9593,7 +9593,10 @@ export function App({
   // The Work tab reads GitHub and git only while someone can see it: tab selected, sidebar on
   // screen, window visible. `cue` is App's reply cue, so a landed reply (and a chat switch) reads.
   const docVisible = useDocumentVisible();
-  const workShown = rightRailPanel === "work" && rightPanelShown && docVisible;
+  // A docked sidebar collapsed from its separator is off screen too: Shell reports it.
+  const [rightRailCollapsed, setRightRailCollapsed] = useState(false);
+  const workShown =
+    rightRailPanel === "work" && rightPanelShown && docVisible && !rightRailCollapsed;
   const cue = `${selectedId ?? ""}:${replyLanded}`;
   const pullRefresh = usePullRefresh({
     active: workShown && workRow?.worktreeId != null,
@@ -12059,6 +12062,7 @@ export function App({
         onPaneModeChange={setPaneModeVisible}
         railWidths={railWidths}
         onRailWidthCommit={commitRailWidth}
+        onRightCollapsedChange={setRightRailCollapsed}
         rails={{ drawer, onClose: () => setDrawer(null) }}
         topBar={topBar}
         leftRail={leftRail}
