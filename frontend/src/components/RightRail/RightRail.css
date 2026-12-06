@@ -31,6 +31,32 @@
   overflow: visible;
 }
 
+/* The chat named under the pinned content while a file or terminal tab is in front. One line:
+   the title takes the room the label leaves and truncates, so the row holds at 240px. */
+.file-tab-about {
+  --about-ink: var(--t1);
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.file-tab-about-label {
+  flex: none;
+}
+
+.file-tab-about-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--about-ink);
+}
+
 .right-rail-workspace {
   /* The tab row narrows by the sidebar's width (RailTabs.css), not the window's. */
   container-type: inline-size;

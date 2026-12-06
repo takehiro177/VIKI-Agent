@@ -1,13 +1,22 @@
 import { expect, test } from "vitest";
-import { MAX_LAYOUT_CHARS, MAX_V3_LAYOUT_CHARS, parseLayout, serializeLayout } from "./paneFormat";
+import {
+  MAX_LAYOUT_CHARS,
+  MAX_V3_LAYOUT_CHARS,
+  parseLayout,
+  serializeLayout,
+  withoutPreviews,
+} from "./paneFormat";
 import {
   closeTab,
   groups,
+  keepTab,
   kindOf,
   moveTab,
   openFile,
+  openFileTab,
   openTab,
   openTerminal,
+  openThread,
   type PaneGroup,
   type PaneLayout,
   pinTab,
@@ -591,4 +600,346 @@ test("the full form drops the same file tabs as the setting's form", () => {
   const parsed = parseLayout(full);
   expect(parsed).toEqual(l);
   expect(serializeLayout(parsed as PaneLayout, { terminals: false })).toBe(setting);
+});
+
+// -- v5: a group may mix tab kinds; a preview is never written -----------------------------------
+
+const THREAD_1 = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const THREAD_2 = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+
+/** One group holding a chat tab and a kept file tab: a shape no build before v5 could read. */
+function mixedLayout(): PaneLayout {
+  return openFileTab(openTab(singlePane(), TAB_A), FILE_A, "keep") as PaneLayout;
+}
+
+const MIXED_V5 = `{"v":5,"focused":"g1","pinned":[],"root":{"group":"g1","tabs":["${TAB_A}","f1"],"active":"f1"},"files":{"f1":["w1","notes/a.md"]},"terminals":{},"threads":{}}`;
+
+type Wire = Record<string, unknown>;
+
+/** A wire text of version `v` with exactly the keys that version carries. */
+function wireText(
+  v: number,
+  root: Wire,
+  tables: { files?: Wire; terminals?: Wire; threads?: Wire; pinned?: string[] } = {},
+  extra: Wire = {},
+): string {
+  return JSON.stringify({
+    v,
+    focused: "g1",
+    pinned: tables.pinned ?? [],
+    root,
+    ...(v >= 2 ? { files: tables.files ?? {} } : {}),
+    ...(v >= 3 ? { terminals: tables.terminals ?? {} } : {}),
+    ...(v >= 4 ? { threads: tables.threads ?? {} } : {}),
+    ...extra,
+  });
+}
+
+const F1: Wire = { f1: ["w1", "notes/a.md"] };
+const MIXED_ROOT = { group: "g1", tabs: [TAB_A, "f1"], active: "f1" };
+const FILE_ONLY_ROOT = { group: "g1", tabs: ["f1"], active: "f1" };
+
+test("a mixed group round-trips as v5", () => {
+  const l = mixedLayout();
+  expect(groups(l)).toHaveLength(1);
+  expect(serializeLayout(l)).toBe(MIXED_V5);
+  expect(serializeLayout(l, { terminals: false })).toBe(MIXED_V5);
+  expect(parseLayout(MIXED_V5)).toEqual(l);
+});
+
+test("a mixed group with a terminal and a thread round-trips as v5 in the full form", () => {
+  let l = openThread(mixedLayout(), THREAD_1) as PaneLayout;
+  l = openTerminal(l, TERM_1) as PaneLayout;
+  expect(groups(l)[0]?.tabs).toEqual([TAB_A, "f1", "b1", "t1"]);
+  const full = serializeLayout(l);
+  expect(JSON.parse(full).v).toBe(5);
+  expect(JSON.parse(full).terminals).toEqual({ t1: TERM_1 });
+  expect(JSON.parse(full).threads).toEqual({ b1: THREAD_1 });
+  expect(parseLayout(full)).toEqual(l);
+});
+
+test("the setting's form of a mixed group is v5 without terminals", () => {
+  const l = openTerminal(openThread(mixedLayout(), THREAD_1) as PaneLayout, TERM_1) as PaneLayout;
+  const setting = serializeLayout(l, { terminals: false });
+  const wire = JSON.parse(setting);
+  expect(wire.v).toBe(5);
+  expect(wire.terminals).toEqual({});
+  expect(wire.threads).toEqual({ b1: THREAD_1 });
+  expect(wire.root).toEqual({ group: "g1", tabs: [TAB_A, "f1", "b1"], active: null });
+  expect(setting).not.toMatch(/"t1"/);
+});
+
+test("a file-only layout, left when the last chat closes, is v5", () => {
+  const l = closeTab(mixedLayout(), TAB_A);
+  expect(groups(l).map((g) => kindOf(g))).toEqual(["file"]);
+  const text = serializeLayout(l);
+  expect(text).toBe(
+    `{"v":5,"focused":"g1","pinned":[],"root":{"group":"g1","tabs":["f1"],"active":"f1"},"files":{"f1":["w1","notes/a.md"]},"terminals":{},"threads":{}}`,
+  );
+  expect(parseLayout(text)).toEqual(l);
+});
+
+test("a file pane beside an empty chat pane stays v2, and beside a chat tab too", () => {
+  const empty = openFile(singlePane(), FILE_A, () => true) as PaneLayout;
+  expect(groups(empty).map((g) => g.tabs.length)).toEqual([0, 1]);
+  expect(JSON.parse(serializeLayout(empty)).v).toBe(2);
+  const chat = openFile(openTab(singlePane(), TAB_A), FILE_A, () => true) as PaneLayout;
+  expect(JSON.parse(serializeLayout(chat)).v).toBe(2);
+});
+
+test("the full form is v5 while the setting's form stays v2 when only terminals made the mix", () => {
+  let l = openTerminal(
+    openFile(openTab(singlePane(), TAB_A), FILE_A, () => true) as PaneLayout,
+    TERM_1,
+  ) as PaneLayout;
+  l = moveTab(l, "t1", { group: "g2", zone: "center" });
+  expect(groups(l).find((g) => g.id === "g2")?.tabs).toEqual(["f1", "t1"]);
+  expect(JSON.parse(serializeLayout(l)).v).toBe(5);
+  const setting = serializeLayout(l, { terminals: false });
+  expect(JSON.parse(setting).v).toBe(2);
+  expect(setting).not.toMatch(/"t1"/);
+  expect(parseLayout(setting)).not.toBeNull();
+});
+
+test("a terminal-only pane beside a file pane keeps writing v3 and v2", () => {
+  const l = openFile(openTerminal(singlePane(), TERM_1) as PaneLayout, FILE_A, () => true);
+  expect(groups(l as PaneLayout).map((g) => g.tabs)).toEqual([["t1"], ["f1"]]);
+  expect(JSON.parse(serializeLayout(l as PaneLayout)).v).toBe(3);
+  expect(JSON.parse(serializeLayout(l as PaneLayout, { terminals: false })).v).toBe(2);
+});
+
+test("the setting's form of a mixed group stays within MAX_LAYOUT_CHARS, dropping inactive file tabs first", () => {
+  let l = openThread(openTab(singlePane(), TAB_A), THREAD_1) as PaneLayout;
+  l = openThread(l, THREAD_2) as PaneLayout;
+  for (let i = 1; i <= 9; i += 1) {
+    l = openFileTab(l, { workspaceId: "w1", ref: `${i}-${"x".repeat(900)}` }, "keep") as PaneLayout;
+  }
+  expect(groups(l)).toHaveLength(1);
+  const setting = serializeLayout(l, { terminals: false });
+  const wire = JSON.parse(setting);
+  expect(wire.v).toBe(5);
+  expect(setting.length).toBeLessThanOrEqual(MAX_LAYOUT_CHARS);
+  expect(Object.keys(wire.files).length).toBeLessThan(9);
+  expect(wire.files.f1).toBeUndefined(); // the first inactive file tab goes first
+  expect(wire.files.f9).toBeDefined(); // the active tab never goes
+  expect(wire.threads).toEqual({ b1: THREAD_1, b2: THREAD_2 }); // threads outlast every file tab
+  expect(parseLayout(setting)).not.toBeNull();
+});
+
+test("a mixed full form drops the same tabs as the setting's form, terminals included", () => {
+  let l = openTab(singlePane(), TAB_A);
+  for (let i = 1; i <= 9; i += 1) {
+    l = openFileTab(l, { workspaceId: "w1", ref: `${i}-${"x".repeat(900)}` }, "keep") as PaneLayout;
+  }
+  for (let i = 1; i <= 16; i += 1) l = openTerminal(l, uuid(1000 + i)) as PaneLayout;
+  const setting = serializeLayout(l, { terminals: false });
+  const full = serializeLayout(l);
+  expect(JSON.parse(full).v).toBe(5);
+  expect(setting.length).toBeLessThanOrEqual(MAX_LAYOUT_CHARS);
+  expect(full.length).toBeGreaterThan(MAX_LAYOUT_CHARS);
+  expect(full.length).toBeLessThanOrEqual(MAX_V3_LAYOUT_CHARS);
+  expect(Object.keys(JSON.parse(full).files)).toEqual(Object.keys(JSON.parse(setting).files));
+  const parsed = parseLayout(full) as PaneLayout;
+  expect(Object.keys(parsed.terminals)).toHaveLength(16);
+  expect(serializeLayout(parsed, { terminals: false })).toBe(setting);
+});
+
+test("v2 to v4 still reject a mixed group", () => {
+  for (const v of [2, 3, 4]) expect(parseLayout(wireText(v, MIXED_ROOT, { files: F1 }))).toBeNull();
+  const withThread = { group: "g1", tabs: [TAB_A, "f1", "b1"], active: "f1" };
+  expect(parseLayout(wireText(4, withThread, { files: F1, threads: { b1: THREAD_1 } }))).toBeNull();
+  const withTerminal = { group: "g1", tabs: ["f1", "t1"], active: "f1" };
+  expect(
+    parseLayout(wireText(3, withTerminal, { files: F1, terminals: { t1: TERM_1 } })),
+  ).toBeNull();
+});
+
+test("v2 to v4 still reject file groups with no chat group", () => {
+  for (const v of [2, 3, 4])
+    expect(parseLayout(wireText(v, FILE_ONLY_ROOT, { files: F1 }))).toBeNull();
+});
+
+test("v5 accepts a mixed group, a file-only layout and every kind in one group", () => {
+  const mixed = parseLayout(wireText(5, MIXED_ROOT, { files: F1 })) as PaneLayout;
+  expect(groups(mixed)[0]?.tabs).toEqual([TAB_A, "f1"]);
+  const fileOnly = parseLayout(wireText(5, FILE_ONLY_ROOT, { files: F1 })) as PaneLayout;
+  expect(groups(fileOnly).map((g) => kindOf(g))).toEqual(["file"]);
+  expect(fileOnly.focusedChat).toBe("g1");
+  const all = { group: "g1", tabs: [TAB_A, "f1", "t1", "b1"], active: "b1" };
+  const everything = parseLayout(
+    wireText(5, all, { files: F1, terminals: { t1: TERM_1 }, threads: { b1: THREAD_1 } }),
+  ) as PaneLayout;
+  expect(groups(everything)[0]?.tabs).toEqual([TAB_A, "f1", "t1", "b1"]);
+  expect(everything.terminals).toEqual({ t1: TERM_1 });
+  expect(everything.threads).toEqual({ b1: THREAD_1 });
+  expect(everything.preview).toEqual([]);
+});
+
+test("v5 rejects what v4 rejects apart from mixing", () => {
+  const ok = wireText(5, MIXED_ROOT, { files: F1 });
+  expect(parseLayout(ok)).not.toBeNull();
+  expect(parseLayout(JSON.stringify({ ...JSON.parse(ok), extra: true }))).toBeNull();
+  const { threads: _threads, ...noThreads } = JSON.parse(ok);
+  expect(parseLayout(JSON.stringify(noThreads))).toBeNull();
+  expect(parseLayout(wireText(5, { ...MIXED_ROOT, group: "g0" }, { files: F1 }))).toBeNull();
+  expect(parseLayout(wireText(5, { ...MIXED_ROOT, extra: 1 }, { files: F1 }))).toBeNull();
+  // a tab id that is neither a session id nor a file, terminal or thread tab
+  expect(
+    parseLayout(
+      wireText(
+        5,
+        { ...MIXED_ROOT, tabs: ["0123456A-89AB-4CDE-8F01-23456789ABCD", "f1"] },
+        { files: F1 },
+      ),
+    ),
+  ).toBeNull();
+  expect(
+    parseLayout(wireText(5, { ...MIXED_ROOT, tabs: ["f65", "f1"] }, { files: F1 })),
+  ).toBeNull();
+  // the same tab in two groups
+  const twice = {
+    split: "s1",
+    dir: "row",
+    sizes: [0.5, 0.5],
+    children: [MIXED_ROOT, { group: "g2", tabs: ["f1"], active: "f1" }],
+  };
+  expect(parseLayout(wireText(5, twice, { files: F1 }))).toBeNull();
+});
+
+test("v5 rejects a pinned terminal or thread tab", () => {
+  const terminalRoot = { group: "g1", tabs: [TAB_A, "f1", "t1"], active: "f1" };
+  const tables = { files: F1, terminals: { t1: TERM_1 } };
+  expect(parseLayout(wireText(5, terminalRoot, tables))).not.toBeNull();
+  expect(parseLayout(wireText(5, terminalRoot, { ...tables, pinned: ["t1"] }))).toBeNull();
+  const threadRoot = { group: "g1", tabs: [TAB_A, "f1", "b1"], active: "f1" };
+  const threadTables = { files: F1, threads: { b1: THREAD_1 } };
+  expect(parseLayout(wireText(5, threadRoot, threadTables))).not.toBeNull();
+  expect(parseLayout(wireText(5, threadRoot, { ...threadTables, pinned: ["b1"] }))).toBeNull();
+});
+
+test("v5 rejects a dangling or orphan reference in files, terminals and threads", () => {
+  expect(parseLayout(wireText(5, MIXED_ROOT, { files: {} }))).toBeNull();
+  expect(parseLayout(wireText(5, MIXED_ROOT, { files: { ...F1, f2: ["w1", "b.md"] } }))).toBeNull();
+  expect(parseLayout(wireText(5, MIXED_ROOT, { files: { f1: ["w1", "/abs.md"] } }))).toBeNull();
+  const terminalRoot = { group: "g1", tabs: [TAB_A, "t1"], active: "t1" };
+  expect(parseLayout(wireText(5, terminalRoot, {}))).toBeNull();
+  expect(parseLayout(wireText(5, MIXED_ROOT, { files: F1, terminals: { t1: TERM_1 } }))).toBeNull();
+  const threadRoot = { group: "g1", tabs: [TAB_A, "b1"], active: "b1" };
+  expect(parseLayout(wireText(5, threadRoot, {}))).toBeNull();
+  expect(
+    parseLayout(wireText(5, MIXED_ROOT, { files: F1, threads: { b1: THREAD_1.toUpperCase() } })),
+  ).toBeNull();
+});
+
+test("v5 is capped at MAX_V3_LAYOUT_CHARS, and an unknown version is no layout", () => {
+  const text = wireText(5, MIXED_ROOT, { files: F1 });
+  expect(parseLayout(text.padEnd(MAX_LAYOUT_CHARS + 1, " "))).not.toBeNull();
+  expect(parseLayout(text.padEnd(MAX_V3_LAYOUT_CHARS, " "))).not.toBeNull();
+  expect(parseLayout(text.padEnd(MAX_V3_LAYOUT_CHARS + 1, " "))).toBeNull();
+  expect(() => parseLayout(wireText(6, MIXED_ROOT, { files: F1 }))).not.toThrow();
+  expect(parseLayout(wireText(6, MIXED_ROOT, { files: F1 }))).toBeNull();
+});
+
+test("a build that reads only v1 to v4 meets a v5 text as no layout, without throwing", () => {
+  // The same version gate that refuses v6 above refused v5 before this change: the old parseLayout
+  // returned null for any `v` outside 1..4. `usePanes` then starts a single pane (`mountState`'s
+  // `parseLayout(...) ?? singlePane()`) and the adopt effect skips a null parse.
+  expect(parseLayout(MIXED_V5)).not.toBeNull();
+  expect(JSON.parse(MIXED_V5).v).toBe(5);
+  expect(parseLayout(wireText(6, MIXED_ROOT, { files: F1 }))).toBeNull();
+});
+
+// Texts taken from `serializeLayout` as it stood before v5 (a thread beside a file pane, etc.).
+const TH_LAYOUT_V4 = `{"v":4,"focused":"g1","pinned":[],"root":{"group":"g1","tabs":["${TAB_A}","b1"],"active":"b1"},"files":{},"terminals":{},"threads":{"b1":"${THREAD_1}"}}`;
+const TH_FILE_V4 = `{"v":4,"focused":"g2","pinned":[],"root":{"split":"s1","dir":"row","sizes":[0.5,0.5],"children":[{"group":"g1","tabs":["${TAB_A}","b1"],"active":"b1"},{"group":"g2","tabs":["f1"],"active":"f1"}]},"files":{"f1":["w1","notes/a.md"]},"terminals":{},"threads":{"b1":"${THREAD_1}"}}`;
+const TH_TERM_V4 = `{"v":4,"focused":"g1","pinned":[],"root":{"split":"s1","dir":"row","sizes":[0.5,0.5],"children":[{"group":"g1","tabs":["${TAB_A}","b1","t1"],"active":"t1"},{"group":"g2","tabs":["f1"],"active":"f1"}]},"files":{"f1":["w1","notes/a.md"]},"terminals":{"t1":"${TERM_1}"},"threads":{"b1":"${THREAD_1}"}}`;
+const TH_TERM_V4_SETTING = `{"v":4,"focused":"g1","pinned":[],"root":{"split":"s1","dir":"row","sizes":[0.5,0.5],"children":[{"group":"g1","tabs":["${TAB_A}","b1"],"active":null},{"group":"g2","tabs":["f1"],"active":"f1"}]},"files":{"f1":["w1","notes/a.md"]},"terminals":{},"threads":{"b1":"${THREAD_1}"}}`;
+
+test("thread layouts keep their v4 bytes", () => {
+  const th = openThread(openTab(singlePane(), TAB_A), THREAD_1) as PaneLayout;
+  const thf = openFile(th, FILE_A, () => true) as PaneLayout;
+  const tt = openTerminal(thf, TERM_1) as PaneLayout;
+  expect(serializeLayout(th)).toBe(TH_LAYOUT_V4);
+  expect(serializeLayout(th, { terminals: false })).toBe(TH_LAYOUT_V4);
+  expect(serializeLayout(thf)).toBe(TH_FILE_V4);
+  expect(serializeLayout(thf, { terminals: false })).toBe(TH_FILE_V4);
+  expect(serializeLayout(tt)).toBe(TH_TERM_V4);
+  expect(serializeLayout(tt, { terminals: false })).toBe(TH_TERM_V4_SETTING);
+});
+
+test("literal v1 to v4 texts load as before, with no preview", () => {
+  const texts = [GOLDEN_V1, GOLDEN_V2, GOLDEN_V3, GOLDEN_V3_SETTING, TH_LAYOUT_V4, TH_FILE_V4];
+  for (const text of [...texts, TH_TERM_V4, TH_TERM_V4_SETTING]) {
+    const l = parseLayout(text) as PaneLayout;
+    expect(l).not.toBeNull();
+    expect(l.preview).toEqual([]);
+    expect(serializeLayout(l)).toBe(text);
+  }
+  const v1 = parseLayout(GOLDEN_V1) as PaneLayout;
+  expect(groups(v1).map((g) => g.tabs)).toEqual([[TAB_A, TAB_B], [TAB_C]]);
+  const v3 = parseLayout(GOLDEN_V3) as PaneLayout;
+  expect(v3.terminals).toEqual({ t1: TERM_1 });
+  const v4 = parseLayout(TH_FILE_V4) as PaneLayout;
+  expect(v4.threads).toEqual({ b1: THREAD_1 });
+  expect(v4.files).toEqual({ f1: FILE_A });
+});
+
+// -- previews are window-local: written in neither form ------------------------------------------
+
+test("withoutPreviews returns the layout itself when it has no preview, else closes each", () => {
+  const base = mixedLayout();
+  expect(withoutPreviews(base)).toBe(base);
+  const previewed = openFileTab(base, { workspaceId: "w1", ref: "b.md" }, "preview") as PaneLayout;
+  expect(previewed.preview).toEqual(["f2"]);
+  const closed = withoutPreviews(previewed);
+  expect(closed.preview).toEqual([]);
+  expect(closed.files).toEqual(base.files);
+  expect(groups(closed)[0]?.tabs).toEqual([TAB_A, "f1"]);
+  expect(groups(closed)[0]?.active).toBe("f1"); // the neighbour takes over
+});
+
+test("a preview tab is absent from both forms and the neighbour is active", () => {
+  let base = openTab(openTab(singlePane(), TAB_B), TAB_A); // [B, A], A active
+  base = openTab(base, TAB_A);
+  const previewed = openFileTab(base, FILE_A, "preview") as PaneLayout;
+  expect(previewed.preview).toEqual(["f1"]);
+  expect(groups(previewed)[0]?.active).toBe("f1");
+  for (const options of [{}, { terminals: false }]) {
+    const text = serializeLayout(previewed, options);
+    expect(text).toBe(serializeLayout(base, options)); // byte for byte what the chats alone write
+    expect(JSON.parse(text).v).toBe(1);
+    expect(text).not.toMatch(/"f1"|files/);
+    expect(JSON.parse(text).root.active).toBe(TAB_A);
+  }
+});
+
+test("a preview beside a kept file tab writes the kept tab only, as v5", () => {
+  const kept = mixedLayout();
+  const previewed = openFileTab(kept, { workspaceId: "w1", ref: "b.md" }, "preview") as PaneLayout;
+  expect(Object.keys(previewed.files)).toEqual(["f1", "f2"]);
+  for (const options of [{}, { terminals: false }]) {
+    expect(serializeLayout(previewed, options)).toBe(MIXED_V5);
+  }
+});
+
+test("a preview with a terminal in the group is absent from the setting's form too", () => {
+  const base = openTerminal(openTab(singlePane(), TAB_A), TERM_1) as PaneLayout;
+  const previewed = openFileTab(base, FILE_A, "preview") as PaneLayout;
+  expect(serializeLayout(previewed)).toBe(serializeLayout(base));
+  expect(serializeLayout(previewed, { terminals: false })).toBe(
+    serializeLayout(base, { terminals: false }),
+  );
+});
+
+test("keeping a preview makes it part of the written layout", () => {
+  const previewed = openFileTab(openTab(singlePane(), TAB_A), FILE_A, "preview") as PaneLayout;
+  expect(serializeLayout(previewed)).toBe(serializeLayout(openTab(singlePane(), TAB_A)));
+  expect(serializeLayout(keepTab(previewed, "f1"))).toBe(MIXED_V5);
+});
+
+test("a layout with a preview parses back without one", () => {
+  const previewed = openFileTab(mixedLayout(), { workspaceId: "w1", ref: "b.md" }, "preview");
+  const back = parseLayout(serializeLayout(previewed as PaneLayout)) as PaneLayout;
+  expect(back.preview).toEqual([]);
+  expect(back).toEqual(mixedLayout());
 });
