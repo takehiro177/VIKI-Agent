@@ -31,16 +31,18 @@ const MARK: Partial<Record<Stage, LiveNowState>> = {
 
 export interface StageMarkProps {
   stage: Stage;
+  /** One-line rows: the word stays for screen readers only. */
+  quiet?: boolean;
 }
 
-export function StageMark({ stage }: StageMarkProps): ReactElement {
+export function StageMark({ stage, quiet }: StageMarkProps): ReactElement {
   const mark = MARK[stage];
   const glyph = GLYPH[stage];
   return (
     <span className="stage-mark" data-stage={stage}>
       {mark ? <StateMark state={mark} word="" /> : null}
       {glyph ? <span aria-hidden="true">{glyph}</span> : null}
-      <span>{STAGE_WORD[stage]}</span>
+      <span className={quiet ? "sr-only" : undefined}>{STAGE_WORD[stage]}</span>
     </span>
   );
 }

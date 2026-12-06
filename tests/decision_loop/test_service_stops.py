@@ -1,6 +1,7 @@
 """The service's Stop all, the launcher's `started` and the user's mission start under the vault's
 live policy, over `test_service`'s rig: Stop all tells the engine before it stops anything and
-runs every stop even when one fails, answering the first failure; the launcher keeps each source's
+runs every stop even when one fails, answering the first failure, and stops the cards that start by
+themselves last, logging a failure there and never answering it; the launcher keeps each source's
 share of its chats; and the user's start needs a vault whose policy allows the work."""
 
 from __future__ import annotations
@@ -100,6 +101,90 @@ async def test_the_first_failure_is_the_answer(
         with pytest.raises(DecisionLoopError) as failed:
             await stops.rig.service.stop_missions()
         assert failed.value is first
+        assert stops.order == ["engine", "missions", "seats", "checks"]
+
+
+# ---- the cards that start by themselves ---------------------------------------------------------
+
+
+class _Cards:
+    """A `CardStops` that notes its stop in the order of the other stops, answers `stopped` and
+    raises `error` instead when one is set."""
+
+    def __init__(self, order: list[str], stopped: int = 2) -> None:
+        self.order = order
+        self.stopped = stopped
+        self.error: Exception | None = None
+
+    async def stop_auto(self) -> int:
+        self.order.append("cards")
+        if self.error is not None:
+            raise self.error
+        return self.stopped
+
+
+def with_cards(stops: _Stops) -> _Cards:
+    cards = _Cards(stops.order)
+    stops.rig.service._cards = cards
+    return cards
+
+
+async def test_stop_all_stops_the_auto_started_cards_last(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with stopping(tmp_path, monkeypatch) as stops:
+        with_cards(stops)
+        block = await stops.rig.service.stop_missions()
+        assert stops.order == ["engine", "missions", "seats", "checks", "cards"]
+        assert block["running"] == [] and stops.rig.engine.wakes == ["mission"]
+
+
+@pytest.mark.parametrize("part", FAILURES)
+async def test_a_failing_stop_leaves_the_auto_started_cards_stopped_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, part: str
+) -> None:
+    async with stopping(tmp_path, monkeypatch) as stops:
+        with_cards(stops)
+        stops.failing[part] = FAILURES[part]
+        with pytest.raises(type(FAILURES[part])) as failed:
+            await stops.rig.service.stop_missions()
+        assert failed.value is FAILURES[part]
+        assert stops.order == ["engine", "missions", "seats", "checks", "cards"]
+
+
+@pytest.mark.parametrize("earlier", [None, DecisionLoopError("unavailable")])
+async def test_a_failing_card_stop_is_logged_and_never_raised(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    earlier: Exception | None,
+) -> None:
+    """The cards' stop is a courtesy of Stop all, not a part whose failure the user must see: the
+    answer is the earlier failure when there is one, else the missions block."""
+    async with stopping(tmp_path, monkeypatch) as stops:
+        cards = with_cards(stops)
+        cards.error = RuntimeError("secret detail the log must not hold")
+        if earlier is not None:
+            stops.failing["missions"] = earlier
+        with caplog.at_level("WARNING", logger=service.__name__):
+            if earlier is None:
+                block = await stops.rig.service.stop_missions()
+                assert block["running"] == []
+            else:
+                with pytest.raises(DecisionLoopError) as failed:
+                    await stops.rig.service.stop_missions()
+                assert failed.value is earlier
+        assert stops.order == ["engine", "missions", "seats", "checks", "cards"]
+        lines = [r.getMessage() for r in caplog.records if r.name == service.__name__]
+        assert len(lines) == 1 and "secret" not in lines[0]
+
+
+async def test_stop_all_without_a_card_port_stops_what_it_always_did(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with stopping(tmp_path, monkeypatch) as stops:
+        assert stops.rig.service._cards is None
+        await stops.rig.service.stop_missions()
         assert stops.order == ["engine", "missions", "seats", "checks"]
 
 

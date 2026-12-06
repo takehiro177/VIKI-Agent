@@ -1,6 +1,8 @@
-"""The window's Kanban code-card writes, each the owner's click on a card:
-`POST /api/v2/kanban/{vault_id}/start` (`CardLine.start`, 201), `.../publish`
-(`CardPublish.publish`, 201) and `.../release` (`CardLine.release`, 200).
+"""The window's Kanban code-card writes, window token only: the owner's click, or the window's
+automatic first start (E1b): `POST /api/v2/kanban/{vault_id}/start` (`CardLine.start`, 201),
+`.../publish` (`CardPublish.publish`, 201) and `.../release` (`CardLine.release`, 200). Start's
+body takes an optional `auto`, exactly `true` when sent (else `invalid_body`): sent only for the
+window's automatic first start, which `CardLine.start(auto=True)` admits by its own rules.
 
 These are owner gates (`OWNER_GATES`): they answer only the window's own token and a request
 from a listed Origin, no `viki-agent` operation reaches them, and the coverage ratchet leaves
@@ -79,6 +81,10 @@ STATUS = {
             "branch_not_ours",
             "nothing_to_publish",
             "baseline_changed",
+            "auto_off",
+            "auto_held",
+            "auto_full",
+            "card_started",
         ),
         409,
     ),
@@ -115,6 +121,10 @@ MESSAGES = {
     "git_settings_unavailable": roots_api._MESSAGES["git_settings_unavailable"],
     "vault_unavailable": "Can't read the vault right now. Try again in a moment.",
     "push_unknown": "The push didn't finish in time. Refresh to see whether it went through.",
+    "auto_off": "This project doesn't let its Bots work on their own.",
+    "auto_held": "Cards don't start by themselves right now. Try again later.",
+    "auto_full": "Enough cards started by themselves are running. This one waits.",
+    "card_started": "This card has started before, so it waits for your Start.",
 }
 
 
@@ -133,7 +143,9 @@ _START_BODY: dict[str, Callable[[Any], bool]] = {
     "ref": _text,
     "bot_id": _text,
     "session_id": _text,
+    "auto": lambda value: value is True,
 }
+_START_OPTIONAL = frozenset({"auto"})
 _PUBLISH_BODY: dict[str, Callable[[Any], bool]] = {
     "ref": _text,
     "worktree_id": _text,
@@ -158,8 +170,13 @@ def card_line_routes(
     capacity = anyio.CapacityLimiter(MAX_CARD_LINE_REQUESTS)
 
     async def start(request: Request, vault_id: str) -> Response:
-        body = await _body(request, _START_BODY, limit=MAX_BODY_BYTES)
-        started = await line.start(vault_id, body["ref"], body["bot_id"], body["session_id"])
+        body = await _body(request, _START_BODY, limit=MAX_BODY_BYTES, optional=_START_OPTIONAL)
+        if "auto" in body:  # the window's automatic first start
+            started = await line.start(
+                vault_id, body["ref"], body["bot_id"], body["session_id"], auto=True
+            )
+        else:
+            started = await line.start(vault_id, body["ref"], body["bot_id"], body["session_id"])
         return json_response(started, 201)
 
     async def publish(request: Request, vault_id: str) -> Response:

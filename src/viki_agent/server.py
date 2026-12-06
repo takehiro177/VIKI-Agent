@@ -3390,9 +3390,21 @@ def create_app(
                         session_id
                     )
 
+                async def interrupt_card(session_id: str) -> None:
+                    """Interrupt a card session's running turn, as Decision's missions do; a
+                    missing or idle session is left alone, and a failure is logged."""
+                    actor = manager.get(session_id)
+                    if actor is None or not actor.busy:
+                        return
+                    try:
+                        await actor.interrupt()
+                    except Exception as exc:
+                        logger.warning("card auto start interrupt failed: %s", type(exc).__name__)
+
                 # The owner's Kanban code-card writes, window gates like the pull request writes:
                 # Start and Release of the card's Bot copy, and Publish through the same push and
-                # the same pull request writes as the window's own.
+                # the same pull request writes as the window's own. Its automatic Starts' hold
+                # (Decision's `starts_held`) is bound below, before any route serves.
                 card_line = CardLine(
                     manager.app_state.store,
                     workspaces,
@@ -3402,6 +3414,8 @@ def create_app(
                     live=actor_live,
                     copies_released=copies_released,
                     now=lambda: stamp(clock.wall()),
+                    settings=settings,
+                    interrupt=interrupt_card,
                 )
                 routes.extend(
                     card_line_routes(
@@ -3519,6 +3533,13 @@ def create_app(
             inbox=inbox_host,
         )
         tasks.bind_cards(lambda: decision_engine.wake("change"))
+        if card_line is not None:
+            # A card's automatic Start waits out Stop all and the plan pause, and one admitted
+            # before a Stop all (Decision's count) stops; the Bots list marks the cards that
+            # started by themselves.
+            card_line.bind_hold(decision_engine.starts_held, decision_engine.stop_alls)
+            if bots is not None:
+                bots.bind_auto_cards(card_line.auto_cards)
         routes.extend(
             decision_loop_routes(
                 DecisionLoopService(
@@ -3536,6 +3557,7 @@ def create_app(
                     seats=seat_host,
                     checks=check_host,
                     inbox=inbox_host,
+                    cards=card_line,
                 ),
                 authorized=authorized,
                 origins=origins,
@@ -3905,8 +3927,8 @@ def create_app(
 
     def observe(actor: SessionActor, envelope: Envelope) -> None:
         """The manager's one observer: every envelope goes to the messaging runtime first, then
-        to Bot learning and the card-run watch, and a turn's end schedules a Bot usage capture of
-        its chat, even when the runtime raised."""
+        to Bot learning, the card-run watch and the card line, and a turn's end schedules a Bot
+        usage capture of its chat, even when the runtime raised."""
         try:
             messaging_runtime.observe(actor, envelope)
         finally:
@@ -3914,6 +3936,8 @@ def create_app(
                 bot_learning.observe(actor.session_id, envelope)
             if card_watch is not None:
                 card_watch.observe(actor.session_id, envelope)
+            if card_line is not None:  # a Stop all since a self-started card was admitted
+                card_line.observe(actor.session_id, envelope)
             if schedule_capture is not None and envelope["type"] == "turn.done":
                 schedule_capture(actor.session_id)
 

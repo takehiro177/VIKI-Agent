@@ -5,7 +5,8 @@ cycle's mission, seat, check and inbox starts, each by its own share of the gate
 start's own clock, and a held start is not remembered; no plan reading yet this launch holds
 VIKI's own missions, seat runs and inbox runs but not its saved checks; a Stop all holds VIKI's
 missions and seat runs in the cycle in flight and for a cadence after it; a halt during a
-mission or a seat start starts no further one; a failed cycle's log line names its step and the
+mission or a seat start starts no further one; `starts_held` answers the Stop all and plan brake
+holds for a card start outside the cycles; a failed cycle's log line names its step and the
 store's own code; and an inbox item whose run quiet hours hold, or one stored before this
 launch, offers Suggest destinations under Allowed, as VIKI starts no run for it then."""
 
@@ -425,6 +426,83 @@ async def test_a_stop_all_does_not_hold_vikis_inbox_run(rig: Rig) -> None:
 
 
 # ---- seats -------------------------------------------------------------------------------------
+
+
+# ---- `starts_held`: the holds a card start outside the cycles asks ------------------------------
+
+
+async def test_starts_held_is_true_for_a_cadence_after_a_stop_all(rig: Rig) -> None:
+    assert rig.engine.starts_held() is False  # a low plan reading and no Stop all
+    rig.engine.note_stop_all()
+    assert rig.engine.starts_held() is True
+    rig.clock.advance(OBSERVE_S - 1, wall=False)
+    assert rig.engine.starts_held() is True
+    rig.clock.advance(1, wall=False)
+    assert rig.engine.starts_held() is False
+
+
+async def test_stop_alls_counts_every_stop_all_since_launch(rig: Rig) -> None:
+    assert rig.engine.stop_alls() == 0
+    rig.engine.note_stop_all()
+    rig.engine.note_stop_all()
+    rig.clock.advance(OBSERVE_S, wall=False)  # the count outlives the cadence's hold
+    assert rig.engine.stop_alls() == 2
+
+
+async def test_starts_held_follows_the_cadence_the_settings_name(rig: Rig) -> None:
+    rig.values["decision.cadence"] = "5m"
+    await rig.engine.recheck()  # a cycle reads the settings, and so the cadence
+    rig.engine.note_stop_all()
+    rig.clock.advance(OBSERVE_S, wall=False)
+    assert rig.engine.starts_held() is True
+    rig.clock.advance(300 - OBSERVE_S, wall=False)
+    assert rig.engine.starts_held() is False
+
+
+async def test_starts_held_is_true_while_the_plan_brake_holds(rig: Rig) -> None:
+    rig.reading = plan_reading(use=0.8, reset=at_wall(3600))
+    assert rig.engine.starts_held() is True  # at the default brake of 80
+    rig.reading = plan_reading(use=0.79, reset=at_wall(3600))
+    assert rig.engine.starts_held() is False
+    rig.values["decision.plan_brake"] = "50"  # the settings are read again, not cached
+    assert rig.engine.starts_held() is True
+    rig.values["decision.plan_brake"] = "off"
+    assert rig.engine.starts_held() is False
+
+
+async def test_starts_held_is_true_for_a_rejected_plan_even_with_the_brake_off(rig: Rig) -> None:
+    rig.values["decision.plan_brake"] = "off"
+    rig.reading = plan_reading(status="rejected", resets_at=at_wall(3600))
+    assert rig.engine.starts_held() is True
+
+
+@pytest.mark.parametrize("brake", ["80", "off"])
+async def test_starts_held_is_true_with_no_plan_reading_yet(rig: Rig, brake: str) -> None:
+    """As Decision documents: until Claude Code reports the plan's use this launch, VIKI's own
+    starts wait, at every brake."""
+    rig.values["decision.plan_brake"] = brake
+    rig.reading = None
+    assert rig.engine.starts_held() is True
+
+
+async def test_starts_held_is_true_when_the_settings_cannot_be_read(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreadable() -> object:
+        raise StateError("busy")
+
+    monkeypatch.setattr(rig.engine, "_read_settings", unreadable)
+    assert rig.engine.starts_held() is True
+
+
+async def test_starts_held_never_raises(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    def failing() -> object:
+        raise RuntimeError("no reading")
+
+    monkeypatch.setattr(rig.engine, "_plan_reading", failing)
+    assert rig.engine.starts_held() is True
+    monkeypatch.setattr(rig.clock, "monotonic", failing)
+    assert rig.engine.starts_held() is True
 
 
 def two_seats(*, writing_drafts: bool = False) -> SeatFacts:

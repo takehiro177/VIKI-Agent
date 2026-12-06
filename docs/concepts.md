@@ -300,7 +300,9 @@ The loop reaches you inside the app.
 - It starts a Bot only through that Bot's tested routine set to
   **Only when a card is waiting**, under **Start Bots' work**.
 - Outside the loop, the Checker launcher starts the Checker on a card set to review and the
-  card's Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)).
+  card's Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)), and the
+  card starter starts a never-started `todo` card in a project you switched on, two at a time
+  ([The card starter](security.md#the-card-starter)).
 - Messaging connections and Bot routine notices have separate controls.
 
 See the [Decision guide](decision-engine.md).
