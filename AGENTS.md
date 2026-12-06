@@ -311,8 +311,9 @@ route or control only once it is implemented and tested. The read and wire contr
    the window resumes it like any other chat opened there, key included (decision D-2).
    A worker chat, which a key-holding chat starts through `viki-agent chat start` in a worktree
    that chat made (`code/worker_chats.py`), is the exception to that resume: it never gets them,
-   reopened from the window or not. Every spawn of a writable, non-profile chat, resume included,
-   first asks the worker check (`SessionManager.bind_workers`, the session's `worker_chats` row),
+   reopened from the window or not, which guards against a worker using the CLI but is no
+   boundary, since a worker runs as the user's account (docs/security.md, Worker chats). Every
+   spawn of a writable, non-profile chat, resume included, first asks the worker check (`SessionManager.bind_workers`, the session's `worker_chats` row),
    and a worker's launch (`Launch.worker`) drops `agent_cli`; until that check is bound, no chat
    gets a key. A worker runs at its worktree root (a session root), with no `--add-dir`:
    `build_argv` refuses a worker launch without its hooks and that folder, or beside Bot memory

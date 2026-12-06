@@ -29,6 +29,7 @@ from viki_agent.messaging.bot_fence import (
     MSG_RECORDS,
     MSG_SPELLING,
     MSG_TAINTED,
+    MSG_WORKER_GIT,
     MSG_WORKER_MCP,
     MSG_WORKER_WRITE,
     FenceRoots,
@@ -1092,6 +1093,93 @@ async def test_the_worker_hooks_fence_writes_outside_the_tree(worker_roots: Fenc
     for target in (tree / "AGENTS.md", tree / ".claude" / "settings.json", tree / "src" / "a.py"):
         call = _worker_input(worker_roots, "Edit", _write(target))
         assert await _run_routed(fence, call) == [{}, {}]
+
+
+# --- a worker's Git files (E3 fix round 5): Git config and hooks it wrote would run with VIKI's
+# key when VIKI runs Git there, so its file tools leave every `.git` in its tree alone
+
+
+def _git_tree(roots: FenceRoots) -> Path:
+    """The worktree with a linked worktree's `.git` pointer file and a nested repository."""
+    tree = roots.cwd
+    (tree / ".git").write_text("gitdir: ../../.git/worktrees/tree1\n", encoding="utf-8")
+    (tree / "sub" / ".git" / "hooks").mkdir(parents=True)
+    return tree
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit", "NotebookEdit"])
+def test_a_worker_cannot_write_a_git_file_in_its_tree(worker_roots: FenceRoots, tool: str) -> None:
+    tree = _git_tree(worker_roots)
+    key = "notebook_path" if tool == "NotebookEdit" else "file_path"
+    refused = [
+        tree / ".git",
+        tree / ".GIT",
+        tree / ".Git" / "config",
+        tree / "sub" / ".git" / "config",
+        tree / "sub" / ".git" / "hooks" / "pre-push",
+        tree / "src" / ".." / ".git",
+        ".git",
+        "sub/.git/config",
+        "sub\\.GIT\\hooks\\pre-push",
+    ]
+    allowed = [
+        tree / ".gitignore",
+        tree / ".gitattributes",
+        tree / ".github" / "x.yml",
+        tree / "sub" / ".gitmodules",
+        tree / "src" / "git.py",
+        tree / "src" / "a.git.md",
+        tree / "src" / ".git-blame-ignore-revs",
+    ]
+    for tainted in (False, True):
+        for path in refused:
+            got = fence_reason(tool, {key: str(path)}, worker_roots, tainted=tainted, worker=True)
+            assert got == MSG_WORKER_GIT, path
+        for path in allowed:
+            got = fence_reason(tool, {key: str(path)}, worker_roots, tainted=tainted, worker=True)
+            assert got is None, path
+    # A Bot is outside this rule: its card copies are its own.
+    for path in (tree / ".git", tree / "sub" / ".git" / "config"):
+        assert fence_reason(tool, {key: str(path)}, worker_roots, tainted=False) is None
+
+
+async def test_the_worker_hooks_refuse_a_write_or_edit_to_the_trees_git(
+    worker_roots: FenceRoots,
+) -> None:
+    tree = _git_tree(worker_roots)
+    fence = WriteFence.for_worker(worker_roots)
+    for tool in ("Write", "Edit"):
+        for target in (tree / ".git", tree / ".GIT", tree / "sub" / ".git" / "config"):
+            call = _worker_input(worker_roots, tool, _write(target))
+            assert await _run_routed(fence, call) == [_denied_with(MSG_WORKER_GIT), {}], target
+        for target in (tree / ".gitignore", tree / ".github" / "x.yml"):
+            call = _worker_input(worker_roots, tool, _write(target))
+            assert await _run_routed(fence, call) == [{}, {}], target
+
+
+def test_a_link_in_the_tree_to_a_git_folder_is_refused(worker_roots: FenceRoots) -> None:
+    tree = _git_tree(worker_roots)
+    _make_junction(tree / "plain", tree / "sub" / ".git")
+    for tool in ("Write", "Edit"):
+        for target in (tree / "plain" / "config", tree / "plain" / "hooks" / "pre-push"):
+            got = fence_reason(tool, _write(target), worker_roots, tainted=False, worker=True)
+            assert got == MSG_WORKER_GIT, target
+
+
+@pytest.mark.skipif(os.name != "nt", reason="8.3 short names are a Windows spelling")
+def test_a_short_name_for_a_git_folder_is_refused(worker_roots: FenceRoots) -> None:
+    import ctypes
+
+    tree = _git_tree(worker_roots)
+    long = str(tree / "sub" / ".git")
+    buffer = ctypes.create_unicode_buffer(1024)
+    size = ctypes.windll.kernel32.GetShortPathNameW(long, buffer, len(buffer))  # type: ignore[attr-defined]
+    short = buffer.value if size else ""
+    if not short or Path(short).name.casefold() == ".git":
+        pytest.skip("this volume makes no 8.3 names")
+    for target in (Path(short) / "config", Path(short) / "hooks" / "pre-push"):
+        got = fence_reason("Write", _write(target), worker_roots, tainted=False, worker=True)
+        assert got == MSG_WORKER_GIT, target
 
 
 async def test_the_worker_guard_keeps_the_vaults_places_and_leaves_the_trees_alone(

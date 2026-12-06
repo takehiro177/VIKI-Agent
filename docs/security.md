@@ -613,7 +613,10 @@ A Bot you gave a project works in its own worktree of it: a Git worktree of that
   (`unavailable`). A process that is already running continues until its turn ends or you stop it.
   Auto mode can fall back to Manual for a model it does not support, and then every call asks. The
   push guard above applies in auto mode as in any Bot session; it is the one VIKI Agent check on
-  a command the classifier approves, so its gaps count there.
+  a command the classifier approves, so its gaps count there. An auto card session reaches as far
+  in its card worktree as an Auto worker in its own: code it writes there, Git config and hooks
+  included, runs with the environment of whoever runs Git, tests or builds there next
+  ([Worker chats](#worker-chats)).
 - **One live process at a time:** a card chat's process closes when its run ends, and a second
   session of the card is refused until the first has fully closed, and it doesn't wait or queue, so
   two sessions never write the tree together. Your next message in an ended chat reopens its process. The launch gains no flag,
@@ -1037,13 +1040,26 @@ work VIKI sends them. **Settings › Chat › Worker chats** decides whether it 
   **Off** also refuses VIKI's messages to the workers it already started; it does not stop a turn
   that is running.
 - **No key, and what that doesn't promise:** a worker never gets a `viki-agent` key, even when you
-  reopen it from the window. Its file tools are confined (below), and its shell is refused, in the
-  spellings the push guard recognises, on the vault's protected places, VIKI Agent's data folder
-  and Claude Code's homes, where a planted hook or setting would run in your other chats, VIKI's
-  key-holding ones included. That is what holds. Its shell runs as you, so it can still write
-  anywhere else you can: ordinary vault notes, other projects, and a path the guard can't read
-  (built at run time, or through a link). The guard is a rail, not a wall: under **Auto**, a
-  worker acts on what VIKI sends it, so trust it about as far as VIKI.
+  reopen it from the window, so a worker that follows its rules can't use `viki-agent`. That is a
+  guard, not a wall: a worker runs as your own account. Its file tools are confined (below), and
+  its shell is refused, in the spellings the push guard recognises, on the vault's protected
+  places, VIKI Agent's data folder and Claude Code's homes, where a planted hook or setting would
+  run in your other chats, VIKI's key-holding ones included. Its shell can still write anywhere
+  else you can: ordinary vault notes, other projects, and a path the guard can't read (built at
+  run time, or through a link). Two ways still reach VIKI's key:
+  - **Your account's programs:** a worker's shell can read what your other programs hold, VIKI's
+    key in the environment of VIKI's chat process included (see the note under
+    [Sealed app storage](#sealed-app-storage)).
+  - **Code VIKI runs:** what a worker writes in its repository, Git config and hooks included,
+    runs with VIKI's environment and key when VIKI runs Git, tests or builds there. A linked
+    worktree's `git config` writes the repository's shared config, so a planted `core.fsmonitor`
+    command runs even on a `git status` in the main folder.
+
+  So under **Auto**, trust a worker about as far as VIKI. Against the second way, a worker's file
+  tools can't write a `.git` file or folder in its worktree (below), and VIKI's `viki-agent` skill
+  tells VIKI to review what a worker changed before running anything from it, to run tests,
+  builds and Git in that repository without the `VIKI_AGENT_*` variables, and to push with Git
+  hooks and fsmonitor off.
 - **Its folder:** a worker runs in its worktree with no other folder added. Like any chat there,
   it reads the worktree and sends what it reads to the model provider through Claude Code, and the
   folder's own instructions, hooks and settings apply. Its first message starts with fixed text
@@ -1051,8 +1067,11 @@ work VIKI sends them. **Settings › Chat › Worker chats** decides whether it 
   VIKI does that.
 - **No MCP servers:** every MCP call a worker makes is refused.
 - **File writes:** its Write, Edit, MultiEdit and NotebookEdit land only inside its worktree or
-  `<data>/session-tmp/`. Your vault, other projects, VIKI Agent's data folder and Claude Code's
-  homes (`~/.claude`, `~/.claude.json`, each Claude account's folder) are refused to them.
+  `<data>/session-tmp/`, and never on a `.git` file or folder in the worktree (a linked worktree's
+  pointer file, a repository's own folder), in any letter case or through a link or short name.
+  Your vault, other projects, VIKI Agent's data folder and Claude Code's homes (`~/.claude`,
+  `~/.claude.json`, each Claude account's folder) are refused to them. Its shell can still run
+  `git config` (**Code VIKI runs**, above).
 - **Shell commands:** a worker gets the same push guard as a Bot session
   ([Bot worktrees](#bot-worktrees)). It reads only a command's text and refuses a push, a `gh`
   command outside a read-only list and a command naming the vault's protected places, VIKI
@@ -1062,7 +1081,9 @@ work VIKI sends them. **Settings › Chat › Worker chats** decides whether it 
 - **Once a worker, always guarded:** from the moment its chat exists, VIKI Agent keeps the worker's
   record and only ends it, never removes it. So every later start of that chat, after a stop, a
   restart or your reopening it, still gets no key and the same guards. The record holds ids only,
-  no text. A fork you make of a worker is an ordinary chat of yours.
+  no text. A fork you make of a worker is an ordinary chat of yours. A version before schema 49
+  knows no workers, and going back to one drops every record: after going back, don't reopen
+  worker chats, which would start as ordinary chats with a key.
 - **Stop and Stop all:** **Stop** on a worker's row under **Running chats** on the Decision page,
   or **Stop all**, interrupts a turn it is running and ends it for VIKI, which can send it nothing
   more. The chat stays open for you. **Stop all**, and the plan-usage pause, also hold new worker starts and

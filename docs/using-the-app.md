@@ -1347,7 +1347,9 @@ project list` shows them.
   **Stop**, and **Stop all** ends them.
 - **Upgrade:** the first start with this version moves the database to schema 49 and leaves a
   backup beside it, `app.sqlite3.v48-backup-<id>.sqlite3`. An older VIKI Agent refuses the
-  upgraded database; going back means restoring the backup, which loses what changed since.
+  upgraded database; going back means restoring the backup, which loses what changed since. It
+  also drops every worker's record, so after going back don't reopen worker chats: they would
+  start as ordinary chats, with a `viki-agent` key.
 ### Bot worktrees in the Worktrees tab
 
 Archived changes of a Bot worktree list under **Archived changes** with **Restore**, and a restored

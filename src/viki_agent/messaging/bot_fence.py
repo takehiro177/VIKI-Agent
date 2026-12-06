@@ -38,7 +38,9 @@ A worker chat (a chat VIKI started in a worktree it made, E3) runs three of thes
 
 - the fence hook with the worker rule: besides what it refuses in every session, a Write, Edit,
   MultiEdit or NotebookEdit lands only inside the worktree or `<data>/session-tmp/`
-  (`MSG_WORKER_WRITE` elsewhere). Taint plays no part: the tree's own instruction files and
+  (`MSG_WORKER_WRITE` elsewhere), and never on a `.git` file or folder below the worktree
+  (`MSG_WORKER_GIT`), since Git config and hooks run with the environment of whoever runs Git
+  there next, VIKI's key included. Taint plays no part: the tree's own instruction files and
   `.claude` folder are ordinary work there, and a worker has no taint hook;
 - the MCP gate with every server off and no own server, so it refuses every MCP call
   (`MSG_WORKER_MCP`);
@@ -135,6 +137,10 @@ MSG_MCP_FAILED = "VIKI Agent couldn't check this MCP call, so it was refused. Tr
 MSG_WORKER_WRITE = (
     "A worker chat writes only inside its own worktree. Say in your reply what should change "
     "anywhere else."
+)
+MSG_WORKER_GIT = (
+    "A worker chat's file tools don't write Git's own files (a .git folder or file). Use git "
+    "commands for your commits, and say in your reply what else should change."
 )
 MSG_WORKER_MCP = "Worker chats run without MCP servers. Say in your reply what you need from one."
 # A worker's MCP gate: every server off, and no own server to spare.
@@ -251,7 +257,8 @@ def fence_reason(
     session_id: str | None = None,
 ) -> str | None:
     """Why the fence refuses this call, or None to let it go on to its permission card. For a
-    `worker`, a write lands only in `roots.cwd` (its worktree) or `<data>/session-tmp`, and
+    `worker`, a write lands only in `roots.cwd` (its worktree, never on a `.git` file or folder
+    there) or `<data>/session-tmp`, and
     `tainted` is not read. `session_id` is the calling session's id, as the hook was given it:
     an untainted Bot may write its own session's plan file in a Claude home (`_own_plan`)."""
     if tool not in WRITE_TOOLS:
@@ -284,7 +291,14 @@ def fence_reason(
             return None
         return MSG_CLAUDE_HOME_WRITE
     if worker:
-        if _within(resolved, roots.cwd) or _within(resolved, data / SESSION_TMP):
+        if _within(resolved, roots.cwd):
+            # Git config and hooks a worker wrote would run with VIKI's environment, key
+            # included, when VIKI runs Git there, so no `.git` below the tree: a linked
+            # worktree's pointer file, its own or a nested repository's folder. On the resolved
+            # key, so letter case, links and short names land where they point.
+            below = resolved[len(_key(roots.cwd)) :]
+            return MSG_WORKER_GIT if ".git" in re.split(r"[\\/]", below) else None
+        if _within(resolved, data / SESSION_TMP):
             return None
         return MSG_WORKER_WRITE
     if not tainted:
