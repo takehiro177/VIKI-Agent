@@ -1,0 +1,214 @@
+/* Rows of the Work tab's lists (Changes, Commits, and the vault's changed notes). Every row must
+   hold at the 240px sidebar: the name truncates, counts, marks and ages keep their size. */
+.work-fold {
+  min-width: 0;
+  margin-top: 16px;
+}
+
+.work-fold-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.work-fold-head {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: -4px;
+  padding: 3px 4px;
+  border: none;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.work-fold-head:hover {
+  color: var(--t1);
+}
+
+.work-fold-caret {
+  flex: none;
+  display: inline-flex;
+}
+
+.work-fold-head[aria-expanded="true"] .work-fold-caret {
+  transform: rotate(90deg);
+}
+
+.work-fold-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-fold-total {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--t3);
+}
+
+.work-rows {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.work-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--t1);
+  text-align: left;
+}
+
+button.work-row {
+  cursor: pointer;
+}
+
+button.work-row:hover {
+  background: var(--fill-pill);
+}
+
+.work-row-letter {
+  /* Local names, as LineDiff.css does: the palette test reads a colour word in a colour
+     declaration as a literal, and the accent tokens are named after their hue. */
+  --work-add: var(--accent-green);
+  --work-del: var(--accent-red);
+  flex: none;
+  width: 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t2);
+}
+
+.work-row-letter.is-added {
+  color: var(--work-add);
+}
+
+.work-row-letter.is-deleted {
+  color: var(--work-del);
+}
+
+.work-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-row-dir {
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.work-row-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--or);
+}
+
+/* Keeps "↑3 ↓1" in one piece when the branch line wraps. */
+.work-arrows {
+  white-space: nowrap;
+}
+
+/* The shared-project cue at the row's end: it never shrinks, the name line truncates instead. */
+.work-row-needs {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--or);
+  white-space: nowrap;
+}
+
+.work-row-counts,
+.work-row-sha {
+  font-family: var(--font-mono);
+  color: var(--t3);
+}
+
+.work-row-counts {
+  flex: none;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.work-row-sha {
+  flex: none;
+  font-size: 11px;
+}
+
+.work-row-age {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--t3);
+  white-space: nowrap;
+}
+
+/* Type, colour and hover as `.bot-home-more` (BotHome.css); the left padding puts the text where the
+   rows' own text starts (1px border + 6px padding). */
+.work-more {
+  display: block;
+  min-height: 28px;
+  margin-top: 2px;
+  padding: 4px 7px;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--or);
+  cursor: pointer;
+}
+
+.work-more:hover {
+  color: var(--or-hi);
+}
+
+.work-note {
+  margin: 4px 0 0;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--t3);
+  overflow-wrap: anywhere;
+}
+
+.work-fold-head:focus-visible,
+button.work-row:focus-visible,
+.work-more:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .work-fold-head:focus-visible,
+  button.work-row:focus-visible,
+  .work-more:focus-visible {
+    outline-color: Highlight;
+  }
+}

@@ -110,7 +110,7 @@ SAMPLE_REVIEW = Review(
     head_oid=NEW_OID,
     in_progress=False,
     entries=(
-        ReviewEntry(PATH, "modified", "text", DIGEST),
+        ReviewEntry(PATH, "modified", "text", DIGEST, 12, 3),
         ReviewEntry("image.png", "added", "binary", None),
     ),
     truncated=False,
@@ -125,9 +125,9 @@ SAMPLE_REVIEW = Review(
         fast_forward=True,
         ahead=1,
         behind=0,
-        commits=(Commit(NEW_OID, "Fix the thing"),),
+        commits=(Commit(NEW_OID, "Fix the thing", "2026-12-06T09:12:00+09:00"), Commit(OID, "Old")),
         commits_truncated=False,
-        paths=(RangePath(PATH, "modified", "text"),),
+        paths=(RangePath(PATH, "modified", "text", 80, 4), RangePath("b.bin", "added", "binary")),
         paths_truncated=False,
     ),
 )
@@ -151,8 +151,10 @@ class Stub:
         if self.raises is not None:
             raise self.raises
 
-    def review(self, *args: Any) -> Review:
-        self._record("review", args)
+    def review(
+        self, workspace_id: str, worktree_id: str | None, *, against_base: bool = False
+    ) -> Review:
+        self._record("review", (workspace_id, worktree_id, against_base))
         return SAMPLE_REVIEW
 
     def view(
@@ -276,8 +278,22 @@ def test_review_route_answers_the_contract() -> None:
         "head_oid": NEW_OID,
         "in_progress": False,
         "entries": [
-            {"path": PATH, "change": "modified", "kind": "text", "digest": DIGEST},
-            {"path": "image.png", "change": "added", "kind": "binary", "digest": None},
+            {
+                "path": PATH,
+                "change": "modified",
+                "kind": "text",
+                "digest": DIGEST,
+                "added": 12,
+                "deleted": 3,
+            },
+            {
+                "path": "image.png",
+                "change": "added",
+                "kind": "binary",
+                "digest": None,
+                "added": None,
+                "deleted": None,
+            },
         ],
         "truncated": False,
         "remote": "origin",
@@ -291,14 +307,38 @@ def test_review_route_answers_the_contract() -> None:
             "fast_forward": True,
             "ahead": 1,
             "behind": 0,
-            "commits": [{"oid": NEW_OID, "subject": "Fix the thing"}],
+            "commits": [
+                {
+                    "oid": NEW_OID,
+                    "subject": "Fix the thing",
+                    "committed_at": "2026-12-06T09:12:00+09:00",
+                },
+                {"oid": OID, "subject": "Old", "committed_at": None},
+            ],
             "commits_truncated": False,
-            "paths": [{"path": PATH, "change": "modified", "kind": "text"}],
+            "paths": [
+                {"path": PATH, "change": "modified", "kind": "text", "added": 80, "deleted": 4},
+                {
+                    "path": "b.bin",
+                    "change": "added",
+                    "kind": "binary",
+                    "added": None,
+                    "deleted": None,
+                },
+            ],
             "paths_truncated": False,
         },
     }
     assert plain == body
-    assert stub.calls == [("review", (WS, WT)), ("review", (WS, None))]
+    assert stub.calls == [("review", (WS, WT, False)), ("review", (WS, None, False))]
+
+
+def test_review_route_passes_range_base_for_a_worktree() -> None:
+    stub = Stub()
+    with TestClient(_stubbed(stub)) as client:
+        _answer(client.get(f"{REVIEW}?worktree={WT}&range=base", headers=AUTH))
+        _answer(client.get(f"{REVIEW}?range=base&worktree={WT}", headers=AUTH))
+    assert stub.calls == [("review", (WS, WT, True)), ("review", (WS, WT, True))]
 
 
 def test_view_route_answers_the_contract_and_passes_the_range() -> None:
@@ -447,6 +487,10 @@ def test_another_method_is_405() -> None:
         "worktree=",
         "range=integration",
         f"worktree={WT}&range=integration",
+        "range=base",
+        f"worktree={WT}&range=",
+        f"worktree={WT}&range=other",
+        f"worktree={WT}&range=base&range=base",
         "path=a",
         "=",
         "worktree=%zz",
@@ -470,6 +514,7 @@ def test_a_review_query_of_any_other_shape_is_400_invalid_query(query: str) -> N
         "path=a&worktree",
         "path",
         f"path=a&worktree={WT}&range=other",
+        f"path=a&worktree={WT}&range=base",
         f"path=a&worktree={WT}&range=",
         "path=a&range=integration",
         "path=a&worktree=bad",
@@ -483,6 +528,36 @@ def test_a_view_query_of_any_other_shape_is_400_invalid_query(query: str) -> Non
     with TestClient(_stubbed(stub)) as client:
         _refused(client.get(f"{FILE}?{query}", headers=AUTH), 400, "invalid_query")
     assert stub.calls == []
+
+
+@pytest.mark.parametrize("query", [f"worktree={WT}&range=base", "range=base"])
+def test_the_health_route_refuses_the_range_a_review_accepts(query: str) -> None:
+    """`range=base` belongs to the review read alone: health names a worktree and nothing else."""
+    calls: list[tuple[str, str | None]] = []
+
+    class Health:
+        def read(self, workspace_id: str, worktree_id: str | None = None) -> dict[str, Any]:
+            calls.append((workspace_id, worktree_id))
+            return {}
+
+    stub: Any = Stub()
+    health: Any = Health()
+    app = Starlette(
+        routes=integration_routes(
+            stub,
+            stub,
+            stub,
+            authorized=lambda request: request.headers.get("authorization") == "Bearer secret",
+            origins=frozenset({ORIGIN}),
+            workers=set(),
+            sync=(health, stub),
+        )
+    )
+    with TestClient(app) as client:
+        _refused(
+            client.get(f"/api/v2/code/{WS}/health?{query}", headers=AUTH), 400, "invalid_query"
+        )
+    assert calls == [] and stub.calls == []
 
 
 def test_a_query_over_16_kib_is_400_and_exactly_16_kib_passes() -> None:
@@ -796,7 +871,11 @@ def test_a_real_review_and_view_over_a_temporary_repository(tmp_path: Path) -> N
     assert body["remote_state"] == "none" and body["pull_request_url"] is None
     entries = {entry["path"]: entry for entry in body["entries"]}
     assert set(entries) == {"a.txt", "new.txt"}
-    assert all(set(entry) == {"path", "change", "kind", "digest"} for entry in entries.values())
+    assert all(
+        set(entry) == {"path", "change", "kind", "digest", "added", "deleted"}
+        for entry in entries.values()
+    )
+    assert entries["new.txt"]["added"] is None and entries["a.txt"]["added"] > 0
     assert (entries["a.txt"]["change"], entries["new.txt"]["change"]) == ("modified", "added")
     assert all(entry["kind"] == "text" and len(entry["digest"]) == 64 for entry in entries.values())
     assert shown["diff"] is not None and "+more" in shown["diff"] and shown["content"] is None

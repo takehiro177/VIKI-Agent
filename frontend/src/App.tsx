@@ -257,6 +257,7 @@ import { BotWrittenFiles } from "./components/RightRail/BotWrittenFiles";
 import { ConnectorsTab } from "./components/RightRail/ConnectorsTab";
 import { FilesTab } from "./components/RightRail/FilesTab";
 import { HomeTab } from "./components/RightRail/HomeTab";
+import { NeedsMark } from "./components/RightRail/NeedsMark";
 import { NeedsYou } from "./components/RightRail/NeedsYou";
 import { useProposalAttention } from "./components/RightRail/proposalAttention";
 import { RailSection } from "./components/RightRail/RailSection";
@@ -267,9 +268,13 @@ import { RightRail } from "./components/RightRail/RightRail";
 import { useRunStops } from "./components/RightRail/RunStop";
 import { railSubject } from "./components/RightRail/railSubject";
 import { useRunRequests } from "./components/RightRail/runRequests";
+import { SHARED_FOLD, SharedProjects } from "./components/RightRail/SharedProjects";
 import { SkillActivity } from "./components/RightRail/SkillActivity";
 import { SkillsSummary } from "./components/RightRail/SkillsSummary";
+import { NOTES_FOLD, VaultChanges } from "./components/RightRail/VaultChanges";
 import { VaultTiles } from "./components/RightRail/VaultTiles";
+import { WorkBranch } from "./components/RightRail/WorkBranch";
+import { WorkPullRequest } from "./components/RightRail/WorkPullRequest";
 import { WorkTab } from "./components/RightRail/WorkTab";
 import { RoutinesRail } from "./components/Routines/RoutinesRail";
 import { RoutinesView } from "./components/Routines/RoutinesView";
@@ -446,6 +451,8 @@ import {
   projectRows,
   stageLabel,
 } from "./state/projects";
+import { useDocumentVisible, usePullRefresh } from "./state/pullRefresh";
+import { pullSummary } from "./state/pullSummary";
 import { createRestStore } from "./state/rest";
 import { browserNotifier, useRoutineNotifications } from "./state/routineNotifications";
 import { attentionCount, createRoutinesStore, type RoutinesSnapshot } from "./state/routines";
@@ -503,6 +510,7 @@ import { LAYOUT_SETTING, usePanes } from "./state/usePanes";
 import type { VaultApi } from "./state/vaultApi";
 import type { VaultKnowledgeApi } from "./state/vaultKnowledgeApi";
 import type { VaultOpsApi } from "./state/vaultOpsApi";
+import { vaultRows } from "./state/vaultRows";
 import {
   type Card,
   presence,
@@ -513,6 +521,7 @@ import {
   type Turn,
 } from "./state/view";
 import { useSnapshot, type Viki } from "./state/viki";
+import { workWhy } from "./state/workWhy";
 import type { Attachment } from "./turnInput";
 import { DictationContext } from "./voice/dictationContext";
 import { HandsFreeNotice, HandsFreeStrip, VoiceControl } from "./voice/HandsFreeControls";
@@ -4293,12 +4302,13 @@ export function App({
   const sourcesEnv = useSourcesEnv();
   const selectedInVault = Boolean(selectedView && sourcesEnv?.inVault(selectedView.sessionId));
   const selectedViewTurns = selectedView?.turns;
-  const hasChatFiles = useMemo(() => {
-    if (!selectedViewTurns) return false;
-    return Object.values(chatDigest(selectedViewTurns, selectedInVault)).some(
-      (group) => group.length > 0,
-    );
-  }, [selectedViewTurns, selectedInVault]);
+  const selectedDigest = useMemo(
+    () => (selectedViewTurns ? chatDigest(selectedViewTurns, selectedInVault) : null),
+    [selectedViewTurns, selectedInVault],
+  );
+  const hasChatFiles = selectedDigest
+    ? Object.values(selectedDigest).some((group) => group.length > 0)
+    : false;
   const cliVersion = selectedView?.info ? selectedView.info.cli_version : undefined;
   const notReady = notReadyNotice(shellSnapshot);
   let notice: string | undefined;
@@ -9573,6 +9583,49 @@ export function App({
   // duplicates the other. The context ring lives in the composer, not here.
   const rightPanelShown = view === "chat" && (layout.rightDocked || drawer === "right");
 
+  // The Work tab's code slot (AC-7): the chat's worktree with its stage, main button and branch.
+  // Above the status bar, which keeps the vault counts in a worktree chat (the tab draws no tiles).
+  const workRow =
+    view === "chat" && selectedId
+      ? projectRowOf(roots.roots.get(selectedId)?.worktree_id ?? null)
+      : null;
+
+  // The Work tab reads GitHub and git only while someone can see it: tab selected, sidebar on
+  // screen, window visible. `cue` is App's reply cue, so a landed reply (and a chat switch) reads.
+  const docVisible = useDocumentVisible();
+  // A docked sidebar collapsed from its separator is off screen too: Shell reports it.
+  const [rightRailCollapsed, setRightRailCollapsed] = useState(false);
+  const workShown =
+    rightRailPanel === "work" && rightPanelShown && docVisible && !rightRailCollapsed;
+  const cue = `${selectedId ?? ""}:${replyLanded}`;
+  const pullRefresh = usePullRefresh({
+    active: workShown && workRow?.worktreeId != null,
+    workspaceId: workRow?.workspaceId ?? "",
+    worktreeId: workRow?.worktreeId ?? null,
+    cue,
+    read: workRow ? projectsSnapshot.pulls?.get(workRow.workspaceId) : undefined,
+    ask: (workspaceId) => projectsStore?.prChanged(workspaceId),
+  });
+  // The vault chat's Work tab lists the notes this chat changed beside the vault's changed ones.
+  // Read from the one digest scan (`selectedDigest`) that also decides `hasChatFiles`.
+  const chatChangedPaths = useMemo(
+    () =>
+      selectedDigest?.changed.flatMap((entry) => (entry.path === null ? [] : [entry.path])) ?? [],
+    [selectedDigest],
+  );
+  // A reply re-reads the rails (the changed notes) only while the vault Work tab is shown; the ref
+  // keeps the first render, and a render with the same reply, from reading.
+  const vaultWork = !workRow && !chatCodeFolder && vaultSurfaces(shellSnapshot);
+  const vaultWorkShown = workShown && vaultWork;
+  const railsReply = useRef(replyLanded);
+  const vaultWorkShownRef = useRef(vaultWorkShown);
+  vaultWorkShownRef.current = vaultWorkShown;
+  useEffect(() => {
+    if (railsReply.current === replyLanded) return;
+    railsReply.current = replyLanded;
+    if (vaultWorkShownRef.current) void restStore.refreshRails();
+  }, [replyLanded, restStore]);
+
   const statusBar = (
     <StatusBar
       // No git chip in a recovery window, for the same reason as the notice above: `railsStatus`
@@ -9586,7 +9639,9 @@ export function App({
           {...(workspaceName ? { vaultName: workspaceName } : {})}
         />
       }
-      {...(rails && vaultSurfaces(shellSnapshot) && (!rightPanelShown || rightRailPanel !== "work")
+      {...(rails &&
+      vaultSurfaces(shellSnapshot) &&
+      (!rightPanelShown || rightRailPanel !== "work" || workRow !== null)
         ? { vaultCounts: rails.counts }
         : {})}
       {...(notice !== undefined ? { notice } : {})}
@@ -10546,16 +10601,38 @@ export function App({
     railThread && typeof teamVaultId === "string" && railBots.bots
       ? threadOptions(railThread, threadMembers(railBots.bots, teamVaultId))
       : (railThread?.members ?? []);
-  // The Work tab's code slot (AC-7): the chat's worktree with its stage, main button and branch,
-  // or the project whose main checkout the chat works in. The folder itself is in Files.
-  const workRow =
-    view === "chat" && selectedId
-      ? projectRowOf(roots.roots.get(selectedId)?.worktree_id ?? null)
-      : null;
+  // The Work tab's code slot (AC-7): `workRow` (above the status bar) is the chat's worktree with
+  // its stage, main button and branch; else the project whose main checkout the chat works in.
+  // The folder itself is in Files.
   const workAction = workRow?.action ?? null;
   const workBase = workRow
     ? roots.worktrees.find((row) => row.worktree_id === workRow.worktreeId)?.base_oid.slice(0, 12)
     : undefined;
+  // "↑3 ↓1" after the branch line; an arrow shows only when its count is above zero.
+  const workArrows = [
+    (workRow?.facts.git?.ahead ?? 0) > 0
+      ? tf("projects.line.ahead", { count: workRow?.facts.git?.ahead ?? 0 })
+      : "",
+    (workRow?.facts.git?.behind ?? 0) > 0
+      ? tf("projects.line.behind", { count: workRow?.facts.git?.behind ?? 0 })
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  // The card's reason line reads the worktree's pull request: its number, its failed-check count
+  // and its review decision, never GitHub's own text.
+  const workPullRow = workRow?.worktreeId
+    ? projectsSnapshot.pulls?.get(workRow.workspaceId)?.byWorktree.get(workRow.worktreeId)
+    : undefined;
+  const workPullJson = workPullRow && "pull" in workPullRow ? workPullRow.pull : null;
+  const workPullWhy = workPullJson
+    ? {
+        state: workPullJson.state,
+        number: workPullJson.number,
+        failed: pullSummary(workPullJson).failed,
+        decision: workPullJson.review_decision,
+      }
+    : null;
   const workCode = workRow ? (
     <section className="rail-worktree" aria-label={workRow.name}>
       <div className="rail-worktree-head">
@@ -10578,8 +10655,15 @@ export function App({
       {workRow.branch && workBase ? (
         <p className="rail-worktree-branch">
           {tf("projects.line.from", { branch: workRow.branch, base: workBase })}
+          {workArrows ? (
+            <>
+              {" · "}
+              <span className="work-arrows">{workArrows}</span>
+            </>
+          ) : null}
         </p>
       ) : null}
+      <p className="rail-worktree-branch">{workWhy(workRow.facts, workRow.stage, workPullWhy)}</p>
       {workAction?.kind === "waiting_checks" || workAction?.kind === "waiting_review" ? (
         // GitHub is the one to act: words, as the tree's row shows them, not a button.
         <p className="rail-worktree-branch">{actionLabel(workAction)}</p>
@@ -10610,12 +10694,91 @@ export function App({
       {tf("projects.work.main_checkout", { project: chatCodeFolder.name })}
     </p>
   ) : null;
+  const setFold = (key: string, open: boolean): void =>
+    setFolds((previous) => new Map(previous).set(key, open));
+  const workWorktreeId = workRow?.worktreeId ?? null;
+  // The pull request and the branch's changes belong to a worktree chat; their reads follow
+  // `workShown` (usePullRefresh above, WorkBranch's `shown`), never the slot being built.
+  const workPull =
+    pullsApi && workRow && workWorktreeId ? (
+      <WorkPullRequest
+        read={projectsSnapshot.pulls?.get(workRow.workspaceId)}
+        worktreeId={workWorktreeId}
+        nowMs={now}
+        onOpenUrl={viki.actions.openUrl}
+        onRetry={pullRefresh.retry}
+      />
+    ) : null;
+  const workBranch =
+    reviewApi && workRow && workWorktreeId ? (
+      <WorkBranch
+        api={reviewApi}
+        workspaceId={workRow.workspaceId}
+        worktreeId={workWorktreeId}
+        shown={workShown}
+        reloadKey={cue}
+        folds={folds}
+        onFold={setFold}
+        nowMs={now}
+        onOpenChanges={() =>
+          openProjectsPage({
+            kind: "worktree",
+            workspaceId: workRow.workspaceId,
+            worktreeId: workWorktreeId,
+          })
+        }
+      />
+    ) : null;
+  // The vault chat's Work slots. `notes` is set only when the section would draw, so a vault whose
+  // changed list is missing keeps the "N uncommitted" line the tab falls back to.
+  const vaultChanges =
+    vaultWork && rails && gitObservation.state === "known" ? rails.changes : undefined;
+  const vaultNotes =
+    vaultChanges !== undefined &&
+    (gitObservation.dirty ?? 0) > 0 &&
+    (vaultRows(vaultChanges, chatChangedPaths)?.rows.length ?? 0) > 0 ? (
+      <VaultChanges
+        changes={vaultChanges}
+        dirty={gitObservation.dirty}
+        git={gitObservation}
+        mine={chatChangedPaths}
+        nowMs={now}
+        onOpenNote={(path) => {
+          openVaultNote(path);
+        }}
+        onOpenFolder={(folder) => openVault(folder)}
+        open={foldOpen(folds, NOTES_FOLD, true)}
+        onToggle={() => setFold(NOTES_FOLD, !foldOpen(folds, NOTES_FOLD, true))}
+      />
+    ) : null;
+  // A setting that repeats an id would give two keyed rows one key, so each id counts once.
+  const sharedWorkspaceIds = [
+    ...new Set(sharedIds(shellSnapshot.settings?.effective["chat.workspace_ids"])),
+  ];
+  const sharedRows = vaultWork
+    ? sharedWorkspaceIds.flatMap((id) => {
+        const group = projectGroups.find((row) => row.workspaceId === id);
+        const worktrees = group?.rows.filter((row) => row.kind === "worktree") ?? [];
+        return group
+          ? [
+              {
+                workspaceId: id,
+                name: group.name,
+                main: group.main ?? null,
+                worktrees: worktrees.length,
+                needYou: worktrees.filter((row) => row.stage === "needs_you").length,
+              },
+            ]
+          : [];
+      })
+    : [];
   const rightRail = (
     <RightRail pinned={pinnedNeeds}>
       <RailTabs
         id={codeRailId}
         selected={rightRailPanel}
         onSelect={selectRightRail}
+        {...(workRow?.stage === "needs_you" ? { marks: { work: <NeedsMark /> } } : {})}
         home={
           <HomeTab
             activity={
@@ -10783,7 +10946,7 @@ export function App({
         }
         work={
           <WorkTab
-            {...(rails && vaultSurfaces(shellSnapshot)
+            {...(rails && vaultSurfaces(shellSnapshot) && !workRow
               ? {
                   tiles: (
                     <VaultTiles
@@ -10800,10 +10963,25 @@ export function App({
                   ),
                 }
               : {})}
-            {...(vaultSurfaces(shellSnapshot) && gitObservation.dirty !== null
+            {...(vaultSurfaces(shellSnapshot) && !workRow && gitObservation.dirty !== null
               ? { uncommitted: gitObservation.dirty }
               : {})}
+            {...(vaultNotes ? { notes: vaultNotes } : {})}
+            {...(sharedRows.length > 0
+              ? {
+                  shared: (
+                    <SharedProjects
+                      rows={sharedRows}
+                      onOpen={(workspaceId) => openProjectsPage({ kind: "project", workspaceId })}
+                      open={foldOpen(folds, SHARED_FOLD, true)}
+                      onToggle={() => setFold(SHARED_FOLD, !foldOpen(folds, SHARED_FOLD, true))}
+                    />
+                  ),
+                }
+              : {})}
             {...(workCode ? { code: workCode } : {})}
+            {...(workPull ? { pull: workPull } : {})}
+            {...(workBranch ? { branch: workBranch } : {})}
           />
         }
         connectors={
@@ -11884,6 +12062,7 @@ export function App({
         onPaneModeChange={setPaneModeVisible}
         railWidths={railWidths}
         onRailWidthCommit={commitRailWidth}
+        onRightCollapsedChange={setRightRailCollapsed}
         rails={{ drawer, onClose: () => setDrawer(null) }}
         topBar={topBar}
         leftRail={leftRail}

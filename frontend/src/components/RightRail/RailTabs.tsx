@@ -23,6 +23,8 @@ export interface RailTabsProps {
   work: ReactNode;
   connectors: ReactNode;
   files: ReactNode;
+  /** Small marks drawn after a tab's label (for example Needs you on Work). */
+  marks?: Partial<Record<RailTabId, ReactNode>>;
 }
 
 export function RailTabs({
@@ -33,6 +35,7 @@ export function RailTabs({
   work,
   connectors,
   files,
+  marks,
 }: RailTabsProps): ReactElement {
   const refs = useRef<Partial<Record<RailTabId, HTMLButtonElement | null>>>({});
   const panels: Record<RailTabId, ReactNode> = { home, work, connectors, files };
@@ -73,6 +76,7 @@ export function RailTabs({
             onKeyDown={(event) => onKeyDown(event, index)}
           >
             {label}
+            {marks?.[tab] ? <span className="rail-tab-mark">{marks[tab]}</span> : null}
           </button>
         ))}
       </div>

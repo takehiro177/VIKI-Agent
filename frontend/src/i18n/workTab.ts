@@ -1,0 +1,46 @@
+/** The right rail's Work tab: pull request read age and counts, Changes, Commits, vault notes and
+ * shared projects. */
+
+import { defineCatalog } from "./defineCatalog";
+
+export const catalog = defineCatalog({
+  en: {
+    "work_tab.pr.read_ago": "read {age} ago",
+    "work_tab.pr.passed": "{count} passed",
+    "work_tab.pr.failed": "{count} failed",
+    "work_tab.pr.running": "{count} running",
+    "work_tab.pr.more": "+{count} more",
+    "work_tab.pr.open": "Open on GitHub",
+    "work_tab.changes.title": "Changes",
+    "work_tab.changes.files_one": "1 file",
+    "work_tab.changes.files_other": "{count} files",
+    "work_tab.changes.lines": "+{added} −{deleted}",
+    "work_tab.changes.uncommitted": "Not committed",
+    "work_tab.changes.open": "Open the worktree's changes",
+    "work_tab.changes.cut": "Only the first {count} files are listed.",
+    "work_tab.changes.failed": "The changes couldn't be read.",
+    "work_tab.commits.title": "Commits",
+    "work_tab.commits.ahead": "{count} ahead of {base}",
+    "work_tab.commits.ahead_plain": "{count} ahead",
+    "work_tab.commits.cut": "Only the first {count} commits are listed.",
+    "work_tab.show_all": "Show all {count}",
+    "work_tab.notes.title": "Uncommitted changes",
+    "work_tab.notes.mine": "Changed in this chat",
+    "work_tab.notes.not_listed": "{count} more not listed",
+    "work_tab.notes.last_commit": "{branch} · last commit {age} ago",
+    "work_tab.notes.open": "Open the note",
+    "work_tab.notes.open_folder": "Open the folder",
+    "work_tab.shared.title": "Shared projects",
+    "work_tab.shared.need_you_one": "1 needs you",
+    "work_tab.shared.need_you": "{count} need you",
+    "work_tab.shared.open": "Open in Projects",
+    "work_tab.why.failed_one": "1 check failed on pull request #{number}.",
+    "work_tab.why.failed": "{count} checks failed on pull request #{number}.",
+    "work_tab.why.changes_requested": "Changes were requested on pull request #{number}.",
+    "work_tab.change.added": "Added",
+    "work_tab.change.modified": "Modified",
+    "work_tab.change.deleted": "Deleted",
+    "work_tab.change.untracked": "Untracked",
+    "work_tab.change.conflicted": "Conflict",
+  },
+});

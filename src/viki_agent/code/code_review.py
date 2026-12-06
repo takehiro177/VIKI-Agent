@@ -28,6 +28,7 @@ from viki_agent.code.code_files import (
     split_ref,
 )
 from viki_agent.code.code_git import CodeGit, StatusRecord, status_records
+from viki_agent.code.code_health import sync_base
 from viki_agent.code.code_range import (
     _UNFILTERED,
     MAX_BLOB_BYTES,
@@ -35,7 +36,7 @@ from viki_agent.code.code_range import (
     Integration,
     Kind,
     TreeEntry,
-    _binary_by_path,
+    _numstat,
     filters,
     integration,
     name_kind,
@@ -67,6 +68,8 @@ class ReviewEntry:
     change: Change
     kind: Kind
     digest: str | None  # `text` only
+    added: int | None = None  # None: binary, untracked, or a path `diff HEAD` does not list
+    deleted: int | None = None
 
 
 @dataclass(frozen=True)
@@ -205,10 +208,10 @@ class CodeReview:
                 settled[path] = named
         rest = [path for path in paths if path not in settled]
         head = self._head_entries(root, [path for path in paths if not path.endswith("/")])
-        binary: dict[str, bool] = {}
+        counts: dict[str, tuple[int, int] | None] = {}
         attributes: dict[str, str] = {}
         if rest:
-            binary = _binary_by_path(
+            counts = _numstat(
                 self._git.output(
                     root,
                     *("diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"),
@@ -217,6 +220,7 @@ class CodeReview:
             )
             attributes = filters(self._git, root, rest)
 
+        binary = {path: count is None for path, count in counts.items()}
         items: list[ReviewEntry] = []
         spent = 0
 
@@ -245,12 +249,14 @@ class CodeReview:
                 else:
                     kind, sha256 = _read(root, path, max_bytes=remaining, on_read=charge)
             head_blob = entry.oid if entry is not None else None
+            counted = counts.get(path)
             items.append(
                 ReviewEntry(
                     path,
                     change,
                     kind or "text",
                     digest(path, head_blob, sha256) if kind is None else None,
+                    *(counted if counted is not None else (None, None)),
                 )
             )
         return Entries(tuple(items), truncated, unmerged)
@@ -272,7 +278,12 @@ class CodeReview:
             paths = [path for path in paths if path in folders]
         return found
 
-    def review(self, workspace_id: str, worktree_id: str | None) -> Review:
+    def review(
+        self, workspace_id: str, worktree_id: str | None, *, against_base: bool = False
+    ) -> Review:
+        """With `against_base` and a worktree, `integration` compares the worktree's head with
+        the folder's sync base (`sync_base`), and is None when that base or its commit is
+        unknown; otherwise with the folder's current branch."""
         remote_name: str | None = None
         state: RemoteState = "none"
         remote_oid: str | None = None
@@ -284,15 +295,26 @@ class CodeReview:
             entries = self.entries(found)
             progress = in_progress(self._git, found.root) or entries.unmerged
             integrated = None
-            if worktree_id is not None:
+            # The host's branch to compare with: the base read names its target by the
+            # remote-tracking copy (`origin/main`), but the page needs the host's `main`.
+            page_base: str | None = None
+            if worktree_id is not None and against_base:
+                base = sync_base(self._git, found.folder)
+                if base is not None and base.oid is not None:
+                    integrated = integration(
+                        self._git, found.folder, found.head_oid, base=(base.name, base.oid)
+                    )
+                    page_base = base.branch
+            elif worktree_id is not None:
                 integrated = integration(self._git, found.folder, found.head_oid)
+                page_base = integrated.target_branch
             if found.branch is not None:
                 remote, state = select_remote(self._git, found.root, found.branch)
                 if remote is not None:
                     remote_name = remote.name
                     remote_oid = tracking_oid(self._git, found.root, remote.name, found.branch)
-                    if integrated is not None and integrated.target_branch is not None:
-                        page = compare_url(remote.url, found.branch, integrated.target_branch)
+                    if page_base is not None:
+                        page = compare_url(remote.url, found.branch, page_base)
         return Review(
             workspace_id=workspace_id,
             worktree_id=worktree_id,

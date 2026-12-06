@@ -1049,6 +1049,25 @@ In an open chat, the right panel's **Work** tab shows the worktree the chat work
 which opens its page, its stage, "{branch} from {base}" and its main button. A chat in a
 project's own folder shows "{project} · main checkout" instead.
 
+For a chat in a worktree, the **Work** tab then shows the pull request (number, title, state,
+review decision, checks passed, failed and running with up to five failed checks named, and how long
+ago it was read), **Open on GitHub**, the **Changes** against the base (a letter per file, line
+counts, five rows then **Show all**) and the **Commits** ahead of the base. The worktree's card also
+shows how far it is ahead of and behind the base and why its stage is what it is. An open pull
+request is read again about every 60 seconds and after each reply, only while the **Work** tab is
+on screen and the window is visible; after a failed read the app waits longer, and **Retry** reads
+at once. Reads use your own `gh`, and the card says so when `gh` is missing or signed out. Nothing
+is written to GitHub from here. The tab's name carries a mark while the stage is **Needs you**.
+
+For a plain vault chat, the **Work** tab shows the tiles, then **Uncommitted changes**: the notes
+and files changed since the last commit, with a letter per row, a dot on those **Changed in this
+chat**, five rows then **Show all**. A note opens in **Vault**, a folder opens the folder, and a
+deleted note is not a link. The list holds at most 200 names. Names the app treats as private, such
+as `.env` files, keys and credentials, are counted but not listed, and a staged rename counts as two
+changes. The list appears only when the vault folder is the top of its own Git repository; otherwise
+the count alone is shown. **Shared projects** lists each project's main branch state, its worktrees
+and how many need you; a row opens the project.
+
 A chat's header shows where it works, in a chip. Select it for the branch and base, the path,
 **Show worktree**, **Open terminal here** and **Manage in Projects**:
 
@@ -1814,7 +1833,7 @@ produce a recorded Skill tool call. These call rows do not identify a native sou
 The status bar starts with the Git chip: the branch and state of your vault.
 
 - **Clicking the chip:** shows the repository, branch, HEAD and last commit. A project's changes
-  are on its worktree page in **Projects**.
+  are on the chat's **Work** tab and on its worktree page in **Projects**.
 - **After the chip:** a plan-limit meter and short notices follow, including a warning when Claude
   Code is signed out or Git is missing.
 
