@@ -48,11 +48,15 @@ PUBLIC_DOWNLOADS = {
 CAPTIONS = REPO / "docs/assets/videos/chat-launcher-demo.en.vtt"
 LAUNCH_CAPTIONS = REPO / "docs/assets/videos/viki-agent-cinematic-launch-paced.en.vtt"
 CAPTION_URL = "data:text/vtt;charset=utf-8,"
-# The guide links the public GitHub Sponsors page and the public repository: the only places the
-# owner's handle may appear in it, as tests/test_fixtures_clean.py also allows. Split so the
-# privacy scan of this file passes.
+# The guide links the public GitHub Sponsors page, the public repository and the latest release's
+# three installers: the only places the owner's handle may appear in it, as
+# tests/test_fixtures_clean.py also allows. Split so the privacy scan of this file passes.
 SPONSOR_HREF = 'href="https://github.com/sponsors/' + "take" + 'hiro177"'
 REPO_HREF = 'href="https://github.com/' + "take" + 'hiro177/VIKI-Agent"'
+INSTALLER_HREFS = tuple(
+    REPO_HREF[:-1] + f'/releases/latest/download/viki-agent-{name}"'
+    for name in ("windows-x64-setup.exe", "macos-arm64.dmg", "linux-amd64.deb")
+)
 # The showcase is its own built site beside the guide (docs/showcase/). The guide's header links to
 # it, and tests/test_fixtures_clean.py scans its bundle.
 SHOWCASE = REPO / "docs/showcase/index.html"
@@ -300,5 +304,6 @@ def test_guide_covers_source_setup_permissions_data_and_current_limits() -> None
     for asset in assets:
         text = asset.read_text(encoding="utf-8")
         if asset == GUIDE:
-            text = text.replace(SPONSOR_HREF, 'href=""').replace(REPO_HREF, 'href=""')
+            for href in (SPONSOR_HREF, REPO_HREF, *INSTALLER_HREFS):
+                text = text.replace(href, 'href=""')
         assert not scrub_fixture.problems(text), asset
