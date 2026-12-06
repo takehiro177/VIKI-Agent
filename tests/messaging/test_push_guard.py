@@ -487,6 +487,173 @@ def test_round_two_allowed(command: str) -> None:
     assert push_reason(command) is None
 
 
+# Fresh PR review (C:/tmp/ba-fr): a quoted value of `-C`, `-c` or `--git-dir` made the rest of the
+# command unsure, so a card session (its folder the vault) could not commit with `git -C "<wt>"`.
+# A value its own quotes close is one word; a value they do not close still reads as unsure.
+_HEREDOC = "\"$(cat <<'EOF'\nfix: a thing\nEOF\n)\""
+FRESH_ALLOWED = [
+    f'git -C "C:/x/viki-agent-worktrees/abc" commit -m {_HEREDOC}',
+    f'git -C "$WT" commit -m {_HEREDOC}',
+    "git -C 'C:\\x\\wt' commit -m @'\nfix\n'@",
+    'git -C "C:/x/wt" commit -m "bump to $5 tier"',
+    'git -C "C:/x/wt" add src/{a,b}.py',
+    'git -c "user.name=x" -C "C:/x/wt" commit -m "$MSG"',
+    'git -C "C:/x/wt" commit -m "$(cat <<\'EOF\'\nfix(ui): keep focus\nEOF\n)"',
+    'git --git-dir "C:/x/wt/.git" log --format=%H -1',
+    'git --git-dir="C:/x/wt/.git" log --format=%H -1',
+    "git -C 'C:/x/wt' -c 'user.email=a@b' commit -m \"$MSG\"",
+]
+FRESH_PUSH = [
+    'git -C "x" push',
+    'git -C "$WT" push',
+    'git -C "x y" push',
+    'git -C "$WT" "push"',
+    'git -C "x" -c "a=b" push',
+    'git -C "x push',
+    'git -C "$(echo x)" push',
+    # Quotes that do not close the word, or a value that may be more than one word.
+    'git -C "a\\" status" push',
+    "git -C 'a\\' status' push",
+    'git -C "x"\\ status push',
+    'git -C "x"` status push',
+    'git -C "$@" status push',
+    'git -C "%WT%" status push',
+    "git -C \u201cx\u201d status push",
+    'git -C "" status push',
+    "git -C '' status push",
+]
+
+
+@pytest.mark.parametrize("command", FRESH_ALLOWED)
+def test_fresh_review_allowed(command: str) -> None:
+    assert push_reason(command) is None
+
+
+@pytest.mark.parametrize("command", FRESH_PUSH)
+def test_fresh_review_push_denied(command: str) -> None:
+    assert push_reason(command) == MSG_PUSH
+
+
+# Fresh review R4 (C:/tmp/ba-fr/git2): bash passes an empty quoted word on, and git reads an
+# empty `-C` as "stay here", so `git -C "" push origin main` pushes; Windows PowerShell 5.1 drops
+# the empty word, so `git -C "" x push` runs `git -C x push`. Both readings are checked.
+EMPTY_PUSH = [
+    'git -C "" push origin main',
+    "git -C '' push origin main",
+    "git -C $'' push",
+    "git -C $'' push origin main",
+    'git --namespace "" push origin HEAD:x',
+    'git -C "" x push',
+    'git -c "" push',
+    'git -c "" push origin main',
+    'git --git-dir "" push',
+    'git --git-dir "" push origin main',
+    'git -C """" push origin main',
+    "git -C \u2018\u2019 push origin main",
+    'git -C "" -C "" push origin main',
+]
+EMPTY_ALLOWED = [
+    'git -C "" status',
+    'git -C "C:/x/viki-agent-worktrees/abc" commit -m "$(cat <<\'EOF\'\nfeat(kanban): x\nEOF\n)"',
+    'git -C "$WT" commit -m "$(cat <<\'EOF\'\nfix\nEOF\n)"',
+    'git commit -m ""',
+    'git log --format=""',
+    'echo "" && git status',
+    "git -C '' log -1",
+    "git -C \u2018\u2019 status",
+    'gh pr view "" --json state',
+]
+
+
+@pytest.mark.parametrize("command", EMPTY_PUSH)
+def test_an_empty_quoted_word_is_read_kept_and_dropped(command: str) -> None:
+    assert push_reason(command) == MSG_PUSH
+
+
+@pytest.mark.parametrize("command", EMPTY_ALLOWED)
+def test_an_empty_quoted_word_alone_is_allowed(command: str) -> None:
+    assert push_reason(command) is None
+
+
+# Fresh review R5: the shell removes a redirection (its operator, its target and a file
+# descriptor glued to the operator) before git or gh sees the words, so `git >x push` runs
+# `git push`. A redirection in the option area is skipped like an option.
+REDIRECT_PUSH = [
+    "git >x push origin",
+    "git -C a >x push origin",
+    "git 2>x push",
+    "git 2>&1 push",
+    "git >>x push",
+    "git <in push",
+    "git &>x push",
+    "git *>x push",
+    "git 2>$null push",
+    "git >nul push",
+    "git 2>nul push",
+    'git -C "" >x push',
+    "git -c a=b 2>/dev/null push",
+    "git > x push",
+    "git>x push",
+    "git >&- push",
+    "git 2>&- push",
+    "git <<<x push",
+    "git <<EOF push\nx\nEOF",
+    "git <<'EOF' push\nx\nEOF",
+    "git -C >x a push",
+    'git >"a status" push',
+    "git lfs 2>x push origin",
+    "git-lfs >x push origin",
+    "git >x 2>y -C a push",
+    # bash's named file descriptor: `{fd}>x` opens a new descriptor and names it.
+    "git {fd}>x push",
+    "git {out}>>log push origin",
+    "git -C a {fd}<in push",
+]
+REDIRECT_GITHUB = [
+    "gh 2>x pr create",
+    "gh >x api -X POST y",
+    "gh api -X >GET POST y",
+    "gh api --method >GET POST y",
+    "gh pr 2>x create",
+    'gh api -X >"a GET" POST y',
+    'gh >"a pr" view x',
+]
+REDIRECT_ALLOWED = [
+    "git status >x",
+    "git log --oneline >log.txt 2>&1",
+    "git diff > a.patch",
+    "git commit -m x 2>&1 | tail -3",
+    'git -C "C:/x/viki-agent-worktrees/abc" status 2>&1',
+    "gh pr view 1 >x",
+    "git rev-parse HEAD 2>/dev/null",
+    "git 2>/dev/null status",
+    'git 2>"$LOG" status',
+    "git 2>$null log -1",
+    "git -C a 2>&1 status",
+    "gh 2>x pr view 1",
+    "gh --version >x",
+]
+
+
+@pytest.mark.parametrize("command", REDIRECT_PUSH)
+def test_a_redirection_in_the_option_area_is_skipped(command: str) -> None:
+    assert push_reason(command) == MSG_PUSH
+
+
+@pytest.mark.parametrize("command", REDIRECT_GITHUB)
+def test_a_redirection_before_a_gh_write_is_skipped(command: str) -> None:
+    assert push_reason(command) == MSG_GITHUB
+
+
+@pytest.mark.parametrize("command", REDIRECT_ALLOWED)
+def test_a_redirection_around_a_read_is_allowed(command: str) -> None:
+    assert push_reason(command) is None
+
+
+def test_a_here_doc_body_keeps_its_verdict() -> None:
+    assert push_reason("cat <<'EOF' > notes.txt\ngit push\nEOF") == MSG_PUSH
+
+
 def test_expansion_variants_keep_their_contract() -> None:
     assert expansion_variants("git status") == ["git status"]
     assert expansion_variants("gi$(echo $(true))t push") == [
@@ -532,6 +699,18 @@ def _fill(unit: str) -> str:
         "$(" * 8 + ")" * 8,
         "$(" * 9 + ")" * 9,
         "g${x:-$(a)}it;",
+        # R4: an empty quoted word adds a second reading that keeps it.
+        'git -C "" ',
+        '"" ',
+        "git '' x ",
+        'g${x}it -C "" ',
+        # R5: redirections skipped in the option area and in a value's place.
+        "git >x ",
+        "git 2>&1 ",
+        "git -C >x ",
+        'git >"a ',
+        "gh api -X >a ",
+        "git lfs 2>x ",
     ],
 )
 def test_the_longest_command_is_checked_quickly(unit: str) -> None:
@@ -640,7 +819,8 @@ def test_messages() -> None:
     )
     assert MSG_VAULT == (
         "Shell commands can't name the vault's memory, Bot memory, .claude or instruction files. "
-        "Say in your reply what should change."
+        "Say in your reply what should change. A relative name is read against this chat's "
+        "working folder; name a worktree's files by their full path."
     )
     assert MSG_DATA == (
         "Shell commands can't touch VIKI Agent's data folder. Say in your reply what should change."

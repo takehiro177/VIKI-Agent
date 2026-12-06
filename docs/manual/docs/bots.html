@@ -1000,7 +1000,9 @@ links and junctions (for example
 vault root, removing the data folder&#x27;s parent), or bare names after <code>cd</code>
 (<code>cd memory &amp;&amp; echo x &gt; a.md</code>). Variables, <code>eval</code> and a script written then run are out of its
 sight too. It also refuses a command that merely names <code>git</code> or <code>gh</code> as a word, such as
-<code>echo git push</code>. Protect important branches on GitHub as well: branch protection guards <code>main</code>,
+<code>echo git push</code>. A relative name is read against the session&#x27;s working folder (the vault for a
+card session), even after <code>cd</code> or <code>git -C</code> in the same command, so a Bot names its worktree&#x27;s
+files by their full path. Protect important branches on GitHub as well: branch protection guards <code>main</code>,
 and the guard is the main stop for a push to any other branch
 (<a href="security.html#bot-worktrees">Bot worktrees</a>). Any other shell command still meets Claude Code&#x27;s
 permission check (a card, or in auto mode its classifier), so read what a Bash command writes

@@ -549,7 +549,10 @@ A Bot you gave a project works in its own worktree of it: a Git worktree of that
   and a script written and then run are also out of its sight, as are an alias already in your Git
   config and a renamed copy of `git` or `gh`. It also refuses more than it must: a command that
   names `git` or `gh` as a word, such as `echo git push`, is read as that command, and removing an
-  expansion can join a protected name (`cat ${X}memory/a.md`). Branch
+  expansion can join a protected name (`cat ${X}memory/a.md`). A relative name is read against
+  the session's working folder (the vault for a card session), even after `cd` or `git -C` in the
+  same command, so `cd <worktree> && git add .claude/agents/x.md` is refused; the refusal tells
+  the Bot to name a worktree's files by their full path. Branch
   protection on GitHub guards `main`, but this guard is the main stop for a push to any other
   branch, so protect other important branches on GitHub too.
 - **VIKI Agent's data folder:** the data folder (`<data>`: `%LOCALAPPDATA%\viki-agent` on Windows,
@@ -580,9 +583,10 @@ A Bot you gave a project works in its own worktree of it: a Git worktree of that
   Claude Code's own auto-mode classifier decides most calls instead of permission cards. A call
   still asks you when an explicit ask rule covers it, when it targets a protected path, when the
   Bot asks a question, or after repeated blocks, when auto mode falls back to asking; Kanban shows
-  that card as Needs you. Every start and resume rechecks the switch: switching the project off
-  refuses the next start or resume of such a session (`auto_off`), unless your default mode is
-  Auto. A copy that has gone `former` leaves that recheck, but a spawn on it is refused
+  that card as Needs you. Only a trusted project's card sessions get auto mode. Every start and
+  resume rechecks the switch and the project's trust: switching the project off, or a project no
+  longer trusted, refuses the next start or resume of such a session (`auto_off`), unless your
+  default mode is Auto. A copy that has gone `former` leaves that recheck, but a spawn on it is refused
   (`unavailable`). A process that is already running continues until its turn ends or you stop it.
   Auto mode can fall back to Manual for a model it does not support, and then every call asks. The
   push guard above applies in auto mode as in any Bot session; it is the one VIKI Agent check on

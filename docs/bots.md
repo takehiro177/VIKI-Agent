@@ -1148,7 +1148,9 @@ links and junctions (for example
 vault root, removing the data folder's parent), or bare names after `cd`
 (`cd memory && echo x > a.md`). Variables, `eval` and a script written then run are out of its
 sight too. It also refuses a command that merely names `git` or `gh` as a word, such as
-`echo git push`. Protect important branches on GitHub as well: branch protection guards `main`,
+`echo git push`. A relative name is read against the session's working folder (the vault for a
+card session), even after `cd` or `git -C` in the same command, so a Bot names its worktree's
+files by their full path. Protect important branches on GitHub as well: branch protection guards `main`,
 and the guard is the main stop for a push to any other branch
 ([Bot worktrees](security.md#bot-worktrees)). Any other shell command still meets Claude Code's
 permission check (a card, or in auto mode its classifier), so read what a Bash command writes

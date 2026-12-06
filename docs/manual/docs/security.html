@@ -521,7 +521,10 @@ the vault root, removing the data folder&#x27;s parent), and bare names after <c
 and a script written and then run are also out of its sight, as are an alias already in your Git
 config and a renamed copy of <code>git</code> or <code>gh</code>. It also refuses more than it must: a command that
 names <code>git</code> or <code>gh</code> as a word, such as <code>echo git push</code>, is read as that command, and removing an
-expansion can join a protected name (<code>cat ${X}memory/a.md</code>). Branch
+expansion can join a protected name (<code>cat ${X}memory/a.md</code>). A relative name is read against
+the session&#x27;s working folder (the vault for a card session), even after <code>cd</code> or <code>git -C</code> in the
+same command, so <code>cd &lt;worktree&gt; &amp;&amp; git add .claude/agents/x.md</code> is refused; the refusal tells
+the Bot to name a worktree&#x27;s files by their full path. Branch
 protection on GitHub guards <code>main</code>, but this guard is the main stop for a push to any other
 branch, so protect other important branches on GitHub too.</div></li>
 <li><strong class="label-term">VIKI Agent&#x27;s data folder</strong><div class="label-body">the data folder (<code>&lt;data&gt;</code>: <code>%LOCALAPPDATA%\viki-agent</code> on Windows,
@@ -552,9 +555,10 @@ pick or a permission update, and never sends <code>bypassPermissions</code> or <
 Claude Code&#x27;s own auto-mode classifier decides most calls instead of permission cards. A call
 still asks you when an explicit ask rule covers it, when it targets a protected path, when the
 Bot asks a question, or after repeated blocks, when auto mode falls back to asking; Kanban shows
-that card as Needs you. Every start and resume rechecks the switch: switching the project off
-refuses the next start or resume of such a session (<code>auto_off</code>), unless your default mode is
-Auto. A copy that has gone <code>former</code> leaves that recheck, but a spawn on it is refused
+that card as Needs you. Only a trusted project&#x27;s card sessions get auto mode. Every start and
+resume rechecks the switch and the project&#x27;s trust: switching the project off, or a project no
+longer trusted, refuses the next start or resume of such a session (<code>auto_off</code>), unless your
+default mode is Auto. A copy that has gone <code>former</code> leaves that recheck, but a spawn on it is refused
 (<code>unavailable</code>). A process that is already running continues until its turn ends or you stop it.
 Auto mode can fall back to Manual for a model it does not support, and then every call asks. The
 push guard above applies in auto mode as in any Bot session; it is the one VIKI Agent check on
