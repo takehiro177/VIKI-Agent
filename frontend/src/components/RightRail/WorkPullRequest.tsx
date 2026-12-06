@@ -10,6 +10,7 @@ import type { PullRead } from "../../state/projects";
 import { pullSummary } from "../../state/pullSummary";
 import { shortAge } from "../../state/shortAge";
 import { pullRefusal } from "../Workbench/PullRequest";
+import { CheckGlyph } from "./CheckGlyph";
 import "./WorkPullRequest.css";
 
 /** How many failed check names the card lists before "+N more". */
@@ -72,25 +73,19 @@ export function WorkPullRequest({
         <div className="work-pr-counts">
           {s.passed > 0 && (
             <span className="work-pr-count">
-              <span className="work-pr-glyph is-passed" aria-hidden="true">
-                ✓
-              </span>
+              <CheckGlyph state="passed" />
               {tf("work_tab.pr.passed", { count: s.passed })}
             </span>
           )}
           {s.failed > 0 && (
             <span className="work-pr-count is-failed">
-              <span className="work-pr-glyph is-failed" aria-hidden="true">
-                ✗
-              </span>
+              <CheckGlyph state="failed" />
               {tf("work_tab.pr.failed", { count: s.failed })}
             </span>
           )}
           {s.running > 0 && (
             <span className="work-pr-count">
-              <span className="work-pr-glyph is-running" aria-hidden="true">
-                ○
-              </span>
+              <CheckGlyph state="running" />
               {tf("work_tab.pr.running", { count: s.running })}
             </span>
           )}

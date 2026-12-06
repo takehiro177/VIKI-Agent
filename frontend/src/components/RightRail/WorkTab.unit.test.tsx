@@ -25,6 +25,17 @@ describe("WorkTab slots", () => {
     expect(order(container)).toEqual(["tiles", "notes", "shared", "code", "pull", "branch"]);
   });
 
+  test("the branch tree comes after the branch slot, and alone it is not empty", () => {
+    const { container } = render(
+      <WorkTab tree={slot("tree")} branch={slot("branch")} pull={slot("pull")} />,
+    );
+    expect(order(container)).toEqual(["pull", "branch", "tree"]);
+    cleanup();
+    const alone = render(<WorkTab tree={slot("tree")} />);
+    expect(order(alone.container)).toEqual(["tree"]);
+    expect(alone.container.querySelector(".rail-empty")).toBeNull();
+  });
+
   test("the uncommitted line shows only when notes is absent", () => {
     const without = render(<WorkTab tiles={slot("tiles")} uncommitted={2} />);
     expect(order(without.container)).toEqual(["tiles", "rail-uncommitted"]);
