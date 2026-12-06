@@ -1,0 +1,554 @@
+// A Bot's Home as App wires it (P10): the card's worktree chip with its facts, the usage line, a
+// lesson with Apply and a closed card's result, and the reads that run only while that Home is on
+// screen. The components' own behaviour is `RightRail/BotHome*.unit.test`.
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { App, type AppProps } from "../../App";
+import { fakeRest, fakeViki, sessionRow } from "../../accept/m3b/fakes";
+import type { CodeApi } from "../../clients/code/codeApi";
+import { type RootsApi, RootsApiError, type WorktreeJson } from "../../clients/code/rootsApi";
+import type { HealthJson, SyncApi } from "../../clients/code/syncApi";
+import type { LimitsApi, PlanLimitReading } from "../../clients/conversations/limitsApi";
+import type {
+  BotLearningApi,
+  LearningOverview,
+  LearningProposal,
+} from "../../clients/messaging/botLearningApi";
+import type { BotCardRun, BotRow, BotsApi } from "../../clients/messaging/botsApi";
+import type { BotUsageApi, UsageSummary } from "../../clients/messaging/botUsageApi";
+import { blankProfileDocument, type ProfileApi } from "../../clients/profiles/profileApi";
+import type {
+  PreparedProfilePreview,
+  ProfileLaunchApi,
+} from "../../clients/profiles/profileLaunchApi";
+import { t } from "../../i18n/t";
+import { resetRoots } from "../../state/sessionRoots";
+import type { VaultApi } from "../../state/vaultApi";
+import { fakeDurable } from "../../testDurable";
+import {
+  capabilitiesFixture,
+  FAKE_WORKSPACE_ID,
+  fakeShellApi,
+  listingFixture,
+  settingsFixture,
+  workspaceFixture,
+} from "../../testShell";
+import { fakePullsApi } from "../projects/testProjects";
+
+const BOT = "00000000-0000-4000-8000-000000000001";
+const PROFILE = "00000000-0000-4000-8000-000000000002";
+const SESSION = "00000000-0000-4000-8000-000000000003";
+const PREPARED = "00000000-0000-4000-8000-000000000005";
+const PLAIN = "00000000-0000-4000-8000-000000000009";
+const LIVE_RUN = "00000000-0000-4000-8000-0000000000a1";
+const CODE_ID = "55555555-5555-4555-8555-555555555555";
+const WORKTREE_ID = "77777777-7777-4777-8777-777777777777";
+const PROPOSAL = "88888888-8888-4888-8888-888888888888";
+const STAMP = "2026-10-14T00:00:00.000Z";
+const LIVE_REF = "kanban/live.md";
+const DONE_REF = "kanban/shipped.md";
+const BASE_OID = "b".repeat(40);
+const HEAD = "c".repeat(40);
+const BRANCH = "viki/bot-20261205-a1b2c3";
+const UP_ARROW = "\u2191";
+
+beforeEach(() => {
+  sessionStorage.clear();
+  resetRoots();
+  // Wide enough that the right sidebar is on screen, as the thread test in botHome.unit does.
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    media: query,
+    matches: 1440 >= Number(/min-width:\s*(\d+)px/.exec(query)?.[1] ?? "0"),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+});
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  resetRoots();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  Reflect.deleteProperty(document, "visibilityState");
+  Reflect.deleteProperty(document, "hidden");
+});
+
+const identity = blankProfileDocument().identity;
+identity.name = "Research";
+identity.purpose = "Look things up";
+const bot: BotRow = {
+  bot_id: BOT,
+  profile_id: PROFILE,
+  workspace_id: FAKE_WORKSPACE_ID,
+  chat_session_id: SESSION,
+  state_revision: 1,
+  created_at: STAMP,
+  updated_at: STAMP,
+  profile: { revision: 1, archived: false, identity },
+  workspace: { name: "My notes", policy: "ordinary", active: true },
+  chat: { profile_revision: 1, started: false, archived: false },
+  routine_ids: [],
+  delivery: { enabled: false, available: false, reason: "not_connected" },
+  latest_delivery: null,
+};
+const prepared: PreparedProfilePreview = {
+  launchable: true,
+  fields: [],
+  blockers: [],
+  warnings: [],
+  prefs: { mode: "default", effort: "high", model: null },
+  session_id: SESSION,
+  profile_id: PROFILE,
+  profile_revision: 1,
+  generation: PREPARED,
+  workspace_id: FAKE_WORKSPACE_ID,
+  workspace_revision: 1,
+  policy: "ordinary",
+  policy_revision: 1,
+  settings_revision: 0,
+  runtime: "claude",
+  capability_key: "a".repeat(64),
+  draft: { key: SESSION, revision: 0, text: "", saved_at: null, attachments: [] },
+  identity: { ...identity, profile_revision: 1 },
+  started: false,
+};
+const liveRun: BotCardRun = {
+  ref: LIVE_REF,
+  kind: "task",
+  review_key: null,
+  fixes: 0,
+  state: "live",
+  started_at: "2026-11-09T00:00:00.000Z",
+  ended_at: null,
+  session_id: LIVE_RUN,
+};
+
+const pending = () => new Promise<never>(() => {});
+const codeApi: CodeApi = {
+  tree: pending,
+  file: pending,
+  search: pending,
+  changes: pending,
+  diff: pending,
+  save: pending,
+};
+
+/** The working card's worktree, a Bot copy linked to the card. */
+const cardCopy: WorktreeJson = {
+  worktree_id: WORKTREE_ID,
+  workspace_id: CODE_ID,
+  branch: BRANCH,
+  base_oid: BASE_OID,
+  path: "C:/home/me/work/bots/fix-login",
+  state: "ready",
+  created_at: STAMP,
+  updated_at: STAMP,
+  origin: "bot",
+  name: "fix-login",
+  purpose: "",
+  pinned: false,
+  card: { vault_id: FAKE_WORKSPACE_ID, ref: LIVE_REF },
+  bot_copy: { kind: "task", bot_name: "Research", title: null, released: false },
+};
+
+function rootsApi() {
+  return {
+    roots: vi.fn(async () => ({ roots: [], truncated: false })),
+    worktrees: vi.fn(async () => ({ worktrees: [cardCopy], truncated: false })),
+    record: vi.fn(),
+    create: vi.fn(),
+    done: vi.fn(),
+    remove: vi.fn(),
+    archives: vi.fn(async () => ({ enabled: false, archives: [] })),
+    cleanup: vi.fn(async () => {
+      throw new RootsApiError("unavailable");
+    }),
+    restore: vi.fn(async () => {
+      throw new RootsApiError("unavailable");
+    }),
+  } as unknown as RootsApi & { worktrees: ReturnType<typeof vi.fn> };
+}
+
+function syncApi() {
+  return {
+    health: vi.fn(
+      async (workspaceId: string, worktreeId?: string | null): Promise<HealthJson> => ({
+        workspace_id: workspaceId,
+        base: { name: "origin/main", oid: BASE_OID, remote: "origin" },
+        main: worktreeId ? null : { branch: "main", changes: 0, truncated: false },
+        worktrees:
+          workspaceId === CODE_ID
+            ? [
+                {
+                  worktree_id: WORKTREE_ID,
+                  branch: BRANCH,
+                  head_oid: HEAD,
+                  changes: 0,
+                  truncated: false,
+                  conflicts: 0,
+                  operation: null,
+                  base_ahead: 1,
+                  base_behind: 0,
+                  remote: { name: "origin", state: "ready", ahead: 0, behind: 0 },
+                },
+              ]
+            : [],
+      }),
+    ),
+    fetch: vi.fn(),
+    update: vi.fn(),
+    abort: vi.fn(),
+  } as unknown as SyncApi & { health: ReturnType<typeof vi.fn> };
+}
+
+/** The vault's cards, all tagged for the research Bot: one working, one done. The done card's body
+ * carries the Checker's verdict. */
+function cardVault() {
+  const cards = [
+    { ref: LIVE_REF, title: "Fix the login", status: "working" },
+    { ref: DONE_REF, title: "Ship the report", status: "done" },
+  ];
+  const api = {
+    entries: vi.fn().mockResolvedValue({
+      entries: cards.map((card) => ({ ref: card.ref, title: card.title, modified: 1 })),
+      partial: false,
+      partial_reasons: [],
+      omitted: 0,
+    }),
+    metadata: vi.fn().mockImplementation(async (_id, refs: string[]) => ({
+      items: refs.map((ref) => {
+        const card = cards.find((item) => item.ref === ref);
+        return {
+          ref,
+          state: "ready",
+          reason: null,
+          read_bytes: 1,
+          display_metadata: {
+            state: "ready",
+            frontmatter_state: "ready",
+            heading_state: "absent",
+            display_title: card?.title ?? ref,
+            title_source: "title",
+            tags: ["owner/research"],
+            type: "card",
+            status: card?.status ?? "todo",
+          },
+        };
+      }),
+      partial: false,
+      partial_reasons: [],
+      read_bytes: refs.length,
+      omitted: 0,
+    })),
+    note: vi.fn(async () => ({
+      note: {
+        source:
+          "---\ntype: card\nstatus: done\nmodified: 2026-12-05\n---\n\n" +
+          "## Summary\nWhat: Ship it.\n\n## Check\nVerdict: PASS\n",
+        sha256: "a".repeat(64),
+      },
+    })),
+    backlinks: vi.fn(pending),
+    history: vi.fn(pending),
+    bookmarks: vi.fn().mockResolvedValue({ bookmarks: [] }),
+    recovery: async () => [],
+  };
+  return api as unknown as VaultApi & { note: ReturnType<typeof vi.fn> };
+}
+
+function usageApi() {
+  const summary = vi.fn(
+    async () =>
+      ({
+        dates: ["2026-12-06", "2026-12-07"],
+        daily: [{ date: "2026-12-07", bot_id: BOT, tokens: 1_200_000, calls: 4 }],
+        bots_omitted: 0,
+      }) as unknown as UsageSummary,
+  );
+  return { summary, trace: vi.fn() } as unknown as BotUsageApi & {
+    summary: ReturnType<typeof vi.fn>;
+  };
+}
+
+function limitsApi() {
+  const reading: PlanLimitReading = {
+    observed_at: new Date().toISOString(),
+    status: "allowed",
+    limiting: null,
+    utilization: null,
+    resets_at: null,
+    windows: {
+      five_hour: { utilization: 0.38, resets_at: Date.now() / 1000 + 3 * 3600 },
+      seven_day: null,
+    },
+  };
+  return { get: vi.fn(async () => reading) } satisfies LimitsApi;
+}
+
+function learningApi() {
+  const proposal: LearningProposal = {
+    proposal_id: PROPOSAL,
+    op: "lesson_add",
+    state: "open",
+    claim: "Check the label before filing a ticket",
+    target_claim: "",
+    why: "Seen twice",
+    evidence: [{ session_id: LIVE_RUN, quote: null }],
+    result_id: null,
+    created_at: new Date(Date.now() - 3 * 3600_000).toISOString(),
+    decided_at: null,
+  };
+  const overview = {
+    bot_id: BOT,
+    running: null,
+    records_readable: true,
+    runs: [],
+    proposals: [proposal],
+    records: [],
+    tainted_sessions: [],
+    episodes: { unreflected: 0, last_finished_at: null },
+    legacy_files: 0,
+  } satisfies LearningOverview;
+  return {
+    overview: vi.fn(async () => overview),
+    start: vi.fn(),
+    importLegacy: vi.fn(),
+    decide: vi.fn(async () => "applied" as const),
+    untaint: vi.fn(),
+  } as unknown as BotLearningApi & {
+    overview: ReturnType<typeof vi.fn>;
+    decide: ReturnType<typeof vi.fn>;
+  };
+}
+
+function shellApi() {
+  const vault = workspaceFixture({ root_physical_id: "1:2" });
+  const code = workspaceFixture({
+    workspace_id: CODE_ID,
+    kind: "code",
+    name: "app",
+    root: "C:/code/app",
+    root_physical_id: "12:34",
+  });
+  return fakeShellApi({
+    settings: settingsFixture({ "onboarding.completed": true }),
+    capabilities: capabilitiesFixture({
+      workspace: {
+        active: {
+          id: FAKE_WORKSPACE_ID,
+          name: vault.name,
+          kind: "vault",
+          policy: "ordinary",
+          source: "created",
+          layout: "unknown",
+          aliased: false,
+          root_available: true,
+        },
+        chat_only: false,
+        selected_id: FAKE_WORKSPACE_ID,
+      },
+    }),
+    workspaces: {
+      ...listingFixture([vault, code]),
+      active_id: FAKE_WORKSPACE_ID,
+      selected_id: FAKE_WORKSPACE_ID,
+      selected_by: "registration",
+      chat_only: false,
+    },
+  });
+}
+
+function mount() {
+  const row: BotRow = { ...bot, card_runs: [liveRun] };
+  const bots = {
+    groups: vi.fn(),
+    removeGroup: vi.fn().mockResolvedValue(undefined),
+    threads: vi.fn().mockResolvedValue({ bot_id: BOT, threads: [], has_more: false }),
+    list: vi.fn().mockResolvedValue({
+      bots: [row],
+      scheduler: { state: "running", attended: true, paused: false },
+    }),
+    get: vi.fn().mockResolvedValue({
+      bot: row,
+      chat_status: { state: "prepared", blockers: [] },
+    }),
+    create: vi.fn(),
+    chat: vi.fn().mockResolvedValue({ bot_id: BOT, state_revision: 1, preview: prepared }),
+    newChat: vi.fn(),
+    setDelivery: vi.fn(),
+    remove: vi.fn(),
+    reset: vi.fn(),
+  } satisfies BotsApi;
+  const profiles: ProfileApi = {
+    list: vi.fn().mockResolvedValue([]),
+    get: vi.fn(),
+    create: vi.fn(),
+    revise: vi.fn(),
+    archive: vi.fn(),
+    duplicate: vi.fn(),
+    compare: vi.fn(),
+  };
+  const launch: ProfileLaunchApi = {
+    capabilities: vi.fn(),
+    models: vi.fn().mockResolvedValue({ models: [] }),
+    prepare: vi.fn(),
+    inspect: vi.fn().mockResolvedValue(prepared),
+  };
+  const vault = cardVault();
+  const roots = rootsApi();
+  const sync = syncApi();
+  const pulls = fakePullsApi(WORKTREE_ID, null);
+  const usage = usageApi();
+  const limits = limitsApi();
+  const learning = learningApi();
+  const { viki, socket } = fakeViki();
+  const props: AppProps = {
+    viki,
+    rest: fakeRest({ sessions: [sessionRow({ session_id: PLAIN, title: "Plain chat" })] }),
+    durable: fakeDurable(),
+    shell: shellApi(),
+    codeApi,
+    rootsApi: roots,
+    syncApi: sync,
+    pullsApi: pulls.api,
+    botsApi: bots,
+    profileApi: profiles,
+    profileLaunchApi: launch,
+    vaultApi: vault,
+    botUsageApi: usage,
+    limitsApi: limits,
+    botLearningApi: learning,
+  };
+  render(<App {...props} />);
+  act(() => socket.open());
+  return { roots, sync, pulls, usage, limits, learning, vault };
+}
+
+async function settled() {
+  await act(async () => {
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+  });
+}
+async function click(element: Element) {
+  await act(async () => {
+    fireEvent.click(element);
+  });
+  await settled();
+}
+/** The Bot's main chat in front, through the Bots page as a person opens it. */
+async function openBotChat() {
+  const trigger = screen.getByRole("button", { name: "Add or manage Bots" });
+  trigger.focus();
+  await act(async () => {
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  });
+  await click(screen.getByRole("menuitem", { name: "Manage Bots" }));
+  await click(screen.getByRole("button", { name: "Research" }));
+  await click(screen.getByRole("button", { name: "Open conversation" }));
+  await settled();
+}
+const home = () => within(screen.getByRole("region", { name: "Bot activity" }));
+const homeOrNull = () => screen.queryByRole("region", { name: "Bot activity" });
+async function openPlainChat() {
+  await click(document.querySelector(`.sess[data-session-id="${PLAIN}"]`) as Element);
+}
+function setVisibility(state: "visible" | "hidden"): void {
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => state === "hidden" });
+  act(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+}
+/** The reads Bot Home alone makes. The Bots page that opens the chat reads Learning too, so a
+ * test compares these before and after, never against zero for Learning. */
+const homeReads = (app: ReturnType<typeof mount>) => ({
+  usage: app.usage.summary.mock.calls.length,
+  overview: app.learning.overview.mock.calls.length,
+  pulls: vi.mocked(app.pulls.api.project).mock.calls.length,
+  roots: app.roots.worktrees.mock.calls.length,
+});
+
+test("a Bot's Home shows a chip with facts, the usage line, a lesson with Apply and a closed result", async () => {
+  const app = mount();
+  await settled();
+  await openBotChat();
+
+  // The working card's worktree: name, stage, then the facts the store read.
+  const chip = home().getByRole("button", { name: /^fix-login/ });
+  expect(chip.textContent).toContain(`${UP_ARROW}1`);
+  expect(chip.textContent).toContain("no PR");
+
+  // Usage: the plan's five-hour use; today's use is on Bots > Usage, whose summary a Home never
+  // asks for (it runs a full server capture under the store's write lock).
+  const usage = home().getByRole("region", { name: "Usage" });
+  expect(usage.textContent).toContain("38% of the 5-hour limit");
+  expect(usage.textContent).not.toContain("tokens today");
+  expect(app.usage.summary).not.toHaveBeenCalled();
+
+  // The lesson: its source is the card whose run holds the evidence session; Apply decides it.
+  expect(home().getByText("Check the label before filing a ticket")).toBeTruthy();
+  expect(home().getByText(/From .Fix the login./)).toBeTruthy();
+  await click(home().getByRole("button", { name: t("bots.learning.apply") }));
+  expect(app.learning.decide).toHaveBeenCalledWith(PROPOSAL, "apply");
+
+  // Closed is folded: no body is read until it opens, then the verdict reads.
+  const readOf = (ref: string) =>
+    app.vault.note.mock.calls.filter((call: unknown[]) => call[1] === ref).length;
+  expect(readOf(DONE_REF)).toBe(0);
+  await click(home().getByRole("button", { name: new RegExp(`^${t("bots.home.group.closed")}`) }));
+  expect(readOf(DONE_REF)).toBe(1);
+  expect(home().getByText(t("kanban.card.checker_pass"))).toBeTruthy();
+});
+
+test("the chip opens the worktree's page", async () => {
+  mount();
+  await settled();
+  await openBotChat();
+  await click(home().getByRole("button", { name: /^fix-login/ }));
+  // Projects is in front with the worktree's page, so the chat's sidebar Home is gone.
+  expect(homeOrNull()).toBeNull();
+  expect(document.querySelector(".projects-view, [data-view='projects']")).not.toBeNull();
+});
+
+test("a Home that is not on screen reads no lessons or pull requests; on screen it reads", async () => {
+  setVisibility("hidden");
+  const app = mount();
+  await settled();
+  await openBotChat();
+  expect(homeOrNull()).not.toBeNull();
+  const hidden = homeReads(app);
+  expect(hidden.pulls).toBe(0);
+
+  setVisibility("visible");
+  await settled();
+  const shown = homeReads(app);
+  expect(shown.usage).toBe(0);
+  expect(shown.overview).toBe(hidden.overview + 1);
+  expect(shown.pulls).toBe(1);
+  expect(shown.roots).toBeGreaterThan(hidden.roots);
+});
+
+test("Work selected and a plain chat in front make no Bot Home read; back on Home they run again", async () => {
+  const app = mount();
+  await settled();
+  await openBotChat();
+  const first = homeReads(app);
+  expect(first.usage).toBe(0);
+  expect(first.pulls).toBe(1);
+
+  // Work selected: the Bot's Home is not drawn, so nothing is read for it.
+  await click(screen.getByRole("tab", { name: "Work" }));
+  expect(homeOrNull()).toBeNull();
+  expect(homeReads(app)).toEqual(first);
+
+  // Back on Home it reads the lessons and the projects again.
+  await click(screen.getByRole("tab", { name: "Home" }));
+  const back = homeReads(app);
+  expect(back.overview).toBe(first.overview + 1);
+  expect(back.pulls).toBe(first.pulls + 1);
+
+  // A plain chat has no Bot Home.
+  await openPlainChat();
+  expect(homeOrNull()).toBeNull();
+  expect(homeReads(app)).toEqual(back);
+});

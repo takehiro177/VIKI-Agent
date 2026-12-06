@@ -25,7 +25,7 @@ function pad2(n: number): string {
   return n < 10 ? `0${n}` : `${n}`;
 }
 
-function pct(u: number): number {
+export function pct(u: number): number {
   return Math.min(100, Math.round(u * 100));
 }
 
@@ -49,7 +49,12 @@ function windowPhrase(w: PlanWindow, nowMs: number): { text: string; future: boo
   return { text, future };
 }
 
-function buildText(reading: PlanLimitReading, nowMs: number): string | null {
+/** The five-hour and weekly windows of a reading, each falling back to the reading's own
+ * numbers when that window is the limiting one; Bot Home's usage line shares this choice. */
+export function planWindows(reading: PlanLimitReading): {
+  five: PlanWindow | null;
+  week: PlanWindow | null;
+} {
   const five: PlanWindow | null =
     reading.windows.five_hour ??
     (reading.limiting === "five_hour"
@@ -60,7 +65,11 @@ function buildText(reading: PlanLimitReading, nowMs: number): string | null {
     (reading.limiting === "seven_day"
       ? { utilization: reading.utilization, resets_at: reading.resets_at }
       : null);
+  return { five, week };
+}
 
+function buildText(reading: PlanLimitReading, nowMs: number): string | null {
+  const { five, week } = planWindows(reading);
   if (five !== null) {
     let out = `5-hour window${windowPhrase(five, nowMs).text}`;
     if (week !== null) {

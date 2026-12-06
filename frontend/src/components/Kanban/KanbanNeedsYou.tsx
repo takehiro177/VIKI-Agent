@@ -30,6 +30,8 @@ export interface NeedsYouItem {
   /** True when the card has a Publish waiting (the Kanban card shows the button): the item says
    * so before the owner approves. */
   publishWaiting?: true;
+  /** Drawn right after the item's title (Bot Home's worktree chip); absent leaves the item as is. */
+  extra?: ReactNode;
 }
 
 /** Message mode's per-item state (present only when `KanbanView` has no `write`): the one open
@@ -260,7 +262,16 @@ function NeedsYouArticle({
   const [replyText, setReplyText] = useState("");
   const [sendBackOpen, setSendBackOpen] = useState(false);
   const [noteText, setNoteText] = useState("");
-  const { card, read, ownerTags, botName: ownerBotName, stopped, asking, publishWaiting } = item;
+  const {
+    card,
+    read,
+    ownerTags,
+    botName: ownerBotName,
+    stopped,
+    asking,
+    publishWaiting,
+    extra,
+  } = item;
   const isReview = card.status === "review";
   const needs = read?.body.needs ?? null;
   const hasOptions = !isReview && !stopped && needs !== null && needs.options.length > 0;
@@ -505,6 +516,7 @@ function NeedsYouArticle({
         </button>
       </div>
       <h3>{card.title}</h3>
+      {extra}
       {asking ? (
         <>
           <p className="kanban-needs-question">

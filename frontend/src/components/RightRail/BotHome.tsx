@@ -3,8 +3,11 @@
  * Bot of the active vault: another vault's Bot has no cards here. Card titles, Bot names and
  * session text render as text nodes only. */
 import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
+import type { LimitsApi } from "../../clients/conversations/limitsApi";
+import type { BotLearningApi } from "../../clients/messaging/botLearningApi";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import { t } from "../../i18n/t";
+import type { HealthRead, ProjectGroup, ProjectsTimers, PullRead } from "../../state/projects";
 import type { VaultApi } from "../../state/vaultApi";
 import { RECEIPT_LABELS } from "../Bots/BotChatActivity";
 import type { BotStatus } from "../Bots/botStatus";
@@ -25,10 +28,42 @@ import { wakeThreadMessage } from "../Kanban/kanbanMessage";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "../Kanban/useCardAnswer";
 import { useKanbanRead } from "../Kanban/useKanbanRead";
 import { Loading } from "../Loading/Loading";
-import { BotHomeCards } from "./BotHomeCards";
+import { BotHomeCards, BotHomeChip } from "./BotHomeCards";
 import { BotHomeHeader, type BotMemoryAccess } from "./BotHomeHeader";
-import { botCardGroups, botSeat, runChat } from "./botHomeGroups";
+import { BotHomeLessons, LESSONS_FOLD } from "./BotHomeLessons";
+import { BotHomeUsage } from "./BotHomeUsageLine";
+import { useClosedBodies } from "./botHomeClosed";
+import {
+  botCardGroups,
+  botSeat,
+  HOME_FOLD,
+  homeFoldDefault,
+  runChat,
+  shownRows,
+} from "./botHomeGroups";
+import { useBotHomeRefresh } from "./botHomeRefresh";
+import { type CardWorktree, cardWorktrees, closedResult, homeProjects } from "./botHomeWork";
 import { RailSection } from "./RailSection";
+
+/** The most closed rows whose bodies are read, even after Show more. */
+const CLOSED_READ_MAX = 20;
+const NO_TIMES: ReadonlyMap<string, number> = new Map();
+const NO_WORKTREES: ReadonlyMap<string, CardWorktree> = new Map();
+const noop = (): void => {};
+
+/** What Bot Home needs from the projects store to show where a card works; App passes it only
+ * when the code and roots clients exist. */
+export interface BotHomeWork {
+  groups: readonly ProjectGroup[];
+  pulls?: ReadonlyMap<string, PullRead> | undefined;
+  health?: ReadonlyMap<string, HealthRead> | undefined;
+  refreshRoots: () => void;
+  /** The store's health read for these projects (it keeps its own gap). */
+  nudge: (projectIds: readonly string[]) => void;
+  /** The pull-request read of one project; absent without a pulls client. */
+  askPulls?: ((projectId: string) => void) | undefined;
+  onOpenWorktree: (workspaceId: string, worktreeId: string) => void;
+}
 
 export interface BotHomeProps {
   bot: BotRow;
@@ -63,6 +98,20 @@ export interface BotHomeProps {
   onOpenKanban(): void;
   onOpenSession(sessionId: string): void;
   nowMs?: number;
+  /** Whether this Home is on screen; the usage, lessons, project and closed-card reads run only
+   * while it is. */
+  shown?: boolean;
+  /** App's refresh cue (`${selectedId}:${replyLanded}`): a new value reads the facts again. */
+  cue?: string;
+  work?: BotHomeWork;
+  limitsApi?: LimitsApi;
+  learningApi?: BotLearningApi;
+  /** ISO stamps of this Bot's next routine runs, for the usage line. */
+  nextRuns?: readonly string[];
+  /** A chat's title for a lesson's evidence session, or null when unknown. */
+  labelOf?: (sessionId: string) => string | null;
+  /** The pull-request poll's timers; a test passes its own. */
+  timers?: ProjectsTimers;
 }
 
 interface FrameProps {
@@ -74,10 +123,13 @@ interface FrameProps {
   onShowBot: BotHomeProps["onShowBot"];
   routines?: ReactNode;
   onOpenSession(sessionId: string): void;
+  /** Usage and lessons, right under the header. */
+  top?: ReactNode;
   cards: ReactNode;
 }
 
-/** The region: header, the cards part, then the routines slot and the latest-run receipt. */
+/** The region: header, the top slot, the cards part, then the routines slot and the latest-run
+ * receipt. */
 function Frame({
   fresh,
   role,
@@ -87,6 +139,7 @@ function Frame({
   onShowBot,
   routines,
   onOpenSession,
+  top,
   cards,
 }: FrameProps): ReactElement {
   const receipt = fresh.latest_delivery;
@@ -115,6 +168,7 @@ function Frame({
         usage={usage}
         onShowBot={onShowBot}
       />
+      {top}
       {cards}
       {routines}
       {receiptView && !routines ? (
@@ -173,6 +227,14 @@ function BotHomeRead({
   onOpenKanban,
   onOpenSession,
   nowMs,
+  shown = true,
+  cue = "",
+  work,
+  limitsApi,
+  learningApi,
+  nextRuns = [],
+  labelOf,
+  timers,
 }: BotHomeProps & { api: NonNullable<BotHomeProps["api"]> }): ReactElement {
   const { state, bots, request } = useKanbanRead({
     api,
@@ -231,10 +293,92 @@ function BotHomeRead({
   const stoppedRefs = new Set(set.stopped.map((card) => card.ref));
   const askingRefs = new Set(set.asking.map((card) => card.ref));
 
+  // Where each card works: the Bot's needs, working and closed cards, one worktree per card.
+  const groupCards = (id: string) => groups.find((g) => g.id === id)?.cards ?? [];
+  const worktrees = work
+    ? cardWorktrees({
+        groups: work.groups,
+        ...(work.pulls === undefined ? {} : { pulls: work.pulls }),
+        ...(work.health === undefined ? {} : { health: work.health }),
+        vaultId: workspaceId,
+        refs: new Set(
+          ["needs", "working", "closed"].flatMap((id) => groupCards(id).map((c) => c.ref)),
+        ),
+      })
+    : NO_WORKTREES;
+
+  // Closed rows read their Checker verdict only while Closed is open, for the rows drawn.
+  const closedCards = groupCards("closed");
+  const [closedAll, setClosedAll] = useState(false);
+  useEffect(() => {
+    if (closedCards.length === 0) setClosedAll(false);
+  }, [closedCards.length]);
+  const closedOpen = folds.get(HOME_FOLD("closed")) ?? homeFoldDefault("closed");
+  const closedRefs = closedCards
+    .slice(0, closedAll ? CLOSED_READ_MAX : shownRows(closedCards.length))
+    .map((card) => card.ref);
+
+  // Projects asked for health and pull requests: Needs you and In progress first, so the cap
+  // keeps them; a closed card's project joins only while its row is drawn.
+  const liveRefs = new Set(["needs", "working"].flatMap((id) => groupCards(id).map((c) => c.ref)));
+  const drawnClosed = new Set(closedOpen ? closedRefs : []);
+  const asked = new Map<string, CardWorktree>();
+  for (const wanted of [liveRefs, drawnClosed]) {
+    for (const [ref, w] of worktrees) if (wanted.has(ref)) asked.set(ref, w);
+  }
+  const projects = homeProjects(asked);
+  useBotHomeRefresh({
+    active: shown && work !== undefined,
+    projectIds: projects.ids,
+    openIds: projects.open,
+    cue,
+    rootsKey: changes,
+    pulls: work?.pulls,
+    refreshRoots: work?.refreshRoots ?? noop,
+    nudge: work?.nudge ?? noop,
+    ...(work?.askPulls === undefined ? {} : { askPulls: work.askPulls }),
+    ...(timers === undefined ? {} : { timers }),
+  });
+
+  const closedBodies = useClosedBodies({
+    api,
+    workspaceId,
+    refs: closedRefs,
+    modified: ready?.listing.modified ?? NO_TIMES,
+    active: shown && closedOpen && ready !== null,
+    cue,
+  });
+
+  // Kanban's rule (E2): a draft PR opened by itself says so in place of "Started by itself".
+  const autoWords = (ref: string): string | null => {
+    const run = runs.get(ref)?.run;
+    if (run?.auto_published) return t("kanban.card.published_itself");
+    return run?.auto ? t("kanban.card.started_itself") : null;
+  };
+
+  // Learning is read only for an ordinary vault, as the Bot's own Learning card does.
+  const lessonsApi = fresh.workspace?.policy === "ordinary" ? learningApi : undefined;
+  const canAnswer =
+    lessonsApi !== undefined &&
+    fresh.workspace?.active === true &&
+    fresh.profile !== null &&
+    !fresh.profile.archived;
+  const titles = new Map(lanes.flatMap((lane) => lane.cards.map((c) => [c.ref, c.title] as const)));
+  const sessionTitles = new Map<string, string>();
+  for (const run of fresh.card_runs ?? []) {
+    const title = titles.get(run.ref);
+    if (run.session_id !== undefined && title !== undefined)
+      sessionTitles.set(run.session_id, title);
+  }
+  const sourceOf = (sessionId: string): string | null =>
+    sessionTitles.get(sessionId) ?? labelOf?.(sessionId) ?? null;
+
   function needsItem(card: KanbanCard): NeedsYouItem {
     const target = wakeTarget(card.owners, bots, workspaceId);
     const stoppedBot = stoppedRefs.has(card.ref) ? runs.get(card.ref)?.bot : undefined;
     const askingRun = askingRefs.has(card.ref) ? runs.get(card.ref) : undefined;
+    const worktree = work ? worktrees.get(card.ref) : undefined;
+    const auto = autoWords(card.ref);
     return {
       card,
       read: ready?.bodies.get(card.ref) ?? null,
@@ -244,6 +388,18 @@ function BotHomeRead({
       ...(askingRun?.run.session_id === undefined
         ? {}
         : { asking: { botName: botName(askingRun.bot), sessionId: askingRun.run.session_id } }),
+      ...(worktree || auto
+        ? {
+            extra: (
+              <>
+                {worktree && work ? (
+                  <BotHomeChip worktree={worktree} onOpen={work.onOpenWorktree} />
+                ) : null}
+                {auto ? <p className="bot-home-auto">{auto}</p> : null}
+              </>
+            ),
+          }
+        : {}),
     };
   }
 
@@ -347,6 +503,20 @@ function BotHomeRead({
         chatOf={(ref) => runChat(runs, ref)}
         onOpenChat={onOpenChat}
         onOpenNote={onOpenNote}
+        worktreeOf={work ? (ref) => worktrees.get(ref) ?? null : undefined}
+        autoOf={autoWords}
+        resultOf={(ref) => {
+          const worktree = worktrees.get(ref);
+          return closedResult({
+            read: closedBodies.get(ref) ?? null,
+            fixes: runs.get(ref)?.run.fixes ?? null,
+            ...(worktree === undefined ? {} : { worktree }),
+          });
+        }}
+        onOpenWorktree={work?.onOpenWorktree}
+        onExpand={(id) => {
+          if (id === "closed") setClosedAll(true);
+        }}
       />
     </>
   );
@@ -361,6 +531,31 @@ function BotHomeRead({
       onShowBot={onShowBot}
       routines={routines}
       onOpenSession={onOpenSession}
+      top={
+        <>
+          <BotHomeUsage
+            {...(limitsApi === undefined ? {} : { limitsApi })}
+            nextRuns={nextRuns}
+            shown={shown}
+            cue={cue}
+            nowMs={nowMs ?? Date.now()}
+          />
+          {lessonsApi ? (
+            <BotHomeLessons
+              botId={bot.bot_id}
+              api={lessonsApi}
+              canAnswer={canAnswer}
+              shown={shown}
+              cue={cue}
+              nowMs={nowMs ?? Date.now()}
+              sourceOf={sourceOf}
+              open={folds.get(LESSONS_FOLD) ?? true}
+              onFold={onFold}
+              onOpenLearning={() => onShowBot("team")}
+            />
+          ) : null}
+        </>
+      }
       cards={body}
     />
   );

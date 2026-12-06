@@ -802,6 +802,26 @@ choices Kanban offers; in a vault without write access the card shows read-only 
 card in Kanban." An **In progress** card's **Open chat** opens the chat its run works in. A Bot
 with no cards shows one line and **Open Kanban**.
 
+Under the header and above the cards, **Usage** shows how much of the Claude plan's 5-hour limit is
+used (for example "38% of the 5-hour limit"), which every chat on the account shares, or **Paused
+until** a time when the plan refuses. The Bot's next routine run follows, and leads the line when
+the plan's use is not known. The block is not drawn when neither is known. Today's use, in tokens,
+is on the Bots page's **Usage**. **Lessons waiting for you** lists the Bot's open Learning
+proposals, newest first, five rows, then **Show N more**; six show all six. A new lesson, fact or
+fact about you has **Apply** and **Reject** in place, when Learning would allow them; a correction
+or a retirement, and any row Learning would not let you answer, has **Open Learning** instead, and
+**Undo** stays in Learning. With no open proposal the section is not drawn.
+
+A **Needs you** or **In progress** card whose work lives in a worktree shows it under its title
+with its stage, its ahead and behind counts and its pull request, and selecting it opens that
+worktree page. The pull request shows only when VIKI Agent knows it; otherwise the chip shows the
+stage and the counts. When the project is untrusted or no longer on disk, the chip shows the stage
+only. **Started by itself** appears under such a card when its newest run started
+itself, and **Draft PR opened by itself** in its place when the Bot also opened the card's draft
+pull request, as on the Kanban card. A **Closed** card shows how often it was sent back when it was, else the Checker's verdict,
+and its pull request while its worktree is still listed. These parts are read only while that
+Bot's Home is on screen, and the only thing they write is an answer to a lesson.
+
 **Automations** follows the cards: the Bot's routines with **Run now**, and the latest run's
 outcome with **Open latest run chat**, plus its Mattermost delivery unless delivery was off for
 that run. The general **Up next** list is not shown beside a Bot's chat; the **Routines** section
