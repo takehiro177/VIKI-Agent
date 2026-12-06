@@ -904,7 +904,14 @@ refuses when files are changed or new, or when a chat runs there.</p>
 <h4 id="in-a-chat-and-on-kanban">In a chat and on Kanban</h4>
 <p>In an open chat, the right panel&#x27;s <strong>Work</strong> tab shows the worktree the chat works in: its name,
 which opens its page, its stage, &quot;{branch} from {base}&quot; and its main button. A chat in a
-project&#x27;s own folder shows &quot;{project} · main checkout&quot; instead.</p>
+project&#x27;s own folder shows &quot;{project} · main checkout&quot; instead. In both, the tab ends with
+<strong>Branches · {project}</strong>: the base branch and the main checkout&#x27;s state, then one row per worktree
+with its stage, commits ahead and behind, pull request number and checks, and who works there (a
+Bot&#x27;s face or the chat). In a worktree chat, the chat&#x27;s own worktree comes first, marked <strong>here</strong>,
+and a worktree whose pull request targets another worktree&#x27;s branch sits indented under it. With
+more than six rows, the rest wait behind <strong>Show N more</strong>, and a worktree that needs you stays in
+view. Each row takes one line on a sidebar 300 px or wider and two below; selecting it opens the
+chat working there, or the worktree&#x27;s page when none is.</p>
 <p>For a chat in a worktree, the <strong>Work</strong> tab then shows the pull request (number, title, state,
 review decision, checks passed, failed and running with up to five failed checks named, and how long
 ago it was read), <strong>Open on GitHub</strong>, the <strong>Changes</strong> against the base (a letter per file, line
@@ -913,7 +920,7 @@ shows how far it is ahead of and behind the base and why its stage is what it is
 request is read again about every 60 seconds and after each reply, only while the <strong>Work</strong> tab is
 on screen and the window is visible; after a failed read the app waits longer, and <strong>Retry</strong> reads
 at once. Reads use your own <code>gh</code>, and the card says so when <code>gh</code> is missing or signed out. Nothing
-is written to GitHub from here. The tab&#x27;s name carries a mark while the stage is <strong>Needs you</strong>.</p>
+is written to GitHub from here. The tab&#x27;s name carries a mark while the stage is <strong>Needs you</strong>. The project&#x27;s Git status is read when the tab shows and after a reply; in a main-checkout chat the project&#x27;s pull requests are read then too.</p>
 <p>For a plain vault chat, the <strong>Work</strong> tab shows the tiles, then <strong>Uncommitted changes</strong>: the notes
 and files changed since the last commit, with a letter per row, a dot on those <strong>Changed in this
 chat</strong>, five rows then <strong>Show all</strong>. A note opens in <strong>Vault</strong>, a folder opens the folder, and a
