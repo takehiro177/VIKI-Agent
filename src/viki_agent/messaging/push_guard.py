@@ -9,7 +9,11 @@ is refused too, and so is the text after each `=` (a command in an environment v
 `GIT_EDITOR="git push" git commit`, `$env:X=`, cmd `set X=`) and after `::` (a remote-helper
 transport: `ext::git push`). Where the split cannot tell where a word ends (an option value its
 own quotes do not close as one word, an escaped one, an expansion, brace glue, a PowerShell
-`(...)` in git's subcommand place), it refuses; a value they close (`-C "$WT"`) is one word.
+`(...)` in git's subcommand place), it refuses; a value they close (`-C "$WT"`) is one word,
+unless a `"` sits in single quotes or right after a close (`'a"'`, `"a\"\"\"`), which PowerShell
+5.1 hands Git bare.
+A quoted span holding only separators (`" "`, `"("`, `">"`) is one word, so an option takes it
+as its value and a `<` or `>` in it is no redirection.
 An empty quoted word (`-C ""`) is read both kept, as bash passes it on, and dropped, as Windows
 PowerShell 5.1 does.
 A redirection's target and a file descriptor glued to its operator (`2>x`, `2>&1`, `*>x`,
@@ -74,6 +78,12 @@ _EXPANSION = re.compile(
 # The field separator reads as a space (`git${IFS}p${x}ush`), also when it is removed alongside
 # another expansion.
 _IFS = re.compile(r"\$\{IFS[^{}]*\}|\$IFS(?![A-Za-z0-9_])")
+# A plain braced variable no name character follows: `${WT}` is `$WT`, and the braces no longer
+# split it into glued pieces (`git -C "${WT}" commit`). Not after `$` (`$${D}` is `$$` then
+# `{D}`) or an escape.
+_BRACED = re.compile(r"(?<![$\\`])\$\{([A-Za-z_][A-Za-z0-9_]*)\}(?![A-Za-z0-9_])")
+# An expansion that is a whole word, whitespace or the command's edge on both sides.
+_WHOLE_EXPANSION = re.compile(rf"(?<!\S)(?:{_EXPANSION.pattern})(?!\S)")
 _SPLIT = re.compile(r"([\s;|&(){}\[\]<>,\x00]+)")
 _SPLIT_TICK = re.compile(r"([\s;|&(){}\[\]<>,\x00`]+)")
 # Separators a shell may not split a word at: brace expansion, globs, a PowerShell array and a
@@ -90,6 +100,8 @@ _NAMED_DESCRIPTOR = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # The `&` of `>&`, `<&` and `&>` belongs to the redirection, not a command boundary.
 _REDIRECT_AMP = re.compile(r"[<>]&|&(?=>)")
 _QUOTES = frozenset("\"'" + _TYPOGRAPHIC)
+# A token the split leaves empty stays a piece when it held one of these (`_pieces`).
+_KEPT = _QUOTES | {"^"}
 _EXPANSIONS = frozenset("$%@`")
 _DRIVE = re.compile(r"[a-z]:")
 _EXTENSIONS = (".exe", ".cmd", ".bat", ".com")
@@ -167,6 +179,8 @@ class _Piece:
     # descriptor glued to its operator (`2>`, PowerShell `*>`): the shell removes it from the
     # command's words.
     redirect: bool = False
+    # The separators right before it (with those of any token dropped in between).
+    before: str = ""
 
 
 def _soft(separator: str) -> bool:
@@ -177,7 +191,12 @@ def _closed(raw: str, before: str, after: str) -> bool:
     """Whether a raw token is one whole word that its own quotes close: whitespace (or the
     command's edge) on both sides, ASCII quotes only, each opened quote closed inside it, none
     escaped (`\\"`, `` `" ``, `^"`) and no escape at its end. A bash `"$@"` (any number of words)
-    and cmd's `%X%` (expanded into the text before quotes are read) never close a word."""
+    and cmd's `%X%` (expanded into the text before quotes are read) never close a word. Nor does
+    a single-quoted span holding a `"` (`'a"'`) or a quote doubled right after its close
+    (`"a\"\"\"`, PowerShell's `a"`): Windows PowerShell 5.1 passes that `"` on bare, so Git's
+    argument parser may join the word with the next ones (`git -C 'a"' 'x"' push` runs
+    `git -C "a x" push`). A `'` in a double-quoted span (`"O'Brien"`) keeps it closed: Git for
+    Windows' git.exe reads only `"` as a quote."""
     if not (before[-1:].isspace() and (not after or after[0].isspace())):
         return False
     if raw.endswith(("\\", "^", "`")) or "$@" in raw or "%" in raw:
@@ -189,10 +208,15 @@ def _closed(raw: str, before: str, after: str) -> bool:
         if ch in "\"'":
             if k and raw[k - 1] in "\\`^":
                 return False
-            if not quote:
-                quote = ch
-            elif quote == ch:
+            if quote == ch:
                 quote = ""
+            elif quote == '"':
+                # Git for Windows' git.exe reads only `"` as a quote: `-C "O'Brien"` is one word.
+                continue
+            elif quote or (k and raw[k - 1] == ch):
+                return False
+            else:
+                quote = ch
     return not quote and any(ch in "\"'" for ch in raw)
 
 
@@ -211,17 +235,28 @@ def _empty_word(raw: str, before: str, after: str) -> bool:
 def _pieces(command: str, *, tick_splits: bool, keep_empty: bool = False) -> list[_Piece]:
     """The tokens of one variant: quotes and carets deleted, then the backtick either deleted
     with the backslash kept (`tick_splits` false) or a separator with the backslash deleted.
-    A token left empty is dropped, as Windows PowerShell 5.1 drops an empty argument; with
-    `keep_empty`, an empty word (`_empty_word`) stays as a piece, as bash passes it on."""
+    A quoted span holding only separators (`" "`, `'('`, `">"`) is one token, its text those
+    separators. An empty word (`_empty_word`) is dropped, as Windows PowerShell 5.1 drops an
+    empty argument; with `keep_empty` it stays as a piece, as bash passes it on. Another token
+    left empty stays as a loose piece when it held a quote or caret (a piece of a quoted span the
+    split cut, or bash's literal `^`); one that held only an escape is dropped."""
     joined = _DOLLAR_QUOTE.sub("", _CONTINUED.sub("", command))
     parts = (_SPLIT_TICK if tick_splits else _SPLIT).split(joined)
     pieces: list[_Piece] = []
     before = "\n"
-    for k in range(0, len(parts), 2):
+    k = 0
+    while k < len(parts):
         raw = parts[k]
         after = parts[k + 1] if k + 1 < len(parts) else ""
+        k += 2
+        if raw in ("'", '"') and k < len(parts) and parts[k] == raw:
+            raw += after + raw
+            after = parts[k + 1] if k + 1 < len(parts) else ""
+            k += 2
         text = raw.translate(_DELETED).replace("\\" if tick_splits else "`", "")
-        if not text and not (keep_empty and _empty_word(raw, before, after)):
+        if not text and (
+            not set(raw) & _KEPT or (not keep_empty and _empty_word(raw, before, after))
+        ):
             before += after
             continue
         glued = _soft(before) or _soft(after)
@@ -243,7 +278,9 @@ def _pieces(command: str, *, tick_splits: bool, keep_empty: bool = False) -> lis
             )
         )
         pieces.append(
-            _Piece(text, loose, glued or expanded, after_break, "(" in before, closed, redirect)
+            _Piece(
+                text, loose, glued or expanded, after_break, "(" in before, closed, redirect, before
+            )
         )
         before = after
     return pieces
@@ -261,9 +298,10 @@ def shell_variants(command: str) -> tuple[list[str], list[str]]:
 
 def _settle(text: str, replacement: str) -> str:
     """`text` with each expansion replaced, again until nothing changes or `EXPANSION_PASSES`
-    passes are done."""
+    passes are done. An expansion that is a whole word (`-C $WT`) becomes an empty word (`""`),
+    as `-C "$WT"` does, so an option keeps its value in place."""
     for _ in range(EXPANSION_PASSES):
-        replaced = _EXPANSION.sub(replacement, text)
+        replaced = _EXPANSION.sub(replacement, _WHOLE_EXPANSION.sub('""', text))
         if replaced == text:
             break
         text = replaced
@@ -343,14 +381,22 @@ class _Facts:
     each worked out once, from the end backwards. Every git or gh word then costs a lookup, so the
     check stays linear in the command's length however many such words it holds."""
 
-    def __init__(self, pieces: list[_Piece]) -> None:
+    def __init__(self, pieces: list[_Piece], shifted: bool = False) -> None:
         self.pieces = pieces
         self.folded = [p.text.casefold() for p in pieces]
         self.git_seen: dict[tuple[int, bool], str | None] = {}
+        # The PowerShell reading of a variant whose expansion became an empty word and was
+        # dropped: git's later words may sit one place early (`_subcommand_reason`).
+        self.shifted = shifted
 
     @cached_property
     def any_push(self) -> bool:
         return any(map(_pushes, self.folded))
+
+    @cached_property
+    def push_from(self) -> list[bool]:
+        """Entry k: a token at k or later is a pushing word."""
+        return _any_from([_pushes(f) for f in self.folded])
 
     @cached_property
     def odd_or_push(self) -> list[bool]:
@@ -510,6 +556,10 @@ def _subcommand_reason(facts: _Facts, i: int, unsure: bool) -> str | None:
     reason = _tool_reason(word, facts, i + 1)
     if reason is not None:
         return reason
+    if facts.shifted:
+        # `-C "$WT" commit -m "fix: x"` read as `-C commit -m "fix: x"`: only a push counts here;
+        # the reading that keeps the empty word applies the rest.
+        return MSG_PUSH if sub.opened or (unsure and facts.push_from[i]) else None
     if sub.odd or sub.opened or not _SUBCOMMAND.fullmatch(word):
         return MSG_PUSH
     if unsure and facts.odd_or_push[i]:
@@ -562,8 +612,8 @@ def _names_alias(token: str) -> bool:
     return folded.startswith("alias.") or "=alias." in folded
 
 
-def _variant_reason(pieces: list[_Piece]) -> str | None:
-    facts = _Facts(pieces)
+def _variant_reason(pieces: list[_Piece], shifted: bool = False) -> str | None:
+    facts = _Facts(pieces, shifted)
     uses_git = False
     for at, piece in enumerate(pieces):
         for word in _command_words(piece.text):
@@ -601,13 +651,15 @@ def _readings(text: str, tick_splits: bool) -> list[list[_Piece]]:
 def push_reason(command: str) -> str | None:
     """Why the guard refuses this shell command, or None. Any variant refusing refuses: each
     expansion variant (`expansion_variants`), split both ways (`shell_variants`), each read with
-    an empty quoted word kept and dropped (`_readings`)."""
+    an empty quoted word kept and dropped (`_readings`). The dropped reading of a variant with an
+    expansion removed reads git's subcommand place for a push only (`_Facts.shifted`)."""
     if len(command) > MAX_COMMAND:
         return MSG_TOO_LONG
+    command = _BRACED.sub(r"$\1", command)
     for text in expansion_variants(command):
         for tick_splits in (False, True):
-            for pieces in _readings(text, tick_splits):
-                reason = _variant_reason(pieces)
+            for n, pieces in enumerate(_readings(text, tick_splits)):
+                reason = _variant_reason(pieces, n == 1 and text != command)
                 if reason is not None:
                     return reason
     return None

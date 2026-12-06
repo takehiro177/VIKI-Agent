@@ -565,6 +565,38 @@ EMPTY_ALLOWED = [
 ]
 
 
+# PR #72 review (pre-existing since #70): with an expansion removed (`-C "$WT"` read as `-C ""`,
+# then dropped, or `-C $WT` read as `-C`), `-C` took the subcommand as its value, so the next word
+# sat in the subcommand place and an ordinary commit refused. Such a variant now refuses only on
+# a pushing word, a PowerShell `(...)` there, or a later push after an unsure option.
+SHIFTED_ALLOWED = [
+    'git -C "$WT" commit -m "fix: x"',
+    'git -C "$WT" commit -m "feat(ui): x"',
+    'git -C "${WT}" commit -m "docs: y"',
+    'git -C $WT commit -m "fix: x"',
+    'git -C "$WT" checkout -b viki/x',
+    'git -C "$WT" rebase origin/main',
+]
+SHIFTED_PUSH = [
+    'git -C "$E" x push',
+    "git -C $E x push",
+    'git -C "$E" x (echo push)',
+    'git -C "$E" "a b" push',
+    "gi${x}t -C a push",
+    "git pu${x}sh",
+]
+
+
+@pytest.mark.parametrize("command", SHIFTED_ALLOWED)
+def test_a_removed_expansion_does_not_shift_an_ordinary_command(command: str) -> None:
+    assert push_reason(command) is None
+
+
+@pytest.mark.parametrize("command", SHIFTED_PUSH)
+def test_a_removed_expansion_still_finds_a_shifted_push(command: str) -> None:
+    assert push_reason(command) == MSG_PUSH
+
+
 @pytest.mark.parametrize("command", EMPTY_PUSH)
 def test_an_empty_quoted_word_is_read_kept_and_dropped(command: str) -> None:
     assert push_reason(command) == MSG_PUSH
@@ -650,6 +682,80 @@ def test_a_redirection_around_a_read_is_allowed(command: str) -> None:
     assert push_reason(command) is None
 
 
+# Security review of public main (fix2): a quoted span holding only separators was split apart
+# and dropped, so an option took the next word as its value (`git --namespace "(" push origin
+# HEAD:x` pushed into a local bare repo). It is one word now, and a `<` or `>` inside it is no
+# redirection; a quote-holding token the split leaves empty stays as a loose word.
+SPAN_PUSH = [
+    'git --namespace " " push origin HEAD:x',
+    'git -C " " push origin main',
+    'git --namespace "(" push origin HEAD:x',
+    "git --namespace ' ' push origin HEAD:x",
+    'git -c " " push',
+    'git --git-dir "(" push',
+    'git -C " " >x push',
+    'git -C ">" push origin main',
+    'git -C "|;&" push origin main',
+    "git -C ' \"' push origin main",
+    "git -C \u2018 \u2019 push origin main",
+    "git -C ^ push origin main",
+]
+SPAN_ALLOWED = [
+    'git commit -m " "',
+    'git log --grep "a > b"',
+    'git commit -m "fix (ui)"',
+    'echo ">" && git status',
+    'git -C "C:/w/wt" commit -m "x > y; z"',
+    'gh pr view 1 --json "title,body"',
+    'git -C " " status',
+    'git -C "$WT" `\n  commit -m x',
+]
+
+
+@pytest.mark.parametrize("command", SPAN_PUSH)
+def test_a_quoted_span_of_separators_is_one_word(command: str) -> None:
+    assert push_reason(command) == MSG_PUSH
+
+
+@pytest.mark.parametrize("command", SPAN_ALLOWED)
+def test_a_quoted_span_of_separators_alone_is_allowed(command: str) -> None:
+    assert push_reason(command) is None
+
+
+def test_a_quoted_span_of_separators_keeps_its_text() -> None:
+    assert shell_variants('git -C " " x')[0] == ["git", "-C", " ", "x"]
+    assert shell_variants('echo "(" "a b"')[0] == ["echo", "(", "a", "b"]
+
+
+# The same review: a value counted as closed by its own quotes while holding a `"` in single
+# quotes, or a doubled quote. Windows PowerShell 5.1 passes that `"` on bare, so Git's argument
+# parser joins it with the next word: `git -C 'a"' 'x"' push` ran `git -C "a x" push` and pushed
+# into a local bare repo. Such a value is loose now. A `'` in double quotes keeps it closed.
+MIXED_PUSH = [
+    "git -C 'a\"' 'x\"' push origin main",
+    'git -C "a""" "x""" push origin main',
+    "git -C 'a\"' push origin HEAD '\"'",
+    'git -C "a\'""" push x',
+    "git -C 'a''b' x push",
+    "git -c 'a=\"b' x push",
+]
+MIXED_ALLOWED = [
+    'git -C "C:/w/O\'Brien/wt" commit -m "$(cat <<\'EOF\'\nfix: x\nEOF\n)"',
+    'git -c "user.name=O\'Brien" commit -m "$MSG"',
+    'git -C "a\'" x push',
+]
+
+
+@pytest.mark.parametrize("command", MIXED_ALLOWED)
+def test_an_apostrophe_in_double_quotes_keeps_a_value_closed(command: str) -> None:
+    assert push_reason(command) is None
+
+
+@pytest.mark.parametrize("command", MIXED_PUSH)
+def test_a_value_holding_another_quote_is_not_closed(command: str) -> None:
+    assert push_reason(command) == MSG_PUSH
+
+
 def test_a_here_doc_body_keeps_its_verdict() -> None:
     assert push_reason("cat <<'EOF' > notes.txt\ngit push\nEOF") == MSG_PUSH
 
@@ -711,6 +817,12 @@ def _fill(unit: str) -> str:
         'git >"a ',
         "gh api -X >a ",
         "git lfs 2>x ",
+        # fix2: quoted spans of separators and loose quote fragments.
+        'git -C " " ',
+        "\" \" ' ' ",
+        'git -C "( ',
+        "git -C 'a\" ",
+        "^ ",
     ],
 )
 def test_the_longest_command_is_checked_quickly(unit: str) -> None:
