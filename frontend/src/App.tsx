@@ -343,6 +343,7 @@ import {
   CodeSidebar,
   codeFolderKey,
 } from "./components/Workbench/CodeSidebar";
+import { FilePalette, isFileFinderKey } from "./components/Workbench/FilePalette";
 import type { PullChatTarget, ReviewPulls } from "./components/Workbench/PullRequest";
 import { QuickOpen } from "./components/Workbench/QuickOpen";
 import { ArtifactContext } from "./context/artifactContext";
@@ -415,7 +416,6 @@ import { needsYou, threadNeedsAnswer } from "./state/needsYou";
 import {
   clearActive,
   closeTab,
-  type Edge,
   FILE_PANE_MIN,
   focusedGroup,
   focusGroup,
@@ -423,11 +423,13 @@ import {
   isChatTab,
   isTerminalTab,
   isThreadTab,
+  keepTab,
   kindOf,
   MAX_PANES,
   MAX_TABS,
   moveTab,
-  openFile,
+  type OpenIntent,
+  openFileTab,
   openTab,
   openTerminal,
   openThread,
@@ -1089,9 +1091,9 @@ function openChatIn(l: PaneLayout, id: string | null): PaneLayout {
   return id === null ? clearActive(onChat) : openTab(onChat, id);
 }
 
-/** `l` with a new tab for `file` moved into pane `groupId` at `zone` (a centre drop on a chat
- * pane splits right, as `moveTab` does); `l` itself when the tabs are at their cap or the move
- * does not fit. */
+/** `l` with a new tab for `file` moved into pane `groupId` at `zone` (a centre drop joins that
+ * pane's strip, whatever it holds, as `moveTab` does); `l` itself when the tabs are at their cap
+ * or the move does not fit. */
 function withFileTab(
   l: PaneLayout,
   file: { workspaceId: string; ref: string },
@@ -1113,17 +1115,18 @@ function fileName(ref: string): string {
   return ref.split(/[\\/]/).pop() ?? ref;
 }
 
-/** `SessionTabs` whose file tab rows carry their file's name, path and unsaved-changes dot
- * (`getBuffer`). A file tab names no folder, unless another file tab in this strip has the same
- * name: then its ref's parent directory tells them apart. Chat tabs keep `folderOf`. It
- * re-renders on a code buffer change by itself, so typing in a code editor does not re-render the
- * whole App. */
+/** `SessionTabs` whose file tab rows carry their file's name, path, unsaved-changes dot
+ * (`getBuffer`) and preview mark (`preview`, kept by a double click through `onKeep`). A file tab
+ * names no folder, unless another file tab in this strip has the same name: then its ref's parent
+ * directory tells them apart. Chat tabs keep `folderOf`. It re-renders on a code buffer change by
+ * itself, so typing in a code editor does not re-render the whole App. */
 function TabStrip({
   files,
+  preview,
   sessions,
   folderOf,
   ...props
-}: SessionTabsProps & { files: PaneLayout["files"] }) {
+}: SessionTabsProps & { files: PaneLayout["files"]; preview: PaneLayout["preview"] }) {
   useCodeBuffers();
   const names = sessions.flatMap((row) => {
     const file = fileOf(files, row.session_id);
@@ -1144,7 +1147,12 @@ function TabStrip({
         if (!file) return row;
         const name = fileName(file.ref);
         const dirty = getBuffer(file.workspaceId, file.ref) !== undefined;
-        return { ...row, title: name, file: { name, ref: file.ref, dirty } };
+        const fileRow = { name, ref: file.ref, dirty };
+        return {
+          ...row,
+          title: name,
+          file: preview.includes(row.session_id) ? { ...fileRow, preview: true } : fileRow,
+        };
       })}
     />
   );
@@ -1872,8 +1880,19 @@ export function App({
   // The terminal tab the user just chose (`focusTerminalTab`), the same way: its screen takes the
   // keyboard in the commit that shows it, and a restore or another pane's change leaves it alone.
   const freshTerminalTab = useRef<string | null>(null);
+  // The layout a quote from a file tab asked for (`quotePane`): the Message box it brings back
+  // takes the keyboard in the commit that shows that layout, since the box is not drawn before.
+  const messageBoxWish = useRef<PaneLayout | null>(null);
   useEffect(() => {
     freshFileTab.current = null;
+    if (messageBoxWish.current !== null && messageBoxWish.current === newestPanes.current) {
+      messageBoxWish.current = null;
+      const active = focusedGroup(newestPanes.current).active;
+      (
+        focusedMessageBox() ??
+        (active === null ? null : document.getElementById(`session-tab-${active}`))
+      )?.focus();
+    }
     // A tab whose terminal the list does not name yet (a start whose reply beat the list) shows
     // an empty body, so its wish waits for the screen to mount while the tab stays on show.
     const tab = freshTerminalTab.current;
@@ -2417,6 +2436,7 @@ export function App({
   const emptyPaneEditors = useRef(new Map<string, string>());
   const prestarts = useRef(new Map<string, PrestartChip>());
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [fileFinderOpen, setFileFinderOpen] = useState(false);
   const [decisionsOpen, setDecisionsOpen] = useState(false);
   // Bumped when the inbox opens and after every recorded decision, so the section re-reads the
   // list.
@@ -2730,6 +2750,9 @@ export function App({
   // Ctrl+\ ("split"), Ctrl+1…4 (that pane) and Alt+W ("close") act on the panes and report
   // whether they did.
   const paneKeyRef = useRef<(key: "split" | "close" | number) => boolean>(() => false);
+  // Ctrl+P (Cmd+P on macOS) opens the file finder on the chat's project and reports whether it
+  // did, so the browser's own Print runs wherever the finder has nothing to search.
+  const fileFinderRef = useRef<() => boolean>(() => false);
 
   useEffect(() => {
     restStore.start();
@@ -2853,6 +2876,10 @@ export function App({
       }
       // A keystroke that is still being composed is not a command.
       if (event.isComposing || event.keyCode === 229) return;
+      if (isFileFinderKey(event, mac)) {
+        if (!event.defaultPrevented && fileFinderRef.current()) event.preventDefault();
+        return;
+      }
       if (
         (event.ctrlKey || (mac && event.metaKey)) &&
         !event.altKey &&
@@ -3347,7 +3374,15 @@ export function App({
     const chatPane = paneGroups(restoredLayout).find(
       (group) => group.id === restoredLayout.focusedChat,
     );
-    const focused = chatPane?.active ?? null;
+    const front = chatPane?.active ?? null;
+    // A file or terminal tab in front of the chat pane is no chat, yet the sidebar follows the
+    // chat beside it (the About line): the pane's first chat is selected, and opened like the
+    // active ones above.
+    const beside =
+      front !== null && !isChatTab(front) && !isThreadTab(front)
+        ? chatPane?.tabs.find((tab) => chatSinkAllowed(tab) && !archivingNow.current.has(tab))
+        : undefined;
+    const focused = beside ?? front;
     if (
       focused === null ||
       !chatSinkAllowed(focused) ||
@@ -3356,6 +3391,10 @@ export function App({
       visitSerial > 0
     )
       return;
+    if (beside !== undefined && !held[beside]) {
+      quietOpens.current.add(beside);
+      viki.actions.openExistingSession(beside);
+    }
     currentCodeRequest.current = null;
     setCodeRequest(null);
     setSelectedIdState(focused);
@@ -3866,18 +3905,27 @@ export function App({
     }
     return tab;
   }
-  /** Closes terminal or thread tab `tab` alone: no `terminal.close`, so a terminal keeps running
-   * (its screen parks once no pane shows it), and a thread stays saved; the layout drops the
-   * tab's `terminals` or `threads` entry with it. When the tab was the focused pane's active one
-   * and a chat other than the selected one would take its place, the selected chat's tab comes
-   * back instead, so the pane on screen and the keys acting on it still mean the selected chat.
-   * With no chat selected, the neighbour chat tab is shown and selected, as closing a chat tab
-   * does. */
+  /** Closes terminal, thread or file tab `tab` alone: no `terminal.close`, so a terminal keeps
+   * running (its screen parks once no pane shows it), and a thread stays saved; the layout drops
+   * the tab's `terminals`, `threads` or `files` entry with it. When the tab was the focused
+   * pane's active one and a chat other than the selected one would take its place, the selected
+   * chat's tab comes back instead, so the pane on screen and the keys acting on it still mean the
+   * selected chat. With no chat selected, the neighbour chat tab is shown and selected, as
+   * closing a chat tab does. */
   function closeSideTab(tab: string): void {
     const before = newestPanes.current;
-    if (terminalOf(before, tab) === undefined && threadOf(before, tab) === undefined) return;
+    if (
+      terminalOf(before, tab) === undefined &&
+      threadOf(before, tab) === undefined &&
+      !fileOf(before.files, tab)
+    )
+      return;
     const next = updatePanes((l) => closeTab(l, tab));
     if (focusedGroup(before).active !== tab) return;
+    // A file tab in front had the keyboard; the chat that comes back takes it, or its tab when the
+    // Message box is not drawn (`messageBoxWish`), so the focus never falls to the page body.
+    const wasFile = Boolean(fileOf(before.files, tab));
+    if (wasFile) messageBoxWish.current = next;
     const now = focusedGroup(next).active;
     const selected = selectionRef.current;
     if (now === selected || (now !== null && (!isChatTab(now) || fileOf(next.files, now)))) return;
@@ -3885,7 +3933,8 @@ export function App({
       if (now !== null && !archivingNow.current.has(now)) showChat(now);
       return;
     }
-    updatePanes((l) => openChatIn(l, selected));
+    const shown = updatePanes((l) => openChatIn(l, selected));
+    if (wasFile) messageBoxWish.current = shown;
   }
   /** End terminal: the server closes it. Its tab goes once the list drops it (the pruning effect
    * by `staleTerminalTabs`). False when the request could not be sent. */
@@ -3929,17 +3978,35 @@ export function App({
     updatePanes((l) => moveTab(l, tab, { group: groupId, zone, ...(before ? { before } : {}) }));
     showThread(tab);
   }
-  /** A file tab chosen: active in its pane while the panes sit side by side. Otherwise one pane
-   * shows the chat, with every tab in its strip: the file opens in the middle preview and the
-   * layout's focus stays on that chat's pane, so Alt+W and Ctrl+\ act on the chat. */
+  /** A file tab chosen: active in its pane while the panes sit side by side, or while its pane is
+   * a chat pane, which one pane shows too. Otherwise one pane shows the chat, with every tab in
+   * its strip, and the tab sits in a file pane nobody sees: the file opens in the middle preview
+   * and the layout's focus stays on that chat's pane, so Alt+W and Ctrl+\ act on the chat. */
   function showFile(id: string): void {
-    if (visibleMultiPanes) {
+    const own = groupOf(newestPanes.current, id);
+    if (visibleMultiPanes || (own && kindOf(own) === "chat")) {
       updatePanes((l) => openTab(l, id));
       return;
     }
     const file = fileOf(newestPanes.current.files, id);
     const request = file ? codeRequestFor(file) : null;
     if (request) openCodeRequest(request);
+  }
+  /** Preview tab `tab` kept: a double click on it, its Keep open, or a first real edit in it. */
+  function keepFileTab(tab: string): void {
+    updatePanes((l) => keepTab(l, tab));
+    // Keep open unmounts with the preview line and takes the focus with it: the kept tab's button
+    // takes it, unless the keep came from typing in the file's editor.
+    const held = document.activeElement;
+    if (
+      held instanceof HTMLElement &&
+      held.closest("textarea, input, select, .cm-editor, [contenteditable]")
+    )
+      return;
+    focusFileTabButton(tab);
+  }
+  function focusFileTabButton(tab: string): void {
+    document.getElementById(`session-tab-${tab}`)?.focus();
   }
   /** Puts chat `id` in pane `groupId` at `zone` (in the centre, before tab `before`) and shows
    * it. The id can come from a drag payload, so only a canonical one that names no shared thread
@@ -3957,7 +4024,7 @@ export function App({
   }
   /** A tab dropped on pane `groupId`'s strip or moved by its menu: a chat as `placeChat` places
    * it, a terminal tab as `placeTerminal`, a thread tab as `placeThread`; one of this window's
-   * file tabs moved there (a centre drop on a chat pane splits right, as `moveTab` does). */
+   * file tabs moved there (a centre drop joins that pane's strip, as `moveTab` does). */
   function placeTab(groupId: string, id: string, zone: Zone, before?: string): void {
     if (isTerminalTab(id)) {
       placeTerminal(groupId, id, zone, before);
@@ -3974,10 +4041,11 @@ export function App({
     updatePanes((l) => moveTab(l, id, { group: groupId, zone, ...(before ? { before } : {}) }));
   }
   /** A drop on pane `groupId` (Shell's drop zones): a chat as `placeChat` places it; one of this
-   * window's file tabs moved there while the panes sit side by side (a centre drop on a chat pane
-   * splits right, as `moveTab` does); a file of one of this window's code folders as a new tab
-   * there (`withFileTab`), or in the middle preview when no pane would show it. Any other file
-   * tab id, and a file of any other folder, is ignored. */
+   * window's file tabs moved there while the panes sit side by side (a centre drop joins that
+   * pane's strip, as `moveTab` does); a file of one of this window's code folders as a new kept
+   * tab there (`withFileTab`): in the middle at any width, at an edge while a new pane may open;
+   * else in the middle preview. Any other file tab id, and a file of any other folder, is
+   * ignored. */
   function dropOnPane(groupId: string, payload: DropPayload, zone: Zone): void {
     if (payload.kind === "chat") {
       placeChat(groupId, payload.id, zone);
@@ -4007,24 +4075,20 @@ export function App({
     let placed = false;
     updatePanes((l) => {
       const next =
-        layout.rightDocked && (l.root.kind === "group" || visibleMultiPanes)
+        zone === "center" || (layout.rightDocked && (l.root.kind === "group" || visibleMultiPanes))
           ? withFileTab(l, file, groupId, zone)
           : l;
-      // One pane shows the chat alone, so a layout of one (file) pane would hide the file.
-      placed = next !== l && next.root.kind === "split";
-      return placed ? next : l;
+      placed = next !== l;
+      return next;
     });
     focusOpenedFile(before);
     if (!placed) openCodeRequest(request);
   }
-  /** The strip's drag and Ctrl+Shift+Arrow: before `before` in the pane holding it when that
-   * pane holds the same kind of tab, else in the pane holding `id`, else in the focused chat
-   * pane. */
+  /** The strip's drag and Ctrl+Shift+Arrow: before `before` in the pane holding it, whatever
+   * that pane holds, else in the pane holding `id`, else in the focused chat pane. */
   function moveChatTab(id: string, before: string | null): void {
     const l = panes.layout;
-    const target = before === null ? undefined : groupOf(l, before);
-    const beside =
-      target && (kindOf(target) === "file") === Boolean(fileOf(l.files, id)) ? target : undefined;
+    const beside = before === null ? undefined : groupOf(l, before);
     const group = beside ?? groupOf(l, id);
     placeTab(
       group?.id ?? l.focusedChat ?? l.focused,
@@ -4033,16 +4097,26 @@ export function App({
       beside ? (before ?? undefined) : undefined,
     );
   }
-  /** Closing a tab never closes its chat, nor a terminal or thread tab its terminal or thread
-   * (`closeSideTab`). Closing the selected chat's tab shows the focused chat pane's new active
-   * tab instead, or nothing when that pane has none; when that tab is a terminal or a thread, it
-   * shows and nothing is selected. */
+  /** Closing a tab never closes its chat, nor a terminal or thread tab its terminal or thread,
+   * and a file tab in a chat pane goes as a terminal tab does (`closeSideTab`). Closing the
+   * selected chat's tab shows the focused chat pane's new active tab instead, or nothing when
+   * that pane has none; when that tab is a terminal or a thread, it shows and nothing is
+   * selected. */
   function closeChatTab(id: string): void {
-    if (isTerminalTab(id) || isThreadTab(id)) {
+    const own = groupOf(newestPanes.current, id);
+    if (
+      isTerminalTab(id) ||
+      isThreadTab(id) ||
+      (fileOf(newestPanes.current.files, id) && own && kindOf(own) === "chat")
+    ) {
       closeSideTab(id);
       return;
     }
+    const wasFile = Boolean(fileOf(newestPanes.current.files, id));
     const next = updatePanes((l) => closeTab(l, id));
+    // A split file pane's tab had the keyboard: the Message box or the active tab button takes it
+    // (`messageBoxWish`), so the focus never falls to the page body.
+    if (wasFile) messageBoxWish.current = next;
     if (selectionRef.current !== id && selectedIdState !== id) return;
     if (kindOf(focusedGroup(next)) === "file") return;
     const active = paneGroups(next).find((group) => group.id === next.focusedChat)?.active ?? null;
@@ -4100,10 +4174,10 @@ export function App({
     layout.rightDocked &&
     (panes.layout.root.kind === "group" || visibleMultiPanes) &&
     paneGroups(panes.layout).length < MAX_PANES;
-  /** Whether tab `id` can move into a new pane at `zone` of its own (a file tab: open a second
-   * view of its file there, `splitFile`): a new pane may open, the split changes the layout (a
-   * pane's only chat tab cannot split off itself), and there is room on that axis for two panes
-   * of the tab's kind. While the layout holds one pane the right rail still docks over it, so its
+  /** Whether tab `id` can move into a new pane at `zone` of its own (a file tab, in any pane:
+   * open a second view of its file there, `splitFile`): a new pane may open, the split changes
+   * the layout (a pane's only chat tab cannot split off itself), and there is room on that axis
+   * for two panes of the tab's kind. While the layout holds one pane the right rail still docks over it, so its
    * box reads narrower than a split would actually leave it; `zone === "right"` then reads
    * Shell's own row budget off the pane's box (`data-row-room`, the width multi mode would give
    * it) instead of the box's own width, optimistic like Shell's own drop zones until that budget
@@ -4114,7 +4188,7 @@ export function App({
     const l = newestPanes.current;
     const own = groupOf(l, id);
     if (!canSplit || !own) return false;
-    const file = kindOf(own) === "file";
+    const file = Boolean(fileOf(l.files, id));
     const floor = file ? FILE_PANE_MIN : PANE_MIN;
     const box = document.querySelector(`[data-pane="${own.id}"]`);
     const rect = box?.getBoundingClientRect();
@@ -4132,7 +4206,7 @@ export function App({
   function splitTab(id: string, zone: "right" | "bottom"): boolean {
     const own = groupOf(newestPanes.current, id);
     if (!own || !canSplitTab(id, zone)) return false;
-    if (kindOf(own) === "file") {
+    if (fileOf(newestPanes.current.files, id)) {
       const before = newestPanes.current;
       updatePanes((l) => splitFile(l, id, zone));
       focusOpenedFile(before);
@@ -4149,8 +4223,7 @@ export function App({
     for (const tab of closing?.tabs ?? []) if (tab !== selected) closeChatTab(tab);
     if (selected !== null && closing?.tabs.includes(selected)) closeChatTab(selected);
   }
-  /** A tab's actions: split it right or down, move it to another pane holding its kind of tab,
-   * close its pane, or open a chat in a new window; a terminal tab ends its terminal instead
+  /** A tab's actions: split it right or down, move it to any other pane, close its pane, or open a chat in a new window; a terminal tab ends its terminal instead
    * (`endTerminal`, whose tab goes once the list drops it), and has no window of its own, nor
    * has a thread tab or a file tab. */
   function tabMenu(id: string): TabMenuItem[] {
@@ -4170,7 +4243,7 @@ export function App({
       },
     ];
     all.forEach((group, index) => {
-      if (group !== own && kindOf(group) === kindOf(own))
+      if (group !== own)
         items.push({
           label: `Move to pane ${index + 1}`,
           onSelect: () => placeTab(group.id, id, "center"),
@@ -5857,20 +5930,29 @@ export function App({
           (folder) => folder.workspace_id === chatRoot.workspace_id && folder.root_available,
         ) ?? null)
       : null);
-  /** Opens a path of the selected chat in `folder`, as `openCodeFile` does. */
-  function openFolderCode(folder: WorkspaceJson | null, path: string, withDiff: boolean): void {
+  /** Opens a path of the selected chat in `folder` (`openFile`), once `folder`'s registration
+   * admits it, as `openCodeFile` does; kept unless `intent` asks for a preview. */
+  function openFolderCode(
+    folder: WorkspaceJson | null,
+    path: string,
+    withDiff: boolean,
+    intent: OpenIntent = "keep",
+  ): void {
     if (!codeApi || !folder) return;
-    openCodeFile({
+    const request = {
       api: codeApi,
       folder: { ...folder },
       folderKey: codeFolderKey(folder),
       path,
       withDiff,
-    });
+    };
+    if (admittedCodeRequest(request))
+      openFile({ workspaceId: folder.workspace_id, ref: path }, intent, { withDiff });
   }
-  /** Opens a path of the selected chat, in the chat's code folder. */
-  function openChatCode(path: string, withDiff: boolean): void {
-    openFolderCode(chatCodeFolder, path, withDiff);
+  /** Opens a path of the selected chat, in the chat's code folder: a "Files in this chat" row's
+   * click asks for a preview, its double click for a kept tab. */
+  function openChatCode(path: string, withDiff: boolean, intent: OpenIntent = "keep"): void {
+    openFolderCode(chatCodeFolder, path, withDiff, intent);
   }
   // Asked, not re-derived: the button, both chords (through `handleNewSession`) and the
   // composer's new-session branch are three entry points for one rule, and the rule is the
@@ -6312,48 +6394,64 @@ export function App({
     selectCodeRequest(request);
   }
 
-  /** The folder tree's, a chat's file rows' and the Git chip's open: in a pane when one shows the
-   * file (`openInPane`), else in the middle preview. From Projects the chat is shown first. */
+  /** The folder tree's, the project page's and the Git chip's open: a kept file tab
+   * (`openFile`) once `request`'s folder registration admits it; null closes the middle
+   * preview. */
   function openCodeFile(request: CodeOpenRequest | null): void {
-    if (request && !admittedCodeRequest(request)) return;
-    if (request && view === "projects" && !navigate({ view: "chat" })) return;
-    if (request && openInPane(request)) return;
-    openCodeRequest(request);
+    if (!request) {
+      openCodeRequest(null);
+      return;
+    }
+    if (!admittedCodeRequest(request)) return;
+    openFile({ workspaceId: request.folder.workspace_id, ref: request.path }, "keep", {
+      withDiff: request.withDiff,
+    });
   }
 
-  /** Opens `request`'s file in a pane while the panes can sit side by side (`openFile`): the
-   * focused file pane, else the first one, else a new one beside the focused chat pane when
-   * `fileRoom` allows. False, changing nothing, when no pane would show it. */
-  function openInPane(request: CodeOpenRequest): boolean {
-    if (
-      !organization ||
-      staleWindow ||
-      archiveOpen ||
-      !layout.rightDocked ||
-      (newestPanes.current.root.kind === "split" && !visibleMultiPanes) ||
-      !fileApi
-    )
-      return false;
-    const file = { workspaceId: request.folder.workspace_id, ref: request.path };
+  /** The one opener for a file of this window's code folders. The chat view shows first. With
+   * the panes drawn, `target` opens as a tab of the chat's own pane (`openFileTab`): a "preview"
+   * tab the next preview replaces, or a kept one, which also takes the keyboard; a file with
+   * unsaved changes always opens kept. The middle preview and a right drawer then close. Without
+   * panes, when no tab fits, or when only a file pane nobody sees would show it, the file opens in
+   * the middle preview. Nothing for a file outside a registered folder with its root available. */
+  function openFile(
+    target: { workspaceId: string; ref: string },
+    intent: OpenIntent,
+    options: { withDiff?: boolean } = {},
+  ): void {
+    const found = codeRequestFor(target);
+    if (!found) return;
+    if (view !== "chat" && !navigate({ view: "chat" })) return;
+    const request = { ...found, withDiff: options.withDiff ?? false };
+    if (!organization || staleWindow || archiveOpen || !fileApi) {
+      openCodeRequest(request);
+      return;
+    }
+    const kept = getBuffer(target.workspaceId, target.ref) !== undefined ? "keep" : intent;
     const before = newestPanes.current;
-    let opened = false;
     const next = updatePanes((l) => {
-      const placed = openFile(l, file, fileRoom);
-      // One pane shows the chat alone, so a layout of one (file) pane would hide the file.
-      if (placed === null || placed.root.kind !== "split") return l;
-      opened = true;
-      return placed;
+      const placed = openFileTab(l, target, kept);
+      // One pane shows a chat pane: a file pane it would focus stays out of sight.
+      return placed && (visibleMultiPanes || kindOf(focusedGroup(placed)) === "chat") ? placed : l;
     });
-    if (!opened) return false;
-    // A new tab starts from this request, its diff included; a tab already open keeps its own.
     const tab = focusedGroup(next).active;
-    const kept = tab === null ? undefined : fileRequests.current.get(tab);
-    if (tab !== null && (kept?.folder.workspace_id !== file.workspaceId || kept.path !== file.ref))
+    const shown = tab === null ? undefined : fileOf(next.files, tab);
+    if (tab === null || shown?.workspaceId !== target.workspaceId || shown.ref !== target.ref) {
+      openCodeRequest(request);
+      return;
+    }
+    // A new tab starts from this request, its diff included; a tab already open keeps its own.
+    const held = fileRequests.current.get(tab);
+    if (held?.folder.workspace_id !== target.workspaceId || held.path !== target.ref)
       fileRequests.current.set(tab, { ...request, api: fileApi });
-    focusOpenedFile(before);
+    // The pick of a file whose tab already fronts the pane mounts nothing new, so the focus goes
+    // to that tab's button, where Keep open sends it, as the Ctrl+P palette does not restore it.
+    if (kept === "keep") {
+      if (focusedGroup(before).active === tab) focusFileTabButton(tab);
+      else focusOpenedFile(before);
+    }
     if (currentCodeRequest.current) selectCodeRequest(null);
     if (drawer === "right") setDrawer(null);
-    return true;
   }
 
   /** After a change that opened a file tab, active in the focused pane: its preview takes the
@@ -6362,26 +6460,6 @@ export function App({
   function focusOpenedFile(before: PaneLayout): void {
     const next = newestPanes.current;
     if (next !== before) freshFileTab.current = focusedGroup(next).active;
-  }
-
-  /** `openFile`'s room to split pane `groupId` at `edge` for a file pane: the panes sit side by
-   * side and the pane measures at least twice the floor of the chat pane being split (the larger
-   * floor) on that axis; the one pane by the row its split would share (`data-row-room`).
-   * Unmeasured, as in jsdom, is no room. */
-  function fileRoom(groupId: string, edge: Edge): boolean {
-    const box = document.querySelector(`[data-pane="${groupId}"]`);
-    if (
-      !layout.rightDocked ||
-      (newestPanes.current.root.kind === "split" && !visibleMultiPanes) ||
-      !box
-    )
-      return false;
-    if (edge === "bottom") return box.getBoundingClientRect().height >= 2 * PANE_MIN.height;
-    const width =
-      paneGroups(newestPanes.current).length === 1
-        ? Number(box.getAttribute("data-row-room") ?? 0)
-        : box.getBoundingClientRect().width;
-    return edge === "right" && width >= 2 * PANE_MIN.width;
   }
 
   function closeCodePreview(): void {
@@ -6423,11 +6501,25 @@ export function App({
       codeCloseFocus.current = "composer";
   }
 
-  /** A file pane's quote: only from the request that pane still shows (`fileRequests`); the
-   * Message box takes the focus after it. */
+  /** A file tab's quote: only from the request that tab still shows (`fileRequests`); the
+   * Message box takes the focus after it. A file tab in a chat pane stands where that pane's chat
+   * and Message box go, so the selected chat (or, with none, the empty pane's new chat) shows
+   * first and the box takes the focus once it is drawn (`messageBoxWish`). */
   function quotePane(tab: string, quote: CodeQuote, request: CodeOpenRequest): void {
     if (fileRequests.current.get(tab) !== request) return;
-    if (quoteInDraft(quote, request, currentFileApi.current)) focusedMessageBox()?.focus();
+    if (!quoteInDraft(quote, request, currentFileApi.current)) return;
+    const own = groupOf(newestPanes.current, tab);
+    if (!own || kindOf(own) === "file") {
+      focusedMessageBox()?.focus();
+      return;
+    }
+    const selected = selectionRef.current;
+    const before = newestPanes.current;
+    const next = updatePanes((l) =>
+      selected !== null ? openChatIn(l, selected) : clearActive(focusGroup(l, own.id)),
+    );
+    if (next === before) focusedMessageBox()?.focus();
+    else messageBoxWish.current = next;
   }
 
   function selectRightRail(panel: RailTabId): void {
@@ -9742,6 +9834,28 @@ export function App({
     />
   );
 
+  // Ctrl+P is taken only in the chat view with no thread in front and a folder to search (the
+  // Files tab's own); anywhere else the key stays the browser's or the terminal's.
+  const fileFinderAvailable =
+    chatViewShown && frontThreadTab === null && Boolean(codeApi) && chatFilesFolder !== null;
+  fileFinderRef.current = () => {
+    if (!fileFinderAvailable) return false;
+    setFileFinderOpen(true);
+    return true;
+  };
+  const fileFinder =
+    fileFinderOpen && fileFinderAvailable && codeApi && chatFilesFolder ? (
+      <FilePalette
+        api={codeApi}
+        workspaceId={chatFilesFolder.workspace_id}
+        folderName={chatFilesFolder.name}
+        trusted={chatFilesFolder.policy === "ordinary"}
+        onPick={(ref) => openFolderCode(chatFilesFolder, ref, false)}
+        onClose={() => setFileFinderOpen(false)}
+        restoreFocusOnPick={false}
+      />
+    ) : null;
+
   // Ctrl+K opens the palette from every view, so it is built once and rendered beside whichever
   // shell is on screen — it is `position: fixed`, outside `.shell`, and belongs to neither.
   const palette = paletteOpen ? (
@@ -10919,6 +11033,19 @@ export function App({
           : [];
       })
     : [];
+  // The sidebar keeps following the last chat while a file or terminal tab is in front; the About
+  // line says whose it is.
+  const aboutActive = focusedGroup(panes.layout).active;
+  const aboutTitle =
+    drawnPanes &&
+    chatViewShown &&
+    frontThreadTab === null &&
+    selectedId !== null &&
+    aboutActive !== null &&
+    (fileOf(panes.layout.files, aboutActive) ||
+      (isTerminalTab(aboutActive) && tabDrawn(aboutActive)))
+      ? sessionLabel(selectedId, restSnapshot.sessions, metadata.sessions)
+      : null;
   // A plain chat's Home: not a thread's, not a Bot's (shown or still loading).
   const plainHome =
     homeShown &&
@@ -10927,7 +11054,7 @@ export function App({
     !botPending &&
     selectedView !== undefined;
   const rightRail = (
-    <RightRail pinned={pinnedNeeds}>
+    <RightRail pinned={pinnedNeeds} about={aboutTitle}>
       <RailTabs
         id={codeRailId}
         selected={rightRailPanel}
@@ -11259,7 +11386,7 @@ export function App({
                         api={codeApi}
                         folders={[chatFilesFolder]}
                         activeId={chatFilesFolder.workspace_id}
-                        selected={codeRequest}
+                        selected={sidebarFileRequest()}
                         onOpen={openCodeFile}
                         {...(projectsOn
                           ? {
@@ -11420,6 +11547,7 @@ export function App({
           rightRail={null}
         />
         {palette}
+        {fileFinder}
         {kanbanCount}
         {inbox}
         {arrivalStatus}
@@ -11450,13 +11578,26 @@ export function App({
   }
   // The tab strip takes the header's title row while the selected chat is one of its tabs, and
   // whenever panes sit side by side (one pane shows only when the layout does not fit); the
-  // selected tab's label then carries the title, or a terminal or thread tab active in the one
-  // pane shown, which is then the strip's selected tab. Otherwise it stays in the banner.
-  const shownActive = focusedGroup(panes.layout).active;
+  // selected tab's label then carries the title, or a terminal, thread or file tab active in the
+  // one chat pane shown, which is then the strip's selected tab. Otherwise it stays in the banner.
+  const shownGroup = focusedGroup(panes.layout);
+  const shownActive = shownGroup.active;
   const shownSideTab =
     shownActive !== null &&
-    (isThreadTab(shownActive) || (isTerminalTab(shownActive) && tabDrawn(shownActive)))
+    (isThreadTab(shownActive) ||
+      (isTerminalTab(shownActive) && tabDrawn(shownActive)) ||
+      (fileOf(panes.layout.files, shownActive) && kindOf(shownGroup) === "chat"))
       ? shownActive
+      : null;
+  // A split the frame cannot fit is drawn as one plain chat, from Shell's own `messages` and
+  // `composer` rather than a pane's slots: a file tab in front of the chat there takes those two.
+  const shownFileTab =
+    drawnPanes &&
+    multiPanes &&
+    !visibleMultiPanes &&
+    shownSideTab !== null &&
+    fileOf(panes.layout.files, shownSideTab)
+      ? shownSideTab
       : null;
   const tabsAsTitle =
     Boolean(organization) &&
@@ -11468,10 +11609,12 @@ export function App({
   const sessionTabs = (
     <TabStrip
       files={panes.layout.files}
+      preview={panes.layout.preview}
       sessions={tabs}
       selectedId={shownSideTab ?? selectedId}
       onSelect={showChat}
       onClose={closeChatTab}
+      onKeep={keepFileTab}
       pinned={pinnedTabs}
       onPin={(id, pinned) => updatePanes((l) => pinTab(l, id, pinned))}
       onMove={moveChatTab}
@@ -11600,6 +11743,15 @@ export function App({
     fileRequests.current.set(tab, request);
     return request;
   }
+  /** What the Files tab's tree marks as the open file: the middle preview's file, else the file tab
+   * in front of the focused pane, as a request with the sidebar's own client (the tree takes only
+   * a request read through `codeApi`). */
+  function sidebarFileRequest(): CodeOpenRequest | null {
+    if (codeRequest) return codeRequest;
+    const tab = drawnPanes && codeApi ? focusedGroup(panes.layout).active : null;
+    const request = tab === null ? null : paneRequest(tab);
+    return request && codeApi ? { ...request, api: codeApi } : null;
+  }
   /** The pane holding file tab `owner`, by its label, for a refused Edit's sentence. */
   function paneLabelOf(owner: string): string {
     const index = paneGroups(panes.layout).findIndex((group) => group.tabs.includes(owner));
@@ -11612,20 +11764,55 @@ export function App({
     updatePanes((l) => openTab(l, owner));
     document.getElementById(`session-tab-${owner}`)?.focus();
   }
-  /** File pane `group`'s slots: its strip of file tabs and its active file's preview, read
-   * through that file's registered code folder (`paneRequest`). */
+  /** File tab `tab`'s view of its file, read through `request` (`paneRequest`): a preview tab
+   * says so and offers Keep open (`keepFileTab`). "Loading file…" until the folder listing holds
+   * its folder. */
+  function fileView(tab: string, request: CodeOpenRequest | null): ReactNode {
+    if (!request) return <p role="status">Loading file…</p>;
+    return (
+      <CodePreview
+        key={tab}
+        api={request.api}
+        folders={codeFolders}
+        activeId={codeActive ? activeWorkspaceId : null}
+        request={request}
+        onQuote={(quote) => quotePane(tab, quote, request)}
+        onOpenInEditor={(workspaceId, ref, line) => {
+          if (
+            fileRequests.current.get(tab) === request &&
+            admittedCodeRequest(request, currentFileApi.current) &&
+            workspaceId === request.folder.workspace_id &&
+            ref === request.path
+          )
+            viki.actions.openCode(workspaceId, ref, line);
+        }}
+        onClose={() => closeChatTab(tab)}
+        fontSize={codeFontPx}
+        lineWrap={effectiveSettings?.["workbench.line_wrap"] === true}
+        {...(codeRecovery ? { recovery: codeRecovery } : {})}
+        viewId={tab}
+        ownerLabel={paneLabelOf}
+        onShowEditor={showEditor}
+        inPane
+        autoFocus={freshFileTab.current === tab}
+        {...(panes.layout.preview.includes(tab) ? { onKeep: () => keepFileTab(tab) } : {})}
+      />
+    );
+  }
+  /** File pane `group`'s slots: its strip of file tabs and its active file's view (`fileView`). */
   function filePaneSlots(group: PaneGroup, label: string): ReturnType<ShellPanes["pane"]> {
     const tab = group.active;
-    const request = tab === null ? null : paneRequest(tab);
     return {
       label,
       header: (
         <TabStrip
           files={panes.layout.files}
+          preview={panes.layout.preview}
           sessions={group.tabs.map(tabRow)}
           selectedId={group.id === panes.layout.focused ? tab : null}
           onSelect={showChat}
           onClose={closeChatTab}
+          onKeep={keepFileTab}
           pinned={pinnedTabs}
           onPin={(id, pinned) => updatePanes((l) => pinTab(l, id, pinned))}
           onMove={(id, before) => placeTab(group.id, id, "center", before ?? undefined)}
@@ -11634,37 +11821,46 @@ export function App({
           activeId={tab}
         />
       ),
-      messages:
-        tab === null ? null : request ? (
-          <CodePreview
-            key={tab}
-            api={request.api}
-            folders={codeFolders}
-            activeId={codeActive ? activeWorkspaceId : null}
-            request={request}
-            onQuote={(quote) => quotePane(tab, quote, request)}
-            onOpenInEditor={(workspaceId, ref, line) => {
-              if (
-                fileRequests.current.get(tab) === request &&
-                admittedCodeRequest(request, currentFileApi.current) &&
-                workspaceId === request.folder.workspace_id &&
-                ref === request.path
-              )
-                viki.actions.openCode(workspaceId, ref, line);
-            }}
-            onClose={() => closeChatTab(tab)}
-            fontSize={codeFontPx}
-            lineWrap={effectiveSettings?.["workbench.line_wrap"] === true}
-            {...(codeRecovery ? { recovery: codeRecovery } : {})}
-            viewId={tab}
-            ownerLabel={paneLabelOf}
-            onShowEditor={showEditor}
-            inPane
-            autoFocus={freshFileTab.current === tab}
+      messages: tab === null ? null : fileView(tab, paneRequest(tab)),
+      onActivate: () => activatePane(group.id),
+    };
+  }
+  /** Chat pane `group` while its active tab is a file tab, as `terminalPaneSlots` draws a
+   * terminal: the strip in the header, the file's view (`fileView`) in place of the messages and
+   * no message box. */
+  function fileTabSlots(
+    group: PaneGroup,
+    label: string,
+    focused: boolean,
+  ): ReturnType<ShellPanes["pane"]> {
+    const tab = group.active ?? "";
+    return {
+      label,
+      header: (
+        <>
+          <TabStrip
+            files={panes.layout.files}
+            preview={panes.layout.preview}
+            sessions={group.tabs.filter(tabDrawn).map(tabRow)}
+            selectedId={group.id === panes.layout.focused ? tab : null}
+            onSelect={showChat}
+            onClose={closeChatTab}
+            onKeep={keepFileTab}
+            pinned={pinnedTabs}
+            onPin={(id, pinned) => updatePanes((l) => pinTab(l, id, pinned))}
+            onMove={(id, before) => placeTab(group.id, id, "center", before ?? undefined)}
+            menuFor={tabMenu}
+            folderOf={tabFolderOf}
+            asTitle
+            paneLabel={label}
+            activeId={tab}
           />
-        ) : (
-          <p role="status">Loading file…</p>
-        ),
+          {focused && toolsToggle ? <HeaderTrail tools={toolsToggle} /> : null}
+        </>
+      ),
+      messages: null,
+      body: fileView(tab, paneRequest(tab)),
+      composer: null,
       onActivate: () => activatePane(group.id),
     };
   }
@@ -11684,11 +11880,14 @@ export function App({
       label,
       header: (
         <>
-          <SessionTabs
+          <TabStrip
+            files={panes.layout.files}
+            preview={panes.layout.preview}
             sessions={group.tabs.filter(tabDrawn).map(tabRow)}
             selectedId={group.id === panes.layout.focused && tabDrawn(tab) ? tab : null}
             onSelect={showChat}
             onClose={closeChatTab}
+            onKeep={keepFileTab}
             pinned={pinnedTabs}
             onPin={(id, pinned) => updatePanes((l) => pinTab(l, id, pinned))}
             onMove={(id, before) => placeTab(group.id, id, "center", before ?? undefined)}
@@ -11736,11 +11935,14 @@ export function App({
       label,
       header: (
         <>
-          <SessionTabs
+          <TabStrip
+            files={panes.layout.files}
+            preview={panes.layout.preview}
             sessions={group.tabs.filter(tabDrawn).map(tabRow)}
             selectedId={group.id === panes.layout.focused ? tab : null}
             onSelect={showChat}
             onClose={closeChatTab}
+            onKeep={keepFileTab}
             pinned={pinnedTabs}
             onPin={(id, pinned) => updatePanes((l) => pinTab(l, id, pinned))}
             onMove={(id, before) => placeTab(group.id, id, "center", before ?? undefined)}
@@ -12191,6 +12393,8 @@ export function App({
     if (group && kindOf(group) === "file") return filePaneSlots(group, label);
     const focused = groupId === (panes.layout.focusedChat ?? panes.layout.focused);
     const id = all[index]?.active ?? null;
+    if (group && id !== null && fileOf(panes.layout.files, id))
+      return fileTabSlots(group, label, focused);
     if (group && id !== null && isTerminalTab(id)) return terminalPaneSlots(group, label, focused);
     if (group && id !== null && isThreadTab(id)) return threadPaneSlots(group, label, focused);
     const paneView = id === null ? undefined : appSnapshot.sessions[id];
@@ -12239,11 +12443,14 @@ export function App({
             profileChips={!(focused && botChat?.sessionId === id)}
             {...(folderOf && id !== null ? { folder: folderOf(id) } : {})}
             tabs={
-              <SessionTabs
+              <TabStrip
+                files={panes.layout.files}
+                preview={panes.layout.preview}
                 sessions={(all[index]?.tabs ?? []).filter(tabDrawn).map(tabRow)}
                 selectedId={selectedId}
                 onSelect={showChat}
                 onClose={closeChatTab}
+                onKeep={keepFileTab}
                 pinned={pinnedTabs}
                 onPin={(tab, pinned) => updatePanes((l) => pinTab(l, tab, pinned))}
                 onMove={(tab, before) => placeTab(groupId, tab, "center", before ?? undefined)}
@@ -12454,7 +12661,9 @@ export function App({
             ) : null}
           </>
         }
-        messages={chatMessages}
+        messages={
+          shownFileTab !== null ? fileView(shownFileTab, paneRequest(shownFileTab)) : chatMessages
+        }
         {...(organization && !staleWindow && !archiveOpen
           ? {
               panes: {
@@ -12471,7 +12680,11 @@ export function App({
               },
             }
           : {})}
-        composer={renderComposer(selectedId, editorKey, selectedView, true, "single")}
+        composer={
+          shownFileTab !== null
+            ? null
+            : renderComposer(selectedId, editorKey, selectedView, true, "single")
+        }
         overlay={
           toastOpen ? (
             <SessionLimitToast
@@ -12527,6 +12740,7 @@ export function App({
         statusBar={statusBar}
       />
       {palette}
+      {fileFinder}
       {kanbanCount}
       {inbox}
       {arrivalStatus}

@@ -1,5 +1,14 @@
 import type { PaneLayout, PaneNode, PaneSplit } from "./panes";
-import { groups, isTerminalTab, isThreadTab, MAX_PANES, MAX_TABS, normalize } from "./panes";
+import {
+  closeTab,
+  groups,
+  isTerminalTab,
+  isThreadTab,
+  MAX_PANES,
+  MAX_TABS,
+  normalize,
+  tabKind,
+} from "./panes";
 
 /**
  * The wire form of a `PaneLayout`: a versioned JSON string, capped in size so a corrupt or
@@ -23,6 +32,15 @@ import { groups, isTerminalTab, isThreadTab, MAX_PANES, MAX_TABS, normalize } fr
  * thread-free layout writes exactly what it wrote before v4. Unlike terminals, thread tabs are
  * part of the setting: with one open, both forms are v4, and the setting's form carries
  * `"terminals":{}`. A build older than v4 reads a v4 text as no layout at all.
+ *
+ * v5 has v4's keys and lifts the two rules v1 to v4 hold on tab kinds: a group may mix a chat tab
+ * with a file, terminal or thread tab, and a layout may hold file groups alone. Each form is
+ * written as v5 only when it breaks one of those rules (`olderBuildsRead`), so every layout that
+ * keeps them writes the same bytes as before, and the storage form can be v5 while the setting's
+ * form is not. A build older than v5 reads a v5 text as no layout at all and starts with a single
+ * pane (`parseLayout`'s version gate, then `usePanes`'s fallback). A preview tab (see
+ * `PaneLayout.preview`) is never written: `serializeLayout` closes each one first
+ * (`withoutPreviews`), so opening or replacing one changes neither form.
  */
 
 export const MAX_LAYOUT_CHARS = 8192;
@@ -153,6 +171,29 @@ export function withoutTerminals(l: PaneLayout): PaneLayout {
     : stripped;
 }
 
+/** `l` with every preview tab closed (the active tab falls to its neighbour, as for any close):
+ * what a saved form holds, since a preview never outlives its window. `l` itself when it has none,
+ * so a layout without previews serializes to the same bytes it always did. A hand-built layout may
+ * lack the field. */
+export function withoutPreviews(l: PaneLayout): PaneLayout {
+  return (l.preview ?? []).reduce((next, tab) => closeTab(next, tab), l);
+}
+
+/** Whether a build that reads only v1 to v4 would accept `l` as written: every group holds only
+ * file tabs or none, and when a group holds only file tabs another group is empty or holds a
+ * non-file tab (v1 to v4 want a chat group beside any file group). */
+function olderBuildsRead(l: PaneLayout): boolean {
+  let fileGroup = false;
+  let otherGroup = false;
+  for (const g of groups(l)) {
+    const files = g.tabs.filter((tab) => tabKind(tab) === "file").length;
+    if (files === 0) otherGroup = true;
+    else if (files === g.tabs.length) fileGroup = true;
+    else return false;
+  }
+  return otherGroup || !fileGroup;
+}
+
 export interface SerializeOptions {
   /** False writes the setting's form (see `withoutTerminals`). Default true: the full form. */
   terminals?: boolean;
@@ -186,15 +227,16 @@ function fitTerminalFree(l: PaneLayout): { text: string; dropped: ReadonlySet<st
   }
 }
 
-/** The v4 setting's form of a terminal-free `l` that has a thread tab, and the tabs dropped to
- * bring it within MAX_LAYOUT_CHARS: inactive file tabs first, then inactive thread tabs (none
- * when it fits, or every candidate when even that does not). */
-function fitWithThreads(l: PaneLayout): { text: string; dropped: ReadonlySet<string> } {
+/** The v4 setting's form of a terminal-free `l` that has a thread tab (or its v5 form, which has
+ * the same keys), and the tabs dropped to bring it within MAX_LAYOUT_CHARS: inactive file tabs
+ * first, then inactive thread tabs (none when it fits, or every candidate when even that does
+ * not). */
+function fitWithThreads(l: PaneLayout, v: 4 | 5): { text: string; dropped: ReadonlySet<string> } {
   const dropped = new Set<string>();
   const candidates = [...droppableFileTabs(l), ...droppableThreadTabs(l)];
   for (;;) {
     const text = JSON.stringify({
-      v: 4,
+      v,
       focused: l.focused,
       pinned: l.pinned,
       root: toWire(l.root, dropped),
@@ -209,33 +251,48 @@ function fitWithThreads(l: PaneLayout): { text: string; dropped: ReadonlySet<str
 }
 
 export function serializeLayout(l: PaneLayout, options: SerializeOptions = {}): string {
-  // A thread tab makes both forms v4; without one, this writes exactly what v1 to v3 wrote.
-  if (Object.keys(l.threads).length > 0) {
-    const setting = fitWithThreads(withoutTerminals(l));
-    if (options.terminals === false) return setting.text;
-    // As in v3 below: the full form drops exactly the tabs the setting's form drops.
+  const whole = withoutPreviews(l);
+  const settingForm = withoutTerminals(whole);
+  // Each form picks its version on its own; one that keeps v1 to v4's rules writes what it wrote
+  // before v5. A thread tab makes both forms v4; without one, this writes exactly what v1 to v3 wrote.
+  const settingV5 = !olderBuildsRead(settingForm);
+  const setting =
+    settingV5 || Object.keys(whole.threads).length > 0
+      ? fitWithThreads(settingForm, settingV5 ? 5 : 4)
+      : fitTerminalFree(settingForm);
+  if (options.terminals === false) return setting.text;
+  // The full form drops exactly the tabs the setting's form drops, so a reload restores the same
+  // files the next save writes; MAX_V3_LAYOUT_CHARS leaves room for what terminals add.
+  if (!olderBuildsRead(whole)) {
     return JSON.stringify({
-      v: 4,
-      focused: l.focused,
-      pinned: l.pinned,
-      root: toWire(l.root, setting.dropped),
-      files: toWireFiles(l.files, setting.dropped),
-      terminals: toWireIds(l.terminals),
-      threads: toWireIds(l.threads, setting.dropped),
+      v: 5,
+      focused: whole.focused,
+      pinned: whole.pinned,
+      root: toWire(whole.root, setting.dropped),
+      files: toWireFiles(whole.files, setting.dropped),
+      terminals: toWireIds(whole.terminals),
+      threads: toWireIds(whole.threads, setting.dropped),
     });
   }
-  if (Object.keys(l.terminals).length === 0) return fitTerminalFree(l).text;
-  const setting = fitTerminalFree(withoutTerminals(l));
-  if (options.terminals === false) return setting.text;
-  // The full form drops exactly the file tabs the setting's form drops, so a reload restores the
-  // same files the next save writes; MAX_V3_LAYOUT_CHARS leaves room for what terminals add.
+  if (Object.keys(whole.threads).length > 0) {
+    return JSON.stringify({
+      v: 4,
+      focused: whole.focused,
+      pinned: whole.pinned,
+      root: toWire(whole.root, setting.dropped),
+      files: toWireFiles(whole.files, setting.dropped),
+      terminals: toWireIds(whole.terminals),
+      threads: toWireIds(whole.threads, setting.dropped),
+    });
+  }
+  if (Object.keys(whole.terminals).length === 0) return setting.text; // no terminal: the two forms are one
   return JSON.stringify({
     v: 3,
-    focused: l.focused,
-    pinned: l.pinned,
-    root: toWire(l.root, setting.dropped),
-    files: toWireFiles(l.files, setting.dropped),
-    terminals: toWireIds(l.terminals),
+    focused: whole.focused,
+    pinned: whole.pinned,
+    root: toWire(whole.root, setting.dropped),
+    files: toWireFiles(whole.files, setting.dropped),
+    terminals: toWireIds(whole.terminals),
   });
 }
 
@@ -314,21 +371,23 @@ function parseIds(
   return out;
 }
 
-const WIRE_KEYS: Readonly<Record<1 | 2 | 3 | 4, readonly string[]>> = {
+const WIRE_KEYS: Readonly<Record<1 | 2 | 3 | 4 | 5, readonly string[]>> = {
   1: ["v", "focused", "pinned", "root"],
   2: ["v", "focused", "pinned", "root", "files"],
   3: ["v", "focused", "pinned", "root", "files", "terminals"],
   4: ["v", "focused", "pinned", "root", "files", "terminals", "threads"],
+  5: ["v", "focused", "pinned", "root", "files", "terminals", "threads"],
 };
 
-/** Parses and validates a serialized layout against the `v: 1` to `v: 4` schema: strict JSON,
+/** Parses and validates a serialized layout against the `v: 1` to `v: 5` schema: strict JSON,
  * exactly the expected keys at every level, ids and tabs in range and unique, sizes finite and
- * positive, groups homogeneous (a group's tabs are all chat or all file; a terminal tab, v3 and v4
- * only, and a thread tab, v4 only, count as chat), a chat group present whenever a file group is,
- * no terminal or thread tab pinned, and every cross-reference (`active`, `focused`, `pinned`, v2's
- * `files`, v3's `terminals` and v4's `threads`) resolving inside the tree. Anything else,
- * including a parse error or an oversized string (over MAX_LAYOUT_CHARS for v1 and v2, over
- * MAX_V3_LAYOUT_CHARS for v3 and v4), returns `null`. `focusedChat` is never read from the wire;
+ * positive, and, for v1 to v4 only, groups homogeneous (a group's tabs are all chat or all file; a
+ * terminal tab, v3 on, and a thread tab, v4 on, count as chat) and a chat group present whenever a
+ * file group is (v5 lifts both). Always: no terminal or thread tab pinned, and every
+ * cross-reference (`active`, `focused`, `pinned`, v2's `files`, v3's `terminals` and v4's
+ * `threads`) resolving inside the tree. Anything else, including a parse error or an oversized
+ * string (over MAX_LAYOUT_CHARS for v1 and v2, over MAX_V3_LAYOUT_CHARS for v3 to v5), returns
+ * `null`. `focusedChat` is never read from the wire;
  * `normalize` derives it fresh (see `panes.ts`). */
 export function parseLayout(text: unknown): PaneLayout | null {
   if (typeof text !== "string" || text.length > MAX_V3_LAYOUT_CHARS) return null;
@@ -339,8 +398,17 @@ export function parseLayout(text: unknown): PaneLayout | null {
     return null;
   }
   if (!isPlainObject(parsed)) return null;
-  const v = parsed.v;
-  if (v !== 1 && v !== 2 && v !== 3 && v !== 4) return null;
+  const wireVersion = parsed.v;
+  if (
+    wireVersion !== 1 &&
+    wireVersion !== 2 &&
+    wireVersion !== 3 &&
+    wireVersion !== 4 &&
+    wireVersion !== 5
+  )
+    return null;
+  // Typed once so the nested `parseNode` below sees the narrowed union, not `unknown`.
+  const v: 1 | 2 | 3 | 4 | 5 = wireVersion;
   if ((v === 1 || v === 2) && text.length > MAX_LAYOUT_CHARS) return null;
   if (!exactKeys(parsed, WIRE_KEYS[v])) return null;
   const { focused, pinned, root: rawRoot } = parsed;
@@ -370,12 +438,12 @@ export function parseLayout(text: unknown): PaneLayout | null {
       let fileGroup: boolean | null = null;
       for (const tab of groupTabs) {
         const fileLike = FILE_ID.test(tab);
-        const terminalLike = (v === 3 || v === 4) && isTerminalTab(tab);
-        const threadLike = v === 4 && isThreadTab(tab);
+        const terminalLike = v >= 3 && isTerminalTab(tab);
+        const threadLike = v >= 4 && isThreadTab(tab);
         if ((!fileLike && !terminalLike && !threadLike && !UUID.test(tab)) || tabs.has(tab))
           return null;
         if (fileGroup === null) fileGroup = fileLike;
-        else if (fileGroup !== fileLike) return null;
+        else if (v < 5 && fileGroup !== fileLike) return null;
         tabs.add(tab);
       }
       if (fileGroup === true) sawFileGroup = true;
@@ -420,14 +488,14 @@ export function parseLayout(text: unknown): PaneLayout | null {
   // A layout with a file group must keep a chat group too, even an empty one, never file
   // groups alone. `normalize` below cannot invent a chat group that was never in the wire text,
   // so this is rejected here instead.
-  if (sawFileGroup && !sawChatGroup) return null;
+  if (v < 5 && sawFileGroup && !sawChatGroup) return null;
   if (new Set(pinned).size !== pinned.length || !pinned.every((tab) => tabs.has(tab))) return null;
   if (pinned.some((tab) => isTerminalTab(tab) || isThreadTab(tab))) return null;
   if (!groupIds.has(focused)) return null;
 
   const files = v === 1 ? {} : parseFiles(parsed.files);
   const terminals = v >= 3 ? parseIds(parsed.terminals, isTerminalTab) : {};
-  const threads = v === 4 ? parseIds(parsed.threads, isThreadTab) : {};
+  const threads = v >= 4 ? parseIds(parsed.threads, isThreadTab) : {};
   if (!files || !terminals || !threads) return null;
   for (const tab of tabs) {
     if (FILE_ID.test(tab) && !(tab in files)) return null;
@@ -438,5 +506,14 @@ export function parseLayout(text: unknown): PaneLayout | null {
     if (!tabs.has(id)) return null;
   }
 
-  return normalize({ root, focused, pinned, files, terminals, threads, focusedChat: null });
+  return normalize({
+    root,
+    focused,
+    pinned,
+    files,
+    terminals,
+    threads,
+    focusedChat: null,
+    preview: [],
+  });
 }

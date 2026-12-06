@@ -10,6 +10,10 @@ import { moveTabTo, orderTabs } from "./sessionOrganization";
  * group; `pinned` is a subset of the open tabs; and each group's own `tabs` list keeps pinned
  * tabs first (stable order otherwise). An operation that would not change any of this returns
  * its input `l` as-is, so callers can compare by reference.
+ *
+ * A group may mix tab kinds (chats, files, terminals, threads); `kindOf` calls it "file" only
+ * when every tab in it is a file tab. `preview` marks file tabs the next preview-open replaces
+ * (see `openFileTab`); it is window-local state.
  */
 
 export const MAX_PANES = 4;
@@ -60,6 +64,10 @@ export interface PaneLayout {
    * `active` and `focused` hold, so neither ever reads as a chat session id. A window holds at
    * most one tab per thread, and a `bN` tab without an entry is not kept (see `canonicalize`). */
   threads: Readonly<Record<string, string>>;
+  /** File tabs that are previews: the next preview open in their group replaces them. Window-local,
+   * never written to storage or the setting. `canonicalize` keeps only live, unpinned file tabs
+   * with a `files` entry, at most one per group (the first in the group's order), in tree order. */
+  preview: readonly string[];
 }
 
 // -- tree primitives ---------------------------------------------------------------------
@@ -193,18 +201,27 @@ function freeThreadTab(l: PaneLayout): string | null {
   return null;
 }
 
-/** True for a tab id that may name a chat session: neither a file, a terminal nor a thread tab.
- * The id's own shape is not checked here. */
-export function isChatTab(tab: string): boolean {
-  return !isFileTab(tab) && !isTerminalTab(tab) && !isThreadTab(tab);
+export type TabKind = "chat" | "file" | "terminal" | "thread";
+
+/** What a tab id names. Anything that is not a file, terminal or thread tab id may name a chat
+ * session; the id's own shape is not checked here. */
+export function tabKind(tab: string): TabKind {
+  if (isFileTab(tab)) return "file";
+  if (isTerminalTab(tab)) return "terminal";
+  if (isThreadTab(tab)) return "thread";
+  return "chat";
 }
 
-/** "file" when the group's first tab is a file tab id, else "chat" (including when the group
- * is empty — an empty group defaults to chat until it gets its first tab). Groups are
- * homogeneous, so the first tab speaks for the whole group. */
+/** True for a tab id that may name a chat session: neither a file, a terminal nor a thread tab. */
+export function isChatTab(tab: string): boolean {
+  return tabKind(tab) === "chat";
+}
+
+/** "file" when the group holds tabs and every one is a file tab, else "chat": an empty group,
+ * and any group that mixes in a chat, terminal or thread tab, is where chats and the message box
+ * go. */
 export function kindOf(g: PaneGroup): "chat" | "file" {
-  const first = g.tabs[0];
-  return first !== undefined && isFileTab(first) ? "file" : "chat";
+  return g.tabs.length > 0 && g.tabs.every(isFileTab) ? "file" : "chat";
 }
 
 // -- normalization ------------------------------------------------------------------------
@@ -263,14 +280,15 @@ function sortGroupTabs(node: PaneNode, pinned: readonly string[]): PaneNode {
 }
 
 /** `focused` itself when it's a chat group; else `prevFocusedChat` when that group still
- * exists and is still chat; else the first chat group in tree order; else null. The same rule
- * serves a live op (real `prevFocusedChat`) and a fresh parse (`prevFocusedChat` always null,
- * which skips straight to the tree-order fallback). */
+ * exists and is still chat; else the first chat group in tree order; else `focused`, since a
+ * layout of file-only groups still has one group where chats, terminals and threads go. The same
+ * rule serves a live op (real `prevFocusedChat`) and a fresh parse (`prevFocusedChat` always
+ * null, which skips straight to the tree-order fallback). */
 function deriveFocusedChat(
   liveGroups: readonly PaneGroup[],
   focused: string,
   prevFocusedChat: string | null,
-): string | null {
+): string {
   const focusedGroupNode = liveGroups.find((g) => g.id === focused);
   if (focusedGroupNode && kindOf(focusedGroupNode) === "chat") return focused;
   if (
@@ -280,7 +298,24 @@ function deriveFocusedChat(
     return prevFocusedChat;
   }
   const firstChat = liveGroups.find((g) => kindOf(g) === "chat");
-  return firstChat ? firstChat.id : null;
+  return firstChat ? firstChat.id : focused;
+}
+
+/** Per group in tree order, the first of its tabs that is wanted, live (`files` already holds
+ * only live tabs), unpinned and a file tab; one preview per group. */
+function pickPreviews(
+  root: PaneNode,
+  wanted: readonly string[],
+  files: PaneLayout["files"],
+  pinned: readonly string[],
+): string[] {
+  const want = new Set(wanted);
+  return groupsOf(root).flatMap((g) => {
+    const first = g.tabs.find(
+      (t) => want.has(t) && isFileTab(t) && Object.hasOwn(files, t) && !pinned.includes(t),
+    );
+    return first === undefined ? [] : [first];
+  });
 }
 
 function pruneFiles(
@@ -375,7 +410,8 @@ function canonicalize(input: PaneLayout): PaneLayout {
   const terminals = pruneTerminals(candidate.terminals, liveTabs);
   const threads = pruneThreads(candidate.threads, liveTabs);
   const focusedChat = deriveFocusedChat(liveGroups, focused, candidate.focusedChat);
-  return { root, focused, pinned, files, terminals, threads, focusedChat };
+  const preview = pickPreviews(root, candidate.preview, files, pinned);
+  return { root, focused, pinned, files, terminals, threads, focusedChat, preview };
 }
 
 function sameNode(a: PaneNode, b: PaneNode): boolean {
@@ -424,6 +460,8 @@ function sameLayout(a: PaneLayout, b: PaneLayout): boolean {
     sameFiles(a.files, b.files) &&
     sameIds(a.terminals, b.terminals) &&
     sameIds(a.threads, b.threads) &&
+    a.preview.length === b.preview.length &&
+    a.preview.every((t, i) => t === b.preview[i]) &&
     sameNode(a.root, b.root)
   );
 }
@@ -446,6 +484,7 @@ export function singlePane(): PaneLayout {
     files: {},
     terminals: {},
     threads: {},
+    preview: [],
   };
 }
 
@@ -522,20 +561,15 @@ export function moveTab(
   const destGroup = groups(l).find((g) => g.id === target.group);
   if (!destGroup) return l;
   const source = groupOf(l, tab);
-
-  // Groups are homogeneous (chat tabs and file tabs never share one): a center drop that would
-  // mix kinds is redirected to a right-edge split instead.
-  const mismatched =
-    target.zone === "center" &&
-    destGroup.tabs.length > 0 &&
-    kindOf(destGroup) !== (isFileTab(tab) ? "file" : "chat");
-  const zone: Zone = mismatched ? "right" : target.zone;
+  const zone = target.zone;
+  // A tab the user moves has been picked up on purpose, so it stops being a preview.
+  const moved = { ...l, preview: l.preview.filter((t) => t !== tab) };
 
   if (zone === "center") {
     if (source && source.id === destGroup.id) {
       const tabs = moveTabTo(destGroup.tabs, tab, target.before ?? null, l.pinned);
       const root = mapGroup(l.root, destGroup.id, (g) => group(g.id, tabs, tab));
-      return finish(l, { ...l, root, focused: destGroup.id });
+      return finish(l, { ...moved, root, focused: destGroup.id });
     }
     const withoutTab = source ? dropTab(l.root, tab) : l.root;
     const root = mapGroup(withoutTab, destGroup.id, (g) => {
@@ -543,7 +577,7 @@ export function moveTab(
       const tabs = at < 0 ? [...g.tabs, tab] : [...g.tabs.slice(0, at), tab, ...g.tabs.slice(at)];
       return group(g.id, tabs, tab);
     });
-    return finish(l, { ...l, root, focused: destGroup.id });
+    return finish(l, { ...moved, root, focused: destGroup.id });
   }
 
   // Edge: wrap the target group in a new split holding a fresh group with `tab`.
@@ -563,7 +597,7 @@ export function moveTab(
     [0.5, 0.5],
   );
   const root = replaceNode(withoutTab, destGroup.id, wrapped);
-  const result = finish(l, { ...l, root, focused: freshId });
+  const result = finish(l, { ...moved, root, focused: freshId });
   return groups(result).length > MAX_PANES ? l : result;
 }
 
@@ -587,6 +621,9 @@ function reserveTab(l: PaneLayout, targetId?: string): PaneLayout | null {
     files: pruneFiles(next.files, liveTabs),
     terminals: pruneTerminals(next.terminals, liveTabs),
     threads: pruneThreads(next.threads, liveTabs),
+    // An evicted preview's id is free again; left listed it would make the next tab to take
+    // that id a preview.
+    preview: next.preview.filter((t) => liveTabs.has(t)),
   };
 }
 
@@ -654,6 +691,74 @@ export function openFile(
     if (result && groups(result).length <= MAX_PANES) return result;
   }
   return null;
+}
+
+/** "preview" opens a tab the next preview open replaces; "keep" opens one that stays. */
+export type OpenIntent = "preview" | "keep";
+
+/** Opens `file` as a tab of a chat group, with no split. The target group T is the focused group
+ * when it is a chat group (`kindOf`), else `focusedChat`'s group. A tab already showing `file`,
+ * in T or else in any group in tree order, is activated and its group focused ("keep" also takes
+ * it out of `preview`); otherwise a "preview" open takes the place of T's preview tab under a
+ * new tab id (so the old tab's view unmounts), and any other open appends a new tab to T. Null
+ * when `file` fails paneFormat's bounds, no chat group exists, no tab can make room within
+ * MAX_TABS, or a preview has no file id to take besides its own. */
+export function openFileTab(
+  l: PaneLayout,
+  file: { workspaceId: string; ref: string },
+  intent: OpenIntent,
+): PaneLayout | null {
+  if (!isValidWorkspaceId(file.workspaceId) || !isValidRef(file.ref)) return null;
+  const focused = focusedGroup(l);
+  const target =
+    kindOf(focused) === "chat" ? focused : groups(l).find((g) => g.id === l.focusedChat);
+  if (!target) return null;
+
+  const showing = (g: PaneGroup) => g.tabs.find((t) => sameFile(l.files[t], file));
+  const holder = showing(target) !== undefined ? target : groups(l).find((g) => showing(g));
+  const known = holder ? showing(holder) : undefined;
+  if (holder && known !== undefined) {
+    const root = mapGroup(l.root, holder.id, (g) => group(g.id, g.tabs, known));
+    const preview = intent === "keep" ? l.preview.filter((t) => t !== known) : l.preview;
+    return finish(l, { ...l, root, focused: holder.id, preview });
+  }
+
+  const replaced =
+    intent === "preview" ? target.tabs.find((t) => l.preview.includes(t)) : undefined;
+  if (replaced !== undefined) {
+    if (Object.keys(l.files).length >= MAX_TABS) return null;
+    // Allocated while the old tab still holds its id, so the new tab never reuses it.
+    const id = freeFileId(l.files);
+    const others = Object.fromEntries(Object.entries(l.files).filter(([t]) => t !== replaced));
+    const root = mapGroup(l.root, target.id, (g) =>
+      group(
+        g.id,
+        g.tabs.map((t) => (t === replaced ? id : t)),
+        id,
+      ),
+    );
+    const preview = [...l.preview.filter((t) => t !== replaced), id];
+    return finish(l, { ...l, root, focused: target.id, files: { ...others, [id]: file }, preview });
+  }
+
+  const next = reserveTab(l, target.id);
+  if (!next) return null;
+  const id = freeFileId(next.files);
+  const root = mapGroup(next.root, target.id, (g) => group(g.id, [...g.tabs, id], id));
+  const preview = intent === "preview" ? [...next.preview, id] : next.preview;
+  return finish(l, {
+    ...next,
+    root,
+    focused: target.id,
+    files: { ...next.files, [id]: file },
+    preview,
+  });
+}
+
+/** Makes preview tab `tab` a kept tab. `l` itself when it is not a preview. */
+export function keepTab(l: PaneLayout, tab: string): PaneLayout {
+  if (!l.preview.includes(tab)) return l;
+  return finish(l, { ...l, preview: l.preview.filter((t) => t !== tab) });
 }
 
 /** Splits `tab` (an existing file tab) into a new adjacent group holding a copy of the same

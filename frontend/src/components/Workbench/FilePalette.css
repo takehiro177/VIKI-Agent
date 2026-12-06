@@ -1,0 +1,96 @@
+/* Sits on the shared .palette shell from Search/SearchPalette.css; only QuickOpen's own markup is styled here. */
+.file-tab-palette {
+  gap: 8px;
+  overflow: hidden;
+}
+
+.file-tab-palette:focus {
+  outline: none;
+}
+
+/* The visible name of the folder searched; the dialog's aria-label says the same to screen readers. */
+.file-tab-palette-title {
+  flex: none;
+  margin: 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-tab-palette .workbench-quickopen {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.file-tab-palette input[type="search"] {
+  width: 100%;
+  height: 44px;
+  flex: none;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--g2);
+  color: var(--t0);
+  font-size: 14px;
+  font-family: inherit;
+}
+
+.file-tab-palette input[type="search"]:focus {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+  border-color: var(--or);
+}
+
+.file-tab-palette .workbench-quickopen p {
+  margin: 0 4px;
+  font-size: 12.5px;
+  color: var(--t3);
+}
+
+.file-tab-palette .workbench-quickopen ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.file-tab-palette .workbench-quickopen li button {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--t1);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-tab-palette .workbench-quickopen li button:hover {
+  background: var(--g3);
+}
+
+.file-tab-palette .workbench-quickopen li button:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  .file-tab-palette input[type="search"]:focus,
+  .file-tab-palette .workbench-quickopen li button:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}

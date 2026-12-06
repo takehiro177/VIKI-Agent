@@ -15,6 +15,7 @@ While a terminal has the keyboard, only these reach VIKI Agent: `Ctrl`+`K`, `Alt
 | Shortcut | What it does |
 |---|---|
 | `Ctrl`+`K` | Open the search palette |
+| `Ctrl`+`P` | Find a file in the chat's project and open it as a tab; in the chat, with no thread tab in front |
 | `Ctrl`+`F` | Find, select and export in the open chat |
 | `Alt`+`N` or `Ctrl`+`Shift`+`O` | Start a new session |
 | `Alt`+`Shift`+`N` | Open the new terminal menu on the last program, so `Enter` repeats it |
