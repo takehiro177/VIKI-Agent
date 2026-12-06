@@ -907,11 +907,12 @@ which opens its page, its stage, &quot;{branch} from {base}&quot; and its main b
 project&#x27;s own folder shows &quot;{project} · main checkout&quot; instead. In both, the tab ends with
 <strong>Branches · {project}</strong>: the base branch and the main checkout&#x27;s state, then one row per worktree
 with its stage, commits ahead and behind, pull request number and checks, and who works there (a
-Bot&#x27;s face or the chat). In a worktree chat, the chat&#x27;s own worktree comes first, marked <strong>here</strong>,
-and a worktree whose pull request targets another worktree&#x27;s branch sits indented under it. With
-more than six rows, the rest wait behind <strong>Show N more</strong>, and a worktree that needs you stays in
-view. Each row takes one line on a sidebar 300 px or wider and two below; selecting it opens the
-chat working there, or the worktree&#x27;s page when none is.</p>
+Bot&#x27;s face or the chat). In a worktree chat, the chat&#x27;s own worktree comes first, marked <strong>here</strong>
+(under the worktree it stacks on, if any), and a worktree whose pull request targets another
+worktree&#x27;s branch sits indented under it. A long tree folds to about five rows, keeping a worktree
+with the ones stacked on it; the rest wait behind <strong>Show N more</strong>, and a worktree that needs you
+stays in view. Each row takes one line on a sidebar 300 px or wider and two below; selecting it
+opens the chat working there, or the worktree&#x27;s page when none is.</p>
 <p>For a chat in a worktree, the <strong>Work</strong> tab then shows the pull request (number, title, state,
 review decision, checks passed, failed and running with up to five failed checks named, and how long
 ago it was read), <strong>Open on GitHub</strong>, the <strong>Changes</strong> against the base (a letter per file, line

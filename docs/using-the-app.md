@@ -1050,11 +1050,12 @@ which opens its page, its stage, "{branch} from {base}" and its main button. A c
 project's own folder shows "{project} · main checkout" instead. In both, the tab ends with
 **Branches · {project}**: the base branch and the main checkout's state, then one row per worktree
 with its stage, commits ahead and behind, pull request number and checks, and who works there (a
-Bot's face or the chat). In a worktree chat, the chat's own worktree comes first, marked **here**,
-and a worktree whose pull request targets another worktree's branch sits indented under it. With
-more than six rows, the rest wait behind **Show N more**, and a worktree that needs you stays in
-view. Each row takes one line on a sidebar 300 px or wider and two below; selecting it opens the
-chat working there, or the worktree's page when none is.
+Bot's face or the chat). In a worktree chat, the chat's own worktree comes first, marked **here**
+(under the worktree it stacks on, if any), and a worktree whose pull request targets another
+worktree's branch sits indented under it. A long tree folds to about five rows, keeping a worktree
+with the ones stacked on it; the rest wait behind **Show N more**, and a worktree that needs you
+stays in view. Each row takes one line on a sidebar 300 px or wider and two below; selecting it
+opens the chat working there, or the worktree's page when none is.
 
 For a chat in a worktree, the **Work** tab then shows the pull request (number, title, state,
 review decision, checks passed, failed and running with up to five failed checks named, and how long
