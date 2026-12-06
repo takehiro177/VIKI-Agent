@@ -23,8 +23,8 @@
  * The line, the first source that has one: the waiting card (`approvalLine`'s words, a plan
  * approval, or the question itself), a start or crash error's own message, the running turn's
  * newest tool as `toolLine` words it, else Thinking or Writing, else the count of background
- * agents, else the newest finished assistant text (`latestNote`), else a failed last turn's own
- * error text. Flattened to one line and cut at `LINE_CHARS`. Callers render it as a text node only.
+ * agents, else the last turn's own newest assistant text (`latestNote`), else a failed last turn's
+ * own error text, else the newest text of an older turn. Flattened to one line and cut at `LINE_CHARS`. Callers render it as a text node only.
  */
 import type { SessionColor } from "../clients/conversations/sessionMetadataApi";
 import { t, tf } from "../i18n/t";
@@ -157,7 +157,7 @@ function sessionOf(
     ...identityOf(id, lookups),
     state,
     title: lookups.titleOf(id),
-    line: cutLine(lineOf(view)),
+    line: cutLine(chatLine(view)),
     ...(since ? { since } : {}),
     stoppable: view.turns.at(-1)?.status === "running",
   };
@@ -213,7 +213,7 @@ export function finishedSinceShown(view: SessionView, lastShown: number | null):
 }
 
 /** When a finished turn ended: its prompt's time plus its reported duration; null if unknown. */
-function turnEnd(turn: Turn): number | null {
+export function turnEnd(turn: Turn): number | null {
   if (!turn.user || turn.durationMs <= 0) return null;
   const started = Date.parse(turn.user.at);
   return Number.isFinite(started) ? started + turn.durationMs : null;
@@ -242,7 +242,8 @@ function sinceOf(
   return ended === null ? null : new Date(ended).toISOString();
 }
 
-function lineOf(view: SessionView): string {
+/** The one line a chat has to say, uncut; `cutLine` fits it to a row. Shared with the chat Home. */
+export function chatLine(view: SessionView): string {
   const first = view.cards.at(0);
   if (first) return cardLine(first, view.cards);
   if (view.error?.message.trim()) return view.error.message;
@@ -258,12 +259,20 @@ function lineOf(view: SessionView): string {
       ? t("live_now.line.background.one")
       : tf("live_now.line.background.many", { count: background });
   }
-  for (let index = view.turns.length - 1; index >= 0; index--) {
+  // The last turn speaks first: its own note, then its own error. Only a last turn with neither
+  // lets an older turn's reply stand in, so a failed turn never shows a stale answer.
+  const own = last ? latestNote(last) : null;
+  if (own) return own;
+  if (last?.status === "error") {
+    const failure = turnError(last);
+    if (failure) return failure;
+  }
+  for (let index = view.turns.length - 2; index >= 0; index--) {
     const turn = view.turns[index];
     const note = turn ? latestNote(turn) : null;
     if (note) return note;
   }
-  return last?.status === "error" ? turnError(last) : "";
+  return "";
 }
 
 /** The newest error notice a turn carries: its message, else its code; "" for none. */

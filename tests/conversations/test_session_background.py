@@ -11,9 +11,15 @@ import pytest
 
 from tests.conversations.test_session import Drivers, gated, setup, watch
 from tests.test_driver_background import agent
-from viki_agent.events import BackgroundChanged, Error
+from viki_agent.events import BackgroundChanged, BackgroundShell, Error
 
 from replay import SID, init_frame, out, user_in
+
+SHELL = {
+    "block_id": "toolu_01",
+    "description": "npm run dev",
+    "started_at": "2026-12-07T09:14:03.120Z",
+}
 
 
 def counts(envelopes: Iterable[dict[str, Any]]) -> list[int]:
@@ -64,5 +70,35 @@ async def test_a_crash_sends_one_0_before_its_error(tmp_path: Path) -> None:
         ends = [e["type"] for e in seen if e["type"] in kinds]
         assert ends == ["background.changed", "background.changed", "turn.done", "error"]
         assert counts(seen) == [1, 0]
+    finally:
+        await actor.close()
+
+
+@pytest.mark.parametrize("drop", ["respawn", "crash", "close"])
+async def test_a_drop_with_shells_only_sends_the_clearing_frame(tmp_path: Path, drop: str) -> None:
+    drivers = Drivers()
+    actor = gated(tmp_path, drivers).open(SID)
+    try:
+        await actor.start()
+        seen = watch(actor)
+        driver, _, _, emit = drivers.made[0]
+        emit(
+            BackgroundChanged(agents=0, shells=(BackgroundShell(**SHELL),))
+        )  # shells only: the count stays 0
+        assert actor.recovery(None, 0)[0]["data"]["state"]["shells"] == [SHELL]
+        if drop == "respawn":
+            assert actor.set_effort("high")
+            await actor.send("synthetic")
+        elif drop == "crash":
+            driver.alive = False
+            emit(Error(code="crashed", message="synthetic", recoverable=True))
+        else:
+            await actor.close()
+        frames = [e for e in seen if e["type"] == "background.changed"]
+        assert [(f["data"]["agents"], f["data"].get("shells", [])) for f in frames] == [
+            (0, [SHELL]),
+            (0, []),
+        ]
+        assert "shells" not in actor.recovery(None, 0)[0]["data"]["state"]
     finally:
         await actor.close()

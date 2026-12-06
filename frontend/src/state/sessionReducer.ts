@@ -64,7 +64,7 @@ function reduceEnvelope(
     case "session.blocked":
       return { ...base, blocked: envelope.data };
     case "session.closed":
-      return { ...base, closed: true, cards: [], steers: [], background: 0 };
+      return { ...base, closed: true, cards: [], steers: [], background: 0, backgroundShells: [] };
     case "user.message": {
       const last = view.turns.at(-1);
       if (last && last.status === "running" && !last.history) {
@@ -136,17 +136,21 @@ function reduceEnvelope(
             : view.turns,
       };
     case "question.asked":
-      return withCard(base, {
-        kind: "question",
-        data: envelope.data,
-        nativeRequest: envelope.native_request ?? null,
-      });
+      return markAsked(
+        withCard(base, {
+          kind: "question",
+          data: envelope.data,
+          nativeRequest: envelope.native_request ?? null,
+        }),
+      );
     case "permission.requested":
-      return withCard(base, {
-        kind: "permission",
-        data: envelope.data,
-        nativeRequest: envelope.native_request ?? null,
-      });
+      return markAsked(
+        withCard(base, {
+          kind: "permission",
+          data: envelope.data,
+          nativeRequest: envelope.native_request ?? null,
+        }),
+      );
     case "request.answered":
     case "request.cancelled":
       return {
@@ -185,7 +189,11 @@ function reduceEnvelope(
     case "rate_limit":
       return { ...base, rateLimit: envelope.data };
     case "background.changed":
-      return { ...base, background: envelope.data.agents };
+      return {
+        ...base,
+        background: envelope.data.agents,
+        backgroundShells: envelope.data.shells ?? [],
+      };
     case "vault.sessions":
       return base;
     case "turn.done":
@@ -218,6 +226,7 @@ export function applySnapshot(before: SessionView, snapshot: SessionSnapshot): S
   };
   for (const [index, item] of snapshot.data.events.entries()) {
     const sourceSeq = (item as BoundedSnapshotItem).source_seq;
+    const turnsBeforeItem = view.turns;
     view = reduceEnvelope(
       view,
       {
@@ -235,6 +244,11 @@ export function applySnapshot(before: SessionView, snapshot: SessionSnapshot): S
         ? sourceSeq
         : undefined,
     );
+    if (item.type === "question.asked" || item.type === "permission.requested") {
+      // The snapshot lists open cards after every turn, so the live rule (mark the last turn)
+      // would pick the wrong one: mark the turn the server says the card arrived in.
+      view = markAskedAt({ ...view, turns: turnsBeforeItem }, item.turn_index);
+    }
     if (
       item.type === "user.message" &&
       (item as BoundedSnapshotItem).original_bytes !== undefined
@@ -260,8 +274,12 @@ export function applySnapshot(before: SessionView, snapshot: SessionSnapshot): S
     contextPercent: state.context_percent,
     rateLimit: state.rate_limit,
     background: state.background ?? 0,
+    backgroundShells: state.shells ?? [],
     truncated: snapshot.data.truncated,
-    turns: mergeHistory(sameGeneration ? before.turns : [], view.turns),
+    turns: mergeHistory(
+      sameGeneration ? before.turns : [],
+      sameGeneration ? keepAsked(before.turns, view.turns) : view.turns,
+    ),
     historyCursor: sameGeneration || before.generation === null ? before.historyCursor : undefined,
     historyLoading: sameGeneration && before.historyLoading,
     historyRequestId: null,
@@ -390,6 +408,33 @@ function withCard(view: SessionView, card: Card): SessionView {
   )
     return view;
   return { ...view, cards: [...withoutCard(view.cards, card.data.tool_use_id), card] };
+}
+
+/** Marks the last turn as one that asked; no turn leaves the view as it was. */
+function markAsked(view: SessionView): SessionView {
+  const index = view.turns.length - 1;
+  const last = view.turns[index];
+  if (!last || last.asked) return view;
+  return { ...view, turns: replaceTurn(view.turns, index, { ...last, asked: true }) };
+}
+
+/** Marks the turn at `index` of a snapshot's rebuilt turns; an absent, non-integer or out-of-range
+ * index (an older server, a turn the server dropped) marks none. */
+function markAskedAt(view: SessionView, index: unknown): SessionView {
+  if (typeof index !== "number" || !Number.isInteger(index)) return view;
+  const turn = view.turns[index];
+  if (!turn || turn.asked) return view;
+  return { ...view, turns: replaceTurn(view.turns, index, { ...turn, asked: true }) };
+}
+
+/** A snapshot rebuilds live turns from its open cards only, so a card answered before the
+ * reconnect would lose its mark; carry it over by turn id within one generation. */
+function keepAsked(before: readonly Turn[], rebuilt: Turn[]): Turn[] {
+  const asked = new Set(before.filter((turn) => turn.asked).map((turn) => turn.id));
+  if (asked.size === 0) return rebuilt;
+  return rebuilt.map((turn) =>
+    asked.has(turn.id) && !turn.asked ? { ...turn, asked: true } : turn,
+  );
 }
 
 function withoutCard(cards: Card[], toolUseId: string): Card[] {

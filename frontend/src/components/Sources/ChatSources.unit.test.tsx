@@ -269,6 +269,51 @@ test("a code chat's changed/read rows call onOpenCode with the group's diff flag
   ]);
 });
 
+test("a single click on a code chat's file row asks for a preview", () => {
+  publishSourcesEnv(fakeEnv());
+  const calls: [string, boolean, string][] = [];
+  const t = turn([toolsBlock(writeRow("w1", "src/app.ts"), readRow("r1", "docs/readme.md"))]);
+  const { container } = render(
+    <ChatSources
+      view={view([t])}
+      onOpenCode={(path, withDiff, intent) => calls.push([path, withDiff, intent])}
+    />,
+  );
+  const changed = container.querySelector('[title="src/app.ts"]');
+  const read = container.querySelector('[title="docs/readme.md"]');
+  if (!changed || !read) throw new Error("missing an open button");
+  fireEvent.click(changed);
+  fireEvent.click(read);
+  expect(calls).toEqual([
+    ["src/app.ts", true, "preview"],
+    ["docs/readme.md", false, "preview"],
+  ]);
+});
+
+test("a double click on a code chat's file row asks to keep it, after the two clicks", () => {
+  publishSourcesEnv(fakeEnv());
+  const calls: [string, boolean, string][] = [];
+  const t = turn([toolsBlock(writeRow("w1", "src/app.ts"))]);
+  const { container } = render(
+    <ChatSources
+      view={view([t])}
+      onOpenCode={(path, withDiff, intent) => calls.push([path, withDiff, intent])}
+    />,
+  );
+  const changed = container.querySelector('[title="src/app.ts"]');
+  if (!changed) throw new Error("missing the open button");
+  // A browser fires click, click, then dblclick for one double click. The two clicks ask for a
+  // preview and the dblclick keeps it; the app's openFile finds the same tab and keeps it.
+  fireEvent.click(changed);
+  fireEvent.click(changed);
+  fireEvent.doubleClick(changed);
+  expect(calls).toEqual([
+    ["src/app.ts", true, "preview"],
+    ["src/app.ts", true, "preview"],
+    ["src/app.ts", true, "keep"],
+  ]);
+});
+
 test("a non-vault chat renders a workspace-relative note path as text, not a button", () => {
   publishSourcesEnv(fakeEnv({ inVault: () => false }));
   const t = turn([toolsBlock(readRow("r1", "notes/a.md"))]);

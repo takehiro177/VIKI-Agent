@@ -1750,7 +1750,7 @@ class SessionActor:
             self._emit(RequestCancelled(tool_use_id=tool_use_id), native_request=binding)
         for steer_id in steers:  # in write order
             self._emit(SteerEnded(steer_id=steer_id, outcome="dropped"))
-        if self._stream.state["background"]:
+        if self._stream.state["background"] or self._stream.state.get("shells"):
             self._emit(BackgroundChanged(agents=0))
         if self._sent:
             read_only_tools = self._launch.read_only_tools  # a read-only session stays read-only

@@ -217,14 +217,15 @@ test("a restored terminal tab waits for the first list, which keeps it only when
   expect(selectedTab()).toBe(A);
 });
 
-test("a restored layout whose pane shows a terminal opens no chat for it and selects none", async () => {
+test("a restored layout whose pane shows a terminal opens no chat for the terminal and selects the pane's chat", async () => {
   const fake = fakeTerminals();
   seed(must(openTerminal(openTab(singlePane(), A), X)));
   const { socket } = mount(fake.terminals);
   await settled();
 
   expect(opened(socket)).not.toContain("t1");
-  expect(selectedTab()).toBeUndefined();
+  // The sidebar keeps following the chat while a terminal tab is in front, after a reload too.
+  expect(selectedTab()).toBe(A);
   expect(focusedGroup(stored()).active).toBe("t1");
 });
 
@@ -449,12 +450,12 @@ test("closing the active terminal tab brings the selected chat back, not the tab
   expect(selectedTab()).toBe(A);
 });
 
-test("a dead terminal tab that was active in a restore with no chat selected hands the pane to its neighbour chat, which becomes the selection", async () => {
+test("a dead terminal tab that was active in a restore hands the pane to its neighbour chat, which stays the selection", async () => {
   const fake = fakeTerminals();
   seed(must(openTerminal(openTab(singlePane(), A), X)));
   const { socket } = mount(fake.terminals);
   await settled();
-  expect(selectedTab()).toBeUndefined();
+  expect(selectedTab()).toBe(A);
 
   fake.list([]);
   await settled();

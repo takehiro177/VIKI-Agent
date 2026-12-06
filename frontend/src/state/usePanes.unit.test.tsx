@@ -10,7 +10,9 @@ import { parseLayout, serializeLayout } from "./paneFormat";
 import {
   closeTab,
   focusGroup,
+  keepTab,
   moveTab,
+  openFileTab,
   openTab,
   openTerminal,
   type PaneLayout,
@@ -883,4 +885,82 @@ test("a v3 layout in sessionStorage is restored with its terminal tabs, and not 
   expect(result.current.restored).toBe(1);
   await advance(5000);
   expect(calls).toHaveLength(0);
+});
+
+// -- previews: window-local, never written, never a reason to save -----------------------------
+
+const PREVIEW_A = { workspaceId: "w1", ref: "notes/a.md" };
+const PREVIEW_B = { workspaceId: "w1", ref: "notes/b.md" };
+
+test("opening and replacing a preview writes storage but not the setting; keeping one saves once", async () => {
+  const { save, calls } = fakeSave();
+  const seeded = openTab(singlePane(), TAB_1);
+  window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(seeded));
+  // No setting holds a layout yet, so only an unset dirty flag keeps this from saving.
+  const { result } = renderHook(() => usePanes(baseOptions({ save })));
+  const stored = window.sessionStorage.getItem(PANES_STORAGE_KEY);
+  expect(stored).toBe(serializeLayout(seeded));
+
+  act(() => {
+    result.current.update((l) => openFileTab(l, PREVIEW_A, "preview") ?? l);
+  });
+  expect(result.current.layout.preview).toEqual(["f1"]);
+  expect(window.sessionStorage.getItem(PANES_STORAGE_KEY)).toBe(stored);
+  expect(window.sessionStorage.getItem(PANES_PENDING_KEY)).toBeNull();
+
+  act(() => {
+    result.current.update((l) => openFileTab(l, PREVIEW_B, "preview") ?? l);
+  });
+  expect(result.current.layout.preview).toEqual(["f2"]);
+  expect(Object.keys(result.current.layout.files)).toEqual(["f2"]);
+  expect(window.sessionStorage.getItem(PANES_STORAGE_KEY)).toBe(stored);
+  expect(window.sessionStorage.getItem(PANES_PENDING_KEY)).toBeNull();
+
+  await advance(5000);
+  expect(save).not.toHaveBeenCalled();
+
+  act(() => {
+    result.current.update((l) => keepTab(l, "f2"));
+  });
+  expect(result.current.layout.preview).toEqual([]);
+  expect(window.sessionStorage.getItem(PANES_PENDING_KEY)).toBe("1");
+  await advance(1000);
+  expect(calls).toHaveLength(1);
+  const wire = JSON.parse(calls[0] as string);
+  expect(wire.v).toBe(5);
+  expect(wire.files).toEqual({ f2: ["w1", "notes/b.md"] });
+  expect(calls[0]).toBe(serializeLayout(result.current.layout, { terminals: false }));
+  await advance(5000);
+  expect(calls).toHaveLength(1);
+});
+
+test("a preview is not restored after a reload, a kept file tab is", () => {
+  const seeded = openTab(singlePane(), TAB_1);
+  const first = renderHook(() => usePanes(baseOptions()));
+  act(() => {
+    first.result.current.update(() => seeded);
+  });
+  act(() => {
+    first.result.current.update((l) => openFileTab(l, PREVIEW_A, "keep") ?? l);
+  });
+  act(() => {
+    first.result.current.update((l) => openFileTab(l, PREVIEW_B, "preview") ?? l);
+  });
+  expect(first.result.current.layout.preview).toEqual(["f2"]);
+  first.unmount();
+
+  const second = renderHook(() => usePanes(baseOptions()));
+  expect(second.result.current.layout.preview).toEqual([]);
+  expect(Object.keys(second.result.current.layout.files)).toEqual(["f1"]);
+  expect(second.result.current.restored).toBe(1);
+});
+
+test("adopts a v5 setting as it adopts any other", () => {
+  const mixed = openFileTab(openTab(singlePane(), TAB_1), PREVIEW_A, "keep") as PaneLayout;
+  const text = serializeLayout(mixed, { terminals: false });
+  expect(JSON.parse(text).v).toBe(5);
+  const sv = settingsView({ [LAYOUT_SETTING]: text });
+  const { result } = renderHook(() => usePanes(baseOptions({ settings: sv })));
+  expect(result.current.layout).toEqual(mixed);
+  expect(result.current.restored).toBe(1);
 });

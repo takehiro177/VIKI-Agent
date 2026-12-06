@@ -9,9 +9,11 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { RunsApi } from "../../clients/conversations/runsApi";
 import type { RunTranscript, SubagentsApi } from "../../clients/conversations/subagentsApi";
 import type { PermissionRequestedData } from "../../protocol";
+import type { ShellRow } from "../../state/backgroundShells";
 import type { RunRequests } from "../../state/runGroups";
 import type { Card, RoutingBlock, SessionView, Turn } from "../../state/view";
 import { emptyView } from "../../state/view";
+import { readCss, ruleIn } from "../../testing/css";
 import { AgentRuns, type AgentRunsProps } from "./AgentRuns";
 import type { RunStops } from "./RunStop";
 
@@ -751,4 +753,142 @@ test("without onDecide, Peek offers no Allow/Deny even for a row with a pending 
   fireEvent.click(container.querySelector('[data-run-key="s1:r1"] .run-open') as HTMLElement);
   await flush();
   expect(container.querySelector(".run-peek-requests")).toBeNull();
+});
+
+// --- background shell rows ------------------------------------------------------------------------
+
+const START = Date.parse("2026-12-07T09:00:00.000Z");
+
+function shellRow(overrides: Partial<ShellRow> = {}): ShellRow {
+  return {
+    key: "shell:s1:t1",
+    sessionId: "s1",
+    blockId: "t1",
+    command: "npm run dev",
+    startedAt: START,
+    ...overrides,
+  };
+}
+
+test("a shell row shows its command and chat with an age, counted in Working, with Jump only", () => {
+  const onJump = vi.fn();
+  const { container } = render(
+    <AgentRuns
+      {...baseProps({
+        shells: [shellRow(), shellRow({ key: "shell:s2:t9", sessionId: "s2", blockId: "t9" })],
+        selectedId: "s1",
+        nowMs: START + 12 * 60_000,
+        onJump,
+      })}
+    />,
+  );
+  expect(container.querySelector(".run-group .lbl")?.textContent).toBe("Working (2)");
+  expect(screen.queryByText("No agent runs in open chats.")).toBeNull();
+  const rows = container.querySelectorAll(".run.chat-home-shell");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]?.textContent).toContain("npm run dev");
+  expect(rows[0]?.textContent).toContain("this chat · 12m");
+  expect(rows[1]?.textContent).toContain("Chat s2 · 12m");
+  expect(container.querySelector(".chat-home-shell .run-stop")).toBeNull();
+  expect(container.querySelector(".chat-home-shell .run-open")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Jump to npm run dev in this chat" }));
+  expect(onJump).toHaveBeenCalledWith("s1", null);
+});
+
+test("shell rows come after the running runs and add to their Working count", () => {
+  const sessions = { s1: view("s1", { turns: [turn("t0", [routing("r1")])] }) };
+  const { container } = render(
+    <AgentRuns {...baseProps({ sessions, shells: [shellRow({ sessionId: "s1" })] })} />,
+  );
+  expect(container.querySelector(".run-group .lbl")?.textContent).toBe("Working (2)");
+  const keys = [...container.querySelectorAll(".run-group .run")].map(
+    (el) => el.getAttribute("data-run-key") ?? "shell",
+  );
+  expect(keys).toEqual(["s1:r1", "shell"]);
+});
+
+test("the command renders as text and carries its full text as the title", () => {
+  const command = '<img src=x onerror="alert(1)"> && sleep 999';
+  const { container } = render(<AgentRuns {...baseProps({ shells: [shellRow({ command })] })} />);
+  expect(container.querySelector(".chat-home-shell img")).toBeNull();
+  const el = container.querySelector(".chat-home-shell-command");
+  expect(el?.textContent).toBe(command);
+  expect(el?.getAttribute("title")).toBe(command);
+});
+
+test("a shell row keeps the chat and the age in their own spans, so a long title cannot cut the age", () => {
+  const { container } = render(
+    <AgentRuns
+      {...baseProps({
+        shells: [shellRow({ sessionId: "s2" })],
+        labelOf: () => "A very long chat title that cannot fit a 240 px sidebar",
+        nowMs: START + 12 * 60_000,
+      })}
+    />,
+  );
+  const meta = container.querySelector(".chat-home-shell-meta");
+  expect(meta?.querySelector(".chat-home-shell-chat")?.textContent).toBe(
+    "A very long chat title that cannot fit a 240 px sidebar",
+  );
+  expect(meta?.querySelector(".chat-home-shell-age")?.textContent).toBe(" · 12m");
+  expect(
+    screen.getByRole("button", { name: /^Jump to npm run dev in A very long chat title/ }),
+  ).toBeTruthy();
+});
+
+test("a shell row's CSS truncates the chat and pins the age", () => {
+  const css = readCss(import.meta.url, "AgentRuns.css");
+  const chat = ruleIn(css, ".chat-home-shell-chat");
+  expect(chat).toMatch(/min-width:\s*0/);
+  expect(chat).toMatch(/text-overflow:\s*ellipsis/);
+  expect(ruleIn(css, ".chat-home-shell-age")).toMatch(/flex:\s*none/);
+});
+
+test("a shell with a null start shows its chat and no age", () => {
+  const { container } = render(
+    <AgentRuns {...baseProps({ shells: [shellRow({ startedAt: null })], nowMs: START })} />,
+  );
+  const meta = container.querySelector(".chat-home-shell-meta");
+  expect(meta?.textContent).toBe("Chat s1");
+  expect(meta?.textContent).not.toContain(" · ");
+  expect(container.querySelector(".chat-home-shell-age")).toBeNull();
+});
+
+test("a shell with a known start shows its age; the tick runs with only shells", () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date(START));
+    const { container } = render(
+      <AgentRuns {...baseProps({ shells: [shellRow()], nowMs: START })} />,
+    );
+    expect(container.textContent).toContain("Chat s1 · 0s");
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(container.textContent).toContain("Chat s1 · 3s");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("without shells (or with none) nothing changes", () => {
+  const { container } = render(<AgentRuns {...baseProps({ shells: [] })} />);
+  expect(screen.getByText("No agent runs in open chats.")).toBeTruthy();
+  expect(container.querySelector(".chat-home-shell")).toBeNull();
+});
+
+test("CSS: the shell command is mono and truncates; Jump does not shrink", () => {
+  const css = readCss(import.meta.url, "AgentRuns.css");
+  const command = ruleIn(css, ".chat-home-shell-command");
+  expect(command).toMatch(/font-family:\s*var\(--font-mono\)/);
+  expect(command).toMatch(/min-width:\s*0/);
+  expect(command).toMatch(/text-overflow:\s*ellipsis/);
+  expect(command).toMatch(/white-space:\s*nowrap/);
+  expect(ruleIn(css, ".chat-home-shell .run-jump")).toMatch(/flex:\s*none/);
+});
+
+test("CSS: the shell icon box is 18px, as wide as the subagent face, glyph centred", () => {
+  const icon = ruleIn(readCss(import.meta.url, "AgentRuns.css"), ".chat-home-shell-icon");
+  expect(icon).toMatch(/width:\s*18px/);
+  expect(icon).toMatch(/justify-content:\s*center/);
 });

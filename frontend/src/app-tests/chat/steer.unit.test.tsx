@@ -9,7 +9,7 @@
  * file pins only what App itself is responsible for: which sessions get `steer`, and the socket
  * round trip from a steered send through its waiting row to a user turn.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
@@ -186,7 +186,9 @@ test("Enter and Steer each send one durable command, never turn.send, and a pend
   act(() => socket.receive(steerEnded("s1", 4, "steer-1", "started")));
   act(() => socket.receive(userMessage("s1", 5, "steer by enter")));
   expect(container.querySelector(".steer-waiting")).toBeNull();
-  expect(screen.getByText("steer by enter")).toBeTruthy();
+  // The chat Home's Outline lists the prompt too: read it inside the conversation's own turn.
+  const turns = container.querySelectorAll<HTMLElement>("[data-turn-id]");
+  expect(within(turns[turns.length - 1] as HTMLElement).getByText("steer by enter")).toBeTruthy();
 
   // The Steer button is the same control surface as Enter: it also steers, and also never
   // reaches turn.send.

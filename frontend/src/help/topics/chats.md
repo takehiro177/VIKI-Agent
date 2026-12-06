@@ -20,6 +20,8 @@ Tabs sit in the conversation header. A tab shows a state mark after its title wh
 
 A terminal opens as a tab beside your chats, from the terminal button next to **New session** or with `Alt`+`Shift`+`N`. Its tab has no pin, and it splits and moves like a chat tab. Closing the tab keeps the terminal running; **End terminal** in the tab's menu stops it. **Open in terminal** on a chat's menu starts a shell in that chat's folder.
 
+A file opens as a tab in the same strip, and it splits and moves like any tab. One click on a row of **Files in this chat** opens a preview tab, marked as a preview, that the next preview replaces; a double click, **Keep open** or your first edit keeps it. A preview is not saved with your layout. With a file or terminal tab in front, the right sidebar keeps following the chat and names it under **About**; closing a file tab shows the tab beside it, and the chat when the chat is beside it. A build older than this one starts with a single pane when a pane mixes file tabs with other tabs or when every pane holds file tabs alone.
+
 ## Terminals
 
 The terminal button beside **New session** opens a menu with **Shell**, each coding agent VIKI Agent finds installed, **More agents** (agents it did not find, with a link to get each) and **Run in**, which picks the main checkout or a worktree of a trusted project. Without a trusted project the menu says to add one in Projects. A terminal tab shows a state mark: **Working**, **Needs input**, **Ready** or **Ended**. VIKI Agent keeps at most 16 terminals, ended ones included; at the limit, end or close one first. **End terminal** in a tab's menu, or in the row's menu in **Live now**, stops it. **Open terminal** in a worktree's **⋯ More** menu on its page starts a **Shell** tab there.
@@ -39,6 +41,10 @@ Rows that need you or failed come first, then the rest by title. A row shows a s
 ## Tidy the list
 
 A session's row menu offers **Rename…**, **Pin**, **Color label** and **Mark as unread**. It also offers **Fork**, **Select turns to export**, **Archive** and **Close session**. **Archive** hides a chat from the list but keeps no transcript. **Close session** also closes its tab. The left sidebar's **Archived** count shows how many chats you have archived.
+
+## Chat status and Outline
+
+In a chat that is not a Bot's or a thread's, the right sidebar's **Home** tab opens with the chat's status (needs you, working, done, failed or stopped), how long the turn has run or how long ago it ended when that is known (a chat that needs you, a turn loaded from history and a turn Claude Code started itself show no time), and one line of what it asks, does or finished. **Outline** lists your prompts, with a mark on a turn that changed files or asked you something. With more than six prompts it shows the newest five, and **Show all** lists the rest. Select a prompt to scroll the chat to it. Background commands show under **Working** on the same tab, only in a chat that is not a Bot's or a thread's and only those Claude Code reports.
 
 ## Between chats
 

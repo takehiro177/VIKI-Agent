@@ -890,3 +890,194 @@ test("a busy page keeps the prior cursor; a non-busy error still nulls it", () =
   expect(tooLarge.historyCursor).toBeNull();
   expect(tooLarge.historyError).toBe("too_large");
 });
+
+const GENERATION = "11111111-1111-4111-8111-111111111111";
+
+function snapshotOf(
+  events: Item[],
+  extra: Record<string, unknown> = {},
+  generation = GENERATION,
+): SessionSnapshot {
+  return {
+    v: 2,
+    type: "session.snapshot",
+    session_id: SID,
+    generation,
+    request_id: "",
+    seq: events.length,
+    data: {
+      events,
+      state: {
+        live: true,
+        info: null,
+        mode: "default",
+        blocked: null,
+        closed: false,
+        error: null,
+        compacting: false,
+        context_percent: null,
+        rate_limit: null,
+        ...extra,
+      },
+      truncated: false,
+    },
+  } as unknown as SessionSnapshot;
+}
+
+const SHELL = { block_id: "toolu_1", description: "npm run dev", started_at: AT };
+const questionItem: Item = {
+  type: "question.asked",
+  data: { tool_use_id: "q1", questions: [] },
+};
+const permissionItem: Item = {
+  type: "permission.requested",
+  data: {
+    tool_use_id: "p1",
+    kind: "tool",
+    tool: "Bash",
+    summary: "",
+    question: "",
+    reason: "",
+    agent: "",
+    plan: "",
+  },
+};
+
+test("background shells follow the frame exactly: a frame without shells empties them", () => {
+  expect(emptyView(SID).backgroundShells).toEqual([]);
+  const held = run([{ type: "background.changed", data: { agents: 0, shells: [SHELL] } }]);
+  expect(held.backgroundShells).toEqual([SHELL]);
+  const cleared = run([{ type: "background.changed", data: { agents: 1 } }], held);
+  expect(cleared.backgroundShells).toEqual([]);
+  expect(cleared.background).toBe(1);
+});
+
+test("session.closed empties the background shells", () => {
+  const held = run([{ type: "background.changed", data: { agents: 0, shells: [SHELL] } }]);
+  const closed = run([{ type: "session.closed", data: { reason: "requested" } }], held);
+  expect(closed.backgroundShells).toEqual([]);
+});
+
+test("a snapshot takes its shells from state and a snapshot without the key empties them", () => {
+  const held = applySnapshot(emptyView(SID), snapshotOf([], { shells: [SHELL] }));
+  expect(held.backgroundShells).toEqual([SHELL]);
+  const replayed = applySnapshot(held, snapshotOf([]));
+  expect(replayed.backgroundShells).toEqual([]);
+});
+
+test("question.asked and permission.requested mark the last turn asked, and it survives the answer", () => {
+  const asked = run([...userTurn, questionItem]);
+  expect(asked.turns.at(-1)?.asked).toBe(true);
+  const answered = run(
+    [{ type: "request.answered", data: { tool_use_id: "q1" } }, turnDone("success", null)],
+    asked,
+  );
+  expect(answered.cards).toEqual([]);
+  expect(answered.turns.at(-1)?.asked).toBe(true);
+
+  const plan = run([...userTurn, permissionItem]);
+  expect(plan.turns.at(-1)?.asked).toBe(true);
+});
+
+test("a turn nobody asked in carries no asked flag, and a card with no turn changes no turn", () => {
+  expect(run([...userTurn]).turns.at(-1)?.asked).toBeUndefined();
+  const none = run([questionItem]);
+  expect(none.turns).toEqual([]);
+  expect(none.cards).toHaveLength(1);
+});
+
+test("a later turn's card marks only that turn", () => {
+  const first = run([...userTurn, questionItem, turnDone("success", null)]);
+  const second = run(
+    [
+      { type: "user.message", data: { text: "again", command: "", at: AT } },
+      { type: "turn.started", data: { turn_id: "t2" } },
+    ],
+    first,
+  );
+  expect(second.turns.map((turn) => turn.asked)).toEqual([true, undefined]);
+});
+
+test("a replayed snapshot after a reconnect keeps asked on a turn whose card was answered", () => {
+  const before = run([...userTurn, questionItem, turnDone("success", null)]);
+  const events: Item[] = [...userTurn, turnDone("success", null)];
+  const same = applySnapshot({ ...before, generation: GENERATION }, snapshotOf(events));
+  expect(same.turns.at(-1)?.asked).toBe(true);
+  // A new generation is a new process: nothing carries over from the old window.
+  const fresh = applySnapshot({ ...before, generation: "other" }, snapshotOf(events));
+  expect(fresh.turns.at(-1)?.asked).toBeUndefined();
+  // A snapshot that still holds the card marks the turn it names on its own.
+  const open = applySnapshot(emptyView(SID), snapshotOf([...userTurn, atTurn(questionItem, 0)]));
+  expect(open.turns.at(-1)?.asked).toBe(true);
+});
+
+/** A card as the server lists it in a snapshot: after every turn record, naming the turn that was
+ * last when it arrived (stream_state.py `StreamState._card_item`). */
+function atTurn(card: Item, turnIndex: unknown): Item {
+  return { ...card, turn_index: turnIndex } as Item;
+}
+
+const secondTurn: Item[] = [
+  { type: "user.message", data: { text: "two", command: "", at: AT } },
+  { type: "turn.started", data: { turn_id: "t2" } },
+];
+
+test("a snapshot marks the turn its card arrived in, though a later turn is the last one", () => {
+  // t1 ends with a background agent running; its card p1 arrives; the user sends t2; the window
+  // reconnects and the snapshot lists p1 after t2's records.
+  const live = run([...userTurn, turnDone("success", null), permissionItem, ...secondTurn]);
+  expect(live.turns.map((turn) => turn.asked)).toEqual([true, undefined]);
+  const events = [...userTurn, turnDone("success", null), ...secondTurn, atTurn(permissionItem, 0)];
+  const fresh = applySnapshot(emptyView(SID), snapshotOf(events));
+  expect(fresh.turns.map((turn) => [turn.id, turn.asked])).toEqual([
+    ["t1", true],
+    ["t2", undefined],
+  ]);
+  expect(fresh.cards).toHaveLength(1);
+  const same = applySnapshot({ ...live, generation: GENERATION }, snapshotOf(events));
+  expect(same.turns.map((turn) => turn.asked)).toEqual([true, undefined]);
+});
+
+test("a snapshot marks the turn a card was in, not the steer folded into it", () => {
+  const events = [
+    ...userTurn,
+    { type: "user.message", data: { text: "folded in", command: "", at: AT } },
+    atTurn(permissionItem, 0),
+  ];
+  const view = applySnapshot(emptyView(SID), snapshotOf(events));
+  expect(view.turns.map((turn) => [turn.id, turn.asked])).toEqual([
+    ["t1", true],
+    ["t1:steer", undefined],
+  ]);
+  const later = applySnapshot(
+    emptyView(SID),
+    snapshotOf([...events.slice(0, 3), atTurn(questionItem, 1)]),
+  );
+  expect(later.turns.map((turn) => turn.asked)).toEqual([undefined, true]);
+});
+
+test.each([
+  ["absent", undefined],
+  ["past the last turn", 2],
+  ["negative", -1],
+  ["fractional", 0.5],
+  ["a string", "0"],
+])("a card whose turn index is %s marks no turn and stays open", (_label, turnIndex) => {
+  const events = [
+    ...userTurn,
+    turnDone("success", null),
+    ...secondTurn,
+    atTurn(questionItem, turnIndex),
+  ];
+  const view = applySnapshot(emptyView(SID), snapshotOf(events));
+  expect(view.turns.map((turn) => turn.asked)).toEqual([undefined, undefined]);
+  expect(view.cards).toHaveLength(1);
+});
+
+test("an older history page leaves asked on its turn", () => {
+  const live = run([...userTurn, questionItem]);
+  const older = applyHistoryPage(live, historyPrompt("older"));
+  expect(older.turns).toHaveLength(2);
+  expect(older.turns.map((turn) => turn.asked)).toEqual([undefined, true]);
+  expect(older.turns[1]?.id).toBe("t1");
+});

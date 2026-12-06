@@ -1,7 +1,7 @@
 /**
  * File panes as App wires them: a file tab's pane shows its file through this window's
- * registered code folder; the Code tree, the Git chip and a dropped file open files in panes when
- * one fits, else in the middle preview; restored tabs outside this window's code folders, or whose
+ * registered code folder; the Code tree, the Git chip and a file dropped in a pane's middle open
+ * files as tabs of the chat's pane, an edge drop in a new pane; restored tabs outside this window's code folders, or whose
  * file is gone, drop quietly; the Message box stays under the chat pane; one pane at a time edits
  * a file; and a file tab's open saves the layout while a pane focus does not. The layout model,
  * the preview and the tab strip have their own suites.
@@ -438,24 +438,34 @@ async function openProjectFiles() {
   return mounted;
 }
 
-test("a file chosen from a project's Files tab opens a visible center preview in Chat", async () => {
+test("a file chosen from a project's Files tab opens as a kept tab of the chat in Chat", async () => {
   await openProjectFiles();
   expect(document.querySelector('[data-region="view"]')).not.toBeNull();
   await click(treeFile("a.ts"));
   expect(document.querySelector('[data-region="view"]')).toBeNull();
-  expect(centerPane()?.textContent).toContain("first line");
-  expect(screen.getByRole("region", { name: "Code content" })).toBeTruthy();
+  expect(centerPane()).toBeNull();
+  expect(parseLayout(storedLayout())?.root).toMatchObject({ tabs: [CHAT, "f1"], active: "f1" });
+  expect(screen.getByRole("region", { name: "Code content" }).textContent).toContain("first line");
 });
 
-test("a stored file pane too wide for both rails cannot swallow a Code sidebar file", async () => {
+test("narrower than the panes need, a Code sidebar file opens as a tab of the chat's strip in the one pane", async () => {
   await mount({ stored: chatAndFile() });
   await openTree();
   stubRoom(500);
   await click(treeFile("b.ts"));
   expect(document.querySelector('[data-region="view"]')).toBeNull();
   expect(paneSections()).toHaveLength(0);
-  expect(centerPane()?.textContent).toContain("first line");
+  expect(centerPane()).toBeNull();
+  // The chat's pane [Chat, b.ts] shows b.ts in place of the chat and its Message box; the file
+  // pane's a.ts keeps its tab.
+  expect(document.getElementById("session-tab-f2")?.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("heading", { name: "b.ts" })).toBeTruthy();
+  expect(screen.queryByLabelText("Message")).toBeNull();
   expect(document.getElementById("session-tab-f1")).not.toBeNull();
+  expect(parseLayout(storedLayout())?.files).toEqual({
+    f1: { workspaceId: W, ref: "src/a.ts" },
+    f2: { workspaceId: W, ref: "b.ts" },
+  });
 });
 
 test("the right sidebar opens as a compact drawer holding the Code sidebar", async () => {
@@ -543,7 +553,7 @@ test("a new chat while a file pane has the focus opens in the chat pane", async 
   expect(screen.getByLabelText("Message").closest("section.pane")).toBe(pane(0));
 });
 
-test("a file tab's menu splits off a second view of its file; moving and new windows stay with their own kind", async () => {
+test("a file tab's menu splits off a second view of its file; any tab moves to any other pane, and only a chat opens a new window", async () => {
   await mount({ stored: chatAndFile(), windows: { open: vi.fn() } });
   // A closed Radix menu hands the focus back to its trigger on a timer. Real, that timer could fire
   // while the next menu opens and close it as a focus outside; faked, it fires on command first.
@@ -554,8 +564,13 @@ test("a file tab's menu splits off a second view of its file; moving and new win
     });
     return screen.getAllByRole("menuitem").map((item) => item.textContent);
   };
-  // No Move into the other pane, which holds the other kind of tab.
-  expect(await menuOf("Chat")).toEqual(["Split right", "Split down", "Close pane", "New window"]);
+  expect(await menuOf("Chat")).toEqual([
+    "Split right",
+    "Split down",
+    "Move to pane 2",
+    "Close pane",
+    "New window",
+  ]);
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   await advance(0);
   expect(screen.queryByRole("menu")).toBeNull();
@@ -563,7 +578,12 @@ test("a file tab's menu splits off a second view of its file; moving and new win
   pane(1).getBoundingClientRect = () =>
     ({ left: 0, top: 0, right: 600, bottom: 800, width: 600, height: 800, x: 0, y: 0 }) as DOMRect;
 
-  expect(await menuOf("a.ts")).toEqual(["Split right", "Split down", "Close pane"]);
+  expect(await menuOf("a.ts")).toEqual([
+    "Split right",
+    "Split down",
+    "Move to pane 1",
+    "Close pane",
+  ]);
   await click(screen.getByRole("menuitem", { name: "Split down" }));
 
   expect(paneSections()).toHaveLength(3);
@@ -571,47 +591,40 @@ test("a file tab's menu splits off a second view of its file; moving and new win
   expect(tabNames(pane(2))).toEqual(["a.ts"]);
 });
 
-test("the Code tree opens a file beside the chat when a pane fits, else in the middle preview, and reuses that pane", async () => {
-  await mount({ stored: chatAlone() });
+test("the Code tree opens a file in the chat's own pane beside a file pane, with no room needed, and shows a file already open rather than opening it twice", async () => {
+  await mount({ stored: chatAndFile({ workspaceId: W, ref: "a.ts" }) });
   await openTree();
-  // jsdom measures nothing, so there is no room for a pane: the file opens in the middle preview.
-  await click(treeFile("a.ts"));
-  expect(paneSections()).toHaveLength(0);
-  expect(centerPane()?.textContent).toContain("first line");
-  await click(screen.getByRole("button", { name: "Close code preview" }));
 
-  stubRoom(1000);
-  await click(treeFile("a.ts"));
+  // jsdom measures nothing, so no pane could split off: the file joins the chat's strip.
+  await click(treeFile("b.ts"));
 
   expect(centerPane()).toBeNull();
   expect(paneSections()).toHaveLength(2);
+  expect(tabNames(pane(0))).toEqual(["Chat", "b.ts"]);
   expect(tabNames(pane(1))).toEqual(["a.ts"]);
-  expect(fileTexts(pane(1))).toContain("first line");
-
-  // Both rails stay docked; the Code tree adds to the same file pane.
+  expect(within(pane(0)).getByRole("heading", { name: "b.ts" })).toBeTruthy();
+  expect(fileTexts(pane(0))).toContain("first line");
+  // Both rails stay docked.
   expect(document.querySelectorAll('[data-region="right-rail"]')).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "VIKI panel" })).toBeNull();
-  await click(treeFile("b.ts"));
-  expect(paneSections()).toHaveLength(2);
-  expect(tabNames(pane(1))).toEqual(["a.ts", "b.ts"]);
-  expect(within(pane(1)).getByRole("heading", { name: "b.ts" })).toBeTruthy();
 
-  // A file already open there is shown again rather than opened twice.
+  // A file already open in the file pane is shown there again.
   await click(treeFile("a.ts"));
-  expect(tabNames(pane(1))).toEqual(["a.ts", "b.ts"]);
-  expect(within(pane(1)).getByRole("heading", { name: "a.ts" })).toBeTruthy();
+  expect(tabNames(pane(0))).toEqual(["Chat", "b.ts"]);
+  expect(tabNames(pane(1))).toEqual(["a.ts"]);
+  expect(within(pane(1)).getByRole("tab", { selected: true }).id).toBe("session-tab-f1");
 });
 
-test("the Changes tab opens a changed file in a pane beside the chat, with its diff", async () => {
+test("the Changes tab opens a changed file as a tab of the chat's pane, with its diff", async () => {
   await mount({ stored: chatAlone() });
   await openTree();
-  stubRoom(1000);
 
   await openChange(".M a.ts");
 
   expect(centerPane()).toBeNull();
-  expect(paneSections()).toHaveLength(2);
-  expect(within(pane(1)).getByText("+changed line")).toBeTruthy();
+  expect(paneSections()).toHaveLength(0);
+  expect(document.getElementById("session-tab-f1")?.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByText("+changed line")).toBeTruthy();
 });
 
 test("a file dropped on the conversation's edge opens in a new pane; one from a folder this window has not registered is ignored", async () => {
@@ -663,13 +676,12 @@ test("an Edit in one pane holds the file's editor; a pane on the same file names
   expect(within(pane(2)).queryByRole("tab", { selected: true })).toBeNull();
 });
 
-test("opening a file tab saves the layout; a file pane's focus alone does not", async () => {
+test("opening a file tab saves the layout; choosing between the strip's tabs alone does not", async () => {
   const { shell } = await mount({
     stored: chatAlone(),
     settings: withPanesKey(settingsFixture({ "onboarding.completed": true })),
   });
   await openTree();
-  stubRoom(1000);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
   await click(treeFile("a.ts"));
@@ -683,9 +695,9 @@ test("opening a file tab saves the layout; a file pane's focus alone does not", 
     f1: { workspaceId: W, ref: "a.ts" },
   });
 
-  await pointerDown(pane(0));
+  await click(document.getElementById(`session-tab-${CHAT}`) as HTMLElement);
   await advance(1000);
-  await pointerDown(pane(1));
+  await click(document.getElementById("session-tab-f1") as HTMLElement);
   await advance(1000);
   expect(layoutPatches(shell)).toHaveLength(1);
 });
@@ -778,28 +790,28 @@ test("a file pane restored at start, or remounted by a layout change, leaves the
 test("a file the Code tree or a drop opens takes the keyboard focus; the same preview mounting again, or a tab chosen in its pane, does not", async () => {
   await mount({ stored: chatAlone() });
   await openTree();
-  stubRoom(1000);
 
   await click(treeFile("a.ts"));
-  expect(document.activeElement).toBe(within(pane(1)).getByRole("heading", { name: "a.ts" }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "a.ts" }));
 
-  // Too narrow for both panes, then wide again: the panes leave the screen and come back.
+  // The chat's tab, then the file's again: the same preview mounts again.
   act(() => (document.activeElement as HTMLElement).blur());
-  stubRoom(500);
-  expect(paneSections()).toHaveLength(0);
-  stubRoom(1000);
-  await settled();
-  expect(fileTexts(pane(1))).toContain("first line");
-  expect(pane(1).contains(document.activeElement)).toBe(false);
+  await click(document.getElementById(`session-tab-${CHAT}`) as HTMLElement);
+  await click(document.getElementById("session-tab-f1") as HTMLElement);
+  expect(fileTexts(document)).toContain("first line");
+  expect(screen.getByRole("heading", { name: "a.ts" })).not.toBe(document.activeElement);
 
-  // Two file floors are wider than this pane, so the drop lands in its middle, as a second tab.
-  stubRect(pane(1), 600, 800);
-  await dropFile(pane(1), { workspace_id: W, ref: "b.ts" });
-  expect(tabNames(pane(1))).toEqual(["a.ts", "b.ts"]);
-  expect(document.activeElement).toBe(within(pane(1)).getByRole("heading", { name: "b.ts" }));
+  // Dropped in the pane's middle (a box wide enough that x = 990 is far from its edges): a
+  // second file tab in the chat's strip.
+  const main = document.querySelector("main.conversation") as HTMLElement;
+  stubRect(main, 2000, 800);
+  await dropFile(main, { workspace_id: W, ref: "b.ts" });
+  expect(paneSections()).toHaveLength(0);
+  expect(tabNames(document)).toEqual(["Chat", "a.ts", "b.ts"]);
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "b.ts" }));
 
   await click(document.getElementById("session-tab-f1") as HTMLElement);
-  expect(within(pane(1)).getByRole("heading", { name: "a.ts" })).not.toBe(document.activeElement);
+  expect(screen.getByRole("heading", { name: "a.ts" })).not.toBe(document.activeElement);
 });
 
 test("narrower than the panes need, choosing a file tab opens the middle preview and Alt+W and Ctrl+\\ stay on the chat shown", async () => {
@@ -879,16 +891,15 @@ test("narrower than the panes need, a file tab dropped on the one pane changes n
 test("a closed file tab takes its request along: the Changes tab reopening that file in the same tab id shows its diff", async () => {
   await mount({ stored: chatAlone() });
   await openTree();
-  stubRoom(1000);
   await click(treeFile("a.ts"));
-  expect(within(pane(1)).queryByText("+changed line")).toBeNull();
+  expect(screen.queryByText("+changed line")).toBeNull();
   await click(screen.getByRole("button", { name: "Close: a.ts" }));
-  expect(paneSections()).toHaveLength(0);
+  expect(document.getElementById("session-tab-f1")).toBeNull();
 
   await openChange(".M a.ts");
 
   expect(document.getElementById("session-tab-f1")).not.toBeNull();
-  expect(within(pane(1)).getByText("+changed line")).toBeTruthy();
+  expect(screen.getByText("+changed line")).toBeTruthy();
 });
 
 test("narrower than the panes need, Ctrl+2 onto the file pane is ignored, so Alt+W still closes the chat on screen", async () => {
