@@ -21,12 +21,45 @@ function isPostBlock(block: Block): boolean {
   );
 }
 
-/** The first non-blank line, whitespace collapsed to one space and trimmed, cut to
- * `NOTE_CHARS`. "" for a VIKI_RESULT/VIKI_HANDOFF/VIKI_DONE directive line, or none. */
+// Code spans wait in a private-use slot while the other rules run, so nothing inside one is touched.
+const SLOT_OPEN = "";
+const SLOT_CLOSE = "";
+const SLOT = new RegExp(`${SLOT_OPEN}(\\d+)${SLOT_CLOSE}`, "g");
+// An emphasis mark inside a word (snake_case, a*b) is not emphasis.
+const WORD = String.raw`\p{L}\p{N}`;
+const STRONG_STAR = /\*\*(\S(?:[^*]*?\S)?)\*\*/g;
+const STRONG_UNDER = new RegExp(`(?<![${WORD}_])__(\\S(?:.*?\\S)?)__(?![${WORD}_])`, "gu");
+const EM_STAR = new RegExp(`(?<![${WORD}*])\\*(\\S(?:[^*]*?\\S)?)\\*(?![${WORD}*])`, "gu");
+const EM_UNDER = new RegExp(`(?<![${WORD}_])_(\\S(?:[^_]*?\\S)?)_(?![${WORD}_])`, "gu");
+const LEADING_MARK = /^(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+|>\s*)/;
+
+/** Markdown marks out of one line, by small ordered rules (no parser): code spans, images and
+ * links, emphasis, then a leading heading, list or quote mark. Unbalanced marks stay. */
+function plainLine(line: string): string {
+  const code: string[] = [];
+  const plain = line
+    .replace(/`([^`]+)`/g, (_match, inner: string) => {
+      code.push(inner);
+      return `${SLOT_OPEN}${code.length - 1}${SLOT_CLOSE}`;
+    })
+    .replace(/!\[([^\]]*)\]\((?:[^()]|\([^)]*\))*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\((?:[^()]|\([^)]*\))*\)/g, "$1")
+    .replace(STRONG_STAR, "$1")
+    .replace(STRONG_UNDER, "$1")
+    .replace(EM_STAR, "$1")
+    .replace(EM_UNDER, "$1")
+    .trim()
+    .replace(LEADING_MARK, "");
+  return plain.replace(SLOT, (_match, index: string) => code[Number(index)] ?? "");
+}
+
+/** The first non-blank line as plain text (see `plainLine`), whitespace collapsed to one space
+ * and trimmed, cut to `NOTE_CHARS`. "" for a VIKI_RESULT/VIKI_HANDOFF/VIKI_DONE directive line,
+ * or none. */
 export function noteLine(text: string): string {
   const line = text.split("\n").find((candidate) => candidate.trim() !== "");
   if (line === undefined) return "";
-  const collapsed = line.replace(/\s+/g, " ").trim();
+  const collapsed = plainLine(line).replace(/\s+/g, " ").trim();
   if (
     collapsed === "VIKI_DONE" ||
     collapsed.startsWith("VIKI_RESULT ") ||

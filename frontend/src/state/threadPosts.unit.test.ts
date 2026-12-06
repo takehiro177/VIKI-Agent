@@ -152,6 +152,60 @@ describe("noteLine", () => {
   it("7c: a bare VIKI_DONE line is not a note", () => {
     expect(noteLine("VIKI_DONE")).toBe("");
   });
+
+  it("7d: the reported reply loses its backticks and keeps the code text", () => {
+    expect(noteLine("Done. `_write_from` now resumes from the saved offset.")).toBe(
+      "Done. _write_from now resumes from the saved offset.",
+    );
+  });
+
+  it("7e: nothing inside a code span is touched", () => {
+    expect(noteLine("Use `a_b_c` and `*x*` and `[t](u)` and `**y**`.")).toBe(
+      "Use a_b_c and *x* and [t](u) and **y**.",
+    );
+  });
+
+  it("7f: links and images keep their text, nested emphasis in a link too", () => {
+    expect(
+      noteLine("See [the **big** _docs_](https://example.com/a_b) and ![a chart](x.png)."),
+    ).toBe("See the big docs and a chart.");
+  });
+
+  it("7g: strong and emphasis marks go, in either character", () => {
+    expect(noteLine("**one** __two__ *three* _four_ ***five***")).toBe("one two three four five");
+  });
+
+  it("7h: an underscore or asterisk inside a word stays", () => {
+    expect(noteLine("Set snake_case_name and a*b*c, then 2 * 3 * 4.")).toBe(
+      "Set snake_case_name and a*b*c, then 2 * 3 * 4.",
+    );
+  });
+
+  it("7i: a leading heading, list or quote mark goes", () => {
+    expect(noteLine("## Plan")).toBe("Plan");
+    expect(noteLine("- item **one**")).toBe("item one");
+    expect(noteLine("* item")).toBe("item");
+    expect(noteLine("+ item")).toBe("item");
+    expect(noteLine("1. first")).toBe("first");
+    expect(noteLine("> quoted")).toBe("quoted");
+    expect(noteLine("#hashtag stays")).toBe("#hashtag stays");
+  });
+
+  it("7j: unbalanced marks stay as they are", () => {
+    expect(noteLine("An open ` tick and **bold")).toBe("An open ` tick and **bold");
+  });
+
+  it("7k: the VIKI markers are checked after stripping", () => {
+    expect(noteLine("**VIKI_DONE**")).toBe("");
+    expect(noteLine("`VIKI_RESULT {}`")).toBe("");
+    expect(noteLine("- VIKI_HANDOFF x")).toBe("");
+  });
+
+  it("7l: the cut counts the plain text", () => {
+    const result = noteLine(`\`${"a".repeat(NOTE_CHARS - 1)}\` tail`);
+    expect(result).toHaveLength(NOTE_CHARS);
+    expect(result).toBe(`${"a".repeat(NOTE_CHARS - 1)}…`);
+  });
 });
 
 describe("latestNote", () => {
