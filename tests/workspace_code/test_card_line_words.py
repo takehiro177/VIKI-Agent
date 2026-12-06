@@ -76,6 +76,14 @@ def test_an_automatic_starts_codes_answer_409() -> None:
         assert STATUS[code] == 409, code
 
 
+def test_an_automatic_publishs_codes_answer_409_and_are_worded() -> None:
+    """The window's automatic publish shows these on the card, so none is in the allowlist."""
+    worded = _worded()
+    for code in ("auto_unchecked", "auto_moved", "auto_done", "auto_ci", "auto_foreign"):
+        assert STATUS.get(code) == 409, code
+        assert code in worded and code not in NEVER_ON_THE_CARD, code
+
+
 def test_the_codes_the_owner_can_fix_are_worded() -> None:
     worded = _worded()
     for code in ("card_worktree_stuck", "card_cleaning", "push_unknown", "main_chat", "limit"):

@@ -18,8 +18,16 @@ import { App, type AppProps } from "../../App";
 import { fakeRest, fakeViki, GENERATION } from "../../accept/m3b/fakes";
 import { type CardLineApi, CardLineApiError } from "../../clients/code/cardLineApi";
 import type { CodeApi } from "../../clients/code/codeApi";
+import { PullsApiError } from "../../clients/code/pullsApi";
+import type { ReviewApi } from "../../clients/code/reviewApi";
 import { type RootsApi, RootsApiError, type WorktreeJson } from "../../clients/code/rootsApi";
-import type { HealthJson, HealthWorktreeJson, SyncApi } from "../../clients/code/syncApi";
+import type {
+  FetchBody,
+  FetchJson,
+  HealthJson,
+  HealthWorktreeJson,
+  SyncApi,
+} from "../../clients/code/syncApi";
 import {
   type BotCardRun,
   type BotRow,
@@ -45,7 +53,7 @@ import {
   settingsFixture,
   workspaceFixture,
 } from "../../testShell";
-import { fakePullsApi } from "../projects/testProjects";
+import { fakePrActionsApi, fakePullsApi, pullJson } from "../projects/testProjects";
 
 const CODE_ID = "55555555-5555-4555-8555-555555555555";
 const WORKTREE_ID = "77777777-7777-4777-8777-777777777777";
@@ -317,7 +325,13 @@ function syncApi() {
         worktrees: workspaceId === CODE_ID ? [healthRow] : [],
       }),
     ),
-    fetch: vi.fn(),
+    fetch: vi.fn(
+      async (_workspaceId: string, _body: FetchBody): Promise<FetchJson> => ({
+        outcome: "fetched",
+        base: "origin/main",
+        oid: BASE_OID,
+      }),
+    ),
     update: vi.fn(),
     abort: vi.fn(),
   } satisfies SyncApi;
@@ -772,3 +786,319 @@ test.each(["card_changed", "vault_not_ordinary"])(
   },
   30_000,
 );
+
+const publishedBody = {
+  ref: REVIEW_REF,
+  worktree_id: WORKTREE_ID,
+  policy_revision: 1,
+  root_physical_id: "12:34",
+  branch: BRANCH,
+  base: "main",
+  head_oid: HEAD,
+  title: "Fix login",
+  auto: true,
+};
+
+test("a switched-on project's passed card is published once by itself, with auto, and not again on the next listing", async () => {
+  const { line } = mount({ auto: [CODE_ID] });
+  await waitFor(() => expect(line.publish).toHaveBeenCalledTimes(1));
+  expect(line.publish.mock.calls[0]?.[0]).toBe(FAKE_WORKSPACE_ID);
+  expect(line.publish.mock.calls[0]?.[1]).toEqual(publishedBody);
+  // The publish reads Kanban again, and so does opening it: a newer listing asks for nothing.
+  await settled();
+  await openKanban();
+  await settled();
+  expect(line.publish).toHaveBeenCalledTimes(1);
+}, 30_000);
+
+test("the base is fetched with the folder's revision and root right before the automatic publish", async () => {
+  const sync = syncApi();
+  const { line } = mount({ auto: [CODE_ID], over: { syncApi: sync } });
+  await waitFor(() => expect(line.publish).toHaveBeenCalledTimes(1));
+  expect(sync.fetch).toHaveBeenCalledTimes(1);
+  expect(sync.fetch.mock.calls[0]?.[0]).toBe(CODE_ID);
+  expect(sync.fetch.mock.calls[0]?.[1]).toEqual({ policy_revision: 1, root_physical_id: "12:34" });
+  expect(sync.fetch.mock.invocationCallOrder[0]).toBeLessThan(
+    line.publish.mock.invocationCallOrder[0] ?? 0,
+  );
+  expect(line.publish.mock.calls[0]?.[1]).toEqual(publishedBody);
+}, 30_000);
+
+test.each([
+  [
+    "offline",
+    () => Promise.resolve({ outcome: "offline", base: "origin/main", oid: null } as const),
+  ],
+  ["a thrown error", () => Promise.reject(new Error("lost"))],
+])(
+  "an automatic publish whose base fetch is %s publishes nothing and is asked again",
+  async (_name, answer) => {
+    const timeouts = vi.spyOn(globalThis, "setTimeout");
+    const sync = syncApi();
+    sync.fetch.mockImplementation(answer);
+    const { line } = mount({ auto: [CODE_ID], over: { syncApi: sync } });
+    await waitFor(() => expect(sync.fetch).toHaveBeenCalledTimes(1));
+    await settled();
+    await settled();
+    expect(line.publish).not.toHaveBeenCalled();
+    expect(retryTimer(timeouts)).toBeDefined();
+  },
+  30_000,
+);
+
+test("the owner's Publish fetches nothing", async () => {
+  const { line, sync } = mount();
+  await openKanban();
+  await click(await waitFor(() => tileOf(REVIEW_REF).getByRole("button", { name: "Publish" })));
+  const confirm = await screen.findByRole("alertdialog");
+  await click(within(confirm).getByRole("button", { name: "Publish" }));
+  expect(line.publish).toHaveBeenCalledTimes(1);
+  expect(sync.fetch).not.toHaveBeenCalled();
+}, 30_000);
+
+test("a project that is not switched on publishes nothing by itself", async () => {
+  const { line, bots } = mount();
+  await openKanban();
+  await tileOf(REVIEW_REF).findByRole("button", { name: "Publish" });
+  await settled();
+  expect(bots.cardRun).not.toHaveBeenCalled();
+  expect(line.publish).not.toHaveBeenCalled();
+}, 30_000);
+
+test("a card copy whose pull request read is unread publishes nothing, and the project's pull requests are asked for, once a minute at most", async () => {
+  const pulls = fakePullsApi(WORKTREE_ID, null);
+  pulls.api.project.mockRejectedValue(new PullsApiError("unavailable"));
+  const { line } = mount({ auto: [CODE_ID], over: { pullsApi: pulls.api } });
+  await waitFor(() => expect(pulls.api.project).toHaveBeenCalledTimes(1));
+  expect(pulls.api.project.mock.calls[0]?.[0]).toBe(CODE_ID);
+  await settled();
+  await openKanban();
+  await settled();
+  expect(pulls.api.project).toHaveBeenCalledTimes(1);
+  expect(line.publish).not.toHaveBeenCalled();
+}, 30_000);
+
+test("a card copy whose pull request was closed is not published again by itself", async () => {
+  const pulls = fakePullsApi(WORKTREE_ID, pullJson(HEAD, { state: "CLOSED" }));
+  const { line } = mount({ auto: [CODE_ID], over: { pullsApi: pulls.api } });
+  await waitFor(() => expect(pulls.api.project).toHaveBeenCalled());
+  await settled();
+  await openKanban();
+  await settled();
+  expect(line.publish).not.toHaveBeenCalled();
+}, 30_000);
+
+test("an open pull request is not published again by itself", async () => {
+  const pulls = fakePullsApi(WORKTREE_ID, pullJson(HEAD));
+  const { line } = mount({ auto: [CODE_ID], over: { pullsApi: pulls.api } });
+  await waitFor(() => expect(pulls.api.project).toHaveBeenCalled());
+  await settled();
+  await openKanban();
+  await settled();
+  expect(line.publish).not.toHaveBeenCalled();
+}, 30_000);
+
+test.each([
+  ["auto_held", true],
+  ["auto_unchecked", false],
+  ["card_busy", true],
+  ["pr_busy", true],
+  ["overloaded", true],
+  ["unavailable", true],
+  ["push_unknown", true],
+  ["a plain Error", true],
+  ["auto_off", false],
+  ["pr_exists", false],
+])(
+  "a publish refused with %s is %s to be asked again",
+  async (code, again) => {
+    const timeouts = vi.spyOn(globalThis, "setTimeout");
+    const { line } = mount({ auto: [CODE_ID] });
+    line.publish.mockRejectedValue(
+      code === "a plain Error" ? new Error("lost") : new CardLineApiError(code),
+    );
+    await waitFor(() => expect(line.publish).toHaveBeenCalledTimes(1));
+    await settled();
+    await settled();
+    expect(line.publish).toHaveBeenCalledTimes(1);
+    expect(retryTimer(timeouts) !== undefined).toBe(again);
+  },
+  30_000,
+);
+
+const mergeReview: ReviewApi = {
+  review: pending,
+  view: pending,
+  commit: pending,
+  integrate: pending,
+  push: pending,
+  check: pending,
+};
+
+/** The review card's copy on its worktree page, a pull request #41 ready to merge. */
+async function openMergeConfirm(
+  source?: (text: string) => string,
+  outcome: "merged" | "queued" = "merged",
+  extra: {
+    /** What the merge cleaned up: null leaves the worktree (the page stays), a remove ends it. */
+    cleanup?: "remove";
+    /** The vault the card copy's card names, when not the active one. */
+    cardVault?: string;
+    /** Runs before the Merge click, with the mounted fakes. */
+    before?: (mounted: ReturnType<typeof mount>) => void;
+  } = {},
+) {
+  const prActions = fakePrActionsApi();
+  prActions.merge.mockResolvedValue({
+    outcome,
+    number: 41,
+    cleanup:
+      extra.cleanup === "remove"
+        ? {
+            worktree_id: WORKTREE_ID,
+            action: "remove",
+            reason: "merged",
+            idle_since: null,
+            eligible_at: null,
+            bytes: null,
+          }
+        : null,
+  } as never);
+  const cardVault = extra.cardVault;
+  const mounted = mount({
+    over: {
+      pullsApi: fakePullsApi(WORKTREE_ID, pullJson(HEAD)).api,
+      prActionsApi: prActions,
+      reviewApi: mergeReview,
+      ...(cardVault
+        ? {
+            rootsApi: {
+              ...rootsApi,
+              worktrees: async () => ({
+                worktrees: [{ ...cardCopy, card: { vault_id: cardVault, ref: REVIEW_REF } }],
+                truncated: false,
+              }),
+            },
+          }
+        : {}),
+    },
+  });
+  extra.before?.(mounted);
+  if (source) {
+    const original = mounted.vault.note as unknown as (id: string, ref: string) => Promise<unknown>;
+    (mounted.vault as unknown as { note: unknown }).note = vi.fn(
+      async (id: string, ref: string) => {
+        const answer = (await original(id, ref)) as { note: { source: string; sha256: string } };
+        return { note: { ...answer.note, source: source(answer.note.source) } };
+      },
+    );
+  }
+  await settled();
+  await click(icons().getByRole("button", { name: "Projects" }));
+  await settled();
+  const tree = screen.getByRole("navigation", { name: "Projects" });
+  await click(await waitFor(() => within(tree).getByRole("button", { name: "Merge #41" })));
+  await settled();
+  const page = screen.getByRole("region", { name: "fix-login" });
+  await click(within(page).getByRole("button", { name: "Merge #41" }));
+  await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Merge #41" }));
+  await settled();
+  return { ...mounted, prActions };
+}
+
+test("a merged card copy writes its card done with the Handoff line, then lets the worktree go", async () => {
+  const { vault, line, prActions } = await openMergeConfirm();
+  expect(prActions.merge).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(vault.saveNote).toHaveBeenCalledTimes(1));
+  const [vaultId, , , ref, text, expected] = vault.saveNote.mock.calls[0] as unknown as [
+    string,
+    number,
+    string,
+    string,
+    string,
+    string,
+  ];
+  expect(vaultId).toBe(FAKE_WORKSPACE_ID);
+  expect(ref).toBe(REVIEW_REF);
+  expect(expected).toBe("a".repeat(64));
+  expect(text).toContain("status: done");
+  expect(text).toMatch(
+    /- \d{4}-\d{2}-\d{2} · owner · done · this card · merged PR #41 on its worktree page · none/,
+  );
+  expect(text).toContain(`${LINE}`);
+  await waitFor(() =>
+    expect(line.release).toHaveBeenCalledWith(FAKE_WORKSPACE_ID, { ref: REVIEW_REF }),
+  );
+  expect(await screen.findByText(/The card is done\./)).toBeTruthy();
+}, 30_000);
+
+test("a queued merge writes nothing to the card", async () => {
+  const { vault, line, prActions } = await openMergeConfirm(undefined, "queued");
+  expect(prActions.merge).toHaveBeenCalledTimes(1);
+  await settled();
+  expect(vault.saveNote).not.toHaveBeenCalled();
+  expect(line.release).not.toHaveBeenCalled();
+}, 30_000);
+
+test("a merged card that is not in review is left alone, with no card sentence at all", async () => {
+  const { vault, line, prActions } = await openMergeConfirm((text) =>
+    text.replace("status: review", "status: working"),
+  );
+  expect(prActions.merge).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText(/^Merged PR #41\./)).toBeTruthy();
+  expect(screen.queryByText(/Approve the card on Kanban to finish\./)).toBeNull();
+  expect(screen.queryByText(/The card is done\./)).toBeNull();
+  expect(vault.saveNote).not.toHaveBeenCalled();
+  expect(line.release).not.toHaveBeenCalled();
+}, 30_000);
+
+test("a merged card whose save hits a conflict says to approve on Kanban and keeps the worktree", async () => {
+  const { vault, line } = await openMergeConfirm(undefined, "merged", {
+    before: ({ vault: api }) => {
+      api.saveNote.mockResolvedValueOnce({
+        operation_id: "op-2",
+        status: "conflict",
+        cleanup_pending: false,
+      } as never);
+    },
+  });
+  expect(await screen.findByText(/Approve the card on Kanban to finish\./)).toBeTruthy();
+  expect(screen.queryByText(/The card is done\./)).toBeNull();
+  expect(vault.saveNote).toHaveBeenCalledTimes(1);
+  await settled();
+  expect(line.release).not.toHaveBeenCalled();
+}, 30_000);
+
+test("a merge that removes the worktree still tells the owner, on the Projects note, to approve a card that was not written", async () => {
+  const { vault, line } = await openMergeConfirm(undefined, "merged", {
+    cleanup: "remove",
+    before: ({ vault: api }) => {
+      api.saveNote.mockResolvedValueOnce({
+        operation_id: "op-2",
+        status: "conflict",
+        cleanup_pending: false,
+      } as never);
+    },
+  });
+  const note = await screen.findByText(/The worktree is removed\./);
+  expect(note.textContent).toBe("The worktree is removed. Approve the card on Kanban to finish.");
+  expect(note.className).toContain("projects-note");
+  expect(vault.saveNote).toHaveBeenCalledTimes(1);
+  expect(line.release).not.toHaveBeenCalled();
+}, 30_000);
+
+test("a merge that removes the worktree says the card is done once it was written", async () => {
+  const { vault } = await openMergeConfirm(undefined, "merged", { cleanup: "remove" });
+  const note = await screen.findByText(/The worktree is removed\./);
+  expect(note.textContent).toBe("The worktree is removed. The card is done.");
+  expect(vault.saveNote).toHaveBeenCalledTimes(1);
+}, 30_000);
+
+test("a merged card of another vault is not written, and the page says to approve on Kanban", async () => {
+  const { vault, line } = await openMergeConfirm(undefined, "merged", {
+    cardVault: "99999999-9999-4999-8999-999999999999",
+  });
+  expect(await screen.findByText(/Approve the card on Kanban to finish\./)).toBeTruthy();
+  expect(vault.saveNote).not.toHaveBeenCalled();
+  expect(line.release).not.toHaveBeenCalled();
+}, 30_000);

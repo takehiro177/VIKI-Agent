@@ -74,6 +74,30 @@ test("the auto refusal codes map as refusals", async () => {
   }
 });
 
+test("publish sends auto only when it is true, never auto: false", async () => {
+  const send = async (body: CardPublishBody) => {
+    const fetchImpl = reply(published, 201);
+    await createCardLineApi("tok", fetchImpl).publish(V, body);
+    return JSON.parse(String(call(fetchImpl)[1].body));
+  };
+  expect(await send({ ...publish, auto: true })).toEqual({ ...publish, auto: true });
+  expect(await send(publish)).toEqual(publish);
+  expect(await send({ ...publish, auto: false } as unknown as CardPublishBody)).not.toHaveProperty(
+    "auto",
+  );
+  expect(await send({ ...publish, auto: 1 } as unknown as CardPublishBody)).not.toHaveProperty(
+    "auto",
+  );
+});
+
+test("the auto publish refusal codes map as refusals", async () => {
+  for (const refusal of ["auto_unchecked", "auto_moved", "auto_done", "auto_ci", "auto_foreign"]) {
+    expect(CARD_LINE_REFUSALS).toContain(refusal);
+    const api = createCardLineApi("tok", reply({ error: { code: refusal, message: "m" } }, 409));
+    expect(await code(api.publish(V, publish))).toBe(refusal);
+  }
+});
+
 test("publish posts the eight pinned values and parses the pull request", async () => {
   const fetchImpl = reply(published, 201);
   expect(await createCardLineApi("tok", fetchImpl).publish(V, publish)).toEqual(published);

@@ -840,6 +840,42 @@ def test_bind_auto_cards_marks_remembered_runs_and_failures_read_empty(
     assert len(service.list()) == 1
 
 
+def test_bind_published_cards_marks_runs_and_failures_read_empty(
+    service: bots.BotService,
+) -> None:
+    bot = _bot(service)
+    session_id = _owned_chat(service, bot)
+    ref = "kanban/a.md"
+    with service.store._connection(write=True) as connection:
+        card_runs.bind_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=session_id,
+            ref=ref,
+            kind="task",
+            thread_id=None,
+            now=_STAMP,
+        )
+    key = card_key(bot["workspace_id"], ref)
+
+    def runs() -> list[dict[str, Any]]:
+        return service.get(bot["bot_id"])["card_runs"]
+
+    assert "auto_published" not in runs()[0]  # unbound
+    service.bind_published_cards(lambda: frozenset({(bot["workspace_id"], key)}))
+    assert runs()[0]["auto_published"] is True
+    assert service.list()[0]["card_runs"][0]["auto_published"] is True
+    service.bind_published_cards(lambda: frozenset())
+    assert "auto_published" not in runs()[0]
+
+    def failing() -> frozenset[tuple[str, str]]:
+        raise RuntimeError("boom")
+
+    service.bind_published_cards(failing)
+    assert "auto_published" not in runs()[0]
+    assert len(service.list()) == 1
+
+
 def test_remove_and_reset_delete_only_the_removed_bots_card_runs(
     service: bots.BotService,
 ) -> None:

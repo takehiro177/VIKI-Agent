@@ -255,8 +255,10 @@ export interface WorktreePageProps {
   onOpenTerminal?(): void;
   onOpenInVsCode?(): void;
   onRemove?(): void;
-  /** `done` removed or archived the worktree. */
-  onFinished?(decision: DecisionJson): void;
+  /** `done` removed or archived the worktree, or a merge removed it. `sentence` is the card's
+   * words after a card copy's merge (see `onCardMerged`), for the place that stays on screen once
+   * this page is gone; absent when the worktree is no card's or the card was not in review. */
+  onFinished?(decision: DecisionJson, sentence?: string): void;
   /** A git action ran (done or refused): the project's health is read again. */
   onGitChanged?(workspaceId: string): void;
   /** The pull request may have changed: a pull request action ran (done or refused), or a push or
@@ -273,6 +275,10 @@ export interface WorktreePageProps {
   }): void;
   /** A card copy's Open card: the Kanban card its row names. Absent: no Open card button. */
   onOpenCard?(card: { vault_id: string; ref: string }): void;
+  /** A card copy's Merge went through (never a queued one): the app finishes the card and answers
+   * `true` when it wrote it done, `false` when it did not, `null` when the card was not in review
+   * (nothing to finish, so no sentence). Absent: the card is left as it was. */
+  onCardMerged?(card: { vault_id: string; ref: string }, number: number): Promise<boolean | null>;
 }
 
 export function WorktreePage({
@@ -298,6 +304,7 @@ export function WorktreePage({
   prActions,
   onFixConflicts,
   onOpenCard,
+  onCardMerged,
 }: WorktreePageProps): ReactElement {
   const ids = useId();
   const [tab, setTab] = useState<TabId>("changes");
@@ -495,19 +502,36 @@ export function WorktreePage({
         return { text: tf("projects.pr.queued", { number: merged.number }), refusal: false };
       }
       const { cleanup } = merged;
+      const sentence = await finishCard(merged.number);
       if (cleanup?.action === "remove") {
-        onFinished?.(cleanup);
+        // This page is gone once the app handles it: the sentence goes to where the owner stays.
+        if (sentence === "") onFinished?.(cleanup);
+        else onFinished?.(cleanup, sentence);
         return {
-          text: tf("projects.pr.merged_cleaned", { number: merged.number }),
+          text: `${tf("projects.pr.merged_cleaned", { number: merged.number })}${sentence === "" ? "" : ` ${sentence}`}`,
           refusal: false,
         };
       }
       const reason = cleanup === null ? t("projects.why.merged") : keptReasonText(cleanup);
       return {
-        text: tf("projects.pr.merged_kept", { number: merged.number, reason }),
+        text: `${tf("projects.pr.merged_kept", { number: merged.number, reason })}${sentence === "" ? "" : ` ${sentence}`}`,
         refusal: false,
       };
     });
+  }
+
+  /** A card copy's merge finishes its card: the sentence to show, or "" for a worktree that is no
+   * card's or a card that was not in review. A write that fails or says no leaves the owner's cue. */
+  async function finishCard(number: number): Promise<string> {
+    if (row.card === null || onCardMerged === undefined) return "";
+    let done: boolean | null;
+    try {
+      done = await onCardMerged(row.card, number);
+    } catch {
+      done = false;
+    }
+    if (done === null) return "";
+    return t(done ? "projects.pr.card_done" : "projects.pr.card_not_done");
   }
 
   /** Puts the draft in a chat's message box and says so. Nothing is sent. */

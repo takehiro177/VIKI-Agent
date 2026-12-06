@@ -183,6 +183,7 @@ class BotService:
         self.now = now
         self.code_git: CodeGit | None = None
         self._auto_cards: Callable[[], frozenset[tuple[str, str]]] | None = None
+        self._published_cards: Callable[[], frozenset[tuple[str, str]]] | None = None
 
     def bind_auto_cards(self, read: Callable[[], frozenset[tuple[str, str]]]) -> None:
         """Mark Bots-list runs of cards the card line started by itself; unbound reads empty."""
@@ -193,6 +194,18 @@ class BotService:
             return frozenset()
         try:
             return frozenset(self._auto_cards())
+        except Exception:
+            return frozenset()
+
+    def bind_published_cards(self, read: Callable[[], frozenset[tuple[str, str]]]) -> None:
+        """Mark Bots-list runs of cards the card line published by itself; unbound reads empty."""
+        self._published_cards = read
+
+    def _published(self) -> frozenset[tuple[str, str]]:
+        if self._published_cards is None:
+            return frozenset()
+        try:
+            return frozenset(self._published_cards())
         except Exception:
             return frozenset()
 
@@ -315,7 +328,9 @@ class BotService:
                 ).fetchone()
                 if folder is not None and folder["kind"] != "code":
                     raise BotError("corrupt")
-                runs = rows_for_bot(connection, row["bot_id"], auto=self._auto())
+                runs = rows_for_bot(
+                    connection, row["bot_id"], auto=self._auto(), published=self._published()
+                )
             pair = (row["profile_id"], row["workspace_id"])
             result.append(
                 {

@@ -242,16 +242,33 @@ function bodyStart(lines: readonly string[]): number {
   return end === null ? 0 : end + 1;
 }
 
+/** Index of the front matter's `status:` line, the last one when it is repeated (the line the
+ * writer rewrites), or -1; `end` is `frontMatterEnd(lines)`. */
+function statusLine(lines: readonly string[], end: number): number {
+  let at = -1;
+  for (let i = 1; i < end; i++) {
+    if (lineParts(lines[i] ?? "").content.startsWith("status:")) at = i;
+  }
+  return at;
+}
+
+/** The value of a `status:` line, quotes and a trailing ` #` comment removed. */
+function statusValue(line: string): string {
+  return lineParts(line)
+    .content.slice("status:".length)
+    .trim()
+    .replace(/\s+#.*$/, "")
+    .replace(/^(["'])(.*)\1$/, "$2");
+}
+
 /** Rewrites `status:`/`modified:` in place; inserts `modified:` after `status:` when missing. */
 function rewriteFrontMatter(lines: string[], status: string, date: string, eol: string): void {
   const end = frontMatterEnd(lines);
   if (end === null) throw new Error("missing_status");
-  let statusAt = -1;
+  const statusAt = statusLine(lines, end);
   let modifiedAt = -1;
   for (let i = 1; i < end; i++) {
-    const content = lineParts(lines[i] ?? "").content;
-    if (content.startsWith("status:")) statusAt = i;
-    else if (content.startsWith("modified:")) modifiedAt = i;
+    if (lineParts(lines[i] ?? "").content.startsWith("modified:")) modifiedAt = i;
   }
   if (statusAt === -1) throw new Error("missing_status");
   lines[statusAt] = `status: ${status}${lineParts(lines[statusAt] ?? "").eol}`;
@@ -539,6 +556,27 @@ export function answerCard(
   const ownerLines = asNewLines(ownerLineText(answer, date), eol);
   applyNeedsSection(lines, answer, ownerLines, eol);
   applyHandoffSection(lines, handoffLineText(answer, date, seat) + eol);
+  return lines.join("");
+}
+
+/**
+ * The owner's Merge on the worktree page finished the card: `status: done`, `modified:` and one
+ * Handoff line on top; Needs you and every other byte stay. Only from review: null unless the
+ * `status:` line it would replace (the writer's own, the last one) reads `review`, which includes
+ * a card with no closed front matter or no `status:` line.
+ */
+export function mergedCard(source: string, number: number, date: string): string | null {
+  const eol = source.includes("\r\n") ? "\r\n" : "\n";
+  const lines = splitKeepEnds(source);
+  const end = frontMatterEnd(lines);
+  if (end === null) return null;
+  const at = statusLine(lines, end);
+  if (at === -1 || statusValue(lines[at] ?? "") !== "review") return null;
+  rewriteFrontMatter(lines, "done", date, eol);
+  applyHandoffSection(
+    lines,
+    `- ${date} · owner · done · this card · merged PR #${number} on its worktree page · none${eol}`,
+  );
   return lines.join("");
 }
 
