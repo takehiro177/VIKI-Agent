@@ -7,10 +7,16 @@ quote (bash `$'git'`), splits on whitespace and shell punctuation, and reads eve
 possible command, so `echo git push`
 is refused too, and so is the text after each `=` (a command in an environment value:
 `GIT_EDITOR="git push" git commit`, `$env:X=`, cmd `set X=`) and after `::` (a remote-helper
-transport: `ext::git push`). Where the split cannot tell where a word ends (a quoted or escaped
-option value, an expansion, brace glue, a PowerShell `(...)` in git's subcommand place), it
-refuses. A command that turns on Git's `ext::` transport (`protocol.ext.allow` or
-`protocol.allow` set to anything but `never`, `GIT_ALLOW_PROTOCOL` naming `ext`) is refused too.
+transport: `ext::git push`). Where the split cannot tell where a word ends (an option value its
+own quotes do not close as one word, an escaped one, an expansion, brace glue, a PowerShell
+`(...)` in git's subcommand place), it refuses; a value they close (`-C "$WT"`) is one word.
+An empty quoted word (`-C ""`) is read both kept, as bash passes it on, and dropped, as Windows
+PowerShell 5.1 does.
+A redirection's target and a file descriptor glued to its operator (`2>x`, `2>&1`, `*>x`,
+`{fd}>x`, `<<EOF`) are skipped where git's or gh's options, values and command words are read,
+as the shell removes them: `git >x push` refuses.
+A command that turns on Git's `ext::` transport (`protocol.ext.allow` or `protocol.allow` set to
+anything but `never`, `GIT_ALLOW_PROTOCOL` naming `ext`) is refused too.
 It also reads the command with each shell expansion (`${x}`, `$(...)`, a backtick substitution,
 `$name`, `$@`, cmd `%X%`) removed, and with each one a space, so `g${x}it push`, ``gi`:`t push``
 and `git${IFS}push` refuse. Nested expansions go inside out, a pass each, up to
@@ -42,7 +48,8 @@ MSG_GITHUB = (
 )
 MSG_VAULT = (
     "Shell commands can't name the vault's memory, Bot memory, .claude or instruction files. "
-    "Say in your reply what should change."
+    "Say in your reply what should change. A relative name is read against this chat's "
+    "working folder; name a worktree's files by their full path."
 )
 MSG_DATA = (
     "Shell commands can't touch VIKI Agent's data folder. Say in your reply what should change."
@@ -73,6 +80,15 @@ _SPLIT_TICK = re.compile(r"([\s;|&(){}\[\]<>,\x00`]+)")
 # backtick substitution glue the pieces on either side into one word.
 _SOFT = frozenset(",{}[]`")
 _BREAK = frozenset(";|&\r\n")
+# A separator ending in one of these makes the next token a redirection's target; a `&m` or `-`
+# after `>&` is that target. A here-doc's delimiter (`<<EOF`) is one too.
+_REDIRECTS = ("<", ">", "<&", ">&")
+# A file descriptor glued to a redirection's operator: `2>x`, PowerShell's `*>x`.
+_DESCRIPTOR = re.compile(r"[0-9]+|\*")
+# bash's named file descriptor, `{fd}>x`: the braces split it off, so its name sits between them.
+_NAMED_DESCRIPTOR = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# The `&` of `>&`, `<&` and `&>` belongs to the redirection, not a command boundary.
+_REDIRECT_AMP = re.compile(r"[<>]&|&(?=>)")
 _QUOTES = frozenset("\"'" + _TYPOGRAPHIC)
 _EXPANSIONS = frozenset("$%@`")
 _DRIVE = re.compile(r"[a-z]:")
@@ -145,15 +161,58 @@ class _Piece:
     after_break: bool
     # A `(` comes right before it: PowerShell runs `git (echo push)` as `git push`.
     opened: bool = False
+    # The word is exactly this token, closed by its own quotes (`_closed`).
+    closed: bool = False
+    # A redirection's target (the word after `<`, `>`, `>>`, `<<`, `<<<`, `>&`, `&>`) or a file
+    # descriptor glued to its operator (`2>`, PowerShell `*>`): the shell removes it from the
+    # command's words.
+    redirect: bool = False
 
 
 def _soft(separator: str) -> bool:
     return bool(separator) and set(separator) <= _SOFT
 
 
-def _pieces(command: str, *, tick_splits: bool) -> list[_Piece]:
+def _closed(raw: str, before: str, after: str) -> bool:
+    """Whether a raw token is one whole word that its own quotes close: whitespace (or the
+    command's edge) on both sides, ASCII quotes only, each opened quote closed inside it, none
+    escaped (`\\"`, `` `" ``, `^"`) and no escape at its end. A bash `"$@"` (any number of words)
+    and cmd's `%X%` (expanded into the text before quotes are read) never close a word."""
+    if not (before[-1:].isspace() and (not after or after[0].isspace())):
+        return False
+    if raw.endswith(("\\", "^", "`")) or "$@" in raw or "%" in raw:
+        return False
+    quote = ""
+    for k, ch in enumerate(raw):
+        if ch in _TYPOGRAPHIC:
+            return False
+        if ch in "\"'":
+            if k and raw[k - 1] in "\\`^":
+                return False
+            if not quote:
+                quote = ch
+            elif quote == ch:
+                quote = ""
+    return not quote and any(ch in "\"'" for ch in raw)
+
+
+def _empty_word(raw: str, before: str, after: str) -> bool:
+    """Whether a token made only of quotes is one whole empty word: `""`, `''` or `$''` that
+    its own quotes close (`_closed`), or an even run of PowerShell's typographic quotes (`‘’`)
+    with whitespace or the command's edge on both sides."""
+    if not raw or not set(raw) <= _QUOTES:
+        return False
+    if set(raw) & set(_TYPOGRAPHIC):
+        bounded = before[-1:].isspace() and (not after or after[0].isspace())
+        return bounded and len(raw) % 2 == 0
+    return _closed(raw, before, after)
+
+
+def _pieces(command: str, *, tick_splits: bool, keep_empty: bool = False) -> list[_Piece]:
     """The tokens of one variant: quotes and carets deleted, then the backtick either deleted
-    with the backslash kept (`tick_splits` false) or a separator with the backslash deleted."""
+    with the backslash kept (`tick_splits` false) or a separator with the backslash deleted.
+    A token left empty is dropped, as Windows PowerShell 5.1 drops an empty argument; with
+    `keep_empty`, an empty word (`_empty_word`) stays as a piece, as bash passes it on."""
     joined = _DOLLAR_QUOTE.sub("", _CONTINUED.sub("", command))
     parts = (_SPLIT_TICK if tick_splits else _SPLIT).split(joined)
     pieces: list[_Piece] = []
@@ -162,14 +221,30 @@ def _pieces(command: str, *, tick_splits: bool) -> list[_Piece]:
         raw = parts[k]
         after = parts[k + 1] if k + 1 < len(parts) else ""
         text = raw.translate(_DELETED).replace("\\" if tick_splits else "`", "")
-        if not text:
+        if not text and not (keep_empty and _empty_word(raw, before, after)):
             before += after
             continue
         glued = _soft(before) or _soft(after)
         expanded = any(ch in _EXPANSIONS for ch in raw)
         loose = glued or expanded or raw.endswith(("\\", "^")) or any(ch in _QUOTES for ch in raw)
-        after_break = any(ch in _BREAK for ch in before)
-        pieces.append(_Piece(text, loose, glued or expanded, after_break, "(" in before))
+        arrows = "<" in before or ">" in before
+        bare = _REDIRECT_AMP.sub("", before) if arrows else before
+        after_break = any(ch in _BREAK for ch in bare)
+        target = arrows and before.rstrip().endswith(_REDIRECTS)
+        # A target's own quotes close it after its operator as after whitespace: `2>"$LOG"`.
+        closed = _closed(raw, " " if target else before, after)
+        redirect = (
+            target
+            or (after[:1] in ("<", ">") and _DESCRIPTOR.fullmatch(raw) is not None)
+            or (
+                before.endswith("{")
+                and after[:2] in ("}<", "}>")
+                and _NAMED_DESCRIPTOR.fullmatch(raw) is not None
+            )
+        )
+        pieces.append(
+            _Piece(text, loose, glued or expanded, after_break, "(" in before, closed, redirect)
+        )
         before = after
     return pieces
 
@@ -286,32 +361,56 @@ class _Facts:
 
     @cached_property
     def operand(self) -> list[int]:
-        """Entry k: the first token at k or later that is not an option, or the token count."""
+        """Entry k: the first token at k or later that is neither an option nor a redirection,
+        or the token count."""
         n = len(self.pieces)
         out = [n] * (n + 1)
         for k in range(n - 1, -1, -1):
-            out[k] = out[k + 1] if self.pieces[k].text.startswith("-") else k
+            piece = self.pieces[k]
+            out[k] = out[k + 1] if piece.text.startswith("-") or piece.redirect else k
         return out
+
+    @cached_property
+    def word_at(self) -> tuple[list[int], list[bool]]:
+        """Entry k: the first token at k or later that the shell keeps as a word (not a
+        redirection, or one after a command boundary), or the token count; and whether a
+        redirection skipped on the way may run on (`>"a b"`)."""
+        pieces, n = self.pieces, len(self.pieces)
+        at, unsure = list(range(n + 1)), [False] * (n + 1)
+        for k in range(n - 1, -1, -1):
+            piece = pieces[k]
+            if piece.redirect and not piece.after_break:
+                at[k] = at[k + 1]
+                unsure[k] = (piece.loose and not piece.closed) or unsure[k + 1]
+        return at, unsure
 
     @cached_property
     def git_options(self) -> tuple[list[int], list[bool]]:
         """Entry k: where git's options read from k end (the subcommand's place, a command
         boundary or the end), and whether one was unsure: its word may run on (quoted or
-        escaped), or it is unknown, so the subcommand could be any later word."""
+        escaped, but not closed by its own quotes: `-C "$WT"` is one word), or it is unknown, so
+        the subcommand could be any later word. A redirection is skipped (`git 2>x push`)."""
         pieces, n = self.pieces, len(self.pieces)
+        word_at, skip_unsure = self.word_at
         end, unsure = list(range(n + 1)), [False] * (n + 1)
         for k in range(n - 1, -1, -1):
             piece = pieces[k]
+            if piece.redirect and not piece.after_break:
+                end[k] = end[k + 1]
+                unsure[k] = (piece.loose and not piece.closed) or unsure[k + 1]
+                continue
             if piece.after_break or not piece.text.startswith("-"):
                 continue
             option = self.folded[k]
             name, equals, _ = option.partition("=")
-            loose = piece.loose
+            loose = piece.loose and not piece.closed
             after = k + 1
             if option in _GIT_VALUE:
-                if after < n and not pieces[after].after_break:
-                    loose = loose or pieces[after].loose
-                    after += 1
+                value = word_at[after]
+                if value < n and not pieces[value].after_break:
+                    loose = loose or skip_unsure[after]
+                    loose = loose or (pieces[value].loose and not pieces[value].closed)
+                    after = value + 1
             elif option not in _GIT_FLAGS and not (equals and name in _GIT_ATTACHED):
                 loose = True
             end[k], unsure[k] = end[after], loose or unsure[after]
@@ -329,11 +428,14 @@ class _Facts:
     def _api_writes_at(self, k: int, out: list[bool]) -> bool:
         piece = self.pieces[k]
         text = piece.text
-        if not text.startswith("-"):
+        if piece.redirect or not text.startswith("-"):
             return out[k + 1]
         if piece.odd:
             return True
-        after = self.pieces[k + 1] if k + 1 < len(self.pieces) else None
+        # A method's value is the next word the shell keeps: `-X >GET POST` sends POST.
+        word_at, skip_unsure = self.word_at
+        nxt, hidden = word_at[k + 1], skip_unsure[k + 1]
+        after = self.pieces[nxt] if nxt < len(self.pieces) else None
         if text.startswith("--"):
             name, equals, value = self.folded[k].partition("=")
             if name in _GH_API_WRITES:
@@ -342,7 +444,7 @@ class _Facts:
                 return out[k + 1]
             if equals:
                 return _bad_method(_Piece(value, False, False, False)) or out[k + 1]
-            return _bad_method(after) or out[k + 2]
+            return hidden or _bad_method(after) or out[nxt + 1]
         # Short flags combine (`-iXPOST`); a value flag takes the rest of the token or the next.
         letters = text[1:]
         for j, letter in enumerate(letters):
@@ -352,7 +454,7 @@ class _Facts:
                 attached = letters[j + 1 :].removeprefix("=")
                 if attached:
                     return _bad_method(_Piece(attached, False, False, False)) or out[k + 1]
-                return _bad_method(after) or out[k + 2]
+                return hidden or _bad_method(after) or out[nxt + 1]
             if letter in "Hqpt":
                 break
         return out[k + 1]
@@ -360,7 +462,12 @@ class _Facts:
     @cached_property
     def not_bare(self) -> list[bool]:
         """Entry k: a token at k or later is not one of bare gh's flags."""
-        return _any_from([f not in _GH_BARE for f in self.folded])
+        return _any_from(
+            [
+                f not in _GH_BARE and not p.redirect
+                for p, f in zip(self.pieces, self.folded, strict=True)
+            ]
+        )
 
     @cached_property
     def shows_token(self) -> list[bool]:
@@ -413,9 +520,13 @@ def _subcommand_reason(facts: _Facts, i: int, unsure: bool) -> str | None:
 def _gh_reason(facts: _Facts, at: int) -> str | None:
     """`pieces[at]` names gh. Allow only the reads in `_GH_READS`, `_GH_ANY`, a GET `api` (no
     method but GET, no field or input) and bare `gh`. An option before the command words
-    refuses: gh may take the next word as its value and run another command."""
+    refuses: gh may take the next word as its value and run another command. A redirection is
+    skipped (`gh 2>x pr create`); one that may run on refuses."""
     pieces, folded, n = facts.pieces, facts.folded, len(facts.pieces)
-    group_at = at + 1
+    word_at, skip_unsure = facts.word_at
+    group_at = word_at[at + 1]
+    if skip_unsure[at + 1]:
+        return MSG_GITHUB
     first = facts.operand[group_at]
     if first == n:
         return MSG_GITHUB if facts.not_bare[group_at] else None
@@ -426,8 +537,13 @@ def _gh_reason(facts: _Facts, at: int) -> str | None:
         return None
     if group == "api":
         return MSG_GITHUB if facts.api_writes[group_at + 1] else None
-    verb = group_at + 1
-    if verb == n or pieces[verb].odd or folded[verb] not in _GH_READS.get(group, ()):
+    verb = word_at[group_at + 1]
+    if (
+        verb == n
+        or skip_unsure[group_at + 1]
+        or pieces[verb].odd
+        or folded[verb] not in _GH_READS.get(group, ())
+    ):
         return MSG_GITHUB
     if group == "auth" and facts.shows_token[verb + 1]:
         return MSG_GITHUB
@@ -473,14 +589,25 @@ def _variant_reason(pieces: list[_Piece]) -> str | None:
     return None
 
 
+def _readings(text: str, tick_splits: bool) -> list[list[_Piece]]:
+    """One variant's token lists: an empty word kept (bash) and, when the command holds one,
+    dropped (Windows PowerShell 5.1), so `git -C "" push` and `git -C "" x push` both refuse."""
+    kept = _pieces(text, tick_splits=tick_splits, keep_empty=True)
+    if all(p.text for p in kept):
+        return [kept]
+    return [kept, _pieces(text, tick_splits=tick_splits)]
+
+
 def push_reason(command: str) -> str | None:
     """Why the guard refuses this shell command, or None. Any variant refusing refuses: each
-    expansion variant (`expansion_variants`), split both ways (`shell_variants`)."""
+    expansion variant (`expansion_variants`), split both ways (`shell_variants`), each read with
+    an empty quoted word kept and dropped (`_readings`)."""
     if len(command) > MAX_COMMAND:
         return MSG_TOO_LONG
     for text in expansion_variants(command):
         for tick_splits in (False, True):
-            reason = _variant_reason(_pieces(text, tick_splits=tick_splits))
-            if reason is not None:
-                return reason
+            for pieces in _readings(text, tick_splits):
+                reason = _variant_reason(pieces)
+                if reason is not None:
+                    return reason
     return None

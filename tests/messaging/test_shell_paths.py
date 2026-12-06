@@ -340,6 +340,15 @@ APP = "C:/profiles/u/AppData/Local/viki-agent"
         ("cat viki-agent/README.md $x", False),
         ('Write-Host "a`tb"', False),
         ("Get-ChildItem `\n  -Force", False),
+        # Fresh PR review: the app's command name alone, glued, is not the data folder; a
+        # glued name with a separator before or after it still is.
+        ('out=$(viki-agent kanban list) && echo "$out"', False),
+        ("echo {viki-agent,x}", False),
+        ("viki-agent${x} kanban list", False),
+        ("cat $X/viki-agent", True),
+        ("cat ${X}viki-agent/app.sqlite3", True),
+        (r"dir %LOCALAPPDATA%\viki-agent", True),
+        ("cat $X/viki-agent/", True),
     ],
 )
 def test_data_folder_default_layout(

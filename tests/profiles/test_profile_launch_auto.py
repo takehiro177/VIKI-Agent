@@ -274,6 +274,18 @@ def test_a_checker_on_the_engineers_copy_is_auto_by_its_own_run(granted: Bot) ->
     assert mode(granted, prepare_as(granted, session_id, checker)) == "auto"
 
 
+def untrust(bot: Bot) -> None:
+    """The card's project stops being trusted outside Project settings: its id stays switched on."""
+    bot.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", bot.folder)
+
+
+def test_a_card_session_in_an_untrusted_project_is_not_auto(granted: Bot) -> None:
+    switch(granted, True)
+    session_id = claim(granted, "task")
+    untrust(granted)
+    assert mode(granted, granted.prepare(session_id)) == "default"
+
+
 def test_a_card_copy_that_cannot_be_read_at_prepare_is_not_auto(
     granted: Bot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -313,6 +325,15 @@ def test_a_started_session_is_refused_on_resume_too(granted: Bot) -> None:
     )
     switch(granted, False)
     assert refusal(granted, session_id) == "auto_off"
+
+
+def test_a_project_no_longer_trusted_refuses_the_next_start(granted: Bot) -> None:
+    switch(granted, True)
+    session_id = granted.prepare(claim(granted, "task"))
+    untrust(granted)
+    assert refusal(granted, session_id) == "auto_off"
+    granted.sql("UPDATE workspaces SET policy='ordinary' WHERE workspace_id=?", granted.folder)
+    start(granted, session_id)
 
 
 def test_switching_off_keeps_starting_while_the_default_mode_is_auto(granted: Bot) -> None:
