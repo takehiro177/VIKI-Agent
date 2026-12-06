@@ -11981,7 +11981,14 @@ export function App({
   /** The file the Explorer marks: the one the Files tab's tree marked before it (S3's rule). */
   function explorerCurrent(): { workspaceId: string; ref: string } | null {
     const front = sidebarFileRequest();
-    return front ? { workspaceId: front.folder.workspace_id, ref: front.path } : null;
+    if (front) return { workspaceId: front.folder.workspace_id, ref: front.path };
+    // A note of the open vault is a file tab no code request reads (`fileView` draws it), so the
+    // same "in front of the focused pane" rule is applied to it here.
+    const tab = drawnPanes ? focusedGroup(panes.layout).active : null;
+    const note = tab === null ? undefined : fileOf(panes.layout.files, tab);
+    return vaultApi && note && note.workspaceId === vaultViewId
+      ? { workspaceId: note.workspaceId, ref: note.ref }
+      : null;
   }
   function sidebarFileRequest(): CodeOpenRequest | null {
     if (codeRequest) return codeRequest;

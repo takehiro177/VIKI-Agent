@@ -572,8 +572,9 @@ Bot thread's tab, which can sit beside a chat in a split; it cannot be pinned (s
 A file opens as a tab in the same strip as your chats, and it moves and splits like any tab;
 **Split** on a file tab opens a second view of the file. One click on a row of **Files in this
 chat** opens a preview tab: its title is marked as a preview, and the next preview replaces it. A
-double click on the row, **Keep open** on the preview, or your first edit in it keeps the tab. Files
-opened from the **Files** tab, quick open, a project's page or `Ctrl`+`P` open as kept tabs.
+double click on the row, **Keep open** on the preview, or your first edit in it keeps the tab. In the
+**Files** tab's Explorer a click on a file opens a preview tab and a double click, or Enter, keeps it.
+Files opened from quick open, a project's page or `Ctrl`+`P` open as kept tabs.
 `Ctrl`+`P` finds a file by name in the chat's project; it works in the chat while it has a project,
 no terminal has the keyboard and no thread tab is in front. A preview tab is not saved with the
 layout. With a file or terminal tab in front, the right sidebar keeps following the chat, and its
@@ -1505,8 +1506,11 @@ To inspect code from a chat:
 1. Select **Files** in the right sidebar's tabs. Its Explorer shows the chat's folder; pick
    **This chat**, **Project**, **Vault** or **Bot** to browse another place. A letter marks a Git
    change, a dot what this chat changed and a ring what it read.
-2. Open a file from the tree, **Find a file** or **Changed only**. A changed file opens with its
-   diff. A vault note opens in the **Vault** view.
+2. Open a file from the tree, **Find a file** or **Changed only**. A click previews it as a tab and
+   a double click, or Enter, keeps it. A changed file opens with its diff. A vault note opens as a
+   tab too, with its title and body; a link in it to another note opens that note as a preview tab,
+   and **Edit** opens the note in the **Vault** view. With no room for a tab, the note opens in the
+   **Vault** view.
 
 A file opens as a tab in the chat's strip. A click on a row of **Files in this chat** opens a
 preview tab that the next preview replaces; **Keep open**, a double click or your first edit keeps

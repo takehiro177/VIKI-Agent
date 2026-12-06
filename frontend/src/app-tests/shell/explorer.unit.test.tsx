@@ -936,6 +936,25 @@ test("a double click keeps the note tab, and a kept note tab survives a reload (
   expectNoteTab();
 });
 
+test("the Vault view marks the note whose tab is in front, and none once the chat is in front (AC-16)", async () => {
+  mountVault({ tabs: true });
+  await settled();
+  await openListedChat(PLAIN);
+  await railTab("Files");
+  await act(async () => {
+    fireEvent.doubleClick(within(explorer()).getByRole("button", { name: NOTE }));
+  });
+  await settled();
+  expectNoteTab();
+  const row = () => within(explorer()).getByRole("button", { name: NOTE });
+  expect(row().getAttribute("aria-current")).toBe("true");
+
+  // The chat's own tab comes back in front: the kept note tab stays, but nothing is marked.
+  await click(document.getElementById(`session-tab-${PLAIN}`) as HTMLElement);
+  expect(screen.queryByRole("heading", { name: "Idea" })).toBeNull();
+  expect(row().getAttribute("aria-current")).toBeNull();
+});
+
 test("a restored note tab of a folder this window does not hold drops, one of the open vault stays (AC-16)", async () => {
   const OTHER = "66666666-6666-4666-8666-666666666666";
   const stored = (workspaceId: string) => {
