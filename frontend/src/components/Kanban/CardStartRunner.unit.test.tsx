@@ -536,6 +536,81 @@ describe("CardStartRunner", () => {
     expect(refsOf(launch)).toEqual([A, B]);
   });
 
+  /** A Bots list the test can change between reads. */
+  function movingBots(initial: BotRow[]): {
+    botsApi: Pick<BotsApi, "list">;
+    set(bots: BotRow[]): void;
+  } {
+    let bots = initial;
+    return {
+      botsApi: { list: vi.fn(async () => ({ bots, scheduler })) },
+      set(next) {
+        bots = next;
+      },
+    };
+  }
+
+  it("R1: a lost answer whose claim landed is replayed on a remount that already lists the claim", async () => {
+    const api = vault([A]);
+    const moving = movingBots([engineer()]);
+    const launch = vi.fn<Launch>().mockResolvedValueOnce("busy").mockResolvedValue("started");
+    const view = render(<CardStartRunner {...props({ api, botsApi: moving.botsApi, launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    await flush();
+    view.unmount();
+
+    // The server's Start completed: the Bots list now carries A's live automatic claim.
+    moving.set([engineer([run(A, { auto: true })])]);
+    render(<CardStartRunner {...props({ api, botsApi: moving.botsApi, launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(2));
+    expect(refsOf(launch)).toEqual([A, A]);
+    expect(launch.mock.calls[1]?.[2]).toBe(launch.mock.calls[0]?.[2]);
+  });
+
+  it("R1: the replay also happens on the next read of one mount, with another live auto card and its own run not taking a slot", async () => {
+    const api = vault([A]);
+    const moving = movingBots([engineer()]);
+    const launch = vi.fn<Launch>().mockResolvedValueOnce("busy").mockResolvedValue("started");
+    const view = render(<CardStartRunner {...props({ api, botsApi: moving.botsApi, launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    await flush();
+
+    moving.set([engineer([run("kanban/z.md", { auto: true }), run(A, { auto: true })])]);
+    view.rerender(
+      <CardStartRunner {...props({ api, botsApi: moving.botsApi, launch, changes: 1 })} />,
+    );
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(2));
+    expect(refsOf(launch)).toEqual([A, A]);
+    expect(launch.mock.calls[1]?.[2]).toBe(launch.mock.calls[0]?.[2]);
+  });
+
+  it("R1: once the claim has ended, nothing is replayed and the kept session id is dropped", async () => {
+    const api = vault([A]);
+    const moving = movingBots([engineer()]);
+    const launch = vi.fn<Launch>().mockResolvedValueOnce("busy").mockResolvedValue("started");
+    const view = render(<CardStartRunner {...props({ api, botsApi: moving.botsApi, launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    await flush();
+
+    moving.set([
+      engineer([run(A, { auto: true, state: "ended", ended_at: "2026-12-06T09:02:00.000Z" })]),
+    ]);
+    view.rerender(
+      <CardStartRunner {...props({ api, botsApi: moving.botsApi, launch, changes: 1 })} />,
+    );
+    await waitFor(() => expect(moving.botsApi.list).toHaveBeenCalledTimes(2));
+    await flush();
+    expect(launch).toHaveBeenCalledTimes(1);
+
+    // The run is pruned later and the card reads never started: it gets a new session id.
+    moving.set([engineer()]);
+    view.rerender(
+      <CardStartRunner {...props({ api, botsApi: moving.botsApi, launch, changes: 2 })} />,
+    );
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(2));
+    expect(launch.mock.calls[1]?.[2]).not.toBe(launch.mock.calls[0]?.[2]);
+  });
+
   it("N1: a held answer stops the pass for that listing, then asks again after START_RETRY_MS with the same session id", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const api = vault([A, B, C]);

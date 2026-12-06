@@ -209,6 +209,47 @@ describe("startActions", () => {
     expect(refs(out)).toEqual(["kanban/new.md"]);
   });
 
+  it("R1: a kept card whose newest run is a live auto task run is let through for its replay", () => {
+    const engineer = bot("engineer", {
+      runs: [run("kanban/a.md", { auto: true }), run("kanban/b.md", { auto: true })],
+    });
+    const input = {
+      workspaceId: WORKSPACE,
+      bots: [engineer],
+      lanes: [lane("todo", [card("kanban/a.md"), card("kanban/b.md"), card("kanban/c.md")])],
+      listing: listingOf({ "kanban/a.md": 1, "kanban/b.md": 2, "kanban/c.md": 3 }),
+      autoIds: AUTO,
+    };
+    // Two live auto runs fill the cap, and neither card is kept: nothing starts.
+    expect(startActions(input)).toEqual([]);
+    // A is kept: its own run no longer takes the slot it replays into, so A goes (and only A).
+    expect(refs(startActions({ ...input, kept: new Set(["kanban/a.md"]) }))).toEqual([
+      "kanban/a.md",
+    ]);
+  });
+
+  it("R1: a kept card is not let through when its newest run is not a live auto task run", () => {
+    const ended = { state: "ended", ended_at: "2026-12-06T09:30:00.000Z" } as const;
+    const engineer = bot("engineer", {
+      runs: [
+        run("kanban/ended.md", { auto: true, ...ended }),
+        run("kanban/owner.md"),
+        run("kanban/check.md", { auto: true, kind: "check" }),
+      ],
+    });
+    const out = startActions({
+      workspaceId: WORKSPACE,
+      bots: [engineer],
+      lanes: [
+        lane("todo", [card("kanban/ended.md"), card("kanban/owner.md"), card("kanban/check.md")]),
+      ],
+      listing: listingOf({ "kanban/ended.md": 1, "kanban/owner.md": 2, "kanban/check.md": 3 }),
+      autoIds: AUTO,
+      kept: new Set(["kanban/ended.md", "kanban/owner.md", "kanban/check.md"]),
+    });
+    expect(out).toEqual([]);
+  });
+
   it("a run of a Bot in another workspace does not count against this one", () => {
     const engineer = bot("engineer");
     const stranger = bot("engineer", { workspace: "w2", runs: [run("kanban/a.md")] });

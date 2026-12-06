@@ -183,6 +183,12 @@ export const catalog = defineCatalog({
     "kanban.refusal.card_cleaning": "This card's earlier worktree is still being cleaned up.",
     "kanban.refusal.card_ungranted":
       "This card's worktree is in a project that Bot isn't given. Give it the project in Bot settings, then try again.",
+    "kanban.refusal.auto_off":
+      "This project isn't switched to Bots work on their own, or isn't trusted.",
+    "kanban.refusal.auto_held":
+      "Starting cards by themselves is on hold (Stop all, the plan-usage pause, or no plan reading yet after a restart).",
+    "kanban.refusal.auto_full": "Two cards have already started by themselves.",
+    "kanban.refusal.card_started": "This card has already started, so it waits for your Start.",
     "kanban.refusal.card_line": "This card's work runs in its own worktree. Use Start on the card.",
     "kanban.refusal.limit":
       "VIKI Agent keeps at most 32 worktrees. Remove one in Projects, then Start again.",

@@ -23,12 +23,15 @@
  *
  * The session id a card's start used is kept with that memory and passed again on a retry after
  * `busy` (a lost answer included), so the server can replay that session's own claim instead of
- * refusing the card as already started; it is dropped once the card settles any other way.
+ * refusing the card as already started; it is dropped once the card settles any other way. A kept
+ * card is offered again even when the Bots list already shows its claim (a live automatic task run
+ * is the claim that session made, and does not count against the cap it replays into); once its
+ * newest run is anything else, the session id is dropped on that read.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { BotsApi } from "../../clients/messaging/botsApi";
-import { type StartAction, startActions } from "./cardStarts";
-import { type KanbanListing, kanbanLanes } from "./kanbanCards";
+import { isLiveAutoClaim, type StartAction, startActions } from "./cardStarts";
+import { cardRuns, type KanbanListing, kanbanLanes } from "./kanbanCards";
 import { type UseKanbanReadOptions, useKanbanRead } from "./useKanbanRead";
 
 /** `held` is a busy answer that holds for every card (`auto_held`, `auto_full`): it keeps the
@@ -151,9 +154,21 @@ export function CardStartRunner({
     const memory = memoryFor(botsApi);
     const { listing } = ready;
     if (held.current === listing) return;
+    // A kept session is for replaying a claim that landed, so it lasts while the card has no run yet
+    // or its newest run is that live automatic claim; any other run (the claim window ended, an
+    // owner's Start) drops it.
+    const runs = cardRuns(bots, workspaceId);
+    const kept = new Set<string>();
+    for (const key of [...memory.sessions.keys()]) {
+      const [keptWorkspace, ref] = JSON.parse(key) as [string, string];
+      if (keptWorkspace !== workspaceId) continue;
+      const newest = runs.get(ref)?.run;
+      if (newest && !isLiveAutoClaim(newest)) memory.sessions.delete(key);
+      else kept.add(ref);
+    }
     const skip = new Set(memory.dead.get(workspaceId));
     for (const [ref, decidedOn] of busy.current) if (decidedOn === listing) skip.add(ref);
-    const action = startActions({ workspaceId, bots, lanes, listing, autoIds, skip }).find(
+    const action = startActions({ workspaceId, bots, lanes, listing, autoIds, skip, kept }).find(
       (candidate) => !memory.tried.has(attemptId(workspaceId, candidate)),
     );
     if (!action) return;

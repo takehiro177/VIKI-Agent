@@ -978,8 +978,14 @@ window says:
   `auto_full`, which every card would get, the pass stops: no other card is asked until the next
   read or the minute is up. A start still in flight when the card starter stops (another vault or a code project is
   opened, the window goes offline, or the switch is turned off) is asked again when it next runs,
-  unless it had started. Any other refusal, and a card whose claim landed but whose task chat did
-  not start, is not asked again in that window until it reloads. A start refused after its claim
+  unless it had started. That holds when the claim had landed and only its answer was lost: the
+  Bots list then already shows the card's live automatic run, the window still sends the same
+  session id, and that run does not take one of the 2 places while it is replayed. The window
+  keeps that session id only while the card has no run or its newest run is that live automatic
+  one. When the claim has ended without a task chat (about two minutes), or you started the card
+  yourself, it stops asking and the card waits for your **Start**. Any other refusal, and a card
+  whose claim landed but whose task chat did not start, is not asked again in that window until it
+  reloads. A start refused after its claim
   that made no worktree takes its claim back, so the card still counts as never started.
 - **Held:** **Stop all** holds new automatic starts for one check interval and interrupts the cards
   that started by themselves. A start that Stop all or the plan-usage pause lands on while the
@@ -1405,8 +1411,9 @@ click. **Ask first**, the default, only offers **Start**.
 
 By your own choice (2026-11-28), two paths put a Kanban card's own path into a message without
 you reading it first: a routine run bound to that card, and the task thread Kanban opens for a
-Bot that is busy in its main chat. Three more do the same, each into a fresh task thread: a
-stopped card's **Resume**, the Checker launcher's check of a card a Bot sets to review, and a
+Bot that is busy in its main chat. Four more do the same, each into a fresh task thread: a
+todo card's **Start**, by your click or by the card starter, a stopped card's **Resume**, the
+Checker launcher's check of a card a Bot sets to review, and a
 FAILed card's send-back to the reviewed seat's Bot. Each names the card only in its first
 message, alone on its own line as a JSON string, at most 200 characters. A card whose name holds
 a hidden character — a control or format character, a line or paragraph separator, or another
