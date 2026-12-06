@@ -78,7 +78,7 @@ export interface KanbanViewProps {
   onStartCard?: (card: KanbanCard, botId: string) => Promise<void>;
   /** The card's card-copy row in the Projects facts, by card ref: null with none, `openPr` true
    * once its branch has an open pull request. App computes it. */
-  cardCopy?: (ref: string) => { openPr: boolean } | null;
+  cardCopy?: (ref: string) => { openPr: boolean; merged?: boolean } | null;
   /** One fresh health read of the card copy's row for a Publish click: exactly the values the
    * confirm shows and `onPublishCard` sends. Rejects when the row cannot be read. */
   readPublish?: (card: KanbanCard) => Promise<CardPublishValues>;
@@ -1010,8 +1010,19 @@ export function KanbanView({
                                 ) : null}
                               </p>
                             )}
-                            {runView?.run.auto && lane.id !== "done" && lane.id !== "cancelled" ? (
-                              <p className="kanban-card-note">{t("kanban.card.started_itself")}</p>
+                            {(runView?.run.auto || runView?.run.auto_published) &&
+                            lane.id !== "done" &&
+                            lane.id !== "cancelled" ? (
+                              <p className="kanban-card-note">
+                                {t(
+                                  runView?.run.auto_published
+                                    ? "kanban.card.published_itself"
+                                    : "kanban.card.started_itself",
+                                )}
+                              </p>
+                            ) : null}
+                            {lane.id === "review" && cardCopy?.(card.ref)?.merged === true ? (
+                              <p className="kanban-card-note">{t("kanban.card.merged_approve")}</p>
                             ) : null}
                             {cardLine(card, runView)}
                             {cardChip?.(card.ref) ?? null}

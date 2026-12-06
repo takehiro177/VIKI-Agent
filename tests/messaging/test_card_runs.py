@@ -1251,6 +1251,34 @@ def test_rows_for_bot_marks_only_remembered_cards_auto(store: SessionStore) -> N
     assert all("auto" not in row for row in plain)
 
 
+def test_rows_for_bot_marks_only_published_cards_auto_published(store: SessionStore) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        pub = _seed(connection, bot_id=bot["bot_id"], card_key="a" * 64, ref="kanban/a.md")
+        _seed(
+            connection,
+            bot_id=bot["bot_id"],
+            card_key="b" * 64,
+            ref="kanban/b.md",
+            started_at=_at(1),
+        )
+        _seed(
+            connection,
+            bot_id=bot["bot_id"],
+            card_key="c" * 64,
+            ref="kanban/c.md",
+            started_at=_at(2),
+        )
+        published = frozenset({(pub["workspace_id"], "a" * 64), (_id(), "c" * 64)})
+        rows = card_runs.rows_for_bot(connection, bot["bot_id"], published=published)
+        plain = card_runs.rows_for_bot(connection, bot["bot_id"])
+    by_ref = {row["ref"]: row for row in rows}
+    assert by_ref["kanban/a.md"]["auto_published"] is True
+    assert "auto_published" not in by_ref["kanban/b.md"]
+    assert "auto_published" not in by_ref["kanban/c.md"]
+    assert all("auto_published" not in row for row in plain)
+
+
 def test_rows_for_bot_counts_fix_rows_as_fixes_for_the_card_across_bots(
     store: SessionStore,
 ) -> None:

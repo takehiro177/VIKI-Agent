@@ -1167,8 +1167,10 @@ def create_app(
     # bound to a chat, and tells the run's vault of every change it writes. One writer per card
     # copy: a card session's process is closed before its task, check or fix run's end is written.
     # Once written, that end retries a card release refused while the card was busy (`CardLine`,
-    # made with the routes below).
+    # made with the routes below). A fresh check claim notes the card copy's head for the card's
+    # automatic Publish (`CardPublish.note_check`, made with the same routes).
     card_line: CardLine | None = None
+    card_publisher: CardPublish | None = None
 
     async def card_run_ended(run_id: str) -> None:
         if card_line is not None:
@@ -1237,6 +1239,10 @@ def create_app(
                 row = connection.execute(
                     "SELECT workspace_id FROM bots WHERE bot_id=?", (bot_id,)
                 ).fetchone()
+            # Committed, and before the window gets the answer that starts the Checker's thread:
+            # the head noted is the one the check starts from. A replay notes nothing again.
+            if kind == "check" and not replayed and card_publisher is not None:
+                card_publisher.note_check(row[0], raw["ref"], run_id, raw["session_id"])
             return run_id, replayed, row[0]
 
         def watched(result: tuple[str, bool, str]) -> None:
@@ -3493,19 +3499,21 @@ def create_app(
                     settings=settings,
                     interrupt=interrupt_card,
                 )
+                card_publisher = CardPublish(
+                    manager.app_state.store,
+                    code_git,
+                    reader,
+                    resolve_root,
+                    code_integration,
+                    pull_actions,
+                    area=worktree_area(config.data_dir),
+                    live=actor_live,
+                    auto_gate=card_line.require_auto,  # the automatic Start's switch and hold
+                )
                 routes.extend(
                     card_line_routes(
                         card_line,
-                        CardPublish(
-                            manager.app_state.store,
-                            code_git,
-                            reader,
-                            resolve_root,
-                            code_integration,
-                            pull_actions,
-                            area=worktree_area(config.data_dir),
-                            live=actor_live,
-                        ),
+                        card_publisher,
                         authorized=authorized,
                         origins=origins,
                         workers=vault_workers,
@@ -3616,6 +3624,8 @@ def create_app(
             card_line.bind_hold(decision_engine.starts_held, decision_engine.stop_alls)
             if bots is not None:
                 bots.bind_auto_cards(card_line.auto_cards)
+                if card_publisher is not None:  # and the cards published by themselves
+                    bots.bind_published_cards(card_publisher.published_cards)
         # VIKI's worker chats in the worktrees a chat made (E3): none without the worktree service
         # or the settings (the agent ops then answer `unavailable`).
         if worktree_service is not None and settings is not None:
@@ -4026,8 +4036,8 @@ def create_app(
 
     def observe(actor: SessionActor, envelope: Envelope) -> None:
         """The manager's one observer: every envelope goes to the messaging runtime first, then
-        to Bot learning, the card-run watch and the card line, and a turn's end schedules a Bot
-        usage capture of its chat, even when the runtime raised."""
+        to Bot learning, the card-run watch, the card line and the card publisher, and a turn's
+        end schedules a Bot usage capture of its chat, even when the runtime raised."""
         try:
             messaging_runtime.observe(actor, envelope)
         finally:
@@ -4037,6 +4047,8 @@ def create_app(
                 card_watch.observe(actor.session_id, envelope)
             if card_line is not None:  # a Stop all since a self-started card was admitted
                 card_line.observe(actor.session_id, envelope)
+            if card_publisher is not None:  # a noted check's first turn
+                card_publisher.observe(actor.session_id, envelope)
             if schedule_capture is not None and envelope["type"] == "turn.done":
                 schedule_capture(actor.session_id)
 

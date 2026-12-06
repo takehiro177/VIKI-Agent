@@ -11,7 +11,16 @@ import {
   type CardCheckRunnerProps,
   CHECK_RETRY_MS,
   type CheckLaunchResult,
+  type PublishLaunchResult,
 } from "./CardCheckRunner";
+import type { CardCopyState } from "./cardPublishes";
+import { kanbanLanes } from "./kanbanCards";
+
+// A spy over the real `kanbanLanes`, the first step of the runner's memoized work.
+vi.mock("./kanbanCards", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./kanbanCards")>();
+  return { ...actual, kanbanLanes: vi.fn(actual.kanbanLanes) };
+});
 
 // The real `crypto.subtle.digest` settles on its own native thread, outside vitest's fake timers
 // (the WebCrypto timer lesson); stub it with `node:crypto`'s hash, still a real SHA-256, resolved
@@ -166,6 +175,394 @@ function props(
 ): CardCheckRunnerProps {
   return { workspaceId: WORKSPACE, changes: 0, online: true, ...over };
 }
+
+describe("CardCheckRunner publish", () => {
+  const PROJECT = "project-1";
+  const COPY: CardCopyState = { workspaceId: PROJECT, openPr: false, merged: false, closed: false };
+  const PASS_RUN = (key: string, ref = REF): BotCardRun => ({
+    ref,
+    kind: "check",
+    review_key: key,
+    fixes: 0,
+    state: "ended",
+    started_at: "2026-11-20T09:00:00.000Z",
+    ended_at: "2026-11-20T09:05:00.000Z",
+  });
+  const passedBots = (key: string, ref = REF): BotRow[] => [
+    botRow("Checker", seatProfileId("checker"), [PASS_RUN(key, ref)]),
+    ENGINEER,
+  ];
+  const passedCard = (line = LINE): { ref: string; source: string } => ({
+    ref: REF,
+    source: cardSource(line, "PASS"),
+  });
+  type Publish = NonNullable<CardCheckRunnerProps["publish"]>["launch"];
+
+  function publishProps(
+    launch: Publish,
+    over: Partial<NonNullable<CardCheckRunnerProps["publish"]>> = {},
+  ): NonNullable<CardCheckRunnerProps["publish"]> {
+    return { autoIds: new Set([PROJECT]), copyOf: () => COPY, launch, ...over };
+  }
+
+  it("publishes a passed card of a switched-on project, with the check launch untouched", async () => {
+    const api = vault([passedCard()]);
+    const botsApi = botsOf(passedBots(keyOf(LINE)));
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const publish = vi.fn<Publish>().mockResolvedValue("started");
+    render(
+      <CardCheckRunner {...props({ api, botsApi, launch, publish: publishProps(publish) })} />,
+    );
+    await waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "publish", ref: REF, reviewKey: keyOf(LINE) }),
+      expect.any(AbortSignal),
+    );
+    await flush();
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("without the publish prop a passed card starts nothing", async () => {
+    const api = vault([passedCard()]);
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    render(
+      <CardCheckRunner {...props({ api, botsApi: botsOf(passedBots(keyOf(LINE))), launch })} />,
+    );
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("asks the check first, then the publish, one launch at a time", async () => {
+    const api = vault([{ ref: OTHER_REF, source: cardSource(OTHER_LINE) }, passedCard()]);
+    const botsApi = botsOf(passedBots(keyOf(LINE)));
+    const order: string[] = [];
+    const checkDone = deferred<CheckLaunchResult>();
+    const launch = vi.fn<Launch>(async (action) => {
+      order.push(`check:${action.ref}`);
+      return checkDone.promise;
+    });
+    const publish = vi.fn<Publish>(async (action) => {
+      order.push(`publish:${action.ref}`);
+      return "started";
+    });
+    render(
+      <CardCheckRunner {...props({ api, botsApi, launch, publish: publishProps(publish) })} />,
+    );
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(publish).not.toHaveBeenCalled();
+    await act(async () => checkDone.resolve("started"));
+    await waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+    expect(order).toEqual([`check:${OTHER_REF}`, `publish:${REF}`]);
+  });
+
+  it("a card whose project is not switched on, or whose PR is open, merged or closed, publishes nothing", async () => {
+    const api = vault([passedCard()]);
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const publish = vi.fn<Publish>().mockResolvedValue("started");
+    const botsApi = botsOf(passedBots(keyOf(LINE)));
+    const off = render(
+      <CardCheckRunner
+        {...props({
+          api,
+          botsApi,
+          launch,
+          publish: publishProps(publish, { autoIds: new Set() }),
+        })}
+      />,
+    );
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(1));
+    await flush();
+    off.unmount();
+    for (const state of [{ openPr: true }, { merged: true }, { closed: true }]) {
+      const view = render(
+        <CardCheckRunner
+          {...props({
+            api,
+            botsApi: botsOf(passedBots(keyOf(LINE))),
+            launch,
+            publish: publishProps(publish, { copyOf: () => ({ ...COPY, ...state }) }),
+          })}
+        />,
+      );
+      await flush();
+      view.unmount();
+    }
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("starts nothing offline, and nothing while no Bot holds the Checker seat", async () => {
+    const api = vault([passedCard()]);
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const publish = vi.fn<Publish>().mockResolvedValue("started");
+    const view = render(
+      <CardCheckRunner
+        {...props({
+          api,
+          botsApi: botsOf(passedBots(keyOf(LINE))),
+          launch,
+          online: false,
+          publish: publishProps(publish),
+        })}
+      />,
+    );
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(publish).not.toHaveBeenCalled();
+    view.unmount();
+
+    const former = botRow("QA", "00000000-0000-4000-8000-0000000000aa", [PASS_RUN(keyOf(LINE))]);
+    render(
+      <CardCheckRunner
+        {...props({
+          api,
+          botsApi: botsOf([former, ENGINEER]),
+          launch,
+          publish: publishProps(publish),
+        })}
+      />,
+    );
+    await flush();
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("a refused publish is not asked again for the same review key, even after a remount", async () => {
+    const api = vault([passedCard()]);
+    let bots = passedBots(keyOf(LINE));
+    const botsApi: Pick<BotsApi, "list"> = { list: vi.fn(async () => ({ bots, scheduler })) };
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const publish = vi.fn<Publish>().mockResolvedValue("refused");
+    const view = render(
+      <CardCheckRunner {...props({ api, botsApi, launch, publish: publishProps(publish) })} />,
+    );
+    await waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+    view.rerender(
+      <CardCheckRunner
+        {...props({ api, botsApi, launch, changes: 1, publish: publishProps(publish) })}
+      />,
+    );
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(2));
+    await flush();
+    expect(publish).toHaveBeenCalledTimes(1);
+    view.unmount();
+    render(
+      <CardCheckRunner {...props({ api, botsApi, launch, publish: publishProps(publish) })} />,
+    );
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(3));
+    await flush();
+    expect(publish).toHaveBeenCalledTimes(1);
+
+    // A new review key of the same card is asked again.
+    const next = vault([passedCard(OTHER_LINE)]);
+    bots = passedBots(keyOf(OTHER_LINE));
+    render(
+      <CardCheckRunner
+        {...props({
+          api: next,
+          botsApi,
+          launch,
+          publish: publishProps(publish),
+        })}
+      />,
+    );
+    await waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
+    expect(publish.mock.calls[1]?.[0].reviewKey).toBe(keyOf(OTHER_LINE));
+  });
+
+  it("a failed or a thrown publish is not asked again either", async () => {
+    for (const settle of [
+      vi.fn<Publish>().mockResolvedValue("failed"),
+      vi.fn<Publish>().mockRejectedValue(new Error("boom")),
+    ]) {
+      const api = vault([passedCard()]);
+      const botsApi = botsOf(passedBots(keyOf(LINE)));
+      const launch = vi.fn<Launch>().mockResolvedValue("started");
+      const view = render(
+        <CardCheckRunner {...props({ api, botsApi, launch, publish: publishProps(settle) })} />,
+      );
+      await waitFor(() => expect(settle).toHaveBeenCalledTimes(1));
+      view.rerender(
+        <CardCheckRunner
+          {...props({ api, botsApi, launch, changes: 1, publish: publishProps(settle) })}
+        />,
+      );
+      await waitFor(() => expect(api.note).toHaveBeenCalledTimes(2));
+      await flush();
+      expect(settle).toHaveBeenCalledTimes(1);
+      view.unmount();
+    }
+  });
+
+  it("a busy publish is tried again on the next read, not at once on the same one", async () => {
+    const api = vault([passedCard()]);
+    const botsApi = botsOf(passedBots(keyOf(LINE)));
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const publish = vi.fn<Publish>().mockResolvedValueOnce("busy").mockResolvedValue("started");
+    const view = render(
+      <CardCheckRunner {...props({ api, botsApi, launch, publish: publishProps(publish) })} />,
+    );
+    await waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(publish).toHaveBeenCalledTimes(1);
+
+    view.rerender(
+      <CardCheckRunner
+        {...props({ api, botsApi, launch, changes: 1, publish: publishProps(publish) })}
+      />,
+    );
+    await waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
+    view.rerender(
+      <CardCheckRunner
+        {...props({ api, botsApi, launch, changes: 2, publish: publishProps(publish) })}
+      />,
+    );
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(3));
+    await flush();
+    expect(publish).toHaveBeenCalledTimes(2);
+  });
+
+  it("a busy publish is tried again after CHECK_RETRY_MS while the same read stays fresh", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const api = vault([passedCard()]);
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const publish = vi.fn<Publish>().mockResolvedValueOnce("busy").mockResolvedValue("started");
+    render(
+      <CardCheckRunner
+        {...props({
+          api,
+          botsApi: botsOf(passedBots(keyOf(LINE))),
+          launch,
+          publish: publishProps(publish),
+        })}
+      />,
+    );
+    await flush();
+    expect(publish).toHaveBeenCalledTimes(1);
+    await advance(CHECK_RETRY_MS - 1);
+    expect(publish).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(publish).toHaveBeenCalledTimes(2);
+    await advance(CHECK_RETRY_MS);
+    expect(publish).toHaveBeenCalledTimes(2);
+  });
+
+  it("a held publish stops the other publishes on that read, and is asked again on the next", async () => {
+    const api = vault([passedCard(), { ref: OTHER_REF, source: cardSource(OTHER_LINE, "PASS") }]);
+    const botsApi = botsOf([
+      botRow("Checker", seatProfileId("checker"), [PASS_RUN(keyOf(LINE))]),
+      botRow("Reviewer", "00000000-0000-4000-8000-0000000000bb", [
+        PASS_RUN(keyOf(OTHER_LINE), OTHER_REF),
+      ]),
+      ENGINEER,
+    ]);
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const publish = vi.fn<Publish>().mockResolvedValueOnce("held").mockResolvedValue("started");
+    const view = render(
+      <CardCheckRunner {...props({ api, botsApi, launch, publish: publishProps(publish) })} />,
+    );
+    await waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(publish).toHaveBeenCalledTimes(1);
+    const first = publish.mock.calls[0]?.[0].ref;
+
+    view.rerender(
+      <CardCheckRunner
+        {...props({ api, botsApi, launch, changes: 1, publish: publishProps(publish) })}
+      />,
+    );
+    // The held card goes first again, then the one the hold had stopped.
+    await waitFor(() => expect(publish).toHaveBeenCalledTimes(3));
+    expect(publish.mock.calls[1]?.[0].ref).toBe(first);
+    expect(publish.mock.calls[2]?.[0].ref).not.toBe(first);
+  });
+
+  it("a parent re-render with equal inputs does not redo the memoized work", async () => {
+    const api = vault([passedCard()]);
+    const botsApi = botsOf(passedBots(keyOf(LINE)));
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const publish = vi.fn<Publish>().mockResolvedValue("refused");
+    const tree = () => (
+      // A fresh publish object, set and copyOf on every render, as a parent builds them inline.
+      <CardCheckRunner
+        {...props({
+          api,
+          botsApi,
+          launch,
+          publish: publishProps(publish, { autoIds: new Set([PROJECT]), copyOf: () => COPY }),
+        })}
+      />
+    );
+    const view = render(tree());
+    await waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+    await flush();
+    const lanes = vi.mocked(kanbanLanes);
+    const before = lanes.mock.calls.length;
+    for (let i = 0; i < 3; i++) {
+      view.rerender(tree());
+      await flush();
+    }
+    expect(lanes.mock.calls.length).toBe(before);
+    expect(publish).toHaveBeenCalledTimes(1);
+  });
+
+  it("a copyOf answer that changes between renders still leads to one publish", async () => {
+    const api = vault([passedCard()]);
+    const botsApi = botsOf(passedBots(keyOf(LINE)));
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const publish = vi.fn<Publish>().mockResolvedValue("started");
+    // The pull request is not read yet: no copy.
+    const view = render(
+      <CardCheckRunner
+        {...props({ api, botsApi, launch, publish: publishProps(publish, { copyOf: () => null }) })}
+      />,
+    );
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(publish).not.toHaveBeenCalled();
+    // The read lands: same read, same Bots, a new answer from copyOf.
+    view.rerender(
+      <CardCheckRunner
+        {...props({ api, botsApi, launch, publish: publishProps(publish, { copyOf: () => COPY }) })}
+      />,
+    );
+    await waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+    view.rerender(
+      <CardCheckRunner
+        {...props({ api, botsApi, launch, publish: publishProps(publish, { copyOf: () => COPY }) })}
+      />,
+    );
+    await flush();
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(api.note).toHaveBeenCalledTimes(1);
+  });
+
+  it("unmounting aborts the in-flight publish and asks nothing more", async () => {
+    const api = vault([passedCard()]);
+    const first = deferred<PublishLaunchResult>();
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const publish = vi.fn<Publish>().mockReturnValue(first.promise);
+    const view = render(
+      <CardCheckRunner
+        {...props({
+          api,
+          botsApi: botsOf(passedBots(keyOf(LINE))),
+          launch,
+          publish: publishProps(publish),
+        })}
+      />,
+    );
+    await waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+    const signal = publish.mock.calls[0]?.[1];
+    expect(signal?.aborted).toBe(false);
+    view.unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => first.resolve("busy"));
+    await flush();
+    expect(publish).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("CardCheckRunner", () => {
   it("one review starts one claimed Checker thread, a second read starts none", async () => {

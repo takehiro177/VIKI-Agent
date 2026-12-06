@@ -465,6 +465,46 @@ gh pr merge <number> --repo=<owner>/<name> --squash --match-head-commit=<40-hex 
   commit to the card's own branch, never forced, never to the base and with hooks off, and opens a
   draft with the same `gh pr create` as above. A retry pushes the same commit again, which changes
   nothing, and then opens the draft.
+- **Automatic Card Publish:** in a project whose **Bots work on their own** switch is on, the
+  Checker launcher in the window sends the same Publish with `auto: true` for a review card the
+  Checker passed. The window's reading of the verdict is not trusted: the server decides every
+  time, from what it recorded itself. It publishes only when all of these hold:
+  - the switch is on and Decision's **Stop all** or the plan-usage pause is not holding starts;
+  - the card's newest run is a check that has ended, and that check ran a turn that finished
+    successfully (a turn that failed or was stopped does not count);
+  - the branch head is the commit that check started from, and that check's work was not
+    published before (at most once per check, whoever clicked);
+  - the branch has never had a pull request, open, closed or merged: a branch that had one
+    waits for your **Publish**;
+  - no commit on the branch also sits on another local branch (work that may never have left this
+    computer; a remote branch's commits are already on that branch's remote);
+  - the change touches nothing under `.github/` and no private file, and every workflow file in
+    both the branch's tree and the base's tree provably cannot start on a push or a pull request
+    (a small fail-closed reader of each file's `on:` key; anything it cannot read refuses);
+  - the base read is the remote's base now: the server asks the remote where its base is
+    (`git ls-remote`) and refuses when it moved since the last fetch, since the new base's
+    workflows were not read; a remote it can't reach answers `unavailable`, and the window
+    asks again later. The Checker launcher fetches the base just before it asks, so this rarely
+    holds a card back.
+
+  The server reads the commits as `git push` sends them, so a replacement ref (`git replace`)
+  can't show it different content. A refusal is `auto_unchecked`, `auto_moved`, `auto_done`,
+  `auto_ci` or `auto_foreign`; a held or switched-off project gets `auto_held` or `auto_off`. The
+  card then waits for your **Publish**.
+  The server keeps what it needs (the head at the check's claim, whether the check ran a turn,
+  what it published) in memory only, so after a restart nothing publishes by itself until a new
+  check runs, and the owner's click is the fallback. What it pushes and opens is exactly the
+  manual Publish's: the card's own branch, never forced, hooks off, a draft into the project's
+  base.
+  Residual risk: a card text or a verdict that is forged can still make the server publish the
+  commit the real check started from, once, with no look from you. That push leaves this computer:
+  anyone who can see the repository can see it, and on a public repository it is public. A Bot
+  steered by text it read could put something it saw on this machine into that commit. The
+  workflow check reads only the repository's own workflow files: a service connected to the
+  repository, such as a preview deploy, can still run on the push or the pull request.
+  Turning the switch on means accepting this for every code card in the project, including cards
+  you started yourself: VIKI Agent pushes the checked commit and opens a draft pull request with
+  no look from you.
 - **Missing or signed-out `gh`:** the buttons say so and offer GitHub's own compare page; VIKI
   Agent reads no GitHub token and never runs `gh auth`.
 
@@ -522,7 +562,11 @@ A Bot you gave a project works in its own worktree of it: a Git worktree of that
   check ([Bot rules](bots.md#bot-memory)). The Bot's settings ask Claude Code to skip the vault's
   own instruction files ([What a Bot reads](bots.md#what-a-bot-reads)).
 - **Pushing:** a Bot's instructions can tell it not to push; the Engineer's say never to push, and
-  publishing is your click on the card. That is a request to the model. Beyond it, every Bot
+  publishing is not the Bot's: it is your click on the card, or, once the Checker passes a card in
+  a project switched to **Bots work on their own**, the app's own automatic Publish (see
+  **Automatic Card Publish** in
+  [Pull request writes from the window](#pull-request-writes-from-the-window)). The instruction not to push is
+  a request to the model. Beyond it, every Bot
   session (routine runs included) has a push guard, a
   `PreToolUse` hook that runs before each tool call whose input has a `command`
   (`messaging/push_guard.py`, `messaging/shell_paths.py`). It reads only the command's text, and
@@ -960,6 +1004,9 @@ what it leaves out.
 - **Message:** the same unread, task-thread card-name message **Resume** sends (see
   [Card names in a Bot's own message](#card-names-in-a-bots-own-message)), never the card's own
   text.
+- **Publishes a passed card:** in a project switched to **Bots work on their own**, the launcher
+  also publishes a card the Checker passed, after fetching the base: the automatic Publish in
+  [Automatic Card Publish](#pull-request-writes-from-the-window).
 - **What it sends:** each check or send-back is an ordinary Bot task thread that reads the card
   and the notes it names and sends what it reads to the model provider through Claude Code, like
   any Bot chat, with the Bot profile's own tools and permissions.

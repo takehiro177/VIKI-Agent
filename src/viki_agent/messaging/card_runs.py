@@ -332,11 +332,13 @@ def rows_for_bot(
     bot_id: str,
     *,
     auto: frozenset[tuple[str, str]] = frozenset(),
+    published: frozenset[tuple[str, str]] = frozenset(),
 ) -> list[dict[str, Any]]:
     """This Bot's newest run per card, newest first, at most `MAX_BOT_ROWS`: `ref`, `kind`,
     `review_key`, `fixes` (the card's own fix-row count, any Bot), `state`, `started_at`,
     `ended_at`, `session_id` (the run's own chat, never the Bot's main chat, so the window can
-    open it), and `auto: True` only when the row's `(workspace_id, card_key)` is in `auto`."""
+    open it), `auto: True` only when the row's `(workspace_id, card_key)` is in `auto`, and
+    `auto_published: True` only when it is in `published`."""
     connection.row_factory = sqlite3.Row
     newest: dict[str, sqlite3.Row] = {}
     order: list[str] = []
@@ -373,5 +375,7 @@ def rows_for_bot(
         }
         if (row["workspace_id"], key) in auto:
             entry["auto"] = True
+        if (row["workspace_id"], key) in published:
+            entry["auto_published"] = True
         result.append(entry)
     return result

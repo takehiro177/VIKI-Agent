@@ -88,6 +88,8 @@ export interface BotCardRun {
   session_id?: string;
   /** Absent unless the run is an auto run; the server sends only `true`. */
   auto?: true;
+  /** Absent unless an auto run's check published its work itself; the server sends only `true`. */
+  auto_published?: true;
 }
 export interface BotRow {
   bot_id: string;
@@ -505,9 +507,11 @@ function cardRunEntry(value: unknown): value is BotCardRun {
       // Additive: runs from an older server carry no session_id key at all.
       ...(object(value) && "session_id" in value ? ["session_id"] : []),
       ...(object(value) && "auto" in value ? ["auto"] : []),
+      ...(object(value) && "auto_published" in value ? ["auto_published"] : []),
     ]) ||
     ("session_id" in value && !uuid(value.session_id)) ||
     ("auto" in value && value.auto !== true) ||
+    ("auto_published" in value && value.auto_published !== true) ||
     !kanbanRef(value.ref) ||
     !member(value.kind, CARD_RUN_KINDS) ||
     !reviewKey(value.review_key, value.kind) ||

@@ -15,16 +15,30 @@
  * Unmounting aborts the in-flight launch's signal, and the runner starts nothing after that. The
  * server's claim is what bounds starts across windows and reloads; this memory only keeps one
  * window from asking twice.
+ *
+ * With the optional `publish` prop (the projects switched to Bots work on their own, the card
+ * copies, and a launch that publishes), the passed cards `publishActions` names are asked after
+ * the check and fix ones, through the same one-launch-at-a-time pass and the same memory, under
+ * the attempt id `[workspace, ref, review key, "publish"]`: a `refused`, `failed` or `started`
+ * publish is not asked again for that review key, and a `busy` one is handled as above. A `held`
+ * answer (`auto_held`) is kept like `busy` and also stops the publishes for that listing: none is
+ * asked on it, only on the next read or after the same `CHECK_RETRY_MS`; checks and fixes go on.
+ * Without `publish` the runner does what it did before.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { BotsApi } from "../../clients/messaging/botsApi";
 import { teamRoster } from "../Bots/team";
 import { type CardCheckEntry, type CheckAction, checkActions, reviewKey } from "./cardChecks";
+import { type CardCopyState, type PublishAction, publishActions } from "./cardPublishes";
 import { handoffKeyText } from "./kanbanBody";
 import { type KanbanListing, kanbanLanes } from "./kanbanCards";
 import { type UseKanbanReadOptions, useKanbanRead } from "./useKanbanRead";
 
 export type CheckLaunchResult = "started" | "busy" | "refused" | "failed";
+
+/** `held` is a busy answer that holds for every card (`auto_held`): it is kept like `busy` and
+ * also stops the publishes for that listing. */
+export type PublishLaunchResult = "started" | "busy" | "held" | "refused" | "failed";
 
 /** How long after the first busy answer on a read its busy actions are tried again, when no newer
  * read comes first (a full Bot, settings not loaded yet, a claim that got no answer). */
@@ -40,6 +54,14 @@ export interface CardCheckRunnerProps {
   online: boolean;
   /** Claims the action's run, then starts its task thread; `signal` aborts once this unmounts. */
   launch: (action: CheckAction, signal: AbortSignal) => Promise<CheckLaunchResult>;
+  /** Absent: no card is published by itself. */
+  publish?: {
+    /** Workspace ids of the projects switched to Bots work on their own. */
+    autoIds: ReadonlySet<string>;
+    copyOf: (ref: string) => CardCopyState | null;
+    /** Publishes `action`'s card (with `auto: true`); `signal` aborts once this unmounts. */
+    launch: (action: PublishAction, signal: AbortSignal) => Promise<PublishLaunchResult>;
+  };
 }
 
 // In-memory only, keyed by the botsApi object, for the window's life: a fresh client, or a
@@ -55,7 +77,10 @@ function triedFor(botsApi: object): Set<string> {
   return tried;
 }
 
-function attemptId(workspaceId: string, action: CheckAction): string {
+function attemptId(
+  workspaceId: string,
+  action: Pick<CheckAction | PublishAction, "ref" | "reviewKey" | "kind">,
+): string {
   return JSON.stringify([workspaceId, action.ref, action.reviewKey, action.kind]);
 }
 
@@ -66,18 +91,25 @@ export function CardCheckRunner({
   changes,
   online,
   launch,
+  publish,
 }: CardCheckRunnerProps): null {
   const { state, bots } = useKanbanRead({ api, workspaceId, botsApi, changes, online });
+  const publishAutoIds = publish?.autoIds;
+  const publishCopyOf = publish?.copyOf;
   const [keys, setKeys] = useState<ReadonlyMap<string, string>>(new Map());
   // Bumped when a launch settles, so the next action of the same read can start.
   const [, setSettled] = useState(0);
   const hashing = useRef(new Set<string>());
   const launchRef = useRef(launch);
   launchRef.current = launch;
+  const publishLaunchRef = useRef(publish?.launch);
+  publishLaunchRef.current = publish?.launch;
   const signalRef = useRef<AbortSignal | null>(null);
   const inFlight = useRef(false);
   // A busy attempt's id, with the listing it was decided from: tried again once a newer read lands.
   const busy = useRef(new Map<string, KanbanListing>());
+  // The listing a `held` publish stopped the publishes on; asked again on a newer read or the retry.
+  const held = useRef<KanbanListing | null>(null);
   // The one pending retry of busy attempts, with the listing of the read it was armed on.
   const retry = useRef<{ timer: ReturnType<typeof setTimeout>; listing: KanbanListing } | null>(
     null,
@@ -103,10 +135,10 @@ export function CardCheckRunner({
       ? state
       : null;
   // Recomputed per read, hash or Bots list, not on each render of the parent.
-  const { texts, actions } = useMemo(() => {
+  const { texts, cards, checks, seated } = useMemo(() => {
     const texts = new Set<string>();
     const cards: CardCheckEntry[] = [];
-    if (!ready) return { texts, actions: [] };
+    if (!ready) return { texts, cards, checks: [], seated: false };
     const review = kanbanLanes(ready.listing, ready.items, Date.now()).find(
       (lane) => lane.id === "review",
     );
@@ -124,8 +156,23 @@ export function CardCheckRunner({
     const seated = teamRoster(bots, workspaceId).seats.some(
       ({ seat, bot }) => seat.seat === "checker" && bot !== null,
     );
-    return { texts, actions: online && seated ? checkActions({ workspaceId, bots, cards }) : [] };
+    const checks: CheckAction[] =
+      online && seated ? checkActions({ workspaceId, bots, cards }) : [];
+    return { texts, cards, checks, seated };
   }, [ready, keys, bots, online, workspaceId]);
+  // Per render, outside the memo: the copy's pull request answer (`copyOf`) can change with no new
+  // read, and the pass is cheap over the memoized entries.
+  const actions: (CheckAction | PublishAction)[] = [...checks];
+  if (online && seated && publishAutoIds && publishCopyOf)
+    actions.push(
+      ...publishActions({
+        workspaceId,
+        bots,
+        cards,
+        autoIds: publishAutoIds,
+        copyOf: publishCopyOf,
+      }),
+    );
 
   // One hash per key text not cached or pending yet (the key is async: SHA-256 via crypto.subtle).
   useEffect(() => {
@@ -160,6 +207,7 @@ export function CardCheckRunner({
     const tried = triedFor(botsApi);
     const { listing } = ready;
     const action = actions.find((candidate) => {
+      if (candidate.kind === "publish" && held.current === listing) return false;
       const id = attemptId(workspaceId, candidate);
       return !tried.has(id) && busy.current.get(id) !== listing;
     });
@@ -168,20 +216,25 @@ export function CardCheckRunner({
     tried.add(id);
     inFlight.current = true;
     void (async () => {
-      let result: CheckLaunchResult;
+      let result: PublishLaunchResult;
       try {
-        result = await launchRef.current(action, signal);
+        if (action.kind === "publish") {
+          const publishLaunch = publishLaunchRef.current;
+          result = publishLaunch ? await publishLaunch(action, signal) : "failed";
+        } else result = await launchRef.current(action, signal);
       } catch {
         result = "failed";
       }
       inFlight.current = false;
-      if (result === "busy") {
+      if (result === "busy" || result === "held") {
         tried.delete(id);
         busy.current.set(id, listing);
+        if (result === "held") held.current = listing;
         if (!signal.aborted && !retry.current) {
           const timer = setTimeout(() => {
             retry.current = null;
             busy.current.clear();
+            held.current = null;
             setSettled((count) => count + 1);
           }, CHECK_RETRY_MS);
           retry.current = { timer, listing };

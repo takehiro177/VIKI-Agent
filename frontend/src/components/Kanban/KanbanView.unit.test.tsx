@@ -1350,6 +1350,21 @@ describe("KanbanView run state: live/stopped tiles, Resume and Needs you", () =>
       expect(await shownFor(status, { auto: true })).toBeTruthy();
     });
 
+    it("says Draft PR opened by itself in place of Started by itself when the run auto-published", async () => {
+      expect(t("kanban.card.published_itself")).toBe("Draft PR opened by itself");
+      for (const status of ["review", "working"]) {
+        const published = await shownFor(status, { auto: true, auto_published: true }, false);
+        expect(published).toBeNull();
+        expect(within(cardOf("kanban/w.md")).getByText("Draft PR opened by itself")).toBeTruthy();
+        cleanup();
+      }
+    });
+
+    it("shows Draft PR opened by itself even for a run that was not auto-started", async () => {
+      await shownFor("review", { auto_published: true }, false);
+      expect(within(cardOf("kanban/w.md")).getByText("Draft PR opened by itself")).toBeTruthy();
+    });
+
     it("hides for a manual run", async () => {
       expect(await shownFor("working", {})).toBeNull();
     });
@@ -2068,6 +2083,42 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       await screen.findByText("Ship the thing.");
       expect(tileOf().queryByRole("button", { name: "Publish" })).toBeNull();
       expect(tileOf().queryByText(t("kanban.card.publish_waiting"))).toBeNull();
+    });
+
+    it("says Merged — Approve to finish on a review card whose copy is merged, and only then", async () => {
+      expect(t("kanban.card.merged_approve")).toBe("Merged — Approve to finish");
+      const h = handlers();
+      const view = setup(reviewApi(), { botsApi: botsOf([checker()]), ...h.props });
+      await publishButton();
+      expect(tileOf().queryByText(t("kanban.card.merged_approve"))).toBeNull();
+      for (const copy of [
+        { openPr: false, merged: true },
+        { openPr: true, merged: true },
+      ]) {
+        view.rerender(<KanbanView {...view.props} {...h.props} cardCopy={() => copy} />);
+        await waitFor(() =>
+          expect(tileOf().getByText(t("kanban.card.merged_approve"))).toBeTruthy(),
+        );
+      }
+      view.rerender(
+        <KanbanView
+          {...view.props}
+          {...h.props}
+          cardCopy={() => ({ openPr: true, merged: false })}
+        />,
+      );
+      await waitFor(() => expect(tileOf().queryByText(t("kanban.card.merged_approve"))).toBeNull());
+    });
+
+    it("reads a copy without a merged field as not merged", async () => {
+      const h = handlers();
+      setup(reviewApi(), {
+        botsApi: botsOf([checker()]),
+        ...h.props,
+        cardCopy: () => ({ openPr: true }),
+      });
+      await screen.findByText("Ship the thing.");
+      expect(tileOf().queryByText(t("kanban.card.merged_approve"))).toBeNull();
     });
 
     it("reads once, confirms with exactly the read branch, base, title and 12-hex commit, and sends exactly those values", async () => {

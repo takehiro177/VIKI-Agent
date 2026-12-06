@@ -11,6 +11,13 @@ hold to Decision's `starts_held` before any route serves, so with no plan readin
 Start is `auto_held`, and with a reading it starts a never-started todo card of a switched-on
 trusted project, which the Bots list marks `auto`; Stop all reaches the card line and interrupts
 that card's running turn through the session manager; the owner's Start is unchanged.
+
+A checked card's automatic publish (E2) through the same app, over the copy's real Git with a
+bare `origin` and stand-ins for the pull request reads and writes (no `gh` runs): the publisher's
+gate is the card line's switch and hold; a fresh check claim notes the copy's head before its
+answer and a replayed one notes nothing; the manager's observer hands the check's `turn.done` to
+the publisher; once that check ran a turn and ended, `auto: true` pushes and opens the draft, the
+Bots list marks the card's runs `auto_published`, and a second one is `auto_done`.
 """
 
 from __future__ import annotations
@@ -20,7 +27,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,6 +39,7 @@ from starlette.testclient import TestClient
 from tests.profiles.test_profile_launch_api import AUTH, WRITE
 from tests.test_server import BEARER
 from tests.workspace_code.test_bot_code_server import Stack
+from tests.workspace_code.test_code_git import _commit, _git
 from tests.workspace_code.test_roots_server import (
     Folders,
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
@@ -42,6 +50,8 @@ from tests.workspace_code.test_roots_server import (
 from tests.workspace_code.test_worktree_ready_server import App, _build
 from viki_agent import server
 from viki_agent.code.card_line import CardLine
+from viki_agent.code.card_publish import CardPublish
+from viki_agent.code.pr_actions import Created, PullActions
 from viki_agent.code.projects import slug_candidates
 from viki_agent.decision_loop.engine import DecisionLoopEngine
 from viki_agent.session import now_iso
@@ -194,13 +204,35 @@ class FakeActor:
             raise RuntimeError("synthetic interrupt failure")
 
 
-class AutoStack:
-    """`Stack`'s whole app with the card line recorded, project `demo` on its trusted folder and
-    two todo code cards of it in the vault."""
+class Noted(CardPublish):
+    """The app's card publisher, recording each check it was told of and each envelope it saw."""
 
-    def __init__(self, stack: Stack, wired: list[Wired]) -> None:
+    made: list[Noted]  # set by the fixture: every one `create_app` built
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.gate = kwargs.get("auto_gate")
+        self.noted: list[tuple[str, str, str, str]] = []
+        self.seen: list[tuple[str, object]] = []
+        Noted.made.append(self)
+
+    def note_check(self, vault_id: str, ref: str, run_id: str, session_id: str) -> None:
+        self.noted.append((vault_id, ref, run_id, session_id))
+        super().note_check(vault_id, ref, run_id, session_id)
+
+    def observe(self, session_id: str, envelope: Mapping[str, Any]) -> None:
+        self.seen.append((session_id, envelope.get("type")))
+        super().observe(session_id, envelope)
+
+
+class AutoStack:
+    """`Stack`'s whole app with the card line and the card publisher recorded, project `demo` on
+    its trusted folder and two todo code cards of it in the vault."""
+
+    def __init__(self, stack: Stack, wired: list[Wired], publishers: list[Noted]) -> None:
         self.stack = stack
         self.wired = wired
+        self.publishers = publishers
         assert stack.store.ensure_project(stack.folder, ["demo"], now_iso()) == "demo"
         for ref, title in ((AUTO_REF, "Fix login"), (SECOND_REF, "Fix logout")):
             path = stack.vault / ref
@@ -235,6 +267,82 @@ class AutoStack:
         [row] = [row for row in response.json()["bots"] if row["bot_id"] == bot["bot_id"]]
         return row["card_runs"]
 
+    # --- a checked card's automatic publish (E2) ---
+
+    def origin(self) -> Path:
+        """A bare `origin` holding the folder's `main`, which the push also tracks."""
+        bare = self.stack.repo.parent / "bare.git"
+        bare.mkdir()
+        _git(bare, "init", "-q", "--bare", "-b", "main")
+        _git(self.stack.repo, "remote", "add", "origin", str(bare))
+        _git(self.stack.repo, "push", "-q", "origin", "main")
+        return bare
+
+    def turn(self, session_id: str) -> None:
+        """One whole turn of `session_id`'s chat through the manager's one observer."""
+        observe = self.stack.manager._observer  # pyright: ignore[reportPrivateUsage]
+        assert observe is not None
+        for seq, kind in enumerate(("turn.started", "turn.done"), 1):
+            # Only a turn that finished successfully counts as the check having run.
+            data = {"status": "success"} if kind == "turn.done" else {}
+            envelope = {"v": 2, "type": kind, "session_id": session_id, "seq": seq,
+                        "generation": "", "data": data}  # fmt: skip
+            observe(SimpleNamespace(session_id=session_id), envelope)  # type: ignore[arg-type]
+
+    def state(self, session_id: str) -> str:
+        with self.stack.store._connection() as connection:  # pyright: ignore[reportPrivateUsage]
+            [state] = connection.execute(
+                "SELECT state FROM card_runs WHERE session_id=?", (session_id,)
+            ).fetchone()
+        return state
+
+    async def ended(self, session_id: str) -> None:
+        """Wait for the card-run watch to write the end of `session_id`'s run."""
+        async with asyncio.timeout(HANG_GUARD_S):
+            while self.state(session_id) != "ended":
+                await asyncio.sleep(0.01)
+
+    async def reviewed(self, bot: dict[str, Any]) -> dict[str, str]:
+        """The owner's Start of the card, a commit in its copy, the task's turn and end, and
+        the card moved to review: the copy's worktree id, branch and head."""
+        session_id = str(uuid.uuid4())
+        response = await self.start(bot, session_id, auto=False)
+        assert response.status_code == 201, response.text
+        copy = response.json()
+        row = self.stack.store.get_worktree(copy["worktree_id"])
+        assert row is not None
+        path = Path(row["path"])
+        (path / "fix.txt").write_text("fixed\n", encoding="utf-8")
+        _commit(path, "fix the login")
+        self.turn(session_id)
+        await self.ended(session_id)
+        card = self.stack.vault / AUTO_REF
+        card.write_bytes(card.read_bytes().replace(b"status: todo", b"status: review"))
+        head = _git(path, "rev-parse", "HEAD").strip()
+        return {"worktree_id": copy["worktree_id"], "branch": copy["branch"], "head_oid": head}
+
+    async def claim(self, bot: dict[str, Any], session_id: str, review_key: str) -> Any:
+        return await self.stack.client.post(
+            f"/api/v2/bots/{bot['bot_id']}/card-run",
+            headers=WRITE,
+            json={"ref": AUTO_REF, "kind": "check", "session_id": session_id,
+                  "thread_id": None, "review_key": review_key},
+        )  # fmt: skip
+
+    async def publish(self, copy: dict[str, str], *, auto: bool = True) -> Any:
+        body: dict[str, Any] = {
+            "ref": AUTO_REF,
+            **copy,
+            **self.stack.folder_body(),
+            "base": "main",
+            "title": "Fix login",
+        }
+        if auto:
+            body["auto"] = True
+        return await self.stack.client.post(
+            f"/api/v2/kanban/{self.stack.workspace_id}/publish", headers=WRITE, json=body
+        )
+
 
 def refused(response: Any, code: str) -> None:
     assert response.status_code == 409, response.text
@@ -254,11 +362,14 @@ async def auto_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIt
             wired[-1].holds.append(held)
             super().bind_hold(held, stops)
 
+    publishers: list[Noted] = []
+    monkeypatch.setattr(Noted, "made", publishers, raising=False)
     monkeypatch.setattr(server, "CardLine", Recorded)
+    monkeypatch.setattr(server, "CardPublish", Noted)
     built = Stack(tmp_path)
     try:
         async with built.app.router.lifespan_context(built.app), built.client:
-            yield AutoStack(built, wired)
+            yield AutoStack(built, wired, publishers)
     finally:
         for driver in built.drivers:
             driver.close_gate.set()
@@ -389,3 +500,118 @@ async def test_the_owners_start_is_unchanged_and_unmarked(auto_stack: AutoStack)
     assert response.status_code == 201, response.text
     [run] = await auto_stack.runs(bot)
     assert (run["ref"], run["state"], "auto" in run) == (AUTO_REF, "live", False)
+
+
+# --- a checked card's automatic publish (E2) ------------------------------------------------------
+
+
+class FakePulls:
+    """`PullActions`' reads and writes of the pull request, so no `gh` runs: no pull request is
+    on the branch, open or not, and the draft is number 12."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.refused: list[tuple[str, str, str]] = []
+        self.created: list[tuple[str, str, str]] = []
+        pulls = self
+
+        async def refuse_open_pull(
+            _self: PullActions, workspace_id: str, worktree_id: str, head_oid: str
+        ) -> None:
+            pulls.refused.append((workspace_id, worktree_id, head_oid))
+
+        async def create_card(
+            _self: PullActions, worktree_id: str, _revision: int, _physical: str, head_oid: str,
+            title: str, base: str,
+        ) -> Created:  # fmt: skip
+            pulls.created.append((worktree_id, head_oid, f"{title} -> {base}"))
+            return Created(12, "https://github.com/octo/repo/pull/12")
+
+        monkeypatch.setattr(PullActions, "refuse_open_pull", refuse_open_pull)
+        monkeypatch.setattr(PullActions, "refuse_any_pull", refuse_open_pull)
+        monkeypatch.setattr(PullActions, "create_card", create_card)
+
+
+@needs_git
+async def test_the_publisher_s_gate_is_the_card_line_s_switch_and_hold(
+    auto_stack: AutoStack,
+) -> None:
+    """The card line's `require_auto`: `auto_off` with the project's switch off, `auto_held` with
+    it on and no plan reading (an unwired gate would answer `auto_off` both times)."""
+    [publisher], [wired] = auto_stack.publishers, auto_stack.wired
+    assert publisher.gate == wired.line.require_auto
+    auto_stack.origin()
+    bot = await auto_stack.stack.bot()
+    copy = await auto_stack.reviewed(bot)
+    refused(await auto_stack.publish(copy), "auto_off")
+    auto_stack.switch_on()
+    refused(await auto_stack.publish(copy), "auto_held")
+
+
+@needs_git
+async def test_a_check_claim_notes_the_head_and_a_turned_ended_check_publishes_by_itself(
+    auto_stack: AutoStack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pulls = FakePulls(monkeypatch)
+    bare = auto_stack.origin()
+    auto_stack.switch_on()
+    auto_stack.reading()
+    bot = await auto_stack.stack.bot()
+    copy = await auto_stack.reviewed(bot)
+    [publisher] = auto_stack.publishers
+    check, review_key = str(uuid.uuid4()), "c" * 64
+    claimed = await auto_stack.claim(bot, check, review_key)
+    assert claimed.status_code == 201, claimed.text
+    run_id = claimed.json()["run_id"]
+    # Noted before the claim's answer: the head the Checker's thread starts from.
+    assert publisher.noted == [(auto_stack.stack.workspace_id, AUTO_REF, run_id, check)]
+    auto_stack.turn(check)
+    assert (check, "turn.done") in publisher.seen  # the observer reaches the publisher
+    await auto_stack.ended(check)
+    assert all("auto_published" not in run for run in await auto_stack.runs(bot))
+    response = await auto_stack.publish(copy)
+    assert response.status_code == 201, response.text
+    assert response.json() == {
+        "outcome": "published",
+        "pushed_oid": copy["head_oid"],
+        "number": 12,
+        "url": "https://github.com/octo/repo/pull/12",
+    }
+    assert pulls.created == [(copy["worktree_id"], copy["head_oid"], "Fix login -> main")]
+    remote = _git(bare, "for-each-ref", "--format=%(objectname)", f"refs/heads/{copy['branch']}")
+    assert remote.strip() == copy["head_oid"]
+    runs = await auto_stack.runs(bot)
+    assert runs and all(run.get("auto_published") is True for run in runs)
+    refused(await auto_stack.publish(copy), "auto_done")
+
+
+@needs_git
+async def test_a_check_that_ran_no_turn_does_not_publish_by_itself(
+    auto_stack: AutoStack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pulls = FakePulls(monkeypatch)
+    auto_stack.origin()
+    auto_stack.switch_on()
+    auto_stack.reading()
+    bot = await auto_stack.stack.bot()
+    copy = await auto_stack.reviewed(bot)
+    check = str(uuid.uuid4())
+    assert (await auto_stack.claim(bot, check, "d" * 64)).status_code == 201
+    auto_stack.stack.sql(
+        "UPDATE card_runs SET state='ended',ended_at=? WHERE session_id=?", now_iso(), check
+    )
+    refused(await auto_stack.publish(copy), "auto_unchecked")
+    assert pulls.refused == pulls.created == []
+
+
+@needs_git
+async def test_a_replayed_check_claim_notes_nothing(auto_stack: AutoStack) -> None:
+    auto_stack.origin()
+    bot = await auto_stack.stack.bot()
+    await auto_stack.reviewed(bot)
+    [publisher] = auto_stack.publishers
+    check, review_key = str(uuid.uuid4()), "e" * 64
+    first = await auto_stack.claim(bot, check, review_key)
+    again = await auto_stack.claim(bot, check, review_key)
+    assert (first.status_code, again.status_code) == (201, 200), again.text
+    assert again.json() == {"run_id": first.json()["run_id"], "replayed": True}
+    assert [noted[3] for noted in publisher.noted] == [check]

@@ -687,9 +687,14 @@ none of its own while one is open, so one stays free for yours.
 Outside Decision, the Checker launcher starts the Checker on a card set to review and the card's
 Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)), and the card starter
 starts a never-started `todo` card in a project you switched on, two at a time
-([The card starter](security.md#the-card-starter)). Stop all holds the card starter for one
+([The card starter](security.md#the-card-starter)). In the same projects the card publisher
+pushes a card's checked commit and opens its draft pull request after the Checker passes it
+([Automatic Card Publish](security.md#pull-request-writes-from-the-window)). Stop all holds the card starter for one
 check interval and interrupts the cards that started by themselves; the plan-usage pause holds it;
-after a restart it waits until a chat has run a turn.** Apart from the
+after a restart it waits until a chat has run a turn. The card publisher answers to the same
+switch and the same holds (`auto_off` with the switch off, `auto_held` while Stop all or the
+plan-usage pause holds starts), and after a restart it publishes nothing until a new check runs.**
+Apart from the
 notice of a Bot whose delivery you turned on, it does not message other chats or people or send to
 your phone.
 
