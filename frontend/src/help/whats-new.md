@@ -5,6 +5,7 @@
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
 - **A Bot's Home shows more.** A Bot's Home shows its usage, the lessons waiting for you, where each card works and how closed cards ended.
+- **A chat's Home shows its status, an outline of your prompts and the background commands Claude Code reports.** The commands show in a chat that is not a Bot's or a thread's.
 - **A fuller Work tab.** In a worktree chat, the right sidebar's **Work** tab shows the pull request with its checks, the **Changes** against the base and the **Commits** ahead of it, and its name carries a mark while the worktree needs you; it ends with **Branches · {project}**, the project's worktrees as a branch tree. In a vault chat it lists the notes changed since the last commit and the projects shared with the chat.
 - **Bots work on their own.** A project switch lets a To do code card start by itself while a window is open, at most 2 at once (a stopped card waits for your **Start**), and lets Claude Code's auto mode decide most commands of a code card's Bots instead of you; a push guard refuses their pushes and GitHub changes in the spellings it recognises, so protect important branches on GitHub too. **Needs you** also shows a card whose chat waits for you.
 - **Start a code card on Kanban.** Engineer and Checker share one worktree, and you publish its draft pull request from the card.

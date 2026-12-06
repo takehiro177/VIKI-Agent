@@ -39,6 +39,7 @@ import { type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState
 import type { RunsApi } from "../../clients/conversations/runsApi";
 import type { SubagentsApi } from "../../clients/conversations/subagentsApi";
 import type { PermissionRequestedData } from "../../protocol";
+import type { ShellRow } from "../../state/backgroundShells";
 import {
   groupRuns,
   type RunRequests,
@@ -47,9 +48,11 @@ import {
   runLine,
   type SessionNeed,
 } from "../../state/runGroups";
+import { shortAge } from "../../state/shortAge";
 import type { SessionView } from "../../state/view";
 import { visibleLine } from "../Cards/visibleText";
 import { AgentFace } from "../Face/AgentFace";
+import { Icon } from "../Icon/Icon";
 import type { AnswerOutcome } from "./RequestActions";
 import { RunPeek } from "./RunPeek";
 import { RunStop, type RunStops, useRunStops } from "./RunStop";
@@ -73,6 +76,10 @@ export interface AgentRunsProps {
   stops?: RunStops | undefined;
   requests?: RunRequests | undefined;
   onDecide?(sessionId: string, toolUseId: string, allow: boolean): Promise<AnswerOutcome>;
+  /** Background shell commands (state/backgroundShells.ts): rows after the running runs in
+   * Working, counted there and in the empty check, with Jump only — no Stop, no Peek. Omitted:
+   * the list renders as before. */
+  shells?: readonly ShellRow[] | undefined;
 }
 
 /** The sole agent name a chat-level need's requests name, unless they disagree or it is only
@@ -98,13 +105,14 @@ export function AgentRuns({
   stops,
   requests,
   onDecide,
+  shells = [],
 }: AgentRunsProps): ReactElement {
   const groups = useMemo(
     () => groupRuns(sessions, reviewed, requests),
     [sessions, reviewed, requests],
   );
   const [tick, setTick] = useState<number>(() => Date.now());
-  const active = groups.needs.length > 0 || groups.working.length > 0;
+  const active = groups.needs.length > 0 || groups.working.length > 0 || shells.length > 0;
 
   useEffect(() => {
     if (!active) return;
@@ -246,6 +254,39 @@ export function AgentRuns({
     );
   }
 
+  // The command and chat title are text nodes only; the command's full text is its `title`
+  // because the row truncates it at the rail's narrowest width.
+  function renderShell(shell: ShellRow): ReactElement {
+    const chat = chatLabel(shell.sessionId);
+    // The chat and the age are separate spans so a long chat title truncates and the age stays.
+    const age =
+      shell.startedAt === null ? null : ` · ${shortAge(Math.max(0, now - shell.startedAt))}`;
+    return (
+      <div className="run chat-home-shell" key={shell.key}>
+        <span className="chat-home-shell-icon">
+          <Icon name="terminal" size={14} />
+        </span>
+        <span className="run-body">
+          <span className="chat-home-shell-command" title={shell.command}>
+            {shell.command}
+          </span>
+          <span className="chat-home-shell-meta">
+            <span className="chat-home-shell-chat">{chat}</span>
+            {age === null ? null : <span className="chat-home-shell-age">{age}</span>}
+          </span>
+        </span>
+        <button
+          type="button"
+          className="run-jump"
+          aria-label={`Jump to ${shell.command} in ${chat}`}
+          onClick={() => onJump(shell.sessionId, null)}
+        >
+          Jump
+        </button>
+      </div>
+    );
+  }
+
   function renderNeed(need: SessionNeed): ReactElement {
     const agent = needAgent(need.requests);
     const message = `A subagent is waiting for approval${agent ? ` · ${agent}` : ""}`;
@@ -302,6 +343,7 @@ export function AgentRuns({
   const empty =
     needCount === 0 &&
     groups.working.length === 0 &&
+    shells.length === 0 &&
     groups.review.length === 0 &&
     groups.done.length === 0;
 
@@ -320,12 +362,13 @@ export function AgentRuns({
               {groups.unattributed.map(renderNeed)}
             </div>
           ) : null}
-          {groups.working.length > 0 ? (
+          {groups.working.length + shells.length > 0 ? (
             <div className="run-group">
               <div className="run-group-head">
-                <span className="lbl">{`Working (${groups.working.length})`}</span>
+                <span className="lbl">{`Working (${groups.working.length + shells.length})`}</span>
               </div>
               {groups.working.map(renderRun)}
+              {shells.map(renderShell)}
             </div>
           ) : null}
           {groups.review.length > 0 ? (

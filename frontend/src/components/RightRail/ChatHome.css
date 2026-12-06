@@ -1,0 +1,116 @@
+/* The chat Home's status card and Outline. Every row must hold at the 240px sidebar (a 207px
+   container): text truncates, times and marks keep their size. */
+.chat-home-card {
+  margin-top: 14px;
+  padding: 10px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--g2);
+}
+
+.chat-home-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chat-home-word {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t1);
+}
+
+.chat-home-time {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--t3);
+  white-space: nowrap;
+}
+
+.chat-home-line {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--t0);
+  overflow-wrap: anywhere;
+}
+
+.chat-home-sub {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--t3);
+  overflow-wrap: anywhere;
+}
+
+.chat-home-outline {
+  margin-top: 4px;
+  margin-bottom: 8px;
+}
+
+.chat-home-outline-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--t1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-home-outline-row:hover {
+  background: var(--fill-pill);
+}
+
+.chat-home-outline-row.is-latest {
+  border-color: var(--line);
+}
+
+.chat-home-outline-row:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+.chat-home-outline-time {
+  flex: none;
+  width: 34px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--t3);
+  white-space: nowrap;
+}
+
+.chat-home-outline-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-home-outline-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--t2);
+}
+
+@media (forced-colors: active) {
+  .chat-home-outline-row:focus-visible {
+    outline-color: Highlight;
+  }
+}

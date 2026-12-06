@@ -5,6 +5,7 @@
 import type {
   ArtifactResult,
   ArtifactStart,
+  BackgroundShell,
   ErrorData,
   NativeRequest,
   PermissionRequestedData,
@@ -109,6 +110,10 @@ export interface Turn {
    * turn's step, so it closed early instead of getting a turn.started of its own. The
    * turn-completion announcer (Conversation.tsx) skips this flip. */
   steered?: true;
+  /** Set on the last turn when a question or permission card arrives (sessionReducer.ts's
+   * question.asked and permission.requested cases) and kept after the card is answered, so the
+   * chat's outline can still mark the turn that asked. */
+  asked?: true;
 }
 
 /** Rejoins a turn's user message the way the live path split it (`session.py`'s `_command`):
@@ -166,6 +171,10 @@ export interface SessionView {
   /** The chat's agents running in the background, from the last `background.changed`
    * (protocol.ts's `BackgroundChangedData`/`SnapshotState.background`); undefined reads as 0. */
   background?: number;
+  /** The chat's background shell commands, from the last `background.changed` frame or snapshot
+   * (protocol.ts's `BackgroundShell`); a frame or snapshot without the list empties it. Optional
+   * like `steers`: a hand-built fixture without it reads as none. */
+  backgroundShells?: readonly BackgroundShell[];
   /** History paging: undefined = never loaded, null = no older page, else the next cursor. */
   historyCursor: string | null | undefined;
   /** A history.more is in flight: no second one is sent until its page arrives. */
@@ -198,6 +207,7 @@ export function emptyView(sessionId: string): SessionView {
     contextPercent: null,
     rateLimit: null,
     background: 0,
+    backgroundShells: [],
     historyCursor: undefined,
     historyLoading: false,
     historyRequestId: null,

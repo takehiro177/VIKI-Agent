@@ -295,6 +295,43 @@ def test_the_background_count_is_session_state_kept_by_a_start_and_reset_by_a_cl
     ]
 
 
+SHELL = {
+    "block_id": "toolu_01",
+    "description": "npm run dev",
+    "started_at": "2026-12-07T09:14:03.120Z",
+}
+
+
+def _shells_frame(state: StreamState, agents: int, shells: list[dict[str, Any]], seq: int) -> None:
+    # Plain dicts: the frame's shell list is not an Event field this file may rely on.
+    envelope = BackgroundChanged(agents=agents).envelope(SID, seq, OTHER)
+    envelope["data"]["shells"] = shells
+    state.append(envelope)
+
+
+def test_the_snapshot_holds_the_shell_list_only_while_it_is_not_empty() -> None:
+    state = StreamState()
+    assert "shells" not in state.snapshot()["state"]
+    _shells_frame(state, 0, [SHELL], 1)
+    snapshot = state.snapshot()
+    assert snapshot["state"]["shells"] == [SHELL]
+    assert snapshot["state"]["background"] == 0
+    snapshot["state"]["shells"][0]["description"] = "mutated"
+    assert state.snapshot()["state"]["shells"] == [SHELL]
+    _append(state, BackgroundChanged(agents=1), 2)  # a frame without the key: no shells
+    assert "shells" not in state.snapshot()["state"]
+    _shells_frame(state, 1, [SHELL], 3)
+    _shells_frame(state, 1, [], 4)
+    assert "shells" not in state.snapshot()["state"]
+
+
+def test_a_close_removes_the_shell_list() -> None:
+    state = StreamState()
+    _shells_frame(state, 0, [SHELL], 1)
+    _append(state, SessionClosed(reason="requested"), 2)
+    assert "shells" not in state.snapshot()["state"]
+
+
 def test_repeated_terminal_events_cannot_exhaust_protected_projection_records(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -631,6 +668,62 @@ def test_snapshot_lists_turn_records_then_steers_then_cards() -> None:
         "steer.pending",
         "permission.requested",
     ]
+
+
+def _card_indexes(state: StreamState) -> list[Any]:
+    return [
+        item.get("turn_index")
+        for item in state.snapshot()["events"]
+        if item["type"] in ("permission.requested", "question.asked")
+    ]
+
+
+def test_a_snapshot_card_names_the_turn_that_was_last_when_it_arrived() -> None:
+    # The reviewer's sequence: t1 starts a background agent and ends, its card p1 arrives, then
+    # the user sends t2 while p1 is open. The snapshot lists p1 after t2's records.
+    state = StreamState()
+    _append(state, UserMessage(text="one"), 1)
+    _append(state, TurnStarted(turn_id="t1"), 2)
+    _append(state, TurnDone(status="success", usage=Usage()), 3)
+    _append(state, _permission(), 4)
+    _append(state, UserMessage(text="two"), 5)
+    _append(state, TurnStarted(turn_id="t2"), 6)
+    events = state.snapshot()["events"]
+    assert [item["type"] for item in events][-1] == "permission.requested"
+    assert events[-1]["turn_index"] == 0  # t1, though t2 is the last turn now
+    assert "turn_index" not in state.pending_request("tool-1")  # type: ignore[operator]
+
+
+def test_a_card_in_a_steer_folded_turn_names_the_turn_it_arrived_in() -> None:
+    state = StreamState()
+    _append(state, UserMessage(text="one"), 1)
+    _append(state, TurnStarted(turn_id="t1"), 2)
+    _append(state, _permission(), 3)
+    _append(state, UserMessage(text="folded in"), 4)  # the window opens `t1:steer` for it
+    assert _card_indexes(state) == [0]
+    second = PermissionRequested(tool_use_id="tool-2", kind="tool", tool="Read", summary="")
+    _append(state, second, 5)
+    assert _card_indexes(state) == [0, 1]
+
+
+def test_a_card_index_follows_its_turn_when_older_turns_are_evicted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(stream_state, "MAX_TURNS", 2)
+    state = StreamState()
+    _append(state, UserMessage(text="one"), 1)
+    _append(state, _permission(), 2)
+    assert _card_indexes(state) == [0]
+    _append(state, UserMessage(text="two"), 3)
+    assert _card_indexes(state) == [0]
+    _append(state, UserMessage(text="three"), 4)  # turn one is evicted, the card stays open
+    assert len(state.turns) == 2 and _card_indexes(state) == [None]
+
+
+def test_a_card_before_any_turn_names_no_turn() -> None:
+    state = StreamState()
+    _append(state, _permission(), 1)
+    assert _card_indexes(state) == [None]
 
 
 def test_a_started_steer_pops_and_adds_no_conversation_record() -> None:
