@@ -15,11 +15,17 @@ test("the card chip and the result line truncate on one line and hold at 240px",
   expect(ruleIn(css, ".bot-home-chip")).toMatch(/max-width:\s*100%/);
   expect(ruleIn(css, ".bot-home-chip .worktree-chip")).toMatch(/max-width:\s*100%/);
   // The name gives way first (a huge shrink weight, as Sessions.css does for a tab's root label),
-  // so a short name stays whole beside the PR number and the glyph at 240px.
+  // so a short name stays whole beside the PR number and the glyph.
   const name = ruleIn(css, ".bot-home-chip .worktree-chip-name");
   expect(name).toMatch(/flex:\s*0 1000000 auto/);
   expect(name).toMatch(/min-width:\s*0/);
   expect(name).toMatch(/text-overflow:\s*ellipsis/);
+  // Below a 300px sidebar (the branch tree's breakpoint) the facts take a line of their own, and the
+  // name starts from nothing and grows to its own width at most, so "name · stage" stays one line
+  // (a long name truncates beside the stage) and the facts stay whole at 240px.
+  expect(css).toMatch(
+    /@container not \(min-width: 267px\) \{\s*\.bot-home-chip \.worktree-chip \{[^}]*flex-wrap:\s*wrap;[^}]*\}[^{]*\.bot-home-chip \.worktree-chip-name \{[^}]*flex:\s*1 1 0;[^}]*max-width:\s*max-content;[^}]*\}\s*\.bot-home-chip \.worktree-chip-facts \{[^}]*flex-basis:\s*100%;/,
+  );
   // The facts are a row of their own: the text truncates, the glyph keeps its size.
   const facts = ruleIn(css, ".bot-home-chip .worktree-chip-facts");
   expect(facts).toMatch(/display:\s*flex/);
@@ -49,7 +55,7 @@ test("the group counts of Needs you and Lessons use the accent", () => {
   // One rule serves both, so the two counts cannot drift apart.
   const rule = ruleIn(
     css,
-    '.bot-home-group[data-group="needs"] .bot-home-group-count,\n.bot-home-lessons .bot-home-group-count',
+    '.bot-home-lessons .bot-home-group-count,\n.bot-home-group[data-group="needs"] .bot-home-group-count',
   );
   expect(rule).toMatch(/color:\s*var\(--bot-home-count\)/);
   expect(css).toMatch(/--bot-home-count:\s*var\(--or\)/);
