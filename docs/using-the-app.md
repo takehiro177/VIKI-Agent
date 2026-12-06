@@ -821,6 +821,13 @@ Select a project's name, then **Settings**. It holds:
   project is not trusted, is missing, is read-only or 3 are already shared. It applies to chats you
   start from now on; open chats keep theirs. A shared project shows **Shared with vault chats** in
   its page header. Untrusting or removing a project stops sharing it.
+- **Bots work on their own:** off by default. When it is on, the Engineer, Checker and fix
+  sessions of this project's code cards run in auto mode, so Claude Code's auto mode decides most
+  of their commands instead of you (see [Kanban](#kanban)). The push guard refuses pushes and
+  GitHub changes in the spellings it recognises; it is a guard rail, so protect important branches
+  on GitHub too. VIKI Agent publishes from the card. It is off, with the reason beside it, when the project is not trusted, is
+  missing or is read-only. It applies from the next card session; when a chat proposes the
+  change, it waits for your **Apply**. **Remove from list…** also drops it.
 - **Claude account:** new chats in this project run on the account chosen here, unless the chat or
   its Bot chooses another.
 - **Open in VS Code** and **Remove from list…**. **Remove from list…** asks you to confirm and
@@ -1706,13 +1713,23 @@ shows **Start**.
    first has fully closed; it doesn't wait or queue.
 2. **Publish** appears on a review card the Checker passed. It asks first, naming the branch, the
    base, the title and the commit, then pushes that commit and opens a draft pull request.
-   The Engineer's instructions say never to push; publishing is your click on the card.
+   The push guard refuses a Bot's pushes and GitHub changes in the spellings it recognises, and
+   VIKI Agent publishes from the card on your click.
 3. **Merge** works from the worktree page, which shows **Open card** for it.
 4. **Approve** or **Cancel** releases the worktree; the card asks for the release only then. Cleanup
    then removes it once its work is proven merged, keeps it while its pull request is open, and
    otherwise archives it with its branch kept. After a release, while the worktree is still on disk
    (for example kept for its open pull request), a reopened card's **Start** continues on the same
    worktree and branch.
+
+In a project with **Bots work on their own** on (project **Settings**), the card's Engineer,
+Checker and fix sessions run in auto mode: Claude Code's auto mode decides most of their commands
+instead of you, unless the Bot's profile pins a mode. What it still asks shows in Kanban's
+**Needs you** as
+"<Bot> is waiting for you in its chat." with **Open chat**. Switching the project off stops a
+card's auto chat at its next start or resume, with "Bots work on their own is off for this card's
+project, so this auto-mode chat can't continue", unless your default mode is Auto. **Start** is
+still your click in this release.
 
 Resetting or deleting the Engineer's chat, or the Engineer Bot, also releases the worktree. A later
 **Start** picks it up again while it is still on disk; once cleanup has removed or archived it,

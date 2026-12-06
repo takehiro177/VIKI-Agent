@@ -16,7 +16,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import capture  # noqa: E402
 
-from viki_agent.messaging.bot_fence import MCP_MATCHER, TAINT_MATCHER, WRITE_MATCHER  # noqa: E402
+from viki_agent.messaging.bot_fence import (  # noqa: E402
+    GUARD_MATCHER,
+    MCP_MATCHER,
+    TAINT_MATCHER,
+    WRITE_MATCHER,
+)
 
 
 def test_44_is_named_only() -> None:
@@ -51,5 +56,6 @@ async def test_44_opens_a_fenced_bot_session_before_any_provider(tmp_path: Path)
         TAINT_MATCHER,
         WRITE_MATCHER,
         MCP_MATCHER,
+        GUARD_MATCHER,
     ]
     assert not (root / "memory").exists()

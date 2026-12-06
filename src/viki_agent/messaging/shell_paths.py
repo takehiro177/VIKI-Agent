@@ -1,0 +1,282 @@
+r"""Vault places in shell commands: which Bot shell commands name the vault's memory, Bot memory,
+`.claude` folders or instruction files, or the app's data folder, read from the command text.
+
+Pure and lexical: no filesystem access, so no link, junction or short-name resolution. It reads
+every token of `push_guard`'s variants (the command and its expansion variants, each split both
+ways, quotes deleted), and each `=` value or embedded drive path in it, as a path. `/` and `\`
+are alike; `.` and `..` fold; letter case folds; a stream name and trailing dots and spaces are
+cut from each segment, as Windows stores the name.
+
+- An absolute path (a drive, a `\\?\` or `\??\` prefix stripped, Git Bash `/c/...` and
+  `/proc/cygdrive/c/...`, Cygwin or WSL drives, a root-relative `\x` on the working folder's drive,
+  `~`) refuses with `MSG_VAULT` when it lies in `<vault>/bot-memory`, `<vault>/memory`,
+  `<vault>/system/memory` or the app's Bot memory area, or under the vault in a `.claude` folder or
+  an instruction file (`bot_fence.INSTRUCTION_NAMES`).
+- It refuses with `MSG_DATA` when it is or lies in the app's data folder (`<data>`, the parent of
+  the Bot memory area: the database and its journal, settings, logs, run files), except under
+  `<data>/session-tmp`, where each Claude process's own temp folder is made: the hook cannot tell
+  which one is this session's, so all of `session-tmp` stays open.
+- A relative path that holds a separator is read against the hook's working folder (the
+  session's own folder when the hook names none), so `memory/x` refuses there when that folder is
+  the vault. A bare word (`memory`, `AGENTS.md`, `*.md`) is not read as a path (D-3).
+- `*` and `?` segments refuse when they can match such a place; an 8.3 short name (`MEMORY~1`) is
+  read as a glob of the long names it can stand for (`*memory*`).
+- Where the split cannot tell what the word is (an expansion, brace or parenthesis glue), the
+  word refuses when its literal absolute start reaches under the vault, or when its literal tail
+  (after the last expanded segment) has a segment matching `memory`, `bot-memory`, `.claude` or an
+  instruction file name, or names the data folder (`%LOCALAPPDATA%\viki-agent\x`: its name first,
+  or after its parent's name). A word of an expansion variant that the command itself does not
+  hold (it lost an expansion: `viki-agent${x}/app.sqlite3` read as `viki-agent/app.sqlite3`)
+  is read the same way. A UNC, device or drive-relative path is read by that same tail
+  test. A token holding more than four drive paths refuses as unchecked.
+
+It cannot see a path built at run time, a bare name, a `cd` into a protected folder, or a command
+run on a folder that holds one (`rm -r <vault>`). The write fence still guards the file tools.
+"""
+
+from __future__ import annotations
+
+import itertools
+import os
+import re
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from fnmatch import fnmatchcase
+from typing import TYPE_CHECKING
+
+from viki_agent.messaging.push_guard import (
+    MAX_COMMAND,
+    MSG_DATA,
+    MSG_GUARD_FAILED,
+    MSG_TOO_LONG,
+    MSG_VAULT,
+    _Piece,
+    _pieces,
+    expansion_variants,
+)
+
+if TYPE_CHECKING:
+    from viki_agent.messaging.bot_fence import FenceRoots
+
+# A place: its root (`c:` for a drive, `` for a POSIX root), then its segments, all folded.
+type _Place = tuple[str, ...]
+
+_EXPANDS = frozenset("$%@`")
+_PREFIXES = ("//?/", "//./", "/??/")
+_DRIVE = re.compile(r"[a-z*?]:")
+# Anywhere in a token, so an option's attached value is read too (`-oC:\x`, `-CC:\x`).
+_INNER_DRIVE = re.compile(r"[a-z*?]:[\\/]", re.IGNORECASE)
+_GIT_BASH = re.compile(r"/(?:proc/cygdrive/|cygdrive/|mnt/)?([a-z*?])(?=/|$)")
+_SHORT = re.compile(r"~\d+")
+# A parenthesis touching a word: `$(pwd)/memory` is one word.
+_OPEN_GLUED = re.compile(r"(?<=[^\s;|&(){}\[\]<>,\x00])\(")
+_CLOSE_GLUED = re.compile(r"\)(?=[^\s;|&(){}\[\]<>,\x00])")
+_FOLDERS = (("bot-memory",), ("memory",), ("system", "memory"))
+# Under the data folder, where each Claude process's own temp folder is made (`session_temp`).
+SESSION_TMP = "session-tmp"
+# How many following tokens a quoted or escaped token may run on over, for a root whose folder
+# names hold spaces (`"C:/my vault/memory"`).
+_RUN_ON = 8
+# Drive paths read inside one token; a token holding more refuses.
+_INNER_DRIVES = 4
+
+
+def _segment(part: str) -> str:
+    """One segment as Windows stores it: a stream name and trailing dots and spaces cut; an 8.3
+    short name read as a glob of its long names (`memory~1` is `*memory*`)."""
+    if part in (".", ".."):
+        return part
+    cut = part.split(":", 1)[0].rstrip(". ") or part
+    return "*" + _SHORT.sub("*", cut) if _SHORT.search(cut) else cut
+
+
+def _fold(root: str, parts: Iterable[str]) -> _Place:
+    place = [root]
+    for part in parts:
+        segment = _segment(part)
+        if segment == "..":
+            if len(place) > 1:
+                place.pop()
+        elif segment not in ("", "."):
+            place.append(segment)
+    return tuple(place)
+
+
+@dataclass(frozen=True, slots=True)
+class _Read:
+    """The absolute places a token may name; whether they come from the working folder (a
+    relative or drive-relative path); whether the token is read by its tail (a UNC, device or
+    drive-relative path, or another user's home)."""
+
+    places: list[_Place]
+    relative: bool = False
+    by_tail: bool = False
+
+
+def _reads(text: str, base: _Place | None, home: str | None) -> _Read:
+    t = text.casefold().replace("\\", "/")
+    if t.startswith(_PREFIXES):
+        t = t[4:]
+        if not _DRIVE.match(t):
+            return _Read([], by_tail=True)
+    elif t.startswith("//"):
+        return _Read([], by_tail=True)
+    if t == "~" or t.startswith("~/"):
+        if home is None:
+            return _Read([], by_tail=True)
+        t = home.casefold().replace("\\", "/") + t[1:]
+    elif t.startswith("~"):
+        return _Read([], by_tail=True)
+    drive = _DRIVE.match(t)
+    if drive:
+        rest = t[2:]
+        if rest.startswith("/"):
+            return _Read([_fold(drive[0], rest.split("/"))])
+        # `C:x` is relative to that drive's own working folder.
+        if base is not None and base[0] == drive[0]:
+            return _Read([_fold(base[0], [*base[1:], *rest.split("/")])], True, True)
+        return _Read([], by_tail=True)
+    if t.startswith("/"):
+        places = [_fold("", t.split("/"))]
+        bash = _GIT_BASH.match(t)
+        if bash:
+            places.append(_fold(bash[1] + ":", t[bash.end() :].split("/")))
+        if base is not None and base[0]:
+            places.append(_fold(base[0], t.split("/")))
+        return _Read(places)
+    if "/" in t and base is not None:
+        return _Read([_fold(base[0], [*base[1:], *t.split("/")])], relative=True)
+    return _Read([])
+
+
+def _place(path: object) -> _Place | None:
+    places = _reads(str(path), None, None).places
+    return places[0] if places else None
+
+
+def _names(pattern: _Place, place: _Place) -> bool:
+    """Whether `pattern` (its segments maybe globs) can name `place` or a path inside it."""
+    return len(pattern) >= len(place) and all(
+        fnmatchcase(name, glob) for glob, name in zip(pattern, place, strict=False)
+    )
+
+
+def _matches(segments: Iterable[str], names: frozenset[str]) -> bool:
+    return any(fnmatchcase(name, segment) for segment in segments for name in names)
+
+
+def _tail(text: str) -> _Place:
+    """The segments after the last one an expansion builds, folded (a leading `..` dropped)."""
+    parts = text.casefold().replace("\\", "/").split("/")
+    last = max((k for k, p in enumerate(parts) if any(ch in _EXPANDS for ch in p)), default=-1)
+    return _fold("", parts[last + 1 :])[1:]
+
+
+def _candidates(text: str, end: int) -> list[str] | None:
+    """The word, each `=` value in it, and each drive path starting in its first `end`
+    characters (`-Path:C:\\x`, `file:///C:/x`); None past `_INNER_DRIVES` of those, which this
+    check refuses rather than read each one to the word's end."""
+    found = _INNER_DRIVE.finditer(text, 1, end)
+    inner = [m.start() for m in itertools.islice(found, _INNER_DRIVES + 1)]
+    if len(inner) > _INNER_DRIVES:
+        return None
+    texts = [text, *text.split("=")[1:], *(text[k:] for k in inner)]
+    if text[:7].casefold() == "file://":
+        texts.append(text[7:])
+    return texts
+
+
+def _glued_pieces(text: str, tick_splits: bool) -> list[_Piece]:
+    # push_guard splits at a parenthesis without marking glue; as a brace it marks it.
+    glued = _CLOSE_GLUED.sub("}", _OPEN_GLUED.sub("{", text))
+    return _pieces(glued, tick_splits=tick_splits)
+
+
+def _words(
+    pieces: Sequence[_Piece], spaced: Sequence[str], known: frozenset[str] | None
+) -> Iterator[tuple[str, bool, int]]:
+    """Each token, whether its word is odd (expanded or glued; in an expansion variant also a
+    token the command itself lacks, `known` being the command's tokens: it lost an expansion)
+    and its length. After a quoted or escaped token whose last segment can start a root's
+    folder name that holds a space (`spaced`), also that token run on over the next few,
+    joined with spaces."""
+    for k, piece in enumerate(pieces):
+        lost = known is not None and piece.text not in known
+        yield piece.text, piece.odd or lost, len(piece.text)
+        last = re.split(r"[\\/]", piece.text)[-1].casefold()
+        if piece.loose and not piece.odd and not lost and any(s.startswith(last) for s in spaced):
+            text, odd = piece.text, piece.odd
+            for after in pieces[k + 1 : k + 1 + _RUN_ON]:
+                text, odd = f"{text} {after.text}", odd or after.odd
+                yield text, odd, len(piece.text)
+
+
+def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None:
+    """Why a Bot may not run this shell command, or None. `cwd` is the hook's working folder.
+    Either variant refusing refuses; roots it cannot read as absolute paths refuse."""
+    if len(command) > MAX_COMMAND:
+        return MSG_TOO_LONG
+    # Read at call time, so bot_fence can import this module.
+    from viki_agent.messaging.bot_fence import INSTRUCTION_NAMES
+
+    vault, app_memory = _place(roots.vault), _place(roots.app_memory)
+    base = (_place(cwd) if cwd else None) or _place(roots.cwd)
+    if vault is None or app_memory is None or base is None or len(app_memory) < 3:
+        return MSG_GUARD_FAILED
+    data = app_memory[:-1]
+    home = os.path.expanduser("~")
+    folders = [app_memory, *(vault + folder for folder in _FOLDERS)]
+    inside = INSTRUCTION_NAMES | {".claude"}
+    marks = inside | {"memory", "bot-memory"}
+
+    def protected(place: _Place) -> bool:
+        if any(_names(place, folder) for folder in folders):
+            return True
+        return (
+            len(place) > len(vault)
+            and _names(place, vault)
+            and _matches(place[len(vault) :], inside)
+        )
+
+    def in_data(place: _Place) -> bool:
+        return _names(place, data) and not (
+            len(place) > len(data) and place[len(data)] == SESSION_TMP
+        )
+
+    def data_tail(tail: _Place) -> bool:
+        """A tail naming the data folder: its name first, or after its parent's name."""
+        for k, segment in enumerate(tail):
+            if fnmatchcase(data[-1], segment) and (k == 0 or tail[k - 1] == data[-2]):
+                rest = tail[k + 1 :]
+                if not rest or rest[0] != SESSION_TMP:
+                    return True
+        return False
+
+    spaced = [s for s in (*vault, *app_memory) if any(ch.isspace() for ch in s)]
+    for variant, tick_splits in itertools.product(expansion_variants(command), (False, True)):
+        known: frozenset[str] | None = None
+        if variant != command:
+            known = frozenset(p.text for p in _glued_pieces(command, tick_splits))
+        for word, odd, end in _words(_glued_pieces(variant, tick_splits), spaced, known):
+            texts = _candidates(word, end)
+            if texts is None:
+                return MSG_GUARD_FAILED
+            for text in texts:
+                read = _reads(text, base, None if home.startswith("~") else home)
+                if any(protected(place) for place in read.places):
+                    return MSG_VAULT
+                if any(in_data(place) for place in read.places):
+                    return MSG_DATA
+                # An odd word with a literal absolute start that reaches under the vault. One
+                # read from the working folder counts by its tail alone: `$WT/x` most likely
+                # brings its own root, and `open(notes/x.md)` names an ordinary note.
+                reaches = odd and not read.relative
+                if reaches and any(_names(place, vault) for place in read.places):
+                    return MSG_VAULT
+                if odd or read.by_tail:
+                    tail = _tail(text)
+                    if _matches(tail, marks):
+                        return MSG_VAULT
+                    if data_tail(tail):
+                        return MSG_DATA
+    return None

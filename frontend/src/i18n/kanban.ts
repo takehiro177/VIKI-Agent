@@ -58,6 +58,10 @@ export const catalog = defineCatalog({
     "kanban.needs.summary": "{blocked} blocked and {review} to review, oldest first",
     "kanban.needs.summary_stopped":
       "{blocked} blocked, {review} to review and {stopped} stopped, oldest first",
+    "kanban.needs.summary_asking":
+      "{blocked} blocked, {review} to review and {asking} waiting in a chat, oldest first",
+    "kanban.needs.summary_stopped_asking":
+      "{blocked} blocked, {review} to review, {stopped} stopped and {asking} waiting in a chat, oldest first",
     "kanban.needs.no_write":
       "This vault doesn't take saves from VIKI Agent, so answer in the card's note.",
     "kanban.needs.unread": "Kanban couldn't read this card's text. Open the card to answer.",
@@ -71,6 +75,8 @@ export const catalog = defineCatalog({
     "kanban.needs.reply_hint_plain": "Your answer goes on the card word for word.",
     "kanban.needs.review_question": "Accept it and close the card?",
     "kanban.needs.stopped_question": "{bot} stopped before finishing this card. What next?",
+    "kanban.needs.asking_question": "{bot} is waiting for you in its chat.",
+    "kanban.needs.open_chat": "Open chat",
     "kanban.needs.approve": "Approve",
     "kanban.needs.send_back_open": "Send back…",
     "kanban.needs.send_back_label": "What to change",
@@ -109,13 +115,13 @@ export const catalog = defineCatalog({
     "kanban.wake.thread":
       "Kanban: I answered one of your cards. Load /kanban, then continue the card named on the next line, a JSON string; its newest Handoff line is mine.\n{card}",
     "kanban.wake.resume_thread":
-      "Kanban: your earlier run stopped before it finished a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line.\n{card}",
+      "Kanban: your earlier run stopped before it finished a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line. Never push or open a pull request; VIKI Agent publishes from the card.\n{card}",
     "kanban.wake.start_thread":
-      "Kanban: you start a card. Load /kanban, then work the card named on the next line, a JSON string. Work only in the worktree this chat names; commit on its branch; never push; the owner publishes from the card.\n{card}",
+      "Kanban: you start a card. Load /kanban, then work the card named on the next line, a JSON string. Work only in the worktree this chat names; commit on its branch. Never push or open a pull request; VIKI Agent publishes from the card.\n{card}",
     "kanban.wake.check_thread":
-      "Kanban: a card is ready for review. Check the card named on the next line, a JSON string, against its Done when list. Write your whole verdict under its ## Check in place of any earlier one, ending with one line Verdict: PASS or Verdict: FAIL, and change nothing else on the card.\n{card}",
+      "Kanban: a card is ready for review. Check the card named on the next line, a JSON string, against its Done when list. Write your whole verdict under its ## Check in place of any earlier one, ending with one line Verdict: PASS or Verdict: FAIL, and change nothing else on the card. Never push or open a pull request; VIKI Agent publishes from the card.\n{card}",
     "kanban.wake.fix_thread":
-      "Kanban: Checker failed a card you set to review. Load /kanban, then fix the card named on the next line, a JSON string, as its ## Check says, and set it to review again.\n{card}",
+      "Kanban: Checker failed a card you set to review. Load /kanban, then fix the card named on the next line, a JSON string, as its ## Check says, and set it to review again. Never push or open a pull request; VIKI Agent publishes from the card.\n{card}",
     "kanban.needs.message_mode":
       "This vault doesn't take saves from VIKI Agent, so Kanban sends your answer to the card's Bot and shows you the message first.",
     "kanban.needs.message_hint": "{bot} gets your answer in a message you see before it goes.",

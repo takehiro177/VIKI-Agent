@@ -19,7 +19,12 @@ from tests.workspace_code.test_worktrees import (
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
     needs_git,
 )
-from viki_agent.messaging.bot_fence import MCP_MATCHER, TAINT_MATCHER, WRITE_MATCHER
+from viki_agent.messaging.bot_fence import (
+    GUARD_MATCHER,
+    MCP_MATCHER,
+    TAINT_MATCHER,
+    WRITE_MATCHER,
+)
 from viki_agent.profiles.service import ProfileService
 
 pytestmark = needs_git
@@ -65,4 +70,5 @@ async def test_a_bot_with_its_own_server_starts_fenced_and_gated(stack: Stack, p
         TAINT_MATCHER,
         WRITE_MATCHER,
         MCP_MATCHER,
+        GUARD_MATCHER,
     ]

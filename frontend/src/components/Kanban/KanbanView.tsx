@@ -64,6 +64,9 @@ export interface KanbanViewProps {
   onResume?: (bot: BotRow, ref: string) => Promise<WakeResult>;
   /** Opens the chat a card run works in; a run without `session_id` shows no button. */
   onOpenChat?(sessionId: string): void;
+  /** Session ids of the chats waiting on the owner (a permission card or a question): a card
+   * whose live run is one of them is listed in Needs you with Open chat. */
+  asking?: ReadonlySet<string>;
   nowMs?: number;
   /** Extra chip under a card's meta line, keyed by the card ref; null or no prop adds nothing. */
   cardChip?: (ref: string) => ReactNode;
@@ -301,6 +304,7 @@ export function KanbanView({
   onWake,
   onResume,
   onOpenChat,
+  asking,
   nowMs,
   cardChip,
   onStartCard,
@@ -411,7 +415,11 @@ export function KanbanView({
     return copy !== null && !copy.openPr && checkPassed(entry, bots, workspaceId);
   }
 
-  function buildNeedsYouItem(card: KanbanCard, stoppedBot?: BotRow): NeedsYouItem {
+  function buildNeedsYouItem(
+    card: KanbanCard,
+    stoppedBot?: BotRow,
+    askingRun?: CardRunView,
+  ): NeedsYouItem {
     const entry = checkEntry(card);
     const target = wakeTarget(card.owners, bots, workspaceId);
     const note = card.status === "review" ? checkNote(entry, bots, workspaceId) : null;
@@ -421,6 +429,9 @@ export function KanbanView({
       ownerTags: ownerTagsWithCheckNote(card, bots, workspaceId, note),
       botName: target && "bot" in target ? target.name : null,
       ...(stoppedBot === undefined ? {} : { stopped: { botName: botName(stoppedBot) } }),
+      ...(askingRun?.run.session_id === undefined
+        ? {}
+        : { asking: { botName: botName(askingRun.bot), sessionId: askingRun.run.session_id } }),
       ...(publishAvailable(entry) ? { publishWaiting: true as const } : {}),
     };
   }
@@ -511,21 +522,32 @@ export function KanbanView({
   // Section 4: `needsYouSet` leaves a review card whose newest run is a live check or fix out of
   // Needs you (the Checker's or its worker's to finish) until it needs the owner again.
   const set: NeedsYouSet = ready
-    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince)
-    : { cards: [], held: [], stopped: [] };
+    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince, asking)
+    : { cards: [], held: [], stopped: [], asking: [] };
   const needsYouBase = set.cards;
   const stoppedCards = set.stopped;
+  const askingCards = set.asking;
   const needsYouItems: NeedsYouItem[] = [
     ...needsYouBase.map((card) => buildNeedsYouItem(card)),
     ...stoppedCards.map((card) => buildNeedsYouItem(card, runs.get(card.ref)?.bot)),
+    ...askingCards.map((card) => buildNeedsYouItem(card, undefined, runs.get(card.ref))),
   ];
   // `counts.stopped` is passed only with at least one stopped card (P12: 0 included, omitted
   // keeps today's wording) — `kanbanAttention` itself (P11, frozen) knows nothing of runs. The
   // review count leaves out the review cards hidden above (A-12), so the heading counts the items.
   const attention = ready ? kanbanAttention(ready.listing, lanes) : null;
-  const listed = attention ? { ...attention, review: attention.review - set.held.length } : null;
-  const counts =
-    listed && stoppedCards.length > 0 ? { ...listed, stopped: stoppedCards.length } : listed;
+  // An asking review card is in the review lane's count but listed as asking, so it leaves it too.
+  const askingReview = askingCards.filter((card) => card.status === "review").length;
+  const listed = attention
+    ? { ...attention, review: attention.review - set.held.length - askingReview }
+    : null;
+  const counts = listed
+    ? {
+        ...listed,
+        ...(stoppedCards.length > 0 ? { stopped: stoppedCards.length } : {}),
+        ...(askingCards.length > 0 ? { asking: askingCards.length } : {}),
+      }
+    : null;
 
   // The review key is async (SHA-256 through crypto.subtle.digest) and cached by its text
   // (`reviewKeys`); this dispatches exactly one hash per not-yet-cached, not-yet-pending text,
@@ -879,6 +901,7 @@ export function KanbanView({
               onResume={(item) => {
                 void resumeItem(item);
               }}
+              {...(onOpenChat ? { onOpenChat } : {})}
             />
           </div>
           {ready.listing.refs.length === 0 ? (

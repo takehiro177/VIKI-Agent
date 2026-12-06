@@ -35,11 +35,11 @@ export function botCardGroups(input: {
     (seat !== null && card.owners.includes(seat)) || runs.get(card.ref)?.bot.bot_id === botId;
   const pick = (cards: readonly KanbanCard[]) => cards.filter(mine);
   const laneCards = (id: KanbanLaneId) => lanes.find((l) => l.id === id)?.cards ?? [];
-  const stopped = new Set(set.stopped.map((c) => c.ref));
+  const stopped = new Set([...set.stopped, ...set.asking].map((c) => c.ref));
   const live = (cards: readonly KanbanCard[]) => pick(cards).filter((c) => !stopped.has(c.ref));
 
   const groups: BotCardGroup[] = [
-    { id: "needs", cards: [...pick(set.cards), ...pick(set.stopped)] },
+    { id: "needs", cards: [...pick(set.cards), ...pick(set.stopped), ...pick(set.asking)] },
     { id: "working", cards: [...live(laneCards("working")), ...live(set.held)] },
     { id: "planned", cards: live(laneCards("todo")) },
     { id: "closed", cards: [...pick(laneCards("done")), ...pick(laneCards("cancelled"))] },

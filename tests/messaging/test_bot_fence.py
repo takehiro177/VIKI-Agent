@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import re
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -16,6 +18,7 @@ from viki_agent.drivers.claude.control import Launch, build_argv
 from viki_agent.messaging import bot_fence
 from viki_agent.messaging.bot_fence import (
     MSG_BOT_MEMORY,
+    MSG_DATA_WRITE,
     MSG_FAILED,
     MSG_MCP_ALL,
     MSG_MCP_FAILED,
@@ -31,6 +34,13 @@ from viki_agent.messaging.bot_fence import (
     msg_mcp_off,
 )
 from viki_agent.messaging.bot_taint import join_sources, taint_source
+from viki_agent.messaging.push_guard import (
+    MSG_DATA,
+    MSG_GITHUB,
+    MSG_GUARD_FAILED,
+    MSG_PUSH,
+    MSG_VAULT,
+)
 
 
 @pytest.fixture
@@ -63,6 +73,39 @@ def test_bot_memory_and_records_are_refused_in_every_session(roots: FenceRoots, 
             == MSG_RECORDS
         )
         assert fence_reason(tool, _write(vault / "notes" / "a.md"), roots, tainted=tainted) is None
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "app.sqlite3",
+        "app.sqlite3-wal",
+        "app.sqlite3-journal",
+        "bot-memory-settings/a.json",
+        "run/redirect.html",
+        "logs/viki-agent.log",
+        "captures/x.jsonl",
+        "session-tmp-x/a.txt",
+        "session-tmp/../app.sqlite3",
+    ],
+)
+def test_the_apps_data_folder_is_refused_in_every_session(roots: FenceRoots, ref: str) -> None:
+    data = roots.app_memory.parent
+    for tainted in (False, True):
+        assert fence_reason("Write", _write(data / ref), roots, tainted=tainted) == MSG_DATA_WRITE
+        assert fence_reason("Edit", _write(str(data / ref)), roots, tainted=tainted) == (
+            MSG_DATA_WRITE
+        )
+
+
+def test_the_session_temp_folders_stay_writable(roots: FenceRoots) -> None:
+    temp = roots.app_memory.parent / "session-tmp"
+    for ref in ("ab12cd34/claude/x/scratchpad/n.txt", "ab12cd34/a.txt"):
+        for tainted in (False, True):
+            assert fence_reason("Write", _write(temp / ref), roots, tainted=tainted) is None
+    # The Bot copy area beside the data folder is not in it.
+    beside = roots.app_memory.parent.parent / "data-worktrees" / "w1" / "src" / "x.py"
+    assert fence_reason("Write", _write(beside), roots, tainted=False) is None
 
 
 def test_a_relative_path_and_a_respelled_folder_are_judged_where_they_land(
@@ -266,8 +309,10 @@ async def test_the_hooks_record_taint_first_then_fence_on_it(roots: FenceRoots) 
         bot_fence.TAINT_MATCHER,
         bot_fence.WRITE_MATCHER,
         bot_fence.MCP_MATCHER,
+        bot_fence.GUARD_MATCHER,
     ]
     assert hooks[2].hooks == [fence.gate]
+    assert hooks[3].hooks == [fence.guard]
 
     skill = _write(roots.vault / ".claude" / "skills" / "x" / "SKILL.md")
     assert await fence.fence(_input("Write", skill), "t1", _CONTEXT) == {}
@@ -647,10 +692,10 @@ async def test_web_calls_still_taint_through_observe(roots: FenceRoots) -> None:
     fence = _fence(roots, taint, mcp_off=reader)
     assert await fence.observe(_input("WebSearch", {"query": "q"}), "t1", _CONTEXT) == {}
     assert taint.stored == ["web"] and reader.reads == 0
-    # MCP calls reach only the gate: the taint hook's matcher no longer names them.
+    # MCP calls reach the gate and the guard: the taint hook's matcher no longer names them.
     hooks = fence.hooks()["PreToolUse"]
     routed = [m.hooks for m in hooks if re.fullmatch(cast(str, m.matcher), CALENDAR_TOOL)]
-    assert routed == [[fence.gate]]
+    assert routed == [[fence.gate], [fence.guard]]
 
 
 async def test_a_tainted_session_still_has_its_mcp_calls_gated(roots: FenceRoots) -> None:
@@ -661,3 +706,189 @@ async def test_a_tainted_session_still_has_its_mcp_calls_gated(roots: FenceRoots
     assert await fence.gate(_input("mcp__notes__x", {}), "t1", _CONTEXT) == {}
     denied = _decision(await fence.gate(_input(CALENDAR_TOOL, {}), "t2", _CONTEXT))
     assert denied["permissionDecisionReason"] == msg_mcp_off(CALENDAR)
+
+
+def _denied_with(reason: str) -> dict[str, Any]:
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }
+
+
+def test_the_guard_matcher_is_the_regex_that_matches_every_tool_name() -> None:
+    # Claude Code 2.1.332 treats an empty matcher, `*` and `.*` as "every tool" (its hook
+    # registration) and tests any other matcher as a regular expression against the tool name,
+    # where `.*` matches every name. `.*` is also a valid Python regex, so the routing tests here
+    # read it as Claude Code does.
+    assert bot_fence.GUARD_MATCHER == ".*"
+    for tool in ("Bash", "PowerShell", "Monitor", "mcp__x__run", "mcp__a_b__c__d", "Zz9_new-Tool"):
+        assert re.fullmatch(bot_fence.GUARD_MATCHER, tool) is not None
+
+
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell", "Monitor", "mcp__x__run", "FutureShell"])
+async def test_a_tool_with_an_unusual_name_reaches_the_guard_and_is_denied_for_git_push(
+    roots: FenceRoots, tool: str
+) -> None:
+    fence = _fence(roots, _Taint())
+    call = _input(tool, {"command": "git push origin main"})
+    routed = [
+        hook
+        for m in fence.hooks()["PreToolUse"]
+        if re.fullmatch(cast(str, m.matcher), tool)
+        for hook in m.hooks
+    ]
+    assert fence.guard in routed
+    assert await fence.guard(call, "t", _CONTEXT) == _denied_with(MSG_PUSH)
+
+
+async def test_the_guard_denies_push_github_writes_and_vault_places_with_fixed_texts(
+    roots: FenceRoots,
+) -> None:
+    fence = _fence(roots, _Taint())
+    memory = str(roots.vault / "memory" / "r.md")
+    cases = [
+        ("git push", MSG_PUSH),
+        ("git -C wt push origin x", MSG_PUSH),
+        ("gh pr create --fill", MSG_GITHUB),
+        (f"cat {memory}", MSG_VAULT),
+        (f"echo x > {roots.app_memory / 'w' / 'MEMORY.md'}", MSG_VAULT),
+        (f"sqlite3 {roots.app_memory.parent / 'app.sqlite3'} .dump", MSG_DATA),
+        ('GIT_EXTERNAL_DIFF="git push origin HEAD #" git diff', MSG_PUSH),
+    ]
+    for command, reason in cases:
+        output = await fence.guard(_input("Bash", {"command": command}), "t", _CONTEXT)
+        assert output == _denied_with(reason), command
+
+
+# Security review round 1: the spellings that hid git or gh, each through the shell that runs it.
+@pytest.mark.parametrize(
+    ("command", "reason", "tools"),
+    [
+        ("git${IFS}push", MSG_PUSH, ("Bash",)),
+        ("gi$()t push", MSG_PUSH, ("Bash", "PowerShell")),
+        ("g${x}it push", MSG_PUSH, ("Bash", "PowerShell")),
+        ("& ‘git’ push", MSG_PUSH, ("PowerShell",)),
+        ("& “git” push", MSG_PUSH, ("PowerShell",)),
+        ('& "g$()it" push', MSG_PUSH, ("PowerShell",)),
+        ("g$@it push", MSG_PUSH, ("Bash",)),
+        ("g%PATH:~0,0%it push", MSG_PUSH, ("Bash", "PowerShell")),
+        ("g${x}h pr create", MSG_GITHUB, ("Bash", "PowerShell")),
+        # Security re-check round 2: nesting, a backtick substitution, `${IFS}` beside another.
+        ("gi$(echo $(true))t push", MSG_PUSH, ("Bash",)),
+        ("gi`true`t push", MSG_PUSH, ("Bash",)),
+        ("gi`:`t push", MSG_PUSH, ("Bash",)),
+        ("git${IFS}p${x}ush", MSG_PUSH, ("Bash",)),
+    ],
+)
+async def test_the_guard_sees_git_through_an_expansion_or_typographic_quotes(
+    roots: FenceRoots, command: str, reason: str, tools: tuple[str, ...]
+) -> None:
+    fence = _fence(roots, _Taint())
+    for tool in tools:
+        output = await fence.guard(_input(tool, {"command": command}), "t", _CONTEXT)
+        assert output == _denied_with(reason), (tool, command)
+
+
+async def test_the_guard_reads_typographic_quotes_around_a_vault_place(roots: FenceRoots) -> None:
+    fence = _fence(roots, _Taint())
+    call = cast(dict[str, Any], _input("PowerShell", {"command": "Set-Content ‘memory/a.md’ x"}))
+    call["cwd"] = str(roots.vault)
+    assert await fence.guard(cast(HookInput, call), "t", _CONTEXT) == _denied_with(MSG_VAULT)
+
+
+async def test_the_guard_refuses_a_check_that_outlasts_its_deadline(
+    roots: FenceRoots, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = threading.Event()
+
+    def slow(command: str) -> str | None:
+        release.wait(10)
+        return None
+
+    monkeypatch.setattr(bot_fence, "push_reason", slow)
+    monkeypatch.setattr(bot_fence, "GUARD_DEADLINE_S", 0.05)
+    fence = _fence(roots, _Taint())
+    started = time.perf_counter()
+    try:
+        output = await fence.guard(_input("Bash", {"command": "git status"}), "t", _CONTEXT)
+    finally:
+        release.set()
+    assert output == _denied_with(MSG_GUARD_FAILED)
+    assert time.perf_counter() - started < 5
+
+
+async def test_the_guard_checks_off_the_event_loop(
+    roots: FenceRoots, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loop_thread = threading.get_ident()
+    seen: list[int] = []
+
+    def check(command: str) -> str | None:
+        seen.append(threading.get_ident())
+        return None
+
+    monkeypatch.setattr(bot_fence, "push_reason", check)
+    fence = _fence(roots, _Taint())
+    assert await fence.guard(_input("Bash", {"command": "git status"}), "t", _CONTEXT) == {}
+    assert seen and seen[0] != loop_thread
+
+
+async def test_the_guard_reads_the_hook_cwd_for_a_relative_vault_place(roots: FenceRoots) -> None:
+    fence = _fence(roots, _Taint())
+    call = cast(dict[str, Any], _input("Bash", {"command": "cat memory/r.md"}))
+    call["cwd"] = str(roots.vault)
+    assert await fence.guard(cast(HookInput, call), "t", _CONTEXT) == _denied_with(MSG_VAULT)
+    call["cwd"] = str(roots.vault.parent / "elsewhere")
+    assert await fence.guard(cast(HookInput, call), "t", _CONTEXT) == {}
+
+
+@pytest.mark.parametrize(
+    ("tool", "tool_input"),
+    [
+        ("Bash", {"command": "git status"}),
+        ("Bash", {"command": "gh pr view 5"}),
+        ("Bash", {"command": "cat {}/notes/a.md"}),
+        ("Bash", {"command": "cat {}/../data/session-tmp/ab12cd34/a.txt"}),
+        ("Read", {"file_path": "memory/r.md"}),
+        ("mcp__x__run", {"query": "git push"}),
+        ("Bash", {"command": 3}),
+        ("Bash", {"command": ["git", "push"]}),
+        ("Bash", {}),
+        ("Bash", None),
+        ("Bash", "git push"),
+    ],
+)
+async def test_the_guard_says_nothing_for_a_safe_command_or_a_call_with_no_command(
+    roots: FenceRoots, tool: str, tool_input: Any
+) -> None:
+    fence = _fence(roots, _Taint())
+    if isinstance(tool_input, dict) and isinstance(tool_input.get("command"), str):
+        tool_input = {"command": tool_input["command"].replace("{}", str(roots.vault))}
+    assert await fence.guard(_input(tool, tool_input), "t", _CONTEXT) == {}
+
+
+async def test_the_guard_refuses_when_it_cannot_check(
+    roots: FenceRoots, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(command: str) -> str | None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(bot_fence, "push_reason", broken)
+    fence = _fence(roots, _Taint())
+    output = await fence.guard(_input("Bash", {"command": "git status"}), "t", _CONTEXT)
+    assert output == _denied_with(MSG_GUARD_FAILED)
+
+
+async def test_the_guard_refuses_when_the_vault_check_cannot_run(
+    roots: FenceRoots, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(command: str, roots: FenceRoots, cwd: str | None) -> str | None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(bot_fence, "vault_reason", broken)
+    fence = _fence(roots, _Taint())
+    output = await fence.guard(_input("PowerShell", {"command": "dir"}), "t", _CONTEXT)
+    assert output == _denied_with(MSG_GUARD_FAILED)

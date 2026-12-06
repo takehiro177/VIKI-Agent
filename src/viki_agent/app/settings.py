@@ -31,6 +31,7 @@ from viki_agent.voice.voicebox_http import DEFAULT_URL, MODEL_SIZES, loopback
 
 MAX_DOCUMENT_BYTES = 65536  # matches storage._SETTINGS_SCHEMA's `document` CHECK upper bound
 MAX_CHAT_WORKSPACES = 3  # chat.workspace_ids: ADR-050's cap on projects shared with vault chats
+MAX_AUTO_PROJECTS = 32  # bots.auto_projects: code folders whose Bots may work on their own
 MAX_CLAUDE_ACCOUNTS = 8  # chat.claude_accounts: the Claude homes the user adds besides the default
 MAX_ACCOUNT_PICKS = 128  # chat.claude_account_picks: folder and Bot picks kept at once
 MAX_ACCOUNT_LABEL = 40
@@ -435,6 +436,11 @@ KEYS: Mapping[str, SettingSpec] = {
     "bots.auto_dream": _spec("bots.auto_dream", "bool", None, False, "now", False),
     # Read by RoutineService.max_tasks and the Bot chat's list split (App).
     "bots.max_tasks": _spec("bots.max_tasks", "number", None, 5, "now", False, bounds=(1, 10)),
+    # Code folder workspace ids whose Bots work on their own; read with `auto_project_ids`.
+    # Outside agent_api.CHANGE_SETTINGS, so a chat's change waits for the owner's Apply.
+    "bots.auto_projects": _spec(
+        "bots.auto_projects", "string", None, "[]", "next_session", True, max_len=2048
+    ),
 }
 
 # Keys an earlier version stored and this one no longer has: `locale.language` chose the UI
@@ -649,17 +655,16 @@ def _bot_icons(text: str) -> str:
     return canonical
 
 
-def _workspace_id_list(text: str) -> str:
+def _workspace_id_list(text: str, cap: int = MAX_CHAT_WORKSPACES) -> str:
     """The canonical JSON of a `chat.workspace_ids` value (ADR-050): a JSON array of at most
-    MAX_CHAT_WORKSPACES unique canonical-UUID strings, stored sorted. Raises `_FieldError`
-    otherwise."""
+    `cap` unique canonical-UUID strings, stored sorted. Raises `_FieldError` otherwise."""
     try:
         parsed = json.loads(text, parse_constant=_refuse_constant)
     except ValueError, RecursionError:
         raise _FieldError("not_allowed") from None
     if (
         not isinstance(parsed, list)
-        or len(parsed) > MAX_CHAT_WORKSPACES
+        or len(parsed) > cap
         or not all(isinstance(item, str) for item in parsed)
     ):
         raise _FieldError("not_allowed")
@@ -673,6 +678,16 @@ def _workspace_id_list(text: str) -> str:
     if len(set(parsed)) != len(parsed):
         raise _FieldError("not_allowed")
     return json.dumps(sorted(parsed), separators=(",", ":"))
+
+
+def auto_project_ids(value: object) -> frozenset[str]:
+    """The workspace ids in a `bots.auto_projects` value; anything unparsable reads as empty."""
+    if not isinstance(value, str):
+        return frozenset()
+    try:
+        return frozenset(json.loads(_workspace_id_list(value, MAX_AUTO_PROJECTS)))
+    except _FieldError:
+        return frozenset()
 
 
 def _canonical_id(value: object) -> bool:
@@ -945,6 +960,8 @@ def _validate_change(key: str, value: object) -> object | None:
             return json.dumps(parsed, sort_keys=True, separators=(",", ":"))
         if key == "chat.workspace_ids":
             return _workspace_id_list(normalized)
+        if key == "bots.auto_projects":
+            return _workspace_id_list(normalized, MAX_AUTO_PROJECTS)
         if key == "chat.claude_accounts":
             return _claude_accounts(normalized)
         if key == "chat.claude_account_picks":

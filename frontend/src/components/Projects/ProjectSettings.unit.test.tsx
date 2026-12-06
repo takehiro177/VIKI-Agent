@@ -28,6 +28,7 @@ import { ProjectSettings, type ProjectSettingsProps } from "./ProjectSettings";
 afterEach(cleanup);
 
 const SHARE_KEY = "chat.workspace_ids";
+const AUTO_KEY = "bots.auto_projects";
 const WORK = "11111111-1111-4111-8111-111111111111";
 const GONE = "99999999-9999-4999-8999-999999999999";
 
@@ -602,6 +603,99 @@ describe("ProjectSettings look", () => {
   test("the sections read Trust, Share with vault chats", () => {
     setup();
     const names = screen.getAllByRole("heading").map((h) => h.textContent);
-    expect(names).toEqual(["Trust", "Share with vault chats"]);
+    expect(names).toEqual(["Trust", "Share with vault chats", "Bots work on their own"]);
+  });
+});
+
+describe("ProjectSettings Bots work on their own", () => {
+  const auto = () => screen.getByRole("switch", { name: "Bots work on their own" });
+
+  function autoSettings(ids: readonly string[]): SettingsView {
+    const base = sharedSettings([]);
+    return { ...base, effective: { ...base.effective, [AUTO_KEY]: JSON.stringify(ids) } };
+  }
+
+  test("it is off by default and says what it does", () => {
+    setup();
+    expect(auto().getAttribute("aria-checked")).toBe("false");
+    expect(auto().getAttribute("aria-disabled")).toBe("false");
+    expect(
+      screen.getByText(
+        /^Claude Code's auto mode decides most commands of this project's code cards/,
+      ),
+    ).toBeTruthy();
+  });
+
+  test("turning it on writes the sorted ids, keeping the other projects", () => {
+    const { store } = setup({
+      others: [codeRow({ workspace_id: "row-0", name: "Row 0" })],
+      settings: autoSettings(["row-0"]),
+    });
+    fireEvent.click(auto());
+    expect(store.patch).toHaveBeenCalledWith({ [AUTO_KEY]: JSON.stringify(["row-0", "row-a"]) });
+  });
+
+  test("turning it off drops only this project", () => {
+    const { store } = setup({ settings: autoSettings(["row-a", "row-z"]) });
+    expect(auto().getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(auto());
+    expect(store.patch).toHaveBeenCalledWith({ [AUTO_KEY]: JSON.stringify(["row-z"]) });
+  });
+
+  test("an untrusted project's switch is off with the reason, and a click writes nothing", () => {
+    const { store } = setup({ folder: { policy: "existing_readonly" } });
+    expect(auto().getAttribute("aria-disabled")).toBe("true");
+    expect(auto().getAttribute("title")).toBe("Trust this project to work in it.");
+    fireEvent.click(auto());
+    expect(store.patch).not.toHaveBeenCalled();
+  });
+
+  test("a missing project's switch is off with the not-found reason", () => {
+    setup({ folder: { root_available: false } });
+    expect(auto().getAttribute("aria-disabled")).toBe("true");
+    expect(auto().getAttribute("title")).toBe("The folder is gone. Remove it from the list.");
+  });
+
+  test("a read-only settings document turns it off", () => {
+    const { store } = setup({ settings: { ...settingsFixture(), read_only: true } });
+    expect(auto().getAttribute("aria-disabled")).toBe("true");
+    expect(auto().getAttribute("title")).toBe("Settings are read-only; see the recovery guidance.");
+    fireEvent.click(auto());
+    expect(store.patch).not.toHaveBeenCalled();
+  });
+
+  test("stopping trust prunes this project's id from the key", async () => {
+    const api = fakeShellApi({
+      inspection: inspectionFixture({
+        workspace_id: "row-a",
+        policy: "ordinary",
+        acknowledgements_required: [],
+      }),
+    });
+    const { store } = setup({
+      api,
+      settings: autoSettings(["row-a", "row-z"]),
+      refreshed: listingFixture([{ ...codeRow(), policy: "existing_readonly" }]),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Stop trusting" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() =>
+      expect(store.patch).toHaveBeenCalledWith({ [AUTO_KEY]: JSON.stringify(["row-z"]) }),
+    );
+  });
+
+  test("Remove prunes this project's id from the key", async () => {
+    const { store } = setup({
+      folder: { root_available: false },
+      settings: autoSettings(["row-a", "row-z"]),
+      props: { onRemoved: vi.fn() },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Remove from list" }));
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove" }),
+    );
+    await waitFor(() =>
+      expect(store.patch).toHaveBeenCalledWith({ [AUTO_KEY]: JSON.stringify(["row-z"]) }),
+    );
   });
 });

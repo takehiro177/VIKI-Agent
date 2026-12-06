@@ -4563,6 +4563,12 @@ export function App({
   const activityKey = activityEntries.map(([id, state]) => `${id}:${state}`).join(",");
   // biome-ignore lint/correctness/useExhaustiveDependencies: the key is the entries' content; a new array each render is not a change.
   const chatActivity = useMemo(() => new Map(activityEntries), [activityKey]);
+  // The chats waiting on a card (permission or question): Kanban's and Bot Home's Needs you list
+  // the cards whose live run works in one.
+  const askingSessions = useMemo(
+    () => new Set([...chatActivity].filter(([, state]) => state === "needs").map(([id]) => id)),
+    [chatActivity],
+  );
   // A turn that ends in a worktree may have changed its git state: the projects it works in read
   // their health again (the store skips one read less than its gap ago).
   const workingChats = useRef<ReadonlySet<string>>(new Set());
@@ -8665,6 +8671,7 @@ export function App({
               onOpenChat={(sessionId) => {
                 if (navigate({ view: "chat" })) openSession(sessionId, true);
               }}
+              asking={askingSessions}
               cardChip={(ref: string) => cardExtras(activeVault.workspace_id, ref)}
               {...(cardLineApi ? cardLineProps(activeVault.workspace_id) : {})}
             />
@@ -10407,6 +10414,7 @@ export function App({
         api={vaultApi}
         workspaceId={homeVault.workspace_id}
         bots={railBots.bots ?? []}
+        asking={askingSessions}
         changes={appSnapshot.kanban?.[homeVault.workspace_id] ?? 0}
         online={online}
         onCount={(n) => setKanbanNeeds(n ?? 0)}
@@ -10649,6 +10657,7 @@ export function App({
                   write={writeScope && vaultApi ? { api: vaultApi, ...writeScope } : null}
                   onWake={wakeBot}
                   onResume={resumeCard}
+                  asking={askingSessions}
                   {...(cardLineApi && homeVault
                     ? {
                         onStartCard: (card: KanbanCard, botId: string) =>

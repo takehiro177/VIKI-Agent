@@ -59,7 +59,7 @@ function view(b: BotRow, over: Partial<BotCardRun> = {}): CardRunView {
   };
 }
 
-const none: NeedsYouSet = { cards: [], held: [], stopped: [] };
+const none: NeedsYouSet = { cards: [], held: [], stopped: [], asking: [] };
 const eng = bot("b-eng", ENGINEER_PROFILE, "Engineer");
 const other = bot("b-other", "p-x", "Someone");
 
@@ -92,7 +92,7 @@ describe("botCardGroups", () => {
         lane("other", [card("o", ["engineer"])]),
         lane("unread", [card("u", ["engineer"])]),
       ],
-      set: { cards: [a, notMine], held: [], stopped: [] },
+      set: { cards: [a, notMine], held: [], stopped: [], asking: [] },
       runs: new Map(),
       botId: "b-eng",
       seat: "engineer",
@@ -150,7 +150,7 @@ describe("botCardGroups", () => {
     const s2 = card("s2", ["engineer"]);
     const groups = botCardGroups({
       lanes: [lane("working", [s1]), lane("todo", [s2])],
-      set: { cards: [n], held: [], stopped: [s1, s2] },
+      set: { cards: [n], held: [], stopped: [s1, s2], asking: [] },
       runs: new Map(),
       botId: "b-eng",
       seat: "engineer",
@@ -158,12 +158,26 @@ describe("botCardGroups", () => {
     expect(ids(groups)).toEqual([["needs", ["n", "s1", "s2"]]]);
   });
 
+  it("counts an asking card in needs, after needs cards, and out of working and planned", () => {
+    const n = card("n", ["engineer"]);
+    const a1 = card("a1", ["engineer"]);
+    const a2 = card("a2", ["engineer"]);
+    const groups = botCardGroups({
+      lanes: [lane("working", [a1]), lane("todo", [a2])],
+      set: { cards: [n], held: [], stopped: [], asking: [a1, a2] },
+      runs: new Map(),
+      botId: "b-eng",
+      seat: "engineer",
+    });
+    expect(ids(groups)).toEqual([["needs", ["n", "a1", "a2"]]]);
+  });
+
   it("adds held cards to working, minus stopped, and each card shows once", () => {
     const w = card("w", ["engineer"]);
     const h = card("h", ["engineer"]);
     const groups = botCardGroups({
       lanes: [lane("working", [w])],
-      set: { cards: [], held: [h, card("hx", ["ops"])], stopped: [] },
+      set: { cards: [], held: [h, card("hx", ["ops"])], stopped: [], asking: [] },
       runs: new Map(),
       botId: "b-eng",
       seat: "engineer",

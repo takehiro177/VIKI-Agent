@@ -131,7 +131,9 @@ describe("KanbanNeedsYou", () => {
   });
 
   it("opens the card's note", () => {
-    const { onOpenNote } = setup({ items: [item({ card: card({ ref: "kanban/x.md" }) })] });
+    const { onOpenNote } = setup({
+      items: [item({ card: card({ ref: "kanban/x.md" }) })],
+    });
     fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.open") }));
     expect(onOpenNote).toHaveBeenCalledWith("kanban/x.md");
   });
@@ -156,7 +158,9 @@ describe("KanbanNeedsYou", () => {
 
   it("picking an option tile answers with that decide option", () => {
     const picked = option({ recommended: true, effect: "All tests pass." });
-    const target = item({ read: read({ needs: { question: "Commit it?", options: [picked] } }) });
+    const target = item({
+      read: read({ needs: { question: "Commit it?", options: [picked] } }),
+    });
     const { onAnswer } = setup({ items: [target] });
     expect(screen.getByText("Commit it?")).toBeTruthy();
     const tile = screen.getByRole("button", { name: /A · One/ });
@@ -164,7 +168,10 @@ describe("KanbanNeedsYou", () => {
     expect(tile.textContent).toContain("All tests pass.");
     expect(tile.getAttribute("data-recommended")).toBe("true");
     fireEvent.click(tile);
-    expect(onAnswer).toHaveBeenCalledWith(target, { kind: "decide", option: picked });
+    expect(onAnswer).toHaveBeenCalledWith(target, {
+      kind: "decide",
+      option: picked,
+    });
   });
 
   it("sends a free-text reply exactly as typed, blank until a non-space character", () => {
@@ -181,11 +188,16 @@ describe("KanbanNeedsYou", () => {
     fireEvent.change(box, { target: { value: "  yes, go ahead  \n" } });
     expect(send.disabled).toBe(false);
     fireEvent.click(send);
-    expect(onAnswer).toHaveBeenCalledWith(target, { kind: "reply", text: "  yes, go ahead  \n" });
+    expect(onAnswer).toHaveBeenCalledWith(target, {
+      kind: "reply",
+      text: "  yes, go ahead  \n",
+    });
   });
 
   it("opens the reply box from a blocked card that has options, beside its tiles", () => {
-    const target = item({ read: read({ needs: { question: "Q", options: [option()] } }) });
+    const target = item({
+      read: read({ needs: { question: "Q", options: [option()] } }),
+    });
     setup({ items: [target] });
     expect(screen.queryByLabelText(t("kanban.needs.reply_label"))).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.reply_open") }));
@@ -194,14 +206,19 @@ describe("KanbanNeedsYou", () => {
   });
 
   it("approves a review card", () => {
-    const target = item({ card: card({ status: "review" }), read: read({ needs: null }) });
+    const target = item({
+      card: card({ status: "review" }),
+      read: read({ needs: null }),
+    });
     const { onAnswer } = setup({ items: [target] });
     fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.approve") }));
     expect(onAnswer).toHaveBeenCalledWith(target, { kind: "approve" });
   });
 
   it("defaults a review card's question when its card names none", () => {
-    setup({ items: [item({ card: card({ status: "review" }), read: read({ needs: null }) })] });
+    setup({
+      items: [item({ card: card({ status: "review" }), read: read({ needs: null }) })],
+    });
     expect(screen.getByText(t("kanban.needs.review_question"))).toBeTruthy();
   });
 
@@ -234,7 +251,9 @@ describe("KanbanNeedsYou", () => {
   });
 
   it("shows no action and the no_write line when the vault refuses saves", () => {
-    const target = item({ read: read({ needs: { question: "Q", options: [option()] } }) });
+    const target = item({
+      read: read({ needs: { question: "Q", options: [option()] } }),
+    });
     setup({ items: [target], canWrite: false });
     expect(screen.getByText(t("kanban.needs.no_write"))).toBeTruthy();
     expect(screen.queryByRole("button", { name: /A · One/ })).toBeNull();
@@ -267,14 +286,18 @@ describe("KanbanNeedsYou", () => {
   });
 
   it("renders with no items once a notice is the only thing left to show", () => {
-    const { container } = setup({ notice: { kind: "undone", title: "A card" } });
+    const { container } = setup({
+      notice: { kind: "undone", title: "A card" },
+    });
     expect(container.querySelectorAll("article")).toHaveLength(0);
     expect(screen.getByText(tf("kanban.notice.undone", { title: "A card" }))).toBeTruthy();
   });
 
   it("shows the thread and full notice text", () => {
     const BOT = bot("Engineer");
-    const thread = setup({ notice: { kind: "thread", title: "A card", bot: BOT } });
+    const thread = setup({
+      notice: { kind: "thread", title: "A card", bot: BOT },
+    });
     expect(screen.getByRole("status").textContent).toBe(
       tf("kanban.notice.thread", { bot: "Engineer" }),
     );
@@ -288,13 +311,17 @@ describe("KanbanNeedsYou", () => {
 
   it("shows the resumed, resume_full and resume_failed notice text", () => {
     const BOT = bot("Engineer");
-    const resumed = setup({ notice: { kind: "resumed", title: "A card", bot: BOT } });
+    const resumed = setup({
+      notice: { kind: "resumed", title: "A card", bot: BOT },
+    });
     expect(screen.getByRole("status").textContent).toBe(
       tf("kanban.notice.resumed", { bot: "Engineer", title: "A card" }),
     );
     resumed.unmount();
 
-    const full = setup({ notice: { kind: "resume_full", title: "A card", bot: BOT } });
+    const full = setup({
+      notice: { kind: "resume_full", title: "A card", bot: BOT },
+    });
     expect(screen.getByRole("status").textContent).toBe(
       tf("kanban.notice.resume_full", { bot: "Engineer" }),
     );
@@ -323,7 +350,9 @@ describe("KanbanNeedsYou", () => {
       read: read({ needs: { question: "Q2", options: [option()] } }),
     });
     setup({ items: [locked, free], lockedRef: "kanban/locked.md" });
-    const tiles = screen.getAllByRole("button", { name: /A · One/ }) as HTMLButtonElement[];
+    const tiles = screen.getAllByRole("button", {
+      name: /A · One/,
+    }) as HTMLButtonElement[];
     expect(tiles[0]?.disabled).toBe(true);
     expect(tiles[1]?.disabled).toBe(false);
   });
@@ -333,8 +362,62 @@ describe("KanbanNeedsYou", () => {
       items: [item({ read: read({ needs: { question: "Q", options: [option()] } }) })],
       saving: true,
     });
-    const tile = screen.getByRole("button", { name: /A · One/ }) as HTMLButtonElement;
+    const tile = screen.getByRole("button", {
+      name: /A · One/,
+    }) as HTMLButtonElement;
     expect(tile.disabled).toBe(true);
+  });
+});
+
+describe("KanbanNeedsYou asking items", () => {
+  const SESSION = "11111111-1111-4111-8111-111111111111";
+  const askingItem = (status: "todo" | "working" | "review" = "working") =>
+    item({
+      card: card({ status }),
+      read: null,
+      asking: { botName: "Engineer", sessionId: SESSION },
+    });
+
+  it("says the Bot waits in its chat and Open chat calls onOpenChat with the session id", () => {
+    const onOpenChat = vi.fn();
+    const { onAnswer } = setup({ items: [askingItem()], onOpenChat });
+    expect(screen.getByText(tf("kanban.needs.asking_question", { bot: "Engineer" }))).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.open_chat") }));
+    expect(onOpenChat).toHaveBeenCalledWith(SESSION);
+    expect(onAnswer).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: t("kanban.needs.approve") })).toBeNull();
+  });
+
+  it("keeps Open card, draws the card's own stage chip, and counts asking in the title", () => {
+    const view = setup({
+      items: [askingItem("review")],
+      counts: { blocked: 0, review: 0, asking: 1 },
+      onOpenChat: vi.fn(),
+    });
+    expect(view.container.querySelector('.kanban-chip[data-stage="review"]')).toBeTruthy();
+    expect(screen.getByRole("button", { name: t("kanban.needs.open") })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toContain(
+      tf("kanban.needs.title_count", { count: 1 }),
+    );
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toContain(
+      "0 blocked, 0 to review and 1 waiting in a chat, oldest first",
+    );
+  });
+
+  it("names the asking count in the stopped-aware summary too", () => {
+    setup({
+      items: [askingItem()],
+      counts: { blocked: 0, review: 0, stopped: 1, asking: 1 },
+      onOpenChat: vi.fn(),
+    });
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toContain(
+      "0 blocked, 0 to review, 1 stopped and 1 waiting in a chat, oldest first",
+    );
+  });
+
+  it("draws no Open chat button without onOpenChat", () => {
+    setup({ items: [askingItem()] });
+    expect(screen.queryByRole("button", { name: t("kanban.needs.open_chat") })).toBeNull();
   });
 });
 
@@ -401,12 +484,18 @@ describe("KanbanNeedsYou stopped items", () => {
       true,
     );
     expect(
-      (screen.getByRole("button", { name: t("kanban.needs.review_as_is") }) as HTMLButtonElement)
-        .disabled,
+      (
+        screen.getByRole("button", {
+          name: t("kanban.needs.review_as_is"),
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(true);
     expect(
-      (screen.getByRole("button", { name: t("kanban.needs.cancel_card") }) as HTMLButtonElement)
-        .disabled,
+      (
+        screen.getByRole("button", {
+          name: t("kanban.needs.cancel_card"),
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(true);
   });
 });
@@ -721,7 +810,9 @@ describe("KanbanNeedsYou message mode", () => {
   });
 
   it("shows the message_changed and message_unread notice text", () => {
-    const changed = setup({ notice: { kind: "message_changed", title: "A card" } });
+    const changed = setup({
+      notice: { kind: "message_changed", title: "A card" },
+    });
     expect(screen.getByRole("status").textContent).toBe(
       tf("kanban.notice.message_changed", { title: "A card" }),
     );
@@ -735,7 +826,9 @@ describe("KanbanNeedsYou message mode", () => {
 
   it("shows the message_thread and message_full notice text", () => {
     const BOT = bot("Engineer");
-    const thread = setup({ notice: { kind: "message_thread", title: "A card", bot: BOT } });
+    const thread = setup({
+      notice: { kind: "message_thread", title: "A card", bot: BOT },
+    });
     expect(screen.getByRole("status").textContent).toBe(
       tf("kanban.notice.message_thread", { bot: "Engineer" }),
     );
@@ -801,7 +894,12 @@ describe("KanbanNeedsYou embedded", () => {
     const { container } = setup({
       embedded: true,
       canWrite: false,
-      items: [item({ card: card({ status: "working" }), stopped: { botName: "Engineer" } })],
+      items: [
+        item({
+          card: card({ status: "working" }),
+          stopped: { botName: "Engineer" },
+        }),
+      ],
     });
     expect(screen.queryByRole("button", { name: /Resume/ })).toBeNull();
     expect(container.querySelector(".kanban-needs-option")).toBeNull();
@@ -814,7 +912,12 @@ describe("KanbanNeedsYou embedded", () => {
   it("with write, a stopped item keeps Resume", () => {
     setup({
       embedded: true,
-      items: [item({ card: card({ status: "working" }), stopped: { botName: "Engineer" } })],
+      items: [
+        item({
+          card: card({ status: "working" }),
+          stopped: { botName: "Engineer" },
+        }),
+      ],
     });
     expect(screen.getByRole("button", { name: /Resume/ })).toBeTruthy();
   });
@@ -855,7 +958,9 @@ describe("a waiting publish (D-7)", () => {
             card: card({ ref: "kanban/a.md", title: "One", status: "review" }),
             publishWaiting: true,
           }),
-          item({ card: card({ ref: "kanban/b.md", title: "Two", status: "review" }) }),
+          item({
+            card: card({ ref: "kanban/b.md", title: "Two", status: "review" }),
+          }),
         ])}
       />,
     );

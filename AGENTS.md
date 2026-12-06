@@ -216,7 +216,9 @@ route or control only once it is implemented and tested. The read and wire contr
    exception), and recovery still completes or rolls back a step already journalled there. What a
    Bot learns reaches the vault only as a memory record under `memory/`, written by
    `MemoryService`'s journalled save when the owner applies a sealed learning proposal (ADR-088);
-   no Bot, run or hook writes one. Every other vault change through a
+   no Bot, run or hook writes one (the write fence and the push guard of hard rule 5 refuse a Bot's
+   file-tool write and shell command naming those places, a guard rail a script can get around).
+   Every other vault change through a
    VIKI chat happens inside `claude`, where the user's hooks and log apply.
    Magpie-managed features and exports follow the separate bundled Magpie scope. Vault handles are held
    only for one save, operation step, recovery step or bounded vault read; every other vault or
@@ -331,18 +333,36 @@ route or control only once it is implemented and tested. The read and wire contr
    (`messaging/bot_recall.py`, ADR-087), resolved before every spawn, resume included
    (`ProfileLaunchService.bot_system_prompt`, ADR-084, ADR-085). No other session gets a system
    prompt, and no argv element or file carries one. The SDK's own `initialize` names hook
-   callbacks only for a Bot-bound session: the `PreToolUse` matchers of its write fence and MCP gate
-   (`messaging/bot_fence.py`, ADR-089, ADR-094). The MCP gate refuses a call to a server the owner
-   turned off for that Bot in Bot settings (`bots.mcp_off`), read at each call. Both are built from
-   `ClaudeAgentOptions.hooks`. A fence callback
+   callbacks only for a Bot-bound session (routine runs included): the `PreToolUse` matchers of its
+   write fence, MCP gate and push guard (`messaging/bot_fence.py`, ADR-089, ADR-094). The MCP gate
+   refuses a call to a server the owner turned off for that Bot in Bot settings (`bots.mcp_off`),
+   read at each call. The push guard (`messaging/push_guard.py`, `messaging/shell_paths.py`) is the
+   fourth `PreToolUse` callback beside them. It reads only a command's text and refuses what it
+   recognises: a shell command that pushes in the spellings it recognises (including one carried in
+   an environment value, in the text after `::` of a remote-helper transport, in a PowerShell
+   `(...)` at Git's subcommand place, or hidden by an expansion inside the word or by PowerShell's
+   typographic quotes, and any switch that turns on Git's `ext::` transport), a `gh`
+   command outside a read-only list, and a command naming the vault's protected places or VIKI
+   Agent's data folder (`<data>`). The write fence refuses a Bot's file-tool write in `<data>`,
+   except under `<data>/session-tmp/`. The guard's check runs off the event loop and refuses past
+   `GUARD_DEADLINE_S`. It is a guard rail, not a sandbox. It does not see encoded
+   escapes (`$'\147it'`), Git config files, `include.path` and hooks, `ext::` already allowed in
+   your own Git config, `git lfs pre-push`, Git plugins, `curl` with a token, `xargs` reading the
+   subcommand from a file, links and junctions,
+   a command on a folder that holds a protected place, or bare names after `cd`. All are built from
+   `ClaudeAgentOptions.hooks`. A fence, gate or guard callback
    answers only nothing or `permissionDecision: "deny"`, never `allow` or `ask`, so every other
-   call still reaches the permission card; an internal error denies.
+   call still reaches the permission card or the mode's own decision; an internal error denies.
 6. **Permissions.** Cards offer only Allow once and Deny. The only permission
    update ever sent is `setMode`, in reply to ExitPlanMode. Never send `bypassPermissions` or
    `dontAsk`; never forward `suggestions`. The user's mode pick in a chat header is not a
    permission update: it is the SDK's `set_permission_mode` control request
    (`ClaudeControl.set_permission_mode`), only to a mode in `PERMISSION_MODES`, never for a
-   profile chat.
+   profile chat. A Bot's card session gets `auto` another way: `ProfileLaunchService.prepare`
+   chooses it when the card's project is switched on in `bots.auto_projects`, the Bot's profile
+   pins no mode, and the session's own card run (or the copy bound to this session) belongs to
+   that Bot; it is neither a header pick nor a permission update. Every start and resume rechecks
+   the switch (`auto_off`) unless the default mode is Auto.
 7. **Security.** Per-launch token, kept in `sessionStorage`, never logged: on Windows it rides the
    `--app` URL's fragment; on macOS and Linux the browser's argv names only a private
    redirect page (a fresh 0600 file in the 0700 `<data>/run` folder) whose meta refresh carries the

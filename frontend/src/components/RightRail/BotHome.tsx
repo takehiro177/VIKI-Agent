@@ -57,6 +57,8 @@ export interface BotHomeProps {
   routines?: ReactNode;
   onShowBot(section: "team" | "usage", origin?: HTMLElement): void;
   onOpenChat(sessionId: string): void;
+  /** Session ids of the chats waiting on the owner; their cards join Needs you. */
+  asking?: ReadonlySet<string>;
   onOpenNote(ref: string): void;
   onOpenKanban(): void;
   onOpenSession(sessionId: string): void;
@@ -166,6 +168,7 @@ function BotHomeRead({
   routines,
   onShowBot,
   onOpenChat,
+  asking,
   onOpenNote,
   onOpenKanban,
   onOpenSession,
@@ -221,21 +224,26 @@ function BotHomeRead({
   const runs = cardRuns(bots, workspaceId);
   const fresh = bots.find((row) => row.bot_id === bot.bot_id) ?? bot;
   const set: NeedsYouSet = ready
-    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince)
-    : { cards: [], held: [], stopped: [] };
+    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince, asking)
+    : { cards: [], held: [], stopped: [], asking: [] };
   const seat = botSeat(fresh, bots.length > 0 ? bots : [bot], workspaceId);
   const groups = botCardGroups({ lanes, set, runs, botId: bot.bot_id, seat });
   const stoppedRefs = new Set(set.stopped.map((card) => card.ref));
+  const askingRefs = new Set(set.asking.map((card) => card.ref));
 
   function needsItem(card: KanbanCard): NeedsYouItem {
     const target = wakeTarget(card.owners, bots, workspaceId);
     const stoppedBot = stoppedRefs.has(card.ref) ? runs.get(card.ref)?.bot : undefined;
+    const askingRun = askingRefs.has(card.ref) ? runs.get(card.ref) : undefined;
     return {
       card,
       read: ready?.bodies.get(card.ref) ?? null,
       ownerTags: null,
       botName: target && "bot" in target ? target.name : null,
       ...(stoppedBot === undefined ? {} : { stopped: { botName: botName(stoppedBot) } }),
+      ...(askingRun?.run.session_id === undefined
+        ? {}
+        : { asking: { botName: botName(askingRun.bot), sessionId: askingRun.run.session_id } }),
     };
   }
 
@@ -296,6 +304,7 @@ function BotHomeRead({
     onResume: (item: NeedsYouItem) => {
       void resumeItem(item);
     },
+    onOpenChat,
   };
   const activeNotice = notice ?? resumeNotice;
 
