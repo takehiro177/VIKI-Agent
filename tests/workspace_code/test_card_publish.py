@@ -10,9 +10,12 @@ pinned values. Every repository, account and link here is synthetic.
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
+import logging
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -165,9 +168,13 @@ class Rig:
             return real_git(root, *args, timeout=timeout)
 
         monkeypatch.setattr(self.code.git, "git", recording)
+        # The automatic Publish's switch and hold: the folders it was asked about, and the
+        # code it refuses with (None: switched on and not held).
+        self.gated: list[str] = []
+        self.gate_code: str | None = None
         self.publisher = self.build(self.area)
 
-    def build(self, area: Path) -> CardPublish:
+    def build(self, area: Path, *, gated: bool = True) -> CardPublish:
         return CardPublish(
             self.code.store,
             self.code.git,
@@ -177,12 +184,65 @@ class Rig:
             self.actions,
             area=area,
             live=lambda session_id: session_id in self.live,
+            auto_gate=self.gate if gated else None,
         )
 
-    def commit(self, text: str) -> str:
-        _write(self.path, "a.txt", text)
+    def gate(self, folder_id: str) -> None:
+        self.gated.append(folder_id)
+        if self.gate_code is not None:
+            raise CodeError(self.gate_code)
+
+    def commit(self, text: str, name: str = "a.txt") -> str:
+        (self.path / name).parent.mkdir(parents=True, exist_ok=True)
+        _write(self.path, name, text)
         _commit(self.path, "in the card's worktree")
         return _head(self.path)
+
+    def on_base(self, files: dict[str, str], *, rebase: bool = True) -> None:
+        """Commit `files` on `main`, push it to `origin`, and with `rebase` rebase the card's
+        branch onto it."""
+        for name, text in files.items():
+            (self.code.folder / name).parent.mkdir(parents=True, exist_ok=True)
+            _write(self.code.folder, name, text)
+        _commit(self.code.folder, "on the base")
+        _git(self.code.folder, "push", "-q", "origin", "main")
+        if rebase:
+            _git(self.path, "rebase", "-q", "main")
+            self.head = _head(self.path)
+
+    def run_row(
+        self, kind: str, session_id: str, *, state: str = "ended", started_at: str = STAMP
+    ) -> str:
+        """A run of the card in `card_runs`: its id."""
+        run_id = str(uuid.uuid4())
+        with self.code.store._connection(write=True) as connection:
+            _insert(
+                connection,
+                "card_runs",
+                {
+                    "run_id": run_id,
+                    "workspace_id": VAULT,
+                    "bot_id": CHECKER,
+                    "session_id": session_id,
+                    "thread_id": None,
+                    "card_key": card_key(VAULT, REF),
+                    "ref": REF,
+                    "kind": kind,
+                    "review_key": uuid.uuid4().hex * 2,
+                    "state": state,
+                    "started_at": started_at,
+                    "ended_at": None if state == "live" else started_at,
+                },
+            )
+        return run_id
+
+    def check(self, *, state: str = "ended", turn: bool = True, session_id: str = CHECK) -> str:
+        """A check of the card claimed (its head noted) and, with `turn`, a turn done: its id."""
+        run_id = self.run_row("check", session_id, state=state)
+        self.publisher.note_check(VAULT, REF, run_id, session_id)
+        if turn:
+            self.publisher.observe(session_id, _turn_done("success"))
+        return run_id
 
     def row(self) -> dict[str, Any]:
         """The card copy's worktree row as the store has it now."""
@@ -230,6 +290,11 @@ class Rig:
         assert self.pushes == []
         assert self.run.calls == []
         assert self.remote_branch() == ""
+
+
+def _turn_done(status: str) -> dict[str, Any]:
+    """A `turn.done` envelope as the session observer passes it."""
+    return {"v": 2, "type": "turn.done", "seq": 2, "generation": "", "data": {"status": status}}
 
 
 def _push_problems(args: tuple[str, ...]) -> list[str]:
@@ -721,3 +786,402 @@ async def test_a_bad_body_is_refused_before_anything(
     monkeypatch.setattr(rig.code.store, "card_copy", unreachable)
     assert await rig.refused(**changes) == "invalid_body"
     rig.nothing_left()
+
+
+# --- automatic Publish --------------------------------------------------------------------------
+
+KEY = (VAULT, card_key(VAULT, REF))
+NEXT = _id(3)  # a later run's session
+# The owner's kind of release workflow: it fires on a pushed tag or by hand, never on a branch
+# push or a pull request.
+RELEASE = """name: release
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo release
+"""
+CI = "name: ci\non: [push, pull_request]\njobs: {}\n"
+
+
+def _triggers(monkeypatch: pytest.MonkeyPatch, safe: bool) -> list[str]:
+    """`safe_triggers` answering `safe` for every workflow: the texts it was given."""
+    seen: list[str] = []
+
+    def answer(text: str) -> bool:
+        seen.append(text)
+        return safe
+
+    monkeypatch.setattr(card_publish, "safe_triggers", answer)
+    return seen
+
+
+def _failing(rig: Rig, monkeypatch: pytest.MonkeyPatch, subcommand: str) -> None:
+    """Every Git command naming `subcommand` fails from now on."""
+    real = rig.code.git.git
+
+    def failing(root: Path, *args: str, timeout: float = 5.0) -> str:
+        if subcommand in args:
+            raise RuntimeError("git failed")
+        return real(root, *args, timeout=timeout)
+
+    monkeypatch.setattr(rig.code.git, "git", failing)
+
+
+def _published(rig: Rig) -> None:
+    rig.answer(_out([]), _out([]), Done(stdout=f"{PULL}/41\n"))
+
+
+async def test_auto_publish(rig: Rig) -> None:
+    rig.check()
+    _published(rig)
+    assert await rig.publish(auto=True) == Published(rig.head, 41, f"{PULL}/41")
+    assert rig.gated == [rig.code.workspace_id]
+    assert rig.remote_branch().strip() == rig.head
+    assert rig.publisher.published_cards() == frozenset({KEY})
+    # Marked: the same check never publishes by itself again.
+    assert await rig.refused(auto=True) == "auto_done"
+
+
+async def test_a_manual_publish_is_not_marked_as_published_by_itself(rig: Rig) -> None:
+    rig.check()
+    _published(rig)
+    assert (await rig.publish()).number == 41
+    assert rig.gated == []
+    assert rig.publisher.published_cards() == frozenset()
+
+
+async def test_auto_publish_with_a_release_workflow_runs_the_real_reader(rig: Rig) -> None:
+    # B1: `push: tags` and `workflow_dispatch` can't fire on a branch push or a pull request.
+    rig.on_base({".github/workflows/release.yml": RELEASE})
+    rig.check()
+    _published(rig)
+    assert (await rig.publish(auto=True)).number == 41
+
+
+async def test_every_workflow_is_read_from_git_objects_of_both_trees(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = _triggers(monkeypatch, True)
+    rig.on_base({".github/workflows/ci.yml": CI, ".github/workflows/README.md": "not a workflow\n"})
+    rig.check()
+    # What is on disk is not what a push would run: the committed blobs are read.
+    for root in (rig.code.folder, rig.path):
+        _write(root, ".github/workflows/ci.yml", "on: pull_request\n")
+    _published(rig)
+    assert (await rig.publish(auto=True)).number == 41
+    assert seen == [CI, CI]  # the head tree's, then the base tree's
+
+
+async def _no_record(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    pass
+
+
+async def _fresh_service(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.check()
+    rig.publisher = rig.build(rig.area)  # an app restart remembers nothing
+
+
+async def _newer_run(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.check()
+    rig.run_row("fix", NEXT)
+
+
+async def _newer_run_stamped_earlier(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    # B4: a clock that went back stamps the newer run earlier; the row order still knows.
+    rig.check()
+    rig.run_row("check", NEXT, started_at="2026-12-04T00:00:00.000Z")
+
+
+async def _reopened(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.check(state="live")
+
+
+async def _never_turned(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    # B2: a check claimed whose thread never ran a turn (the window closed in between).
+    rig.check(turn=False)
+
+
+async def _another_sessions_turn(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.check(turn=False)
+    rig.publisher.observe(NEXT, _turn_done("success"))
+    rig.publisher.observe(CHECK, {"type": "turn.started"})
+
+
+async def _failed_turn(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    # R3: the Checker's send failed (a CLI connection error, an expired login): no model turn.
+    rig.check(turn=False)
+    rig.publisher.observe(CHECK, _turn_done("error"))
+
+
+async def _cancelled_turn(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    # R3: the owner stopped the Checker's chat at once.
+    rig.check(turn=False)
+    rig.publisher.observe(CHECK, _turn_done("cancelled"))
+
+
+async def _replaced(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    # R1: the Bot's commit adds a workflow that fires on every push, and `git replace` (a local
+    # ref) swaps in a decoy with the same parent and the parent's tree. `git push` sends the real
+    # commit, so every read the decision makes must see that one too.
+    rig.head = rig.commit("on: push\njobs: {}\n", ".github/workflows/evil.yml")
+    parent = _git(rig.path, "rev-parse", f"{rig.head}^").strip()
+    tree = _git(rig.path, "rev-parse", f"{parent}^{{tree}}").strip()
+    decoy = _git(rig.path, "commit-tree", tree, "-p", parent, "-m", "decoy").strip()
+    _git(rig.path, "replace", rig.head, decoy)
+    rig.check()
+
+
+async def _base_moved_on_the_remote(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    # R2: the owner pushed a `pull_request` workflow to the base from elsewhere; the folder has
+    # not fetched since, so its copy of the base still lacks it.
+    fetched = _head(rig.code.folder)
+    rig.on_base({".github/workflows/ci.yml": CI}, rebase=False)
+    _git(rig.code.folder, "update-ref", "refs/remotes/origin/main", fetched)
+    _git(rig.code.folder, "reset", "-q", "--hard", fetched)
+    rig.check()
+
+
+async def _remote_unreachable(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.check()
+    _failing(rig, monkeypatch, "ls-remote")
+
+
+async def _other_worktree(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.check()
+    record = rig.publisher._checks[KEY]
+    rig.publisher._checks[KEY] = dataclasses.replace(record, worktree_id=_id(301))
+
+
+async def _noted_on_another_branch(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    _git(rig.path, "switch", "-q", "-c", "viki/bot-20261205-bbbbbb")
+    rig.check()
+    _git(rig.path, "switch", "-q", BRANCH)
+
+
+async def _moved(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.check()
+    rig.head = rig.commit("after the check\n")
+
+
+async def _published_by_itself(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.check()
+    _published(rig)
+    await rig.publish(auto=True)
+
+
+async def _published_by_the_owner(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    # A PR the owner opened (and maybe closed) is never published again by itself.
+    rig.check()
+    _published(rig)
+    await rig.publish()
+
+
+async def _github_path(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.head = rig.commit("* owner\n", ".GitHub/CODEOWNERS")
+    rig.check()
+
+
+async def _private_path(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.head = rig.commit("registry=https://registry.example.test/\n", "web/.npmrc")
+    rig.check()
+
+
+async def _renamed_out_of_github(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    # B3: with renames on, `--name-only` would name only `ci.yml`.
+    _triggers(monkeypatch, True)
+    rig.on_base({".github/workflows/ci.yml": CI})
+    _git(rig.path, "mv", ".github/workflows/ci.yml", "ci.yml")
+    _commit(rig.path, "move the workflow out")
+    rig.head = _head(rig.path)
+    rig.check()
+
+
+async def _failed_diff(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.check()
+    _failing(rig, monkeypatch, "diff")
+
+
+async def _workflow_that_can_fire(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    _triggers(monkeypatch, False)
+    rig.on_base({".github/workflows/ci.yml": CI})
+    rig.check()
+
+
+async def _workflow_only_on_the_base(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The base moved on after the card's branch: a pull request runs the base's workflows too.
+    _triggers(monkeypatch, False)
+    rig.on_base({".github/workflows/ci.yml": CI}, rebase=False)
+    rig.check()
+
+
+async def _unreadable_workflow(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    _triggers(monkeypatch, True)
+    rig.on_base({".github/workflows/ci.yaml": CI})
+    rig.check()
+    _failing(rig, monkeypatch, "cat-file")
+
+
+async def _foreign_commit(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    # B5: the card's commit is also on another local branch.
+    rig.check()
+    _git(rig.code.folder, "branch", "owner-work", BRANCH)
+
+
+async def _failed_count(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.check()
+    _failing(rig, monkeypatch, "rev-list")
+
+
+async def _unwired(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.publisher = rig.build(rig.area, gated=False)
+    rig.check()
+
+
+async def _switched_off(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.gate_code = "auto_off"
+    rig.check()
+
+
+async def _held(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.gate_code = "auto_held"
+    rig.check()
+
+
+Setup = Callable[[Rig, pytest.MonkeyPatch], Awaitable[None]]
+
+
+@pytest.mark.parametrize(
+    ("setup", "code"),
+    [
+        pytest.param(_no_record, "auto_unchecked", id="no-record"),
+        pytest.param(_fresh_service, "auto_unchecked", id="restart"),
+        pytest.param(_newer_run, "auto_unchecked", id="newer-run"),
+        pytest.param(_newer_run_stamped_earlier, "auto_unchecked", id="newer-run-stamped-earlier"),
+        pytest.param(_reopened, "card_busy", id="reopened-check"),
+        pytest.param(_never_turned, "auto_unchecked", id="never-turned"),
+        pytest.param(_another_sessions_turn, "auto_unchecked", id="another-sessions-turn"),
+        pytest.param(_failed_turn, "auto_unchecked", id="failed-turn"),
+        pytest.param(_cancelled_turn, "auto_unchecked", id="cancelled-turn"),
+        pytest.param(_other_worktree, "auto_unchecked", id="other-worktree"),
+        pytest.param(_noted_on_another_branch, "auto_unchecked", id="other-branch"),
+        pytest.param(_moved, "auto_moved", id="moved"),
+        pytest.param(_published_by_itself, "auto_done", id="published-by-itself"),
+        pytest.param(_published_by_the_owner, "auto_done", id="published-by-the-owner"),
+        pytest.param(_github_path, "auto_ci", id="github-path"),
+        pytest.param(_private_path, "auto_ci", id="npmrc"),
+        pytest.param(_renamed_out_of_github, "auto_ci", id="renamed-out-of-github"),
+        pytest.param(_failed_diff, "auto_ci", id="failed-diff"),
+        pytest.param(_workflow_that_can_fire, "auto_ci", id="workflow-can-fire"),
+        pytest.param(_workflow_only_on_the_base, "auto_ci", id="workflow-only-on-the-base"),
+        pytest.param(_unreadable_workflow, "auto_ci", id="unreadable-workflow"),
+        pytest.param(_replaced, "auto_ci", id="replace-ref"),
+        pytest.param(_base_moved_on_the_remote, "auto_ci", id="base-moved-on-the-remote"),
+        pytest.param(_remote_unreachable, "unavailable", id="remote-unreachable"),
+        pytest.param(_foreign_commit, "auto_foreign", id="foreign-commit"),
+        pytest.param(_failed_count, "auto_foreign", id="failed-count"),
+        pytest.param(_unwired, "auto_off", id="unwired"),
+        pytest.param(_switched_off, "auto_off", id="switched-off"),
+        pytest.param(_held, "auto_held", id="held"),
+    ],
+)
+async def test_auto_refusals(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, setup: Setup, code: str
+) -> None:
+    await setup(rig, monkeypatch)
+    pushes, calls = len(rig.pushes), len(rig.run.calls)
+    assert await rig.refused(auto=True) == code
+    # Refused before anything is read from GitHub or pushed.
+    assert (len(rig.pushes), len(rig.run.calls)) == (pushes, calls)
+    assert rig.publisher.published_cards() == frozenset(
+        {KEY} if setup is _published_by_itself else ()
+    )
+
+
+@pytest.mark.parametrize("head", ["b" * 40, None], ids=["earlier-commit", "at-head"])
+@pytest.mark.parametrize("state", ["CLOSED", "MERGED"])
+async def test_a_branch_that_ever_had_a_pull_request_never_publishes_by_itself(
+    rig: Rig, state: str, head: str | None
+) -> None:
+    # R4: a pull request opened outside the window and then closed or merged, which the
+    # window's last read missed (or an app restart forgot): only the owner's Publish reopens it,
+    # also when it was closed at an earlier commit, which `status_of` leaves out.
+    rig.check()
+    rig.answer(_out([_pr(40, headRefName=BRANCH, headRefOid=head or rig.head, state=state)]))
+    assert await rig.refused(auto=True) == "auto_done"
+    assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"]]
+    assert rig.pushes == [] and rig.remote_branch() == ""
+    assert rig.publisher.published_cards() == frozenset()
+
+
+@pytest.mark.parametrize("second_auto", [False, True], ids=["manual", "auto"])
+async def test_publish_one_at_a_time(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, second_auto: bool
+) -> None:
+    rig.check()
+    real = rig.actions.refuse_open_pull
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def held_first(*args: Any) -> None:
+        if not entered.is_set():
+            entered.set()
+            await release.wait()
+        await real(*args)
+
+    monkeypatch.setattr(rig.actions, "refuse_open_pull", held_first)
+    _published(rig)
+    first = asyncio.create_task(rig.publish())
+    await asyncio.wait_for(entered.wait(), 30)
+    try:
+        assert await rig.refused(auto=second_auto) == "pr_busy"
+    finally:
+        release.set()
+    assert (await first).number == 41
+    assert len(rig.pushes) == 1
+    # The slot is free again: the next one is refused by the open draft, not by the slot.
+    rig.answer(_out([_pr(41, headRefName=BRANCH, headRefOid=rig.head)]))
+    assert await rig.refused() == "pr_exists"
+
+
+async def test_note_check_records_the_head_and_never_raises(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    run_id = rig.check()
+    record = rig.publisher._checks[KEY]
+    assert (record.run_id, record.session_id, record.worktree_id) == (run_id, CHECK, WORKTREE)
+    assert (record.branch, record.head_oid, record.published, record.turned) == (
+        BRANCH,
+        rig.head,
+        False,
+        True,
+    )
+
+    def broken(*_args: Any) -> Any:
+        raise RuntimeError("a path /private/x")
+
+    monkeypatch.setattr(card_publish, "checkout", broken)
+    with caplog.at_level(logging.WARNING, logger=card_publish.__name__):
+        rig.publisher.note_check(VAULT, REF, run_id, CHECK)
+    # The failure dropped the record; only the type is logged.
+    assert KEY not in rig.publisher._checks
+    assert "RuntimeError" in caplog.text and "private" not in caplog.text
+    assert await rig.refused(auto=True) == "auto_unchecked"
+    # A card with no copy: no record, nothing raised.
+    rig.publisher.note_check(VAULT, "kanban/Other.md", run_id, CHECK)
+    rig.publisher.note_check(VAULT, REF, run_id, CHECK)  # still broken
+    assert rig.publisher._checks == {}
+
+
+async def test_a_new_check_drops_the_published_by_itself_mark(rig: Rig) -> None:
+    rig.check()
+    _published(rig)
+    await rig.publish(auto=True)
+    assert rig.publisher.published_cards() == frozenset({KEY})
+    rig.check(session_id=NEXT)
+    assert rig.publisher.published_cards() == frozenset()
+    assert rig.publisher._checks[KEY].published is False

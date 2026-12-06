@@ -132,7 +132,9 @@ a Bot can read or change. Engineer's starter changes code only in the worktree i
 commits on the worktree's branch, and its instructions say never to push. The push guard refuses
 pushes and GitHub changes in the spellings it recognises (see [The write fence](#the-write-fence));
 it is a guard rail, so protect important branches on GitHub too. Publishing is your click on the
-card, and review and integration happen in **Projects**.
+card, or the app's own once the Checker passes it in a project switched to **Bots work on their
+own** (see [A team using Kanban](#a-team-using-kanban)); review and integration happen in
+**Projects**.
 
 With a persistent vault active, the Bots page (**Manage Bots** under **Add or manage Bots** in
 the left sidebar) lists these groups:
@@ -1431,6 +1433,26 @@ pause at Claude plan usage holds them too. After an app restart, no card starts 
 has run a turn, because Decision has no plan reading until then. **Proactive VIKI** being off or
 paused, and quiet hours, don't hold these starts; the project switch does. A card that started by
 itself shows "Started by itself" until the app restarts.
+
+In the same project, a card publishes by itself too. While a VIKI Agent window is open on the vault, a
+review card the Checker passed gets its draft pull request within about a minute, with the commit
+the Checker's check started from, and shows "Draft PR opened by itself" until the app restarts.
+It holds only if the project switch is on, **Stop all** and the plan-usage pause aren't holding
+automatic starts, the check ran a turn and nothing was added to the branch after it, and the branch
+has no commit that also sits on another local branch (work that may never have left this
+computer), no change under `.github/` or to a private file, and no
+workflow that can run on a push or a pull request. It happens at most once per check. Any other
+card, and every card after an app restart, waits for your **Publish**.
+This applies to every code card in a switched-on project, including cards you started yourself.
+Every automatic publish pushes the Bot's checked commit and opens a draft pull request with no look
+from you. Services connected to the repository, such as preview deploys, can run on it, and on a
+public repository the work becomes public. See
+[Security](security.md#pull-request-writes-from-the-window) for what the server checks first.
+
+**Merge #n** on the card's worktree page also finishes the card: it says "The card is done." and
+the card moves to Done with a Handoff line. A merge that is only queued, or one made on GitHub,
+does not: the card shows "Merged — Approve to finish", and **Approve** on Kanban finishes it. If
+the app couldn't write the card, the page says "Approve the card on Kanban to finish."
 
 While Proactive VIKI and **Kanban** are on, VIKI's launcher lists the cards that need you and
 reports cards that stopped moving; see the [Decision guide's Items](decision-engine.md#items).

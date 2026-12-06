@@ -83,6 +83,11 @@ export const CARD_LINE_REFUSALS = [
   "auto_held",
   "auto_full",
   "card_started",
+  "auto_unchecked",
+  "auto_moved",
+  "auto_done",
+  "auto_ci",
+  "auto_foreign",
 ] as const;
 
 export interface CardStartBody {
@@ -103,6 +108,8 @@ export interface CardPublishBody {
   base: string;
   head_oid: string;
   title: string;
+  /** Sent only when true; the body never carries `auto: false`. */
+  auto?: true;
 }
 export interface CardReleaseBody {
   ref: string;
@@ -259,7 +266,16 @@ export function createCardLineApi(token: string, fetchImpl: typeof fetch = fetch
         !text(body.title)
       )
         throw invalidBody();
-      return parsePublish(await post(vaultId, "publish", body, PUBLISH_TIMEOUT, signal));
+      const { auto, ...rest } = body;
+      return parsePublish(
+        await post(
+          vaultId,
+          "publish",
+          auto === true ? { ...rest, auto } : rest,
+          PUBLISH_TIMEOUT,
+          signal,
+        ),
+      );
     },
     async release(vaultId, body, signal) {
       if (!text(body.ref)) throw invalidBody();

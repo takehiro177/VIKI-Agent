@@ -39,6 +39,8 @@ export const catalog = defineCatalog({
     "kanban.card.run_stopped": "{bot} stopped before finishing",
     "kanban.card.run_checking": "{bot} is checking it",
     "kanban.card.started_itself": "Started by itself",
+    "kanban.card.published_itself": "Draft PR opened by itself",
+    "kanban.card.merged_approve": "Merged — Approve to finish",
     "kanban.card.open_chat": "Open chat",
     "kanban.card.open_chat_label": "Open {bot}'s chat",
     "kanban.card.needs_you": "Needs you",
@@ -189,6 +191,14 @@ export const catalog = defineCatalog({
       "Starting cards by themselves is on hold (Stop all, the plan-usage pause, or no plan reading yet after a restart).",
     "kanban.refusal.auto_full": "Two cards have already started by themselves.",
     "kanban.refusal.card_started": "This card has already started, so it waits for your Start.",
+    "kanban.refusal.auto_unchecked": "This card waits for your Publish.",
+    "kanban.refusal.auto_moved":
+      "The card's branch moved after its check. It waits for your Publish.",
+    "kanban.refusal.auto_done": "This check's work was published before.",
+    "kanban.refusal.auto_ci":
+      "This change could start your repository's GitHub Actions, or it touches GitHub settings or a private file, so it waits for your Publish.",
+    "kanban.refusal.auto_foreign":
+      "This branch carries commits from another branch, so it waits for your Publish.",
     "kanban.refusal.card_line": "This card's work runs in its own worktree. Use Start on the card.",
     "kanban.refusal.limit":
       "VIKI Agent keeps at most 32 worktrees. Remove one in Projects, then Start again.",

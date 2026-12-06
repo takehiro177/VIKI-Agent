@@ -51,7 +51,15 @@ from viki_agent.code.issues import (
     valid_number,
 )
 from viki_agent.code.merge_proof import PrAnswer, PrIndex
-from viki_agent.code.pulls import _PULL_URL, Check, Pull, PullReader, PullStatus
+from viki_agent.code.pulls import (
+    _PULL_URL,
+    LIST_FIELDS,
+    MAX_PULLS,
+    Check,
+    Pull,
+    PullReader,
+    PullStatus,
+)
 from viki_agent.code.worktree_rules import Decision
 from viki_agent.code.worktrees import WorktreeError, valid_branch
 from viki_agent.storage import SessionStore
@@ -210,6 +218,38 @@ class PullActions:
         opened), and no pull request that may be open on it (`pr_exists`), read as `create`
         reads it, in a `gh` slot (`overloaded`); a failed read refuses with its code
         (`gh_failed`, `gh_timeout`, ...)."""
+
+        def open_on_branch(target: GhTarget) -> bool:
+            return _open_on_branch(self._reader.status_of(target))
+
+        await self._refuse_pull(workspace_id, worktree_id, head_oid, open_on_branch, "pr_exists")
+
+    async def refuse_any_pull(self, workspace_id: str, worktree_id: str, head_oid: str) -> None:
+        """`refuse_open_pull` for `CardPublish`'s automatic publish: a branch `gh` lists any
+        pull request for, open, closed or merged and at any head, is `auto_done`, since only the
+        owner's Publish opens another one there (`_ever_pulled`)."""
+        await self._refuse_pull(workspace_id, worktree_id, head_oid, self._ever_pulled, "auto_done")
+
+    def _ever_pulled(self, target: GhTarget) -> bool:
+        """Whether the same `gh pr list --state all` `PullReader.status_of` runs lists any pull
+        request for the target's branch. Read raw: `status_of` keeps a closed or merged one only
+        at the branch's head commit, and one closed at an earlier commit counts here too."""
+        repo = "/".join(target.repo)
+        args = ["pr", "list", "--repo", repo, "--head", target.branch, "--state", "all"]
+        args += ["--limit", str(MAX_PULLS), "--json", LIST_FIELDS]
+        found = self._gh.read(target.root, args, MAX_OUTPUT_CHARS)
+        if not isinstance(found, list):
+            raise CodeError("gh_invalid_output")
+        return bool(found)
+
+    async def _refuse_pull(
+        self,
+        workspace_id: str,
+        worktree_id: str,
+        head_oid: str,
+        refused: Callable[[GhTarget], bool],
+        code: str,
+    ) -> None:
         _require_oid(head_oid)
 
         def read() -> None:
@@ -218,8 +258,8 @@ class PullActions:
                 if target.head_oid != head_oid:
                     raise CodeError("stale_review")
                 self._base(workspace_id, target)
-                if _open_on_branch(self._reader.status_of(target)):
-                    raise CodeError("pr_exists")
+                if refused(target):
+                    raise CodeError(code)
 
         await asyncio.to_thread(read)
 

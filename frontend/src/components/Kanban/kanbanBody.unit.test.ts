@@ -5,6 +5,7 @@ import {
   type CardAnswer,
   cardDate,
   handoffKeyText,
+  mergedCard,
   newestHandoff,
   parseCardBody,
   parseDone,
@@ -1129,6 +1130,117 @@ Ready?
     expect(result).toContain(
       "## Handoff\n- 2026-11-19 · owner · done · this card · approved on Kanban · none\n",
     );
+  });
+});
+
+describe("mergedCard", () => {
+  const IN_REVIEW = `---
+type: card
+status: review
+created: 2026-11-10
+modified: 2026-11-15
+---
+
+# Fix login
+
+## Needs you
+Ready to merge?
+- A. Merge: ship it
+
+## Done when
+- [x] one
+
+## Handoff
+- 2026-11-15 · engineer · review · this card · done · none
+`;
+
+  it("sets status done and modified, adds the Handoff line on top, and leaves Needs you alone", () => {
+    const result = mergedCard(IN_REVIEW, 41, "2026-12-07");
+    expect(result).toBe(
+      IN_REVIEW.replace("status: review", "status: done")
+        .replace("modified: 2026-11-15", "modified: 2026-12-07")
+        .replace(
+          "## Handoff\n",
+          "## Handoff\n- 2026-12-07 · owner · done · this card · merged PR #41 on its worktree page · none\n",
+        ),
+    );
+    expect(result).toContain("## Needs you\nReady to merge?\n- A. Merge: ship it\n");
+    expect(newestHandoff(result ?? "")).toEqual({
+      line: "- 2026-12-07 · owner · done · this card · merged PR #41 on its worktree page · none",
+      seat: "owner",
+      status: "done",
+    });
+  });
+
+  it("keeps CRLF and the BOM, writing new lines with CRLF", () => {
+    const result = mergedCard(toCrlf(IN_REVIEW), 41, "2026-12-07");
+    expect(result).toBe(toCrlf(mergedCard(IN_REVIEW, 41, "2026-12-07") ?? ""));
+    expect(result?.replace(/\r\n/g, "")).not.toMatch(/[\r\n]/);
+    expect(result?.startsWith("﻿---\r\n")).toBe(true);
+    expect(result).toContain("status: done\r\n");
+  });
+
+  it("adds a Handoff section when the card has none", () => {
+    const bare = "---\ntype: card\nstatus: review\nmodified: 2026-11-15\n---\n\n## Needs you\nQ?\n";
+    const result = mergedCard(bare, 7, "2026-12-07");
+    expect(result).toContain("status: done\nmodified: 2026-12-07\n");
+    expect(result).toContain(
+      "## Handoff\n- 2026-12-07 · owner · done · this card · merged PR #7 on its worktree page · none\n",
+    );
+  });
+
+  it("is null for a card not in review", () => {
+    for (const status of ["done", "todo", "working", "cancelled", "reviewed", ""]) {
+      expect(
+        mergedCard(IN_REVIEW.replace("status: review", `status: ${status}`), 41, "d"),
+      ).toBeNull();
+    }
+  });
+
+  it("is null when the front matter has no status line or no closed front matter", () => {
+    expect(mergedCard("## Needs you\nHi\n", 41, "2026-12-07")).toBeNull();
+    expect(mergedCard(IN_REVIEW.replace("status: review\n", ""), 41, "2026-12-07")).toBeNull();
+    expect(mergedCard("---\nstatus: review\n\n## Needs you\n", 41, "2026-12-07")).toBeNull();
+  });
+
+  it("reads a quoted or commented review as review, and keeps the line's own words out", () => {
+    for (const line of [
+      'status: "review"',
+      "status: 'review'",
+      "status: review # moved",
+      "status:review",
+    ]) {
+      const result = mergedCard(IN_REVIEW.replace("status: review", line), 41, "2026-12-07");
+      expect(result).toContain("status: done\n");
+      expect(result).not.toContain(line);
+    }
+    expect(mergedCard(IN_REVIEW.replace("status: review", 'status: "review'), 41, "d")).toBeNull();
+    expect(mergedCard(IN_REVIEW.replace("status: review", "status: review#x"), 41, "d")).toBeNull();
+  });
+
+  it("with a repeated status key the last one decides, as the writer rewrites the last", () => {
+    const front = (first: string, last: string) =>
+      IN_REVIEW.replace("status: review\n", `status: ${first}\nstatus: ${last}\n`);
+    expect(mergedCard(front("review", "working"), 41, "2026-12-07")).toBeNull();
+    const result = mergedCard(front("working", "review"), 41, "2026-12-07");
+    expect(result).toContain("status: working\nstatus: done\n");
+  });
+
+  it("is null for a closing fence that is not exactly ---", () => {
+    for (const fence of ["----", "--- ", "---x"]) {
+      expect(
+        mergedCard(IN_REVIEW.replace("\n---\n\n# Fix", `\n${fence}\n\n# Fix`), 41, "d"),
+      ).toBeNull();
+    }
+  });
+
+  it("reads a status line below a BOM and CRLF front matter", () => {
+    const result = mergedCard(
+      toCrlf(IN_REVIEW.replace("status: review", "status: 'review'")),
+      7,
+      "d",
+    );
+    expect(result).toContain("status: done\r\n");
   });
 });
 

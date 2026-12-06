@@ -192,9 +192,14 @@ import { VaultBanner } from "./components/Header/VaultBanner";
 import { WRAP_UP_PROMPT } from "./components/Header/wrapUp";
 import { HelpCenter } from "./components/Help/HelpCenter";
 import { Icon } from "./components/Icon/Icon";
-import { CardCheckRunner, type CheckLaunchResult } from "./components/Kanban/CardCheckRunner";
+import {
+  CardCheckRunner,
+  type CheckLaunchResult,
+  type PublishLaunchResult,
+} from "./components/Kanban/CardCheckRunner";
 import { CardStartRunner, type StartLaunchResult } from "./components/Kanban/CardStartRunner";
 import type { CheckAction } from "./components/Kanban/cardChecks";
+import type { CardCopyState, PublishAction } from "./components/Kanban/cardPublishes";
 import type { StartAction } from "./components/Kanban/cardStarts";
 import { KanbanNeedsCount } from "./components/Kanban/KanbanNeedsCount";
 import {
@@ -202,6 +207,7 @@ import {
   KanbanView,
   type KanbanViewProps,
 } from "./components/Kanban/KanbanView";
+import { cardDate, mergedCard, readCard } from "./components/Kanban/kanbanBody";
 import type { KanbanCard } from "./components/Kanban/kanbanCards";
 import {
   checkThreadMessage,
@@ -1865,6 +1871,9 @@ export function App({
   // `quietFiles` close without a word when their first read answers not_found or private_path.
   const uncheckedFiles = useRef(new Map<string, { workspaceId: string; ref: string }>());
   const quietFiles = useRef(new Map<string, { workspaceId: string; ref: string }>());
+  // When each project's pull requests were last asked for on behalf of an automatic publish
+  // (`askCopyPulls`), so an unreadable answer is asked again at most once a minute, with no timer.
+  const copyPullsAsked = useRef(new Map<string, number>());
   // Each file tab's preview request, kept until its folder's registration (`codeFolderKey`) or
   // the code client changes, so a pane reads its file again only then (`paneRequest`).
   const fileRequests = useRef(new Map<string, CodeOpenRequest>());
@@ -8195,6 +8204,22 @@ export function App({
     );
   }
 
+  /** The runner's view of card `ref`'s copy in the active vault, for an automatic publish: null
+   * while there is no copy or its pull request read is not `ok` (so a closed or open pull request
+   * is never judged from an unread state), else the copy's project and what its pull request is. */
+  function cardCopyOf(ref: string): CardCopyState | null {
+    const row = writeScope ? cardCopyRow(writeScope.workspaceId, ref) : null;
+    const pr = row?.facts.pr;
+    if (row === null || pr?.read !== "ok") return null;
+    const state = pr.pull?.state;
+    return {
+      workspaceId: row.workspaceId,
+      openPr: state === "open",
+      merged: state === "merged",
+      closed: state === "closed",
+    };
+  }
+
   /** What App knows of a card copy may be stale after a card-line write: read the roots again,
    * and the git health and pull requests of the copy's project. */
   function refreshCardProjects(workspaceId: string | null): void {
@@ -8322,25 +8347,113 @@ export function App({
     };
   }
 
-  /** Sends the confirmed values as read, then reads Projects and Kanban again. */
+  /** Sends the confirmed values as read, then reads Projects and Kanban again. With `auto` (the
+   * Checker launcher's automatic publish) the body carries `auto: true` under the runner's signal. */
   async function publishCard(
     vaultId: string,
     card: KanbanCard,
     values: CardPublishValues,
+    auto?: { signal: AbortSignal },
   ): Promise<CardPublishJson> {
     if (!cardLineApi) throw new CardLineApiError("unavailable");
-    const published = await cardLineApi.publish(vaultId, { ref: card.ref, ...values });
+    const published = await cardLineApi.publish(
+      vaultId,
+      { ref: card.ref, ...values, ...(auto ? { auto: true as const } : {}) },
+      auto?.signal,
+    );
     refreshCardProjects(cardCopyRow(vaultId, card.ref)?.workspaceId ?? null);
     setKanbanBump((count) => count + 1);
     return published;
   }
 
+  /** The Checker launcher's one publish (E2, `CardCheckRunner`): the card copy's health read now
+   * (`readCardPublish`) after a fetch of the project's base (`offline` is `busy`), sent with
+   * `auto: true`, then Projects and Kanban read again. Only the
+   * active vault's cards. `held` for `auto_held`, which every card would get, so the runner stops
+   * that pass; `busy` for the answers that clear by themselves (`card_busy`, `pr_busy`,
+   * `overloaded`, `unavailable`, `push_unknown`) and for any error that is not the client's own
+   * (a lost or aborted request, a failed health read); `refused` for every other refusal. */
+  async function launchCardPublish(
+    action: PublishAction,
+    signal: AbortSignal,
+  ): Promise<PublishLaunchResult> {
+    const vaultId = shellStore.getSnapshot().workspaces?.active_id;
+    if (!vaultId || vaultId !== writeScope?.workspaceId) return "busy";
+    try {
+      // The server refuses an automatic publish when the base moved on the remote since the last
+      // fetch, so the base is fetched right before; offline publishes nothing.
+      const workspaceId = cardCopyRow(vaultId, action.card.ref)?.workspaceId;
+      const folder = codeFolders.find((item) => item.workspace_id === workspaceId);
+      if (!syncApi || !workspaceId || !folder || folder.root_physical_id === undefined)
+        return "busy";
+      const fetched = await syncApi.fetch(
+        workspaceId,
+        { policy_revision: folder.policy_revision, root_physical_id: folder.root_physical_id },
+        signal,
+      );
+      if (fetched.outcome === "offline") return "busy";
+      const values = await readCardPublish(vaultId, action.card);
+      await publishCard(vaultId, action.card, values, { signal });
+      return "started";
+    } catch (error) {
+      if (!(error instanceof CardLineApiError)) return "busy";
+      if (error.code === "auto_held") return "held";
+      const waits = ["card_busy", "pr_busy", "overloaded", "unavailable", "push_unknown"];
+      return waits.includes(error.code) ? "busy" : "refused";
+    }
+  }
+
   /** Approve or Cancel card passed its undo window: let the card's worktree go (D-5). */
-  async function releaseCard(vaultId: string, card: KanbanCard): Promise<void> {
+  async function releaseCard(vaultId: string, card: Pick<KanbanCard, "ref">): Promise<void> {
     if (!cardLineApi) return;
     const workspaceId = cardCopyRow(vaultId, card.ref)?.workspaceId ?? null;
     await cardLineApi.release(vaultId, { ref: card.ref });
     refreshCardProjects(workspaceId);
+  }
+
+  /** The worktree page's Merge of a card copy went through (`onCardMerged`): the card's file is
+   * written done with `mergedCard`, only from `review` and against the sha just read, then the
+   * card's worktree is let go, best effort (a merge with no cleanup left the copy bound). True only
+   * when the card file was written; false for any refusal or failure (also when `worktreeId` is not
+   * the card's Bot copy, matched through `cardCopyRow`); null when the card was not
+   * in review (nothing to finish). Never throws. */
+  async function finishMergedCard(
+    card: { vault_id: string; ref: string },
+    number: number,
+    worktreeId: string,
+  ): Promise<boolean | null> {
+    try {
+      if (
+        !vaultApi ||
+        !writeScope ||
+        cardCopyRow(card.vault_id, card.ref)?.worktreeId !== worktreeId ||
+        card.vault_id !== writeScope.workspaceId ||
+        card.vault_id !== shellStore.getSnapshot().workspaces?.active_id
+      )
+        return false;
+      const read = readCard(await vaultApi.note(card.vault_id, card.ref));
+      if (read === null) return false;
+      const finished = mergedCard(read.source, number, cardDate(Date.now()));
+      if (finished === null) return null;
+      const outcome = await vaultApi.saveNote(
+        writeScope.workspaceId,
+        writeScope.policyRevision,
+        writeScope.rootPhysicalId,
+        card.ref,
+        finished,
+        read.sha256,
+      );
+      if (outcome.status !== "saved") return false;
+    } catch {
+      return false;
+    }
+    setKanbanBump((count) => count + 1);
+    try {
+      await releaseCard(card.vault_id, card);
+    } catch {
+      // The worktree stays until the owner lets it go.
+    }
+    return true;
   }
 
   /** A card copy's Open card: Kanban, where the card's Publish lives. A card of another vault
@@ -8374,7 +8487,10 @@ export function App({
         const row = cardCopyRow(vaultId, ref);
         if (row === null) return null;
         const pr = row.facts.pr;
-        return { openPr: pr?.read === "ok" && pr.pull?.state === "open" };
+        return {
+          openPr: pr?.read === "ok" && pr.pull?.state === "open",
+          merged: pr?.read === "ok" && pr.pull?.state === "merged",
+        };
       },
       readPublish: (card) => readCardPublish(vaultId, card),
       onPublishCard: (card, values) => publishCard(vaultId, card, values),
@@ -8729,6 +8845,7 @@ export function App({
         onPrChanged={(workspaceId) => tools.prChanged?.(workspaceId)}
         {...(prActionsApi ? { prActions: prActionsApi } : {})}
         onOpenCard={openKanbanCard}
+        onCardMerged={finishMergedCard}
         onFixConflicts={({ sessionId, conflicts, operation }) =>
           void fixConflictsInChat(
             sessionId
@@ -8774,9 +8891,12 @@ export function App({
             }
           : {})}
         {...(worktree ? { onRemove: () => setRemoving(worktree) } : {})}
-        onFinished={(decision) => {
+        onFinished={(decision, sentence) => {
           backToProject();
-          setProjectsNote({ text: doneText(decision), alert: false });
+          setProjectsNote({
+            text: sentence ? `${doneText(decision)} ${sentence}` : doneText(decision),
+            alert: false,
+          });
           if (rootsApi) void refreshRoots(rootsApi).catch(() => {});
         }}
       />
@@ -11410,6 +11530,29 @@ export function App({
   // VIKI's Off and Pause do not stop it (D-4: a second start path beside Start Bots' work, which
   // the Decision page states); reviews set while it is unmounted are checked by its first read
   // once it mounts again.
+  const autoSetting = shellSnapshot.settings?.effective["bots.auto_projects"];
+  // Stable while the setting is, so the runners' props do not change on every render.
+  const autoIds = useMemo(() => new Set(sharedIds(autoSetting)), [autoSetting]);
+  // The store reads pull requests only on Projects start or refresh and after a window pull request
+  // action, so a switched-on project's card copy could stay unread, and its card unpublished, for
+  // good: while one is unread, ask for that project's pull requests, once a minute at most.
+  useEffect(() => {
+    if (!writeScope || autoIds.size === 0 || !projectsStore) return;
+    for (const group of projectGroups) {
+      if (!autoIds.has(group.workspaceId)) continue;
+      const unread = group.rows.some(
+        (row) =>
+          row.card?.vault_id === writeScope.workspaceId &&
+          row.facts.card === true &&
+          row.worktreeId !== null &&
+          (row.facts.pr === undefined || row.facts.pr.read === "unread"),
+      );
+      const last = copyPullsAsked.current.get(group.workspaceId);
+      if (!unread || (last !== undefined && Date.now() - last < 60_000)) continue;
+      copyPullsAsked.current.set(group.workspaceId, Date.now());
+      projectsStore.prChanged(group.workspaceId);
+    }
+  });
   const cardCheckRunner =
     writeScope &&
     vaultApi &&
@@ -11428,12 +11571,14 @@ export function App({
         changes={appSnapshot.kanban?.[writeScope.workspaceId] ?? 0}
         online={online}
         launch={launchCardCheck}
+        {...(cardLineApi && autoIds.size > 0
+          ? { publish: { autoIds, copyOf: cardCopyOf, launch: launchCardPublish } }
+          : {})}
       />
     ) : null;
 
   // The window-side card starter (E1b), mounted like the Checker launcher without the seat, and
   // only while some project is switched to Bots work on their own.
-  const autoIds = new Set(sharedIds(shellSnapshot.settings?.effective["bots.auto_projects"]));
   const cardStartRunner =
     autoIds.size > 0 &&
     writeScope &&
