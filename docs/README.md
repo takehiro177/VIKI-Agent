@@ -47,7 +47,9 @@ workflow questions, see:
 Messaging is configured separately. Under Decision, VIKI starts a Bot only through its tested
 routine, under **Start Bots' work**. Outside Decision, the Checker launcher starts the Checker on a
 card set to review and the card's Bot after a FAIL
-([The Checker launcher](security.md#the-checker-launcher)). Apart from the notice of a Bot whose
+([The Checker launcher](security.md#the-checker-launcher)), and the card starter starts a
+never-started `todo` card in a project you switched on, two at a time
+([The card starter](security.md#the-card-starter)). Apart from the notice of a Bot whose
 delivery you turned on, it does not send to your phone or message other chats or people.
 
 Keep the desktop host awake and the app running when you use a messaging bridge.

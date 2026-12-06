@@ -86,6 +86,8 @@ export interface BotCardRun {
   ended_at: string | null;
   /** Absent from an older server's runs; the chat this run works in. */
   session_id?: string;
+  /** Absent unless the run is an auto run; the server sends only `true`. */
+  auto?: true;
 }
 export interface BotRow {
   bot_id: string;
@@ -502,8 +504,10 @@ function cardRunEntry(value: unknown): value is BotCardRun {
       "ended_at",
       // Additive: runs from an older server carry no session_id key at all.
       ...(object(value) && "session_id" in value ? ["session_id"] : []),
+      ...(object(value) && "auto" in value ? ["auto"] : []),
     ]) ||
     ("session_id" in value && !uuid(value.session_id)) ||
+    ("auto" in value && value.auto !== true) ||
     !kanbanRef(value.ref) ||
     !member(value.kind, CARD_RUN_KINDS) ||
     !reviewKey(value.review_key, value.kind) ||

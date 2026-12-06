@@ -685,7 +685,11 @@ none of its own while one is open, so one stays free for yours.
 
 **Under Decision, VIKI starts a Bot only through its own tested routine, under Start Bots' work.
 Outside Decision, the Checker launcher starts the Checker on a card set to review and the card's
-Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)).** Apart from the
+Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)), and the card starter
+starts a never-started `todo` card in a project you switched on, two at a time
+([The card starter](security.md#the-card-starter)). Stop all holds the card starter for one
+check interval and interrupts the cards that started by themselves; the plan-usage pause holds it;
+after a restart it waits until a chat has run a turn.** Apart from the
 notice of a Bot whose delivery you turned on, it does not message other chats or people or send to
 your phone.
 

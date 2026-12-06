@@ -1246,6 +1246,16 @@ that Engineer and Checker share (see <a href="#bot-worktrees">Bot worktrees</a>)
 passed, <strong>Publish</strong> asks first, then pushes the branch and opens a draft pull request. <strong>Approve</strong> or <strong>Cancel
 card</strong> releases the worktree, and cleanup then removes or archives it. A stopped code card&#x27;s <strong>Resume</strong> goes
 through <strong>Start</strong>. A card also shows one chip per worktree, as &quot;name · stage&quot;, that opens its page in Projects.</p>
+<p>In a project switched to <strong>Bots work on their own</strong> (project <strong>Settings</strong>), a card can also start by
+itself. While a VIKI Agent window is open on the vault, a To do code card with exactly one
+<code>project/&lt;slug&gt;</code> tag, whose owner Bot has that project, starts within about a minute. At most 2 such
+cards run at once; <strong>Start</strong> clicks of your own don&#x27;t count toward the 2. Only a card that has never
+started does this: a stopped or failed card waits for your <strong>Start</strong>. <strong>Stop all</strong> in Decision stops
+the cards that started by themselves and holds new automatic starts for one check interval, and the
+pause at Claude plan usage holds them too. After an app restart, no card starts by itself until a chat
+has run a turn, because Decision has no plan reading until then. <strong>Proactive VIKI</strong> being off or
+paused, and quiet hours, don&#x27;t hold these starts; the project switch does. A card that started by
+itself shows &quot;Started by itself&quot; until the app restarts.</p>
 <p>While Proactive VIKI and <strong>Kanban</strong> are on, VIKI&#x27;s launcher lists the cards that need you and
 reports cards that stopped moving; see the <a href="decision-engine.html#items">Decision guide&#x27;s Items</a>.</p>
 <p>Kanban reads the vault listing and the front matter of up to 128 cards when Kanban opens and each

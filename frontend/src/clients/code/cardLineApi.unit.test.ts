@@ -53,6 +53,27 @@ test("start posts the exact body to the vault's route and parses the claimed run
   expect(await createCardLineApi("tok", reply(reused, 201)).start(V, start)).toEqual(reused);
 });
 
+test("start sends auto only when it is true, never auto: false", async () => {
+  const send = async (body: CardStartBody) => {
+    const fetchImpl = reply(started, 201);
+    await createCardLineApi("tok", fetchImpl).start(V, body);
+    return JSON.parse(String(call(fetchImpl)[1].body));
+  };
+  expect(await send({ ...start, auto: true })).toEqual({ ...start, auto: true });
+  expect(await send(start)).toEqual(start);
+  expect(await send({ ...start, auto: false } as unknown as CardStartBody)).not.toHaveProperty(
+    "auto",
+  );
+});
+
+test("the auto refusal codes map as refusals", async () => {
+  for (const refusal of ["auto_off", "auto_held", "auto_full", "card_started"]) {
+    expect(CARD_LINE_REFUSALS).toContain(refusal);
+    const api = createCardLineApi("tok", reply({ error: { code: refusal, message: "m" } }, 409));
+    expect(await code(api.start(V, start))).toBe(refusal);
+  }
+});
+
 test("publish posts the eight pinned values and parses the pull request", async () => {
   const fetchImpl = reply(published, 201);
   expect(await createCardLineApi("tok", fetchImpl).publish(V, publish)).toEqual(published);
