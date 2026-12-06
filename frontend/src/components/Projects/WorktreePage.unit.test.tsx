@@ -1900,6 +1900,167 @@ describe("pull request actions", () => {
       await settle();
       expect(screen.queryByRole("button", { name: "Open card" })).toBeNull();
     });
+
+    describe("Merge finishes the card", () => {
+      const mergeCard = async (onCardMerged: NonNullable<WorktreePageProps["onCardMerged"]>) => {
+        const view = setup({ row: cardRow(prPull()), onCardMerged }, SYNCED);
+        await settle();
+        click("Merge #41");
+        inDialog("Merge #41");
+        await settle();
+        return view;
+      };
+
+      test("a merged card copy calls onCardMerged once with the card and the number, and says the card is done", async () => {
+        const onCardMerged = vi.fn(() => Promise.resolve(true));
+        await mergeCard(onCardMerged);
+        expect(onCardMerged).toHaveBeenCalledTimes(1);
+        expect(onCardMerged).toHaveBeenCalledWith(CARD, 41, T);
+        expect(
+          statusText("Merged PR #41 and cleaned up the worktree. The card is done."),
+        ).toBeTruthy();
+      });
+
+      test("false says to approve the card on Kanban", async () => {
+        await mergeCard(vi.fn(() => Promise.resolve(false)));
+        expect(
+          statusText(
+            "Merged PR #41 and cleaned up the worktree. Approve the card on Kanban to finish.",
+          ),
+        ).toBeTruthy();
+      });
+
+      test.each([
+        [true, "The card is done."],
+        [false, "Approve the card on Kanban to finish."],
+      ])(
+        "a cleaned merge hands onFinished the sentence for %s, for the note that stays",
+        async (answer, sentence) => {
+          const onFinished = vi.fn();
+          const { merge } = setup(
+            {
+              row: cardRow(prPull()),
+              onFinished,
+              onCardMerged: vi.fn(() => Promise.resolve(answer)),
+            },
+            SYNCED,
+          );
+          const cleanup = decision({ worktree_id: T, reason: "merged" });
+          merge.mockResolvedValueOnce({ outcome: "merged", number: 41, cleanup } as never);
+          await settle();
+          click("Merge #41");
+          inDialog("Merge #41");
+          await settle();
+          expect(onFinished).toHaveBeenCalledTimes(1);
+          expect(onFinished).toHaveBeenCalledWith(cleanup, sentence);
+        },
+      );
+
+      test("null (the card was not in review) adds no sentence, cleaned or kept", async () => {
+        for (const merged of [decision({ worktree_id: T, reason: "merged" }), null]) {
+          const onFinished = vi.fn();
+          const onCardMerged = vi.fn(() => Promise.resolve(null));
+          const { merge } = setup({ row: cardRow(prPull()), onFinished, onCardMerged }, SYNCED);
+          merge.mockResolvedValueOnce({ outcome: "merged", number: 41, cleanup: merged } as never);
+          await settle();
+          click("Merge #41");
+          inDialog("Merge #41");
+          await settle();
+          expect(onCardMerged).toHaveBeenCalledTimes(1);
+          expect(
+            statusText(
+              merged === null
+                ? "Merged PR #41. The worktree stays: Its work is merged. Clean up to remove it."
+                : "Merged PR #41 and cleaned up the worktree.",
+            ),
+          ).toBeTruthy();
+          // No second argument: `toHaveBeenCalledWith(merged)` fails on an extra one.
+          if (merged !== null) expect(onFinished).toHaveBeenCalledWith(merged);
+          cleanup();
+        }
+      });
+
+      test("a throw says the same, and the merge still shows as done", async () => {
+        await mergeCard(vi.fn(() => Promise.reject(new Error("boom"))));
+        expect(
+          statusText(
+            "Merged PR #41 and cleaned up the worktree. Approve the card on Kanban to finish.",
+          ),
+        ).toBeTruthy();
+      });
+
+      test("a kept worktree's text also takes the card's words", async () => {
+        const onCardMerged = vi.fn(() => Promise.resolve(true));
+        const { merge } = setup({ row: cardRow(prPull()), onCardMerged }, SYNCED);
+        merge.mockResolvedValueOnce({ outcome: "merged", number: 41, cleanup: null } as never);
+        await settle();
+        click("Merge #41");
+        inDialog("Merge #41");
+        await settle();
+        expect(onCardMerged).toHaveBeenCalledWith(CARD, 41, T);
+        expect(
+          statusText(
+            "Merged PR #41. The worktree stays: Its work is merged. Clean up to remove it. The card is done.",
+          ),
+        ).toBeTruthy();
+      });
+
+      test("a queued merge never calls it and adds no card words", async () => {
+        const onCardMerged = vi.fn(() => Promise.resolve(true));
+        const { merge } = setup({ row: cardRow(prPull()), onCardMerged }, SYNCED);
+        merge.mockResolvedValueOnce({ outcome: "queued", number: 41, cleanup: null } as never);
+        await settle();
+        click("Merge #41");
+        inDialog("Merge #41");
+        await settle();
+        expect(onCardMerged).not.toHaveBeenCalled();
+        expect(
+          statusText("PR #41 is in GitHub's merge queue. It merges when the queue gets to it."),
+        ).toBeTruthy();
+      });
+
+      test("a refused merge never calls it", async () => {
+        const onCardMerged = vi.fn(() => Promise.resolve(true));
+        const { merge } = setup({ row: cardRow(prPull()), onCardMerged }, SYNCED);
+        merge.mockRejectedValueOnce(new PrActionsApiError("merge_refused"));
+        await settle();
+        click("Merge #41");
+        inDialog("Merge #41");
+        await settle();
+        expect(onCardMerged).not.toHaveBeenCalled();
+      });
+
+      test("a worktree that is not a card's copy never calls it", async () => {
+        const onCardMerged = vi.fn(() => Promise.resolve(true));
+        setup({ row: rowOf(prFactsOf(prPull())), onCardMerged }, SYNCED);
+        await settle();
+        click("Merge #41");
+        inDialog("Merge #41");
+        await settle();
+        expect(onCardMerged).not.toHaveBeenCalled();
+        expect(statusText("Merged PR #41 and cleaned up the worktree.")).toBeTruthy();
+      });
+
+      test("a worktree linked to a card but not its Bot copy never calls it", async () => {
+        const onCardMerged = vi.fn(() => Promise.resolve(true));
+        setup({ row: rowOf(prFactsOf(prPull()), { card: CARD }), onCardMerged }, SYNCED);
+        await settle();
+        click("Merge #41");
+        inDialog("Merge #41");
+        await settle();
+        expect(onCardMerged).not.toHaveBeenCalled();
+        expect(statusText("Merged PR #41 and cleaned up the worktree.")).toBeTruthy();
+      });
+
+      test("a card copy with no handler merges as before", async () => {
+        setup({ row: cardRow(prPull()) }, SYNCED);
+        await settle();
+        click("Merge #41");
+        inDialog("Merge #41");
+        await settle();
+        expect(statusText("Merged PR #41 and cleaned up the worktree.")).toBeTruthy();
+      });
+    });
   });
 
   describe("the page asks for its project's pull requests again", () => {

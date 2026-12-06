@@ -132,7 +132,9 @@ a Bot can read or change. Engineer's starter changes code only in the worktree i
 commits on the worktree's branch, and its instructions say never to push. The push guard refuses
 pushes and GitHub changes in the spellings it recognises (see [The write fence](#the-write-fence));
 it is a guard rail, so protect important branches on GitHub too. Publishing is your click on the
-card, and review and integration happen in **Projects**.
+card, or the app's own once the Checker passes it in a project switched to **Bots work on their
+own** (see [A team using Kanban](#a-team-using-kanban)); review and integration happen in
+**Projects**.
 
 With a persistent vault active, the Bots page (**Manage Bots** under **Add or manage Bots** in
 the left sidebar) lists these groups:
@@ -800,6 +802,26 @@ choices Kanban offers; in a vault without write access the card shows read-only 
 card in Kanban." An **In progress** card's **Open chat** opens the chat its run works in. A Bot
 with no cards shows one line and **Open Kanban**.
 
+Under the header and above the cards, **Usage** shows how much of the Claude plan's 5-hour limit is
+used (for example "38% of the 5-hour limit"), which every chat on the account shares, or **Paused
+until** a time when the plan refuses. The Bot's next routine run follows, and leads the line when
+the plan's use is not known. The block is not drawn when neither is known. Today's use, in tokens,
+is on the Bots page's **Usage**. **Lessons waiting for you** lists the Bot's open Learning
+proposals, newest first, five rows, then **Show N more**; six show all six. A new lesson, fact or
+fact about you has **Apply** and **Reject** in place, when Learning would allow them; a correction
+or a retirement, and any row Learning would not let you answer, has **Open Learning** instead, and
+**Undo** stays in Learning. With no open proposal the section is not drawn.
+
+A **Needs you** or **In progress** card whose work lives in a worktree shows it under its title
+with its stage, its ahead and behind counts and its pull request, and selecting it opens that
+worktree page. The pull request shows only when VIKI Agent knows it; otherwise the chip shows the
+stage and the counts. When the project is untrusted or no longer on disk, the chip shows the stage
+only. **Started by itself** appears under such a card when its newest run started
+itself, and **Draft PR opened by itself** in its place when the Bot also opened the card's draft
+pull request, as on the Kanban card. A **Closed** card shows how often it was sent back when it was, else the Checker's verdict,
+and its pull request while its worktree is still listed. These parts are read only while that
+Bot's Home is on screen, and the only thing they write is an answer to a lesson.
+
 **Automations** follows the cards: the Bot's routines with **Run now**, and the latest run's
 outcome with **Open latest run chat**, plus its Mattermost delivery unless delivery was off for
 that run. The general **Up next** list is not shown beside a Bot's chat; the **Routines** section
@@ -1431,6 +1453,26 @@ pause at Claude plan usage holds them too. After an app restart, no card starts 
 has run a turn, because Decision has no plan reading until then. **Proactive VIKI** being off or
 paused, and quiet hours, don't hold these starts; the project switch does. A card that started by
 itself shows "Started by itself" until the app restarts.
+
+In the same project, a card publishes by itself too. While a VIKI Agent window is open on the vault, a
+review card the Checker passed gets its draft pull request within about a minute, with the commit
+the Checker's check started from, and shows "Draft PR opened by itself" until the app restarts.
+It holds only if the project switch is on, **Stop all** and the plan-usage pause aren't holding
+automatic starts, the check ran a turn and nothing was added to the branch after it, and the branch
+has no commit that also sits on another local branch (work that may never have left this
+computer), no change under `.github/` or to a private file, and no
+workflow that can run on a push or a pull request. It happens at most once per check. Any other
+card, and every card after an app restart, waits for your **Publish**.
+This applies to every code card in a switched-on project, including cards you started yourself.
+Every automatic publish pushes the Bot's checked commit and opens a draft pull request with no look
+from you. Services connected to the repository, such as preview deploys, can run on it, and on a
+public repository the work becomes public. See
+[Security](security.md#pull-request-writes-from-the-window) for what the server checks first.
+
+**Merge #n** on the card's worktree page also finishes the card: it says "The card is done." and
+the card moves to Done with a Handoff line. A merge that is only queued, or one made on GitHub,
+does not: the card shows "Merged — Approve to finish", and **Approve** on Kanban finishes it. If
+the app couldn't write the card, the page says "Approve the card on Kanban to finish."
 
 While Proactive VIKI and **Kanban** are on, VIKI's launcher lists the cards that need you and
 reports cards that stopped moving; see the [Decision guide's Items](decision-engine.md#items).

@@ -6,6 +6,7 @@ import { t, tf } from "../../i18n/t";
 import { Icon } from "../Icon/Icon";
 import type { KanbanCard } from "../Kanban/kanbanCards";
 import { StateMark } from "../LeftRail/StateMark";
+import { WorktreeChip } from "../Projects/WorktreeChip";
 import {
   type BotCardGroup,
   type BotCardGroupId,
@@ -13,6 +14,8 @@ import {
   homeFoldDefault,
   shownRows,
 } from "./botHomeGroups";
+import { type CardWorktree, chipFacts } from "./botHomeWork";
+import { CheckGlyph } from "./CheckGlyph";
 import "./BotHome.css";
 
 export interface BotHomeCardsProps {
@@ -26,7 +29,22 @@ export interface BotHomeCardsProps {
   chatOf: (ref: string) => string | null;
   onOpenChat: (sessionId: string) => void;
   onOpenNote: (ref: string) => void;
+  /** The worktree to show as a chip under a working card, or null for none. */
+  worktreeOf?: ((ref: string) => CardWorktree | null) | undefined;
+  /** The words under a working card that started by itself, or null/empty for none. */
+  autoOf?: ((ref: string) => string | null) | undefined;
+  /** A closed card's one-line result, or empty for none. */
+  resultOf?: ((ref: string) => string) | undefined;
+  onOpenWorktree?: ((workspaceId: string, worktreeId: string) => void) | undefined;
+  /** A group's Show N more was pressed. */
+  onExpand?: ((id: BotCardGroupId) => void) | undefined;
 }
+
+const CHECK_WORD = {
+  failed: t("work_tab.tree.checks_failed"),
+  passed: t("work_tab.tree.checks_passed"),
+  running: t("work_tab.tree.checks_running"),
+} as const;
 
 const GROUP_TITLE: Record<BotCardGroupId, string> = {
   needs: t("bots.home.group.needs"),
@@ -35,13 +53,56 @@ const GROUP_TITLE: Record<BotCardGroupId, string> = {
   closed: t("bots.home.group.closed"),
 };
 
+/** A card's worktree as one chip: name, stage, then the PR words and the checks glyph. Names and
+ * facts are text nodes. */
+export function BotHomeChip({
+  worktree,
+  onOpen,
+}: {
+  worktree: CardWorktree;
+  onOpen: (workspaceId: string, worktreeId: string) => void;
+}): ReactElement {
+  const { text, checks } = chipFacts(worktree);
+  // The text gets its own span so it truncates while the glyph keeps its size.
+  const facts =
+    text === "" && checks === null ? undefined : (
+      <>
+        {text === "" ? null : <span className="bot-home-chip-facts-text">{text}</span>}
+        {checks === null ? null : <CheckGlyph state={checks} label={CHECK_WORD[checks]} />}
+      </>
+    );
+  // The button's name replaces its content, so the facts and the checks' word go in it too.
+  const factsLabel = [text, checks === null ? "" : CHECK_WORD[checks]]
+    .filter((word) => word !== "")
+    .join(" · ");
+  return (
+    <div className="bot-home-chip">
+      <WorktreeChip
+        worktreeId={worktree.worktreeId}
+        name={worktree.name}
+        stage={worktree.stage}
+        facts={facts}
+        factsLabel={factsLabel}
+        title={t("bots.home.chip.open")}
+        onOpen={(id) => onOpen(worktree.workspaceId, id)}
+      />
+    </div>
+  );
+}
+
+type RowExtras = Pick<BotHomeCardsProps, "worktreeOf" | "autoOf" | "resultOf" | "onOpenWorktree">;
+
 function CardRow({
   card,
   group,
   chat,
   onOpenChat,
   onOpenNote,
-}: {
+  worktreeOf,
+  autoOf,
+  resultOf,
+  onOpenWorktree,
+}: RowExtras & {
   card: KanbanCard;
   group: BotCardGroupId;
   chat: string | null;
@@ -49,6 +110,10 @@ function CardRow({
   onOpenNote: (ref: string) => void;
 }): ReactElement {
   const titleId = useId();
+  const working = group === "working";
+  const worktree = working && onOpenWorktree ? (worktreeOf?.(card.ref) ?? null) : null;
+  const auto = working ? (autoOf?.(card.ref) ?? "") : "";
+  const result = group === "closed" ? (resultOf?.(card.ref) ?? "") : "";
   const mark = group === "working" ? "working" : card.status === "done" ? "done" : null;
   return (
     <li className="bot-home-row">
@@ -71,6 +136,15 @@ function CardRow({
           {t("kanban.card.open_chat")}
         </button>
       ) : null}
+      {worktree || auto !== "" || result !== "" ? (
+        <div className="bot-home-row-extra">
+          {worktree && onOpenWorktree ? (
+            <BotHomeChip worktree={worktree} onOpen={onOpenWorktree} />
+          ) : null}
+          {auto !== "" ? <p className="bot-home-auto">{auto}</p> : null}
+          {result !== "" ? <p className="bot-home-result">{result}</p> : null}
+        </div>
+      ) : null}
     </li>
   );
 }
@@ -83,6 +157,11 @@ function Group({
   chatOf,
   onOpenChat,
   onOpenNote,
+  worktreeOf,
+  autoOf,
+  resultOf,
+  onOpenWorktree,
+  onExpand,
 }: Omit<BotHomeCardsProps, "groups" | "folds"> & {
   group: BotCardGroup;
   open: boolean;
@@ -122,12 +201,23 @@ function Group({
                   chat={chatOf(card.ref)}
                   onOpenChat={onOpenChat}
                   onOpenNote={onOpenNote}
+                  worktreeOf={worktreeOf}
+                  autoOf={autoOf}
+                  resultOf={resultOf}
+                  onOpenWorktree={onOpenWorktree}
                 />
               ))}
             </ul>
           )}
           {hidden > 0 ? (
-            <button type="button" className="bot-home-more" onClick={() => setAll(true)}>
+            <button
+              type="button"
+              className="bot-home-more"
+              onClick={() => {
+                setAll(true);
+                onExpand?.(group.id);
+              }}
+            >
               {tf("bots.home.showMore", { count: hidden })}
             </button>
           ) : null}
@@ -145,6 +235,11 @@ export function BotHomeCards({
   chatOf,
   onOpenChat,
   onOpenNote,
+  worktreeOf,
+  autoOf,
+  resultOf,
+  onOpenWorktree,
+  onExpand,
 }: BotHomeCardsProps): ReactElement {
   return (
     <div className="bot-home-groups">
@@ -160,6 +255,11 @@ export function BotHomeCards({
             chatOf={chatOf}
             onOpenChat={onOpenChat}
             onOpenNote={onOpenNote}
+            worktreeOf={worktreeOf}
+            autoOf={autoOf}
+            resultOf={resultOf}
+            onOpenWorktree={onOpenWorktree}
+            onExpand={onExpand}
           />
         ))}
     </div>

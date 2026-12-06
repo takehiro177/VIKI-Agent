@@ -970,3 +970,28 @@ describe("a waiting publish (D-7)", () => {
     expect(within(second).queryByText(t("kanban.card.publish_waiting"))).toBeNull();
   });
 });
+
+describe("an item's extra slot", () => {
+  it("draws right after the title and changes nothing else", () => {
+    const base = setup({ items: [item({ read: read({ what: "Why" }) })] });
+    const stripIds = (html: string) => html.replace(/_r_\w+_/g, "ID");
+    const before = stripIds(base.container.innerHTML);
+    const h3 = base.container.querySelector("h3");
+    expect(h3?.nextElementSibling?.tagName).toBe("P");
+    cleanup();
+    const withExtra = setup({
+      items: [item({ read: read({ what: "Why" }), extra: <i data-extra="1">x</i> })],
+    });
+    const h3b = withExtra.container.querySelector("h3");
+    expect(h3b?.nextElementSibling?.getAttribute("data-extra")).toBe("1");
+    expect(stripIds(withExtra.container.innerHTML)).toBe(
+      before.replace("</h3>", '</h3><i data-extra="1">x</i>'),
+    );
+  });
+
+  it("renders a string extra as text", () => {
+    const { container } = setup({ items: [item({ extra: "<b>no</b>" })] });
+    expect(container.querySelector("article b")).toBeNull();
+    expect(container.querySelector("h3")?.nextSibling?.textContent).toBe("<b>no</b>");
+  });
+});

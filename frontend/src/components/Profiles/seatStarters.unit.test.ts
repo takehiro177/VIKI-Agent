@@ -110,7 +110,7 @@ describe("seat starters", () => {
   it("keep Engineer code work in the named copy, commit only and leave publishing to the owner", () => {
     const engineer = SEAT_STARTERS.find((starter) => starter.name === "Engineer");
     expect(engineer?.instructions).toContain(
-      "- Code: use only the copy this chat names, never the original folder. Commit on the card's branch; never push. The owner publishes from the card.",
+      "- Code: use only the copy this chat names, never the original folder. Commit on the card's branch; never push. VIKI Agent publishes from the card.",
     );
     expect(engineer?.instructions).not.toContain("Hand review and integration to Code");
     expect(engineer?.instructions).toContain(

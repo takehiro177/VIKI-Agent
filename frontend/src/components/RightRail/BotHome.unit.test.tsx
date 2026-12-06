@@ -1,5 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PullJson, PullProjectRowJson } from "../../clients/code/pullsApi";
+import type { LimitsApi } from "../../clients/conversations/limitsApi";
+import type { BotLearningApi, LearningProposal } from "../../clients/messaging/botLearningApi";
 import type {
   BotCardRun,
   BotDeliveryReceipt,
@@ -8,6 +11,14 @@ import type {
 } from "../../clients/messaging/botsApi";
 import { t, tf } from "../../i18n/t";
 import type { DisplayMetadata } from "../../state/noteMetadata";
+import type {
+  HealthRead,
+  ProjectGroup,
+  ProjectRow,
+  ProjectsTimers,
+  PullRead,
+} from "../../state/projects";
+import { PULL_OPEN_MS } from "../../state/pullRefresh";
 import type {
   VaultApi,
   VaultMetadataBatch,
@@ -19,7 +30,7 @@ import { TEAM } from "../Bots/team";
 import { KanbanView } from "../Kanban/KanbanView";
 import { wakeThreadMessage } from "../Kanban/kanbanMessage";
 import type { KanbanWrite, WakeResult } from "../Kanban/useCardAnswer";
-import { BotHome, type BotHomeProps } from "./BotHome";
+import { BotHome, type BotHomeProps, type BotHomeWork } from "./BotHome";
 
 afterEach(() => {
   cleanup();
@@ -591,5 +602,599 @@ describe("BotHome Resume of a code card", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Resume/ }));
     await waitFor(() => expect(onResume).toHaveBeenCalledTimes(1));
     expect(onStartCard).not.toHaveBeenCalled();
+  });
+});
+
+/** The parts S6 joins: a Bot's worktrees, usage, lessons and the closed cards' results. */
+const ordinary = { name: "Vault", policy: "ordinary", active: true } as const;
+const ready = (over: Partial<BotRow> = {}) =>
+  botNamed("Engineer", "engineer", { workspace: ordinary, ...over });
+
+function wtRow(id: string, ref: string, over: Partial<ProjectRow> = {}): ProjectRow {
+  return {
+    key: id,
+    kind: "worktree",
+    worktreeId: id,
+    pendingId: null,
+    workspaceId: "ws",
+    name: id,
+    branch: `viki/${id}`,
+    purpose: "",
+    pinned: false,
+    card: { vault_id: "w1", ref },
+    origin: "ui",
+    bot: false,
+    facts: {
+      trusted: true,
+      phase: "made",
+      missing: false,
+      merged: false,
+      chats: { count: 0, waitingId: null, runningId: null },
+      git: null,
+    },
+    stage: "working",
+    action: { kind: "none" },
+    error: null,
+    ...over,
+  };
+}
+function wtGroup(rows: ProjectRow[], over: Partial<ProjectGroup> = {}): ProjectGroup {
+  return {
+    workspaceId: "ws",
+    name: "viki",
+    root: "C:/code/viki",
+    gone: false,
+    trusted: true,
+    mergedCheck: "ok",
+    mainChats: { count: 0, waitingId: null, runningId: null },
+    base: "origin/main",
+    baseRemote: "origin",
+    main: { branch: "main", changes: 0, truncated: false },
+    rows,
+    ...over,
+  };
+}
+const openPull = (id: string): PullProjectRowJson => ({
+  worktree_id: id,
+  pull: {
+    number: 41,
+    title: "t",
+    url: "https://github.com/o/r/pull/41",
+    state: "OPEN",
+    is_draft: false,
+    review_decision: null,
+    head_ref_name: "h",
+    head_ref_oid: "a".repeat(40),
+    updated_at: null,
+    checks: [],
+  } satisfies PullJson,
+  others: [],
+  head_matches: true,
+});
+const pullRead = (entries: Record<string, PullProjectRowJson> = {}): PullRead => ({
+  status: "ok",
+  refusal: null,
+  byWorktree: new Map(Object.entries(entries)),
+});
+
+function workOf(rows: ProjectRow[], over: Partial<BotHomeWork> = {}): BotHomeWork {
+  return {
+    groups: [wtGroup(rows)],
+    pulls: new Map<string, PullRead>(),
+    health: new Map<string, HealthRead>(),
+    refreshRoots: vi.fn(),
+    nudge: vi.fn(),
+    onOpenWorktree: vi.fn(),
+    ...over,
+  };
+}
+
+/** Timers that never fire by themselves; `delays()` lists the armed ones. */
+function fakeTimers() {
+  const armed = new Map<number, number>();
+  let next = 1;
+  const timers: ProjectsTimers = {
+    set: (_callback, ms) => {
+      armed.set(next, ms);
+      return next++;
+    },
+    clear: (handle) => {
+      armed.delete(handle);
+    },
+  };
+  return { timers, delays: () => [...armed.values()] };
+}
+
+/** A plan reading with 38% of the five-hour limit used, so the usage line has something to say. */
+function limitsOf() {
+  const reading = {
+    observed_at: new Date().toISOString(),
+    status: "allowed",
+    limiting: null,
+    utilization: null,
+    resets_at: null,
+    windows: {
+      five_hour: { utilization: 0.38, resets_at: Date.now() / 1000 + 3 * 3600 },
+      seven_day: null,
+    },
+  };
+  const get = vi.fn(async () => reading);
+  return { get, limitsApi: { get } as unknown as LimitsApi };
+}
+const proposal = (id: string, over: Partial<LearningProposal> = {}): LearningProposal => ({
+  proposal_id: id,
+  op: "lesson_add",
+  state: "open",
+  claim: `Claim ${id}`,
+  target_claim: "",
+  why: "",
+  evidence: [],
+  result_id: null,
+  created_at: "2026-11-09T11:00:00.000Z",
+  decided_at: null,
+  ...over,
+});
+function learningOf(proposals: LearningProposal[]) {
+  const overview = vi.fn(async (botId: string) => ({
+    bot_id: botId,
+    running: null,
+    records_readable: true,
+    runs: [],
+    proposals,
+    records: [],
+    tainted_sessions: [],
+    episodes: { unreflected: 0, last_finished_at: null },
+    legacy_files: 0,
+  }));
+  const decide = vi.fn(async () => "applied" as const);
+  return { overview, decide, api: { overview, decide } as unknown as BotLearningApi };
+}
+
+/** Cards by ref; a done card's note carries the given verdict. */
+function closedApi(cards: Record<string, Card>, verdicts: Record<string, "PASS" | "FAIL"> = {}) {
+  const base = cardsApi(cards);
+  const note = vi.fn(async (_id: string, ref: string) =>
+    ref in verdicts
+      ? { note: { source: `## Check\nVerdict: ${verdicts[ref]}\n`, sha256: SHA } }
+      : rawNote(cardSource(cards[ref]?.status ?? "todo")),
+  );
+  return { api: { ...base, note } as Api, note };
+}
+const noteRefs = (note: { mock: { calls: unknown[][] } }) => note.mock.calls.map((c) => c[1]);
+
+const follows = (a: Element | null, b: Element | null) =>
+  Boolean(a && b && a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+describe("BotHome order and the new parts", () => {
+  const cards: Record<string, Card> = {
+    "kanban/b.md": { status: "blocked", tags: OWN, title: "Fix login" },
+    "kanban/w.md": { status: "working", tags: OWN, title: "Build form" },
+    "kanban/t.md": { status: "todo", tags: OWN, title: "Plan release" },
+    "kanban/d.md": { status: "done", tags: OWN, title: "Ship docs" },
+  };
+  const allOpen = new Map([
+    ["home:planned", true],
+    ["home:closed", true],
+  ]);
+
+  it("draws header, Usage, Lessons, Needs you, In progress, Planned, Closed, Automations", async () => {
+    const u = limitsOf();
+    const l = learningOf([proposal("p1")]);
+    setup(closedApi(cards).api, {
+      bot: ready(),
+      botsApi: botsOf([ready()]),
+      folds: allOpen,
+      limitsApi: u.limitsApi,
+      learningApi: l.api,
+      routines: <p className="slot">Routine slot</p>,
+    });
+    await screen.findByText("Claim p1");
+    await screen.findByText(tf("bots.home.usage.plan", { percent: 38 }));
+    const r = region();
+    const order = [
+      r.querySelector(".bot-home-header") ?? within(r).getByText("Engineer"),
+      r.querySelector(".bot-home-usage"),
+      r.querySelector(".bot-home-lessons"),
+      r.querySelector("[data-group=needs]"),
+      r.querySelector("[data-group=working]"),
+      r.querySelector("[data-group=planned]"),
+      r.querySelector("[data-group=closed]"),
+      r.querySelector(".slot"),
+    ];
+    for (const part of order) expect(part).toBeTruthy();
+    for (let i = 1; i < order.length; i++)
+      expect(follows(order[i - 1] ?? null, order[i] ?? null)).toBe(true);
+  });
+
+  it("with none of the new props draws no usage and no lessons and reads nothing extra", async () => {
+    setup(closedApi(cards).api, { bot: ready(), botsApi: botsOf([ready()]) });
+    await screen.findByText("Build form");
+    expect(region().querySelector(".bot-home-usage")).toBeNull();
+    expect(region().querySelector(".bot-home-lessons")).toBeNull();
+  });
+
+  it("shows a worktree chip under a Needs you card and an In progress card, and opens it", async () => {
+    const work = workOf(
+      [wtRow("w-needs", "kanban/b.md", { stage: "needs_you" }), wtRow("w-work", "kanban/w.md")],
+      { pulls: new Map([["ws", pullRead({ "w-work": openPull("w-work") })]]) },
+    );
+    setup(closedApi(cards).api, { bot: ready(), botsApi: botsOf([ready()]), work });
+    await screen.findByText("Build form");
+    const needs = region().querySelector("[data-group=needs]") as HTMLElement;
+    const working = region().querySelector("[data-group=working]") as HTMLElement;
+    expect(within(needs).getByRole("button", { name: /^w-needs/ })).toBeTruthy();
+    const chip = within(working).getByRole("button", { name: /^w-work/ });
+    expect(chip.textContent).toContain("#41");
+    fireEvent.click(chip);
+    expect(work.onOpenWorktree).toHaveBeenCalledWith("ws", "w-work");
+    fireEvent.click(within(needs).getByRole("button", { name: /^w-needs/ }));
+    expect(work.onOpenWorktree).toHaveBeenCalledWith("ws", "w-needs");
+  });
+
+  it("draws no chip for a card without a worktree, for a worktree of another vault, or without work", async () => {
+    const stray = wtRow("elsewhere", "kanban/w.md", {
+      card: { vault_id: "other", ref: "kanban/w.md" },
+    });
+    const none = workOf([stray, wtRow("no-card", "kanban/zz.md")]);
+    const { unmount } = setup(closedApi(cards).api, {
+      bot: ready(),
+      botsApi: botsOf([ready()]),
+      work: none,
+    });
+    await screen.findByText("Build form");
+    expect(region().querySelector(".worktree-chip")).toBeNull();
+    unmount();
+    setup(closedApi(cards).api, { bot: ready(), botsApi: botsOf([ready()]) });
+    await screen.findByText("Build form");
+    expect(region().querySelector(".worktree-chip")).toBeNull();
+  });
+
+  it("renders a worktree name as text, never as markup", async () => {
+    const name = "<b>boom</b>";
+    const work = workOf([wtRow("w-work", "kanban/w.md", { name })]);
+    setup(closedApi(cards).api, { bot: ready(), botsApi: botsOf([ready()]), work });
+    await screen.findByText("Build form");
+    expect(within(region()).getByText(name)).toBeTruthy();
+    expect(region().querySelector("b")).toBeNull();
+  });
+
+  it("says a card started by itself under Needs you and In progress, never under Planned or Closed", async () => {
+    const auto = botNamed("Engineer", "engineer", {
+      workspace: ordinary,
+      card_runs: ["b", "w", "t", "d"].map((c) => runOf({ ref: `kanban/${c}.md`, auto: true })),
+    });
+    setup(closedApi(cards).api, { bot: auto, botsApi: botsOf([auto]), folds: allOpen });
+    await screen.findByText("Build form");
+    const words = t("kanban.card.started_itself");
+    const inGroup = (id: string) =>
+      within(region().querySelector(`[data-group=${id}]`) as HTMLElement).queryAllByText(words);
+    expect(inGroup("needs")).toHaveLength(1);
+    expect(inGroup("working")).toHaveLength(1);
+    expect(inGroup("planned")).toHaveLength(0);
+    expect(inGroup("closed")).toHaveLength(0);
+  });
+
+  it("says the draft PR was opened by itself in place of started by itself, as Kanban does", async () => {
+    const published = botNamed("Engineer", "engineer", {
+      workspace: ordinary,
+      card_runs: [runOf({ ref: "kanban/w.md", auto: true, auto_published: true })],
+    });
+    setup(closedApi(cards).api, { bot: published, botsApi: botsOf([published]), folds: allOpen });
+    await screen.findByText("Build form");
+    const working = within(region().querySelector("[data-group=working]") as HTMLElement);
+    expect(working.queryAllByText(t("kanban.card.published_itself"))).toHaveLength(1);
+    expect(working.queryAllByText(t("kanban.card.started_itself"))).toHaveLength(0);
+  });
+
+  it("says nothing for a card whose run did not start by itself", async () => {
+    const plain = botNamed("Engineer", "engineer", {
+      workspace: ordinary,
+      card_runs: [runOf({ ref: "kanban/w.md" })],
+    });
+    setup(closedApi(cards).api, { bot: plain, botsApi: botsOf([plain]) });
+    await screen.findByText("Build form");
+    expect(screen.queryByText(t("kanban.card.started_itself"))).toBeNull();
+  });
+});
+
+describe("BotHome closed results", () => {
+  const closed = (n: number): Record<string, Card> =>
+    Object.fromEntries(
+      Array.from({ length: n }, (_, i) => [
+        `kanban/c${i + 1}.md`,
+        { status: "done", tags: OWN, title: `Closed ${i + 1}` },
+      ]),
+    );
+  const verdicts = (n: number): Record<string, "PASS"> =>
+    Object.fromEntries(Array.from({ length: n }, (_, i) => [`kanban/c${i + 1}.md`, "PASS"]));
+  const open = new Map([["home:closed", true]]);
+  const noteCalls = (note: ReturnType<typeof closedApi>["note"]) =>
+    noteRefs(note).filter((ref) => String(ref).startsWith("kanban/c"));
+
+  it("reads no closed body while Closed is folded", async () => {
+    const { api, note } = closedApi(closed(2), verdicts(2));
+    setup(api, { bot: ready(), botsApi: botsOf([ready()]) });
+    await screen.findByRole("button", { name: /^Closed/ });
+    await act(async () => {});
+    expect(noteCalls(note)).toEqual([]);
+  });
+
+  it("reads the shown closed rows once Closed is open, and says how each ended", async () => {
+    const { api, note } = closedApi(closed(2), verdicts(2));
+    setup(api, { bot: ready(), botsApi: botsOf([ready()]), folds: open });
+    await waitFor(() => expect(screen.getAllByText(t("kanban.card.checker_pass"))).toHaveLength(2));
+    expect(noteCalls(note)).toEqual(["kanban/c1.md", "kanban/c2.md"]);
+  });
+
+  it("reads only the five shown rows, the rest after Show more, and each note once", async () => {
+    const { api, note } = closedApi(closed(8), verdicts(8));
+    setup(api, { bot: ready(), botsApi: botsOf([ready()]), folds: open });
+    await waitFor(() => expect(screen.getAllByText(t("kanban.card.checker_pass"))).toHaveLength(5));
+    expect(noteCalls(note)).toHaveLength(5);
+    fireEvent.click(screen.getByRole("button", { name: tf("bots.home.showMore", { count: 3 }) }));
+    await waitFor(() => expect(screen.getAllByText(t("kanban.card.checker_pass"))).toHaveLength(8));
+    expect(noteCalls(note)).toHaveLength(8);
+    expect(new Set(noteCalls(note)).size).toBe(8);
+  });
+
+  it("puts the sent-back count and the pull request on a closed row", async () => {
+    const sent = botNamed("Engineer", "engineer", {
+      workspace: ordinary,
+      card_runs: [runOf({ ref: "kanban/c1.md", fixes: 1, state: "ended" })],
+    });
+    const merged = wtRow("w-done", "kanban/c1.md", { stage: "merged" });
+    const work = workOf([merged]);
+    const { api } = closedApi(closed(1), verdicts(1));
+    setup(api, { bot: sent, botsApi: botsOf([sent]), folds: open, work });
+    expect(await screen.findByText(t("bots.home.result.sentOnce"), { exact: false })).toBeTruthy();
+  });
+
+  it("draws no result when the body cannot be read", async () => {
+    const { api } = closedApi(closed(1), verdicts(1));
+    const failing = { ...api, note: vi.fn().mockRejectedValue(new Error("down")) } as Api;
+    setup(failing, { bot: ready(), botsApi: botsOf([ready()]), folds: open });
+    await screen.findByText("Closed 1");
+    await act(async () => {});
+    expect(screen.queryByText(t("kanban.card.checker_pass"))).toBeNull();
+  });
+});
+
+describe("BotHome reads while shown", () => {
+  const cards: Record<string, Card> = {
+    "kanban/w.md": { status: "working", tags: OWN, title: "Build form" },
+  };
+  const rows = () => [wtRow("w-work", "kanban/w.md")];
+
+  it("asks for roots, health and pull requests when shown, and not when hidden", async () => {
+    const u = limitsOf();
+    const l = learningOf([]);
+    const askPulls = vi.fn();
+    const work = workOf(rows(), { askPulls });
+    const props = {
+      bot: ready(),
+      botsApi: botsOf([ready()]),
+      work,
+      limitsApi: u.limitsApi,
+      learningApi: l.api,
+      shown: false,
+    };
+    const view = setup(closedApi(cards).api, props);
+    await screen.findByText("Build form");
+    await act(async () => {});
+    expect(work.refreshRoots).not.toHaveBeenCalled();
+    expect(work.nudge).not.toHaveBeenCalled();
+    expect(askPulls).not.toHaveBeenCalled();
+    expect(u.get).not.toHaveBeenCalled();
+    expect(l.overview).not.toHaveBeenCalled();
+    expect(region().querySelector(".bot-home-usage")).toBeNull();
+    view.rerender(<BotHome {...view.props} {...props} shown={true} />);
+    await waitFor(() => expect(askPulls).toHaveBeenCalledWith("ws"));
+    expect(work.refreshRoots).toHaveBeenCalledTimes(1);
+    expect(work.nudge).toHaveBeenCalledWith(["ws"]);
+    await waitFor(() => expect(u.get).toHaveBeenCalledTimes(1));
+    expect(l.overview).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks at most four projects", async () => {
+    const many = ["p1", "p2", "p3", "p4", "p5", "p6"];
+    const refs = many.map((_p, i) => `kanban/w${i}.md`);
+    const api = cardsApi(
+      Object.fromEntries(refs.map((ref) => [ref, { status: "working", tags: OWN, title: ref }])),
+    );
+    const groups = many.map((p, i) =>
+      wtGroup([wtRow(`wt${i}`, refs[i] ?? "", { workspaceId: p })], { workspaceId: p }),
+    );
+    const work = workOf([], { groups });
+    setup(api, { bot: ready(), botsApi: botsOf([ready()]), work });
+    await waitFor(() => expect(work.nudge).toHaveBeenCalled());
+    expect(work.nudge).toHaveBeenLastCalledWith(["p1", "p2", "p3", "p4"]);
+  });
+
+  describe("which projects are asked", () => {
+    // Three closed projects sit before the two working ones in the store's order.
+    const refs = ["c1", "c2", "c3", "c4", "c5"].map((c) => `kanban/${c}.md`);
+    const projectOf = ["c1", "c1", "c2", "c2", "c3"];
+    const cardSet: Record<string, Card> = {
+      ...Object.fromEntries(refs.map((ref) => [ref, { status: "done", tags: OWN, title: ref }])),
+      "kanban/w1.md": { status: "working", tags: OWN, title: "Work one" },
+      "kanban/w2.md": { status: "working", tags: OWN, title: "Work two" },
+    };
+    const workWith = () => {
+      const closedGroups = refs.map((ref, i) =>
+        wtGroup([wtRow(`cw${i}`, ref, { workspaceId: projectOf[i] ?? "" })], {
+          workspaceId: projectOf[i] ?? "",
+        }),
+      );
+      const workGroups = ["w1", "w2"].map((p) =>
+        wtGroup([wtRow(`${p}-wt`, `kanban/${p}.md`, { workspaceId: p })], { workspaceId: p }),
+      );
+      return workOf([], { groups: [...closedGroups, ...workGroups] });
+    };
+
+    it("asks only the working projects while Closed is folded", async () => {
+      const work = workWith();
+      setup(closedApi(cardSet).api, { bot: ready(), botsApi: botsOf([ready()]), work });
+      await screen.findByText("Work one");
+      await waitFor(() => expect(work.nudge).toHaveBeenCalled());
+      expect(work.nudge).toHaveBeenLastCalledWith(["w1", "w2"]);
+    });
+
+    it("adds the drawn closed rows' projects after the working ones, cut at four", async () => {
+      const work = workWith();
+      setup(closedApi(cardSet).api, {
+        bot: ready(),
+        botsApi: botsOf([ready()]),
+        work,
+        folds: new Map([["home:closed", true]]),
+      });
+      await screen.findByText("Work one");
+      await waitFor(() => expect(work.nudge).toHaveBeenCalled());
+      expect(work.nudge).toHaveBeenLastCalledWith(["w1", "w2", "c1", "c2"]);
+    });
+  });
+
+  it("keeps the 60 s timer only while shown and only while a chip's pull request is open", async () => {
+    const clock = fakeTimers();
+    const work = workOf(rows());
+    const props = { bot: ready(), botsApi: botsOf([ready()]), timers: clock.timers };
+    const view = setup(closedApi(cards).api, { ...props, work });
+    await screen.findByText("Build form");
+    expect(clock.delays()).toEqual([]);
+    const settled = workOf(rows(), {
+      pulls: new Map([["ws", pullRead({ "w-work": openPull("w-work") })]]),
+    });
+    view.rerender(<BotHome {...view.props} {...props} work={settled} />);
+    await waitFor(() => expect(clock.delays()).toEqual([PULL_OPEN_MS]));
+    view.rerender(<BotHome {...view.props} {...props} work={settled} shown={false} />);
+    await waitFor(() => expect(clock.delays()).toEqual([]));
+  });
+
+  it("reads usage and lessons again on a new cue", async () => {
+    const u = limitsOf();
+    const l = learningOf([]);
+    const props = {
+      bot: ready(),
+      botsApi: botsOf([ready()]),
+      limitsApi: u.limitsApi,
+      learningApi: l.api,
+      cue: "a:1",
+    };
+    const view = setup(closedApi(cards).api, props);
+    await waitFor(() => expect(l.overview).toHaveBeenCalledTimes(1));
+    view.rerender(<BotHome {...view.props} {...props} cue="a:2" />);
+    await waitFor(() => expect(l.overview).toHaveBeenCalledTimes(2));
+    expect(u.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("draws no usage or lessons and reads nothing for a Bot of another vault", async () => {
+    const away = botNamed("Engineer", "engineer", { workspace_id: "w2", workspace: ordinary });
+    const u = limitsOf();
+    const l = learningOf([proposal("p1")]);
+    const work = workOf(rows());
+    setup(closedApi(cards).api, {
+      bot: away,
+      botsApi: botsOf([away]),
+      work,
+      limitsApi: u.limitsApi,
+      learningApi: l.api,
+      nextRuns: ["2026-11-09T13:00:00.000Z"],
+    });
+    await act(async () => {});
+    expect(region().querySelector(".bot-home-usage")).toBeNull();
+    expect(region().querySelector(".bot-home-lessons")).toBeNull();
+    expect(u.get).not.toHaveBeenCalled();
+    expect(l.overview).not.toHaveBeenCalled();
+    expect(work.refreshRoots).not.toHaveBeenCalled();
+    expect(work.nudge).not.toHaveBeenCalled();
+  });
+});
+
+describe("BotHome lessons", () => {
+  const cards: Record<string, Card> = {
+    "kanban/w.md": { status: "working", tags: OWN, title: "Build form" },
+  };
+
+  it("applies a new lesson in place and reads the list again", async () => {
+    const l = learningOf([proposal("p1")]);
+    setup(closedApi(cards).api, { bot: ready(), botsApi: botsOf([ready()]), learningApi: l.api });
+    await screen.findByText("Claim p1");
+    fireEvent.click(within(region()).getByRole("button", { name: t("bots.learning.apply") }));
+    await waitFor(() => expect(l.decide).toHaveBeenCalledWith("p1", "apply"));
+    await waitFor(() => expect(l.overview).toHaveBeenCalledTimes(2));
+  });
+
+  it.each([
+    ["a vault that is not ordinary", { name: "Vault", policy: "existing_readonly", active: true }],
+    ["a vault that is not active", { name: "Vault", policy: "ordinary", active: false }],
+  ] as const)("sends the owner to Learning, not in place, for %s", async (_name, workspace) => {
+    const bot = botNamed("Engineer", "engineer", { workspace });
+    const l = learningOf([proposal("p1")]);
+    const { props } = setup(closedApi(cards).api, {
+      bot,
+      botsApi: botsOf([bot]),
+      learningApi: l.api,
+    });
+    if (workspace.policy !== "ordinary") {
+      // Learning is read only for an ordinary vault.
+      await act(async () => {});
+      expect(l.overview).not.toHaveBeenCalled();
+      return;
+    }
+    await screen.findByText("Claim p1");
+    expect(within(region()).queryByRole("button", { name: t("bots.learning.apply") })).toBeNull();
+    fireEvent.click(within(region()).getByRole("button", { name: t("bots.home.lessons.open") }));
+    expect(props.onShowBot).toHaveBeenCalledWith("team");
+  });
+
+  it("sends the owner to Learning for an archived profile", async () => {
+    const base = ready();
+    const archived = {
+      ...base,
+      profile: { ...(base.profile as NonNullable<BotRow["profile"]>), archived: true },
+    } as BotRow;
+    const l = learningOf([proposal("p1")]);
+    const { props } = setup(closedApi(cards).api, {
+      bot: archived,
+      botsApi: botsOf([archived]),
+      learningApi: l.api,
+    });
+    await screen.findByText("Claim p1");
+    expect(within(region()).queryByRole("button", { name: t("bots.learning.apply") })).toBeNull();
+    fireEvent.click(within(region()).getByRole("button", { name: t("bots.home.lessons.open") }));
+    expect(props.onShowBot).toHaveBeenCalledWith("team");
+  });
+
+  it("names a lesson's source by the card whose run held the session, else labelOf", async () => {
+    const SOURCE = "aaaaaaaa-2222-4333-8444-555555555555";
+    const OTHER = "bbbbbbbb-2222-4333-8444-555555555555";
+    const bot = ready({ card_runs: [runOf({ ref: "kanban/w.md", session_id: SOURCE })] });
+    const l = learningOf([
+      proposal("p1", {
+        claim: "From a card",
+        evidence: [{ session_id: SOURCE, quote: null }],
+      }),
+      proposal("p2", {
+        claim: "From a chat",
+        created_at: "2026-11-09T10:00:00.000Z",
+        evidence: [{ session_id: OTHER, quote: null }],
+      }),
+    ]);
+    const labelOf = (id: string) => (id === OTHER ? "Weekly sync" : null);
+    setup(closedApi(cards).api, {
+      bot,
+      botsApi: botsOf([bot]),
+      learningApi: l.api,
+      labelOf,
+    });
+    await screen.findByText("From a card");
+    expect(screen.getByText(/From “Build form”/)).toBeTruthy();
+    expect(screen.getByText(/From “Weekly sync”/)).toBeTruthy();
+  });
+
+  it("renders a lesson's words as text", async () => {
+    const l = learningOf([proposal("p1", { claim: "<i>never</i>" })]);
+    setup(closedApi(cards).api, { bot: ready(), botsApi: botsOf([ready()]), learningApi: l.api });
+    await screen.findByText("<i>never</i>");
+    expect(region().querySelector("i")).toBeNull();
   });
 });

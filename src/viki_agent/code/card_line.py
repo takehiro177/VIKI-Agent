@@ -538,7 +538,7 @@ class CardLine:
         if auto is not None:
             if found.status != "todo":
                 raise CodeError("card_changed")
-            self._require_auto(folder_id)
+            self.require_auto(folder_id)
             with self._store._connection() as connection:
                 self._require_first_start(connection, vault_id, key, auto)
         copy = self._store.card_copy(vault_id, key)
@@ -595,7 +595,7 @@ class CardLine:
             raise CodeError("failed")
         return {"worktree_id": row["worktree_id"], "branch": row["branch"]}
 
-    def _require_auto(self, folder_id: str) -> None:
+    def require_auto(self, folder_id: str) -> None:
         """An automatic Start's switch and hold: `auto_off` unless the card's project is in
         `bots.auto_projects` of settings that read and are not read-only, and is still a
         trusted (`ordinary`), persistent code folder; `auto_held` while the bound hold holds

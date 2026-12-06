@@ -3,6 +3,8 @@ automatic first start (E1b): `POST /api/v2/kanban/{vault_id}/start` (`CardLine.s
 `.../publish` (`CardPublish.publish`, 201) and `.../release` (`CardLine.release`, 200). Start's
 body takes an optional `auto`, exactly `true` when sent (else `invalid_body`): sent only for the
 window's automatic first start, which `CardLine.start(auto=True)` admits by its own rules.
+Publish's body takes the same optional `auto` (E2), sent only for the window's automatic publish
+after a passed check, which `CardPublish.publish(auto=True)` pins by its own rules.
 
 These are owner gates (`OWNER_GATES`): they answer only the window's own token and a request
 from a listed Origin, no `viki-agent` operation reaches them, and the coverage ratchet leaves
@@ -85,6 +87,11 @@ STATUS = {
             "auto_held",
             "auto_full",
             "card_started",
+            "auto_unchecked",
+            "auto_moved",
+            "auto_done",
+            "auto_ci",
+            "auto_foreign",
         ),
         409,
     ),
@@ -125,6 +132,16 @@ MESSAGES = {
     "auto_held": "Cards don't start by themselves right now. Try again later.",
     "auto_full": "Enough cards started by themselves are running. This one waits.",
     "card_started": "This card has started before, so it waits for your Start.",
+    "auto_unchecked": "This card waits for your Publish.",
+    "auto_moved": "The card's branch moved after its check. It waits for your Publish.",
+    "auto_done": "This check's work was published before.",
+    "auto_ci": (
+        "This change could start your repository's GitHub Actions, or it touches GitHub "
+        "settings or a private file, so it waits for your Publish."
+    ),
+    "auto_foreign": (
+        "This branch carries commits from another branch, so it waits for your Publish."
+    ),
 }
 
 
@@ -155,7 +172,9 @@ _PUBLISH_BODY: dict[str, Callable[[Any], bool]] = {
     "base": pr_actions_api._base,
     "head_oid": pr_actions_api._oid,
     "title": pr_actions_api._title,
+    "auto": lambda value: value is True,
 }
+_PUBLISH_OPTIONAL = frozenset({"auto"})
 _RELEASE_BODY: dict[str, Callable[[Any], bool]] = {"ref": _text}
 
 
@@ -180,8 +199,8 @@ def card_line_routes(
         return json_response(started, 201)
 
     async def publish(request: Request, vault_id: str) -> Response:
-        body = await _body(request, _PUBLISH_BODY, limit=MAX_BODY_BYTES)
-        published = await publisher.publish(
+        body = await _body(request, _PUBLISH_BODY, limit=MAX_BODY_BYTES, optional=_PUBLISH_OPTIONAL)
+        values = (
             vault_id,
             body["ref"],
             body["worktree_id"],
@@ -192,6 +211,10 @@ def card_line_routes(
             body["head_oid"],
             body["title"],
         )
+        if "auto" in body:  # the window's automatic publish after a passed check
+            published = await publisher.publish(*values, auto=True)
+        else:
+            published = await publisher.publish(*values)
         return json_response(published.as_json(), 201)
 
     async def release(request: Request, vault_id: str) -> Response:
