@@ -789,6 +789,28 @@ describe("Bots API", () => {
       ).rejects.toMatchObject({ code: "invalid_response" });
     });
 
+    it("keeps auto_published: true on a run and keeps an absent one absent", async () => {
+      const done = { ...endedCheck, auto_published: true };
+      const row = { ...bot, card_runs: [done, liveThread] };
+      const rows = await createBotsApi(
+        "secret",
+        vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row))),
+      ).list();
+      expect(rows).toEqual(listing(row));
+      expect(rows.bots[0]?.card_runs?.[0]).toHaveProperty("auto_published", true);
+      expect(rows.bots[0]?.card_runs?.[1]).not.toHaveProperty("auto_published");
+    });
+
+    it.each([false, "true", 1, null])(
+      "rejects a card run whose auto_published is %j",
+      async (autoPublished) => {
+        const row = { ...bot, card_runs: [{ ...endedCheck, auto_published: autoPublished }] };
+        await expect(
+          createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row)))).list(),
+        ).rejects.toMatchObject({ code: "invalid_response" });
+      },
+    );
+
     it.each([
       "not-a-uuid",
       "",

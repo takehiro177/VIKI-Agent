@@ -849,7 +849,9 @@ Select a project's name, then **Settings**. It holds:
   sessions of this project's code cards run in auto mode, so Claude Code's auto mode decides most
   of their commands instead of you (see [Kanban](#kanban)). The push guard refuses pushes and
   GitHub changes in the spellings it recognises; it is a guard rail, so protect important branches
-  on GitHub too. VIKI Agent publishes from the card. It is off, with the reason beside it, when the project is not trusted, is
+  on GitHub too. When the Checker passes any code card in this project, including ones you started,
+  VIKI Agent pushes the checked commit and opens a draft pull request without asking you (see
+  [Kanban](#kanban)). It is off, with the reason beside it, when the project is not trusted, is
   missing or is read-only. It applies from the next card session; when a chat proposes the
   change, it waits for your **Apply**. **Remove from list…** also drops it.
 - **Claude account:** new chats in this project run on the account chosen here, unless the chat or
@@ -1769,8 +1771,13 @@ shows **Start**.
 2. **Publish** appears on a review card the Checker passed. It asks first, naming the branch, the
    base, the title and the commit, then pushes that commit and opens a draft pull request.
    The push guard refuses a Bot's pushes and GitHub changes in the spellings it recognises, and
-   VIKI Agent publishes from the card on your click.
-3. **Merge** works from the worktree page, which shows **Open card** for it.
+   VIKI Agent publishes from the card on your click. In a project switched to **Bots work on
+   their own**, it publishes by itself once the Checker passes the card (see below), and the card
+   shows "Draft PR opened by itself".
+3. **Merge** works from the worktree page, which shows **Open card** for it. **Merge #n** there
+   also marks the card done ("The card is done."). A queued merge or one made on GitHub does not:
+   the card shows "Merged — Approve to finish", and **Approve** on Kanban finishes it. If the card
+   couldn't be written, the page says "Approve the card on Kanban to finish."
 4. **Approve** or **Cancel** releases the worktree; the card asks for the release only then. Cleanup
    then removes it once its work is proven merged, keeps it while its pull request is open, and
    otherwise archives it with its branch kept. After a release, while the worktree is still on disk
@@ -1794,6 +1801,16 @@ for one check interval, and the plan-usage pause holds them too. After an app re
 starts by itself until a chat has run a turn. **Proactive VIKI** Off or Pause and quiet hours don't
 hold these starts; the project switch does. A card that started by itself shows "Started by
 itself" until the app restarts.
+
+A card the Checker passed also publishes by itself in that project, within about a minute while a
+window is open: the commit the check started from is pushed and a draft pull request opens, with
+no look from you. It happens at most once per check. The project switch and **Stop all** (or the
+plan-usage pause) hold it; so does a branch that moved after the check, has a commit that also
+sits on another local branch (work that may never have left this computer), changes `.github/` or a private file, or has a workflow that runs on a push or a
+pull request. A held card waits for your **Publish**, and so does every card after an app restart.
+This applies to every code card in the project, including ones you started; services connected to
+the repository, such as preview deploys, can run on the pull request, and on a public repository
+the work becomes public.
 
 Resetting or deleting the Engineer's chat, or the Engineer Bot, also releases the worktree. A later
 **Start** picks it up again while it is still on disk; once cleanup has removed or archived it,

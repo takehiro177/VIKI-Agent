@@ -352,8 +352,12 @@ function BotHomeRead({
     cue,
   });
 
-  const autoWords = (ref: string): string | null =>
-    runs.get(ref)?.run.auto ? t("kanban.card.started_itself") : null;
+  // Kanban's rule (E2): a draft PR opened by itself says so in place of "Started by itself".
+  const autoWords = (ref: string): string | null => {
+    const run = runs.get(ref)?.run;
+    if (run?.auto_published) return t("kanban.card.published_itself");
+    return run?.auto ? t("kanban.card.started_itself") : null;
+  };
 
   // Learning is read only for an ordinary vault, as the Bot's own Learning card does.
   const lessonsApi = fresh.workspace?.policy === "ordinary" ? learningApi : undefined;

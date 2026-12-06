@@ -172,6 +172,69 @@ def test_an_automatic_starts_refusals_answer_409_with_fixed_words(code: str, mes
     assert json.loads(bytes(reply.body)) == {"error": {"code": code, "message": message}}
 
 
+def test_publish_takes_auto_only_as_exactly_true(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The window's automatic publish after a passed check sends `auto: true`; the owner's
+    Publish sends no `auto` and reaches the service unchanged. Any other `auto` value, `false`
+    included, is `invalid_body` and reaches no service."""
+    calls: list[tuple[tuple[Any, ...], bool]] = []
+
+    class Recorded:
+        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+            pass
+
+        def published_cards(self) -> frozenset[tuple[str, str]]:
+            return frozenset()
+
+        async def publish(self, *args: Any, auto: bool = False) -> Published:
+            calls.append((args, auto))
+            return Published(OID, 7, "https://github.com/o/r/pull/7")
+
+    monkeypatch.setattr(server, "CardPublish", Recorded)
+    built = _build(_folders(tmp_path))
+    body = _bodies()["publish"]
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        url = _url(vault_id, "publish")
+        owner = client.post(url, headers=WINDOW, json=body)
+        auto = client.post(url, headers=WINDOW, json={**body, "auto": True})
+        bad = [
+            client.post(url, headers=WINDOW, json={**body, "auto": value})
+            for value in (False, 1, "true", None, [True])
+        ]
+    assert (owner.status_code, auto.status_code) == (201, 201), (owner.text, auto.text)
+    values = (vault_id, *body.values())  # the body's keys are in the service's order
+    assert calls == [(values, False), (values, True)]
+    for reply in bad:
+        _refused(reply, 400, "invalid_body")
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ("auto_unchecked", "This card waits for your Publish."),
+        ("auto_moved", "The card's branch moved after its check. It waits for your Publish."),
+        ("auto_done", "This check's work was published before."),
+        (
+            "auto_ci",
+            "This change could start your repository's GitHub Actions, or it touches GitHub "
+            "settings or a private file, so it waits for your Publish.",
+        ),
+        (
+            "auto_foreign",
+            "This branch carries commits from another branch, so it waits for your Publish.",
+        ),
+    ],
+)
+def test_an_automatic_publishs_refusals_answer_409_with_fixed_words(
+    code: str, message: str
+) -> None:
+    reply = card_line_api.refusal(code)
+    assert reply.status_code == 409
+    assert json.loads(bytes(reply.body)) == {"error": {"code": code, "message": message}}
+
+
 def test_start_on_a_card_naming_no_project_is_refused_not_code_card(tmp_path: Path) -> None:
     folders = _folders(tmp_path)
     built = _build(folders)
@@ -345,6 +408,9 @@ def test_shutdown_waits_for_a_publish_that_is_still_running(
     class Blocking:
         def __init__(self, *_args: Any, **_kwargs: Any) -> None:
             pass
+
+        def published_cards(self) -> frozenset[tuple[str, str]]:
+            return frozenset()
 
         async def publish(self, *_args: Any) -> Published:
             entered.set()

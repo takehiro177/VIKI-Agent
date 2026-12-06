@@ -875,6 +875,18 @@ describe("BotHome order and the new parts", () => {
     expect(inGroup("closed")).toHaveLength(0);
   });
 
+  it("says the draft PR was opened by itself in place of started by itself, as Kanban does", async () => {
+    const published = botNamed("Engineer", "engineer", {
+      workspace: ordinary,
+      card_runs: [runOf({ ref: "kanban/w.md", auto: true, auto_published: true })],
+    });
+    setup(closedApi(cards).api, { bot: published, botsApi: botsOf([published]), folds: allOpen });
+    await screen.findByText("Build form");
+    const working = within(region().querySelector("[data-group=working]") as HTMLElement);
+    expect(working.queryAllByText(t("kanban.card.published_itself"))).toHaveLength(1);
+    expect(working.queryAllByText(t("kanban.card.started_itself"))).toHaveLength(0);
+  });
+
   it("says nothing for a card whose run did not start by itself", async () => {
     const plain = botNamed("Engineer", "engineer", {
       workspace: ordinary,
