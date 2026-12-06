@@ -14,6 +14,8 @@ export interface WorkTabProps {
   code?: ReactNode;
   pull?: ReactNode;
   branch?: ReactNode;
+  /** The project's branch tree, after the branch sections. */
+  tree?: ReactNode;
 }
 
 export function WorkTab({
@@ -24,9 +26,10 @@ export function WorkTab({
   code,
   pull,
   branch,
+  tree,
 }: WorkTabProps): ReactElement {
   const showUncommitted = !notes && uncommitted !== undefined && uncommitted > 0;
-  if (!tiles && !notes && !shared && !code && !pull && !branch && !showUncommitted) {
+  if (!tiles && !notes && !shared && !code && !pull && !branch && !tree && !showUncommitted) {
     return <p className="rail-empty">No vault or project to show.</p>;
   }
   return (
@@ -42,6 +45,7 @@ export function WorkTab({
       {code}
       {pull}
       {branch}
+      {tree}
     </>
   );
 }

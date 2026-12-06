@@ -13,7 +13,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
 import { emptyRails, fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
-import type { WorkspaceJson } from "../../clients/app/shellApi";
+import type { PolicyKind, WorkspaceJson } from "../../clients/app/shellApi";
 import type { PullJson } from "../../clients/code/pullsApi";
 import type { ReviewApi, ReviewJson } from "../../clients/code/reviewApi";
 import {
@@ -24,6 +24,7 @@ import {
 } from "../../clients/code/rootsApi";
 import type { HealthJson, HealthWorktreeJson, SyncApi } from "../../clients/code/syncApi";
 import type { Envelope, EventMap, Rails } from "../../protocol";
+import { branchTree } from "../../state/branchTree";
 import { resetRoots } from "../../state/sessionRoots";
 import { fakeDurable } from "../../testDurable";
 import {
@@ -35,6 +36,13 @@ import {
   workspaceFixture,
 } from "../../testShell";
 import { fakePullsApi, pullJson } from "./testProjects";
+
+// The real tree builder, counted: whether App builds the tree is not visible in the DOM once the
+// section is not drawn.
+vi.mock("../../state/branchTree", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../state/branchTree")>();
+  return { ...actual, branchTree: vi.fn(actual.branchTree) };
+});
 
 const CODE_ID = "55555555-5555-4555-8555-555555555555";
 const WORKTREE_ID = "77777777-7777-4777-8777-777777777777";
@@ -48,6 +56,7 @@ const USAGE = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_c
 beforeEach(() => {
   window.sessionStorage.clear();
   resetRoots();
+  vi.mocked(branchTree).mockClear();
 });
 
 afterEach(() => {
@@ -82,10 +91,40 @@ const SEEDED: SessionRootJson[] = [
   { session_id: MAIN_SESSION, workspace_id: CODE_ID, worktree_id: null },
 ];
 
-function rootsApi(): RootsApi {
+// The branch tree's other rows: one worktree with a chat of its own, one nobody works in.
+const DARK_ID = "88888888-8888-4888-8888-888888888888";
+const DOCS_ID = "99999999-9999-4999-8999-999999999999";
+const DARK_SESSION = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+// A chat with no recorded root: it works in the active vault.
+const VAULT_SESSION = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const darkMode: WorktreeJson = {
+  ...worktree,
+  worktree_id: DARK_ID,
+  branch: "viki/dark-mode",
+  name: "dark-mode",
+  purpose: "Dark theme",
+  path: "C:/home/me/work/app/dark-mode",
+};
+const docsCleanup: WorktreeJson = {
+  ...worktree,
+  worktree_id: DOCS_ID,
+  branch: "viki/docs-cleanup",
+  name: "docs-cleanup",
+  purpose: "Tidy the docs",
+  path: "C:/home/me/work/app/docs-cleanup",
+};
+const WIDE_ROOTS: SessionRootJson[] = [
+  ...SEEDED,
+  { session_id: DARK_SESSION, workspace_id: CODE_ID, worktree_id: DARK_ID },
+];
+
+function rootsApi(
+  seeded: readonly SessionRootJson[] = SEEDED,
+  listed: readonly WorktreeJson[] = [worktree],
+): RootsApi {
   return {
-    roots: async () => ({ roots: [...SEEDED], truncated: false }),
-    worktrees: async () => ({ worktrees: [worktree], truncated: false }),
+    roots: async () => ({ roots: [...seeded], truncated: false }),
+    worktrees: async () => ({ worktrees: [...listed], truncated: false }),
     record: vi.fn(async (root: SessionRootJson) => root) as RootsApi["record"],
     create: vi.fn() as RootsApi["create"],
     done: vi.fn(),
@@ -100,7 +139,8 @@ function rootsApi(): RootsApi {
   };
 }
 
-function shellApi() {
+/** `policy` other than "ordinary" makes the code folder a project that is not trusted. */
+function shellApi(policy: PolicyKind = "ordinary") {
   const vault = workspaceFixture();
   const code: WorkspaceJson = workspaceFixture({
     workspace_id: CODE_ID,
@@ -108,6 +148,7 @@ function shellApi() {
     name: "app",
     root: "C:/code/app",
     root_physical_id: "12:34",
+    policy,
   });
   return fakeShellApi({
     settings: settingsFixture({ "onboarding.completed": true }),
@@ -235,9 +276,23 @@ const pending = () => new Promise<never>(() => {});
 interface Setup {
   pull?: PullJson | null;
   over?: Partial<AppProps>;
+  /** The roots the server knows and the worktrees it lists; the defaults are the fix-login pair. */
+  seeded?: readonly SessionRootJson[];
+  worktrees?: readonly WorktreeJson[];
+  /** Listed chats beside the tree chat and the main chat. */
+  sessions?: ReturnType<typeof sessionRow>[];
+  /** The code folder's policy; anything but "ordinary" is a project that is not trusted. */
+  policy?: PolicyKind;
 }
 
-function mount({ pull = pullJson(HEAD), over = {} }: Setup = {}) {
+function mount({
+  pull = pullJson(HEAD),
+  over = {},
+  seeded = SEEDED,
+  worktrees = [worktree],
+  sessions = [],
+  policy = "ordinary",
+}: Setup = {}) {
   const { viki, socket } = fakeViki();
   const pulls = fakePullsApi(WORKTREE_ID, pull);
   const review = vi.fn(async () => reviewJson());
@@ -253,6 +308,7 @@ function mount({ pull = pullJson(HEAD), over = {} }: Setup = {}) {
     sessions: [
       sessionRow({ session_id: TREE_SESSION, title: "Tree chat" }),
       sessionRow({ session_id: MAIN_SESSION, title: "Main chat" }),
+      ...sessions,
     ],
     rails: railsJson(),
   });
@@ -261,7 +317,7 @@ function mount({ pull = pullJson(HEAD), over = {} }: Setup = {}) {
       viki={viki}
       rest={rest}
       durable={fakeDurable()}
-      shell={shellApi()}
+      shell={shellApi(policy)}
       codeApi={{
         tree: pending,
         file: pending,
@@ -270,7 +326,7 @@ function mount({ pull = pullJson(HEAD), over = {} }: Setup = {}) {
         diff: pending,
         save: pending,
       }}
-      rootsApi={rootsApi()}
+      rootsApi={rootsApi(seeded, worktrees)}
       reviewApi={reviewApi}
       pullsApi={pulls.api}
       {...over}
@@ -395,6 +451,143 @@ function setVisibility(state: "visible" | "hidden"): void {
   });
 }
 
+/** The store lets an unforced health read of a project start once per 10 s of `Date.now()`. The
+ * test freezes the clock, so no wall time passes unless it moves it. */
+function frozenClock(): { passGap(): void } {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  return { passGap: () => vi.setSystemTime(new Date(Date.now() + 11_000)) };
+}
+
+const treeHead = (work: HTMLElement) =>
+  within(work).queryByRole("button", { name: /^Branches · app/ });
+
+function treeRow(work: HTMLElement, name: string): HTMLElement {
+  const row = [...work.querySelectorAll(".work-tree-row")].find(
+    (element) => element.querySelector(".work-tree-name")?.textContent === name,
+  );
+  if (!row) throw new Error(`no tree row ${name}`);
+  return row as HTMLElement;
+}
+
+test("a worktree chat's Work tab ends with the branch tree, its own row marked here and not a button", async () => {
+  const { rest } = mount({
+    seeded: WIDE_ROOTS,
+    worktrees: [worktree, darkMode],
+    sessions: [sessionRow({ session_id: DARK_SESSION, title: "Dark chat" })],
+  });
+  await railsRead(rest);
+  await openChat(TREE_SESSION);
+  const work = await railTab("Work");
+
+  const head = treeHead(work);
+  expect(head).not.toBeNull();
+  const folds = [...work.querySelectorAll("section.work-fold")];
+  expect(folds.at(-1)?.contains(head)).toBe(true);
+  expect(folds.length).toBeGreaterThan(1);
+  expect(folds.at(-1)?.querySelector(".work-fold-total")?.textContent).toBe("2");
+  // The base line names the main checkout and is not a button.
+  expect(within(work).getByText("main checkout")).toBeTruthy();
+
+  const here = treeRow(work, "fix-login");
+  expect(here.tagName).toBe("DIV");
+  expect(here.getAttribute("aria-current")).toBe("true");
+  expect(here.textContent).toContain("here");
+  expect(treeRow(work, "dark-mode").tagName).toBe("BUTTON");
+  // The chat working in dark-mode is named for a screen reader.
+  expect(within(treeRow(work, "dark-mode")).getByRole("img", { name: "Dark chat" })).toBeTruthy();
+});
+
+test("a main-checkout chat's Work tab shows the branch tree with no row marked here; a vault chat has none", async () => {
+  const { rest } = mount({ sessions: [sessionRow({ session_id: VAULT_SESSION, title: "Vault" })] });
+  await railsRead(rest);
+  await openChat(MAIN_SESSION);
+  const main = await railTab("Work");
+  expect(treeHead(main)).not.toBeNull();
+  expect(main.querySelector(".work-tree-row[aria-current]")).toBeNull();
+  expect(treeRow(main, "fix-login").tagName).toBe("BUTTON");
+
+  await openChat(VAULT_SESSION);
+  const vault = await railTab("Work");
+  expect(treeHead(vault)).toBeNull();
+  expect(vault.textContent).not.toContain("Branches");
+});
+
+test("a tree row opens the chat working in that worktree; a row with no chat opens the worktree's page", async () => {
+  const { rest } = mount({
+    seeded: WIDE_ROOTS,
+    worktrees: [worktree, darkMode, docsCleanup],
+    sessions: [sessionRow({ session_id: DARK_SESSION, title: "Dark chat" })],
+  });
+  await railsRead(rest);
+  await openChat(TREE_SESSION);
+  const work = await railTab("Work");
+  await click(treeRow(work, "dark-mode"));
+  // Still the chat view, now in the dark-mode chat: its card names that worktree.
+  const again = await railTab("Work");
+  expect(within(again).getByRole("region", { name: "dark-mode" })).toBeTruthy();
+  expect(
+    within(screen.getByRole("navigation", { name: "Destinations" }))
+      .getByRole("button", { name: "Chat" })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+
+  await click(treeRow(again, "docs-cleanup"));
+  expect(
+    within(screen.getByRole("navigation", { name: "Destinations" }))
+      .getByRole("button", { name: "Projects" })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+  expect(
+    screen.getByRole("region", { name: "docs-cleanup" }).querySelector("h2")?.textContent,
+  ).toBe("docs-cleanup");
+});
+
+test("the tree's fold survives a chat switch", async () => {
+  const { rest } = mount();
+  await railsRead(rest);
+  await openChat(TREE_SESSION);
+  const work = await railTab("Work");
+  expect(treeHead(work)?.getAttribute("aria-expanded")).toBe("true");
+  await click(treeHead(work) as HTMLElement);
+  expect(treeHead(work)?.getAttribute("aria-expanded")).toBe("false");
+  expect(work.querySelector(".work-tree-row")).toBeNull();
+
+  await openChat(MAIN_SESSION);
+  const main = await railTab("Work");
+  expect(treeHead(main)?.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("the branch tree is built only while Work shows, and its fold is kept while Home is selected", async () => {
+  const { rest, socket } = mount();
+  await railsRead(rest);
+  await openChat(TREE_SESSION);
+  const work = await railTab("Work");
+  await click(treeHead(work) as HTMLElement);
+  expect(treeHead(work)?.getAttribute("aria-expanded")).toBe("false");
+
+  const home = await railTab("Home");
+  vi.mocked(branchTree).mockClear();
+  // A landed reply renders App again; nothing builds the tree for a tab that is not on screen.
+  await reply(socket, TREE_SESSION, "t1");
+  expect(branchTree).not.toHaveBeenCalled();
+  expect(treeHead(home)).toBeNull();
+  expect(document.body.textContent).not.toContain("Branches ·");
+
+  const again = await railTab("Work");
+  expect(branchTree).toHaveBeenCalled();
+  expect(treeHead(again)?.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("the card's base is the project's base branch once its git is read, never the oid's digits", async () => {
+  mount({ over: { syncApi: syncApi(healthRow()) } });
+  await settled();
+  await openChat(TREE_SESSION);
+  const work = await railTab("Work");
+  const card = within(work).getByRole("region", { name: "fix-login" });
+  expect(within(card).getByText("viki/fix-login from main")).toBeTruthy();
+  expect(card.textContent).not.toContain("aaaaaaaaaaaa");
+});
+
 test("a worktree chat's Work tab shows the card, the pull request, Changes and Commits, and no tiles", async () => {
   const { pulls, rest } = mount();
   await railsRead(rest);
@@ -407,7 +600,8 @@ test("a worktree chat's Work tab shows the card, the pull request, Changes and C
   expect(card.textContent).toContain("Checks passed and the pull request is ready to merge.");
 
   expect(pulls.api.project).toHaveBeenCalledTimes(1);
-  expect(within(work).getByText("#41")).toBeTruthy();
+  // The tree's row for this worktree also carries "#41", so the card is found by its own class.
+  expect(work.querySelector(".work-pr-number")?.textContent).toBe("#41");
   expect(within(work).getByText("Fix login")).toBeTruthy();
   expect(within(work).getByRole("button", { name: "Open on GitHub" })).toBeTruthy();
 
@@ -452,7 +646,7 @@ test("the card adds the arrows ahead and behind the base once the project's git 
   );
   await openChat(TREE_SESSION);
   const work = await railTab("Work");
-  expect(within(work).getByText("viki/fix-login from aaaaaaaaaaaa", { exact: false })).toBeTruthy();
+  expect(within(work).getByText("viki/fix-login from main", { exact: false })).toBeTruthy();
   expect(work.querySelector(".work-arrows")?.textContent).toBe("↑3 ↓1");
 });
 
@@ -626,15 +820,228 @@ test("with the document hidden, a reply reads nothing, and showing it again read
   expect(review).toHaveBeenCalledTimes(2);
 });
 
-test("a chat that is not in a worktree reads neither the pull request nor the changes", async () => {
+test("a main-checkout chat reads the project's pull requests for the tree and never the changes", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { pulls, review, socket } = mount();
   await settled();
   await openChat(MAIN_SESSION);
   const work = await railTab("Work");
+  expect(pulls.api.project).toHaveBeenCalledTimes(1);
   await reply(socket, MAIN_SESSION, "t1");
-  expect(pulls.api.project).not.toHaveBeenCalled();
+  expect(pulls.api.project).toHaveBeenCalledTimes(2);
   expect(review).not.toHaveBeenCalled();
   expect(work.textContent).not.toContain("Open on GitHub");
+  // The tree has no timer of its own in a main checkout.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  await settled();
+  expect(pulls.api.project).toHaveBeenCalledTimes(2);
+});
+
+test("a main-checkout chat's tree shows the worktree's pull request facts once they are read", async () => {
+  const { rest } = mount();
+  await railsRead(rest);
+  await openChat(MAIN_SESSION);
+  const work = await railTab("Work");
+  expect(treeRow(work, "fix-login").textContent).toContain("#41");
+});
+
+test("the tree asks for the project's git when Work shows and after a reply, never inside the store's gap", async () => {
+  const clock = frozenClock();
+  const sync = syncApi(healthRow());
+  const health = vi.mocked(sync.health);
+  const { pulls, socket } = mount({ over: { syncApi: sync } });
+  await settled();
+  await openChat(MAIN_SESSION);
+  expect(health).not.toHaveBeenCalled();
+
+  await railTab("Work");
+  expect(health).toHaveBeenCalledTimes(1);
+  expect(health).toHaveBeenLastCalledWith(CODE_ID, null, expect.any(AbortSignal));
+  expect(pulls.api.project).toHaveBeenCalledTimes(1);
+
+  // A reply within 10 s of the last read asks again: the pull request reads, git waits.
+  await reply(socket, MAIN_SESSION, "t1");
+  expect(health).toHaveBeenCalledTimes(1);
+  expect(pulls.api.project).toHaveBeenCalledTimes(2);
+
+  clock.passGap();
+  await reply(socket, MAIN_SESSION, "t2");
+  expect(health).toHaveBeenCalledTimes(2);
+  expect(pulls.api.project).toHaveBeenCalledTimes(3);
+});
+
+test("a chat switch with Work shown asks for the project's git once more", async () => {
+  const clock = frozenClock();
+  const sync = syncApi(healthRow());
+  const health = vi.mocked(sync.health);
+  mount({ over: { syncApi: sync } });
+  await settled();
+  await openChat(MAIN_SESSION);
+  await railTab("Work");
+  expect(health).toHaveBeenCalledTimes(1);
+  clock.passGap();
+  await openChat(TREE_SESSION);
+  expect(health).toHaveBeenCalledTimes(2);
+});
+
+test("a worktree chat asks for the project's git on showing Work and leaves its pull request reads to the card", async () => {
+  frozenClock();
+  const sync = syncApi(healthRow());
+  const health = vi.mocked(sync.health);
+  const { pulls } = mount({ over: { syncApi: sync } });
+  await settled();
+  await openChat(TREE_SESSION);
+  expect(health).not.toHaveBeenCalled();
+  await railTab("Work");
+  expect(health).toHaveBeenCalledTimes(1);
+  expect(pulls.api.project).toHaveBeenCalledTimes(1);
+});
+
+test("no git or pull request read while Home is selected in a main-checkout chat", async () => {
+  const clock = frozenClock();
+  const sync = syncApi(healthRow());
+  const health = vi.mocked(sync.health);
+  const { pulls, socket } = mount({ over: { syncApi: sync } });
+  await settled();
+  await openChat(MAIN_SESSION);
+  clock.passGap();
+  await reply(socket, MAIN_SESSION, "t1");
+  expect(health).not.toHaveBeenCalled();
+  expect(pulls.api.project).not.toHaveBeenCalled();
+});
+
+test("no git or pull request read for a vault chat's Work tab", async () => {
+  const clock = frozenClock();
+  const sync = syncApi(healthRow());
+  const health = vi.mocked(sync.health);
+  const { pulls, socket } = mount({
+    over: { syncApi: sync },
+    sessions: [sessionRow({ session_id: VAULT_SESSION, title: "Vault" })],
+  });
+  await settled();
+  await openChat(VAULT_SESSION);
+  await railTab("Work");
+  clock.passGap();
+  await reply(socket, VAULT_SESSION, "t1");
+  expect(health).not.toHaveBeenCalled();
+  expect(pulls.api.project).not.toHaveBeenCalled();
+});
+
+test("a main-checkout chat in a project that is not trusted reads no pull request and no git, and the tree says to trust it", async () => {
+  const clock = frozenClock();
+  const sync = syncApi(healthRow());
+  const health = vi.mocked(sync.health);
+  const { pulls, review, socket } = mount({ over: { syncApi: sync }, policy: "existing_readonly" });
+  await settled();
+  await openChat(MAIN_SESSION);
+  const work = await railTab("Work");
+  expect(health).not.toHaveBeenCalled();
+  expect(pulls.api.project).not.toHaveBeenCalled();
+  expect(within(work).getByText("Trust this project to work in it.")).toBeTruthy();
+
+  clock.passGap();
+  await reply(socket, MAIN_SESSION, "t1");
+  expect(health).not.toHaveBeenCalled();
+  expect(pulls.api.project).not.toHaveBeenCalled();
+  expect(review).not.toHaveBeenCalled();
+});
+
+test("with the sidebar closed in a narrow window the tree reads nothing, and showing it reads once", async () => {
+  const clock = frozenClock();
+  const viewport = stubViewport(1400);
+  const sync = syncApi(healthRow());
+  const health = vi.mocked(sync.health);
+  const { pulls, socket } = mount({ over: { syncApi: sync } });
+  await settled();
+  await openChat(MAIN_SESSION);
+  await railTab("Work");
+  expect(health).toHaveBeenCalledTimes(1);
+  expect(pulls.api.project).toHaveBeenCalledTimes(1);
+
+  viewport.resizeTo(1000);
+  await settled();
+  expect(tablist()).toBeNull();
+  clock.passGap();
+  await reply(socket, MAIN_SESSION, "t1");
+  expect(health).toHaveBeenCalledTimes(1);
+  expect(pulls.api.project).toHaveBeenCalledTimes(1);
+
+  viewport.resizeTo(1400);
+  await settled();
+  expect(health).toHaveBeenCalledTimes(2);
+  expect(pulls.api.project).toHaveBeenCalledTimes(2);
+});
+
+test("with the document hidden the tree reads nothing, and showing it again reads once", async () => {
+  const clock = frozenClock();
+  const sync = syncApi(healthRow());
+  const health = vi.mocked(sync.health);
+  const { pulls, socket } = mount({ over: { syncApi: sync } });
+  await settled();
+  await openChat(MAIN_SESSION);
+  await railTab("Work");
+  expect(health).toHaveBeenCalledTimes(1);
+  expect(pulls.api.project).toHaveBeenCalledTimes(1);
+
+  setVisibility("hidden");
+  await settled();
+  clock.passGap();
+  await reply(socket, MAIN_SESSION, "t1");
+  expect(health).toHaveBeenCalledTimes(1);
+  expect(pulls.api.project).toHaveBeenCalledTimes(1);
+
+  setVisibility("visible");
+  await settled();
+  expect(health).toHaveBeenCalledTimes(2);
+  expect(pulls.api.project).toHaveBeenCalledTimes(2);
+});
+
+test("with the docked sidebar collapsed by its separator the tree reads nothing, and expanding it reads once", async () => {
+  const clock = frozenClock();
+  const sync = syncApi(healthRow());
+  const health = vi.mocked(sync.health);
+  const { pulls, socket } = mount({ over: { syncApi: sync } });
+  await settled();
+  await openChat(MAIN_SESSION);
+  await railTab("Work");
+  expect(health).toHaveBeenCalledTimes(1);
+
+  const separator = screen.getByRole("separator", { name: "Resize right rail" });
+  await act(async () => {
+    fireEvent.keyDown(separator, { key: "Enter" });
+  });
+  await settled();
+  clock.passGap();
+  await reply(socket, MAIN_SESSION, "t1");
+  expect(health).toHaveBeenCalledTimes(1);
+  expect(pulls.api.project).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    fireEvent.keyDown(separator, { key: "Enter" });
+  });
+  await settled();
+  expect(health).toHaveBeenCalledTimes(2);
+  expect(pulls.api.project).toHaveBeenCalledTimes(2);
+});
+
+test("Retry on the tree reads the project's git again after a failed read", async () => {
+  const sync = syncApi(healthRow());
+  const health = vi.mocked(sync.health);
+  health.mockRejectedValueOnce(new Error("git unreachable"));
+  mount({ over: { syncApi: sync } });
+  await settled();
+  await openChat(MAIN_SESSION);
+  const work = await railTab("Work");
+  expect(health).toHaveBeenCalledTimes(1);
+  expect(within(work).getByText(/Git status unknown\./)).toBeTruthy();
+
+  // Retry ignores the store's gap: it is a forced read.
+  await click(within(work).getByRole("button", { name: "Retry" }));
+  expect(health).toHaveBeenCalledTimes(2);
+  expect(within(work).queryByText(/Git status unknown\./)).toBeNull();
+  expect(within(work).getByText("main checkout · clean")).toBeTruthy();
 });
 
 test("an open pull request is read again each minute, and a merged one is not", async () => {

@@ -254,6 +254,7 @@ import { AgentRuns } from "./components/RightRail/AgentRuns";
 import { BetweenChats } from "./components/RightRail/BetweenChats";
 import { BotHome } from "./components/RightRail/BotHome";
 import { BotWrittenFiles } from "./components/RightRail/BotWrittenFiles";
+import { BranchTree, TREE_FOLD } from "./components/RightRail/BranchTree";
 import { ConnectorsTab } from "./components/RightRail/ConnectorsTab";
 import { FilesTab } from "./components/RightRail/FilesTab";
 import { HomeTab } from "./components/RightRail/HomeTab";
@@ -369,6 +370,7 @@ import {
   foldOpen,
   olderFoldKey,
 } from "./state/botTree";
+import { branchTree } from "./state/branchTree";
 import { listingNote } from "./state/catalog";
 import { getBuffer, useCodeBuffers } from "./state/codeBuffers";
 import { applyHistoryAnchorPage } from "./state/conversationSearch";
@@ -503,6 +505,7 @@ import {
   terminalLiveRows,
   terminalTabMark,
 } from "./state/terminalTabs";
+import { useTreeRefresh } from "./state/treeRefresh";
 import { turnCues } from "./state/turnCues";
 import { unsavedWork } from "./state/unload";
 import { hasUnsavedWork, useHasUnsavedWork } from "./state/unsavedWork";
@@ -5519,7 +5522,8 @@ export function App({
    * are left out. Each carries the title the window shows for it. */
   chatsInWorktreeRef.current = (worktreeId) => {
     const listed = restSnapshot.sessions.map((row) => row.session_id);
-    const held = Object.keys(appSnapshot.sessions).filter((id) => !listed.includes(id));
+    const listedIds = new Set(listed);
+    const held = Object.keys(appSnapshot.sessions).filter((id) => !listedIds.has(id));
     return [...listed, ...held]
       .filter(
         (id) =>
@@ -9606,6 +9610,28 @@ export function App({
     read: workRow ? projectsSnapshot.pulls?.get(workRow.workspaceId) : undefined,
     ask: (workspaceId) => projectsStore?.prChanged(workspaceId),
   });
+  // The branch tree's project: the chat's worktree's, or the one whose main checkout it works in.
+  // A chat in neither (a vault chat) has no tree, so it asks for nothing.
+  const treeProjectId = workRow?.workspaceId ?? chatCodeFolder?.workspace_id ?? null;
+  const treeGroup =
+    treeProjectId === null
+      ? undefined
+      : projectGroups.find((group) => group.workspaceId === treeProjectId);
+  // A worktree chat's pull requests are `usePullRefresh`'s above, timer included; in a main checkout
+  // nothing else reads them, so the tree asks on the same three events and sets no timer. A project
+  // that is not trusted or whose folder is gone is asked for neither git nor pull requests; the
+  // tree still draws its trust or folder-gone line.
+  const treeReadable = Boolean(treeGroup?.trusted && !treeGroup.gone);
+  const treeAsksPulls = workRow?.worktreeId == null && treeReadable;
+  useTreeRefresh({
+    active: workShown && treeReadable,
+    projectId: treeProjectId,
+    cue,
+    nudge: (projectId) => projectsStore?.nudge([projectId]),
+    ...(treeAsksPulls
+      ? { askPulls: (projectId: string) => projectsStore?.prChanged(projectId) }
+      : {}),
+  });
   // The vault chat's Work tab lists the notes this chat changed beside the vault's changed ones.
   // Read from the one digest scan (`selectedDigest`) that also decides `hasChatFiles`.
   const chatChangedPaths = useMemo(
@@ -10605,8 +10631,15 @@ export function App({
   // its stage, main button and branch; else the project whose main checkout the chat works in.
   // The folder itself is in Files.
   const workAction = workRow?.action ?? null;
+  // The base reads as the tree's base does (`branchTree`'s baseName: the main checkout's branch, else
+  // the base without its remote); the oid's digits only until the project's git is read.
   const workBase = workRow
-    ? roots.worktrees.find((row) => row.worktree_id === workRow.worktreeId)?.base_oid.slice(0, 12)
+    ? (treeGroup?.main?.branch ??
+      (treeGroup?.base
+        ? baseBranch({ name: treeGroup.base, remote: treeGroup.baseRemote ?? null, oid: null })
+        : roots.worktrees
+            .find((row) => row.worktree_id === workRow.worktreeId)
+            ?.base_oid.slice(0, 12)))
     : undefined;
   // "↑3 ↓1" after the branch line; an arrow shows only when its count is above zero.
   const workArrows = [
@@ -10727,6 +10760,34 @@ export function App({
             worktreeId: workWorktreeId,
           })
         }
+      />
+    ) : null;
+  // The project's branch tree closes the tab, for a worktree chat and a main-checkout chat alike.
+  // Keyed by project so "Show N more" starts shut when the chat in front moves to another one.
+  // Built only while the tab is the selected one and the sidebar is on screen: `workShown` would
+  // unmount the section (and its look) for a hidden window or a collapsed sidebar. The fold state is
+  // App's (`folds`), so it survives the section's absence.
+  const workTree =
+    treeGroup && rightRailPanel === "work" && rightPanelShown ? (
+      <BranchTree
+        key={treeGroup.workspaceId}
+        project={treeGroup.name}
+        tree={branchTree({
+          group: treeGroup,
+          worktrees: roots.worktrees,
+          pulls: projectsSnapshot.pulls?.get(treeGroup.workspaceId),
+          hereId: workRow?.worktreeId ?? null,
+          healthFailed: projectsSnapshot.health?.get(treeGroup.workspaceId)?.status === "failed",
+          bots: railBots.bots ?? [],
+          chatsIn: chatsInWorktreeRef.current,
+        })}
+        open={foldOpen(folds, TREE_FOLD, true)}
+        onToggle={() => setFold(TREE_FOLD, !foldOpen(folds, TREE_FOLD, true))}
+        onOpenChat={openChatFromProjects}
+        onOpenPage={(worktreeId) =>
+          openProjectsPage({ kind: "worktree", workspaceId: treeGroup.workspaceId, worktreeId })
+        }
+        onRetry={() => projectsStore?.gitChanged(treeGroup.workspaceId)}
       />
     ) : null;
   // The vault chat's Work slots. `notes` is set only when the section would draw, so a vault whose
@@ -10982,6 +11043,7 @@ export function App({
             {...(workCode ? { code: workCode } : {})}
             {...(workPull ? { pull: workPull } : {})}
             {...(workBranch ? { branch: workBranch } : {})}
+            {...(workTree ? { tree: workTree } : {})}
           />
         }
         connectors={
