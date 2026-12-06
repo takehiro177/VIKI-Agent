@@ -445,6 +445,19 @@ test("a shut drawer in a narrow window reads nothing; opening it reads once", as
   expect(code.changes).toHaveBeenCalledTimes(2);
 });
 
+// A drawer closes on the first click of a double click, so "Double-click keeps it" cannot hold there.
+test("the click hint shows in a docked sidebar and not in the drawer", async () => {
+  const hint = "Click previews a file as a tab. Double-click keeps it.";
+  const docked = await mountCode({ width: 1400 });
+  await railTab("Files");
+  expect(within(explorer()).queryByText(hint)).not.toBeNull();
+
+  docked.viewport?.resizeTo(1000);
+  await settled();
+  await railTab("Files");
+  expect(within(explorer()).queryByText(hint)).toBeNull();
+});
+
 test("a hidden document reads nothing, a reply while hidden reads once on show", async () => {
   const { code, socket } = await mountCode();
   await railTab("Files");

@@ -66,7 +66,7 @@ test("pinned content is the first child and precedes the detail scroller", () =>
   expect(pinnedRule).toMatch(/overflow-y:\s*auto/);
 });
 
-test("an About line shows the chat's title between pinned and details", () => {
+test("an About line shows the chat's title below the details", () => {
   const { container } = render(
     <RightRail pinned={<button type="button">Pinned</button>} about="Plan the retry">
       <p>Details</p>
@@ -79,7 +79,8 @@ test("an About line shows the chat's title between pinned and details", () => {
   expect(title?.textContent).toBe("Plan the retry");
   expect(title?.getAttribute("title")).toBe("Plan the retry");
   const order = [...(rail?.children ?? [])].map((node) => node.className);
-  expect(order).toEqual(["right-rail-pinned", "file-tab-about", "right-rail-details"]);
+  // The line appears between the two clicks of a double click; below the tabs it moves nothing under the pointer.
+  expect(order).toEqual(["right-rail-pinned", "right-rail-details", "file-tab-about"]);
 });
 
 test("the About line is absent for null and an empty string", () => {

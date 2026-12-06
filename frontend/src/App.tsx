@@ -11611,7 +11611,7 @@ export function App({
                       bot={explorerInput.bot ? botData : null}
                       codeApi={codeApi ?? NO_CODE_API}
                       current={explorerCurrent()}
-                      hint
+                      hint={layout.rightDocked}
                       onOpen={(target, intent) =>
                         openFile(target, intent, { withDiff: target.diff })
                       }
