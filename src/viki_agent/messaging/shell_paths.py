@@ -24,14 +24,16 @@ cut from each segment, as Windows stores the name.
   the word (next item).
 - Where the split cannot tell what the word is (an expansion, brace, bracket or parenthesis
   glue), the word refuses when its literal absolute start reaches under the vault, or is the data
-  folder's parent with a last segment the folder's name starts with, or with a separator after
-  it (`.../Local/viki-ag{e,x}nt`, `.../Local/[v]iki-agent`), or when its literal tail
+  folder's parent with a last segment (a glob too) the folder's name starts with, or with a
+  separator after it (`.../Local/viki-ag{e,x}nt`, `.../vik?{-agent,}`, `.../Local/[v]iki-agent`),
+  or when its literal tail
   (after the last expanded segment) has a segment matching `memory`, `bot-memory`, `.claude` or an
   instruction file name, or names the data folder (`%LOCALAPPDATA%\viki-agent\x`: its name first
   in a word holding a separator or glued right after an expansion's end or a path's separator
   (`${D}viki-agent`, `%D%viki-agent`, `$(echo d/)viki-agent`, `d/{viki-agent,x}`), or after
   its parent's name; the name as a command word, the first of a command or of a `$(` or backtick
-  substitution, is the app's command, `$(viki-agent kanban list)`). A word of an expansion
+  substitution, is the app's command, `$(viki-agent kanban list)`; when glue follows the word, a
+  last segment the name starts with counts as the name, `$X/viki-ag{e,x}nt`). A word of an expansion
   variant that the command itself does not hold (it lost an expansion:
   `viki-agent${x}/app.sqlite3` read as `viki-agent/app.sqlite3`) is read the same way. A UNC,
   device or drive-relative path is read by that same tail test. A token holding more than four
@@ -213,12 +215,13 @@ def _glued_pieces(text: str, tick_splits: bool) -> list[_Piece]:
 
 def _words(
     pieces: Sequence[_Piece], spaced: Sequence[str], known: frozenset[str] | None
-) -> Iterator[tuple[str, bool, int, bool, bool]]:
+) -> Iterator[tuple[str, bool, int, bool, bool, bool]]:
     """Each token, whether its word is odd (expanded or glued; in an expansion variant also a
     token the command itself lacks, `known` being the command's tokens: it lost an expansion),
     its length, whether it is glued right after an expansion's end or a path's separator
     (`${D}x`, `$(echo d/)x`, `` `echo d/`x ``, `d/{x,y}`), and whether it is a command word (a
-    command's first word, or a `$(` or backtick substitution's). After a quoted or escaped token
+    command's first word, or a `$(` or backtick substitution's), and whether the next token is
+    glued to it (`x{a,b}`, `x[a]`: the word runs on). After a quoted or escaped token
     whose last segment can start a root's folder name that holds a space (`spaced`), also that
     token run on over the next few, joined with spaces."""
     ticks = 0
@@ -238,13 +241,14 @@ def _words(
             and not command
             and (mark in ("}", "`") or (mark == "{" and prev.endswith(("/", "\\"))))
         )
-        yield piece.text, piece.odd or lost, len(piece.text), follows, command
+        cut = k + 1 < len(pieces) and _soft(pieces[k + 1].before)
+        yield piece.text, piece.odd or lost, len(piece.text), follows, command, cut
         last = re.split(r"[\\/]", piece.text)[-1].casefold()
         if piece.loose and not piece.odd and not lost and any(s.startswith(last) for s in spaced):
             text, odd = piece.text, piece.odd
             for after in pieces[k + 1 : k + 1 + _RUN_ON]:
                 text, odd = f"{text} {after.text}", odd or after.odd
-                yield text, odd, len(piece.text), follows, command
+                yield text, odd, len(piece.text), follows, command, False
 
 
 def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None:
@@ -281,20 +285,23 @@ def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None
 
     def near_data(place: _Place, text: str) -> bool:
         """An odd word's literal place that glue or a glob can make the data folder: its parent
-        and a last segment its name starts with (`.../Local/viki-ag{e,x}nt`, `.../viki[-]agent`),
-        or the parent itself with a separator after it (`.../Local/[v]iki-agent`)."""
+        and a last segment, maybe a glob, its name starts with (`.../Local/viki-ag{e,x}nt`,
+        `.../viki[-]agent`, `.../vik?{-agent,}`), or the parent itself with a separator after it
+        (`.../Local/[v]iki-agent`)."""
         if len(place) == len(data) and place[:-1] == data[:-1]:
-            return data[-1].startswith(place[-1])
+            return fnmatchcase(data[-1], place[-1] + "*")
         return place == data[:-1] and text.endswith(("/", "\\"))
 
-    def data_tail(tail: _Place, text: str, first: bool) -> bool:
+    def data_tail(tail: _Place, text: str, first: bool, cut: bool) -> bool:
         """A tail naming the data folder: its name after its parent's name, or first when the
         word holds a separator (`$X/viki-agent`, `viki-agent/x`) or `first` holds (the name sits
         right after an expansion's end, not as a command word: `${X}viki-agent`); the name as a
-        command word is the app's command (`$(viki-agent kanban list)`)."""
+        command word is the app's command (`$(viki-agent kanban list)`). When the word runs on
+        (`cut`), its last segment counts once the name starts with it (`$X/viki-ag{e,x}nt`)."""
         separated = "/" in text or "\\" in text
         for k, segment in enumerate(tail):
-            if not fnmatchcase(data[-1], segment):
+            open_end = cut and k == len(tail) - 1
+            if not fnmatchcase(data[-1], segment + "*" if open_end else segment):
                 continue
             if (k == 0 and (separated or first)) or (k > 0 and tail[k - 1] == data[-2]):
                 rest = tail[k + 1 :]
@@ -308,7 +315,7 @@ def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None
         if variant != command:
             known = frozenset(p.text for p in _glued_pieces(command, tick_splits))
         pieces = _glued_pieces(variant, tick_splits)
-        for word, odd, end, follows, leads in _words(pieces, spaced, known):
+        for word, odd, end, follows, leads, cut in _words(pieces, spaced, known):
             texts = _candidates(word, end)
             if texts is None:
                 return MSG_GUARD_FAILED
@@ -334,8 +341,9 @@ def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None
                     if _matches(tail, marks):
                         return MSG_VAULT
                     named = not (whole and leads)
-                    if data_tail(tail, text, named and whole and follows) or (
-                        head and data_tail((*head, *tail), "", named)
+                    runs_on = cut and whole
+                    if data_tail(tail, text, named and whole and follows, runs_on) or (
+                        head and data_tail((*head, *tail), "", named, runs_on)
                     ):
                         return MSG_DATA
     return None

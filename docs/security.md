@@ -546,8 +546,9 @@ A Bot you gave a project works in its own worktree of it: a Git worktree of that
   `C:\Documents and Settings`), a command on a folder that holds a protected place (copying into
   the vault root, removing the data folder's parent), and bare names after `cd`
   (`cd memory && echo x > a.md`). Variables, `eval`, text assembled at run time
-  and a script written and then run are also out of its sight, as are an alias already in your Git
-  config and a renamed copy of `git` or `gh`. An MSYS2 or Cygwin build of `git` run from
+  and a script written and then run are also out of its sight, as are a brace or `[...]` glob in
+  the data folder's name after a variable (`${LOCALAPPDATA}/[v]iki-agent`), an alias already in
+  your Git config and a renamed copy of `git` or `gh`. An MSYS2 or Cygwin build of `git` run from
   PowerShell reads `'` as a quote too, which the guard doesn't follow (it reads a `'` inside
   double quotes as text, as Git for Windows' `git.exe` does). It also refuses more than it must:
   a command that names `git` or `gh` as a word, such as `echo git push`, is read as that command, and removing an

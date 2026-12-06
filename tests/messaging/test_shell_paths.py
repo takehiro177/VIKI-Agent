@@ -376,6 +376,18 @@ APP = "C:/profiles/u/AppData/Local/viki-agent"
         ("ls C:/profiles/u/AppData/Local/viki-agent-worktrees/{a,b}", False),
         ("ls C:/profiles/u/AppData/Local/viki-agent-wor*", False),
         (r"ls %LOCALAPPDATA%\Temp\*.log", False),
+        # Re-check round 3: a glob prefix, and the same glue after a variable.
+        ("rm -r C:/profiles/u/AppData/Local/vik?{-agent,}", True),
+        ("rm -r C:/profiles/u/AppData/Local/?iki{-agent,}", True),
+        ("rm -r C:/profiles/u/AppData/Local/viki?{agent,}", True),
+        ("rm -r $LOCALAPPDATA/viki-ag{e,x}nt", True),
+        ("rm -r $HOME/AppData/Local/viki-ag{e,}nt", True),
+        (r"rm -r %LOCALAPPDATA%\vik?{-agent,}", True),
+        ("ls $WT/{a,b}", False),
+        ("ls $WT/src/*.py", False),
+        ("cp $WT/a{,.bak}", False),
+        ("cat $X/viki", False),
+        ("ls $LOCALAPPDATA/viki-agent-worktrees/{a,b}", False),
     ],
 )
 def test_data_folder_default_layout(
