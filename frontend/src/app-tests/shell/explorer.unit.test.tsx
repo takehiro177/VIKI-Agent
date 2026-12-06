@@ -845,7 +845,7 @@ test("a chat keeps its view and Changed only across a chat switch and back", asy
     "true",
   );
   expect(vault.entries).toHaveBeenCalled();
-  // Three chat switches through the Bots page: about 3 s alone, past 5 s under a full suite's load.
+  // Three chat switches, two through the Bots page: about 3 s alone, past 5 s under a full suite's load.
 }, 15_000);
 
 test("a view switch and a landed reply read the view in front only", async () => {
