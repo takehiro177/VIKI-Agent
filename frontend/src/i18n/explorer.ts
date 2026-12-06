@@ -1,0 +1,52 @@
+/** The right rail's Explorer: the view switch, its reasons, row marks and the empty, failed and
+ * partial states of its lists. */
+
+import { defineCatalog } from "./defineCatalog";
+
+export const catalog = defineCatalog({
+  en: {
+    "explorer.group": "Explorer view",
+    "explorer.view.chat": "This chat",
+    "explorer.view.project": "Project",
+    "explorer.view.vault": "Vault",
+    "explorer.view.bot": "Bot",
+    "explorer.reason.chat": "This chat has no folder of its own.",
+    "explorer.reason.project": "This chat has no project.",
+    "explorer.reason.vault": "No vault is open in this window.",
+    "explorer.reason.bot": "Only a Bot's chat has a Bot view.",
+    "explorer.find": "Find a file",
+    "explorer.changed_only": "Changed only",
+    "explorer.legend.mine": "changed in this chat",
+    "explorer.legend.read": "read",
+    "explorer.legend.git": "M A = git",
+    "explorer.hint": "Click previews a file as a tab. Double-click keeps it.",
+    "explorer.letter.renamed": "Renamed",
+    "explorer.mine": "Changed in this chat",
+    "explorer.read": "Read in this chat",
+    "explorer.loading": "Loading…",
+    "explorer.failed": "This list couldn't be read.",
+    "explorer.empty": "This folder is empty.",
+    "explorer.gone": "The folder is not where it was registered.",
+    "explorer.truncated": "Showing the first 2,000 entries.",
+    "explorer.none_changed": "Nothing changed here.",
+    "explorer.no_match": "No file matches.",
+    "explorer.no_view": "Nothing to browse in this chat.",
+    "explorer.vault.partial": "Showing {count} notes; the rest aren't listed.",
+    "explorer.vault.partial_more": "Showing {count} notes; {omitted} more aren't listed.",
+    "explorer.project.caption": "{project} · main checkout, {count} worktrees",
+    "explorer.project.main": "main checkout",
+    "explorer.here": "here",
+    "explorer.worktree_chat":
+      "This chat works in {worktree}. The tree below is the project's main checkout; the worktree's changes are on its page.",
+    "explorer.untrusted_chat": "Trust this project to see its changes.",
+    "explorer.open_worktree": "Open worktree",
+    "explorer.open_projects": "Open in Projects",
+    "explorer.unsaved": "Unsaved changes",
+    "explorer.bot.caption": "{bot} · memory, skills, worktrees",
+    "explorer.bot.memory": "Memory",
+    "explorer.bot.skills": "Skills",
+    "explorer.bot.worktrees": "Worktrees",
+    "explorer.bot.memory_off": "Memory can't be read in this window.",
+    "explorer.find_untrusted": "Trust this folder to search its tracked files.",
+  },
+});

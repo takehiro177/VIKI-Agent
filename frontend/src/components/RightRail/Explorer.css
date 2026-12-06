@@ -1,0 +1,324 @@
+/* The Files tab's Explorer. Every row must hold at the 240px sidebar (a 207px container): names
+   truncate, notes, marks and letters keep their size and never wrap under the name. The letter and
+   the dot reuse WorkRows.css (`work-row-letter`, `work-row-dot`). */
+.explorer {
+  min-width: 0;
+}
+
+.explorer-switch {
+  /* A fieldset (the group's native element): its default inline size and margin are reset. */
+  min-inline-size: 0;
+  margin-inline: 0;
+  display: grid;
+  /* auto, not 1fr: equal quarters of the 207px container cut "This chat" to "This …". */
+  grid-template-columns: repeat(4, minmax(0, auto));
+  gap: 2px;
+  margin-top: 14px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--g1);
+}
+
+.explorer-seg-cell {
+  display: block;
+  min-width: 0;
+}
+
+.explorer-seg {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  padding: 0 4px;
+  overflow: hidden;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--t2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.explorer-seg:hover {
+  color: var(--t0);
+}
+
+.explorer-seg[aria-pressed="true"] {
+  background: var(--fill-hi);
+  color: var(--t0);
+}
+
+/* Dimmed, not `disabled`: the button keeps hover and focus, so its reason (the title) still shows. */
+.explorer-seg[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* The words behind a dimmed view, shown while it is hovered or focused. */
+.explorer-reason {
+  color: var(--t3);
+}
+
+.explorer-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  min-width: 0;
+}
+
+.explorer-find {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--g2);
+  color: var(--t3);
+}
+
+.explorer-find input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--t0);
+}
+
+.explorer-find:focus-within {
+  border-color: var(--or);
+}
+
+.explorer-toggle {
+  flex: none;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--t2);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.explorer-toggle[aria-pressed="true"] {
+  border-color: var(--or);
+  background: var(--fill-hi);
+  color: var(--t0);
+}
+
+.explorer-caption {
+  margin-top: 10px;
+  padding: 0 6px;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--t3);
+  /* Two lines, then an ellipsis: "name · main checkout, 3 worktrees" is too long for one at 240px. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.explorer-rows {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Five columns: icon, name, note, dot or ring, letter. A column with nothing in it is 0px wide, and
+   each filled one brings its own left margin, so a plain file row has no gaps to spare. The
+   indent is 6px plus 14px a level, five levels at most (the depth arrives clamped). */
+.explorer-row {
+  display: grid;
+  grid-template-columns: 13px minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  padding: 3px 6px 3px calc(6px + 14px * var(--explorer-depth, 0));
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--t0);
+  text-align: left;
+}
+
+button.explorer-row {
+  cursor: pointer;
+}
+
+button.explorer-row:hover {
+  background: var(--fill-pill);
+}
+
+button.explorer-row[aria-current="true"] {
+  background: var(--fill-hi);
+}
+
+button.explorer-row:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.explorer-row.is-static {
+  color: var(--t1);
+}
+
+.explorer-ico {
+  grid-column: 1;
+  flex: none;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.2;
+  color: var(--t3);
+}
+
+.explorer-name {
+  grid-column: 2;
+  min-width: 0;
+  margin-left: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer-note {
+  grid-column: 3;
+  max-width: 96px;
+  margin-left: 6px;
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--t3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer-mark {
+  grid-column: 4;
+  margin-left: 6px;
+}
+
+.explorer-letter {
+  grid-column: 5;
+  margin-left: 6px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.explorer-read {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--t2);
+  border-radius: 50%;
+}
+
+@container (max-width: 266px) {
+  .explorer-note {
+    max-width: 64px;
+  }
+
+  /* "main · 3 changed" would cut to "main · 3 c…": the count matters more than the branch. */
+  .explorer-branch {
+    display: none;
+  }
+}
+
+.explorer-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 3px 6px 3px calc(6px + 14px * var(--explorer-depth, 0));
+  font-size: 12px;
+  color: var(--t3);
+  overflow-wrap: anywhere;
+}
+
+.explorer-line,
+.explorer-sub,
+.explorer-hint {
+  margin: 4px 0 0;
+  padding: 0 6px;
+  font-size: 11.5px;
+  color: var(--t3);
+  overflow-wrap: anywhere;
+}
+
+.explorer-sub {
+  margin-top: 12px;
+}
+
+/* Type, colour and hover as `.work-more` (WorkRows.css). */
+.explorer-link {
+  display: inline-block;
+  min-height: 28px;
+  padding: 4px 7px;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--or);
+  cursor: pointer;
+}
+
+.explorer-link:hover {
+  color: var(--or-hi);
+}
+
+.explorer-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 8px;
+  padding: 6px 6px 0;
+  border-top: 1px solid var(--hair);
+  font-size: 11.5px;
+  color: var(--t3);
+}
+
+.explorer-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.explorer-seg:focus-visible,
+.explorer-toggle:focus-visible,
+.explorer-link:focus-visible,
+button.explorer-row:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .explorer-seg:focus-visible,
+  .explorer-toggle:focus-visible,
+  .explorer-link:focus-visible,
+  button.explorer-row:focus-visible {
+    outline-color: Highlight;
+  }
+}

@@ -1078,9 +1078,11 @@ A chat's header shows where it works, in a chip. Select it for the branch and ba
 - no chip, otherwise.
 
 A chat's menu in the left sidebar offers **New chat in this worktree**, or **New chat in main
-checkout**, which starts a chat in that same place. The right sidebar's **Files** tab shows the
-chat's project folder, with quick open and **Open in Projects**. For a chat in a worktree it shows
-the project's main folder; the worktree's own changes are on its page. A Kanban card shows a chip "name · stage"
+checkout**, which starts a chat in that same place. The right sidebar's **Files** tab opens with an
+Explorer: **This chat**, **Project**, **Vault** and **Bot** views (a view that does not apply is
+dimmed), **Find a file** and **Changed only**. With Projects on, a project's folder also offers **Open
+in Projects**. For a chat in a worktree, **This chat** shows the project's main checkout, and a
+worktree row opens the worktree's page, where its own changes are. A Kanban card shows a chip "name · stage"
 for each worktree made for it; the chip opens the worktree's page. In **Live now**, a chat that
 works in a worktree reads "name · stage" under its title.
 
@@ -1468,8 +1470,11 @@ here runs by itself: reading the list changes no branch, file or worktree, and e
 
 To inspect code from a chat:
 
-1. Select **Files** in the right sidebar's tabs. It shows the chat's project folder.
-2. Open a file from its **Files** list or quick open, or a change from **Changes**.
+1. Select **Files** in the right sidebar's tabs. Its Explorer shows the chat's folder; pick
+   **This chat**, **Project**, **Vault** or **Bot** to browse another place. A letter marks a Git
+   change, a dot what this chat changed and a ring what it read.
+2. Open a file from the tree, **Find a file** or **Changed only**. A changed file opens with its
+   diff. A vault note opens in the **Vault** view.
 
 The read-only preview opens in a pane beside the chat when there is room, else in the middle pane.
 Changes have **File** and **Diff** views. One file can be open in two panes, with one editor at a
@@ -1507,8 +1512,8 @@ another drive, such as a network drive, Save says the drive does not support sav
 Unsaved code edits stay in the current window when you browse other files, return to chat or
 navigate elsewhere.
 
-- **Finding them:** the **Project** menu in the **Files** tab marks its project with `(unsaved)`. The
-  **Unsaved changes** list shows their file references.
+- **Finding them:** the **Files** tab's **Unsaved changes** list shows their file references. The
+  Explorer reads its lists when the tab shows, on a view switch and after a reply.
 - **Resuming:** reopen a file, then choose **Edit**.
 - **A retained file that cannot be opened here:** open the file again from its project's **Files** tab to recover its edit.
 - **A save that needs recovery:** points to **Stopped saves**.

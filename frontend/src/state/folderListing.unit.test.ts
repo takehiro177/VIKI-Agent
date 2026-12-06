@@ -54,6 +54,50 @@ describe("folderListing", () => {
     ]);
   });
 
+  it("lists the whole vault for an empty prefix, with the same row checks", () => {
+    const raw = {
+      entries: [
+        { ref: "Home.md", modified: 1 },
+        { ref: "30-knowledge/a.md", bytes: 3 },
+        { ref: "30-knowledge/deep/b.md" },
+      ],
+      partial: true,
+      partial_reasons: ["entry_limit"],
+      omitted: 4,
+    };
+    expect(folderListing(raw, "", false)).toEqual({
+      entries: raw.entries,
+      partial: true,
+      partial_reasons: ["entry_limit"],
+      omitted: 4,
+    });
+    expect(folderListing(raw, "", true).entries).toEqual([raw.entries[0]]);
+    const base = { partial: false, partial_reasons: [], omitted: 0 };
+    const invalid = [
+      { ...base, entries: [{ ref: "a.md" }, { ref: "a.md" }] },
+      { ...base, entries: [{ ref: "a.md", modified: "bad" }] },
+      { ...base, entries: [{ ref: "/a.md" }] },
+      { ...base, entries: [{ ref: "a//b.md" }] },
+      { ...base, entries: [{ ref: "dir/" }] },
+      { ...base, entries: [{ ref: "a.md" }, null] },
+      { ...base, entries: [{ ref: 5 }] },
+      { ...base, entries: [{}] },
+      { ...base, partial: "no", entries: [] },
+    ];
+    for (const bad of invalid)
+      expect(() => folderListing(bad, "", false)).toThrow("invalid_response");
+    expect(folderListing({ ...base, entries: [] }, "", false).entries).toEqual([]);
+  });
+
+  it("still rejects every other malformed prefix", () => {
+    const raw = { entries: [], partial: false, partial_reasons: [], omitted: 0 };
+    for (const prefix of ["/a", "a/", "a//b", "a/./b", "a/../b", "."])
+      expect(() => folderListing(raw, prefix, false)).toThrow("invalid_response");
+    expect(() => folderListing(raw, undefined as unknown as string, false)).toThrow(
+      "invalid_response",
+    );
+  });
+
   it("rejects malformed envelopes, nonobject rows, selected rows and duplicates", () => {
     const base = {
       entries: [{ ref: "kanban/a.md" }],

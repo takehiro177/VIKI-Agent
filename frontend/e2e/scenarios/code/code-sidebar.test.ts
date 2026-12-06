@@ -67,6 +67,9 @@ async function fixture(page: Page, fileText?: string, editable = false) {
   const opens: string[] = [];
   const workspaceWrites: string[] = [];
   const saves: { workspaceId: string; path: string; body: CodeSaveBody }[] = [];
+  // Files with a git letter. A file the Explorer shows with a letter opens with its diff, so the
+  // flows of the plain file view run with none and the Changed only flow sets one.
+  const changed: string[] = [];
   const files = new Map<string, { text: string; sha256: string }>();
   for (const id of [ACTIVE]) {
     files.set(`${id}/${REF}`, {
@@ -241,16 +244,14 @@ async function fixture(page: Page, fileText?: string, editable = false) {
           upstream: null,
           ahead: null,
           behind: null,
-          entries: [
-            {
-              path: REF,
-              orig_path: null,
-              index: ".",
-              worktree: "M",
-              kind: "tracked",
-              private: false,
-            },
-          ],
+          entries: changed.map((changedPath) => ({
+            path: changedPath,
+            orig_path: null,
+            index: ".",
+            worktree: "M",
+            kind: "tracked" as const,
+            private: false,
+          })),
           truncated: false,
         };
         break;
@@ -277,6 +278,7 @@ async function fixture(page: Page, fileText?: string, editable = false) {
   });
   return {
     calls,
+    changed,
     saves,
     sends,
     opens,
@@ -300,9 +302,9 @@ async function fixture(page: Page, fileText?: string, editable = false) {
   };
 }
 
-/** A new chat in front, with nothing sent: the right sidebar's Files tab holds the code folder
- * for the chat in front, which the window never has before one is started or opened. The Git chip
- * reports the vault only, so no code route is read here and `calls` starts empty. */
+/** A new chat in front, with nothing sent: the right sidebar's Files tab holds the Explorer on the
+ * code folder for the chat in front, which the window never has before one is started or opened.
+ * The Git chip reports the vault only, so no code route is read here and `calls` starts empty. */
 async function startChat(page: Page, wire: { calls: string[] }) {
   await newSidebarSession(page);
   await page.locator('textarea[aria-label="Message"]').waitFor();
@@ -315,7 +317,7 @@ async function explorer(page: Page) {
     await toggle.click();
   const tabs = page.getByRole("tablist", { name: "Right sidebar", exact: true });
   await tabs.getByRole("tab", { name: "Files", exact: true }).click();
-  const sidebar = page.getByRole("region", { name: "Code sidebar", exact: true });
+  const sidebar = page.getByRole("region", { name: "Explorer", exact: true });
   await sidebar.waitFor();
   return sidebar;
 }
@@ -381,9 +383,7 @@ async function walk(width: number) {
       "second line",
     ]);
     expect(await content.locator(".code-gutter").allTextContents()).toEqual(["1", "2"]);
-    expect(await page.locator(".code-sidebar .code-file, .code-sidebar .code-diff").count()).toBe(
-      0,
-    );
+    expect(await page.locator(".explorer .code-file, .explorer .code-diff").count()).toBe(0);
     expect(await composer.inputValue()).toBe(DRAFT);
     expect(await editor?.evaluate((node) => node.isConnected)).toBe(true);
     expect(
@@ -398,9 +398,17 @@ async function walk(width: number) {
     expect(await page.locator("section.conversation.pane .code-file-head").count()).toBe(0);
     await fits(page);
 
+    // Changed only lists the files with a git letter and opens one with its diff (the old Changes tab).
+    wire.changed.push(REF);
     sidebar = await explorer(page);
-    await sidebar.getByRole("tab", { name: "Changes", exact: true }).click();
-    await sidebar.getByRole("button", { name: `.M ${REF}`, exact: true }).click();
+    let changedOnly = sidebar.getByRole("button", { name: "Changed only", exact: true });
+    expect(await changedOnly.getAttribute("aria-pressed")).toBe("false");
+    await changedOnly.click();
+    expect(await changedOnly.getAttribute("aria-pressed")).toBe("true");
+    const changedFile = sidebar.getByRole("button", { name: "a b.ts", exact: true });
+    await changedFile.waitFor();
+    expect(await changedFile.locator(".explorer-letter").textContent()).toBe("M");
+    await changedFile.click();
     await content.locator(".diff-add", { hasText: "+changed line" }).waitFor();
     expect(await content.getByRole("heading", { name: REF, exact: true }).textContent()).toBe(REF);
     expect(await composer.inputValue()).toBe(DRAFT);
@@ -423,15 +431,25 @@ async function walk(width: number) {
     const expectedDraft = `${DRAFT}\n\`${REF}:1\`\n`;
     expect(await composer.inputValue()).toBe(expectedDraft);
 
+    // Changed only is remembered for the chat across the drawer's close; the plain tree needs it off.
+    wire.changed.length = 0;
     sidebar = await explorer(page);
-    await sidebar.getByRole("tab", { name: "Files", exact: true }).click();
+    changedOnly = sidebar.getByRole("button", { name: "Changed only", exact: true });
+    expect(await changedOnly.getAttribute("aria-pressed")).toBe("true");
+    await changedOnly.click();
+    expect(await changedOnly.getAttribute("aria-pressed")).toBe("false");
     await sidebar.getByRole("button", { name: "src", exact: true }).click();
     await sidebar.getByRole("button", { name: "a b.ts", exact: true }).click();
     await content.getByRole("listbox", { name: REF, exact: true }).waitFor();
     expect(await composer.inputValue()).toBe(expectedDraft);
     const preview = await content.elementHandle();
     sidebar = await explorer(page);
-    expect(await sidebar.getByRole("combobox").inputValue()).toBe(ACTIVE);
+    expect(
+      await sidebar
+        .getByRole("button", { name: "This chat", exact: true })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(await sidebar.locator(".explorer-caption").textContent()).toBe("Alpha");
     if (width < 1280) await sidebar.getByRole("button", { name: "src", exact: true }).click();
     expect(
       await sidebar
@@ -446,12 +464,9 @@ async function walk(width: number) {
         .getByRole("dialog", { name: "VIKI panel", exact: true })
         .getByRole("button", { name: "Close", exact: true })
         .click();
-      const remountedTree = page.waitForResponse(
-        (response) => new URL(response.url()).pathname === `/api/v2/code/${ACTIVE}/tree`,
-      );
+      // Home is the selected tab, so the docked Explorer is hidden and reads nothing.
       await page.setViewportSize({ width: 1440, height: 900 });
       await tabs.waitFor();
-      await remountedTree;
     }
     expect(await preview?.evaluate((node) => node.isConnected)).toBe(true);
     await content.getByRole("button", { name: "Back to chat", exact: true }).click();
@@ -472,18 +487,20 @@ async function walk(width: number) {
     ).toBe(true);
     expect(await composer.inputValue()).toBe(expectedDraft);
     await fits(page);
+    // Every show reads the root, then the trusted folder's changes; a folder opened since is read
+    // once. Below 1280 the drawer remounts the Explorer, so each reopen starts with a show.
+    const show = [`${ACTIVE}/tree/`, `${ACTIVE}/changes/`];
     expect(wire.calls).toEqual([
-      `${ACTIVE}/tree/`,
+      ...show,
       `${ACTIVE}/tree/src`,
       `${ACTIVE}/file/${REF}`,
-      ...(width < 1280 ? [`${ACTIVE}/tree/`] : []),
-      `${ACTIVE}/changes/`,
+      ...(width < 1280 ? show : []),
       `${ACTIVE}/file/${REF}`,
       `${ACTIVE}/diff/${REF}`,
-      ...(width < 1280 ? [`${ACTIVE}/tree/`] : []),
+      ...(width < 1280 ? show : []),
       `${ACTIVE}/tree/src`,
       `${ACTIVE}/file/${REF}`,
-      ...(width < 1280 ? [`${ACTIVE}/tree/`, `${ACTIVE}/tree/src`, `${ACTIVE}/tree/`] : []),
+      ...(width < 1280 ? [...show, `${ACTIVE}/tree/src`] : []),
     ]);
     expect(wire.sends).toEqual([]);
     expect(wire.opens).toEqual(initialOpens);
@@ -515,8 +532,8 @@ test("the wide explorer keeps a file pane beside chat with exact tabs and an edi
     const sidebar = await explorer(page);
     expect(await page.locator('[data-region="left-rail"]').isVisible()).toBe(true);
     expect(await page.locator('[data-region="right-rail"]').isVisible()).toBe(true);
-    await sidebar.locator(".workbench-tree").waitFor();
-    expect(await sidebar.locator(".workbench-tree").isVisible()).toBe(true);
+    await sidebar.locator(".explorer-rows").first().waitFor();
+    expect(await sidebar.locator(".explorer-rows").first().isVisible()).toBe(true);
     await sidebar.getByRole("button", { name: "src", exact: true }).click();
     const firstFile = sidebar.getByRole("button", { name: "a b.ts", exact: true });
     const nextFile = sidebar.getByRole("button", {
@@ -562,11 +579,12 @@ test("the wide explorer keeps a file pane beside chat with exact tabs and an edi
     if (!editorBox || !sidebarBox) throw new Error("The editor and sidebar must be visible");
     expect(editorBox.width).toBeGreaterThan(200);
     expect(sidebarBox.x).toBeGreaterThanOrEqual(editorBox.x + editorBox.width);
-    expect(await sidebar.locator(".workbench-tree").isVisible()).toBe(true);
+    expect(await sidebar.locator(".explorer-rows").first().isVisible()).toBe(true);
     expect(await composer.inputValue()).toBe(DRAFT);
     await fits(page);
     expect(wire.calls).toEqual([
       `${ACTIVE}/tree/`,
+      `${ACTIVE}/changes/`,
       `${ACTIVE}/tree/src`,
       `${ACTIVE}/file/${REF}`,
       `${ACTIVE}/file/${NEXT_REF}`,
@@ -631,6 +649,7 @@ test.each([1200, 700])(
       await fits(page);
       expect(wire.calls).toEqual([
         `${ACTIVE}/tree/`,
+        `${ACTIVE}/changes/`,
         `${ACTIVE}/tree/src`,
         `${ACTIVE}/file/${REF}`,
       ]);
@@ -774,7 +793,12 @@ test("the center shows exact TypeScript with distinct syntax colors and readable
     expect(await composer.inputValue()).toBe(`${DRAFT}\n\`${REF}:1\`\n`);
     expect(await composer.inputValue()).not.toContain("hello");
     expect(await composer.evaluate((node) => node === document.activeElement)).toBe(true);
-    expect(wire.calls).toEqual([`${ACTIVE}/tree/`, `${ACTIVE}/tree/src`, `${ACTIVE}/file/${REF}`]);
+    expect(wire.calls).toEqual([
+      `${ACTIVE}/tree/`,
+      `${ACTIVE}/changes/`,
+      `${ACTIVE}/tree/src`,
+      `${ACTIVE}/file/${REF}`,
+    ]);
     expect(wire.sends).toEqual([]);
     expect(wire.opens).toEqual(initialOpens);
     expect(wire.workspaceWrites).toEqual([]);
@@ -824,10 +848,10 @@ test.each([1200, 700])(
       const editorBox = await content.locator(".cm-editor").boundingBox();
       expect(editorBox?.width).toBeGreaterThan(200);
       expect(editorBox?.height).toBeGreaterThan(100);
-      expect(await page.locator(".code-sidebar .cm-editor").count()).toBe(0);
+      expect(await page.locator(".explorer .cm-editor").count()).toBe(0);
       if (width >= 1280) {
         const sidebarBox = await sidebar.boundingBox();
-        expect(await sidebar.locator(".workbench-tree").isVisible()).toBe(true);
+        expect(await sidebar.locator(".explorer-rows").first().isVisible()).toBe(true);
         expect(sidebarBox?.x).toBeGreaterThanOrEqual((editorBox?.x ?? 0) + (editorBox?.width ?? 0));
       } else {
         expect(await page.getByRole("dialog", { name: "VIKI panel", exact: true }).count()).toBe(0);
@@ -885,9 +909,6 @@ test.each([1200, 700])(
         .getByRole("group", { name: "Unsaved changes", exact: true })
         .getByRole("button", { name: REF, exact: true })
         .waitFor();
-      expect(
-        await sidebar.getByRole("option", { name: "Alpha (unsaved)", exact: true }).count(),
-      ).toBe(1);
       const dir = sidebar.getByRole("button", { name: "src", exact: true });
       if ((await dir.getAttribute("aria-expanded")) !== "true") await dir.click();
       const next = sidebar.getByRole("button", {
@@ -899,7 +920,8 @@ test.each([1200, 700])(
         iconWidth: node.querySelector("svg")?.getBoundingClientRect().width,
       }));
       expect(geometry.fits).toBe(true);
-      expect(geometry.iconWidth).toBe(16);
+      // The Explorer's row icon is its first grid column, 13 px wide.
+      expect(geometry.iconWidth).toBe(13);
       await next.press("Enter");
       await content.getByRole("listbox", { name: NEXT_REF, exact: true }).waitFor();
       expect(await content.locator(".cm-editor").count()).toBe(0);

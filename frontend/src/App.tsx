@@ -255,6 +255,14 @@ import { BetweenChats } from "./components/RightRail/BetweenChats";
 import { BotHome } from "./components/RightRail/BotHome";
 import { BotWrittenFiles } from "./components/RightRail/BotWrittenFiles";
 import { ConnectorsTab } from "./components/RightRail/ConnectorsTab";
+import {
+  Explorer,
+  type ExplorerTarget,
+  type OpenIntent,
+  type ProjectViewData,
+  type WorktreeLine,
+} from "./components/RightRail/Explorer";
+import { heldWorktrees } from "./components/RightRail/explorerSources";
 import { FilesTab } from "./components/RightRail/FilesTab";
 import { HomeTab } from "./components/RightRail/HomeTab";
 import { NeedsMark } from "./components/RightRail/NeedsMark";
@@ -336,11 +344,9 @@ import { CodePreview } from "./components/Workbench/CodePreview";
 import {
   type CodeOpenRequest,
   type CodeQuote,
-  CodeSidebar,
   codeFolderKey,
 } from "./components/Workbench/CodeSidebar";
 import type { PullChatTarget, ReviewPulls } from "./components/Workbench/PullRequest";
-import { QuickOpen } from "./components/Workbench/QuickOpen";
 import { ArtifactContext } from "./context/artifactContext";
 import {
   quoteTurn,
@@ -386,6 +392,14 @@ import {
   type EditorEntry,
 } from "./state/editors";
 import type { ExcerptApi, VaultExcerptPart } from "./state/excerptApi";
+import { chatMarks, type GitLetter, vaultLetters } from "./state/explorerTree";
+import {
+  type ExplorerChoice,
+  explorerChoice,
+  explorerViews,
+  rememberChoice,
+  type ViewInput,
+} from "./state/explorerViews";
 import { observeGit } from "./state/git";
 import { liveSessionIds, maxLiveFrom } from "./state/live";
 import {
@@ -905,6 +919,20 @@ function inspectNever(): Promise<PreparedProfilePreview> {
 function hasBotFiles(api: BotsApi | undefined): api is BotsApi & Required<Pick<BotsApi, "files">> {
   return api?.files !== undefined;
 }
+
+/** `make()`'s value, kept while `key` stays the same: App builds the Explorer's view data on every
+ * streamed token from values that are new each render (`projectGroups`), and the Explorer's memoised
+ * bodies re-render only when the object they get is a new one. */
+function useKeyed<T>(key: string, make: () => T): T {
+  const kept = useRef<{ key: string; value: T } | null>(null);
+  if (kept.current === null || kept.current.key !== key) kept.current = { key, value: make() };
+  return kept.current.value;
+}
+
+/** Stands in for the code client in a window without one: no chat or project view exists then, and
+ * only those two views read through it. */
+const NO_CODE_API = {} as CodeApi;
+const NO_LETTERS: ReadonlyMap<string, GitLetter> = new Map();
 
 /** The history note's copy for each error code; any other code (too_large, unavailable) gets
  * the generic sentence. */
@@ -6424,8 +6452,9 @@ export function App({
 
   function selectRightRail(panel: RailTabId): void {
     setRightRailPanel(panel);
-    if (panel !== "files" || !codeApi) return;
+    if (panel !== "files") return;
     setCodeRailVisited(true);
+    if (!codeApi) return;
     const current = shellStore.getSnapshot();
     if (!current.workspaces && current.workspacesStatus !== "loading")
       void shellStore.refreshWorkspaces();
@@ -9597,6 +9626,13 @@ export function App({
   const [rightRailCollapsed, setRightRailCollapsed] = useState(false);
   const workShown =
     rightRailPanel === "work" && rightPanelShown && docVisible && !rightRailCollapsed;
+  // The Explorer reads under the same terms, for the Files tab (never a second notion of "shown").
+  const filesShown =
+    rightRailPanel === "files" && rightPanelShown && docVisible && !rightRailCollapsed;
+  // Each chat's Explorer view and Changed only, kept for this window's life as `folds` are.
+  const [explorerMemory, setExplorerMemory] = useState<
+    ReadonlyMap<string, Partial<ExplorerChoice>>
+  >(() => new Map());
   const cue = `${selectedId ?? ""}:${replyLanded}`;
   const pullRefresh = usePullRefresh({
     active: workShown && workRow?.worktreeId != null,
@@ -10458,6 +10494,241 @@ export function App({
     botHere.bot.workspace_id === (homeVault?.workspace_id ?? activeWorkspaceId ?? "")
       ? { bot: botHere, api: botsApi }
       : null;
+
+  // The Files tab's Explorer. Its four views' data are memoised on their real inputs: a streamed
+  // token renders App again, and an object that is new each render would re-render the Explorer's
+  // memoised bodies and their rows on every token.
+  const explorerChatId = railThreadId === null ? selectedId : null;
+  const chatReadPaths = useMemo(
+    () => selectedDigest?.read.flatMap((entry) => (entry.path === null ? [] : [entry.path])) ?? [],
+    [selectedDigest],
+  );
+  // The digest is rebuilt on every token; the marks follow the paths themselves.
+  const changedPathsKey = chatChangedPaths.join("\n");
+  const readPathsKey = chatReadPaths.join("\n");
+  const marks = useMemo(
+    () =>
+      chatMarks(
+        changedPathsKey === "" ? [] : changedPathsKey.split("\n"),
+        readPathsKey === "" ? [] : readPathsKey.split("\n"),
+      ),
+    [changedPathsKey, readPathsKey],
+  );
+  // Marks stand only where the view's root is the chat's own root (D-8).
+  const codeMarks = chatCodeFolder ? marks : null;
+  const vaultMarks = selectedInVault ? marks : null;
+
+  const wtId = chatCodeFolder === null ? (chatRoot?.worktree_id ?? null) : null;
+  const wtWorkspaceId = chatRoot?.workspace_id ?? "";
+  const wtName =
+    workRow?.name ??
+    roots.worktrees.find((row) => row.worktree_id === wtId)?.name ??
+    roots.worktrees.find((row) => row.worktree_id === wtId)?.branch ??
+    "";
+  // The code views need a code client: the Explorer is never handed a placeholder to call.
+  const chatFolderId =
+    explorerChatId !== null && codeApi ? (chatFilesFolder?.workspace_id ?? null) : null;
+  const chatFolderName = chatFilesFolder?.name ?? "";
+  const chatFolderTrusted = chatFilesFolder?.policy === "ordinary";
+  const chatFolderAvailable = chatFilesFolder?.root_available === true;
+  const chatViewData = useMemo(
+    () =>
+      chatFolderId === null
+        ? null
+        : {
+            workspaceId: chatFolderId,
+            name: chatFolderName,
+            trusted: chatFolderTrusted,
+            available: chatFolderAvailable,
+            marks: codeMarks,
+            worktree:
+              wtId === null ? null : { workspaceId: wtWorkspaceId, worktreeId: wtId, name: wtName },
+          },
+    [
+      chatFolderId,
+      chatFolderName,
+      chatFolderTrusted,
+      chatFolderAvailable,
+      codeMarks,
+      wtId,
+      wtWorkspaceId,
+      wtName,
+    ],
+  );
+
+  // Project: the chat's registered code folder, else the Bot's own, with its Projects group.
+  const botFolderId = botHere?.bot.code_folder?.workspace_id ?? null;
+  const projectFolder =
+    explorerChatId === null || !codeApi
+      ? null
+      : (chatFilesFolder ??
+        (botFolderId === null
+          ? null
+          : (codeFolders.find((folder) => folder.workspace_id === botFolderId) ?? null)));
+  const projectGroup = projectFolder
+    ? projectGroups.find((group) => group.workspaceId === projectFolder.workspace_id)
+    : undefined;
+  const projectBase = useKeyed<ProjectViewData | null>(
+    projectFolder && projectGroup
+      ? JSON.stringify([
+          projectFolder.workspace_id,
+          projectGroup.name,
+          projectGroup.trusted,
+          projectGroup.gone,
+          projectFolder.root_available,
+          projectGroup.main?.branch ?? null,
+          projectGroup.main?.changes ?? null,
+          wtId,
+          projectGroup.rows.map((row) => [row.worktreeId, row.name, row.stage]),
+        ])
+      : "",
+    () =>
+      projectFolder && projectGroup
+        ? {
+            workspaceId: projectFolder.workspace_id,
+            name: projectGroup.name,
+            trusted: projectGroup.trusted,
+            available: projectFolder.root_available && !projectGroup.gone,
+            marks: null,
+            main: projectGroup.main
+              ? { branch: projectGroup.main.branch, changes: projectGroup.main.changes }
+              : null,
+            worktrees: projectGroup.rows.flatMap((row): WorktreeLine[] =>
+              row.kind === "worktree" && row.worktreeId !== null
+                ? [
+                    {
+                      workspaceId: row.workspaceId,
+                      worktreeId: row.worktreeId,
+                      name: row.name,
+                      note: stageLabel(row.stage),
+                      here: row.worktreeId === wtId,
+                    },
+                  ]
+                : [],
+            ),
+          }
+        : null,
+  );
+  const projectMarks =
+    projectBase !== null && chatCodeFolder?.workspace_id === projectBase.workspaceId
+      ? codeMarks
+      : null;
+  const projectViewData = useMemo(
+    () => (projectBase === null ? null : { ...projectBase, marks: projectMarks }),
+    [projectBase, projectMarks],
+  );
+
+  // Vault: the open vault's notes, lettered from the one rails read.
+  const railsChanges = rails?.changes;
+  const vaultLetterMap = useMemo(
+    () => vaultLetters(vaultRows(railsChanges, [])?.rows ?? []),
+    [railsChanges],
+  );
+  const openVaultView =
+    vaultApi && !recovery && activeVault?.kind === "vault" && activeVault.root_available
+      ? activeVault
+      : null;
+  const vaultViewId = openVaultView?.workspace_id ?? null;
+  const vaultViewName = openVaultView?.name ?? "";
+  const vaultViewData = useMemo(
+    () =>
+      vaultApi && vaultViewId !== null
+        ? {
+            workspaceId: vaultViewId,
+            name: vaultViewName,
+            api: vaultApi,
+            letters: vaultLetterMap,
+            marks: vaultMarks,
+          }
+        : null,
+    [vaultApi, vaultViewId, vaultViewName, vaultLetterMap, vaultMarks],
+  );
+
+  // Bot: the Bot of a chat in the open vault (`writtenFor`'s test, without its files route).
+  const botViewHere =
+    botHomeShown &&
+    botHere &&
+    botHere.bot.workspace_id === (homeVault?.workspace_id ?? activeWorkspaceId ?? "")
+      ? botHere
+      : null;
+  const botViewId = botViewHere?.botId ?? null;
+  const botViewName = botViewHere ? botName(botViewHere.bot) : "";
+  const botMemoryKept: "vault" | "app" = activeVault?.policy === "ordinary" ? "vault" : "app";
+  const botMemoryVaultId = activeVault?.workspace_id ?? null;
+  const botMemory = useMemo(
+    () =>
+      botMemoryApi && botMemoryVaultId !== null && botViewId !== null
+        ? {
+            api: botMemoryApi,
+            workspaceId: botMemoryVaultId,
+            botId: botViewId,
+            kept: botMemoryKept,
+          }
+        : null,
+    [botMemoryApi, botMemoryVaultId, botViewId, botMemoryKept],
+  );
+  const heldLines = heldWorktrees(roots.worktrees, botViewName).map(
+    (wt): WorktreeLine => ({
+      workspaceId: wt.workspace_id,
+      worktreeId: wt.worktree_id,
+      name: wt.name ?? wt.branch,
+      note: (() => {
+        const held = projectRowOf(wt.worktree_id);
+        return held ? stageLabel(held.stage) : "";
+      })(),
+      here: false,
+    }),
+  );
+  const botWorktrees = useKeyed(JSON.stringify(heldLines), () => heldLines);
+  const botData = useMemo(
+    () =>
+      botViewId === null
+        ? null
+        : {
+            name: botViewName,
+            memory: botMemory,
+            skills: nativeAssetsApi ?? null,
+            letters: botMemoryKept === "vault" ? vaultLetterMap : NO_LETTERS,
+            marks: botMemoryKept === "vault" ? vaultMarks : null,
+            worktrees: botWorktrees,
+          },
+    [
+      botViewId,
+      botViewName,
+      botMemory,
+      nativeAssetsApi,
+      botMemoryKept,
+      vaultLetterMap,
+      vaultMarks,
+      botWorktrees,
+    ],
+  );
+
+  const hasChatView = chatViewData !== null;
+  const hasProjectView = projectViewData !== null;
+  const hasVaultView = vaultViewData !== null && explorerChatId !== null;
+  const hasBotView = botData !== null && explorerChatId !== null;
+  const explorerInput = useMemo(
+    (): ViewInput => ({
+      chat: hasChatView,
+      project: hasProjectView,
+      vault: hasVaultView,
+      bot: hasBotView,
+    }),
+    [hasChatView, hasProjectView, hasVaultView, hasBotView],
+  );
+  const explorerViewStates = useMemo(() => explorerViews(explorerInput), [explorerInput]);
+  const explorerChoiceNow = explorerChatId
+    ? explorerChoice(explorerMemory, explorerChatId, explorerInput)
+    : null;
+
+  /** The Explorer's file open: a registered code folder's file through today's opener (with its diff
+   * when the row carries a git letter, Am-1), a vault note in the Vault view. Both intents alike. */
+  function openExplorerFile(target: ExplorerTarget, _intent: OpenIntent): void {
+    const request = codeRequestFor(target);
+    if (request) openCodeFile({ ...request, withDiff: target.diff });
+    else if (target.workspaceId === activeVault?.workspace_id) openVaultNote(target.ref);
+  }
   // Renderless and rendered beside `{palette}` in both returns, not in a sidebar slot some views
   // drop, so a view switch does not restart its read. Its key is prefixed: `cardCheckRunner`, a
   // sibling there, is keyed by the bare workspace id, and two siblings with one key remount each
@@ -11044,33 +11315,46 @@ export function App({
                     ),
                   }
                 : {})}
-            {...(railThreadId === null && codeApi && chatFilesFolder && codeRailVisited
+            {...(explorerChatId && explorerChoiceNow && codeRailVisited
               ? {
-                  folder: (
-                    <>
-                      <QuickOpen
-                        api={codeApi}
-                        workspaceId={chatFilesFolder.workspace_id}
-                        enabled={chatFilesFolder.policy === "ordinary"}
-                        onSelectFile={(path) => openFolderCode(chatFilesFolder, path, false)}
-                      />
-                      <CodeSidebar
-                        api={codeApi}
-                        folders={[chatFilesFolder]}
-                        activeId={chatFilesFolder.workspace_id}
-                        selected={codeRequest}
-                        onOpen={openCodeFile}
-                        {...(projectsOn
-                          ? {
-                              onOpenProjects: () =>
-                                openProjectsPage({
-                                  kind: "project",
-                                  workspaceId: chatFilesFolder.workspace_id,
-                                }),
-                            }
-                          : {})}
-                      />
-                    </>
+                  explorer: (
+                    <Explorer
+                      key={explorerChatId}
+                      shown={filesShown}
+                      cue={cue}
+                      views={explorerViewStates}
+                      choice={explorerChoiceNow}
+                      onChoice={(patch) =>
+                        setExplorerMemory((memory) => rememberChoice(memory, explorerChatId, patch))
+                      }
+                      chat={chatViewData}
+                      project={projectViewData}
+                      vault={explorerInput.vault ? vaultViewData : null}
+                      bot={explorerInput.bot ? botData : null}
+                      codeApi={codeApi ?? NO_CODE_API}
+                      current={
+                        codeRequest
+                          ? { workspaceId: codeRequest.folder.workspace_id, ref: codeRequest.path }
+                          : null
+                      }
+                      hint={false}
+                      onOpen={openExplorerFile}
+                      onOpenWorktree={(workspaceId, worktreeId) =>
+                        openProjectsPage({ kind: "worktree", workspaceId, worktreeId })
+                      }
+                      {...(projectsOn
+                        ? {
+                            onOpenProject: (workspaceId: string) =>
+                              openProjectsPage({ kind: "project", workspaceId }),
+                          }
+                        : {})}
+                      onOpenSkills={openSkills}
+                      onOpenMemory={(ref) => {
+                        if (botMemoryVaultId !== null)
+                          viki.actions.openBotMemory(botMemoryVaultId, ref);
+                      }}
+                      onVaultRead={() => void restStore.refreshRails()}
+                    />
                   ),
                 }
               : {})}

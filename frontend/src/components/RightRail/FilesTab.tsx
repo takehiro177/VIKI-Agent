@@ -1,18 +1,18 @@
-/** Files tab layout: the chat's sources, then its code folder, or a one-line empty state; then a Bot's
+/** Files tab layout: the Explorer, then the chat's sources, or a one-line empty state; then a Bot's
  * "Written by" section. */
 import type { ReactElement, ReactNode } from "react";
 
 export interface FilesTabProps {
   sources?: ReactNode;
-  /** The chat's code folder: its quick open and file tree. */
-  folder?: ReactNode;
+  /** The Explorer: the chat's browsable views, drawn first. */
+  explorer?: ReactNode;
   /** The subject is a shared thread: its turns run in the Bots' own chats, so no rows are drawn. */
   thread?: boolean | undefined;
   /** A Bot's "Written by" section, drawn after the sources or the empty line, never with `thread`. */
   written?: ReactNode;
 }
 
-export function FilesTab({ sources, folder, thread, written }: FilesTabProps): ReactElement {
+export function FilesTab({ sources, explorer, thread, written }: FilesTabProps): ReactElement {
   if (thread)
     return (
       <p className="rail-empty">
@@ -21,14 +21,8 @@ export function FilesTab({ sources, folder, thread, written }: FilesTabProps): R
     );
   return (
     <>
-      {sources || folder ? (
-        <>
-          {sources}
-          {folder}
-        </>
-      ) : (
-        <p className="rail-empty">No files in this chat yet.</p>
-      )}
+      {explorer}
+      {sources || explorer ? sources : <p className="rail-empty">No files in this chat yet.</p>}
       {written}
     </>
   );

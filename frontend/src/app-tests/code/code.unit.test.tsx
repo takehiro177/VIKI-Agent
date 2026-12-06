@@ -206,7 +206,7 @@ function mount(
 }
 
 const codeContent = () => screen.getByRole("region", { name: "Code content" });
-const codeSidebar = () => screen.queryByRole("region", { name: "Code sidebar" });
+const explorer = () => screen.queryByRole("region", { name: "Explorer" });
 
 /** Opens a.ts from the Files tab of the listed chat, in the middle preview. */
 async function openFile(): Promise<void> {
@@ -338,20 +338,59 @@ test("a held code buffer: leaving Projects asks nothing and unload is prevented"
   }
 });
 
-test("a code folder is active: the Files tab shows its sidebar; a vault is active: it shows none", async () => {
+test("a code folder is active: the Files tab shows its tree; a vault is active: it shows no code tree", async () => {
   mount({ active: "code" });
   await settled();
   await openListedChat();
   await openFilesTab();
-  expect(codeSidebar()).toBeTruthy();
-  expect(screen.getByLabelText<HTMLSelectElement>("Project").value).toBe(CODE_ID);
+  await settled();
+  const code = explorer();
+  expect(code).toBeTruthy();
+  // The folder the tree belongs to is named (the old Project select is gone).
+  expect(within(code as HTMLElement).getByText("app code")).toBeTruthy();
+  expect(within(code as HTMLElement).getByRole("button", { name: "a.ts" })).toBeTruthy();
   cleanup();
 
   mount({ active: "vault" });
   await settled();
   await openListedChat();
   await openFilesTab();
-  expect(codeSidebar()).toBeNull();
+  await settled();
+  // The Explorer shows the vault; This chat has no folder, so no code tree is drawn.
+  const vault = explorer();
+  expect(vault).toBeTruthy();
+  expect(
+    within(vault as HTMLElement)
+      .getByRole("button", { name: "This chat" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  expect(screen.queryByRole("button", { name: "a.ts" })).toBeNull();
+});
+
+test("a chat with no view still gets the Explorer's words, and FilesTab's empty line stays out", async () => {
+  mount({ active: null, code: false });
+  await settled();
+  await openListedChat();
+  await openFilesTab();
+  await settled();
+  const none = explorer();
+  expect(none).toBeTruthy();
+  expect(within(none as HTMLElement).getByText("Nothing to browse in this chat.")).toBeTruthy();
+  expect(screen.queryByText("No files in this chat yet.")).toBeNull();
+});
+
+test("without a code client no code view is enabled although a code folder is listed", async () => {
+  mount({ active: "code", code: false });
+  await settled();
+  await openListedChat();
+  await openFilesTab();
+  await settled();
+  // Not even the vault's own view applies here, so the Explorer has no switch and no tree.
+  const region = explorer() as HTMLElement;
+  expect(region).toBeTruthy();
+  expect(within(region).getByText("Nothing to browse in this chat.")).toBeTruthy();
+  expect(within(region).queryByRole("button", { name: "This chat" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "a.ts" })).toBeNull();
 });
 
 test("Projects comes back after a reload", async () => {

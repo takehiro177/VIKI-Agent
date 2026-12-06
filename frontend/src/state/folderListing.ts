@@ -10,15 +10,16 @@ const record = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null;
 
+/** `prefix` names one folder of the listing; the empty prefix is the whole listing (a vault's root). */
 export function folderListing(raw: unknown, prefix: string, directOnly: boolean): FolderListing {
   const body = record(raw);
   if (
     !body ||
     typeof prefix !== "string" ||
-    !prefix ||
-    prefix.startsWith("/") ||
-    prefix.endsWith("/") ||
-    prefix.split("/").some((part) => !part || part === "." || part === "..") ||
+    (prefix !== "" &&
+      (prefix.startsWith("/") ||
+        prefix.endsWith("/") ||
+        prefix.split("/").some((part) => !part || part === "." || part === ".."))) ||
     typeof directOnly !== "boolean" ||
     !Array.isArray(body.entries) ||
     typeof body.partial !== "boolean" ||
@@ -31,11 +32,13 @@ export function folderListing(raw: unknown, prefix: string, directOnly: boolean)
 
   const selected: Record<string, unknown>[] = [];
   const refs = new Set<string>();
-  const folderPrefix = `${prefix}/`;
+  const folderPrefix = prefix === "" ? "" : `${prefix}/`;
   for (const value of body.entries) {
     const entry = record(value);
     if (!entry) throw new Error("invalid_response");
     const ref = entry.ref;
+    // Under the whole listing no row is off-folder, so a row without a text ref is malformed.
+    if (typeof ref !== "string" && prefix === "") throw new Error("invalid_response");
     if (typeof ref !== "string" || !ref.startsWith(folderPrefix)) continue;
     const relative = ref.slice(folderPrefix.length);
     if (directOnly && relative.includes("/")) continue;
