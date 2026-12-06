@@ -980,7 +980,8 @@ window says:
   opened, the window goes offline, or the switch is turned off) is asked again when it next runs,
   unless it had started. That holds when the claim had landed and only its answer was lost: the
   Bots list then already shows the card's live automatic run, the window still sends the same
-  session id, and that run does not take one of the 2 places while it is replayed. The window
+  session id, and the replay goes ahead of cards that have not started, because that claim
+  already holds one of the 2 places. The window
   keeps that session id only while the card has no run or its newest run is that live automatic
   one. When the claim has ended without a task chat (about two minutes), or you started the card
   yourself, it stops asking and the card waits for your **Start**. Any other refusal, and a card

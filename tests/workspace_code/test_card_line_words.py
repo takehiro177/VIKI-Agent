@@ -41,10 +41,6 @@ NEVER_ON_THE_CARD: dict[str, str] = {
         ),
         _INHERITED,
     ),
-    **dict.fromkeys(
-        ("auto_off", "auto_held", "auto_full", "card_started"),
-        "only an automatic first start (E1b) gets it, and the window's card starter shows none",
-    ),
     "invalid_query": "the window sends no query string on these routes",
     "too_large": "the three bodies are fixed-shape and far below the size limit",
 }

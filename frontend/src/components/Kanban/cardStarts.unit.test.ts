@@ -228,6 +228,25 @@ describe("startActions", () => {
     ]);
   });
 
+  it("N1: a replayed card holds its slot, so a fresh card that sorts first cannot take it", () => {
+    const base = {
+      workspaceId: WORKSPACE,
+      lanes: [lane("todo", [card("kanban/a.md"), card("kanban/b.md")])],
+      // A was edited later than B, so a fresh B sorts first.
+      listing: listingOf({ "kanban/b.md": 1, "kanban/a.md": 2 }),
+      autoIds: AUTO,
+      kept: new Set(["kanban/a.md"]),
+    };
+    // Another live automatic card Z and the replayed A fill both places: only A goes.
+    const full = bot("engineer", {
+      runs: [run("kanban/a.md", { auto: true }), run("kanban/z.md", { auto: true })],
+    });
+    expect(refs(startActions({ ...base, bots: [full] }))).toEqual(["kanban/a.md"]);
+    // Alone, A goes first and B takes the one place left.
+    const alone = bot("engineer", { runs: [run("kanban/a.md", { auto: true })] });
+    expect(refs(startActions({ ...base, bots: [alone] }))).toEqual(["kanban/a.md", "kanban/b.md"]);
+  });
+
   it("R1: a kept card is not let through when its newest run is not a live auto task run", () => {
     const ended = { state: "ended", ended_at: "2026-12-06T09:30:00.000Z" } as const;
     const engineer = bot("engineer", {

@@ -42,11 +42,13 @@ live task run is deleted, in one write that checks the link), so the card still 
 started; one with a link ends its claim as the owner's does. The same session may replay its own
 live automatic claim (a lost answer): the never-started check passes only when the card's one run
 is that session's live task run, remembered as started by itself, and every link is to a copy
-bound to that session. A replay that fails takes nothing back (the Start it replays owns the
-claim, its run and the memory), and one that finds that Start still making the copy is
-`card_busy`. The memory (`auto_cards`, at most `MAX_AUTO_REMEMBERED`; past that the
-oldest card with no live run is dropped, or the oldest when every one has) lives until the app
-stops; the owner's successful Start of a card forgets it. `stop_auto` interrupts the remembered
+bound to that session. A replay that fails, in its admission or after, takes nothing back (the
+Start it replays owns the claim, its run and the memory), and answers `card_busy` while that
+session's task run of the card is live, whatever its own refusal (the Start it replays may still
+be making the copy); once that run has ended, its own refusal stands. The memory (`auto_cards`,
+at most `MAX_AUTO_REMEMBERED`; past that the oldest card with no live run is dropped, or the
+oldest when every one has) lives until the app stops; the owner's successful Start of a card
+forgets it. `stop_auto` interrupts the remembered
 session of every remembered card with a live run; `observe` interrupts the first turn of a card
 started by itself when a Stop all ran since its Start was admitted (a Stop all that came before
 that turn had begun found nothing to interrupt).
@@ -229,11 +231,16 @@ class CardLine:
         _require_body(vault_id, ref, bot_id, session_id)
         key = card_key(vault_id, ref)
         admitted = self._stop_count() if auto else None  # read before the hold is
-        folder_id, rebind = await _off_loop(
-            self._admit, vault_id, ref, bot_id, key, session_id if auto else None
-        )
         # A replay of this session's earlier automatic Start (A2): that Start owns the claim.
         replaying = auto and self._remembered_by((vault_id, key), session_id)
+        try:
+            folder_id, rebind = await _off_loop(
+                self._admit, vault_id, ref, bot_id, key, session_id if auto else None
+            )
+        except CodeError:
+            if replaying:
+                await self._busy_while_live(vault_id, key, session_id)
+            raise
         held: list[tuple[str, bool]] = []  # the committed claim: its run, whether replayed
         try:
             await _stored(
@@ -247,16 +254,10 @@ class CardLine:
             # A Stop all or the plan pause that landed since the admission holds it still.
             if auto and not await asyncio.to_thread(self._still_admitted, admitted):
                 raise CodeError("auto_held")
-        except Exception as exc:
+        except Exception:
             if auto and (held[0][1] if held else replaying):
                 # The Start it replays owns the claim, its run and the memory: none goes back.
-                # That Start still making the copy: ask again later for the finished claim.
-                if (
-                    isinstance(exc, CodeError)
-                    and exc.code == "failed"
-                    and self._creating(session_id)
-                ):
-                    raise CodeError("card_busy") from None
+                await self._busy_while_live(vault_id, key, session_id)
                 raise
             if auto:
                 self._forget((vault_id, key), session_id)
@@ -390,9 +391,30 @@ class CardLine:
         with self._auto_lock:
             return self._auto.get(card) == session_id
 
-    def _creating(self, session_id: str) -> bool:
-        """Whether `BotCode.make_card` is still making a copy for `session_id`."""
-        return session_id in self._code._making
+    async def _busy_while_live(self, vault_id: str, key: str, session_id: str) -> None:
+        """A failed replay's answer: `card_busy` while `session_id`'s task run of the card is
+        live (the Start it replays may still be making the copy, so the window asks again for
+        the finished claim), else nothing, and the replay's own refusal stands. A failed read
+        is not live."""
+
+        def live() -> bool:
+            with self._store._connection() as connection:
+                return (
+                    connection.execute(
+                        "SELECT 1 FROM card_runs WHERE workspace_id=? AND card_key=? "
+                        "AND session_id=? AND kind='task' AND state='live'",
+                        (vault_id, key, session_id),
+                    ).fetchone()
+                    is not None
+                )
+
+        try:
+            claimed = await asyncio.to_thread(live)
+        except Exception as exc:
+            _LOGGER.warning("card start replay not read: %s", type(exc).__name__)
+            claimed = False
+        if claimed:
+            raise CodeError("card_busy") from None
 
     def _await_first_turn(self, card: tuple[str, str], session_id: str, admitted: int) -> None:
         """Note the Stop-all count a started card's Start was admitted with, until its session's

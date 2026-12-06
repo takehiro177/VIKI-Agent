@@ -61,10 +61,12 @@ function liveAutoCards(
   return refs.size;
 }
 
-/** The todo cards to start now, oldest change first (a card with no modified time last, ties in
- * listing order): a card that passes `startTarget`, whose owner Bot's granted project is in
- * `autoIds`, that no Bot has any run for (a `kept` card may have its own live automatic claim) and
- * that is not in `skip`; at most `MAX_AUTO_CARDS` minus the live automatic runs. */
+/** The todo cards to start now: first the `kept` cards that pass, whose own live automatic claim
+ * the server replays, then fresh ones, each group oldest change first (a card with no modified time
+ * last, ties in listing order). A card passes `startTarget`, its owner Bot's granted project is in
+ * `autoIds`, no Bot has any run for it (a `kept` card may have its own live automatic claim) and it
+ * is not in `skip`. A replayed card holds a server slot already, so it counts against
+ * `MAX_AUTO_CARDS` with the other live automatic runs, and fresh cards get what is left. */
 export function startActions({
   workspaceId,
   bots,
@@ -74,29 +76,41 @@ export function startActions({
   skip,
   kept,
 }: StartActionsInput): StartAction[] {
-  const room = MAX_AUTO_CARDS - liveAutoCards(bots, workspaceId, kept);
-  if (room <= 0 || autoIds.size === 0) return [];
+  if (autoIds.size === 0) return [];
   const runs = cardRuns(bots, workspaceId);
-  const found: { action: StartAction; modified: number | undefined }[] = [];
+  const replays: Found[] = [];
+  const fresh: Found[] = [];
   for (const card of lanes.find((lane) => lane.id === "todo")?.cards ?? []) {
     if (skip?.has(card.ref)) continue;
     const newest = runs.get(card.ref);
-    if (newest && !(kept?.has(card.ref) && isLiveAutoClaim(newest.run))) continue;
+    const replay =
+      newest !== undefined && kept?.has(card.ref) === true && isLiveAutoClaim(newest.run);
+    if (newest && !replay) continue;
     const target = startTarget(card, bots, workspaceId);
     if (target?.kind !== "start") continue;
     const folder = target.bot.code_folder;
     if (!folder || !autoIds.has(folder.workspace_id)) continue;
-    found.push({
+    (replay ? replays : fresh).push({
       action: { ref: card.ref, card, bot: target.bot },
       modified: listing.modified.get(card.ref),
     });
   }
-  return found
-    .sort((a, b) => {
-      if (a.modified === undefined) return b.modified === undefined ? 0 : 1;
-      if (b.modified === undefined) return -1;
-      return a.modified - b.modified;
-    })
-    .slice(0, room)
-    .map((entry) => entry.action);
+  const replayRefs = new Set(replays.map((entry) => entry.action.ref));
+  const room = MAX_AUTO_CARDS - liveAutoCards(bots, workspaceId, replayRefs) - replays.length;
+  return [...oldestFirst(replays), ...oldestFirst(fresh).slice(0, Math.max(room, 0))].map(
+    (entry) => entry.action,
+  );
+}
+
+interface Found {
+  action: StartAction;
+  modified: number | undefined;
+}
+
+function oldestFirst(found: Found[]): Found[] {
+  return found.sort((a, b) => {
+    if (a.modified === undefined) return b.modified === undefined ? 0 : 1;
+    if (b.modified === undefined) return -1;
+    return a.modified - b.modified;
+  });
 }

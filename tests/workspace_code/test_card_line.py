@@ -12,7 +12,6 @@ import dataclasses
 import json
 import logging
 import threading
-import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -51,6 +50,7 @@ from viki_agent.vaults.vault import VaultError, VaultService
 pytestmark = needs_git
 
 REF = "kanban/Fix login.md"
+HANG_S = 30.0  # bounds every wait on a gate
 
 
 def card_text(status: str = "todo", tags: str = "owner/engineer, project/demo") -> str:
@@ -675,35 +675,52 @@ async def test_an_auto_start_replays_its_claim_while_another_auto_card_is_live(
     assert len(line.line.auto_cards()) == 2
 
 
+@pytest.mark.parametrize("first_done", [False, True])
 async def test_a_replay_during_the_first_starts_copy_leaves_that_start_its_claim(
-    copies: Copies, line: Line, monkeypatch: pytest.MonkeyPatch
+    copies: Copies, line: Line, monkeypatch: pytest.MonkeyPatch, first_done: bool
 ) -> None:
     """The window replays a session (a remount after an unmount abort) while that session's first
-    automatic Start still makes the copy: the replay is `card_busy` and takes nothing back, so
-    the first Start's run, link and memory stay, and the next replay gets the claim."""
+    automatic Start still makes the copy: the replay's copy step fails, and while the claim's run
+    is live the replay is `card_busy` and takes nothing back, whether the first Start is still
+    adding the worktree when the failure is handled or finished just before (`first_done`). The
+    first Start's run, link and memory stay, and the next replay gets the claim."""
     line.switch()
     add = copies.worktrees._git_add
+    entered, release = threading.Event(), threading.Event()
 
-    def slow(root: Path, row: Any, hooks: bool) -> None:
-        time.sleep(1.5)  # a worktree add that takes a moment
+    def gated_add(root: Path, row: Any, hooks: bool) -> None:
+        entered.set()
+        assert release.wait(HANG_S)  # held until the test lets the first Start's add finish
         add(root, row, hooks)
 
-    monkeypatch.setattr(copies.worktrees, "_git_add", slow)
+    monkeypatch.setattr(copies.worktrees, "_git_add", gated_add)
+    real_copy = line.line._copy
+    calls = [0]
     session_id = ident()
+    first_start = asyncio.ensure_future(line.start(session_id, auto=True))
 
-    async def attempt(delay: float) -> dict[str, Any] | str:
-        await asyncio.sleep(delay)
+    async def copy(*args: Any) -> Any:
+        calls[0] += 1
+        if calls[0] == 1 or not first_done:
+            return await real_copy(*args)
         try:
-            return await line.start(session_id, auto=True)
-        except CodeError as refusal:
-            return refusal.code
+            return await real_copy(*args)
+        except CodeError:  # the first Start finishes before this failure is handled
+            release.set()
+            await asyncio.shield(first_start)
+            raise
 
-    first, replay = await asyncio.gather(attempt(0), attempt(0.5))
-    assert replay == "card_busy" and isinstance(first, dict)
+    line.line._copy = copy  # type: ignore[method-assign]
+    async with asyncio.timeout(HANG_S):
+        while not entered.is_set():
+            await asyncio.sleep(0.01)
+    assert await line.refused(session_id, auto=True) == "card_busy"
+    release.set()
+    first = await first_start
     assert line.runs() == [(first["run_id"], session_id, "task", "live")]
     assert len(line.links()) == 1
     assert line.line.auto_cards() == frozenset({(copies.wid, line.key)})
-    monkeypatch.setattr(copies.worktrees, "_git_add", add)
+    line.line._copy = real_copy  # type: ignore[method-assign]
     assert await line.start(session_id, auto=True) == {**first, "made": False}
 
 
