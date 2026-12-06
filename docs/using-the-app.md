@@ -1684,8 +1684,9 @@ lists each Bot with its chats; selecting a Bot's row there opens its main chat a
 A new Bot chat or task thread opens with the Bot's icon above the wordmark. Its header shows the
 Bot's name, its seat's role, **Main Bot chat** or **Task thread** with the revision the chat was
 prepared with. The right panel shows **Needs you** first; its **Home** tab starts with the Bot's
-header (**Memory**, **Settings** and a **⋯** menu), then the Bot's Kanban cards by state, answered
-in place, then **Automations**: the Bot's routines with **Run now**, and the latest run with
+header (**Memory**, **Settings** and a **⋯** menu), then **Usage** and **Lessons waiting for
+you**, then the Bot's Kanban cards by state, answered in place (a working card shows its worktree
+and a closed card how it ended), then **Automations**: the Bot's routines with **Run now**, and the latest run with
 **Open latest run chat**. **Context & loadout** opens from the context ring in the message box.
 The Kanban icon in the left sidebar shows how many cards wait for you, and its name reads "Kanban, N
 need you". See [Bots](bots.md#task-threads) for the groups and the header menu.

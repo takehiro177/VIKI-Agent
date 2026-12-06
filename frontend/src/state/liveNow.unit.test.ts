@@ -576,14 +576,16 @@ describe("the line", () => {
     );
   });
 
-  it("keeps markup-looking text as plain characters", () => {
+  it("keeps HTML-looking text as plain characters and drops markdown marks", () => {
     const markup = '<img src=x onerror="alert(1)"> **bold** [link](javascript:alert(1))';
     const sessions = liveNowOf(
       snapshot([view(A, { turns: [turn({ blocks: [text(markup)] })] })]),
       NEVER,
       null,
     );
-    expect(only(sessions).line).toBe(markup);
+    // The tag stays literal text (nothing renders it); emphasis and the link's markup go, so the
+    // line reads as the chat shows it and the link's target never reaches the line.
+    expect(only(sessions).line).toBe('<img src=x onerror="alert(1)"> bold link');
   });
 });
 

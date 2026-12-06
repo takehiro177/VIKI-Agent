@@ -4,6 +4,7 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **A Bot's Home shows more.** A Bot's Home shows the plan's 5-hour use (or **Paused until** a time) and the next run, the lessons waiting for you, where each card works and how closed cards ended.
 - **A chat's Home shows its status, an outline of your prompts and the background commands Claude Code reports.** The commands show in a chat that is not a Bot's or a thread's.
 - **A fuller Work tab.** In a worktree chat, the right sidebar's **Work** tab shows the pull request with its checks, the **Changes** against the base and the **Commits** ahead of it, and its name carries a mark while the worktree needs you; it ends with **Branches · {project}**, the project's worktrees as a branch tree. In a vault chat it lists the notes changed since the last commit and the projects shared with the chat.
 - **A checked card publishes by itself.** In a project switched to **Bots work on their own**, a code card the Checker passed pushes the checked commit and opens its draft pull request without asking you, once per check, and shows "Draft PR opened by itself"; services connected to the repository, such as preview deploys, can run on it, and a public repository makes the work public. After an app restart, or when a hold applies, the card waits for your **Publish**. **Merge #n** on the card's worktree page now finishes the card too; a merge made on GitHub shows "Merged — Approve to finish".

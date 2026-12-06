@@ -152,6 +152,101 @@ describe("noteLine", () => {
   it("7c: a bare VIKI_DONE line is not a note", () => {
     expect(noteLine("VIKI_DONE")).toBe("");
   });
+
+  it("7d: the reported reply loses its backticks and keeps the code text", () => {
+    expect(noteLine("Done. `_write_from` now resumes from the saved offset.")).toBe(
+      "Done. _write_from now resumes from the saved offset.",
+    );
+  });
+
+  it("7e: nothing inside a code span is touched", () => {
+    expect(noteLine("Use `a_b_c` and `*x*` and `[t](u)` and `**y**`.")).toBe(
+      "Use a_b_c and *x* and [t](u) and **y**.",
+    );
+  });
+
+  it("7f: links and images keep their text, nested emphasis in a link too", () => {
+    expect(
+      noteLine("See [the **big** _docs_](https://example.com/a_b) and ![a chart](x.png)."),
+    ).toBe("See the big docs and a chart.");
+  });
+
+  it("7g: strong and emphasis marks go, in either character", () => {
+    expect(noteLine("**one** __two__ *three* _four_ ***five***")).toBe("one two three four five");
+  });
+
+  it("7h: an underscore or asterisk inside a word stays", () => {
+    expect(noteLine("Set snake_case_name and a*b*c, then 2 * 3 * 4.")).toBe(
+      "Set snake_case_name and a*b*c, then 2 * 3 * 4.",
+    );
+  });
+
+  it("7i: a leading heading, list or quote mark goes", () => {
+    expect(noteLine("## Plan")).toBe("Plan");
+    expect(noteLine("- item **one**")).toBe("item one");
+    expect(noteLine("* item")).toBe("item");
+    expect(noteLine("+ item")).toBe("item");
+    expect(noteLine("1. first")).toBe("first");
+    expect(noteLine("> quoted")).toBe("quoted");
+    expect(noteLine("#hashtag stays")).toBe("#hashtag stays");
+  });
+
+  it("7j: unbalanced marks stay as they are", () => {
+    expect(noteLine("An open ` tick and **bold")).toBe("An open ` tick and **bold");
+  });
+
+  it("7k: the VIKI markers are checked after stripping", () => {
+    expect(noteLine("**VIKI_DONE**")).toBe("");
+    expect(noteLine("`VIKI_RESULT {}`")).toBe("");
+    expect(noteLine("- VIKI_HANDOFF x")).toBe("");
+  });
+
+  it("7l: the cut counts the plain text", () => {
+    const result = noteLine(`\`${"a".repeat(NOTE_CHARS - 1)}\` tail`);
+    expect(result).toHaveLength(NOTE_CHARS);
+    expect(result).toBe(`${"a".repeat(NOTE_CHARS - 1)}…`);
+  });
+
+  it("7m: a line of only markup falls through to the next line's text", () => {
+    expect(noteLine("![](shot.png)\nThe fix is in.")).toBe("The fix is in.");
+    expect(noteLine(">\n> Heads up")).toBe("Heads up");
+    expect(noteLine("  \n#\n- \nReal text")).toBe("Real text");
+    expect(noteLine("![](shot.png)")).toBe("");
+  });
+
+  it("7n: fence, rule and table-separator lines are skipped", () => {
+    expect(noteLine("```ts\nconst x = 1;")).toBe("const x = 1;");
+    expect(noteLine("~~~\nafter")).toBe("after");
+    expect(noteLine("---\nBody")).toBe("Body");
+    expect(noteLine("* * *\nBody")).toBe("Body");
+    expect(noteLine("___\nBody")).toBe("Body");
+    expect(noteLine("|---|:--:|\nRow")).toBe("Row");
+    expect(noteLine("--- | ---\nRow")).toBe("Row");
+    expect(noteLine("| a | b |\n|---|---|")).toBe("| a | b |");
+    expect(noteLine("--- not a rule")).toBe("--- not a rule");
+  });
+
+  it("7o: a backslash escape reads as its character; double-backtick spans read as their text", () => {
+    expect(noteLine("\\*escaped\\* and \\_x\\_ and \\[t\\](u)")).toBe(
+      "*escaped* and _x_ and [t](u)",
+    );
+    expect(noteLine("Run `` a`b `` and ``c``.")).toBe("Run a`b and c.");
+    expect(noteLine("`a\\*b`")).toBe("a\\*b");
+    expect(noteLine("\\`not code\\` here")).toBe("`not code` here");
+  });
+
+  it("7p: a directive line after a markup-only line is still no note", () => {
+    expect(noteLine("```\nVIKI_DONE")).toBe("");
+  });
+
+  it("7q: a very long line of unclosed openers is cut and stripped fast", () => {
+    for (const unit of [" __a", " _a", " **a", " *a", " [a](", " `a"]) {
+      const start = performance.now();
+      const result = noteLine(unit.repeat(30_000));
+      expect(performance.now() - start).toBeLessThan(100);
+      expect(result.length).toBeLessThanOrEqual(NOTE_CHARS);
+    }
+  });
 });
 
 describe("latestNote", () => {
@@ -166,6 +261,11 @@ describe("latestNote", () => {
   it("8b: a done block holding only a VIKI_RESULT packet has no note", () => {
     const source = turn([text("a", PACKET, { done: true })]);
     expect(latestNote(source)).toBeNull();
+  });
+
+  it("8c: a block opening with a markup-only line still counts, by its next line", () => {
+    const source = turn([text("a", "Older note"), text("b", "![](shot.png)\nNewer note")]);
+    expect(latestNote(source)).toBe("Newer note");
   });
 });
 
