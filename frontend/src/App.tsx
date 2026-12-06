@@ -10513,6 +10513,35 @@ export function App({
       item.last_attempt,
     ]),
   );
+  // The usage line names the next run only while the scheduler runs and is not paused. Keyed by
+  // the joined stamps (ISO text has no "|"), so a streamed token hands Home the same array.
+  const botNextRunKey =
+    routinesSnapshot.scheduler?.state === "running" && !routinesSnapshot.scheduler.paused
+      ? botRoutineItems
+          .flatMap((item) => (item.state === "enabled" && item.next_run ? [item.next_run] : []))
+          .join("|")
+      : "";
+  const botNextRuns = useMemo(
+    () => (botNextRunKey === "" ? [] : botNextRunKey.split("|")),
+    [botNextRunKey],
+  );
+  // Home's project reads. The hook behind them takes these through a ref, so what matters is that
+  // they follow the clients, not the render.
+  const botHomeProjects = useMemo(
+    () =>
+      projectsStore && rootsApi
+        ? {
+            refreshRoots: () => {
+              void refreshRoots(rootsApi).catch(() => {});
+            },
+            nudge: (projectIds: readonly string[]) => projectsStore.nudge(projectIds),
+            ...(pullsApi
+              ? { askPulls: (projectId: string) => projectsStore.prChanged(projectId) }
+              : {}),
+          }
+        : null,
+    [projectsStore, rootsApi, pullsApi],
+  );
   // A Bot's chat (main or task thread) with no thread tab in front has the Bot's Home; a thread
   // keeps its Participants and a plain chat keeps Up next.
   const botHomeShown = Boolean(botsApi && botHere && selectedId && railThreadId === null);
@@ -10956,6 +10985,33 @@ export function App({
                     : {})}
                   {...(botActivityMemory ? { memory: botActivityMemory } : {})}
                   usage={Boolean(botUsageApi)}
+                  // Home's own reads run only while it is on screen (`homeShown`: Home selected,
+                  // sidebar open and not collapsed, window visible). The clients are App's own
+                  // objects, never rebuilt here: Home's reads restart when one changes identity.
+                  shown={homeShown}
+                  cue={cue}
+                  {...(projectsOn && botHomeProjects
+                    ? {
+                        work: {
+                          groups: projectGroups,
+                          pulls: projectsSnapshot.pulls,
+                          health: projectsSnapshot.health,
+                          ...botHomeProjects,
+                          onOpenWorktree: (workspaceId: string, worktreeId: string) =>
+                            openProjectsPage({ kind: "worktree", workspaceId, worktreeId }),
+                        },
+                      }
+                    : {})}
+                  {...(botUsageApi ? { usageApi: botUsageApi } : {})}
+                  {...(limitsApi && normalMode ? { limitsApi } : {})}
+                  {...(botLearningApi ? { learningApi: botLearningApi } : {})}
+                  nextRuns={botNextRuns}
+                  labelOf={(id) =>
+                    restSnapshot.sessions.some((row) => row.session_id === id) ||
+                    metadata.sessions.some((item) => item.session_id === id)
+                      ? sessionLabel(id, restSnapshot.sessions, metadata.sessions)
+                      : null
+                  }
                   folds={folds}
                   onFold={(key, open) => setFolds((previous) => new Map(previous).set(key, open))}
                   {...(routinesStore && botRoutineItems.length > 0
