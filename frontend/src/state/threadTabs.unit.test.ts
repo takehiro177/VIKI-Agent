@@ -235,7 +235,7 @@ test.each([
       threads: {},
     }),
   ],
-  ["a version past 4", v4Text(["b1"], { b1: threadId(1) }, { v: 5 })],
+  ["a version past 5", v4Text(["b1"], { b1: threadId(1) }, { v: 6 })],
 ])("rejects %s", (_label, text) => {
   expect(parseLayout(text)).toBeNull();
 });
@@ -339,6 +339,7 @@ function overBudget(pad: number): PaneLayout {
     },
     terminals: {},
     threads,
+    preview: [],
   });
 }
 
