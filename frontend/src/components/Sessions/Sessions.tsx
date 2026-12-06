@@ -30,6 +30,7 @@ const LABELS = {
   reload: "Reload",
   close: "Close",
   pinTab: "Pin",
+  previewTab: "Preview. Double-click to keep it open.",
   error: "The session changed elsewhere. Reload before saving.",
 };
 
@@ -279,6 +280,8 @@ export interface SessionTabFile {
   name: string;
   dirty: boolean;
   ref: string;
+  /** A tab the next file replaces: drawn in italics until `onKeep` fires. */
+  preview?: boolean;
 }
 
 /** Optional per-row slots: `lead` is drawn before the title inside the tab (what the tab is: a
@@ -297,6 +300,8 @@ export interface SessionTabsProps {
   selectedId: string | null;
   onSelect: (sessionId: string) => void;
   onClose: (sessionId: string) => void;
+  /** A double click on a preview tab keeps it open. */
+  onKeep?: (sessionId: string) => void;
   /** The folder a session runs in, shown inside its tab after the title. */
   folderOf?: (sessionId: string) => string | null;
   /** Pinned tabs show no close button. */
@@ -424,6 +429,7 @@ export function SessionTabs({
   selectedId,
   onSelect,
   onClose,
+  onKeep,
   folderOf,
   pinned,
   onPin,
@@ -520,6 +526,7 @@ export function SessionTabs({
             key={session.session_id}
             ref={session.session_id === shownId ? shownTab : undefined}
             data-selected={session.session_id === selectedId}
+            data-preview={file?.preview || undefined}
             data-active={
               (session.session_id === activeId && session.session_id !== selectedId) || undefined
             }
@@ -543,7 +550,9 @@ export function SessionTabs({
               }
               aria-selected={session.session_id === selectedId}
               tabIndex={session.session_id === selectedId ? 0 : -1}
+              title={file?.preview ? text.previewTab : undefined}
               onClick={() => onSelect(session.session_id)}
+              onDoubleClick={file?.preview ? () => onKeep?.(session.session_id) : undefined}
               onKeyDown={(event) => {
                 if (event.target !== event.currentTarget || event.nativeEvent.isComposing) return;
                 const index = sessions.findIndex((item) => item.session_id === session.session_id);
@@ -607,6 +616,7 @@ export function SessionTabs({
                   <>
                     <span className="session-tab-stem">{fileName.stem}</span>
                     <span className="session-tab-ext">{fileName.ext}</span>
+                    {file.preview ? <span className="sr-only"> (preview)</span> : null}
                     {file.dirty ? (
                       <span className="session-tab-dirty" role="img" aria-label="Unsaved changes">
                         ●

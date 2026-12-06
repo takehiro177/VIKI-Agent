@@ -66,6 +66,46 @@ test("pinned content is the first child and precedes the detail scroller", () =>
   expect(pinnedRule).toMatch(/overflow-y:\s*auto/);
 });
 
+test("an About line shows the chat's title between pinned and details", () => {
+  const { container } = render(
+    <RightRail pinned={<button type="button">Pinned</button>} about="Plan the retry">
+      <p>Details</p>
+    </RightRail>,
+  );
+  const rail = container.querySelector(".right-rail");
+  const about = rail?.querySelector(".file-tab-about");
+  const title = about?.querySelector(".file-tab-about-title");
+  expect(about?.querySelector(".file-tab-about-label")?.textContent).toBe("About");
+  expect(title?.textContent).toBe("Plan the retry");
+  expect(title?.getAttribute("title")).toBe("Plan the retry");
+  const order = [...(rail?.children ?? [])].map((node) => node.className);
+  expect(order).toEqual(["right-rail-pinned", "file-tab-about", "right-rail-details"]);
+});
+
+test("the About line is absent for null and an empty string", () => {
+  for (const about of [null, ""]) {
+    const { container, unmount } = render(
+      <RightRail about={about}>
+        <p>Details</p>
+      </RightRail>,
+    );
+    expect(container.querySelector(".file-tab-about")).toBeNull();
+    unmount();
+  }
+});
+
+test("the About line holds one line and truncates its title", () => {
+  const rule = css.match(/\.file-tab-about\s*\{[^}]*\}/)?.[0];
+  const titleRule = css.match(/\.file-tab-about-title\s*\{[^}]*\}/)?.[0];
+  expect(rule).toMatch(/flex:\s*none/);
+  expect(rule).toMatch(/margin-top:\s*10px/);
+  expect(rule).toMatch(/white-space:\s*nowrap/);
+  expect(titleRule).toMatch(/min-width:\s*0/);
+  expect(titleRule).toMatch(/overflow:\s*hidden/);
+  expect(titleRule).toMatch(/text-overflow:\s*ellipsis/);
+  expect(titleRule).toMatch(/white-space:\s*nowrap/);
+});
+
 test("details can scroll within the rail", () => {
   const rail = css.match(/\.right-rail\s*\{[^}]*\}/)?.[0];
   const details = css.match(/\.right-rail-details\s*\{[^}]*\}/)?.[0];

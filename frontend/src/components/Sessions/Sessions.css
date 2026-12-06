@@ -32,6 +32,40 @@
 .session-tab:has(.session-tab-stem) {
   flex: 0 1 auto;
   max-width: 260px;
+  /* The chat tabs' floor: a file tab's title keeps readable letters beside pin, menu and close. */
+  min-width: min(150px, 100%);
+}
+/* Conversation.css lifts a header tab's selected and active look to 480px at (0,3,0), which beat
+   the (0,2,0) rule above: the open file's tab took 365px of the strip. These match it. The open
+   file's tab also keeps its own width up to that cap while the resting tabs shrink: at the 150px
+   floor, with pin, menu and close shown, its name read "in… .ts". */
+.session-tab[data-selected="true"]:has(.session-tab-stem) {
+  max-width: 260px;
+  flex-shrink: 0;
+}
+.session-tab[data-active="true"]:has(.session-tab-stem) {
+  max-width: 260px;
+  flex-shrink: 0;
+}
+/* A resting file tab shows only its name and the close button: pin and menu take about 50px of
+   a crowded 150px tab, which left "da….ts". Hover or focus in the tab brings them back; a pinned
+   tab keeps its pin (its only state mark) and an open menu keeps its anchor. */
+.session-tab:has(.session-tab-stem):not(
+  [data-selected="true"],
+  [data-active="true"],
+  :hover,
+  :focus-within
+) .session-tab-pin:not([aria-pressed="true"]) {
+  display: none;
+}
+.session-tab:has(.session-tab-stem):not(
+    [data-selected="true"],
+    [data-active="true"],
+    :hover,
+    :focus-within
+  )
+  .session-tab-menu:not([aria-expanded="true"]) {
+  display: none;
 }
 .session-tab-select {
   display: flex;
@@ -79,7 +113,7 @@
 }
 /* A chat or terminal tab stops shrinking while a few letters of its title still fit beside its
    buttons (and a terminal's icon and state mark): at the plain 110px nothing of the title is left.
-   The strip scrolls instead. A file tab sizes to its name and keeps the plain floor. */
+   The strip scrolls instead. A file tab has the same floor, set on its own rule above. */
 .session-tab:not(:has(.session-tab-stem)) {
   min-width: min(150px, 100%);
 }
@@ -97,7 +131,8 @@
   min-width: 0;
 }
 .session-tab-stem {
-  flex: 1 1 auto;
+  /* Sized to its text, not grown: a grown stem leaves a gap before the extension. */
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -112,6 +147,9 @@
 .session-tab-dirty {
   flex: none;
   margin-left: 4px;
+  align-self: center;
+  font-size: 8px;
+  line-height: 1;
 }
 .session-tab-pin,
 .session-tab-menu {
@@ -209,4 +247,12 @@
   flex-wrap: wrap;
   gap: 6px;
   color: var(--t2);
+}
+/* A preview tab's name is italic so it reads as the one the next file replaces. */
+.session-tab[data-preview] .session-tab-label {
+  font-style: italic;
+}
+/* The italic title's last letter overhangs the extension's box, and overflow clips it. */
+.session-tab[data-preview] .session-tab-ext {
+  padding-right: 0.15em;
 }

@@ -569,6 +569,17 @@ A [terminal tab](#terminal-tabs) splits and moves the same way a chat tab does. 
 Bot thread's tab, which can sit beside a chat in a split; it cannot be pinned (see
 [Shared Bot threads](bots.md#shared-bot-threads)).
 
+A file opens as a tab in the same strip as your chats, and it moves and splits like any tab;
+**Split** on a file tab opens a second view of the file. One click on a row of **Files in this
+chat** opens a preview tab: its title is marked as a preview, and the next preview replaces it. A
+double click on the row, **Keep open** on the preview, or your first edit in it keeps the tab. Files
+opened from the **Files** tab, quick open, a project's page or `Ctrl`+`P` open as kept tabs.
+`Ctrl`+`P` finds a file by name in the chat's project; it works in the chat while it has a project,
+no terminal has the keyboard and no thread tab is in front. A preview tab is not saved with the
+layout. With a file or terminal tab in front, the right sidebar keeps following the chat, and its
+**About** line names that chat. Closing a file tab shows the tab beside it, and the chat when the
+chat is beside it.
+
 A chat tab's menu (⋯) also offers **New window**, which opens that chat in its own window. If the
 new window cannot open, a message above the chat explains why; dismiss it or retry.
 
@@ -598,8 +609,8 @@ On restart:
   in this vault." with **Close tab**.
 
 A build older than this one, opened while a thread tab is saved, starts with a single pane and then
-saves its own layout, so the saved tabs are forgotten. This matters only when going back to an
-older build.
+saves its own layout, so the saved tabs are forgotten. The same holds when a pane mixes file tabs
+with chat, terminal or thread tabs. This matters only when going back to an older build.
 
 #### Close a tab or a chat
 
@@ -1471,14 +1482,17 @@ To inspect code from a chat:
 1. Select **Files** in the right sidebar's tabs. It shows the chat's project folder.
 2. Open a file from its **Files** list or quick open, or a change from **Changes**.
 
-The read-only preview opens in a pane beside the chat when there is room, else in the middle pane.
-Changes have **File** and **Diff** views. One file can be open in two panes, with one editor at a
-time.
+A file opens as a tab in the chat's strip. A click on a row of **Files in this chat** opens a
+preview tab that the next preview replaces; **Keep open**, a double click or your first edit keeps
+it. The middle pane shows the file when no tab can hold it: the window draws no panes, a saved copy
+is open, 64 tabs are open and none can close for it, or the file's tab sits in a split file pane
+while one pane shows every tab. Changes have **File** and **Diff** views. One file can be open in
+two panes, with one editor at a time.
 
 - **Your chat and draft:** are kept in place. **Close code preview** or **Back to chat** returns
   to them.
-- **A file opened in a pane beside the chat:** closes with **Close file**, or its tab's ×,
-  instead.
+- **A file opened as a tab:** closes with **Close file**, or its tab's ×; the tab beside it shows,
+  and the chat when the chat is beside it.
 - **On a narrow window:** open **VIKI panel**. Selecting a file closes the drawer and leaves the
   preview open.
 

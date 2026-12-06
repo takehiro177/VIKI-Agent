@@ -338,6 +338,11 @@ async function fits(page: Page) {
   ).toBe(true);
 }
 
+/** The tab-strip entry for the file `ref`: a file tab's label carries the ref as its title. */
+function fileTab(page: Page, ref: string) {
+  return page.locator(".session-tab", { has: page.locator(`.session-tab-label[title="${ref}"]`) });
+}
+
 async function walk(width: number) {
   if (!browser) throw new Error("Edge did not launch");
   const page = await browser.newPage({ viewport: { width, height: 900 } });
@@ -347,7 +352,6 @@ async function walk(width: number) {
     await startChat(page, wire);
     const conversation = await page.locator('[data-region="conversation"]').elementHandle();
     const composer = page.locator('textarea[aria-label="Message"]');
-    const editor = await composer.elementHandle();
     await composer.fill(DRAFT);
     await noPrimaryCode(page);
     expect(wire.calls).toEqual([]);
@@ -372,8 +376,9 @@ async function walk(width: number) {
     expect(await folderIcon.locator("path").getAttribute("d")).toBe(closedPath);
     await dir.press("Enter");
     await file.press("Space");
-    const center = page.locator('[data-region="center-pane"]');
-    const content = center.getByRole("region", { name: "Code content", exact: true });
+    // The file is a tab of the chat's own strip, shown in the chat's pane: no middle preview.
+    const main = page.locator('[data-region="conversation"]');
+    const content = main.getByRole("region", { name: "Code content", exact: true });
     await content.getByRole("listbox", { name: REF, exact: true }).waitFor();
     expect(await content.getByRole("heading", { name: REF, exact: true }).textContent()).toBe(REF);
     expect(await content.locator(".code-text").allTextContents()).toEqual([
@@ -384,26 +389,35 @@ async function walk(width: number) {
     expect(await page.locator(".code-sidebar .code-file, .code-sidebar .code-diff").count()).toBe(
       0,
     );
-    expect(await composer.inputValue()).toBe(DRAFT);
-    expect(await editor?.evaluate((node) => node.isConnected)).toBe(true);
+    expect(await page.locator('[data-region="center-pane"]').count()).toBe(0);
+    expect(await fileTab(page, REF).getByRole("tab").getAttribute("aria-selected")).toBe("true");
+    // The file takes the chat's body, so its Message box is out of the page until the chat is back;
+    // the draft waits in the editor store.
     expect(
       await conversation?.evaluate(
-        (node) => node.isConnected && node.hasAttribute("hidden") && node.hasAttribute("inert"),
+        (node) => node.isConnected && !node.hasAttribute("hidden") && !node.hasAttribute("inert"),
       ),
     ).toBe(true);
-    expect(await composer.isVisible()).toBe(false);
+    expect(await composer.count()).toBe(0);
     if (width < 1280)
       expect(await page.getByRole("dialog", { name: "VIKI panel", exact: true }).count()).toBe(0);
     else expect(await sidebar.isVisible()).toBe(true);
     expect(await page.locator("section.conversation.pane .code-file-head").count()).toBe(0);
     await fits(page);
 
+    // The tab's × shows the chat again with its draft.
+    await fileTab(page, REF).locator(".session-tab-close").click();
+    await content.waitFor({ state: "detached" });
+    expect(await fileTab(page, REF).count()).toBe(0);
+    expect(await composer.isVisible()).toBe(true);
+    expect(await composer.inputValue()).toBe(DRAFT);
+
     sidebar = await explorer(page);
     await sidebar.getByRole("tab", { name: "Changes", exact: true }).click();
     await sidebar.getByRole("button", { name: `.M ${REF}`, exact: true }).click();
     await content.locator(".diff-add", { hasText: "+changed line" }).waitFor();
     expect(await content.getByRole("heading", { name: REF, exact: true }).textContent()).toBe(REF);
-    expect(await composer.inputValue()).toBe(DRAFT);
+    expect(await composer.count()).toBe(0);
     expect(await conversation?.evaluate((node) => node.isConnected)).toBe(true);
     await content.getByRole("button", { name: "File", exact: true }).click();
     await content
@@ -417,18 +431,23 @@ async function walk(width: number) {
         .getAttribute("aria-disabled"),
     ).toBe("false");
     await content.getByRole("button", { name: "Quote in chat", exact: true }).click();
-    await center.waitFor({ state: "detached" });
+    // Quote in chat shows the chat with the draft; the file's tab stays in the strip behind it.
+    await content.waitFor({ state: "detached" });
     expect(await composer.isVisible()).toBe(true);
     expect(await composer.evaluate((node) => node === document.activeElement)).toBe(true);
     const expectedDraft = `${DRAFT}\n\`${REF}:1\`\n`;
     expect(await composer.inputValue()).toBe(expectedDraft);
+    expect(await fileTab(page, REF).getByRole("tab").getAttribute("aria-selected")).toBe("false");
+    // Closing it drops its request, so the tree's open below reads the file without the diff.
+    await fileTab(page, REF).locator(".session-tab-close").click();
+    expect(await fileTab(page, REF).count()).toBe(0);
 
     sidebar = await explorer(page);
     await sidebar.getByRole("tab", { name: "Files", exact: true }).click();
     await sidebar.getByRole("button", { name: "src", exact: true }).click();
     await sidebar.getByRole("button", { name: "a b.ts", exact: true }).click();
     await content.getByRole("listbox", { name: REF, exact: true }).waitFor();
-    expect(await composer.inputValue()).toBe(expectedDraft);
+    expect(await composer.count()).toBe(0);
     const preview = await content.elementHandle();
     sidebar = await explorer(page);
     expect(await sidebar.getByRole("combobox").inputValue()).toBe(ACTIVE);
@@ -454,21 +473,16 @@ async function walk(width: number) {
       await remountedTree;
     }
     expect(await preview?.evaluate((node) => node.isConnected)).toBe(true);
-    await content.getByRole("button", { name: "Back to chat", exact: true }).click();
-    await center.waitFor({ state: "detached" });
+    await content.getByRole("button", { name: "Close file", exact: true }).click();
+    await content.waitFor({ state: "detached" });
+    expect(await fileTab(page, REF).count()).toBe(0);
     expect(await composer.isVisible()).toBe(true);
-    expect(await editor?.evaluate((node) => node.isConnected)).toBe(true);
+    // The keyboard goes back to the chat's Message box, not the page body.
+    expect(await composer.evaluate((node) => node === document.activeElement)).toBe(true);
     expect(
       await conversation?.evaluate(
         (node) => node.isConnected && !node.hasAttribute("hidden") && !node.hasAttribute("inert"),
       ),
-    ).toBe(true);
-    // Closing the preview returns the focus to the rail's Files tab, where the tree that opened
-    // the file lives, when the opener is gone.
-    expect(
-      await tabs
-        .getByRole("tab", { name: "Files", exact: true })
-        .evaluate((node) => node === document.activeElement),
     ).toBe(true);
     expect(await composer.inputValue()).toBe(expectedDraft);
     await fits(page);
@@ -494,15 +508,15 @@ async function walk(width: number) {
   }
 }
 
-test("the desktop explorer falls back to the center when pane space is below its minimum", async () => {
+test("at 1200 px a file from the explorer opens as a tab in the chat's strip and its pane, and closing or quoting shows the chat with its draft", async () => {
   await walk(1200);
 });
 
-test("the narrow explorer closes for the center, keeps its folder on reopen and returns docked", async () => {
+test("at 700 px a file from the explorer opens as a tab in the chat's strip, the explorer closes and keeps its folder on reopen, and the tab closes back to the chat", async () => {
   await walk(700);
 });
 
-test("the wide explorer keeps a file pane beside chat with exact tabs and an editable file", async () => {
+test("the wide explorer opens files as tabs of the chat's pane, adds one per file, never duplicates one, and edits in it", async () => {
   if (!browser) throw new Error("Edge did not launch");
   const page = await browser.newPage({ viewport: { width: 1800, height: 900 } });
   try {
@@ -524,13 +538,12 @@ test("the wide explorer keeps a file pane beside chat with exact tabs and an edi
       exact: true,
     });
     await firstFile.click();
-    const filePane = page.locator("section.conversation.pane").filter({
-      has: page.locator(".code-file-head"),
-    });
+    // The chat's own pane takes the file as a tab at the end of its strip: no second pane.
+    const filePane = page.locator('[data-region="conversation"]');
     await filePane.locator(".code-file-head", { hasText: REF }).waitFor();
-    const paneId = await filePane.getAttribute("data-pane");
-    if (!paneId) throw new Error("The file pane must have an identity");
-    const stableFilePane = page.locator(`section.conversation.pane[data-pane="${paneId}"]`);
+    expect(await page.locator("section.conversation.pane").count()).toBe(0);
+    expect(await page.locator('[data-region="center-pane"]').count()).toBe(0);
+    expect(await composer.count()).toBe(0);
     const leftRailBox = await page.locator('[data-region="left-rail"]').boundingBox();
     const rightRailBox = await page.locator('[data-region="right-rail"]').boundingBox();
     const filePaneBox = await filePane.boundingBox();
@@ -539,31 +552,36 @@ test("the wide explorer keeps a file pane beside chat with exact tabs and an edi
     expect(filePaneBox.x).toBeGreaterThanOrEqual(leftRailBox.x + leftRailBox.width);
     expect(filePaneBox.x + filePaneBox.width).toBeLessThanOrEqual(rightRailBox.x);
     expect(rightRailBox.x + rightRailBox.width).toBeLessThanOrEqual(1800);
-    const fileTabs = stableFilePane.locator(".session-tabs");
+    const fileTabs = filePane.locator(".session-tabs");
+    // The strip holds the chat's tab first; the file tabs are the ones named `f<number>`.
     const fileRefs = () =>
       fileTabs
-        .locator(".session-tab-label")
-        .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("title")));
+        .getByRole("tab")
+        .evaluateAll((tabs) =>
+          tabs
+            .filter((tab) => /^session-tab-f\d+$/.test(tab.id))
+            .map((tab) => tab.querySelector(".session-tab-label")?.getAttribute("title")),
+        );
+    expect(await fileRefs()).toEqual([REF]);
     await nextFile.click();
-    await stableFilePane.locator(".code-file-head", { hasText: NEXT_REF }).waitFor();
+    await filePane.locator(".code-file-head", { hasText: NEXT_REF }).waitFor();
     expect(await fileRefs()).toEqual([REF, NEXT_REF]);
     await firstFile.click();
-    await stableFilePane.locator(".code-file-head", { hasText: REF }).waitFor();
-    expect(await fileTabs.getByRole("tab").count()).toBe(2);
+    await filePane.locator(".code-file-head", { hasText: REF }).waitFor();
+    expect(await fileTabs.getByRole("tab").count()).toBe(3);
     expect(await fileRefs()).toEqual([REF, NEXT_REF]);
-    expect(await composer.inputValue()).toBe(DRAFT);
+    expect(await fileTab(page, REF).getByRole("tab").getAttribute("aria-selected")).toBe("true");
 
-    const edit = stableFilePane.getByRole("button", { name: "Edit", exact: true });
+    const edit = filePane.getByRole("button", { name: "Edit", exact: true });
     await edit.click();
-    const code = stableFilePane.locator(`.cm-content[aria-label="Edit ${REF}"]`);
+    const code = filePane.locator(`.cm-content[aria-label="Edit ${REF}"]`);
     await code.waitFor();
-    const editorBox = await stableFilePane.locator(".cm-editor").boundingBox();
+    const editorBox = await filePane.locator(".cm-editor").boundingBox();
     const sidebarBox = await sidebar.boundingBox();
     if (!editorBox || !sidebarBox) throw new Error("The editor and sidebar must be visible");
     expect(editorBox.width).toBeGreaterThan(200);
     expect(sidebarBox.x).toBeGreaterThanOrEqual(editorBox.x + editorBox.width);
     expect(await sidebar.locator(".workbench-tree").isVisible()).toBe(true);
-    expect(await composer.inputValue()).toBe(DRAFT);
     await fits(page);
     expect(wire.calls).toEqual([
       `${ACTIVE}/tree/`,
@@ -583,7 +601,7 @@ test("the wide explorer keeps a file pane beside chat with exact tabs and an edi
 });
 
 test.each([1200, 700])(
-  "Close before a held file response keeps the same chat and cannot reopen the center at %s px",
+  "Closing the file's tab before a held file response keeps the same chat and cannot reopen the file at %s px",
   async (width) => {
     if (!browser) throw new Error("Edge did not launch");
     const page = await browser.newPage({ viewport: { width, height: 900 } });
@@ -594,7 +612,6 @@ test.each([1200, 700])(
       await startChat(page, wire);
       const composer = page.locator('textarea[aria-label="Message"]');
       const chat = await page.locator('[data-region="conversation"]').elementHandle();
-      const editor = await composer.elementHandle();
       await composer.fill(DRAFT);
       const initialOpens = [...wire.opens];
       const sidebar = await explorer(page);
@@ -603,19 +620,14 @@ test.each([1200, 700])(
       held = pending;
       await sidebar.getByRole("button", { name: "a b.ts", exact: true }).click();
       await pending.started;
-      const center = page.locator('[data-region="center-pane"]');
-      await center.getByRole("status").filter({ hasText: "Loading file…" }).waitFor();
-      expect(await composer.isVisible()).toBe(false);
+      const main = page.locator('[data-region="conversation"]');
+      await main.getByRole("status").filter({ hasText: "Loading file…" }).waitFor();
+      expect(await composer.count()).toBe(0);
       if (width < 1280)
         expect(await page.getByRole("dialog", { name: "VIKI panel", exact: true }).count()).toBe(0);
-      await center.getByRole("button", { name: "Close code preview", exact: true }).click();
-      await center.waitFor({ state: "detached" });
+      await fileTab(page, REF).locator(".session-tab-close").click();
+      await fileTab(page, REF).waitFor({ state: "detached" });
       expect(await composer.isVisible()).toBe(true);
-      const restored =
-        width < 1280
-          ? page.getByRole("button", { name: "VIKI panel", exact: true })
-          : sidebar.getByRole("button", { name: "a b.ts", exact: true });
-      expect(await restored.evaluate((node) => node === document.activeElement)).toBe(true);
       pending.release();
       await pending.completed;
       await page.evaluate(
@@ -624,10 +636,11 @@ test.each([1200, 700])(
             requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
           ),
       );
-      expect(await center.count()).toBe(0);
+      expect(await page.locator('[data-region="center-pane"]').count()).toBe(0);
+      expect(await fileTab(page, REF).count()).toBe(0);
+      expect(await main.getByRole("region", { name: "Code content", exact: true }).count()).toBe(0);
       expect(await composer.inputValue()).toBe(DRAFT);
       expect(await chat?.evaluate((node) => node.isConnected)).toBe(true);
-      expect(await editor?.evaluate((node) => node.isConnected)).toBe(true);
       await fits(page);
       expect(wire.calls).toEqual([
         `${ACTIVE}/tree/`,
@@ -672,7 +685,7 @@ function contrast(foreground: string, background: string): number {
   return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
 }
 
-test("the center shows exact TypeScript with distinct syntax colors and readable selections in both themes", async () => {
+test("a file tab shows exact TypeScript with distinct syntax colors and readable selections in both themes", async () => {
   if (!browser) throw new Error("Edge did not launch");
   const page = await browser.newPage({
     viewport: { width: 1200, height: 900 },
@@ -684,14 +697,14 @@ test("the center shows exact TypeScript with distinct syntax colors and readable
     await startChat(page, wire);
     const composer = page.locator('textarea[aria-label="Message"]');
     const chat = await page.locator('[data-region="conversation"]').elementHandle();
-    const editor = await composer.elementHandle();
     await composer.fill(DRAFT);
     const initialOpens = [...wire.opens];
     const sidebar = await explorer(page);
     await sidebar.getByRole("button", { name: "src", exact: true }).click();
     await sidebar.getByRole("button", { name: "a b.ts", exact: true }).click();
-    const center = page.locator('[data-region="center-pane"]');
-    const content = center.getByRole("region", { name: "Code content", exact: true });
+    const content = page
+      .locator('[data-region="conversation"]')
+      .getByRole("region", { name: "Code content", exact: true });
     const lines = content.getByRole("listbox", { name: REF, exact: true });
     await content.locator(".tok-function").first().waitFor();
     expect(await content.locator(".code-syntax").count()).toBe(1);
@@ -765,12 +778,11 @@ test("the center shows exact TypeScript with distinct syntax colors and readable
       expect(contrast(native.foreground, native.background)).toBeGreaterThanOrEqual(4.5);
       expect(await preview?.evaluate((node) => node.isConnected)).toBe(true);
       expect(await chat?.evaluate((node) => node.isConnected)).toBe(true);
-      expect(await editor?.evaluate((node) => node.isConnected)).toBe(true);
-      expect(await composer.inputValue()).toBe(DRAFT);
+      expect(await composer.count()).toBe(0);
       await fits(page);
     }
     await content.getByRole("button", { name: "Quote in chat", exact: true }).click();
-    await center.waitFor({ state: "detached" });
+    await content.waitFor({ state: "detached" });
     expect(await composer.inputValue()).toBe(`${DRAFT}\n\`${REF}:1\`\n`);
     expect(await composer.inputValue()).not.toContain("hello");
     expect(await composer.evaluate((node) => node === document.activeElement)).toBe(true);
@@ -785,7 +797,7 @@ test("the center shows exact TypeScript with distinct syntax colors and readable
 });
 
 test.each([1200, 700])(
-  "explicit center editing saves and resumes a retained draft at %s px",
+  "explicit editing in a file tab saves and resumes a retained draft at %s px",
   async (width) => {
     if (!browser) throw new Error("Edge did not launch");
     const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: "dark" });
@@ -795,14 +807,14 @@ test.each([1200, 700])(
       await startChat(page, wire);
       const composer = page.locator('textarea[aria-label="Message"]');
       const chat = await page.locator('[data-region="conversation"]').elementHandle();
-      const draft = await composer.elementHandle();
       await composer.fill(DRAFT);
       const initialOpens = [...wire.opens];
       let sidebar = await explorer(page);
       await sidebar.getByRole("button", { name: "src", exact: true }).click();
       await sidebar.getByRole("button", { name: "a b.ts", exact: true }).click();
-      const center = page.locator('[data-region="center-pane"]');
-      const content = center.getByRole("region", { name: "Code content", exact: true });
+      const content = page
+        .locator('[data-region="conversation"]')
+        .getByRole("region", { name: "Code content", exact: true });
       await content.getByRole("listbox", { name: REF, exact: true }).waitFor();
       expect(await content.locator(".cm-editor").count()).toBe(0);
       expect(await content.getByRole("button", { name: "Save", exact: true }).count()).toBe(0);
@@ -903,7 +915,10 @@ test.each([1200, 700])(
       await next.press("Enter");
       await content.getByRole("listbox", { name: NEXT_REF, exact: true }).waitFor();
       expect(await content.locator(".cm-editor").count()).toBe(0);
-      expect(await composer.inputValue()).toBe(DRAFT);
+      // The next file is a second tab; the first keeps its unsaved text in this window.
+      expect(await fileTab(page, NEXT_REF).count()).toBe(1);
+      expect(await fileTab(page, REF).count()).toBe(1);
+      expect(await composer.count()).toBe(0);
       sidebar = await explorer(page);
       await sidebar
         .getByRole("group", { name: "Unsaved changes", exact: true })
@@ -921,12 +936,11 @@ test.each([1200, 700])(
         .poll(() => code.locator(".cm-line").allTextContents())
         .toEqual(dirtyText.split("\n"));
       expect(wire.saves).toHaveLength(1);
-      await content.getByRole("button", { name: "Back to chat", exact: true }).click();
-      await center.waitFor({ state: "detached" });
+      await content.getByRole("button", { name: "Close file", exact: true }).click();
+      await content.waitFor({ state: "detached" });
       expect(await composer.isVisible()).toBe(true);
       expect(await composer.inputValue()).toBe(DRAFT);
       expect(await chat?.evaluate((node) => node.isConnected)).toBe(true);
-      expect(await draft?.evaluate((node) => node.isConnected)).toBe(true);
       await fits(page);
       expect(wire.sends).toEqual([]);
       expect(wire.opens).toEqual(initialOpens);

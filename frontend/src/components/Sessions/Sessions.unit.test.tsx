@@ -996,8 +996,65 @@ test("a chat or terminal tab stops shrinking while its title has room; a file ta
   expect(ruleIn(sessionsCss, ".session-tab:not(:has(.session-tab-stem))")).toMatch(
     /min-width:\s*min\(150px, 100%\)/,
   );
-  // The plain rule, which is all a file tab gets, keeps the old floor.
+  // The plain rule keeps the old floor for anything else; a file tab gets the chat tabs' floor,
+  // or its title shrinks to ".t" beside pin, menu and close.
   expect(ruleIn(sessionsCss, ".session-tab")).toMatch(/min-width:\s*110px/);
+  expect(ruleIn(sessionsCss, ".session-tab:has(.session-tab-stem)")).toMatch(
+    /min-width:\s*min\(150px, 100%\)/,
+  );
+});
+
+test("a file tab's stem sizes to its text so the extension sits right against it", () => {
+  expect(ruleIn(sessionsCss, ".session-tab-stem")).toMatch(/flex:\s*0 1 auto/);
+});
+
+test("an italic preview title keeps its last letter inside the clipped extension", () => {
+  expect(ruleIn(sessionsCss, ".session-tab[data-preview] .session-tab-ext")).toMatch(
+    /padding-right:\s*0\.15em/,
+  );
+});
+
+test("a selected or active file tab keeps the file tab's max width", () => {
+  // Conversation.css lifts a header tab's selected and active look to 480px at specificity
+  // (0,3,0); the plain file-tab rule is (0,2,0) and lost, so the open file's tab took 365px.
+  for (const state of ["selected", "active"]) {
+    expect(
+      ruleIn(sessionsCss, `.session-tab[data-${state}="true"]:has(.session-tab-stem)`),
+    ).toMatch(/max-width:\s*260px/);
+  }
+});
+
+test("the open file's tab keeps its own width in a crowded strip; the resting tabs shrink", () => {
+  // At the 150px floor the open file's tab, with pin, menu and close shown, read "in… .ts".
+  for (const state of ["selected", "active"]) {
+    expect(
+      ruleIn(sessionsCss, `.session-tab[data-${state}="true"]:has(.session-tab-stem)`),
+    ).toMatch(/flex-shrink:\s*0/);
+  }
+});
+
+test("a resting file tab hides pin and menu until hover or focus, so its name keeps letters", () => {
+  // Scoped to a resting file tab; a pinned tab and an open menu keep their button.
+  const resting = String.raw`\.session-tab:has\(\.session-tab-stem\):not\(\[data-selected="true"\], \[data-active="true"\], :hover, :focus-within\)\s+`;
+  // The formatter wraps a long selector, so compare it on one line.
+  const flat = sessionsCss.replace(/\s+/g, " ").replace(/\( /g, "(").replace(/ \)/g, ")");
+  expect(flat).toMatch(
+    new RegExp(
+      `${resting}\\.session-tab-pin:not\\(\\[aria-pressed="true"\\]\\)\\s*\\{[^}]*display:\\s*none`,
+    ),
+  );
+  expect(flat).toMatch(
+    new RegExp(
+      `${resting}\\.session-tab-menu:not\\(\\[aria-expanded="true"\\]\\)\\s*\\{[^}]*display:\\s*none`,
+    ),
+  );
+});
+
+test("the unsaved dot is about 8px and centred on the title's line", () => {
+  const rule = ruleIn(sessionsCss, ".session-tab-dirty");
+  expect(rule).toMatch(/font-size:\s*8px/);
+  expect(rule).toMatch(/line-height:\s*1\b/);
+  expect(rule).toMatch(/align-self:\s*center/);
 });
 
 /** jsdom lays nothing out: the strip gets a view from x=100 to `view.right`, every tab a 150px
@@ -1243,4 +1300,45 @@ test("pinnable false leaves out the pin control and keeps the row out of drag-to
   expect(onMove).not.toHaveBeenCalled();
   fireEvent.drop(container.querySelector(".session-tabs") as Element, { dataTransfer });
   expect(onMove).toHaveBeenCalledWith(session.session_id, null);
+});
+
+const previewRow = { ...fileRow, file: { ...fileRow.file, preview: true } };
+
+test("a preview file tab is marked, italic, titled and read as a preview", () => {
+  render(
+    <SessionTabs
+      sessions={[previewRow]}
+      selectedId={previewRow.session_id}
+      onSelect={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  expect(document.querySelector(".session-tab")?.hasAttribute("data-preview")).toBe(true);
+  const tab = screen.getByRole("tab");
+  expect(tab.getAttribute("title")).toBe("Preview. Double-click to keep it open.");
+  expect(document.querySelector(".session-tab-label .sr-only")?.textContent).toBe(" (preview)");
+  expect(ruleIn(sessionsCss, ".session-tab[data-preview] .session-tab-label")).toMatch(
+    /font-style:\s*italic/,
+  );
+});
+
+test("a double click on a preview tab keeps it; a kept tab ignores it", () => {
+  const onKeep = vi.fn();
+  render(
+    <SessionTabs
+      sessions={[previewRow, { ...fileRow, session_id: "523e4567-e89b-12d3-a456-426614174000" }]}
+      selectedId={previewRow.session_id}
+      onSelect={vi.fn()}
+      onClose={vi.fn()}
+      onKeep={onKeep}
+    />,
+  );
+  const [preview, kept] = screen.getAllByRole("tab");
+  expect(kept?.getAttribute("title")).toBeNull();
+  expect(kept?.closest(".session-tab")?.hasAttribute("data-preview")).toBe(false);
+  fireEvent.doubleClick(kept as HTMLElement);
+  expect(onKeep).not.toHaveBeenCalled();
+  fireEvent.doubleClick(preview as HTMLElement);
+  expect(onKeep).toHaveBeenCalledTimes(1);
+  expect(onKeep).toHaveBeenCalledWith(previewRow.session_id);
 });

@@ -18,8 +18,9 @@ import "./Sources.css";
 export interface ChatSourcesProps {
   view: SessionView;
   /** Opens a changed/read path in the code workbench (a code chat); absent in a vault-only chat,
-   * where a note path instead opens through `env.openNote`. */
-  onOpenCode?: (path: string, withDiff: boolean) => void;
+   * where a note path instead opens through `env.openNote`. A click asks for a "preview", a double
+   * click for a "keep". */
+  onOpenCode?: (path: string, withDiff: boolean, intent: "preview" | "keep") => void;
 }
 
 const TITLE = "Files in this chat";
@@ -41,7 +42,7 @@ interface DigestCtx {
   vault: boolean;
   env: SourcesEnv;
   sessionId: string;
-  onOpenCode: ((path: string, withDiff: boolean) => void) | undefined;
+  onOpenCode: ChatSourcesProps["onOpenCode"];
 }
 
 /** The label's last path segment, and the directory before it (no trailing slash) when there is
@@ -80,7 +81,8 @@ function FileCell({
         type="button"
         className="digest-open"
         title={path}
-        onClick={() => onOpenCode(path, group === "changed")}
+        onClick={() => onOpenCode(path, group === "changed", "preview")}
+        onDoubleClick={() => onOpenCode(path, group === "changed", "keep")}
       >
         {content}
       </button>
