@@ -1,0 +1,176 @@
+/* The Work tab's branch tree. Every row holds at the 240px sidebar (a 207px container): the name
+   and the facts truncate, the stage mark, the "here" pill and the Bot's face or chat glyph keep
+   their size. The facts are one element; CSS alone moves them to a second line on a narrow bar. */
+.work-tree-base {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 24px;
+  margin-top: 4px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.work-tree-base svg {
+  flex: none;
+  color: var(--t2);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.work-tree-branch {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--t0);
+}
+
+.work-tree-main {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-tree-row {
+  display: grid;
+  grid-template-columns: 10px 14px minmax(0, max-content) auto minmax(max-content, 1fr) auto;
+  grid-template-areas: "elbow mark name here facts who";
+  column-gap: 6px;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--t1);
+  text-align: left;
+}
+
+button.work-tree-row {
+  cursor: pointer;
+}
+
+button.work-tree-row:hover,
+.work-tree-row[aria-current="true"] {
+  background: var(--fill-pill);
+}
+
+button.work-tree-row:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  button.work-tree-row:focus-visible {
+    outline-color: Highlight;
+  }
+}
+
+.work-tree-row[data-depth="1"] {
+  padding-left: 22px;
+}
+
+.work-tree-elbow {
+  grid-area: elbow;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.work-tree-mark {
+  grid-area: mark;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.work-tree-row .stage-mark {
+  white-space: nowrap;
+}
+
+.work-tree-name {
+  grid-area: name;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--t0);
+}
+
+.work-tree-here {
+  grid-area: here;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--or);
+  color: var(--on-or);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 15px;
+}
+
+.work-tree-facts {
+  grid-area: facts;
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--t3);
+}
+
+/* The stage's word reads on the second line only; screen readers have it from the mark. */
+.work-tree-stage {
+  display: none;
+}
+
+.work-tree-chat {
+  display: inline-flex;
+}
+
+.work-tree-who {
+  grid-area: who;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--t2);
+}
+
+/* Narrower than a 300px sidebar: 300px less 32px of padding and a 1px border leaves 267px. The
+   facts take a line of their own below the name. */
+@container not (min-width: 267px) {
+  .work-tree-row {
+    /* The facts span columns here and must still truncate, so their column may shrink. */
+    grid-template-columns: 10px 14px minmax(0, max-content) auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "elbow mark name here . who"
+      ". . facts facts facts facts";
+    row-gap: 0;
+  }
+
+  .work-tree-facts {
+    text-align: left;
+  }
+
+  .work-tree-stage {
+    display: inline;
+    font-family: var(--font-sans);
+    font-size: 12px;
+  }
+}

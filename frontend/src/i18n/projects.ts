@@ -131,7 +131,7 @@ export const catalog = defineCatalog({
       "Shared with vault chats: {n} of {max}. Applies to chats you start from now on; open chats keep theirs.",
     "projects.settings.auto": "Bots work on their own",
     "projects.settings.auto_desc":
-      "Claude Code's auto mode decides most commands of this project's code cards instead of asking you; what it still asks shows in Needs you on Kanban. A guard refuses pushes and GitHub changes (a guard rail, so protect important branches on GitHub too). VIKI Agent publishes from the card. Starts from the next card session.",
+      "While a VIKI Agent window is open on this vault, a todo code card whose Bot has this project starts by itself, at most 2 at once; a stopped card waits for your Start. Claude Code's auto mode decides most commands of this project's code cards instead of asking you; what it still asks shows in Needs you on Kanban. A guard refuses pushes and GitHub changes (a guard rail, so protect important branches on GitHub too). VIKI Agent publishes from the card.",
     "projects.settings.account": "Claude account",
     "projects.settings.account_hint":
       "New chats in this project run on the account chosen here, unless the chat or its Bot chooses another.",

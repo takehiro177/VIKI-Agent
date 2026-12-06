@@ -122,6 +122,56 @@ def test_an_extra_body_key_is_invalid_body(tmp_path: Path) -> None:
         _refused(reply, 400, "invalid_body")
 
 
+def test_start_takes_auto_only_as_exactly_true(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The window's automatic first start sends `auto: true`; the owner's Start sends no `auto`
+    and reaches the service unchanged. Any other `auto` value is `invalid_body`."""
+    calls: list[tuple[str, str, str, str, bool]] = []
+
+    class Recorded(CardLine):
+        async def start(
+            self, vault_id: str, ref: str, bot_id: str, session_id: str, *, auto: bool = False
+        ) -> dict[str, Any]:
+            calls.append((vault_id, ref, bot_id, session_id, auto))
+            return {"run_id": "r", "worktree_id": "w", "branch": BRANCH, "made": True}
+
+    monkeypatch.setattr(server, "CardLine", Recorded)
+    built = _build(_folders(tmp_path))
+    body = _bodies()["start"]
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        url = _url(vault_id, "start")
+        owner = client.post(url, headers=WINDOW, json=body)
+        auto = client.post(url, headers=WINDOW, json={**body, "auto": True})
+        bad = [
+            client.post(url, headers=WINDOW, json={**body, "auto": value})
+            for value in (False, 1, "true", None)
+        ]
+    assert (owner.status_code, auto.status_code) == (201, 201)
+    assert calls == [
+        (vault_id, REF, body["bot_id"], body["session_id"], False),
+        (vault_id, REF, body["bot_id"], body["session_id"], True),
+    ]
+    for reply in bad:
+        _refused(reply, 400, "invalid_body")
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ("auto_off", "This project doesn't let its Bots work on their own."),
+        ("auto_held", "Cards don't start by themselves right now. Try again later."),
+        ("auto_full", "Enough cards started by themselves are running. This one waits."),
+        ("card_started", "This card has started before, so it waits for your Start."),
+    ],
+)
+def test_an_automatic_starts_refusals_answer_409_with_fixed_words(code: str, message: str) -> None:
+    reply = card_line_api.refusal(code)
+    assert reply.status_code == 409
+    assert json.loads(bytes(reply.body)) == {"error": {"code": code, "message": message}}
+
+
 def test_start_on_a_card_naming_no_project_is_refused_not_code_card(tmp_path: Path) -> None:
     folders = _folders(tmp_path)
     built = _build(folders)

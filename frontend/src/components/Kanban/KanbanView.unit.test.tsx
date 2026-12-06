@@ -1321,6 +1321,44 @@ describe("KanbanView run state: live/stopped tiles, Resume and Needs you", () =>
     expect(within(cardOf("kanban/r.md")).getByText("Checker is checking it")).toBeTruthy();
   });
 
+  describe("Started by itself", () => {
+    const LABEL = "Started by itself";
+    async function shownFor(status: string, extra: Partial<BotCardRun>, live = true) {
+      const engineer = botWithRuns("Engineer", "engineer", [
+        runOf({
+          ref: "kanban/w.md",
+          ...(live ? { state: "live", ended_at: null } : {}),
+          ...extra,
+        }),
+      ]);
+      setup(
+        {
+          entries: async () => listingOf(["kanban/w.md"]),
+          metadata: async () => batchOf([item("kanban/w.md", { status })]),
+        },
+        { botsApi: botsOf([engineer]) },
+      );
+      await waitFor(() => expect(cardOf("kanban/w.md")).toBeTruthy());
+      return within(cardOf("kanban/w.md")).queryByText(LABEL);
+    }
+
+    it("uses the English copy", () => {
+      expect(t("kanban.card.started_itself")).toBe(LABEL);
+    });
+
+    it.each(["todo", "working", "review"])("shows on an auto run's %s card", async (status) => {
+      expect(await shownFor(status, { auto: true })).toBeTruthy();
+    });
+
+    it("hides for a manual run", async () => {
+      expect(await shownFor("working", {})).toBeNull();
+    });
+
+    it.each(["done", "cancelled"])("hides on a %s card", async (status) => {
+      expect(await shownFor(status, { auto: true }, false)).toBeNull();
+    });
+  });
+
   describe("Open chat", () => {
     const SESSION = "11111111-2222-4333-8444-555555555555";
     const stoppedAt = at(10, 0);

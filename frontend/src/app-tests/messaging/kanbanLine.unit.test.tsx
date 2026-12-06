@@ -191,7 +191,11 @@ const blockedSource =
 
 /** A todo (or blocked) code card and a review code card, both owned by the Engineer, project
  * `app`. */
-function vaultApi(check = "Verdict: PASS\n", todoStatus: "todo" | "blocked" = "todo") {
+function vaultApi(
+  check = "Verdict: PASS\n",
+  todoStatus: "todo" | "blocked" = "todo",
+  moreTodo: readonly string[] = [],
+) {
   const saveNote = vi.fn(async () => ({
     operation_id: "op-1",
     status: "saved",
@@ -200,6 +204,9 @@ function vaultApi(check = "Verdict: PASS\n", todoStatus: "todo" | "blocked" = "t
   const titles: Record<string, [string, string]> = {
     [TODO_REF]: ["Start me", todoStatus],
     [REVIEW_REF]: ["Fix login", "review"],
+    ...Object.fromEntries(
+      moreTodo.map((ref) => [ref, [`Todo ${ref}`, "todo"] as [string, string]]),
+    ),
   };
   const api = {
     entries: vi.fn().mockResolvedValue({
@@ -334,7 +341,7 @@ function cardLineApi() {
   } satisfies CardLineApi;
 }
 
-function shellApi() {
+function shellApi(auto: readonly string[] = []) {
   const vault = workspaceFixture({ root_physical_id: "1:2" });
   const code = workspaceFixture({
     workspace_id: CODE_ID,
@@ -345,7 +352,14 @@ function shellApi() {
   });
   const fixture = settingsFixture({ "onboarding.completed": true });
   return fakeShellApi({
-    settings: { ...fixture, effective: { ...fixture.effective, "bots.max_tasks": 3 } },
+    settings: {
+      ...fixture,
+      effective: {
+        ...fixture.effective,
+        "bots.max_tasks": 3,
+        ...(auto.length > 0 ? { "bots.auto_projects": JSON.stringify(auto) } : {}),
+      },
+    },
     capabilities: capabilitiesFixture({
       workspace: {
         active: {
@@ -377,13 +391,15 @@ function mount(
     bots?: BotRow[];
     check?: string;
     todoStatus?: "todo" | "blocked";
+    auto?: readonly string[];
+    moreTodo?: readonly string[];
     over?: Partial<AppProps>;
   } = {},
 ) {
   const { viki, socket } = fakeViki();
   const bots = botsApi(options.bots ?? [engineer, checker()]);
   const launch = launchApi();
-  const vault = vaultApi(options.check, options.todoStatus);
+  const vault = vaultApi(options.check, options.todoStatus, options.moreTodo);
   const sync = syncApi();
   const line = cardLineApi();
   render(
@@ -391,7 +407,7 @@ function mount(
       viki={viki}
       rest={fakeRest({ sessions: [] })}
       durable={fakeDurable()}
-      shell={shellApi()}
+      shell={shellApi(options.auto)}
       codeApi={codeApi}
       rootsApi={rootsApi}
       syncApi={sync}
@@ -542,6 +558,123 @@ test("the check launcher words an ungranted refusal under the card", async () =>
   expect(
     await waitFor(() => tileOf(REVIEW_REF).getByText(t("kanban.check.ungranted"))),
   ).toBeTruthy();
+}, 30_000);
+
+test("a project switched to Bots work on their own starts its todo card once, with auto and a kept session id on busy", async () => {
+  const timeouts = vi.spyOn(globalThis, "setTimeout");
+  const { line, launch } = mount({ auto: [CODE_ID] });
+  line.start.mockRejectedValueOnce(new CardLineApiError("auto_full"));
+  await waitFor(() => expect(line.start).toHaveBeenCalledTimes(1));
+  expect(line.start.mock.calls[0]?.[1]).toEqual({
+    ref: TODO_REF,
+    bot_id: ENGINEER,
+    session_id: expect.any(String),
+    auto: true,
+  });
+  expect(launch.prepare).not.toHaveBeenCalled();
+  // The busy answer arms the runner's one retry; it asks again with the same session id.
+  const retry = await waitFor(() => {
+    const call = timeouts.mock.calls.find((args) => args[1] === 60_000);
+    expect(call).toBeTruthy();
+    return call?.[0] as () => void;
+  });
+  await act(async () => retry());
+  await waitFor(() => expect(launch.prepare).toHaveBeenCalledTimes(1));
+  expect(line.start).toHaveBeenCalledTimes(2);
+  const [first, second] = line.start.mock.calls.map((call) => call[1]);
+  expect(second?.session_id).toBe(first?.session_id);
+  expect(second?.auto).toBe(true);
+  expect(launch.prepare.mock.calls[0]?.[2]).toBe(first?.session_id);
+}, 30_000);
+
+const retryTimer = (timeouts: { mock: { calls: unknown[][] } }) =>
+  timeouts.mock.calls.find((args) => args[1] === 60_000);
+
+test("R1: card_started is one call and the card is not asked again", async () => {
+  const timeouts = vi.spyOn(globalThis, "setTimeout");
+  const { line } = mount({ auto: [CODE_ID] });
+  line.start.mockRejectedValue(new CardLineApiError("card_started"));
+  await waitFor(() => expect(line.start).toHaveBeenCalledTimes(1));
+  await settled();
+  await settled();
+  // A refusal that is not a wait arms no retry, so nothing asks again.
+  expect(retryTimer(timeouts)).toBeUndefined();
+  expect(line.start).toHaveBeenCalledTimes(1);
+}, 30_000);
+
+test("R1: a lost answer (not the client's own error) is asked again later with the same session id", async () => {
+  const timeouts = vi.spyOn(globalThis, "setTimeout");
+  const { line, launch } = mount({ auto: [CODE_ID] });
+  line.start.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await waitFor(() => expect(line.start).toHaveBeenCalledTimes(1));
+  const retry = await waitFor(() => {
+    const call = retryTimer(timeouts);
+    expect(call).toBeTruthy();
+    return call?.[0] as () => void;
+  });
+  await act(async () => retry());
+  await waitFor(() => expect(launch.prepare).toHaveBeenCalledTimes(1));
+  expect(line.start).toHaveBeenCalledTimes(2);
+  const [first, second] = line.start.mock.calls.map((call) => call[1]);
+  expect(second?.session_id).toBe(first?.session_id);
+}, 30_000);
+
+test.each(["auto_held", "auto_full"])(
+  "N1: %s stops the pass, so one call on that read although other todo cards wait",
+  async (code) => {
+    const timeouts = vi.spyOn(globalThis, "setTimeout");
+    const { line } = mount({
+      auto: [CODE_ID],
+      moreTodo: ["kanban/second.md", "kanban/third.md"],
+    });
+    line.start.mockRejectedValue(new CardLineApiError(code));
+    await waitFor(() => expect(line.start).toHaveBeenCalledTimes(1));
+    await settled();
+    await settled();
+    expect(line.start).toHaveBeenCalledTimes(1);
+    // It is kept as a wait: the one retry is armed.
+    expect(retryTimer(timeouts)).toBeTruthy();
+  },
+  30_000,
+);
+
+test.each(["overloaded", "card_cleaning", "limit", "folder_busy"])(
+  "%s is a wait: the card is asked again later with the same session id",
+  async (code) => {
+    const timeouts = vi.spyOn(globalThis, "setTimeout");
+    const { line } = mount({ auto: [CODE_ID] });
+    line.start.mockRejectedValueOnce(new CardLineApiError(code));
+    await waitFor(() => expect(line.start).toHaveBeenCalledTimes(1));
+    const retry = await waitFor(() => {
+      const call = retryTimer(timeouts);
+      expect(call).toBeTruthy();
+      return call?.[0] as () => void;
+    });
+    await act(async () => retry());
+    await waitFor(() => expect(line.start).toHaveBeenCalledTimes(2));
+    const [first, second] = line.start.mock.calls.map((call) => call[1]);
+    expect(second?.session_id).toBe(first?.session_id);
+  },
+  30_000,
+);
+
+test("R1: a claim whose thread does not start is not asked again", async () => {
+  const timeouts = vi.spyOn(globalThis, "setTimeout");
+  const { line, launch } = mount({ auto: [CODE_ID] });
+  // The fake launch API's prepare refuses, so no thread starts after the claim lands.
+  await waitFor(() => expect(launch.prepare).toHaveBeenCalledTimes(1));
+  await settled();
+  await settled();
+  expect(retryTimer(timeouts)).toBeUndefined();
+  expect(line.start).toHaveBeenCalledTimes(1);
+  expect(launch.prepare).toHaveBeenCalledTimes(1);
+}, 30_000);
+
+test("a project that is not switched on starts nothing by itself", async () => {
+  const { line } = mount();
+  await openKanban();
+  await tileOf(TODO_REF).findByRole("button", { name: "Start" });
+  expect(line.start).not.toHaveBeenCalled();
 }, 30_000);
 
 test("R1: a busy wake of a code card claims its run through Start, then opens the thread under that id, with no late bind", async () => {

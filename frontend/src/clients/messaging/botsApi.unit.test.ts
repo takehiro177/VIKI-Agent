@@ -770,6 +770,25 @@ describe("Bots API", () => {
       expect(rows).toEqual(listing({ ...bot, card_runs: [withSession, endedCheck] }));
     });
 
+    it("keeps auto: true on a run and keeps an absent auto absent", async () => {
+      const auto = { ...liveThread, auto: true };
+      const row = { ...bot, card_runs: [auto, endedCheck] };
+      const rows = await createBotsApi(
+        "secret",
+        vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row))),
+      ).list();
+      expect(rows).toEqual(listing(row));
+      expect(rows.bots[0]?.card_runs?.[0]).toHaveProperty("auto", true);
+      expect(rows.bots[0]?.card_runs?.[1]).not.toHaveProperty("auto");
+    });
+
+    it.each([false, "true", 1, null])("rejects a card run whose auto is %j", async (auto) => {
+      const row = { ...bot, card_runs: [{ ...liveThread, auto }] };
+      await expect(
+        createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row)))).list(),
+      ).rejects.toMatchObject({ code: "invalid_response" });
+    });
+
     it.each([
       "not-a-uuid",
       "",
