@@ -71,6 +71,10 @@ export function BotHomeChip({
         {checks === null ? null : <CheckGlyph state={checks} label={CHECK_WORD[checks]} />}
       </>
     );
+  // The button's name replaces its content, so the facts and the checks' word go in it too.
+  const factsLabel = [text, checks === null ? "" : CHECK_WORD[checks]]
+    .filter((word) => word !== "")
+    .join(" · ");
   return (
     <div className="bot-home-chip">
       <WorktreeChip
@@ -78,6 +82,7 @@ export function BotHomeChip({
         name={worktree.name}
         stage={worktree.stage}
         facts={facts}
+        factsLabel={factsLabel}
         title={t("bots.home.chip.open")}
         onOpen={(id) => onOpen(worktree.workspaceId, id)}
       />

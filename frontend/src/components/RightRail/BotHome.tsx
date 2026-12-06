@@ -349,6 +349,7 @@ function BotHomeRead({
     refs: closedRefs,
     modified: ready?.listing.modified ?? NO_TIMES,
     active: shown && closedOpen && ready !== null,
+    cue,
   });
 
   const autoWords = (ref: string): string | null =>

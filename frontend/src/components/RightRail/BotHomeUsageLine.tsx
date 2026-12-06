@@ -10,6 +10,16 @@ import "./BotHomeUsageLine.css";
 /** Each summary read runs a server capture of up to 3 s, so two cues inside a minute share one. */
 export const SUMMARY_GAP_MS = 60_000;
 
+/** The last settled summary read, kept outside the component: App mounts a Bot's Home only while
+ * its Home tab is selected, so a remount (Work and back, another chat, another Bot) would
+ * otherwise read again. The summary covers every Bot, so Bot Homes of one client share it. */
+interface Settled {
+  at: number;
+  summary: UsageSummary | null;
+  failed: boolean;
+}
+const lastSettled = new WeakMap<BotUsageApi, Settled>();
+
 export interface BotHomeUsageProps {
   botId: string;
   usageApi?: BotUsageApi;
@@ -35,9 +45,12 @@ export function BotHomeUsage({
   now = Date.now,
 }: BotHomeUsageProps) {
   const [reading, setReading] = useState<PlanLimitReading | null | undefined>(undefined);
-  const [summary, setSummary] = useState<UsageSummary | null>(null);
-  const [summaryFailed, setSummaryFailed] = useState(false);
-  const settledAt = useRef<number | null>(null);
+  const [summary, setSummary] = useState<UsageSummary | null>(
+    () => (usageApi && lastSettled.get(usageApi)?.summary) ?? null,
+  );
+  const [summaryFailed, setSummaryFailed] = useState(
+    () => (usageApi && lastSettled.get(usageApi)?.failed) ?? false,
+  );
   const clock = useRef(now);
   clock.current = now;
 
@@ -58,22 +71,25 @@ export function BotHomeUsage({
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new cue reads again
   useEffect(() => {
     if (!shown || !usageApi) return;
-    const last = settledAt.current;
-    if (last !== null && clock.current() - last < SUMMARY_GAP_MS) return;
+    const last = lastSettled.get(usageApi);
+    if (last !== undefined && clock.current() - last.at < SUMMARY_GAP_MS) {
+      setSummary(last.summary);
+      setSummaryFailed(last.failed);
+      return;
+    }
     const ctl = new AbortController();
-    const settle = () => {
-      settledAt.current = clock.current();
-    };
     usageApi.summary(7, ctl.signal).then(
       (s) => {
         if (ctl.signal.aborted) return;
-        settle();
+        lastSettled.set(usageApi, { at: clock.current(), summary: s, failed: false });
         setSummary(s);
         setSummaryFailed(false);
       },
       () => {
         if (ctl.signal.aborted) return;
-        settle();
+        // A failed read keeps the last summary, as a failed limits read keeps its reading.
+        const kept = lastSettled.get(usageApi)?.summary ?? null;
+        lastSettled.set(usageApi, { at: clock.current(), summary: kept, failed: true });
         setSummaryFailed(true);
       },
     );

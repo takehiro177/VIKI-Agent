@@ -9,6 +9,9 @@ export interface WorktreeChipProps {
   stage: Stage;
   /** Extra facts after the stage (a PR word, checks), drawn as the given node, never parsed. */
   facts?: ReactNode;
+  /** The facts as words, for the button's name: `aria-label` replaces the content as the name, so
+   * a screen reader hears the facts only through this. Appended to "{name} · {stage}". */
+  factsLabel?: string;
   title?: string;
   onOpen: (worktreeId: string) => void;
 }
@@ -18,6 +21,7 @@ export function WorktreeChip({
   name,
   stage,
   facts,
+  factsLabel,
   title,
   onOpen,
 }: WorktreeChipProps): ReactElement {
@@ -25,7 +29,7 @@ export function WorktreeChip({
     <button
       type="button"
       className="worktree-chip"
-      aria-label={`${name} · ${STAGE_WORD[stage]}`}
+      aria-label={`${name} · ${STAGE_WORD[stage]}${factsLabel ? ` · ${factsLabel}` : ""}`}
       title={title}
       onClick={() => onOpen(worktreeId)}
     >

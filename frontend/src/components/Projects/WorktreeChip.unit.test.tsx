@@ -68,3 +68,21 @@ test("facts given as a string stay text, never markup", () => {
     "<img src=x onerror=alert(1)>",
   );
 });
+
+test("a facts label joins the button's name, so a screen reader hears it", () => {
+  render(
+    <WorktreeChip
+      worktreeId="w1"
+      name="Login fix"
+      stage="idle"
+      facts={<b>#41 open</b>}
+      factsLabel="#41 open · checks passed"
+      onOpen={() => {}}
+    />,
+  );
+  expect(
+    screen.getByRole("button", {
+      name: `Login fix · ${STAGE_WORD.idle} · #41 open · checks passed`,
+    }),
+  ).toBeTruthy();
+});

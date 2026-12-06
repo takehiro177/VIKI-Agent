@@ -1,7 +1,8 @@
 /** The Checker's verdicts of the closed cards Bot Home shows. `useKanbanRead` keeps no body of a
  * done or cancelled card, so this reads them: only while `active` (the Closed group is open on a
  * Home that is on screen), only the refs it is given (the rows drawn), one note at a time, and a
- * body again only when its listed modified time moved. */
+ * body again only when its listed modified time moved. A failed read skips that row only, and the
+ * next `cue` tries the rows still without a body. */
 import { useEffect, useRef, useState } from "react";
 import type { VaultApi } from "../../state/vaultApi";
 import { type CardRead, readCard } from "../Kanban/kanbanBody";
@@ -14,6 +15,8 @@ export interface ClosedBodiesInput {
   /** The listing's modified time by ref. */
   modified: ReadonlyMap<string, number>;
   active: boolean;
+  /** A refresh cue: a new value starts a pass, which reads the rows that have no body yet. */
+  cue?: string;
 }
 
 interface Held {
@@ -29,6 +32,7 @@ export function useClosedBodies({
   refs,
   modified,
   active,
+  cue,
 }: ClosedBodiesInput): ReadonlyMap<string, CardRead> {
   const [shown, setShown] = useState<{
     workspaceId: string;
@@ -45,7 +49,7 @@ export function useClosedBodies({
   const timesKey = refs.map((ref) => modified.get(ref) ?? "").join(",");
   const { note } = api;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refsKey and timesKey stand for the lists
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refsKey and timesKey stand for the lists, and cue only restarts a pass
   useEffect(() => {
     if (!active || !note) return;
     if (held.current.workspaceId !== workspaceId) {
@@ -63,7 +67,7 @@ export function useClosedBodies({
         try {
           raw = await note(workspaceId, ref, signal);
         } catch {
-          return;
+          continue; // this row has no verdict until a later pass; the others still read
         }
         const read = readCard(raw);
         if (signal.aborted || read === null) return;
@@ -75,7 +79,7 @@ export function useClosedBodies({
       }
     })();
     return () => controller.abort();
-  }, [active, note, workspaceId, refsKey, timesKey]);
+  }, [active, note, workspaceId, refsKey, timesKey, cue]);
 
   return shown?.workspaceId === workspaceId ? shown.bodies : NONE;
 }

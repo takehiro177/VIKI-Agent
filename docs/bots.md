@@ -813,7 +813,8 @@ or a retirement, and any row Learning would not let you answer, has **Open Learn
 A **Needs you** or **In progress** card whose work lives in a worktree shows it under its title
 with its stage, its ahead and behind counts and its pull request, and selecting it opens that
 worktree page. The pull request shows only when VIKI Agent knows it; otherwise the chip shows the
-stage and the counts. **Started by itself** appears under such a card when its newest run started
+stage and the counts. When the project is untrusted or no longer on disk, the chip shows the stage
+only. **Started by itself** appears under such a card when its newest run started
 itself. A **Closed** card shows how often it was sent back when it was, else the Checker's verdict,
 and its pull request while its worktree is still listed. These parts are read only while that
 Bot's Home is on screen, and the only thing they write is an answer to a lesson.

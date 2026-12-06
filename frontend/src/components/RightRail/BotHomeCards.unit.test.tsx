@@ -204,6 +204,18 @@ test("a working row draws the chip with facts and checks, and opening it names t
   expect(onOpenWorktree).toHaveBeenCalledWith("ws1", "wt1");
 });
 
+test("the chip's button name carries its facts and the checks' word", () => {
+  render(<BotHomeChip worktree={worktree()} onOpen={vi.fn()} />);
+  const name = screen.getByRole("button", { name: /^login-fix/ }).getAttribute("aria-label");
+  expect(name).toContain("#41");
+  expect(name).toContain("checks passed");
+});
+
+test("a chip with no facts keeps the plain name and stage as its button name", () => {
+  render(<BotHomeChip worktree={worktree({ row: null })} onOpen={vi.fn()} />);
+  expect(screen.getByRole("button").getAttribute("aria-label")).toBe("login-fix · In review");
+});
+
 test("no worktree for a ref, no chip", () => {
   setup(WORKING, { worktreeOf: () => null });
   expect(document.querySelector(".bot-home-chip")).toBeNull();

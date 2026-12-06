@@ -129,6 +129,26 @@ test("a cue reads the limits again; the summary waits out its minute (Am-1)", as
   expect(a.sum).toHaveBeenCalledTimes(2);
 });
 
+test("a remount reuses the summary for a minute, across Bot Homes (Am-1)", async () => {
+  const a = apis();
+  const first = setup(a);
+  await flush();
+  expect(a.sum).toHaveBeenCalledTimes(1);
+  first.unmount();
+  // Home to Work to Home, another chat, another Bot's chat: each mounts a new component.
+  const second = setup(a, { botId: "bot-2", now: () => first.clock.ms + 30_000 });
+  await flush();
+  expect(a.sum).toHaveBeenCalledTimes(1);
+  // The summary has rows for bot-1 only: bot-2 reads "No use today" from the shared summary.
+  expect(second.container.querySelector(".bot-home-usage-sub")?.textContent).toBe(
+    t("bots.home.usage.none"),
+  );
+  second.unmount();
+  setup(a, { now: () => first.clock.ms + 61_000 });
+  await flush();
+  expect(a.sum).toHaveBeenCalledTimes(2);
+});
+
 test("a stale answer is ignored after a cue or an unmount", async () => {
   const waiting: Array<(r: PlanLimitReading | null) => void> = [];
   const a = apis({ limits: () => new Promise((res) => waiting.push(res)) });

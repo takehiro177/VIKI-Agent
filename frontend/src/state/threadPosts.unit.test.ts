@@ -206,6 +206,47 @@ describe("noteLine", () => {
     expect(result).toHaveLength(NOTE_CHARS);
     expect(result).toBe(`${"a".repeat(NOTE_CHARS - 1)}…`);
   });
+
+  it("7m: a line of only markup falls through to the next line's text", () => {
+    expect(noteLine("![](shot.png)\nThe fix is in.")).toBe("The fix is in.");
+    expect(noteLine(">\n> Heads up")).toBe("Heads up");
+    expect(noteLine("  \n#\n- \nReal text")).toBe("Real text");
+    expect(noteLine("![](shot.png)")).toBe("");
+  });
+
+  it("7n: fence, rule and table-separator lines are skipped", () => {
+    expect(noteLine("```ts\nconst x = 1;")).toBe("const x = 1;");
+    expect(noteLine("~~~\nafter")).toBe("after");
+    expect(noteLine("---\nBody")).toBe("Body");
+    expect(noteLine("* * *\nBody")).toBe("Body");
+    expect(noteLine("___\nBody")).toBe("Body");
+    expect(noteLine("|---|:--:|\nRow")).toBe("Row");
+    expect(noteLine("--- | ---\nRow")).toBe("Row");
+    expect(noteLine("| a | b |\n|---|---|")).toBe("| a | b |");
+    expect(noteLine("--- not a rule")).toBe("--- not a rule");
+  });
+
+  it("7o: a backslash escape reads as its character; double-backtick spans read as their text", () => {
+    expect(noteLine("\\*escaped\\* and \\_x\\_ and \\[t\\](u)")).toBe(
+      "*escaped* and _x_ and [t](u)",
+    );
+    expect(noteLine("Run `` a`b `` and ``c``.")).toBe("Run a`b and c.");
+    expect(noteLine("`a\\*b`")).toBe("a\\*b");
+    expect(noteLine("\\`not code\\` here")).toBe("`not code` here");
+  });
+
+  it("7p: a directive line after a markup-only line is still no note", () => {
+    expect(noteLine("```\nVIKI_DONE")).toBe("");
+  });
+
+  it("7q: a very long line of unclosed openers is cut and stripped fast", () => {
+    for (const unit of [" __a", " _a", " **a", " *a", " [a](", " `a"]) {
+      const start = performance.now();
+      const result = noteLine(unit.repeat(30_000));
+      expect(performance.now() - start).toBeLessThan(100);
+      expect(result.length).toBeLessThanOrEqual(NOTE_CHARS);
+    }
+  });
 });
 
 describe("latestNote", () => {
@@ -220,6 +261,11 @@ describe("latestNote", () => {
   it("8b: a done block holding only a VIKI_RESULT packet has no note", () => {
     const source = turn([text("a", PACKET, { done: true })]);
     expect(latestNote(source)).toBeNull();
+  });
+
+  it("8c: a block opening with a markup-only line still counts, by its next line", () => {
+    const source = turn([text("a", "Older note"), text("b", "![](shot.png)\nNewer note")]);
+    expect(latestNote(source)).toBe("Newer note");
   });
 });
 

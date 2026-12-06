@@ -140,13 +140,36 @@ describe("useClosedBodies", () => {
     expect(m.note).toHaveBeenCalledTimes(1);
   });
 
-  test("a failed read stops the pass: no body and no later note is asked", async () => {
-    const note = vi.fn<Note>().mockRejectedValue(new Error("down"));
+  test("a failed read skips only that row: the next row is still read", async () => {
+    const note = vi
+      .fn<Note>()
+      .mockRejectedValueOnce(new Error("down"))
+      .mockResolvedValue(noteOf("FAIL") as Awaited<ReturnType<Note>>);
     const { result } = renderHook(() => useClosedBodies(input(note)));
-    await waitFor(() => expect(note).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(result.current.get("kanban/b.md")?.body.verdict).toBe("FAIL"));
+    expect(note.mock.calls.map((c) => c[1])).toEqual(["kanban/a.md", "kanban/b.md"]);
+    expect(result.current.has("kanban/a.md")).toBe(false);
     await act(async () => {});
-    expect(note).toHaveBeenCalledTimes(1);
-    expect(result.current.size).toBe(0);
+    expect(note).toHaveBeenCalledTimes(2);
+  });
+
+  test("a new cue retries the rows that have no body, and reads no others", async () => {
+    const note = vi
+      .fn<Note>()
+      .mockRejectedValueOnce(new Error("down"))
+      .mockResolvedValue(noteOf("PASS") as Awaited<ReturnType<Note>>);
+    const { result, rerender } = renderHook((p: Input) => useClosedBodies(p), {
+      initialProps: input(note, { cue: "c0" }),
+    });
+    await waitFor(() => expect(result.current.get("kanban/b.md")?.body.verdict).toBe("PASS"));
+    expect(note).toHaveBeenCalledTimes(2);
+    rerender(input(note, { cue: "c0" }));
+    await act(async () => {});
+    expect(note).toHaveBeenCalledTimes(2);
+    rerender(input(note, { cue: "c1" }));
+    await waitFor(() => expect(result.current.get("kanban/a.md")?.body.verdict).toBe("PASS"));
+    expect(note).toHaveBeenCalledTimes(3);
+    expect(note.mock.calls[2]?.[1]).toBe("kanban/a.md");
   });
 
   test("a body that cannot be parsed stops the pass", async () => {
