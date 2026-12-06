@@ -484,7 +484,8 @@ test("AC-7: a worktree chat's Work tab shows its name, stage, main button and br
   expect(within(slot).getByText("viki/fix-login from aaaaaaaaaaaa")).toBeTruthy();
   // Its one chat is this one, so the main button opens it.
   expect(within(slot).getByRole("button", { name: "Open chat" })).toBeTruthy();
-  expect(work.textContent).not.toContain("main checkout");
+  // The card is about the worktree; the branch tree below it has its own main-checkout line.
+  expect(slot.textContent).not.toContain("main checkout");
 
   // The name opens the worktree's page in Projects.
   await click(within(slot).getByRole("button", { name: "fix-login" }));

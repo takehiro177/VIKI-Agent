@@ -24,6 +24,16 @@ test.each(Object.entries(WORDS) as [Stage, string][])("%s always shows its word"
   expect(container.textContent).toBe(`${GLYPH[stage] ?? ""}${word}`);
 });
 
+test("quiet keeps the mark and moves the word into an sr-only span", () => {
+  const { container } = render(<StageMark stage="needs_you" quiet />);
+  const word = screen.getByText("Needs you");
+  expect(word.className).toBe("sr-only");
+  expect(container.querySelectorAll("svg").length).toBe(1);
+  cleanup();
+  const loud = render(<StageMark stage="needs_you" />);
+  expect(loud.getByText("Needs you").className).toBe("");
+});
+
 test("marks follow R-1: working is a dot, needs/merged/missing an icon, setting up and idle none", () => {
   const shape = (stage: Stage) => {
     const { container } = render(<StageMark stage={stage} />);
