@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PlanLimitReading } from "../../clients/conversations/limitsApi";
 import type { UsageSummary } from "../../clients/messaging/botUsageApi";
 import { t, tf } from "../../i18n/t";
+import { whenLabel } from "../../state/routines";
 import { formatT } from "../StatusBar/PlanLimitMeter";
 import { usageLine } from "./botHomeUsage";
 
@@ -207,6 +208,19 @@ describe("usageLine next run and order", () => {
     });
     expect(line?.text).toBe(t("bots.home.usage.none"));
     expect(line?.sub).toBe(tf("bots.home.usage.next", { time: "11:00" }));
+  });
+
+  it("lowercases a day word after another part and keeps it when the next run leads", () => {
+    const tomorrow = new Date(2026, 11, 8, 9, 0, 0).toISOString();
+    const later = new Date(2026, 11, 11, 9, 0, 0).toISOString();
+    const after = usageLine({ ...base, summary: summary([]), nextRuns: [tomorrow] });
+    expect(after?.sub).toBe("next run tomorrow 09:00");
+    const lead = usageLine({ ...base, nextRuns: [tomorrow] });
+    expect(lead?.text).toBe("Next run Tomorrow 09:00");
+    // A date or weekday keeps its own capital: only Today and Tomorrow are lowercased.
+    const far = usageLine({ ...base, summary: summary([]), nextRuns: [later] });
+    expect(far?.sub).toBe(`next run ${whenLabel(later, NOW)}`);
+    expect(far?.sub).not.toMatch(/^next run [a-z]/);
   });
 
   it("puts next run after the failure line", () => {

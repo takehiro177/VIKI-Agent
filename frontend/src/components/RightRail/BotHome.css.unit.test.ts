@@ -3,6 +3,7 @@ import { readCss, ruleIn } from "../../testing/css";
 
 // jsdom applies no stylesheet, so the source is pinned.
 const css = readCss(import.meta.url, "BotHome.css");
+const lessonsCss = readCss(import.meta.url, "BotHomeLessons.css");
 
 test("Bot-written text in Home breaks anywhere instead of widening the rail", () => {
   // A card title, question or option with a long path or URL and no spaces would otherwise make
@@ -13,22 +14,54 @@ test("Bot-written text in Home breaks anywhere instead of widening the rail", ()
 test("the card chip and the result line truncate on one line and hold at 240px", () => {
   expect(ruleIn(css, ".bot-home-chip")).toMatch(/max-width:\s*100%/);
   expect(ruleIn(css, ".bot-home-chip .worktree-chip")).toMatch(/max-width:\s*100%/);
-  // One rule serves both, so the name and the facts truncate the same way.
-  expect(css).toContain(
-    ".bot-home-chip .worktree-chip-name,\n.bot-home-chip .worktree-chip-facts {",
-  );
-  for (const part of [".worktree-chip-facts"]) {
-    const rule = ruleIn(css, `.bot-home-chip ${part}`);
-    expect(rule).toMatch(/overflow:\s*hidden/);
-    expect(rule).toMatch(/text-overflow:\s*ellipsis/);
-    expect(rule).toMatch(/white-space:\s*nowrap/);
-  }
+  // The name gives way first (a huge shrink weight, as Sessions.css does for a tab's root label),
+  // so a short name stays whole beside the PR number and the glyph at 240px.
+  const name = ruleIn(css, ".bot-home-chip .worktree-chip-name");
+  expect(name).toMatch(/flex:\s*0 1000000 auto/);
+  expect(name).toMatch(/min-width:\s*0/);
+  expect(name).toMatch(/text-overflow:\s*ellipsis/);
+  // The facts are a row of their own: the text truncates, the glyph keeps its size.
+  const facts = ruleIn(css, ".bot-home-chip .worktree-chip-facts");
+  expect(facts).toMatch(/display:\s*flex/);
+  expect(facts).toMatch(/min-width:\s*0/);
+  const factsText = ruleIn(css, ".bot-home-chip-facts-text");
+  expect(factsText).toMatch(/min-width:\s*0/);
+  expect(factsText).toMatch(/overflow:\s*hidden/);
+  expect(factsText).toMatch(/text-overflow:\s*ellipsis/);
+  expect(factsText).toMatch(/white-space:\s*nowrap/);
+  expect(ruleIn(css, ".bot-home-chip .worktree-chip")).toMatch(/min-width:\s*0/);
   expect(ruleIn(css, ".bot-home-chip .stage-mark")).toMatch(/flex:\s*none/);
   expect(ruleIn(css, ".bot-home-chip .work-pr-glyph")).toMatch(/flex:\s*none/);
   const result = ruleIn(css, ".bot-home-result");
   expect(result).toMatch(/text-overflow:\s*ellipsis/);
   expect(result).toMatch(/white-space:\s*nowrap/);
   expect(css).toContain(".bot-home-auto,\n.bot-home-result {");
+});
+
+test("Started by itself in a Needs you card matches the In progress line", () => {
+  // Kanban's `.kanban-needs-item > p` (13px, body colour) would otherwise win on specificity.
+  const rule = ruleIn(css, ".kanban-needs-item > p.bot-home-auto");
+  expect(rule).toMatch(/font-size:\s*12px/);
+  expect(rule).toMatch(/color:\s*var\(--t3\)/);
+});
+
+test("the group counts of Needs you and Lessons use the accent", () => {
+  // One rule serves both, so the two counts cannot drift apart.
+  const rule = ruleIn(
+    css,
+    '.bot-home-group[data-group="needs"] .bot-home-group-count,\n.bot-home-lessons .bot-home-group-count',
+  );
+  expect(rule).toMatch(/color:\s*var\(--bot-home-count\)/);
+  expect(css).toMatch(/--bot-home-count:\s*var\(--or\)/);
+});
+
+test("the Lessons section has the divider the card groups have", () => {
+  expect(ruleIn(css, ".bot-home-lessons")).toMatch(/border-bottom:\s*1px solid var\(--hair\)/);
+});
+
+test("the lesson cards line up with the Needs you card's left edge", () => {
+  expect(ruleIn(lessonsCss, ".bot-home-lesson")).toMatch(/margin:\s*0 0 6px/);
+  expect(ruleIn(lessonsCss, ".bot-home-lesson-error")).toMatch(/margin:\s*0 0 6px/);
 });
 
 test("the extra lines wrap under the title without growing a plain row", () => {

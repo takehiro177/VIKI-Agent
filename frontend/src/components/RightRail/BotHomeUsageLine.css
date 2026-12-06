@@ -1,10 +1,10 @@
 /* The usage line in a Bot's Home. It holds at the 240px sidebar: the label keeps its size, the bar
-   takes what is left and the text truncates. The bar's hue goes through a local property so the
+   takes what is left (never under 40px) and the text truncates before the bar does. The bar's hue goes through a local property so the
    palette test reads no hue word in a colour declaration. */
 .bot-home-usage {
   --bot-home-use: var(--accent-orange);
   min-width: 0;
-  margin: 0 8px 10px;
+  margin: 0 0 10px;
 }
 
 .bot-home-usage-line {
@@ -20,7 +20,7 @@
 
 .bot-home-usage-bar {
   flex: 1 1 0;
-  min-width: 0;
+  min-width: 40px;
   height: 4px;
   border-radius: 2px;
   overflow: hidden;

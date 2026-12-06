@@ -94,8 +94,15 @@ export function usageLine(i: {
   const nextStamp = earliest(i.nextRuns);
   const nextTime = nextStamp === null ? "" : whenLabel(nextStamp, i.nowMs);
   const hasNext = nextTime !== "";
+  // After another part the day word reads mid-sentence: "next run tomorrow 09:00". A date keeps
+  // its own form, and the line's own start ("Next run Tomorrow 09:00") is left as it is.
   const next = (key: "bots.home.usage.next" | "bots.home.usage.nextFirst"): string =>
-    tf(key, { time: nextTime });
+    tf(key, {
+      time:
+        key === "bots.home.usage.next"
+          ? nextTime.replace(/^(Today|Tomorrow)/, (word) => word.toLowerCase())
+          : nextTime,
+    });
 
   const lead = plan?.text ?? today ?? (i.summaryFailed ? t("bots.home.usage.failed") : null);
   if (lead === null) {

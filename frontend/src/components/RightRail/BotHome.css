@@ -68,6 +68,24 @@
   color: var(--t3);
 }
 
+/* The groups that wait on the owner count in the accent; the hue goes through a local property
+   so the palette test reads no hue word in a colour declaration. */
+.bot-home {
+  --bot-home-count: var(--or);
+}
+
+.bot-home-lessons .bot-home-group-count,
+.bot-home-group[data-group="needs"] .bot-home-group-count {
+  color: var(--bot-home-count);
+}
+
+/* The Lessons section sits above the card groups: the divider the groups below draw as a top
+   border is drawn here as its bottom border. */
+.bot-home-lessons {
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--hair);
+}
+
 .bot-home-group-list {
   margin: 0;
   padding: 0;
@@ -148,8 +166,25 @@
   min-width: 0;
 }
 
-.bot-home-chip .worktree-chip-name,
+/* The name gives way first: its shrink weight is so large that the facts keep their width until
+   the name is down to its ellipsis (the same trick as `.session-tab-select .root-label`). */
+.bot-home-chip .worktree-chip-name {
+  flex: 0 1000000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The facts are a row: the text truncates, the checks glyph stays visible beside it. */
 .bot-home-chip .worktree-chip-facts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bot-home-chip-facts-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -171,6 +206,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
+  color: var(--t3);
+}
+
+/* Kanban's `.kanban-needs-item > p` (13px, body colour) wins over the bare class inside a Needs
+   you card, which draws this line through its extra slot. */
+.kanban-needs-item > p.bot-home-auto {
+  margin: 2px 0 0;
+  max-width: none;
+  font-size: 12px;
+  line-height: normal;
   color: var(--t3);
 }
 

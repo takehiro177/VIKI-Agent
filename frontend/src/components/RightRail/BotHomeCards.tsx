@@ -63,16 +63,12 @@ export function BotHomeChip({
   onOpen: (workspaceId: string, worktreeId: string) => void;
 }): ReactElement {
   const { text, checks } = chipFacts(worktree);
+  // The text gets its own span so it truncates while the glyph keeps its size.
   const facts =
     text === "" && checks === null ? undefined : (
       <>
-        {text}
-        {checks === null ? null : (
-          <>
-            {text === "" ? null : " "}
-            <CheckGlyph state={checks} label={CHECK_WORD[checks]} />
-          </>
-        )}
+        {text === "" ? null : <span className="bot-home-chip-facts-text">{text}</span>}
+        {checks === null ? null : <CheckGlyph state={checks} label={CHECK_WORD[checks]} />}
       </>
     );
   return (
