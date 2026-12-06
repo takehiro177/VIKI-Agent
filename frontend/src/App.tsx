@@ -262,7 +262,6 @@ import { ConnectorsTab } from "./components/RightRail/ConnectorsTab";
 import {
   Explorer,
   type ExplorerTarget,
-  type OpenIntent,
   type ProjectViewData,
   type WorktreeLine,
 } from "./components/RightRail/Explorer";
