@@ -47,6 +47,7 @@ Each clip shows the app working through a scripted example with sample data.
 
 VIKI notices work worth doing, such as code you left half-done for a day, and shows you why now.
 Take a look in one click, or let VIKI start it within the grants and daily limits you set.
+**Proactive VIKI** starts off; review **What VIKI may do** before you turn it on.
 
 [Decision guide →](docs/decision-engine.md)
 
