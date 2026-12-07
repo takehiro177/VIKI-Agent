@@ -70,14 +70,14 @@ set.
 
 While you work in your own chat, VIKI looks over code you left half-done in a chat of its own.
 **Live now**, in the left sidebar, marks it **Needs you** with **Waiting for plan approval**. Its
-plan puts what it found first, with the evidence folded under **Details**. Once it settles, the
-chat in your list is marked **Started by VIKI**.
+plan puts what it found first, with the evidence folded under **Details**. The chat's **Home**, in
+the right sidebar, says where it stands, and its outline starts at **VIKI started this chat**.
 
 [Look on my behalf →](docs/decision-engine.md#look-on-my-behalf)
 
 </td>
 <td width="50%">
-  <a href="docs/decision-engine.md#look-on-my-behalf"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/plan.poster.jpg"><source srcset="docs/assets/readme-features/plan.webp" type="image/webp"><img src="docs/assets/readme-features/plan.poster.jpg" alt="Your chat about the 11-21 duplicate rows cites two vault notes, and the session list marks ingest-pipeline Started by VIKI with its plan waiting under Needs you; the plan leads with what it found, and Approve makes the change and runs python -m pytest -q: 14 passed" width="100%" /></picture></a>
+  <a href="docs/decision-engine.md#look-on-my-behalf"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/plan.poster.jpg"><source srcset="docs/assets/readme-features/plan.webp" type="image/webp"><img src="docs/assets/readme-features/plan.poster.jpg" alt="Your chat about the 11-21 duplicate rows cites two vault notes while Live now marks VIKI's ingest-pipeline chat Needs you, waiting for plan approval; the plan leads with what it found, Approve makes the change and runs python -m pytest -q: 14 passed, and the chat's Home reads Done" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -86,14 +86,15 @@ chat in your list is marked **Started by VIKI**.
 ### Tabs, panes and terminals
 
 Keep chats open as tabs and show up to four side by side: drag a tab onto a pane's edge to split
-it. A terminal opens as a tab too, from the terminal button beside **New session**. Each pane keeps
-its own draft and Stop, and a file from the right sidebar's **Files** tab opens beside the chat.
+it. Files and terminals open as tabs too: a click in the right sidebar's **Files** tab previews a
+file in italics until the next one replaces it, and **Keep open** keeps it; the terminal button
+beside **New session** opens a shell. Each pane keeps its own draft and Stop.
 
 [Tabs and panes →](docs/using-the-app.md#tabs-and-panes)
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#tabs-and-panes"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/panes.poster.jpg"><source srcset="docs/assets/readme-features/panes.webp" type="image/webp"><img src="docs/assets/readme-features/panes.poster.jpg" alt="Three chats open as tabs: Ingest 1.4 release, Incident 11-21 evidence and Retry plan; the user asks Retry plan to note the saved-offset fix in the release notes, drags its tab into a second pane while it answers, and opens loader.py from the Code panel beside it" width="100%" /></picture></a>
+  <a href="docs/using-the-app.md#tabs-and-panes"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/panes.poster.jpg"><source srcset="docs/assets/readme-features/panes.webp" type="image/webp"><img src="docs/assets/readme-features/panes.poster.jpg" alt="Three chats open as tabs: Ingest 1.4 release, Incident 11-21 evidence and Retry plan; the user asks Retry plan to note the saved-offset fix in the release notes, drags its tab into a second pane while it answers; loader.py from the Files tab opens there as a preview tab, Keep open keeps it, and a terminal opens as a tab" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -102,13 +103,14 @@ its own draft and Stop, and a file from the right sidebar's **Files** tab opens 
 ### Vault knowledge
 
 Browse your Markdown vault's knowledge notes, sources and maps, and read any note. In a chat,
-Claude Code reads the notes it needs, and the reply lists them as its sources.
+Claude Code reads the notes it needs, and the reply lists them as its sources. The right sidebar's
+**Files** tab marks the notes the chat read and opens any note as a tab beside the chat.
 
 [The Vault view →](docs/using-the-app.md#the-vault-view)
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#the-vault-view"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/vault.poster.jpg"><source srcset="docs/assets/readme-features/vault.webp" type="image/webp"><img src="docs/assets/readme-features/vault.poster.jpg" alt="The Vault front page with seven knowledge notes; the user opens Retries resume from the saved offset, not from the start, then asks a chat what caused the duplicate rows on 11-21, and the reply reads that note and the incident note and lists both as sources" width="100%" /></picture></a>
+  <a href="docs/using-the-app.md#the-vault-view"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/vault.poster.jpg"><source srcset="docs/assets/readme-features/vault.webp" type="image/webp"><img src="docs/assets/readme-features/vault.poster.jpg" alt="The Vault front page with seven knowledge notes; the user opens Retries resume from the saved offset, not from the start, then asks a chat what caused the duplicate rows on 11-21, and the reply reads that note and the incident note and lists both as sources; the Files tab's Vault view marks the incident note as read, and it opens as a tab beside the chat" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -118,13 +120,31 @@ Claude Code reads the notes it needs, and the reply lists them as its sources.
 
 Add a project and see every worktree with its stage and one next step. Each worktree shows its git
 line, **Changes** holds the diff, and the main button takes you from **Publish draft PR** to
-**Merge #N** and cleanup.
+**Merge #N** and cleanup. In the worktree's chat, the right sidebar's **Work** tab shows the pull
+request with its checks, the changes, the commits and the project's branches.
 
 [Projects →](docs/using-the-app.md#projects)
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#projects"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/code.poster.jpg"><source srcset="docs/assets/readme-features/code.webp" type="image/webp"><img src="docs/assets/readme-features/code.poster.jpg" alt="The Code workbench's Changes tab lists ingest/loader.py; its diff resumes the retry from the saved offset instead of row 0 and saves the offset after each chunk" width="100%" /></picture></a>
+  <a href="docs/using-the-app.md#projects"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/projects.poster.jpg"><source srcset="docs/assets/readme-features/projects.webp" type="image/webp"><img src="docs/assets/readme-features/projects.poster.jpg" alt="The Projects tree lists ingest-pipeline's retry-fix worktree; its page shows the diff of ingest/loader.py, commits it and publishes draft pull request #42; the worktree chat's Work tab shows #42 with 2 checks passed, its changes, its commit and the branch tree; then the page merges #42 and removes the worktree" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Your Bot team
+
+Add the core team from the left sidebar: Chief, Ops, Research, Writer, Engineer, Desk and Checker.
+A Bot's chat shows its **Home** in the right sidebar: its Kanban cards by state, the ones that need
+you answered in place, and how each closed card ended. Its **Files** tab shows the Bot's memory
+and skills, and what the Bot wrote.
+
+[Your team →](docs/bots.md#your-team)
+
+</td>
+<td width="50%">
+  <a href="docs/bots.md#your-team"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/bots.poster.jpg"><source srcset="docs/assets/readme-features/bots.webp" type="image/webp"><img src="docs/assets/readme-features/bots.poster.jpg" alt="The left sidebar lists the core team; Chief's chat opens with its Home in the right sidebar, where the user approves Confirm the 1.4 release scope and the closed cards say Checker passed; Files shows Chief's memory and skills and the four cards written by Chief" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -155,7 +175,7 @@ from the card, then approve it or send it back.
 
 </td>
 <td width="50%">
-  <a href="docs/bots.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/kanban.poster.jpg"><source srcset="docs/assets/readme-features/kanban.webp" type="image/webp"><img src="docs/assets/readme-features/kanban.poster.jpg" alt="The Kanban view: the card Plan the resume-from-offset retry moves to Ready for review on its own, with Checker passed and 4 of 4 done, and the user approves it" width="100%" /></picture></a>
+  <a href="docs/bots.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/kanban.poster.jpg"><source srcset="docs/assets/readme-features/kanban.webp" type="image/webp"><img src="docs/assets/readme-features/kanban.poster.jpg" alt="The Kanban view: Start on the card Resume retries from the saved offset gives Engineer a worktree of its own, Checker checks the fix and passes it with 4 of 4 done, and Publish opens a draft pull request, so the card reads In review" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -170,7 +190,7 @@ Routines run while VIKI Agent is open.
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#routines"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/routines.poster.jpg"><source srcset="docs/assets/readme-features/routines.webp" type="image/webp"><img src="docs/assets/readme-features/routines.poster.jpg" alt="The routine Morning load check shows its profile, workspace, first message and next runs; Test run comes back Tested with a Done run in its history, and Enable puts it on the schedule" width="100%" /></picture></a>
+  <a href="docs/using-the-app.md#routines"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/routines.poster.jpg"><source srcset="docs/assets/readme-features/routines.webp" type="image/webp"><img src="docs/assets/readme-features/routines.poster.jpg" alt="The routine Morning load check shows its profile, vault, first message and next runs; Test run comes back Tested with a Done run in its history, and Enable puts it on the schedule" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
