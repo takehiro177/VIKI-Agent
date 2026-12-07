@@ -1,0 +1,31 @@
+/** useBotRows: one read of the Bots list per api, aborted when the api changes or the component unmounts. */
+import { useEffect, useState } from "react";
+import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
+
+export type BotRowsState =
+  | { state: "unavailable" }
+  | { state: "loading" }
+  | { state: "ready"; bots: BotRow[] }
+  | { state: "error" };
+
+export function useBotRows(api: Pick<BotsApi, "list"> | null | undefined): BotRowsState {
+  const [result, setResult] = useState<{ api: Pick<BotsApi, "list">; value: BotRowsState } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!api) return;
+    const controller = new AbortController();
+    api.list(controller.signal).then(
+      (list) => {
+        if (!controller.signal.aborted)
+          setResult({ api, value: { state: "ready", bots: list.bots } });
+      },
+      () => {
+        if (!controller.signal.aborted) setResult({ api, value: { state: "error" } });
+      },
+    );
+    return () => controller.abort();
+  }, [api]);
+  if (!api) return { state: "unavailable" };
+  return result?.api === api ? result.value : { state: "loading" };
+}

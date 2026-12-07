@@ -15,6 +15,7 @@ Settings opens on these pages, in this order:
 - **Chat** — defaults for new chats, voice input and reading replies aloud.
 - **Providers** — Claude Code setup, Magpie routing and chat models.
 - **Vault** — your notes folder, the other vaults, and each vault's Claude account. A project's trust, sharing and Claude account are on its page in **Projects**.
+- **Bots** — when a Kanban card starts by itself, the projects switched on and each Bot's project; links to each place.
 - **Instructions and Persona** — shows this vault's `AGENTS.md` and `CLAUDE.md` in full, with their paths. In an Ordinary vault you can edit either file here: **Save** replaces the file, and **Discard changes** goes back to the saved text. Both files steer every chat in the vault but Bot chats, which skip them; changes apply to chats started or reopened after the save. If the file changed on disk after you opened it, saving stops, your edit stays and the version on disk is shown: select **Replace the version on disk** to save your edit over it, or **Discard changes** to use it. Text-direction marks, zero-width characters and other characters that draw nothing are written as their code, such as `<U+202E>`, with a warning, and the editor lists the lines that hold them; the file itself keeps them. A character the file can't hold, a control character or a broken one, stops **Save** and is selected in the text. A protected vault, or a file with control characters or line endings the editor can't keep (a lone CR, or a mix of kinds), is shown read-only. A missing file can't be edited here. The Persona form drafts a change to the Persona section in a new chat for Claude Code.
 - **Privacy and Storage** — instruction previews and folder paths in diagnostics.
 - **Diagnostics and About** — the app's version, where your data goes, and a diagnostics report.
@@ -22,7 +23,7 @@ Settings opens on these pages, in this order:
 ## Finding a setting
 
 Use **Search settings** to search labels and descriptions. Results also find pages such as
-**Providers**, **Vault** and **Instructions and Persona**. Select **Open this page** to reach
+**Providers**, **Vault**, **Bots** and **Instructions and Persona**. Select **Open this page** to reach
 the matching controls.
 
 ## Saving changes

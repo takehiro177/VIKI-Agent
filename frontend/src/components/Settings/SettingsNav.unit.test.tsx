@@ -14,6 +14,7 @@ const ORDER = [
   "Chat",
   "Providers",
   "Vault",
+  "Bots",
   "Instructions and Persona",
   "Privacy and Storage",
   "Diagnostics and About",
@@ -34,7 +35,7 @@ function stubWidth(narrow: boolean): void {
   }));
 }
 
-test("eight tabs in the set order, one of them in the tab order", () => {
+test("nine tabs in the set order, one of them in the tab order", () => {
   renderNav("chat");
   const tabs = screen.getAllByRole("tab");
   expect(tabs.map((tab) => tab.querySelector(".settings-tab-label")?.textContent)).toEqual(ORDER);
@@ -52,8 +53,9 @@ test("eight tabs in the set order, one of them in the tab order", () => {
     "false",
     "false",
     "false",
+    "false",
   ]);
-  expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, -1, 0, -1, -1, -1, -1, -1]);
+  expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, -1, 0, -1, -1, -1, -1, -1, -1]);
   expect(tabs.every((tab) => tab.getAttribute("aria-controls") === "panel")).toBe(true);
 });
 

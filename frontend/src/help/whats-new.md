@@ -4,6 +4,7 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **Why a card doesn't start.** A Kanban card that can't start because of its tag or its Bot says what is missing, with a button when the fix is in a Bot's settings; a project switched to **Bots work on their own** says when no Bot has it; and **Settings › Bots** shows the three settings that let a card start by itself.
 - **Worker chats.** VIKI can start up to 3 worker chats in worktrees it made; Settings › Chat › **Worker chats** sets their mode.
 - **A Bot's Home shows more.** A Bot's Home shows the plan's 5-hour use (or **Paused until** a time) and the next run, the lessons waiting for you, where each card works and how closed cards ended.
 - **A chat's Home shows its status, an outline of your prompts and the background commands Claude Code reports.** The commands show in a chat that is not a Bot's or a thread's.

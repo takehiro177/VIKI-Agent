@@ -23,6 +23,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   "chat",
   "providers",
   "workspaces",
+  "bots",
   "persona",
   "privacy",
   "diagnostics",

@@ -1,10 +1,10 @@
 /**
- * The settings view's page list: a `role="tablist"` of eight tabs in page order,
+ * The settings view's page list: a `role="tablist"` of nine tabs in page order,
  * a 220 px column at 800 effective root pixels and above and wrapping tabs below it.
  *
  * Keyboard: the WAI-ARIA tabs pattern with automatic activation — one tab is in the tab order
  * (`tabIndex 0`), the arrows move focus and select in the same keystroke, Home/End jump to the
- * ends. Both axes are handled whatever the orientation: the nav is the same eight controls
+ * ends. Both axes are handled whatever the orientation: the nav is the same nine controls
  * laid out sideways, and a user who learned ArrowDown at 1440 px should not lose it at 400.
  *
  * `useLayoutMode` applies root font scale to the 800 px breakpoint. CSS keys navigation layout
