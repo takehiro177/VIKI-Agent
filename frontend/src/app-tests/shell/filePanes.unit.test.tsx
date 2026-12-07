@@ -137,9 +137,32 @@ function organization(): SessionMetadataApi {
   };
 }
 
+/** A `changes` answer in which each of `paths` is modified in the working tree. */
+function changesOf(paths: readonly string[]): Awaited<ReturnType<CodeApi["changes"]>> {
+  return {
+    state: "ready",
+    branch: "main",
+    head: "abcdef123456",
+    detached: false,
+    upstream: null,
+    ahead: null,
+    behind: null,
+    entries: paths.map((path) => ({
+      path,
+      orig_path: null,
+      index: ".",
+      worktree: "M",
+      kind: "tracked" as const,
+      private: false,
+    })),
+    truncated: false,
+  };
+}
+
 /** A code client whose tree lists a.ts and b.ts, whose files all read `TEXT` except `gone`, which
- * answer `not_found`, and whose one change is a.ts. */
-function codeApi(gone: readonly string[] = []): CodeApi {
+ * answer `not_found`, and whose changes are `changed`: a file the Explorer shows with a git letter
+ * opens with its diff, so the tests that expect the plain file leave `changed` empty. */
+function codeApi(gone: readonly string[] = [], changed: readonly string[] = []): CodeApi {
   return {
     tree: vi.fn<CodeApi["tree"]>(async (_id, path) => ({
       path,
@@ -158,26 +181,7 @@ function codeApi(gone: readonly string[] = []): CodeApi {
         reason: null,
       };
     }),
-    changes: vi.fn<CodeApi["changes"]>(async () => ({
-      state: "ready",
-      branch: "main",
-      head: "abcdef123456",
-      detached: false,
-      upstream: null,
-      ahead: null,
-      behind: null,
-      entries: [
-        {
-          path: "a.ts",
-          orig_path: null,
-          index: ".",
-          worktree: "M",
-          kind: "tracked",
-          private: false,
-        },
-      ],
-      truncated: false,
-    })),
+    changes: vi.fn<CodeApi["changes"]>(async () => changesOf(changed)),
     diff: vi.fn<CodeApi["diff"]>(async (_id, path) => ({
       path,
       text: "@@ -1 +1 @@\n+changed line",
@@ -275,6 +279,13 @@ async function mount(options: {
 async function click(element: Element): Promise<void> {
   await act(async () => {
     fireEvent.click(element);
+  });
+  await settled();
+}
+/** A double click: the Explorer's row asks for a kept tab, a click only for a preview. */
+async function dblclick(element: Element): Promise<void> {
+  await act(async () => {
+    fireEvent.doubleClick(element);
   });
   await settled();
 }
@@ -392,18 +403,15 @@ async function openTree(): Promise<void> {
     }),
   );
 }
-/** The Code sidebar's Changes tab (the Files tab is open first), then the changed file `name`. */
+/** The Explorer's Changed only (the Files tab is open first), then the changed file `name`. */
 async function openChange(name: string): Promise<void> {
-  await click(
-    within(screen.getByRole("tablist", { name: "Code navigation" })).getByRole("tab", {
-      name: "Changes",
-    }),
-  );
-  await click(
-    within(screen.getByRole("region", { name: "Code sidebar" })).getByRole("button", { name }),
-  );
+  await click(screen.getByRole("button", { name: "Changed only" }));
+  await click(treeFile(name));
 }
 const treeFile = (name: string) =>
+  within(screen.getByRole("region", { name: "Explorer" })).getByRole("button", { name });
+/** A file of the Projects page's own Files tab, which keeps the Code sidebar. */
+const projectFile = (name: string) =>
   within(screen.getByRole("region", { name: "Code sidebar" })).getByRole("button", { name });
 
 /** The chat alone in one pane. */
@@ -441,7 +449,7 @@ async function openProjectFiles() {
 test("a file chosen from a project's Files tab opens as a kept tab of the chat in Chat", async () => {
   await openProjectFiles();
   expect(document.querySelector('[data-region="view"]')).not.toBeNull();
-  await click(treeFile("a.ts"));
+  await click(projectFile("a.ts"));
   expect(document.querySelector('[data-region="view"]')).toBeNull();
   expect(centerPane()).toBeNull();
   expect(parseLayout(storedLayout())?.root).toMatchObject({ tabs: [CHAT, "f1"], active: "f1" });
@@ -452,7 +460,7 @@ test("narrower than the panes need, a Code sidebar file opens as a tab of the ch
   await mount({ stored: chatAndFile() });
   await openTree();
   stubRoom(500);
-  await click(treeFile("b.ts"));
+  await dblclick(treeFile("b.ts"));
   expect(document.querySelector('[data-region="view"]')).toBeNull();
   expect(paneSections()).toHaveLength(0);
   expect(centerPane()).toBeNull();
@@ -468,14 +476,14 @@ test("narrower than the panes need, a Code sidebar file opens as a tab of the ch
   });
 });
 
-test("the right sidebar opens as a compact drawer holding the Code sidebar", async () => {
+test("the right sidebar opens as a compact drawer holding the Explorer", async () => {
   stubWidth(700);
   await mount({ stored: chatAlone() });
   expect(document.querySelector('[data-region="right-rail"]')).toBeNull();
   await click(screen.getByRole("button", { name: "VIKI panel" }));
   const drawer = screen.getByRole("dialog", { name: "VIKI panel" });
   await openTree();
-  expect(within(drawer).getByRole("region", { name: "Code sidebar" })).toBeTruthy();
+  expect(within(drawer).getByRole("region", { name: "Explorer" })).toBeTruthy();
   await click(within(drawer).getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog", { name: "VIKI panel" })).toBeNull();
 });
@@ -486,7 +494,7 @@ test("refused leave from Projects keeps its view and file selection unchanged", 
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   act(() => setUnsavedWork("routine", true));
   try {
-    await click(treeFile("a.ts"));
+    await click(projectFile("a.ts"));
     expect(confirm).toHaveBeenCalledOnce();
     expect(document.querySelector('[data-region="view"]')).not.toBeNull();
     expect(centerPane()).toBeNull();
@@ -596,7 +604,7 @@ test("the Code tree opens a file in the chat's own pane beside a file pane, with
   await openTree();
 
   // jsdom measures nothing, so no pane could split off: the file joins the chat's strip.
-  await click(treeFile("b.ts"));
+  await dblclick(treeFile("b.ts"));
 
   expect(centerPane()).toBeNull();
   expect(paneSections()).toHaveLength(2);
@@ -615,11 +623,11 @@ test("the Code tree opens a file in the chat's own pane beside a file pane, with
   expect(within(pane(1)).getByRole("tab", { selected: true }).id).toBe("session-tab-f1");
 });
 
-test("the Changes tab opens a changed file as a tab of the chat's pane, with its diff", async () => {
-  await mount({ stored: chatAlone() });
+test("Changed only opens a changed file as a tab of the chat's pane, with its diff", async () => {
+  await mount({ stored: chatAlone(), code: codeApi([], ["a.ts"]) });
   await openTree();
 
-  await openChange(".M a.ts");
+  await openChange("a.ts");
 
   expect(centerPane()).toBeNull();
   expect(paneSections()).toHaveLength(0);
@@ -684,7 +692,7 @@ test("opening a file tab saves the layout; choosing between the strip's tabs alo
   await openTree();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
-  await click(treeFile("a.ts"));
+  await dblclick(treeFile("a.ts"));
   await advance(1000);
 
   const saves = layoutPatches(shell);
@@ -791,7 +799,7 @@ test("a file the Code tree or a drop opens takes the keyboard focus; the same pr
   await mount({ stored: chatAlone() });
   await openTree();
 
-  await click(treeFile("a.ts"));
+  await dblclick(treeFile("a.ts"));
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: "a.ts" }));
 
   // The chat's tab, then the file's again: the same preview mounts again.
@@ -888,15 +896,23 @@ test("narrower than the panes need, a file tab dropped on the one pane changes n
   expect(storedLayout()).toBe(before);
 });
 
-test("a closed file tab takes its request along: the Changes tab reopening that file in the same tab id shows its diff", async () => {
-  await mount({ stored: chatAlone() });
+test("a closed file tab takes its request along: Changed only reopening that file in the same tab id shows its diff", async () => {
+  const { code } = await mount({ stored: chatAlone() });
   await openTree();
   await click(treeFile("a.ts"));
   expect(screen.queryByText("+changed line")).toBeNull();
   await click(screen.getByRole("button", { name: "Close: a.ts" }));
   expect(document.getElementById("session-tab-f1")).toBeNull();
 
-  await openChange(".M a.ts");
+  // The file is changed by now; the Explorer reads the change when the Files tab shows again.
+  vi.mocked(code.changes).mockResolvedValue(changesOf(["a.ts"]));
+  await click(
+    within(screen.getByRole("tablist", { name: "Right sidebar" })).getByRole("tab", {
+      name: "Home",
+    }),
+  );
+  await openTree();
+  await openChange("a.ts");
 
   expect(document.getElementById("session-tab-f1")).not.toBeNull();
   expect(screen.getByText("+changed line")).toBeTruthy();

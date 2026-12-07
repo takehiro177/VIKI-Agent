@@ -261,7 +261,7 @@ async function openFilesTab(): Promise<void> {
   );
 }
 const treeFile = (name: string) =>
-  within(screen.getByRole("region", { name: "Code sidebar" })).getByRole("button", { name });
+  within(screen.getByRole("region", { name: "Explorer" })).getByRole("button", { name });
 
 function readRow(id: string, path: string): ToolRowView {
   return {
@@ -336,11 +336,11 @@ async function chatWithFiles(options: { stored?: PaneLayout } = {}) {
   return mounted;
 }
 
-test("a Code tree file opens as a kept tab at the end of the chat's own strip, in the chat's one pane", async () => {
+test("an Explorer file opens as a kept tab at the end of the chat's own strip, in the chat's one pane", async () => {
   await mount({ stored: chatAlone() });
   await openFilesTab();
 
-  await click(treeFile("a.ts"));
+  await doubleClick(treeFile("a.ts"));
 
   // No new pane and no middle preview: the chat's own pane shows the file, its tab selected.
   expect(paneSections()).toHaveLength(0);
@@ -357,23 +357,23 @@ test("a Code tree file opens as a kept tab at the end of the chat's own strip, i
   });
 
   // The file shown again takes no second tab; the next file goes on the end.
-  await click(treeFile("b.ts"));
-  await click(treeFile("a.ts"));
+  await doubleClick(treeFile("b.ts"));
+  await doubleClick(treeFile("a.ts"));
   expect(stripIds()).toEqual([CHAT, "f1", "f2"]);
   expect(tabOf("f1").getAttribute("aria-selected")).toBe("true");
 });
 
-test("the Files tab's tree marks the file whose tab is in front, and no row once the chat is back", async () => {
+test("the Files tab's Explorer marks the file whose tab is in front, and no row once the chat is back", async () => {
   await mount({ stored: chatAlone() });
   await openFilesTab();
   const marked = () =>
     ["a.ts", "b.ts"].filter((name) => treeFile(name).getAttribute("aria-current") === "true");
   expect(marked()).toEqual([]);
 
-  await click(treeFile("a.ts"));
+  await doubleClick(treeFile("a.ts"));
   expect(marked()).toEqual(["a.ts"]);
 
-  await click(treeFile("b.ts"));
+  await doubleClick(treeFile("b.ts"));
   expect(marked()).toEqual(["b.ts"]);
 
   // The mark follows the tab in front, however it came there.
@@ -387,8 +387,8 @@ test("the Files tab's tree marks the file whose tab is in front, and no row once
 test("closing the front file tab beside another file tab shows that file, and closing it shows the chat", async () => {
   await mount({ stored: chatAlone() });
   await openFilesTab();
-  await click(treeFile("a.ts"));
-  await click(treeFile("b.ts"));
+  await doubleClick(treeFile("a.ts"));
+  await doubleClick(treeFile("b.ts"));
   await click(tabOf("f1"));
   expect(stripIds()).toEqual([CHAT, "f1", "f2"]);
 
@@ -510,7 +510,7 @@ test("closing the file tab in front shows the selected chat again, not its neigh
   // [Chat (active), Second]: the file opens after Second, which would be its neighbour.
   await mount({ stored: openTab(openTab(chatAlone(), CHAT2), CHAT), chats: [CHAT, CHAT2] });
   await openFilesTab();
-  await click(treeFile("a.ts"));
+  await doubleClick(treeFile("a.ts"));
   expect(stripIds()).toEqual([CHAT, CHAT2, "f1"]);
   // A file tab in front of the chat's pane takes its body: no Message box until the chat is back.
   expect(screen.queryByLabelText("Message")).toBeNull();
@@ -526,14 +526,14 @@ test("closing the file tab in front shows the selected chat again, not its neigh
 test("closing the file tab in front, with its × or Close file, puts the focus in the chat's Message box", async () => {
   await mount({ stored: chatAlone() });
   await openFilesTab();
-  await click(treeFile("a.ts"));
+  await doubleClick(treeFile("a.ts"));
   expect(screen.queryByLabelText("Message")).toBeNull();
 
   await click(screen.getByRole("button", { name: "Close: a.ts" }));
   expect(stripIds()).toEqual([CHAT]);
   expect(document.activeElement).toBe(screen.getByLabelText("Message"));
 
-  await click(treeFile("a.ts"));
+  await doubleClick(treeFile("a.ts"));
   expect(screen.queryByLabelText("Message")).toBeNull();
   await click(screen.getByRole("button", { name: "Close file" }));
   expect(stripIds()).toEqual([CHAT]);
@@ -545,7 +545,7 @@ test("closing a file tab that sits beside a different chat puts the focus in the
   // the selected chat again (its second wish line), and the focus must follow that layout.
   await mount({ stored: openTab(openTab(chatAlone(), CHAT2), CHAT), chats: [CHAT, CHAT2] });
   await openFilesTab();
-  await click(treeFile("a.ts"));
+  await doubleClick(treeFile("a.ts"));
   expect(screen.queryByLabelText("Message")).toBeNull();
 
   await click(screen.getByRole("button", { name: "Close: a.ts" }));
@@ -595,7 +595,7 @@ test("a file tab restored in front with no remembered selection selects the chat
 test("Quote in chat from a file tab shows the chat and focuses the Message box", async () => {
   await mount({ stored: chatAlone() });
   await openFilesTab();
-  await click(treeFile("a.ts"));
+  await doubleClick(treeFile("a.ts"));
   const content = screen.getByRole("region", { name: "Code content" });
   fireEvent.click(within(content).getByText("1"));
 
@@ -635,7 +635,7 @@ test("a file tab dragged onto another pane's middle moves into that pane's strip
   await mount({ stored, chats: [CHAT, CHAT2] });
   expect(paneSections()).toHaveLength(2);
   await openFilesTab();
-  await click(treeFile("a.ts"));
+  await doubleClick(treeFile("a.ts"));
   expect(stripIds(pane(0))).toEqual([CHAT, "f1"]);
 
   stubRect(pane(1), 600, 800);
@@ -659,7 +659,7 @@ test("with no tab to make room, the file opens in the middle preview", async () 
   await openFilesTab();
   const before = window.sessionStorage.getItem(PANES_STORAGE_KEY);
 
-  await click(treeFile("a.ts"));
+  await doubleClick(treeFile("a.ts"));
 
   expect(centerPane()?.textContent).toContain("first line");
   expect(window.sessionStorage.getItem(PANES_STORAGE_KEY)).toBe(before);
@@ -689,7 +689,7 @@ function archiveProps(): Partial<AppProps> {
   return { archives, assets, conversationSearch };
 }
 
-test("with a saved copy open, no panes are drawn and a Code tree file opens in the middle preview", async () => {
+test("with a saved copy open, no panes are drawn and an Explorer file opens in the middle preview", async () => {
   await mount({ stored: chatAlone(), app: archiveProps() });
   await openFilesTab();
   const saved = document.querySelector<HTMLButtonElement>(".archive-tools li button");
@@ -698,7 +698,7 @@ test("with a saved copy open, no panes are drawn and a Code tree file opens in t
   await waitFor(() => expect(screen.getByRole("button", { name: "Back to chat" })).toBeTruthy());
   const before = window.sessionStorage.getItem(PANES_STORAGE_KEY);
 
-  await click(treeFile("a.ts"));
+  await doubleClick(treeFile("a.ts"));
 
   expect(centerPane()?.textContent).toContain("first line");
   expect(window.sessionStorage.getItem(PANES_STORAGE_KEY)).toBe(before);

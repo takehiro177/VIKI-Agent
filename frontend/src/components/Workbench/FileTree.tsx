@@ -1,14 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { type CodeApi, CodeApiError, type TreeEntry } from "../../clients/code/codeApi";
+import { useEffect, useState } from "react";
+import type { CodeApi } from "../../clients/code/codeApi";
 import { FILE_DRAG_TYPE } from "../Panes/paneDrop";
 import "./FileTree.css";
-
-type Dir = {
-  phase: "loading" | "ready" | "error";
-  entries: TreeEntry[];
-  truncated: boolean;
-  code: string;
-};
+import { useDirListing } from "./useDirListing";
 
 const childRef = (parent: string, name: string) => (parent ? `${parent}/${name}` : name);
 
@@ -26,51 +20,13 @@ export function FileTree({
   /** When true, a file row is a drag source carrying `FILE_DRAG_TYPE`. */
   dragFiles?: boolean;
 }) {
-  const [dirs, setDirs] = useState<Record<string, Dir>>({});
+  const { dirs, load } = useDirListing(api, workspaceId);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const controllers = useRef(new Map<string, AbortController>());
 
-  const load = useCallback(
-    (path: string) => {
-      const controller = new AbortController();
-      controllers.current.get(path)?.abort();
-      controllers.current.set(path, controller);
-      const current = () => controllers.current.get(path) === controller;
-      setDirs((all) => ({
-        ...all,
-        [path]: { phase: "loading", entries: [], truncated: false, code: "" },
-      }));
-      api.tree(workspaceId, path, controller.signal).then(
-        (tree) => {
-          if (!current()) return;
-          setDirs((all) => ({
-            ...all,
-            [path]: { phase: "ready", entries: tree.entries, truncated: tree.truncated, code: "" },
-          }));
-        },
-        (error: unknown) => {
-          if (!current() || controller.signal.aborted) return;
-          const code = error instanceof CodeApiError ? error.code : "unavailable";
-          setDirs((all) => ({
-            ...all,
-            [path]: { phase: "error", entries: [], truncated: false, code },
-          }));
-        },
-      );
-    },
-    [api, workspaceId],
-  );
-
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new api or workspace starts with every folder closed
   useEffect(() => {
-    const running = controllers.current;
-    setDirs({});
     setOpen(new Set());
-    load("");
-    return () => {
-      for (const controller of running.values()) controller.abort();
-      running.clear();
-    };
-  }, [load]);
+  }, [api, workspaceId]);
 
   function toggle(ref: string) {
     const expanding = !open.has(ref);

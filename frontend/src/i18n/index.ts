@@ -28,6 +28,7 @@ import { catalog as errorsData } from "./errors.data";
 import { catalog as errorsDiagnostics } from "./errors.diagnostics";
 import { catalog as errorsSettings } from "./errors.settings";
 import { catalog as errorsWorkspaces } from "./errors.workspaces";
+import { catalog as explorer } from "./explorer";
 import { catalog as handsFree } from "./handsFree";
 import { catalog as issues } from "./issues";
 import { catalog as kanban } from "./kanban";
@@ -85,6 +86,7 @@ export const en = {
   ...pulls.en,
   ...projects.en,
   ...workTab.en,
+  ...explorer.en,
   ...chatHome.en,
 };
 
@@ -129,5 +131,6 @@ export const modules = {
   pulls,
   projects,
   workTab,
+  explorer,
   chatHome,
 };

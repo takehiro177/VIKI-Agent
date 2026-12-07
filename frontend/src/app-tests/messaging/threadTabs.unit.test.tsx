@@ -1073,7 +1073,8 @@ test("with a thread in front, Home shows its participants and Connectors and Fil
 
   await click(tabButton(A));
   expect(screen.queryByText(/^A shared thread lists no files/)).toBeNull();
-  expect(screen.getByText("No files in this chat yet.")).not.toBeNull();
+  // The chat's Files tab is its Explorer (it replaced the tab's own empty line).
+  expect(screen.getByRole("region", { name: "Explorer" })).not.toBeNull();
   await click(railTab("Connectors"));
   expect(screen.queryByText(/^A shared thread has no connectors of its own/)).toBeNull();
   expect(inventory.get).toHaveBeenCalledWith(A, expect.any(AbortSignal));
