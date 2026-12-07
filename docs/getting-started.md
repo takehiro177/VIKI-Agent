@@ -149,7 +149,8 @@ npm --prefix desktop start
 
 Note saving, the note actions, and keeping a chat image in the vault are supported on Windows,
 macOS and Linux. This needs a supported drive: NTFS on Windows, APFS on macOS, or ext4, XFS, Btrfs
-or tmpfs on Linux. On another drive, such as a network drive, the vault stays read-only.
+or tmpfs on Linux. On another drive, such as a network drive, the vault stays read-only. Project
+file editing, worktrees, and commit, integrate and push work on the same drives.
 
 ### Voice
 

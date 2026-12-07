@@ -26,8 +26,8 @@
 
 VIKI Agent is a local app for proactive coding. **Decision** notices work worth doing and can start
 it within the limits you set. **Claude Code** does the work, on the model you bring. A **Bot team**
-works your Kanban cards, and a **Markdown vault** keeps what you learn for the next task. In the
-app, your assistant is called VIKI, pronounced Vicky (VIK-ee), and you can rename it.
+works your Kanban cards, and a **Markdown vault** keeps what you learn for the next task. Your
+assistant in the app is VIKI, pronounced Vicky (VIK-ee).
 
 [![Watch the VIKI Agent launch film: Vault, Decision, Bots and Kanban](docs/assets/videos/viki-agent-cinematic-launch.png)](https://takehiro177.github.io/VIKI-Agent/#cinematic-launch)
 
@@ -46,9 +46,7 @@ Each clip shows the app working through a scripted example with sample data.
 ### Decision
 
 VIKI notices work worth doing, such as code you left half-done for a day, and shows you why now.
-Take a look with one click, or let VIKI start it on its own within the grants and daily limits you
-set. **Proactive VIKI** starts off; several grants start as **Allowed**, so review **What VIKI may
-do** before you turn it on.
+Take a look in one click, or let VIKI start it within the grants and daily limits you set.
 
 [Decision guide →](docs/decision-engine.md)
 
@@ -62,9 +60,8 @@ do** before you turn it on.
 
 ### Looks VIKI starts while you work
 
-While you work in your own chat, VIKI looks over code you left half-done in a plan-mode chat of its
-own. **Live now** marks it **Needs you**, and its plan leads with what it found, with the evidence
-folded under **Details**.
+While you work, VIKI looks over code you left half-done in a plan-mode chat of its own. Its plan
+leads with what it found, and **Live now** tells you when it needs you.
 
 [Look on my behalf →](docs/decision-engine.md#look-on-my-behalf)
 
@@ -78,10 +75,8 @@ folded under **Details**.
 
 ### Worker chats
 
-Ask VIKI for a change too big for one chat, and it splits the work: up to three worker chats run at
-once, each in a worktree VIKI made. Watch them under **Live now**, stop any of them, and VIKI reads
-their results back when they finish. They stay off until you turn on **Settings › Chat › Worker
-chats**.
+VIKI splits a big change across worker chats, up to three at once, each in a worktree it made, then
+reads their results back. Turn it on in **Settings › Chat › Worker chats**.
 
 [Worker chats →](docs/decision-engine.md#chats-viki-starts)
 
@@ -95,9 +90,8 @@ chats**.
 
 ### Your Bot team
 
-Add the core team from the left sidebar: Chief, Ops, Research, Writer, Engineer, Desk and Checker.
-A Bot's **Home** lists its Kanban cards by state, and you answer the ones that need you right
-there; **Files** shows its memory, skills and what it wrote.
+Add the core team of seven, Chief to Checker, from the left sidebar. Each Bot's **Home** shows its
+Kanban cards and the ones waiting on you; **Files** shows its memory, skills and what it wrote.
 
 [Your team →](docs/bots.md#your-team)
 
@@ -111,8 +105,8 @@ there; **Files** shows its memory, skills and what it wrote.
 
 ### Bot thread with Chief
 
-Give Chief one outcome in a shared Bot thread, which opens as a tab beside your chats. Bots hand
-the work to one another until Checker reports PASS with evidence, or the thread needs you.
+Give Chief one outcome in a shared Bot thread. Bots hand the work along until Checker reports PASS
+with evidence, or the thread needs you.
 
 [Shared Bot threads →](docs/bots.md#shared-bot-threads)
 
@@ -126,9 +120,10 @@ the work to one another until Checker reports PASS with evidence, or the thread 
 
 ### Bots work on their own
 
-Bots work the Kanban cards tagged for them. Switch a project to **Bots work on their own**, and its
-code cards start by themselves: Engineer works in the card's own worktree, Checker checks it against
-**Done when**, and the draft pull request opens by itself. Merging stays yours.
+In a project you switch to **Bots work on their own**, code cards start by themselves and run in
+auto mode. Engineer works in the card's own worktree, Checker checks it against **Done when**, then
+VIKI Agent pushes the checked commit and opens a draft pull request without asking. Merging stays
+yours.
 
 [Bots guide →](docs/bots.md#kanban)
 
@@ -142,9 +137,8 @@ code cards start by themselves: Engineer works in the card's own worktree, Check
 
 ### Projects
 
-Add a project and see every worktree with its stage and one next step. One button takes a worktree
-from **Publish draft PR** to **Merge #N** and cleanup, and its chat's **Work** tab shows the pull
-request with its checks, changes and commits.
+Every worktree of a project, with its stage and next step. One button takes it from **Publish
+draft PR** to **Merge #N** and cleanup; the chat's **Work** tab shows the pull request's checks.
 
 [Projects →](docs/using-the-app.md#projects)
 
@@ -158,8 +152,8 @@ request with its checks, changes and commits.
 
 ### Vault knowledge
 
-Browse your Markdown vault's notes, sources and maps, or let **Start with VIKI** create a ready-made
-one. In a chat, Claude Code reads the notes it needs, and the reply lists them as its sources.
+Your notes, sources and maps in a Markdown vault: your own, or a ready-made one from **Start with
+VIKI**. Chats read the notes they need and list them as sources.
 
 [The Vault view →](docs/using-the-app.md#the-vault-view)
 
@@ -173,8 +167,8 @@ one. In a chat, Claude Code reads the notes it needs, and the reply lists them a
 
 ### Tabs, panes and terminals
 
-Keep chats, files and terminals open as tabs, and show up to four panes side by side: drag a tab
-onto a pane's edge to split it. Each pane keeps its own draft and Stop.
+Chats, files and terminals open as tabs. Drag a tab to a pane's edge to show up to four side by
+side.
 
 [Tabs and panes →](docs/using-the-app.md#tabs-and-panes)
 
@@ -188,8 +182,8 @@ onto a pane's edge to split it. Each pane keeps its own draft and Stop.
 
 ### Routines
 
-Save a prompt as a routine with its vault and profile. Test it, then enable its schedule.
-Routines run while VIKI Agent is open.
+Save a prompt as a routine, test it, then put it on a schedule. Routines run while VIKI Agent is
+open.
 
 [Routines →](docs/using-the-app.md#routines)
 
@@ -218,46 +212,36 @@ a local or cloud endpoint you connect directly.
 **Also in the box:**
 
 - **[Live now](docs/using-the-app.md#live-now)**: the chats, Bot turns and routine runs this window
-  holds with a Claude Code process, at the top of the left sidebar, with a count of the ones that
-  need you or failed.
-- **[Several Claude accounts](docs/configuration.md#several-claude-accounts)**: add them under
-  **Settings › Chat**, then pick one per project, vault, Bot or chat.
-- **[Terminals](docs/using-the-app.md#terminals)**: your shell, or any of the 19 coding agents VIKI
-  Agent knows that it finds installed, in a tab beside your chats.
-- **[Issues to worktrees](docs/using-the-app.md#issues)**: a project's **Issues** tab lists its open
-  GitHub issues through your own `gh`, and **New worktree from issue** drafts a worktree with the
-  issue as its first message.
+  is running, at the top of the left sidebar.
+- **[Several Claude accounts](docs/configuration.md#several-claude-accounts)**: pick one for each
+  project, vault, Bot or chat.
+- **[Terminals](docs/using-the-app.md#terminals)**: your shell, or any of 19 known coding agents
+  you have installed, in a tab.
+- **[Issues to worktrees](docs/using-the-app.md#issues)**: a project's open GitHub issues, read
+  through your own `gh`, each one a click from a new worktree.
 - **[Worktree cleanup](docs/using-the-app.md#worktree-cleanup)**: once a worktree VIKI made sits
   idle, VIKI removes it if its merge is proven, keeps it while its pull request is open, and
-  otherwise archives it for 30 days with its branch kept.
+  otherwise archives it for 30 days.
 - **[Hands-free voice](docs/using-the-app.md#hands-free-voice-conversation)**: talk with VIKI and
-  hear each reply read aloud, or dictate into the message box.
-- **[Decision model](docs/decision-engine.md#what-jev-contributes)**: Decision can also ask JEV,
-  TypeSafe's optional assessment model, a separate service with its own key. You choose **What
-  leaves this computer**; without a usable key, Decision uses local rules.
-- **[Learning you can inspect](docs/decision-engine.md#learning)**: Decision adapts bounded
-  parameters from your feedback. It does not retrain Claude or JEV, and you can inspect, turn off
-  or reset it.
-- **[Drafts for your review](docs/concepts.md#grants-for-drafts-and-starts)**: VIKI proposes
-  reusable skills, literature notes for captured sources, retrospectives and better Decision
-  questions, each as a draft for you to review.
+  hear replies read aloud, or dictate.
+- **[Decision model](docs/decision-engine.md#what-jev-contributes)**: JEV, TypeSafe's optional
+  assessment model, with its own key; you choose what leaves this computer.
+- **[Learning you can inspect](docs/decision-engine.md#learning)**: Decision adapts to your
+  feedback without retraining Claude or JEV; inspect, turn off or reset it.
+- **[Drafts for your review](docs/concepts.md#grants-for-drafts-and-starts)**: skills, literature
+  notes, retrospectives and better Decision questions that VIKI proposes.
 - **[Messaging](docs/messaging.md)**: optional Slack, Discord and Mattermost bridges.
 
 ## Bring your own model
 
 VIKI Agent runs Claude Code, Anthropic's unmodified `claude` executable, with the instructions,
-skills, hooks and permissions Claude Code applies in that folder. Choose the model behind it:
-
-- **Claude Code sign-in:** your Claude plan, or an API key or cloud provider you set up in Claude
-  Code. VIKI Agent does not open Claude Code's credential file and keeps no copy of your sign-in.
-- **Your own model:** in **Settings › Providers › Chat models**, pick a model or routing group from
-  Magpie, a third-party model router that VIKI Agent runs for you and that keeps your provider API
-  keys, or connect an endpoint directly (Chat Completions, Responses API or Anthropic Messages). The
-  model must support tool calling. With a local model server, inference stays on your computer.
-
-Either way, Claude Code runs the tools and asks for your permission, and your model usage is
-billed by your own provider, not by VIKI Agent. The window runs locally on Windows, macOS and
-Linux, but chats are not offline: Claude Code sends each request to the model provider you use.
+skills, hooks and permissions Claude Code applies in that folder. Behind it, use your Claude plan,
+an API key or cloud provider you set up in Claude Code, or a tool-calling model of your own from
+**Settings › Providers › Chat models**: through Magpie, a third-party router VIKI Agent runs for
+you that keeps your provider keys, or an endpoint you connect directly (Chat Completions, Responses
+API or Anthropic Messages). VIKI Agent does not open Claude Code's credential file and keeps no
+copy of your sign-in. Your provider bills your usage. The window is local, but each request goes to
+the model provider you use; a local model server keeps inference on your computer.
 
 ## Download
 
@@ -273,14 +257,10 @@ Linux, but chats are not offline: Claude Code sends each request to the model pr
   menu.
 - **Linux on aarch64:** no installer yet; [build it from source](#set-up-viki-agent).
 
-These builds are unsigned. See
-[Known issues](docs/known-issues.md#viki-agents-own-window-and-installers) for the steps Windows
-and macOS ask for on first open.
-
-**Updates:** VIKI Agent shows a notice when a newer release is ready. Choose **Download**, quit
-VIKI Agent, then run the new installer.
-
-**Support:** open an issue on the [Issues page](https://github.com/takehiro177/VIKI-Agent/issues).
+These builds are unsigned: [Known issues](docs/known-issues.md#viki-agents-own-window-and-installers)
+has the steps Windows and macOS ask for on first open. VIKI Agent shows a notice when a newer
+release is ready: download it, quit VIKI Agent, then run the new installer. Questions and bugs go
+to the [Issues page](https://github.com/takehiro177/VIKI-Agent/issues).
 
 ## Set up VIKI Agent
 
@@ -295,34 +275,21 @@ npm --prefix frontend run build
 uv run viki-agent
 ```
 
-A source checkout runs the copy of Claude Code that `uv sync` installs with the Claude Agent SDK.
-To use Magpie, run `uv run python scripts/prepare_magpie.py` once. Source setup needs Python 3.14
-or newer, uv, Node.js 24 with npm and a Chromium-family browser, on Windows 11, Apple-silicon macOS
-or Linux x86_64/aarch64 with glibc 2.28 or later. The optional Electron window removes the browser
-requirement: after building the interface, run `npm --prefix desktop ci` and
-`npm --prefix desktop start`. On Linux, first give Electron's sandbox helper the permissions in
-[Known issues](docs/known-issues.md#viki-agents-own-window-and-installers).
-[Full setup](docs/getting-started.md) also covers the drives that note saves and worktrees need.
+You need Python 3.14 or newer, uv, Node.js 24 with npm and a Chromium-family browser, on Windows 11,
+Apple-silicon macOS or Linux (x86_64 or aarch64, glibc 2.28 or later). A source checkout runs the
+Claude Code that `uv sync` installs; for Magpie, run `uv run python scripts/prepare_magpie.py` once.
+[Full setup](docs/getting-started.md) covers the optional Electron window and the drives that note
+saves, worktrees and Git actions need.
 
 ## Documentation
 
-Start with the [visual guide](https://takehiro177.github.io/VIKI-Agent/) or browse the
-[manuals](docs/README.md).
-
-| Guide | What it covers |
-|---|---|
-| [Getting started](docs/getting-started.md) | Requirements, installation, first launch and shutdown |
-| [Using the app](docs/using-the-app.md) | Chats, permissions, notes, code, worktrees and Decision's controls |
-| [Product concepts](docs/concepts.md) | Profiles, Bots, routines, Decision, JEV, Claude Code and the vault |
-| [Decision](docs/decision-engine.md) | JEV's role, goals, proactive examples, grants, sharing and learning |
-| [Bots](docs/bots.md) | The core team, Chat or Chief, Bot threads, card pickup, routines and results |
-| [Configuration](docs/configuration.md) | Settings, environment, limits and data locations |
-| [Sessions and data](docs/sessions-and-data.md) | Conversation records, archives, exports and recovery |
-| [Security](docs/security.md) | Trust boundaries, permissions and protection limits |
-| [Troubleshooting](docs/troubleshooting.md) | Symptoms, repairs and diagnostic sharing |
-| [Known issues](docs/known-issues.md) | Limits you may run into |
-| [Messaging](docs/messaging.md) | Optional Slack and Discord bridges and their boundaries |
-| [Mattermost](docs/mattermost.md) | Connection setup and routine delivery |
+Start with the [visual guide](https://takehiro177.github.io/VIKI-Agent/) or the
+[manuals](docs/README.md): [Getting started](docs/getting-started.md) ·
+[Using the app](docs/using-the-app.md) · [Product concepts](docs/concepts.md) ·
+[Decision](docs/decision-engine.md) · [Bots](docs/bots.md) · [Configuration](docs/configuration.md) ·
+[Sessions and data](docs/sessions-and-data.md) · [Security](docs/security.md) ·
+[Troubleshooting](docs/troubleshooting.md) · [Known issues](docs/known-issues.md) ·
+[Messaging](docs/messaging.md) · [Mattermost](docs/mattermost.md).
 
 <details>
 <summary>About the VIKI name</summary>
@@ -334,11 +301,9 @@ Start with the [visual guide](https://takehiro177.github.io/VIKI-Agent/) or brow
 ## Sponsor VIKI Agent
 
 VIKI Agent is free, open source and developed independently. If it saves you time, please
-consider [sponsoring it on GitHub](https://github.com/sponsors/takehiro177), monthly or once.
-Donations fund new features, fixes and testing on Windows, macOS and Linux. A sponsorship is a
+consider [sponsoring it on GitHub](https://github.com/sponsors/takehiro177). A sponsorship is a
 donation: it comes with no rewards, goods or services, and VIKI Agent is the same for everyone.
-Thank you to everyone who sponsors; public sponsors appear on the
-[GitHub Sponsors page](https://github.com/sponsors/takehiro177).
+Public sponsors appear on the [GitHub Sponsors page](https://github.com/sponsors/takehiro177).
 
 ## License
 
