@@ -26,8 +26,7 @@
 
 VIKI Agent is a local app for proactive coding. **Decision** notices work worth doing and can start
 it within the limits you set. **Claude Code** does the work, on the model you bring. A **Bot team**
-works your Kanban cards, and a **Markdown vault** keeps what you learn for the next task. Your
-assistant in the app is VIKI, pronounced Vicky (VIK-ee).
+works your Kanban cards, and a **Markdown vault** keeps what you learn for the next task.
 
 [![Watch the VIKI Agent launch film: Vault, Decision, Bots and Kanban](docs/assets/videos/viki-agent-cinematic-launch.png)](https://takehiro177.github.io/VIKI-Agent/#cinematic-launch)
 
@@ -84,6 +83,23 @@ reads their results back. Turn it on in **Settings › Chat › Worker chats**.
 </td>
 <td width="50%">
   <a href="docs/decision-engine.md#chats-viki-starts"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/workers.poster.jpg"><source srcset="docs/assets/readme-features/workers.webp" type="image/webp"><img src="docs/assets/readme-features/workers.poster.jpg" alt="In the chat Ingest 1.4 release, the user asks VIKI to split the 1.4 work into three parallel pieces; VIKI makes three worktrees and starts a worker chat in each, Live now lists the three workers running, and Decision's Running chats shows each one with Open and Stop; VIKI then reads their results back: 14 tests passed, a regression test that fails on main and passes with the fix, and a release-notes draft, with nothing pushed" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Your shell and any coding agent
+
+Start your shell, or any of 19 known coding agents you have installed, such as Codex, Gemini CLI or
+OpenCode, as a tab in the project or worktree you choose. Each tab, and its row in **Live now**,
+shows whether the program is working, waiting for you or ready; for an agent that reports no
+status of its own, that mark is a guess from its output.
+
+[Terminals →](docs/using-the-app.md#terminals)
+
+</td>
+<td width="50%">
+  <a href="docs/using-the-app.md#terminals"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/terminals.poster.jpg"><source srcset="docs/assets/readme-features/terminals.webp" type="image/webp"><img src="docs/assets/readme-features/terminals.poster.jpg" alt="In this demo the agents are stand-in programs, and a caption says so; no real agent runs. The terminal button beside New session opens a menu with Shell, Claude Code, Codex, Gemini CLI and OpenCode, More agents with fifteen more to get, and Run in ingest-pipeline's retry-fix worktree; a Codex tab opens there, and when the stand-in asks whether to run the test suite, the tab and its Live now row show Needs input; a Shell tab beside it lists the last three commits; after yes, the stand-in runs python -m pytest -q: 14 passed, and both terminals read Ready" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -166,7 +182,7 @@ VIKI**. Chats read the notes they need and list them as sources.
 <tr>
 <td width="50%" valign="middle">
 
-### Tabs, panes and terminals
+### Tabs and panes
 
 Chats, files and terminals open as tabs. Drag a tab to a pane's edge to show up to four side by
 side.
@@ -216,8 +232,6 @@ a local or cloud endpoint you connect directly.
   is running, at the top of the left sidebar.
 - **[Several Claude accounts](docs/configuration.md#several-claude-accounts)**: pick one for each
   project, vault, Bot or chat.
-- **[Terminals](docs/using-the-app.md#terminals)**: your shell, or any of 19 known coding agents
-  you have installed, in a tab.
 - **[Issues to worktrees](docs/using-the-app.md#issues)**: a project's open GitHub issues, read
   through your own `gh`, each one a click from a new worktree.
 - **[Worktree cleanup](docs/using-the-app.md#worktree-cleanup)**: once a worktree VIKI made sits
