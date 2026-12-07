@@ -137,7 +137,7 @@ yours.
 
 ### Projects
 
-Every worktree of a project, with its stage and next step. One button takes it from **Publish
+See every worktree of a project with its stage and next step. One button takes it from **Publish
 draft PR** to **Merge #N** and cleanup; the chat's **Work** tab shows the pull request's checks.
 
 [Projects →](docs/using-the-app.md#projects)
@@ -152,7 +152,7 @@ draft PR** to **Merge #N** and cleanup; the chat's **Work** tab shows the pull r
 
 ### Vault knowledge
 
-Your notes, sources and maps in a Markdown vault: your own, or a ready-made one from **Start with
+Keep notes, sources and maps in a Markdown vault: your own, or a ready-made one from **Start with
 VIKI**. Chats read the notes they need and list them as sources.
 
 [The Vault view →](docs/using-the-app.md#the-vault-view)
