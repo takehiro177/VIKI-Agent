@@ -20,7 +20,7 @@ import { SEND_ARM_MS } from "./KanbanNeedsYou";
 import { type CardPublishValues, KanbanView, type KanbanViewProps } from "./KanbanView";
 import type { CardAnswer } from "./kanbanBody";
 import { KANBAN_BODY_CAP } from "./kanbanCards";
-import { cardMessage, wakeThreadMessage } from "./kanbanMessage";
+import { cardMessage, wakeMessage, wakeThreadMessage } from "./kanbanMessage";
 import { type KanbanWrite, UNDO_MS, type WakeResult } from "./useCardAnswer";
 import { KANBAN_RETRY_MS } from "./useKanbanRead";
 
@@ -507,10 +507,45 @@ describe("KanbanView", () => {
     // P13: onWake's own fourth argument is the plain ref, for wakeBusy's task-thread bind.
     expect(onWake).toHaveBeenCalledWith(
       engineer,
-      t("kanban.wake.message"),
-      wakeThreadMessage("kanban/b.md"),
+      wakeMessage(false),
+      wakeThreadMessage("kanban/b.md", false),
       "kanban/b.md",
     );
+  });
+
+  it("tells the woken Bot who checks the card: seated when a Bot holds the Checker seat", async () => {
+    const engineer = botNamed("Engineer", seatProfileId("engineer"));
+    const checker = botNamed("Checker", seatProfileId("checker"));
+    const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(saveOutcome());
+    const onWake = vi
+      .fn<
+        (bot: BotRow, text: string, threadText: string | null, ref: string) => Promise<WakeResult>
+      >()
+      .mockResolvedValue("sent");
+    const api: Api = {
+      entries: async () => listingOf(["kanban/b.md"]),
+      metadata: async () =>
+        batchOf([item("kanban/b.md", { status: "blocked", tags: ["owner/engineer"] })]),
+      note: async () => rawNote(cardSource("blocked")),
+    };
+    const view = setup(api, {
+      botsApi: botsOf([engineer, checker]),
+      write: writeOf(saveNote),
+      onWake,
+    });
+    await waitFor(() => expect(screen.getAllByText("Engineer").length).toBeGreaterThan(0));
+    fireEvent.click(await screen.findByRole("button", { name: /A · Ship/ }));
+    await waitFor(() => expect(saveNote).toHaveBeenCalledTimes(1));
+    await screen.findByRole("button", { name: t("kanban.notice.undo") });
+    view.unmount();
+    await waitFor(() => expect(onWake).toHaveBeenCalledTimes(1));
+    expect(onWake).toHaveBeenCalledWith(
+      engineer,
+      wakeMessage(true),
+      wakeThreadMessage("kanban/b.md", true),
+      "kanban/b.md",
+    );
+    expect(wakeMessage(true)).not.toBe(wakeMessage(false));
   });
 
   // F11: a ref is a Bot-writable file name, up to 512 code points, and the wake message is sent
@@ -539,8 +574,8 @@ describe("KanbanView", () => {
     await waitFor(() => expect(onWake).toHaveBeenCalledTimes(1));
     expect(onWake).toHaveBeenCalledWith(
       engineer,
-      t("kanban.wake.message"),
-      wakeThreadMessage(hostileRef),
+      wakeMessage(false),
+      wakeThreadMessage(hostileRef, false),
       hostileRef,
     );
     expect(onWake.mock.calls[0]?.[1]).not.toContain(hostileRef);

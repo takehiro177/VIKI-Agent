@@ -24,7 +24,7 @@ import {
   startTarget,
   wakeTarget,
 } from "../Kanban/kanbanCards";
-import { wakeThreadMessage } from "../Kanban/kanbanMessage";
+import { checkerSeated, wakeMessage, wakeThreadMessage } from "../Kanban/kanbanMessage";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "../Kanban/useCardAnswer";
 import { useKanbanRead } from "../Kanban/useKanbanRead";
 import { Loading } from "../Loading/Loading";
@@ -265,8 +265,10 @@ function BotHomeRead({
       : {
           // The ref never enters the message sent in the owner's voice: only the fixed text,
           // and a fresh task thread's own line (as KanbanView does).
-          wake: (target: BotRow, ref: string) =>
-            onWake(target, t("kanban.wake.message"), wakeThreadMessage(ref), ref),
+          wake: (target: BotRow, ref: string) => {
+            const seated = checkerSeated(bots, workspaceId);
+            return onWake(target, wakeMessage(seated), wakeThreadMessage(ref, seated), ref);
+          },
         }),
     ...(onReleaseCard === undefined ? {} : { release: onReleaseCard }),
     onSettled: () => request(),

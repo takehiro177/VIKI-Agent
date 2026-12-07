@@ -114,17 +114,21 @@ export const catalog = defineCatalog({
       "{bot} is full (Tasks at once per Bot); Resume again when one of its tasks ends.",
     "kanban.notice.resume_failed": "Couldn't resume {title} with {bot}.",
     "kanban.wake.message":
-      "Kanban: I answered one of your cards. Load /kanban, then continue the card whose newest Handoff line is mine.",
+      "Kanban: I answered one of your cards. Load /kanban, then continue the card whose newest Handoff line is mine. {check}",
     "kanban.wake.thread":
-      "Kanban: I answered one of your cards. Load /kanban, then continue the card named on the next line, a JSON string; its newest Handoff line is mine.\n{card}",
+      "Kanban: I answered one of your cards. Load /kanban, then continue the card named on the next line, a JSON string; its newest Handoff line is mine. {check}\n{card}",
     "kanban.wake.resume_thread":
-      "Kanban: your earlier run stopped before it finished a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line. Never push or open a pull request; VIKI Agent publishes from the card.\n{card}",
+      "Kanban: your earlier run stopped before it finished a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line. Never push or open a pull request; VIKI Agent publishes from the card. {check}\n{card}",
     "kanban.wake.start_thread":
-      "Kanban: you start a card. Load /kanban, then work the card named on the next line, a JSON string. Work only in the worktree this chat names; commit on its branch. Never push or open a pull request; VIKI Agent publishes from the card.\n{card}",
+      "Kanban: you start a card. Load /kanban, then work the card named on the next line, a JSON string. Work only in the worktree this chat names; commit on its branch. Never push or open a pull request; VIKI Agent publishes from the card. {check}\n{card}",
+    "kanban.wake.check_seated":
+      "A Checker Bot is seated here: ask for the check as /kanban says when one is seated.",
+    "kanban.wake.check_unseated":
+      "No Checker Bot is seated here: ask for the check as /kanban says when none is.",
     "kanban.wake.check_thread":
       "Kanban: a card is ready for review. Check the card named on the next line, a JSON string, against its Done when list. Write your whole verdict under its ## Check in place of any earlier one, ending with one line Verdict: PASS or Verdict: FAIL, and change nothing else on the card. Never push or open a pull request; VIKI Agent publishes from the card.\n{card}",
     "kanban.wake.fix_thread":
-      "Kanban: Checker failed a card you set to review. Load /kanban, then fix the card named on the next line, a JSON string, as its ## Check says, and set it to review again. Never push or open a pull request; VIKI Agent publishes from the card.\n{card}",
+      "Kanban: Checker failed a card you set to review. Load /kanban, then fix the card named on the next line, a JSON string, as its ## Check says, and set it to review again. If a failed item is already met, leave the work as it is: put the proof under that item, then block the card with one question for me. Never push or open a pull request; VIKI Agent publishes from the card.\n{card}",
     "kanban.needs.message_mode":
       "This vault doesn't take saves from VIKI Agent, so Kanban sends your answer to the card's Bot and shows you the message first.",
     "kanban.needs.message_hint": "{bot} gets your answer in a message you see before it goes.",

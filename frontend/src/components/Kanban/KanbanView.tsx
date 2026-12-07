@@ -33,7 +33,7 @@ import {
   type UnreadCode,
   wakeTarget,
 } from "./kanbanCards";
-import { cardMessage, wakeThreadMessage } from "./kanbanMessage";
+import { cardMessage, checkerSeated, wakeMessage, wakeThreadMessage } from "./kanbanMessage";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "./useCardAnswer";
 import { useKanbanRead } from "./useKanbanRead";
 
@@ -348,8 +348,10 @@ export function KanbanView({
           // owner's voice — the main chat always gets only the fixed text; a fresh task
           // thread (P15b) is the only place the ref reaches, alone on its own line, through
           // `wakeThreadMessage`.
-          wake: (bot: BotRow, ref: string) =>
-            onWake(bot, t("kanban.wake.message"), wakeThreadMessage(ref), ref),
+          wake: (bot: BotRow, ref: string) => {
+            const seated = checkerSeated(bots, workspaceId);
+            return onWake(bot, wakeMessage(seated), wakeThreadMessage(ref, seated), ref);
+          },
         }),
     ...(onReleaseCard === undefined ? {} : { release: onReleaseCard }),
     onSettled: () => request(),

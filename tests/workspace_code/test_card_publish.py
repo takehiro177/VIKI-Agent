@@ -848,6 +848,24 @@ async def test_auto_publish(rig: Rig) -> None:
     assert await rig.refused(auto=True) == "auto_done"
 
 
+@pytest.mark.parametrize("auto", [False, True], ids=["manual", "auto"])
+async def test_a_checkers_leftovers_neither_stop_nor_join_the_publish(rig: Rig, auto: bool) -> None:
+    # A Checker's test run leaves a changed tracked file and an untracked one in the worktree;
+    # the publish reads Git objects only, so it pushes the commit as it was checked.
+    committed = _git(rig.path, "show", f"{rig.head}:a.txt")
+    if auto:
+        rig.check()
+    _write(rig.path, "a.txt", "changed by a test run\n")
+    (rig.path / "out").mkdir()
+    _write(rig.path, "out/report.txt", "leftover\n")
+    _published(rig)
+    assert await rig.publish(auto=auto) == Published(rig.head, 41, f"{PULL}/41")
+    assert rig.remote_branch().strip() == rig.head
+    names = _git(rig.bare, "ls-tree", "-r", "--name-only", BRANCH).split()
+    assert "out/report.txt" not in names
+    assert _git(rig.bare, "show", f"{BRANCH}:a.txt") == committed
+
+
 async def test_a_manual_publish_is_not_marked_as_published_by_itself(rig: Rig) -> None:
     rig.check()
     _published(rig)

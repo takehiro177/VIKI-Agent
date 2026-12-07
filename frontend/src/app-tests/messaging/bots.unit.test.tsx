@@ -15,6 +15,7 @@ import {
 import { ModelConnectionsContext } from "../../clients/app/modelConnectionsApi";
 import type { ResetOutcome } from "../../clients/app/shellApi";
 import type { RoutineItem, RoutinesApi } from "../../clients/automation/routinesApi";
+import type { CardLineApi } from "../../clients/code/cardLineApi";
 import {
   type ApprovalInput,
   type DurableApi,
@@ -57,6 +58,8 @@ import { SEND_ARM_MS } from "../../components/Kanban/KanbanNeedsYou";
 import {
   checkThreadMessage,
   resumeThreadMessage,
+  startThreadMessage,
+  wakeMessage,
   wakeThreadMessage,
 } from "../../components/Kanban/kanbanMessage";
 import { UNDO_MS } from "../../components/Kanban/useCardAnswer";
@@ -2185,7 +2188,7 @@ test("a decided blocked card saves the owner's answer and wakes its seat Bot's c
   await settled();
   const sent = app.socket.sent.filter((message) => message.type === "turn.send");
   expect(sent).toEqual([
-    expect.objectContaining({ session_id: SESSION, text: t("kanban.wake.message") }),
+    expect.objectContaining({ session_id: SESSION, text: wakeMessage(false) }),
   ]);
 });
 
@@ -2211,7 +2214,7 @@ test("the wake text is the fixed catalog sentence, never the card's ref, even a 
   await settled();
   const sent = app.socket.sent.filter((message) => message.type === "turn.send");
   expect(sent).toEqual([
-    expect.objectContaining({ session_id: SESSION, text: t("kanban.wake.message") }),
+    expect.objectContaining({ session_id: SESSION, text: wakeMessage(false) }),
   ]);
   expect(String(sent[0]?.text)).not.toContain(hostileRef);
   expect(String(sent[0]?.text)).not.toContain("Ship it");
@@ -2560,7 +2563,7 @@ test("a busy main chat with task-thread room starts a fresh thread and sends the
   expect(app.launch.prepare).toHaveBeenCalledTimes(1);
   const [command] = [...durable.commands.values()];
   expect(command?.session_id).not.toBe(SESSION);
-  expect(command?.text).toBe(wakeThreadMessage(DECIDE_REF));
+  expect(command?.text).toBe(wakeThreadMessage(DECIDE_REF, false));
   expect(command?.text.split("\n").at(-1)).toBe(JSON.stringify(DECIDE_REF));
   expect(app.socket.sent.some((message) => message.type === "turn.send")).toBe(false);
   expect(screen.getByText(tf("kanban.notice.thread", { bot: "Research" }))).toBeTruthy();
@@ -2609,7 +2612,7 @@ test("an idle main chat still gets the fixed wake text, even with task-thread ro
   expect(app.launch.prepare).not.toHaveBeenCalled();
   const sent = app.socket.sent.filter((message) => message.type === "turn.send");
   expect(sent).toEqual([
-    expect.objectContaining({ session_id: SESSION, text: t("kanban.wake.message") }),
+    expect.objectContaining({ session_id: SESSION, text: wakeMessage(false) }),
   ]);
 });
 
@@ -2642,12 +2645,12 @@ test("a wake send that gets no receipt while the chat turned busy answers busy a
       generation: GENERATION,
       request_id: "",
       seq: 1,
-      data: { text: t("kanban.wake.message"), command: "", at: STAMP },
+      data: { text: wakeMessage(false), command: "", at: STAMP },
     });
     return false;
   });
   await decideThenRunUndoWindowOut(app, saveNote);
-  expect(app.viki.actions.send).toHaveBeenCalledExactlyOnceWith(SESSION, t("kanban.wake.message"));
+  expect(app.viki.actions.send).toHaveBeenCalledExactlyOnceWith(SESSION, wakeMessage(false));
   expect(app.launch.prepare).not.toHaveBeenCalled();
   expect([...durable.commands.values()]).toEqual([]);
   expect(screen.getByText("Research is busy; the answer waits on the card.")).toBeTruthy();
@@ -2774,7 +2777,7 @@ test("Resume binds a stopped card's new task thread to it, naming the run's own 
   await act(async () => fireEvent.click(screen.getByRole("button", { name: /Resume/ })));
   await settled();
   const [command] = [...durable.commands.values()];
-  expect(command?.text).toBe(resumeThreadMessage(STOPPED_REF));
+  expect(command?.text).toBe(resumeThreadMessage(STOPPED_REF, false));
   expect(cardRun).toHaveBeenCalledExactlyOnceWith(BOT, {
     session_id: command?.session_id,
     ref: STOPPED_REF,
@@ -2785,6 +2788,122 @@ test("Resume binds a stopped card's new task thread to it, naming the run's own 
   expect(
     await screen.findByText(tf("kanban.notice.resumed", { bot: "Research", title: "Stopped" })),
   ).toBeTruthy();
+});
+
+// P5: with a Bot in the Checker seat, Resume's message says the Checker checks the card.
+test("Resume tells the run's Bot that the Checker checks the card when a Bot holds that seat", async () => {
+  const durable = fakeDurable();
+  const cardRun = vi
+    .fn()
+    .mockResolvedValue({ run_id: "33333333-3333-4333-8333-333333333333", replayed: false });
+  const app = setup(
+    {
+      vaultApi: stoppedKanbanVault(),
+      shell: writableKanbanShell(true, { "bots.max_tasks": 5 }),
+      durable,
+    },
+    (bots) => {
+      bots.list = vi.fn(async () => {
+        const listed = await checkerTeamList()();
+        const [research, ...rest] = listed.bots as BotRow[];
+        return {
+          ...listed,
+          bots: [
+            {
+              ...research,
+              card_runs: [
+                {
+                  ref: STOPPED_REF,
+                  kind: "task",
+                  review_key: null,
+                  fixes: 0,
+                  state: "ended",
+                  started_at: "2026-11-08T23:00:00.000Z",
+                  ended_at: "2026-11-09T00:05:00.000Z",
+                } satisfies BotCardRun,
+              ],
+            },
+            ...rest,
+          ],
+        };
+      });
+      bots.cardRun = cardRun;
+    },
+  );
+  launchableForAnyProfile(app);
+  await settled();
+  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: /^Kanban/ })));
+  await settled();
+  await act(async () => fireEvent.click(await screen.findByRole("button", { name: /Resume/ })));
+  await settled();
+  const [command] = [...durable.commands.values()];
+  expect(command?.text).toBe(resumeThreadMessage(STOPPED_REF, true));
+  expect(command?.text).not.toBe(resumeThreadMessage(STOPPED_REF, false));
+});
+
+// P5: with a Bot in the Checker seat, Start's message says the Checker checks the card.
+test("Start tells the owner Bot that the Checker checks the card when a Bot holds that seat", async () => {
+  const durable = fakeDurable();
+  const claim = vi.fn().mockResolvedValue({
+    run_id: "44444444-4444-4444-8444-444444444444",
+    worktree_id: "55555555-5555-4555-8555-555555555555",
+    branch: "card/stopped",
+    made: true,
+  });
+  const vault = stoppedKanbanVault();
+  vault.metadata = vi.fn().mockImplementation(async (_id, refs: string[]) => ({
+    items: refs.map((ref) => ({
+      ref,
+      state: "ready",
+      reason: null,
+      read_bytes: 1,
+      display_metadata: {
+        state: "ready",
+        frontmatter_state: "ready",
+        heading_state: "absent",
+        display_title: "Stopped",
+        title_source: "title",
+        tags: ["owner/research", "project/app"],
+        type: "card",
+        status: "todo",
+      },
+    })),
+    partial: false,
+    partial_reasons: [],
+    read_bytes: refs.length,
+    omitted: 0,
+  }));
+  const app = setup(
+    {
+      vaultApi: vault,
+      shell: writableKanbanShell(true, { "bots.max_tasks": 5 }),
+      durable,
+      cardLineApi: { start: claim } as unknown as CardLineApi,
+    },
+    (bots) => {
+      bots.list = vi.fn(async () => {
+        const listed = await checkerTeamList()();
+        const [research, ...rest] = listed.bots as BotRow[];
+        return {
+          ...listed,
+          bots: [
+            { ...research, code_folder: { workspace_id: BOT, name: "app", slug: "app" } },
+            ...rest,
+          ],
+        };
+      });
+    },
+  );
+  launchableForAnyProfile(app);
+  await settled();
+  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: /^Kanban/ })));
+  await settled();
+  await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Start" })));
+  await settled();
+  const [command] = [...durable.commands.values()];
+  expect(claim).toHaveBeenCalledTimes(1);
+  expect(command?.text).toBe(startThreadMessage(STOPPED_REF, true));
+  expect(command?.text).not.toBe(startThreadMessage(STOPPED_REF, false));
 });
 
 const CHECK_REF = "kanban/check-me.md";

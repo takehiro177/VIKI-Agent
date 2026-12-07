@@ -339,7 +339,14 @@ def test_the_card_template_holds_the_kanban_contract(rendered: dict[str, str]) -
     front = card.split("---\n")[1].splitlines()
     assert {"type: card", "status: todo", "tags: [owner/<seat>]"} <= set(front)
     assert sum(line.startswith("up: ") for line in front) == 1
-    headings = ["## Summary", "## Needs you", "## Done when", "## Handoff", "## Check"]
+    headings = [
+        "## Summary",
+        "## Request",
+        "## Needs you",
+        "## Done when",
+        "## Handoff",
+        "## Check",
+    ]
     lines = card.splitlines()
     assert [lines.index(h) for h in headings] == sorted(lines.index(h) for h in headings)
     assert all(lines.count(h) == 1 for h in headings)
@@ -400,6 +407,7 @@ def test_the_kanban_skill_holds_the_card_format_and_every_seats_rules(
         "`status: todo | working | blocked | review | done | cancelled`",
         "`tags: [owner/<seat>]`",
         "`## Summary`",
+        "`## Request`",
         "`## Needs you`",
         "`## Done when`",
         "`## Handoff`",
@@ -444,6 +452,12 @@ def test_the_kanban_skill_holds_the_card_format_and_every_seats_rules(
         # A-10b: the check line's own carve-out against step 4's unconditional handoff line
         "not its status and not `## Handoff`",
         "Set `review` only as step 3 says",
+        # the owner's own words, and the check sentence and the doubt field
+        "`## Request`: the owner's words that asked for the card, quoted exactly; "
+        "no seat rewords it.",
+        "quote the owner's words that asked for the card under `## Request`",
+        "The Kanban message that starts your run says whether a Checker Bot is seated.",
+        "<unverified or blocked, or none>",
     ):
         assert token in flat, token
     assert "prime directive" not in flat
