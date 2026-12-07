@@ -132,9 +132,9 @@ export function DoRow({
   const [error, setError] = useState<string | null>(null);
   const uid = useId();
   const disabled = !writable || busy;
-  const { running, today, limits, team, look, second_look, project_plan, inbox, checks } =
+  const { running, workers, today, limits, team, look, second_look, project_plan, inbox, checks } =
     page.missions;
-  const runningCount = running.length + team.running + (checks?.running ?? 0);
+  const runningCount = running.length + workers.length + team.running + (checks?.running ?? 0);
 
   async function savePatch(changes: Record<string, unknown>): Promise<void> {
     setBusy(true);
@@ -161,6 +161,19 @@ export function DoRow({
     setError(null);
     try {
       await api.stopMission(missionId);
+      onRefresh();
+    } catch {
+      setError("Could not stop that chat. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function stopWorker(sessionId: string): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.stopWorker(sessionId);
       onRefresh();
     } catch {
       setError("Could not stop that chat. Try again.");
@@ -269,7 +282,7 @@ export function DoRow({
       {runningCount > 0 ? (
         <div className="dloop-subgroup">
           <h4 className="dloop-subhead">Running chats</h4>
-          {running.length > 0 ? (
+          {running.length > 0 || workers.length > 0 ? (
             <ul>
               {running.map((mission: MissionView) => (
                 <li key={mission.mission_id}>
@@ -289,6 +302,29 @@ export function DoRow({
                     className="btn alt sm"
                     disabled={disabled}
                     onClick={() => void stop(mission.mission_id)}
+                  >
+                    Stop
+                  </button>
+                </li>
+              ))}
+              {workers.map((worker) => (
+                <li key={worker.session_id}>
+                  <span>{`Worker in ${worker.worktree} — running ${runElapsed(
+                    Math.max(0, nowMs - Date.parse(worker.started_at)),
+                  )}`}</span>
+                  <button
+                    type="button"
+                    className="btn alt sm"
+                    disabled={disabled}
+                    onClick={() => onOpenChat(worker.session_id)}
+                  >
+                    Open
+                  </button>
+                  <button
+                    type="button"
+                    className="btn alt sm"
+                    disabled={disabled}
+                    onClick={() => void stopWorker(worker.session_id)}
                   >
                     Stop
                   </button>

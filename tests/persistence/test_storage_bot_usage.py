@@ -14,6 +14,7 @@ from tests.persistence.test_storage import (
     _STAMP,
     _after_step_46,
     _after_step_48,
+    _after_step_49,
     _downgrade_work_home,
     _workspace,
 )
@@ -94,9 +95,9 @@ def test_fresh_and_upgraded_schemas_match(tmp_path: Path) -> None:
     upgraded = AppState(tmp_path / "state.json", Prefs()).store
     fresh = AppState(tmp_path / "fresh" / "state.json", Prefs()).store
     with upgraded._connection() as connection, fresh._connection() as created:
-        assert connection.execute("PRAGMA user_version").fetchone() == (48,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
         assert _schema(connection) == _schema(created)
-        assert _rows(connection) == _after_step_48(_after_step_46(before))
+        assert _rows(connection) == _after_step_49(_after_step_48(_after_step_46(before)))
         usage = storage.BOT_USAGE_SCHEMAS
         assert [row for row in _schema(created) if row[1].startswith("bot_usage_")] == [
             ("table", "bot_usage_calls", "bot_usage_calls", usage["bot_usage_calls"]),
@@ -155,8 +156,8 @@ def test_v40_build_refuses_v41_like_any_newer_version_and_opens_the_backup(
     # upgrades it to 41 with its rows kept, and writes a second v40 backup alongside the first.
     second_build = AppState(tmp_path / "state.json", Prefs()).store
     with second_build._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (48,)
-        assert _rows(connection) == _after_step_48(_after_step_46(before))
+        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
+        assert _rows(connection) == _after_step_49(_after_step_48(_after_step_46(before)))
     all_backups = set(tmp_path.glob("app.sqlite3.v40-backup-*.sqlite3"))
     assert len(all_backups) == 2
     assert backup in all_backups

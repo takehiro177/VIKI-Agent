@@ -324,10 +324,24 @@ def test_ops_and_their_levels_are_the_pinned_table() -> None:
         ("POST", "worktrees/adopt"): "safety",
         ("POST", "worktrees/{id}/move"): "safety",
         ("POST", "worktrees/outside-remove"): "safety",
+        # Worker chats in worktrees the chat made: a change, because the worker's permission mode
+        # comes from the owner's Worker chats setting (off by default), never from the chat.
+        ("POST", "chats"): "change",
+        ("GET", "chats"): "read",
+        ("GET", "chats/{id}"): "read",
+        ("POST", "chats/{id}/send"): "change",
+        ("POST", "chats/{id}/stop"): "change",
     }
     assert set(COVERS) == set(OPS)
-    # The window has no route for a purpose or a pin; every other change names the route it does.
-    assert [key for key, pairs in COVERS.items() if not pairs] == [("POST", "worktrees/{id}/set")]
+    # The window has no route for a purpose or a pin, nor for starting, reading or messaging a
+    # worker chat; every other change names the route it does (a worker's Stop is Decision's).
+    assert [key for key, pairs in COVERS.items() if not pairs] == [
+        ("POST", "worktrees/{id}/set"),
+        ("POST", "chats"),
+        ("GET", "chats"),
+        ("GET", "chats/{id}"),
+        ("POST", "chats/{id}/send"),
+    ]
     # The Apply card's list, D-1's additions, then every other `decision.*` key.
     assert {
         "chat.default_mode",

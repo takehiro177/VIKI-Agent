@@ -217,6 +217,22 @@ def test_chat_max_live_sessions_key_sits_after_other_sign_in_with_its_bounds() -
     assert settings_module.SETTINGS_VERSION == 1
 
 
+def test_chat_worker_mode_is_an_off_by_default_enum_a_chat_cannot_change(tmp_path: Path) -> None:
+    from viki_agent.app.agent_api import CHANGE_SETTINGS
+
+    spec = KEYS["chat.worker_mode"]
+    assert (spec.kind, spec.allowed, spec.default) == ("enum", ("ask", "auto", "off"), "off")
+    assert (spec.applies, spec.personal) == ("now", False)
+    assert "chat.worker_mode" not in CHANGE_SETTINGS
+    service = _service(_store(tmp_path))
+    assert service.read().effective["chat.worker_mode"] == "off"
+    saved, _replayed = service.patch(ident(), 0, {"chat.worker_mode": "auto"})
+    assert saved.effective["chat.worker_mode"] == "auto"
+    with pytest.raises(SettingsError) as failure:
+        service.patch(ident(), saved.document.revision, {"chat.worker_mode": "manual"})
+    assert failure.value.fields == {"chat.worker_mode": "not_allowed"}
+
+
 def test_chat_max_live_sessions_saves_whole_numbers_in_bounds_and_resets(tmp_path: Path) -> None:
     service = _service(_store(tmp_path))
     revision = 0

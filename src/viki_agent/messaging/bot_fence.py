@@ -8,8 +8,13 @@ initialize request, so they hold in every permission mode a Bot runs in:
 - The fence hook (`WRITE_MATCHER`) refuses a Write, Edit, MultiEdit or NotebookEdit whose target
   is Bot memory (`<vault>/bot-memory/`, `<data>/bot-memory/`), the owner's memory records
   (`<vault>/memory/`) or anything else in the app's data folder (`<data>`, the Bot memory area's
-  parent) but `<data>/session-tmp/`, where each Claude process's own temp folder is made, in any
-  session, and, in a tainted one, also the vault's learned memory
+  parent) but `<data>/session-tmp/`, where each Claude process's own temp folder is made, and
+  Claude Code's own homes (`FenceRoots.claude_homes`), in any
+  session (but an untainted Bot's own session's plan file, `<slug>-of-<session id>.md` or
+  `<slug>-of-<session id>-agent-<name>.md` directly in a home folder's `plans` subfolder, where
+  Claude Code puts it, may be written by Write, Edit or MultiEdit; the id is the one the hook
+  input carries, never the path's, and a plan file without the id suffix is refused; a worker
+  chat has no such exception), and, in a tainted one, also the vault's learned memory
   (`system/memory/`), anything under a `.claude` folder and an instruction file (`CLAUDE.md`,
   `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`) at any depth.
 - The MCP gate (`MCP_MATCHER`) refuses a call to an MCP server the owner turned off for this Bot
@@ -21,11 +26,27 @@ initialize request, so they hold in every permission mode a Bot runs in:
 - The push guard (`GUARD_MATCHER`, every tool) reads the string `command` of any tool that has one
   (Bash, PowerShell, Monitor, an MCP shell) and refuses a command that pushes or changes anything
   on GitHub (`push_guard.push_reason`) or names Bot memory, the owner's memory records, learned
-  memory, a `.claude` folder, an instruction file or the app's data folder outside
-  `session-tmp` (`shell_paths.vault_reason`, a relative name read against the hook's `cwd`). A
+  memory, a `.claude` folder, an instruction file, the app's data folder outside
+  `session-tmp` or one of Claude Code's homes (`shell_paths.vault_reason`, a relative name read
+  against the hook's `cwd`). A
   call with no `command` is not its concern. It checks in a thread, off the event loop. Like the
   others it answers only nothing or a refusal, and a check that fails, or runs past
   `GUARD_DEADLINE_S`, refuses.
+
+A worker chat (a chat VIKI started in a worktree it made, E3) runs three of these, from
+`WriteFence.for_worker(roots)`'s `worker_hooks()`, `roots.cwd` being its worktree:
+
+- the fence hook with the worker rule: besides what it refuses in every session, a Write, Edit,
+  MultiEdit or NotebookEdit lands only inside the worktree or `<data>/session-tmp/`
+  (`MSG_WORKER_WRITE` elsewhere), and never on a `.git` file or folder below the worktree
+  (`MSG_WORKER_GIT`), since Git config and hooks run with the environment of whoever runs Git
+  there next, VIKI's key included. Taint plays no part: the tree's own instruction files and
+  `.claude` folder are ordinary work there, and a worker has no taint hook;
+- the MCP gate with every server off and no own server, so it refuses every MCP call
+  (`MSG_WORKER_MCP`);
+- the push guard, as for a Bot: the vault's places, the data folder and Claude Code's homes,
+  read from the command's text, while the worktree's own `.claude` folder and instruction files
+  stay ordinary work.
 
 A path is compared after resolving links and with letter case folded. On Windows, that
 comparison alone is not enough, two ways:
@@ -68,6 +89,8 @@ log = logging.getLogger(__name__)
 
 WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 WRITE_MATCHER = "Write|Edit|MultiEdit|NotebookEdit"
+# The tools that may write a plan file in a Claude home's `plans` folder.
+PLAN_TOOLS = frozenset({"Write", "Edit", "MultiEdit"})
 TAINT_MATCHER = "WebFetch|WebSearch"
 MCP_MATCHER = "mcp__.*|ListMcpResourcesTool|ReadMcpResourceTool"
 # Every tool: Claude Code runs a hook whose matcher is empty, `*` or `.*` for any tool name, and
@@ -95,6 +118,10 @@ MSG_RECORDS = (
 MSG_DATA_WRITE = (
     "Bots can't write in VIKI Agent's data folder. Say in your reply what should change."
 )
+MSG_CLAUDE_HOME_WRITE = (
+    "Bots and worker chats can't write in Claude Code's own folders: ~/.claude, ~/.claude.json "
+    "or a Claude account's folder. Say in your reply what should change."
+)
 MSG_TAINTED = (
     "This session read web or MCP content, so it can't change instruction, skill or memory "
     "files. Ask the owner to make this change."
@@ -107,6 +134,17 @@ MSG_FAILED = "VIKI Agent couldn't check this write, so it was refused. Try again
 MSG_MCP_ALL = "The owner turned off the servers from their Claude Code for this Bot."
 MSG_MCP_NAME_SERVER = "Name the server: some servers are off for this Bot."
 MSG_MCP_FAILED = "VIKI Agent couldn't check this MCP call, so it was refused. Try again."
+MSG_WORKER_WRITE = (
+    "A worker chat writes only inside its own worktree. Say in your reply what should change "
+    "anywhere else."
+)
+MSG_WORKER_GIT = (
+    "A worker chat's file tools don't write Git's own files (a .git folder or file). Use git "
+    "commands for your commits, and say in your reply what else should change."
+)
+MSG_WORKER_MCP = "Worker chats run without MCP servers. Say in your reply what you need from one."
+# A worker's MCP gate: every server off, and no own server to spare.
+WORKER_MCP_OFF = McpOff(all=True, names=frozenset())
 
 
 def msg_mcp_off(name: str) -> str:
@@ -120,11 +158,28 @@ def msg_mcp_off(name: str) -> str:
 class FenceRoots:
     """Where a Bot session runs and the folders the fence keeps: its working folder (the vault),
     the vault, and the app's own Bot memory area (`<data>/bot-memory`), whose parent is the app's
-    data folder."""
+    data folder. `claude_homes` are Claude Code's own homes (`claude_code_homes`), kept apart
+    from the vault's places, so a worktree's own `.claude` folder and instruction files stay
+    writable."""
 
     cwd: Path
     vault: Path
     app_memory: Path
+    claude_homes: tuple[Path, ...] = ()
+
+
+def claude_code_homes(claude_home: Path, extra: Iterable[Path] = ()) -> tuple[Path, ...]:
+    """Claude Code's own homes, which no Bot or worker chat writes: the user's `~/.claude`
+    folder and `~/.claude.json` file (kept when CLAUDE_CONFIG_DIR moves the app's home), the
+    app's Claude home (`config.Config.claude_home`) and each extra account's folder
+    (`chat.claude_accounts`), each once. Every session that loads them, a chat holding the
+    `viki-agent` key included, runs their settings, hooks and instructions."""
+    home = Path.home()
+    homes: list[Path] = []
+    for path in (home / ".claude", home / ".claude.json", claude_home, *extra):
+        if path not in homes:
+            homes.append(path)
+    return tuple(homes)
 
 
 def _target(tool_input: Mapping[str, Any]) -> str | None:
@@ -139,6 +194,34 @@ def _key(path: Path | str) -> str:
 def _within(path: str, root: Path) -> bool:
     base = _key(root)
     return path == base or path.startswith(base + os.sep.casefold()) or path.startswith(base + "/")
+
+
+_CLAUDE_JSON = ".claude.json"
+_SESSION_ID = re.compile(r"[0-9a-f-]{36}")
+
+
+def _own_plan(path: str, home: Path, session_id: str | None) -> bool:
+    """Whether `path` (already a `_key`) is the plan file of session `session_id` directly in
+    `<home>/plans`: `<slug>-of-<session id>.md`, or a subagent's
+    `<slug>-of-<session id>-agent-<name>.md`, the id in any letter case, nothing else in the
+    name and no subfolder. The id is the one the hook was called with, never read from `path`.
+    The folder's own name is not resolved: a `plans` link that points at the home or elsewhere
+    moves the target's key out from under the prefix, so it opens nothing. `~/.claude.json` is
+    the one home entry that is a file and has no `plans` folder, whether or not it exists, so it
+    opens nothing either.
+
+    Claude Code names a session's plan file after the session's id; a plan file it writes
+    without that suffix is refused, which errs safe."""
+    if home.name.casefold() == _CLAUDE_JSON or not session_id:
+        return False
+    sid = session_id.casefold()
+    if not _SESSION_ID.fullmatch(sid):
+        return False
+    prefix = _key(home) + os.sep.casefold() + "plans"
+    if not path.startswith((prefix + os.sep.casefold(), prefix + "/")):
+        return False
+    name = path[len(prefix) + 1 :]
+    return bool(re.fullmatch(rf"[^/\\]+-of-{sid}(?:-agent-[a-z0-9_-]+)?\.md", name))
 
 
 _PLAIN_DRIVE = re.compile(r"[A-Za-z]:")
@@ -165,9 +248,19 @@ def _windows_path_problem(raw: str) -> bool:
 
 
 def fence_reason(
-    tool: object, tool_input: Mapping[str, Any], roots: FenceRoots, *, tainted: bool
+    tool: object,
+    tool_input: Mapping[str, Any],
+    roots: FenceRoots,
+    *,
+    tainted: bool,
+    worker: bool = False,
+    session_id: str | None = None,
 ) -> str | None:
-    """Why the fence refuses this call, or None to let it go on to its permission card."""
+    """Why the fence refuses this call, or None to let it go on to its permission card. For a
+    `worker`, a write lands only in `roots.cwd` (its worktree, never on a `.git` file or folder
+    there) or `<data>/session-tmp`, and
+    `tainted` is not read. `session_id` is the calling session's id, as the hook was given it:
+    an untainted Bot may write its own session's plan file in a Claude home (`_own_plan`)."""
     if tool not in WRITE_TOOLS:
         return None
     raw = _target(tool_input)
@@ -184,6 +277,30 @@ def fence_reason(
     data = roots.app_memory.parent
     if _within(resolved, data) and not _within(resolved, data / SESSION_TMP):
         return MSG_DATA_WRITE
+    inside = [home for home in roots.claude_homes if _within(resolved, home)]
+    if inside:
+        # Claude Code writes a session's plan file into `<config home>/plans` by default (its
+        # `plansDirectory` setting must lie inside the project), so an untainted Bot's own
+        # plan file stays open to the three text tools. A worker has no such exemption.
+        if (
+            tool in PLAN_TOOLS
+            and not worker
+            and not tainted
+            and all(_own_plan(resolved, home, session_id) for home in inside)
+        ):
+            return None
+        return MSG_CLAUDE_HOME_WRITE
+    if worker:
+        if _within(resolved, roots.cwd):
+            # Git config and hooks a worker wrote would run with VIKI's environment, key
+            # included, when VIKI runs Git there, so no `.git` below the tree: a linked
+            # worktree's pointer file, its own or a nested repository's folder. On the resolved
+            # key, so letter case, links and short names land where they point.
+            below = resolved[len(_key(roots.cwd)) :]
+            return MSG_WORKER_GIT if ".git" in re.split(r"[\\/]", below) else None
+        if _within(resolved, data / SESSION_TMP):
+            return None
+        return MSG_WORKER_WRITE
     if not tainted:
         return None
     parts = Path(resolved).parts
@@ -302,7 +419,8 @@ class WriteFence:
     """One Bot session's hooks. `tainted` reads the session's taint as stored (its Bot thread's
     included); `mark` stores a new source; `mcp_off` reads what the Bot has switched off. All
     three block, so the hooks call them in a thread. `own` holds the session's own app server
-    names."""
+    names. A worker chat's fence comes from `for_worker` instead, and gives `worker_hooks()`
+    only; a Bot's gives `hooks()` only."""
 
     def __init__(
         self,
@@ -319,12 +437,42 @@ class WriteFence:
         self._mcp_off = mcp_off
         self._own = own
         self._seen: set[str] = set()
+        self._worker = False
+
+    @classmethod
+    def for_worker(cls, roots: FenceRoots) -> WriteFence:
+        """A worker chat's fence, `roots.cwd` being its worktree: never tainted, nothing to mark,
+        every MCP server off and no own server."""
+        fence = cls(
+            roots,
+            tainted=lambda: False,
+            mark=lambda _source: None,
+            mcp_off=lambda: WORKER_MCP_OFF,
+            own=frozenset(),
+        )
+        fence._worker = True
+        return fence
 
     def hooks(self) -> dict[HookEvent, list[HookMatcher]]:
-        """The `hooks` value of this session's `ClaudeAgentOptions`."""
+        """The `hooks` value of this Bot session's `ClaudeAgentOptions`."""
+        if self._worker:
+            raise ValueError("a worker chat's fence gives worker_hooks()")
         return {
             "PreToolUse": [
                 HookMatcher(matcher=TAINT_MATCHER, hooks=[self.observe]),
+                HookMatcher(matcher=WRITE_MATCHER, hooks=[self.fence]),
+                HookMatcher(matcher=MCP_MATCHER, hooks=[self.gate]),
+                HookMatcher(matcher=GUARD_MATCHER, hooks=[self.guard]),
+            ]
+        }
+
+    def worker_hooks(self) -> dict[HookEvent, list[HookMatcher]]:
+        """The `hooks` value of this worker chat's `ClaudeAgentOptions`: the fence with the
+        worker rule, the MCP gate with every server off, and the push guard."""
+        if not self._worker:
+            raise ValueError("only a worker chat's fence gives worker_hooks()")
+        return {
+            "PreToolUse": [
                 HookMatcher(matcher=WRITE_MATCHER, hooks=[self.fence]),
                 HookMatcher(matcher=MCP_MATCHER, hooks=[self.gate]),
                 HookMatcher(matcher=GUARD_MATCHER, hooks=[self.guard]),
@@ -363,6 +511,7 @@ class WriteFence:
         tool_input = data.get("tool_input")
         if not isinstance(tool_input, Mapping):
             return {}
+        session_id = data.get("session_id")
         try:
             tainted = await run_sync(self.is_tainted)
             reason = fence_reason(
@@ -370,6 +519,8 @@ class WriteFence:
                 cast(Mapping[str, Any], tool_input),
                 self.roots,
                 tainted=tainted,
+                worker=self._worker,
+                session_id=session_id if isinstance(session_id, str) else None,
             )
         except Exception as error:
             log.warning("Bot write fence failed: %s", type(error).__name__)
@@ -393,7 +544,7 @@ class WriteFence:
                 log.warning("Bot MCP gate failed: %s", type(error).__name__)
                 return _deny(MSG_MCP_FAILED)
             if reason is not None:
-                return _deny(reason)
+                return _deny(MSG_WORKER_MCP if self._worker else reason)
         await self._record(taint_source(tool))
         return {}
 

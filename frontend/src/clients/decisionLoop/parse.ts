@@ -78,6 +78,7 @@ import {
   TOPICS,
   type TrialRate,
   VERSION_SETTINGS,
+  type WorkerView,
 } from "./types";
 
 // ---- bounds; a "not set by the wire contract" comment marks a defensive
@@ -484,6 +485,15 @@ function missionView(value: unknown): value is MissionView {
     text(value.reason, MAX_TEXT)
   );
 }
+function workerView(value: unknown): value is WorkerView {
+  return (
+    exact(value, ["session_id", "worktree", "project", "started_at"]) &&
+    uuid(value.session_id) &&
+    text(value.worktree, MAX_TEXT) &&
+    text(value.project, MAX_TEXT) &&
+    stamp(value.started_at)
+  );
+}
 /** POST `missions`, POST `missions/{id}/stop`. */
 export function parseMission(value: unknown): MissionView | null {
   return missionView(value) ? value : null;
@@ -493,20 +503,27 @@ function planHold(value: unknown): value is PlanHold | null {
   return value === null || (exact(value, ["until"]) && nullableStamp(value.until));
 }
 
-function pageMissions(value: unknown): value is PageMissions {
+const PAGE_MISSIONS_KEYS = [
+  "running",
+  "today",
+  "limits",
+  "hold",
+  "team",
+  "look",
+  "second_look",
+  "project_plan",
+  "inbox",
+  "checks",
+] as const;
+
+/** A missions block with or without `workers`: a server from before worker chats sends none. */
+type MissionsWire = Omit<PageMissions, "workers"> & { workers?: WorkerView[] };
+
+function pageMissions(value: unknown): value is MissionsWire {
+  const sent = object(value) && "workers" in value;
   return (
-    exact(value, [
-      "running",
-      "today",
-      "limits",
-      "hold",
-      "team",
-      "look",
-      "second_look",
-      "project_plan",
-      "inbox",
-      "checks",
-    ]) &&
+    exact(value, sent ? [...PAGE_MISSIONS_KEYS, "workers"] : PAGE_MISSIONS_KEYS) &&
+    (!sent || (boundedArray(value.workers, MAX_RUNNING) && value.workers.every(workerView))) &&
     boundedArray(value.running, MAX_RUNNING) &&
     value.running.every(missionView) &&
     countMap(value.today, MISSION_WORK) &&
@@ -520,9 +537,13 @@ function pageMissions(value: unknown): value is PageMissions {
     (value.checks === null || countMap(value.checks, ["today", "limit", "running"]))
   );
 }
+/** The block with its `workers`: `[]` when the server sent none. */
+function withWorkers(value: MissionsWire): PageMissions {
+  return value.workers === undefined ? { ...value, workers: [] } : (value as PageMissions);
+}
 /** GET `missions`, POST `missions/stop`: the page's own `missions` block. */
 export function parsePageMissions(value: unknown): PageMissions | null {
-  return pageMissions(value) ? value : null;
+  return pageMissions(value) ? withWorkers(value) : null;
 }
 
 function pageStatus(value: unknown): boolean {
@@ -854,7 +875,9 @@ function pageView(value: unknown): value is PageView {
 }
 /** POST `report`, POST `preferences`, POST `key`, DELETE `key`. */
 export function parsePage(value: unknown): PageView | null {
-  return pageView(value) ? value : null;
+  if (!pageView(value)) return null;
+  const missions = value.missions as MissionsWire;
+  return missions.workers === undefined ? { ...value, missions: withWorkers(missions) } : value;
 }
 
 function callSummary(value: unknown): value is CallSummary {

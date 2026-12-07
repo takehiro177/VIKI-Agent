@@ -68,7 +68,12 @@ class Launch:
     needs Bot memory settings. Kept out of repr: it is the user's own text.
     `hooks` are that Bot session's write-fence hooks (`messaging/bot_fence.py`, ADR-089): no
     flag either; the SDK names them in initialize and calls them over the control channel. They
-    need Bot memory settings. Kept out of repr and comparison.
+    need Bot memory settings, or `worker`. Kept out of repr and comparison.
+    `worker` marks a worker chat VIKI started in a worktree it made (E3): its `hooks` are the
+    worker's own (`WriteFence.worker_hooks()`). `build_argv` refuses a worker launch without
+    `hooks` or `cwd`, or with Bot memory settings, `add_dirs`, an `mcp_config`,
+    `read_only_tools`, a `code_worktree`, `fork_of`, an `append_system_prompt` or `agent_cli`;
+    it adds no element of its own.
     `agent_cli` asks for a VIKI Agent CLI key in this process's environment, which
     `SessionManager._claude_driver` issues; `build_argv` does not read it.
     `claude_config_dir` is the Claude home of the account this spawn runs on, when it is not the
@@ -92,6 +97,7 @@ class Launch:
     )
     agent_cli: bool = False
     claude_config_dir: str | None = None
+    worker: bool = False
 
 
 def build_argv(
@@ -119,6 +125,20 @@ def build_argv(
         raise ValueError(f"permission mode not allowed: {mode!r}")
     if effort not in EFFORTS:
         raise ValueError(f"unknown effort: {effort!r}")
+    # A worker chat's hooks ride a worktree cwd alone: none of a Bot's, the CLI's or a fork's.
+    if launch.worker and (
+        launch.hooks is None
+        or launch.cwd is None
+        or launch.bot_memory_settings is not None
+        or launch.add_dirs
+        or launch.mcp_config is not None
+        or launch.read_only_tools
+        or launch.code_worktree is not None
+        or launch.fork_of is not None
+        or launch.append_system_prompt is not None
+        or launch.agent_cli
+    ):
+        raise ValueError("invalid worker launch")
     argv = [
         *cli,
         "-p",
@@ -191,7 +211,7 @@ def build_argv(
         argv.append(f"--settings={path}")
     if launch.append_system_prompt is not None and launch.bot_memory_settings is None:
         raise ValueError("a system prompt is only for a Bot session")
-    if launch.hooks is not None and launch.bot_memory_settings is None:
+    if launch.hooks is not None and launch.bot_memory_settings is None and not launch.worker:
         raise ValueError("app hooks are only for a Bot session")
     if launch.mcp_config is not None:
         # A relative path would resolve against the child's cwd (the vault), not the app's file.
@@ -249,7 +269,7 @@ class ClaudeControl:
     ) -> None:
         self._transport = transport
         self._timeout = control_timeout_s
-        # `hooks` only for a Bot session (its write fence): the SDK lists them in initialize.
+        # `hooks` only for a Bot session or a worker chat: the SDK lists them in initialize.
         self._client = ClaudeSDKClient(
             ClaudeAgentOptions(can_use_tool=can_use_tool, hooks=hooks), transport=transport
         )

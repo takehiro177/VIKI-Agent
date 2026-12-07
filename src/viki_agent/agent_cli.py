@@ -27,6 +27,7 @@ COMMANDS = {
     "project",
     "worktree",
     "storage",
+    "chat",
     "-h",
     "--help",
 }
@@ -114,6 +115,16 @@ _FIX_BY_CODE = {
         "Run it again in a moment; if VIKI Agent has no vault open, ask the owner to open one "
         "and restart the app."
     ),
+    "workers_off": "Tell the owner that Worker chats are off. Don't run it again.",
+    "workers_held": "Tell the owner that workers are held. Don't run it again.",
+    "worker_mode_changed": "Tell the owner the Worker chats mode changed. Don't run it again.",
+    "workers_full": "3 workers are running. Stop a finished one with chat stop <id>, then start.",
+    "workers_used_up": "This chat has started its 12 workers; ask the owner to start a new chat.",
+    "worktree_taken": "A worker already has this worktree. Make a new worktree for this work.",
+    "chat_ended": "That worker has ended; start a new worker in a new worktree.",
+    "chat_busy": "The worker is mid-turn. Wait until its turn ends, then send again.",
+    "not_your_worktree": "Only worktrees this chat made can have workers.",
+    "not_allowed": "A worker can't start workers; only the chat that began them can.",
 }
 
 # The top help's closing line; the same sentence as `status.code_work` (agent_api.CODE_WORK).
@@ -472,6 +483,30 @@ def parser() -> argparse.ArgumentParser:
         storage_sub, "show", help="Show the work home's size, budget and free space per worktree."
     )
     storage_show.set_defaults(handler=_cmd_storage_show)
+
+    chat_parser = sub.add_parser("chat", help="Start and steer worker chats in worktrees.")
+    chat_sub = chat_parser.add_subparsers(dest="chat_command", required=True)
+
+    chat_start = _leaf(chat_sub, "start", help="Start a worker chat in a worktree this chat made.")
+    chat_start.add_argument("--worktree", required=True, help="The worktree's ID.")
+    chat_start.add_argument("--message", required=True, help="The worker's first message.")
+    chat_start.set_defaults(handler=_cmd_chat_start)
+
+    chat_list = _leaf(chat_sub, "list", help="List this chat's worker chats.")
+    chat_list.set_defaults(handler=_cmd_chat_list)
+
+    chat_read = _leaf(chat_sub, "read", help="Show one worker chat and its latest messages.")
+    chat_read.add_argument("id")
+    chat_read.set_defaults(handler=_cmd_chat_read)
+
+    chat_send = _leaf(chat_sub, "send", help="Send a worker chat its next message.")
+    chat_send.add_argument("id")
+    chat_send.add_argument("--message", required=True)
+    chat_send.set_defaults(handler=_cmd_chat_send)
+
+    chat_stop = _leaf(chat_sub, "stop", help="Stop a worker chat.")
+    chat_stop.add_argument("id")
+    chat_stop.set_defaults(handler=_cmd_chat_stop)
 
     return top
 
@@ -1089,6 +1124,41 @@ def _cmd_project_show(
 ) -> int:
     status, body = call("GET", f"projects/{args.project}")
     return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
+
+
+def _cmd_chat_start(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("POST", "chats", {"worktree": args.worktree, "message": args.message})
+    return _respond(body, status, as_json, out, err)
+
+
+def _cmd_chat_list(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", "chats")
+    return _respond(body, status, as_json, out, err)
+
+
+def _cmd_chat_read(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", f"chats/{args.id}")
+    return _respond(body, status, as_json, out, err)
+
+
+def _cmd_chat_send(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("POST", f"chats/{args.id}/send", {"message": args.message})
+    return _respond(body, status, as_json, out, err)
+
+
+def _cmd_chat_stop(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("POST", f"chats/{args.id}/stop")
+    return _respond(body, status, as_json, out, err)
 
 
 def _cmd_worktree_list(

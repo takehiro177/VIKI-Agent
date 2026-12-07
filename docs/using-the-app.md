@@ -1338,6 +1338,8 @@ project list` shows them.
 - **Commands:**
 
   ```text
+  viki-agent chat start --worktree <id> --message <text> | chat list
+  viki-agent chat read <id> | chat send <id> --message <text> | chat stop <id>
   viki-agent project list | project show <slug>
   viki-agent worktree list
   viki-agent worktree new --project <p> --name <n> [--from REF] [--branch B] [--purpose T] [--card REF]
@@ -1363,9 +1365,18 @@ project list` shows them.
   `restore` act at once.
 - **Bot trees stay where they were:** the copies Bots work in still use VIKI Agent's own private folder.
   A worktree you make with **New worktree** in the window goes in the work home, like a chat's.
-- **Upgrade:** the first start with this version moves the database to schema 48 and leaves a
-  backup beside it, `app.sqlite3.v47-backup-<id>.sqlite3`. An older VIKI Agent refuses the
-  upgraded database; going back means restoring the backup, which loses what changed since.
+- **Worker chats:** **Settings › Chat › Worker chats** is **Off** by default. **Ask** makes a worker
+  ask before edits and commands, like Manual; **Auto** lets it act on what VIKI sends it. Up to 3
+  run at once, one per worktree. Workers run without MCP servers, and their file edits stay inside
+  their worktree. The `chat` commands above start and manage them. VIKI Agent refuses their pushes and GitHub changes in the spellings it recognises, so
+  protect important branches on GitHub too; VIKI pushes and opens pull requests. While the setting is
+  **Off**, `chat start` is refused. Decision's **Running chats** lists each worker with **Open** and
+  **Stop**, and **Stop all** ends them.
+- **Upgrade:** the first start with this version moves the database to schema 49 and leaves a
+  backup beside it, `app.sqlite3.v48-backup-<id>.sqlite3`. An older VIKI Agent refuses the
+  upgraded database; going back means restoring the backup, which loses what changed since. It
+  also drops every worker's record, so after going back don't reopen worker chats: they would
+  start as ordinary chats, with a `viki-agent` key.
 ### Bot worktrees in the Worktrees tab
 
 Archived changes of a Bot worktree list under **Archived changes** with **Restore**, and a restored

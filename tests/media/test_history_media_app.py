@@ -15,8 +15,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from starlette.testclient import WebSocketTestSession
 
-from tests.test_server import BEARER, ORIGIN, _history_v2, _open_v2, authed, running
+from tests.test_server import BEARER, ORIGIN, _open_v2, authed, recv, running
 from viki_agent import protection, storage
 from viki_agent.catalog import Catalog, project_dir
 from viki_agent.conversations.commands import CommandInput
@@ -27,6 +28,8 @@ from viki_agent.turn_input import Attachment, TurnInput
 
 # Bounds a wait on a store lock that normally clears within milliseconds; never real work.
 HANG_GUARD_S = 5
+# Bounds the session's own live messages read before the history page; never real work.
+PAGE_GUARD = 20
 
 SID = "aaaaaaaa-1111-4111-8111-111111111111"
 CID = "bbbbbbbb-1111-4111-8111-111111111111"
@@ -73,6 +76,31 @@ def _assert_original(event: dict[str, Any]) -> None:
     assert attachments[0]["source"] == ORIGINAL.source, (
         "attachment restore: source was not restored"
     )
+
+
+def _history_page(ws: WebSocketTestSession, target: dict[str, Any]) -> dict[str, Any]:
+    """The history page answering one `history.more`. The REST command above starts the
+    session, and every spawn first asks the store whether the chat is a worker chat, so the
+    session's own live messages (`session.started`) may reach this socket before the page."""
+    request_id = str(uuid.uuid4())
+    ws.send_json(
+        {
+            "type": "history.more",
+            "session_id": target["session_id"],
+            "generation": target["generation"],
+            "request_id": request_id,
+        }
+    )
+    for _ in range(PAGE_GUARD):
+        message = recv(ws)
+        if message.get("request_id") == request_id:
+            assert (message["type"], message["generation"]) == (
+                "history.page",
+                target["generation"],
+            )
+            return message
+        assert message.get("session_id") == target["session_id"], message["type"]
+    raise AssertionError("no history page")
 
 
 def _drive(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -129,7 +157,7 @@ def _run(tmp_path: Path) -> None:
 
         with authed(app.client) as ws:
             _, target = _open_v2(ws, SID)
-            page = _history_v2(ws, target)
+            page = _history_page(ws, target)
         assert "error" not in page["data"]
         events = page["data"]["events"]
         assert len(events) == 1

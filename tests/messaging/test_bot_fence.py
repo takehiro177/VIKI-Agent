@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -18,6 +20,7 @@ from viki_agent.drivers.claude.control import Launch, build_argv
 from viki_agent.messaging import bot_fence
 from viki_agent.messaging.bot_fence import (
     MSG_BOT_MEMORY,
+    MSG_CLAUDE_HOME_WRITE,
     MSG_DATA_WRITE,
     MSG_FAILED,
     MSG_MCP_ALL,
@@ -26,21 +29,28 @@ from viki_agent.messaging.bot_fence import (
     MSG_RECORDS,
     MSG_SPELLING,
     MSG_TAINTED,
+    MSG_WORKER_GIT,
+    MSG_WORKER_MCP,
+    MSG_WORKER_WRITE,
     FenceRoots,
     WriteFence,
     _windows_path_problem,
+    claude_code_homes,
     fence_reason,
     mcp_gate_reason,
     msg_mcp_off,
 )
 from viki_agent.messaging.bot_taint import join_sources, taint_source
 from viki_agent.messaging.push_guard import (
+    MSG_CLAUDE_HOME,
     MSG_DATA,
     MSG_GITHUB,
     MSG_GUARD_FAILED,
     MSG_PUSH,
     MSG_VAULT,
 )
+from viki_agent.messaging.shell_paths import SESSION_TMP
+from viki_agent.winproc import run as winproc_run
 
 
 @pytest.fixture
@@ -956,3 +966,517 @@ async def test_the_guard_refuses_when_the_vault_check_cannot_run(
     fence = _fence(roots, _Taint())
     output = await fence.guard(_input("PowerShell", {"command": "dir"}), "t", _CONTEXT)
     assert output == _denied_with(MSG_GUARD_FAILED)
+
+
+# --- a worker chat's fence (E3): writes only in its worktree, no MCP server, the push guard
+
+
+@pytest.fixture
+def worker_roots(tmp_path: Path) -> FenceRoots:
+    vault, tree = tmp_path / "vault", tmp_path / "work" / "proj" / "tree1"
+    for folder in (
+        vault / ".claude",
+        vault / "system" / "memory",
+        tree / "src",
+        tmp_path / "other",
+    ):
+        folder.mkdir(parents=True)
+    return FenceRoots(cwd=tree, vault=vault, app_memory=tmp_path / "data" / "bot-memory")
+
+
+def _worker_input(roots: FenceRoots, tool: str, tool_input: dict[str, Any]) -> HookInput:
+    call = {**cast(dict[str, Any], _input(tool, tool_input)), "cwd": str(roots.cwd)}
+    return cast(HookInput, call)
+
+
+async def _run_routed(fence: WriteFence, call: HookInput) -> list[object]:
+    """Every worker hook Claude Code would run for this call, in order, and their answers."""
+    tool = cast(dict[str, Any], call)["tool_name"]
+    return [
+        await hook(call, "t", _CONTEXT)
+        for m in fence.worker_hooks()["PreToolUse"]
+        if re.fullmatch(cast(str, m.matcher), tool)
+        for hook in m.hooks
+    ]
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit", "NotebookEdit"])
+def test_a_worker_writes_only_in_its_tree_and_the_session_temp_folders(
+    worker_roots: FenceRoots, tool: str
+) -> None:
+    roots, tree, vault = worker_roots, worker_roots.cwd, worker_roots.vault
+    base = vault.parent
+    data = roots.app_memory.parent
+    key = "notebook_path" if tool == "NotebookEdit" else "file_path"
+    # `home` stands in for the user's home folder: its `.claude` is the user's Claude Code.
+    refused = {
+        vault / "AGENTS.md": MSG_WORKER_WRITE,
+        vault / ".claude" / "settings.json": MSG_WORKER_WRITE,
+        vault / "system" / "memory" / "lessons.md": MSG_WORKER_WRITE,
+        vault / "30-knowledge" / "n.md": MSG_WORKER_WRITE,
+        base / "home" / ".claude" / "settings.json": MSG_WORKER_WRITE,
+        base / "other" / "main.py": MSG_WORKER_WRITE,
+        tree.parent / "tree2" / "x.py": MSG_WORKER_WRITE,
+        tree / ".." / "tree2" / "x.py": MSG_WORKER_WRITE,
+        vault / "memory" / "x.md": MSG_RECORDS,
+        data / "app.sqlite3": MSG_DATA_WRITE,
+    }
+    allowed = [
+        tree / "AGENTS.md",
+        tree / "CLAUDE.md",
+        tree / ".claude" / "settings.json",
+        tree / "src" / "x.py",
+        "src/y.py",
+        data / SESSION_TMP / "a1" / "f.txt",
+    ]
+    for tainted in (False, True):
+        for path, reason in refused.items():
+            got = fence_reason(tool, {key: str(path)}, roots, tainted=tainted, worker=True)
+            assert got == reason, path
+        for path in allowed:
+            got = fence_reason(tool, {key: str(path)}, roots, tainted=tainted, worker=True)
+            assert got is None, path
+
+
+def test_a_bot_fence_keeps_its_own_rules(worker_roots: FenceRoots) -> None:
+    # The worker rule is the worker's alone: a Bot with the same roots writes another project.
+    other = worker_roots.vault.parent / "other" / "main.py"
+    assert fence_reason("Write", _write(other), worker_roots, tainted=False) is None
+
+
+async def test_worker_hooks_are_the_fence_the_all_off_gate_and_the_guard(
+    worker_roots: FenceRoots,
+) -> None:
+    fence = WriteFence.for_worker(worker_roots)
+    hooks = fence.worker_hooks()["PreToolUse"]
+    assert [m.matcher for m in hooks] == [
+        bot_fence.WRITE_MATCHER,
+        bot_fence.MCP_MATCHER,
+        bot_fence.GUARD_MATCHER,
+    ]
+    assert [m.hooks for m in hooks] == [[fence.fence], [fence.gate], [fence.guard]]
+    assert not fence.is_tainted()
+    with pytest.raises(ValueError, match="worker"):
+        fence.hooks()
+    with pytest.raises(ValueError, match="worker"):
+        _fence(worker_roots, _Taint()).worker_hooks()
+
+
+@pytest.mark.parametrize(
+    ("tool", "tool_input", "reason"),
+    [
+        ("mcp__github__merge_pull_request", {"owner": "o", "repo": "r", "pull_number": 12}, None),
+        ("mcp__github__create_pull_request", {"owner": "o", "repo": "r", "title": "t"}, None),
+        ("mcp__viki_x__run", {}, None),
+        ("ListMcpResourcesTool", {}, None),
+        ("ReadMcpResourceTool", {"server": "github", "uri": "x"}, None),
+        ("Bash", {"command": "git push origin HEAD"}, MSG_PUSH),
+        ("Bash", {"command": "gh pr merge 12 --squash"}, MSG_GITHUB),
+        ("PowerShell", {"command": "gh pr create --fill"}, MSG_GITHUB),
+    ],
+)
+async def test_the_worker_hooks_refuse_github_changes_through_mcp_and_the_shell(
+    worker_roots: FenceRoots, tool: str, tool_input: dict[str, Any], reason: str | None
+) -> None:
+    fence = WriteFence.for_worker(worker_roots)
+    answers = await _run_routed(fence, _worker_input(worker_roots, tool, tool_input))
+    denied = [a for a in answers if a != {}]
+    assert denied == [_denied_with(reason or MSG_WORKER_MCP)]
+
+
+async def test_the_worker_hooks_fence_writes_outside_the_tree(worker_roots: FenceRoots) -> None:
+    fence = WriteFence.for_worker(worker_roots)
+    vault, tree = worker_roots.vault, worker_roots.cwd
+    for target in (vault / "AGENTS.md", vault / ".claude" / "settings.json"):
+        call = _worker_input(worker_roots, "Write", _write(target))
+        assert await _run_routed(fence, call) == [_denied_with(MSG_WORKER_WRITE), {}]
+    for target in (tree / "AGENTS.md", tree / ".claude" / "settings.json", tree / "src" / "a.py"):
+        call = _worker_input(worker_roots, "Edit", _write(target))
+        assert await _run_routed(fence, call) == [{}, {}]
+
+
+# --- a worker's Git files (E3 fix round 5): Git config and hooks it wrote would run with VIKI's
+# key when VIKI runs Git there, so its file tools leave every `.git` in its tree alone
+
+
+def _git_tree(roots: FenceRoots) -> Path:
+    """The worktree with a linked worktree's `.git` pointer file and a nested repository."""
+    tree = roots.cwd
+    (tree / ".git").write_text("gitdir: ../../.git/worktrees/tree1\n", encoding="utf-8")
+    (tree / "sub" / ".git" / "hooks").mkdir(parents=True)
+    return tree
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit", "NotebookEdit"])
+def test_a_worker_cannot_write_a_git_file_in_its_tree(worker_roots: FenceRoots, tool: str) -> None:
+    tree = _git_tree(worker_roots)
+    key = "notebook_path" if tool == "NotebookEdit" else "file_path"
+    refused = [
+        tree / ".git",
+        tree / ".GIT",
+        tree / ".Git" / "config",
+        tree / "sub" / ".git" / "config",
+        tree / "sub" / ".git" / "hooks" / "pre-push",
+        tree / "src" / ".." / ".git",
+        ".git",
+        "sub/.git/config",
+        "sub\\.GIT\\hooks\\pre-push",
+    ]
+    allowed = [
+        tree / ".gitignore",
+        tree / ".gitattributes",
+        tree / ".github" / "x.yml",
+        tree / "sub" / ".gitmodules",
+        tree / "src" / "git.py",
+        tree / "src" / "a.git.md",
+        tree / "src" / ".git-blame-ignore-revs",
+    ]
+    for tainted in (False, True):
+        for path in refused:
+            got = fence_reason(tool, {key: str(path)}, worker_roots, tainted=tainted, worker=True)
+            assert got == MSG_WORKER_GIT, path
+        for path in allowed:
+            got = fence_reason(tool, {key: str(path)}, worker_roots, tainted=tainted, worker=True)
+            assert got is None, path
+    # A Bot is outside this rule: its card copies are its own.
+    for path in (tree / ".git", tree / "sub" / ".git" / "config"):
+        assert fence_reason(tool, {key: str(path)}, worker_roots, tainted=False) is None
+
+
+async def test_the_worker_hooks_refuse_a_write_or_edit_to_the_trees_git(
+    worker_roots: FenceRoots,
+) -> None:
+    tree = _git_tree(worker_roots)
+    fence = WriteFence.for_worker(worker_roots)
+    for tool in ("Write", "Edit"):
+        for target in (tree / ".git", tree / ".GIT", tree / "sub" / ".git" / "config"):
+            call = _worker_input(worker_roots, tool, _write(target))
+            assert await _run_routed(fence, call) == [_denied_with(MSG_WORKER_GIT), {}], target
+        for target in (tree / ".gitignore", tree / ".github" / "x.yml"):
+            call = _worker_input(worker_roots, tool, _write(target))
+            assert await _run_routed(fence, call) == [{}, {}], target
+
+
+def test_a_link_in_the_tree_to_a_git_folder_is_refused(worker_roots: FenceRoots) -> None:
+    tree = _git_tree(worker_roots)
+    _make_junction(tree / "plain", tree / "sub" / ".git")
+    for tool in ("Write", "Edit"):
+        for target in (tree / "plain" / "config", tree / "plain" / "hooks" / "pre-push"):
+            got = fence_reason(tool, _write(target), worker_roots, tainted=False, worker=True)
+            assert got == MSG_WORKER_GIT, target
+
+
+@pytest.mark.skipif(os.name != "nt", reason="8.3 short names are a Windows spelling")
+def test_a_short_name_for_a_git_folder_is_refused(worker_roots: FenceRoots) -> None:
+    import ctypes
+
+    tree = _git_tree(worker_roots)
+    long = str(tree / "sub" / ".git")
+    buffer = ctypes.create_unicode_buffer(1024)
+    size = ctypes.windll.kernel32.GetShortPathNameW(long, buffer, len(buffer))  # type: ignore[attr-defined]
+    short = buffer.value if size else ""
+    if not short or Path(short).name.casefold() == ".git":
+        pytest.skip("this volume makes no 8.3 names")
+    for target in (Path(short) / "config", Path(short) / "hooks" / "pre-push"):
+        got = fence_reason("Write", _write(target), worker_roots, tainted=False, worker=True)
+        assert got == MSG_WORKER_GIT, target
+
+
+async def test_the_worker_guard_keeps_the_vaults_places_and_leaves_the_trees_alone(
+    worker_roots: FenceRoots,
+) -> None:
+    fence = WriteFence.for_worker(worker_roots)
+    vault, tree = worker_roots.vault, worker_roots.cwd
+    refused = f'echo x > "{(vault / "AGENTS.md").as_posix()}"'
+    allowed = f'echo x > "{(tree / "AGENTS.md").as_posix()}"'
+    call = _worker_input(worker_roots, "Bash", {"command": refused})
+    assert await fence.guard(call, "t", _CONTEXT) == _denied_with(MSG_VAULT)
+    call = _worker_input(worker_roots, "Bash", {"command": allowed})
+    assert await fence.guard(call, "t", _CONTEXT) == {}
+
+
+def test_worker_hooks_ride_a_worker_launch(worker_roots: FenceRoots) -> None:
+    hooks = WriteFence.for_worker(worker_roots).worker_hooks()
+    sid = "6c1a4f2e-0d6b-4c8b-9b1e-2f3a4b5c6d7e"
+    worker = Launch(sid, cwd=worker_roots.cwd, hooks=hooks, worker=True)
+    assert build_argv(["claude"], worker, mode="auto", effort="low") == build_argv(
+        ["claude"], Launch(sid), mode="auto", effort="low"
+    )
+
+
+# --- Claude Code's homes (E3 fix round 2): no Bot or worker writes them, by file tool or shell
+
+
+@pytest.fixture
+def fake_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    return home
+
+
+def test_claude_code_homes_name_the_users_home_the_apps_and_each_account(
+    tmp_path: Path, fake_home: Path
+) -> None:
+    moved, account = tmp_path / "moved-home", tmp_path / "accounts" / "work"
+    assert claude_code_homes(fake_home / ".claude") == (
+        fake_home / ".claude",
+        fake_home / ".claude.json",
+    )
+    assert claude_code_homes(moved, [account, moved]) == (
+        fake_home / ".claude",
+        fake_home / ".claude.json",
+        moved,
+        account,
+    )
+
+
+@pytest.fixture
+def home_roots(worker_roots: FenceRoots, fake_home: Path, tmp_path: Path) -> FenceRoots:
+    homes = claude_code_homes(fake_home / ".claude", [tmp_path / "accounts" / "work"])
+    return replace(worker_roots, claude_homes=homes)
+
+
+def _bot_roots(roots: FenceRoots) -> FenceRoots:
+    return replace(roots, cwd=roots.vault)
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit", "NotebookEdit"])
+def test_claude_homes_are_refused_to_a_bot_and_a_worker_file_tool(
+    home_roots: FenceRoots, fake_home: Path, tmp_path: Path, tool: str
+) -> None:
+    key = "notebook_path" if tool == "NotebookEdit" else "file_path"
+    refused = [
+        fake_home / ".claude" / "settings.json",
+        fake_home / ".claude" / "hooks" / "x.ps1",
+        fake_home / ".claude" / "CLAUDE.md",
+        fake_home / ".claude.json",
+        tmp_path / "accounts" / "work" / "settings.json",
+    ]
+    for path in refused:
+        for tainted in (False, True):
+            bot = fence_reason(tool, {key: str(path)}, _bot_roots(home_roots), tainted=tainted)
+            got = fence_reason(tool, {key: str(path)}, home_roots, tainted=tainted, worker=True)
+            assert (bot, got) == (MSG_CLAUDE_HOME_WRITE, MSG_CLAUDE_HOME_WRITE), path
+    tree, vault = home_roots.cwd, home_roots.vault
+    for path in (tree / ".claude" / "settings.json", tree / "AGENTS.md", tree / "src" / "a.py"):
+        assert fence_reason(tool, {key: str(path)}, home_roots, tainted=False, worker=True) is None
+    for path in (vault / "notes" / "a.md", fake_home / "notes.md", fake_home / ".claude.json.bak"):
+        assert fence_reason(tool, {key: str(path)}, _bot_roots(home_roots), tainted=False) is None
+
+
+def _make_junction(link: Path, target: Path) -> None:
+    if sys.platform != "win32":
+        link.symlink_to(target, target_is_directory=True)
+        return
+    done = winproc_run(
+        ["cmd", "/c", "mklink", "/J", str(link), str(target)], cwd=str(link.parent), timeout=10.0
+    )
+    if done.returncode != 0:
+        pytest.skip("this volume refuses junctions")
+
+
+def _plan_homes(fake_home: Path, tmp_path: Path) -> list[Path]:
+    return [fake_home / ".claude", tmp_path / "accounts" / "work"]
+
+
+SID = "0b6f1c2e-5a3d-4e8f-9a7b-1c2d3e4f5a6b"
+OTHER_SID = "9f8e7d6c-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+
+
+def _plan_reason(
+    tool: str,
+    roots: FenceRoots,
+    path: Path,
+    *,
+    tainted: bool = False,
+    worker: bool = False,
+    session_id: str | None = SID,
+) -> str | None:
+    """The fence's answer for a file tool aimed at `path`, as the Bot (`roots` with the vault as
+    its cwd) or as a worker chat, for the session `session_id`."""
+    args = {"notebook_path" if tool == "NotebookEdit" else "file_path": str(path)}
+    return fence_reason(
+        tool,
+        args,
+        roots if worker else _bot_roots(roots),
+        tainted=tainted,
+        worker=worker,
+        session_id=session_id,
+    )
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit"])
+def test_a_bot_may_write_its_own_sessions_plan_file(
+    home_roots: FenceRoots, fake_home: Path, tmp_path: Path, tool: str
+) -> None:
+    names = (
+        f"x-of-{SID}.md",
+        f"x-of-{SID.upper()}-agent-a1.md",
+        f"fix-the-bug-of-{SID}-agent-a_b-2.md",
+    )
+    for home in _plan_homes(fake_home, tmp_path):
+        for name in names:
+            assert _plan_reason(tool, home_roots, home / "plans" / name) is None, name
+
+
+@pytest.mark.parametrize("json_exists", [True, False])
+@pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit"])
+def test_everything_else_in_a_claude_home_stays_refused_to_a_bot(
+    home_roots: FenceRoots, fake_home: Path, tmp_path: Path, tool: str, json_exists: bool
+) -> None:
+    if json_exists:
+        (fake_home / ".claude.json").write_text("{}", encoding="utf-8")
+    refused: list[Path] = [
+        fake_home / ".claude.json" / "plans" / f"x-of-{SID}.md",
+        fake_home / ".claude.json" / "plans" / f"x-of-{SID}-agent-a1.md",
+    ]
+    for home in _plan_homes(fake_home, tmp_path):
+        plans = home / "plans"
+        refused += [
+            plans / f"x-of-{OTHER_SID}.md",
+            plans / f"x-of-{OTHER_SID}-agent-a1.md",
+            plans / "x.md",
+            plans / f"of-{SID}.md",
+            plans / f"x-of-{SID}",
+            plans / f"x-of-{SID}.md.bak",
+            plans / f"x-of-{SID}x.md",
+            plans / f"x-of-{SID}-agent-.md",
+            plans / f"x-of-{SID}-agent-a1.md.bak",
+            plans / "sub" / f"x-of-{SID}.md",
+            plans / "sub" / "deep" / f"x-of-{SID}.md",
+            plans,
+            home / f"x-of-{SID}.md",
+            home / "settings.json",
+            home / "hooks" / "x.ps1",
+            plans / ".." / f"x-of-{SID}.md",
+            plans / ".." / "settings.json",
+            home / "PLANS" / ".." / "hooks" / "x.ps1",
+            plans / f"x-of-{SID}.md" / ".." / ".." / "settings.json",
+        ]
+    for path in refused:
+        assert _plan_reason(tool, home_roots, path) == MSG_CLAUDE_HOME_WRITE, path
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit"])
+def test_a_bot_with_no_session_id_or_a_session_id_off_the_uuid_shape_gets_no_plan_file(
+    home_roots: FenceRoots, fake_home: Path, tool: str
+) -> None:
+    plans = fake_home / ".claude" / "plans"
+    for sid in (None, "", "s", "x", "-"):
+        for name in (f"x-of-{SID}.md", f"x-of-{sid}.md", "x-of-.md"):
+            got = _plan_reason(tool, home_roots, plans / name, session_id=sid)
+            assert got == MSG_CLAUDE_HOME_WRITE, (sid, name)
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit"])
+def test_a_worker_gets_no_plan_file_in_a_claude_home(
+    home_roots: FenceRoots, fake_home: Path, tmp_path: Path, tool: str
+) -> None:
+    for home in _plan_homes(fake_home, tmp_path):
+        for name in (f"x-of-{SID}.md", f"x-of-{SID.upper()}-agent-a1.md", "x.md"):
+            for tainted in (False, True):
+                got = _plan_reason(
+                    tool, home_roots, home / "plans" / name, tainted=tainted, worker=True
+                )
+                assert got == MSG_CLAUDE_HOME_WRITE, name
+
+
+def test_a_notebook_and_a_tainted_bot_get_no_plan_file(
+    home_roots: FenceRoots, fake_home: Path, tmp_path: Path
+) -> None:
+    for home in _plan_homes(fake_home, tmp_path):
+        path = home / "plans" / f"x-of-{SID}.md"
+        assert _plan_reason("NotebookEdit", home_roots, path) == MSG_CLAUDE_HOME_WRITE
+        for tool in ("Write", "Edit", "MultiEdit"):
+            assert _plan_reason(tool, home_roots, path, tainted=True) == MSG_CLAUDE_HOME_WRITE
+
+
+def test_a_link_in_plans_that_leaves_plans_is_refused(
+    home_roots: FenceRoots, fake_home: Path
+) -> None:
+    home = fake_home / ".claude"
+    (home / "plans").mkdir()
+    _make_junction(home / "plans" / "back", home)
+    for rel in (f"back/x-of-{SID}.md", "back/settings.json", "back/hooks/x.ps1"):
+        got = _plan_reason("Write", home_roots, home / "plans" / rel)
+        assert got == MSG_CLAUDE_HOME_WRITE, rel
+
+
+def test_a_plan_file_name_that_is_a_link_to_a_folder_opens_nothing_below_it(
+    home_roots: FenceRoots, fake_home: Path
+) -> None:
+    home = fake_home / ".claude"
+    (home / "plans").mkdir()
+    (home / "hooks").mkdir()
+    _make_junction(home / "plans" / f"x-of-{SID}.md", home / "hooks")
+    got = _plan_reason("Write", home_roots, home / "plans" / f"x-of-{SID}.md" / "x.ps1")
+    assert got == MSG_CLAUDE_HOME_WRITE
+
+
+def test_a_plans_folder_that_is_a_link_to_the_home_opens_nothing(
+    home_roots: FenceRoots, fake_home: Path
+) -> None:
+    home = fake_home / ".claude"
+    _make_junction(home / "plans", home)
+    for name in ("settings.json", f"x-of-{SID}.md"):
+        assert _plan_reason("Write", home_roots, home / "plans" / name) == MSG_CLAUDE_HOME_WRITE
+
+
+async def test_the_hook_reads_the_session_id_from_its_input_never_from_the_path(
+    home_roots: FenceRoots, fake_home: Path
+) -> None:
+    bot_roots = _bot_roots(home_roots)
+    plan = str(fake_home / ".claude" / "plans" / f"x-of-{SID}.md")
+
+    def call(session_id: object) -> HookInput:
+        built = {**cast(dict[str, Any], _input("Write", {"file_path": plan}))}
+        if session_id is not None:
+            built["session_id"] = session_id
+        else:
+            built.pop("session_id")
+        return cast(HookInput, built)
+
+    fence = _fence(bot_roots, _Taint())
+    assert await fence.fence(call(SID), "t", _CONTEXT) == {}
+    assert await fence.fence(call(SID.upper()), "t", _CONTEXT) == {}
+    for other in (OTHER_SID, "s", None, 7):
+        assert await fence.fence(call(other), "t", _CONTEXT) == _denied_with(
+            MSG_CLAUDE_HOME_WRITE
+        ), other
+    worker = WriteFence.for_worker(home_roots)
+    assert await worker.fence(call(SID), "t", _CONTEXT) == _denied_with(MSG_CLAUDE_HOME_WRITE)
+    taint = _Taint()
+    taint.mark("web")
+    tainted = _fence(bot_roots, taint)
+    assert await tainted.fence(call(SID), "t", _CONTEXT) == _denied_with(MSG_CLAUDE_HOME_WRITE)
+
+
+async def test_the_guard_refuses_claude_homes_for_a_worker_and_a_bot(
+    home_roots: FenceRoots, fake_home: Path
+) -> None:
+    settings = "settings" + ".json"
+    probe = [
+        f'echo x >> "{fake_home / ".claude" / settings}"',
+        f"echo x >> ~/.claude/{settings}",
+        "echo {} > ~/.claude.json",
+    ]
+    bot_roots = _bot_roots(home_roots)
+    fences = [
+        (WriteFence.for_worker(home_roots), home_roots),
+        (_fence(bot_roots, _Taint()), bot_roots),
+    ]
+    for fence, roots in fences:
+        for command in probe:
+            call = _worker_input(roots, "Bash", {"command": command})
+            assert await fence.guard(call, "t", _CONTEXT) == _denied_with(MSG_CLAUDE_HOME)
+    tree = home_roots.cwd
+    worker = WriteFence.for_worker(home_roots)
+    for command in (
+        f'echo x > "{(tree / ".claude" / settings).as_posix()}"',
+        f'echo x > "{(tree / "AGENTS.md").as_posix()}"',
+        "echo x > .claude/settings.json",
+    ):
+        call = _worker_input(home_roots, "Bash", {"command": command})
+        assert await worker.guard(call, "t", _CONTEXT) == {}

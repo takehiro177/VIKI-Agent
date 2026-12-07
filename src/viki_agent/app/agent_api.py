@@ -100,6 +100,19 @@ busy), and for any other tree it waits for the window's Apply
 (`worktree_change`, action `update` or `abort`), which acts on that same head only while the tree
 is still ready in the same folder. A Bot's copy is refused everywhere. A refusal is the window
 route's own code, status and fixed message (`integration_api`).
+
+The chat operations start a worker chat in a worktree the calling chat made (`POST chats`, body
+`worktree` and `message`), list the calling chat's workers (`GET chats`), read one with its
+newest messages (`GET chats/{id}`), send one its next message (`POST chats/{id}/send`) and stop
+one (`POST chats/{id}/stop`), each through `WorkerChats` with the calling chat's session id from
+its grant as the caller, never from the body: the service decides which chats and trees are
+the caller's and the worker's mode (the owner's Worker chats setting). A start, send or stop
+applies at once, journaled with the worker's session id. A read checks the worker is the caller's
+before its conversation is read, so another chat's worker, like an id that is not one, is 404
+`unknown_chat`. A start's reply adds the tree's `setup` as `GET worktrees` gives it, or
+`unavailable` when it can't be read (the worker runs either way). A refusal is the service's
+code: 403 `not_allowed` and `not_your_worktree`, 400 `invalid_input`, 503 `unavailable`, 409 any
+other (`chat_ended` adds `ended_by`).
 """
 
 from __future__ import annotations
@@ -146,7 +159,7 @@ from viki_agent.automation.routines import (
 )
 from viki_agent.automation.scheduler import Scheduler
 from viki_agent.automation.tasks import TaskRunner
-from viki_agent.catalog import _UUID_RE
+from viki_agent.catalog import _UUID_RE, HistoryPage
 from viki_agent.code import checks_api, integration_api, issues_api, pulls_api, roots_api
 from viki_agent.code.code_api import _canonical
 from viki_agent.code.code_files import CodeError
@@ -157,6 +170,14 @@ from viki_agent.code.issues import IssueReader, valid_number
 from viki_agent.code.outside_worktrees import OutsideService
 from viki_agent.code.projects import Project, ProjectError, ProjectService
 from viki_agent.code.pulls import PullReader
+from viki_agent.code.worker_chats import (
+    MAX_LIVE_WORKERS,
+    MAX_WORKERS_PER_CHAT,
+    WorkerChatRow,
+    WorkerChats,
+    WorkerError,
+)
+from viki_agent.code.worker_read import history_view, row_view
 from viki_agent.code.worktree_ready import Included, WorktreeReady
 from viki_agent.code.worktree_rules import REASONS
 from viki_agent.code.worktrees import (
@@ -246,6 +267,12 @@ OPS: dict[tuple[str, str], str] = {
     ("POST", "worktrees/adopt"): "safety",
     ("POST", "worktrees/{id}/move"): "safety",
     ("POST", "worktrees/outside-remove"): "safety",
+    # A worker chat: the op carries no mode (the owner's Worker chats setting gives it).
+    ("POST", "chats"): "change",
+    ("GET", "chats"): "read",
+    ("GET", "chats/{id}"): "read",
+    ("POST", "chats/{id}/send"): "change",
+    ("POST", "chats/{id}/stop"): "change",
 }
 
 # (method, operation) -> the window routes, as (method, route path), whose work it does. A route
@@ -327,6 +354,14 @@ COVERS: dict[tuple[str, str], frozenset[tuple[str, str]]] = {
         {("POST", "/api/v2/worktrees/{worktree_id}/abort")}
     ),
     ("GET", "storage"): frozenset({("GET", "/api/v2/storage")}),
+    # The window starts, reads and messages no worker chat; it only stops one (Decision).
+    ("POST", "chats"): frozenset(),
+    ("GET", "chats"): frozenset(),
+    ("GET", "chats/{id}"): frozenset(),
+    ("POST", "chats/{id}/send"): frozenset(),
+    ("POST", "chats/{id}/stop"): frozenset(
+        {("POST", "/api/v2/decision/workers/{session_id}/stop")}
+    ),
 }
 
 # The settings a chat changes without Apply. A key is listed only when no value of it can widen
@@ -378,6 +413,8 @@ _BODIES: dict[tuple[str, str], frozenset[str]] = {
     ("POST", "worktrees/outside-remove"): frozenset({"project", "path", "unlock"}),
     ("POST", "worktrees/{id}/update"): frozenset({"source", "head_oid"}),
     ("POST", "worktrees/{id}/abort"): frozenset({"head_oid"}),
+    ("POST", "chats"): frozenset({"worktree", "message"}),
+    ("POST", "chats/{id}/send"): frozenset({"message"}),
 }
 
 _REFUSALS = {
@@ -476,6 +513,39 @@ _SETUP_MESSAGES = {
     **checks_api._MESSAGES,
     "not_flagged": "That check no longer runs in every new worktree. Run it from Checks.",
 }
+# A worker chat refusal's status by code (`WorkerError`): 409 for any other, the root codes
+# `SessionRoots.prepare` passes through included; and its fixed message, `_CHAT_REFUSED` for a
+# code without one.
+_CHAT_STATUS = {
+    "not_allowed": 403,
+    "not_your_worktree": 403,
+    "unknown_chat": 404,
+    "invalid_input": 400,
+    "unavailable": 503,
+}
+_CHAT_REFUSED = "The worker chat couldn't start in that worktree."
+_CHAT_MESSAGES = {
+    "not_allowed": "A worker chat or a profile's run can't start worker chats.",
+    "not_your_worktree": "A worker chat starts only in a worktree this chat made.",
+    "unknown_chat": "That isn't a worker chat this chat started.",
+    "invalid_input": "Check the request.",
+    "unavailable": "VIKI Agent couldn't do that just now.",
+    "workers_off": "Worker chats are off in Settings › Chat › Worker chats. Tell the owner.",
+    "workers_held": "VIKI's starts are held (Stop all or a paused plan), so no worker chat runs.",
+    "worktree_not_ready": "That worktree isn't ready.",
+    "vault_unavailable": "Worker chats need a vault open in VIKI Agent.",
+    "workers_full": f"{MAX_LIVE_WORKERS} worker chats are live. Stop a finished one first.",
+    "worktree_taken": "That worktree already had a worker chat. Make a new worktree.",
+    "workers_used_up": f"This chat has started its {MAX_WORKERS_PER_CHAT} worker chats.",
+    "not_sent": "The worker chat didn't get the message.",
+    "chat_ended": "That worker chat has ended.",
+    "chat_busy": "That worker chat is still working. Send again once it's idle.",
+    "chat_missing": "That worker chat's conversation can't be found.",
+    "worker_mode_changed": (
+        "Worker chats are no longer set to Auto, so this Auto worker gets no message. Tell the "
+        "owner."
+    ),
+}
 
 _Handler = Callable[[AgentGrant, str | None, dict[str, Any]], Coroutine[Any, Any, Response]]
 
@@ -542,6 +612,11 @@ def _answer(error: Exception) -> Response:
         message = issues_api.MESSAGES[error.code]
     elif isinstance(error, ProjectError | WorktreeError):
         code, status, message = _tree_refusal(error.code)
+    elif isinstance(error, WorkerError):
+        code, status = error.code, _CHAT_STATUS.get(error.code, 409)
+        message = _CHAT_MESSAGES.get(error.code, _CHAT_REFUSED)
+        if error.ended_by is not None:  # `chat_ended`: `chat`, `owner` or `failed`
+            extra["ended_by"] = error.ended_by
     else:
         code, status, message = "unavailable", 503, "VIKI Agent couldn't do that just now."
     if status >= 500:
@@ -554,7 +629,7 @@ def _operation(method: str, path: str) -> tuple[tuple[str, str] | None, str | No
     """The `OPS` key a request names, with the routine id a routine action, the day count or
     session id a usage operation, the Bot id a files operation, the workspace id (and `/<number>`)
     an issue operation, or the workspace id a pull operation carries, or the slug or id a project
-    operation names."""
+    operation names, or the worker's session id a chat operation names."""
     parts = path.split("/")
     if len(parts) in (2, 3) and parts[0] == "issues":
         name = "issues/{workspace_id}" + ("/{number}" if len(parts) == 3 else "")
@@ -575,8 +650,10 @@ def _operation(method: str, path: str) -> tuple[tuple[str, str] | None, str | No
         )
     ):
         operation, target = (method, f"projects/{{project}}/{parts[2]}"), parts[1]
-    elif len(parts) == 3 and parts[0] in ("routines", "worktrees"):
+    elif len(parts) == 3 and parts[0] in ("routines", "worktrees", "chats"):
         operation, target = (method, f"{parts[0]}/{{id}}/{parts[2]}"), parts[1]
+    elif len(parts) == 2 and parts[0] == "chats":
+        operation, target = (method, "chats/{id}"), parts[1]
     elif len(parts) == 3 and parts[0] == "usage" and parts[1] == "sessions":
         operation, target = (method, "usage/sessions/{id}"), parts[2]
     elif len(parts) == 2 and parts[0] == "usage":
@@ -667,6 +744,8 @@ def agent_routes(
     code_health: Callable[[], CodeHealth | None] = lambda: None,
     code_update: Callable[[], CodeUpdate | None] = lambda: None,
     storage: Callable[[], Awaitable[dict[str, Any]]] | None = None,
+    chats: Callable[[], WorkerChats | None] = lambda: None,
+    history: Callable[[str], HistoryPage] | None = None,
 ) -> list[Route]:
     """The agent surface's one route; `bots` and `usage` are None when the app has no Bots,
     `status` reports no vault's starter state when `bootstrap` is None, and the dictation
@@ -682,7 +761,10 @@ def agent_routes(
     `code_health` and `code_update` give the sync operations' services the same way as
     `projects`; without one, its operations answer 503 `unavailable`. `storage` answers
     `GET storage` (the window's storage reply); without it that operation answers 503
-    `unavailable`."""
+    `unavailable`. `chats` gives the worker chat service the same way as `projects`, and
+    `history` reads one page of a session's conversation (`catalog.history`) for `GET
+    chats/{id}`; without the service every chat operation, and without `history` that read,
+    answers 503 `unavailable`."""
     capacity = anyio.CapacityLimiter(MAX_IN_FLIGHT)
     # Reads the active vault's Kanban to check a new worktree's card.
     vault = VaultService(workspaces)
@@ -1266,12 +1348,15 @@ def agent_routes(
         if service is not None:
             held = changes.pending_targets("worktrees.setup")
             for row, view in zip(rows, shown, strict=True):
-                row["setup"] = (
-                    "held"
-                    if view.worktree_id in held
-                    else service.state(view.workspace_id, view.worktree_id)
-                )
+                row["setup"] = setup_state(service, held, view)
         return {"worktrees": rows, "truncated": truncated}
+
+    def setup_state(service: WorktreeReady, held: set[str], view: WorktreeView) -> str:
+        """A tree's `setup`: `held` while a setup of it waits for Apply (`held`), else its
+        setup check's newest run there."""
+        if view.worktree_id in held:
+            return "held"
+        return service.state(view.workspace_id, view.worktree_id)
 
     def tree_id(target: str | None) -> str:
         """The worktree id a change operation names; anything but a canonical id names none."""
@@ -1895,6 +1980,102 @@ def agent_routes(
     async def abort_tree(grant: AgentGrant, target: str | None, body: dict[str, Any]) -> Response:
         return await sync_tree(grant, target, "abort", body["head_oid"], None)
 
+    def chat_service() -> WorkerChats:
+        service = chats()
+        if service is None:
+            raise AgentChangeError("unavailable", 503, "Worker chats aren't available.")
+        return service
+
+    def chat_id(target: str | None) -> str:
+        """The worker's session id a chat operation names; anything but a canonical id names
+        none of the caller's."""
+        if target is None or not _canonical(target):
+            raise WorkerError("unknown_chat")
+        return target
+
+    def chat_trees(found: list[WorkerChatRow]) -> dict[str, WorktreeView | None]:
+        """Each row's worktree view: None for a tree gone, or without the worktree service."""
+        service = worktrees()
+        return {
+            row.worktree_id: None if service is None else service.view(row.worktree_id)
+            for row in found
+        }
+
+    def chat_view(
+        service: WorkerChats, row: WorkerChatRow, trees: dict[str, WorktreeView | None]
+    ) -> dict[str, Any]:
+        """`row` for its parent chat, with its live actor's state (`worker_read.row_view`)."""
+        return dict(row_view(row, service.session(row.session_id), trees[row.worktree_id]))
+
+    def tree_setup(worktree_id: str) -> str | None:
+        """The tree's `setup` as `tree_list` gives it; None without the setup service or the
+        tree."""
+        service, trees = ready(), worktrees()
+        if service is None or trees is None:
+            return None
+        view = trees.view(worktree_id)
+        if view is None:
+            return None
+        return setup_state(service, changes.pending_targets("worktrees.setup"), view)
+
+    async def start_chat(grant: AgentGrant, _target: str | None, body: dict[str, Any]) -> Response:
+        worktree, message = body["worktree"], body["message"]
+        if (
+            not isinstance(worktree, str)
+            or not _canonical(worktree)
+            or not isinstance(message, str)
+        ):
+            raise _refused("invalid_input")
+        # The caller is this chat's own session, never a field of the request.
+        started = await chat_service().start(grant.session_id, worktree, message)
+        changes.record(grant.id, grant.session_id, "chats.start", started.session_id)
+        reply: dict[str, Any] = {"chat": asdict(started)}
+        try:
+            setup = await run_sync(tree_setup, worktree)
+        except Exception as error:  # the worker runs: its reply must still reach the chat
+            logger.warning("worker chat: setup unreadable (%s)", type(error).__name__)
+            setup = "unavailable"
+        if setup is not None:
+            reply["setup"] = setup
+        return json_response(reply, 201)
+
+    async def list_chats(grant: AgentGrant, _target: str | None, _body: dict[str, Any]) -> Response:
+        service = chat_service()
+        found = await run_sync(service.rows, grant.session_id)
+        trees = await run_sync(chat_trees, found)
+        return json_response({"chats": [chat_view(service, row, trees) for row in found]})
+
+    async def read_chat(grant: AgentGrant, target: str | None, _body: dict[str, Any]) -> Response:
+        session_id = chat_id(target)
+        service = chat_service()
+        if history is None:
+            raise AgentChangeError("unavailable", 503, "Worker chats aren't available.")
+        read = history
+        # The caller's own row first: another chat's worker is `unknown_chat`, its text unread.
+        row = await run_sync(service.row, grant.session_id, session_id)
+        trees = await run_sync(chat_trees, [row])
+        page = await run_sync(read, session_id)
+        return json_response(
+            {"chat": chat_view(service, row, trees), "history": history_view(page)}
+        )
+
+    async def send_chat(grant: AgentGrant, target: str | None, body: dict[str, Any]) -> Response:
+        message = body["message"]
+        if not isinstance(message, str):
+            raise _refused("invalid_input")
+        session_id = chat_id(target)
+        delivery = await chat_service().send(grant.session_id, session_id, message)
+        changes.record(grant.id, grant.session_id, "chats.send", session_id)
+        return json_response({"chat": {"session_id": session_id, "delivery": delivery}})
+
+    async def stop_chat(grant: AgentGrant, target: str | None, _body: dict[str, Any]) -> Response:
+        session_id = chat_id(target)
+        service = chat_service()
+        row = await service.stop(grant.session_id, session_id)
+        changes.record(grant.id, grant.session_id, "chats.stop", session_id)
+        trees = await run_sync(chat_trees, [row])
+        return json_response({"chat": chat_view(service, row, trees)})
+
     handlers: dict[tuple[str, str], _Handler] = {
         ("GET", "status"): get_status,
         ("GET", "settings"): get_settings,
@@ -1932,6 +2113,11 @@ def agent_routes(
         ("POST", "worktrees/{id}/update"): update_tree,
         ("POST", "worktrees/{id}/abort"): abort_tree,
         ("GET", "storage"): get_storage,
+        ("POST", "chats"): start_chat,
+        ("GET", "chats"): list_chats,
+        ("GET", "chats/{id}"): read_chat,
+        ("POST", "chats/{id}/send"): send_chat,
+        ("POST", "chats/{id}/stop"): stop_chat,
     }
 
     async def admitted(request: Request) -> Response:

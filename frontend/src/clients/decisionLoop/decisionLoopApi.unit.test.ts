@@ -375,6 +375,28 @@ describe("Decision API routes: method, path, body and parser", () => {
     }
   });
 
+  it("POSTs workers/{session_id}/stop with no body, returning the missions block", async () => {
+    const id = "802cfd61-3418-4373-8d49-3f5e5b019d92";
+    const block = { ...EXAMPLES.page.missions, workers: [] };
+    const { api, fetchImpl } = setup(reply(block));
+    expect(await api.stopWorker(id)).toEqual(block);
+    const { route, init } = sent(fetchImpl);
+    expect(route).toBe(`/api/v2/decision/workers/${id}/stop`);
+    expect(init.method).toBe("POST");
+    expect(init.body).toBeUndefined();
+  });
+
+  it("encodes the worker id, and surfaces a refusal as a DecisionLoopApiError", async () => {
+    const { api, fetchImpl } = setup(
+      reply({ error: { code: "unknown_item", message: "no such worker" } }, 404),
+    );
+    const failure = await asError(api.stopWorker("a/b"));
+    expect(sent(fetchImpl).route).toBe("/api/v2/decision/workers/a%2Fb/stop");
+    expect(failure).toBeInstanceOf(DecisionLoopApiError);
+    expect(failure.code).toBe("unknown_item");
+    expect(failure.status).toBe(404);
+  });
+
   it("refuses a non-UUID routine id for a seat before fetching", async () => {
     for (const name of ["startSeat", "stopSeat"] as const) {
       const { api, fetchImpl } = setup(reply(EXAMPLES.page.missions));

@@ -90,6 +90,51 @@ describe("parses every example", () => {
   it("page.missions (GET missions, POST missions/stop)", () => {
     expect(parsePageMissions(EXAMPLES.page.missions)).toEqual(EXAMPLES.page.missions);
   });
+  it("missions.workers lists worker chats, and a missing key reads as none", () => {
+    const base = EXAMPLES.page.missions;
+    const worker = {
+      session_id: "802cfd61-3418-4373-8d49-3f5e5b019d92",
+      worktree: "C:/tmp/worker-1",
+      project: "viki-agent",
+      started_at: "2026-10-21T14:00:00.000Z",
+    };
+    const parsed = parsePageMissions({ ...base, workers: [worker] });
+    expect(parsed?.workers).toEqual([worker]);
+    expect(parsePageMissions({ ...base, workers: [] })?.workers).toEqual([]);
+    const { workers: _old, ...withoutWorkers } = base;
+    expect(parsePageMissions(withoutWorkers)?.workers).toEqual([]);
+    expect(parsePage({ ...EXAMPLES.page, missions: withoutWorkers })?.missions.workers).toEqual([]);
+    expect(
+      parsePage({ ...EXAMPLES.page, missions: { ...base, workers: [worker] } })?.missions.workers,
+    ).toEqual([worker]);
+  });
+  it("a present but malformed missions.workers is refused", () => {
+    const base = EXAMPLES.page.missions;
+    const worker = {
+      session_id: "802cfd61-3418-4373-8d49-3f5e5b019d92",
+      worktree: "C:/tmp/worker-1",
+      project: "viki-agent",
+      started_at: "2026-10-21T14:00:00.000Z",
+    };
+    const bad: unknown[] = [
+      null,
+      "x",
+      {},
+      [null],
+      [{ ...worker, extra: 1 }],
+      [{ session_id: worker.session_id, worktree: "w", project: "p" }],
+      [{ ...worker, session_id: "not-a-uuid" }],
+      [{ ...worker, worktree: 1 }],
+      [{ ...worker, project: null }],
+      [{ ...worker, started_at: "14:00" }],
+      [{ ...worker, worktree: "a\u0000b" }],
+      Array.from({ length: 21 }, () => worker),
+    ];
+    for (const workers of bad) {
+      expect(parsePageMissions({ ...base, workers })).toBeNull();
+      expect(parsePage({ ...EXAMPLES.page, missions: { ...base, workers } })).toBeNull();
+    }
+  });
   it("missions.hold is null or an exact {until: stamp | null}", () => {
     const base = EXAMPLES.page.missions;
     for (const hold of [{ until: "2026-10-21T14:00:00.000Z" }, { until: null }, null]) {
@@ -314,11 +359,13 @@ function mutations(
  *   chat id), so the item, and the launcher it sits in, both stay valid;
  * - `learning.bias` and a topic's own fitted offset are the only learning numbers this client
  *   accepts negative (bounds [-3, 1] and [-1.5, 1.5]), so the
- *   sweep's generic "becomes -1" mutation on them is still in range and the page stays valid.
+ *   sweep's generic "becomes -1" mutation on them is still in range and the page stays valid;
+ * - a missions block without `workers` parses as no workers (a new window on an older server
+ *   until the restart), so dropping that key still parses.
  * Every other generated mutation is expected to fail the whole parse.
  */
 const EXPECTED_TO_STILL_PARSE =
-  /evidence\.\d+\.session_id is dropped|learning\.bias\.(start|now) is negative|learning\.topics\.\d+\.(start|now) is negative/;
+  /evidence\.\d+\.session_id is dropped|learning\.bias\.(start|now) is negative|learning\.topics\.\d+\.(start|now) is negative|missions\.workers is dropped|root\.workers is dropped/;
 
 /** Runs every one-field mutation of `example` through `parse` and asserts each is refused,
  * except the one documented case above, which this asserts still parses. */

@@ -49,8 +49,12 @@ class Spawns:
         return await self.fake(argv, cwd, env)
 
 
+async def _no_worker(_session_id: str) -> None:
+    return None
+
+
 def _manager(
-    tmp_path: Path, script: list[Entry], *, bind: bool = True
+    tmp_path: Path, script: list[Entry], *, bind: bool = True, workers: bool = True
 ) -> tuple[SessionManager, Spawns, AgentGrants]:
     spawns = Spawns(script)
     (tmp_path / "home" / "sessions").mkdir(parents=True, exist_ok=True)
@@ -70,6 +74,9 @@ def _manager(
     grants = AgentGrants(CLI)
     if bind:
         manager.bind_agent_cli(grants)
+        if workers:
+            # The server binds the worker check wherever it binds keys (E3); no row: None.
+            manager.bind_workers(_no_worker)
     return manager, spawns, grants
 
 
@@ -188,6 +195,24 @@ async def test_no_key_outside_a_flagged_ordinary_chat(tmp_path: Path, kind: str)
         actor = manager.create(SID, root_resolver=root, agent_cli=True)
     else:
         actor = manager.create(SID, agent_cli=True)
+    seen = watch(actor)
+    assert await actor.send("hello")
+    await seen.until("turn.done")
+    [env] = spawns.envs
+    assert not any(name.upper().startswith("VIKI_AGENT_") for name in env)
+    assert not grants._grants
+    await actor.close()
+
+
+@pytest.mark.parametrize("made_by", ["create", "open"])
+async def test_no_key_while_no_worker_check_is_bound(tmp_path: Path, made_by: str) -> None:
+    """Without the worker check a spawn cannot tell a worker from an ordinary chat, so a bound
+    key registry alone gives no chat a key."""
+    manager, spawns, grants = _manager(tmp_path, TURN, workers=False)
+    if made_by == "create":
+        actor = manager.create(SID, agent_cli=True)
+    else:
+        actor = manager.open(SID, agent_cli=True)
     seen = watch(actor)
     assert await actor.send("hello")
     await seen.until("turn.done")

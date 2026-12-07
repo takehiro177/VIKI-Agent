@@ -947,6 +947,7 @@ async def test_page_counts_the_day(rig: Rig) -> None:
     assert (page["counts"]["shown"], page["data"]["episodes"]) == (1, 2)
     assert page["missions"] == {
         "running": [mission],
+        "workers": [],
         "today": {"prepare": 1, "run": 0},
         "limits": {"prepare": 5, "run": 3},
         "hold": None,
@@ -1747,6 +1748,7 @@ async def test_the_owner_starts_and_stops_missions(rig: Rig) -> None:
     assert "\nDeadline: none\n" in rig.host.actors[session].sent[0]
     assert await rig.service.missions() == {
         "running": [mission],
+        "workers": [],
         "today": {"prepare": 1, "run": 0},
         "limits": {"prepare": 5, "run": 3},
         "hold": None,
@@ -1771,6 +1773,7 @@ async def test_the_owner_starts_and_stops_missions(rig: Rig) -> None:
     assert (again["work"], again["state"]) == ("run", "running")
     assert await rig.service.stop_missions() == {
         "running": [],
+        "workers": [],
         "today": {"prepare": 1, "run": 1},
         "limits": {"prepare": 5, "run": 3},
         "hold": None,

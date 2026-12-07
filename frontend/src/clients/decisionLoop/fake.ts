@@ -116,6 +116,8 @@ export function createFakeDecisionLoopApi(
 ): FakeDecisionLoopApi {
   const { _nullable: _paths, error: _error, ...views } = decisionLoopExamples();
   const data: FakeDecisionLoopData = { ...views, ...structuredClone(seed) };
+  // A seed shaped like an older server's page may omit workers; the fake then starts with none.
+  data.page.missions.workers ??= [];
   const requests: FakeDecisionLoopRequest[] = [];
   const failures = new Map<keyof DecisionLoopApi, DecisionLoopApiError>();
 
@@ -535,8 +537,19 @@ export function createFakeDecisionLoopApi(
     async stopAllMissions() {
       record("stopAllMissions");
       data.page.missions.running = [];
+      data.page.missions.workers = [];
       data.launcher.working = 0;
       return structuredClone(data.page.missions);
+    },
+    async stopWorker(sessionId) {
+      record("stopWorker", sessionId);
+      const missions = data.page.missions;
+      const workers = missions.workers ?? [];
+      if (!workers.some((worker) => worker.session_id === sessionId)) {
+        return refuse("unknown_item");
+      }
+      missions.workers = workers.filter((worker) => worker.session_id !== sessionId);
+      return structuredClone(missions);
     },
     async startSeat(routineId) {
       record("startSeat", routineId);

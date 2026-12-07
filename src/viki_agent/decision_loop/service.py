@@ -12,9 +12,10 @@ suggestion, and `delete` removes selected data and answers `{deleted, kept}`;
 `test` answers the TestResult; `calls` the Calls list and `call` one CallDetail, its answers
 decoded and labelled by the playbook; `missions` and `stop_missions` the Page's missions block;
 `start_mission` and `stop_mission` a Mission; `start_seat` and `stop_seat` the missions block, as
-`stop_missions` does (which also stops every seat run and every check run), and so do `run_checks`,
-`stop_checks` and `suggest_inbox`; `create_proposal` and `act_proposal` answer
-`{proposal}`, a question proposal's Approvals inbox item, and `proposal` its inspector's view;
+`stop_missions` does (which also stops every seat run, check run and worker chat), and so do
+`run_checks`, `stop_checks`, `suggest_inbox` and `stop_worker`; `create_proposal` and
+`act_proposal` answer `{proposal}`, a question proposal's Approvals inbox item, and `proposal`
+its inspector's view;
 `act_change` answers `{change, draft}` (`wire.change_act_view`), a vault-change proposal's
 Approvals inbox item as the act left it and the draft an approval answers; `presence` and
 `observe` answer nothing.
@@ -49,17 +50,28 @@ hold, and the user's own mission start runs while it holds. That start needs a v
 policy allows its work (`detectors.POLICY_WORK`), as the user's other starts read it.
 
 Stop all (`stop_missions`) tells the engine first (`engine.note_stop_all`), so a cycle in flight
-starts nothing more, then stops the missions, the seat runs and the check runs, each even when one
-before it failed; the first failure is then its answer. With a `cards` port (`CardStops`) it
-stops, last and whatever failed before, the live runs of the cards that started by themselves; that
-stop is logged as one fixed line when it fails and is never the answer.
+starts nothing more, then stops the missions, the seat runs, the check runs and, with a `workers`
+port (`WorkerStops`), the worker chats, each even when one before it failed; the first failure is
+then its answer. The workers' stop comes after the engine's Stop-all count has moved, which a
+worker's send admitted before it rechecks. With a `cards` port (`CardStops`) it stops, last and
+whatever failed before, the live runs of the cards that started by themselves; that stop is logged
+as one fixed line when it fails and is never the answer.
+
+The worker chats are VIKI's chats in the worktrees it made (`workers`, `WorkerStops`). The
+missions block and the page's `missions.workers` list the running ones, read in a worker thread;
+the user's Stop of one (`stop_worker`) ends it and keeps its chat, `unknown_item` when no open
+worker has that id. The launcher's `started` lists their chats too. A worker read that fails lists
+none, logged as one fixed line, and fails no view. Without the port the views list no workers and
+`stop_worker` answers `unavailable`.
 
 The user's Start on a seat (`start_seat`) goes to the `seats` port (`SeatHost`) and, like the
 user's mission start, runs while the plan brake holds and in quiet hours. It needs Decision on
 and not paused, a team grant of "ask" or "allowed", a vault that is not chat-only and whose live
 policy is "ordinary", complete facts, and a routine `seats.startable` accepts; any other case is
 `not_applicable`. The port's claim enforces the daily limit `limit_team`. Without a port the seat
-routes answer `unavailable`. `missions.team` and the launcher's `started` read the port, too.
+routes answer `unavailable`. `missions.team` and the launcher's `started` read the port, too: the
+launcher keeps an equal share of `wire.MAX_STARTED` for the missions' chats, the seat port's
+decision sessions and the worker chats, and splits a share one leaves unused among the others.
 
 The user's Run checks (`run_checks`) goes to the `checks` port (`CheckHost`) and, like the seat
 start, runs while the plan brake holds and in quiet hours. It needs Decision on and not paused, a
@@ -122,7 +134,8 @@ the lock, so no candidate counted from rows read before them reaches a cycle. Ea
 `observe` wakes the engine: a presence change with "context", a mission start or stop with
 "mission", the others with "change". Refusals are the components' `DecisionLoopError` and
 `MissionError` codes. No view holds the key or a model id: a version is `wire.display_version`
-output. Nothing here logs, except Stop all's one fixed line when the cards' stop fails.
+output. Nothing here logs, except Stop all's one fixed line when the cards' stop fails and one
+fixed line per worker read that fails.
 """
 
 from __future__ import annotations
@@ -173,6 +186,8 @@ from viki_agent.decision_loop.contracts import (
     SeatHost,
     SeatRoutine,
     SeatTeam,
+    WorkerChat,
+    WorkerStops,
     item_key,
 )
 from viki_agent.decision_loop.cycle import decode_answers, work_grants
@@ -238,6 +253,7 @@ class _PageReads:
     changes_today: int
     hold: Hold | None
     team: SeatTeam | None
+    workers: list[WorkerChat]
 
 
 class DecisionLoopService:
@@ -262,11 +278,13 @@ class DecisionLoopService:
         checks: CheckHost | None = None,
         inbox: InboxHost | None = None,
         cards: CardStops | None = None,
+        workers: WorkerStops | None = None,
     ) -> None:
         self._plan_reading = plan_reading
         self._seats = seats
         self._checks = checks
         self._cards = cards
+        self._workers = workers
         self._inbox = inbox
         self._workspaces = workspaces
         self._engine = engine
@@ -500,14 +518,18 @@ class DecisionLoopService:
         return wire.mission_view(mission)
 
     async def stop_missions(self) -> dict[str, Any]:
-        """Stop every one of VIKI's running chats, seat runs and check runs; answer the missions
-        block, or raise the first stop's failure once every stop has run."""
+        """Stop every one of VIKI's running chats, seat runs, check runs and worker chats; answer
+        the missions block, or raise the first stop's failure once every stop has run."""
         self._engine.note_stop_all()
         stops: list[Callable[[], Awaitable[object]]] = [self._missions.stop_all]
         if self._seats is not None:
             stops.append(self._seats.stop_all)
         if self._checks is not None:
             stops.append(self._checks.stop_all)
+        if self._workers is not None:
+            # After `note_stop_all`: a worker's send admitted before this Stop all rechecks the
+            # engine's count before it sends, so the count must move before any worker ends.
+            stops.append(self._workers.stop_all)
         failure: Exception | None = None
         for stop in stops:
             # An unreadable store fails the missions' stop, yet a check run is cancelled from
@@ -524,6 +546,17 @@ class DecisionLoopService:
         self._engine.wake("mission")
         if failure is not None:
             raise failure
+        return await self.missions()
+
+    async def stop_worker(self, session_id: str) -> dict[str, Any]:
+        """The user's Stop of one of VIKI's worker chats (`WorkerStops.stop_owner`); answer the
+        missions block. `unknown_item` when it ended no open worker by that id, `unavailable`
+        without a `workers` port."""
+        if self._workers is None:
+            raise DecisionLoopError("unavailable")
+        if not await self._workers.stop_owner(session_id):
+            raise DecisionLoopError("unknown_item")
+        self._engine.wake("mission")
         return await self.missions()
 
     async def start_seat(self, routine_id: str) -> dict[str, Any]:
@@ -698,6 +731,7 @@ class DecisionLoopService:
             changes_today=reads.changes_today,
             hold=reads.hold,
             team=reads.team,
+            workers=reads.workers,
         )
 
     def _visible(self, items: Sequence[ItemRecord], now: datetime) -> list[ItemRecord]:
@@ -751,9 +785,12 @@ class DecisionLoopService:
     def _launcher_reads(self, local: datetime) -> _LauncherReads:
         scope, chat_only = self._scope()
         team = self._team(local)
-        started = self._missions.started_since(local - timedelta(days=STARTED_DAYS))
-        if team is not None:
-            started = _started(started, team.sessions)
+        since = local - timedelta(days=STARTED_DAYS)
+        started = _started(
+            self._missions.started_since(since),
+            () if team is None else team.sessions,
+            self._started_workers(since),
+        )
         return _LauncherReads(
             settings=self._read_settings(),
             items=self._open_items(scope, chat_only),
@@ -761,6 +798,28 @@ class DecisionLoopService:
             started=started,
             review=self._stats.review(scope, local),
         )
+
+    def _running_workers(self) -> list[WorkerChat]:
+        """The worker chats running now; none without a port or when the read fails (logged
+        as one fixed line), so a worker read never breaks a view."""
+        if self._workers is None:
+            return []
+        try:
+            return list(self._workers.running())
+        except Exception:
+            log.warning("decision read of the running worker chats failed")
+            return []
+
+    def _started_workers(self, since: datetime) -> list[str]:
+        """The worker chats started since `since`, newest first; none without a port or when
+        the read fails (logged as one fixed line)."""
+        if self._workers is None:
+            return []
+        try:
+            return list(self._workers.started_since(since))
+        except Exception:
+            log.warning("decision read of the started worker chats failed")
+            return []
 
     def _team(self, local: datetime) -> SeatTeam | None:
         """The seat port's counts for the user's day and the sessions of the last
@@ -796,6 +855,7 @@ class DecisionLoopService:
             changes_today=self._engine.changes.today(day),
             hold=self._hold(settings, local),
             team=self._team(local),
+            workers=self._running_workers(),
         )
 
     def _hold(self, settings: DecisionSettings, local: datetime) -> Hold | None:
@@ -1065,6 +1125,7 @@ class DecisionLoopService:
             check_running=check_running,
             hold=self._hold(settings, local),
             team=self._team(local),
+            workers=self._running_workers(),
         )
 
     def _seat_to_start(
@@ -1226,13 +1287,24 @@ class DecisionLoopService:
 # ---- helpers -----------------------------------------------------------------------------------
 
 
-def _started(missions: Sequence[str], sessions: Sequence[str]) -> list[str]:
-    """The launcher's `started`: up to half of `wire.MAX_STARTED` for each of the missions' chats
-    and the decision sessions, newest first, and any share one leaves unused for the other.
-    Neither list carries its start times, and a month of missions must not push every Bot run's
-    chat off the list."""
-    kept = list(missions[: max(wire.MAX_STARTED // 2, wire.MAX_STARTED - len(sessions))])
-    return [*kept, *sessions[: wire.MAX_STARTED - len(kept)]]
+def _started(missions: Sequence[str], sessions: Sequence[str], workers: Sequence[str]) -> list[str]:
+    """The launcher's `started`: an equal share of `wire.MAX_STARTED` for each of the missions'
+    chats, the decision sessions and the worker chats, each newest first and in that order, and
+    any share one leaves unused split among the others. No list carries its start times, and a
+    month of one source must not push every other source's chat off the list."""
+    sources = (missions, sessions, workers)
+    taken = [0] * len(sources)
+    room = wire.MAX_STARTED
+    while room:
+        wanting = [index for index, ids in enumerate(sources) if taken[index] < len(ids)]
+        if not wanting:
+            break
+        share = max(room // len(wanting), 1)  # a remainder below len(wanting) goes to the first
+        for index in wanting:
+            more = min(share, len(sources[index]) - taken[index], room)
+            taken[index] += more
+            room -= more
+    return [one for ids, count in zip(sources, taken, strict=True) for one in ids[:count]]
 
 
 def _places(item: ItemRecord) -> set[Opened]:

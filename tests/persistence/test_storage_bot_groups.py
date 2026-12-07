@@ -11,6 +11,7 @@ import pytest
 from tests.persistence.test_storage import (
     _after_step_46,
     _after_step_48,
+    _after_step_49,
     _downgrade_bot_code,
     _insert_profile_binding,
 )
@@ -41,8 +42,8 @@ def test_v38_upgrade_has_a_valid_backup_and_keeps_every_existing_row(tmp_path: P
     reopened = AppState(tmp_path / "state.json", Prefs())
     assert reopened.prefs(ordinary).model == qualified
     with reopened.store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (48,)
-        assert _every_row(connection) == _after_step_48(_after_step_46(before))
+        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
+        assert _every_row(connection) == _after_step_49(_after_step_48(_after_step_46(before)))
         for name, ddl in storage.BOT_THREAD_SCHEMAS.items():
             assert connection.execute(
                 "SELECT sql FROM sqlite_schema WHERE name=?", (name,)

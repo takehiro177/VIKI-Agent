@@ -95,6 +95,7 @@ DECISION_ROUTES = {
     ("POST", "missions"),
     ("POST", "missions/stop"),
     ("POST", "missions/{mission_id}/stop"),
+    ("POST", "workers/{session_id}/stop"),
     ("POST", "proposals"),
     ("GET", "proposals/{proposal_id}"),
     ("POST", "proposals/{proposal_id}"),

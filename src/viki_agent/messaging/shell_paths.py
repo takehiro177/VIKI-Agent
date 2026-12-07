@@ -1,5 +1,6 @@
 r"""Vault places in shell commands: which Bot shell commands name the vault's memory, Bot memory,
-`.claude` folders or instruction files, or the app's data folder, read from the command text.
+`.claude` folders or instruction files, the app's data folder or Claude Code's own homes, read
+from the command text.
 
 Pure and lexical: no filesystem access, so no link, junction or short-name resolution. It reads
 every token of `push_guard`'s variants (the command and its expansion variants, each split both
@@ -16,6 +17,11 @@ cut from each segment, as Windows stores the name.
   the Bot memory area: the database and its journal, settings, logs, run files), except under
   `<data>/session-tmp`, where each Claude process's own temp folder is made: the hook cannot tell
   which one is this session's, so all of `session-tmp` stays open.
+- It refuses with `MSG_CLAUDE_HOME` when it is or lies in one of Claude Code's homes
+  (`FenceRoots.claude_homes`: `~/.claude`, `~/.claude.json`, the app's Claude home and each
+  account's folder), every test below that names the data folder naming a home too, with no
+  folder left open. They are a list apart from the vault's places, so a worktree's own `.claude`
+  folder and instruction files are not refused.
 - A relative path that holds a separator is read against the hook's working folder (the
   session's own folder when the hook names none), so `memory/x` refuses there when that folder is
   the vault. A bare word (`memory`, `AGENTS.md`, `*.md`) is not read as a path (D-3).
@@ -55,6 +61,7 @@ from typing import TYPE_CHECKING
 
 from viki_agent.messaging.push_guard import (
     MAX_COMMAND,
+    MSG_CLAUDE_HOME,
     MSG_DATA,
     MSG_GUARD_FAILED,
     MSG_TOO_LONG,
@@ -264,6 +271,15 @@ def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None
     if vault is None or app_memory is None or base is None or len(app_memory) < 3:
         return MSG_GUARD_FAILED
     data = app_memory[:-1]
+    # The places kept beside the vault's, each with its refusal and the one folder under it
+    # left open: the data folder but its `session-tmp`, and Claude Code's homes. A home is a
+    # separate list, so a worktree's own `.claude` folder stays ordinary work.
+    kept: list[tuple[_Place, str | None, str]] = [(data, SESSION_TMP, MSG_DATA)]
+    for path in roots.claude_homes:
+        claude_home = _place(path)
+        if claude_home is None or len(claude_home) < 2:
+            return MSG_GUARD_FAILED
+        kept.append((claude_home, None, MSG_CLAUDE_HOME))
     home = os.path.expanduser("~")
     folders = [app_memory, *(vault + folder for folder in _FOLDERS)]
     inside = INSTRUCTION_NAMES | {".claude"}
@@ -278,22 +294,24 @@ def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None
             and _matches(place[len(vault) :], inside)
         )
 
-    def in_data(place: _Place) -> bool:
-        return _names(place, data) and not (
-            len(place) > len(data) and place[len(data)] == SESSION_TMP
+    def in_kept(place: _Place, root: _Place, open_folder: str | None) -> bool:
+        return _names(place, root) and not (
+            len(place) > len(root) and place[len(root)] == open_folder
         )
 
-    def near_data(place: _Place, text: str) -> bool:
-        """An odd word's literal place that glue or a glob can make the data folder: its parent
+    def near_kept(place: _Place, text: str, root: _Place) -> bool:
+        """An odd word's literal place that glue or a glob can make a kept folder: its parent
         and a last segment, maybe a glob, its name starts with (`.../Local/viki-ag{e,x}nt`,
         `.../viki[-]agent`, `.../vik?{-agent,}`), or the parent itself with a separator after it
         (`.../Local/[v]iki-agent`)."""
-        if len(place) == len(data) and place[:-1] == data[:-1]:
-            return fnmatchcase(data[-1], place[-1] + "*")
-        return place == data[:-1] and text.endswith(("/", "\\"))
+        if len(place) == len(root) and place[:-1] == root[:-1]:
+            return fnmatchcase(root[-1], place[-1] + "*")
+        return place == root[:-1] and text.endswith(("/", "\\"))
 
-    def data_tail(tail: _Place, text: str, first: bool, cut: bool) -> bool:
-        """A tail naming the data folder: its name after its parent's name, or first when the
+    def kept_tail(
+        tail: _Place, text: str, first: bool, cut: bool, root: _Place, open_folder: str | None
+    ) -> bool:
+        """A tail naming a kept folder: its name after its parent's name, or first when the
         word holds a separator (`$X/viki-agent`, `viki-agent/x`) or `first` holds (the name sits
         right after an expansion's end, not as a command word: `${X}viki-agent`); the name as a
         command word is the app's command (`$(viki-agent kanban list)`). When the word runs on
@@ -301,15 +319,19 @@ def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None
         separated = "/" in text or "\\" in text
         for k, segment in enumerate(tail):
             open_end = cut and k == len(tail) - 1
-            if not fnmatchcase(data[-1], segment + "*" if open_end else segment):
+            if not fnmatchcase(root[-1], segment + "*" if open_end else segment):
                 continue
-            if (k == 0 and (separated or first)) or (k > 0 and tail[k - 1] == data[-2]):
+            if (k == 0 and (separated or first)) or (k > 0 and tail[k - 1] == root[-2]):
                 rest = tail[k + 1 :]
-                if not rest or rest[0] != SESSION_TMP:
+                if not rest or rest[0] != open_folder:
                     return True
         return False
 
-    spaced = [s for s in (*vault, *app_memory) if any(ch.isspace() for ch in s)]
+    spaced = [
+        s
+        for s in (*vault, *app_memory, *(s for root, _, _ in kept[1:] for s in root))
+        if any(ch.isspace() for ch in s)
+    ]
     for variant, tick_splits in itertools.product(expansion_variants(command), (False, True)):
         known: frozenset[str] | None = None
         if variant != command:
@@ -326,24 +348,29 @@ def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None
                 read = _reads(text, base, None if home.startswith("~") else home)
                 if any(protected(place) for place in read.places):
                     return MSG_VAULT
-                if any(in_data(place) for place in read.places):
-                    return MSG_DATA
+                for root, open_folder, message in kept:
+                    if any(in_kept(place, root, open_folder) for place in read.places):
+                        return message
                 # An odd word with a literal absolute start that reaches under the vault. One
                 # read from the working folder counts by its tail alone: `$WT/x` most likely
                 # brings its own root, and `open(notes/x.md)` names an ordinary note.
                 reaches = odd and not read.relative
                 if reaches and any(_names(place, vault) for place in read.places):
                     return MSG_VAULT
-                if reaches and any(near_data(place, text) for place in read.places):
-                    return MSG_DATA
+                for root, _, message in kept:
+                    if reaches and any(near_kept(place, text, root) for place in read.places):
+                        return message
                 if odd or read.by_tail:
                     tail, head = _tail(text)
                     if _matches(tail, marks):
                         return MSG_VAULT
                     named = not (whole and leads)
                     runs_on = cut and whole
-                    if data_tail(tail, text, named and whole and follows, runs_on) or (
-                        head and data_tail((*head, *tail), "", named, runs_on)
-                    ):
-                        return MSG_DATA
+                    first = named and whole and follows
+                    for root, open_folder, message in kept:
+                        if kept_tail(tail, text, first, runs_on, root, open_folder) or (
+                            head
+                            and kept_tail((*head, *tail), "", named, runs_on, root, open_folder)
+                        ):
+                            return message
     return None

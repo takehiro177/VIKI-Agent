@@ -198,6 +198,11 @@ KEYS: Mapping[str, SettingSpec] = {
     "chat.max_live_sessions": _spec(
         "chat.max_live_sessions", "number", None, 30, "now", False, bounds=(1, 999)
     ),
+    # Read at every worker start and spawn (`WorkerChats`). Outside agent_api.CHANGE_SETTINGS, so
+    # a chat's change waits for Apply.
+    "chat.worker_mode": _spec(
+        "chat.worker_mode", "enum", ("ask", "auto", "off"), "off", "now", False
+    ),
     # Read once at launch (`accounts.ClaudeAccounts`): the extra Claude homes, a JSON array of
     # `{"id", "label", "folder"}` (`_claude_accounts`). 8 entries of at most 1172 canonical
     # characters each (a 512-backslash folder and a 40-quote label, both escaped), 7 commas and

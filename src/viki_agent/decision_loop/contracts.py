@@ -16,6 +16,7 @@ What lives here:
 - the Look records `SaveRow`, `DeletedNote`, `VaultLook`, `WaitingChat`, `HeavyServer`,
   `UncertainSend`, `StoppedBridge` and `AppLook`;
 - the code look's records `CodeFolder` and `CodeLook`;
+- the worker chats' record `WorkerChat`;
 - the second looks' `SECOND_LOOKS`, `SECOND_LOOK_TYPES`, `FINDING_KINDS`, `UNTITLED_CHAT` and
   limits, with their records `SecondLookHint`, `Finding`, `LookRow`, `TriggerYield`, `KindYield`
   and `SecondLookYields`;
@@ -28,7 +29,7 @@ What lives here:
 - the inbox triage's `INBOX_TRIAGE`, `TRIAGE_PHASES` and `INBOX_SETTLE`, with their records
   `InboxRun` and `InboxLook`;
 - protocols `ModelPort`, `MissionHost`, `MissionSession`, `SeatHost`, `LookHost`, `CodeHost`,
-  `CheckHost`, `CardStops` and `InboxHost`; errors
+  `CheckHost`, `CardStops`, `WorkerStops` and `InboxHost`; errors
   `ModelError` and `DecisionLoopError`;
 - pure helpers `canonical_json`, `sha256_hex`, `item_key`, `parse_settings` and `quiet_until`.
 
@@ -1004,6 +1005,35 @@ class CardStops(Protocol):
     stopped. It runs on the event loop, and the caller treats a failure as logged, not raised."""
 
     async def stop_auto(self) -> int: ...
+
+
+@dataclass(frozen=True)
+class WorkerChat:
+    """A worker chat VIKI started in a worktree it made, running now: its `session_id`, the
+    `worktree`'s display name, its `project`'s (None for a worktree outside any project) and
+    `started_at`, the stamp its row was created at, as stored."""
+
+    session_id: str
+    worktree: str
+    project: str | None
+    started_at: str
+
+
+class WorkerStops(Protocol):
+    """What Decision reaches of VIKI's worker chats. `running` (the open workers with a live
+    chat, oldest first) and `started_since` (the ids of the workers started at or after `since`,
+    newest first, at most `MAX_STARTED` of the wire) read the store, so they run in a worker
+    thread, and either may raise. `stop_owner` is the user's Stop of one worker and answers
+    whether it ended an open one; `stop_all` ends every open worker and answers how many. Both
+    run on the event loop and never raise."""
+
+    def running(self) -> Sequence[WorkerChat]: ...
+
+    def started_since(self, since: datetime) -> Sequence[str]: ...
+
+    async def stop_owner(self, session_id: str) -> bool: ...
+
+    async def stop_all(self) -> int: ...
 
 
 @dataclass(frozen=True)

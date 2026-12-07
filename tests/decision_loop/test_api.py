@@ -141,6 +141,7 @@ ROUTES: tuple[Case, ...] = (
     ("POST", "missions", MISSION, 200),
     ("POST", f"missions/{ID}/stop", None, 200),
     ("POST", "missions/stop", None, 200),
+    ("POST", f"workers/{ID}/stop", None, 200),
     ("POST", f"seats/{ID}/start", None, 200),
     ("POST", f"seats/{ID}/stop", None, 200),
     ("POST", f"checks/{ID}/run", None, 200),
@@ -183,6 +184,7 @@ HEARD: dict[str, tuple[str, tuple[object, ...]]] = {
     "POST missions": ("start_mission", wire.parse_mission_start(MISSION)),
     f"POST missions/{ID}/stop": ("stop_mission", (ID,)),
     "POST missions/stop": ("stop_missions", ()),
+    f"POST workers/{ID}/stop": ("stop_worker", (ID,)),
     f"POST seats/{ID}/start": ("start_seat", (ID,)),
     f"POST seats/{ID}/stop": ("stop_seat", (ID,)),
     f"POST checks/{ID}/run": ("run_checks", (ID,)),
@@ -335,6 +337,9 @@ class Stub:
 
     async def stop_missions(self) -> dict[str, Any]:
         return await self._answer("stop_missions")
+
+    async def stop_worker(self, session_id: str) -> dict[str, Any]:
+        return await self._answer("stop_worker", session_id)
 
     async def start_seat(self, routine_id: str) -> dict[str, Any]:
         return await self._answer("start_seat", routine_id)
@@ -980,6 +985,7 @@ async def test_every_route_answers_its_view_over_the_real_service(rig: Rig) -> N
         assert set(block) == set(examples["page"]["missions"])
         assert block == {
             "running": [mission],
+            "workers": [],
             "today": {"prepare": 1, "run": 0},
             "limits": {"prepare": 5, "run": 3},
             "hold": None,

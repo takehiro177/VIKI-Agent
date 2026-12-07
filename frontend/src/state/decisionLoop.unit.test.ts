@@ -124,6 +124,7 @@ function createMockApi(): {
     startMission: unused("startMission"),
     stopMission: unused("stopMission"),
     stopAllMissions: unused("stopAllMissions"),
+    stopWorker: unused("stopWorker"),
     startSeat: unused("startSeat"),
     stopSeat: unused("stopSeat"),
     runChecks: unused("runChecks"),

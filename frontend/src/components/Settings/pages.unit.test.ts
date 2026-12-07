@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { KeySpec } from "../../clients/app/shellApi";
 import { settingsFixture } from "../../testShell";
-import { HIDDEN_KEYS, keyDesc, keyLabel, keysOnPage, SETTINGS_PAGES, valueLabel } from "./pages";
+import {
+  HIDDEN_KEYS,
+  keyDesc,
+  keyLabel,
+  keysOnPage,
+  SECTION_STARTS,
+  SETTINGS_PAGES,
+  valueLabel,
+} from "./pages";
 import { searchSettings } from "./SettingsSearch";
 
 const ROUTINE_KEYS = [
@@ -181,6 +189,23 @@ describe("keysOnPage", () => {
       "voice.read_aloud_rate",
     ]);
     expect(keyLabel("chat.other_sign_in")).toBe("Let Claude Code use its other sign-in methods");
+  });
+
+  it("puts Worker chats on Chat right after the sign-in switch, as its own section", () => {
+    const keys: Record<string, KeySpec> = {};
+    for (const key of ["chat.other_sign_in", "chat.worker_mode", "chat.max_live_sessions"])
+      keys[key] = {} as KeySpec;
+    expect(keysOnPage("chat", keys).known).toEqual([
+      "chat.other_sign_in",
+      "chat.worker_mode",
+      "chat.max_live_sessions",
+    ]);
+    expect(SECTION_STARTS["chat.worker_mode"]).toBe("Worker chats");
+    expect(keyLabel("chat.worker_mode")).toBe("Worker chats");
+    expect(keyDesc("chat.worker_mode")).toContain("up to 3 at once");
+    expect(valueLabel("chat.worker_mode", "off")).toBe("Off");
+    expect(valueLabel("chat.worker_mode", "ask")).toBe("Ask");
+    expect(valueLabel("chat.worker_mode", "auto")).toBe("Auto");
   });
 
   it("ends Chat with the two read-aloud keys and shows the notice flag on no page", () => {
