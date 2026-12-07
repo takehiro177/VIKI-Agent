@@ -90,7 +90,8 @@ passing tests before the change, and against the half-done loader the new test f
 600 rows load twice.
 
 The agent's replies are scripted. The app, the Decision engine's item, its hold and its start,
-the plan card, the edit on disk, the diff in the Code sidebar and the test output are real: the
+the plan card, the edit on disk, the diff in the file tab opened from the right sidebar's
+**Files** tab and the test output are real: the
 tests ran on the same code before the take, and again in the take's folder after **Approve**, with
 the same count. The chat's mode chip reads **Plan** before **Approve** and **Manual** after it. The
 example's project settings allow the edit and the test command, so no prompt appears.

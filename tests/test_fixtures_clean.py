@@ -277,24 +277,24 @@ type MediaAdmission = tuple[str, tuple[MediaSpan, ...]]
 # Each reviewed collision binds one regex category and byte span, not a string-wide exemption.
 # The complete file hash also pins the codec/container evidence reviewed for that span.
 _DEMO_ADMISSION: MediaAdmission = (
-    "f397928c168bbb676bdcea37d5a5562abffa72e617ed03c3c765c6d7722996d3",
+    "59ce76ca43796f2338d4a4deae4c55fff2c4854cb0ea08459c1cbf44cbe609fe",
     (
         (
             "non_allowlisted_email",
-            1589951,
-            1589957,
+            1589947,
+            1589953,
             "e61ececc2a576717da5f83691473d2e8a4666cc410e037dee54e447a390e46d1",
         ),
         (
             "non_allowlisted_email",
-            11394211,
-            11394218,
-            "0d911cc33f66d86c66c032496e14ea105acb4168cc7861874528563f64861ee5",
+            28610859,
+            28610866,
+            "b9ce63ced384b0dfb1a64570e65f7cdbd73855edbba27b10c91a95994211d074",
         ),
         (
             "non_allowlisted_email",
-            32176994,
-            32177002,
+            30847576,
+            30847584,
             "1d79f1c42a6d6fa2260d95e6d15ce8e22df52503b08725d0ff3e01db8c8611bc",
         ),
     ),
@@ -317,11 +317,7 @@ MEDIA_COLLISIONS: dict[str, MediaAdmission] = _with_private_collisions(
     {
         "docs/assets/videos/chat-launcher-demo.mp4": _DEMO_ADMISSION,
         "docs/assets/videos/viki-agent-cinematic-launch-paced.mp4": (
-            "f9a9972b370b0d9b15582ce29ceacaf8ee1f33fe99c0bd4024f5077f8dd5e43d",
-            (),
-        ),
-        "docs/assets/videos/viki-agent-cinematic-launch.png": (
-            "a890f701946adf09a5aece71f813d3413ff33b5dabaae2bc6603c990e8e4ff7c",
+            "b17499f8d3e4c32206b14cf91d5e11278d05a1f45b9e921d5ee71619aa3d2bd1",
             (),
         ),
     }
