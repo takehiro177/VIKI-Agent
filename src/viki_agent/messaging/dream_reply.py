@@ -114,6 +114,8 @@ def build_prompt(
         "- A fact is one short statement about this Bot's work that will matter again.",
         "- Every quote is copied exactly from the episode it names, 8 to 300 characters.",
         "- Propose nothing rather than something vague or already known.",
+        "- Score a lesson only when its trigger applied and the outcome is known; if the turn "
+        "would have gone the same without it, give no score.",
         f"- At most {max_proposals} proposals; lesson scores do not count.",
     ]
     if mode == "dream":

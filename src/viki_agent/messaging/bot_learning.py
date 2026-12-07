@@ -57,8 +57,11 @@ log = logging.getLogger(__name__)
 
 MAX_IMPORT_FILES = 40
 MAX_IMPORT_READS = 400  # earlier memory files one import call reads looking for new proposals
-# A lesson used this often and found helpful more often than harmful is offered as a skill.
+# A lesson used this often, found helpful SKILL_MARGIN more times than harmful, and judged helpful
+# in at least SKILL_SCORE_SESSIONS sessions is offered as a skill.
 SKILL_USES = 10
+SKILL_MARGIN = 3
+SKILL_SCORE_SESSIONS = 2
 MAX_SKILL_SESSIONS = 10
 _RESULT_NAMESPACE = uuid.UUID("6f1f2b7e-5d43-4c4e-9a59-0b1c3e8f6a21")
 ADD_OPS = frozenset({"lesson_add", "fact_add", "profile_add"})
@@ -376,13 +379,16 @@ class BotLearning:
     # --- proven lessons
 
     def offer_skills(self, workspace_id: str, bot_id: str, bot_name: str) -> int:
-        """Blocks. Offer each of the Bot's active lessons used at least SKILL_USES times, and
-        found helpful more often than harmful, as a skill proposal (`SkillProposalService`, its
+        """Blocks. Offer each of the Bot's active lessons used at least SKILL_USES times, found
+        helpful SKILL_MARGIN more times than harmful, with helpful scores from at least
+        SKILL_SCORE_SESSIONS sessions (`ProposalStore.helpful_sessions`; counts from before the
+        score ledger name no session), as a skill proposal (`SkillProposalService`, its
         `repeated_request` trigger) naming the sessions it was learned from. A name already held
         by a proposal or a skill is left alone. Answers how many were offered."""
         if self.skills is None:
             return 0
         stats = self.proposals.stats(workspace_id, bot_id)
+        agreed = self.proposals.helpful_sessions(workspace_id, bot_id)
         try:
             items = self.memories.list(workspace_id).items
         except MemoryServiceError:
@@ -397,7 +403,8 @@ class BotLearning:
                 or lesson is None
                 or stat is None
                 or stat.uses < SKILL_USES
-                or stat.helpful <= stat.harmful
+                or stat.helpful - stat.harmful < SKILL_MARGIN
+                or agreed.get(item.fields.id, 0) < SKILL_SCORE_SESSIONS
             ):
                 continue
             sessions = [

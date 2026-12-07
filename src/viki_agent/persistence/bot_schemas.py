@@ -214,9 +214,27 @@ LEARNING_TABLES = (
     "bot_episodes",
     "bot_session_taint",
     "bot_lesson_stats",
+    "bot_lesson_scores",
 )
 BOT_LEARNING_INDEXES = {
     "bot_episodes_bot": "CREATE INDEX bot_episodes_bot ON bot_episodes(bot_id,finished_at)",
+}
+# Step 50: the lesson score ledger, one verdict per lesson (`memory_id`) and episode in a
+# workspace, with the Bot and session it came from. Ids, the verdict and a stamp only, no text
+# (ADR-088), and no foreign keys; Bot and workspace removal delete its rows through
+# LEARNING_TABLES.
+BOT_LESSON_SCORE_SCHEMA_STEP = 50
+BOT_LESSON_SCORE_SCHEMAS = {
+    "bot_lesson_scores": """CREATE TABLE bot_lesson_scores (
+    workspace_id TEXT NOT NULL CHECK(length(workspace_id) = 36),
+    memory_id TEXT NOT NULL CHECK(length(memory_id) = 36),
+    episode_id TEXT NOT NULL CHECK(length(episode_id) = 36),
+    bot_id TEXT NOT NULL CHECK(length(bot_id) = 36),
+    session_id TEXT NOT NULL CHECK(length(session_id) = 36),
+    verdict TEXT NOT NULL CHECK(verdict IN ('helpful','harmful')),
+    scored_at TEXT NOT NULL CHECK(length(scored_at) = 24),
+    PRIMARY KEY (workspace_id, memory_id, episode_id)
+) STRICT""",
 }
 
 # One row per run a Bot, a relay member, a Kanban task thread, a routine, a check or a fix makes

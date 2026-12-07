@@ -961,8 +961,8 @@ after the memory rule and Bot rules, in three blocks:
 - `<lessons>`: up to 5 lessons of that Bot's own, each a **Trigger**, an **Action** and up to two
   examples, chosen by how often they helped.
 
-Each block is capped at 6,000 characters. A lesson that was recalled at least five times and
-judged harmful at least as often as helpful, or that has gone unused for 60 days, rests: it stays
+Each block is capped at 6,000 characters. A lesson that has at least five helpful or
+harmful scores with more harmful than helpful, or that has gone unused for 60 days, rests: it stays
 in the vault but is not recalled, and a dream run may propose retiring it. A Bot's own records
 come only from its Learning card (see [Learning](#learning)). A record is recalled only while its
 exact content is the one you approved on this computer: a note that says `status: approved` is
@@ -1113,9 +1113,13 @@ quiet** runs a dream after at least ten turns and a day since the last one. Eith
 the Bot has been quiet for 15 minutes, only for Bots in the active vault, at most six reflect
 runs and one dream run a day per Bot. They are VIKI Agent settings, shared by every Bot.
 
-A lesson used at least ten times and judged helpful more often than harmful is offered as a
-skill proposal (see [Skills and memory](using-the-app.md#skills-and-memory)), naming the
-conversations it was learned from.
+A run is asked to score a recalled lesson only when its trigger applied and the outcome is known. A lesson
+counts one score per turn, the first one given. A lesson used at least ten times, judged helpful
+at least three more times than harmful, with helpful scores from at least two conversations, is
+offered as a skill proposal (see [Skills and memory](using-the-app.md#skills-and-memory)),
+naming the conversations it was learned from. Scores from before this version count toward the
+totals but not toward the conversations, so an existing lesson needs helpful scores from two new
+conversations first.
 
 ### Web and MCP content
 

@@ -4,6 +4,7 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **Lessons need real scores.** A Bot's lesson rests after five helpful or harmful scores with more harmful than helpful, or after 60 days unused, and is offered as a skill at ten uses, three more helpful than harmful, from two conversations. After the upgrade a lesson nobody scored is recalled again until it has enough scores (or goes unused for 60 days), and an existing lesson needs helpful scores from two new conversations before it is offered as a skill.
 - **Worker chats.** VIKI can start up to 3 worker chats in worktrees it made; Settings › Chat › **Worker chats** sets their mode.
 - **A Bot's Home shows more.** A Bot's Home shows the plan's 5-hour use (or **Paused until** a time) and the next run, the lessons waiting for you, where each card works and how closed cards ended.
 - **A chat's Home shows its status, an outline of your prompts and the background commands Claude Code reports.** The commands show in a chat that is not a Bot's or a thread's.

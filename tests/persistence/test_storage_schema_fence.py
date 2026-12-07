@@ -20,6 +20,7 @@ from tests.persistence.test_storage import (
     _after_step_46,
     _after_step_48,
     _after_step_49,
+    _after_step_50,
     _downgrade_bot_code,
     _downgrade_routine_occurrences,
     _downgrade_work_home,
@@ -345,8 +346,10 @@ def test_upgrade_from_25_keeps_rows_behind_backup(tmp_path: Path) -> None:
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v25-model")
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
-        assert _every_row(connection) == _after_step_49(_after_step_48(_after_step_46(before)))
+        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
+        assert _every_row(connection) == _after_step_50(
+            _after_step_49(_after_step_48(_after_step_46(before)))
+        )
     (backup,) = tmp_path.glob("app.sqlite3.v25-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         state.store._validate(saved, (25,))  # the store's own check, at the version it names
@@ -396,8 +399,10 @@ def test_upgrade_from_26_keeps_rows_behind_backup(tmp_path: Path) -> None:
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v26-model")
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
-        assert _every_row(connection) == _after_step_49(_after_step_48(_after_step_46(before)))
+        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
+        assert _every_row(connection) == _after_step_50(
+            _after_step_49(_after_step_48(_after_step_46(before)))
+        )
     (backup,) = tmp_path.glob("app.sqlite3.v26-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         state.store._validate(saved, (26,))  # the store's own check, at the version it names
@@ -445,8 +450,10 @@ def test_upgrade_from_27_keeps_rows_behind_backup(tmp_path: Path) -> None:
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v27-model")
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
-        assert _every_row(connection) == _after_step_49(_after_step_48(_after_step_46(before)))
+        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
+        assert _every_row(connection) == _after_step_50(
+            _after_step_49(_after_step_48(_after_step_46(before)))
+        )
     (backup,) = tmp_path.glob("app.sqlite3.v27-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         state.store._validate(saved, (27,))  # the store's own check, at the version it names
@@ -496,10 +503,12 @@ def test_upgrade_from_29_keeps_rows_behind_backup(tmp_path: Path) -> None:
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v29-model")
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
-        assert _every_row(connection) == _after_step_49(_after_step_48(_after_step_46(before)))
+        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
+        assert _every_row(connection) == _after_step_50(
+            _after_step_49(_after_step_48(_after_step_46(before)))
+        )
     (backup,) = tmp_path.glob("app.sqlite3.v29-backup-*.sqlite3")
-    assert len(list(tmp_path.glob("*backup*"))) == 20  # Backups at v29 through v48.
+    assert len(list(tmp_path.glob("*backup*"))) == 21  # Backups at v29 through v49.
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         state.store._validate(saved, (29,))  # the store's own check, at the version it names
         assert saved.execute("PRAGMA user_version").fetchone() == (29,)
@@ -548,10 +557,12 @@ def test_upgrade_from_30_keeps_rows_behind_backup(tmp_path: Path) -> None:
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v30-model")
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
-        assert _every_row(connection) == _after_step_49(_after_step_48(_after_step_46(before)))
+        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
+        assert _every_row(connection) == _after_step_50(
+            _after_step_49(_after_step_48(_after_step_46(before)))
+        )
     (backup,) = tmp_path.glob("app.sqlite3.v30-backup-*.sqlite3")
-    assert len(list(tmp_path.glob("*backup*"))) == 19  # Backups at v30 through v48.
+    assert len(list(tmp_path.glob("*backup*"))) == 20  # Backups at v30 through v49.
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         state.store._validate(saved, (30,))  # the store's own check, at the version it names
         assert saved.execute("PRAGMA user_version").fetchone() == (30,)
@@ -600,10 +611,12 @@ def test_upgrade_from_31_keeps_rows_behind_backup(tmp_path: Path) -> None:
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v31-model")
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
-        assert _every_row(connection) == _after_step_49(_after_step_48(_after_step_46(before)))
+        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
+        assert _every_row(connection) == _after_step_50(
+            _after_step_49(_after_step_48(_after_step_46(before)))
+        )
     (backup,) = tmp_path.glob("app.sqlite3.v31-backup-*.sqlite3")
-    assert len(list(tmp_path.glob("*backup*"))) == 18  # Backups at v31 through v48.
+    assert len(list(tmp_path.glob("*backup*"))) == 19  # Backups at v31 through v49.
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         state.store._validate(saved, (31,))  # the store's own check, at the version it names
         assert saved.execute("PRAGMA user_version").fetchone() == (31,)
@@ -652,10 +665,12 @@ def test_upgrade_from_32_keeps_rows_behind_backup(tmp_path: Path) -> None:
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v32-model")
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
-        assert _every_row(connection) == _after_step_49(_after_step_48(_after_step_46(before)))
+        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
+        assert _every_row(connection) == _after_step_50(
+            _after_step_49(_after_step_48(_after_step_46(before)))
+        )
     (backup,) = tmp_path.glob("app.sqlite3.v32-backup-*.sqlite3")
-    assert len(list(tmp_path.glob("*backup*"))) == 17  # Backups at v32 through v48.
+    assert len(list(tmp_path.glob("*backup*"))) == 18  # Backups at v32 through v49.
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         state.store._validate(saved, (32,))  # the store's own check, at the version it names
         assert saved.execute("PRAGMA user_version").fetchone() == (32,)
@@ -704,10 +719,12 @@ def test_upgrade_from_33_keeps_rows_behind_backup(tmp_path: Path) -> None:
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v33-model")
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
-        assert _every_row(connection) == _after_step_49(_after_step_48(_after_step_46(before)))
+        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
+        assert _every_row(connection) == _after_step_50(
+            _after_step_49(_after_step_48(_after_step_46(before)))
+        )
     (backup,) = tmp_path.glob("app.sqlite3.v33-backup-*.sqlite3")
-    assert len(list(tmp_path.glob("*backup*"))) == 16  # Backups at v33 through v48.
+    assert len(list(tmp_path.glob("*backup*"))) == 17  # Backups at v33 through v49.
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         state.store._validate(saved, (33,))  # the store's own check, at the version it names
         assert saved.execute("PRAGMA user_version").fetchone() == (33,)
@@ -756,10 +773,12 @@ def test_upgrade_from_34_keeps_rows_behind_backup(tmp_path: Path) -> None:
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v34-model")
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
-        assert _every_row(connection) == _after_step_49(_after_step_48(_after_step_46(before)))
+        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
+        assert _every_row(connection) == _after_step_50(
+            _after_step_49(_after_step_48(_after_step_46(before)))
+        )
     (backup,) = tmp_path.glob("app.sqlite3.v34-backup-*.sqlite3")
-    assert len(list(tmp_path.glob("*backup*"))) == 15  # Backups at v34 through v48.
+    assert len(list(tmp_path.glob("*backup*"))) == 16  # Backups at v34 through v49.
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         state.store._validate(saved, (34,))  # the store's own check, at the version it names
         assert saved.execute("PRAGMA user_version").fetchone() == (34,)
@@ -808,8 +827,10 @@ def test_upgrade_from_35_keeps_rows_behind_backup(tmp_path: Path) -> None:
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v35-model")
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
-        assert _every_row(connection) == _after_step_49(_after_step_48(_after_step_46(before)))
+        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
+        assert _every_row(connection) == _after_step_50(
+            _after_step_49(_after_step_48(_after_step_46(before)))
+        )
     (backup,) = tmp_path.glob("app.sqlite3.v35-backup-*.sqlite3")
     assert backup.name.startswith("app.sqlite3.v35-backup-") and backup.suffix == ".sqlite3"
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:

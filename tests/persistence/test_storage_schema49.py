@@ -17,6 +17,7 @@ from tests.persistence.test_storage import (
     OTHER,
     SID,
     _after_step_49,
+    _after_step_50,
     _downgrade_worker,
     _workspace,
 )
@@ -119,13 +120,13 @@ def _read(database: Path) -> dict[str, list[Any]]:
 
 
 def test_fresh_store_is_49(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == storage.WORKER_SCHEMA_STEP == 49
+    assert storage.SCHEMA_VERSION == 50 and storage.WORKER_SCHEMA_STEP == 49
     assert storage.CARD_LINK_SCHEMA_STEP == 48
     assert storage.WORKER_SCHEMAS == {"worker_chats": _DDL}
     assert storage.WORKER_INDEXES == {"worker_chats_parent": _INDEX}
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema WHERE tbl_name='worker_chats' "
             "ORDER BY type,name"
@@ -150,8 +151,8 @@ def test_v48_store_upgrades_with_backup(tmp_path: Path) -> None:
 
     store = AppState(tmp_path / "state.json", Prefs()).store
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
-        assert _every_row(connection) == _after_step_49(before)
+        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
+        assert _every_row(connection) == _after_step_50(_after_step_49(before))
         assert connection.execute(
             "SELECT sql FROM sqlite_schema WHERE name='worker_chats_parent'"
         ).fetchone() == (_INDEX,)
@@ -221,7 +222,7 @@ def test_an_interrupted_migration_leaves_v48_untouched(
         assert connection.execute("PRAGMA user_version").fetchone() == (48,)
     assert not list(tmp_path.glob(".viki-migration-*"))
     AppState(tmp_path / "state.json", Prefs())  # the next open migrates cleanly
-    assert _read(database) == _after_step_49(rows)
+    assert _read(database) == _after_step_50(_after_step_49(rows))
 
 
 def test_a_v49_store_without_the_parent_index_is_incompatible(tmp_path: Path) -> None:

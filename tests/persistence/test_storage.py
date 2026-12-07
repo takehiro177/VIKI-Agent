@@ -507,6 +507,7 @@ def test_version_one_migrates_once_and_preserves_a_valid_metadata_backup(tmp_pat
         "v46",
         "v47",
         "v48",
+        "v49",
         "v5",
         "v6",
         "v7",
@@ -652,7 +653,8 @@ def _drop_schema_five(connection: sqlite3.Connection) -> None:
     _downgrade_work_home(connection)
     for table in (
         *storage.CARD_RUN_SCHEMAS,
-        *storage.LEARNING_TABLES,
+        # Step 50's ledger went with _downgrade_work_home.
+        *(name for name in storage.LEARNING_TABLES if name not in storage.BOT_LESSON_SCORE_SCHEMAS),
         *reversed(storage.INBOX_SUGGESTION_SCHEMAS),
         *reversed(storage.BOT_USAGE_SCHEMAS),
         *reversed(storage.BOT_CODE_SCHEMAS),
@@ -987,6 +989,7 @@ _CURRENT_SCHEMA_NAMES = sorted(
         *storage.CARD_LINK_SCHEMAS,
         *storage.WORKER_SCHEMAS,
         *storage.WORKER_INDEXES,
+        *storage.BOT_LESSON_SCORE_SCHEMAS,
     ]
 )
 _ROUTINE_TABLES = ",".join(f"'{name}'" for name in storage.ROUTINE_SCHEMAS)
@@ -1652,7 +1655,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
     store in the wild means exactly these objects and their autoindexes, so a later change takes
     its own schema step. The version literal is pinned here, so the refusals elsewhere really
     describe a store one version newer than this build's."""
-    assert SCHEMA_VERSION == 49
+    assert SCHEMA_VERSION == 50
     # What the rebuild changes is read off the shipped text rather than retyped: one CHECK each.
     for current, before, widened, narrow in (
         (
@@ -1672,7 +1675,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
         assert current.replace(widened, narrow) == before
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (49,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema "
             f"WHERE tbl_name IN ({_SCHEMA_THIRTEEN_TABLES}) ORDER BY type,name"
@@ -2156,6 +2159,7 @@ _SCHEMA_SEVEN_TABLES = sorted(
             and name not in storage.CARD_LINK_SCHEMAS
             and name not in storage.WORKER_SCHEMAS
             and name not in storage.WORKER_INDEXES
+            and name not in storage.BOT_LESSON_SCORE_SCHEMAS
             and name not in storage.BOT_USAGE_SCHEMAS
             and name not in storage.BOT_USAGE_INDEXES
             and name not in storage.BOT_SCHEMAS
@@ -2234,9 +2238,18 @@ _V45_WORKTREE_COLUMNS = "worktree_id,workspace_id,path,branch,base_oid,state,cre
 _V46_CHECK_COLUMNS = "check_id,workspace_id,body,timeout_s,created_at"
 
 
+def _downgrade_lesson_scores(connection: sqlite3.Connection) -> None:
+    """Undo step 50 so a fixture lowered from the current store validates at 49: drop
+    bot_lesson_scores. A store already lowered is left as it is."""
+    for table in storage.BOT_LESSON_SCORE_SCHEMAS:
+        connection.execute(f"DROP TABLE IF EXISTS {table}")
+
+
 def _downgrade_worker(connection: sqlite3.Connection) -> None:
-    """Undo step 49 so a fixture lowered from the current store validates at 48: drop
-    worker_chats, and its index with it. A store already lowered is left as it is."""
+    """Undo steps 50 and 49 so a fixture lowered from the current store validates at 48: undo
+    step 50, then drop worker_chats, and its index with it. A store already lowered is left as
+    it is."""
+    _downgrade_lesson_scores(connection)
     for table in storage.WORKER_SCHEMAS:
         connection.execute(f"DROP TABLE IF EXISTS {table}")
 
@@ -2329,6 +2342,12 @@ def _after_step_49(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
     """The rows step 49 leaves from `before`, read the same way: worker_chats comes empty;
     nothing else moves."""
     return {**before, "worker_chats": []}
+
+
+def _after_step_50(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
+    """The rows step 50 leaves from `before`, read the same way: bot_lesson_scores comes empty;
+    nothing else moves."""
+    return {**before, "bot_lesson_scores": []}
 
 
 def _downgrade_bot_code(connection: sqlite3.Connection) -> None:

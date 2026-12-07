@@ -14,10 +14,11 @@ from typing import Any, cast
 import pytest
 
 from tests.messaging.test_bot_learning import BOT, _learning
-from tests.vaults.test_memory import NOON, Harness, _harness
+from tests.vaults.test_memory import CREATED, NOON, Harness, _harness
 from viki_agent.automation.routines import stamp
 from viki_agent.messaging.bot_episodes import Episode
 from viki_agent.messaging.bot_learning import BotLearning, LearningError
+from viki_agent.messaging.bot_recall import creator_for
 from viki_agent.messaging.bot_reflect import (
     DREAM_MIN_EPISODES,
     QUIET,
@@ -25,6 +26,9 @@ from viki_agent.messaging.bot_reflect import (
     AutoLearning,
     LearningRunner,
 )
+from viki_agent.vaults import lesson_body
+from viki_agent.vaults.memory_record import Fields
+from viki_agent.vaults.memory_record import compose as compose_record
 
 NOW = datetime.fromtimestamp(NOON / 1e9, UTC)
 QUOTE = "I checked the abstract page and the version was v3"
@@ -102,7 +106,13 @@ def _transcript(tmp_path: Path, session_id: str, at: datetime) -> Path:
     return path
 
 
-def _episodes(learning: BotLearning, harness: Harness, tmp_path: Path, count: int) -> list[str]:
+def _episodes(
+    learning: BotLearning,
+    harness: Harness,
+    tmp_path: Path,
+    count: int,
+    lessons: tuple[str, ...] = (),
+) -> list[str]:
     sessions = []
     for n in range(count):
         session_id = str(uuid.uuid4())
@@ -120,7 +130,7 @@ def _episodes(learning: BotLearning, harness: Harness, tmp_path: Path, count: in
                 "success",
                 False,
                 1,
-                (),
+                lessons,
                 False,
             )
         )
@@ -213,6 +223,36 @@ async def test_a_run_without_a_block_or_past_its_deadline_proposes_nothing(
     await _finish(runner, tasks)
     assert learning.proposals.runs(BOT)[0].reason == "deadline" and session.interrupted
     assert learning.proposals.listing(BOT) == []
+
+
+async def test_a_reflect_then_a_dream_scoring_one_turn_count_it_once(
+    tmp_path: Path, rig: tuple[Harness, BotLearning]
+) -> None:
+    """AC-5: a dream reads the turn a reflect already scored; the same lesson and episode
+    count once."""
+    harness, learning = rig
+    memory_id = str(uuid.uuid4())
+    fields = Fields(memory_id, "assistant", "vault", "approved", CREATED, creator=creator_for(BOT))
+    lesson = lesson_body.Lesson("Citing a paper's number", "Check the newest version", ("v3",))
+    revision = harness.write(
+        f"memory/{memory_id}.md", compose_record(fields, lesson_body.compose(lesson)).encode()
+    )
+    harness.service._review(harness.wid, memory_id, revision)
+    _episodes(learning, harness, tmp_path, 1, (memory_id,))
+    score = {"op": "lesson_score", "target": "L1", "episode": "E1", "verdict": "helpful"}
+    tasks: set[asyncio.Task[Any]] = set()
+    runner = LearningRunner(
+        cast(Any, _Host(_Session(_reply([score])))), learning, _paths(tmp_path), tasks=tasks
+    )
+
+    for mode in ("reflect", "dream"):
+        await runner.start(BOT, mode)
+        await _finish(runner, tasks)
+
+    assert [run.mode for run in learning.proposals.runs(BOT)] == ["dream", "reflect"]
+    stat = learning.proposals.stats(harness.wid, BOT)[memory_id]
+    assert (stat.uses, stat.helpful, stat.harmful) == (1, 1, 0)
+    assert learning.proposals.helpful_sessions(harness.wid, BOT) == {memory_id: 1}
 
 
 async def test_a_run_needs_the_active_ordinary_vault(
