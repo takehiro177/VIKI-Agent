@@ -6,8 +6,9 @@ a fresh session and makes or reuses the card's one Bot copy, which the
 Engineer's task thread then runs in. Every refusal comes before the claim, in this order: the
 body (`invalid_body`); the vault is registered, persistent and ordinary (`vault_not_ordinary`);
 the card is a code card of one recorded project (`kanban.code_card`'s codes) in `todo` or
-`working` (`card_changed`); the Bot is of this vault and granted that project's folder
-(`not_granted`); a copy the card already has is not released (`card_cleaning`: its earlier
+`working` (`card_changed`); the Bot is one of this vault's, any one (`invalid_input`); that
+project's folder is a registered, trusted (`ordinary`) and persistent code folder
+(`untrusted`); a copy the card already has is not released (`card_cleaning`: its earlier
 worktree is still being cleaned up), is of that folder (`card_changed`), is not `kept`
 (`card_worktree_stuck`: a failed add left its folder, which the owner removes in Projects) and is
 ready (`failed`). A released copy whose worktree row is still `ready` in that folder with its
@@ -25,9 +26,9 @@ bound copy is reused, rechecked as above, or `BotCode.make_card` makes it (refus
 refused or failed Start leaves no live run. Once it holds, the card-run watch tracks the claimed
 run, which ends unless its session starts a turn in time.
 
-An automatic Start (`auto`) adds its refusals to the owner's, after the grant: the card reads
-`todo` (`card_changed`); the card's project is in `bots.auto_projects`, the settings read and are
-not read-only, and the project is still a trusted (`ordinary`), persistent code folder
+An automatic Start (`auto`) adds its refusals to the owner's, after the folder's trust: the card
+reads `todo` (`card_changed`); the card's project is in `bots.auto_projects`, the settings read
+and are not read-only, and the project is still a trusted (`ordinary`), persistent code folder
 (`auto_off`); the bound hold (`bind_hold`: Stop all, the plan pause) does not hold starts, an
 unbound or failing hold holding them (`auto_held`); the card was never started (`card_started`:
 it has a `card_runs` row or a `worktree_cards` link). In the claim's write, before
@@ -534,13 +535,18 @@ class CardLine:
         if found.status not in _STARTABLE:
             raise CodeError("card_changed")
         folder_id = projects[found.slug]
-        grant = self._store.bot_code_folder(bot_id)
         with self._store._connection() as connection:
             bot = connection.execute(
                 "SELECT workspace_id FROM bots WHERE bot_id=?", (bot_id,)
             ).fetchone()
-        if bot is None or bot[0] != vault_id or grant is None or grant["workspace_id"] != folder_id:
-            raise CodeError("not_granted")
+        if bot is None or bot[0] != vault_id:
+            raise CodeError("invalid_input")
+        try:
+            folder = self._workspaces.get(folder_id, kind="code")
+        except WorkspaceError:
+            raise CodeError("untrusted") from None
+        if folder.policy != "ordinary" or not folder.persistent:
+            raise CodeError("untrusted")
         if auto is not None:
             if found.status != "todo":
                 raise CodeError("card_changed")
@@ -713,12 +719,12 @@ class CardLine:
         copy = await _off_loop(self._store.card_copy, card["vault_id"], card["card_key"])
         if copy is None:
             try:
-                made = await self._code.make_card(bot_id, session_id, card)
+                made = await self._code.make_card(bot_id, session_id, card, folder_id)
             except StartError as exc:
                 raise CodeError(_MADE_CODES.get(exc.message, "failed")) from None
             if made is not None:
                 return {"worktree_id": made["worktree_id"], "branch": made["branch"]}, True
-            # Another creation won the card, or the grant changed meanwhile: read again.
+            # Another creation won the card, or the Bot or the folder's trust went: read again.
             copy = await _off_loop(self._store.card_copy, card["vault_id"], card["card_key"])
             if copy is None:
                 raise CodeError("failed")

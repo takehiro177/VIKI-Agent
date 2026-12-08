@@ -2045,74 +2045,19 @@ describe("BotsView team", () => {
     }
   });
 
-  describe("code folder grants in Remove and Reset", () => {
-    const granted: BotRow = { ...bot, code_folder: { workspace_id: "c1", name: "App" } };
-    const removal = () => t("bots.code_folder.remove_copies");
-
-    it("adds the copies sentence to Remove only when this Bot has a grant", async () => {
-      const { api } = setup({ selectedId: "b1" });
-      api.get.mockResolvedValue(detail(granted));
-      await click("Refresh Bots");
-      await click("Remove Bot");
-      let dialog = screen.getByRole("alertdialog");
-      expect(dialog.querySelector("p")?.textContent).toMatch(/pauses its owned routines/);
-      expect(dialog.querySelector("p")?.textContent?.endsWith(removal())).toBe(true);
-      await click2(dialog, "Cancel");
-
-      api.get.mockResolvedValue(detail({ ...bot, code_folder: null }));
-      await click("Refresh Bots");
-      await click("Remove Bot");
-      dialog = screen.getByRole("alertdialog");
-      expect(dialog.textContent).not.toContain(removal());
-      await click2(dialog, "Cancel");
-
-      api.get.mockResolvedValue(detail(bot));
-      await click("Refresh Bots");
-      await click("Remove Bot");
-      expect(screen.getByRole("alertdialog").textContent).not.toContain(removal());
+  it("keeps the seat sentence in Remove and no project-copies sentence", async () => {
+    const { api } = setup({ selectedId: "bc", team: team() });
+    api.list.mockResolvedValue({
+      bots: [bot, chiefBot],
+      scheduler: { state: "running", attended: true, paused: false },
     });
-
-    it("keeps the seat sentence and then adds the copies sentence", async () => {
-      const chief: BotRow = { ...chiefBot, code_folder: granted.code_folder ?? null };
-      const { api } = setup({ selectedId: "bc", team: team() });
-      api.list.mockResolvedValue({
-        bots: [bot, chief],
-        scheduler: { state: "running", attended: true, paused: false },
-      });
-      api.get.mockResolvedValue(detail(chief));
-      await click("Refresh Bots");
-      await click("Remove Bot");
-      const body = screen.getByRole("alertdialog").querySelector("p")?.textContent ?? "";
-      expect(body).toContain("stays in your team as Not started");
-      expect(body.endsWith(removal())).toBe(true);
-    });
-
-    it("adds the copies sentence to Reset when a Bot in this vault has a grant", async () => {
-      const { api } = setup({ selectedId: "b2" });
-      api.list.mockResolvedValue({
-        bots: [{ ...bot, bot_id: "b2", chat_session_id: "s2" }, granted],
-        scheduler: { state: "running", attended: true, paused: false },
-      });
-      await click("Refresh Bots");
-      await click("Reset Bots in this vault");
-      const body = screen.getByRole("alertdialog").querySelector("p")?.textContent ?? "";
-      expect(body).toMatch(/removes all Bots in this vault/);
-      expect(body.endsWith(removal())).toBe(true);
-    });
-
-    it("leaves Reset alone for grants in other workspaces and for no grant", async () => {
-      const { api } = setup({ selectedId: "b1" });
-      api.list.mockResolvedValue({
-        bots: [
-          { ...bot, code_folder: null },
-          { ...granted, bot_id: "b3", workspace_id: "w2", chat_session_id: "s3" },
-        ],
-        scheduler: { state: "running", attended: true, paused: false },
-      });
-      await click("Refresh Bots");
-      await click("Reset Bots in this vault");
-      expect(screen.getByRole("alertdialog").textContent).not.toContain(removal());
-    });
+    api.get.mockResolvedValue(detail(chiefBot));
+    await click("Refresh Bots");
+    await click("Remove Bot");
+    const body = screen.getByRole("alertdialog").querySelector("p")?.textContent ?? "";
+    expect(body).toContain("stays in your team as Not started");
+    expect(body).not.toMatch(/code copies|Worktrees/);
+    await click2(screen.getByRole("alertdialog"), "Cancel");
   });
 
   it("shows live status in rows, the desk and the summary, and re-checks on Refresh", async () => {

@@ -1,23 +1,19 @@
-"""Bot code copies: making a copy on a first send, the spawn recheck of a bound copy, and its
-description for the lists.
+"""Bot code copies: a Kanban card's copy made at its Start, the spawn recheck of a bound copy,
+and its description for the lists.
 
-A Bot's main chat or task thread works in its own copy, and the granted Bots of a Bot thread
-share one copy per project (`bot_code_copies`). `resolve` is the spawn hook. A granted
-Bot's main chat or task thread prepared interactively, with no task attempt, gets its copy on
-its first spawn only (before Claude Code ever started it, and while it has no copy row of any
-state); a granted Bot of a Bot thread gets the thread's copy of its folder, made on the first
-turn that needs it. The copy is a worktree made with the repository's hooks off from the
-folder's HEAD on `viki/bot-<yyyymmdd>-<hex6>`, its binding reserved with its `creating` row in
-one transaction, so the tree is a Bot copy to Git from the start. The folder's first copy
+A Kanban card's Start makes the card's one copy (`make_card`) of the card's project folder: a
+worktree made with the repository's hooks off from the folder's HEAD on
+`viki/bot-<yyyymmdd>-<hex6>`, its binding reserved with its `creating` row and linked to the card
+in one transaction, so the tree is a Bot copy to Git from the start. The folder's first copy
 records the Git-settings baseline every later Git action is checked against. One creation runs
-per chat or per Bot thread and folder; a spawn that asks meanwhile waits for it, and a
-cancelled spawn leaves it running to the end. Then, before every spawn, resume included, it
-rechecks the facts that copy was bound under and refuses the spawn rather than pass another
-path. A Kanban card's Start makes the card's one copy the same way (`make_card`), bound to its
-session and linked to the card in the same write; every task, check and fix session of the card
-then reaches that copy and never makes one, each Bot by its own grant, and only while no other
-session of the card has a live process. `describe` names copies for the worktree lists by
-stored Bot, chat and thread names.
+per session; a spawn of that session that asks meanwhile waits for it, and a cancelled spawn
+leaves it running to the end. Every task, check and fix session of the card then reaches that
+copy and never makes one, whichever Bot of the card's vault runs it, and only while no other
+session of the card has a live process. No spawn makes a copy: a main chat, task thread or Bot
+thread gets none on its first send, while a session's own copy bound before keeps resolving.
+`resolve` is the spawn hook: before every spawn, resume included, it rechecks the facts a copy
+was bound under and refuses the spawn rather than pass another path. `describe` names copies for
+the worktree lists by stored Bot, chat and thread names.
 Errors and logs carry fixed text and codes, never a path, ref, branch or id.
 """
 
@@ -66,10 +62,6 @@ from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 _LOGGER = logging.getLogger(__name__)
 
-MSG_UNGRANTED = (
-    "This chat works in a copy of a project that is no longer this Bot's project, so it "
-    "can't start. Give the folder back in Bot settings, or start a new conversation."
-)
 MSG_UNTRUSTED = (
     "This chat's project is no longer trusted or was removed from VIKI Agent, so it can't "
     "start. Trust it again in Settings, or start a new conversation."
@@ -80,14 +72,6 @@ MSG_MISSING = (
 )
 MSG_UNAVAILABLE = (
     "This chat's worktree was removed or isn't ready, so it can't start. Start a new conversation."
-)
-MSG_THREAD_BUSY = (
-    "Another Bot in this Bot thread is using its worktree now, so this turn can't start until "
-    "that one finishes."
-)
-MSG_CARD_UNGRANTED = (
-    "This chat works in a Kanban card's worktree, in a project this Bot isn't given, so it "
-    "can't start. Give the Bot the project in Bot settings, then send again."
 )
 MSG_CARD_BUSY = (
     "Another chat of this Kanban card is running in its worktree now, so this chat can't start "
@@ -105,21 +89,22 @@ MSG_LIMIT = (
     "VIKI Agent keeps at most 32 worktrees, so this chat's worktree can't be made. Remove one "
     "on the project page's Worktrees tab."
 )
+MSG_NOT_REPOSITORY = (
+    "This card's project isn't a Git repository with a commit yet, so its worktree can't be made."
+)
 # The folder's first copy needs a baseline of Git settings the guard refuses to read (a link or
 # a subfolder in a hooks folder, a path outside the folder). Nothing is left behind, so
 # `MSG_FAILED` would point at an empty Worktrees tab: the roots routes' sentence for the code.
 MSG_SETTINGS_UNREADABLE = roots_api._MESSAGES["git_settings_unavailable"]
 _MESSAGES = {
-    "ungranted": MSG_UNGRANTED,
     "untrusted": MSG_UNTRUSTED,
     "missing": MSG_MISSING,
     "unavailable": MSG_UNAVAILABLE,
-    "thread_busy": MSG_THREAD_BUSY,
-    "card_ungranted": MSG_CARD_UNGRANTED,
     "card_busy": MSG_CARD_BUSY,
     "folder_busy": MSG_FOLDER_BUSY,
     "failed": MSG_FAILED,
     "limit": MSG_LIMIT,
+    "not_repository": MSG_NOT_REPOSITORY,
     "git_settings_changed": GIT_SETTINGS_CHANGED,
     "git_settings_unavailable": MSG_SETTINGS_UNREADABLE,
 }
@@ -134,6 +119,9 @@ _NOT_MADE = {
     "vault_locked": "folder_busy",
     "worktree_limit": "limit",
     "capacity": "limit",
+    "not_repository": "not_repository",
+    "not_repository_root": "not_repository",
+    "no_commits": "not_repository",
     "git_settings_changed": "git_settings_changed",
     "git_settings_unavailable": "git_settings_unavailable",
 }
@@ -150,8 +138,7 @@ class BotCopyDescription(TypedDict):
 class _Bound:
     copy: CodeCopy
     worktree_id: str
-    others: tuple[str, ...]  # the other sessions of a shared Bot-thread copy or card worktree
-    busy: str  # the refusal while one of `others` has a live actor
+    others: tuple[str, ...]  # the other sessions of a card's worktree
     card: tuple[str, str] | None = None  # the card (vault id, card key) of a card's worktree
 
 
@@ -243,60 +230,50 @@ class BotCode:
     # --- the spawn hook (session.BotCodeResolver) -------------------------------------------
 
     async def resolve(self, session_id: str, settings_file: str) -> CodeCopy | None:
-        """The copy this spawn adds, made first when this is its first send; None for a session
-        with no copy. A session of a Kanban card reserves the card on the loop before its check
-        reads the card's sessions in a worker thread, until this returns or raises: while
-        another session of the card holds it, `card_busy`. session.py makes the actor live with
-        no await after this returns, so a sibling either sees the reservation or the live actor,
-        never neither."""
-        target = await asyncio.to_thread(self._target, session_id, settings_file)
-        card = target[2] if target is not None else None
+        """The copy this spawn adds, a bound one only (no spawn makes a copy); None for a
+        session with no copy. A session of a Kanban card reserves the card on the loop before
+        its check reads the card's sessions in a worker thread, until this returns or raises:
+        while another session of the card holds it, `card_busy`. session.py makes the actor live
+        with no await after this returns, so a sibling either sees the reservation or the live
+        actor, never neither."""
+        card = await asyncio.to_thread(self._target, session_id)
         if card is not None:
             if card in self._spawning:
                 raise _refused("card_busy")
             self._spawning[card] = session_id
         try:
-            return await self._resolve(session_id, settings_file, target, card)
+            return await self._resolve(session_id, settings_file, card)
         finally:
             if card is not None and self._spawning.get(card) == session_id:
                 del self._spawning[card]
 
     async def _resolve(
-        self,
-        session_id: str,
-        settings_file: str,
-        target: tuple[str, _Make | None, tuple[str, str] | None] | None,
-        card: tuple[str, str] | None,
+        self, session_id: str, settings_file: str, card: tuple[str, str] | None
     ) -> CodeCopy | None:
-        if target is not None:
-            key, make, _card = target
-            making = self._making.get(key)
-            if making is None and make is not None:
-                making = self._making[key] = asyncio.ensure_future(self._make(make))
-                making.add_done_callback(lambda done: self._made(key, done))
-            if making is not None:
-                # Shielded: a cancelled spawn leaves the creation to finish, never half made.
-                await asyncio.shield(making)
+        if (making := self._making.get(session_id)) is not None:
+            # A Start still making this session's card copy (`make_card`): waited for, shielded,
+            # so a cancelled spawn leaves the creation to finish, never half made.
+            await asyncio.shield(making)
         bound = await asyncio.to_thread(self._check, session_id, settings_file)
         if bound is None:
             return None
         # Last, on the loop, with no await before the return: the actor goes live synchronously
         # after this returns, so a removal that blocks and then asks who is live, or another
-        # Bot of the thread or session of the card starting in the same copy, either refuses here
-        # or sees this one live.
+        # session of the card starting in the same copy, either refuses here or sees this one
+        # live.
         if self._roots.blocked(bound.worktree_id):
             raise _refused("unavailable")
         if bound.card != card:
             raise _refused("card_busy")  # it became a card's session after its reservation
-        if any(self._holds(other, card=bound.busy == "card_busy") for other in bound.others):
-            raise _refused(bound.busy)
+        if any(self._holds(other) for other in bound.others):
+            raise _refused("card_busy")
         return bound.copy
 
-    def _holds(self, session_id: str, *, card: bool) -> bool:
-        """The session has a live process; for a card's worktree, also one still closing."""
+    def _holds(self, session_id: str) -> bool:
+        """The card's other session has a live process, or one still closing."""
         if (actor := self._actor(session_id)) is not None and actor.live:
             return True
-        return card and self._copy_held(session_id)
+        return self._copy_held(session_id)
 
     def _check(self, session_id: str, settings_file: str) -> _Bound | None:
         with self._store._connection() as connection:
@@ -308,12 +285,6 @@ class BotCode:
                 "LEFT JOIN bots b ON b.bot_id=m.bot_id WHERE p.session_id=?",
                 (session_id,),
             ).fetchone()
-            threads = [
-                row[0]
-                for row in connection.execute(
-                    "SELECT thread_id FROM bot_thread_sessions WHERE session_id=?", (session_id,)
-                )
-            ]
             released = connection.execute(
                 "SELECT workspace_id FROM bot_code_copies "
                 "WHERE session_id=? AND state IN ('released','former') LIMIT 1",
@@ -324,7 +295,6 @@ class BotCode:
             # a copy is an ordinary-vault feature: such a session has none and is not refused.
             return None
         bot_id = owner[2] if owner is not None and owner[3] is not None else None
-        grant = self._store.bot_code_folder(bot_id) if bot_id is not None else None
         copies: list[BotCodeCopyRow] = []
         if (card := self.card_of(session_id)) is not None:
             if card.copy is None or card.copy["state"] != "bound":
@@ -333,13 +303,10 @@ class BotCode:
                     self._folder(card.copy["workspace_id"])
                 raise _refused("unavailable")
             copies.append(card.copy)
+        # A session's own copy, bound before (no spawn makes one). A Bot thread's copy is not
+        # reached: its turns run without one.
         if (own := self._store.bound_copy(session_id)) is not None and own not in copies:
             copies.append(own)
-        if grant is not None:
-            # A granted Bot shares its thread's copy of its own folder; an ungranted one has none.
-            for thread_id in threads:
-                if shared := self._store.bound_thread_copy(thread_id, grant["workspace_id"]):
-                    copies.append(shared)
         if not copies:
             if released is not None:
                 # Its copy's owner was deleted or its folder unregistered, its release pending or
@@ -356,10 +323,12 @@ class BotCode:
         origin = self._store.profile_launch_origin(session_id)
         if owner is None or origin != "interactive" or owner[5]:
             raise _refused("unavailable")
-        # A card's worktree serves every session of the card, each Bot by its own grant below.
+        # A card's worktree serves every session of the card whose Bot is of the card's vault,
+        # whichever Bot that is; a session's own copy only its own Bot.
         if (
             bot_id is None
-            or (copy["thread_id"] is None and card is None and copy["bot_id"] != bot_id)
+            or (card is None and copy["bot_id"] != bot_id)
+            or (card is not None and card.key[0] != owner[4])
             or (owner[3], owner[4]) != (owner[0], owner[1])
         ):
             raise _refused("unavailable")
@@ -369,8 +338,6 @@ class BotCode:
             raise _refused("unavailable") from None
         if vault.policy != "ordinary" or not vault.persistent:
             raise _refused("unavailable")
-        if grant is None or grant["workspace_id"] != copy["workspace_id"]:
-            raise _refused("ungranted" if card is None else "card_ungranted")
         folder = self._folder(copy["workspace_id"])
         worktree_id = copy["worktree_id"]
         if not _canonical_uuid(worktree_id):
@@ -390,22 +357,14 @@ class BotCode:
         except OSError, ProtectionError:
             raise _refused("unavailable") from None
         others: tuple[str, ...] = ()
-        busy = "thread_busy"
         key = card.key if card is not None else None
         if card is not None:
             # One writer: no other session of the card may have a live process in its worktree.
-            others, busy = tuple(s for s in card.sessions if s != session_id), "card_busy"
-        elif copy["thread_id"] is not None:
-            others = tuple(
-                other
-                for other in self._store.sessions_using_worktree(worktree_id)
-                if other != session_id
-            )
+            others = tuple(s for s in card.sessions if s != session_id)
         return _Bound(
             CodeCopy(path=str(path), folder=folder.name, branch=worktree["branch"]),
             worktree_id,
             others,
-            busy,
             key,
         )
 
@@ -480,71 +439,14 @@ class BotCode:
             raise _refused("missing")
         return folder
 
-    # --- making a copy on a first send -------------------------------------------------------
+    # --- making a Kanban card's copy at its Start ----------------------------------------------
 
-    def _target(
-        self, session_id: str, settings_file: str
-    ) -> tuple[str, _Make | None, tuple[str, str] | None] | None:
-        """The key a granted Bot session's copy is made under (its chat, or its Bot thread and
-        folder), the copy to make when this spawn is the one that makes it, and the card (vault
-        id, card key) of a session that reaches a Kanban card's worktree. Only durable
-        interactive provenance with no task attempt qualifies; a chat's own copy also needs a
-        session Claude Code never started and no copy row of any state, so a chat whose copy
-        was released, or that started without one, never gets one. A session that reaches a
-        Kanban card's worktree, in any state, makes none: only Start makes it (`make_card`)."""
-        if (card := self.card_of(session_id)) is not None:
-            return session_id, None, card.key  # waits for a Start still making it for it
-        with self._store._connection() as connection:
-            owner = connection.execute(
-                "SELECT m.bot_id,p.workspace_id,p.launch_origin,p.native_started,"
-                "EXISTS(SELECT 1 FROM task_attempts t WHERE t.session_id=p.session_id) "
-                "FROM session_profile_bindings p "
-                "JOIN session_bot_memory m ON m.session_id=p.session_id "
-                "JOIN bots b ON b.bot_id=m.bot_id AND b.profile_id=p.profile_id "
-                "AND b.workspace_id=p.workspace_id WHERE p.session_id=?",
-                (session_id,),
-            ).fetchone()
-            threads = [
-                row[0]
-                for row in connection.execute(
-                    "SELECT thread_id FROM bot_thread_sessions WHERE session_id=?", (session_id,)
-                )
-            ]
-            copies = connection.execute(
-                "SELECT c.state,w.state FROM bot_code_copies c "
-                "LEFT JOIN worktrees w ON w.worktree_id=c.worktree_id WHERE c.session_id=?",
-                (session_id,),
-            ).fetchall()
-        if owner is None or len(threads) > 1:
-            return None
-        bot_id, vault_id, origin, started, attempted = owner
-        grant = self._store.bot_code_folder(bot_id)
-        if grant is None:
-            return None
-        folder_id = grant["workspace_id"]
-        if threads:
-            key = f"{threads[0]}/{folder_id}"
-            wanted = self._store.bound_thread_copy(threads[0], folder_id) is None
-        else:
-            key = session_id
-            wanted = not started and not copies
-        if origin != "interactive" or attempted:
-            return key, None, None
-        if not threads and not started and copies == [("bound", "kept")]:
-            raise _refused("failed")  # its first send's add failed and left a tree behind
-        if not wanted:
-            return key, None, None
-        try:
-            vault = self._workspaces.get(vault_id)
-        except WorkspaceError:
-            return key, None, None
-        if vault.policy != "ordinary" or not vault.persistent:
-            return key, None, None
-        if not settings_file or not Path(settings_file).is_file():
-            raise _refused("unavailable")
-        self._folder(folder_id)  # an untrusted or moved folder refuses: no start without it
-        thread_id = threads[0] if threads else None
-        return key, _Make(bot_id, folder_id, None if thread_id else session_id, thread_id), None
+    def _target(self, session_id: str) -> tuple[str, str] | None:
+        """The card (vault id, card key) of a session that reaches a Kanban card's worktree, in
+        any state; None for any other session. No spawn makes a copy: only Start does
+        (`make_card`)."""
+        card = self.card_of(session_id)
+        return card.key if card is not None else None
 
     def _made(self, key: str, done: asyncio.Future[WorktreeRow | None]) -> None:
         if self._making.get(key) is done:
@@ -553,21 +455,20 @@ class BotCode:
             done.exception()  # retrieved here: the spawn that asked for it may be gone
 
     async def make_card(
-        self, bot_id: str, session_id: str, card: WorktreeCardRow
+        self, bot_id: str, session_id: str, card: WorktreeCardRow, folder_id: str
     ) -> WorktreeRow | None:
-        """Start's copy of a Kanban card: made as a first send makes a chat's copy (hooks off,
-        the folder's first baseline), from the folder granted `bot_id`, bound to `session_id`
-        and linked to `card` in the reservation's one write (`insert_bot_copy(card=)`). The
-        made worktree's row (its `creating` reservation); None when the session or the card
-        already has a copy, a creation for the session is running, or the grant changed
-        meanwhile. Raises StartError as a spawn's creation does."""
-        grant = await asyncio.to_thread(self._store.bot_code_folder, bot_id)
-        if grant is None:
-            raise _refused("card_ungranted")
+        """Start's copy of a Kanban card: a copy of the card's project folder `folder_id` for
+        `bot_id` (hooks off, the folder's first baseline), bound to `session_id` and linked to
+        `card` in the reservation's one write (`insert_bot_copy(card=)`, which also reads the
+        Bot and the folder's trust). The made worktree's row (its `creating` reservation); None
+        when the session or the card already has a copy, a creation for the session is
+        running, or the Bot or the folder's trust went meanwhile. Raises StartError: the
+        folder untrusted or moved, not a Git repository with a commit (`not_repository`), or
+        the creation's other refusals."""
         if session_id in self._making:
             return None
         making = self._making[session_id] = asyncio.ensure_future(
-            self._make(_Make(bot_id, grant["workspace_id"], session_id, None, card))
+            self._make(_Make(bot_id, folder_id, session_id, None, card))
         )
         making.add_done_callback(lambda done: self._made(session_id, done))
         return await asyncio.shield(making)
@@ -582,7 +483,7 @@ class BotCode:
             raise _not_made("no_worktrees")  # refused, never started without its copy
         reserved = await asyncio.to_thread(self._reserve, make, worktrees)
         if reserved is None:
-            return None  # another spawn bound this chat, thread or card first, or the grant went
+            return None  # another creation bound this session or card first, or the store refused
         root, row = reserved
         adding = False
         try:
@@ -601,12 +502,9 @@ class BotCode:
         self, make: _Make, worktrees: WorktreeService
     ) -> tuple[OrdinaryMutationRoot, WorktreeRow] | None:
         """The checks before the lease, the folder's first baseline, then the `creating` row
-        reserved with its binding in one shared-cap transaction. None when the grant changed
-        meanwhile or another spawn's binding won."""
+        reserved with its binding in one shared-cap transaction. None when the store answers
+        `conflict`: another binding won, or the Bot or the folder's trust went meanwhile."""
         folder = self._folder(make.folder_id)
-        grant = self._store.bot_code_folder(make.bot_id)
-        if grant is None or grant["workspace_id"] != folder.workspace_id:
-            return None
         git = worktrees._git
         try:
             root = worktrees._resolve_root(

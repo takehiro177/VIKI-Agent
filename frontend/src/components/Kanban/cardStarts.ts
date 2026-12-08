@@ -20,13 +20,15 @@ export const MAX_AUTO_CARDS = 2;
 export interface StartAction {
   ref: string;
   card: KanbanCard;
-  /** The card's owner Bot, granted the card's project. */
+  /** The card's owner Bot. */
   bot: BotRow;
 }
 
 export interface StartActionsInput {
   workspaceId: string;
   bots: readonly BotRow[];
+  /** Registered projects of the same Bots list read, project slug to workspace id. */
+  projects: ReadonlyMap<string, string>;
   lanes: readonly KanbanLane[];
   listing: KanbanListing;
   /** Workspace ids of the projects switched to Bots work on their own. */
@@ -63,13 +65,14 @@ function liveAutoCards(
 
 /** The todo cards to start now: first the `kept` cards that pass, whose own live automatic claim
  * the server replays, then fresh ones, each group oldest change first (a card with no modified time
- * last, ties in listing order). A card passes `startTarget`, its owner Bot's granted project is in
- * `autoIds`, no Bot has any run for it (a `kept` card may have its own live automatic claim) and it
+ * last, ties in listing order). A card passes `startTarget`, its project tag maps to a registered project
+ * in `autoIds`, no Bot has any run for it (a `kept` card may have its own live automatic claim) and it
  * is not in `skip`. A replayed card holds a server slot already, so it counts against
  * `MAX_AUTO_CARDS` with the other live automatic runs, and fresh cards get what is left. */
 export function startActions({
   workspaceId,
   bots,
+  projects,
   lanes,
   listing,
   autoIds,
@@ -88,8 +91,8 @@ export function startActions({
     if (newest && !replay) continue;
     const target = startTarget(card, bots, workspaceId);
     if (target?.kind !== "start") continue;
-    const folder = target.bot.code_folder;
-    if (!folder || !autoIds.has(folder.workspace_id)) continue;
+    const project = card.project === undefined ? undefined : projects.get(card.project);
+    if (project === undefined || !autoIds.has(project)) continue;
     (replay ? replays : fresh).push({
       action: { ref: card.ref, card, bot: target.bot },
       modified: listing.modified.get(card.ref),

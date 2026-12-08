@@ -170,17 +170,11 @@ export const catalog = defineCatalog({
     "kanban.start.several_projects":
       "This card has more than one project/ tag. Keep one, and it can start.",
     "kanban.start.no_owner": "No Bot works this card's owner seat, so it can't start.",
-    "kanban.start.not_granted":
-      "{bot} doesn't have the {project} project, so the card can't start. Choose it in Bots › {bot} › Bot settings › Project.",
-    "kanban.start.no_project_no_bot_project":
-      "This card has no project/<slug> tag, and {bot} has no project, so it can't start. Add the tag, and choose the project in Bots › {bot} › Bot settings › Project.",
     "kanban.start.no_project_no_seat_bot":
       "This card has no project/<slug> tag, and no Bot works the {seat} seat, so it can't start. Add the tag, and add a Bot for that seat in Bots.",
-    "kanban.start.open_bot_settings": "Open {bot}'s settings",
     "kanban.start.open_bots": "Open Bots",
     // Refusal codes of the card-line routes that `projects.refusal.*` doesn't word.
     "kanban.refusal.card_held": "Another Bot is working on this card now.",
-    "kanban.refusal.not_granted": "That Bot isn't granted this card's project.",
     "kanban.refusal.not_code_card":
       "This card needs exactly one project/<slug> tag to start in a worktree.",
     "kanban.refusal.several_projects": "This card has more than one project/ tag.",
@@ -193,8 +187,8 @@ export const catalog = defineCatalog({
     "kanban.refusal.card_worktree_stuck":
       "This card's worktree couldn't be made. Remove it in Projects, then Start again.",
     "kanban.refusal.card_cleaning": "This card's earlier worktree is still being cleaned up.",
-    "kanban.refusal.card_ungranted":
-      "This card's worktree is in a project that Bot isn't given. Give it the project in Bot settings, then try again.",
+    "kanban.refusal.not_repository":
+      "This card's project isn't a Git repository with a commit yet, so its worktree can't be made.",
     "kanban.refusal.auto_off":
       "This project isn't switched to Bots work on their own, or isn't trusted.",
     "kanban.refusal.auto_held":
@@ -257,7 +251,8 @@ export const catalog = defineCatalog({
     // refusal, and a card copy's Open card for a card of another vault.
     "kanban.refusal.tasks_full":
       "That Bot is full (Tasks at once per Bot). Start again when one of its tasks ends.",
-    "kanban.check.ungranted": "The Checker isn't granted this card's project folder.",
+    "kanban.check.ungranted":
+      "This card's project isn't trusted any more, or was removed from VIKI Agent.",
     "kanban.open_card.other_vault":
       "This card is in another vault. Switch to that vault to see it on Kanban.",
     "kanban.reader.fold_done_when": "Done when",

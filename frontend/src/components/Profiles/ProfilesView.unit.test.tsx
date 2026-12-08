@@ -3018,148 +3018,6 @@ describe("ProfilesView model connections", () => {
   });
 });
 
-describe("ProfilesView code folder", () => {
-  const BOT = "00000000-0000-4000-8000-0000000000b0";
-  const FOLDER = "00000000-0000-4000-8000-0000000000f0";
-  const codeFolder = (): WorkspaceJson => ({
-    ...vault(FOLDER, "App"),
-    kind: "code",
-    root: "/code/App",
-    bootstrap: "none",
-  });
-  const botRow = (profile = A): BotRow => ({
-    bot_id: BOT,
-    profile_id: profile,
-    workspace_id: WORKSPACE,
-    chat_session_id: B,
-    state_revision: 4,
-    created_at: NOW,
-    updated_at: NOW,
-    profile: null,
-    workspace: null,
-    chat: { profile_revision: null, started: false, archived: false },
-    routine_ids: [],
-    delivery: { enabled: false, available: false, reason: "off" },
-    latest_delivery: null,
-    code_folder: null,
-  });
-  const botsApi = (rows: BotRow[] = [botRow()]) =>
-    ({
-      list: vi.fn(async () => ({
-        bots: rows,
-        scheduler: { state: "running" as const, attended: true, paused: false },
-      })),
-      setCodeFolder: vi.fn(async (_id: string, revision: number, workspace: string | null) => ({
-        bot: {
-          ...rows[0],
-          state_revision: revision + 1,
-          code_folder: workspace === null ? null : { workspace_id: workspace, name: "App" },
-        },
-      })),
-    }) as unknown as BotsApi & {
-      list: ReturnType<typeof vi.fn>;
-      setCodeFolder: ReturnType<typeof vi.fn>;
-    };
-  const view = (bots: BotsApi, botSettings: boolean, profiles = api()) => (
-    <ProfilesView
-      api={profiles}
-      bots={bots}
-      botSettings={botSettings}
-      workspaceId={WORKSPACE}
-      workspaces={[vault(WORKSPACE, "Main"), codeFolder()]}
-      initialSelectedId={A}
-    />
-  );
-  const field = () => screen.queryByLabelText(t("bots.code_folder.title"));
-
-  it("offers the grant in Bot settings for the selected profile's Bot", async () => {
-    const bots = botsApi();
-    render(view(bots, true));
-    await settle();
-    await settle();
-    const select = field() as HTMLSelectElement;
-    expect(select.closest(".profile-detail")).not.toBeNull();
-    expect(select.closest("details")?.open).toBe(false);
-    expect(Array.from(select.options, (option) => option.textContent)).toEqual([
-      t("bots.code_folder.none"),
-      "App",
-    ]);
-    fireEvent.change(select, { target: { value: FOLDER } });
-    await settle();
-    expect(bots.setCodeFolder.mock.calls[0]?.slice(0, 3)).toEqual([BOT, 4, FOLDER]);
-    expect((field() as HTMLSelectElement).value).toBe(FOLDER);
-  });
-
-  it("is absent from Agents › Profiles even when the Bots API is supplied", async () => {
-    const bots = botsApi();
-    render(view(bots, false));
-    await settle();
-    await settle();
-    expect(field()).toBeNull();
-    expect(screen.queryByText(t("bots.code_folder.title"))).toBeNull();
-    expect(bots.list).not.toHaveBeenCalled();
-  });
-
-  it("is absent without a Bots API, a vault or a Bot for this profile", async () => {
-    render(
-      <ProfilesView
-        api={api()}
-        botSettings
-        workspaceId={WORKSPACE}
-        workspaces={[codeFolder()]}
-        initialSelectedId={A}
-      />,
-    );
-    await settle();
-    await settle();
-    expect(field()).toBeNull();
-    cleanup();
-
-    const noVault = botsApi();
-    render(
-      <ProfilesView
-        api={api()}
-        bots={noVault}
-        botSettings
-        workspaces={[codeFolder()]}
-        initialSelectedId={A}
-      />,
-    );
-    await settle();
-    await settle();
-    expect(field()).toBeNull();
-    expect(noVault.list).not.toHaveBeenCalled();
-    cleanup();
-
-    render(view(botsApi([botRow(B)]), true));
-    await settle();
-    await settle();
-    expect(field()).toBeNull();
-  });
-
-  it("is absent for a new profile draft", async () => {
-    render(view(botsApi(), true));
-    await settle();
-    await settle();
-    expect(field()).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "New profile" }));
-    await settle();
-    expect(field()).toBeNull();
-  });
-
-  it("follows the selected profile's Bot", async () => {
-    const bots = botsApi([botRow(A)]);
-    render(view(bots, true, api({ list: vi.fn(async () => [summary(A), summary(B, "Beta")]) })));
-    await settle();
-    await settle();
-    expect(field()).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Beta — claude — revision 1" }));
-    await settle();
-    await settle();
-    expect(field()).toBeNull();
-  });
-});
-
 describe("ProfilesView MCP servers section", () => {
   const BOT = "00000000-0000-4000-8000-0000000000b0";
   const FOLDER = "00000000-0000-4000-8000-0000000000f0";
@@ -3185,7 +3043,6 @@ describe("ProfilesView MCP servers section", () => {
     routine_ids: [],
     delivery: { enabled: false, available: false, reason: "off" },
     latest_delivery: null,
-    code_folder: null,
   });
   const botsApi = () =>
     ({
@@ -3193,8 +3050,6 @@ describe("ProfilesView MCP servers section", () => {
         bots: [botRow()],
         scheduler: { state: "running" as const, attended: true, paused: false },
       })),
-      // BotCodeFolder draws only for a client that can set a code folder.
-      setCodeFolder: vi.fn(),
     }) as unknown as BotsApi;
   const store = () => ({
     text: undefined,
@@ -3281,11 +3136,10 @@ describe("ProfilesView MCP servers section", () => {
     screen.getByRole("button", { name: "Save revision" }) as HTMLButtonElement;
   const addField = () => screen.getByRole("textbox", { name: "Add a server" }) as HTMLInputElement;
 
-  it("draws the section after the code folder, with its three parts and none of the old field", async () => {
+  it("draws the section with its three parts, none of the old field and no code folder control", async () => {
     await show(service([]).profiles);
-    const folder = screen.getByLabelText(t("bots.code_folder.title"));
-    const heading = screen.getByRole("heading", { name: "MCP servers" });
-    expect(folder.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "MCP servers" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Project" })).toBeNull();
     expect(screen.getByRole("heading", { name: "From your Claude Code" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Only this Bot" })).toBeTruthy();
     expect(addField()).toBeTruthy();

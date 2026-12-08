@@ -157,14 +157,12 @@ export function ProfileSessionReview({
             : "The instructions are editable in the composer. Use Send when you are ready."}
         </p>
       ) : null}
-      {preview.code_copy ? (
+      {preview.code_copy && preview.code_copy.branch !== null ? (
         <p>
-          {preview.code_copy.branch === null
-            ? tf("bots.code_folder.review_pending", { name: preview.code_copy.name })
-            : tf("bots.code_folder.review_existing", {
-                name: preview.code_copy.name,
-                branch: preview.code_copy.branch,
-              })}
+          {tf("bots.code_folder.review_existing", {
+            name: preview.code_copy.name,
+            branch: preview.code_copy.branch,
+          })}
         </p>
       ) : null}
       <button type="button" onClick={() => setRefresh((value) => value + 1)}>

@@ -48,8 +48,7 @@ export interface KanbanViewProps {
   botsApi?: Pick<BotsApi, "list">;
   readiness: TeamReadiness;
   onOpenSeat(seat: SeatId): void;
-  /** Opens a Bot's settings (its profile id), for the fix button on a card refused for its project. */
-  onOpenBotSettings?: (profileId: string) => void;
+  /** Bumped by the caller for each `kanban.changed` frame naming this workspace. */
   changes: number;
   online: boolean;
   write?: KanbanWrite;
@@ -278,8 +277,6 @@ const START_NOTE: Record<string, Key | undefined> = {
   tag: "kanban.start.no_project",
   one_tag: "kanban.start.several_projects",
   bot: "kanban.start.no_owner",
-  project: "kanban.start.not_granted",
-  "tag,project": "kanban.start.no_project_no_bot_project",
   "tag,bot": "kanban.start.no_project_no_seat_bot",
 };
 
@@ -302,7 +299,6 @@ export function KanbanView({
   botsApi,
   readiness,
   onOpenSeat,
-  onOpenBotSettings,
   changes,
   online,
   write,
@@ -639,7 +635,6 @@ export function KanbanView({
     const live = runView?.run.state === "live";
     const target = onStartCard && !live ? startTarget(card, bots, workspaceId) : null;
     const setup = onStartCard && !live && botsRead ? cardStartGaps(card, bots, workspaceId) : null;
-    const fixBot = setup?.gaps.includes("project") ? setup.bot : null;
     const fixSeat = setup?.gaps.includes("bot") ? setup.seat : null;
     const publishable = publishAvailable(checkEntry(card));
     const asking = publishAsk?.card.ref === card.ref ? publishAsk : null;
@@ -685,22 +680,11 @@ export function KanbanView({
         {setup ? (
           <>
             <p className="kanban-card-note">{startNote(card, setup)}</p>
-            {(fixBot && onOpenBotSettings) || fixSeat ? (
+            {fixSeat ? (
               <p className="kanban-card-meta">
-                {fixBot && onOpenBotSettings ? (
-                  <button
-                    type="button"
-                    className="btn alt sm"
-                    onClick={() => onOpenBotSettings(fixBot.profile_id)}
-                  >
-                    {tf("kanban.start.open_bot_settings", { bot: botName(fixBot) })}
-                  </button>
-                ) : null}
-                {fixSeat ? (
-                  <button type="button" className="btn alt sm" onClick={() => onOpenSeat(fixSeat)}>
-                    {t("kanban.start.open_bots")}
-                  </button>
-                ) : null}
+                <button type="button" className="btn alt sm" onClick={() => onOpenSeat(fixSeat)}>
+                  {t("kanban.start.open_bots")}
+                </button>
               </p>
             ) : null}
           </>

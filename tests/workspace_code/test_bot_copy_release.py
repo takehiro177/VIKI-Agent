@@ -19,8 +19,7 @@ from typing import Any
 
 import pytest
 
-from tests.messaging.test_bot_code_folder import _group
-from tests.messaging.test_bots import _NOW, _STAMP, _bind_chat, _bot
+from tests.messaging.test_bots import _NOW, _STAMP, _bind_chat, _bot, _group
 from tests.persistence.test_storage_bot_code import _binding, _id, _insert
 from tests.persistence.test_storage_bot_code_queries import OWNER, _command
 from tests.workspace_code.test_code_git import _commit, _git

@@ -129,11 +129,7 @@ export const catalog = defineCatalog({
       "Shared with vault chats: {n} of {max}. Applies to chats you start from now on; open chats keep theirs.",
     "projects.settings.auto": "Bots work on their own",
     "projects.settings.auto_desc":
-      "While a VIKI Agent window is open on this vault, a todo code card whose Bot has this project starts by itself, at most 2 at once; a stopped card waits for your Start. Claude Code's auto mode decides most commands of this project's code cards instead of asking you; what it still asks shows in Needs you on Kanban. A guard refuses the Bots' pushes and GitHub changes (a guard rail: protect important branches on GitHub too). When the Checker passes any code card in this project, including ones you started, VIKI Agent pushes the checked commit and opens a draft pull request without asking you. On a public repository the work becomes public, and services connected to the repository, such as preview deploys, can run on it. If the repository has workflows that run on a push or pull request, or the change touches GitHub settings, the card waits for your Publish.",
-    "projects.settings.auto_no_bot":
-      "No Bot in this vault has this project yet, so no card can start by itself. Choose it in Bots › a Bot › Bot settings › Project.",
-    "projects.settings.auto_open_bot": "Open {bot}'s settings",
-    "projects.settings.auto_open_bots": "Open Bots",
+      "While a VIKI Agent window is open on this vault, a todo code card tagged with this project whose owner seat has a Bot starts by itself, at most 2 at once; a stopped card waits for your Start. Claude Code's auto mode decides most commands of this project's code cards instead of asking you; what it still asks shows in Needs you on Kanban. A guard refuses the Bots' pushes and GitHub changes (a guard rail: protect important branches on GitHub too). When the Checker passes any code card in this project, including ones you started, VIKI Agent pushes the checked commit and opens a draft pull request without asking you. On a public repository the work becomes public, and services connected to the repository, such as preview deploys, can run on it. If the repository has workflows that run on a push or pull request, or the change touches GitHub settings, the card waits for your Publish.",
     "projects.settings.account": "Claude account",
     "projects.settings.account_hint":
       "New chats in this project run on the account chosen here, unless the chat or its Bot chooses another.",

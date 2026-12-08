@@ -19,7 +19,6 @@ const RELEASE_TIMEOUT = 15_000;
  * codes `pr_actions_api.py` already uses. A code not listed here still arrives as that code. */
 export const CARD_LINE_REFUSALS = [
   "card_held",
-  "not_granted",
   "not_code_card",
   "several_projects",
   "unknown_project",
@@ -49,7 +48,6 @@ export const CARD_LINE_REFUSALS = [
   "forbidden_origin",
   "card_worktree_stuck",
   "card_cleaning",
-  "card_ungranted",
   "limit",
   "untrusted",
   "missing",
@@ -64,6 +62,7 @@ export const CARD_LINE_REFUSALS = [
   "invalid_input",
   "main_chat",
   "push_unknown",
+  "not_repository",
   "unavailable",
   "not_found",
   "disconnected",

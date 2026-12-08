@@ -658,7 +658,7 @@ export function BotsView({
       setPending({
         kind: "remove",
         bot,
-        body: `Remove ${botName(bot)}? This pauses its owned routines and disables Mattermost delivery. Profiles, conversations and routine history remain available. Running attempts can finish locally. ${t(bot.workspace?.policy === "ordinary" ? "bots.memory.removeKept" : "bots.memory.removeKeptApp")}${filled ? ` ${filled.name} stays in your team as Not started; opening it again starts a new conversation with the same profile.` : ""}${bot.code_folder ? ` ${t("bots.code_folder.remove_copies")}` : ""}`,
+        body: `Remove ${botName(bot)}? This pauses its owned routines and disables Mattermost delivery. Profiles, conversations and routine history remain available. Running attempts can finish locally. ${t(bot.workspace?.policy === "ordinary" ? "bots.memory.removeKept" : "bots.memory.removeKeptApp")}${filled ? ` ${filled.name} stays in your team as Not started; opening it again starts a new conversation with the same profile.` : ""}`,
       }),
     );
   }
@@ -679,7 +679,7 @@ export function BotsView({
         activeWorkspaceId;
       setPending({
         kind: "reset",
-        body: `Reset Bots in ${workspaceName}? This removes all Bots in this vault, pauses their owned routines and disables delivery. It keeps profiles, conversations and routine history.${here.length ? ` ${t(here.some((row) => row.workspace?.policy === "ordinary") ? "bots.memory.removeKept" : "bots.memory.removeKeptApp")}` : ""}${claim.seats.some((row) => row.bot) ? " Your team's seats stay listed as Not started." : ""}${here.some((row) => row.code_folder) ? ` ${t("bots.code_folder.remove_copies")}` : ""}`,
+        body: `Reset Bots in ${workspaceName}? This removes all Bots in this vault, pauses their owned routines and disables delivery. It keeps profiles, conversations and routine history.${here.length ? ` ${t(here.some((row) => row.workspace?.policy === "ordinary") ? "bots.memory.removeKept" : "bots.memory.removeKeptApp")}` : ""}${claim.seats.some((row) => row.bot) ? " Your team's seats stay listed as Not started." : ""}`,
       });
     });
   }

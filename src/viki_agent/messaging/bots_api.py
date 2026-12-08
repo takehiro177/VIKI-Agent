@@ -56,11 +56,6 @@ _STATUS = {
             "workspace_unavailable",
             "delivery_unavailable",
             "profile_blocked",
-            "code_folder_needs_ordinary",
-            "code_folder_untrusted",
-            "code_folder_missing",
-            "code_folder_not_repository",
-            "code_folder_no_commits",
         ),
         422,
     ),
@@ -69,7 +64,6 @@ _STATUS = {
     "overloaded": 429,
     **dict.fromkeys(
         (
-            "code_folder_git_unavailable",
             "unavailable",
             "corrupt",
             "protection",
@@ -285,8 +279,13 @@ def bot_routes(
             if bot_id is None:
                 rows = await storage_call(service.list)
                 scheduler = await storage_call(scheduler_status)
+                projects = await storage_call(service.projects)
                 return _response(
-                    {"bots": [decorate(row) for row in rows], "scheduler": scheduler},
+                    {
+                        "bots": [decorate(row) for row in rows],
+                        "scheduler": scheduler,
+                        "projects": projects,
+                    },
                     budget=MAX_LIST_RESPONSE,
                 )
             bot = await storage_call(lambda: service.get(bot_id))
@@ -338,14 +337,6 @@ def bot_routes(
                 wake()
                 released()
                 return _response(result, budget=MAX_RESPONSE)
-            if action == "code-folder":
-                raw = _keys(value, {"expected_state_revision", "workspace_id"})
-                bot = await storage_call(
-                    lambda: service.set_code_folder(
-                        bot_id, raw["expected_state_revision"], raw["workspace_id"]
-                    )
-                )
-                return _response({"bot": decorate(bot)}, budget=MAX_RESPONSE)
             if action == "card-run":
                 raw = _keys(value, {"session_id", "ref", "kind", "thread_id", "review_key"})
                 if card_run is None:

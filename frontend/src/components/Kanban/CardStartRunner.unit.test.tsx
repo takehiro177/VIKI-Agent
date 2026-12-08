@@ -96,10 +96,7 @@ function vault(refs: readonly string[], over: { partial?: boolean; omitted?: num
 }
 
 const seatProfileId = (seat: string): string => TEAM.find((s) => s.seat === seat)?.profileId ?? "";
-function engineer(
-  cardRuns: BotCardRun[] = [],
-  folder: BotRow["code_folder"] = { workspace_id: PROJECT_WS, name: "Demo", slug: SLUG },
-): BotRow {
+function engineer(cardRuns: BotCardRun[] = []): BotRow {
   return {
     bot_id: "bot-engineer",
     profile_id: seatProfileId("engineer"),
@@ -116,7 +113,6 @@ function engineer(
       },
     },
     card_runs: cardRuns,
-    code_folder: folder,
   } as BotRow;
 }
 function run(ref: string, over: Partial<BotCardRun> = {}): BotCardRun {
@@ -133,8 +129,11 @@ function run(ref: string, over: Partial<BotCardRun> = {}): BotCardRun {
 }
 
 const scheduler = { state: "running", attended: true, paused: false } as const;
-function botsOf(bots: BotRow[]): Pick<BotsApi, "list"> {
-  return { list: vi.fn(async () => ({ bots, scheduler })) };
+function botsOf(
+  bots: BotRow[],
+  projects = [{ workspace_id: PROJECT_WS, slug: SLUG }],
+): Pick<BotsApi, "list"> {
+  return { list: vi.fn(async () => ({ bots, scheduler, projects })) };
 }
 
 function props(
@@ -230,6 +229,21 @@ describe("CardStartRunner", () => {
     expect(launch).not.toHaveBeenCalled();
 
     view.rerender(<CardStartRunner {...props({ api, botsApi, launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+  });
+
+  it("AC-10: the card's project tag picks the project, not its owner Bot", async () => {
+    const api = vault([A]);
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    // The slug is registered under p2 (not switched on): nothing starts.
+    const other = botsOf([engineer()], [{ workspace_id: "p2", slug: SLUG }]);
+    const view = render(<CardStartRunner {...props({ api, botsApi: other, launch })} />);
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(launch).not.toHaveBeenCalled();
+    view.unmount();
+    // Registered under the switched-on project p1: the Bot (with no folder of its own) starts it.
+    render(<CardStartRunner {...props({ api, botsApi: botsOf([engineer()]), launch })} />);
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
   });
 
@@ -403,12 +417,16 @@ describe("CardStartRunner", () => {
       .mockRejectedValueOnce(new Error("unavailable"))
       .mockResolvedValue(listing);
     const api = { ...vault([A]), entries };
-    // No granted project until the read that fails a second time in a row, and so turns stale.
+    // No registered project until the read that fails a second time in a row, and so turns stale.
     const list = vi
       .fn<BotsApi["list"]>()
-      .mockResolvedValueOnce({ bots: [engineer([], null)], scheduler })
-      .mockResolvedValueOnce({ bots: [engineer([], null)], scheduler })
-      .mockResolvedValue({ bots: [engineer()], scheduler });
+      .mockResolvedValueOnce({ bots: [engineer()], scheduler, projects: [] })
+      .mockResolvedValueOnce({ bots: [engineer()], scheduler, projects: [] })
+      .mockResolvedValue({
+        bots: [engineer()],
+        scheduler,
+        projects: [{ workspace_id: PROJECT_WS, slug: SLUG }],
+      });
     const launch = vi.fn<Launch>().mockResolvedValue("started");
     const runner = (changes: number) => (
       <CardStartRunner {...props({ api, botsApi: { list }, launch, changes })} />
@@ -543,7 +561,13 @@ describe("CardStartRunner", () => {
   } {
     let bots = initial;
     return {
-      botsApi: { list: vi.fn(async () => ({ bots, scheduler })) },
+      botsApi: {
+        list: vi.fn(async () => ({
+          bots,
+          scheduler,
+          projects: [{ workspace_id: PROJECT_WS, slug: SLUG }],
+        })),
+      },
       set(next) {
         bots = next;
       },

@@ -7,20 +7,25 @@ import json
 import re
 import sqlite3
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+from starlette.applications import Starlette
+from starlette.testclient import TestClient
 
 from tests.automation.test_routines import _document_raw
 from tests.persistence.test_storage import _workspace
+from tests.persistence.test_storage_bot_code import _insert
 from tests.profiles.test_profile_document import document
 from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import RoutineService, parse_stamp, stamp
 from viki_agent.automation.tasks import Attempt, TaskStore
-from viki_agent.messaging import bots, card_claims, card_runs
+from viki_agent.messaging import bots, bots_api, card_claims, card_runs
+from viki_agent.messaging.bot_threads import BotThreadService
 from viki_agent.profiles.service import ProfileService
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
@@ -907,26 +912,320 @@ def test_remove_and_reset_delete_only_the_removed_bots_card_runs(
     assert service.get(elsewhere["bot_id"])["card_runs"][0]["ref"] == "kanban/2.md"
 
 
-def test_a_code_folder_reply_carries_its_project_slug(service: bots.BotService) -> None:
+# --- code copies and projects -----------------------------------------------------------------
+
+
+def _grant(service: bots.BotService, bot_id: str, workspace_id: str) -> None:
+    """A `bot_code_folders` row an older app wrote: nothing reads it, deletion still cleans it."""
+    with service.store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO bot_code_folders VALUES (?,?,?)", (bot_id, workspace_id, _STAMP)
+        )
+
+
+def _grants(service: bots.BotService) -> list[tuple[str, str]]:
+    with service.store._connection() as connection:
+        return connection.execute(
+            "SELECT bot_id,workspace_id FROM bot_code_folders ORDER BY bot_id"
+        ).fetchall()
+
+
+def _states(service: bots.BotService) -> dict[str, str]:
+    with service.store._connection() as connection:
+        return dict(connection.execute("SELECT worktree_id,state FROM bot_code_copies"))
+
+
+def _copy(
+    service: bots.BotService,
+    bot_id: str,
+    workspace_id: str,
+    *,
+    session_id: str | None = None,
+    thread_id: str | None = None,
+) -> str:
+    worktree_id = _id()
+    with service.store._connection(write=True) as connection:
+        _insert(
+            connection,
+            "worktrees",
+            {
+                "worktree_id": worktree_id,
+                "workspace_id": workspace_id,
+                "path": f"synthetic-worktrees/{worktree_id}",
+                "branch": f"viki/bot/{worktree_id[:8]}",
+                "base_oid": "a" * 40,
+                "state": "ready",
+                "created_at": _STAMP,
+                "updated_at": _STAMP,
+                "name": worktree_id,
+                "origin": "bot",
+                "owner_session": None,
+                "purpose": "",
+                "pinned": 0,
+            },
+        )
+        _insert(
+            connection,
+            "bot_code_copies",
+            {
+                "worktree_id": worktree_id,
+                "workspace_id": workspace_id,
+                "bot_id": bot_id,
+                "session_id": session_id,
+                "thread_id": thread_id,
+                "state": "bound",
+                "created_at": _STAMP,
+            },
+        )
+    return worktree_id
+
+
+def _group(service: bots.BotService, workspace_id: str, members: list[str]) -> str:
+    thread_id = _id()
+    with service.store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO bot_threads VALUES (?,?,1,?,1,?,?,?)",
+            (thread_id, workspace_id, b"sealed", "a" * 64, _STAMP, _STAMP),
+        )
+        connection.executemany(
+            "INSERT INTO bot_thread_sessions VALUES (?,?)",
+            [(thread_id, session_id) for session_id in members],
+        )
+    return thread_id
+
+
+def test_rows_carry_no_code_folder_even_beside_an_older_grant_row(
+    service: bots.BotService,
+) -> None:
     bot, folder = _bot(service), _vault(service, kind="code")
     service.store.ensure_project(folder, ["synthetic"], _STAMP)
-    with service.store._connection(write=True) as connection:
-        connection.execute(
-            "INSERT INTO bot_code_folders VALUES (?,?,?)", (bot["bot_id"], folder, _STAMP)
-        )
+    _grant(service, bot["bot_id"], folder)
     (listed,) = service.list()
-    assert listed["code_folder"] == {
-        "workspace_id": folder,
-        "name": listed["code_folder"]["name"],
-        "slug": "synthetic",
-    }
-    assert set(listed["code_folder"]) == {"workspace_id", "name", "slug"}
+    assert "code_folder" not in listed and "code_folder" not in service.get(bot["bot_id"])
+    assert not hasattr(service, "set_code_folder") and not hasattr(service, "bind_code_git")
 
 
-def test_a_code_folder_without_a_project_row_has_no_slug(service: bots.BotService) -> None:
-    bot, folder = _bot(service), _vault(service, kind="code")
+def test_projects_name_every_registered_project_by_slug(service: bots.BotService) -> None:
+    assert service.projects() == []
+    later, earlier = _vault(service, kind="code"), _vault(service, kind="code")
+    _vault(service, kind="code")  # a code folder with no project row is not listed
+    service.store.ensure_project(later, ["zeta"], _STAMP)
+    service.store.ensure_project(earlier, ["alpha"], _STAMP)
+    assert service.projects() == [
+        {"workspace_id": earlier, "slug": "alpha"},
+        {"workspace_id": later, "slug": "zeta"},
+    ]
+
+
+def test_projects_stop_at_256_rows_the_first_by_slug(service: bots.BotService) -> None:
+    """The window refuses a Bots list with more than 256 projects, which breaks every read."""
+    rows = [(_id(), f"p{index:03d}") for index in range(257)]
     with service.store._connection(write=True) as connection:
-        connection.execute(
-            "INSERT INTO bot_code_folders VALUES (?,?,?)", (bot["bot_id"], folder, _STAMP)
+        for workspace_id, slug in reversed(rows):
+            _insert(connection, "workspaces", _workspace(workspace_id, kind="code"))
+            _insert(
+                connection,
+                "projects",
+                {"workspace_id": workspace_id, "slug": slug, "created_at": _STAMP},
+            )
+    assert bots.MAX_LISTED_PROJECTS == 256
+    assert service.projects() == [
+        {"workspace_id": workspace_id, "slug": slug} for workspace_id, slug in rows[:256]
+    ]
+
+
+def test_remove_releases_every_chat_copy_of_the_bot_but_not_group_or_other_copies(
+    service: bots.BotService,
+) -> None:
+    bot, other = _bot(service), _bot(service)
+    folder = _vault(service, kind="code")
+    _grant(service, bot["bot_id"], folder)
+    _grant(service, other["bot_id"], folder)
+    main = _copy(service, bot["bot_id"], folder, session_id=bot["chat_session_id"])
+    task = _copy(service, bot["bot_id"], folder, session_id=_id())
+    group = _copy(service, bot["bot_id"], folder, thread_id=_id())
+    foreign = _copy(service, other["bot_id"], folder, session_id=other["chat_session_id"])
+    before = service.store.path.read_bytes()
+    with pytest.raises(bots.BotError, match="conflict"):
+        service.remove(bot["bot_id"], 2)
+    assert service.store.path.read_bytes() == before
+    service.remove(bot["bot_id"], 1)
+    assert _states(service) == {
+        main: "released",
+        task: "released",
+        group: "bound",
+        foreign: "bound",
+    }
+    assert _grants(service) == [(other["bot_id"], folder)]
+
+
+def test_workspace_reset_releases_and_drops_old_grant_rows_of_only_its_bots(
+    service: bots.BotService,
+) -> None:
+    bot, other = _bot(service), _bot(service)
+    folder = _vault(service, kind="code")
+    _grant(service, bot["bot_id"], folder)
+    _grant(service, other["bot_id"], folder)
+    mine = _copy(service, bot["bot_id"], folder, session_id=_id())
+    theirs = _copy(service, other["bot_id"], folder, session_id=_id())
+    service.reset(bot["workspace_id"])
+    assert _states(service) == {mine: "released", theirs: "bound"}
+    assert _grants(service) == [(other["bot_id"], folder)]
+
+
+def test_group_removal_releases_its_copies_before_membership_and_only_after_cas(
+    service: bots.BotService,
+) -> None:
+    bot = _bot(service)
+    folder = _vault(service, kind="code")
+    member = _id()
+    thread = _group(service, bot["workspace_id"], [member])
+    kept = _group(service, bot["workspace_id"], [member])
+    copy = _copy(service, bot["bot_id"], folder, thread_id=thread)
+    other = _copy(service, bot["bot_id"], folder, thread_id=kept)
+    threads = BotThreadService(service.store, service.workspaces)
+    with pytest.raises(bots.BotError, match="conflict"):
+        threads.remove(bot["workspace_id"], thread, 2)
+    assert _states(service) == {copy: "bound", other: "bound"}
+    assert service.store.sessions_using_worktree(copy) == [member]
+    assert threads.remove(bot["workspace_id"], thread, 1) == {"removed": True}
+    assert _states(service) == {copy: "released", other: "bound"}
+    assert service.store.sessions_using_worktree(copy) == []
+
+
+def test_threads_exclude_known_routine_origin_after_prune_and_keep_unknown_history(
+    service: bots.BotService,
+) -> None:
+    bot = _bot(service)
+    routine, unknown, interactive = _id(), _id(), _id()
+    for session_id in (routine, unknown, interactive):
+        _bind_chat(service, {**bot, "chat_session_id": session_id})
+    attempt = _attempt(service, _routine(service, bot))
+    _bind_chat(service, {**bot, "chat_session_id": attempt.session_id})
+    with service.store._connection(write=True) as connection:
+        connection.executemany(
+            "UPDATE session_profile_bindings SET launch_origin=? WHERE session_id=?",
+            [
+                ("routine", routine),
+                ("routine", attempt.session_id),
+                ("interactive", interactive),
+            ],
         )
-    assert service.list()[0]["code_folder"]["slug"] is None
+    listed = {row["session_id"] for row in service.threads(bot["bot_id"])["threads"]}
+    assert listed == {unknown, interactive}
+    with service.store._connection(write=True) as connection:  # attempt retention pruned
+        connection.execute("DELETE FROM task_attempts")
+    assert service.store.profile_launch_origin(attempt.session_id) == "routine"
+    listed = {row["session_id"] for row in service.threads(bot["bot_id"])["threads"]}
+    assert listed == {unknown, interactive}
+    assert service.store.profile_launch_origin(unknown) == "unknown"
+
+
+# --- routes -----------------------------------------------------------------------------------
+
+
+def _api() -> Any:
+    """`tests.messaging.test_bots_api`, which imports this module, so it is imported late."""
+    from tests.messaging import test_bots_api
+
+    return test_bots_api
+
+
+def _app(rig: Any, copies_released: Callable[[], None] | None = None) -> Starlette:
+    """The rig's Bot routes, with the post-commit release callback when one is given."""
+    api = _api()
+    return Starlette(
+        routes=bots_api.bot_routes(
+            rig.service,
+            authorized=lambda request: (
+                request.headers.get("authorization") == api.BEARER["Authorization"]
+            ),
+            origins=frozenset({api.ORIGIN}),
+            workers=rig.workers,
+            admission_lock=rig.lock,
+            prepare_chat=rig.prepare_chat,
+            chat_status=rig.chat_status,
+            busy=lambda session_id: session_id in rig.busy_chats,
+            scheduler_status=lambda: {"state": "running", "attended": True, "paused": False},
+            delivery_status=rig.delivery_status,
+            set_delivery=rig.set_delivery,
+            revoke=rig.revoke,
+            wake=rig.wake,
+            copies_released=copies_released,
+        )
+    )
+
+
+@pytest.fixture
+def rig(service: bots.BotService) -> Any:
+    return _api().Rig(service)
+
+
+def test_the_grant_route_answers_as_an_unknown_action_and_writes_nothing(rig: Any) -> None:
+    api = _api()
+    folder = _vault(rig.service, kind="code")
+    body = {"expected_state_revision": 1, "workspace_id": folder}
+    path = f"{api.BASE}/{rig.bot['bot_id']}"
+    before = rig.service.store.path.read_bytes()
+    with TestClient(_app(rig)) as client:
+        granted = client.post(f"{path}/code-folder", headers=api.WRITE, json=body)
+        unknown = client.post(f"{path}/nonsense", headers=api.WRITE, json=body)
+    assert (granted.status_code, granted.content) == (unknown.status_code, unknown.content)
+    assert granted.status_code == 404 and granted.json()["error"]["code"] == "not_found"
+    assert granted.headers["cache-control"] == "no-store"
+    assert rig.service.store.path.read_bytes() == before and _grants(rig.service) == []
+    assert rig.service.record(rig.bot["bot_id"])["state_revision"] == 1
+
+
+def test_the_list_route_names_the_projects_and_no_code_folder(rig: Any) -> None:
+    api = _api()
+    folder = _vault(rig.service, kind="code")
+    rig.service.store.ensure_project(folder, ["synthetic"], _STAMP)
+    _grant(rig.service, rig.bot["bot_id"], folder)
+    with TestClient(_app(rig)) as client:
+        listed = client.get(api.BASE, headers=api.BEARER)
+        detail = client.get(f"{api.BASE}/{rig.bot['bot_id']}", headers=api.BEARER)
+    assert listed.status_code == 200 and detail.status_code == 200
+    assert set(listed.json()) == {"bots", "scheduler", "projects"}
+    assert listed.json()["projects"] == [{"workspace_id": folder, "slug": "synthetic"}]
+    assert "code_folder" not in listed.json()["bots"][0]
+    assert "code_folder" not in detail.json()["bot"] and "projects" not in detail.json()
+
+
+def test_release_callback_runs_after_each_committed_deletion_only(rig: Any) -> None:
+    api = _api()
+    service = rig.service
+    released: list[dict[str, str]] = []
+    folder = _vault(service, kind="code")
+    main = _copy(service, rig.bot["bot_id"], folder, session_id=rig.bot["chat_session_id"])
+    thread = _group(service, rig.bot["workspace_id"], [_id()])
+    shared = _copy(service, rig.bot["bot_id"], folder, thread_id=thread)
+    reset_bot = _bot(service)
+    reset_copy = _copy(service, reset_bot["bot_id"], folder, session_id=_id())
+    thread_path = f"/api/v2/bot-threads/{rig.bot['workspace_id']}/{thread}"
+    with TestClient(_app(rig, lambda: released.append(_states(service)))) as client:
+        stale = client.request(
+            "DELETE", thread_path, headers=api.WRITE, json={"expected_revision": 2}
+        )
+        assert stale.status_code == 409 and released == []
+        assert client.request(
+            "DELETE", thread_path, headers=api.WRITE, json={"expected_revision": 1}
+        ).json() == {"removed": True}
+        assert released == [{main: "bound", shared: "released", reset_copy: "bound"}]
+        bot_path = f"{api.BASE}/{rig.bot['bot_id']}"
+        stale = client.request(
+            "DELETE", bot_path, headers=api.WRITE, json={"expected_state_revision": 2}
+        )
+        assert stale.status_code == 409 and len(released) == 1
+        assert (
+            client.request(
+                "DELETE", bot_path, headers=api.WRITE, json={"expected_state_revision": 1}
+            ).status_code
+            == 200
+        )
+        assert released[-1] == {main: "released", shared: "released", reset_copy: "bound"}
+        reset = client.post(
+            api.BASE + "/reset", headers=api.WRITE, json={"workspace_id": reset_bot["workspace_id"]}
+        )
+    assert reset.status_code == 200 and len(released) == 3
+    assert released[-1] == {main: "released", shared: "released", reset_copy: "released"}

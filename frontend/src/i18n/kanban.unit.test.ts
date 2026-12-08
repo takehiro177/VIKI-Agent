@@ -41,18 +41,23 @@ describe("kanban card-line words", () => {
       "no_project",
       "several_projects",
       "no_owner",
-      "not_granted",
-      "no_project_no_bot_project",
       "no_project_no_seat_bot",
-      "open_bot_settings",
       "open_bots",
     ]) {
       expect(words[`kanban.start.${reason}`], reason).toBeTruthy();
     }
-    expect(tf("kanban.start.not_granted", { bot: "Engineer", project: "viki" })).toContain(
-      "Engineer",
+    for (const gone of [
+      "kanban.start.not_granted",
+      "kanban.start.no_project_no_bot_project",
+      "kanban.start.open_bot_settings",
+      "kanban.refusal.not_granted",
+      "kanban.refusal.card_ungranted",
+    ]) {
+      expect(words[gone], gone).toBeUndefined();
+    }
+    expect(en["kanban.check.ungranted"]).toBe(
+      "This card's project isn't trusted any more, or was removed from VIKI Agent.",
     );
-    expect(tf("kanban.start.not_granted", { bot: "Engineer", project: "viki" })).toContain("viki");
   });
 
   it("word every card-line refusal code in the kanban or the projects catalog", () => {
@@ -67,7 +72,7 @@ describe("kanban card-line words", () => {
     for (const code of [
       "card_worktree_stuck",
       "card_cleaning",
-      "card_ungranted",
+      "not_repository",
       "limit",
       "untrusted",
       "missing",

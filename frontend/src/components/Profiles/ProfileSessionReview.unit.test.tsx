@@ -280,7 +280,9 @@ it("says a copy is made on first send, then names the existing copy's branch", a
       sessionId="a"
     />,
   );
-  expect(await screen.findByText("Gets a copy of Repo when you send")).toBeTruthy();
+  await screen.findByText("Profile instructions · Helper · revision", { exact: false });
+  expect(container.textContent).not.toContain("Gets a copy");
+  expect(container.textContent).not.toContain("Works in a copy");
   rerender(
     <ProfileSessionReview
       api={api(
@@ -318,7 +320,7 @@ it("shows no copy line for a null or absent code_copy", async () => {
 
 it("renders copy names as text, not markup, and drops a stale selection's copy", async () => {
   let resolve!: (value: PreparedProfilePreview) => void;
-  const hostile = { workspace_id: "w", name: "<b>x</b>", branch: null };
+  const hostile = { workspace_id: "w", name: "<b>x</b>", branch: "viki/bot-1" };
   const source = api(
     vi.fn().mockImplementation((id: string) =>
       id === "a"
@@ -339,7 +341,7 @@ it("renders copy names as text, not markup, and drops a stale selection's copy",
       sessionId="c"
     />,
   );
-  await screen.findByText("Gets a copy of <b>x</b> when you send");
+  await screen.findByText("Works in a copy of <b>x</b> (branch viki/bot-1)");
   expect(view.container.querySelector("b")).toBeNull();
 });
 

@@ -941,12 +941,6 @@ export function createBotThreadStore({
   function lastCommand(run: Run, turnCommand: string): string {
     return run.steers.findLast((steer) => steer.commandId)?.commandId ?? turnCommand;
   }
-  /** The member's current Bot row, in the thread's own workspace, has a code folder. */
-  function grantedCopy(threadId: string, memberKey: string | null): boolean {
-    const thread = find(threadId);
-    const bot = thread?.members.find((row) => row.key === memberKey)?.bot;
-    return !!bot?.code_folder && bot.workspace_id === thread?.workspaceId;
-  }
   function completed(message: ThreadMessage, generation: string, run: Run): Promise<Turn> {
     const { signal } = run.controller;
     return new Promise((resolve, reject) => {
@@ -970,12 +964,8 @@ export function createBotThreadStore({
         resolve(turn);
       };
       const cancelled = () => finish();
-      // This guards dispatch acknowledgement, not the time a Bot may spend doing its work. A
-      // granted Bot's first turn may wait on its code copy: only a refusal, a close, a drop or
-      // Stop ends that wait, through the checks below.
-      const timer = grantedCopy(run.threadId, message.memberKey)
-        ? undefined
-        : setTimeout(() => finish(), startTimeoutMs);
+      // This guards dispatch acknowledgement, not the time a Bot may spend doing its work.
+      const timer = setTimeout(() => finish(), startTimeoutMs);
       const check = () => {
         const state = viki.store.getSnapshot();
         const view = message.sessionId ? state.sessions[message.sessionId] : undefined;
@@ -1052,11 +1042,6 @@ export function createBotThreadStore({
       member.seat?.seat === "checker"
         ? "For a Kanban card, write your whole verdict under its ## Check and change nothing else on it."
         : "For a card, hand the check to Checker: set it to review instead of running a checker subagent.",
-      ...(member.seat?.seat !== "checker" && grantedCopy(thread.id, member.key)
-        ? [
-            "If the handoff names another viki/bot- branch, run git merge --ff-only <branch> in your code copy first; if it can't fast-forward, merge nothing and list both branches in artifacts.",
-          ]
-        : []),
       "Only use a handoff for useful remaining work. Do not repeat a failed action or resend a message.",
       "Participating Bots:",
       ...participants.map((row) => {

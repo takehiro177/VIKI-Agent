@@ -16,7 +16,6 @@ from viki_agent.automation import tasks as task_module
 from viki_agent.profiles import profile_launch
 from viki_agent.profiles.profile_launch import ProfileLaunchService
 from viki_agent.profiles.service import ProfileError
-from viki_agent.session import now_iso
 
 
 def main_bot(service: ProfileLaunchService, profile_id: str, workspace_id: str) -> tuple[str, str]:
@@ -30,16 +29,10 @@ def main_bot(service: ProfileLaunchService, profile_id: str, workspace_id: str) 
     return bot_id, chat
 
 
-def grant(service: ProfileLaunchService, bot_id: str, root: Path) -> str:
-    """Register `root` as a trusted code folder and make it `bot_id`'s code folder."""
+def project(service: ProfileLaunchService, root: Path) -> str:
+    """Register `root` as a trusted code folder: a project any Bot of the vault may work in."""
     root.mkdir()
-    folder = trusted(service.workspaces, root)
-    with service.store._connection(write=True) as connection:
-        connection.execute("DELETE FROM bot_code_folders WHERE bot_id=?", (bot_id,))
-        connection.execute(
-            "INSERT INTO bot_code_folders VALUES (?,?,?)", (bot_id, folder, now_iso())
-        )
-    return folder
+    return trusted(service.workspaces, root)
 
 
 def binding(service: ProfileLaunchService, session_id: str) -> dict[str, Any]:
@@ -218,7 +211,7 @@ def test_a_routine_ended_before_native_start_keeps_its_marker_through_prune(
 ) -> None:
     service, state, vault, pid, wid = rig
     owner, _chat = main_bot(service, pid, wid)
-    grant(service, owner, tmp_path / "code")
+    project(service, tmp_path / "code")
     revision = service.settings.read().document.revision
     service.settings.patch(ident(), revision, {"chat.default_model": "sonnet"})
     tasks, attempt = claim(service, pid, wid)

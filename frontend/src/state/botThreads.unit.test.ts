@@ -3695,27 +3695,10 @@ describe("shared Bot threads", () => {
   );
 
   describe("Bot code copies", () => {
-    const COPY_REQUEST = "If the handoff names another viki/bot- branch, run git merge --ff-only";
-    /** Grants the first Bot a code folder; the first Bot's chat is sent but never starts a turn. */
-    function granted(f: ReturnType<typeof setup>, index = 0) {
-      const row = f.members[index]?.bot as BotRow;
-      row.code_folder = { workspace_id: id(91), name: "App" };
-      const atOnce = f.send.getMockImplementation();
-      const seen = { sessionId: "", turns: [] as Turn[] };
-      f.send.mockImplementation(async (input) => {
-        const receipt = (await atOnce?.(input)) as Awaited<ReturnType<typeof f.send>>;
-        seen.sessionId = input.session_id;
-        seen.turns = f.app.getSnapshot().sessions[input.session_id]?.turns ?? [];
-        f.app.update(input.session_id, (view) => ({ ...view, turns: [] }));
-        return receipt;
-      });
-      return seen;
-    }
+    const COPY_REQUEST = "git merge --ff-only";
     const note = (f: ReturnType<typeof setup>) => f.store.getSnapshot().threads[0]?.note;
-    const lastPrompt = (f: ReturnType<typeof setup>) =>
-      [...f.durable.commands.values()].at(-1)?.text ?? "";
 
-    it("keeps the pre-start timer for an ungranted Bot", async () => {
+    it("keeps the pre-start timer for every Bot", async () => {
       vi.useFakeTimers();
       const f = setup();
       const atOnce = f.send.getMockImplementation();
@@ -3732,82 +3715,13 @@ describe("shared Bot threads", () => {
       expect(vi.getTimerCount()).toBe(0);
     });
 
-    it("waits past the start timer for a granted Bot's copy, then finishes on its turn", async () => {
-      vi.useFakeTimers();
-      const f = setup();
-      const seen = granted(f);
-      const sending = f.store.send(f.threadId, "request");
-      await vi.advanceTimersByTimeAsync(5_000);
-      expect(f.store.getSnapshot().busy).toBe(true);
-      expect(f.store.getSnapshot().threads[0]?.phase).toBe("running");
-      f.app.update(seen.sessionId, (view) => ({ ...view, turns: seen.turns }));
-      await vi.advanceTimersByTimeAsync(5_000);
-      await sending;
-      expect(f.store.getSnapshot().busy).toBe(false);
-      expect(vi.getTimerCount()).toBe(0);
-    });
-
-    it.each(["refused", "error", "closed", "stop", "disconnect"] as const)(
-      "ends a granted Bot's wait on %s with no retry",
-      async (kind) => {
-        vi.useFakeTimers();
-        const f = setup();
-        const seen = granted(f);
-        const sending = f.store.send(f.threadId, "request");
-        await vi.advanceTimersByTimeAsync(5_000);
-        expect(f.send).toHaveBeenCalledTimes(1);
-        expect(f.store.getSnapshot().busy).toBe(true);
-        if (kind === "refused")
-          f.app.update(
-            seen.sessionId,
-            (view) => ({ ...view, openRefused: "unavailable" }) as never,
-          );
-        if (kind === "error")
-          f.app.update(seen.sessionId, (view) => ({ ...view, error: "unavailable" }) as never);
-        if (kind === "closed")
-          event(f.app, seen.sessionId, { type: "session.closed", data: { reason: "requested" } });
-        if (kind === "stop") f.store.stop();
-        if (kind === "disconnect") f.app.setStatus("closed");
-        await vi.advanceTimersByTimeAsync(0);
-        await sending;
-        expect(f.send).toHaveBeenCalledTimes(1);
-        expect(f.store.getSnapshot().busy).toBe(false);
-        expect(f.store.getSnapshot().threads[0]?.phase).toBe("paused");
-        expect(vi.getTimerCount()).toBe(0);
-      },
-    );
-
-    it("takes the grant from the turn's own member, not another one's", async () => {
-      vi.useFakeTimers();
-      const f = setup();
-      granted(f, 1);
-      const sending = f.store.send(f.threadId, "request");
-      await vi.advanceTimersByTimeAsync(60);
-      await sending;
-      expect(note(f)).toBe("bots.thread.failed");
-      expect(vi.getTimerCount()).toBe(0);
-    });
-
-    it("asks only a granted worker to fast-forward a named branch in its copy", async () => {
+    it("gives no Bot a fast-forward instruction", async () => {
       const f = setup(() => "Done.\nVIKI_DONE", "", true);
-      const [, worker, other] = f.members;
-      (worker?.bot as BotRow).code_folder = { workspace_id: id(91), name: "App" };
+      const [, worker] = f.members;
       await f.store.send(f.threadId, "request", worker?.key);
-      // The worker's prompt, then the Checker's review it hands to.
-      const prompts = () => [...f.durable.commands.values()].map((row) => row.text);
-      expect(prompts()[0]).toContain(COPY_REQUEST);
-      expect(prompts()[0]).toContain("list both branches in artifacts.");
-      expect(prompts()[1]).not.toContain(COPY_REQUEST);
-      await f.store.send(f.threadId, "again", other?.key);
-      expect(prompts()[2]).not.toContain(COPY_REQUEST);
-    });
-
-    it("gives a granted Checker no merge instruction", async () => {
-      const f = setup(() => "Done.\nVIKI_DONE", "", true);
-      const checker = f.members.find((row) => row.seat?.seat === "checker");
-      if (checker?.bot) checker.bot.code_folder = { workspace_id: id(91), name: "App" };
-      await f.store.send(f.threadId, "request", checker?.key);
-      expect(lastPrompt(f)).not.toContain(COPY_REQUEST);
+      const prompts = [...f.durable.commands.values()].map((row) => row.text);
+      expect(prompts.length).toBeGreaterThan(0);
+      for (const prompt of prompts) expect(prompt).not.toContain(COPY_REQUEST);
     });
   });
 });

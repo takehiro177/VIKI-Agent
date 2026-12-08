@@ -521,6 +521,36 @@ def test_failed_binding_insert_rolls_back_worktree(store: storage.SessionStore) 
     assert store.get_worktree(_id(200)) is None
 
 
+@pytest.mark.parametrize("target", ["session", "thread"])
+def test_copy_insert_needs_no_grant_row(store: storage.SessionStore, target: str) -> None:
+    with store._connection(write=True) as connection:
+        connection.execute("DELETE FROM bot_code_folders")
+    binding = _copy(200, **({"session": 1} if target == "session" else {"thread": 100}))
+    store.insert_bot_copy(_worktree(200), binding, limit=32)
+    assert store.copy_states([_id(200)]) == {_id(200): binding}
+
+
+@pytest.mark.parametrize("case", ["removed", "protected", "existing_readonly", "vault", "no_bot"])
+def test_copy_insert_refuses_an_untrusted_folder_or_a_gone_bot_without_orphan(
+    store: storage.SessionStore, case: str
+) -> None:
+    """The grant row stays in place: only the folder's own trust and the Bot decide."""
+    with store._connection(write=True) as connection:
+        if case == "removed":
+            connection.execute("DELETE FROM workspaces WHERE workspace_id=?", (CODE,))
+        elif case == "vault":
+            connection.execute("UPDATE workspaces SET kind='vault' WHERE workspace_id=?", (CODE,))
+        elif case == "no_bot":
+            connection.execute("DELETE FROM bots WHERE bot_id=?", (BOT,))
+        else:
+            connection.execute("UPDATE workspaces SET policy=? WHERE workspace_id=?", (case, CODE))
+    with pytest.raises(storage.StateError) as failure:
+        store.insert_bot_copy(_worktree(200), _copy(200, session=1), limit=32)
+    assert failure.value.code == "conflict"
+    assert store.get_worktree(_id(200)) is None
+    assert store.copy_states([_id(200)]) == {}
+
+
 def test_a_former_binding_is_never_inserted_and_frees_its_session(
     store: storage.SessionStore,
 ) -> None:

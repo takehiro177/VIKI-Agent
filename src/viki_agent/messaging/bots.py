@@ -18,8 +18,6 @@ from viki_agent.automation.routines import (
     parse_stamp,
     stamp,
 )
-from viki_agent.code.code_files import CodeError
-from viki_agent.code.code_git import CodeGit
 from viki_agent.conversations.drafts import require_private_store
 from viki_agent.decision_loop.rules import ELIGIBLE, REASONS
 from viki_agent.events import BotRole
@@ -29,7 +27,6 @@ from viki_agent.profiles.service import MAX_INTEGER, ProfileError, ProfileServic
 from viki_agent.profiles.service import _id as profile_id
 from viki_agent.profiles.service import _revision as profile_revision
 from viki_agent.storage import SessionStore
-from viki_agent.vaults.workspace_mutation import admits_note_writes
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 MAX_BOTS = 64
@@ -50,17 +47,8 @@ DELIVERY_REASONS = (
     "unsupported_outcome",
     "capacity",
 )
-# CodeGit's repository and HEAD refusals, as the code-folder grant names them.
-_CODE_FOLDER_ERRORS = {
-    "unknown_workspace": "code_folder_missing",
-    "root_unavailable": "code_folder_missing",
-    "trust_required": "code_folder_untrusted",
-    "not_repository": "code_folder_not_repository",
-    "not_repository_root": "code_folder_not_repository",
-    "no_commits": "code_folder_no_commits",
-    "git_unavailable": "code_folder_git_unavailable",
-    "git_settings_changed": "git_settings_changed",
-}
+# The window refuses a Bots list naming more projects than this.
+MAX_LISTED_PROJECTS = 256
 
 
 # The owner rule: a current Bot owns its own chat, every session its memory names, and every bound
@@ -181,7 +169,6 @@ class BotService:
             workspaces,
         )
         self.now = now
-        self.code_git: CodeGit | None = None
         self._auto_cards: Callable[[], frozenset[tuple[str, str]]] | None = None
         self._published_cards: Callable[[], frozenset[tuple[str, str]]] | None = None
 
@@ -208,10 +195,6 @@ class BotService:
             return frozenset(self._published_cards())
         except Exception:
             return frozenset()
-
-    def bind_code_git(self, code_git: CodeGit) -> None:
-        """Check grants with the server's one baseline-aware CodeGit; unbound, grants refuse."""
-        self.code_git = code_git
 
     def _stamp(self) -> str:
         moment = self.now()
@@ -320,14 +303,6 @@ class BotService:
                     }
                 chat = self._chat(connection, row, workspace)
                 latest = self._latest(connection, row["bot_id"])
-                folder = connection.execute(
-                    "SELECT f.workspace_id,w.name,w.kind,p.slug FROM bot_code_folders f "
-                    "JOIN workspaces w ON w.workspace_id=f.workspace_id "
-                    "LEFT JOIN projects p ON p.workspace_id=f.workspace_id WHERE f.bot_id=?",
-                    (row["bot_id"],),
-                ).fetchone()
-                if folder is not None and folder["kind"] != "code":
-                    raise BotError("corrupt")
                 runs = rows_for_bot(
                     connection, row["bot_id"], auto=self._auto(), published=self._published()
                 )
@@ -352,13 +327,6 @@ class BotService:
                     ],
                     "delivery": {"enabled": False, "available": False, "reason": "off"},
                     "latest_delivery": latest,
-                    "code_folder": None
-                    if folder is None
-                    else {
-                        "workspace_id": folder["workspace_id"],
-                        "name": folder["name"],
-                        "slug": folder["slug"],
-                    },
                     # This Bot's newest run per Kanban card, newest first, at most 16.
                     "card_runs": runs,
                 }
@@ -414,6 +382,15 @@ class BotService:
             connection.row_factory = sqlite3.Row
             rows = self._registry(connection)
         return self._project(rows)
+
+    def projects(self) -> list[dict[str, str]]:
+        """Every registered project's folder id and slug, by slug, at most
+        `MAX_LISTED_PROJECTS`: the slug map a Kanban card's tag resolves through."""
+        require_private_store(self.store)
+        return [
+            {"workspace_id": project["workspace_id"], "slug": project["slug"]}
+            for project in self.store.list_projects()[:MAX_LISTED_PROJECTS]
+        ]
 
     def session_owners(self) -> dict[str, tuple[str, BotRole]]:
         """Every session a current Bot owns, as session id -> (bot id, role), older profile-pair
@@ -616,81 +593,6 @@ class BotService:
     def new_chat(self, bot_id: str, expected_state_revision: int) -> dict[str, Any]:
         return self._change(bot_id, expected_state_revision, new_chat=True)
 
-    def _admit_code_folder(self, vault_id: str, workspace_id: str) -> str:
-        """The folder's registered identity, after the Bot's vault and the repository checks."""
-        try:
-            vault = self.workspaces.get(vault_id)
-        except WorkspaceError:
-            raise BotError("code_folder_needs_ordinary") from None
-        if not admits_note_writes(vault):
-            raise BotError("code_folder_needs_ordinary")
-        if self.code_git is None:
-            raise BotError("code_folder_git_unavailable")
-        try:
-            # Read before Git runs, so a registration changed meanwhile is refused at commit.
-            physical_id = self.workspaces.get(workspace_id, kind="code").root.physical_id
-            self.code_git.head(self.code_git.repository(workspace_id))
-        except WorkspaceError:
-            raise BotError("code_folder_missing") from None
-        except CodeError as error:
-            raise BotError(_CODE_FOLDER_ERRORS.get(error.code, "unavailable")) from None
-        return physical_id
-
-    def set_code_folder(
-        self, bot_id: str, expected_state_revision: int, workspace_id: str | None
-    ) -> dict[str, Any]:
-        """Grant one trusted code folder, or none. Existing copies keep their binding."""
-        bot_id, expected = _id(bot_id), _revision(expected_state_revision)
-        if workspace_id is not None:
-            workspace_id = _id(workspace_id)
-        require_private_store(self.store)
-        with self.store._connection() as connection:
-            connection.row_factory = sqlite3.Row
-            row = self._one(connection, bot_id)
-        if row["state_revision"] != expected:
-            raise BotError("conflict")
-        physical_id = (
-            None
-            if workspace_id is None
-            else self._admit_code_folder(row["workspace_id"], workspace_id)
-        )
-        now = self._stamp()
-        with self.store._connection(write=True) as connection:
-            connection.row_factory = sqlite3.Row
-            row = self._one(connection, bot_id)
-            if row["state_revision"] != expected:
-                raise BotError("conflict")
-            if expected == MAX_INTEGER:
-                raise BotError("capacity")
-            if workspace_id is None:
-                connection.execute("DELETE FROM bot_code_folders WHERE bot_id=?", (bot_id,))
-            else:
-                vault = connection.execute(
-                    "SELECT kind,policy,bootstrap FROM workspaces WHERE workspace_id=?",
-                    (row["workspace_id"],),
-                ).fetchone()
-                if vault is None or tuple(vault) != ("vault", "ordinary", "complete"):
-                    raise BotError("code_folder_needs_ordinary")
-                folder = connection.execute(
-                    "SELECT kind,policy,physical_id FROM workspaces WHERE workspace_id=?",
-                    (workspace_id,),
-                ).fetchone()
-                if folder is None or folder["kind"] != "code":
-                    raise BotError("code_folder_missing")
-                if folder["policy"] != "ordinary":
-                    raise BotError("code_folder_untrusted")
-                if folder["physical_id"] != physical_id:
-                    raise BotError("code_folder_missing")
-                connection.execute(
-                    "INSERT OR REPLACE INTO bot_code_folders VALUES (?,?,?)",
-                    (bot_id, workspace_id, now),
-                )
-            connection.execute(
-                "UPDATE bots SET state_revision=?,updated_at=? WHERE bot_id=? AND state_revision=?",
-                (expected + 1, now, bot_id, expected),
-            )
-        return self.get(bot_id)
-
     def _forget(
         self, connection: sqlite3.Connection, rows: list[dict[str, Any]], now: str
     ) -> list[str]:
@@ -727,6 +629,8 @@ class BotService:
                 "WHERE bot_id=? AND state='bound' AND session_id IS NOT NULL",
                 (row["bot_id"],),
             )
+            # A code folder grant an older app recorded: nothing reads it, but its foreign key
+            # to `bots` would refuse the Bot's deletion.
             connection.execute("DELETE FROM bot_code_folders WHERE bot_id=?", (row["bot_id"],))
             # The runs it was bound to Kanban cards with; other Bots' runs stay.
             connection.execute("DELETE FROM card_runs WHERE bot_id=?", (row["bot_id"],))

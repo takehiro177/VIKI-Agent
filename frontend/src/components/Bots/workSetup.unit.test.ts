@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BotRow } from "../../clients/messaging/botsApi";
 import type { KanbanCard } from "../Kanban/kanbanCards";
-import { cardStartGaps, engineerBot, projectHolders, vaultBots } from "./workSetup";
+import { cardStartGaps } from "./workSetup";
 
 function bot(id: string, name: string, ws = "w1", folder?: string | null, folderWs = "p1"): BotRow {
   return {
@@ -35,42 +35,6 @@ function card(over: Partial<KanbanCard> = {}): KanbanCard {
   };
 }
 
-describe("vaultBots", () => {
-  it("lists seats in team order, then others, and leaves out other vaults", () => {
-    const writer = bot("w", "Writer", "w1", "viki");
-    const chief = bot("c", "Chief");
-    const odd = bot("o", "Odd");
-    const away = bot("a", "Engineer", "w2");
-    const rows = vaultBots([writer, odd, away, chief], "w1");
-    expect(rows.map((r) => [r.bot.bot_id, r.seat])).toEqual([
-      ["c", "chief"],
-      ["w", "writer"],
-      ["o", null],
-    ]);
-    expect(rows[1]?.project?.slug).toBe("viki");
-    expect(rows[0]?.project).toBeNull();
-  });
-});
-
-describe("projectHolders", () => {
-  it("returns this vault's Bots granted that workspace id", () => {
-    const a = bot("e", "Engineer", "w1", "viki", "p1");
-    const b = bot("w", "Writer", "w1", "other", "p2");
-    const c = bot("r", "Research", "w2", "viki", "p1");
-    expect(projectHolders([a, b, c], "w1", "p1")).toEqual([a]);
-    expect(projectHolders([a, b, c], "w1", "p9")).toEqual([]);
-  });
-});
-
-describe("engineerBot", () => {
-  it("finds the Engineer seat Bot of the vault or null", () => {
-    const e = bot("e", "Engineer");
-    expect(engineerBot([e, bot("x", "Engineer", "w2")], "w1")).toBe(e);
-    expect(engineerBot([bot("w", "Writer")], "w1")).toBeNull();
-    expect(engineerBot([bot("x", "Engineer", "w2")], "w1")).toBeNull();
-  });
-});
-
 describe("cardStartGaps", () => {
   it("is null when Start works", () => {
     expect(
@@ -93,14 +57,20 @@ describe("cardStartGaps", () => {
       seatName: "Engineer",
     });
   });
-  it("asks for tag and project when the Engineer has no folder", () => {
+  it("asks for a tag only when the Engineer has no folder", () => {
     const e = bot("e", "Engineer");
     expect(cardStartGaps(card(), [e], "w1")).toEqual({
-      gaps: ["tag", "project"],
+      gaps: ["tag"],
       bot: e,
       seat: "engineer",
       seatName: "Engineer",
     });
+  });
+  it("is null for a tagged card whose Bot has no folder or another folder", () => {
+    expect(cardStartGaps(card({ project: "viki" }), [bot("e", "Engineer")], "w1")).toBeNull();
+    expect(
+      cardStartGaps(card({ project: "viki" }), [bot("e", "Engineer", "w1", "other")], "w1"),
+    ).toBeNull();
   });
   it("asks for tag and Bot when Engineer owns but has no Bot, taking the seat from the slug", () => {
     expect(cardStartGaps(card(), [], "w1")).toEqual({
@@ -125,16 +95,5 @@ describe("cardStartGaps", () => {
     expect(r).toEqual({ gaps: ["bot"], bot: null, seat: "engineer", seatName: "Engineer" });
     const none = cardStartGaps(card({ project: "viki", owners: [] }), [], "w1");
     expect(none).toEqual({ gaps: ["bot"], bot: null, seat: null, seatName: null });
-  });
-  it("asks for the project when the owner Bot's folder is another one", () => {
-    const e = bot("e", "Engineer", "w1", "other");
-    expect(cardStartGaps(card({ project: "viki" }), [e], "w1")).toEqual({
-      gaps: ["project"],
-      bot: e,
-      seat: "engineer",
-      seatName: "Engineer",
-    });
-    const bare = bot("e", "Engineer");
-    expect(cardStartGaps(card({ project: "viki" }), [bare], "w1")?.gaps).toEqual(["project"]);
   });
 });

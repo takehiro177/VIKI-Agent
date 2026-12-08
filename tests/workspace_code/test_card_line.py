@@ -25,7 +25,7 @@ from tests.profiles.test_profile_launch import ident
 from tests.profiles.test_profile_launch import setup as setup
 from tests.workspace_code.test_bot_code_create import BOT_BRANCH, Copies, Live
 from tests.workspace_code.test_bot_code_create import copies as copies
-from tests.workspace_code.test_code_git import _git
+from tests.workspace_code.test_code_git import _git, _repo
 from tests.workspace_code.test_workspaces_code import trusted
 from tests.workspace_code.test_worktrees import (
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
@@ -59,7 +59,7 @@ def card_text(status: str = "todo", tags: str = "owner/engineer, project/demo") 
 
 
 class Line:
-    """The rig's vault with the card `REF` of project `demo` (the granted folder), and a
+    """The rig's vault with the card `REF` of project `demo` (the trusted folder), and a
     CardLine wired as the server wires it: the rig's BotCode, a real card-run watch, the rig's
     live actors and a recorded release nudge."""
 
@@ -102,11 +102,14 @@ class Line:
     ) -> None:
         write(self.copies.tmp_path / "vault" / ref, card_text(status, tags))
 
-    def switch(self, on: bool = True) -> None:
-        """The card's project lets its Bots work on their own (`bots.auto_projects`)."""
+    def switch(self, on: bool = True, projects: list[str] | None = None) -> None:
+        """The card's project lets its Bots work on their own (`bots.auto_projects`), or
+        exactly `projects` do."""
         settings = self.copies.launch.settings
         revision = settings.read().document.revision
-        value = json.dumps([self.copies.folder] if on else [])
+        if projects is None:
+            projects = [self.copies.folder] if on else []
+        value = json.dumps(projects)
         settings.patch(ident(), revision, {"bots.auto_projects": value})
 
     async def start(
@@ -226,6 +229,52 @@ async def test_a_retried_start_of_the_same_session_replays_its_claim(line: Line)
     assert len(line.runs()) == 1
 
 
+@pytest.mark.parametrize("grant", ["never_granted", "granted_another_folder"])
+async def test_a_bot_with_no_project_starts_a_tagged_card(
+    copies: Copies, line: Line, grant: str
+) -> None:
+    """Bot settings no longer give a Bot a project: any Bot of the vault starts a code card of
+    any trusted project, and its copy is of the card's project (AC-1). A Bot once given another
+    folder is no different."""
+    bot_id, _profile = copies.other_bot(None)
+    if grant == "granted_another_folder":
+        other = copies.tmp_path / "other"
+        other.mkdir()
+        copies.grant(bot_id, trusted(copies.workspaces, other))
+    session_id = ident()
+    started = await line.start(session_id, bot_id=bot_id)
+    assert started["made"] is True and BOT_BRANCH.fullmatch(started["branch"])
+    assert line.runs() == [(started["run_id"], session_id, "task", "live")]
+    row = copies.store.get_worktree(started["worktree_id"])
+    assert row is not None and row["workspace_id"] == copies.folder
+    found = copies.store.card_copy(copies.wid, line.key)
+    assert found is not None
+    assert (found["bot_id"], found["session_id"], found["state"]) == (bot_id, session_id, "bound")
+    assert line.links() == [(started["worktree_id"], copies.wid, REF, line.key)]
+
+
+@pytest.mark.parametrize("folder", ["plain", "no_commit"])
+async def test_a_card_of_a_project_with_no_repository_or_commit_answers_not_repository(
+    copies: Copies, line: Line, folder: str
+) -> None:
+    """The copy can't be made, so Start answers `not_repository` and its claim ends: no live
+    run, copy or link is left (AC-5)."""
+    root = copies.tmp_path / "plain"
+    if folder == "plain":
+        root.mkdir()
+    else:
+        _repo(root)
+    project = trusted(copies.workspaces, root)
+    assert copies.store.ensure_project(project, ["plain"], now_iso()) == "plain"
+    line.card(tags="owner/engineer, project/plain")
+    session_id = ident()
+    assert await line.refused(session_id) == "not_repository"
+    (run,) = line.runs()
+    assert run[1:] == (session_id, "task", "ended")
+    assert copies.rows() == [] and copies.bindings() == [] and line.links() == []
+    assert line.notified == []
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -236,8 +285,10 @@ async def test_a_retried_start_of_the_same_session_replays_its_claim(line: Line)
         "several_projects",
         "unknown_project",
         "card_changed",
-        "not_granted",
-        "granted_another_folder",
+        "unknown_bot",
+        "bot_of_another_vault",
+        "untrusted",
+        "folder_removed",
         "card_held",
         "main_chat",
     ],
@@ -264,13 +315,18 @@ async def test_each_refusal_leaves_no_claim_copy_or_link(
         line.card(tags="project/other")
     elif case == "card_changed":
         line.card("review")
-    elif case == "not_granted":
-        copies.grant(copies.bot_id, None)
-    elif case == "granted_another_folder":
-        other = copies.tmp_path / "other"
-        other.mkdir()
-        copies.grant(copies.bot_id, trusted(copies.workspaces, other))
-        expected = "not_granted"
+    elif case == "unknown_bot":
+        kwargs["bot_id"] = ident()
+        expected = "invalid_input"
+    elif case == "bot_of_another_vault":
+        kwargs["bot_id"], _profile = copies.other_bot(None)
+        copies.sql("UPDATE bots SET workspace_id=? WHERE bot_id=?", ident(), kwargs["bot_id"])
+        expected = "invalid_input"
+    elif case == "untrusted":
+        copies.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", copies.folder)
+    elif case == "folder_removed":  # its project row still names it
+        copies.sql("UPDATE workspaces SET kind='vault' WHERE workspace_id=?", copies.folder)
+        expected = "untrusted"
     elif case == "card_held":
         checker, stamp = copies.other_bot(copies.folder), now_iso()
         copies.sql(
@@ -514,6 +570,27 @@ async def test_auto_start_first_card(copies: Copies, line: Line) -> None:
     assert line.notified == [copies.wid]  # the watch took the claimed run
 
 
+async def test_auto_start_checks_the_cards_own_project(copies: Copies, line: Line) -> None:
+    """A Bot given no project starts a card by itself only when the card's own project is
+    switched on: another project switched on is `auto_off` (AC-2)."""
+    bot_id, _profile = copies.other_bot(None)
+    other = copies.tmp_path / "other"
+    other.mkdir()
+    line.switch(projects=[trusted(copies.workspaces, other)])
+    before = line.state()
+    assert await line.refused(bot_id=bot_id, auto=True) == "auto_off"
+    assert line.state() == before
+    assert line.line.auto_cards() == frozenset()
+    line.switch()
+    session_id = ident()
+    started = await line.start(session_id, bot_id=bot_id, auto=True)
+    assert started["made"] is True
+    assert line.runs() == [(started["run_id"], session_id, "task", "live")]
+    row = copies.store.get_worktree(started["worktree_id"])
+    assert row is not None and row["workspace_id"] == copies.folder
+    assert line.line.auto_cards() == frozenset({(copies.wid, line.key)})
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -530,9 +607,15 @@ async def test_auto_start_first_card(copies: Copies, line: Line) -> None:
 async def test_auto_start_refusals(
     copies: Copies, line: Line, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
-    """Each leaves no claim, copy or link, and nothing remembered as started by itself."""
+    """Each leaves no claim, copy or link, and nothing remembered as started by itself. A
+    project no longer trusted is the owner's refusal too (`untrusted`), read first."""
     line.switch()
-    expected = {"ran_before": "card_started", "linked": "card_started", "working": "card_changed"}
+    expected = {
+        "ran_before": "card_started",
+        "linked": "card_started",
+        "working": "card_changed",
+        "untrusted": "untrusted",
+    }
     if case == "ran_before":  # an ended check run: the card has run before
         checker, stamp = copies.other_bot(copies.folder), now_iso()
         copies.sql(

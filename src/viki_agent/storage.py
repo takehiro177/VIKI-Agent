@@ -3598,9 +3598,10 @@ class SessionStore:
         card: WorktreeCardRow | None = None,
     ) -> None:
         """Reserve a creating worktree and its bound owner in one shared-cap transaction. The
-        Bot must still exist with this code folder as its grant, read in the same transaction,
-        so a Bot deleted or regranted since the caller's read is `conflict` and leaves no copy
-        that no release reaches.
+        Bot must still exist and the copy's folder must still be a registered `code` workspace
+        with policy `ordinary`, both read in the same transaction, so a Bot deleted, or a folder
+        removed or made untrusted, since the caller's read is `conflict` and leaves no copy that
+        no release reaches.
 
         `card` makes it a Kanban card's copy: bound to a session (not a thread), the card a note
         of the Bot's own vault (else `invalid_input`), linked in `worktree_cards` in the same
@@ -3635,15 +3636,15 @@ class SessionStore:
                     binding["workspace_id"],
                 ),
             ).fetchone()
-            granted = connection.execute(
-                "SELECT b.workspace_id FROM bots b JOIN bot_code_folders f ON f.bot_id=b.bot_id "
-                "WHERE b.bot_id=? AND f.workspace_id=?",
-                (binding["bot_id"], binding["workspace_id"]),
+            trusted = connection.execute(
+                "SELECT b.workspace_id FROM bots b JOIN workspaces w ON w.workspace_id=? "
+                "AND w.kind='code' AND w.policy='ordinary' WHERE b.bot_id=?",
+                (binding["workspace_id"], binding["bot_id"]),
             ).fetchone()
-            if held or not granted:
+            if held or not trusted:
                 raise StateError("conflict")
             if card is not None:
-                if card["vault_id"] != granted[0]:
+                if card["vault_id"] != trusted[0]:
                     raise StateError("invalid_input")
                 if self._card_copies(
                     connection, _CARD_COPY_OF_CARD, card["vault_id"], card["card_key"]
@@ -3825,7 +3826,8 @@ class SessionStore:
         request), to the Start's `session_id` and `bot_id`, and link it again at `now`, so only
         sessions claimed from then on reach it. `conflict` unless it is the card's one copy that
         is not `former`, released, of a session (not a thread), its row `ready` in its folder,
-        `bot_id` a Bot of the vault granted that folder and `session_id` holding no bound copy;
+        that folder a registered `code` workspace with policy `ordinary`, `bot_id` a Bot of the
+        vault and `session_id` holding no bound copy;
         `card_busy` while `live` names a session of the card (asked inside this transaction,
         so it must not use this store)."""
         copies = self._card_copies(connection, _CARD_COPY_OF_CARD, vault_id, card_key)
@@ -3836,10 +3838,10 @@ class SessionStore:
             "SELECT workspace_id FROM worktrees WHERE worktree_id=? AND state='ready'",
             (worktree_id,),
         ).fetchone()
-        granted = connection.execute(
-            "SELECT 1 FROM bots b JOIN bot_code_folders f ON f.bot_id=b.bot_id "
-            "WHERE b.bot_id=? AND b.workspace_id=? AND f.workspace_id=?",
-            (bot_id, vault_id, copy["workspace_id"]),
+        trusted = connection.execute(
+            "SELECT 1 FROM bots b JOIN workspaces w ON w.workspace_id=? "
+            "AND w.kind='code' AND w.policy='ordinary' WHERE b.bot_id=? AND b.workspace_id=?",
+            (copy["workspace_id"], bot_id, vault_id),
         ).fetchone()
         held = connection.execute(
             "SELECT 1 FROM bot_code_copies WHERE state='bound' AND session_id=?", (session_id,)
@@ -3849,7 +3851,7 @@ class SessionStore:
             or copy["session_id"] is None
             or row is None
             or row[0] != copy["workspace_id"]
-            or granted is None
+            or trusted is None
             or held is not None
         ):
             raise StateError("conflict")

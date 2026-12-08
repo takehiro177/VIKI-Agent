@@ -126,7 +126,7 @@ memory rule and Bot rules after its instructions in its system prompt, and skips
 instruction files. See [What a Bot reads](#what-a-bot-reads).
 
 Bot conversations don't get the projects you share with vault chats on a project's **Settings** tab.
-A Bot can work in a Bot worktree of one project you give it instead (see
+A Bot can work in a code card's Bot worktree of the card's project instead (see
 [Bot worktrees](#bot-worktrees)), and Claude Code's permissions decide what else
 a Bot can read or change. Engineer's starter changes code only in the worktree its chat names: it
 commits on the worktree's branch, and its instructions say never to push. The push guard refuses
@@ -854,40 +854,36 @@ or 2.1.332; on any other version, newer ones included, the message stays in the 
 
 ## Bot worktrees
 
-A Bot has no project until you give it one. In **Bot settings** on the Bots page
-(**Manage Bots** under **Add or manage Bots** in the left sidebar), open **Project** and
-choose a project. The default is **None**. The project must be trusted and persistent, and its
-folder must be a Git repository's top-level folder with at least one commit. The Bot's vault must be
-an ordinary vault. Settings refuses anything else and says why. Changing or clearing the project
-asks you to confirm first.
+A Bot worktree is made by one thing: **Start** on a code card (see [Kanban](#kanban)). No Bot has
+a project of its own to set. A card names its project with its one `project/<slug>` tag, and any Bot
+of the card's vault that works the card's owner seat can start it there. The card's project must be
+a registered, trusted and persistent project, its folder must be a Git repository's top-level folder
+with at least one commit, and the vault must be an ordinary vault. **Start** refuses anything else
+and says why. A project that isn't a Git repository with a commit yet answers "This card's project
+isn't a Git repository with a commit yet, so its worktree can't be made."
 
-With a project given, VIKI Agent makes a Bot worktree of it for the chat: a Git worktree on a new
-`viki/bot-` branch from the project's last commit. It gives Claude Code only that worktree, and
-Claude Code's permissions decide the rest.
+**Start** makes a Git worktree of the project on a new `viki/bot-` branch from the project's last
+commit. The card's Engineer, Checker and fix sessions share it, whichever Bot of the vault runs
+them, and Claude Code gets only that worktree. Claude Code's permissions decide the rest.
 
-- **Main chat and task threads:** each gets its own Bot worktree when you send its first message. The
-  review before that message says **Gets a copy of** the project **when you send**, and **Works in
-  a copy of** the project with its branch once there is one.
-- **Bot threads:** the Bots of one Bot thread that have this project share one Bot worktree of it. Only one
-  of them runs in it at a time; another Bot's turn waits for the running one to finish.
-- **Routine runs:** get no Bot worktree.
-- **Chats that already started:** a chat that began without a Bot worktree never gets one later. Start a
-  new conversation to have one.
-- **The first send:** it takes longer while the Bot worktree is made. It waits up to 10 seconds for
-  VIKI Agent's other work in that project, then asks you to send again. VIKI Agent keeps at most
+- **Main chats, task threads, Bot threads and routine runs:** get no Bot worktree. A chat that
+  already had its own worktree from an earlier version keeps it and works in it as before. A Bot
+  thread's earlier shared worktree isn't reached: its turns run without one.
+- **The first Start:** it takes longer while the Bot worktree is made. It waits up to 10 seconds for
+  VIKI Agent's other work in that project, then asks you to start again. VIKI Agent keeps at most
   32 worktrees, those of other project work and archived chats' Bot worktrees included, and says so
   when a Bot worktree would be the 33rd.
-- **Every later send:** it checks the Bot worktree and the Bot's project again. If you changed or cleared the
-  Bot's project after the chat started in a Bot worktree, the project is no longer trusted or
-  registered, or the Bot worktree was removed, the chat refuses to start and says what to do. Setting the
-  same project again lets a chat continue. It never falls back to another project.
+- **Every later send in the card's chats:** it checks the Bot worktree and its project again. If the
+  project is no longer trusted or registered, its folder isn't where it was registered, or the
+  Bot worktree was removed, the chat refuses to start and says what to do. It never falls back to
+  another project.
 - **A Bot worktree that was never finished:** if the app stops between reserving a Bot worktree and creating it,
-  the next start forgets it, and the chat's or Bot thread's next first message makes a new one. A
-  chat that already ran in a Bot worktree keeps it and, if it was removed, asks you to start a new
-  conversation.
+  the next start forgets it, and the card's next **Start** makes a new one.
 
 ### When a Bot worktree is released
 
+- **A card's end:** **Approve** or **Cancel card** releases the card's worktree, and cleanup then
+  removes or archives it.
 - **Archiving a chat:** keeps its Bot worktree.
 - **Deleting a chat, a task thread, a Bot thread or the Bot:** releases the Bot worktrees that belonged
   to it, even with **Clean up idle worktrees** off.
@@ -1443,8 +1439,8 @@ With no room, Kanban says the Bot is full and the answer waits on the card — i
 message is not sent, and you can send it again later. Nothing is queued. An idle main chat gets the
 answer as before.
 
-A code card can start in its own Bot worktree. A card in To do or Working with one `project/<slug>` tag, whose
-owner Bot has that project under **Project** in Bot settings, shows **Start**. **Start** makes one Bot worktree
+A code card can start in its own Bot worktree. A card in To do or Working with one `project/<slug>` tag of a
+registered, trusted project, with a Bot of the vault that works its owner seat, shows **Start**. **Start** makes one Bot worktree
 that Engineer and Checker share (see [Bot worktrees](#bot-worktrees)). On a Ready for review card that the Checker
 passed, **Publish** asks first, then pushes the branch and opens a draft pull request. **Approve** or **Cancel
 card** releases the worktree, and cleanup then removes or archives it. A stopped code card's **Resume** goes
@@ -1452,7 +1448,7 @@ through **Start**. A card also shows one chip per worktree, as "name · stage", 
 
 In a project switched to **Bots work on their own** (project **Settings**), a card can also start by
 itself. While a VIKI Agent window is open on the vault, a To do code card with exactly one
-`project/<slug>` tag, whose owner Bot has that project, starts within about a minute. At most 2 such
+`project/<slug>` tag of that project, starts within about a minute. At most 2 such
 cards run at once; **Start** clicks of your own don't count toward the 2. Only a card that has never
 started does this: a stopped or failed card waits for your **Start**. **Stop all** in Decision stops
 the cards that started by themselves and holds new automatic starts, and the Checker's checks and
@@ -1462,9 +1458,10 @@ Decision has no plan reading
 until then. **Proactive VIKI** being off or
 paused, and quiet hours, don't hold these starts; the project switch does. A card that started by
 itself shows "Started by itself" until the app restarts. A card that can't start because of its
-tag or its Bot says what is missing on the card. When the fix is in a Bot's settings, a button
-opens them; when no Bot works the card's seat, **Open Bots** does. **Settings › Bots** lists the three conditions:
-the project switch, the owner Bot's project and the card's one `project/<slug>` tag.
+tag or its Bot says what is missing on the card; when no Bot works the card's seat, **Open Bots**
+opens the Bots page. A card needs three things to start by itself: the project switch, the card's
+one `project/<slug>` tag of a registered, trusted project, and a Bot of the vault that works its
+owner seat.
 
 In the same project, a card publishes by itself too. While a VIKI Agent window is open on the vault, a
 review card the Checker passed gets its draft pull request within about a minute, with the commit

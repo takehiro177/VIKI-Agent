@@ -352,15 +352,14 @@ export function wakeTarget(
   return first === undefined ? null : { seat: first };
 }
 
-export type StartRefusal = "no_project" | "several_projects" | "no_owner" | "not_granted";
+export type StartRefusal = "no_project" | "several_projects" | "no_owner";
 
 export type StartTarget =
   | { kind: "start"; botId: string; bot: BotRow }
-  | { kind: "refused"; reason: StartRefusal; bot?: BotRow };
+  | { kind: "refused"; reason: StartRefusal };
 
-/** Where Start on a todo or working card goes: the card's owner Bot (`wakeTarget`'s pick) when
- * its granted folder's slug is the card's one project, else why not. `bot` names the owner Bot on
- * a `not_granted` refusal. Null for a card in any other status: it has no Start. */
+/** Where Start on a todo or working card goes: the card's owner Bot (`wakeTarget`'s pick) when the
+ * card has one project tag, else why not. Null for a card in any other status: it has no Start. */
 export function startTarget(
   card: KanbanCard,
   bots: readonly BotRow[],
@@ -376,8 +375,6 @@ export function startTarget(
   const owner = wakeTarget(card.owners, bots, workspaceId);
   if (owner === null || !("bot" in owner)) return { kind: "refused", reason: "no_owner" };
   const { bot } = owner;
-  if (bot.code_folder?.slug !== card.project)
-    return { kind: "refused", reason: "not_granted", bot };
   return { kind: "start", botId: bot.bot_id, bot };
 }
 

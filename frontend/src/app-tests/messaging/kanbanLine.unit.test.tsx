@@ -105,7 +105,6 @@ function seatBot(botId: string, seat: string, name: string, over: Partial<BotRow
 }
 
 const engineer = seatBot(ENGINEER, "engineer", "Engineer", {
-  code_folder: { workspace_id: CODE_ID, name: "app", slug: "app" },
   card_runs: [],
 } as Partial<BotRow>);
 
@@ -134,6 +133,7 @@ function botsApi(bots: BotRow[]) {
     list: vi.fn().mockResolvedValue({
       bots,
       scheduler: { state: "running", attended: true, paused: false },
+      projects: [{ workspace_id: CODE_ID, slug: "app" }],
     }),
     get: vi.fn(async (id: string) => ({
       bot: bots.find((row) => row.bot_id === id) as BotRow,
@@ -740,7 +740,7 @@ test("R1: a busy wake of a code card claims its run through Start, then opens th
   expect(bots.cardRun).not.toHaveBeenCalled();
 }, 30_000);
 
-test.each(["card_changed", "vault_not_ordinary"])(
+test.each(["card_changed", "vault_not_ordinary", "untrusted"])(
   "a busy wake whose Start answers %s goes the old way: a thread, then the late bind",
   async (code) => {
     const { line, launch, socket } = mount({ todoStatus: "blocked" });

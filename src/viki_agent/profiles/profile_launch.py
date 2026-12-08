@@ -734,50 +734,34 @@ class ProfileLaunchService:
     def _code_copy(
         self, binding: dict[str, Any], workspace: Workspace
     ) -> dict[str, str | None] | None:
-        """The code copy this main chat or task thread of a granted Bot works in: its folder,
-        and its branch once its first send made it (None before). None when it gets no copy:
-        an origin other than interactive or a retained routine attempt, a Bot-thread seat,
-        no grant, a vault or folder that is not ordinary, a chat that started without one, a
-        released copy, or a bound copy that is not ready or not of the granted folder. A copy
-        bound under other provenance or to another Bot raises `launch_changed`: its start
-        refuses (`BotCode.resolve`) rather than fall back."""
+        """The code copy bound to this session that a Bot's chat works in: its folder and
+        branch. None when there is no such copy (a first send makes none; a card's Start does),
+        the vault is not ordinary, or the copy is not ready or its folder is no longer a
+        trusted, persistent code folder. A copy bound under other provenance or to another Bot
+        raises `launch_changed`: its start refuses (`BotCode.resolve`) rather than fall back."""
         session_id, bot_id = binding["session_id"], binding["bot_id"]
         with self.store._connection() as connection:
-            copies = connection.execute(
-                "SELECT c.state,c.bot_id,c.workspace_id,w.state,w.branch FROM bot_code_copies c "
-                "LEFT JOIN worktrees w ON w.worktree_id=c.worktree_id WHERE c.session_id=?",
+            bound = connection.execute(
+                "SELECT c.bot_id,c.workspace_id,w.state,w.branch FROM bot_code_copies c "
+                "LEFT JOIN worktrees w ON w.worktree_id=c.worktree_id "
+                "WHERE c.session_id=? AND c.state='bound'",
                 (session_id,),
-            ).fetchall()
+            ).fetchone()
             routine = connection.execute(
                 "SELECT 1 FROM task_attempts WHERE session_id=?", (session_id,)
             ).fetchone()
-            seat = connection.execute(
-                "SELECT 1 FROM bot_thread_sessions WHERE session_id=?", (session_id,)
-            ).fetchone()
-            grant = connection.execute(
-                "SELECT workspace_id FROM bot_code_folders WHERE bot_id=?", (bot_id,)
-            ).fetchone()
+        if bound is None:
+            return None
+        bot, folder_id, worktree_state, branch = bound
         interactive = binding["launch_origin"] == "interactive" and routine is None
-        bound = [row for row in copies if row[0] == "bound"]
-        if bound and (not interactive or bot_id is None or bound[0][1] != bot_id):
+        if not interactive or bot_id is None or bot != bot_id:
             raise ProfileError("launch_changed")
         if (
-            not interactive
-            or bot_id is None
-            or seat is not None
-            or grant is None
-            or binding["policy"] != "ordinary"
+            binding["policy"] != "ordinary"
             or workspace.policy != "ordinary"
+            or worktree_state != "ready"
         ):
             return None
-        if bound:
-            _state, _bot, folder_id, worktree_state, branch = bound[0]
-            if folder_id != grant[0] or worktree_state != "ready":
-                return None
-        elif copies or binding["native_started"]:
-            return None  # only a first send makes a copy, and a released one is not replaced
-        else:
-            folder_id, branch = grant[0], None
         try:
             folder = self.workspaces.get(folder_id, kind="code")
         except WorkspaceError:

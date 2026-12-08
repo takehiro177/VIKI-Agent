@@ -700,10 +700,7 @@ function mountVault(
       sessionRow({ session_id: PLAIN, title: "Plain chat" }),
     ],
   });
-  // A Bot with its own code folder gives a vault chat a Project view on a folder that is not the chat's.
-  const botRow: BotRow = options.project
-    ? { ...bot, code_folder: { workspace_id: A, name: "Alpha" } }
-    : bot;
+  const botRow: BotRow = bot;
   const bots = {
     groups: vi.fn().mockResolvedValue({ threads: [] }),
     removeGroup: vi.fn().mockResolvedValue(undefined),
@@ -1020,15 +1017,15 @@ test("a Bot whose memory the app keeps shows no chat marks on it (D-8)", async (
   expect(viewButton("Vault").getAttribute("aria-disabled")).not.toBe("true");
 });
 
-test("a Project view on a folder other than the chat's own shows no chat marks (D-8)", async () => {
+test("a Bot's vault chat has no Project view of its own (D-7)", async () => {
   const { socket } = mountVault({ project: true });
   await settled();
   await openBotChat();
   await touch(socket, BOT_CHAT, "Edit", "a.ts", "e1");
-  await touch(socket, BOT_CHAT, "Read", "b.ts", "r1");
   await railTab("Files");
-  await click(viewButton("Project"));
-  expect(viewButton("Project").getAttribute("aria-pressed")).toBe("true");
-  expect(within(explorer()).getByRole("button", { name: "a.ts" })).toBeTruthy();
-  expect(within(explorer()).queryByRole("button", { description: /in this chat/ })).toBeNull();
+  expect(
+    within(screen.getByRole("group", { name: "Explorer view" }))
+      .queryByRole("button", { name: "Project" })
+      ?.getAttribute("aria-disabled") ?? "true",
+  ).toBe("true");
 });

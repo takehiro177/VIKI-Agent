@@ -22,15 +22,15 @@ from tests.workspace_code.test_code_git import _commit as _git_commit
 from tests.workspace_code.test_code_git import _repo, needs_git
 from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent import winproc
+from viki_agent.automation.kanban import card_key
 from viki_agent.code.bot_code import (
-    MSG_FAILED,
     MSG_MISSING,
+    MSG_NOT_REPOSITORY,
     MSG_SETTINGS_UNREADABLE,
-    MSG_THREAD_BUSY,
     MSG_UNAVAILABLE,
-    MSG_UNGRANTED,
     MSG_UNTRUSTED,
     BotCode,
+    _Make,
 )
 from viki_agent.code.code_api import GIT_SETTINGS_CHANGED
 from viki_agent.code.code_files import CodeFiles
@@ -44,6 +44,7 @@ from viki_agent.messaging.bot_threads import BotThreadService
 from viki_agent.messaging.bots import BotService
 from viki_agent.protection import create_private_directory
 from viki_agent.session import now_iso
+from viki_agent.storage import WorktreeCardRow
 from viki_agent.vaults.vault_mutation import MutationCoordinator
 from viki_agent.vaults.workspace_mutation import WorkspaceMutationResolver
 
@@ -57,7 +58,8 @@ class FakeActor:
 
 
 class Rig:
-    """One ordinary vault, one trusted code folder and a granted Bot with its main chat."""
+    """One ordinary vault, one trusted code folder and a Bot (once given that folder in Bot
+    settings, which no longer counts) with its main chat."""
 
     def __init__(self, service: BotService, tmp_path: Path) -> None:
         self.service, self.store, self.workspaces = service, service.store, service.workspaces
@@ -135,6 +137,7 @@ class Rig:
         state: str = "ready",
         make: bool = True,
         worktree_id: str | None = None,
+        card: WorktreeCardRow | None = None,
     ) -> str:
         worktree_id = worktree_id or _id()
         stamp = now_iso()
@@ -159,6 +162,7 @@ class Rig:
                 "created_at": stamp,
             },
             limit=32,
+            card=card,
         )
         if state != "creating":
             self.store.update_worktree_state(worktree_id, "creating", state, stamp)
@@ -239,10 +243,6 @@ def _link(kind: str, target: Path, link: Path) -> None:
 
 
 def test_refusal_texts_are_the_fixed_sentences() -> None:
-    assert MSG_UNGRANTED == (
-        "This chat works in a copy of a project that is no longer this Bot's project, "
-        "so it can't start. Give the folder back in Bot settings, or start a new conversation."
-    )
     assert MSG_UNTRUSTED == (
         "This chat's project is no longer trusted or was removed from VIKI Agent, so it "
         "can't start. Trust it again in Settings, or start a new conversation."
@@ -255,9 +255,9 @@ def test_refusal_texts_are_the_fixed_sentences() -> None:
         "This chat's worktree was removed or isn't ready, so it can't start. Start a new "
         "conversation."
     )
-    assert MSG_THREAD_BUSY == (
-        "Another Bot in this Bot thread is using its worktree now, so this turn can't start "
-        "until that one finishes."
+    assert MSG_NOT_REPOSITORY == (
+        "This card's project isn't a Git repository with a commit yet, so its worktree can't be "
+        "made."
     )
 
 
@@ -319,12 +319,12 @@ async def test_bound_copy_needs_durable_interactive_provenance(rig: Rig, case: s
 
 
 @pytest.mark.parametrize("change", ["removed", "switched"])
-async def test_grant_removal_or_switch_refuses_without_fallback(rig: Rig, change: str) -> None:
+async def test_a_chats_own_copy_still_resolves_whatever_bot_settings_hold(
+    rig: Rig, change: str
+) -> None:
     worktree_id = rig.copy(session=rig.main)
     assert await rig.resolve(rig.main) == rig.expected(worktree_id)
     rig.grant(rig.bot, None if change == "removed" else rig.code_folder("other"))
-    await rig.refused(rig.main, MSG_UNGRANTED)
-    rig.grant(rig.bot, rig.folder)  # giving the folder back continues the same copy
     assert await rig.resolve(rig.main) == rig.expected(worktree_id)
 
 
@@ -350,7 +350,6 @@ async def test_folder_trust_and_identity_are_rechecked_at_each_spawn(rig: Rig, c
 @pytest.mark.parametrize("change", ["vault_readonly", "bot_removed", "another_bots_copy"])
 async def test_bot_and_ordinary_vault_are_rechecked(rig: Rig, change: str) -> None:
     owner = rig.other_bot("Another") if change == "another_bots_copy" else rig.bot
-    rig.grant(owner, rig.folder)  # a copy is bound only under its Bot's grant
     rig.copy(session=rig.main, bot=owner)
     if change == "vault_readonly":
         rig.sql("UPDATE workspaces SET policy='existing_readonly' WHERE workspace_id=?", rig.vault)
@@ -462,10 +461,10 @@ async def test_a_session_whose_copy_was_released_never_runs_without_it(rig: Rig)
     assert await rig.resolve(rig.main) == rig.expected(fresh)
 
 
-# --- shared Bot-thread copies -----------------------------------------------------------------
+# --- Bot-thread copies and a card's other sessions ---------------------------------------------
 
 
-async def test_granted_thread_members_share_one_copy_and_others_get_none(rig: Rig) -> None:
+async def test_a_bot_threads_copy_is_not_reached_and_its_turns_run_without_one(rig: Rig) -> None:
     checker, writer = rig.other_bot("Checker"), rig.other_bot("Writer")
     rig.grant(checker, rig.folder)
     first, second, third = (
@@ -475,62 +474,36 @@ async def test_granted_thread_members_share_one_copy_and_others_get_none(rig: Ri
     )
     thread_id = rig.thread([(rig.bot, first), (checker, second), (writer, third)])
     worktree_id = rig.copy(thread=thread_id)
-    assert await rig.resolve(first) == rig.expected(worktree_id)
-    assert await rig.resolve(second) == rig.expected(worktree_id)
-    assert await rig.resolve(third) is None  # ungranted members get none
-    other = rig.code_folder("other")
-    rig.grant(checker, other)
-    # The thread has no copy of that folder yet, so this turn makes one: with nothing here to
-    # make it, it refuses and reserves nothing.
-    await rig.refused(second, MSG_FAILED)
-    assert rig.store.bound_thread_copy(thread_id, other) is None
+    for session_id in (first, second, third):
+        assert await rig.resolve(session_id) is None
     assert [row["worktree_id"] for row in rig.store.worktrees_in_states(STATES)] == [worktree_id]
-    # Its own copy beside the thread's is a contradiction: neither one is picked.
-    rig.copy(session=first)
-    await rig.refused(first, MSG_UNAVAILABLE)
-
-
-async def test_another_live_member_refuses_a_thread_turn(rig: Rig) -> None:
-    checker = rig.other_bot("Checker")
-    rig.grant(checker, rig.folder)
-    first, second = rig.session(rig.bot), rig.session(checker)
-    worktree_id = rig.copy(thread=rig.thread([(rig.bot, first), (checker, second)]))
-    rig.actors[first] = FakeActor(live=True)  # its own process does not count
-    assert await rig.resolve(first) == rig.expected(worktree_id)
+    # A member's own copy beside the thread's is the only one it reaches, whoever is live.
     rig.actors[second] = FakeActor(live=True)
-    await rig.refused(first, MSG_THREAD_BUSY)
-    # A session's own copy is never refused for another chat's process.
-    own = rig.copy(session=rig.main)
-    assert await rig.resolve(rig.main) == rig.expected(own)
+    own = rig.copy(session=first)
+    assert await rig.resolve(first) == rig.expected(own)
 
 
-async def test_parallel_windows_start_one_turn_in_a_shared_copy(rig: Rig) -> None:
+def _card_copy(rig: Rig) -> tuple[str, str, str]:
+    """A card's copy bound to the main chat, and a check session of another Bot claimed for the
+    card after it: (worktree id, main chat, check session)."""
+    ref = "kanban/Fix login.md"
+    key = card_key(rig.vault, ref)
+    worktree_id = rig.copy(
+        session=rig.main, card=WorktreeCardRow(vault_id=rig.vault, card_ref=ref, card_key=key)
+    )
     checker = rig.other_bot("Checker")
-    rig.grant(checker, rig.folder)
-    first, second = rig.session(rig.bot), rig.session(checker)
-    rig.copy(thread=rig.thread([(rig.bot, first), (checker, second)]))
-
-    async def start(session_id: str) -> CodeCopy | StartError:
-        try:
-            copy = await rig.resolve(session_id)
-        except StartError as error:
-            return error
-        # The actor goes live synchronously after the resolver returns, as SessionActor does.
-        rig.actors[session_id] = FakeActor(live=True)
-        assert copy is not None
-        return copy
-
-    results = await asyncio.gather(start(first), start(second))
-    assert sum(isinstance(result, CodeCopy) for result in results) == 1
-    refusal = next(result for result in results if isinstance(result, StartError))
-    assert refusal.message == MSG_THREAD_BUSY
+    check = rig.session(checker)
+    stamp = now_iso()
+    rig.sql(
+        "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
+        _id(), rig.vault, checker["bot_id"], check, key, ref, "c" * 64, stamp, stamp,
+    )  # fmt: skip
+    return worktree_id, rig.main, check
 
 
 async def test_the_final_checks_have_no_await_after_them(rig: Rig) -> None:
-    checker = rig.other_bot("Checker")
-    rig.grant(checker, rig.folder)
-    first, second = rig.session(rig.bot), rig.session(checker)
-    worktree_id = rig.copy(thread=rig.thread([(rig.bot, first), (checker, second)]))
+    worktree_id, first, second = _card_copy(rig)
+    assert await rig.resolve(second) == rig.expected(worktree_id)
     order: list[str] = []
     blocked = rig.roots.blocked
 
@@ -556,14 +529,15 @@ async def test_the_final_checks_have_no_await_after_them(rig: Rig) -> None:
 async def test_refusals_log_fixed_codes_only(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
     worktree_id = rig.copy(session=rig.main)
     caplog.set_level(logging.DEBUG, logger="viki_agent.code.bot_code")
-    rig.grant(rig.bot, None)
-    await rig.refused(rig.main, MSG_UNGRANTED)
-    rig.grant(rig.bot, rig.folder)
+    root = rig.tmp_path / "repo"
+    root.rename(rig.tmp_path / "repo-moved")
+    await rig.refused(rig.main, MSG_MISSING)
+    (rig.tmp_path / "repo-moved").rename(root)
     rig.roots.block(worktree_id)
     await rig.refused(rig.main, MSG_UNAVAILABLE)
     records = [r for r in caplog.records if r.name == "viki_agent.code.bot_code"]
     assert [r.getMessage() for r in records] == [
-        "bot code copy refused: ungranted",
+        "bot code copy refused: missing",
         "bot code copy refused: unavailable",
     ]
     secrets = (rig.main, worktree_id, rig.bot["bot_id"], str(rig.area), str(rig.tmp_path), BRANCH)
@@ -572,7 +546,7 @@ async def test_refusals_log_fixed_codes_only(rig: Rig, caplog: pytest.LogCapture
         assert record.exc_info is None
 
 
-# --- a first send over a real repository ------------------------------------------------------
+# --- making a copy over a real repository ------------------------------------------------------
 
 
 @pytest.fixture
@@ -596,16 +570,14 @@ def git_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _granted_repository(rig: Rig) -> tuple[Path, str, CodeGit]:
-    """A committed repository granted to the Bot as its code folder, and `rig.code` remade as
-    the server wires it (a guarded CodeGit and a WorktreeService), so a first send makes its
-    copy."""
+    """A committed repository registered as a trusted code folder, and `rig.code` remade as the
+    server wires it (a guarded CodeGit and a WorktreeService), so `_make` makes a copy of it."""
     repo = _repo(rig.tmp_path / "granted")
     (repo / "a.txt").write_text("alpha\n", encoding="utf-8")
     _git_commit(repo, "first")
     # Git available, so the registered identity holds the Git common dir the lease needs.
     workspaces = service_at(rig.tmp_path, rig.store, git=True)
     folder = trusted(workspaces, repo)
-    rig.grant(rig.bot, folder)
     git = CodeGit(
         workspaces, CodeFiles(workspaces), git_available=lambda: True, bot_code_store=rig.store
     )
@@ -631,10 +603,15 @@ def _granted_repository(rig: Rig) -> tuple[Path, str, CodeGit]:
     return repo, folder, git
 
 
-def _first_send(rig: Rig, session_id: str) -> str:
-    """The session as before its first send: Claude Code never started it."""
-    rig.sql("UPDATE session_profile_bindings SET native_started=0 WHERE session_id=?", session_id)
-    return session_id
+async def _make(rig: Rig, folder: str, session_id: str) -> Any:
+    """A copy of `folder` bound to `session_id`, made as a card's Start makes one."""
+    return await rig.code._make(_Make(rig.bot["bot_id"], folder, session_id, None))
+
+
+async def _make_refused(rig: Rig, folder: str, session_id: str, message: str) -> None:
+    with pytest.raises(StartError) as refusal:
+        await _make(rig, folder, session_id)
+    assert (refusal.value.code, refusal.value.message) == ("bad_request", message)
 
 
 @needs_git
@@ -644,9 +621,8 @@ async def test_git_settings_the_guard_cannot_read_refuse_the_copy_with_their_own
     repo, folder, _git = _granted_repository(rig)
     (repo / ".git" / "hooks" / "_").mkdir()  # a subfolder in the hooks folder, as husky 5 to 8 keep
     caplog.set_level(logging.DEBUG, logger="viki_agent.code.bot_code")
-    _first_send(rig, rig.main)
-    for _ in range(2):  # nothing was reserved, so the next send meets the same answer
-        await rig.refused(rig.main, MSG_SETTINGS_UNREADABLE)
+    for _ in range(2):  # nothing was reserved, so the next try meets the same answer
+        await _make_refused(rig, folder, rig.main, MSG_SETTINGS_UNREADABLE)
     # Not the generic sentence, whose Worktrees tab would show nothing: nothing was left behind.
     assert MSG_SETTINGS_UNREADABLE == "VIKI Agent can't read this folder's Git settings safely."
     assert rig.store.worktrees_in_states(STATES) == []
@@ -686,9 +662,9 @@ async def test_reserving_a_copy_checks_the_git_settings_again_only_for_a_new_bas
             reserving.append(len(checks) - before)
 
     monkeypatch.setattr(rig.code, "_reserve", reserved)
-    assert await rig.resolve(_first_send(rig, rig.main)) is not None
+    assert await _make(rig, folder, rig.main) is not None
     assert rig.store.bot_code_baseline(folder) is not None
-    assert await rig.resolve(_first_send(rig, rig.session(rig.bot))) is not None
+    assert await _make(rig, folder, rig.session(rig.bot)) is not None
     # The first copy: before the baseline exists, then against the one just saved. A later
     # copy: the saved baseline once.
     assert reserving == [2, 1]
@@ -720,7 +696,7 @@ async def test_a_baseline_another_spawn_saves_during_the_first_check_is_compared
     monkeypatch.setattr(git, "repository", repository_then_the_other_spawn)
     monkeypatch.setattr(git, "head", counted_head)
 
-    await rig.refused(_first_send(rig, rig.main), GIT_SETTINGS_CHANGED)
+    await _make_refused(rig, folder, rig.main, GIT_SETTINGS_CHANGED)
 
     assert heads == []  # no command ran on settings nothing had compared, and nothing was reserved
     assert rig.store.worktrees_in_states(STATES) == []

@@ -581,140 +581,69 @@ describe("Bots API", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
-  describe("code folder grant", () => {
+  describe("projects", () => {
     const FOLDER = "00000000-0000-4000-8000-000000000006";
-    const granted = {
-      ...bot,
-      state_revision: 2,
-      code_folder: { workspace_id: FOLDER, name: "App" },
-    };
+    const project = { workspace_id: FOLDER, slug: "app" };
+    const withProjects = (projects: unknown) => ({ ...listing(), projects });
+    const api = (body: unknown) =>
+      createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(body)));
 
-    it("accepts an absent, null or named code_folder and keeps the row untouched", async () => {
-      const api = (row: unknown) =>
-        createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row))));
-      for (const row of [bot, { ...bot, code_folder: null }, granted])
-        expect(await api(row).list()).toEqual(listing(row));
-    });
-
-    it("accepts a code_folder slug, and a missing or null one is absent, never an error", async () => {
-      const api = (row: unknown) =>
-        createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row))));
-      for (const slug of ["app", "a-1", "x".repeat(32)]) {
-        const row = { ...bot, code_folder: { workspace_id: FOLDER, name: "App", slug } };
-        expect(await api(row).list()).toEqual(listing(row));
-      }
-      const nulled = { ...bot, code_folder: { workspace_id: FOLDER, name: "App", slug: null } };
-      expect(await api(nulled).list()).toEqual(listing(nulled));
-    });
-
-    it.each([
-      { ...bot, code_folder: { workspace_id: FOLDER, name: "App", slug: "" } },
-      { ...bot, code_folder: { workspace_id: FOLDER, name: "App", slug: "Up" } },
-      { ...bot, code_folder: { workspace_id: FOLDER, name: "App", slug: "a b" } },
-      { ...bot, code_folder: { workspace_id: FOLDER, name: "App", slug: "x".repeat(33) } },
-      { ...bot, code_folder: { workspace_id: FOLDER, name: "App", slug: 7 } },
-    ])("rejects a malformed code_folder slug %#", async (row) => {
-      await expect(
-        createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row)))).list(),
-      ).rejects.toMatchObject({ code: "invalid_response" });
-    });
-
-    it.each([
-      { ...bot, code_folder: {} },
-      { ...bot, code_folder: "App" },
-      { ...bot, code_folder: [FOLDER] },
-      { ...bot, code_folder: { workspace_id: FOLDER } },
-      { ...bot, code_folder: { workspace_id: FOLDER, name: "App", extra: true } },
-      { ...bot, code_folder: { workspace_id: "bad", name: "App" } },
-      { ...bot, code_folder: { workspace_id: FOLDER, name: "" } },
-      { ...bot, code_folder: { workspace_id: FOLDER, name: 7 } },
-      { ...bot, code_folder: { workspace_id: FOLDER, name: "a".repeat(257) } },
-      { ...bot, code_folder: { workspace_id: FOLDER, name: "\ud800" } },
-    ])("rejects a malformed code_folder %#", async (row) => {
-      await expect(
-        createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row)))).list(),
-      ).rejects.toMatchObject({ code: "invalid_response" });
-    });
-
-    it("sends the exact CAS body to the grant route and clears with null", async () => {
-      const cleared = { ...bot, state_revision: 3, code_folder: null };
-      const fetcher = vi
-        .fn<typeof fetch>()
-        .mockResolvedValueOnce(ok({ bot: granted }))
-        .mockResolvedValueOnce(ok({ bot: cleared }));
-      const api = createBotsApi("secret", fetcher);
-      expect(await api.setCodeFolder?.(BOT, 1, FOLDER)).toEqual({ bot: granted });
-      expect(await api.setCodeFolder?.(BOT, 2, null)).toEqual({ bot: cleared });
-      expect(
-        fetcher.mock.calls.map(([path, init]) => [
-          path,
-          init?.method,
-          JSON.parse(String(init?.body)),
-          (init?.headers as Record<string, string> | undefined)?.authorization,
-        ]),
-      ).toEqual([
-        [
-          `/api/v2/bots/${BOT}/code-folder`,
-          "POST",
-          { expected_state_revision: 1, workspace_id: FOLDER },
-          "Bearer secret",
-        ],
-        [
-          `/api/v2/bots/${BOT}/code-folder`,
-          "POST",
-          { expected_state_revision: 2, workspace_id: null },
-          "Bearer secret",
-        ],
-      ]);
-    });
-
-    it.each([
-      [{ bot: { ...granted, bot_id: OTHER } }],
-      [{ bot: { ...granted, code_folder: { workspace_id: OTHER, name: "App" } } }],
-      [{ bot: { ...granted, code_folder: null } }],
-      [{ bot: { ...granted, state_revision: 1 } }],
-      [{ bot: { ...bot, state_revision: 2 } }],
-      [{ bot: granted, extra: true }],
-      [{ bot: { ...granted, extra: true } }],
-    ])("rejects a mismatched grant answer %#", async (body) => {
-      await expect(
-        createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(body))).setCodeFolder?.(
-          BOT,
-          1,
-          FOLDER,
-        ),
-      ).rejects.toMatchObject({ code: "invalid_response" });
-    });
-
-    it("rejects a grant that comes back for a clear request", async () => {
-      await expect(
-        createBotsApi(
-          "secret",
-          vi.fn<typeof fetch>().mockResolvedValue(ok({ bot: granted })),
-        ).setCodeFolder?.(BOT, 1, null),
-      ).rejects.toMatchObject({ code: "invalid_response" });
-    });
-
-    it("rejects invalid input before fetch", async () => {
-      const fetcher = vi.fn<typeof fetch>();
-      const api = createBotsApi("secret", fetcher);
-      for (const run of [
-        () => api.setCodeFolder?.("../bad", 1, FOLDER),
-        () => api.setCodeFolder?.(BOT, 0, FOLDER),
-        () => api.setCodeFolder?.(BOT, 1, "bad"),
-        () => api.setCodeFolder?.(BOT, 1, undefined as unknown as null),
+    it("accepts a list with no projects key, an empty list or populated projects", async () => {
+      for (const body of [
+        listing(),
+        withProjects([]),
+        withProjects([project, { workspace_id: OTHER, slug: "x".repeat(32) }]),
       ])
-        await expect(run()).rejects.toMatchObject({ code: "invalid_input" });
-      expect(fetcher).not.toHaveBeenCalled();
+        expect(await api(body).list()).toEqual(body);
+    });
+
+    it("accepts 256 projects", async () => {
+      const many = Array.from({ length: 256 }, (_, index) => ({
+        workspace_id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+        slug: `p${index}`,
+      }));
+      expect((await api(withProjects(many)).list()).projects).toHaveLength(256);
     });
 
     it.each([
-      [422, "code_folder_needs_ordinary"],
-      [422, "code_folder_untrusted"],
-      [422, "code_folder_missing"],
-      [422, "code_folder_not_repository"],
-      [422, "code_folder_no_commits"],
-      [503, "code_folder_git_unavailable"],
+      withProjects("app"),
+      withProjects({}),
+      withProjects([{ workspace_id: FOLDER }]),
+      withProjects([{ slug: "app" }]),
+      withProjects([{ ...project, name: "App" }]),
+      withProjects([{ workspace_id: "bad", slug: "app" }]),
+      withProjects([{ workspace_id: FOLDER, slug: "" }]),
+      withProjects([{ workspace_id: FOLDER, slug: "Up" }]),
+      withProjects([{ workspace_id: FOLDER, slug: "a b" }]),
+      withProjects([{ workspace_id: FOLDER, slug: "x".repeat(33) }]),
+      withProjects([{ workspace_id: FOLDER, slug: 7 }]),
+      withProjects([{ workspace_id: FOLDER, slug: null }]),
+      withProjects([project, project]),
+      withProjects([project, { workspace_id: FOLDER, slug: "other" }]),
+      withProjects([project, { workspace_id: OTHER, slug: "app" }]),
+      withProjects(
+        Array.from({ length: 257 }, (_, index) => ({
+          workspace_id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+          slug: `p${index}`,
+        })),
+      ),
+    ])("rejects malformed or duplicate projects %#", async (body) => {
+      await expect(api(body).list()).rejects.toMatchObject({ code: "invalid_response" });
+    });
+
+    it("ignores a code_folder key an older server still sends, whatever it holds", async () => {
+      for (const code_folder of [null, { workspace_id: FOLDER, name: "App", slug: "app" }]) {
+        const row = { ...bot, code_folder };
+        expect(await api(listing(row)).list()).toEqual(listing(row));
+      }
+    });
+
+    it("has no setCodeFolder call", () => {
+      expect("setCodeFolder" in createBotsApi("secret", vi.fn<typeof fetch>())).toBe(false);
+    });
+
+    it.each([
+      [422, "not_repository"],
       [409, "conflict"],
       [409, "git_settings_changed"],
     ])("keeps the fixed refusal %i %s", async (status, code) => {
@@ -724,7 +653,7 @@ describe("Bots API", () => {
           vi
             .fn<typeof fetch>()
             .mockResolvedValue(ok({ error: { code, message: "private" } }, status)),
-        ).setCodeFolder?.(BOT, 1, FOLDER),
+        ).newChat(BOT, 1),
       ).rejects.toMatchObject({ status, code });
     });
   });

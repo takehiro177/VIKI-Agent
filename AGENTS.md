@@ -266,15 +266,15 @@ route or control only once it is implemented and tested. The read and wire contr
    `--add-dir` use is a Bot code copy: one `--add-dir=<absolute path>` element, in equals form,
    naming `Launch.code_worktree`, a worktree the app made with repository hooks off in its
    private worktree area (`code/worktrees.py` `worktree_area`) from the one trusted
-   (`ordinary`), persistent code folder, at its registered identity, that the user granted that
-   Bot in Bot settings (`bot_code_folders`), and bound to that Bot's chat session or to a Bot
-   thread it takes part in (`bot_code_copies`), or to a Kanban card whose task, check or fix run
-   the window claimed for that session before it started (`worktree_cards`, `card_runs`). It is
+   (`ordinary`), persistent code folder, at its registered identity, that a Kanban card's one
+   `project/<slug>` tag names, for any Bot of the card's vault, and bound to that card, whose task,
+   check or fix run the window claimed for that session before it started (`worktree_cards`,
+   `card_runs`), or to the chat session of the Bot that had it made before (`bot_code_copies`). It is
    passed only to a Bot-bound session prepared
    in an ordinary vault that runs in the launch's own folder, beside that session's `--settings`
    element and, when its profile lists app MCP servers, its `--mcp-config`; never beside
    `Launch.add_dirs` or `--tools`, and never for a routine run, a fork, the inbox suggestion run
-   or a chat with a session root. Every spawn, resume included, rechecks the grant, the folder's
+   or a chat with a session root. Every spawn, resume included, rechecks the folder's
    trust and registered identity and the copy's `ready` state, and for a card's worktree that
    no other session of that card has a live process, and refuses the launch rather than pass
    another path. `scripts/capture.py` may pass one in its synthetic scratch scenario on
