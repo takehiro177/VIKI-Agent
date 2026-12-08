@@ -1,6 +1,3 @@
-/** The right rail's Explorer: the view switch, its reasons, row marks and the empty, failed and
- * partial states of its lists. */
-
 import { defineCatalog } from "./defineCatalog";
 
 export const catalog = defineCatalog({

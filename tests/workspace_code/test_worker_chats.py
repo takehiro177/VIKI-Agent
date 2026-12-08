@@ -775,6 +775,86 @@ async def test_stop_all_while_a_start_waits_sends_no_first_turn(rig: Rig) -> Non
     assert all(not actor.sent for actor in rig.host.actors.values())
 
 
+async def _reopening(rig: Rig, sid: str) -> tuple[asyncio.Task[Any], threading.Event]:
+    """A `send` to the closed worker `sid`, waiting inside its reopen's transcript check."""
+    rig.host.actors.pop(sid)  # the worker's actor was closed (idle close, app restart)
+    gate, entered = threading.Event(), threading.Event()
+    _gates.append(gate)
+
+    def exists(_session_id: str) -> bool:
+        entered.set()
+        assert gate.wait(HANG_S)
+        return True
+
+    rig.service._exists = exists
+    task = asyncio.ensure_future(rig.service.send(CALLER, sid, "Go on."))
+    assert await asyncio.to_thread(entered.wait, HANG_S)
+    return task, gate
+
+
+def _opens(rig: Rig) -> list[tuple[Any, ...]]:
+    return [call for call in rig.host.calls if call[0] == "open"]
+
+
+async def test_a_parent_stop_while_a_send_reopens_opens_nothing_and_says_chat_ended(
+    rig: Rig,
+) -> None:
+    sid = await _idle(rig)
+    task, gate = await _reopening(rig, sid)
+    stopped = await rig.service.stop(CALLER, sid)  # the parent's own stop, while the send waits
+    gate.set()
+    refusal = await rig.refused(task)
+    assert (refusal.code, refusal.ended_by) == ("chat_ended", "chat")
+    assert stopped.ended_by == "chat" and rows(rig.store)[0].ended_by == "chat"
+    assert sid not in rig.host.actors and _opens(rig) == []
+
+
+async def test_an_owner_stop_while_a_send_reopens_opens_nothing_and_says_chat_ended(
+    rig: Rig,
+) -> None:
+    sid = await _idle(rig)
+    task, gate = await _reopening(rig, sid)
+    assert await rig.service.stop_owner(sid)
+    gate.set()
+    refusal = await rig.refused(task)
+    assert (refusal.code, refusal.ended_by) == ("chat_ended", "owner")
+    assert sid not in rig.host.actors and _opens(rig) == []
+    assert rows(rig.store)[0].ended_by == "owner"
+
+
+async def test_a_row_ended_while_a_send_waits_is_not_reopened(rig: Rig) -> None:
+    sid = await _idle(rig)
+    rig.host.actors.pop(sid)
+    gate, entered = threading.Event(), threading.Event()
+    _gates.append(gate)
+    real_prefs = rig.state.prefs
+
+    def prefs(session_id: str) -> Prefs:  # the send's last read before it takes the lock
+        entered.set()
+        assert gate.wait(HANG_S)
+        return real_prefs(session_id)
+
+    rig.state.prefs = prefs  # type: ignore[method-assign]
+    task = asyncio.ensure_future(rig.service.send(CALLER, sid, "Go on."))
+    assert await asyncio.to_thread(entered.wait, HANG_S)
+    await rig.service._fail(sid)  # the row ends without any stop of this process
+    gate.set()
+    refusal = await rig.refused(task)
+    assert (refusal.code, refusal.ended_by) == ("chat_ended", "failed")
+    assert sid not in rig.host.actors and _opens(rig) == []
+
+
+async def test_a_held_send_closes_the_worker_it_reopened(rig: Rig) -> None:
+    sid = await _idle(rig)
+    task, gate = await _reopening(rig, sid)
+    rig.stops += 1  # a Stop all whose worker stop has not run yet
+    gate.set()
+    assert (await rig.refused(task)).code == "workers_held"
+    assert len(_opens(rig)) == 1 and ("close", sid) in rig.host.calls
+    assert sid not in rig.host.actors
+    assert rows(rig.store)[0].ended_by == "owner"
+
+
 # ---- stops -------------------------------------------------------------------------------------
 
 

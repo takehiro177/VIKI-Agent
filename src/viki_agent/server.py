@@ -670,9 +670,6 @@ def _history_data(page: HistoryPage, *, expects_transcript: bool) -> dict[str, A
     return data
 
 
-# --- the vault.sessions poller and the kanban.changed watch -------------------------------------
-
-
 class _VaultHub:
     """The single vault.sessions poller's current view, and every socket listening for
     changes to it. `live` (this app's own live sessions) is read fresh for every snapshot, so
@@ -1203,7 +1200,10 @@ def create_app(
         card, or claim a fresh session for a check or fix run on one before its thread starts,
         and watch the live run. A replayed bind first reopens its row, which app start or the
         chat's last turn may have ended, unless another live run now holds the card
-        (`card_held`); a replayed claim is not watched again."""
+        (`card_held`); a replayed claim is not watched again. A check or fix claim, the window
+        Checker launcher's automatic start, waits out Stop all and the plan pause (`auto_held`
+        while Decision's `starts_held` holds), as a card's automatic Start does; a bind attaches a
+        run that already started."""
         if card_watch is None:
             raise BotError("not_found")
         watch, kind, now = card_watch, raw["kind"], stamp(clock.wall())
@@ -1211,8 +1211,12 @@ def create_app(
         # A check or fix names no thread; a thread or task bind has no review key.
         if (raw["thread_id"] if claimed else raw["review_key"]) is not None:
             raise card_runs.CardRunError("invalid_input")
+        engine = decision_engine  # assigned below in create_app, before any route serves
 
         def write() -> tuple[str, bool, str]:
+            # `starts_held` reads the settings on the calling thread, so in this worker thread.
+            if claimed and engine is not None and engine.starts_held():
+                raise card_runs.CardRunError("auto_held")
             with manager.app_state.store._connection(write=True) as connection:
                 if claimed:
                     run_id, replayed = card_claims.claim_run(
@@ -3040,7 +3044,7 @@ def create_app(
         return None
 
     # In every launch, with or without the keys, the settings or the CLI binary: a worker row's
-    # spawn is always guarded, and until a worker check is bound no chat gets a key (B8).
+    # spawn is always guarded, and until a worker check is bound no chat gets a key.
     manager.bind_workers(resolve_worker)
 
     if settings is not None:
@@ -3626,7 +3630,7 @@ def create_app(
                 bots.bind_auto_cards(card_line.auto_cards)
                 if card_publisher is not None:  # and the cards published by themselves
                     bots.bind_published_cards(card_publisher.published_cards)
-        # VIKI's worker chats in the worktrees a chat made (E3): none without the worktree service
+        # VIKI's worker chats in the worktrees a chat made: none without the worktree service
         # or the settings (the agent ops then answer `unavailable`).
         if worktree_service is not None and settings is not None:
             worker_chats = WorkerChats(

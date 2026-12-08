@@ -14,7 +14,6 @@ export interface WorkTabProps {
   code?: ReactNode;
   pull?: ReactNode;
   branch?: ReactNode;
-  /** The project's branch tree, after the branch sections. */
   tree?: ReactNode;
 }
 

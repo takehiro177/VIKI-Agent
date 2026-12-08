@@ -60,7 +60,8 @@ function pullAction(p: PrPull, cardCopy: boolean): PrimaryAction {
   if (p.review === "changes_requested") {
     return cardCopy ? { kind: "open_card" } : { kind: "send_review", number: p.number };
   }
-  if (p.draft) return { kind: "mark_ready", number: p.number };
+  // The server refuses Mark ready (`pr_changed`) when the pull request's head is not the worktree's.
+  if (p.draft && p.headMatches) return { kind: "mark_ready", number: p.number };
   if (p.checks === "pending") return { kind: "waiting_checks" };
   if (p.review === "required" || !p.headMatches || p.mergeState === "blocked") {
     return { kind: "waiting_review" };

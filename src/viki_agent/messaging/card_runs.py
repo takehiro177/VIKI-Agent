@@ -3,14 +3,14 @@
 Pure functions over an already-open connection, in `automation.routines`'s style: the caller
 owns the transaction (`storage.SessionStore._connection(write=True)`) and commits it; nothing
 here calls `commit()`. No prompt or reply text is kept, only identifiers, kinds, review keys and
-timestamps (section 4 of the slice's plan, `docs/work/bot-work-settle.md`). The schema (step 45,
+timestamps. The schema (step 45,
 `persistence.bot_schemas.CARD_RUN_SCHEMAS`) carries the hard invariants as two partial unique
 indexes: one live run per card, one check and one fix per review key. `bind_run` and
 `bind_routine` pre-check both before writing, so neither ever surfaces to a caller as a raw
 `sqlite3.IntegrityError`; `messaging.card_claims.claim_run` (check and fix runs) reuses
 `CardRunError`, `card_ref` and `prune` from here. Every read or count here names the workspace
 (`CARD_RUN_INDEXES`'s three indexes are all workspace- or Bot-scoped), so the Bots list's
-per-call cost does not grow with every vault's rows (A-9).
+per-call cost does not grow with every vault's rows.
 """
 
 from __future__ import annotations
@@ -33,8 +33,9 @@ MAX_BOT_ROWS = 16
 
 class CardRunError(Exception):
     """`code`: invalid_input | not_found | main_chat | card_line | card_held | checked | capped |
-    ungranted. `card_line` is raised only by `bind_run`; the last three only by
-    `messaging.card_claims.claim_run`, which reuses this class."""
+    ungranted | auto_held. `card_line` is raised only by `bind_run`; checked, capped and ungranted
+    only by `messaging.card_claims.claim_run`, which reuses this class; `auto_held` only by the
+    server's `card_run` for a check or fix claim while Decision holds automatic starts."""
 
     def __init__(self, code: str) -> None:
         self.code = code
@@ -356,7 +357,7 @@ def rows_for_bot(
     result: list[dict[str, Any]] = []
     for key in order[:MAX_BOT_ROWS]:
         row = newest[key]
-        # A-9 (R2-3): name the workspace and the partial index's own condition, so this searches
+        # Name the workspace and the partial index's own condition, so this searches
         # the covering index `card_runs_review` instead of scanning the whole table.
         (fixes,) = connection.execute(
             "SELECT count(*) FROM card_runs WHERE workspace_id=? AND card_key=? AND kind='fix' "

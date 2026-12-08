@@ -31,6 +31,7 @@ import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import { OutsideList, refusalWords } from "../Workbench/OutsideList";
 import { PendingSteps } from "./PendingSteps";
 import { StageMark } from "./StageMark";
+import { changedWords } from "./WorktreeFacts";
 import "./WorktreeTable.css";
 
 // The codes the worktree and session-root routes answer that no other catalog row words; anything
@@ -61,7 +62,6 @@ const WORKTREES_KEYS: Record<string, Key> = {
   too_many_sessions: "worktrees.refusal.too_many_sessions",
 };
 
-/** The refusals the Projects catalog words (design 1.6). */
 const PROJECTS_KEYS: Record<string, Key> = {
   trust_required: "projects.refusal.trust_required",
   worktree_limit: "projects.refusal.worktree_limit",
@@ -74,7 +74,10 @@ const PROJECTS_KEYS: Record<string, Key> = {
 export function refusalText(code: string): string {
   if (Object.hasOwn(WORKTREES_KEYS, code)) return t(WORKTREES_KEYS[code] as Key);
   if (Object.hasOwn(PROJECTS_KEYS, code)) return t(PROJECTS_KEYS[code] as Key);
-  return t(Object.hasOwn(REFUSALS, code) ? (REFUSALS[code] as Key) : "projects.refusal.generic");
+  if (Object.hasOwn(REFUSALS, code)) return t(REFUSALS[code] as Key);
+  const own = `projects.refusal.${code}`;
+  if (code !== "other" && Object.hasOwn(en, own)) return t(own as Key);
+  return t("projects.refusal.generic");
 }
 
 /** Why Clean up kept a worktree: a keep reason has its catalog words; any other code reads as a
@@ -127,7 +130,6 @@ export interface WorktreeTableProps {
   /** The project's folder: its identity goes with every change. */
   folder: WorkspaceJson;
   group: ProjectGroup;
-  /** Opens the worktree's page. */
   onOpenWorktree(worktreeId: string): void;
   /** Starts a chat in the worktree; answers a refusal code, or null once it started. */
   onStartSession(root: {
@@ -136,7 +138,6 @@ export interface WorktreeTableProps {
   }): Promise<string | null>;
   /** Opens a chat of the row: the waiting one, the running one, else one that is there. */
   onOpenChat(row: ProjectRow): void;
-  /** Trust this project. */
   onTrust(): void;
   onRetry(pendingId: string, options?: { useLast?: boolean }): void;
   onDismiss(pendingId: string): void;
@@ -154,9 +155,7 @@ export function gitWords(row: ProjectRow): string {
   const git = row.facts.git;
   if (git === null) return row.gitUnknown ? t("projects.git_unknown") : "";
   const parts = [
-    git.changes > 0
-      ? tf("projects.line.changed", { count: git.changes })
-      : t("projects.line.clean"),
+    changedWords(git.changes, git.truncated ?? false),
     git.ahead > 0 ? tf("projects.line.ahead", { count: git.ahead }) : "",
     (git.behind ?? 0) > 0 ? tf("projects.line.behind", { count: git.behind ?? 0 }) : "",
   ];

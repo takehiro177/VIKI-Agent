@@ -14,7 +14,6 @@ import "./ClaudeAccountsField.css";
 export interface AccountPickRow {
   /** `workspace:<id>` or `bot:<bot id>`. */
   target: string;
-  /** The select's own label. */
   label: string;
 }
 

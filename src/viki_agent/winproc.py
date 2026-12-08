@@ -459,8 +459,6 @@ if sys.platform == "win32":
                 handle, self._handle = self._handle, None
                 _CloseHandle(handle)
 
-    # --- the in-app terminal: a pseudoconsole (ConPTY) -------------------------------------------
-
     _PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016
     _EXTENDED_STARTUPINFO_PRESENT = 0x00080000
     _CREATE_UNICODE_ENVIRONMENT = 0x00000400

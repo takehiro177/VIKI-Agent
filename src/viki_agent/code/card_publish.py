@@ -20,10 +20,10 @@ tracks another repository is refused before its push); the branch's pull request
 since a push would move it; a failed read refuses with its own code. Then
 `CodeIntegration.push` sends exactly that commit to exactly that branch of the remote the
 branch pushes to (never forced, hooks off for a Bot copy's branch) and `PullActions.create_card`
-opens the draft with the title shown, after B3's own checks. A push whose outcome is unknown opens
+opens the draft with the title shown, after its own checks. A push whose outcome is unknown opens
 nothing (`push_unknown`). A retry pushes again, which changes nothing once the remote has the
 commit, and creates. The push moves the remote-tracking branch through the remote's fetch
-refspec, so B3's not-pushed check needs no fetch; a refspec that leaves the branch out makes
+refspec, so the not-pushed check needs no fetch; a refspec that leaves the branch out makes
 creation refuse `not_pushed`.
 
 Both kinds run one at a time per card: a second publish of a card while one is past the pins is

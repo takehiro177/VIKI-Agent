@@ -1,6 +1,3 @@
-/** The right rail's Work tab: pull request read age and counts, Changes, Commits, vault notes and
- * shared projects. */
-
 import { defineCatalog } from "./defineCatalog";
 
 export const catalog = defineCatalog({

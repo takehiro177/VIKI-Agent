@@ -4,7 +4,6 @@ import type { ReactElement, ReactNode } from "react";
 
 export interface FilesTabProps {
   sources?: ReactNode;
-  /** The Explorer: the chat's browsable views, drawn first. */
   explorer?: ReactNode;
   /** The subject is a shared thread: its turns run in the Bots' own chats, so no rows are drawn. */
   thread?: boolean | undefined;

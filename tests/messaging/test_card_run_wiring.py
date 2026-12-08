@@ -22,6 +22,7 @@ from tests.profiles.test_profile_launch_api import AUTH, BASE, WRITE, Rig
 from viki_agent import server
 from viki_agent.automation.kanban import card_key
 from viki_agent.automation.tasks import Attempt, TaskRunner
+from viki_agent.decision_loop.engine import DecisionLoopEngine
 from viki_agent.messaging.bot_runtime import BotRuntime
 from viki_agent.messaging.card_run_watch import CardRunWatch
 from viki_agent.session import SessionActor, SessionManager
@@ -80,7 +81,14 @@ class Stack:
                 stack.events.append(("begin", attempt.attempt_id))
                 await super().begin_attempt(attempt, document)
 
+        class Engine(DecisionLoopEngine):
+            def starts_held(self) -> bool:  # Stop all or the plan pause, as the test sets it
+                return stack.held
+
         monkeypatch.setattr(server, "_VaultHub", Hub)
+        monkeypatch.setattr(server, "DecisionLoopEngine", Engine)
+        # Decision's hold on automatic starts; off here, since a fresh app has no plan reading.
+        self.held = False
         # Added when absent, so an app that never builds a watch fails an assertion, not setup.
         monkeypatch.setattr(server, "CardRunWatch", Watch, raising=False)
         monkeypatch.setattr(server, "TaskRunner", Tasks)
@@ -203,9 +211,64 @@ class Stack:
         assert row is not None
         return tuple(row)
 
+    def kinds(self) -> list[str]:
+        """Every `card_runs` row's kind, oldest first."""
+        with self.store._connection() as connection:
+            rows = connection.execute("SELECT kind FROM card_runs ORDER BY rowid").fetchall()
+        return [row[0] for row in rows]
+
 
 def _code(response: httpx.Response) -> tuple[int, str]:
     return response.status_code, response.json()["error"]["code"]
+
+
+async def test_check_and_fix_claims_wait_out_decisions_hold_and_claim_once_it_lifts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack = Stack(tmp_path, monkeypatch)
+    async with stack.serving():
+        bot = await stack.create()
+        checker = _id()
+
+        async def claim(kind: str, session_id: str) -> httpx.Response:
+            return await stack.card_run(bot, session_id=session_id, kind=kind, review_key="a" * 64)
+
+        # Stop all or the plan pause: the Checker launcher's claim writes, notes and watches
+        # nothing, and the launcher retries it later.
+        stack.held = True
+        assert _code(await claim("check", checker)) == (409, "auto_held")
+        assert stack.kinds() == [] and stack.notified == []
+        stack.held = False
+        claimed = await claim("check", checker)
+        assert claimed.status_code == 201, claimed.text
+        assert stack.run(claimed.json()["run_id"]) == ("check", "live", 1)
+        await stack.finish(checker)
+        count = len(stack.notified)
+        stack.held = True
+        fixer = _id()
+        assert _code(await claim("fix", fixer)) == (409, "auto_held")
+        assert stack.kinds() == ["check"] and len(stack.notified) == count
+        stack.held = False
+        fixed = await claim("fix", fixer)
+        assert fixed.status_code == 201, fixed.text
+        assert stack.run(fixed.json()["run_id"]) == ("fix", "live", 1)
+
+
+async def test_thread_and_task_binds_attach_while_decision_holds_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack = Stack(tmp_path, monkeypatch)
+    async with stack.serving():
+        bot = await stack.create()
+        thread_id = _id()
+        member = stack.chat(thread_id)
+        stack.held = True
+        threaded = await stack.card_run(bot, session_id=member, kind="thread", thread_id=thread_id)
+        assert threaded.status_code == 201, threaded.text
+        tasked = await stack.card_run(bot, session_id=stack.chat(), ref="kanban/other.md")
+        assert tasked.status_code == 201, tasked.text
+        assert stack.kinds() == ["thread", "task"]
+        assert stack.notified == [bot["workspace_id"]] * 2
 
 
 async def test_binds_answer_then_replay_refuse_by_code_and_a_task_run_ends_after_its_turn(

@@ -14,6 +14,7 @@ line names the operation and the exception type, never a path, a command or term
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import os
 import sys
@@ -25,7 +26,7 @@ from viki_agent import winproc
 from viki_agent.code.code_checks import CodeRunError, trusted_root
 from viki_agent.code.session_roots import SessionRoots
 from viki_agent.code.terminal_live import LiveTerminal, TerminalInfo, TerminalRow
-from viki_agent.code.terminal_pump import PtyLike
+from viki_agent.code.terminal_pump import PtyLike, PtyPump
 from viki_agent.code.terminal_roster import (
     SHELL_ID,
     Agent,
@@ -95,8 +96,6 @@ class TerminalService:
     def supported(self) -> bool:
         return TERMINALS_SUPPORTED
 
-    # --- starting ----------------------------------------------------------------------------
-
     async def start(
         self, workspace_id: str, worktree_id: str | None, agent: str, cols: int, rows: int
     ) -> str:
@@ -149,6 +148,7 @@ class TerminalService:
                     cols=cols,
                     rows=rows,
                     on_change=self._changed,
+                    pump=functools.partial(PtyPump, agent=agent is not None),
                 )
                 terminal.start()
             except BaseException:
@@ -202,8 +202,6 @@ class TerminalService:
         except CodeRunError as error:
             raise TerminalError(error.code) from None
 
-    # --- listing -----------------------------------------------------------------------------
-
     async def agents(self) -> list[dict[str, str | bool]]:
         """Every roster agent as `terminal.agents` lists it: those found on PATH first, each
         group in `AGENTS` order. The PATH scan runs in a thread."""
@@ -250,8 +248,6 @@ class TerminalService:
         self.revision += 1
         for fn in list(self._subscribers):
             fn()
-
-    # --- closing -----------------------------------------------------------------------------
 
     async def close(self, terminal_id: str) -> None:
         """End the terminal, waiting at most SETTLE_WAIT_S, then forget it; an unknown id does

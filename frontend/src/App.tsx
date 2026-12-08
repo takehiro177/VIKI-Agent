@@ -627,7 +627,6 @@ const noTerminalsStore = { subscribe: () => () => {}, getSnapshot: () => NO_TERM
 const NO_PROJECTS: ProjectsSnapshot = { status: "idle", pending: [], decisions: new Map() };
 const noProjectsStore = { subscribe: () => () => {}, getSnapshot: () => NO_PROJECTS };
 
-/** Fix conflicts in chat's unsent draft: what stopped in the worktree and what finishes it. */
 function fixConflictsDraft(conflicts: number, operation: GitOperation | null): string {
   if (conflicts > 0 && (operation === null || operation === "merge"))
     return conflicts === 1
@@ -2546,7 +2545,6 @@ export function App({
     botsAvailable ||
     (Boolean(shell && botsApi && profileApi && profileLaunchApi) &&
       shellSnapshot.capabilities === null);
-  // Projects needs both the code and the roots client.
   const projectsOn = Boolean(codeApi && rootsApi);
   // Vault, Agents, Routines, Projects and Capabilities come back only with their client: without it the view
   // renders nothing.
@@ -3782,7 +3780,6 @@ export function App({
         }
       : null;
   }
-  /** The saved thread `threadId` of this window's vault, from the thread store. */
   const threadInVault = (threadId: string | undefined) =>
     threadId === undefined
       ? undefined
@@ -3888,6 +3885,9 @@ export function App({
       const before = newestPanes.current;
       showTerminal(id);
       focusTerminalTab(id, before);
+      // Clicking the tab already shown changes no layout, so the shown-terminals effect stays quiet.
+      const terminalId = terminalOf(before, id);
+      if (terminalId !== undefined) terminalNotices.seen(terminalId);
     } else if (isThreadTab(id)) showThread(id);
     else if (!isChatTab(id)) return;
     else if (viki.store.getSnapshot().sessions[id]) select(id);
@@ -4777,7 +4777,7 @@ export function App({
       };
     },
     routineOf: (id) => routineOfSession.get(id) ?? null,
-    // A chat in a worktree is captioned with that worktree and its stage (R-2: text, not a link).
+    // A chat in a worktree is captioned with that worktree and its stage (text, not a link).
     ...(folderOf ? { folderOf: (id: string) => worktreeCaption(id) ?? folderOf(id) } : {}),
     ...seenLookups,
     requests,
@@ -5784,7 +5784,7 @@ export function App({
     setTerminalsListed(true);
   }, [terminalsSnapshot.ready, terminalsSnapshot.rows]);
   // This window's trusted, present, persistent code folders: the only ones a terminal can start
-  // or show in (P16's filter). The New menu does not re-check it.
+  // or show in (the `shareable` filter). The New menu does not re-check it.
   const terminalFolders = (shellSnapshot.workspaces?.workspaces ?? []).filter(shareable);
   /** A notice's `{where}` placeholder: the caption the terminal's own tab shows. */
   function terminalWhere(row: TerminalRow): string {
@@ -5836,6 +5836,20 @@ export function App({
   const shownTerminals = terminalsOnScreen(panes.layout).join(" ");
   useEffect(() => {
     for (const id of shownTerminals.split(" ").filter(Boolean)) terminalNotices.seen(id);
+  }, [shownTerminals, terminalNotices.seen]);
+  // A mark a terminal earned while the window was in the background clears when the window comes
+  // back, though the shown set did not change.
+  useEffect(() => {
+    const markShown = () => {
+      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+      for (const id of shownTerminals.split(" ").filter(Boolean)) terminalNotices.seen(id);
+    };
+    window.addEventListener("focus", markShown);
+    document.addEventListener("visibilitychange", markShown);
+    return () => {
+      window.removeEventListener("focus", markShown);
+      document.removeEventListener("visibilitychange", markShown);
+    };
   }, [shownTerminals, terminalNotices.seen]);
   // The ways into a terminal tab (the New menu, Ctrl+K's terminals, Live now's terminal rows,
   // Open in terminal) need the terminals client present, ready and supported, and the window's
@@ -6716,7 +6730,7 @@ export function App({
         navigate({ view: "onboarding", onboardingMode: "open" });
         return;
       case "workspace.select":
-        // Settings › Vault (page id `workspaces`, D-9) lists vault rows only.
+        // Settings › Vault (page id `workspaces`) lists vault rows only.
         navigate({ view: "settings", page: "workspaces" });
         return;
       case "bots.open":
@@ -8029,9 +8043,9 @@ export function App({
     );
   }
 
-  /** Binds each session `startTaskThreads` started to `ref` as a task run (section 4's
-   * `card-run` action, `kind: "task"`): best effort, since the server route isn't live until
-   * P8, so a failure (including the route not existing yet) is ignored either way. */
+  /** Binds each session `startTaskThreads` started to `ref` as a task run (the
+   * `card-run` action, `kind: "task"`): best effort, so a failure (including the server route
+   * not existing yet) is ignored either way. */
   async function bindTaskRuns(bot: BotRow, ref: string, started: readonly string[]): Promise<void> {
     for (const sessionId of started) {
       try {
@@ -8042,13 +8056,11 @@ export function App({
           thread_id: null,
           review_key: null,
         });
-      } catch {
-        // best effort: see doc above.
-      }
+      } catch {}
     }
   }
 
-  /** `wakeBot`'s busy branch (P15b): answers `failed` for a Bot outside the active workspace, read
+  /** `wakeBot`'s busy branch: answers `failed` for a Bot outside the active workspace, read
    * live from the shell store, since `useCardAnswer` may call this from the last render of a
    * Kanban view a workspace switch unmounted. With no thread text, or while `botTaskRoom` cannot
    * read `bots.max_tasks`, answers `busy` exactly as before task threads existed. With room,
@@ -8092,7 +8104,7 @@ export function App({
     return result.started.length > 0 ? "thread" : "failed";
   }
 
-  /** A busy wake's code card (R1): claims its task run through the card line's Start for a fresh
+  /** A busy wake's code card: claims its task run through the card line's Start for a fresh
    * session id, which makes or reuses the card's worktree, and answers that id. Null when the
    * wake goes the old way: no card-line client, a Bot with no code folder, or a card the server
    * says is not a code card this Bot is granted (it refuses those before any write), a card or
@@ -8134,7 +8146,7 @@ export function App({
    * it, while that chat is idle. In a vault Kanban saves to, this is the fixed wake, sent once
    * `useCardAnswer`'s undo window runs out and never for Approve; in any other vault, it is the
    * answer message the owner read in full and chose **Send message** for, Approve included. A
-   * busy chat falls to `wakeBusy` instead (P15b), which may open a fresh task thread there; a
+   * busy chat falls to `wakeBusy` instead, which may open a fresh task thread there; a
    * send that fails while the chat turned busy answers `busy` and starts no thread, since the
    * wake may have reached the chat anyway. Never selects or shows that chat or thread. Never
    * steers a running reply: idle is checked before and after `prepareTarget`, and the server
@@ -8182,9 +8194,9 @@ export function App({
   /** True while the Checker runs in this vault: the window can save to it and a Bot holds the seat. */
   const checksHere = (id: string) => writeScope?.workspaceId === id && checkerVaults.has(id);
 
-  /** A stopped card's Resume (section 4): a fresh task thread of the run's own Bot (never
+  /** A stopped card's Resume: a fresh task thread of the run's own Bot (never
    * necessarily the card's current wakeTarget — the caller, KanbanView's `resumeItem`, already
-   * resolved that), carrying `resumeThreadMessage(ref)` unread (F11) and bound to `ref` the same
+   * resolved that), carrying `resumeThreadMessage(ref)` unread and bound to `ref` the same
    * way `wakeBusy` binds a busy wake's task thread. Never `sent` or `busy`: with no task-thread
    * room it answers `full`; anything else that stops it short of a started thread answers
    * `failed`. Never selects or shows the thread. */
@@ -8214,9 +8226,9 @@ export function App({
     return result.started.length > 0 ? "thread" : "failed";
   }
 
-  /** The Checker launcher's one start (section 4, `CardCheckRunner`): claims a check or fix run
+  /** The Checker launcher's one start (`CardCheckRunner`): claims a check or fix run
    * for `action.bot` under a fresh session id (`card-run`, no thread, the action's review key),
-   * then starts that task thread with the F11 check or fix message under the same id, so the
+   * then starts that task thread with the check or fix message under the same id, so the
    * server's claim decides before anything starts. Answers `failed` for a Bot outside the active
    * workspace (read live, as `wakeBusy` does), a refused message or no claim client; `busy` while
    * sessions cannot start, with no task-thread room (or `bots.max_tasks` unreadable), or when the
@@ -8324,7 +8336,7 @@ export function App({
     projectsStore?.prChanged(workspaceId);
   }
 
-  /** Kanban's Start on a code card (C3), also a stopped code card's Resume: claims the task run on
+  /** Kanban's Start on a code card, also a stopped code card's Resume: claims the task run on
    * the server for a fresh session id (which makes or reuses the card's worktree), then starts the
    * owner Bot's task thread under exactly that id, as `launchCardCheck` does for a check. The claim
    * is the run's binding, so nothing binds it again. Rejects with the client's refusal for
@@ -8380,7 +8392,7 @@ export function App({
     if (result.started.length === 0) throw new CardLineApiError(auto ? "no_thread" : "unavailable");
   }
 
-  /** The start runner's one start (E1b, `CardStartRunner`): `startCardLine` with `auto: true`
+  /** The start runner's one start (`CardStartRunner`): `startCardLine` with `auto: true`
    * under the runner's session id, so a retry after `busy` replays the same claim. `busy` for the
    * refusals that clear by themselves or once the owner frees worktrees (`card_held`,
    * `card_busy`, `tasks_full`, `overloaded`, `card_cleaning`, `limit`, `folder_busy`), blocked
@@ -8417,7 +8429,7 @@ export function App({
     }
   }
 
-  /** Publish's one fresh read (C3): the card copy's health read now, giving exactly what the
+  /** Publish's one fresh read: the card copy's health read now, giving exactly what the
    * confirm shows and the server pins: the branch and HEAD checked out in the copy, the base
    * branch it is compared with (`baseBranch` of the read's base, as the worktree page's Publish
    * names it), the folder's policy revision and root as the worktree page's pull request actions
@@ -8464,7 +8476,7 @@ export function App({
     return published;
   }
 
-  /** The Checker launcher's one publish (E2, `CardCheckRunner`): the card copy's health read now
+  /** The Checker launcher's one publish (`CardCheckRunner`): the card copy's health read now
    * (`readCardPublish`) after a fetch of the project's base (`offline` is `busy`), sent with
    * `auto: true`, then Projects and Kanban read again. Only the
    * active vault's cards. `held` for `auto_held`, which every card would get, so the runner stops
@@ -8501,7 +8513,7 @@ export function App({
     }
   }
 
-  /** Approve or Cancel card passed its undo window: let the card's worktree go (D-5). */
+  /** Approve or Cancel card passed its undo window: let the card's worktree go. */
   async function releaseCard(vaultId: string, card: Pick<KanbanCard, "ref">): Promise<void> {
     if (!cardLineApi) return;
     const workspaceId = cardCopyRow(vaultId, card.ref)?.workspaceId ?? null;
@@ -8990,8 +9002,8 @@ export function App({
             });
         }}
         onTrust={() => openProjectTrust(row.workspaceId)}
-        // R-9: a ready worktree of a trusted, present project opens in VS Code; the server opens
-        // nothing for a Bot's copy or a Bot-made tree (D-10) or an untrusted or missing project,
+        // A ready worktree of a trusted, present project opens in VS Code; the server opens
+        // nothing for a Bot's copy or a Bot-made tree or an untrusted or missing project,
         // so its page does not offer it there.
         {...(worktree?.state === "ready" &&
         !worktree.bot_copy &&
@@ -9973,9 +9985,9 @@ export function App({
   // duplicates the other. The context ring lives in the composer, not here.
   const rightPanelShown = view === "chat" && (layout.rightDocked || drawer === "right");
 
-  // The Work tab's code slot (AC-7): the chat's worktree (`chatTree`) with its stage, main button
-  // and branch. Above the status bar, which keeps the vault counts in a worktree chat (the tab draws
-  // no tiles).
+  // The Work tab's code slot: the chat's worktree (`chatTree`) with its stage, main button and
+  // branch. Above the status bar, which keeps the vault counts in a worktree chat (the tab draws no
+  // tiles).
   const workRow = projectRowOf(chatTree?.worktreeId ?? null);
 
   // The Work tab reads GitHub and git only while someone can see it: tab selected, sidebar on
@@ -10954,7 +10966,7 @@ export function App({
       ),
     [changedPathsKey, readPathsKey],
   );
-  // Marks stand only where the view's root is the chat's own root (D-8).
+  // Marks stand only where the view's root is the chat's own root.
   const codeMarks = chatCodeFolder ? marks : null;
   const vaultMarks = selectedInVault ? marks : null;
 
@@ -11305,7 +11317,7 @@ export function App({
     railThread && typeof teamVaultId === "string" && railBots.bots
       ? threadOptions(railThread, threadMembers(railBots.bots, teamVaultId))
       : (railThread?.members ?? []);
-  // The Work tab's code slot (AC-7): `workRow` (above the status bar) is the chat's worktree with
+  // The Work tab's code slot: `workRow` (above the status bar) is the chat's worktree with
   // its stage, main button and branch; else the project whose main checkout the chat works in.
   // The folder itself is in Files.
   const workAction = workRow?.action ?? null;
@@ -11524,7 +11536,6 @@ export function App({
       (isTerminalTab(aboutActive) && tabDrawn(aboutActive)))
       ? sessionLabel(selectedId, restSnapshot.sessions, metadata.sessions)
       : null;
-  // A plain chat's Home: not a thread's, not a Bot's (shown or still loading).
   const plainHome =
     homeShown &&
     railThreadId === null &&
@@ -11948,10 +11959,10 @@ export function App({
     </div>
   );
 
-  // The window-side Checker launcher (section 4), rendering nothing, in both returns below so a
+  // The window-side Checker launcher, rendering nothing, in both returns below so a
   // view change keeps it: mounted only while the active vault's Kanban saves to it
   // (`writeScope`), the window is online and a Bot holds that vault's `checker` seat; Proactive
-  // VIKI's Off and Pause do not stop it (D-4: a second start path beside Start Bots' work, which
+  // VIKI's Off and Pause do not stop it (a second start path beside Start Bots' work, which
   // the Decision page states); reviews set while it is unmounted are checked by its first read
   // once it mounts again.
   const autoSetting = shellSnapshot.settings?.effective["bots.auto_projects"];
@@ -12001,7 +12012,7 @@ export function App({
       />
     ) : null;
 
-  // The window-side card starter (E1b), mounted like the Checker launcher without the seat, and
+  // The window-side card starter, mounted like the Checker launcher without the seat, and
   // only while some project is switched to Bots work on their own.
   const cardStartRunner =
     autoIds.size > 0 &&
@@ -12056,7 +12067,7 @@ export function App({
           header={null}
           messages={null}
           composer={null}
-          // Projects shows no right sidebar (D-2): its pages carry their own facts.
+          // Projects shows no right sidebar: its pages carry their own facts.
           rightRail={null}
         />
         {palette}
@@ -12350,7 +12361,6 @@ export function App({
       />
     );
   }
-  /** File pane `group`'s slots: its strip of file tabs and its active file's view (`fileView`). */
   function filePaneSlots(group: PaneGroup, label: string): ReturnType<ShellPanes["pane"]> {
     const tab = group.active;
     return {
@@ -12526,7 +12536,7 @@ export function App({
   }
   /** How many more task threads `bot` can start right now: null while `bots.max_tasks` is
    * unreadable, else its room (`taskRoom`) less the Bot's own running sessions and its routines'
-   * open runs. Used by the task-split offer in `renderComposer` below; P15b reuses it too. */
+   * open runs. Used by the task-split offer in `renderComposer` below; `wakeBusy` reuses it too. */
   function botTaskRoom(bot: BotRow): number | null {
     const max = effectiveSettings?.["bots.max_tasks"];
     if (typeof max !== "number") return null;

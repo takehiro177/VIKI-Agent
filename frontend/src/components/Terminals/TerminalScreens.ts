@@ -127,7 +127,6 @@ export class TerminalScreens {
     screen.holder.remove();
   }
 
-  /** Disposes every screen whose id is not in `ids`. */
   retain(ids: readonly string[]): void {
     const keep = new Set(ids);
     for (const id of [...this.screens.keys()]) if (!keep.has(id)) this.dispose(id);

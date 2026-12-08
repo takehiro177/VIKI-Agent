@@ -1,4 +1,3 @@
-/** What the right rail is about: nothing, one chat, one chat of a Bot, or a shared thread. */
 export type RailSubject =
   | { kind: "none" }
   | { kind: "chat"; sessionId: string }

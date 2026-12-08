@@ -1251,8 +1251,11 @@ checkout's branch, the remote's default branch, `main` and `master`, each local 
 2. **Same content in the base:** merging the branch into a base branch would give exactly the
    base's own files, as after a squash merge. This uses `git merge-tree --write-tree`, which needs
    Git 2.38 or later; older Git reads "not proven". A conflict, a timeout or any error also reads
-   "not proven". The command may leave a few unreferenced objects in the repository's object
-   store; it changes no branch and no file.
+   "not proven", and so does any merge driver in a Git configuration the repository reads (a
+   `merge.<name>.driver` setting in its own, your global or the system configuration, whether or
+   not a file uses it, as in the `merge=ours` recipe): the command then doesn't run. The command
+   may leave a few unreferenced objects in the repository's object store; it changes no branch and
+   no file.
 3. **A merged pull request:** GitHub lists a merged pull request into a base branch whose last
    commit is the worktree's last commit. A merged pull request into another branch, or with a
    different last commit, proves nothing.

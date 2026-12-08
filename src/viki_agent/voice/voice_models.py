@@ -123,7 +123,6 @@ MODELS: dict[str, Model] = {
     ),
 }
 
-# the models the app installs itself
 IN_APP_MODELS: tuple[str, ...] = ("small-q8_0", "large-v3-turbo-q8_0")
 
 BACKENDS: dict[str, Backend] = {

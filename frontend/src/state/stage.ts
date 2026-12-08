@@ -1,15 +1,17 @@
 import type { PrFacts, PrPull } from "./pullFacts";
 
-/** Facts about a worktree's git state (B1 reads these from Review; tree rows and the Work tab pass null). */
+/** Facts about a worktree's git state (read from Review; tree rows and the Work tab pass null). */
 export type GitFacts = {
   changes: number;
   /** No operation in progress and the change list is not truncated. */
   committable: boolean;
+  /** The change list was cut at the cap, so `changes` is a lower bound. */
+  truncated?: boolean;
   ahead: number;
   remote: boolean;
   fastForward: boolean;
   base: string;
-  /** Commits the base has that this branch lacks (B2 health); absent counts as 0. */
+  /** Commits the base has that this branch lacks; absent counts as 0. */
   behind?: number;
   /** Unmerged files; above 0 the worktree is mid-conflict. */
   conflicts?: number;
@@ -48,7 +50,6 @@ export type Stage =
   | "in_review"
   | "idle";
 
-/** The pull request when the read answered and it is open. */
 export function openPull(f: ProjectFacts): PrPull | null {
   return f.pr?.read === "ok" && f.pr.pull?.state === "open" ? f.pr.pull : null;
 }
@@ -101,7 +102,6 @@ export function stage(f: ProjectFacts): Stage {
   return "idle";
 }
 
-/** Tree sort order: needs_you, merged, ready_to_merge, working, in_review, setting_up, idle, missing. */
 export const STAGE_ORDER: readonly Stage[] = [
   "needs_you",
   "merged",

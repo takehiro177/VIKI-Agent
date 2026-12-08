@@ -257,10 +257,6 @@ def _numstat(raw: str) -> dict[str, tuple[int, int] | None]:
     return counts
 
 
-def _binary_by_path(raw: str) -> dict[str, bool]:
-    return {path: count is None for path, count in _numstat(raw).items()}
-
-
 def _kind(
     delta: _Delta,
     binary: dict[str, bool],

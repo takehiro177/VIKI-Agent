@@ -60,9 +60,6 @@ _LOST = chr(0xFFFD)
 _SELF_IGNORE = re.compile(r"(.+):\d+:\*\t(.+)")
 
 
-# --- one tree ------------------------------------------------------------------------------------
-
-
 def _listed(git: CodeGit, tree: Path, *options: str) -> list[str]:
     raw = git.output(
         tree, *LONG_PATHS, "ls-files", "-z", "--others", "--ignored", *options,
@@ -252,9 +249,6 @@ def delete_folder(tree: Path, name: str, trash: Path) -> bool:
                 os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
             except OSError as exc:
                 _LOGGER.warning("reclaim: times not restored (%s)", type(exc).__name__)
-
-
-# --- the service ---------------------------------------------------------------------------------
 
 
 def _reason(code: str) -> str:

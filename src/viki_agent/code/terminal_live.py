@@ -126,8 +126,6 @@ class LiveTerminal:
     def start(self) -> None:
         self._pump.start()
 
-    # --- output ring, by absolute byte offset -----------------------------------------------
-
     @property
     def start_offset(self) -> int:
         return self._ring.start_offset
@@ -150,8 +148,6 @@ class LiveTerminal:
         it again on each new output, and stream from the first offset it gives."""
         return self._ring.replay_end
 
-    # --- input ---------------------------------------------------------------------------------
-
     def send(self, data: bytes) -> bool:
         """Queue `data` as terminal input. False, nothing sent, once this terminal has ended."""
         if self._ended:
@@ -169,8 +165,6 @@ class LiveTerminal:
         self._rows = rows
         self._pump.resize(cols, rows, nudge=nudge)
         self._maybe_notify()
-
-    # --- listeners and the row ------------------------------------------------------------------
 
     def add_listener(self, fn: Callable[[], None]) -> Callable[[], None]:
         """Call `fn()` on every new output chunk from now on. The returned `remove` stops it;
@@ -207,8 +201,6 @@ class LiveTerminal:
         await asyncio.to_thread(self._pump.stop)
         await self._released.wait()
 
-    # --- the pump's callbacks, handed over onto this loop -----------------------------------------
-
     def _on_output(self, chunk: bytes, scan: Scan, modes: Modes) -> None:
         self._ring.append(chunk, modes, boundary=scan.boundary)
         self._tracker.output(
@@ -219,6 +211,7 @@ class LiveTerminal:
             scan.prompt,
             scan.command_done,
             scan.ris,
+            marks=scan.marks,
         )
         self._reschedule_tick()
         self._ensure_poll()
@@ -234,8 +227,6 @@ class LiveTerminal:
 
     def _on_released(self) -> None:
         self._released.set()
-
-    # --- timers: the QUIET_S decay tick and the foreground poll ---------------------------------
 
     def _reschedule_tick(self) -> None:
         if self._tick_handle is not None:

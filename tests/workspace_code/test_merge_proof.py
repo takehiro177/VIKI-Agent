@@ -19,6 +19,7 @@ from viki_agent import winproc
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import GIT_TIMEOUT_S, CodeGit
 from viki_agent.code.merge_proof import (
+    _DRIVERS,
     MAX_BASES,
     MERGE_TREE_TIMEOUT_S,
     NOT_PROVEN,
@@ -231,6 +232,87 @@ def test_a_branch_with_a_unique_commit_is_not_proven_even_when_pushed(tmp_path: 
     assert _proof(git, root) == NOT_PROVEN
 
 
+def _changelog(root: Path, *, attribute: str, setup: Callable[[Path], object]) -> None:
+    """`main` and a pushed `BRANCH` that both add an entry to `CHANGELOG.md`, the branch's own
+    on no base; `setup` configures the repository, and `attribute` is committed as its
+    `.gitattributes` first when not empty."""
+    setup(root)
+    if attribute:
+        _write(root, ".gitattributes", attribute)
+    _write(root, "CHANGELOG.md", "v1\n")
+    _commit(root, "base")
+    _git(root, "checkout", "-q", "-b", BRANCH)
+    _write(root, "CHANGELOG.md", "v1\n- the branch's own entry\n")
+    _commit(root, "branch work")
+    _git(root, "update-ref", f"refs/remotes/origin/{BRANCH}", _oid(root, BRANCH))  # pushed
+    _git(root, "checkout", "-q", "main")
+    _write(root, "CHANGELOG.md", "v1\n- main's entry\n")
+    _commit(root, "main moves on")
+    assert "branch's own entry" not in _git(root, "show", "main:CHANGELOG.md")
+    assert _unique(root, BRANCH) == 0
+
+
+@needs_git
+def test_a_merge_ours_driver_never_proves_unmerged_work_by_tree(tmp_path: Path) -> None:
+    """The "keep our CHANGELOG" recipe drops the branch's side, so merge-tree gives the base's
+    own tree: that is no proof."""
+    root = _repo(tmp_path / "repo")
+    _changelog(
+        root,
+        attribute="CHANGELOG.md merge=ours\n",
+        setup=lambda root: _git(root, "config", "merge.ours.driver", "true"),
+    )
+    assert _proof(_code_git(tmp_path), root) == NOT_PROVEN
+
+
+def _attributes_in(where: str, marker: Path) -> tuple[str, Callable[[Path], None]]:
+    """A driver that writes `marker`, named for `CHANGELOG.md` from `where`."""
+    line = "CHANGELOG.md merge=mark\n"
+
+    def setup(root: Path) -> None:
+        _git(root, "config", "merge.mark.driver", f"echo ran >'{marker.as_posix()}'")
+        if where == "info":
+            (root / ".git" / "info").mkdir(exist_ok=True)
+            _write(root / ".git" / "info", "attributes", line)
+        elif where == "attributes_file":
+            _write(root.parent, "attributes", line)
+            _git(root, "config", "core.attributesFile", (root.parent / "attributes").as_posix())
+        elif where == "merge_default":
+            _git(root, "config", "merge.default", "mark")
+
+    return (line if where == "gitattributes" else ""), setup
+
+
+@needs_git
+@pytest.mark.parametrize("where", ["gitattributes", "info", "attributes_file", "merge_default"])
+def test_prove_starts_no_merge_driver_program(tmp_path: Path, where: str) -> None:
+    """A configured driver, named from any attribute source (or `merge.default`), is never
+    started by the proof, and the tree proof does not count."""
+    root = _repo(tmp_path / "repo")
+    marker = tmp_path / "marker"
+    attribute, setup = _attributes_in(where, marker)
+    _changelog(root, attribute=attribute, setup=setup)
+
+    assert _proof(_code_git(tmp_path), root) == NOT_PROVEN
+    assert not marker.exists()
+
+
+@needs_git
+def test_a_squash_merged_branch_still_proves_by_tree_with_a_built_in_driver(
+    tmp_path: Path,
+) -> None:
+    """`merge=union` and `merge=binary` name built-in drivers, which start no program."""
+    root = _branch(tmp_path)
+    _write(root, ".gitattributes", "a.txt merge=union\nb.txt merge=binary\n")
+    _commit(root, "attributes")
+    git = _code_git(tmp_path)
+    _git(root, "update-ref", f"refs/remotes/origin/{BRANCH}", _oid(root, BRANCH))  # pushed
+    _git(root, "merge", "-q", "--squash", BRANCH)
+    _commit(root, "squash")
+
+    assert _proof(git, root).kind == "tree"
+
+
 def _many_refs(tmp_path: Path) -> Path:
     """Base and non-base refs of every kind: `refs/remotes/origin/HEAD` names `trunk`, which
     holds `main`; `origin/master` is a tag, not a commit."""
@@ -394,9 +476,12 @@ class BadIndex:
 # Scripted Git: each call answered by its subcommand.
 Answer = str | Exception | Callable[[tuple[str, ...]], str]
 HEAD_LINE = f"refs/heads/main\0commit\0{A}\0{B}\0"
+NO_DRIVERS = "viki.asked\n1\0"
 
 
 def _script(monkeypatch: pytest.MonkeyPatch, **answers: Answer) -> list[tuple[str, ...]]:
+    """`config` (the merge-driver question) answers no driver unless given."""
+    answers.setdefault("config", NO_DRIVERS)
     calls: list[tuple[str, ...]] = []
 
     def fake(
@@ -407,7 +492,7 @@ def _script(monkeypatch: pytest.MonkeyPatch, **answers: Answer) -> list[tuple[st
         index: Path | None = None,
     ) -> str:
         calls.append((*args, f"timeout={timeout}"))
-        answer = answers[args[0].replace("-", "_")]
+        answer = answers[args[2 if args[0] == "-c" else 0].replace("-", "_")]
         if isinstance(answer, Exception):
             raise answer
         return answer if isinstance(answer, str) else answer(args)
@@ -435,7 +520,46 @@ def test_the_scripted_tree_proof_holds_with_well_formed_answers(
 
     assert _scripted(_code_git(tmp_path)) == Proof(kind="tree", base="refs/heads/main", base_oid=A)
     assert calls[1][:4] == ("merge-base", "--is-ancestor", C, A)
-    assert calls[2] == ("merge-tree", "--write-tree", A, C, f"timeout={MERGE_TREE_TIMEOUT_S}")
+    assert calls[2][:6] == ("-c", "viki.asked=1", "config", "-z", "--get-regexp", _DRIVERS)
+    assert calls[3] == ("merge-tree", "--write-tree", A, C, f"timeout={MERGE_TREE_TIMEOUT_S}")
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        "viki.asked\n1\0merge.ours.driver\ntrue\0",
+        "viki.asked\n1\0merge.Mark.driver\n\0",
+        RuntimeError("exit 3: bad config"),
+        winproc.subprocess.TimeoutExpired(["git"], GIT_TIMEOUT_S),
+        CodeError("git_unavailable"),
+        "",
+        "viki.asked\n1",
+        "merge.ours.driver\ntrue\0",
+    ],
+    ids=[
+        "driver",
+        "empty-driver",
+        "failed",
+        "timeout",
+        "unavailable",
+        "empty",
+        "unterminated",
+        "unanswered",
+    ],
+)
+def test_no_merge_tree_runs_where_a_merge_driver_is_set_or_unread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: Answer
+) -> None:
+    calls = _script(
+        monkeypatch,
+        for_each_ref=HEAD_LINE + "\n",
+        merge_base=RuntimeError("exit 1"),
+        config=config,
+        merge_tree=B + "\n",  # would prove, were it asked
+    )
+
+    assert _scripted(_code_git(tmp_path)) == NOT_PROVEN
+    assert "merge-tree" not in [call[0] for call in calls]
 
 
 @pytest.mark.parametrize("unpushed", [None, 1, -1], ids=["unread", "one", "negative"])
@@ -595,7 +719,7 @@ def test_bases_are_capped_remote_first_and_checked_once_per_commit(
     )[:MAX_BASES]
     proof = prove(git, UNUSED, branch=BRANCH, head=C, bases=bases, pr=NoPrIndex(), unpushed=0)
     assert proof == NOT_PROVEN
-    assert [call[0] for call in calls[1:]] == ["merge-base", "merge-tree"]  # one commit
+    assert [call[0] for call in calls[1:]] == ["merge-base", "-c", "merge-tree"]  # one commit
 
 
 @pytest.mark.parametrize(
@@ -645,7 +769,9 @@ def test_an_odd_pr_answer_proves_nothing(
 
 
 @pytest.mark.parametrize(
-    "step", ["for_each_ref", "merge_base", "merge_tree"], ids=["refs", "ancestor", "tree"]
+    "step",
+    ["for_each_ref", "merge_base", "config", "merge_tree"],
+    ids=["refs", "ancestor", "drivers", "tree"],
 )
 def test_a_settings_refusal_propagates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str

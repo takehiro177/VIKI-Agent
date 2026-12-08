@@ -1,4 +1,4 @@
-/** The Projects view: the tree of every project and worktree (design 1.2) with the page the user
+/** The Projects view: the tree of every project and worktree with the page the user
  * chose beside it, or in its place below 800 px ("← Projects" brings the tree back). The pages
  * come from the app as render props, so this file imports none of them. The view starts the
  * store's reads while it is mounted and stops them when it goes. */
@@ -35,7 +35,6 @@ export type { ProjectActionTarget, ProjectsSelection } from "./ProjectTree";
 export interface ProjectsPageTools {
   /** Opens New worktree, with the project and, when given, a name and a first message filled in. */
   openNewWorktree(start?: NewWorktreeStart): void;
-  /** Shows another page. */
   select(selection: ProjectsSelection): void;
   /** Closes the page: back to the tree. */
   close(): void;

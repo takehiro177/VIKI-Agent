@@ -15,6 +15,7 @@ import sys
 import uuid
 from collections.abc import Callable, Mapping
 from typing import Any, TextIO
+from urllib.parse import quote
 
 COMMANDS = {
     "status",
@@ -54,6 +55,11 @@ _TIME_RE = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 _NO_CHAT_FIX = "Use a chat opened in the VIKI Agent window."
 _UNREACHABLE_FIX = "Open VIKI Agent, then run the command again."
 _NO_REPLY_FIX = "Run `viki-agent status --json` to check before running it again."
+# A `chat_ended` refusal whose `ended_by` is "owner": the owner's Stop is a decision, so the
+# generic "start a new worker" fix does not apply.
+_OWNER_ENDED_FIX = (
+    "The owner stopped this worker. Tell the owner and don't start another for this work."
+)
 # Shared by _cmd_routines_test (the server's own 409 run_active, an attempt already open) and
 # _cmd_routines_enable (the local test_running refusal, read from the routine list before any
 # request): a run still shown "running": true may yet end tested or draft, so the fix must cover
@@ -672,6 +678,19 @@ def _default_fix(code: str) -> str:
     return _FIX_BY_CODE.get(code, _DEFAULT_FIX)
 
 
+def _seg(value: str) -> str:
+    """One chat-given value as a single URL path segment; a value that cannot be encoded (a lone
+    surrogate from an undecodable command-line byte) is refused before anything is sent."""
+    try:
+        return quote(value, safe="")
+    except UnicodeEncodeError:
+        raise _CliError(
+            "invalid_input",
+            "An argument holds a character that cannot be sent.",
+            "Use the ID as VIKI Agent printed it.",
+        ) from None
+
+
 def _respond(
     body: dict[str, Any],
     status: int,
@@ -697,7 +716,9 @@ def _respond(
     if status == 401:
         return _emit_error(as_json, out, err, EXIT_NO_KEY, code, message, _NO_CHAT_FIX)
     fix = (fix_for(code) if fix_for is not None else None) or _default_fix(code)
-    extra = {key: error[key] for key in ("blockers", "fields") if key in error}
+    if code == "chat_ended" and error.get("ended_by") == "owner":
+        fix = _OWNER_ENDED_FIX
+    extra = {key: error[key] for key in ("blockers", "fields", "ended_by") if key in error}
     return _emit_error(as_json, out, err, EXIT_REFUSED, code, message, fix, extra)
 
 
@@ -935,7 +956,7 @@ def _cmd_routines_test(
     routine = _find_routine(call, args.id)
     status, body = call(
         "POST",
-        f"routines/{args.id}/run",
+        f"routines/{_seg(args.id)}/run",
         {"command_id": str(uuid.uuid4()), "expected_revision": routine["current_revision"]},
     )
 
@@ -963,7 +984,7 @@ def _cmd_routines_enable(
         raise _CliError("test_running", "The test run has not finished yet.", _WAIT_FIX)
     status, body = call(
         "POST",
-        f"routines/{args.id}/enable",
+        f"routines/{_seg(args.id)}/enable",
         {"command_id": str(uuid.uuid4()), "expected_state_revision": routine["state_revision"]},
     )
 
@@ -1017,14 +1038,14 @@ def _cmd_bots_usage(
 def _cmd_bots_trace(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("GET", f"usage/sessions/{args.id}")
+    status, body = call("GET", f"usage/sessions/{_seg(args.id)}")
     return _respond(body, status, as_json, out, err)
 
 
 def _cmd_bots_files(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("GET", f"bots/{args.id}/files")
+    status, body = call("GET", f"bots/{_seg(args.id)}/files")
     return _respond(body, status, as_json, out, err)
 
 
@@ -1073,7 +1094,7 @@ def _project_id(args: argparse.Namespace) -> str:
 def _cmd_issues_list(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("GET", f"issues/{_project_id(args)}")
+    status, body = call("GET", f"issues/{_seg(_project_id(args))}")
     return _respond(body, status, as_json, out, err)
 
 
@@ -1084,14 +1105,14 @@ def _cmd_issues_view(
         raise _CliError(
             "invalid_number", "An issue number is 1 or more.", "Use the issue's number."
         )
-    status, body = call("GET", f"issues/{_project_id(args)}/{args.number}")
+    status, body = call("GET", f"issues/{_seg(_project_id(args))}/{args.number}")
     return _respond(body, status, as_json, out, err)
 
 
 def _cmd_pull(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    operation = f"pull/{_project_id(args)}" + ("/comments" if args.comments else "")
+    operation = f"pull/{_seg(_project_id(args))}" + ("/comments" if args.comments else "")
     status, body = call("GET", operation)
     return _respond(body, status, as_json, out, err)
 
@@ -1122,7 +1143,7 @@ def _cmd_project_list(
 def _cmd_project_show(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("GET", f"projects/{args.project}")
+    status, body = call("GET", f"projects/{_seg(args.project)}")
     return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
 
 
@@ -1143,21 +1164,21 @@ def _cmd_chat_list(
 def _cmd_chat_read(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("GET", f"chats/{args.id}")
+    status, body = call("GET", f"chats/{_seg(args.id)}")
     return _respond(body, status, as_json, out, err)
 
 
 def _cmd_chat_send(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("POST", f"chats/{args.id}/send", {"message": args.message})
+    status, body = call("POST", f"chats/{_seg(args.id)}/send", {"message": args.message})
     return _respond(body, status, as_json, out, err)
 
 
 def _cmd_chat_stop(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("POST", f"chats/{args.id}/stop")
+    status, body = call("POST", f"chats/{_seg(args.id)}/stop")
     return _respond(body, status, as_json, out, err)
 
 
@@ -1188,7 +1209,7 @@ def _cmd_worktree_set(
 ) -> int:
     pinned = True if args.pin else False if args.unpin else None
     status, body = call(
-        "POST", f"worktrees/{args.id}/set", {"purpose": args.purpose, "pinned": pinned}
+        "POST", f"worktrees/{_seg(args.id)}/set", {"purpose": args.purpose, "pinned": pinned}
     )
     return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
 
@@ -1196,21 +1217,21 @@ def _cmd_worktree_set(
 def _cmd_worktree_done(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("POST", f"worktrees/{args.id}/done")
+    status, body = call("POST", f"worktrees/{_seg(args.id)}/done")
     return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
 
 
 def _cmd_worktree_restore(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("POST", f"worktrees/{args.id}/restore")
+    status, body = call("POST", f"worktrees/{_seg(args.id)}/restore")
     return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
 
 
 def _cmd_worktree_outside(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("GET", f"projects/{args.project}/outside")
+    status, body = call("GET", f"projects/{_seg(args.project)}/outside")
     return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
 
 
@@ -1233,7 +1254,7 @@ def _cmd_worktree_outside_remove(
 def _cmd_worktree_move(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("POST", f"worktrees/{args.id}/move", {"name": args.name})
+    status, body = call("POST", f"worktrees/{_seg(args.id)}/move", {"name": args.name})
     return _respond(body, status, as_json, out, err, fix_for=_tree_fix)
 
 
@@ -1292,35 +1313,35 @@ def _cmd_storage_show(
 def _cmd_project_health(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("GET", f"projects/{args.project}/health")
+    status, body = call("GET", f"projects/{_seg(args.project)}/health")
     return _respond(body, status, as_json, out, err, fix_for=_sync_fix)
 
 
 def _cmd_project_pulls(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("GET", f"projects/{args.project}/pulls")
+    status, body = call("GET", f"projects/{_seg(args.project)}/pulls")
     return _respond(body, status, as_json, out, err, fix_for=_pulls_fix)
 
 
 def _cmd_project_fetch(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("POST", f"projects/{args.project}/fetch")
+    status, body = call("POST", f"projects/{_seg(args.project)}/fetch")
     return _respond(body, status, as_json, out, err, fix_for=_sync_fix)
 
 
 def _cmd_worktree_health(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    status, body = call("GET", f"worktrees/{args.id}/health")
+    status, body = call("GET", f"worktrees/{_seg(args.id)}/health")
     return _respond(body, status, as_json, out, err, fix_for=_sync_fix)
 
 
 def _head(call: _Call, worktree_id: str) -> tuple[int, dict[str, Any], str | None]:
     """The worktree's head as its health reads it now, which an update or an abort names, as
     the window does; on a refused read, its status and body and no head."""
-    status, body = call("GET", f"worktrees/{worktree_id}/health")
+    status, body = call("GET", f"worktrees/{_seg(worktree_id)}/health")
     if not (200 <= status < 300):
         return status, body, None
     rows = body.get("worktrees")
@@ -1350,7 +1371,7 @@ def _cmd_worktree_update(
     status, body, head = _head(call, args.id)
     if head is not None:
         update = {"source": args.source, "head_oid": head}
-        status, body = call("POST", f"worktrees/{args.id}/update", update)
+        status, body = call("POST", f"worktrees/{_seg(args.id)}/update", update)
     return _respond(body, status, as_json, out, err, fix_for=_sync_fix)
 
 
@@ -1359,5 +1380,5 @@ def _cmd_worktree_abort(
 ) -> int:
     status, body, head = _head(call, args.id)
     if head is not None:
-        status, body = call("POST", f"worktrees/{args.id}/abort", {"head_oid": head})
+        status, body = call("POST", f"worktrees/{_seg(args.id)}/abort", {"head_oid": head})
     return _respond(body, status, as_json, out, err, fix_for=_sync_fix)

@@ -28,7 +28,6 @@ import {
   rebindTerminal,
   resize,
   retainTabs,
-  retainTerminals,
   singlePane,
   splitFile,
   tabKind,
@@ -1014,24 +1013,6 @@ test("rebindTerminal is a no-op for an unknown tab, an invalid id, an id held by
   expect(rebindTerminal(l, "t1", "nope")).toBe(l);
   expect(rebindTerminal(l, "t1", terminalId(2))).toBe(l);
   expect(rebindTerminal(l, "t1", terminalId(1))).toBe(l);
-});
-
-test("retainTerminals drops tabs of unlisted terminals and treats the rest as retainTabs does", () => {
-  let l = openTab(singlePane(), "c1");
-  l = openTerminal(l, terminalId(1)) as PaneLayout;
-  l = openTerminal(l, terminalId(2)) as PaneLayout; // g1: [c1, t1, t2], t2 active
-  l = openFile(l, FILE_A, () => true) as PaneLayout;
-  const next = retainTerminals(l, [terminalId(1)]);
-  expect(groupOf(next, "t2")).toBeUndefined();
-  expect(next.terminals).toEqual({ t1: terminalId(1) });
-  expect(groupOf(next, "c1")?.tabs).toEqual(["c1", "t1"]);
-  expect(groupOf(next, "c1")?.active).toBe("t1"); // retainTabs: the removed active falls to the last tab
-  expect(next.files).toEqual(l.files);
-  expect(retainTerminals(l, [terminalId(1), terminalId(2)])).toBe(l);
-  const none = retainTerminals(l, []);
-  expect(none.terminals).toEqual({});
-  expect(groupOf(none, "c1")?.tabs).toEqual(["c1"]);
-  expect(groupOf(none, "f1")).toBeDefined();
 });
 
 // -- mixed groups, file tabs and preview tabs ---------------------------------------------------

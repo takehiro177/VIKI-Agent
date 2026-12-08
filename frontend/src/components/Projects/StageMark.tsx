@@ -7,7 +7,6 @@ import type { LiveNowState } from "../../state/liveNow";
 import type { Stage } from "../../state/stage";
 import { StateMark } from "../LeftRail/StateMark";
 
-/** The stage words, from the Projects catalog. */
 export const STAGE_WORD: Record<Stage, string> = {
   needs_you: t("projects.stage.needs_you"),
   working: t("projects.stage.working"),

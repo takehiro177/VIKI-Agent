@@ -23,7 +23,6 @@ export interface RailTabsProps {
   work: ReactNode;
   connectors: ReactNode;
   files: ReactNode;
-  /** Small marks drawn after a tab's label (for example Needs you on Work). */
   marks?: Partial<Record<RailTabId, ReactNode>>;
 }
 

@@ -1,4 +1,4 @@
-/** New worktree (design 1.6): Project, Name, Start from (the current checkout or a branch), Also in,
+/** New worktree: Project, Name, Start from (the current checkout or a branch), Also in,
  * Purpose and First message. Create hands the form to `onCreate`, or to `onCreateAcross` when other
  * projects are ticked under Also in, and closes at once; the pending rows, the refusal and the chat
  * belong to the caller. Also in makes the same branch, `viki/<name>`, from each project's current

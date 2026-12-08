@@ -781,8 +781,6 @@ class WorktreeService:
         except StateError as exc:
             _LOGGER.warning("worktree: refused create not discarded (%s)", exc.code)
 
-    # --- adopt a tree the app did not make -------------------------------------------------------
-
     async def adopt(
         self,
         workspace_id: str,
@@ -1012,8 +1010,6 @@ class WorktreeService:
             and detail["name"] == _removal_name(worktree_id)
         )
 
-    # --- move an adopted tree into the work home ------------------------------------------------
-
     async def move(
         self, worktree_id: str, name: str, policy_revision: int, root_physical_id: str
     ) -> Worktree:
@@ -1069,7 +1065,11 @@ class WorktreeService:
         folder = placed[0]
         tree = folder / name
         try:
-            used = self._store.worktree_name_used(row["workspace_id"], name)
+            # The row's own name is not taken from it: `move_worktree` tests every other row.
+            own = self._store.worktree_details([worktree_id]).get(worktree_id)
+            used = (own is None or own["name"] != name) and self._store.worktree_name_used(
+                row["workspace_id"], name
+            )
         except StateError:
             raise WorktreeError("unavailable") from None
         if used or os.path.lexists(tree):
@@ -1190,8 +1190,6 @@ class WorktreeService:
             )  # fmt: skip
         except StateError as exc:
             _LOGGER.warning("worktree: refused move not put back (%s)", exc.code)
-
-    # --- named worktrees in the work home -------------------------------------------------------
 
     async def create_named(
         self,
@@ -1421,8 +1419,6 @@ class WorktreeService:
         ]
         return found[:limit], len(found) > limit
 
-    # --- set and finish -------------------------------------------------------------------------
-
     async def set_detail(
         self, worktree_id: str, *, purpose: str | None = None, pinned: bool | None = None
     ) -> WorktreeView:
@@ -1579,8 +1575,6 @@ class WorktreeService:
             updated_at=row["updated_at"],
             card=None if link is None else CardLink(link["vault_id"], link["card_ref"]),
         )
-
-    # --- remove ---------------------------------------------------------------------------------
 
     async def remove(
         self, worktree_id: str, policy_revision: int, root_physical_id: str
@@ -1778,8 +1772,6 @@ class WorktreeService:
             self._store.update_worktree_state(worktree_id, "removing", state, now_iso())
         except StateError as exc:
             _LOGGER.warning("worktree: refused removal not put back (%s)", exc.code)
-
-    # --- remove or forget a tree the app did not make ------------------------------------------
 
     async def remove_outside(
         self,
@@ -2243,8 +2235,6 @@ class WorktreeService:
             return "changed"
         return None
 
-    # --- launch recovery --------------------------------------------------------------------------
-
     async def recover(self) -> None:
         """Settle rows a crash left in `creating` or `removing`, deleting or moving nothing on
         disk but the empty scratch folder of a work-home `creating` row it deletes. The launch
@@ -2335,8 +2325,6 @@ class WorktreeService:
             self._store.update_worktree_state(row["worktree_id"], row["state"], state, now_iso())
         except StateError as exc:
             _LOGGER.warning("worktree: recovery skipped a row (%s)", exc.code)
-
-    # --- dry run ----------------------------------------------------------------------------
 
     def cleanup_enabled(self) -> bool:
         return self._enabled()
@@ -2608,8 +2596,6 @@ class WorktreeService:
             return False, None
         return True, listing.get(key)
 
-    # --- reclaim: which trees, and the guard ------------------------------------------------
-
     async def idle_trees(
         self, deadline: float | None = None
     ) -> tuple[list[IdleTree], list[tuple[str, str]]]:
@@ -2717,8 +2703,6 @@ class WorktreeService:
         finally:
             self._roots.unblock(worktree_id)
             self._removing.discard(worktree_id)
-
-    # --- cleanup sweep ----------------------------------------------------------------------
 
     async def run_sweeps(self, interval_s: float) -> None:
         """Sweep at once, then again every `interval_s` seconds, until cancelled. Each round

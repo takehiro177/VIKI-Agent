@@ -22,7 +22,6 @@ export interface TerminalPaneProps {
   onClose: () => void;
 }
 
-/** A tab's body: nothing without a row, the ended banner for an ended terminal, else its screen. */
 export function TerminalPane({
   tabId,
   row,

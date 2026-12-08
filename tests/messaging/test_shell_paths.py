@@ -510,6 +510,71 @@ def test_a_claude_home_it_cannot_read_refuses(home: str) -> None:
     assert vault_reason("ls", _home_roots(HOME_TREE, (home,)), None) == MSG_GUARD_FAILED
 
 
+# Windows short names drop a long name's dots and spaces, keep at most 6 base characters, cut the
+# extension to 3 and after 4 collisions keep 2 base characters then 4 hex digits (hunt s2-be-bots).
+def _user_roots(home: str, vault: str = "") -> FenceRoots:
+    return FenceRoots(
+        cwd=Path(vault or f"{home}/vault"),
+        vault=Path(vault or f"{home}/vault"),
+        app_memory=Path(f"{home}/AppData/Local/viki-agent/bot-memory"),
+        claude_homes=(Path(f"{home}/.claude"), Path(f"{home}/.claude.json")),
+    )
+
+
+DOT, SPACE, PLAIN = "C:/profiles/john.smith", "C:/profiles/John Smith", "C:/profiles/u"
+SHORT_DENIED = [
+    (DOT, "", r"type C:\profiles\JOHN~1.SMI\AppData\Local\viki-agent\app.sqlite3", MSG_DATA),
+    (DOT, "", rf"echo {{}} > C:\profiles\JOHN~1.SMI\.claude\{SETTINGS}", MSG_CLAUDE_HOME),
+    (DOT, "", "cat C:/profiles/JOHN~1.SMI/vault/memory/a.md", MSG_VAULT),
+    (SPACE, "", f"cat C:/profiles/JOHNSM~1/.claude/{SETTINGS}", MSG_CLAUDE_HOME),
+    (SPACE, "", "cat C:/profiles/JOHNSM~1/AppData/Local/viki-agent/app.sqlite3", MSG_DATA),
+    (PLAIN, f"{PLAIN}/My Vault", f"cat {PLAIN}/MYVAUL~1/memory/a.md", MSG_VAULT),
+    (PLAIN, "", f"echo {{}} > {PLAIN}/CLAUDE~1.JSO", MSG_CLAUDE_HOME),
+    # The hash form: 2 base characters, then 4 hex digits.
+    (PLAIN, "", f"cat {PLAIN}/CL1A2B~1/{SETTINGS}", MSG_CLAUDE_HOME),
+    # cmd matches a wildcard against short names too: `~?`, and a wildcard with no `~`.
+    (PLAIN, "", r"del C:\profiles\u\vault\AGENTS~?.MD", MSG_VAULT),
+    (PLAIN, "", r"type C:\profiles\u\vault\CLAUDE~?.MD", MSG_VAULT),
+    (PLAIN, "", r"del C:\profiles\u\CLAUDE*.JSO", MSG_CLAUDE_HOME),
+    (PLAIN, "", r"del C:\profiles\u\vault\CLAUDE?1.MD", MSG_VAULT),  # CLAUDE.local.md
+    (PLAIN, "", r"del C:\profiles\u\CLAUDE?3.JSO", MSG_CLAUDE_HOME),
+    # A non-ASCII character dropped (`josé.garcia` is `JOS~1.GAR` on code page 932).
+    (
+        "C:/profiles/josé.garcia",
+        "",
+        rf"type C:\profiles\JOS?1.GAR\.claude\{SETTINGS}",
+        MSG_CLAUDE_HOME,
+    ),
+    # Words read by their tail: an expansion, a UNC or device path, a drive-relative path.
+    (PLAIN, "", r"del %USERPROFILE%\CLAUDE?1.JSO", MSG_CLAUDE_HOME),
+    (PLAIN, "", r"type %USERPROFILE%\CLAUDE*.JSO", MSG_CLAUDE_HOME),
+    (PLAIN, "", r"type \\localhost\C$\profiles\u\CLAUDE?1.JSO", MSG_CLAUDE_HOME),
+    (PLAIN, "", r"type \\?\UNC\localhost\C$\profiles\u\CLAUDE?1.JSO", MSG_CLAUDE_HOME),
+    (PLAIN, "", r"type C:profiles\u\CLAUDE?1.JSO", MSG_CLAUDE_HOME),
+]
+SHORT_ALLOWED = [
+    "git show HEAD~1:src/x.py",
+    "git show HEAD~1:x",
+    "cat C:/PROGRA~1/Git/etc/gitconfig",
+    f"type {PLAIN}/DOCUME~1/x.txt",
+    "ls *.txt",
+    r"del C:\profiles\u\notes*.txt",
+    r"dir C:\PROGRA~1\*",
+]
+
+
+@pytest.mark.parametrize(("home", "vault", "command", "reason"), SHORT_DENIED)
+def test_short_names_of_dotted_spaced_or_hashed_names_are_refused(
+    home: str, vault: str, command: str, reason: str
+) -> None:
+    assert vault_reason(command, _user_roots(home, vault), None) == reason
+
+
+@pytest.mark.parametrize("command", SHORT_ALLOWED)
+def test_short_names_that_cannot_stand_for_a_kept_place_are_allowed(command: str) -> None:
+    assert vault_reason(command, _user_roots(PLAIN), None) is None
+
+
 def _fill(unit: str) -> str:
     return (unit * (MAX_COMMAND // len(unit) + 1))[:MAX_COMMAND]
 

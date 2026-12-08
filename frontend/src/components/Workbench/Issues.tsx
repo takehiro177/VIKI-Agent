@@ -14,7 +14,6 @@ import { reviewRefusal } from "./ReviewPanels";
 import { rootRefusal } from "./rootRefusal";
 import "./Issues.css";
 
-/** GitHub CLI's own install page, offered when `gh` is not found. */
 export const GH_INSTALL_URL = "https://cli.github.com/";
 // The issues route's own codes; any other (trust, worktree admission) is worded as Review words it.
 const REFUSAL_KEYS: Record<string, Key> = {

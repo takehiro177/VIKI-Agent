@@ -269,6 +269,52 @@ describe("useCodeSource", () => {
     expect(trees.map((t) => t.arg)).toEqual(["", ""]);
     expect(changes).toHaveLength(2);
   });
+
+  it("reads a folder again on opening when a read ran while it was closed", async () => {
+    const { api, trees } = fakeCodeApi();
+    const { rerender, result } = renderHook((p) => useCodeSource(p), {
+      initialProps: { ...base, api, readKey: 1 },
+    });
+    await act(async () => trees[0]?.resolve(tree("", [dir("src")])));
+    act(() => result.current.expand("src"));
+    await act(async () => trees.at(-1)?.resolve(tree("src", [file("old.ts")])));
+    expect(result.current.dirs.get("src")).toEqual([{ name: "old.ts", dir: false }]);
+    // src is closed (open = []) when the next read runs.
+    rerender({ ...base, api, readKey: 2 });
+    await act(async () => trees.at(-1)?.resolve(tree("", [dir("src")])));
+    const before = trees.length;
+    act(() => result.current.expand("src"));
+    expect(trees.length).toBe(before + 1);
+    expect(trees.at(-1)?.arg).toBe("src");
+    await act(async () => trees.at(-1)?.resolve(tree("src", [file("new.ts")])));
+    expect(result.current.dirs.get("src")).toEqual([{ name: "new.ts", dir: false }]);
+    // Opened again within the same read: nothing more to read.
+    act(() => result.current.expand("src"));
+    expect(trees.length).toBe(before + 1);
+  });
+
+  it("reads once when the folder becomes trusted while shown", async () => {
+    const { api, trees, changes } = fakeCodeApi();
+    const { rerender, result } = renderHook((p) => useCodeSource(p), {
+      initialProps: { ...base, api, readKey: 1, trusted: false },
+    });
+    await act(async () => {});
+    expect(changes).toHaveLength(0);
+    rerender({ ...base, api, readKey: 1, trusted: true });
+    expect(changes).toHaveLength(1);
+    expect(trees.map((t) => t.arg)).toEqual(["", ""]);
+    await act(async () => changes[0]?.resolve(changed(change("a.ts"))));
+    expect(result.current.letters.get("a.ts")).toBe("M");
+    // Nothing is read for trust that stays, nor before a first read.
+    rerender({ ...base, api, readKey: 1, trusted: true });
+    expect(changes).toHaveLength(1);
+    const idle = fakeCodeApi();
+    const view = renderHook((p) => useCodeSource(p), {
+      initialProps: { ...base, api: idle.api, readKey: 0, trusted: false },
+    });
+    view.rerender({ ...base, api: idle.api, readKey: 0, trusted: true });
+    expect(idle.changes).toHaveLength(0);
+  });
 });
 
 describe("changedAmong", () => {
@@ -357,6 +403,21 @@ describe("useCodeFind", () => {
     act(() => void vi.advanceTimersByTime(250));
     unmount();
     expect(searches[1]?.signal?.aborted).toBe(true);
+  });
+
+  it("searches again when the read key moves", async () => {
+    const { api, searches } = fakeCodeApi();
+    const { rerender, result } = renderHook((p) => useCodeFind(p), {
+      initialProps: { ...find, api, query: "note", readKey: 1 },
+    });
+    act(() => void vi.advanceTimersByTime(250));
+    await act(async () => searches[0]?.resolve({ hits: ["old-note.md"], truncated: false }));
+    expect(result.current?.hits).toEqual(["old-note.md"]);
+    rerender({ ...find, api, query: "note", readKey: 2 });
+    act(() => void vi.advanceTimersByTime(250));
+    expect(searches).toHaveLength(2);
+    await act(async () => searches[1]?.resolve({ hits: ["new-note.md"], truncated: false }));
+    expect(result.current?.hits).toEqual(["new-note.md"]);
   });
 
   it("names a refusal", async () => {

@@ -1,6 +1,6 @@
 /**
  * Decides, from a Kanban read, which todo code cards the window-side start runner
- * (`CardStartRunner.tsx`) may start by itself (E1b section 4, "Window"). Pure and read-only:
+ * (`CardStartRunner.tsx`) may start by itself. Pure and read-only:
  * takes one snapshot of the lanes and the Bots list, answers what to start; the caller claims
  * the run and starts the task thread. The server's first-start rule, cap and holds are what bind;
  * this only keeps the window from asking for what it can already see is refused.

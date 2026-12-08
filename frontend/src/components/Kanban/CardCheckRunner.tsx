@@ -50,7 +50,6 @@ export interface CardCheckRunnerProps {
   botsApi: Pick<BotsApi, "list">;
   /** Bumped by the caller for each `kanban.changed` frame naming this workspace. */
   changes: number;
-  /** Whether the window socket is open. */
   online: boolean;
   /** Claims the action's run, then starts its task thread; `signal` aborts once this unmounts. */
   launch: (action: CheckAction, signal: AbortSignal) => Promise<CheckLaunchResult>;

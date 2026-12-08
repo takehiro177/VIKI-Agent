@@ -49,9 +49,6 @@ class Included:
     refused: str | None
 
 
-# --- the include list ----------------------------------------------------------------------------
-
-
 def _listed(git: CodeGit, root: Path, *options: str) -> list[str]:
     raw = git.output(
         root, "ls-files", "-z", "--others", "--ignored", *options, timeout=LIST_TIMEOUT_S
@@ -104,9 +101,6 @@ def include_list(git: CodeGit, root: Path) -> list[str]:
             and (name in files or _under(name, folders))
         }
     )
-
-
-# --- the copy ------------------------------------------------------------------------------------
 
 
 def parts(name: str) -> list[str] | None:
@@ -265,9 +259,6 @@ def copy_included(git: CodeGit, root: Path, tree: Path) -> Included:
         else:
             skipped += 1
     return Included(copied, skipped, None)
-
-
-# --- the service ---------------------------------------------------------------------------------
 
 
 class WorktreeReady:

@@ -4,13 +4,14 @@
 The reader feeds each chunk of output to its own `OutputScanner` and hands the chunk, its scan
 and the scanner's modes over. A scan that raises does not end the reader: it is logged by type,
 a fresh scanner takes over, and the chunk is handed over with an empty scan whose boundary is
-the chunk's end, beside the fresh scanner's modes. When the chunk holds the OSC 7501 probe, the
-reader first puts `PROBE_REPLY` at the front of the input queue, under the same cap as `send`,
-so the answer goes ahead of queued input and of anything the loop queues once it sees the
-chunk. The writer sends the queued input and size changes to the terminal in order. The
-supervisor waits for the shell to exit, hands the exit code over, ends the terminal (a ConPTY's
-output reaches its end only then), waits for the reader, stops the writer, releases the terminal
-and hands the release over.
+the chunk's end, beside the fresh scanner's modes. When the chunk holds the OSC 7501 probe and the
+pump was built for an agent tab (`agent=True`), the reader first puts `PROBE_REPLY` at the
+front of the input queue, under the same cap as `send`, so the answer goes ahead of queued
+input and of anything the loop queues once it sees the chunk. A shell tab never answers: the
+probe is then only text a program printed. The writer sends the queued input and size changes
+to the terminal in order. The supervisor waits for the shell to exit, hands the exit code over,
+ends the terminal (a ConPTY's output reaches its end only then), waits for the reader, stops the
+writer, releases the terminal and hands the release over.
 
 A log line names the operation and the exception type, never output, input or a title. A
 hand-over schedules a closure, so asyncio's debug-mode log of a failed or slow callback, which
@@ -70,7 +71,7 @@ class PtyLike(Protocol):
 class PtyPump:
     """Moves one terminal's output to the loop and its input to the terminal. `on_output`,
     `on_exit` and `on_released` run on `loop`; `send`, `resize` and `stop` may be called from any
-    thread."""
+    thread. `agent` marks a tab running a coding-agent program: only then is the probe answered."""
 
     def __init__(
         self,
@@ -80,8 +81,10 @@ class PtyPump:
         on_output: Callable[[bytes, Scan, Modes], None],
         on_exit: Callable[[int | None], None],
         on_released: Callable[[], None],
+        agent: bool = False,
     ) -> None:
         self._pty = pty
+        self._agent = agent
         self._loop = loop
         self._on_output = on_output
         self._on_exit = on_exit
@@ -144,8 +147,6 @@ class PtyPump:
             return False
         return True
 
-    # --- threads -----------------------------------------------------------------------------
-
     def _read(self) -> None:
         scanner = OutputScanner()
         offset = 0
@@ -158,7 +159,7 @@ class PtyPump:
                     scanner = OutputScanner()
                     scan = Scan(boundary=offset + len(chunk))
                 offset += len(chunk)
-                if scan.probe:
+                if scan.probe and self._agent:
                     self._put(PROBE_REPLY, front=True)
                 if not self._hand_over(self._on_output, chunk, scan, scanner.modes()):
                     return

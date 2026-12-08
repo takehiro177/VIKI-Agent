@@ -108,7 +108,7 @@ class FakePty:
 class Rig:
     """A started pump on the test's loop, and what its callbacks saw."""
 
-    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+    def __init__(self, loop: asyncio.AbstractEventLoop, *, agent: bool = True) -> None:
         self.fake = FakePty(loop)
         self.outputs: list[tuple[bytes, Scan, Modes]] = []
         self.events: list[tuple[str, int | None]] = []
@@ -120,6 +120,7 @@ class Rig:
             on_output=self._output,
             on_exit=lambda code: self._event("exit", code),
             on_released=lambda: self._event("released", self.fake.released),
+            agent=agent,
         )
         before = set(threading.enumerate())
         self.pump.start()
@@ -177,6 +178,25 @@ async def test_a_probe_reply_is_written_first_before_on_output_sees_its_chunk(ri
     assert fake.calls == [("write", b"held"), ("write", PROBE_REPLY), ("write", b"queued")]
     await rig.until(lambda: len(rig.outputs) == 1)
     assert rig.outputs[0][:2] == (chunk, Scan(probe=True, boundary=len(chunk)))
+
+
+async def test_a_shell_tab_never_answers_a_printed_probe() -> None:
+    rig = Rig(asyncio.get_running_loop(), agent=False)
+    try:
+        fake = rig.fake
+        # What `cat notes.txt` prints when the file holds three probes: text, not a program asking.
+        chunk = b"notes\r\n" + b"\x1b]7501;?\x07" * 3 + b"end\r\n"
+        fake.output.put(chunk)
+        fake.until(lambda: fake.reads == 2)  # the reader handed the chunk over and reads again
+        await rig.until(lambda: len(rig.outputs) == 1)
+        assert rig.outputs[0][1].probe is True  # still scanned, so the window is told as before
+        assert rig.pump.send(b"x")  # a later write reaches the terminal, and nothing came first
+        fake.until(lambda: len(fake.calls) == 1)
+        assert fake.calls == [("write", b"x")]
+    finally:
+        rig.fake.gate.set()
+        rig.pump.stop()
+        await rig.join()
 
 
 async def test_inputs_and_resizes_reach_the_terminal_in_order(rig: Rig) -> None:

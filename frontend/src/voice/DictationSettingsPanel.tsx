@@ -321,7 +321,6 @@ export function DictationSettingsPanel({
         </div>
       );
     }
-    // install_failed
     const paused = row.error === "cancelled";
     return (
       <div key={row.model}>

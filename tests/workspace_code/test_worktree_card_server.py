@@ -606,6 +606,7 @@ async def test_a_check_that_ran_no_turn_does_not_publish_by_itself(
 @needs_git
 async def test_a_replayed_check_claim_notes_nothing(auto_stack: AutoStack) -> None:
     auto_stack.origin()
+    auto_stack.reading()  # a check claim waits out Decision's hold, held until a plan reading
     bot = await auto_stack.stack.bot()
     await auto_stack.reviewed(bot)
     [publisher] = auto_stack.publishers

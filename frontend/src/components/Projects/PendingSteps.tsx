@@ -1,4 +1,4 @@
-/** The steps of a worktree being made (design 1.6): "Fetch {base}" then "Create worktree", each
+/** The steps of a worktree being made: "Fetch {base}" then "Create worktree", each
  * done, current or waiting. An offline fetch says so, with Retry and, when a fetch ever worked,
  * Use last fetched {base}. It draws what the pending row carries and holds no state. */
 import type { ReactElement } from "react";

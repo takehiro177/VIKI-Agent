@@ -1,4 +1,4 @@
-/** Add project (design 1.2): a dialog over Projects that wraps AddFolders, the folder picker with
+/** Add project: a dialog over Projects that wraps AddFolders, the folder picker with
  * its typed-path fallback. A folder that was added but is not trusted keeps AddFolders' own
  * Trust… row; it hands the new id to `onTrust`, and the dialog then closes so the caller can open
  * the project's trust step. */

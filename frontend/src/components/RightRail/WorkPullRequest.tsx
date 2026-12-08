@@ -13,7 +13,6 @@ import { pullRefusal } from "../Workbench/PullRequest";
 import { CheckGlyph } from "./CheckGlyph";
 import "./WorkPullRequest.css";
 
-/** How many failed check names the card lists before "+N more". */
 const NAMES_SHOWN = 5;
 
 export interface WorkPullRequestProps {

@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import sys
 import threading
 import time
@@ -155,6 +156,19 @@ def test_tree_bytes_is_none_for_a_file_a_missing_root_and_an_incomplete_walk(
 
     monkeypatch.setattr("viki_agent.code.worktree_probe.MAX_WALK_ENTRIES", 0)
     assert tree_bytes(tmp_path / "folder") is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows MAX_PATH")
+def test_tree_bytes_reads_a_path_past_260_characters(tmp_path: Path) -> None:
+    deep = tmp_path / "node_modules" / ("p" * 120) / ("q" * 120) / "lib"
+    long_deep = "\\\\?\\" + str(deep)
+    os.makedirs(long_deep)
+    with open(long_deep + "\\index.js", "wb") as handle:
+        handle.write(b"x" * 9)
+    _file(tmp_path / "a.txt", 4)
+    assert len(str(deep / "index.js")) > 260
+
+    assert tree_bytes(tmp_path) == 13
 
 
 def test_tree_bytes_does_not_follow_a_link_inside_the_tree(tmp_path: Path) -> None:

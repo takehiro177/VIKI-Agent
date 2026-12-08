@@ -58,6 +58,24 @@ test("the newest live turn names replyLanded, and a running one after it does no
   });
 });
 
+test("a steer folding into the running turn moves neither replyLanded nor liveTurn", () => {
+  const finished = [turn("t1")];
+  const running = [...finished, turn("t2", { status: "running" })];
+  const folded = [
+    ...finished,
+    turn("t2", { status: "success", steered: true }),
+    turn("t2:steer", { status: "running" }),
+  ];
+  expect(turnCues(folded)).toEqual(turnCues(running));
+  expect(turnCues(folded)).toEqual({ replyLanded: "t1", liveTurn: "running" });
+  const ended = [...folded.slice(0, -1), turn("t2:steer")];
+  expect(turnCues(ended)).toEqual({ replyLanded: "t2:steer", liveTurn: "idle" });
+  // a steer into the first turn of a chat: no reply has landed yet
+  expect(
+    turnCues([turn("t1", { steered: true }), turn("t1:steer", { status: "running" })]).replyLanded,
+  ).toBe("");
+});
+
 test("prepending older history turns moves neither value", () => {
   const none = [] as Turn[];
   const live = [turn("t1"), turn("t2", { status: "running" })];

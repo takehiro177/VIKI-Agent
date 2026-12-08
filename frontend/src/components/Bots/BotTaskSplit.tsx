@@ -4,7 +4,7 @@
  * and the Bot has room for more. Nothing renders while idle with no list to offer; once a send is
  * attempted, its outcome (room is full, or how many threads started) stays up even once the
  * draft that produced it is gone, so the confirmation survives the App clearing a fully-started
- * draft (plan section 4). A started send runs to its end even when this unmounts meanwhile (a
+ * draft. A started send runs to its end even when this unmounts meanwhile (a
  * selection or view change): nothing aborts the signal it passes to `onStart`.
  */
 import { type ReactElement, useState } from "react";

@@ -14,7 +14,6 @@ export interface GitStatus {
 }
 
 export interface GitChipProps {
-  /** The vault's own git status. */
   vault?: GitStatus;
   /** The vault's last commit, shown as a popover row and folded into the trigger's title. */
   lastCommit?: { sha: string; time: string };

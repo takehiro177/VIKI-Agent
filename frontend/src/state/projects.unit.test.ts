@@ -546,6 +546,7 @@ describe("projectRows", () => {
       expect(group?.rows[0]?.facts.git).toEqual({
         changes: 2,
         committable: true,
+        truncated: false,
         ahead: 3,
         behind: 1,
         conflicts: 0,
@@ -632,6 +633,11 @@ describe("projectRows", () => {
       expect(
         gitOf(healthRow(wt, { changes: 1, operation: "rebase" }))?.facts.git?.committable,
       ).toBe(false);
+      const midMerge = gitOf(healthRow(wt, { changes: 500, truncated: true, operation: "merge" }));
+      expect(midMerge?.facts.git?.truncated).toBe(true);
+      expect(gitOf(healthRow(wt, { changes: 1, operation: "rebase" }))?.facts.git?.truncated).toBe(
+        false,
+      );
     });
 
     test("conflicts or an operation need you and offer Fix conflicts in chat", () => {

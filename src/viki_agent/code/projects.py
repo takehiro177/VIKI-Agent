@@ -116,8 +116,6 @@ class ProjectService:
         self._min_free = min_free
         self._fenced = fenced
 
-    # --- projects -------------------------------------------------------------------------
-
     def ensure(self, workspace_id: str) -> Project:
         """The project of a code registration, recording its slug on first sight."""
         try:
@@ -168,8 +166,6 @@ class ProjectService:
             if canonical:
                 return self.ensure(ref)
         raise ProjectError("unknown_workspace")
-
-    # --- the work home --------------------------------------------------------------------
 
     def work_home(self) -> Path:
         """The admitted work home; nothing is created. `code.work_home`, else

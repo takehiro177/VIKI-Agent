@@ -30,6 +30,7 @@ _ALLOWED_IMPORTS = frozenset(
         "re",
         "sys",
         "typing",
+        "urllib.parse",
         "uuid",
     }
 )
@@ -419,6 +420,123 @@ def test_issues_pull_and_project_pulls_call_their_operation(
     code, _out, _err = _run([*argv, "--json"], _status_env(), send)
     assert code == agent_cli.EXIT_OK
     assert calls == [("GET", f"/api/agent/{SAMPLE_GRANT}/{operation}")]
+
+
+ODD = "a b/ü"  # a space, a slash and a non-ASCII letter: none may reach the path raw
+ODD_Q = "a%20b%2F%C3%BC"
+JAPANESE_Q = "%E7%A9%BA%E3%81%8D%E3%82%A6%E3%82%A9%E3%83%83%E3%83%81"
+
+
+def _odd_send(calls: list[tuple[str, str]]) -> agent_cli._Call:
+    """One reply that satisfies every command's preparatory read (routine list, worktree head)."""
+
+    def send(method: str, path: str, body: dict[str, Any] | None = None) -> tuple[int, Any]:
+        calls.append((method, path))
+        routine = {"routine_id": ODD, "current_revision": 1, "state_revision": 1, "running": False}
+        return 200, {"routines": [routine], "worktrees": [{"head_oid": "abc"}]}
+
+    return send
+
+
+@pytest.mark.parametrize(
+    ("argv", "operation"),
+    [
+        (["routines", "test", ODD], f"routines/{ODD_Q}/run"),
+        (["routines", "enable", ODD], f"routines/{ODD_Q}/enable"),
+        (["bots", "trace", ODD], f"usage/sessions/{ODD_Q}"),
+        (["bots", "files", ODD], f"bots/{ODD_Q}/files"),
+        (["issues", "list", "--workspace", ODD], f"issues/{ODD_Q}"),
+        (["issues", "view", "3", "--workspace", ODD], f"issues/{ODD_Q}/3"),
+        (["pull", "--workspace", ODD, "--comments"], f"pull/{ODD_Q}/comments"),
+        (["project", "show", ODD], f"projects/{ODD_Q}"),
+        (["project", "health", ODD], f"projects/{ODD_Q}/health"),
+        (["project", "pulls", ODD], f"projects/{ODD_Q}/pulls"),
+        (["project", "fetch", ODD], f"projects/{ODD_Q}/fetch"),
+        (["worktree", "set", ODD, "--pin"], f"worktrees/{ODD_Q}/set"),
+        (["worktree", "done", ODD], f"worktrees/{ODD_Q}/done"),
+        (["worktree", "restore", ODD], f"worktrees/{ODD_Q}/restore"),
+        (["worktree", "health", ODD], f"worktrees/{ODD_Q}/health"),
+        (["worktree", "update", ODD], f"worktrees/{ODD_Q}/update"),
+        (["worktree", "abort", ODD], f"worktrees/{ODD_Q}/abort"),
+        (["worktree", "move", ODD, "--name", "n"], f"worktrees/{ODD_Q}/move"),
+        (["worktree", "outside", "--project", ODD], f"projects/{ODD_Q}/outside"),
+        (["chat", "read", ODD], f"chats/{ODD_Q}"),
+        (["chat", "send", ODD, "--message", "x"], f"chats/{ODD_Q}/send"),
+        (["chat", "stop", ODD], f"chats/{ODD_Q}/stop"),
+    ],
+)
+def test_every_path_segment_the_chat_gives_is_percent_encoded(
+    argv: list[str], operation: str
+) -> None:
+    calls: list[tuple[str, str]] = []
+    code, _out, _err = _run([*argv, "--json"], _status_env(), _odd_send(calls))
+    assert code == agent_cli.EXIT_OK
+    assert calls[-1][1] == f"/api/agent/{SAMPLE_GRANT}/{operation}"
+
+
+@pytest.mark.parametrize(
+    ("argv", "path"),
+    [
+        (["project", "show", "my project"], "projects/my%20project"),
+        (["project", "show", "空きウォッチ"], f"projects/{JAPANESE_Q}"),
+        (["chat", "stop", "abc def"], "chats/abc%20def/stop"),
+        (["chat", "read", "a/b"], "chats/a%2Fb"),
+    ],
+)
+def test_a_path_the_real_transport_could_not_send_raw_reaches_the_server_encoded(
+    argv: list[str], path: str
+) -> None:
+    """Through the real transport: the server answers with its own refusal, not `no_reply` or a
+    traceback (the request used to die before it was sent, or never get one)."""
+    seen: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def _answer(self) -> None:
+            seen.append(self.path)
+            body = json.dumps(
+                {"error": {"code": "unknown_workspace", "message": "No such project."}}
+            ).encode()
+            self.send_response(404)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = _answer
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env = {
+            "VIKI_AGENT_URL": f"http://127.0.0.1:{server.server_address[1]}/api/agent/{SAMPLE_GRANT}",
+            "VIKI_AGENT_KEY": "k" * 20,
+        }
+        code, out, _err = _run([*argv, "--json"], env)  # send=None: the real transport
+    finally:
+        server.shutdown()
+        thread.join(HANG_GUARD_S)
+        server.server_close()
+
+    assert code == agent_cli.EXIT_REFUSED
+    assert json.loads(out)["error"]["code"] == "unknown_workspace"
+    assert seen == [f"/api/agent/{SAMPLE_GRANT}/{path}"]
+
+
+def test_a_segment_that_cannot_be_encoded_is_refused_and_nothing_is_sent() -> None:
+    calls: list[Any] = []
+    code, out, _err = _run(
+        ["project", "show", "\udc80", "--json"], _status_env(), _unused_send(calls)
+    )  # a lone surrogate, as an undecodable command-line byte arrives
+    assert code == agent_cli.EXIT_REFUSED
+    error = json.loads(out)["error"]
+    assert error["code"] == "invalid_input"
+    assert error["code"] != "no_reply"
+    assert calls == []
 
 
 def test_commands_and_exit_constants_match_the_design() -> None:

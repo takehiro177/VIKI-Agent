@@ -324,7 +324,6 @@ def expansion_variants(command: str) -> list[str]:
 
 
 def command_of(tool_input: object) -> str | None:
-    """The string `command` of a tool's input, or None."""
     if not isinstance(tool_input, Mapping):
         return None
     command = cast(Mapping[str, Any], tool_input).get("command")

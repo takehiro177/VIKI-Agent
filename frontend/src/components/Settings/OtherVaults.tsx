@@ -26,7 +26,7 @@ interface SelectFeedback {
  * `required` names the items the row's own `UseAcknowledgement` checklist must render before
  * `select` is called again with the union of `acknowledged` (the list the failing call itself
  * sent, `[]` when it sent none) and `required` (`unionAcknowledgements`, same reasoning as
- * `useVaultAction.ts`'s own `needs_ack`, R3: the server's 409 names only what is still missing
+ * `useVaultAction.ts`'s own `needs_ack`: the server's 409 names only what is still missing
  * from what was sent, so dropping `acknowledged` on retry can alternate forever between two
  * items each 409 reports the other as missing). Same shape as `useVaultAction.ts`'s own
  * `needs_ack` outcome, kept separate because this row manages its own state rather than going

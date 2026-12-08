@@ -7,7 +7,6 @@
  */
 import { existsSync } from "node:fs";
 
-/** Platforms the update check covers. */
 export const UPDATE_PLATFORMS = Object.freeze(["win32", "darwin", "linux"]);
 
 /** A fetched release version must look like this before it is trusted into a dialog's text. */

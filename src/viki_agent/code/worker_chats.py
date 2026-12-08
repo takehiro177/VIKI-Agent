@@ -1,4 +1,4 @@
-"""The worker chats VIKI starts in worktrees a chat made (E3): start, read, send, stop, and the
+"""The worker chats VIKI starts in worktrees a chat made: start, read, send, stop, and the
 spawn check that guards every worker.
 
 The caller is the session id of a chat holding the agent CLI key (`AgentGrant.session_id`); the
@@ -23,7 +23,9 @@ process; else nothing is sent, the row is ended as the owner's stop and the answ
 `workers_held`. `send` also refuses `unknown_chat` (not the caller's), `chat_ended` (with
 `ended_by`), `workers_off`, `workers_held`, `invalid_input`, `worker_mode_changed` (the chat is in
 auto mode and the setting no longer allows it), `chat_busy`, and, reopening a closed worker under
-the lock, `workers_full` and `chat_missing` (no transcript).
+the lock, `chat_ended` again (a stop or an end came meanwhile; nothing is reopened), `workers_full`
+and `chat_missing` (no transcript). A send held after it reopened the actor closes that actor, and
+answers `chat_ended` when the parent's stop is the cause.
 
 Stops: the parent's `stop` interrupts, closes within `CLOSE_S` and ends the row `'chat'`
 (idempotent); the owner's `stop_owner` and `stop_all` interrupt any actor (which bumps its
@@ -84,8 +86,6 @@ class WorkerError(RuntimeError):
 
 
 class WorkerChatRow(NamedTuple):
-    """One `worker_chats` row (`worker_read.WorkerRow`)."""
-
     session_id: str
     parent_session: str
     worktree_id: str
@@ -213,8 +213,6 @@ class WorkerChats:
         self._held = held
         self._stops = stops
 
-    # ---- start and send --------------------------------------------------------------------
-
     async def start(self, caller: str, worktree_id: str, message: str) -> WorkerStart:
         """Start a worker in the caller's ready tree and send it `message` after the preface."""
         admitted = self._stop_count()
@@ -277,8 +275,7 @@ class WorkerChats:
         row = await self._read(self._row, session_id)
         if row is None or row.parent_session != caller:
             raise WorkerError("unknown_chat")
-        if row.ended_at is not None or session_id in self._ending:
-            raise WorkerError("chat_ended", ended_by=row.ended_by or self._ending[session_id])
+        self._refuse_ended(row)
         settings = await self._read_settings()
         if settings is None or _MODES.get(str(settings.effective["chat.worker_mode"])) is None:
             raise WorkerError("workers_off")
@@ -291,24 +288,35 @@ class WorkerChats:
         session = self._manager.get(session_id)
         if session is not None and session.busy:
             raise WorkerError("chat_busy")
+        reopened = False
         if session is None:
             async with self._lock:
                 session = self._manager.get(session_id)
                 if session is None:
+                    current = await self._read(self._row, session_id)
+                    if current is None:
+                        raise WorkerError("unknown_chat")
+                    self._refuse_ended(current)  # a stop or an end while the lock was waited for
                     if await self._live() >= MAX_LIVE_WORKERS:
                         raise WorkerError("workers_full")
                     if not await asyncio.to_thread(self._exists, session_id):
                         raise WorkerError("chat_missing")
+                    self._refuse_ended(current)  # a stop that landed during the awaits above
                     session = self._manager.open(session_id, profile=False, agent_cli=False)
+                    reopened = True
         if not self._still_admitted(admitted, session_id):
+            if self._ending.get(session_id) == "chat":  # `stop` ends the row itself
+                if reopened:
+                    await self._close(session_id)
+                raise WorkerError("chat_ended", ended_by="chat")
             await self._held_off(session_id)
+            if reopened:
+                await self._close(session_id)
             raise WorkerError("workers_held")
         sent = await self._send(session, text)
         if sent is False:
             raise WorkerError("not_sent")
         return "sent" if sent else "unknown"
-
-    # ---- stops -----------------------------------------------------------------------------
 
     async def stop(self, caller: str, session_id: str) -> WorkerChatRow:
         """The parent's stop: interrupt, close within `CLOSE_S`, end the row `'chat'`; a row
@@ -363,8 +371,6 @@ class WorkerChats:
             log.warning("worker chats not stopped: %s", type(exc).__name__)
             return 0
 
-    # ---- reads -----------------------------------------------------------------------------
-
     def session(self, session_id: str) -> WorkerSession | None:
         """The worker's actor when one is held (for `worker_read.row_view`)."""
         return self._manager.get(session_id)
@@ -401,8 +407,6 @@ class WorkerChats:
         )
         return [row.session_id for row in rows]
 
-    # ---- the spawn check (session.WorkerResolver, in a thread) -----------------------------
-
     def spawn_guard(self, session_id: str) -> WorkerLaunch | None:
         """The worker launch of a session a row names, ended or not; None for any other. A busy
         store is read once more after `BUSY_RETRY_S`; a store, tree or vault that cannot be read
@@ -438,8 +442,6 @@ class WorkerChats:
         )
         settings = self._settings_or_none()
         return WorkerLaunch(fence, settings is not None and _auto_allowed(settings))
-
-    # ---- helpers ---------------------------------------------------------------------------
 
     async def _read[**P, R](self, read: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
         """`read` in a worker thread, a store failure `unavailable`."""
@@ -491,6 +493,14 @@ class WorkerChats:
             connection.execute(
                 f"INSERT INTO worker_chats ({_COLUMNS}) VALUES (?,?,?,?,?,NULL,NULL)",
                 (session_id, caller, worktree_id, vault_id, self._now()),
+            )
+
+    def _refuse_ended(self, row: WorkerChatRow) -> None:
+        """`chat_ended` with who ended it when the row has ended or a stop of this process is
+        ending it. On the loop, so a stop that has begun is seen."""
+        if row.ended_at is not None or row.session_id in self._ending:
+            raise WorkerError(
+                "chat_ended", ended_by=row.ended_by or self._ending.get(row.session_id)
             )
 
     def _delete(self, session_id: str) -> None:
@@ -635,7 +645,7 @@ class WorkerChats:
 
 
 def _auto_allowed(settings: EffectiveSettings) -> bool:
-    """A worker may run in auto mode: Worker chats or the default chat mode is Auto (E1a's D-1).
+    """A worker may run in auto mode: Worker chats or the default chat mode is Auto.
     The caller passes only readable, writable settings."""
     effective = settings.effective
     return effective["chat.worker_mode"] == "auto" or effective["chat.default_mode"] == "auto"

@@ -59,8 +59,8 @@ export interface KanbanViewProps {
     threadText: string | null,
     ref: string,
   ) => Promise<WakeResult>;
-  /** A stopped card's Resume (section 4): a fresh task thread of the run's own Bot, named
-   * unread (F11) by `resumeThreadMessage`. `thread` -> `resumed`, `full` -> `resume_full`, else
+  /** A stopped card's Resume: a fresh task thread of the run's own Bot, named
+   * unread by `resumeThreadMessage`. `thread` -> `resumed`, `full` -> `resume_full`, else
    * (`failed`; `sent`/`busy` never happen here) -> `resume_failed`. */
   onResume?: (bot: BotRow, ref: string) => Promise<WakeResult>;
   /** Opens the chat a card run works in; a run without `session_id` shows no button. */
@@ -89,7 +89,7 @@ export interface KanbanViewProps {
   onPublishCard?: (card: KanbanCard, values: CardPublishValues) => Promise<unknown>;
   /** A publish ended in a timeout or a refusal, so what App knows of the row may be stale. */
   onPublishRefresh?: () => void;
-  /** Lets a code card's worktree go once Approve or Cancel card passed its undo window (D-5);
+  /** Lets a code card's worktree go once Approve or Cancel card passed its undo window;
    * best effort, its failure is ignored. */
   onReleaseCard?: (card: KanbanCard) => Promise<void>;
 }
@@ -167,7 +167,7 @@ function cardNote(card: KanbanCard, laneId: KanbanLaneId): string | null {
     : null;
 }
 
-/** The tile's own run-based note (section 4): a live run names the Bot working or checking it;
+/** The tile's own run-based note: a live run names the Bot working or checking it;
  * else, a run that ended while the card was still todo/working (`runStopped`) names the Bot that
  * stopped, in place of the age-only `kanban.card.stale` the caller falls back to when this is
  * null. */
@@ -223,7 +223,7 @@ function ownerTags(card: KanbanCard, bots: readonly BotRow[], workspaceId: strin
 }
 
 /** `NeedsYouItem.ownerTags` is a dumb `ReactNode` slot (KanbanNeedsYou.tsx's module doc): this
- * appends a review item's `checkNote` (section 4's capped/missing/no_worker) right after the
+ * appends a review item's `checkNote` (capped/missing/no_worker) right after the
  * owner tags it would show anyway, with no change on KanbanNeedsYou.tsx's side. */
 function ownerTagsWithCheckNote(
   card: KanbanCard,
@@ -351,7 +351,7 @@ export function KanbanView({
       : {
           // F11: the ref (a Bot-writable file name) never enters the message sent in the
           // owner's voice — the main chat always gets only the fixed text; a fresh task
-          // thread (P15b) is the only place the ref reaches, alone on its own line, through
+          // thread is the only place the ref reaches, alone on its own line, through
           // `wakeThreadMessage`.
           wake: (bot: BotRow, ref: string) => {
             const seated = checkerSeated(bots, workspaceId);
@@ -362,7 +362,7 @@ export function KanbanView({
     onSettled: () => request(),
     ...(nowMs === undefined ? {} : { nowMs }),
   });
-  // The card line (C3): Start and Publish are one click each per card, tracked by card ref. A ref
+  // The card line: Start and Publish are one click each per card, tracked by card ref. A ref
   // in `lineBusy` has a start, a fresh read or a publish in flight; `lineBusyRef` is the same set
   // read synchronously, so a second click cannot slip in before the next render.
   const lineBusyRef = useRef(new Set<string>());
@@ -373,11 +373,11 @@ export function KanbanView({
     card: KanbanCard;
     values: CardPublishValues;
   } | null>(null);
-  // A stopped card's Resume (section 4): at most one in flight, disabling the whole panel like
+  // A stopped card's Resume: at most one in flight, disabling the whole panel like
   // message mode's own `sending` — `onResume` itself can take as long as launching a task thread.
   const [resuming, setResuming] = useState(false);
   const resumingRef = useRef(false);
-  // The review key (SHA-256 of a review card's `handoffKeyText`, P20's `reviewKey`) is async and
+  // The review key (SHA-256 of a review card's `handoffKeyText`, via `reviewKey`) is async and
   // cached by that text, so a repeated text across renders/cards hashes once; `null` until a key
   // is ready, which `checkNote` already treats as "show nothing" (safe default).
   const [reviewKeys, setReviewKeys] = useState<ReadonlyMap<string, string>>(new Map());
@@ -391,11 +391,11 @@ export function KanbanView({
 
   const ready = state.phase === "ready" && state.workspaceId === workspaceId ? state : null;
   const lanes = ready ? kanbanLanes(ready.listing, ready.items, nowMs ?? Date.now()) : [];
-  // This workspace's Bots' newest run per card ref (section 4); used for the lane tile's run
+  // This workspace's Bots' newest run per card ref; used for the lane tile's run
   // label, for leaving a Checker-held review card out of Needs you, and for Resume's target Bot.
   const runs = cardRuns(bots, workspaceId);
 
-  /** A review card's own cached review key (P20's `reviewKey`, hashed from its `handoffKeyText`),
+  /** A review card's own cached review key (`reviewKey`, hashed from its `handoffKeyText`),
    * or null while unread or not yet hashed — `checkNote` already treats that as "no note yet"
    * rather than guessing. */
   function reviewKeyFor(read: CardRead | null): string | null {
@@ -413,7 +413,7 @@ export function KanbanView({
     };
   }
 
-  /** Publish is available (D-7's "a publish is waiting"): a review card whose Checker passed on
+  /** Publish is available ("a publish is waiting"): a review card whose Checker passed on
    * its current key, with a card-copy row and no open pull request, and the three props. */
   function publishAvailable(entry: CardCheckEntry): boolean {
     if (!cardCopy || !readPublish || !onPublishCard) return false;
@@ -526,7 +526,7 @@ export function KanbanView({
     if (mountedRef.current) setPublishAsk(null);
   }
 
-  // Section 4: `needsYouSet` leaves a review card whose newest run is a live check or fix out of
+  // `needsYouSet` leaves a review card whose newest run is a live check or fix out of
   // Needs you (the Checker's or its worker's to finish) until it needs the owner again.
   const set: NeedsYouSet = ready
     ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince, asking)
@@ -539,9 +539,9 @@ export function KanbanView({
     ...stoppedCards.map((card) => buildNeedsYouItem(card, runs.get(card.ref)?.bot)),
     ...askingCards.map((card) => buildNeedsYouItem(card, undefined, runs.get(card.ref))),
   ];
-  // `counts.stopped` is passed only with at least one stopped card (P12: 0 included, omitted
-  // keeps today's wording) — `kanbanAttention` itself (P11, frozen) knows nothing of runs. The
-  // review count leaves out the review cards hidden above (A-12), so the heading counts the items.
+  // `counts.stopped` is passed only with at least one stopped card (0 included, omitted
+  // keeps today's wording) — `kanbanAttention` itself (frozen) knows nothing of runs. The
+  // review count leaves out the review cards hidden above, so the heading counts the items.
   const attention = ready ? kanbanAttention(ready.listing, lanes) : null;
   // An asking review card is in the review lane's count but listed as asking, so it leaves it too.
   const askingReview = askingCards.filter((card) => card.status === "review").length;
@@ -583,7 +583,7 @@ export function KanbanView({
     }
   });
 
-  /** A stopped card's Resume (section 4): the run's own Bot (never the card's current
+  /** A stopped card's Resume: the run's own Bot (never the card's current
    * `wakeTarget`, which can name a different seat than whoever actually stopped it), through the
    * `onResume` prop (App's `resumeCard`), mapped to its matching notice. At most one in flight,
    * disabling the whole panel the same way message mode's `sending` already does. */
@@ -591,7 +591,7 @@ export function KanbanView({
     if (resumingRef.current) return;
     const view = runs.get(item.card.ref);
     if (!view) return;
-    // A code card (section 4's Start target) resumes through Start, so its worktree is reused;
+    // A code card (the Start target) resumes through Start, so its worktree is reused;
     // any other card keeps `onResume`, with the run's own Bot.
     const target = onStartCard ? startTarget(item.card, bots, workspaceId) : null;
     const starting = target?.kind === "start" ? target : null;
@@ -629,7 +629,7 @@ export function KanbanView({
     );
   }
 
-  /** A lane card's Start and Publish controls (C3): Start where `startTarget` answers start (the
+  /** A lane card's Start and Publish controls: Start where `startTarget` answers start (the
    * refusal's note instead where `cardStartGaps` finds a gap, with a button to the Bot-side
    * fix), Publish where it is available, the card's last refusal or timeout words, and
    * the open Publish confirm. Nothing without its props, and no Start while a Bot's run on the
@@ -765,7 +765,7 @@ export function KanbanView({
    * composed from; a card that changed or can't be read sends nothing, and Kanban reads the cards
    * again. A re-read or a Bot re-seating the card before Send (`draftLive` false) hides the preview
    * and sends nothing; one that lands during the re-read still sends to the Bot the preview
-   * named. On `thread`, that same read text becomes the busy Bot's new task thread too (P15b),
+   * named. On `thread`, that same read text becomes the busy Bot's new task thread too,
    * and the card counts as sent like `woke`; on `full`, the draft stays open like `busy`. */
   async function sendDraft(): Promise<void> {
     if (!draft || !onWake || sendingRef.current || !draftLive) return;

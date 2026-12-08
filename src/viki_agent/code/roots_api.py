@@ -496,7 +496,6 @@ def root_routes(
         return rows
 
     async def wired(*found: Worktree) -> list[dict[str, Any]]:
-        """Worktrees on the wire."""
         rows = [asdict(worktree) for worktree in found]
         if origin_of is None and card_of is None and place is None:
             return rows
