@@ -1069,7 +1069,11 @@ class WorktreeService:
         folder = placed[0]
         tree = folder / name
         try:
-            used = self._store.worktree_name_used(row["workspace_id"], name)
+            # The row's own name is not taken from it: `move_worktree` tests every other row.
+            own = self._store.worktree_details([worktree_id]).get(worktree_id)
+            used = (own is None or own["name"] != name) and self._store.worktree_name_used(
+                row["workspace_id"], name
+            )
         except StateError:
             raise WorktreeError("unavailable") from None
         if used or os.path.lexists(tree):

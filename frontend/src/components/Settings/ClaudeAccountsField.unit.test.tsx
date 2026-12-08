@@ -37,7 +37,7 @@ function renderField(
   value: unknown = JSON.stringify(SAVED),
   options: { signIn?: ProviderLoginApi; readOnly?: boolean } = {},
 ) {
-  const onChange = vi.fn<(next: string) => void>();
+  const onChange = vi.fn<(update: (current: unknown) => string) => void>();
   const view = render(
     <ClaudeAccountsField
       value={value}
@@ -51,8 +51,13 @@ function renderField(
   return { onChange, ...view };
 }
 
-function written(onChange: ReturnType<typeof vi.fn>): unknown {
-  return JSON.parse(onChange.mock.calls.at(-1)?.[0] as string);
+/** What the last change saves, built on `current` (the list the page holds). */
+function written(
+  onChange: ReturnType<typeof vi.fn>,
+  current: unknown = JSON.stringify(SAVED),
+): unknown {
+  const update = onChange.mock.calls.at(-1)?.[0] as (current: unknown) => string;
+  return JSON.parse(update(current));
 }
 
 function fill(label: string, folder: string): void {
@@ -121,7 +126,7 @@ test("a POSIX desktop wants a path that starts with a slash", () => {
     "Enter the folder's full path, starting with /.",
   );
   fill("Side", "/home/me/.claude-side");
-  expect(written(onChange)).toEqual([
+  expect(written(onChange, "[]")).toEqual([
     expect.objectContaining({ label: "Side", folder: "/home/me/.claude-side" }),
   ]);
 });
@@ -207,6 +212,38 @@ function withAccountsKey(settings: SettingsView, value: string): SettingsView {
     sources: { ...settings.sources, [ACCOUNTS_KEY]: "setting" },
   };
 }
+
+test("two quick Removes build on each other: the final list is empty", async () => {
+  const settings = withAccountsKey(settingsFixture(), JSON.stringify(SAVED));
+  // The prop never changes here (the parent has not re-rendered), as between two quick clicks.
+  const sent: unknown[] = [];
+  const patch = vi.fn(
+    (changes: Record<string, unknown>) =>
+      new Promise<SettingsPatchResult>((resolve) => {
+        sent.push(JSON.parse(changes[ACCOUNTS_KEY] as string));
+        setTimeout(() => resolve({} as SettingsPatchResult), 10);
+      }),
+  );
+  render(
+    <DocumentPage
+      page="chat"
+      settings={settings}
+      headingId="heading"
+      readOnlyNoticeId={null}
+      patch={patch}
+      onConflict={vi.fn()}
+      accounts={ACTIVE}
+    />,
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Remove Work" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Home" }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  });
+  expect(sent).toEqual([[SAVED[1]], []]);
+});
 
 test("on Chat, a change saves the whole list and a refused field shows under the row", async () => {
   const settings = withAccountsKey(settingsFixture(), JSON.stringify(SAVED));

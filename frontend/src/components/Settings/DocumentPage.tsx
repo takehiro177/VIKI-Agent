@@ -244,7 +244,14 @@ export function DocumentPage({
         labelId={labelId}
         readOnlyNoticeId={readOnlyNoticeId}
         signIn={signIn}
-        onChange={(next) => enqueue(key, next)}
+        onChange={(update) =>
+          enqueue(
+            key,
+            update(
+              dispatched.current.has(key) ? dispatched.current.get(key) : settings.effective[key],
+            ),
+          )
+        }
       />
     ));
   }

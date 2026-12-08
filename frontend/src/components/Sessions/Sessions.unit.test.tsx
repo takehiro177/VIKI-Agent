@@ -569,6 +569,20 @@ test("a reload in flight from before the clear does not bring the row back", asy
 const second = { ...session, session_id: "223e4567-e89b-12d3-a456-426614174000", title: "Second" };
 const third = { ...session, session_id: "323e4567-e89b-12d3-a456-426614174000", title: "Third" };
 
+test("a strip without the focus has one tab stop, its active tab", () => {
+  render(
+    <SessionTabs
+      sessions={[session, second]}
+      selectedId={null}
+      activeId={second.session_id}
+      onSelect={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  const stops = screen.getAllByRole("tab").filter((tab) => tab.tabIndex === 0);
+  expect(stops.map((tab) => tab.textContent)).toEqual(["Second"]);
+});
+
 test("a pinned tab has no close button", () => {
   const close = vi.fn();
   render(

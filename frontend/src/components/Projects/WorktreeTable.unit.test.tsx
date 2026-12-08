@@ -22,7 +22,7 @@ import {
 } from "../../state/projects";
 import type { PrFacts, PrPull } from "../../state/pullFacts";
 import { refreshRoots, resetRoots, useRoots } from "../../state/sessionRoots";
-import { WorktreeTable } from "./WorktreeTable";
+import { gitWords, WorktreeTable } from "./WorktreeTable";
 
 const W = "00000000-0000-4000-8000-0000000000a1";
 const OTHER = "00000000-0000-4000-8000-0000000000a2";
@@ -370,6 +370,30 @@ test("the Git column words changes and commits ahead when the row has them", asy
   });
   expect(rowOf("viki/a").getByText("2 changed ↑3")).toBeTruthy();
   expect(rowOf("viki/b").getByText("clean")).toBeTruthy();
+});
+
+test("a change list cut at the cap reads as a floor even mid-merge", async () => {
+  const patch = (group: ProjectGroup): ProjectGroup => ({
+    ...group,
+    rows: group.rows.map((row) => ({
+      ...row,
+      facts: {
+        ...row.facts,
+        git: {
+          changes: 500,
+          committable: false,
+          truncated: true,
+          operation: "merge",
+          ahead: 0,
+          remote: false,
+          fastForward: false,
+          base: "main",
+        },
+      },
+    })),
+  });
+  await setup(stub([worktree({ branch: "viki/a" })]), { extra: { patch } });
+  expect(rowOf("viki/a").getByText("500+ changed")).toBeTruthy();
 });
 
 // --- The main button -------------------------------------------------------------------------
@@ -1152,6 +1176,8 @@ test.each([
   ["no_archive", "This worktree has no archive to restore."],
   ["branch_moved", "Its branch has moved since the archive. Restore it with Git by hand."],
   ["branch_in_use", "Its branch is checked out in another worktree."],
+  ["low_disk", EN["projects.refusal.low_disk"]],
+  ["work_home_unusable", EN["projects.refusal.work_home_unusable"]],
   ["unavailable", "That did not work. Try again."],
 ])(
   "an archive restore refused with %s says its words beside that archive only",
@@ -1764,6 +1790,9 @@ test.each([
   ["other_volume", "It is on another drive, so it can't be moved."],
   ["locked", "Git has it locked. Unlock it first."],
   ["worktree_in_use", "A chat, check or preview is using it."],
+  ["in_progress", EN["projects.refusal.in_progress"]],
+  ["embedded_repo", EN["projects.refusal.embedded_repo"]],
+  ["not_adopted", EN["projects.refusal.not_adopted"]],
   ["surprise", "That did not work. Try again."],
 ])("Move in words the refusal %s plainly", async (code, words) => {
   const move = vi.fn().mockRejectedValue(new RootsApiError(code));
@@ -1800,4 +1829,13 @@ test("a card copy's Open card opens the card its row names; without the handler 
   resetRoots();
   await setup(stub([row]), { extra: { patch } });
   expect(rowOf("viki/card").queryByRole("button", { name: "Open card" })).toBeNull();
+});
+
+test.each([
+  [{ changes: 500, committable: false, truncated: true, operation: null }, "500+ changed"],
+  [{ changes: 3, committable: true, operation: null }, "3 changed"],
+  [{ changes: 3, committable: false, operation: "merge" }, "3 changed"],
+])("git words for %j read %s", (git, words) => {
+  const row = { facts: { git: { ahead: 0, behind: 0, ...git } }, gitUnknown: false };
+  expect(gitWords(row as never)).toBe(words);
 });

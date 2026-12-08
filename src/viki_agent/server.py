@@ -1203,7 +1203,10 @@ def create_app(
         card, or claim a fresh session for a check or fix run on one before its thread starts,
         and watch the live run. A replayed bind first reopens its row, which app start or the
         chat's last turn may have ended, unless another live run now holds the card
-        (`card_held`); a replayed claim is not watched again."""
+        (`card_held`); a replayed claim is not watched again. A check or fix claim, the window
+        Checker launcher's automatic start, waits out Stop all and the plan pause (`auto_held`
+        while Decision's `starts_held` holds), as a card's automatic Start does; a bind attaches a
+        run that already started."""
         if card_watch is None:
             raise BotError("not_found")
         watch, kind, now = card_watch, raw["kind"], stamp(clock.wall())
@@ -1211,8 +1214,12 @@ def create_app(
         # A check or fix names no thread; a thread or task bind has no review key.
         if (raw["thread_id"] if claimed else raw["review_key"]) is not None:
             raise card_runs.CardRunError("invalid_input")
+        engine = decision_engine  # assigned below in create_app, before any route serves
 
         def write() -> tuple[str, bool, str]:
+            # `starts_held` reads the settings on the calling thread, so in this worker thread.
+            if claimed and engine is not None and engine.starts_held():
+                raise card_runs.CardRunError("auto_held")
             with manager.app_state.store._connection(write=True) as connection:
                 if claimed:
                     run_id, replayed = card_claims.claim_run(

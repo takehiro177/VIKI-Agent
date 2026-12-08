@@ -65,6 +65,29 @@ test("a path in both reads becomes one row, uncommitted, with the counts added u
   expect([out.added, out.deleted]).toEqual([13, 3]);
 });
 
+test("a file added in a commit and deleted since gives no row and no counts", () => {
+  const out = branchRows(
+    review({
+      paths: [
+        { path: "tmp/scratch.txt", change: "added", kind: "text", added: 10, deleted: 0 },
+        { path: "keep.ts", change: "added", kind: "text", added: 2, deleted: 0 },
+      ],
+      entries: [
+        {
+          path: "tmp/scratch.txt",
+          change: "deleted",
+          kind: "text",
+          digest: "d",
+          added: 0,
+          deleted: 10,
+        },
+      ],
+    }),
+  );
+  expect(out.rows.map((row) => row.path)).toEqual(["keep.ts"]);
+  expect([out.files, out.added, out.deleted]).toEqual([1, 2, 0]);
+});
+
 test("rows from either read are sorted by path; only entries are uncommitted", () => {
   const out = branchRows(
     review({

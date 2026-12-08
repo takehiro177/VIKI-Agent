@@ -14,6 +14,7 @@ line names the operation and the exception type, never a path, a command or term
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import os
 import sys
@@ -25,7 +26,7 @@ from viki_agent import winproc
 from viki_agent.code.code_checks import CodeRunError, trusted_root
 from viki_agent.code.session_roots import SessionRoots
 from viki_agent.code.terminal_live import LiveTerminal, TerminalInfo, TerminalRow
-from viki_agent.code.terminal_pump import PtyLike
+from viki_agent.code.terminal_pump import PtyLike, PtyPump
 from viki_agent.code.terminal_roster import (
     SHELL_ID,
     Agent,
@@ -149,6 +150,7 @@ class TerminalService:
                     cols=cols,
                     rows=rows,
                     on_change=self._changed,
+                    pump=functools.partial(PtyPump, agent=agent is not None),
                 )
                 terminal.start()
             except BaseException:

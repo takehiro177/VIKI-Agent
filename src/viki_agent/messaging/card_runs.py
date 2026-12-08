@@ -33,8 +33,9 @@ MAX_BOT_ROWS = 16
 
 class CardRunError(Exception):
     """`code`: invalid_input | not_found | main_chat | card_line | card_held | checked | capped |
-    ungranted. `card_line` is raised only by `bind_run`; the last three only by
-    `messaging.card_claims.claim_run`, which reuses this class."""
+    ungranted | auto_held. `card_line` is raised only by `bind_run`; checked, capped and ungranted
+    only by `messaging.card_claims.claim_run`, which reuses this class; `auto_held` only by the
+    server's `card_run` for a check or fix claim while Decision holds automatic starts."""
 
     def __init__(self, code: str) -> None:
         self.code = code

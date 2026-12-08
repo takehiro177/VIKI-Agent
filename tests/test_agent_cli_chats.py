@@ -119,6 +119,43 @@ def test_each_worker_refusal_prints_its_own_fix(code: str, needle: str) -> None:
     assert fix == f"fix: {agent_cli._FIX_BY_CODE[code]}"
 
 
+@pytest.mark.parametrize("ended_by", ["owner", "chat", "failed"])
+def test_chat_ended_carries_ended_by_into_the_refusal(ended_by: str) -> None:
+    refusal = {"error": {"code": "chat_ended", "message": "ended", "ended_by": ended_by}}
+    code, out, _err = _run(
+        ["chat", "send", CHAT, "--message", "x", "--json"], _replying([], 409, refusal)
+    )
+    assert code == 1
+    assert json.loads(out)["error"]["ended_by"] == ended_by
+
+
+def test_an_owner_stopped_worker_is_not_restarted() -> None:
+    refusal = {"error": {"code": "chat_ended", "message": "ended", "ended_by": "owner"}}
+    code, out, err = _run(
+        ["chat", "send", CHAT, "--message", "x", "--json"], _replying([], 409, refusal)
+    )
+    fix = json.loads(out)["error"]["fix"]
+    assert code == 1
+    assert "owner stopped" in fix and "Tell the owner" in fix
+    assert "start a new worker" not in fix.lower()
+    assert fix != agent_cli._FIX_BY_CODE["chat_ended"]
+    _code, _out, plain = _run(["chat", "stop", CHAT], _replying([], 409, refusal))
+    assert f"fix: {fix}" in plain.splitlines()
+
+
+@pytest.mark.parametrize("ended_by", ["chat", "failed", None])
+def test_a_worker_not_stopped_by_the_owner_keeps_the_start_a_new_worker_fix(
+    ended_by: str | None,
+) -> None:
+    error = {"code": "chat_ended", "message": "ended"}
+    if ended_by is not None:
+        error["ended_by"] = ended_by
+    _code, out, _err = _run(
+        ["chat", "send", CHAT, "--message", "x", "--json"], _replying([], 409, {"error": error})
+    )
+    assert json.loads(out)["error"]["fix"] == agent_cli._FIX_BY_CODE["chat_ended"]
+
+
 @pytest.mark.parametrize(
     "argv",
     [

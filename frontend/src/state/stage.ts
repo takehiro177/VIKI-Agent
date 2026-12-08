@@ -5,6 +5,8 @@ export type GitFacts = {
   changes: number;
   /** No operation in progress and the change list is not truncated. */
   committable: boolean;
+  /** The change list was cut at the cap, so `changes` is a lower bound. */
+  truncated?: boolean;
   ahead: number;
   remote: boolean;
   fastForward: boolean;

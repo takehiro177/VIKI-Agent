@@ -385,6 +385,11 @@ const rows: [string, Partial<ActionFacts>, PrimaryAction][] = [
   ],
   ["row 23 a draft", open({ draft: true }), { kind: "mark_ready", number: 41 }],
   [
+    "a draft whose head is not the worktree's gets what a non-draft gets, not Mark ready",
+    open({ draft: true, headMatches: false }),
+    { kind: "waiting_review" },
+  ],
+  [
     "row 23 beats row 24",
     open({ draft: true, checks: "pending" }),
     { kind: "mark_ready", number: 41 },

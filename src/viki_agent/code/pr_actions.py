@@ -53,8 +53,10 @@ from viki_agent.code.issues import (
 from viki_agent.code.merge_proof import PrAnswer, PrIndex
 from viki_agent.code.pulls import (
     _PULL_URL,
+    FAILED_CONCLUSIONS,
     LIST_FIELDS,
     MAX_PULLS,
+    PENDING_CONCLUSIONS,
     Check,
     Pull,
     PullReader,
@@ -69,13 +71,6 @@ Finish = Callable[[str, PrIndex], Awaitable[Decision]]
 
 _LOGGER = logging.getLogger(__name__)
 _OID = re.compile(r"[0-9a-f]{40}")
-# The conclusions that count as a failed check; the window's twin is `FAILED` in
-# frontend/src/state/pullFacts.ts, which decides whether the Merge button shows.
-FAILED_CONCLUSIONS = frozenset(
-    {"FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"}
-)
-# Not finished or not settled, as in the window; no conclusion yet counts as pending too.
-_PENDING_CONCLUSIONS = frozenset({"PENDING", "EXPECTED", "STALE"})
 _BLOCKING_REVIEWS = frozenset({"CHANGES_REQUESTED", "REVIEW_REQUIRED"})
 
 
@@ -557,7 +552,7 @@ def _passed(check: Check) -> bool:
     return (
         check.conclusion is not None
         and check.conclusion not in FAILED_CONCLUSIONS
-        and check.conclusion not in _PENDING_CONCLUSIONS
+        and check.conclusion not in PENDING_CONCLUSIONS
         and check.status in (None, "COMPLETED")
     )
 

@@ -84,7 +84,7 @@ def _inspect(git: CodeGit, tree: Path) -> Facts:
         elif record.type == "?":
             if record.path.endswith("/"):
                 embedded = True
-            size = (tree / record.path).lstat().st_size
+            size = os.lstat(_long(tree / record.path)).st_size
             untracked_total += size
             untracked_max = max(untracked_max, size)
         elif record.fields[2][0] == "S":
@@ -222,6 +222,21 @@ def _reparse(info: os.stat_result) -> bool:
     )
 
 
+def _long(path: Path | str) -> str:
+    """`path` as the walk's OS calls take it: on Windows its absolute `\\\\?\\` form, so a path
+    past MAX_PATH (a deep `node_modules`) lists and stats with LongPathsEnabled off; elsewhere
+    the path as it is."""
+    raw = os.fspath(path)
+    if sys.platform != "win32" or raw.startswith("\\\\?\\"):
+        return raw
+    full = os.path.abspath(raw)
+    if full.startswith("\\\\.\\"):
+        return full
+    if full.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + full[2:]
+    return "\\\\?\\" + full
+
+
 def _walk(root: Path) -> tuple[int | None, datetime, bool]:
     """Every file and folder under `root`: total regular-file bytes (None once `MAX_WALK_ENTRIES`
     or `WALK_TIMEOUT_S` trips, a folder cannot be listed, an entry cannot be stat'ed, one that
@@ -234,7 +249,8 @@ def _walk(root: Path) -> tuple[int | None, datetime, bool]:
     sized; the root's own `.git` is walked like any other entry there). A symlink or junction is
     lstat'ed for its own mtime but neither entered nor sized; a mount point's own mtime also
     counts, but it is never crossed into either."""
-    root_info = root.lstat()
+    top = _long(root)
+    root_info = os.lstat(top)
     activity = datetime.fromtimestamp(root_info.st_mtime, tz=UTC)
     root_dev = root_info.st_dev
     start = time.monotonic()
@@ -242,7 +258,7 @@ def _walk(root: Path) -> tuple[int | None, datetime, bool]:
     seen = 0
     complete = True
     embedded = False
-    stack = [root]
+    stack = [top]
     while stack and complete:
         current = stack.pop()
         try:
@@ -252,7 +268,7 @@ def _walk(root: Path) -> tuple[int | None, datetime, bool]:
             break
         with scanned:
             for entry in scanned:
-                if entry.name.casefold() == ".git" and current != root:
+                if entry.name.casefold() == ".git" and current != top:
                     embedded = True
                     continue
                 seen += 1
@@ -275,7 +291,7 @@ def _walk(root: Path) -> tuple[int | None, datetime, bool]:
                     if _MOUNT_CHECK and info.st_dev != root_dev:
                         complete = False  # a mount point: never cross onto another filesystem
                         break
-                    stack.append(Path(entry.path))
+                    stack.append(entry.path)
                 elif stat.S_ISREG(info.st_mode):
                     total += info.st_size
     return (total if complete else None), activity, embedded
@@ -286,7 +302,7 @@ def tree_bytes(root: Path) -> int | None:
     walk is incomplete or `root` is not a plain folder: `_walk` lists a root that is itself a link
     or junction, so it is refused here, and a root that is gone or unreadable is None too."""
     try:
-        if _reparse(info := root.lstat()) or not stat.S_ISDIR(info.st_mode):
+        if _reparse(info := os.lstat(_long(root))) or not stat.S_ISDIR(info.st_mode):
             return None
         return _walk(root)[0]
     except OSError:

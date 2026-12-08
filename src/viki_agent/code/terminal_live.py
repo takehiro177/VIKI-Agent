@@ -219,6 +219,7 @@ class LiveTerminal:
             scan.prompt,
             scan.command_done,
             scan.ris,
+            marks=scan.marks,
         )
         self._reschedule_tick()
         self._ensure_poll()

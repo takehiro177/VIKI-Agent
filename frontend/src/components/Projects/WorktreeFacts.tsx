@@ -18,6 +18,7 @@ export function healthFacts(row: HealthWorktreeJson, base: HealthBaseJson | null
   return {
     changes: row.changes,
     committable: row.operation === null && !row.truncated,
+    truncated: row.truncated,
     ahead: row.base_ahead ?? 0,
     behind: row.base_behind ?? 0,
     remote: remote.state === "ready",
@@ -157,7 +158,14 @@ export function baseBranch(base: HealthBaseJson): string {
     : base.name;
 }
 
-/** Line 4: "{branch} from {base} · {n} changed · ↑{ahead} ↓{behind} {base}", or "Git status unknown."
+/** A health row's change count in words: "clean", "3 changed", or "500+ changed" when the server
+ * cut the change list short, since the count is then only a floor. */
+export function changedWords(changes: number, truncated: boolean): string {
+  if (changes <= 0) return t("projects.line.clean");
+  return tf(truncated ? "projects.line.changed_more" : "projects.line.changed", { count: changes });
+}
+
+/** Line 4:"{branch} from {base} · {n} changed · ↑{ahead} ↓{behind} {base}", or "Git status unknown."
  * and Refresh. The arrows count commits against the base's name and show only when not zero. */
 export function WorktreeFacts({ branch, git, onRefresh }: WorktreeFactsProps): ReactElement {
   const f = git.facts;
@@ -178,9 +186,7 @@ export function WorktreeFacts({ branch, git, onRefresh }: WorktreeFactsProps): R
     ...(f === null
       ? []
       : [
-          f.changes > 0
-            ? tf("projects.line.changed", { count: f.changes })
-            : t("projects.line.clean"),
+          changedWords(f.changes, git.health?.truncated ?? f.truncated ?? false),
           ...(arrows.length > 0 && base !== null ? [[...arrows, base.name].join(" ")] : []),
         ]),
   ].filter((part) => part !== "");

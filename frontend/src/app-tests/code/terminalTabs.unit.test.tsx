@@ -29,7 +29,10 @@ import { createViki } from "../../state/viki";
 import { fakeDurable } from "../../testDurable";
 
 const notices: { options: TerminalNoticeOptions | null } = { options: null };
-const seen = (_id: string) => {};
+const seenIds: string[] = [];
+const seen = (id: string) => {
+  seenIds.push(id);
+};
 
 vi.mock("../../state/terminalNotices", () => ({
   useTerminalNotices: (options: TerminalNoticeOptions) => {
@@ -55,6 +58,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();
   notices.options = null;
+  seenIds.length = 0;
 });
 
 afterEach(() => {
@@ -411,6 +415,58 @@ test("a reload that left a terminal tab active keeps it on screen when the selec
   expect(focusedGroup(stored()).tabs).toEqual([A, "t1"]);
   expect(selectedTab()).toBe(A);
   expect(screen.queryAllByLabelText("Message")).toHaveLength(0);
+});
+
+/** X's tab shown in the focused window, with the seen calls made so far forgotten. */
+async function showingX(focus: boolean) {
+  const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(focus);
+  const fake = fakeTerminals();
+  seed(alphaAnd(X));
+  mount(fake.terminals);
+  await settled();
+  fake.list([row(X)]);
+  await settled();
+  altKey("Digit2");
+  await settled();
+  expect(focusedGroup(stored()).active).toBe("t1");
+  seenIds.length = 0;
+  return hasFocus;
+}
+
+test("the window getting its focus back marks the terminal on screen seen", async () => {
+  const hasFocus = await showingX(false);
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(seenIds).toEqual([]);
+
+  hasFocus.mockReturnValue(true);
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(seenIds).toEqual([X]);
+});
+
+test("the document becoming visible again marks the terminal on screen seen", async () => {
+  const hasFocus = await showingX(false);
+  act(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(seenIds).toEqual([]);
+
+  hasFocus.mockReturnValue(true);
+  act(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(seenIds).toEqual([X]);
+});
+
+test("a click on the terminal tab already shown marks it seen", async () => {
+  await showingX(true);
+  await act(async () => {
+    fireEvent.click(document.getElementById("session-tab-t1") as Element);
+  });
+  expect(seenIds).toContain(X);
 });
 
 test("a restored chat that has no tab in the layout still opens", async () => {

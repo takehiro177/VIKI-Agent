@@ -3887,6 +3887,9 @@ export function App({
       const before = newestPanes.current;
       showTerminal(id);
       focusTerminalTab(id, before);
+      // Clicking the tab already shown changes no layout, so the shown-terminals effect stays quiet.
+      const terminalId = terminalOf(before, id);
+      if (terminalId !== undefined) terminalNotices.seen(terminalId);
     } else if (isThreadTab(id)) showThread(id);
     else if (!isChatTab(id)) return;
     else if (viki.store.getSnapshot().sessions[id]) select(id);
@@ -5813,6 +5816,20 @@ export function App({
   const shownTerminals = terminalsOnScreen(panes.layout).join(" ");
   useEffect(() => {
     for (const id of shownTerminals.split(" ").filter(Boolean)) terminalNotices.seen(id);
+  }, [shownTerminals, terminalNotices.seen]);
+  // A mark a terminal earned while the window was in the background clears when the window comes
+  // back, though the shown set did not change.
+  useEffect(() => {
+    const markShown = () => {
+      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+      for (const id of shownTerminals.split(" ").filter(Boolean)) terminalNotices.seen(id);
+    };
+    window.addEventListener("focus", markShown);
+    document.addEventListener("visibilitychange", markShown);
+    return () => {
+      window.removeEventListener("focus", markShown);
+      document.removeEventListener("visibilitychange", markShown);
+    };
   }, [shownTerminals, terminalNotices.seen]);
   // The ways into a terminal tab (the New menu, Ctrl+K's terminals, Live now's terminal rows,
   // Open in terminal) need the terminals client present, ready and supported, and the window's

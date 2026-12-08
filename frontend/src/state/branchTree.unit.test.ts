@@ -242,6 +242,11 @@ describe("base line", () => {
     expect(branchTree(input([], { group: group([], { main: null }) })).mainState).toBeNull();
   });
 
+  test("main state: a truncated count reads as a floor", () => {
+    const main = group([], { main: { branch: "main", changes: 500, truncated: true } });
+    expect(branchTree(input([], { group: main })).mainState).toBe("500+ changed");
+  });
+
   test("gone beats untrusted beats ok, and a refused tree has no rows", () => {
     const rows = [row("a")];
     const gone = branchTree(input(rows, { group: group(rows, { gone: true, trusted: false }) }));

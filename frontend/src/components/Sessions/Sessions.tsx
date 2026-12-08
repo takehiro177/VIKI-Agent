@@ -549,7 +549,7 @@ export function SessionTabs({
                   : undefined
               }
               aria-selected={session.session_id === selectedId}
-              tabIndex={session.session_id === selectedId ? 0 : -1}
+              tabIndex={session.session_id === shownId ? 0 : -1}
               title={file?.preview ? text.previewTab : undefined}
               onClick={() => onSelect(session.session_id)}
               onDoubleClick={file?.preview ? () => onKeep?.(session.session_id) : undefined}

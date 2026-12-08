@@ -453,6 +453,7 @@ const CodeBody = memo(function CodeBody({
     workspaceId,
     query,
     enabled: shown && data.trusted && !blocked,
+    readKey,
   });
   const findHits = find?.hits ?? null;
   const findError = find?.error ?? null;

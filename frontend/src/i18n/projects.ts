@@ -100,6 +100,7 @@ export const catalog = defineCatalog({
     "projects.why.operation": "A {operation} is in progress.",
     "projects.line.from": "{branch} from {base}",
     "projects.line.changed": "{count} changed",
+    "projects.line.changed_more": "{count}+ changed",
     "projects.line.clean": "clean",
     "projects.line.ahead": "↑{count}",
     "projects.line.behind": "↓{count}",
@@ -326,6 +327,9 @@ export const catalog = defineCatalog({
     "projects.refusal.push_failed": "Couldn't connect to the remote.",
     "projects.refusal.stale_review": "This changed since you reviewed it. Review it again.",
     "projects.refusal.in_progress": "An operation such as a merge is in progress.",
+    "projects.refusal.embedded_repo":
+      "This worktree holds another Git repository inside it. Move that folder out, then try again.",
+    "projects.refusal.not_adopted": "Adopt this worktree first, then move it in.",
     "projects.refusal.detached_head": "No branch is checked out.",
     "projects.refusal.identity_missing": "Git has no name and email address set.",
     "projects.refusal.no_remote": "There's no remote.",

@@ -32,7 +32,7 @@ from tests.workspace_code.test_roots_api import (
     HANG_GUARD_S,
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
 )
-from viki_agent.code import pr_actions
+from viki_agent.code import pr_actions, pulls
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_health import Base
 from viki_agent.code.issues import GH_TIMEOUT_S, GhCli
@@ -948,3 +948,13 @@ async def test_a_bad_head_is_refused_before_anything(rig: Rig, head: str) -> Non
     assert await _refused(rig.merge(head=head)) == "invalid_body"
     assert await _refused(rig.create(head=head)) == "invalid_body"
     assert rig.run.calls == []
+
+
+def test_the_merge_gate_is_not_ready_when_a_failed_check_is_past_the_cap() -> None:
+    rollup = [{"name": f"ok-{index}", "conclusion": "SUCCESS"} for index in range(100)]
+    rollup.append({"name": "late-red", "conclusion": "FAILURE"})
+    item = _pr(7, statusCheckRollup=rollup, reviewDecision="APPROVED", mergeStateStatus="CLEAN")
+    found = pulls._pull(item, ("octo", "repo"))
+    assert found is not None
+    assert len(found[0].checks) == pulls.MAX_CHECKS
+    assert pr_actions._merge_ready(found[0]) is False

@@ -31,6 +31,7 @@ import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import { OutsideList, refusalWords } from "../Workbench/OutsideList";
 import { PendingSteps } from "./PendingSteps";
 import { StageMark } from "./StageMark";
+import { changedWords } from "./WorktreeFacts";
 import "./WorktreeTable.css";
 
 // The codes the worktree and session-root routes answer that no other catalog row words; anything
@@ -74,7 +75,10 @@ const PROJECTS_KEYS: Record<string, Key> = {
 export function refusalText(code: string): string {
   if (Object.hasOwn(WORKTREES_KEYS, code)) return t(WORKTREES_KEYS[code] as Key);
   if (Object.hasOwn(PROJECTS_KEYS, code)) return t(PROJECTS_KEYS[code] as Key);
-  return t(Object.hasOwn(REFUSALS, code) ? (REFUSALS[code] as Key) : "projects.refusal.generic");
+  if (Object.hasOwn(REFUSALS, code)) return t(REFUSALS[code] as Key);
+  const own = `projects.refusal.${code}`;
+  if (code !== "other" && Object.hasOwn(en, own)) return t(own as Key);
+  return t("projects.refusal.generic");
 }
 
 /** Why Clean up kept a worktree: a keep reason has its catalog words; any other code reads as a
@@ -154,9 +158,7 @@ export function gitWords(row: ProjectRow): string {
   const git = row.facts.git;
   if (git === null) return row.gitUnknown ? t("projects.git_unknown") : "";
   const parts = [
-    git.changes > 0
-      ? tf("projects.line.changed", { count: git.changes })
-      : t("projects.line.clean"),
+    changedWords(git.changes, git.truncated ?? false),
     git.ahead > 0 ? tf("projects.line.ahead", { count: git.ahead }) : "",
     (git.behind ?? 0) > 0 ? tf("projects.line.behind", { count: git.behind ?? 0 }) : "",
   ];

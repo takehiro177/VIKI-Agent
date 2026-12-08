@@ -943,3 +943,113 @@ test("a layout with a preview parses back without one", () => {
   expect(back.preview).toEqual([]);
   expect(back).toEqual(mixedLayout());
 });
+
+/** A chat tab plus `count` kept file tabs of `pathChars`-long refs, with the file tabs in `pins` pinned. */
+function layoutWithFiles(count: number, pathChars: number, pins: readonly string[]): PaneLayout {
+  let l = openTab(singlePane(), TAB_A);
+  for (let i = 1; i <= count; i += 1) {
+    const ref = `src/components/${String(i).padStart(3, "0")}-${"a".repeat(pathChars)}.tsx`;
+    l = openFileTab(l, { workspaceId: "code-folder-1", ref }, "keep") as PaneLayout;
+  }
+  return pins.reduce((next, tab) => pinTab(next, tab, true), l);
+}
+
+test("a pinned file tab outlasts the unpinned ones when the text is too long, in both forms", () => {
+  const l = layoutWithFiles(50, 150, ["f1"]);
+  expect(l.pinned).toEqual(["f1"]);
+  for (const text of [serializeLayout(l, { terminals: false }), serializeLayout(l)]) {
+    expect(text.length).toBeLessThanOrEqual(MAX_LAYOUT_CHARS);
+    const wire = JSON.parse(text);
+    expect(wire.pinned).toEqual(["f1"]);
+    expect(wire.files.f1).toBeDefined();
+    expect(wire.files.f2).toBeUndefined();
+    expect(parseLayout(text)).not.toBeNull();
+  }
+});
+
+test("pinned file tabs go last when the text is still too long, and leave pinned with their entry", () => {
+  const pins = ["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8"];
+  const l = layoutWithFiles(9, 900, pins);
+  expect(l.pinned).toEqual(pins);
+  for (const text of [serializeLayout(l, { terminals: false }), serializeLayout(l)]) {
+    expect(text.length).toBeLessThanOrEqual(MAX_LAYOUT_CHARS);
+    const wire = JSON.parse(text);
+    expect(Object.keys(wire.files).length).toBeLessThan(9);
+    expect(wire.pinned.every((tab: string) => tab in wire.files)).toBe(true);
+    expect(wire.files.f9).toBeDefined(); // the active tab never goes
+    const back = parseLayout(text) as PaneLayout;
+    expect(back).not.toBeNull();
+    expect(back.pinned).toEqual(wire.pinned);
+  }
+});
+
+/** A chat group beside a file-only group of `count` kept 900-char file tabs (the shape that takes
+ * the terminal-free, thread-free form), the file tabs in `pins` pinned; the last file tab is active. */
+function kept900(count: number, pins: readonly string[]): PaneLayout {
+  let l = openTab(singlePane(), TAB_A);
+  for (let i = 1; i <= count; i += 1) {
+    const ref = { workspaceId: "w1", ref: `${String(i).padStart(2, "0")}-${"x".repeat(900)}` };
+    l = keepTab(openFile(l, ref, () => true) as PaneLayout, `f${i}`);
+  }
+  return pins.reduce((next, tab) => pinTab(next, tab, true), l);
+}
+
+test("a terminal-free layout drops an unpinned inactive file tab before a pinned one", () => {
+  const l = kept900(10, ["f1"]); // one tab too many for the cap
+  expect(l.pinned).toEqual(["f1"]);
+  for (const text of [serializeLayout(l, { terminals: false }), serializeLayout(l)]) {
+    const wire = JSON.parse(text);
+    expect(text.length).toBeLessThanOrEqual(MAX_LAYOUT_CHARS);
+    expect(wire.files.f1).toBeDefined();
+    expect(wire.files.f2).toBeUndefined();
+    expect(wire.files.f10).toBeDefined(); // the active tab never goes
+    expect(wire.pinned).toEqual(["f1"]);
+    expect(parseLayout(text)).not.toBeNull();
+  }
+});
+
+test("a terminal-free layout drops a pinned inactive file tab only after the unpinned ones, and it leaves pinned", () => {
+  const pins = ["f1", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10"]; // f2 is the only unpinned one
+  const l = kept900(11, pins);
+  for (const text of [serializeLayout(l, { terminals: false }), serializeLayout(l)]) {
+    const wire = JSON.parse(text);
+    expect(text.length).toBeLessThanOrEqual(MAX_LAYOUT_CHARS);
+    expect(wire.files.f2).toBeUndefined(); // the unpinned one went first
+    expect(wire.files.f1).toBeUndefined(); // then a pinned one, as the last resort
+    expect(wire.pinned).not.toContain("f1");
+    expect(wire.pinned.every((tab: string) => tab in wire.files)).toBe(true);
+    expect(wire.files.f11).toBeDefined();
+    expect(parseLayout(text)).not.toBeNull();
+  }
+});
+
+test("a layout with a thread tab drops the thread before any pinned file tab, and still parses", () => {
+  // 865-char refs: with the thread the text is over the cap, without it every file tab fits.
+  let l = openThread(openTab(singlePane(), TAB_A), THREAD_1) as PaneLayout;
+  for (let i = 1; i <= 9; i += 1) {
+    l = openFileTab(l, { workspaceId: "w1", ref: `${i}-${"x".repeat(865)}` }, "keep") as PaneLayout;
+  }
+  for (const tab of ["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8"]) l = pinTab(l, tab, true);
+  for (const text of [serializeLayout(l, { terminals: false }), serializeLayout(l)]) {
+    const wire = JSON.parse(text);
+    expect(text.length).toBeLessThanOrEqual(MAX_LAYOUT_CHARS);
+    expect(wire.threads).toEqual({});
+    expect(Object.keys(wire.files)).toHaveLength(9);
+    expect(wire.pinned).toHaveLength(8);
+    expect(parseLayout(text)).not.toBeNull();
+  }
+});
+
+test("a layout with a thread tab and too many pinned file tabs drops them with their pins", () => {
+  let l = openThread(openTab(singlePane(), TAB_A), THREAD_1) as PaneLayout;
+  for (let i = 1; i <= 9; i += 1) {
+    l = openFileTab(l, { workspaceId: "w1", ref: `${i}-${"x".repeat(900)}` }, "keep") as PaneLayout;
+  }
+  for (const tab of ["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8"]) l = pinTab(l, tab, true);
+  for (const text of [serializeLayout(l, { terminals: false }), serializeLayout(l)]) {
+    const wire = JSON.parse(text);
+    expect(text.length).toBeLessThanOrEqual(MAX_LAYOUT_CHARS);
+    expect(wire.pinned.every((tab: string) => tab in wire.files)).toBe(true);
+    expect(parseLayout(text)).not.toBeNull();
+  }
+});

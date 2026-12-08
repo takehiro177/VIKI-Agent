@@ -33,7 +33,9 @@ export interface ClaudeAccountsFieldProps {
   readOnlyNoticeId: string | null;
   /** Absent: no Sign in buttons. */
   signIn?: ProviderLoginApi | undefined;
-  onChange: (next: string) => void;
+  /** Takes a function from the newest list (queued saves included) to the JSON to save, so two
+   * quick changes build on each other instead of on the list this field was drawn with. */
+  onChange: (update: (current: unknown) => string) => void;
 }
 
 function SignInButton({
@@ -120,8 +122,8 @@ export function ClaudeAccountsField({
     setFolder("");
   }
 
-  function write(next: readonly SavedAccount[]): void {
-    onChange(JSON.stringify(next));
+  function write(change: (current: readonly SavedAccount[]) => readonly SavedAccount[]): void {
+    onChange((current) => JSON.stringify(change(savedAccounts(current))));
   }
 
   function add(event: FormEvent): void {
@@ -144,7 +146,7 @@ export function ClaudeAccountsField({
     if (check !== null) return;
     const account = { id: crypto.randomUUID(), label: name, folder: path };
     setPending(account.id);
-    write([...saved, account]);
+    write((current) => [...current, account]);
   }
 
   function hint(account: ClaudeAccountView | undefined, name: string): ReactElement {
@@ -183,7 +185,7 @@ export function ClaudeAccountsField({
               disabled={readOnly}
               aria-label={tf("accounts.remove_label", { label: account.label })}
               {...describedBy}
-              onClick={() => write(saved.filter((row) => row.id !== account.id))}
+              onClick={() => write((current) => current.filter((row) => row.id !== account.id))}
             >
               {t("accounts.remove")}
             </button>

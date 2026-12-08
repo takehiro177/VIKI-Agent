@@ -4,7 +4,7 @@ import type { WorktreeJson } from "../clients/code/rootsApi";
 import type { BotRow } from "../clients/messaging/botsApi";
 import type { ProfileIdentityV1 } from "../clients/profiles/profileApi";
 import type { CardRunView } from "../components/Kanban/kanbanCards";
-import { baseBranch } from "../components/Projects/WorktreeFacts";
+import { baseBranch, changedWords } from "../components/Projects/WorktreeFacts";
 import { runChat, shownRows } from "../components/RightRail/botHomeGroups";
 import { t, tf } from "../i18n/t";
 import type { ProjectGroup, ProjectRow, PullRead } from "./projects";
@@ -177,11 +177,7 @@ export function branchTree(input: TreeInput): BranchTree {
     (group.base
       ? baseBranch({ name: group.base, remote: group.baseRemote ?? null, oid: null })
       : null);
-  const mainState = group.main
-    ? group.main.changes > 0
-      ? tf("projects.line.changed", { count: group.main.changes })
-      : t("projects.line.clean")
-    : null;
+  const mainState = group.main ? changedWords(group.main.changes, group.main.truncated) : null;
   const head = { state, baseName, mainState, gitFailed: input.healthFailed } as const;
   if (state !== "ok") return { ...head, rows: [], shown: 0, more: null };
 

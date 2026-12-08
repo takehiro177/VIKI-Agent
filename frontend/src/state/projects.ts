@@ -812,6 +812,7 @@ function gitFactsOf(row: HealthWorktreeJson, base: HealthBaseJson | null): GitFa
   return {
     changes: row.changes,
     committable: row.operation === null && !row.truncated,
+    truncated: row.truncated,
     ahead: row.base_ahead ?? 0,
     behind,
     conflicts: row.conflicts,

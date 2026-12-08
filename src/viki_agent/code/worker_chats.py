@@ -23,7 +23,9 @@ process; else nothing is sent, the row is ended as the owner's stop and the answ
 `workers_held`. `send` also refuses `unknown_chat` (not the caller's), `chat_ended` (with
 `ended_by`), `workers_off`, `workers_held`, `invalid_input`, `worker_mode_changed` (the chat is in
 auto mode and the setting no longer allows it), `chat_busy`, and, reopening a closed worker under
-the lock, `workers_full` and `chat_missing` (no transcript).
+the lock, `chat_ended` again (a stop or an end came meanwhile; nothing is reopened), `workers_full`
+and `chat_missing` (no transcript). A send held after it reopened the actor closes that actor, and
+answers `chat_ended` when the parent's stop is the cause.
 
 Stops: the parent's `stop` interrupts, closes within `CLOSE_S` and ends the row `'chat'`
 (idempotent); the owner's `stop_owner` and `stop_all` interrupt any actor (which bumps its
@@ -277,8 +279,7 @@ class WorkerChats:
         row = await self._read(self._row, session_id)
         if row is None or row.parent_session != caller:
             raise WorkerError("unknown_chat")
-        if row.ended_at is not None or session_id in self._ending:
-            raise WorkerError("chat_ended", ended_by=row.ended_by or self._ending[session_id])
+        self._refuse_ended(row)
         settings = await self._read_settings()
         if settings is None or _MODES.get(str(settings.effective["chat.worker_mode"])) is None:
             raise WorkerError("workers_off")
@@ -291,17 +292,30 @@ class WorkerChats:
         session = self._manager.get(session_id)
         if session is not None and session.busy:
             raise WorkerError("chat_busy")
+        reopened = False
         if session is None:
             async with self._lock:
                 session = self._manager.get(session_id)
                 if session is None:
+                    current = await self._read(self._row, session_id)
+                    if current is None:
+                        raise WorkerError("unknown_chat")
+                    self._refuse_ended(current)  # a stop or an end while the lock was waited for
                     if await self._live() >= MAX_LIVE_WORKERS:
                         raise WorkerError("workers_full")
                     if not await asyncio.to_thread(self._exists, session_id):
                         raise WorkerError("chat_missing")
+                    self._refuse_ended(current)  # a stop that landed during the awaits above
                     session = self._manager.open(session_id, profile=False, agent_cli=False)
+                    reopened = True
         if not self._still_admitted(admitted, session_id):
+            if self._ending.get(session_id) == "chat":  # `stop` ends the row itself
+                if reopened:
+                    await self._close(session_id)
+                raise WorkerError("chat_ended", ended_by="chat")
             await self._held_off(session_id)
+            if reopened:
+                await self._close(session_id)
             raise WorkerError("workers_held")
         sent = await self._send(session, text)
         if sent is False:
@@ -491,6 +505,14 @@ class WorkerChats:
             connection.execute(
                 f"INSERT INTO worker_chats ({_COLUMNS}) VALUES (?,?,?,?,?,NULL,NULL)",
                 (session_id, caller, worktree_id, vault_id, self._now()),
+            )
+
+    def _refuse_ended(self, row: WorkerChatRow) -> None:
+        """`chat_ended` with who ended it when the row has ended or a stop of this process is
+        ending it. On the loop, so a stop that has begun is seen."""
+        if row.ended_at is not None or row.session_id in self._ending:
+            raise WorkerError(
+                "chat_ended", ended_by=row.ended_by or self._ending.get(row.session_id)
             )
 
     def _delete(self, session_id: str) -> None:

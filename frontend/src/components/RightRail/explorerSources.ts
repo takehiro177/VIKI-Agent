@@ -102,9 +102,16 @@ export function useCodeSource(input: {
   const live = useRef({ api, workspaceId, trusted, open, readKey, raw, load, reload, asked });
   live.current = { api, workspaceId, trusted, open, readKey, raw, load, reload, asked };
 
+  // Which read each folder's listing came from: a folder left out of a read (closed) keeps its
+  // older stamp, so opening it again reads it.
+  const reads = useRef(0);
+  const stamps = useRef(new Map<string, number>());
+
   const read = useCallback(() => {
     const now = live.current;
     setAsked(now.workspaceId);
+    reads.current += 1;
+    for (const path of ["", ...now.open]) stamps.current.set(path, reads.current);
     now.reload(["", ...now.open]);
     changesRead.current?.abort();
     changesRead.current = null;
@@ -135,10 +142,20 @@ export function useCodeSource(input: {
     if (readKey > 0) read();
   }, [readKey]);
 
+  // A folder trusted while the source is shown has git letters to read now, not at the next key.
+  const wasTrusted = useRef(trusted);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: trust is the trigger; `read` takes the rest from `live`
+  useEffect(() => {
+    const before = wasTrusted.current;
+    wasTrusted.current = trusted;
+    if (trusted && !before && live.current.readKey > 0) read();
+  }, [trusted]);
+
   // A new folder is another tree: its changes answer must not land on the old one.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the api and the workspace are the trigger
   useEffect(() => {
     return () => {
+      stamps.current.clear();
       changesRead.current?.abort();
       changesRead.current = null;
       setChanges(null);
@@ -148,8 +165,10 @@ export function useCodeSource(input: {
 
   const expand = useCallback((path: string) => {
     const now = live.current;
-    if (now.readKey > 0 && now.asked === now.workspaceId && now.raw[path] === undefined)
-      now.load(path);
+    if (now.readKey === 0 || now.asked !== now.workspaceId) return;
+    if (now.raw[path] !== undefined && stamps.current.get(path) === reads.current) return;
+    stamps.current.set(path, reads.current);
+    now.load(path);
   }, []);
   const retry = useCallback(() => {
     if (live.current.readKey > 0) read();
@@ -207,13 +226,16 @@ export function useCodeFind(input: {
   query: string;
   enabled: boolean;
   delayMs?: number;
+  /** The code body's read key: a new one searches again, so a reply's files show up in the hits. */
+  readKey?: number;
 }): CodeFind | null {
-  const { api, workspaceId, query, enabled, delayMs = 250 } = input;
+  const { api, workspaceId, query, enabled, delayMs = 250, readKey = 0 } = input;
   const q = query.trim();
   const [answer, setAnswer] = useState<(CodeFind & { workspaceId: string; q: string }) | null>(
     null,
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new read key is the trigger to search again
   useEffect(() => {
     if (!enabled || !q) return;
     const controller = new AbortController();
@@ -237,7 +259,7 @@ export function useCodeFind(input: {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [api, workspaceId, enabled, q, delayMs]);
+  }, [api, workspaceId, enabled, q, delayMs, readKey]);
 
   if (!enabled || !q || !answer || answer.workspaceId !== workspaceId || answer.q !== q)
     return null;

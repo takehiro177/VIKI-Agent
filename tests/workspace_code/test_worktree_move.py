@@ -301,6 +301,27 @@ async def test_a_name_a_row_holds_is_taken(tmp_path: Path) -> None:
     assert await rig.refusal(second.worktree_id, "moved") == "name_taken"
 
 
+async def test_move_in_keeps_the_adopted_trees_own_name(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    worktree, _tree = await rig.adopt(branch="feat/one")
+    own = rig.row(worktree.worktree_id)[1]
+    assert own == "one"  # `_adopt_names`: the branch's last segment
+    assert not (rig.folder / own).exists()  # nothing at the destination
+
+    moved = await rig.move(worktree.worktree_id, own)
+
+    assert moved.path == str(rig.folder / own)
+    assert rig.row(worktree.worktree_id)[:3] == (str(rig.folder / own), own, "ready")
+
+
+async def test_another_rows_name_stays_taken_beside_the_own_name_rule(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    one, _ = await rig.adopt("a", "feat/one")
+    two, _ = await rig.adopt("b", "feat/two")
+
+    assert await rig.refusal(one.worktree_id, rig.row(two.worktree_id)[1]) == "name_taken"
+
+
 async def test_a_destination_that_exists_is_taken(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     worktree, _tree = await rig.adopt()

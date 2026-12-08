@@ -5,7 +5,11 @@ commit: an ancestor of it (`merge-base --is-ancestor`), merged into it by conten
 --write-tree` gives the base's own tree, as after a squash merge), or the head of a merged pull
 request into a base (`PrIndex`, answered from a per-run cache). The tree proof counts only for
 a branch with no commit of its own (none that no other branch, tag or remote-tracking ref holds):
-its net diff can be empty while its commits exist nowhere else. The bases are the commits of the
+its net diff can be empty while its commits exist nowhere else. Nor does it count, or run, where
+the configuration Git reads there defines a merge driver of its own (`merge.<name>.driver`, named
+from any attributes file or `merge.default`): merge-tree would start that program, and a driver
+that keeps one side (`merge=ours`) can drop the branch's work and still give the base's tree;
+built-in drivers start none and stay. The bases are the commits of the
 branches `outside_rules.base_names` names, local and remote-tracking, never the branch's own refs.
 
 Git runs only at the code root, through `CodeGit`, and every doubt answers `NOT_PROVEN`: a
@@ -25,13 +29,15 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from viki_agent.code.code_files import CodeError
-from viki_agent.code.code_git import CodeGit
+from viki_agent.code.code_git import _ASKED, CodeGit, _asked
 from viki_agent.code.outside_rules import base_names
 
 MAX_BASES = 8
 MERGE_TREE_TIMEOUT_S = 10.0
 
 _LOGGER = logging.getLogger(__name__)
+# The tree proof's question: the repository's own merge drivers, with the query's own setting.
+_DRIVERS = rf"^({re.escape(_ASKED)}|merge\..*\.driver)$"
 _OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _FORMAT = "--format=%(refname)%00%(objecttype)%00%(objectname)%00%(tree)%00%(symref)"
 _HEADS = "refs/heads/"
@@ -229,6 +235,21 @@ def _git_proof(
         found = git.answer(code_root, "merge-base", "--is-ancestor", head, base.oid)
         return found is not None
 
+    def no_drivers() -> bool:
+        """Whether the configuration Git reads at `code_root` defines no merge driver of its
+        own (`merge.<name>.driver`). merge-tree would start such a driver's program for a file
+        both sides changed and keep its answer, which can drop the branch's side (the
+        `merge=ours` recipe) and so give the base's tree. `config` starts no program."""
+        try:
+            raw = git.git(code_root, "-c", f"{_ASKED}=1", "config", "-z", "--get-regexp", _DRIVERS)
+            return not _asked(raw)
+        except CodeError as exc:
+            if exc.code == "git_settings_changed":
+                raise
+            return False
+        except Exception:  # RuntimeError, ValueError or TimeoutExpired (TID251): unknown
+            return False
+
     def tree(base: Base) -> bool:
         try:
             raw = git.git(
@@ -252,7 +273,7 @@ def _git_proof(
             for base in bases:
                 if _holds(ancestor, base):
                     return "ancestor", base
-            for base in bases if by_tree else ():
+            for base in bases if by_tree and no_drivers() else ():
                 if _holds(tree, base):
                     return "tree", base
     except CodeError as exc:  # the operation itself: the code root was not verified
@@ -275,7 +296,8 @@ def prove(
     merged into one of `bases`, in order: ancestor, tree, then the merged PR `pr` answers from
     its cache (the caller fetches first; this never does). The tree proof counts only when
     `unpushed`, `branch`'s commits no other branch, tag or remote-tracking ref holds
-    (`worktree_probe._unpushed`), is 0: None (unread) or more never proves by tree. Every base
+    (`worktree_probe._unpushed`), is 0: None (unread) or more never proves by tree, nor does a
+    repository with a merge driver of its own, or one whose drivers cannot be read. Every base
     is checked once per commit, and `branch`'s own refs are skipped whatever `bases` holds. A
     branch that is itself a base name is never proven, nor is a `head` that is no commit id."""
     if not _OID.fullmatch(head):

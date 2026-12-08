@@ -25,9 +25,15 @@ cut from each segment, as Windows stores the name.
 - A relative path that holds a separator is read against the hook's working folder (the
   session's own folder when the hook names none), so `memory/x` refuses there when that folder is
   the vault. A bare word (`memory`, `AGENTS.md`, `*.md`) is not read as a path (D-3).
-- `*` and `?` segments refuse when they can match such a place; an 8.3 short name (`MEMORY~1`) is
-  read as a glob of the long names it can stand for (`*memory*`). A brace or `[...]` glob splits
-  the word (next item).
+- `*` and `?` segments refuse when they can match such a place; an 8.3 short name (`MEMORY~1`,
+  `CLAUDE~1.JSO`, `AGENTS~?.MD`) is read as a glob of the long names it can stand for, any run
+  before and after each kept character (`*m*e*m*o*r*y*`), `_` and a wildcard as any run, and a
+  base ending in 4 hex digits (Windows' hash form) cut to what comes before them; a segment over
+  12 characters is no short name and only has each `~N` read as `*`. As cmd matches a wildcard
+  against short names too, a wildcard segment, in a path or in a tail read below, also refuses
+  when it matches a place's short name `~1` to `~4` (`CLAUDE*.JSO` for `.claude.json`). It does
+  not enumerate the hash forms Windows uses after 4 collisions or for a base under 3 usable
+  characters (`x y.z w` is `XY8D46~1.ZW`). A brace or `[...]` glob splits the word (next item).
 - Where the split cannot tell what the word is (an expansion, brace, bracket or parenthesis
   glue), the word refuses when its literal absolute start reaches under the vault, or is the data
   folder's parent with a last segment (a glob too) the folder's name starts with, or with a
@@ -51,6 +57,7 @@ run on a folder that holds one (`rm -r <vault>`). The write fence still guards t
 
 from __future__ import annotations
 
+import functools
 import itertools
 import os
 import re
@@ -84,7 +91,15 @@ _DRIVE = re.compile(r"[a-z*?]:")
 # Anywhere in a token, so an option's attached value is read too (`-oC:\x`, `-CC:\x`).
 _INNER_DRIVE = re.compile(r"[a-z*?]:[\\/]", re.IGNORECASE)
 _GIT_BASH = re.compile(r"/(?:proc/cygdrive/|cygdrive/|mnt/)?([a-z*?])(?=/|$)")
-_SHORT = re.compile(r"~\d+")
+# A short name's `~N`, or a wildcard in its place (`AGENTS~?.MD`).
+_SHORT = re.compile(r"~[\d?*]\d*")
+_WILD = frozenset("*?[")
+_VALID_83 = re.compile(r"[\w!#$%&'()@^`{}~-]{1,8}(?:\.[\w!#$%&'()@^`{}~-]{1,3})?", re.ASCII)
+# A short name's pieces: a `[...]` class, a `~N` tail, or one character.
+_SHORT_PIECE = re.compile(r"\[[^\]]*\]|~\d+|.", re.DOTALL)
+_HEX4 = re.compile(r"[0-9a-f]{4}")
+# The longest 8.3 name: 8 base characters, a dot and 3 of an extension.
+_SHORT_MAX = 12
 # Expansions a literal text can follow inside one token: cmd's `%X%`, bash's `$1`, `$@`. A
 # `$name` runs on over the letters after it (`$env:X` too), and braces and parentheses split.
 _ENDS = re.compile(r"%[^%\s]*%|\$[@*#?!$0-9-]")
@@ -101,13 +116,72 @@ _RUN_ON = 8
 _INNER_DRIVES = 4
 
 
+def _short_glob(cut: str) -> str:
+    """An 8.3 short name read as a glob of every long name it can stand for. Windows drops the
+    long name's dots and spaces from the base and keeps at most 6 of its characters before `~N`,
+    cuts the extension after the last dot to 3, writes `_` for or drops a character 8.3 cannot
+    hold, and in its hash form (after 4 collisions, or for a base under 3 usable characters)
+    keeps up to 2 base characters, then 4 hex digits. So any run may stand before
+    and after each kept character, `_` and a wildcard stand for any run, and a base ending in 4
+    hex digits keeps only what comes before them (`claude~1.jso` is `*c*l*a*u*d*e*.*j*s*o*`,
+    `cl1a2b~1` is `*c*l*`). A longer segment is no short name: it keeps `*` for each `~N`."""
+    tilde = _SHORT.search(cut)
+    if tilde is None or len(cut) > _SHORT_MAX:
+        return "*" + _SHORT.sub("*", cut)
+    base = cut[: tilde.start()]
+    if _HEX4.fullmatch(base[-4:]):
+        cut = base[:-4] + cut[tilde.start() :]
+    glob = "*"
+    for piece in _SHORT_PIECE.findall(cut):
+        if piece[0] not in "_*?[~":
+            glob += piece + "*"
+    return glob
+
+
+def _kept(text: str, count: int, other: str | None) -> str:
+    """A short name's first `count` characters of `text`: dots dropped, `_` for `+,;=[]`, and a
+    non-ASCII character as `other` (None keeps it)."""
+    return "".join(
+        ("_" if c in "+,;=[]" else c) if c.isascii() else (c if other is None else other)
+        for c in text.replace(".", "")
+    )[:count]
+
+
+@functools.lru_cache(maxsize=256)
+def _short_names(name: str) -> tuple[str, ...]:
+    """The short names Windows gives a long name before it turns to hash forms: none for a valid
+    8.3 name; else the name with its leading dots, spaces and every dot but the last removed,
+    `_` for `+,;=[]`, a non-ASCII character as `_`, dropped or kept (it depends on the code
+    page), its first 6 characters, `~1` to `~4`, and the first 3 after the last dot
+    (`.claude.json` is `claude~1.jso`)."""
+    if _VALID_83.fullmatch(name):
+        return ()
+    stem, dot, ext = name.lstrip(".").replace(" ", "").rpartition(".")
+    if not dot:
+        stem, ext = ext, ""
+    names: dict[str, None] = {}
+    for other in ("_", "", None):
+        tail = f".{_kept(ext, 3, other)}" if ext else ""
+        names.update(dict.fromkeys(f"{_kept(stem, 6, other)}~{n}{tail}" for n in range(1, 5)))
+    return tuple(names)
+
+
+@functools.lru_cache(maxsize=4096)
+def _fits(name: str, glob: str) -> bool:
+    """Whether a segment's glob matches `name`; a wildcard also matches its short names, as cmd
+    matches them."""
+    return fnmatchcase(name, glob) or (
+        not _WILD.isdisjoint(glob) and any(fnmatchcase(s, glob) for s in _short_names(name))
+    )
+
+
 def _segment(part: str) -> str:
     """One segment as Windows stores it: a stream name and trailing dots and spaces cut; an 8.3
-    short name read as a glob of its long names (`memory~1` is `*memory*`)."""
+    short name read as a glob of its long names (`_short_glob`)."""
     if part in (".", ".."):
         return part
     cut = part.split(":", 1)[0].rstrip(". ") or part
-    return "*" + _SHORT.sub("*", cut) if _SHORT.search(cut) else cut
+    return _short_glob(cut) if _SHORT.search(cut) else cut
 
 
 def _fold(root: str, parts: Iterable[str]) -> _Place:
@@ -177,12 +251,12 @@ def _place(path: object) -> _Place | None:
 def _names(pattern: _Place, place: _Place) -> bool:
     """Whether `pattern` (its segments maybe globs) can name `place` or a path inside it."""
     return len(pattern) >= len(place) and all(
-        fnmatchcase(name, glob) for glob, name in zip(pattern, place, strict=False)
+        _fits(name, glob) for glob, name in zip(pattern, place, strict=False)
     )
 
 
 def _matches(segments: Iterable[str], names: frozenset[str]) -> bool:
-    return any(fnmatchcase(name, segment) for segment in segments for name in names)
+    return any(_fits(name, segment) for segment in segments for name in names)
 
 
 def _tail(text: str) -> tuple[_Place, _Place]:
@@ -305,7 +379,7 @@ def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None
         `.../viki[-]agent`, `.../vik?{-agent,}`), or the parent itself with a separator after it
         (`.../Local/[v]iki-agent`)."""
         if len(place) == len(root) and place[:-1] == root[:-1]:
-            return fnmatchcase(root[-1], place[-1] + "*")
+            return _fits(root[-1], place[-1] + "*")
         return place == root[:-1] and text.endswith(("/", "\\"))
 
     def kept_tail(
@@ -319,7 +393,7 @@ def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None
         separated = "/" in text or "\\" in text
         for k, segment in enumerate(tail):
             open_end = cut and k == len(tail) - 1
-            if not fnmatchcase(root[-1], segment + "*" if open_end else segment):
+            if not _fits(root[-1], segment + "*" if open_end else segment):
                 continue
             if (k == 0 and (separated or first)) or (k > 0 and tail[k - 1] == root[-2]):
                 rest = tail[k + 1 :]
