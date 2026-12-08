@@ -521,31 +521,36 @@ def _user_roots(home: str, vault: str = "") -> FenceRoots:
     )
 
 
-DOT, SPACE, PLAIN = "C:/Users/john.smith", "C:/Users/John Smith", "C:/Users/u"
+DOT, SPACE, PLAIN = "C:/profiles/john.smith", "C:/profiles/John Smith", "C:/profiles/u"
 SHORT_DENIED = [
-    (DOT, "", r"type C:\Users\JOHN~1.SMI\AppData\Local\viki-agent\app.sqlite3", MSG_DATA),
-    (DOT, "", rf"echo {{}} > C:\Users\JOHN~1.SMI\.claude\{SETTINGS}", MSG_CLAUDE_HOME),
-    (DOT, "", "cat C:/Users/JOHN~1.SMI/vault/memory/a.md", MSG_VAULT),
-    (SPACE, "", f"cat C:/Users/JOHNSM~1/.claude/{SETTINGS}", MSG_CLAUDE_HOME),
-    (SPACE, "", "cat C:/Users/JOHNSM~1/AppData/Local/viki-agent/app.sqlite3", MSG_DATA),
+    (DOT, "", r"type C:\profiles\JOHN~1.SMI\AppData\Local\viki-agent\app.sqlite3", MSG_DATA),
+    (DOT, "", rf"echo {{}} > C:\profiles\JOHN~1.SMI\.claude\{SETTINGS}", MSG_CLAUDE_HOME),
+    (DOT, "", "cat C:/profiles/JOHN~1.SMI/vault/memory/a.md", MSG_VAULT),
+    (SPACE, "", f"cat C:/profiles/JOHNSM~1/.claude/{SETTINGS}", MSG_CLAUDE_HOME),
+    (SPACE, "", "cat C:/profiles/JOHNSM~1/AppData/Local/viki-agent/app.sqlite3", MSG_DATA),
     (PLAIN, f"{PLAIN}/My Vault", f"cat {PLAIN}/MYVAUL~1/memory/a.md", MSG_VAULT),
     (PLAIN, "", f"echo {{}} > {PLAIN}/CLAUDE~1.JSO", MSG_CLAUDE_HOME),
     # The hash form: 2 base characters, then 4 hex digits.
     (PLAIN, "", f"cat {PLAIN}/CL1A2B~1/{SETTINGS}", MSG_CLAUDE_HOME),
     # cmd matches a wildcard against short names too: `~?`, and a wildcard with no `~`.
-    (PLAIN, "", r"del C:\Users\u\vault\AGENTS~?.MD", MSG_VAULT),
-    (PLAIN, "", r"type C:\Users\u\vault\CLAUDE~?.MD", MSG_VAULT),
-    (PLAIN, "", r"del C:\Users\u\CLAUDE*.JSO", MSG_CLAUDE_HOME),
-    (PLAIN, "", r"del C:\Users\u\vault\CLAUDE?1.MD", MSG_VAULT),  # CLAUDE.local.md
-    (PLAIN, "", r"del C:\Users\u\CLAUDE?3.JSO", MSG_CLAUDE_HOME),
+    (PLAIN, "", r"del C:\profiles\u\vault\AGENTS~?.MD", MSG_VAULT),
+    (PLAIN, "", r"type C:\profiles\u\vault\CLAUDE~?.MD", MSG_VAULT),
+    (PLAIN, "", r"del C:\profiles\u\CLAUDE*.JSO", MSG_CLAUDE_HOME),
+    (PLAIN, "", r"del C:\profiles\u\vault\CLAUDE?1.MD", MSG_VAULT),  # CLAUDE.local.md
+    (PLAIN, "", r"del C:\profiles\u\CLAUDE?3.JSO", MSG_CLAUDE_HOME),
     # A non-ASCII character dropped (`josé.garcia` is `JOS~1.GAR` on code page 932).
-    ("C:/Users/josé.garcia", "", rf"type C:\Users\JOS?1.GAR\.claude\{SETTINGS}", MSG_CLAUDE_HOME),
+    (
+        "C:/profiles/josé.garcia",
+        "",
+        rf"type C:\profiles\JOS?1.GAR\.claude\{SETTINGS}",
+        MSG_CLAUDE_HOME,
+    ),
     # Words read by their tail: an expansion, a UNC or device path, a drive-relative path.
     (PLAIN, "", r"del %USERPROFILE%\CLAUDE?1.JSO", MSG_CLAUDE_HOME),
     (PLAIN, "", r"type %USERPROFILE%\CLAUDE*.JSO", MSG_CLAUDE_HOME),
-    (PLAIN, "", r"type \\localhost\C$\Users\u\CLAUDE?1.JSO", MSG_CLAUDE_HOME),
-    (PLAIN, "", r"type \\?\UNC\localhost\C$\Users\u\CLAUDE?1.JSO", MSG_CLAUDE_HOME),
-    (PLAIN, "", r"type C:Users\u\CLAUDE?1.JSO", MSG_CLAUDE_HOME),
+    (PLAIN, "", r"type \\localhost\C$\profiles\u\CLAUDE?1.JSO", MSG_CLAUDE_HOME),
+    (PLAIN, "", r"type \\?\UNC\localhost\C$\profiles\u\CLAUDE?1.JSO", MSG_CLAUDE_HOME),
+    (PLAIN, "", r"type C:profiles\u\CLAUDE?1.JSO", MSG_CLAUDE_HOME),
 ]
 SHORT_ALLOWED = [
     "git show HEAD~1:src/x.py",
@@ -553,7 +558,7 @@ SHORT_ALLOWED = [
     "cat C:/PROGRA~1/Git/etc/gitconfig",
     f"type {PLAIN}/DOCUME~1/x.txt",
     "ls *.txt",
-    r"del C:\Users\u\notes*.txt",
+    r"del C:\profiles\u\notes*.txt",
     r"dir C:\PROGRA~1\*",
 ]
 
