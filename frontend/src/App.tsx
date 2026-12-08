@@ -506,6 +506,7 @@ import {
   noteWorktree,
   refreshRoots,
   useRoots,
+  workTreeOf,
 } from "./state/sessionRoots";
 import { shareable, sharedIds } from "./state/sharedProjects";
 import { createShellStore, vaultSurfaces } from "./state/shell";
@@ -4707,19 +4708,26 @@ export function App({
   // A turn that ends in a worktree may have changed its git state: the projects it works in read
   // their health again (the store skips one read less than its gap ago).
   const workingChats = useRef<ReadonlySet<string>>(new Set());
+  const workspaceRows = shellSnapshot.workspaces?.workspaces;
   useEffect(() => {
     const working = new Set<string>();
     for (const [id, state] of chatActivity) if (state === "working") working.add(id);
     const projectIds = new Set<string>();
     for (const id of workingChats.current) {
+      if (working.has(id)) continue;
       const root = roots.roots.get(id);
-      if (working.has(id) || !root?.worktree_id) continue;
-      projectIds.add(root.workspace_id);
-      for (const extra of root.additional_workspace_ids ?? []) projectIds.add(extra);
+      if (root?.worktree_id) {
+        projectIds.add(root.workspace_id);
+        for (const extra of root.additional_workspace_ids ?? []) projectIds.add(extra);
+        continue;
+      }
+      // A vault chat works in the worktree it made (`workTreeOf`).
+      const tree = workTreeOf(id, roots, Boolean(rootsApi), workspaceRows ?? [], activeWorkspaceId);
+      if (tree) projectIds.add(tree.workspaceId);
     }
     workingChats.current = working;
     if (projectIds.size > 0) projectsStore?.nudge([...projectIds]);
-  }, [chatActivity, roots, projectsStore]);
+  }, [chatActivity, roots, projectsStore, rootsApi, workspaceRows, activeWorkspaceId]);
   // Every project and its worktrees as the Projects tree sorts them; the Work tab, Kanban's chips
   // and Live now read a worktree's name and stage from here.
   const projectGroups = projectsOn
@@ -4731,6 +4739,7 @@ export function App({
         decisions: projectsSnapshot.decisions,
         ...(projectsSnapshot.health ? { health: projectsSnapshot.health } : {}),
         ...(projectsSnapshot.pulls ? { pulls: projectsSnapshot.pulls } : {}),
+        activeWorkspaceId,
       })
     : [];
   const projectRowOf = (worktreeId: string | null): ProjectRow | null =>
@@ -4739,9 +4748,17 @@ export function App({
       : (projectGroups
           .flatMap((group) => group.rows)
           .find((row) => row.worktreeId === worktreeId) ?? null);
-  /** "{name} · {stage}" for a chat whose root is a worktree Projects lists, else null. */
+  /** "{name} · {stage}" for a chat that works in a worktree Projects lists (`workTreeOf`: its
+   * root's, or the one a vault chat made), else null. */
   const worktreeCaption = (sessionId: string): string | null => {
-    const row = projectRowOf(roots.roots.get(sessionId)?.worktree_id ?? null);
+    const tree = workTreeOf(
+      sessionId,
+      roots,
+      Boolean(rootsApi),
+      workspaceRows ?? [],
+      activeWorkspaceId,
+    );
+    const row = projectRowOf(tree?.worktreeId ?? null);
     return row ? `${row.name} · ${stageLabel(row.stage)}` : null;
   };
   const lookups: LiveNowLookups = {
@@ -5649,7 +5666,13 @@ export function App({
     return [...listed, ...held]
       .filter(
         (id) =>
-          roots.roots.get(id)?.worktree_id === worktreeId &&
+          workTreeOf(
+            id,
+            roots,
+            Boolean(rootsApi),
+            shellSnapshot.workspaces?.workspaces ?? [],
+            activeWorkspaceId,
+          )?.worktreeId === worktreeId &&
           !archivedIds.has(id) &&
           !botChatIds.has(id),
       )
@@ -5980,13 +6003,26 @@ export function App({
       : null;
   // The folder the right sidebar's Files tab shows: the chat's own code folder, or for a chat in a
   // worktree its project's folder (the git chip and the chat's file rows still wait for the
-  // worktree's own folder).
+  // worktree's own folder). A chat in a worktree is one in its root's, or one a vault chat made.
   const chatRoot = view === "chat" && selectedId ? roots.roots.get(selectedId) : undefined;
+  // The worktree the selected chat works in (`workTreeOf`): its root's, or for a vault chat the
+  // newest live one it made itself. `chatTreeMade` marks the second: that chat keeps its vault slots.
+  const chatTree =
+    view === "chat" && selectedId
+      ? workTreeOf(
+          selectedId,
+          roots,
+          Boolean(rootsApi),
+          shellSnapshot.workspaces?.workspaces ?? [],
+          activeWorkspaceId,
+        )
+      : null;
+  const chatTreeMade = chatTree !== null && !chatRoot?.worktree_id;
   const chatFilesFolder =
     chatCodeFolder ??
-    (codeApi && !recovery && chatRoot?.worktree_id
+    (codeApi && !recovery && chatTree
       ? (codeFolders.find(
-          (folder) => folder.workspace_id === chatRoot.workspace_id && folder.root_available,
+          (folder) => folder.workspace_id === chatTree.workspaceId && folder.root_available,
         ) ?? null)
       : null);
   /** Opens a path of the selected chat in `folder` (`openFile`), once `folder`'s registration
@@ -9574,6 +9610,7 @@ export function App({
             store={projectsStore}
             folders={codeFolders}
             activity={chatActivity}
+            activeWorkspaceId={activeWorkspaceId}
             selection={projectsSelection}
             onSelect={(selection) => {
               setProjectsNote(null);
@@ -9948,12 +9985,10 @@ export function App({
   // duplicates the other. The context ring lives in the composer, not here.
   const rightPanelShown = view === "chat" && (layout.rightDocked || drawer === "right");
 
-  // The Work tab's code slot: the chat's worktree with its stage, main button and branch.
-  // Above the status bar, which keeps the vault counts in a worktree chat (the tab draws no tiles).
-  const workRow =
-    view === "chat" && selectedId
-      ? projectRowOf(roots.roots.get(selectedId)?.worktree_id ?? null)
-      : null;
+  // The Work tab's code slot: the chat's worktree (`chatTree`) with its stage, main button and
+  // branch. Above the status bar, which keeps the vault counts in a worktree chat (the tab draws no
+  // tiles).
+  const workRow = projectRowOf(chatTree?.worktreeId ?? null);
 
   // The Work tab reads GitHub and git only while someone can see it: tab selected, sidebar on
   // screen, window visible. `cue` is App's reply cue, so a landed reply (and a chat switch) reads.
@@ -9984,7 +10019,7 @@ export function App({
     ask: (workspaceId) => projectsStore?.prChanged(workspaceId),
   });
   // The branch tree's project: the chat's worktree's, or the one whose main checkout it works in.
-  // A chat in neither (a vault chat) has no tree, so it asks for nothing.
+  // A chat in neither (a vault chat that made no worktree) has no tree, so it asks for nothing.
   const treeProjectId = workRow?.workspaceId ?? chatCodeFolder?.workspace_id ?? null;
   const treeGroup =
     treeProjectId === null
@@ -10014,7 +10049,10 @@ export function App({
   );
   // A reply re-reads the rails (the changed notes) only while the vault Work tab is shown; the ref
   // keeps the first render, and a render with the same reply, from reading.
-  const vaultWork = !workRow && !chatCodeFolder && vaultSurfaces(shellSnapshot);
+  // A vault chat keeps its vault slots beside a worktree it made (`chatTreeMade`); a worktree chat's
+  // tab draws none, and the status bar keeps the vault counts.
+  const vaultSlots = workRow === null || chatTreeMade;
+  const vaultWork = vaultSlots && !chatCodeFolder && vaultSurfaces(shellSnapshot);
   const vaultWorkShown = workShown && vaultWork;
   const railsReply = useRef(replyLanded);
   const vaultWorkShownRef = useRef(vaultWorkShown);
@@ -10040,7 +10078,7 @@ export function App({
       }
       {...(rails &&
       vaultSurfaces(shellSnapshot) &&
-      (!rightPanelShown || rightRailPanel !== "work" || workRow !== null)
+      (!rightPanelShown || rightRailPanel !== "work" || !vaultSlots)
         ? { vaultCounts: rails.counts }
         : {})}
       {...(notice !== undefined ? { notice } : {})}
@@ -10932,8 +10970,8 @@ export function App({
   const codeMarks = chatCodeFolder ? marks : null;
   const vaultMarks = selectedInVault ? marks : null;
 
-  const wtId = chatCodeFolder === null ? (chatRoot?.worktree_id ?? null) : null;
-  const wtWorkspaceId = chatRoot?.workspace_id ?? "";
+  const wtId = chatCodeFolder === null ? (chatTree?.worktreeId ?? null) : null;
+  const wtWorkspaceId = chatTree?.workspaceId ?? "";
   const wtName =
     workRow?.name ??
     roots.worktrees.find((row) => row.worktree_id === wtId)?.name ??
@@ -11723,7 +11761,7 @@ export function App({
         }
         work={
           <WorkTab
-            {...(rails && vaultSurfaces(shellSnapshot) && !workRow
+            {...(rails && vaultSurfaces(shellSnapshot) && vaultSlots
               ? {
                   tiles: (
                     <VaultTiles
@@ -11740,7 +11778,7 @@ export function App({
                   ),
                 }
               : {})}
-            {...(vaultSurfaces(shellSnapshot) && !workRow && gitObservation.dirty !== null
+            {...(vaultSurfaces(shellSnapshot) && vaultSlots && gitObservation.dirty !== null
               ? { uncommitted: gitObservation.dirty }
               : {})}
             {...(vaultNotes ? { notes: vaultNotes } : {})}
@@ -12110,23 +12148,33 @@ export function App({
     />
   );
   /** Where chat `id` works, for its header's place chip: a Bot's copy, else the project its root
-   * names (the worktree, or the main checkout; an Also in chat's first project), else a vault
-   * chat's shared projects (`additional_folders`, which a stored root's extras also fill). */
+   * names (the worktree, or the main checkout; an Also in chat's first project), else the newest
+   * worktree a vault chat made itself (`workTreeOf`), else a vault chat's shared projects
+   * (`additional_folders`, which a stored root's extras also fill). */
   function chatPlace(id: string | null): ChatPlace | null {
     if (id === null) return null;
     const info = appSnapshot.sessions[id]?.info;
     if (info?.code_copy) return { kind: "bot", project: info.code_copy.folder };
     const root = roots.roots.get(id);
-    const project = root
-      ? codeFolders.find((row) => row.workspace_id === root.workspace_id)
-      : undefined;
-    if (root && project) {
-      if (root.worktree_id === null) return { kind: "main", project: project.name };
-      const worktree = roots.worktrees.find((row) => row.worktree_id === root.worktree_id);
-      const row = projectRowOf(root.worktree_id);
+    const tree = workTreeOf(
+      id,
+      roots,
+      Boolean(rootsApi),
+      shellSnapshot.workspaces?.workspaces ?? [],
+      activeWorkspaceId,
+    );
+    const projectId = tree?.workspaceId ?? root?.workspace_id;
+    const project =
+      projectId === undefined
+        ? undefined
+        : codeFolders.find((row) => row.workspace_id === projectId);
+    if (project) {
+      if (tree === null) return { kind: "main", project: project.name };
+      const worktree = roots.worktrees.find((row) => row.worktree_id === tree.worktreeId);
+      const row = projectRowOf(tree.worktreeId);
       // A tree Projects no longer lists (removed, or not read yet) has no place to show.
       if (!worktree || !row) return null;
-      const place = { workspaceId: root.workspace_id, worktreeId: worktree.worktree_id };
+      const place = { workspaceId: tree.workspaceId, worktreeId: worktree.worktree_id };
       return {
         kind: "worktree",
         project: project.name,

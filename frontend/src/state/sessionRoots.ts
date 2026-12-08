@@ -138,3 +138,42 @@ export function codeFolderOf(
     ) ?? null
   );
 }
+
+/**
+ * The worktree chat `sessionId` works in, for the window's surfaces that show where a chat works
+ * (the right sidebar and the header's place chip): its root's worktree. A recorded root decides
+ * alone: on a main checkout or any other folder, null. With no root, a chat whose active workspace
+ * is a code folder (available or not) has a folder of its own: null. Otherwise (as for a vault
+ * chat) the newest worktree it made itself with `viki-agent worktree new` (`origin` `cli`,
+ * `owner_session` the chat) that is not removed or being removed. Null while root tracking is on
+ * but its first load has not settled. The chat's spawns, transcripts and terminals still follow
+ * its root.
+ */
+export function workTreeOf(
+  sessionId: string,
+  roots: RootsSnapshot,
+  rootsTracked: boolean,
+  folders: readonly WorkspaceJson[],
+  activeWorkspaceId: string | null,
+): { workspaceId: string; worktreeId: string } | null {
+  const root = roots.roots.get(sessionId);
+  if (root)
+    return root.worktree_id
+      ? { workspaceId: root.workspace_id, worktreeId: root.worktree_id }
+      : null;
+  if (rootsTracked && !roots.loaded) return null;
+  if (folders.some((folder) => folder.kind === "code" && folder.workspace_id === activeWorkspaceId))
+    return null;
+  let made: WorktreeJson | null = null;
+  for (const row of roots.worktrees) {
+    if (
+      row.origin !== "cli" ||
+      row.owner_session !== sessionId ||
+      row.state === "removed" ||
+      row.state === "removing"
+    )
+      continue;
+    if (made === null || row.created_at > made.created_at) made = row;
+  }
+  return made ? { workspaceId: made.workspace_id, worktreeId: made.worktree_id } : null;
+}

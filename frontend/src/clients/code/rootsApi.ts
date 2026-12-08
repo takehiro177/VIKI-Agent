@@ -93,6 +93,9 @@ export interface WorktreeJson {
   pinned?: boolean;
   /** The Kanban card the worktree was made for; null without one, absent from an older server. */
   card?: { vault_id: string; ref: string } | null;
+  /** The chat that made a `cli` tree with `viki-agent worktree new`; null for any other origin,
+   * absent from an older server. */
+  owner_session?: string | null;
 }
 export interface RemovalJson {
   worktree: WorktreeJson;
@@ -243,7 +246,10 @@ function parseWorktree(value: unknown): WorktreeJson {
   if (
     (row.name !== undefined && !str(row.name)) ||
     (row.purpose !== undefined && !str(row.purpose)) ||
-    (row.pinned !== undefined && typeof row.pinned !== "boolean")
+    (row.pinned !== undefined && typeof row.pinned !== "boolean") ||
+    (row.owner_session !== undefined &&
+      row.owner_session !== null &&
+      typeof row.owner_session !== "string")
   )
     throw unavailable();
   return {
@@ -261,6 +267,9 @@ function parseWorktree(value: unknown): WorktreeJson {
     ...(row.purpose === undefined ? {} : { purpose: row.purpose as string }),
     ...(row.pinned === undefined ? {} : { pinned: row.pinned as boolean }),
     ...(row.card === undefined ? {} : { card: parseCard(row.card) }),
+    ...(row.owner_session === undefined
+      ? {}
+      : { owner_session: row.owner_session as string | null }),
   };
 }
 

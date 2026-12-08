@@ -76,7 +76,13 @@ import { t, tf } from "../i18n/t";
 import type { ActionFacts, PrimaryAction } from "./primaryAction";
 import { primaryAction } from "./primaryAction";
 import { prFacts, prFactsOfRefusal } from "./pullFacts";
-import { noteRoot, noteWorktree, type RootsSnapshot, refreshRoots } from "./sessionRoots";
+import {
+  noteRoot,
+  noteWorktree,
+  type RootsSnapshot,
+  refreshRoots,
+  workTreeOf,
+} from "./sessionRoots";
 import { type GitFacts, isMerged, type ProjectFacts, type Stage, stage, stageRank } from "./stage";
 
 /** What one chat is doing, reduced from `chatState`: a card waits, a reply runs, or neither. */
@@ -802,6 +808,8 @@ export interface ProjectRowsInput {
   health?: ReadonlyMap<string, HealthRead>;
   /** By project id; absent or empty, no row has pull request facts. */
   pulls?: ReadonlyMap<string, PullRead>;
+  /** The window's active workspace, for `workTreeOf`; absent reads as null. */
+  activeWorkspaceId?: string | null;
 }
 
 function gitFactsOf(row: HealthWorktreeJson, base: HealthBaseJson | null): GitFacts {
@@ -911,6 +919,15 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
               root.additional_worktree_ids?.includes(wt.worktree_id),
           )
           .map((root) => root.session_id);
+        // A chat with no root that made this tree with the CLI is tied to it (`workTreeOf`).
+        const owner = wt.origin === "cli" ? (wt.owner_session ?? null) : null;
+        if (
+          owner !== null &&
+          !mine.includes(owner) &&
+          workTreeOf(owner, roots, true, folders, input.activeWorkspaceId ?? null)?.worktreeId ===
+            wt.worktree_id
+        )
+          mine.push(owner);
         rows.push(
           makeRow(
             {

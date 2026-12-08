@@ -11,6 +11,7 @@ import {
   refreshRoots,
   resetRoots,
   useRoots,
+  workTreeOf,
 } from "./sessionRoots";
 
 const S = "11111111-1111-4111-8111-111111111111";
@@ -288,4 +289,69 @@ test("codeFolderOf cases", () => {
   expect(codeFolderOf(S, noRoot, false, allFolders, T)).toBeNull();
   // a resolved code folder whose root is unavailable does not resolve
   expect(codeFolderOf(S, noRoot, false, allFolders, U)).toBeNull();
+});
+
+test("workTreeOf cases", () => {
+  const code = codeFolder({ workspace_id: W });
+  const vault = workspaceFixture({
+    kind: "vault",
+    workspace_id: T,
+    name: "vault",
+  });
+  const allFolders = [code, vault];
+  const T1 = "55555555-5555-4555-8555-555555555555";
+  const T2 = "66666666-6666-4666-8666-666666666666";
+  const OTHER = "77777777-7777-4777-8777-777777777777";
+  const older = tree({
+    worktree_id: T1,
+    origin: "cli",
+    owner_session: S,
+    created_at: "2026-12-01T00:00:00Z",
+  });
+  const newer = tree({
+    worktree_id: T2,
+    origin: "cli",
+    owner_session: S,
+    created_at: "2026-12-02T00:00:00Z",
+  });
+  const snap = (roots: [string, SessionRootJson][], worktrees: WorktreeJson[], loaded = true) => ({
+    roots: new Map(roots),
+    worktrees,
+    loaded,
+    rootsComplete: loaded,
+  });
+  const pair = (worktreeId: string) => ({ workspaceId: W, worktreeId });
+
+  // (a) a root with a worktree wins, even with a cli tree of its own and an unsettled load
+  const rooted = snap([[S, root({ worktree_id: T })]], [older, newer], false);
+  expect(workTreeOf(S, rooted, true, allFolders, T)).toEqual(pair(T));
+  // (b) a vault chat gets the newer cli tree it made
+  expect(workTreeOf(S, snap([], [older, newer]), true, allFolders, T)).toEqual(pair(T2));
+  expect(workTreeOf(S, snap([], [newer, older]), true, allFolders, T)).toEqual(pair(T2));
+  // (c) a removed newer tree gives way to the older; both removed gives null
+  const gone = { ...newer, state: "removed" as const };
+  expect(workTreeOf(S, snap([], [older, gone]), true, allFolders, T)).toEqual(pair(T1));
+  expect(
+    workTreeOf(S, snap([], [{ ...older, state: "removed" }, gone]), true, allFolders, T),
+  ).toBeNull();
+  // (d) another session's cli tree, or a ui tree naming the chat, gives null
+  const theirs = { ...newer, owner_session: OTHER };
+  const ui = { ...newer, origin: "ui" as const };
+  expect(workTreeOf(S, snap([], [theirs]), true, allFolders, T)).toBeNull();
+  expect(workTreeOf(S, snap([], [ui]), true, allFolders, T)).toBeNull();
+  // (e) a root on a code folder's main checkout gives null
+  const main = snap([[S, root()]], [newer]);
+  expect(workTreeOf(S, main, true, allFolders, T)).toBeNull();
+  // (f) no root while the active workspace is a code folder gives null
+  expect(workTreeOf(S, snap([], [newer]), true, allFolders, W)).toBeNull();
+  // (g) tracked and not loaded, without a root, gives null
+  expect(workTreeOf(S, snap([], [newer], false), true, allFolders, T)).toBeNull();
+  // (h) a root on a code folder's main checkout decides alone, even when that folder is offline
+  const offline = [codeFolder({ workspace_id: W, root_available: false }), vault];
+  expect(workTreeOf(S, snap([[S, root()]], [newer]), true, offline, T)).toBeNull();
+  // (i) no root while the active workspace is an offline code folder gives null
+  expect(workTreeOf(S, snap([], [newer]), true, offline, W)).toBeNull();
+  // (j) a newest tree that is being removed gives way to the older ready one
+  const removing = { ...newer, state: "removing" as const };
+  expect(workTreeOf(S, snap([], [older, removing]), true, allFolders, T)).toEqual(pair(T1));
 });

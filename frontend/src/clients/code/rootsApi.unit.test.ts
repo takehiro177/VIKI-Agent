@@ -291,6 +291,23 @@ test("a bad name, purpose, pinned or card shape fails closed", async () => {
     ).toBe("unavailable");
 });
 
+test("a worktree row keeps owner_session as a string or null; absent stays absent; a number fails closed", async () => {
+  const read = async (row: unknown) =>
+    (await createRootsApi("t", reply({ worktrees: [row], truncated: false })).worktrees())
+      .worktrees[0] as WorktreeJson;
+  expect((await read(tree({ owner_session: S }))).owner_session).toBe(S);
+  expect((await read(tree({ owner_session: null }))).owner_session).toBeNull();
+  expect("owner_session" in (await read(tree()))).toBe(false);
+  expect(
+    await code(
+      createRootsApi(
+        "t",
+        reply({ worktrees: [tree({ owner_session: 5 })], truncated: false }),
+      ).worktrees(),
+    ),
+  ).toBe("unavailable");
+});
+
 test("a named create posts name, branch, base and purpose", async () => {
   const named = tree({ name: "fix-it", purpose: "why", pinned: false, card: null });
   const fetchImpl = reply({ worktree: named }, 201);

@@ -18,6 +18,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
 import {
+  emptyRails,
   type FakeSocket,
   fakeRest,
   fakeViki,
@@ -275,6 +276,8 @@ interface ShellSetup {
   effective?: Record<string, unknown>;
   readOnly?: boolean;
   inspection?: Partial<PolicyInspection>;
+  /** The vault's own surfaces (the Work tab's tiles) instead of the shared scratch's. */
+  vaultSurfaces?: boolean;
 }
 
 function shellApi({
@@ -284,6 +287,7 @@ function shellApi({
   effective = {},
   readOnly = false,
   inspection,
+  vaultSurfaces = false,
 }: ShellSetup = {}) {
   const vault = workspaceFixture();
   const code = workspaceFixture({
@@ -316,6 +320,7 @@ function shellApi({
         },
         chat_only: false,
         selected_id: FAKE_WORKSPACE_ID,
+        ...(vaultSurfaces ? { shared_scratch: false } : {}),
       },
     }),
     workspaces: {
@@ -526,6 +531,18 @@ test("AC-8: a Kanban card a worktree names carries its chip, which opens the wor
     "fix-login",
   );
 });
+
+test("a vault chat that made a worktree names it and its stage in its Live now caption", async () => {
+  const { socket } = mount(
+    {},
+    { tree: { ...worktree, origin: "cli", owner_session: VAULT_SESSION } },
+  );
+  await settled();
+  runLive(socket, VAULT_SESSION);
+  await settled();
+  const row = document.querySelector(`[data-live-key="session:${VAULT_SESSION}"]`);
+  expect(row?.textContent).toContain("fix-login · Working");
+}, 30_000);
 
 test("AC-8: a chat in a worktree names it and its stage in its Live now caption", async () => {
   const { socket } = mount();
@@ -974,6 +991,87 @@ test("AC-9: a Bot copy chat's chip reads project · Bot worktree", async () => {
   await settled();
   await openChat(VAULT_SESSION);
   expect(screen.getAllByText("app · Bot worktree").length).toBeGreaterThan(0);
+}, 30_000);
+
+const OTHER_SESSION = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+
+test("a vault chat that made a worktree shows it in Work, holds its project in Files and names it in its chip", async () => {
+  const rest = fakeRest({
+    sessions: [sessionRow({ session_id: VAULT_SESSION, title: "Vault chat" })],
+    rails: {
+      ...emptyRails(),
+      counts: { knowledge: 7, sources: 3, inbox: 1 },
+      git: { ...emptyRails().git, state: "known", ref_state: "branch", branch: "main", dirty: 3 },
+    },
+  });
+  mount(
+    { rest },
+    { tree: { ...worktree, origin: "cli", owner_session: VAULT_SESSION } },
+    { vaultSurfaces: true },
+  );
+  await settled();
+  await openChat(VAULT_SESSION);
+  const work = await railTab("Work");
+  const slot = within(work).getByRole("region", { name: "fix-login" });
+  expect(within(slot).getByText("viki/fix-login from aaaaaaaaaaaa")).toBeTruthy();
+  // The vault chat keeps its vault slots beside the worktree it made.
+  await waitFor(() => expect(work.querySelector('[data-tile="knowledge"]')).toBeTruthy());
+  expect(within(work).getByText("3 uncommitted")).toBeTruthy();
+
+  const files = await railTab("Files");
+  const project = within(files).getByRole("button", { name: "Project" });
+  expect(project.getAttribute("aria-disabled")).toBeNull();
+  expect(within(files).getByText(/^This chat works in fix-login/)).toBeTruthy();
+  expect(placeChip("app › fix-login")).toBeTruthy();
+}, 30_000);
+
+test("the worktree a vault chat made counts that chat: Open chat, and Working while it runs", async () => {
+  const { socket } = mount(
+    {},
+    { tree: { ...worktree, origin: "cli", owner_session: VAULT_SESSION } },
+  );
+  await settled();
+  await openChat(VAULT_SESSION);
+  const work = await railTab("Work");
+  const slot = () => within(work).getByRole("region", { name: "fix-login" });
+  expect(within(slot()).getByRole("button", { name: "Open chat" })).toBeTruthy();
+  expect(within(slot()).queryByRole("button", { name: "Start chat" })).toBeNull();
+  expect(within(slot()).getByText("Idle")).toBeTruthy();
+
+  runLive(socket, VAULT_SESSION);
+  await settled();
+  await waitFor(() => expect(within(slot()).getByText("Working")).toBeTruthy());
+}, 30_000);
+
+test.each([
+  ["another chat made it", { owner_session: OTHER_SESSION }],
+  ["it was removed", { owner_session: VAULT_SESSION, state: "removed" as const }],
+])(
+  "a worktree another chat made, or a removed one, leaves a vault chat with no project (%s)",
+  async (_why, fields) => {
+    mount({}, { tree: { ...worktree, origin: "cli", ...fields } });
+    await settled();
+    await openChat(VAULT_SESSION);
+    const work = await railTab("Work");
+    expect(within(work).queryByRole("region", { name: "fix-login" })).toBeNull();
+    const files = await railTab("Files");
+    const project = within(files).getByRole("button", { name: "Project" });
+    expect(project.getAttribute("aria-disabled")).toBe("true");
+    expect(project.getAttribute("title")).toBe("This chat has no project.");
+  },
+  30_000,
+);
+
+test("a main-checkout chat that made a worktree keeps its main checkout", async () => {
+  mount({}, { tree: { ...worktree, origin: "cli", owner_session: MAIN_SESSION } });
+  await settled();
+  await openChat(MAIN_SESSION);
+  const work = await railTab("Work");
+  expect(within(work).getByText("app · main checkout")).toBeTruthy();
+  expect(within(work).queryByRole("region", { name: "fix-login" })).toBeNull();
+  expect(
+    screen.getAllByText("app · main checkout").some((el) => el.classList.contains("chip")),
+  ).toBe(true);
 }, 30_000);
 
 /** A session-metadata client with nothing saved: it turns the rows' Session menu on. */
@@ -1516,6 +1614,41 @@ test("AC-16: a chat turn ending in a worktree reads its project's health again",
   act(() =>
     socket.receive(
       frame(TREE_SESSION, 4, "turn.done", {
+        status: "success",
+        usage: {
+          input_tokens: 1,
+          output_tokens: 1,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+        },
+        context_percent: null,
+        duration_ms: 1000,
+      }),
+    ),
+  );
+  await settled();
+  expect(projectReads(api)).toBe(reads + 1);
+}, 30_000);
+
+test("a vault chat's turn ending reads the health of the worktree it made again", async () => {
+  let clock = 1_000_000;
+  vi.spyOn(Date, "now").mockImplementation(() => clock);
+  const { api } = syncApi(healthRow());
+  const { socket } = mount(
+    { syncApi: api },
+    { tree: { ...worktree, origin: "cli", owner_session: VAULT_SESSION } },
+  );
+  await settled();
+  await click(icons().getByRole("button", { name: "Projects" }));
+  await settled();
+  runLive(socket, VAULT_SESSION);
+  await settled();
+  const reads = projectReads(api);
+
+  clock += 60_000;
+  act(() =>
+    socket.receive(
+      frame(VAULT_SESSION, 4, "turn.done", {
         status: "success",
         usage: {
           input_tokens: 1,

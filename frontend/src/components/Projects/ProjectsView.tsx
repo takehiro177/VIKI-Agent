@@ -53,6 +53,9 @@ export interface ProjectsViewProps {
   folders: readonly WorkspaceJson[];
   /** What each chat is doing, by session id; a chat missing here counts as idle. */
   activity: ReadonlyMap<string, ChatActivity>;
+  /** The window's active workspace, for `projectRows`' tie of a chat to the tree it made; absent
+   * reads as null. */
+  activeWorkspaceId?: string | null;
   /** The page in front, held by the app so a chip elsewhere can open one. */
   selection: ProjectsSelection | null;
   onSelect: (selection: ProjectsSelection | null) => void;
@@ -91,6 +94,7 @@ export function ProjectsView({
   store,
   folders,
   activity,
+  activeWorkspaceId = null,
   selection,
   onSelect,
   renderProject,
@@ -143,11 +147,13 @@ export function ProjectsView({
         decisions: snapshot.decisions,
         ...(snapshot.health ? { health: snapshot.health } : {}),
         ...(snapshot.pulls ? { pulls: snapshot.pulls } : {}),
+        activeWorkspaceId,
       }),
     [
       folders,
       roots,
       activity,
+      activeWorkspaceId,
       snapshot.pending,
       snapshot.decisions,
       snapshot.health,

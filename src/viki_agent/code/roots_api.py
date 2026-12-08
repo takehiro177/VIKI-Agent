@@ -422,7 +422,8 @@ def root_routes(
     `ui` row with no owner (`WorktreeService.create_named`; a branch-only body is
     `invalid_body`), a task across folders makes its named trees there the same way and sets
     each one up as a window create (`ready`), a worktree on the wire that `WorktreeService.views`
-    lists carries its `name`, `purpose` and `pinned`, and
+    lists carries its `name`, `purpose`, `pinned` and `owner_session` (the chat that made a `cli`
+    tree, else null), and
     `POST /api/v2/worktrees/{worktree_id}/done` finishes a tree (`WorktreeService.done`). Without
     it a create takes the branch-only body, and a named one or a task is `work_home_unusable`, as
     is a refusal of `place`. `require_space`, asked off the loop on the
@@ -467,8 +468,8 @@ def root_routes(
 
     def with_origins(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """`rows` with each one's `origin` when `origin_of` knows it, its `card` when `card_of`
-        is given, and its `name`, `purpose` and `pinned` when `place` is given and `views` lists
-        it. Blocking: off the loop."""
+        is given, and its `name`, `purpose`, `pinned` and `owner_session` when `place` is given
+        and `views` lists it. Blocking: off the loop."""
         if rows:
             ids = [row["worktree_id"] for row in rows]
             if place is not None:
@@ -476,7 +477,12 @@ def root_routes(
                 views = {view.worktree_id: view for view in listed}
                 for row in rows:
                     if (view := views.get(row["worktree_id"])) is not None:
-                        row.update(name=view.name, purpose=view.purpose, pinned=view.pinned)
+                        row.update(
+                            name=view.name,
+                            purpose=view.purpose,
+                            pinned=view.pinned,
+                            owner_session=view.owner_session,
+                        )
             if origin_of is not None:
                 known = origin_of(ids)
                 for row in rows:

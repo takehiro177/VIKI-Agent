@@ -129,6 +129,9 @@ function rowsFor(
     decisions: input.decisions ?? new Map(),
     ...(input.health ? { health: input.health } : {}),
     ...(input.pulls ? { pulls: input.pulls } : {}),
+    ...(input.activeWorkspaceId !== undefined
+      ? { activeWorkspaceId: input.activeWorkspaceId }
+      : {}),
   });
 }
 
@@ -235,6 +238,65 @@ describe("projectRows", () => {
   test("a project with no worktrees has an empty row list", () => {
     const [group] = rowsFor({});
     expect(group?.rows).toEqual([]);
+  });
+
+  test("a rootless chat counts on the cli tree it made, as workTreeOf ties it", () => {
+    const S = "s-vault";
+    const mine = tree({
+      branch: "viki/mine",
+      name: "mine",
+      origin: "cli",
+      owner_session: S,
+      created_at: "2026-12-02T00:00:00.000Z",
+    });
+    const older = tree({
+      branch: "viki/older",
+      name: "older",
+      origin: "cli",
+      owner_session: S,
+      created_at: "2026-12-01T00:00:00.000Z",
+    });
+    const ofMain = tree({
+      branch: "viki/of-main",
+      name: "of-main",
+      origin: "cli",
+      owner_session: "s-main",
+    });
+    const byUi = tree({ branch: "viki/by-ui", name: "by-ui", origin: "ui", owner_session: S });
+    const worktrees = [mine, older, ofMain, byUi];
+    const roots = rootsOf([root("s-main", P1, null)], worktrees);
+    const countsOf = (over: Parameters<typeof rowsFor>[0] = {}) =>
+      Object.fromEntries(
+        (rowsFor({ roots, worktrees, ...over })[0]?.rows ?? []).map((r) => [
+          r.name,
+          r.facts.chats.count,
+        ]),
+      );
+    // the newest live cli tree of S counts S; the older one, the main chat's tree and a ui tree do not
+    expect(countsOf()).toEqual({ mine: 1, older: 0, "of-main": 0, "by-ui": 0 });
+    // S working: the tree reads Working with S as its running chat
+    const [group] = rowsFor({
+      roots,
+      worktrees,
+      activity: new Map<string, ChatActivity>([[S, "working"]]),
+    });
+    const row = group?.rows.find((r) => r.name === "mine");
+    expect(row?.stage).toBe("working");
+    expect(row?.facts.chats.runningId).toBe(S);
+    // S needs you: needs_you with S as its waiting chat
+    const [asking] = rowsFor({
+      roots,
+      worktrees,
+      activity: new Map<string, ChatActivity>([[S, "needs"]]),
+    });
+    expect(asking?.rows.find((r) => r.name === "mine")?.facts.chats.waitingId).toBe(S);
+    // with a code folder active, S has a folder of its own and counts on no tree
+    expect(countsOf({ activeWorkspaceId: P1 })).toEqual({
+      mine: 0,
+      older: 0,
+      "of-main": 0,
+      "by-ui": 0,
+    });
   });
 
   test("trust follows the ordinary policy and a folder that is gone is flagged", () => {

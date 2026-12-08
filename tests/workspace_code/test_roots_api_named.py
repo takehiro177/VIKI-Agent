@@ -123,6 +123,7 @@ def test_new_worktree_is_made_in_the_work_home_as_the_windows_own(tmp_path: Path
         False,
         None,
     )
+    assert made["owner_session"] is None
     assert listed == [made]
     assert places.asked == [home.rig.workspace_id]
     view = home.rig.service.view(made["worktree_id"])
@@ -379,4 +380,18 @@ def test_without_the_work_home_there_is_no_done_route_and_rows_stay_as_they_were
 
     assert response.status_code == 404
     assert home.rig.state(worktree_id) == "ready"
-    assert [set(row) & {"name", "purpose", "pinned"} for row in listed] == [set()]
+    assert [set(row) & {"name", "purpose", "pinned", "owner_session"} for row in listed] == [set()]
+
+
+@needs_git
+def test_a_row_carries_the_chat_that_made_a_cli_tree_and_none_for_a_window_tree(
+    tmp_path: Path,
+) -> None:
+    home = _home(tmp_path)
+    cli_id = _insert(home.rig, home.folder / "tree", "tree", "cli")
+    with TestClient(_app(home, _places(home))) as client:
+        made = _create(client, home, name="fix-login")
+        listed = _no_store(client.get(WORKTREES, headers=AUTH), 200)["worktrees"]
+
+    owners = {row["worktree_id"]: row["owner_session"] for row in listed}
+    assert owners == {cli_id: OWNER, made["worktree_id"]: None}
