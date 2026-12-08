@@ -1,4 +1,6 @@
+import type { BotRow } from "../../clients/messaging/botsApi";
 import { tf } from "../../i18n/t";
+import { teamRoster } from "../Bots/team";
 import { visibleText } from "../Cards/visibleText";
 import { type CardAnswer, ownerLineText } from "./kanbanBody";
 
@@ -35,6 +37,10 @@ export const CARD_TEXT_CAP = 200;
  * same way, bounded instead by its own per-key and per-card caps. Each keeps the same cap and
  * hidden-character refusals, and keeps the ref alone on its own line so it still never shares a
  * line with template text.
+ *
+ * The first line of the wake, resume and start texts ends with a fixed catalog sentence pointing to
+ * /kanban for how to ask for the check (`seated`: a Bot holds the Checker seat, see `checkerSeated`), so it carries no
+ * Bot-written text either.
  */
 export function cardMessage(ref: string, answer: CardAnswer, date: string): string | null {
   // Review as is and Cancel card are the owner's own status change (kanbanBody.answerCard skips
@@ -60,32 +66,48 @@ type RefThreadKey =
   | "kanban.wake.check_thread"
   | "kanban.wake.fix_thread";
 
+/** True when a Bot of this workspace holds the Checker seat. */
+export function checkerSeated(bots: readonly BotRow[], workspaceId: string): boolean {
+  return teamRoster(bots, workspaceId).seats.some(
+    (s) => s.seat.seat === "checker" && s.bot !== null,
+  );
+}
+
+const checkText = (seated: boolean): string =>
+  tf(seated ? "kanban.wake.check_seated" : "kanban.wake.check_unseated", {});
+
+/** The one-line wake text for a Bot's open chat; `seated` as in `checkerSeated`. */
+export function wakeMessage(seated: boolean): string {
+  return tf("kanban.wake.message", { check: checkText(seated) });
+}
+
 /** Shared by `wakeThreadMessage` and the Resume/check/fix messages below: the ref alone, as its
  * own JSON-string line under a fixed instruction line with no Bot-written text on it, with the
- * same cap and hidden-character refusals `cardMessage`'s doc above states (F11). */
-function refThreadMessage(key: RefThreadKey, ref: string): string | null {
+ * same cap and hidden-character refusals `cardMessage`'s doc above states (F11). `seated` fills
+ * `{check}` for the rows that carry it (wake, resume, start). */
+function refThreadMessage(key: RefThreadKey, ref: string, seated = false): string | null {
   if ([...ref].length > CARD_TEXT_CAP) return null;
-  const text = tf(key, { card: JSON.stringify(ref) });
+  const text = tf(key, { card: JSON.stringify(ref), check: checkText(seated) });
   return visibleText(text).hidden ? null : text;
 }
 
 /** The text Kanban sends, unread, into a busy Bot's new task thread; see `cardMessage`'s doc
  * above for the shared rule this follows. */
-export function wakeThreadMessage(ref: string): string | null {
-  return refThreadMessage("kanban.wake.thread", ref);
+export function wakeThreadMessage(ref: string, seated: boolean): string | null {
+  return refThreadMessage("kanban.wake.thread", ref, seated);
 }
 
 /** The text Kanban sends, unread, to Resume a stopped card: a fresh task thread of the run's
  * Bot, naming the card from its newest Handoff line. Same F11 rule as `wakeThreadMessage`. */
-export function resumeThreadMessage(ref: string): string | null {
-  return refThreadMessage("kanban.wake.resume_thread", ref);
+export function resumeThreadMessage(ref: string, seated: boolean): string | null {
+  return refThreadMessage("kanban.wake.resume_thread", ref, seated);
 }
 
 /** The text Kanban sends, unread, to Start a todo code card: the owner Bot's task thread in the
  * card's worktree, told to work only there, commit on its branch and never push. Same F11 rule as
  * `wakeThreadMessage`. */
-export function startThreadMessage(ref: string): string | null {
-  return refThreadMessage("kanban.wake.start_thread", ref);
+export function startThreadMessage(ref: string, seated: boolean): string | null {
+  return refThreadMessage("kanban.wake.start_thread", ref, seated);
 }
 
 /** The text the window-side Checker launcher sends, unread, to start a claimed check task

@@ -115,7 +115,7 @@ assert len(HISTORY.versions[7][NEW_SKILL]) == 2
 # What a vault holding v7's own last texts is offered: every managed file whose shipped text
 # changed after v7, AGENTS.md aside (only its version-number line changed, and its rules compare
 # version-insensitively). v9 added the viki-agent skill's dictation commands; v10 changed
-# /kanban's step 2.
+# /kanban's step 2; v23 added the card template's `## Request` section.
 CHANGED_SINCE_V7 = frozenset(
     target
     for target in starter.MANAGED
@@ -123,7 +123,7 @@ CHANGED_SINCE_V7 = frozenset(
     and target in HISTORY.versions[7]
     and HISTORY.text_at(7, target) != HISTORY.text_at(starter.STARTER_VERSION, target)
 )
-assert {EDITED_SKILL, NEW_SKILL} == CHANGED_SINCE_V7
+assert {EDITED_SKILL, NEW_SKILL, "_templates/card.md"} == CHANGED_SINCE_V7
 
 
 def _build_v7_vault(

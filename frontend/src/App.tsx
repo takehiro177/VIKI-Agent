@@ -8143,6 +8143,9 @@ export function App({
     return idle() ? "failed" : "busy";
   }
 
+  /** True while the Checker runs in this vault: the window can save to it and a Bot holds the seat. */
+  const checksHere = (id: string) => writeScope?.workspaceId === id && checkerVaults.has(id);
+
   /** A stopped card's Resume (section 4): a fresh task thread of the run's own Bot (never
    * necessarily the card's current wakeTarget — the caller, KanbanView's `resumeItem`, already
    * resolved that), carrying `resumeThreadMessage(ref)` unread (F11) and bound to `ref` the same
@@ -8151,7 +8154,7 @@ export function App({
    * `failed`. Never selects or shows the thread. */
   async function resumeCard(bot: BotRow, ref: string): Promise<WakeResult> {
     if (bot.workspace_id !== shellStore.getSnapshot().workspaces?.active_id) return "failed";
-    const text = resumeThreadMessage(ref);
+    const text = resumeThreadMessage(ref, checksHere(bot.workspace_id));
     if (text === null) return "failed";
     const room = botTaskRoom(bot);
     if (room === null) return "failed";
@@ -8308,8 +8311,11 @@ export function App({
     )
       throw new CardLineApiError("unavailable");
     // A todo card is picked up fresh; a working one was stopped mid-run and continues.
+    const seated = checksHere(vaultId);
     const text =
-      card.status === "todo" ? startThreadMessage(card.ref) : resumeThreadMessage(card.ref);
+      card.status === "todo"
+        ? startThreadMessage(card.ref, seated)
+        : resumeThreadMessage(card.ref, seated);
     const room = botTaskRoom(bot);
     if (text === null || sessionsBlocked || room === null)
       throw new CardLineApiError("unavailable");
