@@ -10,7 +10,6 @@ import { type CardRead, readCard } from "../Kanban/kanbanBody";
 export interface ClosedBodiesInput {
   api: Partial<Pick<VaultApi, "note">>;
   workspaceId: string;
-  /** The closed rows on screen, in order. */
   refs: readonly string[];
   /** The listing's modified time by ref. */
   modified: ReadonlyMap<string, number>;

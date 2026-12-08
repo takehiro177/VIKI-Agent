@@ -297,6 +297,33 @@ async def test_done_archives_a_tree_with_work_in_it_and_keeps_its_branch(
 
 
 @needs_git
+async def test_done_archives_a_tree_whose_work_only_a_merge_ours_driver_hides(
+    tmp_path: Path,
+) -> None:
+    """The branch's pushed CHANGELOG entry is on no base, though merging with the repository's
+    `merge=ours` driver would give the base's own tree: archived, its branch kept."""
+    home = _home(tmp_path)
+    repo = home.rig.repo
+    _git(repo, "config", "merge.ours.driver", "true")
+    (repo / ".gitattributes").write_bytes(b"CHANGELOG.md merge=ours\n")
+    (repo / "CHANGELOG.md").write_bytes(b"v1\n")
+    _commit(repo, "changelog")
+    worktree = await home.make()
+    tree = Path(worktree.path)
+    (tree / "CHANGELOG.md").write_bytes(b"v1\n- the branch's own entry\n")
+    _commit(tree, "branch work")
+    head = _git(tree, "rev-parse", "HEAD").strip()
+    _git(repo, "update-ref", f"refs/remotes/origin/{worktree.branch}", head)
+    (repo / "CHANGELOG.md").write_bytes(b"v1\n- main's entry\n")
+    _commit(repo, "main moves on")
+
+    decision = await _done(home, worktree.worktree_id)
+
+    assert (decision.action, decision.reason) == ("archive", "not_merged")
+    assert worktree.branch in _branches(home.rig)
+
+
+@needs_git
 async def test_done_finishes_a_window_tree_in_the_private_area_too(tmp_path: Path) -> None:
     home = _home(tmp_path)
     window = await home.rig.create()

@@ -1455,9 +1455,11 @@ itself. While a VIKI Agent window is open on the vault, a To do code card with e
 `project/<slug>` tag, whose owner Bot has that project, starts within about a minute. At most 2 such
 cards run at once; **Start** clicks of your own don't count toward the 2. Only a card that has never
 started does this: a stopped or failed card waits for your **Start**. **Stop all** in Decision stops
-the cards that started by themselves and holds new automatic starts for one check interval, and the
-pause at Claude plan usage holds them too. After an app restart, no card starts by itself until a chat
-has run a turn, because Decision has no plan reading until then. **Proactive VIKI** being off or
+the cards that started by themselves and holds new automatic starts, and the Checker's checks and
+fixes, for one check interval, and the pause at Claude plan usage holds them too. After an app
+restart, no card starts by itself and no check or fix starts until a chat has run a turn, because
+Decision has no plan reading
+until then. **Proactive VIKI** being off or
 paused, and quiet hours, don't hold these starts; the project switch does. A card that started by
 itself shows "Started by itself" until the app restarts. A card that can't start because of its
 tag or its Bot says what is missing on the card. When the fix is in a Bot's settings, a button
@@ -1586,7 +1588,9 @@ This start does not go through Decision's **Start Bots' work** setting (see
 [What VIKI may do](decision-engine.md#start-bots-work)): it is a second start path VIKI Agent
 runs entirely on its own, alongside **Start Bots' work**, whenever those conditions hold.
 **Proactive VIKI** being off or paused does not stop it; taking the Checker Bot off its seat
-does. It leaves out a card you answered yourself with **Review as is**, one whose `## Check`
+does. **Stop all** (for one check interval), the pause at Claude plan usage and, after an app
+restart, the time until a chat has run a turn hold its checks and fixes; each waits and is tried
+again about a minute later. It leaves out a card you answered yourself with **Review as is**, one whose `## Check`
 already holds a verdict from before VIKI Agent started checking it, a Bot thread's own card, and
 a vault whose Kanban doesn't save to VIKI Agent. A few limits: it runs only while a VIKI Agent
 window is open on that vault (a card set to review while none is open is checked once one is); a

@@ -57,7 +57,6 @@ export interface WorktreeLine {
   workspaceId: string;
   worktreeId: string;
   name: string;
-  /** What the row says beside the name, e.g. the stage. */
   note: string;
   here: boolean;
 }
@@ -68,11 +67,11 @@ export interface CodeViewData {
   trusted: boolean;
   /** The registered folder is where it was registered. */
   available: boolean;
-  /** Only where the view's root is the chat's own root (D-8); otherwise null. */
+  /** Only where the view's root is the chat's own root; otherwise null. */
   marks: ChatMarks | null;
 }
 export interface ChatViewData extends CodeViewData {
-  /** D-1: the chat works in a worktree, whose files no route serves. */
+  /** The chat works in a worktree, whose files no route serves. */
   worktree: { workspaceId: string; worktreeId: string; name: string } | null;
 }
 export interface ProjectViewData extends CodeViewData {
@@ -110,7 +109,7 @@ export interface ExplorerProps {
   codeApi: CodeApi;
   /** The file open in front, to mark its row. */
   current: { workspaceId: string; ref: string } | null;
-  /** The opener tells preview from keep (D-5). */
+  /** The opener tells preview from keep. */
   hint: boolean;
   onOpen: (target: ExplorerTarget, intent: OpenIntent) => void;
   onOpenWorktree: (workspaceId: string, worktreeId: string) => void;
@@ -453,6 +452,7 @@ const CodeBody = memo(function CodeBody({
     workspaceId,
     query,
     enabled: shown && data.trusted && !blocked,
+    readKey,
   });
   const findHits = find?.hits ?? null;
   const findError = find?.error ?? null;

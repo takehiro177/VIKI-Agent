@@ -981,7 +981,6 @@ _COUNTED_WORKTREES = "SELECT count(*) FROM worktrees WHERE state<>'removed' AND 
 _COUNTED_CHAT_WORKTREES = "SELECT count(*) FROM worktrees WHERE state<>'removed' AND origin='cli'"
 
 
-# A code folder's project slug (`PROJECT_SCHEMAS`).
 class ProjectRow(TypedDict):
     workspace_id: str
     slug: str
@@ -3194,7 +3193,6 @@ class SessionStore:
             raise StateError("conflict")
 
     def list_projects(self) -> list[ProjectRow]:
-        """Every recorded project, by slug."""
         with self._connection() as connection:
             rows = connection.execute(
                 f"SELECT {','.join(_PROJECT_FIELDS)} FROM projects ORDER BY slug"

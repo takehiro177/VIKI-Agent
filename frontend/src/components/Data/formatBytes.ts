@@ -9,7 +9,8 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   let value = bytes;
   let unit = 0;
-  while (value >= 1024 && unit < UNITS.length - 1) {
+  // A value that rounds up to 1024.0 reads in the next unit.
+  while ((value >= 1024 || Number(value.toFixed(1)) >= 1024) && unit < UNITS.length - 1) {
     value /= 1024;
     unit += 1;
   }

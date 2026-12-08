@@ -1,4 +1,4 @@
-/** The Storage panel (design 1.8): the work home's size against an optional budget and the free
+/** The Storage panel: the work home's size against an optional budget and the free
  * space, a row per worktree in the work home with what cleanup does to it, the fixed cleanup rules
  * with live counts, the cleanup switch and the budget, and Reclaim build output in two steps. The
  * numbers come from the store's storage read; everything the panel changes goes through the props.
@@ -44,14 +44,12 @@ export interface StorageRowName {
 export interface StoragePanelProps {
   /** The store's storage read: the last good answer and the newest read's status. */
   storage: StorageRead;
-  /** The cleanup plan's decision per worktree id, across the projects. */
   decisions: ReadonlyMap<string, DecisionJson>;
   /** Project and worktree name per worktree id; a row without one is not listed. */
   names: ReadonlyMap<string, StorageRowName>;
   /** `workbench.worktree_cleanup` and `code.storage_budget_gb` (null: no budget) as saved. */
   cleanupOn: boolean;
   budgetGb: number | null;
-  /** Whether the settings can be written now. */
   canEdit: boolean;
   /** The app's settings patch (`shell.patchSettings`'s store call); a null value resets a key. */
   patchSettings(changes: Record<string, unknown>): Promise<unknown>;
@@ -76,7 +74,6 @@ const sizeOf = (bytes: number | null): string => (bytes === null ? NONE : format
 const labelOf = (name: StorageRowName | undefined): string | null =>
   name ? `${name.project} › ${name.name}` : null;
 
-/** What cleanup does to a worktree: its action, then the reason. */
 function cleanupWords(decision: DecisionJson | undefined): string {
   if (!decision) return NONE;
   return `${t(`worktrees.action.${decision.action}` as Key)} · ${keptReasonText(decision)}`;

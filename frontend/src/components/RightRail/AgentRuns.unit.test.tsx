@@ -771,28 +771,35 @@ function shellRow(overrides: Partial<ShellRow> = {}): ShellRow {
 }
 
 test("a shell row shows its command and chat with an age, counted in Working, with Jump only", () => {
-  const onJump = vi.fn();
-  const { container } = render(
-    <AgentRuns
-      {...baseProps({
-        shells: [shellRow(), shellRow({ key: "shell:s2:t9", sessionId: "s2", blockId: "t9" })],
-        selectedId: "s1",
-        nowMs: START + 12 * 60_000,
-        onJump,
-      })}
-    />,
-  );
-  expect(container.querySelector(".run-group .lbl")?.textContent).toBe("Working (2)");
-  expect(screen.queryByText("No agent runs in open chats.")).toBeNull();
-  const rows = container.querySelectorAll(".run.chat-home-shell");
-  expect(rows).toHaveLength(2);
-  expect(rows[0]?.textContent).toContain("npm run dev");
-  expect(rows[0]?.textContent).toContain("this chat · 12m");
-  expect(rows[1]?.textContent).toContain("Chat s2 · 12m");
-  expect(container.querySelector(".chat-home-shell .run-stop")).toBeNull();
-  expect(container.querySelector(".chat-home-shell .run-open")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Jump to npm run dev in this chat" }));
-  expect(onJump).toHaveBeenCalledWith("s1", null);
+  // The row's age uses the later of `nowMs` and the component's own clock, so pin the clock too.
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date(START + 12 * 60_000));
+    const onJump = vi.fn();
+    const { container } = render(
+      <AgentRuns
+        {...baseProps({
+          shells: [shellRow(), shellRow({ key: "shell:s2:t9", sessionId: "s2", blockId: "t9" })],
+          selectedId: "s1",
+          nowMs: START + 12 * 60_000,
+          onJump,
+        })}
+      />,
+    );
+    expect(container.querySelector(".run-group .lbl")?.textContent).toBe("Working (2)");
+    expect(screen.queryByText("No agent runs in open chats.")).toBeNull();
+    const rows = container.querySelectorAll(".run.chat-home-shell");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain("npm run dev");
+    expect(rows[0]?.textContent).toContain("this chat · 12m");
+    expect(rows[1]?.textContent).toContain("Chat s2 · 12m");
+    expect(container.querySelector(".chat-home-shell .run-stop")).toBeNull();
+    expect(container.querySelector(".chat-home-shell .run-open")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Jump to npm run dev in this chat" }));
+    expect(onJump).toHaveBeenCalledWith("s1", null);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("shell rows come after the running runs and add to their Working count", () => {
@@ -817,23 +824,29 @@ test("the command renders as text and carries its full text as the title", () =>
 });
 
 test("a shell row keeps the chat and the age in their own spans, so a long title cannot cut the age", () => {
-  const { container } = render(
-    <AgentRuns
-      {...baseProps({
-        shells: [shellRow({ sessionId: "s2" })],
-        labelOf: () => "A very long chat title that cannot fit a 240 px sidebar",
-        nowMs: START + 12 * 60_000,
-      })}
-    />,
-  );
-  const meta = container.querySelector(".chat-home-shell-meta");
-  expect(meta?.querySelector(".chat-home-shell-chat")?.textContent).toBe(
-    "A very long chat title that cannot fit a 240 px sidebar",
-  );
-  expect(meta?.querySelector(".chat-home-shell-age")?.textContent).toBe(" · 12m");
-  expect(
-    screen.getByRole("button", { name: /^Jump to npm run dev in A very long chat title/ }),
-  ).toBeTruthy();
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date(START + 12 * 60_000));
+    const { container } = render(
+      <AgentRuns
+        {...baseProps({
+          shells: [shellRow({ sessionId: "s2" })],
+          labelOf: () => "A very long chat title that cannot fit a 240 px sidebar",
+          nowMs: START + 12 * 60_000,
+        })}
+      />,
+    );
+    const meta = container.querySelector(".chat-home-shell-meta");
+    expect(meta?.querySelector(".chat-home-shell-chat")?.textContent).toBe(
+      "A very long chat title that cannot fit a 240 px sidebar",
+    );
+    expect(meta?.querySelector(".chat-home-shell-age")?.textContent).toBe(" · 12m");
+    expect(
+      screen.getByRole("button", { name: /^Jump to npm run dev in A very long chat title/ }),
+    ).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a shell row's CSS truncates the chat and pins the age", () => {

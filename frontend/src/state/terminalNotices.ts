@@ -53,7 +53,6 @@ export interface TerminalNoticeOptions {
   quietStart: string | null;
   quietEnd: string | null;
   notifier: Notifier;
-  /** Whether the terminal this id names is the one on screen right now. */
   onScreen: (id: string) => boolean;
   /** Where a notice's terminal is running, for its `{where}` placeholder. */
   where: (row: TerminalRow) => string;

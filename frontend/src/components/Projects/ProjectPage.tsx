@@ -37,7 +37,6 @@ export interface ProjectPageProps {
   issuesApi?: IssuesApi;
   /** The list of trees Git holds outside VIKI Agent; shown in the table only when given. */
   outsideApi?: OutsideApi;
-  /** The branch the main checkout is on, when known. */
   mainBranch?: string | null;
   /** The file open in the app's viewer, if it belongs to this folder. */
   selected: CodeOpenRequest | null;
@@ -50,7 +49,6 @@ export interface ProjectPageProps {
     worktree_id: string | null;
   }): Promise<string | null>;
   onOpenChat(row: ProjectRow): void;
-  /** The Trust button of the worktree table. */
   onOpenTrust(workspaceId: string): void;
   /** The Settings tab's content (a `ProjectSettings`). */
   settings: ReactNode;
@@ -64,7 +62,6 @@ export interface ProjectPageProps {
   onRaiseLimit?: () => void;
   /** The work home's storage read, for the table's Size column. */
   storage?: StorageJson | null;
-  /** A card copy row's Open card, for the table. */
   onOpenCard?(card: { vault_id: string; ref: string }): void;
 }
 

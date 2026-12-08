@@ -42,6 +42,7 @@ from viki_agent.code.card_line import (
     CardLine,
 )
 from viki_agent.code.code_files import CodeError
+from viki_agent.messaging import card_claims
 from viki_agent.messaging.card_run_watch import CardRunWatch
 from viki_agent.session import now_iso
 from viki_agent.storage import StateError
@@ -867,6 +868,28 @@ async def test_stop_auto_interrupts_only_live_auto_cards(
     assert "RuntimeError" in caplog.text and one not in caplog.text
     line.line._interrupt = None  # not wired: logs, interrupts nothing
     assert await line.line.stop_auto() == 0
+
+
+async def test_stop_auto_interrupts_the_session_of_the_cards_live_check(
+    copies: Copies, line: Line
+) -> None:
+    """A card started by itself whose task run ended and whose check the window's Checker
+    launcher claimed for a fresh session: Stop all interrupts the Checker's session, not the
+    Engineer's idle task session."""
+    line.switch()
+    (ref,) = cards(line, 1)
+    started = await line.start(ident(), ref=ref, auto=True)
+    copies.sql(
+        "UPDATE card_runs SET state='ended',ended_at=? WHERE run_id=?", now_iso(), started["run_id"]
+    )
+    checker = ident()
+    with copies.store._connection(write=True) as connection:
+        card_claims.claim_run(
+            connection, bot_id=copies.bot_id, session_id=checker, ref=ref, kind="check",
+            review_key="a" * 64, now=now_iso(),
+        )  # fmt: skip
+    assert await line.line.stop_auto() == 1
+    assert line.interrupted == [checker]
 
 
 def test_at_most_max_auto_remembered_cards_are_kept_and_the_oldest_is_dropped(

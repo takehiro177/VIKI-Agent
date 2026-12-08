@@ -202,7 +202,7 @@ AccountResolver = Callable[[str, Launch, str | None], Awaitable[str | None]]
 
 @dataclass(frozen=True)
 class WorkerLaunch:
-    """A worker chat's spawn (E3): its fence, whose `worker_hooks()` ride every process, and
+    """A worker chat's spawn: its fence, whose `worker_hooks()` ride every process, and
     whether the chat may run in auto mode."""
 
     fence: WriteFence

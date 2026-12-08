@@ -9,7 +9,6 @@ import type { BotRow } from "../../clients/messaging/botsApi";
 import { type CardCheckEntry, checkPassed } from "./cardChecks";
 import { cardRuns, type KanbanCard } from "./kanbanCards";
 
-/** What the window knows of a card's own worktree copy and its pull request. */
 export interface CardCopyState {
   /** The project the copy belongs to: must be in `autoIds` for the card to publish by itself. */
   workspaceId: string;

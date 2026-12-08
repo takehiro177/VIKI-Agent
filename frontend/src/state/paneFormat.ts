@@ -106,13 +106,20 @@ function toWireFiles(files: PaneLayout["files"], dropped: ReadonlySet<string>): 
   return out;
 }
 
+/** The wire `pinned` list: `l.pinned` minus `dropped`, so a dropped tab is never named there
+ * (`parseLayout` rejects a pinned id that is not in the tree). */
+function toWirePinned(l: PaneLayout, dropped: ReadonlySet<string>): readonly string[] {
+  return dropped.size > 0 ? l.pinned.filter((t) => !dropped.has(t)) : l.pinned;
+}
+
 /** Inactive file tabs eligible for eviction, last group first (then each group's own tab
- * order): the drop order `serializeLayout` walks when the text is still too long. */
-function droppableFileTabs(l: PaneLayout): string[] {
+ * order): the drop order `serializeLayout` walks when the text is still too long. Unpinned tabs
+ * only, or with `pinned` true only the pinned ones, which go after every other candidate. */
+function droppableFileTabs(l: PaneLayout, pinned = false): string[] {
   const out: string[] = [];
   for (const g of [...groups(l)].reverse()) {
     for (const tab of g.tabs) {
-      if (tab !== g.active && tab in l.files) out.push(tab);
+      if (tab !== g.active && tab in l.files && l.pinned.includes(tab) === pinned) out.push(tab);
     }
   }
   return out;
@@ -200,7 +207,8 @@ export interface SerializeOptions {
 }
 
 /** The v1/v2 text of a terminal-free `l`, and the inactive file tabs dropped to bring it within
- * MAX_LAYOUT_CHARS (none when it fits, or every candidate when even that does not). */
+ * MAX_LAYOUT_CHARS, pinned ones last (none when it fits, or every candidate when even that does
+ * not). A dropped tab leaves `pinned` too. */
 function fitTerminalFree(l: PaneLayout): { text: string; dropped: ReadonlySet<string> } {
   const dropped = new Set<string>();
   if (Object.keys(l.files).length === 0) {
@@ -212,12 +220,12 @@ function fitTerminalFree(l: PaneLayout): { text: string; dropped: ReadonlySet<st
     });
     return { text, dropped };
   }
-  const candidates = droppableFileTabs(l);
+  const candidates = [...droppableFileTabs(l), ...droppableFileTabs(l, true)];
   for (;;) {
     const text = JSON.stringify({
       v: 2,
       focused: l.focused,
-      pinned: l.pinned,
+      pinned: toWirePinned(l, dropped),
       root: toWire(l.root, dropped),
       files: toWireFiles(l.files, dropped),
     });
@@ -229,16 +237,20 @@ function fitTerminalFree(l: PaneLayout): { text: string; dropped: ReadonlySet<st
 
 /** The v4 setting's form of a terminal-free `l` that has a thread tab (or its v5 form, which has
  * the same keys), and the tabs dropped to bring it within MAX_LAYOUT_CHARS: inactive file tabs
- * first, then inactive thread tabs (none when it fits, or every candidate when even that does
- * not). */
+ * first, then inactive thread tabs, then pinned inactive file tabs (none when it fits, or every
+ * candidate when even that does not). A dropped tab leaves `pinned` too. */
 function fitWithThreads(l: PaneLayout, v: 4 | 5): { text: string; dropped: ReadonlySet<string> } {
   const dropped = new Set<string>();
-  const candidates = [...droppableFileTabs(l), ...droppableThreadTabs(l)];
+  const candidates = [
+    ...droppableFileTabs(l),
+    ...droppableThreadTabs(l),
+    ...droppableFileTabs(l, true),
+  ];
   for (;;) {
     const text = JSON.stringify({
       v,
       focused: l.focused,
-      pinned: l.pinned,
+      pinned: toWirePinned(l, dropped),
       root: toWire(l.root, dropped),
       files: toWireFiles(l.files, dropped),
       terminals: {},
@@ -267,7 +279,7 @@ export function serializeLayout(l: PaneLayout, options: SerializeOptions = {}): 
     return JSON.stringify({
       v: 5,
       focused: whole.focused,
-      pinned: whole.pinned,
+      pinned: toWirePinned(whole, setting.dropped),
       root: toWire(whole.root, setting.dropped),
       files: toWireFiles(whole.files, setting.dropped),
       terminals: toWireIds(whole.terminals),
@@ -278,7 +290,7 @@ export function serializeLayout(l: PaneLayout, options: SerializeOptions = {}): 
     return JSON.stringify({
       v: 4,
       focused: whole.focused,
-      pinned: whole.pinned,
+      pinned: toWirePinned(whole, setting.dropped),
       root: toWire(whole.root, setting.dropped),
       files: toWireFiles(whole.files, setting.dropped),
       terminals: toWireIds(whole.terminals),
@@ -289,7 +301,7 @@ export function serializeLayout(l: PaneLayout, options: SerializeOptions = {}): 
   return JSON.stringify({
     v: 3,
     focused: whole.focused,
-    pinned: whole.pinned,
+    pinned: toWirePinned(whole, setting.dropped),
     root: toWire(whole.root, setting.dropped),
     files: toWireFiles(whole.files, setting.dropped),
     terminals: toWireIds(whole.terminals),

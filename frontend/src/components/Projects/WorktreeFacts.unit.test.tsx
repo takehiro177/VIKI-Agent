@@ -39,11 +39,24 @@ const ready = (r: HealthWorktreeJson, base: HealthBaseJson | null): GitRead => (
   base,
 });
 
+test("a truncated change count reads as a floor on the facts line", () => {
+  const capped = row({ changes: 500, truncated: true });
+  render(
+    <WorktreeFacts
+      branch="viki/x"
+      git={{ status: "ready", facts: healthFacts(capped, LOCAL), health: capped, base: LOCAL }}
+      onRefresh={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("viki/x from main · 500+ changed")).toBeTruthy();
+});
+
 describe("healthFacts", () => {
   test("a clean row with a local base has no changes, nothing ahead or behind and may fast-forward", () => {
     expect(healthFacts(row(), LOCAL)).toEqual({
       changes: 0,
       committable: true,
+      truncated: false,
       ahead: 0,
       behind: 0,
       remote: false,

@@ -36,7 +36,6 @@ export interface BotHomeCardsProps {
   /** A closed card's one-line result, or empty for none. */
   resultOf?: ((ref: string) => string) | undefined;
   onOpenWorktree?: ((workspaceId: string, worktreeId: string) => void) | undefined;
-  /** A group's Show N more was pressed. */
   onExpand?: ((id: BotCardGroupId) => void) | undefined;
 }
 

@@ -39,6 +39,7 @@ from viki_agent import winproc
 from viki_agent.code import terminals
 from viki_agent.code.session_roots import SessionRoots
 from viki_agent.code.terminal_roster import AGENTS
+from viki_agent.code.terminal_scan import PROBE_REPLY
 from viki_agent.code.terminals import MAX_TERMINALS, TerminalError, TerminalService
 
 HANG_GUARD_S = 10.0
@@ -93,6 +94,26 @@ class FakePty:
         self.released.set()
 
 
+class ProbingPty(FakePty):
+    """A pty whose program prints one OSC 7501 probe, then nothing; `writes` is what was sent."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.writes: list[bytes] = []
+        self.reads = 0
+        self.second_read = threading.Event()
+
+    def read(self, size: int = 65536) -> bytes:
+        self.reads += 1
+        if self.reads == 1:
+            return b"a]7501;?b"
+        self.second_read.set()
+        return super().read(size)
+
+    def write(self, data: bytes) -> None:
+        self.writes.append(data)
+
+
 @dataclass
 class Start:
     argv: list[str]
@@ -111,6 +132,7 @@ class Recorder:
         self.entered = threading.Event()
         self.gate: threading.Event | None = None
         self.fail: OSError | None = None
+        self.make_pty: Callable[[], FakePty] = FakePty
 
     def __call__(
         self,
@@ -121,7 +143,7 @@ class Recorder:
         cols: int,
         rows: int,
     ) -> FakePty:
-        call = Start(list(argv), Path(cwd), dict(env), (cols, rows))
+        call = Start(list(argv), Path(cwd), dict(env), (cols, rows), self.make_pty())
         self.calls.append(call)
         self.entered.set()
         if self.gate is not None:
@@ -216,6 +238,20 @@ async def test_a_shell_starts_in_the_folder_with_the_terminal_environment(
         False,
     )
     assert rig.service.get(terminal_id) is not None and rig.service.get(str(uuid.uuid4())) is None
+
+
+async def test_only_an_agent_tab_answers_a_probe_its_program_prints(rig: Rig) -> None:
+    rig.install("claude")
+    rig.started.make_pty = ProbingPty
+    await rig.start()  # a shell
+    await rig.start(agent="claude")
+    shell, agent = (call.pty for call in rig.started.calls)
+    assert isinstance(shell, ProbingPty) and isinstance(agent, ProbingPty)
+    for pty in (shell, agent):
+        assert await asyncio.to_thread(pty.second_read.wait, HANG_GUARD_S)
+    await asyncio.sleep(0.2)  # a wrongly queued reply would have been written by now
+    assert shell.writes == []
+    assert agent.writes == [PROBE_REPLY]
 
 
 async def test_an_agent_runs_its_program_from_path_in_the_worktree(rig: Rig) -> None:

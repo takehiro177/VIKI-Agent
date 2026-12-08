@@ -265,7 +265,6 @@ export function PushPanel({
   remoteOid: string | null;
   pullRequestUrl: string | null;
   isWorktree: boolean;
-  /** A worktree's pull request on GitHub, shown under the push controls. */
   pullRequest?: { pulls: ReviewPulls; worktreeId: string; shown: boolean; reloadKey: number };
   onOpenUrl(url: string): void;
   onDone(): void;

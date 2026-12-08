@@ -171,7 +171,6 @@ function Body({
   );
 }
 
-/** The Work tab's branch tree: the project's worktrees, one row each, under a fold. */
 export function BranchTree({
   project,
   tree,

@@ -56,7 +56,6 @@ AGENTS: tuple[Agent, ...] = (
 
 
 def by_id(agent_id: str) -> Agent | None:
-    """The `AGENTS` entry whose id is `agent_id`, or None."""
     return next((agent for agent in AGENTS if agent.id == agent_id), None)
 
 

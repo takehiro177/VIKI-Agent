@@ -1,4 +1,4 @@
-/** A worktree's page (design 1.4): its name and stage, why, the one main button, the git facts,
+/** A worktree's page: its name and stage, why, the one main button, the git facts,
  * its chats, a ⋯ More menu, and the tabs Changes, Checks, Pull request and Previews.
  *
  * The page owns nothing the app owns: opening or starting a chat, trust, retry, a terminal, VS Code
@@ -344,7 +344,7 @@ export function WorktreePage({
   const action = primaryAction(withGit);
   const chatToOpen = facts.chats.runningId ?? facts.chats.waitingId ?? chats[0]?.id ?? null;
   // A Bot's copy changes only through its Bot: it shows its health and offers no git action. A
-  // card's copy (C3) also takes Mark ready and Merge, which the server admits for it.
+  // card's copy also takes Mark ready and Merge, which the server admits for it.
   const cardCopy = row.bot && facts.card === true;
   const bots =
     GIT_KINDS.includes(action.kind) ||

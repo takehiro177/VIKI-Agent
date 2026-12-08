@@ -1,9 +1,9 @@
 """The window's Kanban code-card writes, window token only: the owner's click, or the window's
-automatic first start (E1b): `POST /api/v2/kanban/{vault_id}/start` (`CardLine.start`, 201),
+automatic first start: `POST /api/v2/kanban/{vault_id}/start` (`CardLine.start`, 201),
 `.../publish` (`CardPublish.publish`, 201) and `.../release` (`CardLine.release`, 200). Start's
 body takes an optional `auto`, exactly `true` when sent (else `invalid_body`): sent only for the
 window's automatic first start, which `CardLine.start(auto=True)` admits by its own rules.
-Publish's body takes the same optional `auto` (E2), sent only for the window's automatic publish
+Publish's body takes the same optional `auto`, sent only for the window's automatic publish
 after a passed check, which `CardPublish.publish(auto=True)` pins by its own rules.
 
 These are owner gates (`OWNER_GATES`): they answer only the window's own token and a request
@@ -56,7 +56,7 @@ MAX_BODY_BYTES = 16_384
 _LOGGER = logging.getLogger(__name__)
 
 _CARD_BUSY = "A Bot is working on this card now. Try again once it stops."
-# B3's pull request map (its push, Git, checkout and `gh` codes), then the card's own codes.
+# The pull request map (its push, Git, checkout and `gh` codes), then the card's own codes.
 STATUS = {
     **pr_actions_api.STATUS,
     "invalid_input": 400,

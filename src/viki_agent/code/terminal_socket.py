@@ -209,8 +209,6 @@ class TerminalSocket:
                 )
             )
 
-    # --- terminal.list ---------------------------------------------------------------------------
-
     def _changed(self) -> None:
         if self._cooldown is None:
             self._send_list(reply=False)
@@ -238,8 +236,6 @@ class TerminalSocket:
         self._send("terminal.list", self._list_request, data, seq=service.revision)
         if self._cooldown is None:
             self._cooldown = self._loop.call_later(LIST_INTERVAL_S, self._cooled)
-
-    # --- terminal.agents and terminal.start -----------------------------------------------------
 
     def _request(self, type_: str, fields: dict[str, Any]) -> None:
         if len(self._requests) >= MAX_PENDING:
@@ -271,8 +267,6 @@ class TerminalSocket:
             reply, data = "terminal.refused", {"code": "unavailable"}
         self._send(reply, fields["request_id"], data)
 
-    # --- terminal.close -------------------------------------------------------------------------
-
     def _close_terminal(self, terminal_id: str) -> None:
         """Close the terminal in a task of its own, one at a time per terminal. Closing this
         socket does not cancel it: a close cut short could forget a terminal it never ended."""
@@ -286,8 +280,6 @@ class TerminalSocket:
         del self._closing[terminal_id]
         if not task.cancelled() and (error := task.exception()) is not None:
             _LOGGER.warning("terminal.close failed (%s)", type(error).__name__)
-
-    # --- attachments and the output stream -----------------------------------------------------
 
     def _attach(self, fields: dict[str, Any]) -> None:
         terminal_id, request_id = fields["terminal_id"], fields["request_id"]

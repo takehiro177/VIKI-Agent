@@ -131,6 +131,7 @@ class StatusTracker:
         self._last_output: float | None = None
         self.activity: Activity = None
         self.failed = False
+        self._own_prompt = False  # a failing command done awaits the prompt that follows it
         self.title: str | None = None
 
     def output(
@@ -142,12 +143,17 @@ class StatusTracker:
         prompt: bool,
         command_done: int | None,
         ris: bool,
+        marks: Sequence[str] | None = None,
     ) -> None:
         """Report one scan's worth of newly arrived output. Each argument is that scan's own
         finding, not a running total: `title` is None unless this scan held a fresh OSC 0/2,
         `reports` holds only the OSC 7501 bodies this scan found, in the order they arrived, and
         `prompt` / `ris` / a `command_done` other than None are each true only for a marker this
-        scan held."""
+        scan held. `marks` is the scan's `Scan.marks`, the order of those three markers ("a"
+        prompt, "f" / "d" command done with / without a failure, "r" RIS); None derives it from
+        the flags, a command done first and its prompt after, so the cut of a stream never
+        changes `failed`: a failing command done keeps `failed` through the prompt that follows
+        it, in this scan or the next, and a later prompt or a RIS clears it."""
         now = self._clock()
         if n_bytes > 0:
             self._add_fallback_bytes(now, n_bytes)
@@ -164,9 +170,16 @@ class StatusTracker:
         if bells:
             self._bel_waiting = True
         if prompt or ris:
+            failed, own_prompt = self.failed, self._own_prompt
             self._drop_transient()
-        if command_done:
-            self.failed = True
+            self.failed, self._own_prompt = failed, own_prompt  # the marks below decide both
+        if marks is None:
+            marks = ["r"] if ris else []
+            if command_done is not None:
+                marks.append("f" if command_done else "d")
+            if prompt:
+                marks.append("a")
+        self._apply_marks(marks)
         self._evaluate(now)
 
     def input(self) -> None:
@@ -206,6 +219,21 @@ class StatusTracker:
         if ECHO_S <= elapsed <= FALLBACK_WINDOW_S:
             self._fallback_bytes += n_bytes
 
+    def _apply_marks(self, marks: Sequence[str]) -> None:
+        # A failing command done ("f") keeps `failed` through the one prompt that follows it
+        # (`_own_prompt`); any later prompt ("a") or a RIS ("r") clears it, unless a done or error
+        # record holds it, as `_drop_transient` does.
+        for mark in marks:
+            if mark == "f":
+                self.failed = True
+                self._own_prompt = True
+            elif mark == "d" or (mark == "a" and self._own_prompt):
+                self._own_prompt = False
+            else:
+                self._own_prompt = False
+                if self._record not in ("done", "error"):
+                    self.failed = False
+
     def _drop_transient(self) -> None:
         if self._record in ("done", "error"):
             return
@@ -214,6 +242,7 @@ class StatusTracker:
         self._bel_waiting = False
         self._fallback_bytes = 0
         self.failed = False
+        self._own_prompt = False
 
     def _evaluate(self, now: float) -> None:
         if self._record is not None:

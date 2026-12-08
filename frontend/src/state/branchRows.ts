@@ -49,7 +49,13 @@ export function branchRows(review: ReviewJson): BranchRows {
   for (const row of review.integration?.paths ?? []) committed.set(row.path, row);
   const uncommitted = new Map<string, Side>();
   for (const row of review.entries) uncommitted.set(row.path, row);
-  const paths = [...new Set([...committed.keys(), ...uncommitted.keys()])].sort();
+  // Added in a commit and deleted since: against the base the path never existed, so no row.
+  const paths = [...new Set([...committed.keys(), ...uncommitted.keys()])]
+    .filter(
+      (path) =>
+        !(committed.get(path)?.change === "added" && uncommitted.get(path)?.change === "deleted"),
+    )
+    .sort();
   const rows = paths.map((path): BranchRow => {
     const base = committed.get(path);
     const work = uncommitted.get(path);

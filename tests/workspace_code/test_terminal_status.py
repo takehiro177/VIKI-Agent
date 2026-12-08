@@ -10,6 +10,7 @@ from typing import SupportsIndex
 
 import pytest
 
+from viki_agent.code.terminal_scan import OutputScanner
 from viki_agent.code.terminal_status import (
     ECHO_S,
     FALLBACK_BYTES,
@@ -50,8 +51,9 @@ def _output(
     prompt: bool = False,
     command_done: int | None = None,
     ris: bool = False,
+    marks: Sequence[str] | None = None,
 ) -> None:
-    rig.output(n_bytes, title, reports, bells, prompt, command_done, ris)
+    rig.output(n_bytes, title, reports, bells, prompt, command_done, ris, marks)
 
 
 # ---- parse_report -----------------------------------------------------------------------------
@@ -407,9 +409,11 @@ def test_prompt_drops_a_working_record_and_resets_title_and_failed() -> None:
     rig, _clock = _tracker()
     _output(rig, n_bytes=20, title="some agent title", reports=["state=working"], command_done=1)
     assert rig.failed is True
-    _output(rig, n_bytes=1, prompt=True)
+    _output(rig, n_bytes=1, prompt=True)  # the failed command's own prompt keeps `failed`
     assert rig.activity is None
     assert rig.title is None
+    assert rig.failed is True
+    _output(rig, n_bytes=1, prompt=True)
     assert rig.failed is False
 
 
@@ -476,12 +480,72 @@ def test_prompt_and_nonzero_command_done_in_the_same_scan_leave_failed_true() ->
     assert rig.failed is True
 
 
-def test_a_bare_prompt_after_a_failure_clears_it() -> None:
+def test_the_prompt_after_a_failure_keeps_it_and_a_second_prompt_clears_it() -> None:
     rig, _clock = _tracker()
     _output(rig, n_bytes=1, command_done=1)
     assert rig.failed is True
+    _output(rig, n_bytes=1, prompt=True)  # the failed command's own prompt
+    assert rig.failed is True
     _output(rig, n_bytes=1, prompt=True)
     assert rig.failed is False
+
+
+def test_a_prompt_in_the_scan_after_a_failure_is_its_own_prompt_too() -> None:
+    rig, _clock = _tracker()
+    _output(rig, n_bytes=1, command_done=1, marks=["f"])
+    _output(rig, n_bytes=1, prompt=True, marks=["a"])
+    assert rig.failed is True
+
+
+def test_a_ris_after_a_failure_clears_it() -> None:
+    rig, _clock = _tracker()
+    _output(rig, n_bytes=1, command_done=1)
+    _output(rig, n_bytes=1, ris=True)
+    assert rig.failed is False
+
+
+def _failed_after(stream: bytes, cuts: list[int]) -> bool:
+    """`failed` once `stream`, read in pieces cut at `cuts`, has gone through the real scanner."""
+    rig, _clock = _tracker()
+    scanner = OutputScanner()
+    points = [0, *cuts, len(stream)]
+    for start, end in zip(points, points[1:], strict=False):
+        scan = scanner.feed(stream[start:end], start)
+        rig.output(
+            end - start,
+            scan.title,
+            scan.status,
+            scan.bells,
+            scan.prompt,
+            scan.command_done,
+            scan.ris,
+            scan.marks,
+        )
+    return rig.failed
+
+
+_A, _D1, _D0, _RIS = b"\x1b]133;A\x07", b"\x1b]133;D;1\x07", b"\x1b]133;D;0\x07", b"\x1bc"
+
+
+@pytest.mark.parametrize(
+    ("stream", "failed"),
+    [
+        (b"error text\r\n" + _D1 + _A + b"PS> ", True),  # a failure keeps its own prompt
+        (_D1 + _A + _D0 + _A, False),  # the next command passed
+        (_D1 + _A + _A, False),  # an empty Enter: the next prompt
+        (_D1 + _RIS, False),
+        (_RIS + _D1, True),
+        (_A + _D1 + _A, True),  # a prompt, a failure, and the failure's own prompt
+        (_A + _D1, True),
+        (_D1 + _A + _D1 + _A, True),
+        (_D1 + _A + _D1 + _A + _A, False),
+    ],
+)
+def test_failed_is_the_same_however_the_reads_are_cut(stream: bytes, failed: bool) -> None:
+    assert _failed_after(stream, []) is failed
+    for cut in range(1, len(stream)):
+        assert _failed_after(stream, [cut]) is failed, cut
+    assert _failed_after(stream, list(range(1, len(stream)))) is failed, "byte by byte"
 
 
 # ---- title: raw last -----------------------------------------------------------------------------

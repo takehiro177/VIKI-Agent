@@ -1,4 +1,3 @@
-/** Home tab layout: what is happening now, then what is coming. */
 import { Fragment, type ReactElement, type ReactNode } from "react";
 
 export interface HomeTabProps {

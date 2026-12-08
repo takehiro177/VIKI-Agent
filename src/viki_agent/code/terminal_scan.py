@@ -8,9 +8,12 @@ modes. Everything else (plain text, SGR colour codes, cursor movement, ...) is l
 A `Scan` reports only what this one `feed()` call found: title and command_done are the last one
 seen in this call (`None` if this call saw none, even if an earlier call did), status collects
 every OSC 7501 report body seen in order, bells/prompt/probe/ris are this call's own events, and
-boundary is the absolute offset just past the last byte parsed so far. `Modes` is different: it
-is the scanner's running state, always reflecting the last mode change seen across every call,
-available through `modes()`.
+boundary is the absolute offset just past the last byte parsed so far. `marks` keeps the order
+that the flags above lose: this call's prompt marks ("a"), command-done marks ("f" for a
+non-zero code, "d" for zero) and RISes ("r"), squashed by `squash_marks` to the shortest run
+with the same effect on a consumer's failed state. `Modes` is different: it is the scanner's
+running state, always reflecting the last mode change seen across every call, available through
+`modes()`.
 
 An OSC ends at a BEL or an ST, and a DCS/SOS/PM/APC string at an ST. As in xterm, any other ESC
 also ends either one and starts the next sequence; the scanner ignores an OSC ended that way. A
@@ -26,6 +29,7 @@ bytes fed; `feed()` never raises.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -58,6 +62,19 @@ class Scan:
     command_done: int | None = None
     ris: bool = False
     boundary: int = 0
+    marks: tuple[str, ...] = ()
+
+
+def squash_marks(marks: Sequence[str]) -> tuple[str, ...]:
+    """The shortest run of `marks` ("a" prompt, "f" and "d" command done with and without a
+    failure, "r" RIS) that leaves a consumer's failed state as the whole run does. An "f" or "r"
+    sets that state whatever came before, so what precedes the last one goes; after it (or from
+    the start), only the first "a" or "d" and whether another "a" follows can matter."""
+    cut = max((i for i, mark in enumerate(marks) if mark in "fr"), default=-1)
+    tail = list(marks[cut + 1 :])
+    if tail:
+        tail = tail[:1] + ["a"] * ("a" in tail[1:])
+    return (*marks[cut : cut + 1], *tail)
 
 
 @dataclass(frozen=True)
@@ -213,6 +230,7 @@ class OutputScanner:
         prompt = False
         command_done: int | None = None
         ris = False
+        marks: list[str] = []
         state = dict(vars(self._modes))
 
         for match in _SEQUENCE.finditer(data, pos, limit):
@@ -237,8 +255,10 @@ class OutputScanner:
                     mark = body[4:]
                     if mark == b"A":
                         prompt = True
+                        marks.append("a")
                     elif mark[:2] == b"D;" and mark[2:].isdigit() and len(mark) - 2 <= _MAX_DIGITS:
                         command_done = int(mark[2:])
+                        marks.append("f" if command_done else "d")
             elif kind == "hl" and match.start("hl") - match.start() <= _MAX_PENDING:
                 turn_on = match.group("hl") == b"h"
                 abs_pos = base + match.start()
@@ -248,6 +268,7 @@ class OutputScanner:
             elif kind == "ris":
                 state.update(_POWER_ON)
                 ris = True
+                marks.append("r")
             elif kind == "kpam":
                 state["keypad"] = True
             elif kind == "kpnm":
@@ -260,7 +281,17 @@ class OutputScanner:
             self._hold(tail[1], base + limit, bytearray(data[limit:]))
         if state != vars(self._modes):
             self._modes = Modes(**state)
-        return Scan(title, tuple(status), probe, bells, prompt, command_done, ris, base + limit)
+        return Scan(
+            title,
+            tuple(status),
+            probe,
+            bells,
+            prompt,
+            command_done,
+            ris,
+            base + limit,
+            squash_marks(marks),
+        )
 
     def _hold(self, kind: str, start: int, seq: bytearray) -> None:
         """Keep `seq`, the bytes so far of the open `kind` sequence at absolute offset `start`;

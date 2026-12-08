@@ -14,11 +14,8 @@ import { FAILED } from "../../state/pullFacts";
 import { GH_INSTALL_URL, issueRefusal } from "./Issues";
 import { rootRefusal } from "./rootRefusal";
 
-/** Where Send to chat puts the review: an existing chat, or a new one rooted in the worktree. */
 export type PullChatTarget = { session_id: string } | { workspace_id: string; worktree_id: string };
 
-/** What Review needs for a worktree's pull request: the client, the chats rooted in a worktree,
- * and the window's way of putting text in a chat's message box. */
 export interface ReviewPulls {
   api: PullsApi;
   /** The chats whose root is this worktree, with the titles the window shows for them. */
@@ -49,7 +46,6 @@ export function sendRefusal(code: string): string {
   return rootRefusal(code);
 }
 
-/** A check's result in words. */
 export function checkWords(check: PullCheckJson): string {
   if (check.conclusion !== null) return t(`pulls.check.${check.conclusion}`);
   if (check.status === "IN_PROGRESS") return t("pulls.check.running");

@@ -325,7 +325,6 @@ function pruneFiles(
   return Object.fromEntries(Object.entries(files).filter(([id]) => liveTabs.has(id)));
 }
 
-/** Keep only the entries whose `tN` tab is live. */
 function pruneTerminals(
   terminals: PaneLayout["terminals"],
   liveTabs: ReadonlySet<string>,
@@ -335,7 +334,6 @@ function pruneTerminals(
   );
 }
 
-/** Keep only the entries whose `bN` tab is live. */
 function pruneThreads(
   threads: PaneLayout["threads"],
   liveTabs: ReadonlySet<string>,
@@ -442,7 +440,6 @@ function sameFiles(a: PaneLayout["files"], b: PaneLayout["files"]): boolean {
   });
 }
 
-/** Same entries in two tab-id-to-server-id tables (`terminals` or `threads`). */
 function sameIds(
   a: Readonly<Record<string, string>>,
   b: Readonly<Record<string, string>>,
@@ -838,18 +835,6 @@ export function rebindTerminal(l: PaneLayout, tab: string, id: string): PaneLayo
   const holder = terminalTabOf(l, id);
   if (holder !== undefined && holder !== tab) return l;
   return finish(l, { ...l, terminals: { ...l.terminals, [tab]: id } });
-}
-
-/** Drops the terminal tabs whose terminal is not in `ids`; everything else is `retainTabs`. */
-export function retainTerminals(l: PaneLayout, ids: Iterable<string>): PaneLayout {
-  const listed = new Set(ids);
-  const keep = groups(l)
-    .flatMap((g) => g.tabs)
-    .filter((tab) => {
-      const terminal = terminalOf(l, tab);
-      return terminal === undefined || listed.has(terminal);
-    });
-  return retainTabs(l, keep);
 }
 
 export function pinTab(l: PaneLayout, tab: string, pinned: boolean): PaneLayout {

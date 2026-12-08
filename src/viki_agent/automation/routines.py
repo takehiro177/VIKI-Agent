@@ -418,7 +418,7 @@ def card_line(ref: str) -> str:
     """The two lines that end the first message of a run bound to the Kanban card at `ref`: a
     fixed instruction with no card text on it, then the ref alone as a JSON string.
 
-    F11: a ref is a file name a Bot can write, and this message is sent in the owner's voice, so
+    A ref is a file name a Bot can write, and this message is sent in the owner's voice, so
     the ref never shares a line with template text. `json.dumps`, like the frontend's
     `JSON.stringify`, escapes a real quote but not a look-alike such as U+201D: on a line that
     mixes template prose with a quoted ref, a look-alike can paint as if the quote had closed early

@@ -123,13 +123,10 @@ interface FrameProps {
   onShowBot: BotHomeProps["onShowBot"];
   routines?: ReactNode;
   onOpenSession(sessionId: string): void;
-  /** Usage and lessons, right under the header. */
   top?: ReactNode;
   cards: ReactNode;
 }
 
-/** The region: header, the top slot, the cards part, then the routines slot and the latest-run
- * receipt. */
 function Frame({
   fresh,
   role,
@@ -351,7 +348,7 @@ function BotHomeRead({
     cue,
   });
 
-  // Kanban's rule (E2): a draft PR opened by itself says so in place of "Started by itself".
+  // Kanban's rule: a draft PR opened by itself says so in place of "Started by itself".
   const autoWords = (ref: string): string | null => {
     const run = runs.get(ref)?.run;
     if (run?.auto_published) return t("kanban.card.published_itself");

@@ -11,7 +11,7 @@ is written `settle_s` later, unless a new `turn.started` comes first, so a relay
 next member does not show its card stopped; task, routine, check and fix ends are written at
 once. A claimed run whose session starts no turn within `claim_start_s` ends.
 
-One writer (D-1): before the end of a task, check or fix run is written, a session that has not
+One writer: before the end of a task, check or fix run is written, a session that has not
 closed and reaches a Kanban card's Bot copy (`SessionStore.card_copy_for_session`) is handed to
 `before_end(session_id, idle_only=True)` (the server closes its process there, unless a turn is
 running when the close takes the session's lock), awaited outside the lock for at most
@@ -136,8 +136,6 @@ def _idle(entry: _Session) -> bool:
 
 
 class CardRunWatch:
-    """See the module docstring."""
-
     def __init__(
         self,
         store: SessionStore,
@@ -257,8 +255,6 @@ class CardRunWatch:
                 closing.cancel()
             await asyncio.gather(*closings, return_exceptions=True)
 
-    # --- the fold
-
     def _observe(self, session_id: str, envelope: dict[str, Any]) -> None:
         kind = envelope.get("type")
         if self._closed or kind not in _FOLDED:
@@ -320,8 +316,6 @@ class CardRunWatch:
         """Drop a closed session's entry once nothing waits on it."""
         if entry.closed and _idle(entry) and self._sessions.get(session_id) is entry:
             del self._sessions[session_id]
-
-    # --- run state
 
     def _attach(self, session_id: str, entry: _Session, run: _Run, claimed: bool) -> None:
         if entry.run is not None:
@@ -395,8 +389,6 @@ class CardRunWatch:
         if run.timer is not None:
             run.timer.cancel()
             run.timer = None
-
-    # --- writes
 
     def _queue(self, session_id: str, run: _Run) -> None:
         if not run.queued:

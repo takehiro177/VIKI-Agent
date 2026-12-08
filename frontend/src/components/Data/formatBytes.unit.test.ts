@@ -13,6 +13,12 @@ test("each unit boundary rounds to one decimal", () => {
   expect(formatBytes(1024 * 1024 * 1024)).toBe("1.0 GB");
 });
 
+test("a size that rounds up to a unit step reads in the next unit", () => {
+  expect(formatBytes(1024 * 1024 - 1)).toBe("1.0 MB");
+  expect(formatBytes(1024 ** 3 - 1)).toBe("1.0 GB");
+  expect(formatBytes(1024 * 1024 - 1024)).toBe("1023.0 KB");
+});
+
 test("stops climbing units at TB", () => {
   expect(formatBytes(1024 ** 5)).toBe("1024.0 TB");
 });

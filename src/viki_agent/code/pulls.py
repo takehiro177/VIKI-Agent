@@ -64,6 +64,14 @@ MAX_PULLS = 20
 # issue list.
 MAX_OUTPUT_CHARS = 8 << 20
 MAX_CHECKS = 100
+# The conclusions that count as a failed check, and those not finished or not settled (no
+# conclusion yet counts as pending too). They rank a check before the cut here, and `pr_actions`
+# gates Merge on them; the window's twins are `FAILED` and `PENDING` in
+# frontend/src/state/pullFacts.ts, which decide whether the Merge button shows.
+FAILED_CONCLUSIONS = frozenset(
+    {"FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"}
+)
+PENDING_CONCLUSIONS = frozenset({"PENDING", "EXPECTED", "STALE"})
 MAX_CHECK_NAME_CHARS = 256
 MAX_LINK_CHARS = 2048
 MAX_COMMENTS = 200
@@ -550,11 +558,24 @@ def _pull(item: object, repo: tuple[str, str]) -> tuple[Pull, bool] | None:
 
 def _checks(value: object) -> tuple[Check, ...]:
     """At most `MAX_CHECKS` checks, each a check run or a commit status with a name; others are
-    dropped."""
+    dropped. Past the cap the failed checks stay first, then the unfinished ones, in their own
+    order, so a cut list never reads as passed (the merge gate and the window both read it)."""
     if not isinstance(value, list):
         return ()
-    checks = (_check(item) for item in value if isinstance(item, dict))
-    return tuple(check for check in checks if check is not None)[:MAX_CHECKS]
+    checks = [check for item in value if isinstance(item, dict) if (check := _check(item))]
+    if len(checks) > MAX_CHECKS:
+        checks.sort(key=_unsettled)
+    return tuple(checks[:MAX_CHECKS])
+
+
+def _unsettled(check: Check) -> int:
+    """0 for a failed check, 1 for one not finished or settled, else 2."""
+    if check.conclusion in FAILED_CONCLUSIONS:
+        return 0
+    unfinished = check.status not in (None, "COMPLETED")
+    if check.conclusion is None or check.conclusion in PENDING_CONCLUSIONS or unfinished:
+        return 1
+    return 2
 
 
 def _check(item: dict[str, Any]) -> Check | None:

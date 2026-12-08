@@ -583,6 +583,28 @@ def test_at_most_a_hundred_checks_are_kept(tmp_path: Path) -> None:
     assert len(setup.pull().pull.checks) == MAX_CHECKS == 100
 
 
+def test_past_the_cap_failed_then_unfinished_checks_are_kept_first(tmp_path: Path) -> None:
+    ok = [{"name": f"ok-{index}", "conclusion": "SUCCESS"} for index in range(120)]
+    pending = {"name": "late", "status": "IN_PROGRESS"}
+    failed = [
+        {"name": "red-a", "conclusion": "FAILURE"},
+        {"name": "red-b", "conclusion": "TIMED_OUT"},
+    ]
+    setup = Setup(tmp_path)
+    setup.answer(_out([_pr(7, statusCheckRollup=[*ok, pending, *failed])]))
+    kept = setup.pull().pull.checks
+    assert len(kept) == MAX_CHECKS
+    assert [check.name for check in kept[:3]] == ["red-a", "red-b", "late"]
+    assert [check.name for check in kept[3:5]] == ["ok-0", "ok-1"]  # the rest keep their order
+
+
+def test_a_hundred_failed_checks_cut_to_a_hundred_failed(tmp_path: Path) -> None:
+    rollup = [{"name": f"red-{index}", "conclusion": "FAILURE"} for index in range(130)]
+    setup = Setup(tmp_path)
+    setup.answer(_out([_pr(7, statusCheckRollup=rollup)]))
+    assert {check.conclusion for check in setup.pull().pull.checks} == {"FAILURE"}
+
+
 def test_each_pull_request_field_is_checked(tmp_path: Path) -> None:
     good = _pr(7, updatedAt="2026-11-01T00:00:00Z")
     items = [

@@ -1,12 +1,12 @@
 """Claim task, check and send-back (fix) runs: the window's claim of a fresh session before it
 starts a Kanban card's task thread (`claim_task`, the card's Start) or a check or fix task thread
-(`claim_run`, the Checker launcher; section 4, `docs/work/bot-work-settle.md`).
+(`claim_run`, the Checker launcher).
 
 `claim_run` is `card_runs.bind_run`'s sibling for the two kinds `bind_run` refuses: a window
 claims a brand-new session id for the Checker Bot (a check) or the review seat's Bot (a fix)
 *before* that session's task thread exists, so the card's row is live the instant the launch is
 decided and a second launcher, window or reload sees it at once (`card_runs_live`). `MAX_FIXES`
-caps the number of send-backs one card ever gets, across every review key: the window client (P9)
+caps the number of send-backs one card ever gets, across every review key: the window client
 also refuses a Bot row whose `fixes` already reads at the cap, but that read can be stale, so the
 cap is enforced here too. `claim_run` runs inside the caller's `store._connection(write=True)`
 (storage.py: a fresh connection with `BEGIN IMMEDIATE`, committed on exit), which serializes the
@@ -31,8 +31,8 @@ from viki_agent.messaging.card_runs import CardRunError, card_ref, prune
 from viki_agent.profiles.service import ProfileError
 from viki_agent.profiles.service import _id as profile_id
 
-# At most this many fix (send-back) rows on one card, across every review key (AC-16, AC-17). The
-# window client (P9) also rejects a Bot row whose `fixes` already reads at or above this; this is
+# At most this many fix (send-back) rows on one card, across every review key. The
+# window client also rejects a Bot row whose `fixes` already reads at or above this; this is
 # the enforcement that holds under a race, inside the same write transaction as the insert.
 MAX_FIXES = 2
 
@@ -249,7 +249,7 @@ def _claim(
             raise CardRunError("invalid_input")
         if _review_row(connection, workspace_id, key, "fix", review_key) is not None:
             raise CardRunError("checked")
-        # A-9 (R2-3): name the workspace and the partial index's own condition, so this searches
+        # Name the workspace and the partial index's own condition, so this searches
         # the covering index `card_runs_review` instead of scanning the whole table.
         (fixes,) = connection.execute(
             "SELECT count(*) FROM card_runs WHERE workspace_id=? AND card_key=? AND kind='fix' "

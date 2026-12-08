@@ -202,6 +202,21 @@ async def test_row_reflects_info_and_starts_with_no_verdict() -> None:
     )
 
 
+async def test_the_scans_marks_decide_failed_not_its_flags() -> None:
+    live, pump, _pty, _changes = _rig(_Clock())
+    chunk = b"x"
+    # A failed command, its prompt, then a second prompt in one read: the stream order clears
+    # `failed`; the flags alone (done, then prompt) would keep it.
+    scan = Scan(
+        prompt=True,
+        command_done=1,
+        marks=("f", "a", "a"),
+        boundary=live.end_offset + len(chunk),
+    )
+    pump.on_output(chunk, scan, Modes())
+    assert live.row().failed is False
+
+
 async def test_start_starts_the_pump() -> None:
     live, pump, _pty, _changes = _rig(_Clock())
     live.start()

@@ -233,8 +233,6 @@ export function loadTable(file) {
   return table;
 }
 
-// -- rowFor -----------------------------------------------------------------------------------
-
 /**
  * A table row as it applies on `platform`: when the row's `by_platform` has an entry for that
  * platform, that entry's `texts` and `note` (each when set) replace the row's own; every other

@@ -18,6 +18,7 @@ from viki_agent.code.terminal_scan import (
     OutputScanner,
     Scan,
     fixup,
+    squash_marks,
 )
 
 
@@ -78,6 +79,28 @@ def test_the_apps_own_probe_answer_echoed_back_is_neither_a_probe_nor_a_report()
 
 def test_prompt_mark_osc_133_a() -> None:
     assert OutputScanner().feed(b"\x1b]133;A\x07", 0).prompt is True
+
+
+_A, _D1, _D0, _RIS = b"\x1b]133;A\x07", b"\x1b]133;D;1\x07", b"\x1b]133;D;0\x07", b"\x1bc"
+
+
+@pytest.mark.parametrize(
+    ("stream", "marks"),
+    [
+        (_D1 + _A, ("f", "a")),
+        (_A + _D1, ("f",)),  # a failure sets the state whatever came before it
+        (_D1 + _A + _A + _A, ("f", "a", "a")),
+        (_A + _D0 + _D0 + _A + _A, ("a", "a")),
+        (_A + _A + _D1 + _RIS, ("r",)),
+        (_D1 + _A + _D0 + _A, ("f", "a", "a")),
+        (_D0 + _RIS + _D0, ("r", "d")),
+        (b"\x1b]133;D;\x07" + _A, ("a",)),  # no code: not a command done
+    ],
+)
+def test_marks_keep_the_order_of_prompts_command_dones_and_resets_in_the_shortest_form(
+    stream: bytes, marks: tuple[str, ...]
+) -> None:
+    assert OutputScanner().feed(stream, 0).marks == marks
 
 
 def test_command_done_osc_133_d_needs_a_numeric_code() -> None:
@@ -526,6 +549,7 @@ def _aggregate(scans: list[Scan]) -> Scan:
         prompt=prompt,
         command_done=command_done,
         ris=ris,
+        marks=squash_marks([mark for scan in scans for mark in scan.marks]),
     )
 
 

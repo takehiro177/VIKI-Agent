@@ -156,7 +156,6 @@ export interface TerminalLiveRow {
   title: string;
   /** "folder · branch". */
   caption: string;
-  /** The state in words. */
   line: string;
 }
 
@@ -192,7 +191,6 @@ export function terminalTabMark(
   };
 }
 
-/** One Live now row per listed terminal. */
 export function terminalLiveRows(
   rows: readonly TerminalRow[],
   folders: readonly WorkspaceJson[],
