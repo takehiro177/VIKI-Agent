@@ -46,6 +46,7 @@ export type SettingsPage =
   | "chat"
   | "providers"
   | "workspaces"
+  | "bots"
   | "persona"
   | "privacy"
   | "diagnostics";

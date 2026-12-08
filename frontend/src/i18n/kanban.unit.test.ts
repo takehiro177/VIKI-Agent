@@ -37,7 +37,16 @@ describe("kanban card-line words", () => {
   });
 
   it("word every reason Start can be refused", () => {
-    for (const reason of ["no_project", "several_projects", "no_owner", "not_granted"]) {
+    for (const reason of [
+      "no_project",
+      "several_projects",
+      "no_owner",
+      "not_granted",
+      "no_project_no_bot_project",
+      "no_project_no_seat_bot",
+      "open_bot_settings",
+      "open_bots",
+    ]) {
       expect(words[`kanban.start.${reason}`], reason).toBeTruthy();
     }
     expect(tf("kanban.start.not_granted", { bot: "Engineer", project: "viki" })).toContain(

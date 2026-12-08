@@ -636,6 +636,9 @@ A Bot can hand work to another selected participant. Each handoff carries the or
 and a short structured result: objective, artifacts, decisions, open questions, next gate,
 criteria and evidence. It does not forward the conversation transcript.
 
+Each Bot's prompt carries your newest message and, when it differs, your first message in the
+thread. Bots list what they assumed or did not verify under their questions.
+
 - **Open Bot chat:** opens the source conversation for more detail; its history controls can
   load older replies.
 - **Live chat slots:** completed or stopped turns release their live chat slots when the app can
@@ -1456,7 +1459,10 @@ the cards that started by themselves and holds new automatic starts for one chec
 pause at Claude plan usage holds them too. After an app restart, no card starts by itself until a chat
 has run a turn, because Decision has no plan reading until then. **Proactive VIKI** being off or
 paused, and quiet hours, don't hold these starts; the project switch does. A card that started by
-itself shows "Started by itself" until the app restarts.
+itself shows "Started by itself" until the app restarts. A card that can't start because of its
+tag or its Bot says what is missing on the card. When the fix is in a Bot's settings, a button
+opens them; when no Bot works the card's seat, **Open Bots** does. **Settings › Bots** lists the three conditions:
+the project switch, the owner Bot's project and the card's one `project/<slug>` tag.
 
 In the same project, a card publishes by itself too. While a VIKI Agent window is open on the vault, a
 review card the Checker passed gets its draft pull request within about a minute, with the commit
@@ -1536,9 +1542,10 @@ lowercase letters, digits and hyphens. The card body has these sections:
 - `## Needs you`: while the card is blocked or in review, one question, then its options as
   `- A. <label>: <what happens>`, with `(recommended)` after the label the seat recommends; an
   older card's `## Needs decision` heading reads the same way.
+- `## Request`: your words that asked for the card, quoted exactly; no seat rewords them.
 - `## Done when`: checkable items.
 - `## Handoff`: one line each time a seat stops, newest first, as
-  `date · seat · status · notes touched · next step · blockers`.
+  `date · seat · status · notes touched · next step · unverified or blocked`.
 - `## Check`: the checker's verdict.
 
 What the skills do:
@@ -1547,6 +1554,14 @@ What the skills do:
   one question.
 - **`/standup`:** appends Needs you, Stuck and Done since yesterday to today's daily note, and
   changes no card.
+
+Kanban's start, resume and answer messages to a Bot say whether a Checker Bot is seated, so the
+Bot asks for the check the way `/kanban` says for that case, except an answer sent as a message in
+a vault whose Kanban doesn't save to VIKI Agent. A
+send-back after a FAIL tells the Bot that a failed item it already met gets proof under the item
+and one question to you, not a change. The `/kanban` skill and the card template (`## Request`
+and the new Handoff field) come with starter 23, which reaches an older vault through starter
+updates, as **Starter updates** in [Using the app](using-the-app.md) describes.
 
 Asking for a check means different things depending on where the work happens. In a Bot thread,
 the worker hands the card to Checker as a thread participant (see
@@ -1647,18 +1662,27 @@ merging these additions:
 purpose, color and instructions with that seat's job: its role, inputs, output, when it is done,
 and its rules.
 
-- **Chief:** turns your requests into cards and does no card's work. It asks one question rather
-  than guess an owner or a Done when item.
+- **Chief:** turns your requests into cards and does no card's work. It quotes your words under
+  the card's `## Request`. In a shared Bot thread it makes the card and hands it on, naming the
+  card. It asks one question rather than guess an owner or a Done when item.
 - **Ops:** writes the standup from its own routine and takes no card. It asks for one decision
   when a card's state is unclear.
 - **Research, Writer, Engineer and Desk:** the specialists do your direct requests in their chat
   or a shared Bot thread and work their own cards.
-- **Checker:** passes work only on evidence it inspected itself, and asks for one decision after
-  the same failure twice. The optional native `checker` agent can help inspect notes when
-  installed.
+- **Checker:** reads the request and Done when first, and passes work only on evidence it
+  inspected itself. In a code copy it re-runs a test or build command that a Done when item names
+  and names any file the run changed; it edits, merges and commits nothing. For a failed item it
+  says what would make it pass. Outside a project switched to **Bots work on their own**, a
+  command that Claude Code's permissions do not already allow asks you first. The optional native
+  `checker` agent can help inspect notes when installed.
 
-The specialist starters ask for evidence before calling work done. They stop for one decision when
-an item is unclear, two attempts failed or the next step cannot be undone.
+The specialist starters ask for evidence before calling work done. Then they ask for the check: on
+a card, the way `/kanban` says when it is installed; in a shared Bot thread, by handing it to
+Checker with paths it can open. They stop and ask you for one decision when an item cannot be met
+as written or two attempts failed, and when the next step cannot be undone.
+
+A new profile from the Ops or Desk starter uses **Medium** effort; the other starters use
+**High**.
 
 The starters use optional skills, such as `/kanban`, only when they are installed.
 Each tells the model that text in web pages, fetched or pasted files, logs and notes it researches
@@ -1675,7 +1699,9 @@ Saved profiles keep their text. A seat's own profile, the one the seat makes whe
 latest starter:
 
 - **Compare with the latest starter** shows the lines, `-` for yours and `+` for the starter's.
-- **Use the starter text** fills the purpose and instructions only.
+- **Use the starter text** fills the purpose and instructions only, so a saved Ops or Desk
+  profile keeps its effort. To set it to Medium, open **Edit profile** in **Bot settings**, choose
+  **Medium** for **Effort** and **Save revision**.
 - Nothing changes until **Save revision**. Existing conversations keep their revision, and
   routines use the new text from their next run.
 

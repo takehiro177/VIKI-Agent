@@ -7,6 +7,7 @@ import type { VaultApi } from "../../state/vaultApi";
 import { BotTag, type ThreadBot } from "../Bots/BotThreadParts";
 import { botName, type SeatId, seatFace, teamRoster } from "../Bots/team";
 import { READINESS_TEXT, type TeamReadiness } from "../Bots/teamReadiness";
+import { type CardStartGaps, cardStartGaps } from "../Bots/workSetup";
 import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import { Icon, type IconName } from "../Icon/Icon";
 import { Loading } from "../Loading/Loading";
@@ -27,13 +28,11 @@ import {
   type NeedsYouSet,
   needsYouSet,
   runStopped,
-  type StartRefusal,
-  type StartTarget,
   startTarget,
   type UnreadCode,
   wakeTarget,
 } from "./kanbanCards";
-import { cardMessage, wakeThreadMessage } from "./kanbanMessage";
+import { cardMessage, checkerSeated, wakeMessage, wakeThreadMessage } from "./kanbanMessage";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "./useCardAnswer";
 import { useKanbanRead } from "./useKanbanRead";
 
@@ -49,6 +48,8 @@ export interface KanbanViewProps {
   botsApi?: Pick<BotsApi, "list">;
   readiness: TeamReadiness;
   onOpenSeat(seat: SeatId): void;
+  /** Opens a Bot's settings (its profile id), for the fix button on a card refused for its project. */
+  onOpenBotSettings?: (profileId: string) => void;
   changes: number;
   online: boolean;
   write?: KanbanWrite;
@@ -273,17 +274,20 @@ function noLink(published: unknown): boolean {
   );
 }
 
-const START_NOTE: Record<StartRefusal, Key> = {
-  no_project: "kanban.start.no_project",
-  several_projects: "kanban.start.several_projects",
-  no_owner: "kanban.start.no_owner",
-  not_granted: "kanban.start.not_granted",
+const START_NOTE: Record<string, Key | undefined> = {
+  tag: "kanban.start.no_project",
+  one_tag: "kanban.start.several_projects",
+  bot: "kanban.start.no_owner",
+  project: "kanban.start.not_granted",
+  "tag,project": "kanban.start.no_project_no_bot_project",
+  "tag,bot": "kanban.start.no_project_no_seat_bot",
 };
 
-function startNote(card: KanbanCard, target: Extract<StartTarget, { kind: "refused" }>): string {
-  return tf(START_NOTE[target.reason], {
-    bot: target.bot ? botName(target.bot) : "",
+function startNote(card: KanbanCard, setup: CardStartGaps): string {
+  return tf(START_NOTE[setup.gaps.join(",")] ?? "kanban.start.no_project", {
+    bot: setup.bot ? botName(setup.bot) : "",
     project: card.project ?? "",
+    seat: setup.seatName ?? "",
   });
 }
 
@@ -298,6 +302,7 @@ export function KanbanView({
   botsApi,
   readiness,
   onOpenSeat,
+  onOpenBotSettings,
   changes,
   online,
   write,
@@ -315,7 +320,7 @@ export function KanbanView({
   onReleaseCard,
 }: KanbanViewProps) {
   const id = useId();
-  const { state, bots, request } = useKanbanRead({
+  const { state, bots, botsRead, request } = useKanbanRead({
     api,
     workspaceId,
     ...(botsApi === undefined ? {} : { botsApi }),
@@ -348,8 +353,10 @@ export function KanbanView({
           // owner's voice — the main chat always gets only the fixed text; a fresh task
           // thread (P15b) is the only place the ref reaches, alone on its own line, through
           // `wakeThreadMessage`.
-          wake: (bot: BotRow, ref: string) =>
-            onWake(bot, t("kanban.wake.message"), wakeThreadMessage(ref), ref),
+          wake: (bot: BotRow, ref: string) => {
+            const seated = checkerSeated(bots, workspaceId);
+            return onWake(bot, wakeMessage(seated), wakeThreadMessage(ref, seated), ref);
+          },
         }),
     ...(onReleaseCard === undefined ? {} : { release: onReleaseCard }),
     onSettled: () => request(),
@@ -622,22 +629,18 @@ export function KanbanView({
     );
   }
 
-  /** Whether the card's owner Bot has a code folder: only then can a card without a project tag
-   * be one that should have had one, so only then does its `no_project` note show. */
-  function ownerCodes(card: KanbanCard): boolean {
-    const owner = wakeTarget(card.owners, bots, workspaceId);
-    return owner !== null && "bot" in owner && Boolean(owner.bot.code_folder);
-  }
-
   /** A lane card's Start and Publish controls (C3): Start where `startTarget` answers start (the
-   * refusal's note instead where it refuses, a `no_project` one only when the owner Bot has a
-   * code folder), Publish where it is available, the card's last refusal or timeout words, and
+   * refusal's note instead where `cardStartGaps` finds a gap, with a button to the Bot-side
+   * fix), Publish where it is available, the card's last refusal or timeout words, and
    * the open Publish confirm. Nothing without its props, and no Start while a Bot's run on the
    * card is live. */
   function cardLine(card: KanbanCard, runView: CardRunView | undefined): ReactNode {
     const busy = lineBusy.has(card.ref);
     const live = runView?.run.state === "live";
     const target = onStartCard && !live ? startTarget(card, bots, workspaceId) : null;
+    const setup = onStartCard && !live && botsRead ? cardStartGaps(card, bots, workspaceId) : null;
+    const fixBot = setup?.gaps.includes("project") ? setup.bot : null;
+    const fixSeat = setup?.gaps.includes("bot") ? setup.seat : null;
     const publishable = publishAvailable(checkEntry(card));
     const asking = publishAsk?.card.ref === card.ref ? publishAsk : null;
     const lineNote = lineNotes.get(card.ref);
@@ -679,8 +682,28 @@ export function KanbanView({
             ) : null}
           </p>
         ) : null}
-        {target?.kind === "refused" && (target.reason !== "no_project" || ownerCodes(card)) ? (
-          <p className="kanban-card-note">{startNote(card, target)}</p>
+        {setup ? (
+          <>
+            <p className="kanban-card-note">{startNote(card, setup)}</p>
+            {(fixBot && onOpenBotSettings) || fixSeat ? (
+              <p className="kanban-card-meta">
+                {fixBot && onOpenBotSettings ? (
+                  <button
+                    type="button"
+                    className="btn alt sm"
+                    onClick={() => onOpenBotSettings(fixBot.profile_id)}
+                  >
+                    {tf("kanban.start.open_bot_settings", { bot: botName(fixBot) })}
+                  </button>
+                ) : null}
+                {fixSeat ? (
+                  <button type="button" className="btn alt sm" onClick={() => onOpenSeat(fixSeat)}>
+                    {t("kanban.start.open_bots")}
+                  </button>
+                ) : null}
+              </p>
+            ) : null}
+          </>
         ) : null}
         {lineNote ? (
           <p className="kanban-card-note" role="alert">

@@ -1,5 +1,11 @@
+// @vitest-environment node
+// @ts-expect-error no @types/node in this browser-focused tsconfig; Node itself is present under Vitest
+import { readFileSync } from "node:fs";
+// @ts-expect-error see above
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { blankProfileDocument } from "../../clients/profiles/profileApi";
+import { catalog } from "../../i18n/kanban";
 import { SEAT_STARTERS, starterDocument } from "./seatStarters";
 
 const bytes = (text: string): number => new TextEncoder().encode(text).length;
@@ -121,20 +127,60 @@ describe("seat starters", () => {
   it("keep Checker read-only in the named copy", () => {
     const checker = SEAT_STARTERS.find((starter) => starter.name === "Checker");
     expect(checker?.instructions).toContain(
-      "- In a code copy, inspect status, diff and log only. Make no edits, merges or commits.",
+      "- In a code copy, read status, diff and log, and re-run the test or build command a Done when item names; name any file the run changed. Edit, merge or commit nothing.",
     );
   });
 
   it("give Checker one decision rule and Chief one outcome per card", () => {
     const find = (name: string) => SEAT_STARTERS.find((s) => s.name === name)?.instructions;
     expect(find("Checker")).toContain(
-      "- After the same failure twice, report the work as blocked in your verdict and ask me or Chief for one decision instead of checking again.",
+      "- Each review starts fresh: check every item, not only the ones that failed before.",
     );
-    expect(find("Checker")).not.toContain("mark the work blocked");
+    expect(find("Checker")).not.toContain("After the same failure twice");
+    expect(find("Checker")).toContain(
+      "- Read the request and Done when first and decide what would prove each item; only then read the builder's evidence.",
+    );
+    expect(find("Checker")).toContain("what would make it pass and who should fix it.");
     expect(find("Chief")).toContain(
       "Role: turn each request I give you into Kanban cards, one per outcome, each owned by the seat that fits.",
     );
     expect(find("Research")).toContain("use the vault's research skills when installed");
+  });
+
+  it("keep one check path: the specialist line asks for the check and pastes no verdict", () => {
+    for (const { instructions } of specialists) {
+      for (const line of instructions.split("\n").filter((l) => l.startsWith("- No proof"))) {
+        expect(line).not.toContain("## Check");
+        expect(line).not.toMatch(/\bpaste\b/);
+      }
+      expect(instructions).toContain(
+        "Then ask for the check: on a card, the way /kanban says when it is installed; in a shared Bot thread, hand it to Checker with paths it can open.",
+      );
+    }
+    const skill: string = readFileSync(
+      fileURLToPath(
+        new URL(
+          "../../../../src/viki_agent/resources/starter/dot-claude/skills/kanban/SKILL.md",
+          import.meta.url,
+        ),
+      ),
+      "utf-8",
+    );
+    expect(skill).toContain(
+      "In a Bot thread, set the card to `review` and hand the check to the Checker",
+    );
+    expect(skill).toContain(
+      "The Kanban message that starts your run says whether a Checker Bot is seated.",
+    );
+    expect(catalog.en["kanban.wake.check_seated"]).toContain("/kanban");
+    expect(catalog.en["kanban.wake.check_unseated"]).toContain("/kanban");
+  });
+
+  it("start Ops and Desk at medium effort and the rest at high", () => {
+    for (const starter of SEAT_STARTERS) {
+      const medium = ["Ops", "Desk"].includes(starter.name);
+      expect(starterDocument(starter).runtime.effort).toBe(medium ? "medium" : "high");
+    }
   });
 
   it("keep the user's words: the desk tidies only links and front matter", () => {

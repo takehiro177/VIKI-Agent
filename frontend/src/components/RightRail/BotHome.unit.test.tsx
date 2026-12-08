@@ -28,7 +28,7 @@ import type {
 import type { BotStatus } from "../Bots/botStatus";
 import { TEAM } from "../Bots/team";
 import { KanbanView } from "../Kanban/KanbanView";
-import { wakeThreadMessage } from "../Kanban/kanbanMessage";
+import { wakeMessage, wakeThreadMessage } from "../Kanban/kanbanMessage";
 import type { KanbanWrite, WakeResult } from "../Kanban/useCardAnswer";
 import { BotHome, type BotHomeProps, type BotHomeWork } from "./BotHome";
 
@@ -449,13 +449,44 @@ describe("BotHome answers match Kanban", () => {
       if (kind === "decide") {
         expect(inHome.wakes[0]).toEqual([
           engineer,
-          t("kanban.wake.message"),
-          wakeThreadMessage("kanban/c.md"),
+          wakeMessage(false),
+          wakeThreadMessage("kanban/c.md", false),
           "kanban/c.md",
         ]);
       }
     },
   );
+
+  it("wakes the Bot with the seated text when a Bot holds the Checker seat", async () => {
+    const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(saved());
+    const onWake = vi
+      .fn<
+        (bot: BotRow, text: string, threadText: string | null, ref: string) => Promise<WakeResult>
+      >()
+      .mockResolvedValue("sent");
+    const checker = botNamed("Checker", "checker");
+    const api = cardsApi({ "kanban/c.md": { status: "blocked", tags: OWN } });
+    const view = render(
+      <BotHome
+        {...homeProps(api, {
+          write: writeOf(saveNote),
+          onWake,
+          botsApi: botsOf([engineer, checker]),
+        })}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /A · Ship/ }));
+    await waitFor(() => expect(saveNote).toHaveBeenCalledTimes(1));
+    await screen.findByRole("button", { name: t("kanban.notice.undo") });
+    view.unmount();
+    await waitFor(() => expect(onWake).toHaveBeenCalledTimes(1));
+    expect(onWake.mock.calls[0]).toEqual([
+      engineer,
+      wakeMessage(true),
+      wakeThreadMessage("kanban/c.md", true),
+      "kanban/c.md",
+    ]);
+  });
 
   it("keeps the Undo line up after the card has left Needs you", async () => {
     const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(saved());

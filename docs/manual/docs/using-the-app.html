@@ -724,7 +724,8 @@ start from now on; open chats keep theirs. A shared project shows <strong>Shared
 its page header. Untrusting or removing a project stops sharing it.</li>
 <li><strong>Bots work on their own:</strong> off by default. When it is on, a todo code card whose Bot has this
 project starts by itself while a VIKI Agent window is open on the vault, at most 2 at once; a
-stopped card waits for your Start. The Engineer, Checker and fix
+stopped card waits for your Start. When no Bot of the vault has this project, the switch says so,
+with a button to the Engineer Bot&#x27;s settings, or <strong>Open Bots</strong> when no Bot works that seat. The Engineer, Checker and fix
 sessions of this project&#x27;s code cards run in auto mode, so Claude Code&#x27;s auto mode decides most
 of their commands instead of you (see <a href="#kanban">Kanban</a>). The push guard refuses pushes and
 GitHub changes in the spellings it recognises; it is a guard rail, so protect important branches
@@ -1677,7 +1678,9 @@ Decision&#x27;s <strong>Stop all</strong> stops the cards that started by themse
 for one check interval, and the plan-usage pause holds them too. After an app restart, no card
 starts by itself until a chat has run a turn. <strong>Proactive VIKI</strong> Off or Pause and quiet hours don&#x27;t
 hold these starts; the project switch does. A card that started by itself shows &quot;Started by
-itself&quot; until the app restarts.</p>
+itself&quot; until the app restarts. A card that can&#x27;t start because of its tag or its Bot says why on
+the card, with a button when the fix is in a Bot&#x27;s settings or in Bots, and <strong>Settings › Bots</strong>
+lists the three conditions.</p>
 <p>A card the Checker passed also publishes by itself in that project, within about a minute while a
 window is open: the commit the check started from is pushed and a draft pull request opens, with
 no look from you. It happens at most once per check. The project switch and <strong>Stop all</strong> (or the

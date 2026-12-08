@@ -307,6 +307,7 @@ import {
   applyAppearance,
   usePrefersLight,
 } from "./components/Settings/appearance";
+import { BotsPage } from "./components/Settings/BotsPage";
 import { accountPicking, extraAccounts } from "./components/Settings/claudeAccounts";
 import { DiagnosticsPage } from "./components/Settings/DiagnosticsPage";
 import { PersonaPage } from "./components/Settings/PersonaPage";
@@ -601,6 +602,7 @@ const SETTINGS_PAGES = [
   "chat",
   "providers",
   "workspaces",
+  "bots",
   "persona",
   "privacy",
   "diagnostics",
@@ -7798,6 +7800,18 @@ export function App({
             onCommand={onCommand}
           />
         );
+      case "bots":
+        return (
+          <BotsPage
+            botsApi={botsAvailable ? (botsApi ?? null) : null}
+            vaultId={activeVault?.kind === "vault" ? activeVault.workspace_id : null}
+            folders={shellSnapshot.workspaces?.workspaces ?? []}
+            autoIds={autoIds}
+            onOpenProject={openProjectSettings}
+            onOpenBotSettings={openBotSettings}
+            onOpenBots={openProfiles}
+          />
+        );
       case "persona":
         return (
           <PersonaPage
@@ -8129,6 +8143,9 @@ export function App({
     return idle() ? "failed" : "busy";
   }
 
+  /** True while the Checker runs in this vault: the window can save to it and a Bot holds the seat. */
+  const checksHere = (id: string) => writeScope?.workspaceId === id && checkerVaults.has(id);
+
   /** A stopped card's Resume (section 4): a fresh task thread of the run's own Bot (never
    * necessarily the card's current wakeTarget — the caller, KanbanView's `resumeItem`, already
    * resolved that), carrying `resumeThreadMessage(ref)` unread (F11) and bound to `ref` the same
@@ -8137,7 +8154,7 @@ export function App({
    * `failed`. Never selects or shows the thread. */
   async function resumeCard(bot: BotRow, ref: string): Promise<WakeResult> {
     if (bot.workspace_id !== shellStore.getSnapshot().workspaces?.active_id) return "failed";
-    const text = resumeThreadMessage(ref);
+    const text = resumeThreadMessage(ref, checksHere(bot.workspace_id));
     if (text === null) return "failed";
     const room = botTaskRoom(bot);
     if (room === null) return "failed";
@@ -8294,8 +8311,11 @@ export function App({
     )
       throw new CardLineApiError("unavailable");
     // A todo card is picked up fresh; a working one was stopped mid-run and continues.
+    const seated = checksHere(vaultId);
     const text =
-      card.status === "todo" ? startThreadMessage(card.ref) : resumeThreadMessage(card.ref);
+      card.status === "todo"
+        ? startThreadMessage(card.ref, seated)
+        : resumeThreadMessage(card.ref, seated);
     const room = botTaskRoom(bot);
     if (text === null || sessionsBlocked || room === null)
       throw new CardLineApiError("unavailable");
@@ -8616,6 +8636,18 @@ export function App({
     }));
   }
 
+  /** A project's page on its Settings tab, without moving focus to the trust button. */
+  function openProjectSettings(workspaceId: string): void {
+    if (view !== "projects" && !navigate({ view: "projects" })) return;
+    setProjectsNote(null);
+    setProjectsSelection({ kind: "project", workspaceId });
+    setProjectLanding((landing) => ({
+      workspaceId,
+      serial: (landing?.serial ?? 0) + 1,
+      focus: false,
+    }));
+  }
+
   function openChatFromProjects(sessionId: string): void {
     if (navigate({ view: "chat" })) openSession(sessionId, true);
   }
@@ -8818,6 +8850,16 @@ export function App({
               if (currentNavigation.current.view === "projects") setProjectsSelection(null);
             }}
             onOpenInVsCode={(id) => viki.actions.openCode(id, "", null)}
+            {...(botsApi && botsAvailable && activeVault?.kind === "vault"
+              ? {
+                  botWork: {
+                    api: botsApi,
+                    vaultId: activeVault.workspace_id,
+                    onOpenBots: openProfiles,
+                    onOpenBotSettings: openBotSettings,
+                  },
+                }
+              : {})}
           />
         }
         rootsApi={rootsApi}
@@ -8984,6 +9026,7 @@ export function App({
               onOpenSeat={(seat) => {
                 if (showBot(null)) setSeatRequest(seat);
               }}
+              {...(profileApi ? { onOpenBotSettings: openBotSettings } : {})}
               changes={(appSnapshot.kanban?.[activeVault.workspace_id] ?? 0) + kanbanBump}
               online={online}
               {...(writeScope ? { write: { api: vaultApi, ...writeScope } } : {})}

@@ -20,7 +20,7 @@ import { SEND_ARM_MS } from "./KanbanNeedsYou";
 import { type CardPublishValues, KanbanView, type KanbanViewProps } from "./KanbanView";
 import type { CardAnswer } from "./kanbanBody";
 import { KANBAN_BODY_CAP } from "./kanbanCards";
-import { cardMessage, wakeThreadMessage } from "./kanbanMessage";
+import { cardMessage, wakeMessage, wakeThreadMessage } from "./kanbanMessage";
 import { type KanbanWrite, UNDO_MS, type WakeResult } from "./useCardAnswer";
 import { KANBAN_RETRY_MS } from "./useKanbanRead";
 
@@ -507,10 +507,45 @@ describe("KanbanView", () => {
     // P13: onWake's own fourth argument is the plain ref, for wakeBusy's task-thread bind.
     expect(onWake).toHaveBeenCalledWith(
       engineer,
-      t("kanban.wake.message"),
-      wakeThreadMessage("kanban/b.md"),
+      wakeMessage(false),
+      wakeThreadMessage("kanban/b.md", false),
       "kanban/b.md",
     );
+  });
+
+  it("tells the woken Bot who checks the card: seated when a Bot holds the Checker seat", async () => {
+    const engineer = botNamed("Engineer", seatProfileId("engineer"));
+    const checker = botNamed("Checker", seatProfileId("checker"));
+    const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(saveOutcome());
+    const onWake = vi
+      .fn<
+        (bot: BotRow, text: string, threadText: string | null, ref: string) => Promise<WakeResult>
+      >()
+      .mockResolvedValue("sent");
+    const api: Api = {
+      entries: async () => listingOf(["kanban/b.md"]),
+      metadata: async () =>
+        batchOf([item("kanban/b.md", { status: "blocked", tags: ["owner/engineer"] })]),
+      note: async () => rawNote(cardSource("blocked")),
+    };
+    const view = setup(api, {
+      botsApi: botsOf([engineer, checker]),
+      write: writeOf(saveNote),
+      onWake,
+    });
+    await waitFor(() => expect(screen.getAllByText("Engineer").length).toBeGreaterThan(0));
+    fireEvent.click(await screen.findByRole("button", { name: /A · Ship/ }));
+    await waitFor(() => expect(saveNote).toHaveBeenCalledTimes(1));
+    await screen.findByRole("button", { name: t("kanban.notice.undo") });
+    view.unmount();
+    await waitFor(() => expect(onWake).toHaveBeenCalledTimes(1));
+    expect(onWake).toHaveBeenCalledWith(
+      engineer,
+      wakeMessage(true),
+      wakeThreadMessage("kanban/b.md", true),
+      "kanban/b.md",
+    );
+    expect(wakeMessage(true)).not.toBe(wakeMessage(false));
   });
 
   // F11: a ref is a Bot-writable file name, up to 512 code points, and the wake message is sent
@@ -539,8 +574,8 @@ describe("KanbanView", () => {
     await waitFor(() => expect(onWake).toHaveBeenCalledTimes(1));
     expect(onWake).toHaveBeenCalledWith(
       engineer,
-      t("kanban.wake.message"),
-      wakeThreadMessage(hostileRef),
+      wakeMessage(false),
+      wakeThreadMessage(hostileRef, false),
       hostileRef,
     );
     expect(onWake.mock.calls[0]?.[1]).not.toContain(hostileRef);
@@ -1830,15 +1865,86 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       expect((await within(tile).findByRole("alert")).textContent).toBe(t("kanban.refusal.other"));
     });
 
-    it("shows no no_project note when the owner Bot has no code folder", async () => {
+    it("says why a folderless Engineer's untagged card can't start, and opens that Bot's settings", async () => {
       const plain = botNamed("Engineer", seatProfileId("engineer"));
       const onStartCard = vi.fn();
-      setup(todoApi(["owner/engineer"]), { botsApi: botsOf([plain]), onStartCard });
+      const onOpenBotSettings = vi.fn();
+      setup(todoApi(["owner/engineer"]), {
+        botsApi: botsOf([plain]),
+        onStartCard,
+        onOpenBotSettings,
+      });
       const tile = await waitFor(() => cardOf("kanban/c.md"));
-      // The owner Bot resolves (its tag shows) before the note would.
-      await waitFor(() => expect(tagName(tile)).toBe("Engineer"));
-      expect(within(tile).queryByText(t("kanban.start.no_project"))).toBeNull();
+      await within(tile).findByText(
+        tf("kanban.start.no_project_no_bot_project", { bot: "Engineer" }),
+      );
       expect(within(tile).queryByRole("button", { name: "Start" })).toBeNull();
+      fireEvent.click(within(tile).getByRole("button", { name: "Open Engineer's settings" }));
+      expect(onOpenBotSettings).toHaveBeenCalledWith(seatProfileId("engineer"));
+    });
+
+    it("shows no start note while the Bots list is pending, then the note once it resolves", async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((ok) => {
+        release = ok;
+      });
+      const plain = botNamed("Engineer", seatProfileId("engineer"));
+      const botsApi: Bots = {
+        list: async () => {
+          await gate;
+          return { bots: [plain], scheduler };
+        },
+      };
+      setup(todoApi(["owner/engineer"]), { botsApi, onStartCard: vi.fn() });
+      const tile = await waitFor(() => cardOf("kanban/c.md"));
+      const note = tf("kanban.start.no_project_no_bot_project", { bot: "Engineer" });
+      expect(within(tile).queryByText(note)).toBeNull();
+      expect(
+        within(tile).queryByText(tf("kanban.start.no_project_no_seat_bot", { seat: "Engineer" })),
+      ).toBeNull();
+      await act(async () => release());
+      await within(tile).findByText(note);
+    });
+
+    it("says no Bot works the seat and opens Bots for it", async () => {
+      const onOpenSeat = vi.fn();
+      setup(todoApi(["owner/engineer"]), { botsApi: botsOf([]), onStartCard: vi.fn(), onOpenSeat });
+      const tile = await waitFor(() => cardOf("kanban/c.md"));
+      await within(tile).findByText(
+        tf("kanban.start.no_project_no_seat_bot", { seat: "Engineer" }),
+      );
+      fireEvent.click(within(tile).getByRole("button", { name: "Open Bots" }));
+      expect(onOpenSeat).toHaveBeenCalledWith("engineer");
+    });
+
+    it("opens the Bot's settings from a not-granted note, and shows no button without the prop", async () => {
+      const other = codeBot("Engineer", "engineer", "other");
+      const onOpenBotSettings = vi.fn();
+      const { unmount } = setup(todoApi(), {
+        botsApi: botsOf([other]),
+        onStartCard: vi.fn(),
+        onOpenBotSettings,
+      });
+      const tile = await waitFor(() => cardOf("kanban/c.md"));
+      fireEvent.click(
+        await within(tile).findByRole("button", { name: "Open Engineer's settings" }),
+      );
+      expect(onOpenBotSettings).toHaveBeenCalledWith(seatProfileId("engineer"));
+      unmount();
+      setup(todoApi(), { botsApi: botsOf([other]), onStartCard: vi.fn() });
+      const again = await waitFor(() => cardOf("kanban/c.md"));
+      await within(again).findByText(
+        tf("kanban.start.not_granted", { bot: "Engineer", project: "viki" }),
+      );
+      expect(within(again).queryByRole("button", { name: /settings/ })).toBeNull();
+    });
+
+    it("stays silent on a vault-only card whose owner is not the Engineer", async () => {
+      const scout = botNamed("Scout", seatProfileId("research"));
+      setup(todoApi(["owner/research"]), { botsApi: botsOf([scout]), onStartCard: vi.fn() });
+      const tile = await waitFor(() => cardOf("kanban/c.md"));
+      await waitFor(() => expect(tagName(tile)).toBe("Scout"));
+      expect(tile.textContent).not.toContain("can't start");
     });
 
     it("shows the refusal note, not the button, when the card cannot start", async () => {

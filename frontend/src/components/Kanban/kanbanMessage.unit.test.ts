@@ -8,10 +8,14 @@ import {
   fixThreadMessage,
   resumeThreadMessage,
   startThreadMessage,
+  wakeMessage,
   wakeThreadMessage,
 } from "./kanbanMessage";
 
 const DATE = "2026-11-19";
+const SEATED =
+  "A Checker Bot is seated here: ask for the check as /kanban says when one is seated.";
+const UNSEATED = "No Checker Bot is seated here: ask for the check as /kanban says when none is.";
 
 const option = (over: Partial<CardOption> = {}): CardOption => ({
   letter: "A",
@@ -146,16 +150,28 @@ describe("cardMessage", () => {
 
 describe("wakeThreadMessage", () => {
   it("builds the thread-wake message for kanban/b.md as the one literal text, two lines", () => {
-    const expected = `Kanban: I answered one of your cards. Load /kanban, then continue the card named on the next line, a JSON string; its newest Handoff line is mine.
+    const expected = (
+      check: string,
+    ) => `Kanban: I answered one of your cards. Load /kanban, then continue the card named on the next line, a JSON string; its newest Handoff line is mine. ${check}
 "kanban/b.md"`;
-    const text = wakeThreadMessage("kanban/b.md");
-    expect(text).toBe(expected);
+    const text = wakeThreadMessage("kanban/b.md", true);
+    expect(text).toBe(expected(SEATED));
     expect((text ?? "").split("\n")).toHaveLength(2);
+    expect(wakeThreadMessage("kanban/b.md", false)).toBe(expected(UNSEATED));
+  });
+
+  it("says who checks in the one-line wake message", () => {
+    expect(wakeMessage(true)).toBe(
+      `Kanban: I answered one of your cards. Load /kanban, then continue the card whose newest Handoff line is mine. ${SEATED}`,
+    );
+    expect(wakeMessage(false)).toBe(
+      `Kanban: I answered one of your cards. Load /kanban, then continue the card whose newest Handoff line is mine. ${UNSEATED}`,
+    );
   });
 
   it("keeps a ref holding quotes and control characters alone on the last line", () => {
     const ref = 'kanban/a "b".md';
-    const text = wakeThreadMessage(ref);
+    const text = wakeThreadMessage(ref, true);
     expect(text).not.toBeNull();
     const lines = (text ?? "").split("\n");
     expect(lines).toHaveLength(2);
@@ -165,30 +181,33 @@ describe("wakeThreadMessage", () => {
   it("caps the ref at 200 code points, counted as code points not UTF-16 units", () => {
     const refOk = `kanban/${"\u{1F600}".repeat(190)}.md`; // 7 + 190 + 3 = 200 code points
     const refOver = `kanban/${"\u{1F600}".repeat(191)}.md`; // 201 code points
-    expect(wakeThreadMessage(refOk)).not.toBeNull();
-    expect(wakeThreadMessage(refOver)).toBeNull();
+    expect(wakeThreadMessage(refOk, true)).not.toBeNull();
+    expect(wakeThreadMessage(refOver, true)).toBeNull();
   });
 
   it("refuses a hidden character in the ref", () => {
     const hidden = ["\u{202E}", "\u{200B}", "\u{E0041}", "\u{2028}"];
     for (const ch of hidden) {
-      expect(wakeThreadMessage(`kanban/b${ch}.md`)).toBeNull();
+      expect(wakeThreadMessage(`kanban/b${ch}.md`, true)).toBeNull();
     }
   });
 });
 
 describe("resumeThreadMessage", () => {
   it("builds the resume-thread message for kanban/b.md as the one literal text, two lines", () => {
-    const expected = `Kanban: your earlier run stopped before it finished a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line. Never push or open a pull request; VIKI Agent publishes from the card.
+    const expected = (
+      check: string,
+    ) => `Kanban: your earlier run stopped before it finished a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line. Never push or open a pull request; VIKI Agent publishes from the card. ${check}
 "kanban/b.md"`;
-    const text = resumeThreadMessage("kanban/b.md");
-    expect(text).toBe(expected);
+    const text = resumeThreadMessage("kanban/b.md", true);
+    expect(text).toBe(expected(SEATED));
     expect((text ?? "").split("\n")).toHaveLength(2);
+    expect(resumeThreadMessage("kanban/b.md", false)).toBe(expected(UNSEATED));
   });
 
   it("keeps a ref holding quotes and control characters alone on the last line", () => {
     const ref = 'kanban/a "b".md';
-    const text = resumeThreadMessage(ref);
+    const text = resumeThreadMessage(ref, true);
     expect(text).not.toBeNull();
     const lines = (text ?? "").split("\n");
     expect(lines).toHaveLength(2);
@@ -198,14 +217,14 @@ describe("resumeThreadMessage", () => {
   it("caps the ref at 200 code points, counted as code points not UTF-16 units", () => {
     const refOk = `kanban/${"\u{1F600}".repeat(190)}.md`; // 7 + 190 + 3 = 200 code points
     const refOver = `kanban/${"\u{1F600}".repeat(191)}.md`; // 201 code points
-    expect(resumeThreadMessage(refOk)).not.toBeNull();
-    expect(resumeThreadMessage(refOver)).toBeNull();
+    expect(resumeThreadMessage(refOk, true)).not.toBeNull();
+    expect(resumeThreadMessage(refOver, true)).toBeNull();
   });
 
   it("refuses a hidden character in the ref", () => {
     const hidden = ["\u{202E}", "\u{200B}", "\u{E0041}", "\u{2028}"];
     for (const ch of hidden) {
-      expect(resumeThreadMessage(`kanban/b${ch}.md`)).toBeNull();
+      expect(resumeThreadMessage(`kanban/b${ch}.md`, true)).toBeNull();
     }
   });
 });
@@ -245,7 +264,7 @@ describe("checkThreadMessage", () => {
 
 describe("fixThreadMessage", () => {
   it("builds the fix-thread message for kanban/b.md as the one literal text, two lines", () => {
-    const expected = `Kanban: Checker failed a card you set to review. Load /kanban, then fix the card named on the next line, a JSON string, as its ## Check says, and set it to review again. Never push or open a pull request; VIKI Agent publishes from the card.
+    const expected = `Kanban: Checker failed a card you set to review. Load /kanban, then fix the card named on the next line, a JSON string, as its ## Check says, and set it to review again. If a failed item is already met, leave the work as it is: put the proof under that item, then block the card with one question for me. Never push or open a pull request; VIKI Agent publishes from the card.
 "kanban/b.md"`;
     const text = fixThreadMessage("kanban/b.md");
     expect(text).toBe(expected);
@@ -278,35 +297,38 @@ describe("fixThreadMessage", () => {
 
 describe("startThreadMessage", () => {
   it("builds the start-thread message for kanban/b.md as the one literal text, two lines", () => {
-    const expected = `Kanban: you start a card. Load /kanban, then work the card named on the next line, a JSON string. Work only in the worktree this chat names; commit on its branch. Never push or open a pull request; VIKI Agent publishes from the card.
+    const expected = (
+      check: string,
+    ) => `Kanban: you start a card. Load /kanban, then work the card named on the next line, a JSON string. Work only in the worktree this chat names; commit on its branch. Never push or open a pull request; VIKI Agent publishes from the card. ${check}
 "kanban/b.md"`;
-    const text = startThreadMessage("kanban/b.md");
-    expect(text).toBe(expected);
+    const text = startThreadMessage("kanban/b.md", true);
+    expect(text).toBe(expected(SEATED));
     expect((text ?? "").split("\n")).toHaveLength(2);
+    expect(startThreadMessage("kanban/b.md", false)).toBe(expected(UNSEATED));
   });
 
   it("keeps a quoted ref alone on the last line, and refuses a hidden character or a long ref", () => {
     const ref = 'kanban/a "b".md';
-    expect((startThreadMessage(ref) ?? "").split("\n")[1]).toBe(JSON.stringify(ref));
-    expect(startThreadMessage("kanban/b\u{202E}.md")).toBeNull();
-    expect(startThreadMessage(`kanban/${"x".repeat(191)}.md`)).toBeNull();
+    expect((startThreadMessage(ref, true) ?? "").split("\n")[1]).toBe(JSON.stringify(ref));
+    expect(startThreadMessage("kanban/b\u{202E}.md", true)).toBeNull();
+    expect(startThreadMessage(`kanban/${"x".repeat(191)}.md`, false)).toBeNull();
   });
 });
 
 describe("publish clause in the four ref-only card-work messages", () => {
   const CLAUSE = "Never push or open a pull request; VIKI Agent publishes from the card.";
-  const cases = [
-    ["resumeThreadMessage", resumeThreadMessage],
-    ["checkThreadMessage", checkThreadMessage],
-    ["fixThreadMessage", fixThreadMessage],
-    ["startThreadMessage", startThreadMessage],
-  ] as const;
-  for (const [name, build] of cases) {
+  const cases: [string, (ref: string) => string | null, string][] = [
+    ["resumeThreadMessage", (r) => resumeThreadMessage(r, true), ` ${SEATED}`],
+    ["checkThreadMessage", checkThreadMessage, ""],
+    ["fixThreadMessage", fixThreadMessage, ""],
+    ["startThreadMessage", (r) => startThreadMessage(r, false), ` ${UNSEATED}`],
+  ];
+  for (const [name, build, tail] of cases) {
     it(`${name} ends its instruction line with the clause and keeps the ref alone on its own line`, () => {
       const ref = 'kanban/a "b".md';
       const lines = (build(ref) ?? "").split("\n");
       expect(lines).toHaveLength(2);
-      expect(lines[0]?.endsWith(CLAUSE)).toBe(true);
+      expect(lines[0]?.endsWith(CLAUSE + tail)).toBe(true);
       expect(lines[1]).toBe(JSON.stringify(ref));
     });
   }
