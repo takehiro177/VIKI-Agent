@@ -232,7 +232,7 @@ def test_a_branch_with_a_unique_commit_is_not_proven_even_when_pushed(tmp_path: 
     assert _proof(git, root) == NOT_PROVEN
 
 
-def _changelog(root: Path, *, attribute: str, setup: Callable[[Path], None]) -> None:
+def _changelog(root: Path, *, attribute: str, setup: Callable[[Path], object]) -> None:
     """`main` and a pushed `BRANCH` that both add an entry to `CHANGELOG.md`, the branch's own
     on no base; `setup` configures the repository, and `attribute` is committed as its
     `.gitattributes` first when not empty."""
