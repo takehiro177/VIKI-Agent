@@ -307,6 +307,7 @@ import {
   applyAppearance,
   usePrefersLight,
 } from "./components/Settings/appearance";
+import { BotsPage } from "./components/Settings/BotsPage";
 import { accountPicking, extraAccounts } from "./components/Settings/claudeAccounts";
 import { DiagnosticsPage } from "./components/Settings/DiagnosticsPage";
 import { PersonaPage } from "./components/Settings/PersonaPage";
@@ -601,6 +602,7 @@ const SETTINGS_PAGES = [
   "chat",
   "providers",
   "workspaces",
+  "bots",
   "persona",
   "privacy",
   "diagnostics",
@@ -7798,6 +7800,18 @@ export function App({
             onCommand={onCommand}
           />
         );
+      case "bots":
+        return (
+          <BotsPage
+            botsApi={botsAvailable ? (botsApi ?? null) : null}
+            vaultId={activeVault?.kind === "vault" ? activeVault.workspace_id : null}
+            folders={shellSnapshot.workspaces?.workspaces ?? []}
+            autoIds={autoIds}
+            onOpenProject={openProjectSettings}
+            onOpenBotSettings={openBotSettings}
+            onOpenBots={openProfiles}
+          />
+        );
       case "persona":
         return (
           <PersonaPage
@@ -8622,6 +8636,18 @@ export function App({
     }));
   }
 
+  /** A project's page on its Settings tab, without moving focus to the trust button. */
+  function openProjectSettings(workspaceId: string): void {
+    if (view !== "projects" && !navigate({ view: "projects" })) return;
+    setProjectsNote(null);
+    setProjectsSelection({ kind: "project", workspaceId });
+    setProjectLanding((landing) => ({
+      workspaceId,
+      serial: (landing?.serial ?? 0) + 1,
+      focus: false,
+    }));
+  }
+
   function openChatFromProjects(sessionId: string): void {
     if (navigate({ view: "chat" })) openSession(sessionId, true);
   }
@@ -8824,6 +8850,16 @@ export function App({
               if (currentNavigation.current.view === "projects") setProjectsSelection(null);
             }}
             onOpenInVsCode={(id) => viki.actions.openCode(id, "", null)}
+            {...(botsApi && botsAvailable && activeVault?.kind === "vault"
+              ? {
+                  botWork: {
+                    api: botsApi,
+                    vaultId: activeVault.workspace_id,
+                    onOpenBots: openProfiles,
+                    onOpenBotSettings: openBotSettings,
+                  },
+                }
+              : {})}
           />
         }
         rootsApi={rootsApi}
@@ -8990,6 +9026,7 @@ export function App({
               onOpenSeat={(seat) => {
                 if (showBot(null)) setSeatRequest(seat);
               }}
+              {...(profileApi ? { onOpenBotSettings: openBotSettings } : {})}
               changes={(appSnapshot.kanban?.[activeVault.workspace_id] ?? 0) + kanbanBump}
               online={online}
               {...(writeScope ? { write: { api: vaultApi, ...writeScope } } : {})}

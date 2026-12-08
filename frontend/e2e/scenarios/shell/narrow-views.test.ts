@@ -374,7 +374,7 @@ test("every view fits the narrow window, every Settings tab fits, and Escape ret
       expect(region.left, region.name).toBeGreaterThanOrEqual(-1);
       expect(region.right, region.name).toBeLessThanOrEqual(fit.width + 1);
     }
-    expect(fit.tabs).toHaveLength(8);
+    expect(fit.tabs).toHaveLength(9);
     for (const tab of fit.tabs) {
       for (const box of tab.boxes) {
         expect(box.left, tab.label ?? "tab").toBeGreaterThanOrEqual(fit.nav.left - 1);

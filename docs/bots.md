@@ -1455,7 +1455,10 @@ the cards that started by themselves and holds new automatic starts for one chec
 pause at Claude plan usage holds them too. After an app restart, no card starts by itself until a chat
 has run a turn, because Decision has no plan reading until then. **Proactive VIKI** being off or
 paused, and quiet hours, don't hold these starts; the project switch does. A card that started by
-itself shows "Started by itself" until the app restarts.
+itself shows "Started by itself" until the app restarts. A card that can't start because of its
+tag or its Bot says what is missing on the card. When the fix is in a Bot's settings, a button
+opens them; when no Bot works the card's seat, **Open Bots** does. **Settings › Bots** lists the three conditions:
+the project switch, the owner Bot's project and the card's one `project/<slug>` tag.
 
 In the same project, a card publishes by itself too. While a VIKI Agent window is open on the vault, a
 review card the Checker passed gets its draft pull request within about a minute, with the commit

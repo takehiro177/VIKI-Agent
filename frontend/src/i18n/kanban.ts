@@ -171,7 +171,13 @@ export const catalog = defineCatalog({
       "This card has more than one project/ tag. Keep one, and it can start.",
     "kanban.start.no_owner": "No Bot works this card's owner seat, so it can't start.",
     "kanban.start.not_granted":
-      "{bot} isn't granted the {project} project, so the card can't start. Grant it in {bot}'s settings.",
+      "{bot} doesn't have the {project} project, so the card can't start. Choose it in Bots › {bot} › Bot settings › Project.",
+    "kanban.start.no_project_no_bot_project":
+      "This card has no project/<slug> tag, and {bot} has no project, so it can't start. Add the tag, and choose the project in Bots › {bot} › Bot settings › Project.",
+    "kanban.start.no_project_no_seat_bot":
+      "This card has no project/<slug> tag, and no Bot works the {seat} seat, so it can't start. Add the tag, and add a Bot for that seat in Bots.",
+    "kanban.start.open_bot_settings": "Open {bot}'s settings",
+    "kanban.start.open_bots": "Open Bots",
     // Refusal codes of the card-line routes that `projects.refusal.*` doesn't word.
     "kanban.refusal.card_held": "Another Bot is working on this card now.",
     "kanban.refusal.not_granted": "That Bot isn't granted this card's project.",
