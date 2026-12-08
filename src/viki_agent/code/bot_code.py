@@ -36,7 +36,7 @@ from viki_agent.code.code_api import GIT_SETTINGS_CHANGED
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.session_roots import LiveActor, SessionRoots
 from viki_agent.code.worktrees import MAX_WORKTREES, WorktreeError, WorktreeService
-from viki_agent.domain import Workspace
+from viki_agent.domain import CARD_VAULT_POLICIES, Workspace
 from viki_agent.drivers.base import StartError
 from viki_agent.events import CodeCopy
 from viki_agent.messaging.bot_threads import BotThreadService
@@ -290,9 +290,10 @@ class BotCode:
                 "WHERE session_id=? AND state IN ('released','former') LIMIT 1",
                 (session_id,),
             ).fetchone()
-        if owner is not None and owner[6] != "ordinary":
-            # A Bot session prepared in a read-only or protected vault reaches this hook too, and
-            # a copy is an ordinary-vault feature: such a session has none and is not refused.
+        if owner is not None and owner[6] not in CARD_VAULT_POLICIES:
+            # A Bot session prepared in a read-only vault reaches this hook too, and a card's
+            # copy serves ordinary and protected vaults only: such a session has none and is not
+            # refused.
             return None
         bot_id = owner[2] if owner is not None and owner[3] is not None else None
         copies: list[BotCodeCopyRow] = []
@@ -336,7 +337,7 @@ class BotCode:
             vault = self._workspaces.get(owner[4])
         except WorkspaceError:
             raise _refused("unavailable") from None
-        if vault.policy != "ordinary" or not vault.persistent:
+        if vault.policy not in CARD_VAULT_POLICIES or not vault.persistent:
             raise _refused("unavailable")
         folder = self._folder(copy["workspace_id"])
         worktree_id = copy["worktree_id"]

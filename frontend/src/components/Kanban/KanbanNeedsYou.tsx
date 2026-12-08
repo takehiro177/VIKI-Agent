@@ -159,10 +159,16 @@ function noticeText(notice: KanbanNotice): string {
     case "resume_full":
       return tf("kanban.notice.resume_full", { bot: botName(notice.bot) });
     case "resume_failed":
-      return tf("kanban.notice.resume_failed", {
-        title: notice.title,
-        bot: botName(notice.bot),
-      });
+      return notice.reason
+        ? tf("kanban.notice.resume_refused", {
+            title: notice.title,
+            bot: botName(notice.bot),
+            reason: notice.reason,
+          })
+        : tf("kanban.notice.resume_failed", {
+            title: notice.title,
+            bot: botName(notice.bot),
+          });
     case "no_bot":
       return tf("kanban.notice.no_bot", { seat: notice.seat });
   }

@@ -4,7 +4,8 @@ Start, window token only: the owner's click, or the window's automatic first sta
 code card in `todo` (or the owner's Resume of a stopped one in `working`), claims a task run for
 a fresh session and makes or reuses the card's one Bot copy, which the
 Engineer's task thread then runs in. Every refusal comes before the claim, in this order: the
-body (`invalid_body`); the vault is registered, persistent and ordinary (`vault_not_ordinary`);
+body (`invalid_body`); the vault is registered, persistent, and ordinary or protected
+(`vault_not_ordinary`);
 the card is a code card of one recorded project (`kanban.code_card`'s codes) in `todo` or
 `working` (`card_changed`); the Bot is one of this vault's, any one (`invalid_input`); that
 project's folder is a registered, trusted (`ordinary`) and persistent code folder
@@ -31,18 +32,18 @@ reads `todo` (`card_changed`); the card's project is in `bots.auto_projects`, th
 and are not read-only, and the project is still a trusted (`ordinary`), persistent code folder
 (`auto_off`); the bound hold (`bind_hold`: Stop all, the plan pause) does not hold starts, an
 unbound or failing hold holding them (`auto_held`); the card was never started (`card_started`:
-it has a `card_runs` row or a `worktree_cards` link). In the claim's write, before
-`card_claims.claim_task`, the never-started check is made again and fewer than `MAX_AUTO_CARDS`
-other cards started by themselves have a live run, of any kind (`auto_full`); the card is then
-remembered as started by itself in that same write, so concurrent automatic Starts never pass the
-cap, and forgotten if the Start fails. After the copy, outside any transaction, the hold and the
-Stop-all count (`bind_hold`'s `stops`, read before admission) are read again: if either moved,
-the Start fails `auto_held` and its claim ends, its copy and link kept, so the card waits for the
-owner's Start. A failed automatic Start whose card has no link takes its claim back instead (its
-live task run is deleted, in one write that checks the link), so the card still reads never
-started; one with a link ends its claim as the owner's does. The same session may replay its own
-live automatic claim (a lost answer): the never-started check passes only when the card's one run
-is that session's live task run, remembered as started by itself, and every link is to a copy
+it has a `card_runs` row other than a Bot-thread run, or a `worktree_cards` link). In the claim's
+write, before `card_claims.claim_task`, the never-started check is made again and fewer than
+`MAX_AUTO_CARDS` other cards started by themselves have a live run, of any kind (`auto_full`); the
+card is then remembered as started by itself in that same write, so concurrent automatic Starts
+never pass the cap, and forgotten if the Start fails. After the copy, outside any transaction, the
+hold and the Stop-all count (`bind_hold`'s `stops`, read before admission) are read again: if
+either moved, the Start fails `auto_held` and its claim ends, its copy and link kept, so the card
+waits for the owner's Start. A failed automatic Start whose card has no link takes its claim back
+instead (its live task run is deleted, in one write that checks the link), so the card still reads
+never started; one with a link ends its claim as the owner's does. The same session may replay its
+own live automatic claim (a lost answer): the never-started check passes only when the card's one
+run is that session's live task run, remembered as started by itself, and every link is to a copy
 bound to that session. A replay that fails, in its admission or after, takes nothing back (the
 Start it replays owns the claim, its run and the memory), and answers `card_busy` while that
 session's task run of the card is live, whatever its own refusal (the Start it replays may still
@@ -89,6 +90,7 @@ from viki_agent.code import bot_code
 from viki_agent.code.bot_code import BotCode
 from viki_agent.code.code_files import CodeError
 from viki_agent.conversations.command_runtime import storage_call
+from viki_agent.domain import CARD_VAULT_POLICIES
 from viki_agent.drivers.base import StartError
 from viki_agent.messaging import card_claims, card_runs
 from viki_agent.messaging.card_run_watch import CardRunWatch
@@ -524,7 +526,7 @@ class CardLine:
             vault = self._workspaces.get(vault_id)
         except WorkspaceError:
             raise CodeError("vault_not_ordinary") from None
-        if vault.policy != "ordinary" or not vault.persistent:
+        if vault.policy not in CARD_VAULT_POLICIES or not vault.persistent:
             raise CodeError("vault_not_ordinary")
         projects = {
             project["slug"]: project["workspace_id"] for project in self._store.list_projects()
@@ -639,12 +641,15 @@ class CardLine:
     def _require_first_start(
         self, connection: sqlite3.Connection, vault_id: str, key: str, session_id: str
     ) -> None:
-        """`card_started` unless the card was never started: no `card_runs` row and no
-        `worktree_cards` link. A replay passes: the card's one run is `session_id`'s live task
-        run, the card is remembered as started by itself by `session_id`, and every link is to
-        a copy bound to `session_id` (the copy that Start made)."""
+        """`card_started` unless the card was never started: no `card_runs` row but Bot-thread
+        runs (`kind='thread'`: a Bot thread's turn that named the card, as when one Bot hands it
+        to another) and no `worktree_cards` link. A replay passes: the card's one run is
+        `session_id`'s live task run, the card is remembered as started by itself by
+        `session_id`, and every link is to a copy bound to `session_id` (the copy that Start
+        made)."""
         runs = connection.execute(
-            "SELECT session_id,kind,state FROM card_runs WHERE workspace_id=? AND card_key=?",
+            "SELECT session_id,kind,state FROM card_runs "
+            "WHERE workspace_id=? AND card_key=? AND kind<>'thread'",
             (vault_id, key),
         ).fetchall()
         links = connection.execute(

@@ -103,7 +103,7 @@ MESSAGES = {
     **pr_actions_api.MESSAGES,
     "invalid_input": "Check what you sent.",
     "card_not_found": "Can't find this card. Refresh Kanban.",
-    "vault_not_ordinary": "Cards start only in a vault VIKI Agent may write to.",
+    "vault_not_ordinary": "Cards start only in an ordinary or protected vault.",
     "not_code_card": "This card names no project, so it has no code to work on.",
     "several_projects": "This card names more than one project. Keep one project tag.",
     "unknown_project": "This card's project isn't one of your projects.",

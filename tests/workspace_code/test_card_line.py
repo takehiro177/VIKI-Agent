@@ -342,6 +342,47 @@ async def test_each_refusal_leaves_no_claim_copy_or_link(
     assert copies.store.bot_code_baseline(copies.folder) is None
 
 
+@pytest.mark.parametrize("auto", [False, True])
+async def test_a_protected_vault_starts_its_code_card(
+    copies: Copies, line: Line, auto: bool
+) -> None:
+    """The card's copy lives in the work home, so a protected vault is served like an ordinary
+    one; only a read-only vault stays out."""
+    if auto:
+        line.switch()
+    copies.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", copies.wid)
+    session_id = ident()
+    started = await line.start(session_id, auto=auto)
+    assert started["made"] is True
+    assert line.runs() == [(started["run_id"], session_id, "task", "live")]
+
+
+@pytest.mark.parametrize("state", ["ended", "live"])
+async def test_a_bot_thread_run_is_not_a_start(copies: Copies, line: Line, state: str) -> None:
+    """Another Bot's thread turn that named the card (a hand-on) leaves it never started; a
+    live one still holds the card."""
+    line.switch()
+    other, stamp, live = copies.other_bot(copies.folder)[0], now_iso(), state == "live"
+    copies.sql(
+        "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,'thread',NULL,?,?,?)",
+        ident(), copies.wid, other, ident(), ident(), line.key, REF, state, stamp,
+        None if live else stamp,
+    )  # fmt: skip
+    if live:
+        before = line.state()
+        assert await line.refused(auto=True) == "card_held"
+        assert line.state() == before
+        return
+    session_id = ident()
+    started = await line.start(session_id, auto=True)
+    assert started["made"] is True
+    assert [run[1:] for run in line.runs() if run[0] == started["run_id"]] == [
+        (session_id, "task", "live")
+    ]
+    assert len(line.runs()) == 2
+    assert line.line.auto_cards() == frozenset({(copies.wid, line.key)})
+
+
 @pytest.mark.parametrize("left", [False, True])
 async def test_a_failed_add_ends_the_claim(
     copies: Copies, line: Line, monkeypatch: pytest.MonkeyPatch, left: bool
@@ -595,6 +636,7 @@ async def test_auto_start_checks_the_cards_own_project(copies: Copies, line: Lin
     "case",
     [
         "ran_before",
+        "routine_before",
         "linked",
         "working",
         "off",
@@ -612,6 +654,7 @@ async def test_auto_start_refusals(
     line.switch()
     expected = {
         "ran_before": "card_started",
+        "routine_before": "card_started",
         "linked": "card_started",
         "working": "card_changed",
         "untrusted": "untrusted",
@@ -621,6 +664,12 @@ async def test_auto_start_refusals(
         copies.sql(
             "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
             ident(), copies.wid, checker[0], ident(), line.key, REF, "c" * 64, stamp, stamp,
+        )  # fmt: skip
+    elif case == "routine_before":  # a routine run still counts as a start
+        routine, stamp = copies.other_bot(copies.folder)[0], now_iso()
+        copies.sql(
+            "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'routine',NULL,'ended',?,?)",
+            ident(), copies.wid, routine, ident(), line.key, REF, stamp, stamp,
         )  # fmt: skip
     elif case == "linked":  # a card link with no run left (an owner's Start, its run gone)
         await line.start()

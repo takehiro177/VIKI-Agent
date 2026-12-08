@@ -236,13 +236,15 @@ def test_a_released_copy_is_not_replaced_by_a_pending_one(granted: Bot) -> None:
     assert "code_copy" not in granted.review(session_id)
 
 
-def test_plain_profiles_and_non_ordinary_vaults_have_no_preview(granted: Bot) -> None:
+def test_plain_profiles_and_read_only_vaults_have_no_preview(granted: Bot) -> None:
     plain = ident()
     granted.service.prepare(
         granted.pid, ident(), plain, 1, granted.wid, launch_origin="interactive"
     )
     assert "code_copy" not in granted.review(plain)
-    granted.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", granted.wid)
+    granted.sql(
+        "UPDATE workspaces SET policy='existing_readonly' WHERE workspace_id=?", granted.wid
+    )
     session_id = granted.prepare()
     granted.copy(session_id)
     review = granted.review(session_id)
@@ -252,6 +254,13 @@ def test_plain_profiles_and_non_ordinary_vaults_have_no_preview(granted: Bot) ->
         "path": str(granted.tmp_path / "data" / "bot-memory" / granted.wid / granted.bot_id),
         "routine": False,
     }
+
+
+def test_a_protected_vault_shows_the_copy_preview(granted: Bot) -> None:
+    granted.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", granted.wid)
+    session_id = granted.prepare()
+    granted.copy(session_id)
+    assert granted.review(session_id)["code_copy"] == shown(granted)
 
 
 def test_a_pinned_connection_and_a_copy_preview_coexist(granted: Bot) -> None:

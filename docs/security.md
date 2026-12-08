@@ -547,6 +547,10 @@ A code card's Start makes a worktree of the card's project: a Git worktree of th
 registered project. What limits that is each project's trust and its **Bots work on their own**
 switch (`bots.auto_projects`), not a project given to a Bot. A Bot worktree is not a sandbox.
 
+A card starts in an ordinary or a protected vault, not a read-only one. In a protected vault VIKI
+Agent still saves nothing into the vault: the worktree is in the work home, and the card's Bots edit
+the card through Claude Code's permissions, as in their other chats.
+
 - **What a chat gets:** the worktree as one added folder, beside its vault. A worktree adds no model,
   note-write or permission authority. Claude Code's own permissions decide what a Bot reads,
   edits and runs there.
@@ -991,7 +995,7 @@ minutes, at most six reflect runs and one dream run a day per Bot.
 
 #### The Checker launcher
 
-While a VIKI Agent window is open on a vault whose Kanban saves to it, and a Bot holds the
+While a VIKI Agent window is open on an ordinary or protected vault, and a Bot holds the
 team's Checker seat, VIKI Agent starts the Checker on a card a Bot sets to review, and starts
 the reviewed seat's Bot again after a FAIL. This is a second automatic start path, entirely
 outside Decision's **Start Bots' work** setting: it has no setting of its own to turn it off. See
@@ -1022,7 +1026,7 @@ what it leaves out.
 
 #### The card starter
 
-While a VIKI Agent window is open on a vault whose Kanban saves to it, the window can start a
+While a VIKI Agent window is open on an ordinary or protected vault, the window can start a
 code card by itself, in a project whose **Bots work on their own** switch is on. It sends the same
 Start the Start button sends, with `auto: true`, so it is a third automatic start path beside
 Decision's routine and the Checker launcher. Like Start, it takes the window token only: no
@@ -1031,8 +1035,8 @@ window says:
 
 - **What it checks:** the card is a `todo` card with one project tag, the Bot works in the card's
   vault, the project is registered, switched on, trusted and persistent, the card was
-  never started (no card run and no card worktree link, for any kind of run), and VIKI is not
-  holding automatic starts.
+  never started (no card worktree link, and no card run but a Bot-thread turn that named the card),
+  and VIKI is not holding automatic starts.
 - **At most 2 cards:** no more than two automatic cards have a live run at once, counted in the
   same write that claims the card, so concurrent starts cannot pass the limit. Your own Starts are
   not counted.

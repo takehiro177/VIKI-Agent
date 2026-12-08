@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CardLineApiError } from "../../clients/code/cardLineApi";
 import type { PullJson, PullProjectRowJson } from "../../clients/code/pullsApi";
 import type { LimitsApi } from "../../clients/conversations/limitsApi";
 import type { BotLearningApi, LearningProposal } from "../../clients/messaging/botLearningApi";
@@ -548,6 +549,42 @@ describe("BotHome Resume", () => {
       await screen.findByText(tf("kanban.notice.resumed", { bot: "Engineer", title: "w" })),
     ).toBeTruthy();
   });
+
+  it("keeps the plain resume_failed line, with no reason, when the plain Resume fails", async () => {
+    const stopped = botNamed("Engineer", "engineer", {
+      card_runs: [
+        runOf({
+          ref: "kanban/w.md",
+          state: "ended",
+          started_at: new Date(2026, 10, 9, 23).toISOString(),
+          ended_at: new Date(2026, 10, 10, 0, 5).toISOString(),
+        }),
+      ],
+    });
+    const api: Api = {
+      entries: async () => ({
+        entries: [{ ref: "kanban/w.md", modified: new Date(2026, 10, 10, 0).getTime() / 1000 }],
+        partial: false,
+        partial_reasons: [],
+      }),
+      metadata: async () => batchOf([item("kanban/w.md", { status: "working", tags: OWN })]),
+      note: async () => rawNote(cardSource("working")),
+    };
+    const onResume = vi
+      .fn<(bot: BotRow, ref: string) => Promise<WakeResult>>()
+      .mockRejectedValue(new CardLineApiError("card_held"));
+    setup(api, {
+      bot: stopped,
+      botsApi: botsOf([stopped]),
+      write: writeOf(vi.fn<VaultApi["saveNote"]>()),
+      onResume,
+      nowMs: new Date(2026, 10, 10, 1).getTime(),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /Resume/ }));
+    expect(
+      await screen.findByText(tf("kanban.notice.resume_failed", { bot: "Engineer", title: "w" })),
+    ).toBeTruthy();
+  });
 });
 
 describe("BotHome Resume of a code card", () => {
@@ -594,13 +631,13 @@ describe("BotHome Resume of a code card", () => {
     ).toBeTruthy();
   });
 
-  it("says the resume failed when Start is refused", async () => {
+  it("says the resume failed, with the refusal's words, when Start is refused", async () => {
     const coder = botNamed("Engineer", "engineer", {
       card_runs: [stoppedRun],
     });
     const onStartCard = vi
       .fn<NonNullable<BotHomeProps["onStartCard"]>>()
-      .mockRejectedValue(new Error("card_held"));
+      .mockRejectedValue(new CardLineApiError("card_held"));
     setup(codeApi, {
       bot: coder,
       botsApi: botsOf([coder]),
@@ -610,7 +647,13 @@ describe("BotHome Resume of a code card", () => {
     });
     fireEvent.click(await screen.findByRole("button", { name: /Resume/ }));
     expect(
-      await screen.findByText(tf("kanban.notice.resume_failed", { bot: "Engineer", title: "w" })),
+      await screen.findByText(
+        tf("kanban.notice.resume_refused", {
+          bot: "Engineer",
+          title: "w",
+          reason: t("kanban.refusal.card_held"),
+        }),
+      ),
     ).toBeTruthy();
   });
 });

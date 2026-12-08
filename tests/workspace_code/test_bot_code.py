@@ -359,13 +359,20 @@ async def test_bot_and_ordinary_vault_are_rechecked(rig: Rig, change: str) -> No
     await rig.refused(rig.main, MSG_UNAVAILABLE)
 
 
-async def test_a_session_prepared_outside_an_ordinary_vault_gets_no_copy(rig: Rig) -> None:
-    # A Bot-bound session prepared in a protected vault reaches the resolver, and a copy bound
-    # before the policy changed is neither refused nor handed over: that session has none.
+@pytest.mark.parametrize("policy", ["protected", "existing_readonly"])
+async def test_a_protected_vault_session_gets_its_copy_and_a_read_only_one_none(
+    rig: Rig, policy: str
+) -> None:
+    # A Bot-bound session prepared in a protected vault is served its copy like an ordinary one's.
+    # One prepared in a read-only vault reaches the resolver too, and a copy bound before the
+    # policy changed is neither refused nor handed over: that session has none.
     worktree_id = rig.copy(session=rig.main)
-    rig.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", rig.vault)
-    rig.sql("UPDATE session_profile_bindings SET policy='protected' WHERE session_id=?", rig.main)
+    rig.sql("UPDATE workspaces SET policy=? WHERE workspace_id=?", policy, rig.vault)
+    rig.sql("UPDATE session_profile_bindings SET policy=? WHERE session_id=?", policy, rig.main)
     before = rig.store.copy_states((worktree_id,))
+    if policy == "protected":
+        assert await rig.resolve(rig.main) == rig.expected(worktree_id)
+        return
     assert await rig.resolve(rig.main) is None
     assert rig.store.copy_states((worktree_id,)) == before
     assert before[worktree_id]["state"] == "bound"

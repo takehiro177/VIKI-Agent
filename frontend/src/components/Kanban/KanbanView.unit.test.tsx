@@ -2010,7 +2010,7 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       ).toBeTruthy();
     });
 
-    it("shows resume_failed and the refusal word when Start is refused", async () => {
+    it("the resume notice carries the refusal's words, and the card shows them too, when Start is refused", async () => {
       const engineer = codeBot("Engineer", "engineer", "viki", [stoppedRun("kanban/w.md")]);
       const onStartCard = vi.fn().mockRejectedValue(new CardLineApiError("card_busy"));
       setup(stoppedApi(["owner/engineer", "project/viki"]), {
@@ -2022,7 +2022,13 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       });
       fireEvent.click(await resumeButton());
       expect(
-        await screen.findByText(tf("kanban.notice.resume_failed", { bot: "Engineer", title: "w" })),
+        await screen.findByText(
+          tf("kanban.notice.resume_refused", {
+            bot: "Engineer",
+            title: "w",
+            reason: t("kanban.refusal.card_busy"),
+          }),
+        ),
       ).toBeTruthy();
       expect(within(cardOf("kanban/w.md")).getByRole("alert").textContent).toBe(
         t("kanban.refusal.card_busy"),

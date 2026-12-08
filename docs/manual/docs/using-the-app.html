@@ -1683,14 +1683,15 @@ project, so this auto-mode chat can&#x27;t continue&quot;, unless your default m
 <p>In that project a card can also start by itself. While a VIKI Agent window is open on the vault, a
 todo code card with exactly one <code>project/&lt;slug&gt;</code> tag of that project, starts
 within about a minute. At most 2 such cards run at once; your own <strong>Start</strong> clicks don&#x27;t count.
-Only a card that has never started does this: a stopped or failed card waits for your <strong>Start</strong>.
-Decision&#x27;s <strong>Stop all</strong> stops the cards that started by themselves and holds new automatic starts
-for one check interval, and the plan-usage pause holds them too. After an app restart, no card
-starts by itself until a chat has run a turn. <strong>Proactive VIKI</strong> Off or Pause and quiet hours don&#x27;t
-hold these starts; the project switch does. A card that started by itself shows &quot;Started by
-itself&quot; until the app restarts. A card that can&#x27;t start because of its tag or its Bot says why on
-the card, with a button when the fix is in a Bot&#x27;s settings or in Bots, and <strong>Settings › Bots</strong>
-lists the three conditions.</p>
+Only a card that has never started does this: a stopped or failed card waits for your <strong>Start</strong>. A
+Bot-thread turn that names the card is not a start, so a card one Bot hands to another in a Bot
+thread still starts by itself. Decision&#x27;s <strong>Stop all</strong> stops the cards that started by themselves
+and holds new automatic starts for one check interval, and the plan-usage pause holds them too.
+After an app restart, no card starts by itself until a chat has run a turn. <strong>Proactive VIKI</strong> Off
+or Pause and quiet hours don&#x27;t hold these starts; the project switch does. A card that started by
+itself shows &quot;Started by itself&quot; until the app restarts. A card that can&#x27;t start because of its tag
+or its Bot says why on the card, with a button when the fix is in a Bot&#x27;s settings or in Bots, and
+<strong>Settings › Bots</strong> lists the three conditions.</p>
 <p>A card the Checker passed also publishes by itself in that project, within about a minute while a
 window is open: the commit the check started from is pushed and a draft pull request opens, with
 no look from you. It happens at most once per check. The project switch and <strong>Stop all</strong> (or the

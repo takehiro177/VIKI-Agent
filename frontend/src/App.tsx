@@ -5126,6 +5126,17 @@ export function App({
           rootPhysicalId: activeVault.root_physical_id,
         }
       : null;
+  // The vault whose code cards the window starts, checks and publishes by itself: an ordinary or a
+  // protected one, whose Bots edit the cards. The app saves to an ordinary vault only (`writeScope`);
+  // a read-only vault starts no card.
+  const lineScope =
+    shellSnapshot.workspaces?.chat_only === false &&
+    activeVault?.persistent &&
+    (activeVault.policy === "ordinary" || activeVault.policy === "protected") &&
+    activeVault.bootstrap === "complete" &&
+    activeVault.root_available
+      ? { workspaceId: activeVault.workspace_id }
+      : null;
   // A missing vault folder prevents registration changes, but forgetting the registration needs
   // no folder; only the forget-only recovery panel follows this scope.
   const strandedScope =
@@ -8188,8 +8199,8 @@ export function App({
     return idle() ? "failed" : "busy";
   }
 
-  /** True while the Checker runs in this vault: the window can save to it and a Bot holds the seat. */
-  const checksHere = (id: string) => writeScope?.workspaceId === id && checkerVaults.has(id);
+  /** True while the Checker runs in this vault: the card line runs in this vault and a Bot holds the seat. */
+  const checksHere = (id: string) => lineScope?.workspaceId === id && checkerVaults.has(id);
 
   /** A stopped card's Resume: a fresh task thread of the run's own Bot (never
    * necessarily the card's current wakeTarget — the caller, KanbanView's `resumeItem`, already
@@ -8312,7 +8323,7 @@ export function App({
    * while there is no copy or its pull request read is not `ok` (so a closed or open pull request
    * is never judged from an unread state), else the copy's project and what its pull request is. */
   function cardCopyOf(ref: string): CardCopyState | null {
-    const row = writeScope ? cardCopyRow(writeScope.workspaceId, ref) : null;
+    const row = lineScope ? cardCopyRow(lineScope.workspaceId, ref) : null;
     const pr = row?.facts.pr;
     if (row === null || pr?.read !== "ok") return null;
     const state = pr.pull?.state;
@@ -8485,7 +8496,7 @@ export function App({
     signal: AbortSignal,
   ): Promise<PublishLaunchResult> {
     const vaultId = shellStore.getSnapshot().workspaces?.active_id;
-    if (!vaultId || vaultId !== writeScope?.workspaceId) return "busy";
+    if (!vaultId || vaultId !== lineScope?.workspaceId) return "busy";
     try {
       // The server refuses an automatic publish when the base moved on the remote since the last
       // fetch, so the base is fetched right before; offline publishes nothing.
@@ -11939,8 +11950,8 @@ export function App({
   );
 
   // The window-side Checker launcher, rendering nothing, in both returns below so a
-  // view change keeps it: mounted only while the active vault's Kanban saves to it
-  // (`writeScope`), the window is online and a Bot holds that vault's `checker` seat; Proactive
+  // view change keeps it: mounted only while the active vault is ordinary or protected
+  // (`lineScope`), the window is online and a Bot holds that vault's `checker` seat; Proactive
   // VIKI's Off and Pause do not stop it (a second start path beside Start Bots' work, which
   // the Decision page states); reviews set while it is unmounted are checked by its first read
   // once it mounts again.
@@ -11951,12 +11962,12 @@ export function App({
   // action, so a switched-on project's card copy could stay unread, and its card unpublished, for
   // good: while one is unread, ask for that project's pull requests, once a minute at most.
   useEffect(() => {
-    if (!writeScope || autoIds.size === 0 || !projectsStore) return;
+    if (!lineScope || autoIds.size === 0 || !projectsStore) return;
     for (const group of projectGroups) {
       if (!autoIds.has(group.workspaceId)) continue;
       const unread = group.rows.some(
         (row) =>
-          row.card?.vault_id === writeScope.workspaceId &&
+          row.card?.vault_id === lineScope.workspaceId &&
           row.facts.card === true &&
           row.worktreeId !== null &&
           (row.facts.pr === undefined || row.facts.pr.read === "unread"),
@@ -11968,7 +11979,7 @@ export function App({
     }
   });
   const cardCheckRunner =
-    writeScope &&
+    lineScope &&
     vaultApi &&
     activeVault?.kind === "vault" &&
     !codeActive &&
@@ -11976,13 +11987,13 @@ export function App({
     botsAvailable &&
     profileLaunchApi &&
     online &&
-    checkerVaults.has(writeScope.workspaceId) ? (
+    checkerVaults.has(lineScope.workspaceId) ? (
       <CardCheckRunner
-        key={writeScope.workspaceId}
+        key={lineScope.workspaceId}
         api={vaultApi}
-        workspaceId={writeScope.workspaceId}
+        workspaceId={lineScope.workspaceId}
         botsApi={botsApi}
-        changes={appSnapshot.kanban?.[writeScope.workspaceId] ?? 0}
+        changes={appSnapshot.kanban?.[lineScope.workspaceId] ?? 0}
         online={online}
         launch={launchCardCheck}
         {...(cardLineApi && autoIds.size > 0
@@ -11995,7 +12006,7 @@ export function App({
   // only while some project is switched to Bots work on their own.
   const cardStartRunner =
     autoIds.size > 0 &&
-    writeScope &&
+    lineScope &&
     vaultApi &&
     activeVault?.kind === "vault" &&
     !codeActive &&
@@ -12005,11 +12016,11 @@ export function App({
     cardLineApi &&
     online ? (
       <CardStartRunner
-        key={`start-${writeScope.workspaceId}`}
+        key={`start-${lineScope.workspaceId}`}
         api={vaultApi}
-        workspaceId={writeScope.workspaceId}
+        workspaceId={lineScope.workspaceId}
         botsApi={botsApi}
-        changes={appSnapshot.kanban?.[writeScope.workspaceId] ?? 0}
+        changes={appSnapshot.kanban?.[lineScope.workspaceId] ?? 0}
         online={online}
         autoIds={autoIds}
         launch={launchCardStart}

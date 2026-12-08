@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { CardLineApiError, type CardPublishBody } from "../../clients/code/cardLineApi";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
-import { en, type Key } from "../../i18n";
+import type { Key } from "../../i18n";
 import { t, tf } from "../../i18n/t";
 import type { VaultApi } from "../../state/vaultApi";
 import { BotTag, type ThreadBot } from "../Bots/BotThreadParts";
@@ -32,7 +32,13 @@ import {
   type UnreadCode,
   wakeTarget,
 } from "./kanbanCards";
-import { cardMessage, checkerSeated, wakeMessage, wakeThreadMessage } from "./kanbanMessage";
+import {
+  cardLineWords,
+  cardMessage,
+  checkerSeated,
+  wakeMessage,
+  wakeThreadMessage,
+} from "./kanbanMessage";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "./useCardAnswer";
 import { useKanbanRead } from "./useKanbanRead";
 
@@ -240,19 +246,6 @@ function ownerTagsWithCheckNote(
   );
 }
 
-/** A card-line refusal in words: the kanban catalog's row for the code, else the projects one,
- * else the generic line. Own keys only, so a code like "toString" reads as generic. */
-function cardLineWords(error: unknown): string {
-  const code =
-    typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
-      ? error.code
-      : "";
-  for (const key of [`kanban.refusal.${code}`, `projects.refusal.${code}`]) {
-    if (Object.hasOwn(en, key)) return t(key as Key);
-  }
-  return t("kanban.refusal.other");
-}
-
 /** A publish that may have gone through: the request timed out or was aborted, its answer was
  * unreadable, the server could not tell whether the push landed (`push_unknown`), or the
  * connection dropped (any error that is not the server's own refusal), so the push or the pull
@@ -456,18 +449,18 @@ export function KanbanView({
   }
 
   /** Start (and a stopped code card's Resume): App claims and opens the thread. True once it
-   * did, false with the refusal's words on the card, null when this card already has one in
-   * flight. Kanban reads again either way: the claim changes the card's runs. */
-  async function startCard(card: KanbanCard, botId: string): Promise<boolean | null> {
+   * did, the refusal's words (also put under the card) when it was refused, null when this card
+   * already has one in flight. Kanban reads again either way: the claim changes the card's runs. */
+  async function startCard(card: KanbanCard, botId: string): Promise<boolean | string | null> {
     if (!onStartCard || lineBusyRef.current.has(card.ref)) return null;
     markBusy(card.ref, true);
     putNote(card.ref, null);
-    let started = true;
+    let started: boolean | string = true;
     try {
       await onStartCard(card, botId);
     } catch (error) {
-      started = false;
-      putNote(card.ref, cardLineWords(error));
+      started = cardLineWords(error);
+      putNote(card.ref, started);
     }
     markBusy(card.ref, false);
     if (mountedRef.current) request();
@@ -581,7 +574,8 @@ export function KanbanView({
 
   /** A stopped card's Resume: the run's own Bot (never the card's current
    * `wakeTarget`, which can name a different seat than whoever actually stopped it), through the
-   * `onResume` prop (App's `resumeCard`), mapped to its matching notice. At most one in flight,
+   * `onResume` prop (App's `resumeCard`), mapped to its matching notice; a code card's Start that
+   * is refused carries the refusal's words in its `resume_failed` notice. At most one in flight,
    * disabling the whole panel the same way message mode's `sending` already does. */
   async function resumeItem(item: NeedsYouItem): Promise<void> {
     if (resumingRef.current) return;
@@ -595,6 +589,7 @@ export function KanbanView({
     resumingRef.current = true;
     setResuming(true);
     let result: WakeResult;
+    let reason: string | undefined;
     let bot = view.bot;
     if (starting) {
       bot = starting.bot;
@@ -605,7 +600,8 @@ export function KanbanView({
         if (mountedRef.current) setResuming(false);
         return;
       }
-      result = started ? "thread" : "failed";
+      result = started === true ? "thread" : "failed";
+      if (typeof started === "string") reason = started;
     } else {
       try {
         result = await (onResume as NonNullable<typeof onResume>)(view.bot, item.card.ref);
@@ -621,7 +617,12 @@ export function KanbanView({
         ? { kind: "resumed", title: item.card.title, bot }
         : result === "full"
           ? { kind: "resume_full", title: item.card.title, bot }
-          : { kind: "resume_failed", title: item.card.title, bot },
+          : {
+              kind: "resume_failed",
+              title: item.card.title,
+              bot,
+              ...(reason === undefined ? {} : { reason }),
+            },
     );
   }
 

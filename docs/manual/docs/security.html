@@ -537,6 +537,9 @@ chat read.</div></li>
 <a href="bots.html#bot-worktrees">Bot worktrees</a>). Any Bot of the card&#x27;s vault can work in it, in any trusted
 registered project. What limits that is each project&#x27;s trust and its <strong>Bots work on their own</strong>
 switch (<code>bots.auto_projects</code>), not a project given to a Bot. A Bot worktree is not a sandbox.</p>
+<p>A card starts in an ordinary or a protected vault, not a read-only one. In a protected vault VIKI
+Agent still saves nothing into the vault: the worktree is in the work home, and the card&#x27;s Bots edit
+the card through Claude Code&#x27;s permissions, as in their other chats.</p>
 <ul class="label-list">
 <li><strong class="label-term">What a chat gets</strong><div class="label-body">the worktree as one added folder, beside its vault. A worktree adds no model,
 note-write or permission authority. Claude Code&#x27;s own permissions decide what a Bot reads,
@@ -951,7 +954,7 @@ web or MCP content, and that Bot&#x27;s own memory records.</div></li>
 until you apply one.</div></li>
 </ul>
 <h4 id="the-checker-launcher">The Checker launcher</h4>
-<p>While a VIKI Agent window is open on a vault whose Kanban saves to it, and a Bot holds the
+<p>While a VIKI Agent window is open on an ordinary or protected vault, and a Bot holds the
 team&#x27;s Checker seat, VIKI Agent starts the Checker on a card a Bot sets to review, and starts
 the reviewed seat&#x27;s Bot again after a FAIL. This is a second automatic start path, entirely
 outside Decision&#x27;s <strong>Start Bots&#x27; work</strong> setting: it has no setting of its own to turn it off. See
@@ -981,7 +984,7 @@ under that Bot&#x27;s <strong>Sessions that read web or MCP content</strong> on 
 <strong>Clear</strong> removes it like any other.</div></li>
 </ul>
 <h4 id="the-card-starter">The card starter</h4>
-<p>While a VIKI Agent window is open on a vault whose Kanban saves to it, the window can start a
+<p>While a VIKI Agent window is open on an ordinary or protected vault, the window can start a
 code card by itself, in a project whose <strong>Bots work on their own</strong> switch is on. It sends the same
 Start the Start button sends, with <code>auto: true</code>, so it is a third automatic start path beside
 Decision&#x27;s routine and the Checker launcher. Like Start, it takes the window token only: no
@@ -990,8 +993,8 @@ window says:</p>
 <ul class="label-list">
 <li><strong class="label-term">What it checks</strong><div class="label-body">the card is a <code>todo</code> card with one project tag, the Bot works in the card&#x27;s
 vault, the project is registered, switched on, trusted and persistent, the card was
-never started (no card run and no card worktree link, for any kind of run), and VIKI is not
-holding automatic starts.</div></li>
+never started (no card worktree link, and no card run but a Bot-thread turn that named the card),
+and VIKI is not holding automatic starts.</div></li>
 <li><strong class="label-term">At most 2 cards</strong><div class="label-body">no more than two automatic cards have a live run at once, counted in the
 same write that claims the card, so concurrent starts cannot pass the limit. Your own Starts are
 not counted.</div></li>

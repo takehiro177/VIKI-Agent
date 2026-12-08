@@ -66,7 +66,8 @@ function liveAutoCards(
 /** The todo cards to start now: first the `kept` cards that pass, whose own live automatic claim
  * the server replays, then fresh ones, each group oldest change first (a card with no modified time
  * last, ties in listing order). A card passes `startTarget`, its project tag maps to a registered project
- * in `autoIds`, no Bot has any run for it (a `kept` card may have its own live automatic claim) and it
+ * in `autoIds`, no Bot has a run for it other than a Bot-thread run (a Bot thread's turn that named
+ * it, as when one Bot hands it to another; a `kept` card may have its own live automatic claim) and it
  * is not in `skip`. A replayed card holds a server slot already, so it counts against
  * `MAX_AUTO_CARDS` with the other live automatic runs, and fresh cards get what is left. */
 export function startActions({
@@ -80,7 +81,14 @@ export function startActions({
   kept,
 }: StartActionsInput): StartAction[] {
   if (autoIds.size === 0) return [];
-  const runs = cardRuns(bots, workspaceId);
+  // A Bot-thread run is no start: a card one Bot handed to another still starts by itself.
+  const runs = cardRuns(
+    bots.map((bot) => ({
+      ...bot,
+      card_runs: (bot.card_runs ?? []).filter((run) => run.kind !== "thread"),
+    })),
+    workspaceId,
+  );
   const replays: Found[] = [];
   const fresh: Found[] = [];
   for (const card of lanes.find((lane) => lane.id === "todo")?.cards ?? []) {

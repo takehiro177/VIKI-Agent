@@ -404,9 +404,9 @@ export type KanbanNotice =
         | "message_full"
         | "message_failed"
         | "resumed"
-        | "resume_full"
-        | "resume_failed";
+        | "resume_full";
       title: string;
       bot: BotRow;
     }
+  | { kind: "resume_failed"; title: string; bot: BotRow; reason?: string }
   | { kind: "no_bot"; title: string; seat: string };
