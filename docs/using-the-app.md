@@ -1108,7 +1108,7 @@ A chat's header shows where it works, in a chip. Select it for the branch and ba
 **Show worktree**, **Open terminal here** and **Manage in Projects**:
 
 - "{project} › {name}" and its stage, for a chat in a worktree, or for a vault chat in the newest
-  worktree it made with `viki-agent worktree new` that is not removed;
+  worktree it made with `viki-agent worktree new` that is not removed or being removed;
 - "{project} · main checkout", for a chat in a project's own folder;
 - "{project} · Bot worktree", for a Bot's worktree;
 - "{n} projects" ("1 project"), for a vault chat that also works in shared projects;
@@ -1120,7 +1120,8 @@ Explorer: **This chat**, **Project**, **Vault** and **Bot** views (a view that d
 dimmed), **Find a file** and **Changed only**. With Projects on, a project's folder also offers **Open
 in Projects**. For a chat in a worktree, **This chat** shows the project's main checkout, and a
 worktree row opens the worktree's page, where its own changes are. A vault chat that made a
-worktree with `viki-agent worktree new` counts as working in the newest one that is not removed:
+worktree with `viki-agent worktree new` counts as working in the newest one that is not removed or
+being removed:
 its **Work** tab shows that worktree after the vault's own sections, **This chat** shows its
 project and names the worktree, and **Project** marks the worktree **here**. In Projects and in
 **Work**, the worktree counts that chat as its own: its stage follows the chat, and **Open chat**
@@ -1304,7 +1305,7 @@ project list` shows them.
   letters, digits, `.`, `_` or `-` and unique within the project, even after the worktree is
   removed. A purpose is a line of text up to 200 characters.
 - **Where the window shows it:** a vault chat counts as working in the newest worktree it made
-  that is not removed. Its **Work** tab shows that worktree after the vault's own sections, its
+  that is not removed or being removed. Its **Work** tab shows that worktree after the vault's own sections, its
   **Files** tab's **This chat** and **Project** views show the worktree's project, and its header
   shows the worktree's chip. The worktree counts the chat as its own in Projects and in **Work**.
   The chat keeps running in its own folder.

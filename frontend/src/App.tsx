@@ -4708,19 +4708,26 @@ export function App({
   // A turn that ends in a worktree may have changed its git state: the projects it works in read
   // their health again (the store skips one read less than its gap ago).
   const workingChats = useRef<ReadonlySet<string>>(new Set());
+  const workspaceRows = shellSnapshot.workspaces?.workspaces;
   useEffect(() => {
     const working = new Set<string>();
     for (const [id, state] of chatActivity) if (state === "working") working.add(id);
     const projectIds = new Set<string>();
     for (const id of workingChats.current) {
+      if (working.has(id)) continue;
       const root = roots.roots.get(id);
-      if (working.has(id) || !root?.worktree_id) continue;
-      projectIds.add(root.workspace_id);
-      for (const extra of root.additional_workspace_ids ?? []) projectIds.add(extra);
+      if (root?.worktree_id) {
+        projectIds.add(root.workspace_id);
+        for (const extra of root.additional_workspace_ids ?? []) projectIds.add(extra);
+        continue;
+      }
+      // A vault chat works in the worktree it made (`workTreeOf`).
+      const tree = workTreeOf(id, roots, Boolean(rootsApi), workspaceRows ?? [], activeWorkspaceId);
+      if (tree) projectIds.add(tree.workspaceId);
     }
     workingChats.current = working;
     if (projectIds.size > 0) projectsStore?.nudge([...projectIds]);
-  }, [chatActivity, roots, projectsStore]);
+  }, [chatActivity, roots, projectsStore, rootsApi, workspaceRows, activeWorkspaceId]);
   // Every project and its worktrees as the Projects tree sorts them; the Work tab, Kanban's chips
   // and Live now read a worktree's name and stage from here.
   const projectGroups = projectsOn
@@ -4741,9 +4748,17 @@ export function App({
       : (projectGroups
           .flatMap((group) => group.rows)
           .find((row) => row.worktreeId === worktreeId) ?? null);
-  /** "{name} · {stage}" for a chat whose root is a worktree Projects lists, else null. */
+  /** "{name} · {stage}" for a chat that works in a worktree Projects lists (`workTreeOf`: its
+   * root's, or the one a vault chat made), else null. */
   const worktreeCaption = (sessionId: string): string | null => {
-    const row = projectRowOf(roots.roots.get(sessionId)?.worktree_id ?? null);
+    const tree = workTreeOf(
+      sessionId,
+      roots,
+      Boolean(rootsApi),
+      workspaceRows ?? [],
+      activeWorkspaceId,
+    );
+    const row = projectRowOf(tree?.worktreeId ?? null);
     return row ? `${row.name} · ${stageLabel(row.stage)}` : null;
   };
   const lookups: LiveNowLookups = {
@@ -9992,7 +10007,7 @@ export function App({
     ask: (workspaceId) => projectsStore?.prChanged(workspaceId),
   });
   // The branch tree's project: the chat's worktree's, or the one whose main checkout it works in.
-  // A chat in neither (a vault chat) has no tree, so it asks for nothing.
+  // A chat in neither (a vault chat that made no worktree) has no tree, so it asks for nothing.
   const treeProjectId = workRow?.workspaceId ?? chatCodeFolder?.workspace_id ?? null;
   const treeGroup =
     treeProjectId === null

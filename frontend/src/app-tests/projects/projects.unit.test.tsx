@@ -532,6 +532,18 @@ test("AC-8: a Kanban card a worktree names carries its chip, which opens the wor
   );
 });
 
+test("a vault chat that made a worktree names it and its stage in its Live now caption", async () => {
+  const { socket } = mount(
+    {},
+    { tree: { ...worktree, origin: "cli", owner_session: VAULT_SESSION } },
+  );
+  await settled();
+  runLive(socket, VAULT_SESSION);
+  await settled();
+  const row = document.querySelector(`[data-live-key="session:${VAULT_SESSION}"]`);
+  expect(row?.textContent).toContain("fix-login · Working");
+}, 30_000);
+
 test("AC-8: a chat in a worktree names it and its stage in its Live now caption", async () => {
   const { socket } = mount();
   await settled();
@@ -1602,6 +1614,41 @@ test("AC-16: a chat turn ending in a worktree reads its project's health again",
   act(() =>
     socket.receive(
       frame(TREE_SESSION, 4, "turn.done", {
+        status: "success",
+        usage: {
+          input_tokens: 1,
+          output_tokens: 1,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+        },
+        context_percent: null,
+        duration_ms: 1000,
+      }),
+    ),
+  );
+  await settled();
+  expect(projectReads(api)).toBe(reads + 1);
+}, 30_000);
+
+test("a vault chat's turn ending reads the health of the worktree it made again", async () => {
+  let clock = 1_000_000;
+  vi.spyOn(Date, "now").mockImplementation(() => clock);
+  const { api } = syncApi(healthRow());
+  const { socket } = mount(
+    { syncApi: api },
+    { tree: { ...worktree, origin: "cli", owner_session: VAULT_SESSION } },
+  );
+  await settled();
+  await click(icons().getByRole("button", { name: "Projects" }));
+  await settled();
+  runLive(socket, VAULT_SESSION);
+  await settled();
+  const reads = projectReads(api);
+
+  clock += 60_000;
+  act(() =>
+    socket.receive(
+      frame(VAULT_SESSION, 4, "turn.done", {
         status: "success",
         usage: {
           input_tokens: 1,
