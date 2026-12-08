@@ -132,3 +132,15 @@ test("embedded needs-you fits any rail width: one column, no fixed minimum, 12px
     /width:\s*100%\s*;/,
   );
 });
+
+test("a text button in a card's meta line keeps its inline padding and may wrap", () => {
+  const rule = ruleIn(css, ".kanban-card-meta .btn.alt:not(:has(> .ico))");
+  expect(rule).toMatch(/padding-inline:\s*14px/);
+  expect(rule).toMatch(/width:\s*auto/);
+  expect(rule).toMatch(/max-width:\s*100%/);
+});
+
+test("the meta-line button rule reaches only the alt fix buttons, never a txt button like Open chat", () => {
+  expect(css).not.toMatch(/\.kanban-card-meta \.btn:not\(/);
+  expect(css).not.toMatch(/\.kanban-card-meta \.btn\.txt/);
+});

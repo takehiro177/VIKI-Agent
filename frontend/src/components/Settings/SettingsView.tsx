@@ -1,7 +1,7 @@
 /**
- * The settings view: the search field, the eight-page nav and one `.settings-panel`
+ * The settings view: the search field, the nine-page nav and one `.settings-panel`
  * holding either a page built from the document (General, Chat, Privacy) or whatever the
- * caller passes as `children` (the Appearance, Providers, Workspaces, Persona and
+ * caller passes as `children` (the Appearance, Providers, Workspaces, Bots, Persona and
  * Diagnostics pages). This file imports none of those pages — the panel is a slot, and
  * `Settings.css`'s class contract is what they render against.
  *

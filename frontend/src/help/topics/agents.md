@@ -57,6 +57,10 @@ On the Bots page, in **Bot settings**, **Project** gives a Bot one trusted proje
 The first send takes longer while the worktree is made. VIKI keeps at most 32 worktrees. The chat's review says **Gets a copy of** the project **when you send**, then **Works in a copy of** it with its branch.
 VIKI gives Claude Code only that copy, and Claude Code's permissions decide the rest. A copy shares its repository's branches, tags and config with the folder and its other worktrees, and Claude Code loads the copy's `.claude` skills, commands, agents and plugin settings. A push guard refuses a Bot's pushes and GitHub changes in the spellings it recognises, in every Bot session. It is a guard rail, so protect important branches on GitHub too.
 
+## When a card starts by itself
+A To do code card starts without you only when all three hold: its project is switched on under **Bots work on their own** (in **Projects**, the project's **Settings**); the Bot that works the card's owner seat has that project in **Bot settings** › **Project**; and the card carries exactly one `project/<slug>` tag.
+When a card can't start because of its tag or its Bot, its Kanban note says what is missing. When the fix is in a Bot's settings, a button opens them; when no Bot works the card's seat, **Open Bots** does. **Settings** › **Bots** shows the projects switched on and each Bot's project, with a link to each place.
+
 ## Skills
 Under **Connectors** in the right sidebar, the **Skills** section lists up to three of your Skills, and shows whether it could read all of them.
 Select **Browse Skills** for a searchable list showing each one's exact ref and source.

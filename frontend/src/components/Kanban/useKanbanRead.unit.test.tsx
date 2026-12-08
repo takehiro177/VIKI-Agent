@@ -398,6 +398,45 @@ it("reads Bots every pass and keeps the last list when a read fails", async () =
   expect(result.current.bots).toEqual([botA]); // kept, not cleared, on the failed read
 });
 
+it("botsRead is false until a Bots list read resolves, true after, and unchanged by a rejection", async () => {
+  const entries = vi.fn<VaultApi["entries"]>().mockResolvedValue(listingOf([]));
+  const metadata = vi.fn<NonNullable<VaultApi["metadata"]>>().mockResolvedValue(batchOf([]));
+  const first = deferred<Awaited<ReturnType<BotsApi["list"]>>>();
+  const list = vi
+    .fn<BotsApi["list"]>()
+    .mockReturnValueOnce(first.promise)
+    .mockRejectedValueOnce(new Error("boom"));
+  const { result } = setup({ api: { entries, metadata }, botsApi: { list } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(result.current.botsRead).toBe(false);
+  await act(async () => {
+    first.resolve({ bots: [], scheduler: { state: "running", attended: true, paused: false } });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(result.current.botsRead).toBe(true);
+  act(() => result.current.request());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(result.current.botsRead).toBe(true);
+});
+
+it("botsRead stays false after a rejected first read and without a botsApi", async () => {
+  const entries = vi.fn<VaultApi["entries"]>().mockResolvedValue(listingOf([]));
+  const metadata = vi.fn<NonNullable<VaultApi["metadata"]>>().mockResolvedValue(batchOf([]));
+  const list = vi.fn<BotsApi["list"]>().mockRejectedValue(new Error("boom"));
+  const failed = setup({ api: { entries, metadata }, botsApi: { list } });
+  const none = setup({ api: { entries, metadata } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(failed.result.current.botsRead).toBe(false);
+  expect(none.result.current.botsRead).toBe(false);
+});
+
 it("unmounting aborts the signal and fires no further timer", async () => {
   let capturedSignal: AbortSignal | undefined;
   const entries = vi.fn<VaultApi["entries"]>().mockImplementation(async (_id, _q, signal) => {

@@ -93,6 +93,11 @@
   white-space: normal;
   text-align: start;
 }
+.kanban-card-meta .btn.alt:not(:has(> .ico)) {
+  width: auto;
+  max-width: 100%;
+  padding-inline: 14px;
+}
 .kanban-card-note,
 .kanban-card-owners,
 .kanban-card-meta,

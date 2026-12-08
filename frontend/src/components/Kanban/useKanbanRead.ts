@@ -91,6 +91,8 @@ export interface UseKanbanReadOptions {
 export interface UseKanbanReadResult {
   state: KanbanReadState;
   bots: BotRow[];
+  /** True once a Bots list read has resolved in this mount; a rejected read leaves it as it was. */
+  botsRead: boolean;
   request: () => void;
 }
 
@@ -138,6 +140,7 @@ export function useKanbanRead({
 }: UseKanbanReadOptions): UseKanbanReadResult {
   const [state, setState] = useState<KanbanReadState>({ phase: "loading" });
   const [bots, setBots] = useState<BotRow[]>([]);
+  const [botsRead, setBotsRead] = useState(false);
 
   const botsApiRef = useRef(botsApi);
   botsApiRef.current = botsApi;
@@ -218,7 +221,9 @@ export function useKanbanRead({
       const botsPending = botsClient
         ? botsClient.list(signal).then(
             (list) => {
-              if (!signal.aborted) setBots(list.bots);
+              if (signal.aborted) return;
+              setBots(list.bots);
+              setBotsRead(true);
             },
             () => {
               // keep the last list
@@ -414,5 +419,5 @@ export function useKanbanRead({
     lastOnlineRef.current = online;
   }, [online, request]);
 
-  return { state, bots, request };
+  return { state, bots, botsRead, request };
 }

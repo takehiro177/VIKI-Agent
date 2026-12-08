@@ -16,7 +16,7 @@ export const catalog = defineCatalog({
   en: {
     "settings.title": "Settings",
     "settings.intro":
-      "Names, appearance, chat defaults, providers, vault, Persona, privacy and diagnostics.",
+      "Names, appearance, chat defaults, providers, vault, Bots, Persona, privacy and diagnostics.",
     "settings.nav.label": "Settings sections",
 
     "settings.page.general.hint": "Names, avatars, Projects",
@@ -24,6 +24,7 @@ export const catalog = defineCatalog({
     "settings.page.chat.hint": "Chat defaults and voice",
     "settings.page.providers.hint": "Claude Code and model connections",
     "settings.page.workspaces.hint": "Your vault and other vaults",
+    "settings.page.bots.hint": "When cards start by themselves",
     "settings.page.persona.hint": "AGENTS.md, CLAUDE.md and Persona",
     "settings.page.privacy.hint": "Previews and paths in diagnostics",
     "settings.page.diagnostics.hint": "App details and troubleshooting",
@@ -37,6 +38,8 @@ export const catalog = defineCatalog({
       "Check Claude Code, which runs your chats. You can also connect a local or hosted model.",
     "settings.page.workspaces.desc":
       "Your vault holds your notes and is where chats start. Switch to another vault here.",
+    "settings.page.bots.desc":
+      "See when a Kanban card starts by itself: the projects switched to Bots work on their own, and the project each Bot of this vault has.",
     "settings.page.persona.desc":
       "Read and edit your vault's AGENTS.md and CLAUDE.md, and choose how the assistant responds in its Persona section.",
     "settings.page.privacy.desc":
@@ -51,6 +54,33 @@ export const catalog = defineCatalog({
     "settings.tab.chat": "Chat",
     "settings.tab.providers": "Providers",
     "settings.tab.workspaces": "Vault",
+    "settings.tab.bots": "Bots",
+    "settings.bots.rules_title": "When a card starts by itself",
+    "settings.bots.rule_switch":
+      "Its project is switched to Bots work on their own, in Projects › the project › Settings.",
+    "settings.bots.rule_bot":
+      "Its owner Bot has that project, in Bots › the Bot › Bot settings › Project.",
+    "settings.bots.rule_tag":
+      "The card is in To do and has exactly one project/<slug> tag, naming that project.",
+    "settings.bots.rules_note":
+      "A VIKI Agent window has to be open on the vault, and at most 2 such cards run at once. This page only shows these settings; change each one where it lives.",
+    "settings.bots.projects_title": "Projects switched on",
+    "settings.bots.projects_empty": "No project is switched to Bots work on their own.",
+    "settings.bots.project_no_bot": "No Bot of this vault has this project.",
+    "settings.bots.project_bots": "Has it: {bots}",
+    "settings.bots.open_project": "Open {project} settings",
+    "settings.bots.bots_title": "Bots of this vault",
+    "settings.bots.bot_project": "Project: {project}",
+    "settings.bots.bot_tag": "Card tag: project/{slug}",
+    "settings.bots.bot_none": "Project: None",
+    "settings.bots.open_bot": "Open {bot}'s settings",
+    "settings.bots.bots_empty": "This vault has no Bots yet.",
+    "settings.bots.open_bots": "Open Bots",
+    "settings.bots.no_vault": "Open a vault to see its Bots.",
+    "settings.bots.unavailable": "Bots aren't available in this window.",
+    "settings.bots.read_failed": "The Bots couldn't be read. Open this page again to try again.",
+    "settings.bots.loading": "Reading this vault's Bots…",
+    "settings.bots.guide": "How cards start by themselves",
     "settings.vault.lead":
       "Your vault holds your notes and is where chats start. A project's trust, sharing and Claude account are on its page in Projects.",
     "settings.vault.account_heading": "Claude account per vault",
