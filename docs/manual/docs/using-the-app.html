@@ -710,8 +710,8 @@ there), a chat that shares it gets that folder too, so it reaches every worktree
 of the project (see
 <a href="#worktrees-a-chat-makes-in-the-work-home">Worktrees a chat makes in the work home</a>). A folder made
 after a chat started reaches it at its next start.</p>
-<p>Bot conversations and routine runs don&#x27;t get shared projects. A Bot can instead work in its own worktree of
-one project you give it (see <a href="#bot-worktrees">Bot worktrees</a>).</p>
+<p>Bot conversations and routine runs don&#x27;t get shared projects. A Bot can instead work in a code card&#x27;s
+worktree of the card&#x27;s project (see <a href="#bot-worktrees">Bot worktrees</a>).</p>
 <h4 id="a-projects-settings-tab">A project&#x27;s Settings tab</h4>
 <p>Select a project&#x27;s name, then <strong>Settings</strong>. It holds:</p>
 <ul>
@@ -722,10 +722,9 @@ worktrees. Up to 3 projects can be shared; the switch is off, with the reason be
 project is not trusted, is missing, is read-only or 3 are already shared. It applies to chats you
 start from now on; open chats keep theirs. A shared project shows <strong>Shared with vault chats</strong> in
 its page header. Untrusting or removing a project stops sharing it.</li>
-<li><strong>Bots work on their own:</strong> off by default. When it is on, a todo code card whose Bot has this
-project starts by itself while a VIKI Agent window is open on the vault, at most 2 at once; a
-stopped card waits for your Start. When no Bot of the vault has this project, the switch says so,
-with a button to the Engineer Bot&#x27;s settings, or <strong>Open Bots</strong> when no Bot works that seat. The Engineer, Checker and fix
+<li><strong>Bots work on their own:</strong> off by default. When it is on, a todo code card with this project&#x27;s
+tag starts by itself while a VIKI Agent window is open on the vault, at most 2 at once; a
+stopped card waits for your Start. A card whose owner seat no Bot works says so, with <strong>Open Bots</strong>. The Engineer, Checker and fix
 sessions of this project&#x27;s code cards run in auto mode, so Claude Code&#x27;s auto mode decides most
 of their commands instead of you (see <a href="#kanban">Kanban</a>). The push guard refuses pushes and
 GitHub changes in the spellings it recognises; it is a guard rail, so protect important branches
@@ -1612,16 +1611,11 @@ message box has its own Stop control.</li>
 </ul>
 <p>See <a href="bots.html#shared-bot-threads">Shared Bot threads</a> for its limits.</p>
 <h3 id="bot-worktrees">Bot worktrees</h3>
-<p>In <strong>Bot settings</strong> on the Bots page, <strong>Project</strong> gives a Bot one trusted project; the default is
-<strong>None</strong>. Its main chat and each task thread then work in their own copy of that folder, made
-when you send the chat&#x27;s first message, and a Bot thread&#x27;s Bots share one copy. Routine runs get
-none.</p>
+<p><strong>Start</strong> on a code card is the one thing that makes a Bot worktree, in the project the card&#x27;s one
+<code>project/&lt;slug&gt;</code> tag names, for any Bot of the vault that works the card&#x27;s owner seat. A Bot has no
+project setting. A Bot&#x27;s main chat, task threads, Bot threads and routine runs get none; a chat that
+already had its own copy keeps it.</p>
 <ul class="label-list">
-<li><strong class="label-term">Before the first send</strong><div class="label-body">
-<p>the chat&#x27;s review says <strong>Gets a copy of</strong> the folder <strong>when you send</strong>.
-Afterwards it says <strong>Works in a copy of</strong> the folder with its branch, and the chat&#x27;s place chip
-reads &quot;{project} · Bot worktree&quot;.</p>
-</div></li>
 <li><strong class="label-term">In Projects</strong><div class="label-body">
 <p>a project&#x27;s <strong>Worktrees</strong> tab labels each one <strong>Bot worktree: {Bot} · {chat}</strong>,
 or <strong>Bot thread copy: {thread}</strong> for a shared thread, and <strong>Released</strong> once its owner is gone.</p>
@@ -1633,10 +1627,9 @@ actions on the folder and its worktrees refuse until you undo the change or sele
 current settings</strong> in the project&#x27;s <strong>Worktrees</strong> tab. This is expected after ordinary commands, whether you
 or Claude Code in the copy runs them: publishing a branch with upstream tracking (<code>git push -u</code>,
 an editor&#x27;s publish action), switching to a branch that sets upstream tracking, adding or changing
-a remote, or <code>git config</code> for your name or e-mail. VIKI Agent&#x27;s Git actions in Projects and a new Bot chat
-refuse, the <strong>Worktrees</strong> tab shows the confirm control as soon
-as it opens, and <strong>Project</strong> in Bot settings shows a sentence that names the same way out when
-saving a project is refused. The check continues after the folder&#x27;s last copy is gone, until
+a remote, or <code>git config</code> for your name or e-mail. VIKI Agent&#x27;s Git actions in Projects and a card&#x27;s <strong>Start</strong>
+refuse, and the <strong>Worktrees</strong> tab shows the confirm control as soon
+as it opens. The check continues after the folder&#x27;s last copy is gone, until
 you remove the folder from the list (<strong>Remove from list…</strong> in Settings). Confirming means you have looked at the
 current settings and accept them as the new baseline.</p>
 </div></li>
@@ -1657,8 +1650,8 @@ with <strong>Resume</strong> (see <a href="bots.html#kanban">Kanban</a>).</p>
 <p>Automatic pickup requires a separately tested and enabled routine and the appropriate start
 settings. Creating a card alone starts no specialist. See
 <a href="bots.html#from-a-card-to-automatic-work">From a card to automatic work</a>.</p>
-<p><strong>Code cards.</strong> A todo card with one <code>project/&lt;slug&gt;</code> tag, whose owner Bot is granted that project,
-shows <strong>Start</strong>.</p>
+<p><strong>Code cards.</strong> A todo card with one <code>project/&lt;slug&gt;</code> tag of a registered, trusted project, and a Bot
+of the vault that works its owner seat, shows <strong>Start</strong>.</p>
 <ol>
 <li><strong>Start</strong> makes one worktree for the card and opens the Engineer&#x27;s chat in it. The Engineer and
 the Checker share that worktree, one working at a time. A card chat&#x27;s process closes when its
@@ -1688,7 +1681,7 @@ instead of you, unless the Bot&#x27;s profile pins a mode. What it still asks sh
 card&#x27;s auto chat at its next start or resume, with &quot;Bots work on their own is off for this card&#x27;s
 project, so this auto-mode chat can&#x27;t continue&quot;, unless your default mode is Auto.</p>
 <p>In that project a card can also start by itself. While a VIKI Agent window is open on the vault, a
-todo code card with exactly one <code>project/&lt;slug&gt;</code> tag, whose owner Bot has that project, starts
+todo code card with exactly one <code>project/&lt;slug&gt;</code> tag of that project, starts
 within about a minute. At most 2 such cards run at once; your own <strong>Start</strong> clicks don&#x27;t count.
 Only a card that has never started does this: a stopped or failed card waits for your <strong>Start</strong>.
 Decision&#x27;s <strong>Stop all</strong> stops the cards that started by themselves and holds new automatic starts

@@ -691,28 +691,24 @@ describe("startTarget", () => {
     });
   });
 
-  it("refuses not_granted, naming the owner Bot, when its folder is another project, has no slug or none", () => {
+  it("starts with the owner Bot whatever folder it has, or none", () => {
     for (const slug of ["other", null, undefined]) {
       const owner = engineer(slug);
       expect(startTarget(todo(), [owner], "w1")).toEqual({
-        kind: "refused",
-        reason: "not_granted",
+        kind: "start",
+        botId: "e1",
         bot: owner,
       });
     }
     const noFolder = { ...engineer("viki"), code_folder: null } as BotRow;
-    expect(startTarget(todo(), [noFolder], "w1")).toMatchObject({
-      reason: "not_granted",
-    });
+    expect(startTarget(todo(), [noFolder], "w1")).toMatchObject({ kind: "start" });
   });
 
-  it("goes only to the owner Bot, not to another Bot granted the project", () => {
-    const other = {
-      ...bot("d1", "p-desk", "Desk"),
-      code_folder: { workspace_id: "w1", name: "R", slug: "viki" },
-    } as BotRow;
-    expect(startTarget(todo(), [engineer("other"), other], "w1")).toMatchObject({
-      reason: "not_granted",
+  it("goes only to the owner Bot, not to another Bot of the vault", () => {
+    const other = bot("d1", "p-desk", "Desk");
+    expect(startTarget(todo(), [other, engineer(undefined)], "w1")).toMatchObject({
+      kind: "start",
+      botId: "e1",
     });
   });
 });

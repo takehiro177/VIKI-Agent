@@ -1,4 +1,4 @@
-"""The session review names the code copy a granted Bot's main chat or task thread works in."""
+"""The session review names the code copy a Bot's chat already works in, never a pending one."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any, cast
 
 import pytest
 
-from tests.profiles.test_bot_code_provenance import grant, main_bot
+from tests.profiles.test_bot_code_provenance import main_bot, project
 from tests.profiles.test_bot_memory import rig as rig
 from tests.profiles.test_profile_connection_launch import claim
 from tests.profiles.test_profile_connections import _pin
@@ -21,14 +21,14 @@ BRANCH = "viki/bot-20261112-abcdef"
 
 
 class Bot:
-    """A Bot with a trusted code folder granted, in the rig's ordinary vault."""
+    """A Bot in the rig's ordinary vault, with a trusted project registered (no grant)."""
 
     def __init__(self, rig: Any, tmp_path: Path) -> None:
         self.service: ProfileLaunchService = rig[0]
         self.state, self.vault, self.pid, self.wid = rig[1:]
         self.tmp_path = tmp_path
         self.bot_id, self.chat = main_bot(self.service, self.pid, self.wid)
-        self.folder = grant(self.service, self.bot_id, tmp_path / "repo")
+        self.folder = project(self.service, tmp_path / "repo")
         self.name = self.service.workspaces.get(self.folder, kind="code").name
 
     def prepare(self, session_id: str | None = None, origin: str = "interactive") -> str:
@@ -80,33 +80,47 @@ def granted(rig: Any, tmp_path: Path) -> Bot:
     return Bot(rig, tmp_path)
 
 
-def pending(bot: Bot) -> dict[str, Any]:
-    return {"workspace_id": bot.folder, "name": bot.name, "branch": None}
+def shown(bot: Bot) -> dict[str, Any]:
+    return {"workspace_id": bot.folder, "name": bot.name, "branch": BRANCH}
 
 
-def test_main_chat_and_task_thread_preview_a_copy_before_their_first_send(granted: Bot) -> None:
+def test_a_chat_without_a_copy_previews_none_before_its_first_send(granted: Bot) -> None:
+    """No copy is pending: a first send makes none, only a card Start does. A grant row left
+    from before is ignored."""
+    granted.sql(
+        "INSERT INTO bot_code_folders VALUES (?,?,?)", granted.bot_id, granted.folder, now_iso()
+    )
     for session_id in (granted.chat, ident()):  # the main chat, then a task thread
-        review = granted.review(granted.prepare(session_id))
-        assert review["launchable"] and review["code_copy"] == pending(granted)
+        prepared = granted.service.prepare(
+            granted.pid, ident(), session_id, 1, granted.wid, granted.bot_id,
+            launch_origin="interactive",
+        )  # fmt: skip
+        assert prepared["launchable"] and "code_copy" not in prepared
+        review = granted.review(session_id)
+        assert review["launchable"] and review["warnings"] == [] and "code_copy" not in review
 
 
-def test_preparation_returns_the_same_preview(granted: Bot) -> None:
-    prepared = granted.service.prepare(
-        granted.pid, ident(), granted.chat, 1, granted.wid, granted.bot_id,
-        launch_origin="interactive",
-    )  # fmt: skip
-    assert prepared["code_copy"] == pending(granted)
-
-
-def test_a_bound_ready_copy_previews_its_exact_branch(granted: Bot) -> None:
+@pytest.mark.parametrize("started", [0, 1])
+def test_a_bound_ready_copy_previews_its_exact_branch(granted: Bot, started: int) -> None:
     session_id = granted.prepare(granted.chat)
     granted.copy(session_id)
     granted.sql(
-        "UPDATE session_profile_bindings SET native_started=1 WHERE session_id=?", session_id
+        "UPDATE session_profile_bindings SET native_started=? WHERE session_id=?",
+        started,
+        session_id,
     )
     review = granted.review(session_id)
-    assert review["launchable"]
-    assert review["code_copy"] == {**pending(granted), "branch": BRANCH}
+    assert review["launchable"] and review["code_copy"] == shown(granted)
+
+
+def test_a_copy_of_any_trusted_project_previews_without_a_grant(granted: Bot) -> None:
+    other = project(granted.service, granted.tmp_path / "other")
+    session_id = granted.prepare()
+    granted.copy(session_id, folder=other)
+    name = granted.service.workspaces.get(other, kind="code").name
+    review = granted.review(session_id)
+    assert review["code_copy"] == {"workspace_id": other, "name": name, "branch": BRANCH}
+    assert review["warnings"] == []
 
 
 @pytest.mark.parametrize("state", ["creating", "kept", "removing", "removed"])
@@ -116,7 +130,7 @@ def test_a_bound_copy_that_is_not_ready_has_no_preview(granted: Bot, state: str)
     assert "code_copy" not in granted.review(session_id)
 
 
-def test_a_bot_thread_seat_has_no_preview(granted: Bot) -> None:
+def test_a_bot_thread_seat_previews_only_its_own_bound_copy(granted: Bot) -> None:
     session_id = granted.prepare()
     BotThreadService(granted.service.store, granted.service.workspaces).save(
         granted.wid,
@@ -139,6 +153,8 @@ def test_a_bot_thread_seat_has_no_preview(granted: Bot) -> None:
     )
     review = granted.review(session_id)
     assert review["launchable"] and "code_copy" not in review
+    granted.copy(session_id)
+    assert granted.review(session_id)["code_copy"] == shown(granted)
 
 
 @pytest.mark.parametrize("stamp", ["unknown", "routine"])
@@ -193,20 +209,16 @@ def test_a_plain_profile_session_with_a_bound_copy_refuses(granted: Bot) -> None
     assert "launch_changed" in granted.review(session_id)["warnings"]
 
 
-def test_no_grant_or_an_untrusted_folder_has_no_preview(granted: Bot) -> None:
-    session_id = granted.prepare()
-    granted.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", granted.folder)
-    assert "code_copy" not in granted.review(session_id)
-    granted.sql("DELETE FROM bot_code_folders WHERE bot_id=?", granted.bot_id)
-    assert "code_copy" not in granted.review(session_id)
-
-
-def test_a_bound_copy_of_a_folder_no_longer_granted_has_no_preview(granted: Bot) -> None:
+def test_a_copy_of_an_untrusted_or_removed_project_has_no_preview(granted: Bot) -> None:
     session_id = granted.prepare()
     granted.copy(session_id)
-    grant(granted.service, granted.bot_id, granted.tmp_path / "other")
+    granted.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", granted.folder)
     review = granted.review(session_id)
     assert "code_copy" not in review and review["warnings"] == []
+    granted.sql("UPDATE workspaces SET policy='ordinary' WHERE workspace_id=?", granted.folder)
+    assert granted.review(session_id)["code_copy"] == shown(granted)
+    granted.sql("UPDATE workspaces SET kind='vault' WHERE workspace_id=?", granted.folder)
+    assert "code_copy" not in granted.review(session_id)
 
 
 def test_a_started_chat_without_a_copy_gets_none_later(granted: Bot) -> None:
@@ -232,6 +244,7 @@ def test_plain_profiles_and_non_ordinary_vaults_have_no_preview(granted: Bot) ->
     assert "code_copy" not in granted.review(plain)
     granted.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", granted.wid)
     session_id = granted.prepare()
+    granted.copy(session_id)
     review = granted.review(session_id)
     assert "code_copy" not in review
     assert review["bot_memory"] == {
@@ -244,12 +257,14 @@ def test_plain_profiles_and_non_ordinary_vaults_have_no_preview(granted: Bot) ->
 def test_a_pinned_connection_and_a_copy_preview_coexist(granted: Bot) -> None:
     ref = _pin(granted.service, granted.pid)
     session_id = ident()
-    review = granted.service.prepare(
+    prepared = granted.service.prepare(
         granted.pid, ident(), session_id, 2, granted.wid, granted.bot_id,
         launch_origin="interactive",
     )  # fmt: skip
-    assert review["launchable"] and review["prefs"]["model"] == ref
-    assert review["code_copy"] == pending(granted)
+    assert prepared["launchable"] and prepared["prefs"]["model"] == ref
+    granted.copy(session_id)
+    review = granted.review(session_id)
+    assert review["launchable"] and review["code_copy"] == shown(granted)
 
 
 def test_a_connection_pinned_routine_runs_natively_without_a_copy(granted: Bot) -> None:

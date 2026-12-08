@@ -1,7 +1,7 @@
 /**
- * Bot work setup as App wires it (AC-7): Settings > Bots lists the switched-on project with its
- * missing holder and the Engineer with no project, and the Open buttons (there and on a Kanban
- * card refused for its project) land on the Bots view.
+ * Bot work setup as App wires it: Settings > Bots lists the switched-on project with its card tag
+ * (from the Bots list's `projects`), and a tagged todo card whose owner seat has a Bot with no
+ * project shows Start, with no Bot-settings button on the card.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -16,7 +16,6 @@ import {
   ProfileLaunchApiError,
 } from "../../clients/profiles/profileLaunchApi";
 import { TEAM } from "../../components/Bots/team";
-import { t } from "../../i18n/t";
 import { resetRoots } from "../../state/sessionRoots";
 import type { VaultApi } from "../../state/vaultApi";
 import { fakeDurable } from "../../testDurable";
@@ -212,6 +211,7 @@ function shellApi() {
 function mount() {
   vi.mocked(botsApi.list).mockResolvedValue({
     bots: [engineerBot()],
+    projects: [{ workspace_id: CODE_ID, slug: "app" }],
     scheduler: { state: "running", attended: true, paused: false },
   } as unknown as Awaited<ReturnType<BotsApi["list"]>>);
   const { viki, socket } = fakeViki();
@@ -252,32 +252,17 @@ async function openSettingsBots(): Promise<void> {
   await click(screen.getByRole("tab", { name: "Bots" }));
 }
 
-/** The Bots view's Bot settings section: its nav button is the page in front. */
-function expectBotSettingsView(): void {
-  const current = screen
-    .getAllByRole("button")
-    .find((button) => button.getAttribute("aria-current") === "page");
-  expect(current?.textContent).toBe(t("bots.config"));
-}
-
-test("AC-7: Settings > Bots lists the switched-on project with no holder and the Engineer with None", async () => {
+test("Settings > Bots lists the switched-on project with its card tag", async () => {
   mount();
   await openSettingsBots();
-  await waitFor(() =>
-    expect(screen.getByText("No Bot of this vault has this project.")).toBeTruthy(),
-  );
-  expect(screen.getByText("Project: None")).toBeTruthy();
-  await click(screen.getByRole("button", { name: "Open Engineer's settings" }));
-  expectBotSettingsView();
+  await waitFor(() => expect(screen.getByText("Card tag: project/app")).toBeTruthy());
+  expect(screen.queryByText("No Bot of this vault has this project.")).toBeNull();
 });
 
-test("AC-7: a card refused for its project opens the Engineer's settings from Kanban", async () => {
+test("a tagged todo card of a Bot with no project shows Start and no Bot-settings button", async () => {
   mount();
   await settled();
   await click(icons().getByRole("button", { name: /^Kanban/ }));
-  const open = await waitFor(() =>
-    screen.getByRole("button", { name: "Open Engineer's settings" }),
-  );
-  await click(open);
-  expectBotSettingsView();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Start" })).toBeTruthy());
+  expect(screen.queryByRole("button", { name: "Open Engineer's settings" })).toBeNull();
 });

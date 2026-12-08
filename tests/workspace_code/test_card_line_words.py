@@ -36,7 +36,6 @@ NEVER_ON_THE_CARD: dict[str, str] = {
             "unsupported_change",
             "unsupported_path",
             "up_to_date",
-            "not_repository",
             "not_repository_root",
         ),
         _INHERITED,

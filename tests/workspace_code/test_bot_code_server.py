@@ -1,7 +1,8 @@
-"""Bot code copies wired through `server.create_app`: the one baseline-aware CodeGit behind
-Bot grants, copies made on a granted Bot chat's first send (main chat, task thread, shared Bot
-thread), none for a routine, the worktree lists and Git-settings routes, and the post-commit
-release after a Bot, chat or data reset deletion, kept while a driver still holds the copy.
+"""Bot code copies wired through `server.create_app`: no code folder grant route, no copy made
+by any send (main chat, task thread, shared Bot thread, routine), a chat's own copy made before
+resolving at its spawn and named in the worktree lists and Git-settings routes, and the
+post-commit release after a Bot, chat or data reset deletion, kept while a driver still holds
+the copy.
 
 Real store, services, routes and Git in synthetic folders; synthetic drivers, no provider."""
 
@@ -16,6 +17,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
 from pathlib import Path
+from types import MethodType
 from typing import Any
 
 import httpx
@@ -47,7 +49,7 @@ from viki_agent.app.exports import ExportService
 from viki_agent.app.imports import ImportService
 from viki_agent.app.settings import KEYS, SettingsService
 from viki_agent.automation import tasks as task_module
-from viki_agent.code.bot_code import MSG_THREAD_BUSY, MSG_UNTRUSTED
+from viki_agent.code.bot_code import MSG_UNTRUSTED, BotCode, _Make
 from viki_agent.code.worktrees import worktree_area
 from viki_agent.config import Config
 from viki_agent.conversations.commands import CommandInput, CommandService
@@ -236,7 +238,7 @@ class Stack:
     def origin(self, session_id: str) -> str | None:
         return self.store.profile_launch_origin(session_id)
 
-    async def bot(self, profile: int = 0, *, grant: bool = True) -> dict[str, Any]:
+    async def bot(self, profile: int = 0) -> dict[str, Any]:
         response = await self.client.post(
             "/api/v2/bots",
             headers=WRITE,
@@ -248,19 +250,16 @@ class Stack:
             },
         )
         assert response.status_code == 201, response.text
-        bot = response.json()["bot"]
-        if grant:
-            granted = await self.grant(bot)
-            assert granted.status_code == 200, granted.text
-            bot = granted.json()["bot"]
-        return bot
+        return response.json()["bot"]
 
-    async def grant(self, bot: dict[str, Any]) -> httpx.Response:
-        return await self.client.post(
-            f"/api/v2/bots/{bot['bot_id']}/code-folder",
-            headers=WRITE,
-            json={"expected_state_revision": bot["state_revision"], "workspace_id": self.folder},
-        )
+    async def seed(self, bot: dict[str, Any], session_id: str) -> str:
+        """`session_id`'s own copy of the folder, made as a card's Start makes one (no send
+        makes a copy): the worktree id."""
+        resolver = self.manager._bot_code_resolver  # the app's one BotCode's `resolve`
+        assert isinstance(resolver, MethodType) and isinstance(resolver.__self__, BotCode)
+        row = await resolver.__self__._make(_Make(bot["bot_id"], self.folder, session_id, None))
+        assert row is not None
+        return row["worktree_id"]
 
     async def chat(self, bot: dict[str, Any]) -> dict[str, Any]:
         response = await self.client.post(
@@ -342,31 +341,30 @@ def assert_code_only_logs(caplog: pytest.LogCaptureFixture, *secrets: str) -> No
             assert not any(secret in record.getMessage() for secret in secrets), record
 
 
-# --- construction: one baseline-aware CodeGit behind the grants -------------------------------
+# --- no grant route ---------------------------------------------------------------------------
 
 
-async def test_bot_grants_check_the_folder_baseline_with_the_one_store_backed_code_git(
+async def test_the_grant_route_is_an_unknown_action_and_the_list_names_the_projects(
     stack: Stack,
 ) -> None:
-    bots = stack.app.state.bots
-    assert bots.code_git is not None and bots.code_git._bot_code_store is stack.store
-    bot = await stack.bot(grant=False)
-    stack.store.insert_bot_code_baseline(
-        {"workspace_id": stack.folder, "git_fingerprint": "0" * 64, "created_at": now_iso()}
-    )
-    refused = await stack.grant(bot)
-    assert refused.status_code == 409, refused.text
-    assert refused.json()["error"]["code"] == "git_settings_changed"
-    stack.sql("DELETE FROM bot_code_baselines WHERE workspace_id=?", stack.folder)
-    granted = await stack.grant(bot)
-    assert granted.status_code == 200, granted.text
-    assert granted.json()["bot"]["code_folder"]["workspace_id"] == stack.folder
+    bot = await stack.bot()
+    slug = stack.store.ensure_project(stack.folder, ["repo"], now_iso())
+    body = {"expected_state_revision": bot["state_revision"], "workspace_id": stack.folder}
+    path = f"/api/v2/bots/{bot['bot_id']}"
+    granted = await stack.client.post(f"{path}/code-folder", headers=WRITE, json=body)
+    unknown = await stack.client.post(f"{path}/nonsense", headers=WRITE, json=body)
+    assert (granted.status_code, granted.content) == (unknown.status_code, unknown.content)
+    assert granted.status_code == 404 and granted.json()["error"]["code"] == "not_found"
+    listed = (await stack.client.get("/api/v2/bots", headers=AUTH)).json()
+    assert listed["projects"] == [{"workspace_id": stack.folder, "slug": slug}]
+    assert "code_folder" not in listed["bots"][0]
+    assert listed["bots"][0]["state_revision"] == bot["state_revision"]
 
 
-# --- copies on a first send ------------------------------------------------------------------
+# --- copies at a spawn -----------------------------------------------------------------------
 
 
-async def test_main_chat_and_task_thread_each_get_a_hooks_off_copy_named_in_the_lists(
+async def test_main_chat_and_task_thread_each_run_in_their_own_hooks_off_copy_named_in_the_lists(
     stack: Stack, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.WARNING)
@@ -377,9 +375,17 @@ async def test_main_chat_and_task_thread_each_get_a_hooks_off_copy_named_in_the_
     prepared = await stack.task(bot)
     assert prepared.status_code == 200, prepared.text
     task = prepared.json()["session_id"]
+    bare = await stack.task(bot)
+    assert bare.status_code == 200, bare.text
     assert (stack.origin(main), stack.origin(task)) == ("interactive", "interactive")
+    # A send makes no copy: a chat without one runs in no worktree.
+    ok, actor = await stack.send(bare.json()["session_id"])
+    assert ok, errors(actor)
+    assert stack.drivers[-1].launch.code_worktree is None and "code_copy" not in started(actor)
+    assert stack.bindings() == {}
     copies = {}
     for session_id in (main, task):
+        await stack.seed(bot, session_id)
         ok, actor = await stack.send(session_id)
         assert ok, errors(actor)
         launch = stack.drivers[-1].launch
@@ -429,7 +435,7 @@ async def test_main_chat_and_task_thread_each_get_a_hooks_off_copy_named_in_the_
     assert_code_only_logs(caplog, *copies.values(), branch, str(stack.repo))
 
 
-async def test_bot_thread_members_share_one_copy_one_turn_at_a_time(stack: Stack) -> None:
+async def test_bot_thread_members_run_together_without_a_copy(stack: Stack) -> None:
     first, second = await stack.bot(0), await stack.bot(1)
     seats = []
     for bot in (first, second):
@@ -459,27 +465,26 @@ async def test_bot_thread_members_share_one_copy_one_turn_at_a_time(stack: Stack
     )
     ok, chief = await stack.send(seats[0])
     assert ok, errors(chief)
-    shared = stack.drivers[-1].launch.code_worktree
-    refused, checker = await stack.send(seats[1])
-    assert not refused and errors(checker) == [MSG_THREAD_BUSY] and not checker.live
-    await stack.manager.close(seats[0])
     ok, checker = await stack.send(seats[1])
     assert ok, errors(checker)
-    assert stack.drivers[-1].launch.code_worktree == shared
-    [(worktree_id, row)] = [(w, r) for w, r in (await stack.worktrees()).items()]
-    assert Path(shared or "").name == worktree_id and row["bot_copy"]["kind"] == "thread"
+    assert chief.live and checker.live
+    assert [driver.launch.code_worktree for driver in stack.drivers] == [None, None]
+    assert stack.bindings() == {} and await stack.worktrees() == {}
 
 
-async def test_a_copy_that_cannot_be_made_refuses_the_turn_visibly(stack: Stack) -> None:
+async def test_a_bound_copy_whose_folder_lost_trust_refuses_the_turn_visibly(
+    stack: Stack,
+) -> None:
     bot = await stack.bot()
     session_id = (await stack.chat(bot))["session_id"]
+    worktree_id = await stack.seed(bot, session_id)
     stack.sql("UPDATE workspaces SET policy='existing_readonly' WHERE workspace_id=?", stack.folder)
     refused, actor = await stack.send(session_id)
     assert not refused and errors(actor) == [MSG_UNTRUSTED]
-    assert not actor.live and stack.drivers == [] and stack.bindings() == {}
+    assert not actor.live and stack.drivers == [] and stack.bindings() == {worktree_id: "bound"}
 
 
-async def test_a_routine_of_a_granted_bot_gets_no_copy_before_or_after_prune(
+async def test_a_routine_of_a_bot_gets_no_copy_before_or_after_prune(
     stack: Stack, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bot = await stack.bot()
@@ -528,6 +533,7 @@ async def test_a_deleted_bots_running_copy_is_kept_until_its_close_completes(
     caplog.set_level(logging.WARNING)
     bot = await stack.bot()
     session_id = (await stack.chat(bot))["session_id"]
+    await stack.seed(bot, session_id)
     ok, actor = await stack.send(session_id)
     assert ok, errors(actor)
     driver = stack.drivers[-1]
@@ -575,6 +581,7 @@ async def test_a_deleted_bots_running_copy_is_kept_until_its_close_completes(
 async def test_a_deleted_chat_label_releases_its_copy_after_commit(stack: Stack) -> None:
     bot = await stack.bot()
     session_id = (await stack.chat(bot))["session_id"]
+    await stack.seed(bot, session_id)
     ok, _actor = await stack.send(session_id)
     assert ok
     await stack.manager.close(session_id)
@@ -604,6 +611,7 @@ async def test_a_data_reset_settles_released_copies_with_cleanup_off(stack: Stac
         sessions.append(prepared.json()["session_id"])
     copies = []
     for session_id in sessions:
+        await stack.seed(bot, session_id)
         ok, _actor = await stack.send(session_id)
         assert ok
         await stack.manager.close(session_id)

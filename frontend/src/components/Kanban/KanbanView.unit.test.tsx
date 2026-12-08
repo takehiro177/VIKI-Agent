@@ -1865,22 +1865,14 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       expect((await within(tile).findByRole("alert")).textContent).toBe(t("kanban.refusal.other"));
     });
 
-    it("says why a folderless Engineer's untagged card can't start, and opens that Bot's settings", async () => {
+    it("says only that an untagged card has no project, with no Bot settings button", async () => {
       const plain = botNamed("Engineer", seatProfileId("engineer"));
       const onStartCard = vi.fn();
-      const onOpenBotSettings = vi.fn();
-      setup(todoApi(["owner/engineer"]), {
-        botsApi: botsOf([plain]),
-        onStartCard,
-        onOpenBotSettings,
-      });
+      setup(todoApi(["owner/engineer"]), { botsApi: botsOf([plain]), onStartCard });
       const tile = await waitFor(() => cardOf("kanban/c.md"));
-      await within(tile).findByText(
-        tf("kanban.start.no_project_no_bot_project", { bot: "Engineer" }),
-      );
+      await within(tile).findByText(t("kanban.start.no_project"));
       expect(within(tile).queryByRole("button", { name: "Start" })).toBeNull();
-      fireEvent.click(within(tile).getByRole("button", { name: "Open Engineer's settings" }));
-      expect(onOpenBotSettings).toHaveBeenCalledWith(seatProfileId("engineer"));
+      expect(within(tile).queryByRole("button", { name: /settings/ })).toBeNull();
     });
 
     it("shows no start note while the Bots list is pending, then the note once it resolves", async () => {
@@ -1897,7 +1889,7 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       };
       setup(todoApi(["owner/engineer"]), { botsApi, onStartCard: vi.fn() });
       const tile = await waitFor(() => cardOf("kanban/c.md"));
-      const note = tf("kanban.start.no_project_no_bot_project", { bot: "Engineer" });
+      const note = t("kanban.start.no_project");
       expect(within(tile).queryByText(note)).toBeNull();
       expect(
         within(tile).queryByText(tf("kanban.start.no_project_no_seat_bot", { seat: "Engineer" })),
@@ -1917,26 +1909,13 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       expect(onOpenSeat).toHaveBeenCalledWith("engineer");
     });
 
-    it("opens the Bot's settings from a not-granted note, and shows no button without the prop", async () => {
+    it("starts a tagged card with a Bot whose old project differs, with no note and no settings button", async () => {
       const other = codeBot("Engineer", "engineer", "other");
-      const onOpenBotSettings = vi.fn();
-      const { unmount } = setup(todoApi(), {
-        botsApi: botsOf([other]),
-        onStartCard: vi.fn(),
-        onOpenBotSettings,
-      });
-      const tile = await waitFor(() => cardOf("kanban/c.md"));
-      fireEvent.click(
-        await within(tile).findByRole("button", { name: "Open Engineer's settings" }),
-      );
-      expect(onOpenBotSettings).toHaveBeenCalledWith(seatProfileId("engineer"));
-      unmount();
       setup(todoApi(), { botsApi: botsOf([other]), onStartCard: vi.fn() });
-      const again = await waitFor(() => cardOf("kanban/c.md"));
-      await within(again).findByText(
-        tf("kanban.start.not_granted", { bot: "Engineer", project: "viki" }),
-      );
-      expect(within(again).queryByRole("button", { name: /settings/ })).toBeNull();
+      const tile = await waitFor(() => cardOf("kanban/c.md"));
+      await within(tile).findByRole("button", { name: "Start" });
+      expect(within(tile).queryByRole("button", { name: /settings/ })).toBeNull();
+      expect(tile.textContent).not.toContain("can't start");
     });
 
     it("stays silent on a vault-only card whose owner is not the Engineer", async () => {
@@ -1956,11 +1935,6 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
           t("kanban.start.several_projects"),
         ],
         [["project/viki"], codeBot("Engineer", "engineer", "viki"), t("kanban.start.no_owner")],
-        [
-          ["owner/engineer", "project/viki"],
-          codeBot("Engineer", "engineer", "other"),
-          tf("kanban.start.not_granted", { bot: "Engineer", project: "viki" }),
-        ],
       ];
       for (const [tags, bot, note] of cases) {
         const onStartCard = vi.fn();

@@ -1,29 +1,35 @@
 """A Kanban card's worktree at spawn (`BotCode.make_card`, `resolve`): real profile preparation,
-store, services and Git in synthetic folders. Start makes the card's one hooks-off copy, bound to
-its session and linked to the card in the same write; the card's task, check and fix sessions all
-reach that one path and never make a second copy. A session refuses when its Bot is not granted
-the folder, when another session of the card has a live process, or when the copy was released,
-settled or is not ready. Sessions with no card link keep today's copies, and a card session's
-launch is an ordinary Bot copy's launch: the same single `--add-dir` (AC-4)."""
+store, services and Git in synthetic folders. Start makes the card's one hooks-off copy of the
+card's project folder, bound to its session and linked to the card in the same write; the card's
+task, check and fix sessions all reach that one path, whichever Bot of the vault runs them, and
+never make a second copy. A session refuses when the folder is no longer trusted, when another
+session of the card has a live process, or when the copy was released, settled or is not ready.
+Sessions with no card link get no copy but keep one made before, and a card session's launch is an
+ordinary Bot copy's launch: the same single `--add-dir` (AC-5, AC-6)."""
 
 from __future__ import annotations
 
 import asyncio
 import threading
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.app.test_workspaces import service_at
 from tests.conversations.test_session import HANG_GUARD_S, GatedDriver
+from tests.profiles.test_bot_code_provenance import main_bot
 from tests.profiles.test_bot_memory import rig as rig
+from tests.profiles.test_profile_document import document
 from tests.profiles.test_profile_launch import ident
 from tests.profiles.test_profile_launch import setup as setup
 from tests.workspace_code.test_bot_code_create import BOT_BRANCH, Copies, Live
 from tests.workspace_code.test_bot_code_create import copies as copies
-from tests.workspace_code.test_code_git import _git
+from tests.workspace_code.test_code_git import _git, _repo
 from tests.workspace_code.test_workspaces_code import trusted
 from tests.workspace_code.test_worktrees import (
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
@@ -34,8 +40,9 @@ from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.code.bot_code import (
     MSG_CARD_BUSY,
-    MSG_CARD_UNGRANTED,
+    MSG_NOT_REPOSITORY,
     MSG_UNAVAILABLE,
+    MSG_UNTRUSTED,
     BotCode,
 )
 from viki_agent.drivers.base import StartError, StartFacts
@@ -55,8 +62,8 @@ REF = "kanban/Fix login.md"
 
 
 class Card:
-    """The card `REF` of the rig's vault, its Engineer (the rig's Bot) and a Checker granted the
-    same folder."""
+    """The card `REF` of the rig's vault, its Engineer (the rig's Bot) and a Checker once given
+    the same folder in Bot settings, which no longer counts."""
 
     def __init__(self, copies: Copies) -> None:
         self.copies = copies
@@ -65,9 +72,17 @@ class Card:
         self.engineer = (copies.bot_id, copies.pid)
         self.checker = copies.other_bot(copies.folder)
 
-    def run(self, kind: str, bot: tuple[str, str], *, live: bool = False) -> str:
-        """A fresh session claimed for a `kind` run of the card, then prepared, as the window
-        claims a task, check or fix run before its thread starts."""
+    def run(
+        self,
+        kind: str,
+        bot: tuple[str, str],
+        *,
+        live: bool = False,
+        prepared: tuple[str, str, str] | None = None,
+    ) -> str:
+        """A fresh session claimed for a `kind` run of the card, then prepared as `bot`, or as
+        the (Bot, profile, vault) `prepared` when given, as the window claims a task, check or
+        fix run before its thread starts."""
         session_id = ident()
         review = uuid.uuid4().hex * 2 if kind in {"check", "fix"} else None
         stamp = now_iso()
@@ -76,13 +91,21 @@ class Card:
             ident(), self.copies.wid, bot[0], session_id, self.key, REF, kind, review,
             "live" if live else "ended", stamp, None if live else stamp,
         )  # fmt: skip
-        return self.copies.prepare(session_id, bot=bot)
+        if prepared is None:
+            return self.copies.prepare(session_id, bot=bot)
+        bot_id, profile_id, vault_id = prepared
+        self.copies.launch.prepare(
+            profile_id, ident(), session_id, 1, vault_id, bot_id, launch_origin="interactive"
+        )
+        return session_id
 
     async def start(self) -> tuple[str, CodeCopy]:
         """Start: the task run's session, its claim live while the card's copy is made for it
         (`CardLine.start` claims, then makes), the run's end, then its first spawn."""
         session_id = self.run("task", self.engineer, live=True)
-        made = await self.copies.code.make_card(self.copies.bot_id, session_id, self.row)
+        made = await self.copies.code.make_card(
+            self.copies.bot_id, session_id, self.row, self.copies.folder
+        )
         assert made is not None
         ended = now_iso()
         self.copies.sql(
@@ -133,7 +156,7 @@ async def test_start_makes_the_cards_one_hooks_off_copy_linked_in_the_same_write
     assert baseline["git_fingerprint"] == copies.git.settings_fingerprint(copies.repo)
     # A second Start of the card makes nothing: one card, one copy.
     again = card.run("task", card.engineer)
-    assert await copies.code.make_card(copies.bot_id, again, card.row) is None
+    assert await copies.code.make_card(copies.bot_id, again, card.row, copies.folder) is None
     assert len(copies.rows()) == 1 and len(card.links()) == 1
 
 
@@ -153,21 +176,99 @@ async def test_start_check_and_fix_sessions_reach_one_path_and_never_a_second_co
 # --- refusals ----------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("grant", ["none", "another_folder"])
-async def test_a_bot_not_granted_the_cards_folder_is_refused(
-    copies: Copies, card: Card, grant: str
+@pytest.mark.parametrize("bot", ["settings_cleared", "another_folder", "never_given"])
+async def test_any_bot_of_the_vault_reaches_the_cards_copy(
+    copies: Copies, card: Card, bot: str
 ) -> None:
-    await card.start()
-    check = card.run("check", card.checker)
-    if grant == "none":
-        copies.grant(card.checker[0], None)
-    else:
+    """Bot settings name no project any more: a card session of any Bot of the vault reaches the
+    card's copy, whatever an old grant row says."""
+    _start, copy = await card.start()
+    checker = copies.other_bot(None) if bot == "never_given" else card.checker
+    check = card.run("check", checker)
+    if bot == "settings_cleared":
+        copies.grant(checker[0], None)
+    elif bot == "another_folder":
         other = copies.tmp_path / "other"
         other.mkdir()
-        copies.grant(card.checker[0], trusted(copies.workspaces, other))
+        copies.grant(checker[0], trusted(copies.workspaces, other))
     rows = copies.rows()
-    await copies.refused(check, MSG_CARD_UNGRANTED)
-    assert copies.rows() == rows  # nor a copy of its own instead
+    assert await copies.resolve(check) == copy
+    assert copies.rows() == rows  # never a copy of its own instead
+
+
+def other_vault(copies: Copies) -> str:
+    """A second ordinary vault, registered as the rig's own vault is."""
+    root = copies.tmp_path / "other-vault"
+    root.mkdir()
+    vault, _ = copies.workspaces.register_existing(ident(), str(root))
+    copies.sql("UPDATE workspaces SET policy='ordinary' WHERE workspace_id=?", vault.workspace_id)
+    return vault.workspace_id
+
+
+@contextmanager
+def opened(copies: Copies, vault_id: str) -> Iterator[None]:
+    """The app restarted with `vault_id` open (a launch prepares and spawns in its open vault
+    only), then with the rig's vault open again."""
+    launch, workspaces = copies.launch, copies.launch.workspaces
+    launch.workspaces = service_at(copies.tmp_path, copies.store)
+    launch.workspaces.select(ident(), vault_id)
+    try:
+        yield
+    finally:
+        launch.workspaces = workspaces
+        workspaces.select(ident(), copies.wid)
+
+
+@pytest.mark.parametrize("kind", ["task", "check", "fix"])
+async def test_a_card_session_prepared_as_a_bot_of_another_vault_never_reaches_the_copy(
+    copies: Copies, card: Card, kind: str
+) -> None:
+    """A session claimed for a run of the rig's vault's card, then prepared as a Bot of another
+    ordinary vault, is refused and gets no copy; the same claim prepared as a Bot of the card's
+    vault reaches the card's tree (hard rule 4: any Bot of the card's vault)."""
+    _start, copy = await card.start()
+    profile_id = ident()
+    copies.launch.profiles.create(profile_id, ident(), document())
+    vault_id = other_vault(copies)
+    stranger = (main_bot(copies.launch, profile_id, vault_id)[0], profile_id, vault_id)
+    rows, bindings = copies.rows(), copies.bindings()
+    with opened(copies, vault_id):
+        await copies.refused(card.run(kind, card.checker, prepared=stranger), MSG_UNAVAILABLE)
+    assert copies.rows() == rows and copies.bindings() == bindings  # nor a copy of its own
+    assert await copies.resolve(card.run(kind, card.checker)) == copy
+
+
+async def test_a_card_folder_no_longer_trusted_refuses_every_card_session(
+    copies: Copies, card: Card
+) -> None:
+    start, _copy = await card.start()
+    check = card.run("check", card.checker)
+    copies.sql(
+        "UPDATE workspaces SET policy='existing_readonly' WHERE workspace_id=?", copies.folder
+    )
+    for session_id in (start, check):
+        await copies.refused(session_id, MSG_UNTRUSTED)  # never the vault instead
+
+
+@pytest.mark.parametrize("folder", ["plain", "no_commit"])
+async def test_start_in_a_project_with_no_repository_or_commit_answers_not_repository(
+    copies: Copies, card: Card, folder: str
+) -> None:
+    root = copies.tmp_path / "project"
+    if folder == "plain":
+        root.mkdir()
+    else:
+        _repo(root)
+    project = trusted(copies.workspaces, root)
+    session_id = card.run("task", card.engineer, live=True)
+    with pytest.raises(StartError) as refusal:
+        await copies.code.make_card(copies.bot_id, session_id, card.row, project)
+    assert (refusal.value.code, refusal.value.message) == ("bad_request", MSG_NOT_REPOSITORY)
+    assert MSG_NOT_REPOSITORY == (
+        "This card's project isn't a Git repository with a commit yet, so its worktree can't be "
+        "made."
+    )
+    assert copies.rows() == [] and copies.bindings() == [] and card.links() == []
 
 
 async def test_another_card_session_with_a_live_process_refuses_the_spawn(
@@ -475,8 +576,8 @@ async def test_a_task_thread_that_started_on_its_own_is_never_bound_to_a_code_ca
     start, copy = await card.start()
     worktree_id = Path(copy.path).name
     thread = copies.prepare()
-    own = await copies.resolve(thread)  # its first spawn, before any bind
-    assert own is not None and own != copy
+    own = await copies.seed(thread)  # a copy of its own made before any bind
+    assert own != copy
     with (
         pytest.raises(card_runs.CardRunError) as refusal,
         copies.store._connection(write=True) as connection,
@@ -505,8 +606,7 @@ async def test_a_task_thread_bound_before_start_made_the_copy_is_no_card_session
     keeps its own copy, the new Engineer spawns in the card's tree and Release works while the
     old thread's process idles."""
     thread = copies.prepare()
-    own = await copies.resolve(thread)  # its first spawn: the card has no copy, its own copy
-    assert own is not None
+    own = await copies.seed(thread)  # the card has no copy; a copy of its own made before
     with copies.store._connection(write=True) as connection:
         card_runs.bind_run(
             connection, bot_id=copies.bot_id, session_id=thread, ref=REF, kind="task",
@@ -551,26 +651,20 @@ def next_turn(copies: Copies, run_id: str) -> None:
         assert card_runs.set_live(connection, run_id, False, now_iso())
 
 
-@pytest.mark.parametrize("bot", ["engineer_before_its_grant", "planner"])
+@pytest.mark.parametrize("bot", ["engineer", "planner"])
 async def test_a_task_thread_with_no_copy_bound_before_start_stays_an_ordinary_chat(
     copies: Copies, card: Card, bot: str
 ) -> None:
-    """A Kanban wake bound a task thread to the card while the card had no copy: its Bot had no
-    code folder then (the Engineer, given the folder later) or has none (a planner), so the
-    thread has no copy row. Start then makes the card's tree. The thread was bound, not claimed,
-    and its run ended before that tree, so it never ran there: it launches as the ordinary Bot
-    chat it was, also once its next turn reopened and ended its run after the tree, and after
-    the tree settles `former`."""
-    if bot == "planner":
-        owner = copies.other_bot(None)
-    else:
-        owner = card.engineer
-        copies.grant(copies.bot_id, None)
+    """A Kanban wake bound a task thread to the card while the card had no copy, so the thread
+    has no copy row (no send makes one). Start then makes the card's tree. The thread was bound,
+    not claimed, and its run ended before that tree, so it never ran there: it launches as the
+    ordinary Bot chat it was, also once its next turn reopened and ended its run after the tree,
+    and after the tree settles `former`."""
+    owner = copies.other_bot(None) if bot == "planner" else card.engineer
     thread = copies.prepare(bot=owner)
-    assert await copies.resolve(thread) is None  # no code folder: no copy
+    assert await copies.resolve(thread) is None  # no copy
     copies.sql("UPDATE session_profile_bindings SET native_started=1 WHERE session_id=?", thread)
     run_id = bind_before_start(copies, thread, owner[0])
-    copies.grant(copies.bot_id, copies.folder)
     _start, copy = await card.start()
     with copies.store._connection() as connection:
         (ended,) = connection.execute(
@@ -592,14 +686,13 @@ async def test_a_check_claimed_and_ended_before_start_made_the_copy_keeps_what_i
     copies: Copies, card: Card
 ) -> None:
     """Checkers were launched on the card before it had a tree, and their runs ended before
-    Start made one, so neither ran there. One whose Bot has no code folder launches as an
-    ordinary chat after Start; one that got a copy of its own keeps it, also once its next turn
-    reopened and ended its run after the tree."""
+    Start made one, so neither ran there. One with no copy launches as an ordinary chat after
+    Start; one that had a copy of its own made before keeps it, also once its next turn reopened
+    and ended its run after the tree."""
     planner = copies.other_bot(None)
     bare, checked = card.run("check", planner), card.run("check", card.checker)
     assert await copies.resolve(bare) is None
-    own = await copies.resolve(checked)
-    assert own is not None
+    own = await copies.seed(checked, card.checker[0])
     _start, copy = await card.start()
     assert own != copy
     assert await copies.resolve(bare) is None
@@ -659,9 +752,11 @@ async def test_a_released_settled_or_unready_card_copy_refuses_every_card_sessio
 # --- sessions with no card link ------------------------------------------------------------------
 
 
-async def test_sessions_with_no_card_link_keep_todays_copies(copies: Copies, card: Card) -> None:
+async def test_sessions_with_no_card_link_get_no_copy_and_keep_one_made_before(
+    copies: Copies, card: Card
+) -> None:
     await card.start()
-    # A task thread and a check of a card with no copy each get their own copy, as today.
+    # A task thread and a check of a card with no copy get none on a send.
     task = copies.prepare()
     other_key = card_key(copies.wid, "kanban/Other.md")
     check = ident()
@@ -672,16 +767,17 @@ async def test_sessions_with_no_card_link_keep_todays_copies(copies: Copies, car
         "c" * 64, stamp, stamp,
     )  # fmt: skip
     copies.prepare(check, bot=card.checker)
-    own, checked = await copies.resolve(task), await copies.resolve(check)
-    assert own is not None and checked is not None and own.path != checked.path
-    assert copies.copy_of(own)["binding"]["session_id"] == task
-    assert copies.copy_of(checked)["binding"]["session_id"] == check
-    # Two Bots of a Bot thread still share the thread's copy.
+    assert await copies.resolve(task) is None and await copies.resolve(check) is None
+    # Nor do two Bots of a Bot thread.
     first, second = copies.prepare(), copies.prepare(bot=card.checker)
     copies.thread([(card.engineer, first), (card.checker, second)])
-    shared = await copies.resolve(first)
-    assert shared is not None and await copies.resolve(second) == shared
-    assert len(card.links()) == 1 and len(copies.rows()) == 4
+    assert await copies.resolve(first) is None and await copies.resolve(second) is None
+    assert len(card.links()) == 1 and len(copies.rows()) == 1
+    # A copy of its own made before still serves each, never the card's.
+    own, checked = await copies.seed(task), await copies.seed(check, card.checker[0])
+    assert own.path != checked.path
+    assert copies.copy_of(own)["binding"]["session_id"] == task
+    assert copies.copy_of(checked)["binding"]["session_id"] == check
 
 
 # --- the launch -----------------------------------------------------------------------------------
@@ -693,8 +789,8 @@ async def test_a_card_session_launches_as_an_ordinary_bot_copy_with_one_add_dir(
     _start, card_copy = await card.start()
     check = card.run("check", card.checker)
     task = copies.prepare()
-    checked, own = await copies.resolve(check), await copies.resolve(task)
-    assert checked == card_copy and own is not None
+    checked, own = await copies.resolve(check), await copies.seed(task)
+    assert checked == card_copy
     assert type(checked) is CodeCopy
 
     def argv(session_id: str, copy: CodeCopy) -> list[str]:
@@ -710,3 +806,18 @@ async def test_a_card_session_launches_as_an_ordinary_bot_copy_with_one_add_dir(
     card_argv, own_argv = argv(check, checked), argv(task, own)
     assert card_argv == own_argv
     assert [word for word in card_argv if word.startswith("--add-dir")] == ["--add-dir=<copy>"]
+
+
+async def test_a_bot_chats_first_send_launches_with_no_worktree(
+    copies: Copies, tmp_path: Path
+) -> None:
+    """No send makes a copy: a Bot's main chat, prepared interactively and never started,
+    launches with no `code_worktree`, and nothing is made (AC-6)."""
+    chat = copies.prepare(copies.chat)
+    rt = Runtime(copies, tmp_path)
+    try:
+        assert await rt.actor(chat).send("synthetic prompt")
+        assert rt.drivers[-1][1].code_worktree is None
+    finally:
+        await rt.aclose()
+    assert copies.rows() == [] and copies.bindings() == []

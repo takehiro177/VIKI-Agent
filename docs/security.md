@@ -308,7 +308,7 @@ up to 3 at a time.
   made after a chat started reaches it at its next start.
 - **Chats left out:** profile chats, routines, Bots and the suggestion run gain no folder this way.
 - **No extra folders in the request:** the server's root request for a chat takes no additional
-  folders; only a stored earlier record of one still resumes. A Bot's own project works differently
+  folders; only a stored earlier record of one still resumes. A card's worktree works differently
   ([Bot worktrees](#bot-worktrees)).
 - **Timing:** turning sharing on or off applies to chats started afterwards. A chat already open keeps the
   folders it started with until its process stops.
@@ -542,10 +542,12 @@ are checked before they reach Git.
 
 ### Bot worktrees
 
-A Bot you gave a project works in its own worktree of it: a Git worktree of that repository (see
-[Bot worktrees](bots.md#bot-worktrees)). A Bot worktree is not a sandbox.
+A code card's Start makes a worktree of the card's project: a Git worktree of that repository (see
+[Bot worktrees](bots.md#bot-worktrees)). Any Bot of the card's vault can work in it, in any trusted
+registered project. What limits that is each project's trust and its **Bots work on their own**
+switch (`bots.auto_projects`), not a project given to a Bot. A Bot worktree is not a sandbox.
 
-- **What a chat gets:** the worktree as one added folder, beside its vault. A grant adds no model,
+- **What a chat gets:** the worktree as one added folder, beside its vault. A worktree adds no model,
   note-write or permission authority. Claude Code's own permissions decide what a Bot reads,
   edits and runs there.
 - **Shared Git data:** a Bot worktree shares its repository's refs, config and objects with the folder and
@@ -632,15 +634,16 @@ A Bot you gave a project works in its own worktree of it: a Git worktree of that
   `.claude` folder and instruction files are not these folders and stay writable. Like the rest of
   the guard, this is a rail: a path built at run time or reached through a link gets past it.
 - **A code card's worktree:** Start on a code card on Kanban makes one worktree, a Bot worktree linked
-  to the card. Only a session whose task, check or fix run the window claimed before it started,
-  and whose Bot is granted that project folder, can open it; a session with no claim works in its
-  own worktree, and a Checker without the grant is refused. Hard rule 4 says it this way: a Bot worktree is
-  "bound to that Bot's chat session or to a Bot thread it takes part in (`bot_code_copies`), or to
-  a Kanban card whose task, check or fix run the window claimed for that session before it started
-  (`worktree_cards`, `card_runs`)", and "every spawn, resume included, rechecks the grant, the
-  folder's trust and registered identity and the copy's `ready` state, and for a card's worktree
-  that no other session of that card has a live process, and refuses the launch rather than pass
-  another path."
+  to the card. Only a session whose task, check or fix run the window claimed before it started
+  can open it, whichever Bot of the vault runs it. A session with no claim gets no worktree: no
+  spawn makes one, and a chat's own copy made before keeps resolving for its Bot. Hard rule 4 says it this way: a Bot worktree is
+  made from the project "that a Kanban card's one `project/<slug>` tag names, for any Bot of
+  the card's vault", and "bound to that card, whose task, check or fix run the window claimed for
+  that session before it started (`worktree_cards`, `card_runs`), or to the chat session of the
+  Bot that had it made before (`bot_code_copies`)", and "every spawn, resume included, rechecks
+  the folder's trust and registered identity and the copy's `ready` state, and for a card's
+  worktree that no other session of that card has a live process, and refuses the launch rather
+  than pass another path."
 - **Auto mode for card sessions:** the project switch **Bots work on their own** (project
   **Settings**; `bots.auto_projects`, off by default; a chat's change to it waits for Apply) puts
   a card's task, check and fix sessions in auto mode when the Bot's profile pins no permission
@@ -1026,8 +1029,8 @@ Decision's routine and the Checker launcher. Like Start, it takes the window tok
 Bot, routine or other client can send it. The server decides every time and trusts nothing the
 window says:
 
-- **What it checks:** the card is a `todo` card with one project tag, its owner Bot is granted that
-  project folder, the project is switched on, trusted, persistent and registered, the card was
+- **What it checks:** the card is a `todo` card with one project tag, the Bot works in the card's
+  vault, the project is registered, switched on, trusted and persistent, the card was
   never started (no card run and no card worktree link, for any kind of run), and VIKI is not
   holding automatic starts.
 - **At most 2 cards:** no more than two automatic cards have a live run at once, counted in the

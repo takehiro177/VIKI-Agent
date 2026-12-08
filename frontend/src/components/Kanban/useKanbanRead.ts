@@ -90,6 +90,9 @@ export interface UseKanbanReadOptions {
 export interface UseKanbanReadResult {
   state: KanbanReadState;
   bots: BotRow[];
+  /** The registered projects of the same Bots list read, project slug to workspace id; empty when
+   * the server sends none. */
+  projects: ReadonlyMap<string, string>;
   /** True once a Bots list read has resolved in this mount; a rejected read leaves it as it was. */
   botsRead: boolean;
   request: () => void;
@@ -140,6 +143,7 @@ export function useKanbanRead({
   const [state, setState] = useState<KanbanReadState>({ phase: "loading" });
   const [bots, setBots] = useState<BotRow[]>([]);
   const [botsRead, setBotsRead] = useState(false);
+  const [projects, setProjects] = useState<ReadonlyMap<string, string>>(new Map());
 
   const botsApiRef = useRef(botsApi);
   botsApiRef.current = botsApi;
@@ -222,6 +226,7 @@ export function useKanbanRead({
             (list) => {
               if (signal.aborted) return;
               setBots(list.bots);
+              setProjects(new Map((list.projects ?? []).map((p) => [p.slug, p.workspace_id])));
               setBotsRead(true);
             },
             () => {
@@ -418,5 +423,5 @@ export function useKanbanRead({
     lastOnlineRef.current = online;
   }, [online, request]);
 
-  return { state, bots, botsRead, request };
+  return { state, bots, projects, botsRead, request };
 }

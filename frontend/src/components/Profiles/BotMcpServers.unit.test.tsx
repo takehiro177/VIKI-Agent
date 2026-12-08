@@ -35,7 +35,6 @@ const bot = (overrides: Partial<BotRow> = {}): BotRow => ({
   routine_ids: [],
   delivery: { enabled: false, available: false, reason: "off" },
   latest_delivery: null,
-  code_folder: null,
   ...overrides,
 });
 

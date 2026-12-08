@@ -39,7 +39,7 @@ export const catalog = defineCatalog({
     "settings.page.workspaces.desc":
       "Your vault holds your notes and is where chats start. Switch to another vault here.",
     "settings.page.bots.desc":
-      "See when a Kanban card starts by itself: the projects switched to Bots work on their own, and the project each Bot of this vault has.",
+      "See when a Kanban card starts by itself: the projects switched to Bots work on their own, and the tag a card carries to run in each one.",
     "settings.page.persona.desc":
       "Read and edit your vault's AGENTS.md and CLAUDE.md, and choose how the assistant responds in its Persona section.",
     "settings.page.privacy.desc":
@@ -58,24 +58,15 @@ export const catalog = defineCatalog({
     "settings.bots.rules_title": "When a card starts by itself",
     "settings.bots.rule_switch":
       "Its project is switched to Bots work on their own, in Projects › the project › Settings.",
-    "settings.bots.rule_bot":
-      "Its owner Bot has that project, in Bots › the Bot › Bot settings › Project.",
     "settings.bots.rule_tag":
-      "The card is in To do and has exactly one project/<slug> tag, naming that project.",
+      "The card is in To do with exactly one project/<slug> tag naming a registered project.",
+    "settings.bots.rule_bot": "Its owner seat has a Bot.",
     "settings.bots.rules_note":
       "A VIKI Agent window has to be open on the vault, and at most 2 such cards run at once. This page only shows these settings; change each one where it lives.",
     "settings.bots.projects_title": "Projects switched on",
     "settings.bots.projects_empty": "No project is switched to Bots work on their own.",
-    "settings.bots.project_no_bot": "No Bot of this vault has this project.",
-    "settings.bots.project_bots": "Has it: {bots}",
     "settings.bots.open_project": "Open {project} settings",
-    "settings.bots.bots_title": "Bots of this vault",
-    "settings.bots.bot_project": "Project: {project}",
-    "settings.bots.bot_tag": "Card tag: project/{slug}",
-    "settings.bots.bot_none": "Project: None",
-    "settings.bots.open_bot": "Open {bot}'s settings",
-    "settings.bots.bots_empty": "This vault has no Bots yet.",
-    "settings.bots.open_bots": "Open Bots",
+    "settings.bots.project_tag": "Card tag: project/{slug}",
     "settings.bots.no_vault": "Open a vault to see its Bots.",
     "settings.bots.unavailable": "Bots aren't available in this window.",
     "settings.bots.read_failed": "The Bots couldn't be read. Open this page again to try again.",

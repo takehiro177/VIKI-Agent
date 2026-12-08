@@ -37,7 +37,6 @@ import { Field } from "../Field/Field";
 import { Loading } from "../Loading/Loading";
 import type { AccountPicking } from "../Settings/claudeAccounts";
 import { BotClaudeAccount } from "./BotClaudeAccount";
-import { BotCodeFolder } from "./BotCodeFolder";
 import { BotHueField } from "./BotHueField";
 import { BotLookField } from "./BotLookField";
 import { BotMcpOwn } from "./BotMcpOwn";
@@ -1238,15 +1237,6 @@ export function ProfilesView({
           {document && profileId ? (
             <>
               {!botSettings ? profileOverview : null}
-              {botSettings && bots && workspaceId && definition && !newId ? (
-                <BotCodeFolder
-                  api={bots}
-                  profileId={profileId}
-                  workspaceId={workspaceId}
-                  folders={workspaces ?? []}
-                  disabled={mutating}
-                />
-              ) : null}
               {botSettings && bots && workspaceId && definition && !newId && mcpOff ? (
                 <BotMcpServers
                   bots={bots}

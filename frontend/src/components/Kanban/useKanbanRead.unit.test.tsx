@@ -373,6 +373,38 @@ it("a lane card coded unsupported does not retry on its own", async () => {
   expect(entries).toHaveBeenCalledTimes(1); // clean pass, no automatic retry
 });
 
+it("projects maps each slug to its workspace id from the Bots list, empty when the list has none", async () => {
+  const entries = vi.fn<VaultApi["entries"]>().mockResolvedValue(listingOf([]));
+  const metadata = vi.fn<NonNullable<VaultApi["metadata"]>>().mockResolvedValue(batchOf([]));
+  const scheduler = { state: "running", attended: true, paused: false } as const;
+  const list = vi
+    .fn<BotsApi["list"]>()
+    .mockResolvedValueOnce({
+      bots: [],
+      scheduler,
+      projects: [
+        { workspace_id: "p1", slug: "demo" },
+        { workspace_id: "p2", slug: "other" },
+      ],
+    })
+    .mockResolvedValueOnce({ bots: [], scheduler });
+  const { result } = setup({ api: { entries, metadata }, botsApi: { list } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(result.current.projects).toEqual(
+    new Map([
+      ["demo", "p1"],
+      ["other", "p2"],
+    ]),
+  );
+  act(() => result.current.request());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(result.current.projects.size).toBe(0);
+});
+
 it("reads Bots every pass and keeps the last list when a read fails", async () => {
   const entries = vi.fn<VaultApi["entries"]>().mockResolvedValue(listingOf([]));
   const metadata = vi.fn<NonNullable<VaultApi["metadata"]>>().mockResolvedValue(batchOf([]));
@@ -381,6 +413,7 @@ it("reads Bots every pass and keeps the last list when a read fails", async () =
     .fn<BotsApi["list"]>()
     .mockResolvedValueOnce({
       bots: [botA],
+      projects: [{ workspace_id: "11111111-1111-4111-8111-111111111111", slug: "app" }],
       scheduler: { state: "running", attended: true, paused: false },
     })
     .mockRejectedValueOnce(new Error("boom"));
@@ -389,6 +422,8 @@ it("reads Bots every pass and keeps the last list when a read fails", async () =
     await vi.advanceTimersByTimeAsync(0);
   });
   expect(result.current.bots).toEqual([botA]);
+  const projectsMap = new Map([["app", "11111111-1111-4111-8111-111111111111"]]);
+  expect(result.current.projects).toEqual(projectsMap);
 
   act(() => result.current.request());
   await act(async () => {
@@ -396,6 +431,7 @@ it("reads Bots every pass and keeps the last list when a read fails", async () =
   });
   expect(list).toHaveBeenCalledTimes(2);
   expect(result.current.bots).toEqual([botA]); // kept, not cleared, on the failed read
+  expect(result.current.projects).toEqual(projectsMap); // the projects map is kept too
 });
 
 it("botsRead is false until a Bots list read resolves, true after, and unchanged by a rejection", async () => {

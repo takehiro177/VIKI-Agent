@@ -28,7 +28,6 @@ const row: BotRow = {
   routine_ids: [],
   delivery: { enabled: false, available: false, reason: "off" },
   latest_delivery: null,
-  code_folder: null,
 };
 
 function bots(rows: BotRow[] = [row]): BotsApi {

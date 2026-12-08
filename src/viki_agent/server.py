@@ -3213,16 +3213,13 @@ def create_app(
             )
         )
         code_files = CodeFiles(workspaces)
-        # The one CodeGit: every app Git call checks a code folder's Bot-copy baseline, Bot
-        # grants included (bot_routes, built above, reaches it through the bound service).
+        # The one CodeGit: every app Git call checks a code folder's Bot-copy baseline.
         code_git = CodeGit(
             workspaces,
             code_files,
             git_available=lambda: readiness is not None and readiness.git_state == "ready",
             bot_code_store=manager.app_state.store,
         )
-        if bots is not None:
-            bots.bind_code_git(code_git)
         routes.extend(
             code_routes(
                 code_files, code_git, authorized=authorized, origins=origins, workers=vault_workers
@@ -3318,8 +3315,8 @@ def create_app(
                 admit_adopt=admitting(project_service.admit_adopt),
                 pr_index=pull_index.run,
             )
-            # The Bot-copy spawn hook: makes a granted Bot chat's copy on its first send and
-            # rechecks a bound copy before every spawn, with this one worktree service.
+            # The Bot-copy spawn hook: makes a card's copy when its Start claims it (`make_card`)
+            # and rechecks a bound copy before every spawn, with this one worktree service.
             bot_code = BotCode(
                 manager.app_state.store,
                 workspaces,

@@ -23,10 +23,7 @@ function run(ref: string, over: Partial<BotCardRun> = {}): BotCardRun {
   };
 }
 
-function bot(
-  seat: string,
-  over: { runs?: BotCardRun[]; folder?: BotRow["code_folder"]; workspace?: string } = {},
-): BotRow {
+function bot(seat: string, over: { runs?: BotCardRun[]; workspace?: string } = {}): BotRow {
   return {
     bot_id: `bot-${seat}`,
     profile_id: seatProfileId(seat),
@@ -37,10 +34,6 @@ function bot(
       identity: { name: seat, purpose: "", avatar_asset_id: null, accent: "blue", shape: "circle" },
     },
     card_runs: over.runs ?? [],
-    code_folder:
-      over.folder === undefined
-        ? { workspace_id: PROJECT_WS, name: "Demo", slug: SLUG }
-        : over.folder,
   } as BotRow;
 }
 
@@ -75,6 +68,7 @@ function listingOf(modified: Record<string, number>): KanbanListing {
 
 const lane = (id: KanbanLane["id"], cards: KanbanCard[]): KanbanLane => ({ id, cards });
 const AUTO = new Set([PROJECT_WS]);
+const PROJECTS: ReadonlyMap<string, string> = new Map([[SLUG, PROJECT_WS]]);
 
 function refs(actions: { ref: string }[]): string[] {
   return actions.map((action) => action.ref);
@@ -92,6 +86,7 @@ describe("startActions", () => {
       bots: [engineer],
       lanes: [lane("todo", [card("kanban/a.md")])],
       listing: listingOf({ "kanban/a.md": 10 }),
+      projects: PROJECTS,
       autoIds: new Set(),
     });
     expect(out).toEqual([]);
@@ -106,6 +101,7 @@ describe("startActions", () => {
       bots: [engineer],
       lanes: [lane("todo", [a, b])],
       listing: listingOf({ "kanban/a.md": 200, "kanban/b.md": 100 }),
+      projects: PROJECTS,
       autoIds: AUTO,
     });
     expect(out).toEqual([
@@ -121,6 +117,7 @@ describe("startActions", () => {
       bots: [engineer],
       lanes: [lane("todo", [card("kanban/n.md"), card("kanban/x.md"), card("kanban/y.md")])],
       listing: listingOf({ "kanban/x.md": 5, "kanban/y.md": 5 }),
+      projects: PROJECTS,
       autoIds: AUTO,
     });
     expect(refs(out)).toEqual(["kanban/x.md", "kanban/y.md"]);
@@ -137,12 +134,13 @@ describe("startActions", () => {
         lane("review", [card("kanban/r.md", { status: "review" })]),
       ],
       listing: listingOf({ "kanban/w.md": 1, "kanban/r.md": 2 }),
+      projects: PROJECTS,
       autoIds: AUTO,
     });
     expect(out).toEqual([]);
   });
 
-  it("leaves out a card that fails startTarget: no project, several, no owner Bot, not granted", () => {
+  it("leaves out a card that fails startTarget: no project, several, no owner Bot, project not registered", () => {
     const engineer = bot("engineer");
     const out = startActions({
       workspaceId: WORKSPACE,
@@ -163,23 +161,40 @@ describe("startActions", () => {
         "kanban/other.md": 4,
         "kanban/ok.md": 5,
       }),
+      projects: PROJECTS,
       autoIds: AUTO,
     });
     expect(refs(out)).toEqual(["kanban/ok.md"]);
   });
 
-  it("leaves out a card whose owner Bot's project is not switched on", () => {
-    const elsewhere = bot("engineer", {
-      folder: { workspace_id: "p2", name: "Demo", slug: SLUG },
-    });
-    const out = startActions({
+  it("AC-10: the card's project tag picks the project, whichever Bot owns the card", () => {
+    const engineer = bot("engineer");
+    const input = {
       workspaceId: WORKSPACE,
-      bots: [elsewhere],
+      bots: [engineer],
+      lanes: [lane("todo", [card("kanban/a.md"), card("kanban/b.md", { project: "other" })])],
+      listing: listingOf({ "kanban/a.md": 1, "kanban/b.md": 2 }),
+    };
+    // Only the project of the card's own tag counts: a is in the switched-on project p2, b in p1.
+    const projects = new Map([
+      [SLUG, "p2"],
+      ["other", PROJECT_WS],
+    ]);
+    expect(refs(startActions({ ...input, projects, autoIds: new Set(["p2"]) }))).toEqual([
+      "kanban/a.md",
+    ]);
+    expect(refs(startActions({ ...input, projects, autoIds: AUTO }))).toEqual(["kanban/b.md"]);
+  });
+
+  it("leaves out a card whose project slug is not registered, or whose project is not switched on", () => {
+    const input = {
+      workspaceId: WORKSPACE,
+      bots: [bot("engineer")],
       lanes: [lane("todo", [card("kanban/a.md")])],
       listing: listingOf({ "kanban/a.md": 1 }),
-      autoIds: AUTO,
-    });
-    expect(out).toEqual([]);
+    };
+    expect(startActions({ ...input, projects: new Map(), autoIds: AUTO })).toEqual([]);
+    expect(startActions({ ...input, projects: PROJECTS, autoIds: new Set(["p2"]) })).toEqual([]);
   });
 
   it("leaves out a card that has any run, live or ended, of any kind or Bot", () => {
@@ -204,6 +219,7 @@ describe("startActions", () => {
         "kanban/check.md": 3,
         "kanban/new.md": 4,
       }),
+      projects: PROJECTS,
       autoIds: AUTO,
     });
     expect(refs(out)).toEqual(["kanban/new.md"]);
@@ -218,6 +234,7 @@ describe("startActions", () => {
       bots: [engineer],
       lanes: [lane("todo", [card("kanban/a.md"), card("kanban/b.md"), card("kanban/c.md")])],
       listing: listingOf({ "kanban/a.md": 1, "kanban/b.md": 2, "kanban/c.md": 3 }),
+      projects: PROJECTS,
       autoIds: AUTO,
     };
     // Two live auto runs fill the cap, and neither card is kept: nothing starts.
@@ -234,6 +251,7 @@ describe("startActions", () => {
       lanes: [lane("todo", [card("kanban/a.md"), card("kanban/b.md")])],
       // A was edited later than B, so a fresh B sorts first.
       listing: listingOf({ "kanban/b.md": 1, "kanban/a.md": 2 }),
+      projects: PROJECTS,
       autoIds: AUTO,
       kept: new Set(["kanban/a.md"]),
     };
@@ -263,6 +281,7 @@ describe("startActions", () => {
         lane("todo", [card("kanban/ended.md"), card("kanban/owner.md"), card("kanban/check.md")]),
       ],
       listing: listingOf({ "kanban/ended.md": 1, "kanban/owner.md": 2, "kanban/check.md": 3 }),
+      projects: PROJECTS,
       autoIds: AUTO,
       kept: new Set(["kanban/ended.md", "kanban/owner.md", "kanban/check.md"]),
     });
@@ -277,6 +296,7 @@ describe("startActions", () => {
       bots: [engineer, stranger],
       lanes: [lane("todo", [card("kanban/a.md")])],
       listing: listingOf({ "kanban/a.md": 1 }),
+      projects: PROJECTS,
       autoIds: AUTO,
     });
     expect(refs(out)).toEqual(["kanban/a.md"]);
@@ -289,6 +309,7 @@ describe("startActions", () => {
       workspaceId: WORKSPACE,
       lanes: [lane("todo", cards)],
       listing: listingOf(modified),
+      projects: PROJECTS,
     };
 
     expect(refs(startActions({ ...base, bots: [bot("engineer")], autoIds: AUTO }))).toEqual([
@@ -311,6 +332,7 @@ describe("startActions", () => {
       workspaceId: WORKSPACE,
       lanes: [lane("todo", cards)],
       listing: listingOf({ "kanban/a.md": 1, "kanban/b.md": 2, "kanban/c.md": 3 }),
+      projects: PROJECTS,
       autoIds: AUTO,
     };
     const engineer = bot("engineer", {
@@ -337,6 +359,7 @@ describe("startActions", () => {
       bots: [bot("engineer")],
       lanes: [lane("todo", cards)],
       listing: listingOf({ "kanban/a.md": 1, "kanban/b.md": 2, "kanban/c.md": 3 }),
+      projects: PROJECTS,
       autoIds: AUTO,
       skip: new Set(["kanban/a.md"]),
     });

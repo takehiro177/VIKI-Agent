@@ -2,7 +2,7 @@
  * CardStartRunner: the window-side card starter. Renders nothing. It
  * reads the vault's Kanban with its own `useKanbanRead` and acts only on a ready read that is
  * neither `reading` nor `stale` and whose listing is complete (not `partial`, nothing `omitted`):
- * it asks `startActions` which never-started todo code cards to start (the owner Bot's project is
+ * it asks `startActions` which never-started todo code cards to start (the card's project tag maps to a project
  * in `autoIds`, at most `MAX_AUTO_CARDS` at once) and hands one at a time to `launch` (App's
  * claim, then task thread). Nothing starts while the window is offline.
  *
@@ -96,7 +96,7 @@ export function CardStartRunner({
   autoIds,
   launch,
 }: CardStartRunnerProps): null {
-  const { state, bots } = useKanbanRead({ api, workspaceId, botsApi, changes, online });
+  const { state, bots, projects } = useKanbanRead({ api, workspaceId, botsApi, changes, online });
   // Bumped when a launch settles, so the next action of the same read can start.
   const [, setSettled] = useState(0);
   const launchRef = useRef(launch);
@@ -167,9 +167,16 @@ export function CardStartRunner({
     }
     const skip = new Set(memory.dead.get(workspaceId));
     for (const [ref, decidedOn] of busy.current) if (decidedOn === listing) skip.add(ref);
-    const action = startActions({ workspaceId, bots, lanes, listing, autoIds, skip, kept }).find(
-      (candidate) => !memory.tried.has(attemptId(workspaceId, candidate)),
-    );
+    const action = startActions({
+      workspaceId,
+      bots,
+      projects,
+      lanes,
+      listing,
+      autoIds,
+      skip,
+      kept,
+    }).find((candidate) => !memory.tried.has(attemptId(workspaceId, candidate)));
     if (!action) return;
     const id = attemptId(workspaceId, action);
     const sessionId = memory.sessions.get(id) ?? crypto.randomUUID();

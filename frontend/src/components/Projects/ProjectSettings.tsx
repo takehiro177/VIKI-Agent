@@ -1,22 +1,16 @@
 /** A project's Settings tab: Trust (the policy panel), the Share with vault chats switch (writes
  * `chat.workspace_ids`, at most `MAX_SHARED`), the Bots work on their own switch (writes
- * `bots.auto_projects`; with `botWork` and the switch on it reads the Bots list once and, when no
- * Bot of the vault holds the project, says so with a button to Bots or the Engineer Bot's
- * settings), the Claude account pick, Open in VS Code and Remove from list. The app owns
- * navigation: this section only reports a removal, a finished focus request, an Open in VS Code
- * click and the Bots buttons. */
+ * `bots.auto_projects`), the Claude account pick, Open in VS Code and Remove from list. The app owns
+ * navigation: this section only reports a removal, a finished focus request and an Open in VS Code
+ * click. */
 import { type ReactElement, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ShellApi, WorkspaceJson } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";
-import type { BotsApi } from "../../clients/messaging/botsApi";
 import type { CommandState } from "../../commands";
 import type { Key } from "../../i18n/index";
 import { errorText, t, tf } from "../../i18n/t";
 import { MAX_SHARED, pruned, shareable, sharedIds, withShare } from "../../state/sharedProjects";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
-import { botName } from "../Bots/team";
-import { useBotRows } from "../Bots/useBotRows";
-import { engineerBot, projectHolders } from "../Bots/workSetup";
 import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import { ClaudeAccountPicks } from "../Settings/ClaudeAccountPicks";
 import { accountPicking } from "../Settings/claudeAccounts";
@@ -45,14 +39,6 @@ export interface ProjectSettingsProps {
   onRemoved?: () => void;
   /** Without it there is no Open in VS Code button. */
   onOpenInVsCode?: (workspaceId: string) => void;
-  /** Without it the Bots are not read and the Bots work on their own card says nothing about
-   * holders. */
-  botWork?: {
-    api: Pick<BotsApi, "list">;
-    vaultId: string;
-    onOpenBots(): void;
-    onOpenBotSettings(profileId: string): void;
-  };
 }
 
 /** One state chip: protected first since it is never trust-gated, then whether the folder is
@@ -96,7 +82,6 @@ export function ProjectSettings({
   onFocusDone,
   onRemoved,
   onOpenInVsCode,
-  botWork,
 }: ProjectSettingsProps): ReactElement {
   const ids = useId();
   const id = folder.workspace_id;
@@ -136,13 +121,6 @@ export function ProjectSettings({
   const autoReasonId = `${ids}-auto-reason`;
   const autoTitleId = `${ids}-auto-title`;
   const autoDescId = `${ids}-auto-desc`;
-  const botRows = useBotRows(autoChecked ? botWork?.api : null);
-  const noHolder =
-    botWork !== undefined &&
-    botRows.state === "ready" &&
-    projectHolders(botRows.bots, botWork.vaultId, id).length === 0;
-  const engineer =
-    noHolder && botWork !== undefined ? engineerBot(botRows.bots, botWork.vaultId) : null;
   const picking = accountPicking(store, snapshot);
   const canRemove = folder.policy !== "protected";
 
@@ -335,26 +313,6 @@ export function ProjectSettings({
         <p className="settings-row-desc" id={autoDescId}>
           {t("projects.settings.auto_desc")}
         </p>
-        {noHolder && botWork !== undefined ? (
-          <>
-            <p className="settings-note" role="status">
-              {t("projects.settings.auto_no_bot")}
-            </p>
-            {engineer !== null ? (
-              <button
-                type="button"
-                className="btn alt sm"
-                onClick={() => botWork.onOpenBotSettings(engineer.profile_id)}
-              >
-                {tf("projects.settings.auto_open_bot", { bot: botName(engineer) })}
-              </button>
-            ) : (
-              <button type="button" className="btn alt sm" onClick={botWork.onOpenBots}>
-                {t("projects.settings.auto_open_bots")}
-              </button>
-            )}
-          </>
-        ) : null}
         {autoError !== null ? (
           <p className="settings-error" role="alert">
             {errorText(autoError)}

@@ -9,33 +9,21 @@ import { searchSettings } from "./SettingsSearch";
 beforeEach(resetHelp);
 afterEach(cleanup);
 
-function bot(
-  id: string,
-  name: string,
-  folder?: { id: string; name: string; slug?: string },
-): BotRow {
-  return {
-    bot_id: id,
-    profile_id: `p-${id}`,
-    workspace_id: "v1",
-    profile: {
-      revision: 1,
-      archived: false,
-      identity: { name, purpose: "", avatar_asset_id: null, accent: "slate", shape: "rounded" },
-    },
-    ...(folder
-      ? { code_folder: { workspace_id: folder.id, name: folder.name, slug: folder.slug } }
-      : {}),
-  } as BotRow;
-}
+const projects = [
+  { workspace_id: "p1", slug: "alpha" },
+  { workspace_id: "p2", slug: "beta" },
+  { workspace_id: "p3", slug: "gamma" },
+];
 
 const folders = [
   { workspace_id: "p1", name: "Alpha" },
   { workspace_id: "p2", name: "Beta" },
 ] as WorkspaceJson[];
 
-function api(bots: BotRow[]) {
-  return { list: vi.fn().mockResolvedValue({ bots }) };
+function api(bots: BotRow[], withProjects = true) {
+  return {
+    list: vi.fn().mockResolvedValue({ bots, ...(withProjects ? { projects } : {}) }),
+  };
 }
 
 function Host(props: { onHelp?: boolean }) {
@@ -49,16 +37,11 @@ function HelpHost() {
 
 function setup(over: Partial<Parameters<typeof BotsPage>[0]> = {}, help = false) {
   const props = {
-    botsApi: api([
-      bot("e", "Engineer", { id: "p1", name: "Alpha", slug: "alpha" }),
-      bot("w", "Writer"),
-    ]),
+    botsApi: api([]),
     vaultId: "v1",
     folders,
     autoIds: new Set(["p1", "p2"]),
     onOpenProject: vi.fn(),
-    onOpenBotSettings: vi.fn(),
-    onOpenBots: vi.fn(),
     ...over,
   };
   render(
@@ -70,39 +53,40 @@ function setup(over: Partial<Parameters<typeof BotsPage>[0]> = {}, help = false)
   return props;
 }
 
-test("lists rules, switched-on projects with holders, and Bots with project or None", async () => {
+test("lists the three rules and each switched-on project with its card tag", async () => {
   setup();
   expect(screen.getByRole("heading", { level: 2, name: "Bots" })).toBeTruthy();
-  expect(screen.getAllByRole("listitem").length).toBeGreaterThanOrEqual(3);
-  expect(await screen.findByText("Has it: Engineer")).toBeTruthy();
-  expect(screen.getByText("No Bot of this vault has this project.")).toBeTruthy();
-  expect(screen.getByText("Project: Alpha")).toBeTruthy();
-  expect(screen.getByText("Card tag: project/alpha")).toBeTruthy();
-  expect(screen.getByText("Project: None")).toBeTruthy();
+  expect(screen.getAllByRole("listitem").length).toBe(3);
+  expect(
+    screen.getByText(
+      "The card is in To do with exactly one project/<slug> tag naming a registered project.",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByText("Its owner seat has a Bot.")).toBeTruthy();
+  expect(await screen.findByText("Card tag: project/alpha")).toBeTruthy();
+  expect(screen.getByText("Card tag: project/beta")).toBeTruthy();
+  expect(screen.queryByText(/gamma/)).toBeNull();
+  expect(screen.queryByText("Bots of this vault")).toBeNull();
 });
 
 test("only switched-on projects are listed; none shows the empty line", async () => {
   setup({ autoIds: new Set(["p2"]) });
-  expect(await screen.findByText("No Bot of this vault has this project.")).toBeTruthy();
+  expect(await screen.findByText("Card tag: project/beta")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Open Alpha settings" })).toBeNull();
   cleanup();
   setup({ autoIds: new Set() });
   expect(await screen.findByText("No project is switched to Bots work on their own.")).toBeTruthy();
 });
 
-test("the open buttons call their handlers", async () => {
+test("an older server's list without projects shows the empty line", async () => {
+  setup({ botsApi: api([], false) });
+  expect(await screen.findByText("No project is switched to Bots work on their own.")).toBeTruthy();
+});
+
+test("the open button calls its handler", async () => {
   const props = setup();
   fireEvent.click(await screen.findByRole("button", { name: "Open Alpha settings" }));
   expect(props.onOpenProject).toHaveBeenCalledWith("p1");
-  fireEvent.click(screen.getByRole("button", { name: "Open Writer's settings" }));
-  expect(props.onOpenBotSettings).toHaveBeenCalledWith("p-w");
-});
-
-test("an empty vault says so and Open Bots calls onOpenBots", async () => {
-  const props = setup({ botsApi: api([]) });
-  expect(await screen.findByText("This vault has no Bots yet.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Open Bots" }));
-  expect(props.onOpenBots).toHaveBeenCalledTimes(1);
 });
 
 test("no vault, no api, loading and error states", async () => {
@@ -114,7 +98,6 @@ test("no vault, no api, loading and error states", async () => {
   cleanup();
   setup({ botsApi: { list: vi.fn(() => new Promise<never>(() => {})) } });
   expect(screen.getByRole("status")).toBeTruthy();
-  expect(screen.queryByText("This vault has no Bots yet.")).toBeNull();
   cleanup();
   setup({ botsApi: { list: vi.fn().mockRejectedValue(new Error("x")) } });
   expect(await screen.findByRole("alert")).toBeTruthy();
@@ -140,24 +123,16 @@ test("settings search for Bots and 'work on their own' finds the bots page", () 
 test("the page makes no write call", async () => {
   const botsApi = api([]);
   setup({ botsApi });
-  await screen.findByText("This vault has no Bots yet.");
+  await screen.findByText("Card tag: project/alpha");
   expect(Object.keys(botsApi)).toEqual(["list"]);
 });
 
-test("projects and Bots are Settings rows: name as label, status as description, button in the control", async () => {
+test("projects are Settings rows: name as label, tag as description, button in the control", async () => {
   setup();
-  await screen.findByText("Has it: Engineer");
-  const row = (name: string) => {
-    const found = screen.getByText(name, { selector: ".settings-row-label span" });
-    return found.closest(".settings-row") as HTMLElement;
-  };
-  const alpha = row("Alpha");
-  expect(alpha.querySelector(".settings-row-desc")?.textContent).toBe("Has it: Engineer");
+  await screen.findByText("Card tag: project/alpha");
+  const found = screen.getByText("Alpha", { selector: ".settings-row-label span" });
+  const alpha = found.closest(".settings-row") as HTMLElement;
+  expect(alpha.querySelector(".settings-row-desc")?.textContent).toBe("Card tag: project/alpha");
   expect(alpha.querySelector(".settings-row-control button")?.textContent).toContain("Alpha");
-  const engineer = row("Engineer");
-  expect(engineer.querySelector(".settings-row-desc")?.textContent).toBe(
-    "Project: Alpha · Card tag: project/alpha",
-  );
-  expect(engineer.querySelector(".settings-row-control button")).not.toBeNull();
   expect(document.querySelectorAll("ul").length).toBe(0);
 });

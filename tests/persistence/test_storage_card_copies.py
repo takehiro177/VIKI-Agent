@@ -53,8 +53,18 @@ def store(tmp_path: Path) -> storage.SessionStore:
                     "updated_at": STAMP,
                 },
             )
-            connection.execute("INSERT INTO bot_code_folders VALUES (?,?,?)", (bot_id, CODE, STAMP))
     return result
+
+
+def _distrust(store: storage.SessionStore, how: str, folder: str = CODE) -> None:
+    """Take the folder's trust away: a policy other than `ordinary`, a `vault` row, or no row."""
+    with store._connection(write=True) as connection:
+        if how == "removed":
+            connection.execute("DELETE FROM workspaces WHERE workspace_id=?", (folder,))
+        elif how == "vault":
+            connection.execute("UPDATE workspaces SET kind='vault' WHERE workspace_id=?", (folder,))
+        else:
+            connection.execute("UPDATE workspaces SET policy=? WHERE workspace_id=?", (how, folder))
 
 
 def _worktree(number: int, state: str = "creating") -> storage.WorktreeRow:
@@ -281,12 +291,37 @@ def test_card_copy_insert_keeps_the_plain_copy_guards(store: storage.SessionStor
     with pytest.raises(storage.StateError) as error:
         store.insert_bot_copy(_worktree(201), _binding(201), limit=32, card=_card())
     assert error.value.code == "conflict"
-    with store._connection(write=True) as connection:
-        connection.execute("DELETE FROM bot_code_folders WHERE bot_id=?", (ENGINEER,))
-    with pytest.raises(storage.StateError) as error:
-        store.insert_bot_copy(_worktree(202), _binding(202, session=CHECK), limit=32, card=_card())
-    assert error.value.code == "conflict"
     assert _counts(store) == [1, 1, 0]
+
+
+def test_card_copy_insert_and_rebind_need_no_grant_row(store: storage.SessionStore) -> None:
+    """A Bot of the card's vault makes and continues a card copy of any trusted folder; no
+    `bot_code_folders` row names either Bot."""
+    with store._connection() as connection:
+        assert connection.execute("SELECT count(*) FROM bot_code_folders").fetchone() == (0,)
+    worktree_id = _released_ready(store)
+    _rebind(store, worktree_id, bot_id=CHECKER)
+    assert store.card_copy(VAULT, KEY) == {**_binding(200), "bot_id": CHECKER, "session_id": NEW}
+
+
+@pytest.mark.parametrize("how", ["removed", "protected", "existing_readonly", "vault"])
+def test_card_copy_insert_refuses_a_folder_that_is_not_trusted(
+    store: storage.SessionStore, how: str
+) -> None:
+    _distrust(store, how)
+    with pytest.raises(storage.StateError) as error:
+        _make(store)
+    assert error.value.code == "conflict"
+    assert _counts(store) == [0, 0, 0]
+
+
+def test_card_copy_insert_refuses_a_bot_that_is_gone(store: storage.SessionStore) -> None:
+    with store._connection(write=True) as connection:
+        connection.execute("DELETE FROM bots WHERE bot_id=?", (ENGINEER,))
+    with pytest.raises(storage.StateError) as error:
+        _make(store)
+    assert error.value.code == "conflict"
+    assert _counts(store) == [0, 0, 0]
 
 
 # --- card_copy, is_card_copy ---
@@ -629,8 +664,21 @@ def test_a_released_ready_card_copy_is_bound_again_to_the_new_start_session(
     assert store.released_copies() == []
 
 
-@pytest.mark.parametrize("case", ["bound", "former", "not_ready", "other_card", "ungranted"])
-def test_rebind_refuses_unless_released_ready_of_that_card_and_granted(
+@pytest.mark.parametrize(
+    "case",
+    [
+        "bound",
+        "former",
+        "not_ready",
+        "other_card",
+        "removed",
+        "protected",
+        "existing_readonly",
+        "vault",
+        "other_vault_bot",
+    ],
+)
+def test_rebind_refuses_unless_released_ready_of_that_card_in_a_trusted_folder(
     store: storage.SessionStore, case: str
 ) -> None:
     worktree_id = _released_ready(store)
@@ -641,10 +689,14 @@ def test_rebind_refuses_unless_released_ready_of_that_card_and_granted(
         store.update_worktree_state(worktree_id, "ready", "removing", STAMP)
     elif case == "other_card":
         key = OTHER_KEY
-    else:
+    elif case == "other_vault_bot":
         with store._connection(write=True) as connection:
-            connection.execute("DELETE FROM bot_code_folders WHERE bot_id=?", (CHECKER,))
+            connection.execute(
+                "UPDATE bots SET workspace_id=? WHERE bot_id=?", (OTHER_VAULT, CHECKER)
+            )
         bot_id = CHECKER
+    else:
+        _distrust(store, case)
     before = store.copy_states([worktree_id])
     with pytest.raises(storage.StateError) as error:
         _rebind(store, worktree_id, key=key, bot_id=bot_id)

@@ -292,7 +292,7 @@ alone. A folder
 made after a chat started reaches it at its next start.</div></li>
 <li><strong class="label-term">Chats left out</strong><div class="label-body">profile chats, routines, Bots and the suggestion run gain no folder this way.</div></li>
 <li><strong class="label-term">No extra folders in the request</strong><div class="label-body">the server&#x27;s root request for a chat takes no additional
-folders; only a stored earlier record of one still resumes. A Bot&#x27;s own project works differently
+folders; only a stored earlier record of one still resumes. A card&#x27;s worktree works differently
 (<a href="#bot-worktrees">Bot worktrees</a>).</div></li>
 <li><strong class="label-term">Timing</strong><div class="label-body">turning sharing on or off applies to chats started afterwards. A chat already open keeps the
 folders it started with until its process stops.</div></li>
@@ -533,10 +533,12 @@ calling chat made, and wait for your <strong>Apply</strong> otherwise; the Apply
 chat read.</div></li>
 </ul>
 <h3 id="bot-worktrees">Bot worktrees</h3>
-<p>A Bot you gave a project works in its own worktree of it: a Git worktree of that repository (see
-<a href="bots.html#bot-worktrees">Bot worktrees</a>). A Bot worktree is not a sandbox.</p>
+<p>A code card&#x27;s Start makes a worktree of the card&#x27;s project: a Git worktree of that repository (see
+<a href="bots.html#bot-worktrees">Bot worktrees</a>). Any Bot of the card&#x27;s vault can work in it, in any trusted
+registered project. What limits that is each project&#x27;s trust and its <strong>Bots work on their own</strong>
+switch (<code>bots.auto_projects</code>), not a project given to a Bot. A Bot worktree is not a sandbox.</p>
 <ul class="label-list">
-<li><strong class="label-term">What a chat gets</strong><div class="label-body">the worktree as one added folder, beside its vault. A grant adds no model,
+<li><strong class="label-term">What a chat gets</strong><div class="label-body">the worktree as one added folder, beside its vault. A worktree adds no model,
 note-write or permission authority. Claude Code&#x27;s own permissions decide what a Bot reads,
 edits and runs there.</div></li>
 <li><strong class="label-term">Shared Git data</strong><div class="label-body">a Bot worktree shares its repository&#x27;s refs, config and objects with the folder and
@@ -623,15 +625,16 @@ worker chat get no exception, and <code>~/.claude.json</code> has no <code>plans
 <code>.claude</code> folder and instruction files are not these folders and stay writable. Like the rest of
 the guard, this is a rail: a path built at run time or reached through a link gets past it.</div></li>
 <li><strong class="label-term">A code card&#x27;s worktree</strong><div class="label-body">Start on a code card on Kanban makes one worktree, a Bot worktree linked
-to the card. Only a session whose task, check or fix run the window claimed before it started,
-and whose Bot is granted that project folder, can open it; a session with no claim works in its
-own worktree, and a Checker without the grant is refused. Hard rule 4 says it this way: a Bot worktree is
-&quot;bound to that Bot&#x27;s chat session or to a Bot thread it takes part in (<code>bot_code_copies</code>), or to
-a Kanban card whose task, check or fix run the window claimed for that session before it started
-(<code>worktree_cards</code>, <code>card_runs</code>)&quot;, and &quot;every spawn, resume included, rechecks the grant, the
-folder&#x27;s trust and registered identity and the copy&#x27;s <code>ready</code> state, and for a card&#x27;s worktree
-that no other session of that card has a live process, and refuses the launch rather than pass
-another path.&quot;</div></li>
+to the card. Only a session whose task, check or fix run the window claimed before it started
+can open it, whichever Bot of the vault runs it. A session with no claim gets no worktree: no
+spawn makes one, and a chat&#x27;s own copy made before keeps resolving for its Bot. Hard rule 4 says it this way: a Bot worktree is
+made from the project &quot;that a Kanban card&#x27;s one <code>project/&lt;slug&gt;</code> tag names, for any Bot of
+the card&#x27;s vault&quot;, and &quot;bound to that card, whose task, check or fix run the window claimed for
+that session before it started (<code>worktree_cards</code>, <code>card_runs</code>), or to the chat session of the
+Bot that had it made before (<code>bot_code_copies</code>)&quot;, and &quot;every spawn, resume included, rechecks
+the folder&#x27;s trust and registered identity and the copy&#x27;s <code>ready</code> state, and for a card&#x27;s
+worktree that no other session of that card has a live process, and refuses the launch rather
+than pass another path.&quot;</div></li>
 <li><strong class="label-term">Auto mode for card sessions</strong><div class="label-body">the project switch <strong>Bots work on their own</strong> (project
 <strong>Settings</strong>; <code>bots.auto_projects</code>, off by default; a chat&#x27;s change to it waits for Apply) puts
 a card&#x27;s task, check and fix sessions in auto mode when the Bot&#x27;s profile pins no permission
@@ -985,8 +988,8 @@ Decision&#x27;s routine and the Checker launcher. Like Start, it takes the windo
 Bot, routine or other client can send it. The server decides every time and trusts nothing the
 window says:</p>
 <ul class="label-list">
-<li><strong class="label-term">What it checks</strong><div class="label-body">the card is a <code>todo</code> card with one project tag, its owner Bot is granted that
-project folder, the project is switched on, trusted, persistent and registered, the card was
+<li><strong class="label-term">What it checks</strong><div class="label-body">the card is a <code>todo</code> card with one project tag, the Bot works in the card&#x27;s
+vault, the project is registered, switched on, trusted and persistent, the card was
 never started (no card run and no card worktree link, for any kind of run), and VIKI is not
 holding automatic starts.</div></li>
 <li><strong class="label-term">At most 2 cards</strong><div class="label-body">no more than two automatic cards have a live run at once, counted in the

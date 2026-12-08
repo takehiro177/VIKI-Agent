@@ -15,12 +15,14 @@ from tests.messaging.test_card_runs import (
     _binding,
     _bot,
     _id,
+    _insert,
     _many_cards,
     _plan,
     _row,
     _seed,
     _Spy,
 )
+from tests.persistence.test_storage import _workspace
 from viki_agent.automation.kanban import card_key
 from viki_agent.messaging import card_claims, card_runs
 from viki_agent.messaging.bot_episodes import EpisodeStore
@@ -1186,12 +1188,9 @@ def test_claim_task_inherits_vault_taint(store: SessionStore) -> None:
     assert EpisodeStore(store).tainted(session_id) is True
 
 
-# --- check and fix on a card with a card copy need the copy's folder granted ---
+# --- check and fix on a card with a card copy need the copy's folder trusted ---
 
-_FOLDER, _OTHER_FOLDER = (
-    "00000000-0000-4000-8000-00000000f001",
-    "00000000-0000-4000-8000-00000000f002",
-)
+_FOLDER = "00000000-0000-4000-8000-00000000f001"
 
 
 def _card_copy(
@@ -1209,7 +1208,19 @@ def _card_copy(
     )
 
 
+def _project(connection: sqlite3.Connection, folder: str = _FOLDER, how: str = "trusted") -> None:
+    """`folder` registered as a project: a trusted `code` row, or one `how` names that is not
+    trusted (a policy other than `ordinary`, a `vault` row); `removed` registers nothing."""
+    if how == "removed":
+        return
+    row = _workspace(folder, kind="vault" if how == "vault" else "code")
+    if how not in ("trusted", "vault"):
+        row["policy"] = how
+    _insert(connection, "workspaces", row)
+
+
 def _grant(connection: sqlite3.Connection, bot: dict[str, Any], folder: str) -> None:
+    """A grant row as the old Bot settings › Project wrote it: the claim no longer reads it."""
     connection.execute(
         "INSERT INTO bot_code_folders VALUES (?,?,?)", (bot["bot_id"], folder, _STAMP)
     )
@@ -1228,16 +1239,20 @@ def _check(connection: sqlite3.Connection, bot: dict[str, Any], **changes: Any) 
     return card_claims.claim_run(connection, **arguments)
 
 
-@pytest.mark.parametrize("grant", [None, _OTHER_FOLDER])
+_UNTRUSTED = ["removed", "protected", "existing_readonly", "vault"]
+
+
+@pytest.mark.parametrize("how", _UNTRUSTED)
 @pytest.mark.parametrize("state", ["bound", "released"])
-def test_claim_run_refuses_a_check_on_a_card_copy_the_bot_is_not_granted(
-    store: SessionStore, grant: str | None, state: str
+def test_claim_run_refuses_a_check_on_a_card_copy_of_an_untrusted_folder(
+    store: SessionStore, how: str, state: str
 ) -> None:
+    """A grant of the folder does not help: only the folder's own trust decides."""
     with store._connection(write=True) as connection:
         bot = _bot(connection)
         _card_copy(connection, bot, state=state)
-        if grant is not None:
-            _grant(connection, bot, grant)
+        _project(connection, how=how)
+        _grant(connection, bot, _FOLDER)
         with pytest.raises(card_claims.CardRunError) as error:
             _check(connection, bot)
         (count,) = connection.execute("SELECT count(*) FROM card_runs").fetchone()
@@ -1245,34 +1260,53 @@ def test_claim_run_refuses_a_check_on_a_card_copy_the_bot_is_not_granted(
     assert count == 0
 
 
-def test_claim_run_refuses_a_fix_on_a_card_copy_the_bot_is_not_granted(
-    store: SessionStore,
+@pytest.mark.parametrize("how", _UNTRUSTED)
+def test_claim_run_refuses_a_fix_on_a_card_copy_of_an_untrusted_folder(
+    store: SessionStore, how: str
 ) -> None:
     with store._connection(write=True) as connection:
         checker = _bot(connection)
-        _grant(connection, checker, _FOLDER)
         _ended_check(connection, checker, "b" * 64)
         _card_copy(connection, checker)
+        _project(connection, how=how)
         fixer = _bot(connection, workspace_id=checker["workspace_id"])
         with pytest.raises(card_claims.CardRunError) as error:
             _check(connection, fixer, kind="fix", review_key="b" * 64)
     assert error.value.code == "ungranted"
 
 
-def test_claim_run_claims_a_check_on_a_card_copy_of_its_granted_folder(
+def test_claim_run_claims_a_check_on_a_card_copy_of_a_trusted_folder_with_no_grant(
     store: SessionStore,
 ) -> None:
     with store._connection(write=True) as connection:
         bot = _bot(connection)
         _card_copy(connection, bot)
-        _grant(connection, bot, _FOLDER)
+        _project(connection)
         run_id, replayed = _check(connection, bot)
         row = _row(connection, run_id)
+        (grants,) = connection.execute("SELECT count(*) FROM bot_code_folders").fetchone()
     assert replayed is False
     assert row["state"] == "live"
+    assert grants == 0
 
 
-def test_claim_run_needs_no_grant_on_a_card_without_a_copy(store: SessionStore) -> None:
+def test_claim_run_claims_a_fix_by_any_bot_of_the_vault_with_no_grant(
+    store: SessionStore,
+) -> None:
+    """The Bot that made the copy, the checker and the fixer are three Bots; none is granted."""
+    with store._connection(write=True) as connection:
+        checker = _bot(connection)
+        _project(connection)
+        _ended_check(connection, checker, "b" * 64)
+        _card_copy(connection, checker)
+        fixer = _bot(connection, workspace_id=checker["workspace_id"])
+        run_id, replayed = _check(connection, fixer, kind="fix", review_key="b" * 64)
+        row = _row(connection, run_id)
+    assert replayed is False
+    assert row["bot_id"] == fixer["bot_id"]
+
+
+def test_claim_run_needs_no_trusted_folder_on_a_card_without_a_copy(store: SessionStore) -> None:
     """A copy of another card, or a tree of this card that is no Bot copy, does not count."""
     with store._connection(write=True) as connection:
         bot = _bot(connection)
@@ -1293,20 +1327,22 @@ def test_claim_run_needs_no_grant_on_a_card_without_a_copy(store: SessionStore) 
     assert run_id
 
 
-def test_claim_run_replays_a_claim_whose_grant_went_since(store: SessionStore) -> None:
-    """A replay returns the run it already holds; the spawn rechecks the grant."""
+def test_claim_run_replays_a_claim_whose_folder_lost_its_trust_since(store: SessionStore) -> None:
+    """A replay returns the run it already holds; the spawn rechecks the folder."""
     with store._connection(write=True) as connection:
         bot = _bot(connection)
         _card_copy(connection, bot)
-        _grant(connection, bot, _FOLDER)
+        _project(connection)
         session_id = _id()
         run_id, _ = _check(connection, bot, session_id=session_id)
-        connection.execute("DELETE FROM bot_code_folders")
+        connection.execute(
+            "UPDATE workspaces SET policy='protected' WHERE workspace_id=?", (_FOLDER,)
+        )
         assert _check(connection, bot, session_id=session_id) == (run_id, True)
 
 
-def test_claim_task_needs_no_grant_of_its_own(store: SessionStore) -> None:
-    """Start checks the project grant before it claims; the claim itself does not."""
+def test_claim_task_skips_the_folder_check(store: SessionStore) -> None:
+    """Start checks the card's project before it claims; the claim itself does not."""
     with store._connection(write=True) as connection:
         bot = _bot(connection)
         _card_copy(connection, bot)
@@ -1315,7 +1351,8 @@ def test_claim_task_needs_no_grant_of_its_own(store: SessionStore) -> None:
 
 
 def test_claim_run_ignores_a_former_copy_of_the_card(store: SessionStore) -> None:
-    """A reopened card's settled (`former`) copy in another folder does not refuse the check."""
+    """A reopened card's settled (`former`) copy in an unregistered folder does not refuse the
+    check."""
     with store._connection(write=True) as connection:
         bot = _bot(connection)
         _card_copy(connection, bot, state="former")

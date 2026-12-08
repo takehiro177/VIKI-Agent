@@ -4,12 +4,13 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **Bots work in every project.** A code card starts with its owner seat's Bot in the project its `project/<slug>` tag names, and **Bot settings** no longer has a **Project** control.
 - **Chats keep their project.** A vault chat that makes a worktree with `viki-agent worktree new` shows it in the right sidebar and in its header: **Work** shows the worktree with its pull request and branch, and **Files** shows its project.
 - **Lessons need real scores.** A Bot's lesson rests after five helpful or harmful scores with more harmful than helpful, or after 60 days unused, and is offered as a skill at ten uses, three more helpful than harmful, from two conversations. After the upgrade a lesson nobody scored is recalled again until it has enough scores (or goes unused for 60 days), and an existing lesson needs helpful scores from two new conversations before it is offered as a skill.
 - **The team keeps your words.** Chief quotes your request on the card under `## Request`, and each Bot in a shared thread sees your newest message and, when it differs, your first.
 - **A stricter Checker.** Checker reads the request and Done when first and re-runs a test or build command a Done when item names in a code copy. When a Bot has already met an item Checker failed, it answers with proof under that item and one question to you instead of changing anything.
 - **Ops and Desk at Medium.** New Ops and Desk profiles start at Medium effort; a saved profile keeps its effort, which you set in **Edit profile**.
-- **Why a card doesn't start.** A Kanban card that can't start because of its tag or its Bot says what is missing, with a button when the fix is in a Bot's settings; a project switched to **Bots work on their own** says when no Bot has it; and **Settings › Bots** shows the three settings that let a card start by itself.
+- **Why a card doesn't start.** A Kanban card that can't start because of its tag or its Bot says what is missing, with **Open Bots** when no Bot works its seat; and **Settings › Bots** shows the three settings that let a card start by itself.
 - **Worker chats.** VIKI can start up to 3 worker chats in worktrees it made; Settings › Chat › **Worker chats** sets their mode.
 - **A Bot's Home shows more.** A Bot's Home shows the plan's 5-hour use (or **Paused until** a time) and the next run, the lessons waiting for you, where each card works and how closed cards ended.
 - **A chat's Home shows its status, an outline of your prompts and the background commands Claude Code reports.** The commands show in a chat that is not a Bot's or a thread's.

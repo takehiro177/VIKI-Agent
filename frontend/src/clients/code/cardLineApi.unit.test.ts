@@ -175,7 +175,6 @@ test("every refusal the server names keeps its code", async () => {
   expect(CARD_LINE_REFUSALS).toEqual(
     expect.arrayContaining([
       "card_held",
-      "not_granted",
       "not_code_card",
       "several_projects",
       "unknown_project",
@@ -205,7 +204,6 @@ test("every refusal the server names keeps its code", async () => {
       "forbidden_origin",
       "card_worktree_stuck",
       "card_cleaning",
-      "card_ungranted",
       "limit",
       "untrusted",
       "missing",
@@ -220,8 +218,11 @@ test("every refusal the server names keeps its code", async () => {
       "invalid_input",
       "main_chat",
       "push_unknown",
+      "not_repository",
     ]),
   );
+  expect(CARD_LINE_REFUSALS).not.toContain("not_granted");
+  expect(CARD_LINE_REFUSALS).not.toContain("card_ungranted");
   for (const refusal of CARD_LINE_REFUSALS) {
     const api = createCardLineApi("tok", reply({ error: { code: refusal, message: "m" } }, 409));
     expect(await code(api.start(V, start))).toBe(refusal);

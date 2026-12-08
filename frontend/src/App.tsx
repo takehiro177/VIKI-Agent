@@ -7858,8 +7858,6 @@ export function App({
             folders={shellSnapshot.workspaces?.workspaces ?? []}
             autoIds={autoIds}
             onOpenProject={openProjectSettings}
-            onOpenBotSettings={openBotSettings}
-            onOpenBots={openProfiles}
           />
         );
       case "persona":
@@ -8066,7 +8064,7 @@ export function App({
    * read `bots.max_tasks`, answers `busy` exactly as before task threads existed. With room,
    * starts one task thread carrying `threadText` (`startTaskThreads`), binds it to `ref`
    * (`bindTaskRuns`) and answers `thread` once it is sent, else `failed`; with no room, answers
-   * `full`. A Bot with a code folder first asks the card line's Start for that thread
+   * `full`. Every Bot first asks the card line's Start for that thread
    * (`claimCodeCard`): a code card's task run is then claimed before the thread starts, under the
    * thread's own id, so it runs in the card's worktree and is never bound late; a card the server
    * says is not a code card of this Bot goes the old way. Never selects or shows the thread. */
@@ -8106,16 +8104,15 @@ export function App({
 
   /** A busy wake's code card: claims its task run through the card line's Start for a fresh
    * session id, which makes or reuses the card's worktree, and answers that id. Null when the
-   * wake goes the old way: no card-line client, a Bot with no code folder, or a card the server
-   * says is not a code card this Bot is granted (it refuses those before any write), a card or
-   * vault it cannot read as one (`card_changed`, `vault_not_ordinary`), or an older server
-   * without the route. `held` while another Bot works the card; `failed` for any other
+   * wake goes the old way: no card-line client, or a Start the server refuses with
+   * `not_code_card`, `several_projects`, `unknown_project`, `untrusted`, `not_found`,
+   * `card_changed` or `vault_not_ordinary` (it refuses those before any write). `held` while another Bot works the card; `failed` for any other
    * refusal or a lost request. */
   async function claimCodeCard(
     bot: BotRow,
     ref: string,
   ): Promise<string | "held" | "failed" | null> {
-    if (!cardLineApi || !bot.code_folder?.slug) return null;
+    if (!cardLineApi) return null;
     const sessionId = crypto.randomUUID();
     try {
       await cardLineApi.start(bot.workspace_id, {
@@ -8131,7 +8128,7 @@ export function App({
           "not_code_card",
           "several_projects",
           "unknown_project",
-          "not_granted",
+          "untrusted",
           "not_found",
           "card_changed",
           "vault_not_ordinary",
@@ -8236,8 +8233,8 @@ export function App({
    * server error), since a lost claim that did land is refused on a later try; `refused` only for
    * the refusals `checked`, `capped`, `invalid_input`, `not_found` and `main_chat`; then
    * `started` once the thread is sent, else `failed`. An `ungranted` refusal (a code card whose
-   * project folder the Checker's Bot isn't granted) answers `busy`, so a grant made later lets a
-   * retry through, and puts its words under the card on Kanban; a later claim of that card clears
+   * project is untrusted or removed) answers `busy`, so a retry goes through once the project is
+   * trusted again, and puts its words under the card on Kanban; a later claim of that card clears
    * them. Never selects or shows the thread. */
   async function launchCardCheck(
     action: CheckAction,
@@ -8898,16 +8895,6 @@ export function App({
               if (currentNavigation.current.view === "projects") setProjectsSelection(null);
             }}
             onOpenInVsCode={(id) => viki.actions.openCode(id, "", null)}
-            {...(botsApi && botsAvailable && activeVault?.kind === "vault"
-              ? {
-                  botWork: {
-                    api: botsApi,
-                    vaultId: activeVault.workspace_id,
-                    onOpenBots: openProfiles,
-                    onOpenBotSettings: openBotSettings,
-                  },
-                }
-              : {})}
           />
         }
         rootsApi={rootsApi}
@@ -9074,7 +9061,6 @@ export function App({
               onOpenSeat={(seat) => {
                 if (showBot(null)) setSeatRequest(seat);
               }}
-              {...(profileApi ? { onOpenBotSettings: openBotSettings } : {})}
               changes={(appSnapshot.kanban?.[activeVault.workspace_id] ?? 0) + kanbanBump}
               online={online}
               {...(writeScope ? { write: { api: vaultApi, ...writeScope } } : {})}
@@ -11008,15 +10994,8 @@ export function App({
     ],
   );
 
-  // Project: the chat's registered code folder, else the Bot's own, with its Projects group.
-  const botFolderId = botHere?.bot.code_folder?.workspace_id ?? null;
-  const projectFolder =
-    explorerChatId === null || !codeApi
-      ? null
-      : (chatFilesFolder ??
-        (botFolderId === null
-          ? null
-          : (codeFolders.find((folder) => folder.workspace_id === botFolderId) ?? null)));
+  // Project: the chat's registered code folder, with its Projects group.
+  const projectFolder = explorerChatId === null || !codeApi ? null : chatFilesFolder;
   const projectGroup = projectFolder
     ? projectGroups.find((group) => group.workspaceId === projectFolder.workspace_id)
     : undefined;

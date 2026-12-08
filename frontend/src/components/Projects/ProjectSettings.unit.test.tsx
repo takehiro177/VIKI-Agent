@@ -12,7 +12,6 @@ import type {
   WorkspacesListing,
 } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";
-import type { BotRow } from "../../clients/messaging/botsApi";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import {
   capabilitiesFixture,
@@ -622,7 +621,7 @@ describe("ProjectSettings Bots work on their own", () => {
     expect(auto().getAttribute("aria-disabled")).toBe("false");
     const words = screen.getByText(/^While a VIKI Agent window is open on this vault/).textContent;
     expect(words).toContain(
-      "While a VIKI Agent window is open on this vault, a todo code card whose Bot has this project starts by itself, at most 2 at once; a stopped card waits for your Start.",
+      "While a VIKI Agent window is open on this vault, a todo code card tagged with this project whose owner seat has a Bot starts by itself, at most 2 at once; a stopped card waits for your Start.",
     );
     expect(words).toContain("Claude Code's auto mode decides most commands");
     expect(words).not.toContain("Starts from the next card session");
@@ -699,99 +698,5 @@ describe("ProjectSettings Bots work on their own", () => {
     await waitFor(() =>
       expect(store.patch).toHaveBeenCalledWith({ [AUTO_KEY]: JSON.stringify(["row-z"]) }),
     );
-  });
-});
-
-describe("ProjectSettings no Bot holds the project", () => {
-  const VAULT = "vault-1";
-  const NOTE = /^No Bot in this vault has this project yet/;
-
-  function botRow(name: string, project: string | null): BotRow {
-    return {
-      bot_id: `b-${name}`,
-      profile_id: `p-${name}`,
-      workspace_id: VAULT,
-      profile: {
-        revision: 1,
-        archived: false,
-        identity: { name, purpose: "", avatar_asset_id: null, accent: "slate", shape: "rounded" },
-      },
-      code_folder: project === null ? null : { workspace_id: project, name: "Repo", slug: "repo" },
-    } as BotRow;
-  }
-
-  function work(bots: BotRow[] | Error) {
-    const list = vi.fn(async () => {
-      if (bots instanceof Error) throw bots;
-      return { bots };
-    });
-    return {
-      list,
-      botWork: {
-        api: { list } as unknown as NonNullable<ProjectSettingsProps["botWork"]>["api"],
-        vaultId: VAULT,
-        onOpenBots: vi.fn(),
-        onOpenBotSettings: vi.fn(),
-      },
-    };
-  }
-
-  const on = sharedSettings([]);
-  const switchedOn = {
-    ...on,
-    effective: { ...on.effective, [AUTO_KEY]: JSON.stringify(["row-a"]) },
-  };
-
-  test("no holder: the note and Open {bot}'s settings for the Engineer Bot", async () => {
-    const w = work([botRow("Engineer", null), botRow("Writer", "other")]);
-    setup({ settings: switchedOn, props: { botWork: w.botWork } });
-    expect((await screen.findByText(NOTE)).textContent).toBe(
-      "No Bot in this vault has this project yet, so no card can start by itself. Choose it in Bots › a Bot › Bot settings › Project.",
-    );
-    expect(screen.getByText(NOTE).getAttribute("role")).toBe("status");
-    fireEvent.click(screen.getByRole("button", { name: "Open Engineer's settings" }));
-    expect(w.botWork.onOpenBotSettings).toHaveBeenCalledWith("p-Engineer");
-  });
-
-  test("no holder and no Engineer Bot: Open Bots", async () => {
-    const w = work([botRow("Writer", null)]);
-    setup({ settings: switchedOn, props: { botWork: w.botWork } });
-    await screen.findByText(NOTE);
-    fireEvent.click(screen.getByRole("button", { name: "Open Bots" }));
-    expect(w.botWork.onOpenBots).toHaveBeenCalledTimes(1);
-  });
-
-  test("a holder, a switch that is off, loading, an error or no prop say nothing", async () => {
-    const held = work([botRow("Engineer", "row-a")]);
-    setup({ settings: switchedOn, props: { botWork: held.botWork } });
-    await waitFor(() => expect(held.list).toHaveBeenCalled());
-    await act(async () => {});
-    expect(screen.queryByText(NOTE)).toBeNull();
-    cleanup();
-
-    const off = work([]);
-    setup({ props: { botWork: off.botWork } });
-    await act(async () => {});
-    expect(off.list).not.toHaveBeenCalled();
-    expect(screen.queryByText(NOTE)).toBeNull();
-    cleanup();
-
-    const failing = work(new Error("down"));
-    setup({ settings: switchedOn, props: { botWork: failing.botWork } });
-    await waitFor(() => expect(failing.list).toHaveBeenCalled());
-    await act(async () => {});
-    expect(screen.queryByText(NOTE)).toBeNull();
-    cleanup();
-
-    const pending = work([]);
-    pending.botWork.api = { list: () => new Promise(() => {}) } as never;
-    setup({ settings: switchedOn, props: { botWork: pending.botWork } });
-    await act(async () => {});
-    expect(screen.queryByText(NOTE)).toBeNull();
-    cleanup();
-
-    setup({ settings: switchedOn });
-    await act(async () => {});
-    expect(screen.queryByText(NOTE)).toBeNull();
   });
 });

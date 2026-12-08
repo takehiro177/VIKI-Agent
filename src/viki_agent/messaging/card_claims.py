@@ -112,17 +112,17 @@ def _inherit_taint(
         )
 
 
-def _ungranted(connection: sqlite3.Connection, bot_id: str, workspace_id: str, key: str) -> bool:
+def _ungranted(connection: sqlite3.Connection, workspace_id: str, key: str) -> bool:
     """Whether the card has a Bot copy (`worktree_cards`, bound or released; a settled `former`
-    one is history) in a code folder that is not the Bot's grant (`bot_code_folders`): its spawn
-    would refuse, so the claim refuses first."""
+    one is history) whose folder is not a registered `code` workspace with policy `ordinary`
+    (removed or made untrusted since): its spawn would refuse, so the claim refuses first."""
     return (
         connection.execute(
             "SELECT 1 FROM worktree_cards l JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
             "WHERE l.vault_id=? AND l.card_key=? AND c.state<>'former' "
-            "AND NOT EXISTS (SELECT 1 FROM bot_code_folders f "
-            "WHERE f.bot_id=? AND f.workspace_id=c.workspace_id)",
-            (workspace_id, key, bot_id),
+            "AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.workspace_id=c.workspace_id "
+            "AND w.kind='code' AND w.policy='ordinary')",
+            (workspace_id, key),
         ).fetchone()
         is not None
     )
@@ -134,7 +134,7 @@ def claim_task(
     """Claim a fresh session for the task run of the card at `ref`, before that session's task
     thread starts (a code card's Start): the run id, and whether this call replayed an
     already-claimed session. The rules, refusals, taint and prune are `claim_run`'s, without a
-    review key, the fix cap or the code-folder grant (Start checks the project grant first)."""
+    review key, the fix cap or the folder check (Start checks the card's project first)."""
     return _claim(
         connection,
         bot_id=bot_id,
@@ -165,12 +165,12 @@ def claim_run(
     (`session_id` is some Bot's reserved main-chat id, this claim's Bot or any other's - a main
     chat's id exists in `bots.chat_session_id` from that Bot's creation, before
     `session_profile_bindings` ever gets a row for it, so the fresh-session check alone would miss
-    one that has never been prepared), `ungranted` (the card has a bound or released Bot copy in a
-    code folder this Bot is not granted), `card_held` (another live run already holds the card),
-    `checked` (a check or fix already holds this exact review key on this card), `capped`
-    (`MAX_FIXES` fix rows already sit on the card). A replay - the same session, card, kind and
-    review key as an existing row - returns that row's id, whatever its state; a session is never
-    inserted twice (`card_runs.session_id` is globally unique).
+    one that has never been prepared), `ungranted` (the card has a bound or released Bot copy whose
+    folder is not a registered `code` workspace with policy `ordinary`), `card_held` (another live
+    run already holds the card), `checked` (a check or fix already holds this exact review key on
+    this card), `capped` (`MAX_FIXES` fix rows already sit on the card). A replay - the same
+    session, card, kind and review key as an existing row - returns that row's id, whatever its
+    state; a session is never inserted twice (`card_runs.session_id` is globally unique).
 
     There is no separate `workspace_id` parameter: the Bot's own workspace is the card's. Passing
     a Bot of the wrong vault does not cross into another vault's card; it only ever computes a
@@ -235,7 +235,7 @@ def _claim(
             return existing["run_id"], True
         raise CardRunError("invalid_input")
 
-    if kind != "task" and _ungranted(connection, bot_id, workspace_id, key):
+    if kind != "task" and _ungranted(connection, workspace_id, key):
         raise CardRunError("ungranted")
     if _live_holder(connection, workspace_id, key) is not None:
         raise CardRunError("card_held")

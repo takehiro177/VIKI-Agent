@@ -1,48 +1,12 @@
 /**
  * Work setup: pure reads over the Bots list that say what a card or project still needs before a
- * Bot can start its work: the card's project tag, an owner Bot, or that Bot's granted folder.
+ * Bot can start its work: the card's project tag or an owner Bot.
  */
-import type { BotCodeFolder, BotRow } from "../../clients/messaging/botsApi";
+import type { BotRow } from "../../clients/messaging/botsApi";
 import { type KanbanCard, startTarget, wakeTarget } from "../Kanban/kanbanCards";
 import { type SeatId, seatOf, TEAM, teamRoster } from "./team";
 
-export interface SetupBot {
-  bot: BotRow;
-  seat: SeatId | null;
-  project: BotCodeFolder | null;
-}
-
-/** This vault's Bots in roster order (seats in TEAM order, then the others); other vaults' Bots left out. */
-export function vaultBots(bots: readonly BotRow[], vaultId: string): SetupBot[] {
-  const roster = teamRoster(bots, vaultId);
-  const seated: SetupBot[] = [];
-  for (const { seat, bot } of roster.seats) {
-    if (bot) seated.push({ bot, seat: seat.seat, project: bot.code_folder ?? null });
-  }
-  const others = roster.others.map((bot) => ({
-    bot,
-    seat: null,
-    project: bot.code_folder ?? null,
-  }));
-  return [...seated, ...others];
-}
-
-/** This vault's Bots whose granted folder is the project's workspace. */
-export function projectHolders(
-  bots: readonly BotRow[],
-  vaultId: string,
-  projectId: string,
-): BotRow[] {
-  return vaultBots(bots, vaultId)
-    .filter((entry) => entry.project?.workspace_id === projectId)
-    .map((entry) => entry.bot);
-}
-
-export function engineerBot(bots: readonly BotRow[], vaultId: string): BotRow | null {
-  return teamRoster(bots, vaultId).seats.find(({ seat }) => seat.seat === "engineer")?.bot ?? null;
-}
-
-export type StartGap = "tag" | "one_tag" | "bot" | "project";
+export type StartGap = "tag" | "one_tag" | "bot";
 
 export interface CardStartGaps {
   gaps: StartGap[];
@@ -74,11 +38,8 @@ export function cardStartGaps(
       return done(["one_tag"]);
     case "no_owner":
       return done(["bot"]);
-    case "not_granted":
-      return { ...done(["project"]), bot: target.bot ?? ownerBot };
     case "no_project":
-      if (ownerBot?.code_folder) return done(["tag"]);
       if (seat !== "engineer") return null;
-      return done(ownerBot ? ["tag", "project"] : ["tag", "bot"]);
+      return done(ownerBot ? ["tag"] : ["tag", "bot"]);
   }
 }

@@ -70,12 +70,6 @@ export interface BotDelivery {
     | "bot_unavailable"
     | "app_closing";
 }
-export interface BotCodeFolder {
-  workspace_id: string;
-  name: string;
-  /** The project slug of the folder; absent when the server names none. */
-  slug?: string | null;
-}
 export interface BotCardRun {
   ref: string;
   kind: "thread" | "task" | "routine" | "check" | "fix";
@@ -109,8 +103,6 @@ export interface BotRow {
   routine_ids: string[];
   delivery: BotDelivery;
   latest_delivery: BotDeliveryReceipt | null;
-  /** Absent from an older server's rows, null when no folder is granted. */
-  code_folder?: BotCodeFolder | null;
   /** Absent from an older server's rows; this Bot's newest run per card, at most 16. */
   card_runs?: BotCardRun[];
 }
@@ -119,9 +111,15 @@ export interface BotSchedulerStatus {
   attended: boolean;
   paused: boolean;
 }
+export interface BotProject {
+  workspace_id: string;
+  slug: string;
+}
 export interface BotsList {
   bots: BotRow[];
   scheduler: BotSchedulerStatus;
+  /** Absent from an older server's list; the registered projects, sorted by slug. */
+  projects?: BotProject[];
 }
 export interface BotChatStatus {
   state:
@@ -213,18 +211,13 @@ export type BotsErrorCode =
   | "corrupt"
   | "protection"
   | "app_closing"
-  | "code_folder_needs_ordinary"
-  | "code_folder_untrusted"
-  | "code_folder_missing"
-  | "code_folder_not_repository"
-  | "code_folder_no_commits"
-  | "code_folder_git_unavailable"
   | "git_settings_changed"
   | "main_chat"
   | "card_held"
   | "checked"
   | "capped"
   | "ungranted"
+  | "not_repository"
   | "card_line";
 export class BotsApiError extends Error {
   constructor(
@@ -261,12 +254,6 @@ export interface BotsApi {
     botId: string,
     expectedStateRevision: number,
     enabled: boolean,
-    signal?: AbortSignal,
-  ): Promise<BotChanged>;
-  setCodeFolder?(
-    botId: string,
-    expectedStateRevision: number,
-    workspaceId: string | null,
     signal?: AbortSignal,
   ): Promise<BotChanged>;
   cardRun?(
@@ -378,18 +365,13 @@ const ERRORS = new Set<BotsErrorCode>([
   "corrupt",
   "protection",
   "app_closing",
-  "code_folder_needs_ordinary",
-  "code_folder_untrusted",
-  "code_folder_missing",
-  "code_folder_not_repository",
-  "code_folder_no_commits",
-  "code_folder_git_unavailable",
   "git_settings_changed",
   "main_chat",
   "card_held",
   "checked",
   "capped",
   "ungranted",
+  "not_repository",
   "card_line",
 ]);
 function object(value: unknown): value is Record<string, unknown> {
@@ -469,21 +451,6 @@ function receipt(value: unknown): boolean {
     stamp(value.updated_at)
   );
 }
-function codeFolder(value: unknown): boolean {
-  return (
-    value === null ||
-    (object(value) &&
-      exact(value, "slug" in value ? ["workspace_id", "name", "slug"] : ["workspace_id", "name"]) &&
-      uuid(value.workspace_id) &&
-      (!("slug" in value) ||
-        value.slug === null ||
-        (typeof value.slug === "string" && FOLDER_SLUG.test(value.slug))) &&
-      typeof value.name === "string" &&
-      value.name.isWellFormed() &&
-      value.name.length >= 1 &&
-      value.name.length <= 256)
-  );
-}
 function kanbanRef(value: unknown): value is string {
   if (typeof value !== "string" || !value.isWellFormed() || !value.startsWith("kanban/"))
     return false;
@@ -529,6 +496,21 @@ function cardRunEntry(value: unknown): value is BotCardRun {
 function cardRuns(value: unknown): value is BotCardRun[] {
   return Array.isArray(value) && value.length <= 16 && value.every(cardRunEntry);
 }
+function projects(value: unknown): value is BotProject[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= 256 &&
+    value.every(
+      (item) =>
+        exact(item, ["workspace_id", "slug"]) &&
+        uuid(item.workspace_id) &&
+        typeof item.slug === "string" &&
+        FOLDER_SLUG.test(item.slug),
+    ) &&
+    new Set(value.map((item) => item.workspace_id)).size === value.length &&
+    new Set(value.map((item) => item.slug)).size === value.length
+  );
+}
 function row(value: unknown): value is BotRow {
   if (
     !exact(value, [
@@ -545,14 +527,13 @@ function row(value: unknown): value is BotRow {
       "routine_ids",
       "delivery",
       "latest_delivery",
-      // Additive: rows from before the grant carry no key at all.
+      // An older server still sends code_folder: the key is allowed and its value ignored.
       ...(object(value) && "code_folder" in value ? ["code_folder"] : []),
       // Additive: rows from before this slice carry no card_runs key at all.
       ...(object(value) && "card_runs" in value ? ["card_runs"] : []),
     ])
   )
     return false;
-  if ("code_folder" in value && !codeFolder(value.code_folder)) return false;
   if ("card_runs" in value && !cardRuns(value.card_runs)) return false;
   if (
     ![value.bot_id, value.profile_id, value.workspace_id, value.chat_session_id].every(uuid) ||
@@ -784,7 +765,12 @@ export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): B
       const { body, status } = await request(base, "GET", undefined, signal);
       if (
         status !== 200 ||
-        !exact(body, ["bots", "scheduler"]) ||
+        !exact(body, [
+          "bots",
+          "scheduler",
+          ...(object(body) && "projects" in body ? ["projects"] : []),
+        ]) ||
+        ("projects" in body && !projects(body.projects)) ||
         !Array.isArray(body.bots) ||
         body.bots.length > 64 ||
         !body.bots.every(row) ||
@@ -956,26 +942,6 @@ export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): B
         signal,
       );
       return changed(result.body, result.status, botId);
-    },
-    async setCodeFolder(botId, expectedStateRevision, workspaceId, signal) {
-      mutation(botId, expectedStateRevision);
-      if (workspaceId !== null && !uuid(workspaceId)) return invalid("invalid_input");
-      const { body, status } = await request(
-        `${base}/${botId}/code-folder`,
-        "POST",
-        { expected_state_revision: expectedStateRevision, workspace_id: workspaceId },
-        signal,
-      );
-      const result = changed(body, status, botId);
-      const granted = result.bot.code_folder;
-      // The answer is the saved row: it must show the requested grant at a newer revision.
-      if (
-        result.bot.state_revision <= expectedStateRevision ||
-        granted === undefined ||
-        (granted?.workspace_id ?? null) !== workspaceId
-      )
-        return invalid("invalid_response");
-      return result;
     },
     async cardRun(botId, body, signal) {
       if (
