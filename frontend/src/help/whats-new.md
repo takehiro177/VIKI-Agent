@@ -4,6 +4,7 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **Chats keep their project.** A vault chat that makes a worktree with `viki-agent worktree new` shows it in the right sidebar and in its header: **Work** shows the worktree with its pull request and branch, and **Files** shows its project.
 - **Lessons need real scores.** A Bot's lesson rests after five helpful or harmful scores with more harmful than helpful, or after 60 days unused, and is offered as a skill at ten uses, three more helpful than harmful, from two conversations. After the upgrade a lesson nobody scored is recalled again until it has enough scores (or goes unused for 60 days), and an existing lesson needs helpful scores from two new conversations before it is offered as a skill.
 - **The team keeps your words.** Chief quotes your request on the card under `## Request`, and each Bot in a shared thread sees your newest message and, when it differs, your first.
 - **A stricter Checker.** Checker reads the request and Done when first and re-runs a test or build command a Done when item names in a code copy. When a Bot has already met an item Checker failed, it answers with proof under that item and one question to you instead of changing anything.

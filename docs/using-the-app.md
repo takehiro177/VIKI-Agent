@@ -1107,7 +1107,8 @@ and how many need you; a row opens the project.
 A chat's header shows where it works, in a chip. Select it for the branch and base, the path,
 **Show worktree**, **Open terminal here** and **Manage in Projects**:
 
-- "{project} › {name}" and its stage, for a chat in a worktree;
+- "{project} › {name}" and its stage, for a chat in a worktree, or for a vault chat in the newest
+  worktree it made with `viki-agent worktree new` that is not removed;
 - "{project} · main checkout", for a chat in a project's own folder;
 - "{project} · Bot worktree", for a Bot's worktree;
 - "{n} projects" ("1 project"), for a vault chat that also works in shared projects;
@@ -1118,7 +1119,12 @@ checkout**, which starts a chat in that same place. The right sidebar's **Files*
 Explorer: **This chat**, **Project**, **Vault** and **Bot** views (a view that does not apply is
 dimmed), **Find a file** and **Changed only**. With Projects on, a project's folder also offers **Open
 in Projects**. For a chat in a worktree, **This chat** shows the project's main checkout, and a
-worktree row opens the worktree's page, where its own changes are. A Kanban card shows a chip "name · stage"
+worktree row opens the worktree's page, where its own changes are. A vault chat that made a
+worktree with `viki-agent worktree new` counts as working in the newest one that is not removed:
+its **Work** tab shows that worktree after the vault's own sections, **This chat** shows its
+project and names the worktree, and **Project** marks the worktree **here**. In Projects and in
+**Work**, the worktree counts that chat as its own: its stage follows the chat, and **Open chat**
+opens it. The chat itself still runs in the vault. A Kanban card shows a chip "name · stage"
 for each worktree made for it; the chip opens the worktree's page. In **Live now**, a chat that
 works in a worktree reads "name · stage" under its title.
 
@@ -1297,6 +1303,11 @@ project list` shows them.
   replies with the worktree's path, scratch folder, branch and base commit. The name is 1 to 64
   letters, digits, `.`, `_` or `-` and unique within the project, even after the worktree is
   removed. A purpose is a line of text up to 200 characters.
+- **Where the window shows it:** a vault chat counts as working in the newest worktree it made
+  that is not removed. Its **Work** tab shows that worktree after the vault's own sections, its
+  **Files** tab's **This chat** and **Project** views show the worktree's project, and its header
+  shows the worktree's chip. The worktree counts the chat as its own in Projects and in **Work**.
+  The chat keeps running in its own folder.
 - **Hooks are off:** a worktree a chat makes is added with the repository's hooks switched off,
   as for a Bot's copy.
 - **Local files:** a `.worktreeinclude` file at the main checkout's root, in gitignore syntax,
