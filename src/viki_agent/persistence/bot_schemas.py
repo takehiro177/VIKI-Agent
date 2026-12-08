@@ -238,7 +238,7 @@ BOT_LESSON_SCORE_SCHEMAS = {
 }
 
 # One row per run a Bot, a relay member, a Kanban task thread, a routine, a check or a fix makes
-# against one card: identifiers, state and timestamps only, no prompt or reply text (section 4).
+# against one card: identifiers, state and timestamps only, no prompt or reply text.
 BOT_CARD_RUN_SCHEMA_STEP = 45
 CARD_RUN_SCHEMAS = {
     "card_runs": """CREATE TABLE card_runs (
@@ -266,7 +266,7 @@ CARD_RUN_INDEXES = {
     "card_runs_review": "CREATE UNIQUE INDEX card_runs_review "
     "ON card_runs(workspace_id,card_key,kind,review_key) WHERE review_key IS NOT NULL",
     # Not partial or unique: the per-Bot read (`card_runs.rows_for_bot`) searches this for its
-    # newest-first scan of one Bot's own rows (A-9; step 45 had not shipped, so it joins the
+    # newest-first scan of one Bot's own rows (step 45 had not shipped, so it joins the
     # other two here rather than becoming its own migration step).
     "card_runs_bot": "CREATE INDEX card_runs_bot ON card_runs(bot_id,started_at)",
 }

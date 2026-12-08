@@ -26,15 +26,12 @@ export interface TerminalRow {
   rows: number;
 }
 
-/** One row of a `terminal.agents` reply. */
 export interface AgentRow {
   id: string;
   label: string;
   url: string;
   installed: boolean;
 }
-
-// --- client to server ---------------------------------------------------------------------------
 
 export type TerminalClientMessage =
   // Also subscribes this client to future terminal.list updates.
@@ -61,8 +58,6 @@ export type TerminalClientMessage =
   | { type: "terminal.input"; terminal_id: string; data: string }
   | { type: "terminal.resize"; terminal_id: string; cols: number; rows: number }
   | { type: "terminal.close"; terminal_id: string };
-
-// --- server to client ----------------------------------------------------------------------------
 
 export type TerminalFrame =
   | {

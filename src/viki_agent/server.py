@@ -670,9 +670,6 @@ def _history_data(page: HistoryPage, *, expects_transcript: bool) -> dict[str, A
     return data
 
 
-# --- the vault.sessions poller and the kanban.changed watch -------------------------------------
-
-
 class _VaultHub:
     """The single vault.sessions poller's current view, and every socket listening for
     changes to it. `live` (this app's own live sessions) is read fresh for every snapshot, so
@@ -3047,7 +3044,7 @@ def create_app(
         return None
 
     # In every launch, with or without the keys, the settings or the CLI binary: a worker row's
-    # spawn is always guarded, and until a worker check is bound no chat gets a key (B8).
+    # spawn is always guarded, and until a worker check is bound no chat gets a key.
     manager.bind_workers(resolve_worker)
 
     if settings is not None:
@@ -3633,7 +3630,7 @@ def create_app(
                 bots.bind_auto_cards(card_line.auto_cards)
                 if card_publisher is not None:  # and the cards published by themselves
                     bots.bind_published_cards(card_publisher.published_cards)
-        # VIKI's worker chats in the worktrees a chat made (E3): none without the worktree service
+        # VIKI's worker chats in the worktrees a chat made: none without the worktree service
         # or the settings (the agent ops then answer `unavailable`).
         if worktree_service is not None and settings is not None:
             worker_chats = WorkerChats(

@@ -614,7 +614,7 @@ export function newestHandoff(
 }
 
 /**
- * The text a card's review key hashes (section 4; A-12, A-13): the card's Handoff entries that
+ * The text a card's review key hashes: the card's Handoff entries that
  * split on " · " into at least three fields (the way `newestHandoff` reads seat and status) and
  * whose trimmed seat (the second field) is not `checker`, each trimmed, in order (newest first),
  * joined by "\n". A non-entry line (such as a "- Verdict: FAIL" bullet) and the Checker's own

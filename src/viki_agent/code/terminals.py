@@ -96,8 +96,6 @@ class TerminalService:
     def supported(self) -> bool:
         return TERMINALS_SUPPORTED
 
-    # --- starting ----------------------------------------------------------------------------
-
     async def start(
         self, workspace_id: str, worktree_id: str | None, agent: str, cols: int, rows: int
     ) -> str:
@@ -204,8 +202,6 @@ class TerminalService:
         except CodeRunError as error:
             raise TerminalError(error.code) from None
 
-    # --- listing -----------------------------------------------------------------------------
-
     async def agents(self) -> list[dict[str, str | bool]]:
         """Every roster agent as `terminal.agents` lists it: those found on PATH first, each
         group in `AGENTS` order. The PATH scan runs in a thread."""
@@ -252,8 +248,6 @@ class TerminalService:
         self.revision += 1
         for fn in list(self._subscribers):
             fn()
-
-    # --- closing -----------------------------------------------------------------------------
 
     async def close(self, terminal_id: str) -> None:
         """End the terminal, waiting at most SETTLE_WAIT_S, then forget it; an unknown id does

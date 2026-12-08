@@ -1,8 +1,8 @@
 import { defineCatalog } from "./defineCatalog";
 
 /**
- * The Projects view's words: the tree (design 1.2), the worktree page (1.4) and New worktree with
- * its refusals (1.6). Retired words (design 1.10) stay out of every value.
+ * The Projects view's words: the tree, the worktree page and New worktree with
+ * its refusals. Retired words stay out of every value.
  */
 export const catalog = defineCatalog({
   en: {
@@ -25,7 +25,6 @@ export const catalog = defineCatalog({
     "projects.summary.working": "{count} working",
     "projects.summary.next": "Next: {action} — {name}",
 
-    // The tree's states.
     "projects.state.empty": "No projects yet. Add a code repository to give chats a place to work.",
     "projects.state.loading": "Loading projects…",
     "projects.state.read_failed": "Projects could not be read.",
@@ -111,7 +110,6 @@ export const catalog = defineCatalog({
     "projects.git_unknown": "Git status unknown.",
     "projects.git_waits": "A chat is working here. Wait until its turn ends.",
 
-    // A project's page: its header, its tabs and its Settings tab.
     "projects.page.trusted": "Trusted",
     "projects.page.shared": "Shared with vault chats",
     "projects.page.main_checkout_on": "main checkout on {branch}",
@@ -121,7 +119,6 @@ export const catalog = defineCatalog({
     "projects.page.settings": "Settings",
     "projects.page.trusted_line": "This project is trusted: chats can work in it.",
 
-    // A project's Settings tab: Trust, Share with vault chats, Claude account, Remove from list.
     "projects.settings.trust": "Trust",
     "projects.settings.share": "Share with vault chats",
     "projects.settings.share_desc":
@@ -144,13 +141,11 @@ export const catalog = defineCatalog({
     "projects.settings.remove_confirm":
       "Remove {name} from VIKI Agent? Nothing on disk changes, and you can add the project again later.",
 
-    // New worktree › Also in: the same branch in other trusted projects.
     "projects.also_in": "Also in",
     "projects.also_in.branch": "One branch: {branch}",
     "projects.also_in.none": "No other trusted projects.",
     "projects.also_in.cap": "Up to 8 projects at once.",
 
-    // The worktree page's tabs and its ⋯ More menu.
     "projects.tab.changes": "Changes",
     "projects.tab.checks": "Checks",
     "projects.tab.pull_request": "Pull request",
@@ -163,13 +158,11 @@ export const catalog = defineCatalog({
     "projects.more.update_from_base": "Update from base",
     "projects.more.abort_merge": "Abort merge…",
 
-    // What Clean up and Remove from list answer.
     "projects.done.removed": "The worktree is removed.",
     "projects.done.archived": "Its work is archived and its branch is kept.",
     "projects.done.working": "Cleaning up…",
     "projects.done.failed": "The worktree could not be cleaned up. Try again.",
 
-    // Abort merge and what the git actions answer.
     "projects.abort.confirm_label": "Abort merge",
     "projects.abort.confirm":
       "This stops the merge and returns the worktree to how it was before. Nothing from the base is kept.",
@@ -188,7 +181,6 @@ export const catalog = defineCatalog({
       "Pulled from {source}. The push did not go through: {reason}",
     "projects.sync.failed": "That did not work. Nothing changed. Try again.",
     "projects.sync.push_unknown": "The push may not have finished. Status was read again.",
-    // Fix conflicts in chat's unsent draft.
     "projects.fix.draft":
       "A merge into this worktree stopped with {n} conflicts. Resolve them, then commit the merge.",
     "projects.fix.draft_one":
@@ -200,7 +192,6 @@ export const catalog = defineCatalog({
     "projects.fix.draft_operation":
       "A {operation} in this worktree stopped partway. Check git status, then finish the {operation}.",
 
-    // The worktree table: column headers and its notes.
     "projects.table.stage": "Stage",
     "projects.table.worktree": "Worktree",
     "projects.table.branch": "Branch → base",
@@ -211,7 +202,6 @@ export const catalog = defineCatalog({
     "projects.table.size": "Size",
     "projects.header.storage": "Storage",
 
-    // The Storage panel.
     "projects.storage.title": "Storage",
     "projects.storage.header": "Work home: {size} of {budget} budget · {free} free",
     "projects.storage.header_no_budget": "Work home: {size} · {free} free",
@@ -259,7 +249,6 @@ export const catalog = defineCatalog({
     "projects.storage.skip.recent": "Changed recently.",
     "projects.storage.skip.outside_home": "Not in the work home.",
 
-    // Remove worktree.
     "projects.remove.confirm_label": "Remove",
     "projects.remove.confirm":
       "This deletes the worktree's folder, including ignored files such as build output. The branch {branch} and its commits stay.",
@@ -269,7 +258,6 @@ export const catalog = defineCatalog({
     "projects.remove.git_refused":
       "Git did not remove the worktree. Check its folder, then try again.",
 
-    // New worktree.
     "projects.new.title": "New worktree",
     "projects.new.project": "Project",
     "projects.new.name": "Name",
@@ -353,7 +341,6 @@ export const catalog = defineCatalog({
     "projects.refusal.unsupported_drive":
       "This folder's drive doesn't support worktrees from VIKI Agent.",
 
-    // Pull request confirms and outcomes.
     "projects.pr.publish_confirm":
       'Push {branch} and open a draft pull request into {base} on GitHub, titled "{title}"? Anyone who can see the repository can see it.',
     "projects.pr.open_draft_confirm":

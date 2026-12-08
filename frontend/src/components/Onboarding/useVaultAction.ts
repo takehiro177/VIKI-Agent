@@ -32,7 +32,7 @@ export type SelectOutcome =
    * (`[]` when it sent none) — the server re-inspects on every select and its 409 names only the
    * items still missing from what was sent, so a retry must carry `acknowledged` union `required`
    * (`unionAcknowledgements` below), never `required` alone: a folder gaining a new marker
-   * between one 409 and the next must not drop an item already ticked (R3). */
+   * between one 409 and the next must not drop an item already ticked. */
   | { kind: "needs_ack"; workspaceId: string; required: string[]; acknowledged: string[] };
 
 function isStringArray(value: unknown): value is string[] {
@@ -43,7 +43,7 @@ function isStringArray(value: unknown): value is string[] {
  * position: the list a retry after a `needs_ack` outcome must send. The server's 409 names only
  * the items still missing from what the failing call sent, so dropping `acknowledged` on a retry
  * (sending only the newest `required`) can alternate forever between two items that each 409
- * reports the other as missing (R3). */
+ * reports the other as missing. */
 export function unionAcknowledgements(
   acknowledged: readonly string[],
   required: readonly string[],

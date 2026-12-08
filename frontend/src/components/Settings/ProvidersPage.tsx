@@ -32,7 +32,6 @@ export interface ProvidersPageProps {
   onOpenUrl: (url: string) => void;
 }
 
-/** The reason a disabled control is off (the same pattern as `VaultPage`). */
 function ReasonHint({ id, state }: { id: string; state: CommandState }) {
   if (state.enabled || state.reason === null) return null;
   return (

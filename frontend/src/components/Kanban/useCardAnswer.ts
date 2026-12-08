@@ -36,7 +36,7 @@ export interface KanbanWrite {
 export interface UseCardAnswerOptions {
   write: KanbanWrite | null;
   wake?: (bot: BotRow, ref: string) => Promise<WakeResult>;
-  /** Frees a code card's worktree (D-5). Called once, best effort and unawaited, when an Approve
+  /** Frees a code card's worktree. Called once, best effort and unawaited, when an Approve
    * or Cancel card of a card with a project ends past its undo window; never otherwise. */
   release?: (card: KanbanCard) => Promise<void>;
   onSettled: () => void;

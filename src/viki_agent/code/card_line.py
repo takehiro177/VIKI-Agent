@@ -1,6 +1,6 @@
 """Start and release of a Kanban code card's Bot worktree (`CardLine`).
 
-Start, window token only: the owner's click, or the window's automatic first start (E1b), on a
+Start, window token only: the owner's click, or the window's automatic first start, on a
 code card in `todo` (or the owner's Resume of a stopped one in `working`), claims a task run for
 a fresh session and makes or reuses the card's one Bot copy, which the
 Engineer's task thread then runs in. Every refusal comes before the claim, in this order: the
@@ -233,7 +233,7 @@ class CardLine:
         _require_body(vault_id, ref, bot_id, session_id)
         key = card_key(vault_id, ref)
         admitted = self._stop_count() if auto else None  # read before the hold is
-        # A replay of this session's earlier automatic Start (A2): that Start owns the claim.
+        # A replay of this session's earlier automatic Start: that Start owns the claim.
         replaying = auto and self._remembered_by((vault_id, key), session_id)
         try:
             folder_id, rebind = await _off_loop(
@@ -389,7 +389,6 @@ class CardLine:
                 self._first.pop(card, None)
 
     def _remembered_by(self, card: tuple[str, str], session_id: str) -> bool:
-        """Whether `card` is remembered as started by itself by `session_id`."""
         with self._auto_lock:
             return self._auto.get(card) == session_id
 
@@ -514,8 +513,6 @@ class CardLine:
             except StateError as exc:
                 _LOGGER.warning("card copy kept at launch: %s", exc.code)
         return released
-
-    # --- Start's steps --------------------------------------------------------------------
 
     def _admit(
         self, vault_id: str, ref: str, bot_id: str, key: str, auto: str | None = None

@@ -1,5 +1,5 @@
 /**
- * CardStartRunner: the window-side card starter (E1b section 4, "Window"). Renders nothing. It
+ * CardStartRunner: the window-side card starter. Renders nothing. It
  * reads the vault's Kanban with its own `useKanbanRead` and acts only on a ready read that is
  * neither `reading` nor `stale` and whose listing is complete (not `partial`, nothing `omitted`):
  * it asks `startActions` which never-started todo code cards to start (the owner Bot's project is
@@ -48,7 +48,6 @@ export interface CardStartRunnerProps {
   botsApi: Pick<BotsApi, "list">;
   /** Bumped by the caller for each `kanban.changed` frame naming this workspace. */
   changes: number;
-  /** Whether the window socket is open. */
   online: boolean;
   /** Workspace ids of the projects switched to Bots work on their own; empty starts nothing. */
   autoIds: ReadonlySet<string>;

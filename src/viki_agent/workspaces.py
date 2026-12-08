@@ -1535,7 +1535,7 @@ class WorkspaceService:
         """Re-probe and store this root's identity, keeping what it was bound from.
 
         Probes trusted only for a code row already admitted `ordinary`: a vault stays untrusted
-        at every policy, and so does a code row at any other policy (R4). This runs from every
+        at every policy, and so does a code row at any other policy. This runs from every
         `inspect_policy` call, `set_policy`'s own precondition check included, where `workspace`
         still carries the policy the row has *before* that transition; `set_policy` re-probes
         again right after committing the row `ordinary`, so this method never has to guess a
@@ -1659,11 +1659,11 @@ class WorkspaceService:
         workspace = _to_workspace(result["row"])
         if workspace.kind == "code" and policy == "ordinary":
             # The Trust step: an earlier, untrusted registration probe can have found nothing
-            # for a folder `_refuse_network_metadata` fails closed on (D-5) — alternates, a
+            # for a folder `_refuse_network_metadata` fails closed on — alternates, a
             # local include, a network-path config value. Re-probe trusted now that the row
             # is committed `ordinary`, so the stored common dir exists before the first
             # worktree or checkout lease reads it (`code/worktrees.py` `_lease`,
-            # `OrdinaryMutationRoot.from_trusted_code_folder`, R4).
+            # `OrdinaryMutationRoot.from_trusted_code_folder`).
             root = self.current_root(workspace)
             if root is not None:
                 workspace = self._refresh_identity(workspace, root)

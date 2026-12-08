@@ -342,8 +342,6 @@ class PullActions:
                 cleanup = None
             return Merged("merged", number, cleanup)
 
-    # --- the shared checks --------------------------------------------------------------------
-
     async def _admitted(
         self, worktree_id: str, policy_revision: int, root_physical_id: str, *, card: bool = False
     ) -> tuple[str, str]:
@@ -397,8 +395,6 @@ class PullActions:
                 raise
             _LOGGER.warning("pull request write refused: %s", refused)
             raise CodeError(refused) from None
-
-    # --- the writes ---------------------------------------------------------------------------
 
     def _create(
         self,

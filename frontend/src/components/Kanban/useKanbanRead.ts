@@ -83,7 +83,6 @@ export interface UseKanbanReadOptions {
   botsApi?: Pick<BotsApi, "list">;
   /** Bumped by the caller for each `kanban.changed` frame naming this workspace. */
   changes: number;
-  /** Whether the window socket is open. */
   online: boolean;
   nowMs?: number;
 }
@@ -119,7 +118,7 @@ const TRANSIENT_UNREADABLE_REASONS: ReadonlySet<string> = new Set([
   "read_failed",
 ]);
 
-/** A metadata item reporting a transient mid-write hiccup (F4): the note moved, is locked, or
+/** A metadata item reporting a transient mid-write hiccup: the note moved, is locked, or
  * failed mid-read, rather than a durable problem a retry alone cannot fix. */
 function isTransientMiss(item: VaultMetadataItem): boolean {
   if (item.state === "changed" || item.state === "unknown") return true;
@@ -172,7 +171,7 @@ export function useKanbanRead({
     // Runner-local bookkeeping, kept across passes but never itself exposed as React state:
     // `bodies` mirrors the published map so a held/unheld decision never has to wait on a render;
     // `bodyAt` is each held body's modified time as of its last successful read; `lastReadable` is
-    // the metadata items the last commit read readable, for a transient miss (F4) on the next pass
+    // the metadata items the last commit read readable, for a transient miss on the next pass
     // to fall back to.
     const bodies = new Map<string, CardRead>(priorReady?.bodies ?? []);
     const bodyAt = new Map<string, number>();
@@ -213,7 +212,7 @@ export function useKanbanRead({
       let threw = false;
       let stoppedEarly = false;
 
-      // F1: the handlers are attached here, at pass start, not deferred to a later await — so the
+      // The handlers are attached here, at pass start, not deferred to a later await — so the
       // list applies the moment it resolves (not only once the body loop ends) and its rejection
       // on an abort mid-flight is always handled, even if the rest of this pass returns early and
       // never reaches the `await botsPending` below.
@@ -277,7 +276,7 @@ export function useKanbanRead({
       const freshReadable = new Map<string, VaultMetadataItem>();
       for (const [ref, item] of items) if (isReadableItem(item)) freshReadable.set(ref, item);
 
-      // F4: a later pass's transient miss (the note moving, locked, or failing mid-read) falls
+      // A later pass's transient miss (the note moving, locked, or failing mid-read) falls
       // back to the ref's last readable item instead, so the card does not flash to unread.
       let keptStaleItem = false;
       if (!firstLoad) {
@@ -318,9 +317,9 @@ export function useKanbanRead({
         const value = waitingSince.get(card.ref) ?? listing.modified.get(card.ref);
         if (value !== undefined) nextWaitingSince.set(card.ref, value);
       }
-      // F2: a ref that still lands in the unread lane this pass (for any reason F4 does not
-      // already keep readable) keeps whatever waiting-since time it already had, so a card does
-      // not lose its place in line just because this one pass could not read it.
+      // A ref that still lands in the unread lane this pass (for any reason the fallback
+      // above does not already keep readable) keeps whatever waiting-since time it already had,
+      // so a card does not lose its place in line just because this one pass could not read it.
       for (const card of lanes.find((lane) => lane.id === "unread")?.cards ?? []) {
         const kept = waitingSince.get(card.ref);
         if (kept !== undefined) nextWaitingSince.set(card.ref, kept);

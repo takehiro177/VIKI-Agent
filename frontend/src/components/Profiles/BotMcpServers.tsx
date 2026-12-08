@@ -42,7 +42,6 @@ export interface BotMcpOffStore {
   writable: boolean;
   /** Sends the whole map's text; rejects with an Error whose `code` is the server's. */
   save(text: string): Promise<void>;
-  /** Re-reads settings. */
   reload(): Promise<void>;
 }
 
@@ -56,7 +55,7 @@ export interface BotMcpLive {
 type Read =
   | { kind: "loading" }
   | { kind: "live"; servers: readonly McpServerRow[] }
-  // The Bot's chat is not running (or has seen no servers yet): D2's empty state.
+  // The Bot's chat is not running (or has seen no servers yet): the empty state.
   | { kind: "none" }
   // The read failed or the client is missing: "Not checked yet".
   | { kind: "unchecked" };

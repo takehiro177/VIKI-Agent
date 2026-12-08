@@ -45,7 +45,6 @@ function line(row: SharedProject): string {
   return parts.join(" · ");
 }
 
-/** The vault chat's "Shared projects" section: one line per project, opening it in Projects. */
 export function SharedProjects({
   rows,
   onOpen,

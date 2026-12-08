@@ -1,5 +1,5 @@
 /**
- * The open chats' background shell commands as run-list rows (S5). The window keeps each chat's
+ * The open chats' background shell commands as run-list rows. The window keeps each chat's
  * list on `SessionView.backgroundShells` (state/sessionReducer.ts, from the `background.changed`
  * frame and the snapshot); this only flattens them for the right rail's Working group. Pure: no
  * clock read, so the caller supplies the age from its own tick.

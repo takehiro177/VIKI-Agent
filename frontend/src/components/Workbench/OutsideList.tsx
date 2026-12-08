@@ -165,7 +165,6 @@ type Phase =
   | { kind: "error"; code: string }
   | { kind: "ready"; listing: OutsideListingJson };
 type Result = { path: string; words: string };
-/** The confirm card: a bulk Remove, or one locked row to unlock and remove or forget. */
 type Confirm = { kind: "bulk" } | { kind: "unlock"; row: OutsideRowJson };
 type Running = { kind: "remove" | "adopt"; done: number; total: number };
 type Tally = {

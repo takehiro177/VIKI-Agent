@@ -147,8 +147,6 @@ class PtyPump:
             return False
         return True
 
-    # --- threads -----------------------------------------------------------------------------
-
     def _read(self) -> None:
         scanner = OutputScanner()
         offset = 0

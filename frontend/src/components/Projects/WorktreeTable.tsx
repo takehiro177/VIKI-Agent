@@ -62,7 +62,6 @@ const WORKTREES_KEYS: Record<string, Key> = {
   too_many_sessions: "worktrees.refusal.too_many_sessions",
 };
 
-/** The refusals the Projects catalog words (design 1.6). */
 const PROJECTS_KEYS: Record<string, Key> = {
   trust_required: "projects.refusal.trust_required",
   worktree_limit: "projects.refusal.worktree_limit",
@@ -131,7 +130,6 @@ export interface WorktreeTableProps {
   /** The project's folder: its identity goes with every change. */
   folder: WorkspaceJson;
   group: ProjectGroup;
-  /** Opens the worktree's page. */
   onOpenWorktree(worktreeId: string): void;
   /** Starts a chat in the worktree; answers a refusal code, or null once it started. */
   onStartSession(root: {
@@ -140,7 +138,6 @@ export interface WorktreeTableProps {
   }): Promise<string | null>;
   /** Opens a chat of the row: the waiting one, the running one, else one that is there. */
   onOpenChat(row: ProjectRow): void;
-  /** Trust this project. */
   onTrust(): void;
   onRetry(pendingId: string, options?: { useLast?: boolean }): void;
   onDismiss(pendingId: string): void;

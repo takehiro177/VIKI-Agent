@@ -1,4 +1,4 @@
-"""The worker chats VIKI starts in worktrees a chat made (E3): start, read, send, stop, and the
+"""The worker chats VIKI starts in worktrees a chat made: start, read, send, stop, and the
 spawn check that guards every worker.
 
 The caller is the session id of a chat holding the agent CLI key (`AgentGrant.session_id`); the
@@ -86,8 +86,6 @@ class WorkerError(RuntimeError):
 
 
 class WorkerChatRow(NamedTuple):
-    """One `worker_chats` row (`worker_read.WorkerRow`)."""
-
     session_id: str
     parent_session: str
     worktree_id: str
@@ -215,8 +213,6 @@ class WorkerChats:
         self._held = held
         self._stops = stops
 
-    # ---- start and send --------------------------------------------------------------------
-
     async def start(self, caller: str, worktree_id: str, message: str) -> WorkerStart:
         """Start a worker in the caller's ready tree and send it `message` after the preface."""
         admitted = self._stop_count()
@@ -322,8 +318,6 @@ class WorkerChats:
             raise WorkerError("not_sent")
         return "sent" if sent else "unknown"
 
-    # ---- stops -----------------------------------------------------------------------------
-
     async def stop(self, caller: str, session_id: str) -> WorkerChatRow:
         """The parent's stop: interrupt, close within `CLOSE_S`, end the row `'chat'`; a row
         already ended is answered as it is."""
@@ -377,8 +371,6 @@ class WorkerChats:
             log.warning("worker chats not stopped: %s", type(exc).__name__)
             return 0
 
-    # ---- reads -----------------------------------------------------------------------------
-
     def session(self, session_id: str) -> WorkerSession | None:
         """The worker's actor when one is held (for `worker_read.row_view`)."""
         return self._manager.get(session_id)
@@ -415,8 +407,6 @@ class WorkerChats:
         )
         return [row.session_id for row in rows]
 
-    # ---- the spawn check (session.WorkerResolver, in a thread) -----------------------------
-
     def spawn_guard(self, session_id: str) -> WorkerLaunch | None:
         """The worker launch of a session a row names, ended or not; None for any other. A busy
         store is read once more after `BUSY_RETRY_S`; a store, tree or vault that cannot be read
@@ -452,8 +442,6 @@ class WorkerChats:
         )
         settings = self._settings_or_none()
         return WorkerLaunch(fence, settings is not None and _auto_allowed(settings))
-
-    # ---- helpers ---------------------------------------------------------------------------
 
     async def _read[**P, R](self, read: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
         """`read` in a worker thread, a store failure `unavailable`."""
@@ -657,7 +645,7 @@ class WorkerChats:
 
 
 def _auto_allowed(settings: EffectiveSettings) -> bool:
-    """A worker may run in auto mode: Worker chats or the default chat mode is Auto (E1a's D-1).
+    """A worker may run in auto mode: Worker chats or the default chat mode is Auto.
     The caller passes only readable, writable settings."""
     effective = settings.effective
     return effective["chat.worker_mode"] == "auto" or effective["chat.default_mode"] == "auto"

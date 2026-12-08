@@ -604,7 +604,7 @@ class ProfileLaunchService:
     ) -> None:
         """Raise `auto_off` when an unpinned Bot session bound in auto mode reaches a card copy
         whose project no longer lets its Bots work on their own or is no longer trusted, unless
-        the default mode is auto now (D-1), or when the settings cannot be read; `launch_changed`
+        the default mode is auto now, or when the settings cannot be read; `launch_changed`
         when the copy cannot."""
         if (
             prefs.mode != "auto"

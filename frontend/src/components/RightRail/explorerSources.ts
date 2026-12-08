@@ -558,7 +558,7 @@ export function useBotSource(input: {
   );
 }
 
-/** A Bot's held worktrees: every worktree still there whose Bot copy carries the Bot's name (D-7: the
+/** A Bot's held worktrees: every worktree still there whose Bot copy carries the Bot's name (the
  * worktree list names a copy's Bot by name, not by id). */
 export function heldWorktrees(worktrees: readonly WorktreeJson[], botName: string): WorktreeJson[] {
   return worktrees.filter(

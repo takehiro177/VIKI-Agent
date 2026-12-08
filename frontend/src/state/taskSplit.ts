@@ -59,7 +59,6 @@ function parseTasks(text: string): { preamble: string; items: string[] } | null 
   };
 }
 
-/** `body` after `preamble` and a blank line, or `body` alone when the preamble is blank. */
 function withPreamble(preamble: string, body: string): string {
   return preamble.trim() === "" ? body : `${preamble}\n\n${body}`;
 }

@@ -38,7 +38,6 @@ export function projectHolders(
     .map((entry) => entry.bot);
 }
 
-/** The vault's Engineer seat Bot, or null. */
 export function engineerBot(bots: readonly BotRow[], vaultId: string): BotRow | null {
   return teamRoster(bots, vaultId).seats.find(({ seat }) => seat.seat === "engineer")?.bot ?? null;
 }

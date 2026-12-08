@@ -1,4 +1,4 @@
-/** The Projects tree (design 1.2): the first line, then one group per project with its worktrees
+/** The Projects tree: the first line, then one group per project with its worktrees
  * sorted by stage. It draws what `projectRows` made and holds no state of its own: every button
  * reports to its caller. Names, purposes and refusals render as text nodes only. */
 import type { ReactElement } from "react";
@@ -19,7 +19,6 @@ import { StageMark } from "./StageMark";
 import { gitWords, prWords, showsSteps } from "./WorktreeTable";
 import "./Projects.css";
 
-/** The page the Projects view shows: a project, or one of its worktrees. */
 export type ProjectsSelection =
   | { kind: "project"; workspaceId: string }
   | { kind: "worktree"; workspaceId: string; worktreeId: string };

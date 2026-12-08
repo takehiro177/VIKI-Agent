@@ -269,7 +269,6 @@ export function threadDirective(text: string): { done: boolean; target: string |
   };
 }
 
-/** A reply the relay can act on: a result packet, a handoff target or done. */
 function routed(text: string): boolean {
   const directive = threadDirective(text);
   return readHandoff(text) !== null || directive.target !== null || directive.done;
@@ -305,9 +304,9 @@ export function displayThreadTurn(turn: Turn): Turn {
  * the CLI opened on its own, with no owner steer — up to the next turn with a user; blocks joined
  * in arrival order, taking the last one's status. Every source turn but the last has its own
  * closing result/handoff line hidden the way `displayThreadTurn` hides one, so a merged row never
- * shows an earlier turn's raw line (A-6); the render still applies that same rewrite to this
+ * shows an earlier turn's raw line; the render still applies that same rewrite to this
  * merged turn's own last block. `retire()` uses `start = 0` for the member's own row and, for each
- * continuation (steer or repair) row, the index of that continuation's own turn (A-4): a
+ * continuation (steer or repair) row, the index of that continuation's own turn: a
  * CLI-started turn following a steer or repair shows in that later row, not folded up into the
  * member's first one. Returns `chain[start]` itself, by reference, when nothing follows it, so an
  * unchanged chain still compares `===` to `chain.at(-1)`. */
@@ -332,7 +331,7 @@ export function mergeCliTurns(chain: readonly Turn[], start = 0): Turn | undefin
   };
 }
 
-/** The text that decides routing for the chain's tail's own merged row (A-6): the tail's own
+/** The text that decides routing for the chain's tail's own merged row: the tail's own
  * reply if that is itself routed (a result packet, a handoff target or done), else the newest
  * earlier reply within the same run `mergeCliTurns` would join for display (the nearest anchor at
  * or before the tail and the `user === null` turns between it and the tail) that is routed; the
@@ -366,7 +365,7 @@ const CARD_REF_RE = /^kanban\/[^/\\]+\.md$/;
 
 /** The one card this turn names: the handoff's one distinct artifact matching
  * `^kanban\/[^/\\]+\.md$`, or, with no handoff, the one distinct such token in the owner's
- * request. 0 or 2+ candidates name no card (section 4; P10 Spec). */
+ * request. 0 or 2+ candidates name no card. */
 export function boundCard(handoff: ThreadHandoff | null, request: string | null): string | null {
   const candidates = handoff
     ? handoff.artifacts.filter((ref) => CARD_REF_RE.test(ref))
@@ -1099,7 +1098,7 @@ export function createBotThreadStore({
     // Keep the displayed results before the matching close drops their native view: the member
     // message gets its first turn merged with any turn the CLI opened on its own after it
     // (mergeCliTurns), each continuation its own turn merged the same way, anchored at that
-    // turn's own index (A-4), so a CLI-started turn following a steer or repair shows in that
+    // turn's own index, so a CLI-started turn following a steer or repair shows in that
     // later row instead. A continuation with none was dropped before Claude Code read it, so no
     // reply follows it.
     patch(id, (value) => ({
@@ -1476,7 +1475,7 @@ export function createBotThreadStore({
       let handoff = prior ? readHandoff(threadReply(threadTurn(prior, sessions))) : null;
       let previousProgress: string | null = null;
       let unchanged = 0;
-      // Checker FAILs within this one send(); the third pauses instead of routing on (AC-5).
+      // Checker FAILs within this one send(); the third pauses instead of routing on.
       let checkerFails = 0;
       for (let count = 0; next && count < MAX_THREAD_HANDOFFS; count++) {
         admitted(id, signal);
@@ -1591,7 +1590,7 @@ export function createBotThreadStore({
         let turn = await completed(message, target.generation, run);
         admitted(id, signal);
         if (turn.status !== "success" || turn.userCut) throw new Error("turn_failed");
-        // The effective text for routing (A-6): the CLI-started turn's own result, else the
+        // The effective text for routing: the CLI-started turn's own result, else the
         // newest earlier result in this same merged run.
         let effectiveReply = mergedReply(chainOf(message));
         // A reply with nothing to route gets at most one fixed repair in the same chat before it

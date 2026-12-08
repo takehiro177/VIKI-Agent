@@ -101,8 +101,6 @@ class CodeUpdate:
         self._resolve_root = resolve_root
         self._busy = busy
 
-    # --- fetch --------------------------------------------------------------------------------
-
     async def fetch_base(
         self, workspace_id: str, policy_revision: int, root_physical_id: str
     ) -> FetchResult:
@@ -191,8 +189,6 @@ class CodeUpdate:
             _failed("ls-remote", exc)
             return False
         return not listed.strip()
-
-    # --- update -------------------------------------------------------------------------------
 
     async def update(
         self,
@@ -404,8 +400,6 @@ class CodeUpdate:
             return status_records(raw)[1]
         except ValueError:
             raise CodeError("git_failed") from None
-
-    # --- abort --------------------------------------------------------------------------------
 
     async def abort(
         self,

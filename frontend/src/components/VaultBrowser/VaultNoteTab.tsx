@@ -17,7 +17,6 @@ export interface VaultNoteTabProps {
   workspaceId: string;
   ref: string;
   onOpenUrl: (url: string) => void;
-  /** A wikilink of the note that resolves to `ref`. */
   onOpenNote: (ref: string) => void;
   /** The Edit button: the note belongs in the Vault view. */
   onEdit: (ref: string) => void;

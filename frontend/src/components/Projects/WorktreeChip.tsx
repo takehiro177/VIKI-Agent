@@ -1,4 +1,3 @@
-/** "{name} · {stage word}" as one button that opens the worktree's page. */
 import type { ReactElement, ReactNode } from "react";
 import type { Stage } from "../../state/stage";
 import { STAGE_WORD, StageMark } from "./StageMark";

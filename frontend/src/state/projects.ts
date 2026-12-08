@@ -7,7 +7,7 @@
  * - The first snapshot is {status: "idle", pending: [], decisions: empty}. `start(ids)` reads the
  *   roots and worktrees (`refreshRoots`) and each listed project's cleanup plan at once, then reads
  *   the roots again `intervalMs` after each read settles (the timer is re-armed, never an interval),
- *   until `stop()`. The plan is read only on `start` and `refresh` (design D-3): it runs `gh` and a
+ *   until `stop()`. The plan is read only on `start` and `refresh`: it runs `gh` and a
  *   fetch per row, so the timer never asks for it.
  * - `status` is "loading" only for the first read; a failed roots read sets "error" and keeps the
  *   rows already held by `sessionRoots`; the next success clears it.
@@ -755,7 +755,6 @@ export interface ProjectRow {
   pinned: boolean;
   card: { vault_id: string; ref: string } | null;
   origin: WorktreeOrigin;
-  /** A Bot's worktree. */
   bot: boolean;
   facts: ActionFacts;
   stage: Stage;
@@ -805,7 +804,6 @@ export interface ProjectRowsInput {
   pulls?: ReadonlyMap<string, PullRead>;
 }
 
-/** What the main button and the stage read from one worktree's health row. */
 function gitFactsOf(row: HealthWorktreeJson, base: HealthBaseJson | null): GitFacts {
   const behind = row.base_behind ?? 0;
   const { remote } = row;

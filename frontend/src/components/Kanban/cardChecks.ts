@@ -1,7 +1,7 @@
 /**
  * Decides, from a Kanban read, whether a reviewed card needs the window-side Checker launcher
  * (`CardCheckRunner.tsx`) to claim a check or a send-back fix, or just needs a note while it
- * waits (SN section 4, "Checker launcher"). Pure and read-only: takes one snapshot of Bots and
+ * waits. Pure and read-only: takes one snapshot of Bots and
  * cards, answers what to do; the caller claims the run and starts the thread.
  *
  * Each Bot's `card_runs` holds only that Bot's own newest run per card, so a card's history
@@ -15,7 +15,7 @@ import { type CardBody, type CardRead, newestHandoff } from "./kanbanBody";
 import { type KanbanCard, wakeTarget } from "./kanbanCards";
 
 /**
- * SHA-256 hex of `text`'s UTF-8 bytes: the review key, which SN section 4 (A-12) hashes from the
+ * SHA-256 hex of `text`'s UTF-8 bytes: the review key, hashed from the
  * card's `handoffKeyText`. Same technique as `useCardAnswer.ts`'s `sha256Hex`.
  * Tests stub `crypto.subtle.digest` with `node:crypto` as a microtask (the WebCrypto timer
  * lesson: the real digest settles on its own native thread, outside vitest's fake timers).
@@ -97,7 +97,7 @@ function countedVerdict(
   return counted ? read.body.verdict : null;
 }
 
-/** Section 4's whole decision table for one card, over every Bot's `card_runs` for its ref. */
+/** The whole decision table for one card, over every Bot's `card_runs` for its ref. */
 function decide(entry: CardCheckEntry, bots: readonly BotRow[], workspaceId: string): Decision {
   const { card, read, modifiedS, key } = entry;
 

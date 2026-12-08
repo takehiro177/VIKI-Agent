@@ -1,4 +1,3 @@
-/** Right-rail group: Up next's routines. */
 import type { ReactElement, ReactNode } from "react";
 import "./RailSections.css";
 
