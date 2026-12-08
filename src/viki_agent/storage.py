@@ -31,6 +31,8 @@ from viki_agent.persistence.bot_schemas import (
     BOT_LEARNING_INDEXES,
     BOT_LEARNING_SCHEMA_STEP,
     BOT_LEARNING_SCHEMAS,
+    BOT_LESSON_SCORE_SCHEMA_STEP,
+    BOT_LESSON_SCORE_SCHEMAS,
     BOT_MEMORY_SCHEMA_STEP,
     BOT_MEMORY_SCHEMAS,
     BOT_SCHEMA_STEP,
@@ -659,7 +661,7 @@ WORKER_INDEXES = {
     "worker_chats_parent": "CREATE INDEX worker_chats_parent ON worker_chats(parent_session)",
 }
 # Qualified model refs must be fenced from subscription-only readers through version 37.
-SCHEMA_VERSION = WORKER_SCHEMA_STEP
+SCHEMA_VERSION = BOT_LESSON_SCORE_SCHEMA_STEP
 _SETTING_COMMAND_LIMIT = 1024
 _SETTINGS_FIELDS = ("version", "revision", "document", "updated_at")
 _SETTING_COMMAND_FIELDS = ("command_id", "revision", "patch_hash", "applied_at")
@@ -734,6 +736,7 @@ _RECOGNISED_VERSIONS = (
     WORK_HOME_SCHEMA_STEP,
     SETUP_SCHEMA_STEP,
     CARD_LINK_SCHEMA_STEP,
+    WORKER_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -1287,6 +1290,11 @@ class SessionStore:
                 ("index", name, "worker_chats", sql) for name, sql in WORKER_INDEXES.items()
             )
             expected.sort(key=lambda value: value[1])
+        if version >= BOT_LESSON_SCORE_SCHEMA_STEP:
+            expected.extend(
+                ("table", name, name, sql) for name, sql in BOT_LESSON_SCORE_SCHEMAS.items()
+            )
+            expected.sort(key=lambda value: value[1])
         if JEV_SCHEMA_STEP <= version < DECISION_LOOP_SCHEMA_STEP:
             expected.extend(("table", name, name, sql) for name, sql in JEV_SCHEMAS.items())
             expected.sort(key=lambda value: value[1])
@@ -1482,6 +1490,8 @@ class SessionStore:
             for sql in INBOX_SUGGESTION_SCHEMAS.values():
                 connection.execute(sql)
             for sql in (*BOT_LEARNING_SCHEMAS.values(), *BOT_LEARNING_INDEXES.values()):
+                connection.execute(sql)
+            for sql in BOT_LESSON_SCORE_SCHEMAS.values():
                 connection.execute(sql)
             for sql in (*CARD_RUN_SCHEMAS.values(), *CARD_RUN_INDEXES.values()):
                 connection.execute(sql)
@@ -1993,6 +2003,14 @@ class SessionStore:
             for sql in (*WORKER_SCHEMAS.values(), *WORKER_INDEXES.values()):
                 connection.execute(sql)
             target, added = WORKER_SCHEMA_STEP, tuple(WORKER_SCHEMAS)
+        elif version == WORKER_SCHEMA_STEP:
+            # Step 50 adds bot_lesson_scores, empty; no row moves. A build through 49 refuses the
+            # store by its header: rollback means reverting to that build and restoring this
+            # step's verified backup (app.sqlite3.v49-backup-<id>.sqlite3), which loses every
+            # change made since the upgrade.
+            for sql in BOT_LESSON_SCORE_SCHEMAS.values():
+                connection.execute(sql)
+            target, added = BOT_LESSON_SCORE_SCHEMA_STEP, tuple(BOT_LESSON_SCORE_SCHEMAS)
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN

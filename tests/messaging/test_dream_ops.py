@@ -4,19 +4,24 @@ propose: quotes copied exactly, targets owned by the Bot, newer evidence, no rep
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
 from viki_agent.messaging.bot_episodes import Episode
 from viki_agent.messaging.bot_excerpts import Excerpt, lines_for
+from viki_agent.messaging.bot_recall import LessonStat
 from viki_agent.messaging.dream_ops import (
     MAX_REFLECT,
     RecordView,
     check,
+    dormant_retirements,
 )
 from viki_agent.messaging.dream_reply import build_prompt, parse_reply
 from viki_agent.vaults import lesson_body
+from viki_agent.vaults.memory import MemoryItem
+from viki_agent.vaults.memory_record import Fields
 
 BOT = "b0c7ec1e-85a0-4c20-97f3-e79509370f20"
 TEXT = (
@@ -83,6 +88,10 @@ RECORDS = [
         None,
     ),
 ]
+SCORE_RULE = (
+    "- Score a lesson only when its trigger applied and the outcome is known; if the turn would "
+    "have gone the same without it, give no score."
+)
 EVIDENCE = [{"episode": "E1", "quote": "the version was v3, so I refetched the body"}]
 
 
@@ -224,7 +233,14 @@ def test_repeats_scores_and_the_limits() -> None:
         {"op": "lesson_score", "target": "R1", "episode": "E1", "verdict": "helpful"},
     ]
     checked = check(scores, mode="reflect", excerpts=[recalled], records=RECORDS)
-    assert [(s.memory_id, s.verdict) for s in checked.scores] == [(RECORDS[1].memory_id, "helpful")]
+    assert [(s.memory_id, s.verdict, s.episode_id, s.session_id) for s in checked.scores] == [
+        (
+            RECORDS[1].memory_id,
+            "helpful",
+            recalled.episode.episode_id,
+            recalled.episode.session_id,
+        )
+    ]
     many = [
         {
             "op": "fact_add",
@@ -236,6 +252,43 @@ def test_repeats_scores_and_the_limits() -> None:
     ]
     over = check(many, mode="reflect", excerpts=[_excerpt()], records=[])
     assert len(many) > MAX_REFLECT and over.reason == "over_limit" and over.proposals == ()
+
+
+def test_dormant_lessons_are_proposed_for_retirement_with_the_rule_that_caught_them() -> None:
+    now = datetime(2026, 11, 23, 9, 0, tzinfo=UTC)
+    fresh = "2026-11-20T00:00:00.000Z"
+    old = "2026-01-01T00:00:00.000Z"
+
+    def view(n: int, created: str) -> tuple[RecordView, MemoryItem]:
+        memory_id = f"33333333-3333-4333-8333-{n:012d}"
+        fields = Fields(memory_id, "assistant", "vault", "approved", created, creator="bot:x")
+        item = MemoryItem(f"memory/{memory_id}.md", "d" * 64, "active", fields, LESSON_CLAIM, None)
+        return RecordView(
+            f"L{n}", memory_id, "d" * 64, created, LESSON_CLAIM, RECORDS[1].lesson
+        ), item
+
+    resting, resting_item = view(1, fresh)
+    quiet, quiet_item = view(2, old)
+    unscored, unscored_item = view(3, fresh)
+    used = "2026-11-22T00:00:00.000Z"
+    found = dormant_retirements(
+        [resting, quiet, unscored],
+        {
+            resting.memory_id: resting_item,
+            quiet.memory_id: quiet_item,
+            unscored.memory_id: unscored_item,
+        },
+        {
+            resting.memory_id: LessonStat(6, 1, 4, used),
+            unscored.memory_id: LessonStat(9, 0, 0, used),
+        },
+        now,
+        open_targets=(),
+    )
+    assert [(p.target_id, p.why) for p in found] == [
+        (resting.memory_id, "Resting: judged harmful 4 times and helpful 1 times."),
+        (quiet.memory_id, "Dormant: not used in the last 60 days."),
+    ]
 
 
 def test_the_prompt_marks_data_and_lists_only_this_modes_ops() -> None:
@@ -259,6 +312,10 @@ def test_the_prompt_marks_data_and_lists_only_this_modes_ops() -> None:
         max_proposals=40,
     )
     assert "record_supersede" in dream and "P records are the owner's" in dream
+    for prompt in (reflect, dream):
+        assert SCORE_RULE in prompt
+    score = {"op": "lesson_score", "target": "L1", "episode": "E1", "verdict": "harmful"}
+    assert parse_reply(_reply([score]), "reflect") == ([score], 0)
 
 
 def test_excerpt_lines_leave_out_tool_results_and_other_turns() -> None:

@@ -26,7 +26,7 @@ from typing import Any, Literal
 
 from viki_agent.decision_loop.improve import match_tokens
 from viki_agent.messaging.bot_excerpts import Excerpt
-from viki_agent.messaging.bot_recall import LessonStat, dormant
+from viki_agent.messaging.bot_recall import LessonStat, dormant, scored_out
 from viki_agent.vaults import lesson_body
 from viki_agent.vaults.memory import MemoryItem
 
@@ -97,6 +97,8 @@ class Proposal:
 class Score:
     memory_id: str
     verdict: Literal["helpful", "harmful"]
+    episode_id: str
+    session_id: str
 
 
 @dataclass(frozen=True)
@@ -247,7 +249,12 @@ def _one(
             return None
         if target.memory_id not in excerpt.episode.lessons:
             return None
-        return Score(target.memory_id, op["verdict"])
+        return Score(
+            target.memory_id,
+            op["verdict"],
+            excerpt.episode.episode_id,
+            excerpt.episode.session_id,
+        )
     if kind == "record_retire":
         target = records.get(op["target"])
         if target is None or not target.owned or target.memory_id in targeted:
@@ -316,8 +323,8 @@ def dormant_retirements(
             continue
         stat = stats.get(record.memory_id)
         why = (
-            f"Dormant: used {stat.uses} times, helpful {stat.helpful}, harmful {stat.harmful}."
-            if stat is not None and stat.uses
+            f"Resting: judged harmful {stat.harmful} times and helpful {stat.helpful} times."
+            if stat is not None and scored_out(stat)
             else "Dormant: not used in the last 60 days."
         )
         found.append(

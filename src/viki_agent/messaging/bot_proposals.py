@@ -6,7 +6,8 @@ id and hash, and its body sealed (`protection`) under a context bound to its vau
 text the owner approves is the text that was checked. A proposal is `open` until the owner
 decides: `applied`, `rejected`, or `stale` when its target changed first; an applied add can be
 `undone`. Lesson counters (`bot_lesson_stats`) count uses (`bot_episodes`) and helpful or harmful
-verdicts; they live here, never in the vault. Every method blocks.
+verdicts, each verdict once per lesson and kept episode: the ledger (`bot_lesson_scores`) keeps the
+first verdict with its session. They live here, never in the vault. Every method blocks.
 """
 
 from __future__ import annotations
@@ -409,9 +410,31 @@ class ProposalStore:
 
     # --- lesson counters
 
-    def score(self, workspace_id: str, bot_id: str, scores: Iterable[Score]) -> None:
+    def score(self, workspace_id: str, bot_id: str, scores: Iterable[Score], now: str) -> int:
+        """Count each verdict once per lesson and episode, in one write transaction: the first
+        score for a (lesson, episode) wins; one naming an episode the Bot no longer keeps counts
+        nothing. Ledger rows of pruned episodes go. Answers how many were counted."""
+        counted = 0
         with self.store._connection(write=True) as connection:
             for item in scores:
+                landed = connection.execute(
+                    "INSERT OR IGNORE INTO bot_lesson_scores (workspace_id,memory_id,episode_id,"
+                    "bot_id,session_id,verdict,scored_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS "
+                    "(SELECT 1 FROM bot_episodes WHERE episode_id=? AND bot_id=?)",
+                    (
+                        workspace_id,
+                        item.memory_id,
+                        item.episode_id,
+                        bot_id,
+                        item.session_id,
+                        item.verdict,
+                        now,
+                        item.episode_id,
+                        bot_id,
+                    ),
+                ).rowcount
+                if landed != 1:
+                    continue
                 helpful, harmful = (1, 0) if item.verdict == "helpful" else (0, 1)
                 connection.execute(
                     "INSERT INTO bot_lesson_stats VALUES (?,?,?,0,?,?,NULL) "
@@ -419,6 +442,23 @@ class ProposalStore:
                     "helpful=helpful+excluded.helpful,harmful=harmful+excluded.harmful",
                     (workspace_id, item.memory_id, bot_id, helpful, harmful),
                 )
+                counted += 1
+            connection.execute(
+                "DELETE FROM bot_lesson_scores WHERE bot_id=? AND episode_id NOT IN "
+                "(SELECT episode_id FROM bot_episodes WHERE bot_id=?)",
+                (bot_id, bot_id),
+            )
+        return counted
+
+    def helpful_sessions(self, workspace_id: str, bot_id: str) -> dict[str, int]:
+        """Per lesson, how many distinct sessions its kept helpful verdicts came from."""
+        with self.store._connection() as connection:
+            rows = connection.execute(
+                "SELECT memory_id,count(DISTINCT session_id) FROM bot_lesson_scores "
+                "WHERE workspace_id=? AND bot_id=? AND verdict='helpful' GROUP BY memory_id",
+                (workspace_id, bot_id),
+            ).fetchall()
+        return {row[0]: row[1] for row in rows}
 
     def stats(self, workspace_id: str, bot_id: str) -> dict[str, LessonStat]:
         with self.store._connection() as connection:

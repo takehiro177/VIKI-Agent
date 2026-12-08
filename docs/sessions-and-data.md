@@ -83,7 +83,8 @@ For each Bot, the database also keeps what [Learning](bots.md#learning) needs, n
 - **Runs and proposals:** the latest 200 runs per Bot and their proposals, each proposal's text
   sealed like drafts; a run with a proposal still waiting is kept. At most 100 proposals wait per
   Bot.
-- **Use counts:** how often each memory record was recalled and judged helpful or harmful.
+- **Use counts:** how often each memory record was recalled and judged helpful or harmful, and
+  for each score its turn and chat, kept while that turn's episode is kept.
 
 The memory records themselves are notes in the vault's `memory/` folder. Removing a Bot, or
 unregistering its vault, deletes these rows; **Reset** does not, and **Export settings** and

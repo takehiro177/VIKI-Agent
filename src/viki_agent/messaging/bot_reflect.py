@@ -13,7 +13,7 @@
 4. reads the reply strictly (`dream_reply.parse_reply`), checks it against the snapshot the prompt
    showed (`dream_ops.check`) and seals what passes as proposals for the owner
    (`bot_proposals`); a dream adds code's own retirements of dormant lessons. Lesson scores are
-   counted at once: they change no vault file.
+   counted once per lesson and episode, whichever run scores it first: they change no vault file.
 
 `AutoLearning` starts the same runs without a click while `bots.auto_reflect` or
 `bots.auto_dream` is on, checked every TICK_S: a reflect once REFLECT_MIN_EPISODES unread episodes
@@ -304,7 +304,9 @@ class LearningRunner:
                     | {p.target_id for p in proposals if p.target_id},
                 )
             stored = learning.proposals.add(run, proposals, stamp(learning.now()))
-            learning.proposals.score(run.workspace_id, run.bot_id, checked.scores)
+            learning.proposals.score(
+                run.workspace_id, run.bot_id, checked.scores, stamp(learning.now())
+            )
             if plan.mode == "reflect":
                 learning.episodes.mark_reflected(e.episode.episode_id for e in plan.excerpts)
             else:

@@ -66,7 +66,8 @@ written is read again next time.</p>
 <li><strong class="label-term">Runs and proposals</strong><div class="label-body">the latest 200 runs per Bot and their proposals, each proposal&#x27;s text
 sealed like drafts; a run with a proposal still waiting is kept. At most 100 proposals wait per
 Bot.</div></li>
-<li><strong class="label-term">Use counts</strong><div class="label-body">how often each memory record was recalled and judged helpful or harmful.</div></li>
+<li><strong class="label-term">Use counts</strong><div class="label-body">how often each memory record was recalled and judged helpful or harmful, and
+for each score its turn and chat, kept while that turn&#x27;s episode is kept.</div></li>
 </ul>
 <p>The memory records themselves are notes in the vault&#x27;s <code>memory/</code> folder. Removing a Bot, or
 unregistering its vault, deletes these rows; <strong>Reset</strong> does not, and <strong>Export settings</strong> and

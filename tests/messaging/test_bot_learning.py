@@ -17,8 +17,8 @@ from tests.messaging.test_bots import service as service
 from tests.vaults.test_memory import CREATED, NOON, Harness, _harness
 from viki_agent.app.settings import McpOff
 from viki_agent.automation.routines import stamp
-from viki_agent.messaging import bot_learning
-from viki_agent.messaging.bot_episodes import EpisodeRecorder, EpisodeStore, SessionInfo
+from viki_agent.messaging import bot_episodes, bot_learning
+from viki_agent.messaging.bot_episodes import Episode, EpisodeRecorder, EpisodeStore, SessionInfo
 from viki_agent.messaging.bot_fence import MSG_MCP_ALL
 from viki_agent.messaging.bot_learning import (
     MAX_IMPORT_FILES,
@@ -28,7 +28,7 @@ from viki_agent.messaging.bot_learning import (
     skill_text,
 )
 from viki_agent.messaging.bot_proposals import ProposalError, ProposalStore
-from viki_agent.messaging.bot_recall import HEADER, LessonStat, compose, creator_for
+from viki_agent.messaging.bot_recall import HEADER, LessonStat, compose, creator_for, scored_out
 from viki_agent.messaging.bots import BotService
 from viki_agent.messaging.dream_ops import Evidence, Proposal, Score
 from viki_agent.profiles.native_assets import parse_skill_text
@@ -164,7 +164,7 @@ def test_recall_lists_profile_facts_and_the_best_lessons_as_data() -> None:
     stale = _item(_lesson("Old case"), creator=mine, created="2026-01-01T00:00:00.000Z")
     stats = {
         lessons[6].fields.id: LessonStat(3, 3, 0, stamp(NOW)),
-        harmful.fields.id: LessonStat(5, 1, 2, stamp(NOW)),
+        harmful.fields.id: LessonStat(6, 1, 4, stamp(NOW)),
     }
     recall = compose([profile, pending, other, fact, *lessons, harmful, stale], BOT, stats, NOW)
     assert recall.text.startswith(HEADER)
@@ -174,6 +174,26 @@ def test_recall_lists_profile_facts_and_the_best_lessons_as_data() -> None:
     assert len(recall.lesson_ids) == 5 and recall.lesson_ids[0] == lessons[6].fields.id
     assert harmful.fields.id not in recall.lesson_ids and stale.fields.id not in recall.lesson_ids
     assert compose([pending], BOT, {}, NOW).text == ""
+
+
+def test_a_lesson_rests_on_its_scores_not_its_uses() -> None:
+    """AC-1, AC-2: five scores with more harmful than helpful rest a lesson; uses alone never do."""
+    mine = creator_for(BOT)
+    names = ("unscored", "rests", "few", "tied", "better")
+    items = {name: _item(_lesson(name), creator=mine) for name in names}
+    stats = {
+        items["unscored"].fields.id: LessonStat(9, 0, 0, stamp(NOW)),
+        items["rests"].fields.id: LessonStat(6, 1, 4, stamp(NOW)),
+        items["few"].fields.id: LessonStat(6, 0, 4, stamp(NOW)),  # four scores: too few to judge
+        items["tied"].fields.id: LessonStat(8, 3, 3, stamp(NOW)),
+        items["better"].fields.id: LessonStat(8, 4, 2, stamp(NOW)),
+    }
+    recall = compose(list(items.values()), BOT, stats, NOW)
+    recalled = set(recall.lesson_ids)
+    assert items["rests"].fields.id not in recalled
+    assert recalled == {item.fields.id for name, item in items.items() if name != "rests"}
+    assert scored_out(stats[items["rests"].fields.id])
+    assert not scored_out(None) and not scored_out(stats[items["few"].fields.id])
 
 
 # --- proposals
@@ -239,15 +259,117 @@ def test_fact_add_notes_covers_more_than_listings_window_and_only_fact_add(
     assert {d.state for d in after} == {"open", "rejected", "applied"}
 
 
-def test_scores_count_beside_uses(service: BotService) -> None:
-    store = ProposalStore(service.store)
-    workspace, lesson = str(uuid.uuid4()), str(uuid.uuid4())
-    store.score(
+def _recorded(
+    store: EpisodeStore, workspace: str, lesson: str, minute: int, session: str | None = None
+) -> Episode:
+    """A finished turn that recalled `lesson`, recorded as the app would."""
+    finished = stamp(NOW + timedelta(minutes=minute))
+    episode = Episode(
+        str(uuid.uuid4()),
         workspace,
         BOT,
-        [Score(lesson, "helpful"), Score(lesson, "harmful"), Score(lesson, "helpful")],
+        session or str(uuid.uuid4()),
+        "main",
+        finished,
+        finished,
+        "success",
+        False,
+        1,
+        (lesson,),
+        False,
     )
-    assert store.stats(workspace, BOT) == {lesson: LessonStat(0, 2, 1, None)}
+    store.record(episode)
+    return episode
+
+
+def _score(lesson: str, verdict: str, episode: Episode) -> Score:
+    return Score(lesson, cast(Any, verdict), episode.episode_id, episode.session_id)
+
+
+def test_scores_count_beside_uses(service: BotService) -> None:
+    store = ProposalStore(service.store)
+    episodes = EpisodeStore(service.store)
+    workspace, lesson = str(uuid.uuid4()), str(uuid.uuid4())
+    first, second, third = (_recorded(episodes, workspace, lesson, n) for n in range(3))
+    counted = store.score(
+        workspace,
+        BOT,
+        [
+            _score(lesson, "helpful", first),
+            _score(lesson, "harmful", second),
+            _score(lesson, "helpful", third),
+        ],
+        stamp(NOW),
+    )
+    assert counted == 3
+    assert store.stats(workspace, BOT) == {lesson: LessonStat(3, 2, 1, third.finished_at)}
+    assert store.helpful_sessions(workspace, BOT) == {lesson: 2}
+
+
+def test_a_score_counts_once_per_lesson_and_kept_episode(
+    service: BotService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-5: the same (lesson, episode) twice, in two calls or one, counts once, and the first
+    verdict wins. AC-6: an episode not kept counts nothing, and a pruned episode's ledger rows go
+    at the next `score`."""
+    store = ProposalStore(service.store)
+    episodes = EpisodeStore(service.store)
+    workspace, lesson = str(uuid.uuid4()), str(uuid.uuid4())
+    first = _recorded(episodes, workspace, lesson, 0)
+    helpful = _score(lesson, "helpful", first)
+    assert store.score(workspace, BOT, [helpful], stamp(NOW)) == 1
+    assert store.score(workspace, BOT, [helpful, _score(lesson, "harmful", first)], stamp(NOW)) == 0
+    second = _recorded(episodes, workspace, lesson, 1)
+    again = _score(lesson, "harmful", second)
+    assert store.score(workspace, BOT, [again, again], stamp(NOW)) == 1
+    assert store.stats(workspace, BOT)[lesson] == LessonStat(2, 1, 1, second.finished_at)
+
+    gone = Score(lesson, "helpful", str(uuid.uuid4()), str(uuid.uuid4()))
+    assert store.score(workspace, BOT, [gone], stamp(NOW)) == 0
+    assert store.stats(workspace, BOT)[lesson] == LessonStat(2, 1, 1, second.finished_at)
+
+    def ledger() -> list[tuple[str, str, str]]:
+        with service.store._connection() as connection:
+            rows = connection.execute(
+                "SELECT episode_id,session_id,verdict FROM bot_lesson_scores"
+            ).fetchall()
+        return sorted(tuple(row) for row in rows)
+
+    assert ledger() == sorted(
+        [
+            (first.episode_id, first.session_id, "helpful"),
+            (second.episode_id, second.session_id, "harmful"),
+        ]
+    )
+    other_bot, other_lesson = str(uuid.uuid4()), str(uuid.uuid4())
+    theirs = Episode(
+        str(uuid.uuid4()),
+        workspace,
+        other_bot,
+        str(uuid.uuid4()),
+        "main",
+        stamp(NOW),
+        stamp(NOW),
+        "success",
+        False,
+        1,
+        (other_lesson,),
+        False,
+    )
+    episodes.record(theirs)
+    assert (
+        store.score(workspace, other_bot, [_score(other_lesson, "helpful", theirs)], stamp(NOW))
+        == 1
+    )
+    other_stats = store.stats(workspace, other_bot)
+    monkeypatch.setattr(bot_episodes, "MAX_EPISODES_PER_BOT", 1)
+    _recorded(episodes, workspace, str(uuid.uuid4()), 2)  # keeps only this newest episode
+    assert len(ledger()) == 3  # nothing scored since
+    assert store.score(workspace, BOT, [], stamp(NOW)) == 0
+    # the prune is scoped to the scoring Bot: the other Bot's row and counters stay
+    assert ledger() == [(theirs.episode_id, theirs.session_id, "helpful")]
+    assert store.stats(workspace, other_bot) == other_stats
+    assert store.stats(workspace, BOT)[lesson] == LessonStat(2, 1, 1, second.finished_at)
 
 
 # --- applying
@@ -625,7 +747,12 @@ def test_the_legacy_count_is_the_number_of_earlier_memory_files(tmp_path: Path) 
     assert learning.overview(BOT)["legacy_files"] == 3  # still every file - a plain count
 
 
-def test_a_proven_lesson_is_offered_as_an_installable_skill(tmp_path: Path) -> None:
+def _proven_lesson(
+    tmp_path: Path,
+) -> tuple[Harness, BotLearning, str, str, list[tuple[str, str, str, list[str]]]]:
+    """A Bot's active lesson learned from `SESSION`, never used or scored; a stand-in
+    skill service that records each offer. Answers the harness, learning, memory id, skill text
+    and the offers."""
     harness = _harness(tmp_path, "ordinary")
     learning = _learning(harness, tmp_path)
     lesson = lesson_body.Lesson('Citing a "number"', "Check the newest version", ("it was v3",))
@@ -640,8 +767,6 @@ def test_a_proven_lesson_is_offered_as_an_installable_skill(tmp_path: Path) -> N
         sources=(SessionSource(SESSION),),
     )
     text = skill_text(memory_id, lesson, "Research")
-    head = parse_skill_text(text)
-    assert head.name == f"lesson-{memory_id[:8]}" and "Research" in head.description
     revision = harness.write(
         f"memory/{memory_id}.md", compose_record(fields, lesson_body.compose(lesson)).encode()
     )
@@ -653,10 +778,85 @@ def test_a_proven_lesson_is_offered_as_an_installable_skill(tmp_path: Path) -> N
             offered.append((workspace_id, text, trigger, sessions))
 
     learning.skills = cast(Any, _Skills())
-    assert learning.offer_skills(harness.wid, BOT, "Research") == 0  # not used yet
+    return harness, learning, memory_id, text, offered
+
+
+def _scored(
+    harness: Harness, memory_id: str, verdicts: list[tuple[str, str]], start: int = 0
+) -> None:
+    """Score the lesson once per `(verdict, session)`, each on its own recorded episode, then
+    set its uses to 10 (recording an episode counts a use of its own)."""
+    episodes = EpisodeStore(harness.store)
+    recorded = [
+        (verdict, _recorded(episodes, harness.wid, memory_id, start + n, session))
+        for n, (verdict, session) in enumerate(verdicts)
+    ]
+    ProposalStore(harness.store).score(
+        harness.wid, BOT, [_score(memory_id, verdict, e) for verdict, e in recorded], stamp(NOW)
+    )
     with harness.store._connection(write=True) as connection:
-        connection.execute(
-            "INSERT INTO bot_lesson_stats VALUES (?,?,?,10,4,1,NULL)", (harness.wid, memory_id, BOT)
-        )
+        connection.execute("UPDATE bot_lesson_stats SET uses=10 WHERE memory_id=?", (memory_id,))
+
+
+def test_a_proven_lesson_is_offered_as_an_installable_skill(tmp_path: Path) -> None:
+    harness, learning, memory_id, text, offered = _proven_lesson(tmp_path)
+    head = parse_skill_text(text)
+    assert head.name == f"lesson-{memory_id[:8]}" and "Research" in head.description
+    assert learning.offer_skills(harness.wid, BOT, "Research") == 0  # not used yet
+    first, second = str(uuid.uuid4()), str(uuid.uuid4())
+    _scored(harness, memory_id, [("helpful", first)] * 2 + [("helpful", second)] * 2)
+    _scored(harness, memory_id, [("harmful", first)], start=10)
     assert learning.offer_skills(harness.wid, BOT, "Research") == 1
     assert offered == [(harness.wid, text, "repeated_request", [SESSION])]
+
+
+@pytest.mark.parametrize(
+    ("helpful_sessions", "harmful", "offers"),
+    [
+        (1, 1, 0),  # helpful 4 from one session: the margin holds, one session is not enough
+        (2, 1, 1),  # helpful 4 from two sessions, margin 3
+        (2, 2, 0),  # helpful 4, harmful 2: margin 2 is under SKILL_MARGIN
+    ],
+)
+def test_a_skill_needs_a_margin_from_two_sessions(
+    tmp_path: Path, helpful_sessions: int, harmful: int, offers: int
+) -> None:
+    """AC-4: uses 10 and helpful 4 count only when the margin is 3 and two sessions agree."""
+    harness, learning, memory_id, _, offered = _proven_lesson(tmp_path)
+    sessions = [str(uuid.uuid4()) for _ in range(helpful_sessions)]
+    _scored(harness, memory_id, [("helpful", sessions[n % helpful_sessions]) for n in range(4)])
+    _scored(harness, memory_id, [("harmful", sessions[0])] * harmful, start=10)
+    stat = ProposalStore(harness.store).stats(harness.wid, BOT)[memory_id]
+    assert (stat.uses, stat.helpful, stat.harmful) == (10, 4, harmful)
+    assert learning.offer_skills(harness.wid, BOT, "Research") == offers
+    assert len(offered) == offers
+
+
+def test_a_skill_needs_ten_uses(tmp_path: Path) -> None:
+    """Nine uses with helpful 4, harmful 1 and two sessions is still not offered."""
+    harness, learning, memory_id, _, offered = _proven_lesson(tmp_path)
+    first, second = str(uuid.uuid4()), str(uuid.uuid4())
+    _scored(harness, memory_id, [("helpful", first)] * 2 + [("helpful", second)] * 2)
+    _scored(harness, memory_id, [("harmful", first)], start=10)
+    with harness.store._connection(write=True) as connection:
+        connection.execute("UPDATE bot_lesson_stats SET uses=9 WHERE memory_id=?", (memory_id,))
+    stat = ProposalStore(harness.store).stats(harness.wid, BOT)[memory_id]
+    assert (stat.uses, stat.helpful, stat.harmful) == (9, 4, 1)
+    assert learning.offer_skills(harness.wid, BOT, "Research") == 0
+    assert offered == []
+
+
+def test_counts_from_before_the_ledger_give_a_margin_but_no_session(tmp_path: Path) -> None:
+    """An older lesson has helpful and harmful counts and no ledger rows: it needs two new
+    sessions' helpful scores before a skill is offered."""
+    harness, learning, memory_id, _, offered = _proven_lesson(tmp_path)
+    with harness.store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO bot_lesson_stats VALUES (?,?,?,10,5,1,NULL)", (harness.wid, memory_id, BOT)
+        )
+    assert learning.offer_skills(harness.wid, BOT, "Research") == 0
+    _scored(harness, memory_id, [("helpful", str(uuid.uuid4()))])
+    assert learning.offer_skills(harness.wid, BOT, "Research") == 0
+    _scored(harness, memory_id, [("helpful", str(uuid.uuid4()))], start=10)
+    assert learning.offer_skills(harness.wid, BOT, "Research") == 1
+    assert len(offered) == 1

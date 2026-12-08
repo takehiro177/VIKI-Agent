@@ -15,6 +15,7 @@ from tests.persistence.test_storage import (
     _after_step_46,
     _after_step_48,
     _after_step_49,
+    _after_step_50,
     _downgrade_bot_code,
 )
 from tests.persistence.test_storage_bot_code import _id, _legacy_rows, version_39
@@ -431,7 +432,9 @@ def test_v40_migration_survives_real_process_death(tmp_path: Path, checkpoint: s
         assert ("launch_origin" in columns) == (version == 40)
     recovered = AppState(recovery / "state.json", Prefs())
     with recovered.store._connection() as connection:
-        assert _legacy_rows(connection) == _after_step_49(_after_step_48(_after_step_46(before)))
+        assert _legacy_rows(connection) == _after_step_50(
+            _after_step_49(_after_step_48(_after_step_46(before)))
+        )
         assert connection.execute(
             "SELECT launch_origin FROM session_profile_bindings WHERE session_id=?", (_id(1),)
         ).fetchone() == ("interactive",)
