@@ -1,10 +1,12 @@
 import { expect, test, vi } from "vitest";
 import {
   CARD_LINE_REFUSALS,
+  type CardCheckItem,
   CardLineApiError,
   type CardPublishBody,
   type CardStartBody,
   createCardLineApi,
+  MAX_CHECK_CARDS,
 } from "./cardLineApi";
 
 const V = "11111111-1111-4111-8111-111111111111";
@@ -27,6 +29,8 @@ const publish: CardPublishBody = {
   head_oid: OID,
   title: "Fix login",
 };
+const checked: CardCheckItem = { ref: "kanban/Fix login.md", bot_id: BOT, auto: false };
+const given = { ref: "kanban/Fix login.md", session_id: SESSION };
 const started = { run_id: RUN, worktree_id: TREE, branch: BRANCH, made: true };
 const published = { outcome: "published", pushed_oid: OID, number: 41, url: URL_41 };
 
@@ -127,6 +131,95 @@ test("release posts the ref and parses the released worktrees", async () => {
   expect(await createCardLineApi("tok", reply({ released: [] })).release(V, start)).toEqual({
     released: [],
   });
+});
+
+test("check posts the exact cards to the vault's route and parses the codes in order", async () => {
+  const cards: CardCheckItem[] = [checked, { ...checked, ref: "kanban/b.md", auto: true }];
+  const fetchImpl = reply({ codes: [null, "model_unlisted"] });
+  expect(await createCardLineApi("tok", fetchImpl).check(V, cards)).toEqual([
+    null,
+    "model_unlisted",
+  ]);
+  const [url, init] = call(fetchImpl);
+  expect(url).toBe(`/api/v2/kanban/${V}/check`);
+  expect(init.method).toBe("POST");
+  expect(init.headers).toEqual(JSON_HEADERS);
+  expect(JSON.parse(String(init.body))).toEqual({ cards });
+  const sent = JSON.parse(String(init.body)).cards[0];
+  expect(Object.keys(sent).sort()).toEqual(["auto", "bot_id", "ref"]);
+});
+
+test("unclaim posts the ref and session id and parses whether a claim was taken back", async () => {
+  const fetchImpl = reply({ unclaimed: true });
+  expect(await createCardLineApi("tok", fetchImpl).unclaim(V, given)).toBe(true);
+  const [url, init] = call(fetchImpl);
+  expect(url).toBe(`/api/v2/kanban/${V}/unclaim`);
+  expect(init.method).toBe("POST");
+  expect(init.headers).toEqual(JSON_HEADERS);
+  expect(JSON.parse(String(init.body))).toEqual(given);
+  expect(await createCardLineApi("tok", reply({ unclaimed: false })).unclaim(V, given)).toBe(false);
+});
+
+test("the four launch refusals are listed and keep their code from check and unclaim", async () => {
+  for (const refusal of [
+    "provider_unavailable",
+    "models_unread",
+    "model_unlisted",
+    "launch_blocked",
+  ]) {
+    expect(CARD_LINE_REFUSALS).toContain(refusal);
+    const api = createCardLineApi("tok", reply({ error: { code: refusal, message: "m" } }, 409));
+    expect(await code(api.start(V, start))).toBe(refusal);
+    expect(await code(api.check(V, [checked]))).toBe(refusal);
+    expect(await code(api.unclaim(V, given))).toBe(refusal);
+  }
+});
+
+test("check and unclaim answers that are not the contract's shape are unavailable", async () => {
+  const api = (body: unknown, status = 200) => createCardLineApi("tok", reply(body, status));
+  const two = [checked, { ...checked, ref: "kanban/b.md" }];
+  const badCheck = [
+    {},
+    { codes: "x" },
+    { codes: [] },
+    { codes: [null, null] },
+    { codes: [5] },
+    { codes: [""] },
+    { codes: [{}] },
+    { codes: [null], extra: 1 },
+  ];
+  for (const body of badCheck)
+    expect(await code(api(body).check(V, [checked]))).toBe("unavailable");
+  expect(await code(api({ codes: [null] }).check(V, two))).toBe("unavailable");
+  const badUnclaim = [{}, { unclaimed: "yes" }, { unclaimed: 1 }, { unclaimed: true, extra: 1 }];
+  for (const body of badUnclaim)
+    expect(await code(api(body).unclaim(V, given))).toBe("unavailable");
+  expect(await code(api("not json", 500).check(V, [checked]))).toBe("unavailable");
+  expect(await code(api([], 200).unclaim(V, given))).toBe("unavailable");
+  expect(await code(api({}, 404).check(V, [checked]))).toBe("not_found");
+});
+
+test("a bad check or unclaim is refused before any request", async () => {
+  const fetchImpl = reply({});
+  const api = createCardLineApi("tok", fetchImpl);
+  expect(MAX_CHECK_CARDS).toBe(16);
+  expect(await code(api.check("../x", [checked]))).toBe("invalid_vault");
+  expect(await code(api.unclaim("", given))).toBe("invalid_vault");
+  const many = Array.from({ length: MAX_CHECK_CARDS + 1 }, () => checked);
+  expect(await code(api.check(V, []))).toBe("invalid_body");
+  expect(await code(api.check(V, many))).toBe("invalid_body");
+  expect(await code(api.check(V, [{ ...checked, ref: "" }]))).toBe("invalid_body");
+  expect(await code(api.check(V, [{ ...checked, bot_id: "x" }]))).toBe("invalid_body");
+  expect(await code(api.check(V, [{ ...checked, auto: "no" } as unknown as CardCheckItem]))).toBe(
+    "invalid_body",
+  );
+  expect(await code(api.unclaim(V, { ...given, ref: "" }))).toBe("invalid_body");
+  expect(await code(api.unclaim(V, { ...given, session_id: "x" }))).toBe("invalid_body");
+  expect(fetchImpl).not.toHaveBeenCalled();
+  // The most a request may carry still goes out.
+  const full = reply({ codes: Array.from({ length: MAX_CHECK_CARDS }, () => null) });
+  const answered = await createCardLineApi("tok", full).check(V, many.slice(0, MAX_CHECK_CARDS));
+  expect(answered).toHaveLength(MAX_CHECK_CARDS);
 });
 
 test("an answer that is not the contract's shape is unavailable", async () => {
@@ -258,7 +351,7 @@ test("a bad vault id or body is refused before any request", async () => {
   expect(fetchImpl).not.toHaveBeenCalled();
 });
 
-test("start waits 150 seconds, publish 200, release 15", async () => {
+test("start waits 150 seconds, publish 200, release, check and unclaim 15", async () => {
   vi.useFakeTimers();
   try {
     const hang = () =>
@@ -272,6 +365,8 @@ test("start waits 150 seconds, publish 200, release 15", async () => {
       [150_000, (api) => api.start(V, start)],
       [200_000, (api) => api.publish(V, publish)],
       [15_000, (api) => api.release(V, { ref: start.ref })],
+      [15_000, (api) => api.check(V, [checked])],
+      [15_000, (api) => api.unclaim(V, given)],
     ];
     for (const [limit, run] of runs) {
       const fetchImpl = hang();

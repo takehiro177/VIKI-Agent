@@ -7,8 +7,9 @@ Engineer's task thread then runs in. Every refusal comes before the claim, in th
 body (`invalid_body`); the vault is registered, persistent, and ordinary or protected
 (`vault_not_ordinary`);
 the card is a code card of one recorded project (`kanban.code_card`'s codes) in `todo` or
-`working` (`card_changed`); the Bot is one of this vault's, any one (`invalid_input`); that
-project's folder is a registered, trusted (`ordinary`) and persistent code folder
+`working` (`card_changed`); the Bot is one of this vault's, any one (`invalid_input`); the Bot's
+profile can start a chat now (`bind_launch`'s code, such as `model_unlisted`; unbound: not
+asked); that project's folder is a registered, trusted (`ordinary`) and persistent code folder
 (`untrusted`); a copy the card already has is not released (`card_cleaning`: its earlier
 worktree is still being cleaned up), is of that folder (`card_changed`), is not `kept`
 (`card_worktree_stuck`: a failed add left its folder, which the owner removes in Projects) and is
@@ -32,7 +33,9 @@ reads `todo` (`card_changed`); the card's project is in `bots.auto_projects`, th
 and are not read-only, and the project is still a trusted (`ordinary`), persistent code folder
 (`auto_off`); the bound hold (`bind_hold`: Stop all, the plan pause) does not hold starts, an
 unbound or failing hold holding them (`auto_held`); the card was never started (`card_started`:
-it has a `card_runs` row other than a Bot-thread run, or a `worktree_cards` link). In the claim's
+it has a `card_runs` row other than a Bot-thread run, or a `worktree_cards` link other than one
+to a copy bound to a session that has no `card_runs` row and was never prepared, as a given-back
+claim leaves it). In the claim's
 write, before `card_claims.claim_task`, the never-started check is made again and fewer than
 `MAX_AUTO_CARDS` other cards started by themselves have a live run, of any kind (`auto_full`); the
 card is then remembered as started by itself in that same write, so concurrent automatic Starts
@@ -55,6 +58,18 @@ card, the session holding its live task, check or fix run (a check or fix runs i
 session, not the remembered one); `observe` interrupts the first turn of a card
 started by itself when a Stop all ran since its Start was admitted (a Stop all that came before
 that turn had begun found nothing to interrupt).
+
+The dry run (`check`) answers Start's first refusal before the claim, owner's or automatic, by the
+same admission with no write: a bound copy whose worktree row is `removed` or missing reads as no
+copy rather than being released, no replay passes, then an automatic one is `auto_full` at the
+cap and either is `card_held` while a live run holds the card. It claims, copies, links and
+remembers nothing.
+
+The give-back (`unclaim`), when a claimed session's chat did not open: in one write, the card's
+task run of that session, in any state, is deleted only while the session was never prepared (no
+`session_profile_bindings` row), and the card is forgotten as started by itself by it. Its copy
+and link stay for the next Start, and the card still reads never started. A prepared session's
+run is kept and ends through the card-run watch, so it still counts as a start.
 
 Release, after the owner's Approve or Cancel of the card, reads the card (`kanban.code_card`'s
 codes) and refuses `card_changed` unless it reads `done` or `cancelled`, then releases the
@@ -147,6 +162,7 @@ class CardLine:
         self._interrupt = interrupt
         self._held: Callable[[], bool] | None = None
         self._stops: Callable[[], int] | None = None
+        self._launch: Callable[[str], str | None] | None = None
         # Releases refused `card_busy`, by (vault id, card key), oldest first: the ref.
         self._pending: dict[tuple[str, str], str] = {}
         # Cards started by themselves, by (vault id, card key), oldest first: the session.
@@ -163,6 +179,11 @@ class CardLine:
         Stop alls ran since launch."""
         self._held = held
         self._stops = stops
+
+    def bind_launch(self, check: Callable[[str], str | None]) -> None:
+        """Bind whether a Bot's profile can start a chat now: `check(bot_id)` is None when it
+        can, else the code Start refuses with. Asked in a worker thread, after the Bot check."""
+        self._launch = check
 
     def auto_cards(self) -> frozenset[tuple[str, str]]:
         """The (vault id, card key) of every card remembered as started by itself."""
@@ -290,6 +311,42 @@ class CardLine:
             "branch": row["branch"],
             "made": made,
         }
+
+    async def check(self, vault_id: str, ref: str, bot_id: str, *, auto: bool = False) -> None:
+        """Start's first refusal before the claim, as `CodeError`, with no write (module
+        docstring); returns when Start would claim. `auto`: an automatic Start's."""
+        _require_ref(vault_id, ref)
+        if not _canonical_uuid(bot_id):
+            raise CodeError("invalid_body")
+        await _off_loop(self._check, vault_id, ref, bot_id, auto)
+
+    async def unclaim(self, vault_id: str, ref: str, session_id: str) -> bool:
+        """Give back the claim of a session whose chat did not open: whether its task run of the
+        card was deleted (module docstring)."""
+        _require_ref(vault_id, ref)
+        if not _canonical_uuid(session_id):
+            raise CodeError("invalid_body")
+        key = card_key(vault_id, ref)
+
+        def delete() -> bool:
+            with self._store._connection(write=True) as connection:
+                return (
+                    connection.execute(
+                        "DELETE FROM card_runs WHERE workspace_id=? AND card_key=? "
+                        "AND session_id=? AND kind='task' AND NOT EXISTS (SELECT 1 FROM "
+                        "session_profile_bindings WHERE session_id=?)",
+                        (vault_id, key, session_id, session_id),
+                    ).rowcount
+                    == 1
+                )
+
+        try:
+            deleted = await storage_call(delete)
+        except StateError:
+            raise CodeError("unavailable") from None
+        if deleted:
+            self._forget((vault_id, key), session_id)
+        return deleted
 
     async def release(self, vault_id: str, ref: str) -> dict[str, list[str]]:
         """Release the card's bound copy once the card reads `done` or `cancelled` (else
@@ -517,11 +574,35 @@ class CardLine:
                 _LOGGER.warning("card copy kept at launch: %s", exc.code)
         return released
 
+    def _check(self, vault_id: str, ref: str, bot_id: str, auto: bool) -> None:
+        """`check`'s reads, in a worker thread: the admission, then the claim's own refusals
+        that need no session."""
+        key = card_key(vault_id, ref)
+        self._admit(vault_id, ref, bot_id, key, "" if auto else None, dry=True)
+        with self._store._connection() as connection:
+            live = self._live_cards(connection)
+        if auto:
+            with self._auto_lock:
+                others = sum(1 for card in self._auto if card != (vault_id, key) and card in live)
+            if others >= MAX_AUTO_CARDS:
+                raise CodeError("auto_full")
+        if (vault_id, key) in live:
+            raise CodeError("card_held")
+
     def _admit(
-        self, vault_id: str, ref: str, bot_id: str, key: str, auto: str | None = None
+        self,
+        vault_id: str,
+        ref: str,
+        bot_id: str,
+        key: str,
+        auto: str | None = None,
+        *,
+        dry: bool = False,
     ) -> tuple[str, str | None]:
         """Every refusal before the claim; the card's project folder, and the released copy the
-        claim binds again (`_kept_open`), if any. `auto`: the session of an automatic Start."""
+        claim binds again (`_kept_open`), if any. `auto`: the session of an automatic Start (""
+        for none, so no replay passes). `dry`: no write, so a bound copy with no folder left
+        reads as no copy instead of being released (`_gone`)."""
         try:
             vault = self._workspaces.get(vault_id)
         except WorkspaceError:
@@ -543,6 +624,8 @@ class CardLine:
             ).fetchone()
         if bot is None or bot[0] != vault_id:
             raise CodeError("invalid_input")
+        if self._launch is not None and (code := self._launch(bot_id)) is not None:
+            raise CodeError(code)
         try:
             folder = self._workspaces.get(folder_id, kind="code")
         except WorkspaceError:
@@ -556,7 +639,7 @@ class CardLine:
             with self._store._connection() as connection:
                 self._require_first_start(connection, vault_id, key, auto)
         copy = self._store.card_copy(vault_id, key)
-        if copy is not None and not self._gone(copy):
+        if copy is not None and not (self._removed(copy) if dry else self._gone(copy)):
             if self._kept_open(copy, folder_id):
                 return folder_id, copy["worktree_id"]
             self._usable(copy, folder_id)
@@ -576,6 +659,13 @@ class CardLine:
             and Path(row["path"]).is_dir()
         )
 
+    def _removed(self, copy: BotCodeCopyRow) -> bool:
+        """Whether the card's copy is bound but its worktree row is `removed` or missing."""
+        if copy["state"] != "bound":
+            return False
+        row = self._store.get_worktree(copy["worktree_id"])
+        return row is None or row["state"] == "removed"
+
     def _gone(self, copy: BotCodeCopyRow) -> bool:
         """Whether the card's bound copy had no folder left (its worktree row `removed` or
         missing: the owner removed a stuck tree in Projects) and is now settled `former`.
@@ -583,10 +673,7 @@ class CardLine:
         tree to settle, its release is finished at once as the release sweep finishes a
         removed row's (`finish_release`), so this Start makes a fresh copy. A release this
         call cannot finish is `card_cleaning`."""
-        if copy["state"] != "bound":
-            return False
-        row = self._store.get_worktree(copy["worktree_id"])
-        if row is not None and row["state"] != "removed":
+        if not self._removed(copy):
             return False
         try:
             self._store.release_card_copy(copy["worktree_id"], live=self._live)
@@ -643,10 +730,11 @@ class CardLine:
     ) -> None:
         """`card_started` unless the card was never started: no `card_runs` row but Bot-thread
         runs (`kind='thread'`: a Bot thread's turn that named the card, as when one Bot hands it
-        to another) and no `worktree_cards` link. A replay passes: the card's one run is
-        `session_id`'s live task run, the card is remembered as started by itself by
-        `session_id`, and every link is to a copy bound to `session_id` (the copy that Start
-        made)."""
+        to another) and no `worktree_cards` link but to a copy bound to a session with no
+        `card_runs` row and no `session_profile_bindings` row (a claim given back, `unclaim`). A
+        replay passes: the card's one run is `session_id`'s live task run, the card is remembered
+        as started by itself by `session_id`, and every counted link is to a copy bound to
+        `session_id` (the copy that Start made)."""
         runs = connection.execute(
             "SELECT session_id,kind,state FROM card_runs "
             "WHERE workspace_id=? AND card_key=? AND kind<>'thread'",
@@ -655,7 +743,10 @@ class CardLine:
         links = connection.execute(
             "SELECT c.session_id,c.state FROM worktree_cards l "
             "LEFT JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
-            "WHERE l.vault_id=? AND l.card_key=?",
+            "WHERE l.vault_id=? AND l.card_key=? AND (c.state IS NOT 'bound' "
+            "OR c.session_id IS NULL "
+            "OR EXISTS (SELECT 1 FROM card_runs r WHERE r.session_id=c.session_id) "
+            "OR EXISTS (SELECT 1 FROM session_profile_bindings b WHERE b.session_id=c.session_id))",
             (vault_id, key),
         ).fetchall()
         if not runs and not links:

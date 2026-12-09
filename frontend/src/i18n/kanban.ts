@@ -196,6 +196,14 @@ export const catalog = defineCatalog({
       "Starting cards by themselves is on hold (Stop all, the plan-usage pause, or no plan reading yet after a restart).",
     "kanban.refusal.auto_full": "Two cards have already started by themselves.",
     "kanban.refusal.card_started": "This card has already started, so it waits for your Start.",
+    "kanban.refusal.provider_unavailable":
+      "Claude Code isn't ready to start chats. Check it in Settings › Providers.",
+    "kanban.refusal.models_unread":
+      "VIKI Agent hasn't read Claude Code's model list since it changed. Start any chat once, then try again.",
+    "kanban.refusal.model_unlisted":
+      "This Bot's profile pins a model Claude Code doesn't list now. Switch it in Settings › Bots.",
+    "kanban.refusal.launch_blocked":
+      "This Bot's profile can't start a chat now. Settings › Bots says why.",
     "kanban.refusal.auto_unchecked": "This card waits for your Publish.",
     "kanban.refusal.auto_moved":
       "The card's branch moved after its check. It waits for your Publish.",

@@ -1967,6 +1967,197 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
     });
   });
 
+  describe("the dry run under a card with Start", () => {
+    const PROJECT = "11111111-1111-4111-8111-111111111111";
+    const withProjects = (bots: BotRow[]): Bots => ({
+      list: async () => ({
+        bots,
+        scheduler,
+        projects: [{ workspace_id: PROJECT, slug: "viki" }],
+      }),
+    });
+    const TAGS = ["owner/engineer", "project/viki"];
+    const cardsApi = (cards: Record<string, [string, string[]]>): Api => ({
+      entries: async () => listingOf(Object.keys(cards)),
+      metadata: async (_id, asked) =>
+        batchOf(
+          asked.map((ref) =>
+            item(ref, { status: cards[ref]?.[0] ?? "todo", tags: cards[ref]?.[1] ?? [] }),
+          ),
+        ),
+      note: async (_id, ref) => rawNote(cardSource(cards[ref]?.[0] ?? "todo")),
+    });
+    const engineer = () => codeBot("Engineer", "engineer", "viki");
+    const WORDS = t("kanban.refusal.model_unlisted");
+
+    it("asks once per read for exactly the startable cards, automatic only for a todo card of a switched-on project", async () => {
+      const bot = codeBot("Engineer", "engineer", "viki", [
+        runOf({ ref: "kanban/live.md", state: "live", ended_at: null }),
+      ]);
+      const onCheckStarts = vi.fn().mockResolvedValue([null, null]);
+      const api = cardsApi({
+        "kanban/a.md": ["todo", TAGS],
+        "kanban/w.md": ["working", TAGS],
+        "kanban/live.md": ["todo", TAGS],
+        "kanban/none.md": ["todo", ["owner/engineer"]],
+        "kanban/r.md": ["review", TAGS],
+      });
+      const { rerender, props } = setup(api, {
+        botsApi: withProjects([bot]),
+        onStartCard: vi.fn(),
+        onCheckStarts,
+        autoIds: new Set([PROJECT]),
+      });
+      await waitFor(() => expect(onCheckStarts).toHaveBeenCalledTimes(1));
+      const asked = onCheckStarts.mock.calls[0]?.[0] as { ref: string }[];
+      expect(asked).toHaveLength(2);
+      expect(asked).toEqual(
+        expect.arrayContaining([
+          { ref: "kanban/a.md", bot_id: "bot-Engineer", auto: true },
+          { ref: "kanban/w.md", bot_id: "bot-Engineer", auto: false },
+        ]),
+      );
+      // A new read asks once more; the same read rendering again does not.
+      await act(async () => {});
+      expect(onCheckStarts).toHaveBeenCalledTimes(1);
+      rerender(<KanbanView {...props} changes={1} />);
+      await waitFor(() => expect(onCheckStarts).toHaveBeenCalledTimes(2));
+    });
+
+    it("is not automatic for a project that is not switched on, and asks nothing before the Bots list is read", async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((ok) => {
+        release = ok;
+      });
+      const bots = [engineer()];
+      const botsApi: Bots = {
+        list: async () => {
+          await gate;
+          return { bots, scheduler, projects: [{ workspace_id: PROJECT, slug: "viki" }] };
+        },
+      };
+      const onCheckStarts = vi.fn().mockResolvedValue([null]);
+      setup(cardsApi({ "kanban/a.md": ["todo", TAGS] }), {
+        botsApi,
+        onStartCard: vi.fn(),
+        onCheckStarts,
+        autoIds: new Set(["22222222-2222-4222-8222-222222222222"]),
+      });
+      await waitFor(() => cardOf("kanban/a.md"));
+      await act(async () => {});
+      expect(onCheckStarts).not.toHaveBeenCalled();
+      await act(async () => release());
+      await waitFor(() => expect(onCheckStarts).toHaveBeenCalledTimes(1));
+      expect(onCheckStarts.mock.calls[0]?.[0]).toEqual([
+        { ref: "kanban/a.md", bot_id: "bot-Engineer", auto: false },
+      ]);
+    });
+
+    it("asks for the first 16 startable cards at most", async () => {
+      const cards: Record<string, [string, string[]]> = {};
+      for (let i = 0; i < 20; i++) cards[`kanban/c${i}.md`] = ["todo", TAGS];
+      const onCheckStarts = vi.fn().mockResolvedValue(Array.from({ length: 16 }, () => null));
+      setup(cardsApi(cards), {
+        botsApi: withProjects([engineer()]),
+        onStartCard: vi.fn(),
+        onCheckStarts,
+      });
+      await waitFor(() => expect(onCheckStarts).toHaveBeenCalledTimes(1));
+      const asked = onCheckStarts.mock.calls[0]?.[0] as { ref: string }[];
+      expect(asked).toHaveLength(16);
+      expect(new Set(asked.map((card) => card.ref)).size).toBe(16);
+    });
+
+    it("words a code under its card, and nothing for a ready card", async () => {
+      const onCheckStarts = vi.fn(async (cards: { ref: string }[]) =>
+        cards.map((card) => (card.ref === "kanban/a.md" ? "model_unlisted" : null)),
+      );
+      setup(cardsApi({ "kanban/a.md": ["todo", TAGS], "kanban/b.md": ["todo", TAGS] }), {
+        botsApi: withProjects([engineer()]),
+        onStartCard: vi.fn(),
+        onCheckStarts,
+      });
+      const note = await screen.findByText(WORDS);
+      expect(note.className).toBe("kanban-card-note");
+      expect(cardOf("kanban/a.md").contains(note)).toBe(true);
+      expect(within(cardOf("kanban/b.md")).queryByText(WORDS)).toBeNull();
+      expect(screen.getAllByText(WORDS)).toHaveLength(1);
+      // Start stays: the note says why it would be refused, it does not hide the button.
+      expect(within(cardOf("kanban/a.md")).getByRole("button", { name: "Start" })).toBeTruthy();
+    });
+
+    it("yields to the card's own click note", async () => {
+      const onStartCard = vi.fn().mockRejectedValue(new CardLineApiError("card_held"));
+      setup(cardsApi({ "kanban/a.md": ["todo", TAGS] }), {
+        botsApi: withProjects([engineer()]),
+        onStartCard,
+        onCheckStarts: vi.fn().mockResolvedValue(["model_unlisted"]),
+      });
+      const tile = await waitFor(() => cardOf("kanban/a.md"));
+      await within(tile).findByText(WORDS);
+      fireEvent.click(within(tile).getByRole("button", { name: "Start" }));
+      expect((await within(tile).findByRole("alert")).textContent).toBe(
+        t("kanban.refusal.card_held"),
+      );
+      expect(within(tile).queryByText(WORDS)).toBeNull();
+    });
+
+    it.each([
+      ["rejects", () => vi.fn().mockRejectedValue(new Error("down"))],
+      [
+        "throws at once",
+        () =>
+          vi.fn(() => {
+            throw new TypeError("check is not a function");
+          }),
+      ],
+      ["answers the wrong count", () => vi.fn().mockResolvedValue(["model_unlisted", null])],
+    ])("shows nothing when the check %s", async (_name, make) => {
+      const onCheckStarts = make();
+      setup(cardsApi({ "kanban/a.md": ["todo", TAGS] }), {
+        botsApi: withProjects([engineer()]),
+        onStartCard: vi.fn(),
+        onCheckStarts,
+      });
+      await waitFor(() => expect(onCheckStarts).toHaveBeenCalledTimes(1));
+      await act(async () => {});
+      const tile = cardOf("kanban/a.md");
+      expect(within(tile).queryByText(WORDS)).toBeNull();
+      expect(within(tile).queryByRole("alert")).toBeNull();
+      expect(within(tile).getByRole("button", { name: "Start" })).toBeTruthy();
+    });
+
+    it("keeps one check in flight and drops the answer of an older read", async () => {
+      const first = deferred<(string | null)[]>();
+      const second = deferred<(string | null)[]>();
+      const onCheckStarts = vi
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      const entries = vi.fn(async () => listingOf(["kanban/a.md"]));
+      const api: Api = { ...cardsApi({ "kanban/a.md": ["todo", TAGS] }), entries };
+      const { rerender, props } = setup(api, {
+        botsApi: withProjects([engineer()]),
+        onStartCard: vi.fn(),
+        onCheckStarts,
+      });
+      await waitFor(() => expect(onCheckStarts).toHaveBeenCalledTimes(1));
+      rerender(<KanbanView {...props} changes={1} />);
+      await waitFor(() => expect(entries).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        await new Promise((ok) => setTimeout(ok, 30));
+      });
+      // The second read waits for the first call: one request at a time.
+      expect(onCheckStarts).toHaveBeenCalledTimes(1);
+      await act(async () => first.resolve(["launch_blocked"]));
+      await waitFor(() => expect(onCheckStarts).toHaveBeenCalledTimes(2));
+      expect(screen.queryByText(t("kanban.refusal.launch_blocked"))).toBeNull();
+      await act(async () => second.resolve(["model_unlisted"]));
+      expect(await screen.findByText(WORDS)).toBeTruthy();
+      expect(screen.queryByText(t("kanban.refusal.launch_blocked"))).toBeNull();
+    });
+  });
+
   describe("Resume of a stopped code card goes through Start", () => {
     const stoppedRun = (ref: string) =>
       runOf({

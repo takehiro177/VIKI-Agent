@@ -61,7 +61,8 @@ def card_text(status: str = "todo", tags: str = "owner/engineer, project/demo") 
 class Line:
     """The rig's vault with the card `REF` of project `demo` (the trusted folder), and a
     CardLine wired as the server wires it: the rig's BotCode, a real card-run watch, the rig's
-    live actors and a recorded release nudge."""
+    live actors, a recorded release nudge and a fake launch check (`launch`: its code, None when
+    the Bot's profile can start a chat; `asked`: the Bots it was asked about)."""
 
     def __init__(self, copies: Copies, watch: CardRunWatch, notified: list[str]) -> None:
         self.copies = copies
@@ -71,11 +72,19 @@ class Line:
         self.interrupted: list[str] = []
         self.held = False
         self.stops = 0  # Stop alls since launch, as Decision counts them
+        self.launch: str | None = None
+        self.asked: list[str] = []
         self.key = card_key(copies.wid, REF)
         assert copies.store.ensure_project(copies.folder, ["demo"], now_iso()) == "demo"
         self.card()
         self.line = self.wired()
         self.line.bind_hold(lambda: self.held, lambda: self.stops)
+
+        def launch(bot_id: str) -> str | None:
+            self.asked.append(bot_id)
+            return self.launch
+
+        self.line.bind_launch(launch)
 
     def wired(self, **changes: Any) -> CardLine:
         """A CardLine wired as the server wires it, its hold not yet bound."""
@@ -132,6 +141,31 @@ class Line:
         with pytest.raises(CodeError) as refusal:
             await self.start(session_id, **kwargs)
         return refusal.value.code
+
+    async def checked(
+        self, *, bot_id: str | None = None, ref: str = REF, auto: bool = False
+    ) -> str | None:
+        """The dry run's first refusal, None when Start would claim; it wrote nothing."""
+        copies = self.copies
+        before = (
+            self.state(), self.line.auto_cards(), list(self.notified),
+            copies.store.bot_code_baseline(copies.folder),
+        )  # fmt: skip
+        try:
+            await self.line.check(copies.wid, ref, bot_id or copies.bot_id, auto=auto)
+        except CodeError as refusal:
+            code: str | None = refusal.code
+        else:
+            code = None
+        after = (
+            self.state(), self.line.auto_cards(), list(self.notified),
+            copies.store.bot_code_baseline(copies.folder),
+        )  # fmt: skip
+        assert after == before
+        return code
+
+    async def unclaim(self, session_id: str) -> bool:
+        return await self.line.unclaim(self.copies.wid, REF, session_id)
 
     async def release(self) -> dict[str, list[str]]:
         return await self.line.release(self.copies.wid, REF)
@@ -335,6 +369,9 @@ async def test_each_refusal_leaves_no_claim_copy_or_link(
         )  # fmt: skip
     elif case == "main_chat":
         session_id = copies.chat
+    # The dry run gives the same first refusal (AC-1); it has no session to refuse.
+    checking: dict[str, Any] = {"bot_id": "not-a-bot"} if case == "invalid_body" else kwargs
+    assert await line.checked(**checking) == (None if case == "main_chat" else expected)
     before = line.state()
     assert await line.refused(session_id, **kwargs) == expected
     assert line.state() == before
@@ -351,6 +388,7 @@ async def test_a_protected_vault_starts_its_code_card(
     if auto:
         line.switch()
     copies.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", copies.wid)
+    assert await line.checked(auto=auto) is None  # the dry run reads it ready too (AC-2)
     session_id = ident()
     started = await line.start(session_id, auto=auto)
     assert started["made"] is True
@@ -369,10 +407,12 @@ async def test_a_bot_thread_run_is_not_a_start(copies: Copies, line: Line, state
         None if live else stamp,
     )  # fmt: skip
     if live:
+        assert await line.checked(auto=True) == "card_held"
         before = line.state()
         assert await line.refused(auto=True) == "card_held"
         assert line.state() == before
         return
+    assert await line.checked(auto=True) is None  # after a hand-off the dry run is ready (AC-2)
     session_id = ident()
     started = await line.start(session_id, auto=True)
     assert started["made"] is True
@@ -445,6 +485,9 @@ async def test_after_the_owner_removes_a_stuck_tree_the_next_start_makes_a_fresh
     assert await line.refused() == "card_busy"
     assert line.state() == before
     del copies.live[bound["session_id"]]
+    # The dry run reads the removed tree's copy as no copy, and leaves it bound.
+    assert await line.checked() is None
+    assert [b["state"] for b in copies.bindings()] == ["bound"]
     session_id = ident()
     started = await line.start(session_id)
     assert started["made"] is True and started["worktree_id"] != stuck["worktree_id"]
@@ -672,7 +715,9 @@ async def test_auto_start_refusals(
             ident(), copies.wid, routine, ident(), line.key, REF, stamp, stamp,
         )  # fmt: skip
     elif case == "linked":  # a card link with no run left (an owner's Start, its run gone)
-        await line.start()
+        session_id = ident()
+        await line.start(session_id)
+        copies.prepare(session_id)  # its chat opened, so the link counts (a given-back one doesn't)
         copies.sql("DELETE FROM card_runs")
         assert len(line.links()) == 1
     elif case == "working":
@@ -699,6 +744,7 @@ async def test_auto_start_refusals(
         line.line.bind_hold(lambda: False, lambda: 0)
     elif case == "untrusted":  # trust changed outside Project settings: still switched on
         copies.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", copies.folder)
+    assert await line.checked(auto=True) == expected.get(case, "auto_off")  # AC-1
     before = line.state()
     assert await line.refused(auto=True) == expected.get(case, "auto_off")
     assert line.state() == before
@@ -720,6 +766,8 @@ async def test_auto_start_held(copies: Copies, line: Line, hold: str) -> None:
             raise RuntimeError("synthetic failure")
 
         line.line.bind_hold(failing, lambda: 0)
+    assert await line.checked(auto=True) == "auto_held"  # AC-1
+    assert await line.checked() is None
     before = line.state()
     assert await line.refused(auto=True) == "auto_held"
     assert line.state() == before
@@ -735,6 +783,8 @@ async def test_auto_start_cap(copies: Copies, line: Line) -> None:
     await line.start(ref=manual)  # the owner's Start: not counted
     one = await line.start(ref=first, auto=True)
     await line.start(ref=second, auto=True)
+    assert await line.checked(ref=third, auto=True) == "auto_full"  # AC-1
+    assert await line.checked(ref=third) is None  # the owner's Start has no cap
     before = line.state()
     assert await line.refused(ref=third, auto=True) == "auto_full"
     assert line.state() == before
@@ -1031,6 +1081,112 @@ def test_at_most_max_auto_remembered_cards_are_kept_and_the_oldest_is_dropped(
     for key in keys:
         line.line._remember(key, ident())
     assert line.line.auto_cards() == frozenset(keys[1:])
+
+
+# --- Dry run, launch check, give-back ------------------------------------------------------------
+
+
+async def test_check_and_unclaim_refuse_a_malformed_body(line: Line) -> None:
+    wid, bot_id = line.copies.wid, line.copies.bot_id
+    for vault_id, ref, other in (
+        ("not-a-vault", REF, bot_id),
+        (wid, "notes/Fix login.md", bot_id),
+        (wid, REF, "not-an-id"),
+        (wid, REF, bot_id.upper()),
+    ):
+        with pytest.raises(CodeError) as refusal:
+            await line.line.check(vault_id, ref, other)
+        assert refusal.value.code == "invalid_body"
+        with pytest.raises(CodeError) as refusal:
+            await line.line.unclaim(vault_id, ref, other)
+        assert refusal.value.code == "invalid_body"
+    assert line.asked == []
+
+
+@pytest.mark.parametrize("auto", [False, True])
+async def test_a_bound_launch_check_refuses_start_before_any_write(
+    copies: Copies, line: Line, auto: bool
+) -> None:
+    """In a protected vault, a Bot whose profile can't start a chat is refused with the launch
+    check's code, after the Bot check and before the folder's trust, the automatic rules and any
+    claim, copy, link or baseline; the dry run gives the same code. Once the profile can start
+    a chat, the card starts (AC-2, AC-3)."""
+    copies.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", copies.wid)
+    copies.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", copies.folder)
+    line.launch = "model_unlisted"  # and, for `auto`, the project is not switched on
+    assert await line.checked(auto=auto) == "model_unlisted"
+    before = line.state()
+    assert await line.refused(auto=auto) == "model_unlisted"
+    assert line.state() == before
+    assert copies.store.bot_code_baseline(copies.folder) is None
+    assert line.notified == [] and line.line.auto_cards() == frozenset()
+    assert line.asked == [copies.bot_id, copies.bot_id]
+    assert await line.checked(bot_id=ident(), auto=auto) == "invalid_input"
+    assert await line.refused(bot_id=ident(), auto=auto) == "invalid_input"
+    assert line.asked == [copies.bot_id, copies.bot_id]  # the Bot check comes first
+    copies.sql("UPDATE workspaces SET policy='ordinary' WHERE workspace_id=?", copies.folder)
+    if auto:
+        line.switch()
+    line.launch = None  # the owner switched the profile's model
+    assert await line.checked(auto=auto) is None
+    assert (await line.start(auto=auto))["made"] is True
+
+
+@pytest.mark.parametrize("case", ["given_back", "given_back_auto", "given_back_ended"])
+async def test_a_given_back_claim_is_not_a_start(copies: Copies, line: Line, case: str) -> None:
+    """The window gives back a claim whose chat didn't open, in a protected vault: its task run
+    goes, in any state, its copy and link stay and the card is forgotten as started by itself,
+    so the card reads never started and the next automatic Start of a fresh session is admitted
+    and reuses the copy, which that session reaches (AC-4)."""
+    line.switch()
+    copies.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", copies.wid)
+    first = ident()
+    started = await line.start(first, auto=case == "given_back_auto")
+    if case == "given_back_ended":  # the claim already ended, as the watch ends it
+        line.end_runs()
+    kept = (copies.rows(), copies.bindings(), line.links())
+    assert await line.unclaim(first) is True
+    assert line.runs() == []
+    assert (copies.rows(), copies.bindings(), line.links()) == kept
+    assert line.line.auto_cards() == frozenset()
+    assert await line.unclaim(first) is False  # nothing left to give back
+    assert await line.checked(auto=True) is None
+    session_id = ident()
+    again = await line.start(session_id, auto=True)
+    assert (again["made"], again["worktree_id"]) == (False, started["worktree_id"])
+    assert line.runs() == [(again["run_id"], session_id, "task", "live")]
+    assert line.line.auto_cards() == frozenset({(copies.wid, line.key)})
+    assert await line.start(session_id, auto=True) == again  # a lost answer replays the claim
+    copies.prepare(session_id)
+    copy = await copies.resolve(session_id)
+    assert copy is not None and Path(copy.path).name == started["worktree_id"]
+
+
+async def test_a_prepared_sessions_claim_is_kept_and_still_a_start(
+    copies: Copies, line: Line
+) -> None:
+    """A Start whose chat opened (its session prepared) is not given back: its run stays and
+    ends through the watch, so the card still reads started and the owner's Stop sticks. A
+    Resume's give-back takes only the Resume's own run (AC-4)."""
+    line.switch()
+    copies.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", copies.wid)
+    first = ident()
+    await line.start(first)
+    copies.prepare(first)
+    before = line.state()
+    assert await line.unclaim(first) is False
+    assert line.state() == before
+    line.end_runs()
+    assert await line.checked(auto=True) == "card_started"
+    assert await line.refused(auto=True) == "card_started"
+    line.card("working")  # the owner's Resume, whose chat doesn't open
+    resumed = ident()
+    await line.start(resumed)
+    assert await line.unclaim(resumed) is True
+    assert [run[1:] for run in line.runs()] == [(first, "task", "ended")]
+    line.card()
+    assert await line.checked(auto=True) == "card_started"
+    assert await line.refused(auto=True) == "card_started"
 
 
 # --- Release -------------------------------------------------------------------------------------

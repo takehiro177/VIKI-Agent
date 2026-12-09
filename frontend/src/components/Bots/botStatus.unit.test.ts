@@ -191,6 +191,35 @@ describe("botStatus", () => {
     expect(status(owns("r1"), l).state).toBe("elsewhere");
   });
 
+  describe("a Bot whose profile can't start a chat", () => {
+    const launch = {
+      code: "model_unlisted",
+      field: "runtime.model",
+      reason: "model_unobserved",
+      model: "opus[1m]",
+      closest: "opus",
+    } as const;
+    const CANT = { state: "needs_you", text: "Can't start chats: see Settings › Bots" };
+
+    it("needs you, after the away and offline checks", () => {
+      expect(status(bot({ launch }), live())).toEqual(CANT);
+      expect(status(bot({ launch }), live(), "w2").state).toBe("away");
+      expect(status(bot({ launch }), live({ online: false }))).toEqual(STATUS_UNAVAILABLE);
+    });
+
+    it("a working or live-elsewhere chat is shown first", () => {
+      const working = live({ sessions: { s1: view({ turns: running("text") }) } });
+      expect(status(bot({ launch }), working).state).toBe("working");
+      const other = live({ others: [{ session_id: "s1", entrypoint: "cli", pid: 1, title: "" }] });
+      expect(status(bot({ launch }), other).state).toBe("elsewhere");
+    });
+
+    it("null or absent launch changes nothing", () => {
+      expect(status(bot({ launch: null }), live())).toEqual({ state: "idle", text: "Idle" });
+      expect(status(bot(), live()).state).toBe("idle");
+    });
+  });
+
   it.each(["idle", "loading"] as const)("%s snapshot with routines is Checking…", (s) => {
     expect(status(owns("r1"), live({ routines: snap([routine()], { status: s }) }))).toBe(CHECKING);
   });

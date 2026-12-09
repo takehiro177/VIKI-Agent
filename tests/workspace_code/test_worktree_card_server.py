@@ -18,6 +18,12 @@ gate is the card line's switch and hold; a fresh check claim notes the copy's he
 answer and a replayed one notes nothing; the manager's observer hands the check's `turn.done` to
 the publisher; once that check ran a turn and ended, `auto: true` pushes and opens the draft, the
 Bots list marks the card's runs `auto_published`, and a second one is `auto_done`.
+
+Why a Bot can't start, through the same app: `create_app` binds the profile's launch check to the
+card line and the Bots list, so a Bot pinning a model the observed menu lacks is refused
+`model_unlisted` by Start with no run, the dry run answers the same code, and its Bots-list row
+carries `launch` with the model and the closest listed one; a launchable Bot reads `launch: null`
+and starts. The give-back of the owner's Start whose chat never opened deletes its run.
 """
 
 from __future__ import annotations
@@ -36,6 +42,7 @@ from typing import Any
 import pytest
 from starlette.testclient import TestClient
 
+from tests.profiles.test_profile_document import document
 from tests.profiles.test_profile_launch_api import AUTH, WRITE
 from tests.test_server import BEARER
 from tests.workspace_code.test_bot_code_server import Stack
@@ -54,6 +61,14 @@ from viki_agent.code.card_publish import CardPublish
 from viki_agent.code.pr_actions import Created, PullActions
 from viki_agent.code.projects import slug_candidates
 from viki_agent.decision_loop.engine import DecisionLoopEngine
+from viki_agent.profiles.profile_capabilities import (
+    ADAPTER_VERSION,
+    FIXTURE_VERSION,
+    baseline,
+    evidence_version,
+)
+from viki_agent.profiles.provider_catalogs import ProviderCatalogService
+from viki_agent.profiles.service import ProfileService
 from viki_agent.session import now_iso
 from viki_agent.state import AppState, Prefs
 
@@ -500,6 +515,76 @@ async def test_the_owners_start_is_unchanged_and_unmarked(auto_stack: AutoStack)
     assert response.status_code == 201, response.text
     [run] = await auto_stack.runs(bot)
     assert (run["ref"], run["state"], "auto" in run) == (AUTO_REF, "live", False)
+
+
+# --- why a Bot can't start (the profile's launch check) ------------------------------------------
+
+
+def pin_unlisted(stack: Stack, bot: dict[str, Any]) -> None:
+    """Claude Code's menu, as an ordinary chat's start records it under the stack's version,
+    lists `opus` and `sonnet`; the Bot's profile then pins `opus[1m]`, which it lacks."""
+    ProviderCatalogService(stack.store).observe(
+        "claude",
+        ADAPTER_VERSION,
+        evidence_version(FIXTURE_VERSION),
+        baseline(FIXTURE_VERSION, models_observed=True),
+        [{"value": value, "label": value, "description": ""} for value in ("opus", "sonnet")],
+    )
+    raw = document()
+    raw["runtime"]["model"] = "opus[1m]"
+    ProfileService(stack.store).revise(bot["profile_id"], str(uuid.uuid4()), 1, raw)
+
+
+@needs_git
+async def test_a_bot_pinning_an_unlisted_model_is_refused_flagged_and_dry_run_alike(
+    auto_stack: AutoStack,
+) -> None:
+    stack = auto_stack.stack
+    pinned, ready = await stack.bot(0), await stack.bot(1)
+    pin_unlisted(stack, pinned)
+    cards = [{"ref": AUTO_REF, "bot_id": bot["bot_id"], "auto": False} for bot in (pinned, ready)]
+    checked = await stack.client.post(
+        f"/api/v2/kanban/{stack.workspace_id}/check", headers=WRITE, json={"cards": cards}
+    )
+    assert checked.status_code == 200, checked.text
+    assert checked.json() == {"codes": ["model_unlisted", None]}
+    listed = await stack.client.get("/api/v2/bots", headers=AUTH)
+    assert listed.status_code == 200, listed.text
+    launch = {row["bot_id"]: row["launch"] for row in listed.json()["bots"]}
+    assert launch == {
+        pinned["bot_id"]: {
+            "code": "model_unlisted",
+            "field": "runtime.model",
+            "reason": "model_unobserved",
+            "model": "opus[1m]",
+            "closest": "opus",
+        },
+        ready["bot_id"]: None,
+    }
+    refused(await auto_stack.start(pinned, str(uuid.uuid4()), auto=False), "model_unlisted")
+    assert await auto_stack.runs(pinned) == []
+    started = await auto_stack.start(ready, str(uuid.uuid4()), auto=False)
+    assert started.status_code == 201, started.text
+
+
+@needs_git
+async def test_unclaim_gives_back_the_owners_start_of_a_chat_that_never_opened(
+    auto_stack: AutoStack,
+) -> None:
+    stack = auto_stack.stack
+    bot = await stack.bot()
+    session_id = str(uuid.uuid4())
+    started = await auto_stack.start(bot, session_id, auto=False)
+    assert started.status_code == 201, started.text
+    assert [run["state"] for run in await auto_stack.runs(bot)] == ["live"]
+    unclaimed = await stack.client.post(
+        f"/api/v2/kanban/{stack.workspace_id}/unclaim",
+        headers=WRITE,
+        json={"ref": AUTO_REF, "session_id": session_id},
+    )
+    assert unclaimed.status_code == 200, unclaimed.text
+    assert unclaimed.json() == {"unclaimed": True}
+    assert await auto_stack.runs(bot) == []
 
 
 # --- a checked card's automatic publish (E2) ------------------------------------------------------

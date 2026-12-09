@@ -88,6 +88,8 @@ export function botStatus(
     return { state: "elsewhere", text: badge ? `Live elsewhere (${badge})` : "Live elsewhere" };
   }
 
+  if (bot.launch) return { state: "needs_you", text: "Can't start chats: see Settings › Bots" };
+
   if (bot.routine_ids.length > 0) {
     if (!snapshot) return STATUS_UNAVAILABLE;
     if (!ready)

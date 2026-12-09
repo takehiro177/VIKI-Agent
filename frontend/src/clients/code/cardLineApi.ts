@@ -1,8 +1,10 @@
 import { boundedJson } from "../boundedResponse";
 
-// The wire format is the server's three card-line writes
-// (`POST /api/v2/kanban/{vault_id}/start|publish|release`). They answer only the window's own
-// token; each is the owner's click. Every field is checked before it is shown.
+// The wire format is the server's card-line routes
+// (`POST /api/v2/kanban/{vault_id}/start|publish|release|check|unclaim`). They answer only the
+// window's own token. `start`, `publish` and `release` are the owner's click (or the start runner's
+// own); `check` is a read that writes nothing, and `unclaim` takes back a claim whose chat never
+// opened. Every field is checked before it is shown.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const OID = /^[0-9a-f]{40}$/;
 const BOT_BRANCH = /^viki\/bot-\d{8}-[0-9a-f]{6}$/;
@@ -14,6 +16,10 @@ const SMALL_MAX = 64 * 1024;
 const START_TIMEOUT = 150_000;
 const PUBLISH_TIMEOUT = 200_000;
 const RELEASE_TIMEOUT = 15_000;
+const CHECK_TIMEOUT = 15_000;
+const UNCLAIM_TIMEOUT = 15_000;
+/** The most cards one `check` carries (the server refuses more). */
+export const MAX_CHECK_CARDS = 16;
 
 /** The refusal codes the server names for these routes: the card-line codes and the pull request
  * codes `pr_actions_api.py` already uses. A code not listed here still arrives as that code. */
@@ -82,6 +88,10 @@ export const CARD_LINE_REFUSALS = [
   "auto_held",
   "auto_full",
   "card_started",
+  "provider_unavailable",
+  "models_unread",
+  "model_unlisted",
+  "launch_blocked",
   "auto_unchecked",
   "auto_moved",
   "auto_done",
@@ -130,6 +140,17 @@ export interface CardPublishJson {
 export interface CardReleaseJson {
   released: string[];
 }
+/** One card of a dry run: the server answers the first reason this Bot's Start would be refused,
+ * as the automatic start when `auto` is true. */
+export interface CardCheckItem {
+  ref: string;
+  bot_id: string;
+  auto: boolean;
+}
+export interface CardUnclaimBody {
+  ref: string;
+  session_id: string;
+}
 
 /** The server's typed code, "not_found" for a 404 or 405 that carries none (an older server),
  * "invalid_vault" or "invalid_body" for a request refused before sending, or "unavailable". */
@@ -142,6 +163,14 @@ export interface CardLineApi {
   start(vaultId: string, body: CardStartBody, signal?: AbortSignal): Promise<CardStartJson>;
   publish(vaultId: string, body: CardPublishBody, signal?: AbortSignal): Promise<CardPublishJson>;
   release(vaultId: string, body: CardReleaseBody, signal?: AbortSignal): Promise<CardReleaseJson>;
+  /** The refusal code (null: ready) each card's Start would get now, in order; writes nothing. */
+  check(
+    vaultId: string,
+    cards: readonly CardCheckItem[],
+    signal?: AbortSignal,
+  ): Promise<(string | null)[]>;
+  /** Takes back a claim whose chat never opened; true when the server deleted it. */
+  unclaim(vaultId: string, body: CardUnclaimBody, signal?: AbortSignal): Promise<boolean>;
 }
 
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -208,10 +237,27 @@ function parseRelease(answer: Record<string, unknown>): CardReleaseJson {
   return { released: [...released] };
 }
 
+function parseCheck(answer: Record<string, unknown>, count: number): (string | null)[] {
+  const codes = answer.codes;
+  if (
+    !exact(answer, ["codes"]) ||
+    !Array.isArray(codes) ||
+    codes.length !== count ||
+    !codes.every((value) => value === null || text(value))
+  )
+    throw unavailable();
+  return [...codes];
+}
+
+function parseUnclaim(answer: Record<string, unknown>): boolean {
+  if (!exact(answer, ["unclaimed"]) || typeof answer.unclaimed !== "boolean") throw unavailable();
+  return answer.unclaimed;
+}
+
 export function createCardLineApi(token: string, fetchImpl: typeof fetch = fetch): CardLineApi {
   async function post(
     vaultId: string,
-    action: "start" | "publish" | "release",
+    action: "start" | "publish" | "release" | "check" | "unclaim",
     body: unknown,
     timeout: number,
     signal?: AbortSignal,
@@ -279,6 +325,28 @@ export function createCardLineApi(token: string, fetchImpl: typeof fetch = fetch
     async release(vaultId, body, signal) {
       if (!text(body.ref)) throw invalidBody();
       return parseRelease(await post(vaultId, "release", body, RELEASE_TIMEOUT, signal));
+    },
+    async check(vaultId, cards, signal) {
+      if (
+        cards.length < 1 ||
+        cards.length > MAX_CHECK_CARDS ||
+        !cards.every(
+          (card) => text(card.ref) && uuid(card.bot_id) && typeof card.auto === "boolean",
+        )
+      )
+        throw invalidBody();
+      // Rebuilt key by key, so a caller's extra field never reaches the server's exact-keys body.
+      const body = {
+        cards: cards.map(({ ref, bot_id, auto }) => ({ ref, bot_id, auto })),
+      };
+      return parseCheck(await post(vaultId, "check", body, CHECK_TIMEOUT, signal), cards.length);
+    },
+    async unclaim(vaultId, body, signal) {
+      if (!text(body.ref) || !uuid(body.session_id)) throw invalidBody();
+      const { ref, session_id } = body;
+      return parseUnclaim(
+        await post(vaultId, "unclaim", { ref, session_id }, UNCLAIM_TIMEOUT, signal),
+      );
     },
   };
 }

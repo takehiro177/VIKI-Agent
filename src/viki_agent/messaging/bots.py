@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 import uuid
 from collections.abc import Callable
@@ -29,6 +30,7 @@ from viki_agent.profiles.service import _revision as profile_revision
 from viki_agent.storage import SessionStore
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
+_LOGGER = logging.getLogger(__name__)
 MAX_BOTS = 64
 MAX_BOT_THREADS = 50
 DELIVERY_STATES = ("held", "off", "unavailable", "sending", "sent", "failed", "unknown")
@@ -171,6 +173,25 @@ class BotService:
         self.now = now
         self._auto_cards: Callable[[], frozenset[tuple[str, str]]] | None = None
         self._published_cards: Callable[[], frozenset[tuple[str, str]]] | None = None
+        self._launch_check: Callable[[str], dict[str, str | None] | None] | None = None
+
+    def bind_launch_check(self, check: Callable[[str], dict[str, str | None] | None]) -> None:
+        """Give each Bots-list row `launch`: `check(bot_id)` (`ProfileLaunchService.launch_check`,
+        None when the Bot's profile can start a chat) for a Bot of the active vault, else None.
+        Unbound: no `launch` key."""
+        self._launch_check = check
+
+    @staticmethod
+    def _launch(
+        check: Callable[[str], dict[str, str | None] | None], bot_id: str
+    ) -> dict[str, str | None] | None:
+        """`check(bot_id)`; a failure logs its type only and reads None, so the list still
+        answers."""
+        try:
+            return check(bot_id)
+        except Exception as error:
+            _LOGGER.warning("bot launch check failed: %s", type(error).__name__)
+            return None
 
     def bind_auto_cards(self, read: Callable[[], frozenset[tuple[str, str]]]) -> None:
         """Mark Bots-list runs of cards the card line started by itself; unbound reads empty."""
@@ -307,6 +328,13 @@ class BotService:
                     connection, row["bot_id"], auto=self._auto(), published=self._published()
                 )
             pair = (row["profile_id"], row["workspace_id"])
+            launch: dict[str, Any] = {}
+            if (check := self._launch_check) is not None:
+                # ponytail: one launch check per active-vault Bot on every read (a few store
+                # reads each); share the catalog and settings reads if rosters grow.
+                launch["launch"] = (
+                    self._launch(check, row["bot_id"]) if active_id == row["workspace_id"] else None
+                )
             result.append(
                 {
                     **self._public_record(row),
@@ -329,6 +357,7 @@ class BotService:
                     "latest_delivery": latest,
                     # This Bot's newest run per Kanban card, newest first, at most 16.
                     "card_runs": runs,
+                    **launch,
                 }
             )
         return result
