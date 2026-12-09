@@ -418,21 +418,30 @@ def test_revoking_a_grant_expires_its_hold_for_listing_and_apply(tmp_path: Path)
 # --- __main__.main's dispatch -----------------------------------------------------------------
 
 
-def test_a_cli_command_dispatches_before_any_app_start_up(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "args", [["status"], ["projects", "list"], ["--dev", "status"], ["--window-host"]]
+)
+def test_every_other_argv_goes_to_the_cli_before_any_app_start_up(
+    monkeypatch: pytest.MonkeyPatch, args: list[str]
 ) -> None:
     calls: list[list[str]] = []
     monkeypatch.setattr(agent_cli, "main", lambda argv, **kwargs: calls.append(argv) or 0)
     monkeypatch.setattr(launcher, "_main", lambda *a, **k: pytest.fail("must not reach _main"))
-    assert launcher.main(["status"]) == 0
-    assert calls == [["status"]]
+    assert launcher.main(args) == 0
+    assert calls == [args]
 
 
-def test_no_args_reaches_the_app(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "args", [[], ["--dev"], ["--window-host=42"], ["--window-host=42", "--dev"]]
+)
+def test_only_the_apps_own_arguments_reach_the_app(
+    monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
     calls: list[Any] = []
+    monkeypatch.setattr(agent_cli, "main", lambda *a, **k: pytest.fail("must not reach the CLI"))
     monkeypatch.setattr(launcher, "_main", lambda argv, later: calls.append(argv) or 0)
-    assert launcher.main([]) == 0
-    assert calls == [[]]
+    assert launcher.main(args) == 0
+    assert calls == [args]
 
 
 # --- compiled.agent_cli() ----------------------------------------------------------------------

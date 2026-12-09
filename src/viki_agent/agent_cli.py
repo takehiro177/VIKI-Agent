@@ -17,22 +17,6 @@ from collections.abc import Callable, Mapping
 from typing import Any, TextIO
 from urllib.parse import quote
 
-COMMANDS = {
-    "status",
-    "settings",
-    "routines",
-    "bots",
-    "dictation",
-    "issues",
-    "pull",
-    "project",
-    "worktree",
-    "storage",
-    "chat",
-    "-h",
-    "--help",
-}
-
 EXIT_OK = 0
 EXIT_REFUSED = 1
 EXIT_USAGE = 2
