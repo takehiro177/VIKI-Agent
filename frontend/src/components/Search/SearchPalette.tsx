@@ -62,6 +62,7 @@ import { t } from "../../i18n/t";
 import type { SearchHit, SearchResult } from "../../protocol";
 import { observeSearch, SEARCH_FAILED, SEARCHING, searchNote } from "../../state/catalog";
 import { timeLabel } from "../../state/rows";
+import { AgentIcon } from "../AgentMark/AgentMark";
 import { useIdentity } from "../Avatar/identity";
 import { useModalFocus } from "../Dialog/useModalFocus";
 import "./SearchPalette.css";
@@ -83,6 +84,8 @@ export interface PaletteTerminal {
   title: string;
   program: string;
   caption: string;
+  /** The roster id of the program; with it the hit shows that agent's icon. */
+  agent?: string;
 }
 
 function matchTerminals(
@@ -334,6 +337,7 @@ export function SearchPalette({
                 >
                   <span className="hit-heading">
                     <span className="hit-title jp">{x.title}</span>
+                    {x.agent ? <AgentIcon agent={x.agent} label={x.program} size={14} /> : null}
                     <span className="chip dim">{x.program}</span>
                   </span>
                   <span className="hit-snippet">{x.caption}</span>

@@ -290,6 +290,8 @@ export interface SessionTabFile {
 export interface SessionTabSlots {
   lead?: ReactNode;
   mark?: ReactNode;
+  /** Words shown when the pointer rests on the tab (the model a chat runs on). */
+  hint?: string;
   pinnable?: false;
 }
 
@@ -550,7 +552,7 @@ export function SessionTabs({
               }
               aria-selected={session.session_id === selectedId}
               tabIndex={session.session_id === shownId ? 0 : -1}
-              title={file?.preview ? text.previewTab : undefined}
+              title={file?.preview ? text.previewTab : session.hint}
               onClick={() => onSelect(session.session_id)}
               onDoubleClick={file?.preview ? () => onKeep?.(session.session_id) : undefined}
               onKeyDown={(event) => {

@@ -197,7 +197,9 @@ knows it, the time the chat entered its state. Under it come the Bot's name, the
 the folder label, and one line worked out from what the window already holds, with nothing written
 by the agent for it: the waiting request, why the chat failed to start or stopped, the running tool
 and its target, **Thinking** or **Writing**, how many background agents run, or else the last
-finished reply text (for a failed reply with none, its error). The line is cut at 120 characters.
+finished reply text (for a failed reply with none, its error). The line is cut at 120 characters. A
+chat's row leads with VIKI's mark, or with its saved connection's letter, and a terminal's row with
+its agent's icon; Bot and routine rows keep their own icons.
 A row shows as much of that as fits, and pointing at the line shows all of it. Selecting a row opens
 that chat, from another page too, and closes the drawer in a narrow window. A page with unsaved
 edits that you choose to stay on keeps the chat from opening. The row's actions button has **Stop**
@@ -557,7 +559,10 @@ chat's title.
 
 A chat's tab shows a state mark after its title while the chat needs you, is working, has failed,
 or finished since you last opened it: the same mark as in [Live now](#live-now). The tab of a
-Bot's chat or task thread shows that Bot's icon before the title; a routine run's tab does not.
+Bot's chat or task thread shows that Bot's icon before the title; a routine run's tab does not. A
+chat's tab leads with VIKI's mark, or with the first letter of its saved model connection's name
+when it runs on one; a Bot's chat leads with the Bot's face and a terminal with its agent's icon.
+Hover a chat's tab, or open its **Home** in the right sidebar, to see the model it runs on.
 
 Show up to four chats side by side:
 
@@ -1633,7 +1638,8 @@ menu offers:
 - **Shell:** your own shell alone.
 - **Agents:** each coding agent from VIKI Agent's fixed list of 19 that it found installed on this
   computer. **More agents** lists the rest of that list, each with a link to get it; install it,
-  then start it here.
+  then start it here. Each agent shows its own icon, from its maker's site ([where each icon comes
+  from](agent-logos.md)).
 - **Run in:** last in the menu, as "Run in: folder · branch". It is the selected chat's project,
   or its worktree when that is ready. Without a chat, it is the last place you used in
   this window, else the first trusted folder by name. Select it to choose another trusted folder
