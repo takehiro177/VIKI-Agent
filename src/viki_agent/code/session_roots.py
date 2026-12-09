@@ -113,8 +113,6 @@ class SessionRoots:
         self._shared_folder = shared_folder
         self._blocked: set[str] = set()  # worktree ids a removal holds; touched only on the loop
 
-    # --- recording ---------------------------------------------------------------------------
-
     async def prepare(
         self,
         session_id: str,
@@ -255,8 +253,6 @@ class SessionRoots:
             return
         self._store.put_session_root({**source, "session_id": fork_id, "created_at": now_iso()})
 
-    # --- listing -----------------------------------------------------------------------------
-
     def list(self, limit: int = MAX_ROOT_ROWS) -> tuple[list[SessionRoot], bool]:
         rows, truncated = self._store.list_session_roots(limit)
         return [_root(row) for row in rows], truncated
@@ -288,8 +284,6 @@ class SessionRoots:
         for a listing, and logs about it; this layer does not."""
         rows, _ = self._store.list_session_roots(MAX_ROOT_ROWS)
         return {row["session_id"]: Path(row["display_root"]) for row in rows}
-
-    # --- removal blocking --------------------------------------------------------------------
 
     def block(self, worktree_id: str) -> None:
         self._blocked.add(worktree_id)

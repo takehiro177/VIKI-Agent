@@ -159,9 +159,6 @@ def finding(found: Finding) -> Candidate:
     )
 
 
-# ---- restarts ----------------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class Restarts:
     """When each type's Try again and each kind's Raise again last happened; a missing name
@@ -216,9 +213,6 @@ def restarted(
     }
 
 
-# ---- yields ------------------------------------------------------------------------------------
-
-
 def yields(
     rows: Sequence[LookRow],
     restarts: Restarts,
@@ -252,7 +246,7 @@ def _trigger(
     accepted = sum(reason.startswith(_ACCEPTED) for reason in mine)
     rejected = sum(reason.startswith(_REJECTED) for reason in mine)
     nothing = sum(reason == _NOTHING for reason in mine)
-    # A second look that found nothing is not a turned-down offer, so it no longer counts toward
+    # A second look that found nothing is not a turned-down offer, so it does not count toward
     # pausing the type; a project plan (never in `SECOND_LOOKS`) still counts its own.
     answered = accepted + rejected + (0 if look in SECOND_LOOKS else nothing)
     paused = (

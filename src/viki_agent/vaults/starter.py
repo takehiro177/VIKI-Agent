@@ -88,7 +88,7 @@ FILLED: frozenset[str] = frozenset(
     }
 )
 
-# The 7 targets the owner's own notes own outright (plan section 4): an update never rewrites
+# The 7 targets the owner's own notes own outright: an update never rewrites
 # these, whatever the shipped text says.
 OWNER_FILES: frozenset[str] = frozenset(
     {
@@ -210,9 +210,6 @@ def fingerprints(rendered: Sequence[tuple[str, str]]) -> dict[str, str]:
     return {target: hashlib.sha256(text.encode("utf-8")).hexdigest() for target, text in rendered}
 
 
-# --- starter-history.json ------------------------------------------------------------------
-
-
 @dataclass(frozen=True, slots=True)
 class History:
     """A validated `starter-history.json`: every version's per-target shas, and the text behind
@@ -291,9 +288,6 @@ def load_history(path: Path) -> History:
         versions[int(key)] = parsed
 
     return History(texts=dict(texts), versions=versions)
-
-
-# --- text and persona-block helpers ---------------------------------------------------------
 
 
 def normal_text(data: bytes) -> str | None:

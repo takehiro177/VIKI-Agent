@@ -140,7 +140,7 @@ function groupBlocks(blocks: readonly Block[]): (PanelItem | PlainItem)[] {
   return items;
 }
 
-/** Parsing itself now runs in a worker under a deadline (Markdown.tsx), never on this thread, so
+/** Parsing itself runs in a worker under a deadline (Markdown.tsx), never on this thread, so
  * this memo is not what keeps a `text.delta` off the frame budget. What it still buys: a resumed
  * transcript arrives as a 20-turn page, ~250 blocks, and without a memo every delta would still
  * reconcile every one of them, not just re-render the block that actually changed.

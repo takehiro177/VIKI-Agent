@@ -1,5 +1,5 @@
 """Classifies a starter vault's files against the shipped `starter-history.json`, for the
-Settings page's "check for starter updates" action (plan section 4).
+Settings page's "check for starter updates" action.
 
 Read-only and offline: `plan` reads the vault's own files (bounded, without following links)
 and a validated `History`, and never writes anything. The caller has already confirmed the
@@ -102,7 +102,7 @@ def plan(
         if item is not None:
             items.append(item)
 
-    # A declined change is not offered again (owner decision, F12): once the reviewed version
+    # A declined change is not offered again (owner decision): once the reviewed version
     # reaches `STARTER_VERSION`, the vault is "current" and never notifies, however many
     # non-skip items bytes still turn up. Those items are still returned, so the page can list
     # them as kept rather than hide them.
@@ -299,7 +299,7 @@ def _agents_item(
 
     assert disk_text is not None and raw_bytes is not None
     # `rules_key`, not `rules_of`: a version bump alone (the shipped template's first line)
-    # must never read as an edit nobody was offered (F: N1/N2's version-insensitive compare).
+    # must never read as an edit nobody was offered (a version-insensitive compare).
     current_rules = starter.rules_key(current_text)
     disk_rules = starter.rules_key(disk_text)
     if disk_rules is not None and disk_rules == current_rules:
@@ -320,7 +320,7 @@ def _agents_item(
             if proposal is not None and len(proposal.encode("utf-8")) <= _PROPOSAL_LIMIT:
                 # Bound the diff's cost by the shipped template's size: the owner's Persona
                 # block is the same list of lines on both sides already, so stand it in with one
-                # placeholder line before handing either text to difflib (F6).
+                # placeholder line before handing either text to difflib.
                 diff_disk = starter.splice(disk_text, [_PERSONA_PLACEHOLDER])
                 diff_proposal = starter.splice(proposal, [_PERSONA_PLACEHOLDER])
                 assert diff_disk is not None and diff_proposal is not None

@@ -313,9 +313,6 @@ class MissionError(RuntimeError):
         super().__init__(code)
 
 
-# ---- the brief ---------------------------------------------------------------------------------
-
-
 def _line(text: str) -> str:
     """`text` on one line: control characters and runs of white space become one space; at most
     `BRIEF_CHARS` characters."""
@@ -447,9 +444,6 @@ def _folder(item: ItemRecord) -> str:
     return ""
 
 
-# ---- rows --------------------------------------------------------------------------------------
-
-
 def _context(scope: str, mission_id: str) -> bytes:
     return _CONTEXT + scope.encode("utf-8") + mission_id.encode("utf-8")
 
@@ -523,9 +517,6 @@ def _started_on(
             json.dumps(LOOK_MISSIONS + SECOND_LOOKS + PROJECT_PLANS if types is None else types),
         ),
     ).fetchone()[0]
-
-
-# ---- watching ----------------------------------------------------------------------------------
 
 
 @dataclass(eq=False)  # hashable by identity: the actor keeps its subscribers in a set
@@ -661,9 +652,6 @@ async def _interrupt(session: MissionSession) -> None:
         log.warning("decision mission interrupt failed: %s", type(exc).__name__)
 
 
-# ---- the service -------------------------------------------------------------------------------
-
-
 class MissionService:
     """VIKI's chats across every workspace scope, at most `MAX_RUNNING_MISSIONS` open at once, of
     which VIKI's own starts take one at most.
@@ -707,8 +695,6 @@ class MissionService:
                 yield connection
         except StateError, protection.ProtectionError:
             raise DecisionLoopError("unavailable") from None
-
-    # ---- reads ---------------------------------------------------------------------------------
 
     def running(self) -> list[MissionRecord]:
         """The open missions (starting or running) of every scope, oldest first."""
@@ -953,8 +939,6 @@ class MissionService:
                 return "limit"
         return None
 
-    # ---- writes --------------------------------------------------------------------------------
-
     def _insert(
         self, mission: MissionRecord, state_hash: str | None, body: bytes, now: datetime
     ) -> None:
@@ -1137,8 +1121,6 @@ class MissionService:
         except Exception as exc:
             log.warning("decision mission root not recorded: %s", type(exc).__name__)
             return False
-
-    # ---- lifecycle -----------------------------------------------------------------------------
 
     async def start(
         self,

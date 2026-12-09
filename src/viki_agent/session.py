@@ -332,9 +332,6 @@ def vault_sessions(
     return [_other(entry) for entry in _live(matching, own_pids, sys.platform)]
 
 
-# --- one session ----------------------------------------------------------------------------------
-
-
 async def _finish_cleanup(operation: Awaitable[None]) -> None:
     """Keep a native close owned through caller cancellation, then propagate cancellation."""
     cleanup = asyncio.ensure_future(operation)
@@ -1903,9 +1900,6 @@ class SessionActor:
                 if not waiter.done():
                     waiter.set_result(None)
             self._idle_waiters.clear()
-
-
-# --- all sessions ---------------------------------------------------------------------------------
 
 
 class SessionManager:

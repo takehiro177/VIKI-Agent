@@ -148,9 +148,6 @@ class CallEntry:
     body: CallBody | None
 
 
-# ---- argument checks ---------------------------------------------------------------------------
-
-
 def _require(ok: object) -> None:
     if not ok:
         raise DecisionLoopError("invalid_request")
@@ -230,9 +227,6 @@ def _item_filter(
         clauses.append("updated_at<?")
         values.append(end)
     return " AND ".join(clauses), values
-
-
-# ---- bodies ------------------------------------------------------------------------------------
 
 
 def _item_context(scope: str, item_key: str) -> bytes:
@@ -432,9 +426,6 @@ def _call_entry(scope: str, row: Sequence[Any]) -> CallEntry:
     return CallEntry(*row[:-1], body=None if plain is None else _call_body(plain))
 
 
-# ---- the store ---------------------------------------------------------------------------------
-
-
 class DecisionAgenda:
     """The `decision_items` and `decision_calls` rows of each workspace scope."""
 
@@ -449,8 +440,6 @@ class DecisionAgenda:
                 yield connection
         except StateError, protection.ProtectionError:
             raise DecisionLoopError("unavailable") from None
-
-    # ---- items ---------------------------------------------------------------------------------
 
     def upsert(self, scope: str, write: ItemWrite, now: datetime) -> ItemRecord:
         """Store the item `write` describes; answer it as stored.
@@ -771,8 +760,6 @@ class DecisionAgenda:
                 (scope, cutoff),
             ).rowcount
         return staled, deleted
-
-    # ---- calls ---------------------------------------------------------------------------------
 
     def record_call(self, scope: str, write: CallWrite, now: datetime) -> str:
         """Record one model call under a new `call_id` and answer it. The scope keeps this call

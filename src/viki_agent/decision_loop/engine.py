@@ -621,8 +621,6 @@ class DecisionLoopEngine:
         """The vault-change proposals each cycle files the vault changes it shows into."""
         return self._changes
 
-    # ---- the clock -----------------------------------------------------------------------------
-
     def start(self) -> None:
         """Start the clock; its first cycle runs at once. A stopped engine stays stopped."""
         if self._task is None and not self._closing:
@@ -824,8 +822,6 @@ class DecisionLoopEngine:
         it."""
         learned = learning.relearn(rows, now=now)
         self._store.set_json(scope, "learned", learning.encode(learned), now)
-
-    # ---- one cycle -----------------------------------------------------------------------------
 
     async def _locked(self, run: _Run) -> None:
         self._runs.add(run)
@@ -1936,8 +1932,6 @@ class DecisionLoopEngine:
         if ended:
             self.wake("mission")
 
-    # ---- the model -----------------------------------------------------------------------------
-
     async def _ask(
         self,
         run: _Run,
@@ -2122,8 +2116,6 @@ class DecisionLoopEngine:
             self._window.popleft()
         return len(self._window) >= MAX_PER_MINUTE
 
-    # ---- status --------------------------------------------------------------------------------
-
     async def status(self) -> EngineStatus:
         """The model's state now (see `EngineStatus`): no_key without a readable key,
         key_rejected while a 401 pauses it, capped while the day's spend, with the estimate the
@@ -2167,9 +2159,6 @@ class DecisionLoopEngine:
             return True
         held = self._capped
         return held is not None and held[0] == day and spent + held[1] >= cap
-
-
-# ---- helpers -----------------------------------------------------------------------------------
 
 
 async def _until_halted[T](run: _Run, work: Awaitable[T]) -> T:

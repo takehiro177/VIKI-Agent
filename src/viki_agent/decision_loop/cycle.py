@@ -991,9 +991,6 @@ def _triage_outcome(candidate: Candidate, outcome: Outcome, grant: str) -> Outco
     return replace(outcome, kind=kind, level=level, work="prepare" if prepare else "none")
 
 
-# ---- answers at rest -----------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class ShadowSummary:
     """One shadow ask's outcome against the cycle's live decision: `level` is a `LEVELS` value
@@ -1249,9 +1246,6 @@ def _object(value: object) -> dict[str, object]:
 
 def _no_constant(name: str) -> object:
     raise ValueError(name)  # NaN and the infinities are no JSON numbers
-
-
-# ---- small helpers -------------------------------------------------------------------------------
 
 
 def _is_key(value: object) -> bool:

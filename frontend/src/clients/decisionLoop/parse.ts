@@ -623,8 +623,6 @@ function pageData(value: unknown): boolean {
   );
 }
 
-// ---- learning ----
-
 function learningStartNow(value: unknown): boolean {
   return exact(value, ["start", "now"]) && real(value.start) && real(value.now);
 }
@@ -986,8 +984,6 @@ export function parseTestResult(value: unknown): TestResultView | null {
   return testResultView(value) ? value : null;
 }
 
-// ---- a question proposal ----
-
 const QUESTION_PROPOSAL_KEYS = [
   "kind",
   "id",
@@ -1059,8 +1055,6 @@ function proposalResult(value: unknown): value is { proposal: QuestionProposalIt
 export function parseProposalResult(value: unknown): QuestionProposalItem | null {
   return proposalResult(value) ? value.proposal : null;
 }
-
-// ---- a change proposal act ----
 
 /** `ChangeActResult.change`: held to this file's own rule as well, past what the Approvals
  * inbox's own looser `isChangeProposalItem` lets through (unlike that check, this one is

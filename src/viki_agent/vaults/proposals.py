@@ -201,8 +201,6 @@ class ProposalService:
                 items.append(self._item(row, self._state(row, note, failure)))
         return items
 
-    # --- internals ------------------------------------------------------------------------
-
     def _workspace(self, workspace_id: str) -> Workspace:
         try:
             return self._workspaces.get(workspace_id)

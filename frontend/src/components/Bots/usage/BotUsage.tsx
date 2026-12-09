@@ -1,5 +1,5 @@
 /**
- * BotUsage: the Bot usage dashboard container (AC-13). A period picker loads one
+ * BotUsage: the Bot usage dashboard container. A period picker loads one
  * `BotUsageApi.summary()` answer and composes it into a hero/tiles stat row, the daily and
  * per-Bot charts (`UsageColumns`/`DailyTable`), the four summary tables (`UsageTables`), a
  * session trace (`UsageTrace`) and the coverage notes (`UsageNotes`). Catalog text comes from
@@ -177,7 +177,7 @@ export function BotUsage({ api, onOpenSession }: BotUsageProps) {
       },
       () => {
         if (controller.signal.aborted) return;
-        // Discard any earlier good answer too (F22): a reload that fails is not "still showing
+        // Discard any earlier good answer too: a reload that fails is not "still showing
         // the old numbers", it is a failed attempt, exactly like a failed first load — the
         // alert branch below only fires once `summary` is null.
         setShown(null);

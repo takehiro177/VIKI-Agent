@@ -48,7 +48,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
-# ---- vocabularies ------------------------------------------------------------------------------
 
 # Vault upkeep Decision may propose: link two notes, mark an older note superseded by a newer
 # one, archive a project's ticked tasks. `PAIRED` names the two that rest on an (older, newer) or
@@ -200,7 +199,6 @@ LOOP_ERROR_CODES = (
     "unavailable",
 )
 
-# ---- model and limits --------------------------------------------------------------------------
 
 MODEL_IDS: Mapping[str, str] = {
     "pinned": "jev-1.14.0",
@@ -287,8 +285,6 @@ MIN_EACH = 3
 MAX_FIT_ROWS = 1_000
 MAX_LEARN_ROWS = 5_000
 AUDIT_SIZE = 10
-
-# ---- records -----------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -718,9 +714,6 @@ class TrialStats:
     trial: QuestionRate
 
 
-# ---- protocols ---------------------------------------------------------------------------------
-
-
 class ModelPort(Protocol):
     """The Decision model's client."""
 
@@ -759,9 +752,6 @@ class MissionHost(Protocol):
     def get(self, session_id: str) -> MissionSession | None: ...
 
     async def close(self, session_id: str) -> None: ...
-
-
-# ---- the team's routine seats ------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -1180,9 +1170,6 @@ class SecondLookYields:
     kinds: tuple[KindYield, ...]
 
 
-# ---- errors ------------------------------------------------------------------------------------
-
-
 class ModelError(RuntimeError):
     """A model call that did not answer; `code` is one of `MODEL_ERROR_CODES` and
     `retry_after_s`, when set, how long to wait. Its text is the code alone."""
@@ -1201,9 +1188,6 @@ class DecisionLoopError(RuntimeError):
         self.code = code
         self.extra = dict(extra)
         super().__init__(code)
-
-
-# ---- helpers -----------------------------------------------------------------------------------
 
 
 def canonical_json(obj: object) -> str:

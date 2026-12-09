@@ -123,8 +123,6 @@ class PresenceTracker:
         opened = [value for seq, value in self._open_log if seq > token]
         return self._open_seq, opened
 
-    # ---- internals -----------------------------------------------------------------------------
-
     def _prune(self, now: float) -> None:
         stale = [
             wid for wid, win in self._windows.items() if now - win.last_seen >= WINDOW_TIMEOUT_S

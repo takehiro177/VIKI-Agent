@@ -90,8 +90,6 @@ class CodeIntegration:
         self._resolve_root = resolve_root
         self._busy = busy
 
-    # --- integrate --------------------------------------------------------------------------------
-
     async def integrate(
         self,
         worktree_id: str,
@@ -209,8 +207,6 @@ class CodeIntegration:
         except CodeError as exc:
             keep_settings_change(exc)
             return None
-
-    # --- push and check ---------------------------------------------------------------------------
 
     async def push(
         self,

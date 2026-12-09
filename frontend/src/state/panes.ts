@@ -70,8 +70,6 @@ export interface PaneLayout {
   preview: readonly string[];
 }
 
-// -- tree primitives ---------------------------------------------------------------------
-
 function group(id: string, tabs: readonly string[], active: string | null): PaneGroup {
   return { kind: "group", id, tabs, active };
 }
@@ -223,8 +221,6 @@ export function isChatTab(tab: string): boolean {
 export function kindOf(g: PaneGroup): "chat" | "file" {
   return g.tabs.length > 0 && g.tabs.every(isFileTab) ? "file" : "chat";
 }
-
-// -- normalization ------------------------------------------------------------------------
 
 function roundTo4(n: number): number {
   return Math.round(n * 10000) / 10000;
@@ -469,8 +465,6 @@ function finish(original: PaneLayout, candidate: PaneLayout): PaneLayout {
   const next = canonicalize(candidate);
   return sameLayout(next, original) ? original : next;
 }
-
-// -- public API -----------------------------------------------------------------------------
 
 export function singlePane(): PaneLayout {
   return {

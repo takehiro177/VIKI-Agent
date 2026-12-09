@@ -455,9 +455,6 @@ def _turn_status(result: dict[str, Any]) -> TurnStatus:
     return "error"
 
 
-# --- the mapper -------------------------------------------------------------------------------
-
-
 class Mapper:
     def __init__(
         self,
@@ -505,8 +502,6 @@ class Mapper:
         closes — this page's own closes must still be free to fire.
         """
         self._subagent_ids |= set(tool_ids)
-
-    # --- live path ------------------------------------------------------------------------
 
     def frame(self, frame: dict[str, Any]) -> list[Event]:
         """One live stdout frame (never a control frame) → zero or more events, in order."""
@@ -818,8 +813,6 @@ class Mapper:
                 duration_ms=int(frame.get("duration_ms", 0)),
             )
         ]
-
-    # --- history path -----------------------------------------------------------------------
 
     def entry(self, entry: dict[str, Any], *, source_revision: str = "") -> list[Event]:
         """One transcript entry (the history path) → zero or more events, in order."""

@@ -267,9 +267,6 @@ def state_text(state: Mapping[str, object]) -> str:
     )
 
 
-# ---- the parts -----------------------------------------------------------------------------------
-
-
 def _candidate(candidate: Candidate, evidence: Sequence[Evidence], cap: int) -> dict[str, object]:
     part: dict[str, object] = {
         "type": type_words(candidate.type),
@@ -349,9 +346,6 @@ def _is_word(value: object) -> bool:
 
 def _is_numeral(ch: str) -> bool:
     return unicodedata.category(ch).startswith("N")
-
-
-# ---- never-send ----------------------------------------------------------------------------------
 
 
 def _rules(entries: Iterable[str], invalid: bool) -> _Rules | None:

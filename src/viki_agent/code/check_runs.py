@@ -118,8 +118,6 @@ class CheckRunner:
         self._deleting: set[str] = set()
         self._closing = False
 
-    # --- starting ----------------------------------------------------------------------------
-
     async def start(self, check_id: str, worktree_id: str | None) -> CheckRunRow:
         _supported()
         check, command = await asyncio.to_thread(self._prepare, check_id, worktree_id)
@@ -293,8 +291,6 @@ class CheckRunner:
         self._live.pop(run_id, None)
         run.done.set()
 
-    # --- by id -------------------------------------------------------------------------------
-
     async def cancel(self, run_id: str) -> CheckRunRow:
         _supported()
         run = self._live.get(run_id)
@@ -356,8 +352,6 @@ class CheckRunner:
     def in_worktree(self, worktree_id: str) -> bool:
         """Whether a live or reserved run uses the worktree (the removal's `in_use`)."""
         return any(run.worktree_id == worktree_id for run in self._live.values())
-
-    # --- launch and shutdown -----------------------------------------------------------------
 
     async def recover(self) -> int:
         """End every run a previous launch left `running` as `interrupted`; the count."""

@@ -299,8 +299,6 @@ class DecisionLoopService:
         self._opened = 0  # the presence tracker's opened-log token this service has read up to
         self._released: set[tuple[str, str]] = set()  # (item_key, episode_id) shown in context
 
-    # ---- the launcher --------------------------------------------------------------------------
-
     async def launcher(self) -> dict[str, Any]:
         """The launcher now."""
         return await self._launcher(self._local())
@@ -327,8 +325,6 @@ class DecisionLoopService:
         latest episodes. The agenda stamps "shown" and "opened"; keys the scope lacks are
         skipped."""
         await asyncio.to_thread(self._observe, event, tuple(item_keys), self._local())
-
-    # ---- the page ------------------------------------------------------------------------------
 
     async def page(self) -> dict[str, Any]:
         """The Decision page now."""
@@ -476,8 +472,6 @@ class DecisionLoopService:
         """Test the saved key with the engine's one fixed question; answer the result."""
         return wire.test_view(await self._engine.test_key())
 
-    # ---- the Context tab -----------------------------------------------------------------------
-
     async def calls(self) -> dict[str, Any]:
         """The scope's kept model calls, newest first, and how its latest decision was made."""
         settings, calls, latest = await asyncio.to_thread(self._calls_reads, self._local())
@@ -491,8 +485,6 @@ class DecisionLoopService:
             questions=_questions(record.body),
             largest_question=_largest_question(record.body),
         )
-
-    # ---- missions ------------------------------------------------------------------------------
 
     async def missions(self) -> dict[str, Any]:
         """The page's missions block: VIKI's running chats, today's starts, its looks apart,
@@ -622,8 +614,6 @@ class DecisionLoopService:
         self._engine.wake("mission")
         return await self.missions()
 
-    # ---- question wording proposals ------------------------------------------------------------
-
     async def create_proposal(self, name: str, question: Mapping[str, object]) -> dict[str, Any]:
         """The user proposes `question` as the wording of question `name`; answer `{proposal}`,
         open. Refused in this order: invalid_request unless `playbook.check_question` takes it;
@@ -655,8 +645,6 @@ class DecisionLoopService:
         self._engine.wake("change")
         return {"proposal": self._engine.proposals.item(record)}
 
-    # ---- vault-change proposals ----------------------------------------------------------------
-
     async def act_change(
         self, proposal_id: str, action: str, revision: str, reason: str | None
     ) -> dict[str, Any]:
@@ -670,8 +658,6 @@ class DecisionLoopService:
         )
         self._engine.wake("change")
         return wire.change_act_view(self._engine.changes.item(record), draft)
-
-    # ---- views ---------------------------------------------------------------------------------
 
     async def _launcher(self, local: datetime) -> dict[str, Any]:
         reads = await asyncio.to_thread(self._launcher_reads, local)
@@ -1282,9 +1268,6 @@ class DecisionLoopService:
                     now=now,
                 )
         return record, draft
-
-
-# ---- helpers -----------------------------------------------------------------------------------
 
 
 def _started(missions: Sequence[str], sessions: Sequence[str], workers: Sequence[str]) -> list[str]:

@@ -187,7 +187,6 @@ def _check_size(cols: int, rows: int) -> None:
 
 
 if sys.platform == "win32":
-    # --- Win32 via ctypes ---------------------------------------------------------------------
     import ctypes
     import msvcrt
     from ctypes import wintypes
@@ -836,8 +835,6 @@ if sys.platform == "win32":
                 result[pid] = started
         return result
 
-    # --- one running app --------------------------------------------------------------------------
-
     class InstanceLock:
         """The named mutex that makes this process the only running app. release() (idempotent)
         lets the next launch take it; the OS releases it anyway when the process ends."""
@@ -1384,9 +1381,6 @@ else:
                 if fd is not None:
                     os.close(fd)
             self._read = self._write = None
-
-
-# --- spawning ---------------------------------------------------------------------------------
 
 
 @dataclass(eq=False)

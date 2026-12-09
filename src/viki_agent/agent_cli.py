@@ -63,7 +63,7 @@ _OWNER_ENDED_FIX = (
 # Shared by _cmd_routines_test (the server's own 409 run_active, an attempt already open) and
 # _cmd_routines_enable (the local test_running refusal, read from the routine list before any
 # request): a run still shown "running": true may yet end tested or draft, so the fix must cover
-# both, not claim "tested" is the only outcome (W9).
+# both, not claim "tested" is the only outcome.
 _WAIT_FIX = (
     'Check `viki-agent status --json` until the routine shows "running": false. Then '
     "tested: enable it. Still draft: the test failed, tell the owner."
@@ -962,7 +962,7 @@ def _cmd_routines_test(
 
     def fix_for(code: str) -> str | None:
         # The real refusal for an attempt already open (tasks.py's `occupancy`); `enable` can
-        # never answer this code, only `run` (W9).
+        # never answer this code, only `run`.
         if code == "run_active":
             return _WAIT_FIX
         if code == "profile_not_allowed":

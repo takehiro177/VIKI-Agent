@@ -1,5 +1,5 @@
 /**
- * UsageTrace: the conversation trace panel for one Bot session (AC-13), opened from the Largest
+ * UsageTrace: the conversation trace panel for one Bot session, opened from the Largest
  * conversations table (UsageTables.tsx). Calls are grouped by `prompt_id` in first-appearance
  * order: a non-null id names a turn ("Turn {n}") unless every one of its calls is a subagent
  * call ("Subagent run"), and a null id collects every call with no turn id of its own ("Calls
@@ -113,7 +113,7 @@ export function UsageTrace({ trace, botName, onClose }: UsageTraceProps) {
                   tokens: tokensLabel(tokens),
                 })}
               </summary>
-              {/* F13: its own scroll box, so a narrow `.app-view` (which hides horizontal
+              {/* Its own scroll box, so a narrow `.app-view` (which hides horizontal
                   overflow) never cuts off this table's right-hand columns; named by this group's
                   own summary line above. */}
               {/* biome-ignore lint/a11y/useSemanticElements: a scroll region around a table, not a form group. */}
