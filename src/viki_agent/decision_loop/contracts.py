@@ -48,7 +48,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
-
 # Vault upkeep Decision may propose: link two notes, mark an older note superseded by a newer
 # one, archive a project's ticked tasks. `PAIRED` names the two that rest on an (older, newer) or
 # (A, B) note pair, as opposed to tasks_ticked's single ref.
