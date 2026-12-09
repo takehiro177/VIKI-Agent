@@ -352,6 +352,8 @@ function cardLineApi() {
       url: "https://github.com/o/r/pull/41",
     })),
     release: vi.fn<CardLineApi["release"]>(async () => ({ released: [WORKTREE_ID] })),
+    check: vi.fn<CardLineApi["check"]>(async (_vaultId, cards) => cards.map(() => null)),
+    unclaim: vi.fn<CardLineApi["unclaim"]>(async () => true),
   } satisfies CardLineApi;
 }
 
@@ -655,7 +657,16 @@ test.each(["auto_held", "auto_full"])(
   30_000,
 );
 
-test.each(["overloaded", "card_cleaning", "limit", "folder_busy"])(
+test.each([
+  "overloaded",
+  "card_cleaning",
+  "limit",
+  "folder_busy",
+  "provider_unavailable",
+  "models_unread",
+  "model_unlisted",
+  "launch_blocked",
+])(
   "%s is a wait: the card is asked again later with the same session id",
   async (code) => {
     const timeouts = vi.spyOn(globalThis, "setTimeout");
@@ -685,6 +696,113 @@ test("R1: a claim whose thread does not start is not asked again", async () => {
   expect(retryTimer(timeouts)).toBeUndefined();
   expect(line.start).toHaveBeenCalledTimes(1);
   expect(launch.prepare).toHaveBeenCalledTimes(1);
+}, 30_000);
+
+/** A prepare answer the thread cannot start from: the right session, not launchable. */
+const notLaunchable = async (_profile: string, _request: string, sessionId: string) =>
+  ({ session_id: sessionId, launchable: false }) as never;
+
+test("R1: a claim whose thread does not start is given back at once, with the claimed session id", async () => {
+  const { line, launch } = mount({ auto: [CODE_ID] });
+  await waitFor(() => expect(line.unclaim).toHaveBeenCalledTimes(1));
+  const claimed = line.start.mock.calls[0]?.[1];
+  expect(line.unclaim).toHaveBeenCalledWith(FAKE_WORKSPACE_ID, {
+    ref: TODO_REF,
+    session_id: claimed?.session_id,
+  });
+  // No signal: the give-back must still go out when the runner's own signal is aborted.
+  expect(line.unclaim.mock.calls[0]?.[2]).toBeUndefined();
+  expect(launch.prepare.mock.invocationCallOrder[0]).toBeLessThan(
+    line.unclaim.mock.invocationCallOrder[0] ?? 0,
+  );
+}, 30_000);
+
+test("R1: a lost give-back changes nothing: the card is still not asked again", async () => {
+  const timeouts = vi.spyOn(globalThis, "setTimeout");
+  const { line } = mount({ auto: [CODE_ID] });
+  line.unclaim.mockRejectedValue(new TypeError("Failed to fetch"));
+  await waitFor(() => expect(line.unclaim).toHaveBeenCalledTimes(1));
+  await settled();
+  await settled();
+  expect(retryTimer(timeouts)).toBeUndefined();
+  expect(line.start).toHaveBeenCalledTimes(1);
+}, 30_000);
+
+test("an automatic start whose preview is not launchable gives the claim back and is not asked again", async () => {
+  const timeouts = vi.spyOn(globalThis, "setTimeout");
+  const { line, launch } = mount({ auto: [CODE_ID] });
+  launch.prepare.mockImplementation(notLaunchable);
+  await waitFor(() => expect(line.unclaim).toHaveBeenCalledTimes(1));
+  await settled();
+  await settled();
+  expect(line.unclaim.mock.calls[0]?.[1].session_id).toBe(line.start.mock.calls[0]?.[1].session_id);
+  expect(retryTimer(timeouts)).toBeUndefined();
+  expect(line.start).toHaveBeenCalledTimes(1);
+}, 30_000);
+
+test("the owner's Start whose thread does not start gives the claim back and says it couldn't complete", async () => {
+  const { line, launch } = mount();
+  await openKanban();
+  await click(await waitFor(() => tileOf(TODO_REF).getByRole("button", { name: "Start" })));
+  await waitFor(() => expect(line.unclaim).toHaveBeenCalledTimes(1));
+  const claimed = line.start.mock.calls[0]?.[1];
+  expect(line.unclaim).toHaveBeenCalledWith(FAKE_WORKSPACE_ID, {
+    ref: TODO_REF,
+    session_id: claimed?.session_id,
+  });
+  expect(line.start.mock.invocationCallOrder[0]).toBeLessThan(
+    launch.prepare.mock.invocationCallOrder[0] ?? 0,
+  );
+  expect(await tileOf(TODO_REF).findByText(t("kanban.refusal.unavailable"))).toBeTruthy();
+}, 30_000);
+
+test("the owner's Start whose preview is not launchable says the Bot's profile can't start a chat", async () => {
+  const { line, launch } = mount();
+  launch.prepare.mockImplementation(notLaunchable);
+  await openKanban();
+  await click(await waitFor(() => tileOf(TODO_REF).getByRole("button", { name: "Start" })));
+  expect(await tileOf(TODO_REF).findByText(t("kanban.refusal.launch_blocked"))).toBeTruthy();
+  expect(line.unclaim).toHaveBeenCalledTimes(1);
+}, 30_000);
+
+test("a Start with a card line client that has no unclaim still ends in the refusal's words", async () => {
+  const { start } = cardLineApi();
+  const partial = { start } as unknown as CardLineApi;
+  mount({ over: { cardLineApi: partial } });
+  await openKanban();
+  await click(await waitFor(() => tileOf(TODO_REF).getByRole("button", { name: "Start" })));
+  expect(await tileOf(TODO_REF).findByText(t("kanban.refusal.unavailable"))).toBeTruthy();
+}, 30_000);
+
+test("in a protected vault the card shows the dry run's words, asked for the owner's Start", async () => {
+  const { line } = mount({ policy: "protected" });
+  line.check.mockImplementation(async (_vaultId, cards) => cards.map(() => "model_unlisted"));
+  await openKanban();
+  expect(await tileOf(TODO_REF).findByText(t("kanban.refusal.model_unlisted"))).toBeTruthy();
+  const asked = line.check.mock.calls.find((call) => call[1].some((card) => card.ref === TODO_REF));
+  expect(asked?.[0]).toBe(FAKE_WORKSPACE_ID);
+  expect(asked?.[1]).toContainEqual({ ref: TODO_REF, bot_id: ENGINEER, auto: false });
+  // The Start button stays: the note says why it would be refused.
+  expect(tileOf(TODO_REF).getByRole("button", { name: "Start" })).toBeTruthy();
+}, 30_000);
+
+test("a switched-on project's todo card is checked as the automatic start", async () => {
+  const { line } = mount({ auto: [CODE_ID] });
+  await waitFor(() => expect(line.start).toHaveBeenCalledTimes(1));
+  await openKanban();
+  await waitFor(() => expect(line.check).toHaveBeenCalled());
+  const asked = line.check.mock.calls.flatMap((call) => call[1]);
+  expect(asked).toContainEqual({ ref: TODO_REF, bot_id: ENGINEER, auto: true });
+}, 30_000);
+
+test("a card line client with no check shows no dry run note and does not crash", async () => {
+  const { start, publish, release } = cardLineApi();
+  const partial = { start, publish, release } as unknown as CardLineApi;
+  mount({ over: { cardLineApi: partial } });
+  await openKanban();
+  const tile = await waitFor(() => tileOf(TODO_REF));
+  await tile.findByRole("button", { name: "Start" });
+  expect(tile.queryByRole("alert")).toBeNull();
 }, 30_000);
 
 test("in a protected vault a switched-on project's todo card starts by itself", async () => {
@@ -773,6 +891,12 @@ test("R1: a busy wake of a code card claims its run through Start, then opens th
     launch.prepare.mock.invocationCallOrder[0] ?? 0,
   );
   expect(bots.cardRun).not.toHaveBeenCalled();
+  // The fake launch API's prepare refuses, so the claimed thread never starts: the claim goes back.
+  await waitFor(() => expect(line.unclaim).toHaveBeenCalledTimes(1));
+  expect(line.unclaim).toHaveBeenCalledWith(FAKE_WORKSPACE_ID, {
+    ref: TODO_REF,
+    session_id: body?.session_id,
+  });
 }, 30_000);
 
 test.each(["card_changed", "vault_not_ordinary", "untrusted"])(
@@ -818,6 +942,8 @@ test.each(["card_changed", "vault_not_ordinary", "untrusted"])(
     expect(line.start).toHaveBeenCalledTimes(1);
     // Not claimed: the thread starts under its own session id, not the one Start was sent.
     expect(launch.prepare.mock.calls[0]?.[2]).not.toBe(line.start.mock.calls[0]?.[1].session_id);
+    // Nothing was claimed, so nothing is given back.
+    expect(line.unclaim).not.toHaveBeenCalled();
   },
   30_000,
 );

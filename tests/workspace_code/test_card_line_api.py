@@ -1,7 +1,8 @@
-"""`server.create_app`'s Kanban code-card wiring (AC-9): Start, Publish and Release answer only
-the window's own token from a listed Origin, take exactly their bodies and no query, map the
-services' refusals, run in the worker set shutdown waits for, and the card-run watch closes a
-card session's process (`manager.close`) before its run's end is written."""
+"""`server.create_app`'s Kanban code-card wiring (AC-9): Start, Publish, Release, the dry run
+(check) and the give-back (unclaim) answer only the window's own token from a listed Origin, take
+exactly their bodies and no query, map the services' refusals, run in the worker set shutdown waits
+for, and the card-run watch closes a card session's process (`manager.close`) before its run's end
+is written."""
 
 from __future__ import annotations
 
@@ -30,6 +31,7 @@ from viki_agent import server
 from viki_agent.code import card_line_api
 from viki_agent.code.card_line import CardLine
 from viki_agent.code.card_publish import Published
+from viki_agent.code.code_files import CodeError
 from viki_agent.messaging.card_run_watch import CardRunWatch
 from viki_agent.session import SessionManager
 
@@ -63,6 +65,8 @@ def _bodies() -> dict[str, dict[str, Any]]:
             "title": "Fix login",
         },
         "release": {"ref": REF},
+        "check": {"cards": [{"ref": REF, "bot_id": str(uuid.uuid4()), "auto": False}]},
+        "unclaim": {"ref": REF, "session_id": str(uuid.uuid4())},
     }
 
 
@@ -76,7 +80,7 @@ def _refused(response: Any, status: int, code: str) -> None:
     assert response.headers["cache-control"] == "no-store"
 
 
-def test_a_chats_grant_is_refused_on_all_three_routes(tmp_path: Path) -> None:
+def test_a_chats_grant_is_refused_on_every_route(tmp_path: Path) -> None:
     built = _build(_folders(tmp_path))
     with running(built) as client:
         vault_id = _vault_id(built)
@@ -120,6 +124,220 @@ def test_an_extra_body_key_is_invalid_body(tmp_path: Path) -> None:
         ]
     for reply in replies:
         _refused(reply, 400, "invalid_body")
+
+
+def test_a_missing_key_a_bad_card_or_a_card_count_out_of_bounds_is_invalid_body(
+    tmp_path: Path,
+) -> None:
+    card = {"ref": REF, "bot_id": str(uuid.uuid4()), "auto": False}
+    bad = {
+        "check": [
+            {},
+            {"cards": []},
+            {"cards": [card] * (card_line_api.MAX_CHECK_CARDS + 1)},
+            {"cards": card},
+            {"cards": [{**card, "extra": 1}]},
+            {"cards": [{"ref": REF, "bot_id": card["bot_id"]}]},
+            {"cards": [{**card, "auto": 1}]},
+            {"cards": [{**card, "auto": None}]},
+            {"cards": [{**card, "ref": None}]},
+            {"cards": [{**card, "bot_id": 7}]},
+            {"cards": [[REF, card["bot_id"], False]]},
+        ],
+        "unclaim": [{"ref": REF}, {"session_id": str(uuid.uuid4())}, {"ref": REF, "session_id": 1}],
+    }
+    built = _build(_folders(tmp_path))
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        replies = [
+            client.post(_url(vault_id, route), headers=WINDOW, json=body)
+            for route, bodies in bad.items()
+            for body in bodies
+        ]
+        full = client.post(
+            _url(vault_id, "check"),
+            headers=WINDOW,
+            json={"cards": [card] * card_line_api.MAX_CHECK_CARDS},
+        )
+    for reply in replies:
+        _refused(reply, 400, "invalid_body")
+    assert full.status_code == 200, full.text  # 16 cards is the limit, not past it
+
+
+def test_check_answers_each_cards_first_refusal_in_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """None for a card Start would claim, else its code; a code with no status answers
+    `unavailable`. Each card reaches the service with its own `auto`."""
+    calls: list[tuple[str, str, str, bool]] = []
+    codes = {"a.md": None, "b.md": "model_unlisted", "c.md": "not_a_status", "d.md": "auto_full"}
+
+    class Recorded(CardLine):
+        async def check(self, vault_id: str, ref: str, bot_id: str, *, auto: bool = False) -> None:
+            calls.append((vault_id, ref, bot_id, auto))
+            if (code := codes[ref]) is not None:
+                raise CodeError(code)
+
+    monkeypatch.setattr(server, "CardLine", Recorded)
+    built = _build(_folders(tmp_path))
+    bot_id = str(uuid.uuid4())
+    cards = [{"ref": ref, "bot_id": bot_id, "auto": ref == "d.md"} for ref in codes]
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        reply = client.post(_url(vault_id, "check"), headers=WINDOW, json={"cards": cards})
+    assert reply.status_code == 200, reply.text
+    assert reply.json() == {"codes": [None, "model_unlisted", "unavailable", "auto_full"]}
+    assert reply.headers["cache-control"] == "no-store"
+    assert calls == [(vault_id, card["ref"], bot_id, card["auto"]) for card in cards]
+
+
+def test_unclaim_answers_whether_the_service_gave_the_claim_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, str, str]] = []
+    given = str(uuid.uuid4())
+
+    class Recorded(CardLine):
+        async def unclaim(self, vault_id: str, ref: str, session_id: str) -> bool:
+            calls.append((vault_id, ref, session_id))
+            return session_id == given
+
+    monkeypatch.setattr(server, "CardLine", Recorded)
+    built = _build(_folders(tmp_path))
+    kept = str(uuid.uuid4())
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        replies = [
+            client.post(
+                _url(vault_id, "unclaim"), headers=WINDOW, json={"ref": REF, "session_id": session}
+            )
+            for session in (given, kept)
+        ]
+    assert [(reply.status_code, reply.json()) for reply in replies] == [
+        (200, {"unclaimed": True}),
+        (200, {"unclaimed": False}),
+    ]
+    assert calls == [(vault_id, REF, given), (vault_id, REF, kept)]
+
+
+def test_check_has_a_limiter_of_its_own_with_room_for_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While one dry run is in, a second is `overloaded` and a give-back still answers."""
+    entered = threading.Event()
+    release = threading.Event()
+
+    class Blocking(CardLine):
+        async def check(self, vault_id: str, ref: str, bot_id: str, *, auto: bool = False) -> None:
+            entered.set()
+            await asyncio.to_thread(release.wait, HANG_GUARD_S)
+
+        async def unclaim(self, vault_id: str, ref: str, session_id: str) -> bool:
+            return True
+
+    monkeypatch.setattr(server, "CardLine", Blocking)
+    built = _build(_folders(tmp_path))
+    bodies = _bodies()
+    replies: list[Any] = []
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        first = threading.Thread(
+            target=lambda: replies.append(
+                client.post(_url(vault_id, "check"), headers=WINDOW, json=bodies["check"])
+            )
+        )
+        first.start()
+        try:
+            assert entered.wait(HANG_GUARD_S), "the first check never started"
+            second = client.post(_url(vault_id, "check"), headers=WINDOW, json=bodies["check"])
+            unclaimed = client.post(
+                _url(vault_id, "unclaim"), headers=WINDOW, json=bodies["unclaim"]
+            )
+        finally:
+            release.set()
+            first.join(HANG_GUARD_S)
+    _refused(second, card_line_api.STATUS["overloaded"], "overloaded")
+    assert (unclaimed.status_code, unclaimed.json()) == (200, {"unclaimed": True})
+    [done] = replies
+    assert (done.status_code, done.json()) == (200, {"codes": [None]})
+
+
+def test_unclaim_has_a_limiter_of_its_own_with_the_shared_one_full(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While two Starts fill the shared limiter, a give-back still answers."""
+    entered = threading.Semaphore(0)
+    release = threading.Event()
+
+    class Blocking(CardLine):
+        async def start(self, *args: Any, **kwargs: Any) -> Any:
+            entered.release()
+            await asyncio.to_thread(release.wait, HANG_GUARD_S)
+
+        async def unclaim(self, vault_id: str, ref: str, session_id: str) -> bool:
+            return True
+
+    monkeypatch.setattr(server, "CardLine", Blocking)
+    built = _build(_folders(tmp_path))
+    bodies = _bodies()
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        starts = [
+            threading.Thread(
+                target=lambda: client.post(
+                    _url(vault_id, "start"), headers=WINDOW, json=bodies["start"]
+                )
+            )
+            for _ in range(card_line_api.MAX_CARD_LINE_REQUESTS)
+        ]
+        for thread in starts:
+            thread.start()
+        try:
+            for _ in starts:
+                assert entered.acquire(timeout=HANG_GUARD_S), "a start never began"
+            unclaimed = client.post(
+                _url(vault_id, "unclaim"), headers=WINDOW, json=bodies["unclaim"]
+            )
+        finally:
+            release.set()
+            for thread in starts:
+                thread.join(HANG_GUARD_S)
+    assert (unclaimed.status_code, unclaimed.json()) == (200, {"unclaimed": True})
+
+
+@pytest.mark.parametrize(
+    ("code", "status", "message"),
+    [
+        (
+            "provider_unavailable",
+            503,
+            "Claude Code isn't ready to start chats. Check it in Settings › Providers.",
+        ),
+        (
+            "models_unread",
+            409,
+            "VIKI Agent hasn't read Claude Code's model list since it changed. Start any chat "
+            "once, then try again.",
+        ),
+        (
+            "model_unlisted",
+            409,
+            "This Bot's profile pins a model Claude Code doesn't list now. Switch it in "
+            "Settings › Bots.",
+        ),
+        (
+            "launch_blocked",
+            409,
+            "This Bot's profile can't start a chat now. Settings › Bots says why.",
+        ),
+    ],
+)
+def test_a_bots_launch_refusals_answer_with_fixed_words(
+    code: str, status: int, message: str
+) -> None:
+    reply = card_line_api.refusal(code)
+    assert reply.status_code == status
+    assert json.loads(bytes(reply.body)) == {"error": {"code": code, "message": message}}
 
 
 def test_start_takes_auto_only_as_exactly_true(

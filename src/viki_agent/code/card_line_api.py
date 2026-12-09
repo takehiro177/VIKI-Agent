@@ -6,12 +6,20 @@ window's automatic first start, which `CardLine.start(auto=True)` admits by its 
 Publish's body takes the same optional `auto`, sent only for the window's automatic publish
 after a passed check, which `CardPublish.publish(auto=True)` pins by its own rules.
 
+The dry run, `POST .../check` (200), takes `{"cards": [{"ref", "bot_id", "auto"}]}`, 1 to
+`MAX_CHECK_CARDS` cards with exactly those keys (`auto` a boolean), and answers `{"codes": [...]}`
+in the cards' order: per card `CardLine.check`'s refusal code, or null when Start would claim (a
+code with no status here reads `unavailable`). It writes nothing. The give-back, `POST .../unclaim`
+(200), takes `{"ref", "session_id"}` and answers `{"unclaimed": bool}` (`CardLine.unclaim`).
+
 These are owner gates (`OWNER_GATES`): they answer only the window's own token and a request
 from a listed Origin, no `viki-agent` operation reaches them, and the coverage ratchet leaves
 them out by name. Each takes one exact JSON body (a missing or extra key is `invalid_body`), a
 canonical vault id and no query. Each service call runs in a shielded task of its own, at most
-`MAX_CARD_LINE_REQUESTS` at a time, in the worker set shutdown waits for: a client that leaves
-does not cut a Start between its claim and its copy, or a Publish between its push and its draft.
+`MAX_CARD_LINE_REQUESTS` at a time (the dry run and the give-back each on a limiter of their
+own, `MAX_CHECK_REQUESTS` and `MAX_UNCLAIM_REQUESTS`),
+in the worker set shutdown waits for: a client that leaves does not cut a Start between its claim
+and its copy, or a Publish between its push and its draft.
 Every answer carries `Cache-Control: no-store`, and a refusal holds a fixed message, never a
 path, a ref, a branch, a title, a URL, a token or `gh`'s output; a code with no status here, or
 any other exception, answers `unavailable`.
@@ -42,6 +50,8 @@ from viki_agent.storage import StateError
 START = "/api/v2/kanban/{vault_id}/start"
 PUBLISH = "/api/v2/kanban/{vault_id}/publish"
 RELEASE = "/api/v2/kanban/{vault_id}/release"
+CHECK = "/api/v2/kanban/{vault_id}/check"
+UNCLAIM = "/api/v2/kanban/{vault_id}/unclaim"
 # The routes only the window's own token opens, never a chat's `viki-agent` grant
 # (`tests/test_agent_cli_coverage.py` subtracts exactly these, beside the other owner gates).
 OWNER_GATES: frozenset[tuple[str, str]] = frozenset(
@@ -49,9 +59,15 @@ OWNER_GATES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/v2/kanban/{vault_id}/start"),
         ("POST", "/api/v2/kanban/{vault_id}/publish"),
         ("POST", "/api/v2/kanban/{vault_id}/release"),
+        ("POST", "/api/v2/kanban/{vault_id}/check"),
+        ("POST", "/api/v2/kanban/{vault_id}/unclaim"),
     }
 )
 MAX_CARD_LINE_REQUESTS = 2
+MAX_CHECK_REQUESTS = 1  # the window's one dry run per Kanban read
+# A give-back must not be refused while Start, Publish or Release fill the shared limiter.
+MAX_UNCLAIM_REQUESTS = 2
+MAX_CHECK_CARDS = 16
 MAX_BODY_BYTES = 16_384
 _LOGGER = logging.getLogger(__name__)
 
@@ -91,12 +107,22 @@ STATUS = {
             "auto_done",
             "auto_ci",
             "auto_foreign",
+            "models_unread",
+            "model_unlisted",
+            "launch_blocked",
         ),
         409,
     ),
     "failed": 500,
     **dict.fromkeys(
-        ("vault_unavailable", "push_unknown", "git_settings_unavailable", "unavailable"), 503
+        (
+            "vault_unavailable",
+            "push_unknown",
+            "git_settings_unavailable",
+            "provider_unavailable",
+            "unavailable",
+        ),
+        503,
     ),
 }
 MESSAGES = {
@@ -140,6 +166,19 @@ MESSAGES = {
     "auto_foreign": (
         "This branch carries commits from another branch, so it waits for your Publish."
     ),
+    # A Bot's profile that can't start a chat (`ProfileLaunchService.launch_check`'s codes).
+    "provider_unavailable": (
+        "Claude Code isn't ready to start chats. Check it in Settings › Providers."
+    ),
+    "models_unread": (
+        "VIKI Agent hasn't read Claude Code's model list since it changed. Start any chat once, "
+        "then try again."
+    ),
+    "model_unlisted": (
+        "This Bot's profile pins a model Claude Code doesn't list now. Switch it in "
+        "Settings › Bots."
+    ),
+    "launch_blocked": "This Bot's profile can't start a chat now. Settings › Bots says why.",
 }
 
 
@@ -174,6 +213,27 @@ _PUBLISH_BODY: dict[str, Callable[[Any], bool]] = {
 }
 _PUBLISH_OPTIONAL = frozenset({"auto"})
 _RELEASE_BODY: dict[str, Callable[[Any], bool]] = {"ref": _text}
+_CARD_KEYS = frozenset({"ref", "bot_id", "auto"})
+
+
+def _cards(value: object) -> bool:
+    """1 to `MAX_CHECK_CARDS` cards, each exactly `{ref, bot_id, auto}`, `auto` a boolean."""
+    return (
+        isinstance(value, list)
+        and 1 <= len(value) <= MAX_CHECK_CARDS
+        and all(
+            isinstance(card, dict)
+            and card.keys() == _CARD_KEYS
+            and _text(card["ref"])
+            and _text(card["bot_id"])
+            and isinstance(card["auto"], bool)
+            for card in value
+        )
+    )
+
+
+_CHECK_BODY: dict[str, Callable[[Any], bool]] = {"cards": _cards}
+_UNCLAIM_BODY: dict[str, Callable[[Any], bool]] = {"ref": _text, "session_id": _text}
 
 
 def card_line_routes(
@@ -219,8 +279,27 @@ def card_line_routes(
         body = await _body(request, _RELEASE_BODY, limit=MAX_BODY_BYTES)
         return json_response(await line.release(vault_id, body["ref"]))
 
+    async def check(request: Request, vault_id: str) -> Response:
+        body = await _body(request, _CHECK_BODY, limit=MAX_BODY_BYTES)
+        codes: list[str | None] = []
+        for card in body["cards"]:
+            try:
+                await line.check(vault_id, card["ref"], card["bot_id"], auto=card["auto"])
+            except CodeError as error:
+                codes.append(error.code if error.code in STATUS else "unavailable")
+            else:
+                codes.append(None)
+        return json_response({"codes": codes})
+
+    async def unclaim(request: Request, vault_id: str) -> Response:
+        body = await _body(request, _UNCLAIM_BODY, limit=MAX_BODY_BYTES)
+        return json_response(
+            {"unclaimed": await line.unclaim(vault_id, body["ref"], body["session_id"])}
+        )
+
     def endpoint(
         perform: Callable[[Request, str], Coroutine[Any, Any, Response]],
+        capacity: anyio.CapacityLimiter = capacity,
     ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         async def admitted(request: Request) -> Response:
             if request.headers.get("origin") not in origins:
@@ -270,4 +349,10 @@ def card_line_routes(
         Route(START, endpoint(start), methods=["POST"]),
         Route(PUBLISH, endpoint(publish), methods=["POST"]),
         Route(RELEASE, endpoint(release), methods=["POST"]),
+        Route(CHECK, endpoint(check, anyio.CapacityLimiter(MAX_CHECK_REQUESTS)), methods=["POST"]),
+        Route(
+            UNCLAIM,
+            endpoint(unclaim, anyio.CapacityLimiter(MAX_UNCLAIM_REQUESTS)),
+            methods=["POST"],
+        ),
     ]

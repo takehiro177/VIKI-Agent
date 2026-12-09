@@ -1838,8 +1838,16 @@ and holds new automatic starts for one check interval, and the plan-usage pause 
 After an app restart, no card starts by itself until a chat has run a turn. **Proactive VIKI** Off
 or Pause and quiet hours don't hold these starts; the project switch does. A card that started by
 itself shows "Started by itself" until the app restarts. A card that can't start because of its tag
-or its Bot says why on the card, with a button when the fix is in a Bot's settings or in Bots, and
-**Settings › Bots** lists the three conditions.
+or its Bot says why on the card, with a button when the fix is in a Bot's settings or in Bots. The
+note comes from the server's own check, the same rules **Start** uses, and covers the Bot's profile
+too. **Settings › Bots** lists the three conditions and, under "Bots that can't start a chat", the
+Bots that can't start. A Bot whose profile pins a model Claude Code doesn't list now reads "Can't
+start chats: see Settings › Bots" in the Bots list, and **Switch to <model>** there changes the
+profile to the closest listed model when you click it, for every Bot on that profile. The app
+reads Claude Code's version when it starts, so after a Claude Code update the flag shows once the
+app has seen the new version, after a restart or its version check. A start whose chat doesn't
+open doesn't count as the card's start. If the Bot's profile was the reason, the card starts by
+itself once the Bot is fixed; otherwise press **Start**, or reload the window.
 
 A card the Checker passed also publishes by itself in that project, within about a minute while a
 window is open: the commit the check started from is pushed and a draft pull request opens, with

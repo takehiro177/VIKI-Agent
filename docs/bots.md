@@ -1466,6 +1466,22 @@ Bots page. A card needs three things to start by itself: the project switch, the
 `project/<slug>` tag of a registered, trusted project, and a Bot of the vault that works its owner
 seat.
 
+A card with **Start** also shows the first reason the server's own check gives, from the same
+rules **Start** uses: the vault, the card, the Bot and its profile, the project, holds, and the
+limit of 2. The check changes nothing. A Bot whose profile can't start a chat reads "Can't start
+chats: see Settings › Bots" in the Bots list. **Settings › Bots** lists those Bots under "Bots that
+can't start a chat" and says why. When the profile pins a model Claude Code doesn't list now,
+**Switch to <model>** saves a new profile revision with the closest listed model, on your click
+only: it keeps the pinned model without a trailing `[...]` suffix when that is listed, else the
+first `-` part of it that is listed (`claude-opus-4-1-20250805` becomes `opus`), and shows no
+button when none is. The profile changes for every Bot that uses it, in every vault. The app reads
+Claude Code's version at launch, so after a Claude Code update a Bot is flagged once the app has
+seen the new version, after a restart or its version check. A start whose chat doesn't open is
+not the card's start: the claim is taken back, so the card still counts as never started. When
+the server refused the start because of the Bot's profile, the card starts by itself once the Bot
+is fixed; after any other failure, press **Start** or reload the window. A chat that did prepare
+still counts.
+
 In the same project, a card publishes by itself too. While a VIKI Agent window is open on the vault, a
 review card the Checker passed gets its draft pull request within about a minute, with the commit
 the Checker's check started from, and shows "Draft PR opened by itself" until the app restarts.

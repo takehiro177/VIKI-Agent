@@ -1,27 +1,68 @@
 /**
- * The Bots page: read-only. It says when a Kanban card starts by itself and which registered projects
- * are switched to Bots work on their own, with the card tag each one takes. It writes nothing; each
- * setting is changed where it lives, through the open buttons.
+ * The Bots page. It says when a Kanban card starts by itself, which registered projects are switched
+ * to Bots work on their own (with the card tag each one takes), and which Bots can't start a chat
+ * and why. Each setting is changed where it lives, through the open buttons. The one write is the
+ * owner's click on "Switch to {model}": it re-reads the profile and saves a new revision with only
+ * `runtime.model` changed, and only when the revision and the pinned model are still the ones listed.
  */
+import { useRef, useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
-import type { BotsApi } from "../../clients/messaging/botsApi";
+import type { BotLaunch, BotRow, BotsApi } from "../../clients/messaging/botsApi";
+import type { ProfileApi } from "../../clients/profiles/profileApi";
 import { t, tf } from "../../i18n/t";
+import { botName } from "../Bots/team";
 import { useBotRows } from "../Bots/useBotRows";
 import { openHelp, useHelpAvailable } from "../Help/helpStore";
 import { Loading } from "../Loading/Loading";
+import { problemText } from "../Profiles/profileCopy";
 import "./Settings.css";
 
 export interface BotsPageProps {
   botsApi: Pick<BotsApi, "list"> | null;
+  profileApi?: Pick<ProfileApi, "get" | "revise"> | null;
   vaultId: string | null;
   folders: readonly WorkspaceJson[];
   autoIds: ReadonlySet<string>;
   onOpenProject(workspaceId: string): void;
 }
 
-export function BotsPage({ botsApi, vaultId, folders, autoIds, onOpenProject }: BotsPageProps) {
+export function BotsPage({
+  botsApi,
+  profileApi,
+  vaultId,
+  folders,
+  autoIds,
+  onOpenProject,
+}: BotsPageProps) {
   const helpAvailable = useHelpAvailable();
   const rows = useBotRows(vaultId === null ? null : botsApi);
+  const [notes, setNotes] = useState<Readonly<Record<string, string>>>({});
+  const [switched, setSwitched] = useState<ReadonlySet<string>>(new Set());
+  const switching = useRef(false);
+
+  async function switchModel(bot: BotRow, launch: BotLaunch) {
+    const closest = launch.closest;
+    if (switching.current || !profileApi || !bot.profile || !closest) return;
+    switching.current = true;
+    const note = (text: string) => setNotes((was) => ({ ...was, [bot.bot_id]: text }));
+    try {
+      const read = await profileApi.get(bot.profile_id);
+      if (read.revision !== bot.profile.revision || read.document.runtime.model !== launch.model) {
+        note(t("settings.bots.switch_changed"));
+        return;
+      }
+      await profileApi.revise(bot.profile_id, crypto.randomUUID(), read.revision, {
+        ...read.document,
+        runtime: { ...read.document.runtime, model: closest },
+      });
+      setSwitched((was) => new Set(was).add(bot.bot_id));
+      note(tf("settings.bots.switched", { model: closest }));
+    } catch {
+      note(t("settings.bots.switch_failed"));
+    } finally {
+      switching.current = false;
+    }
+  }
 
   function body() {
     if (vaultId === null) return <p className="settings-note">{t("settings.bots.no_vault")}</p>;
@@ -46,8 +87,57 @@ export function BotsPage({ botsApi, vaultId, folders, autoIds, onOpenProject }: 
           ]
         : [],
     );
+    const stuck = rows.bots.flatMap((bot) => (bot.launch ? [{ bot, launch: bot.launch }] : []));
     return (
       <>
+        {stuck.length === 0 ? null : (
+          <div className="settings-card">
+            <div className="settings-card-head">
+              <h3 className="settings-card-title">{t("settings.bots.stuck_title")}</h3>
+            </div>
+            {stuck.map(({ bot, launch }) => {
+              const note = notes[bot.bot_id];
+              return (
+                <div className="settings-row" key={bot.bot_id}>
+                  <div className="settings-row-label">
+                    <span>{botName(bot)}</span>
+                    <p className="settings-row-desc">
+                      {launch.code === "model_unlisted"
+                        ? tf("settings.bots.stuck.model_unlisted", { model: launch.model ?? "" })
+                        : t(`settings.bots.stuck.${launch.code}`)}
+                    </p>
+                    {launch.code === "launch_blocked" ? (
+                      <p className="settings-row-desc">
+                        {problemText(launch.field ?? launch.reason ?? "", {
+                          reason: launch.reason,
+                        })}
+                      </p>
+                    ) : null}
+                    {note ? (
+                      <p className="settings-row-desc" role="status">
+                        {note}
+                      </p>
+                    ) : null}
+                  </div>
+                  {launch.code === "model_unlisted" &&
+                  launch.closest &&
+                  profileApi &&
+                  !switched.has(bot.bot_id) ? (
+                    <div className="settings-row-control">
+                      <button
+                        type="button"
+                        className="btn alt sm"
+                        onClick={() => void switchModel(bot, launch)}
+                      >
+                        {tf("settings.bots.switch", { model: launch.closest })}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        )}
         <div className="settings-card">
           <div className="settings-card-head">
             <h3 className="settings-card-title">{t("settings.bots.projects_title")}</h3>

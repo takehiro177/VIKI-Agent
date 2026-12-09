@@ -1,5 +1,10 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { CardLineApiError, type CardPublishBody } from "../../clients/code/cardLineApi";
+import {
+  type CardCheckItem,
+  CardLineApiError,
+  type CardPublishBody,
+  MAX_CHECK_CARDS,
+} from "../../clients/code/cardLineApi";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import type { Key } from "../../i18n";
 import { t, tf } from "../../i18n/t";
@@ -82,6 +87,13 @@ export interface KanbanViewProps {
    * string `code`). The button is busy meanwhile; without the prop a card shows neither the
    * button nor a note. */
   onStartCard?: (card: KanbanCard, botId: string) => Promise<void>;
+  /** The server's dry run of Start: the refusal code (null: ready) each card would get, in order.
+   * Asked once per read for the first 16 cards with a Start button; a rejection, a throw or an
+   * answer of the wrong length shows nothing. */
+  onCheckStarts?: (cards: CardCheckItem[]) => Promise<(string | null)[]>;
+  /** Workspace ids of the projects switched to Bots work on their own: a todo card of one is
+   * checked as the automatic start, the others as the owner's. */
+  autoIds?: ReadonlySet<string>;
   /** The card's card-copy row in the Projects facts, by card ref: null with none, `openPr` true
    * once its branch has an open pull request. App computes it. */
   cardCopy?: (ref: string) => { openPr: boolean; merged?: boolean } | null;
@@ -302,6 +314,8 @@ export function KanbanView({
   nowMs,
   cardChip,
   onStartCard,
+  onCheckStarts,
+  autoIds,
   cardCopy,
   readPublish,
   onPublishCard,
@@ -309,7 +323,7 @@ export function KanbanView({
   onReleaseCard,
 }: KanbanViewProps) {
   const id = useId();
-  const { state, bots, botsRead, request } = useKanbanRead({
+  const { state, bots, projects, botsRead, request } = useKanbanRead({
     api,
     workspaceId,
     ...(botsApi === undefined ? {} : { botsApi }),
@@ -357,6 +371,13 @@ export function KanbanView({
   const lineBusyRef = useRef(new Set<string>());
   const [lineBusy, setLineBusy] = useState<ReadonlySet<string>>(new Set());
   const [lineNotes, setLineNotes] = useState<ReadonlyMap<string, string>>(new Map());
+  // The dry run's words per card ref, from the last answer that was still current.
+  const [startNotes, setStartNotes] = useState<ReadonlyMap<string, string>>(new Map());
+  const checkFlight = useRef({ busy: false, again: false });
+  const checkAsk = useRef<{ items: CardCheckItem[]; call: KanbanViewProps["onCheckStarts"] }>({
+    items: [],
+    call: undefined,
+  });
   // The one open Publish confirm: the card and the exact values it shows and will send.
   const [publishAsk, setPublishAsk] = useState<{
     card: KanbanCard;
@@ -383,6 +404,68 @@ export function KanbanView({
   // This workspace's Bots' newest run per card ref; used for the lane tile's run
   // label, for leaving a Checker-held review card out of Needs you, and for Resume's target Bot.
   const runs = cardRuns(bots, workspaceId);
+
+  // The dry run asks about the first cards (lane order) that show a Start button.
+  const checkItems: CardCheckItem[] = [];
+  if (onCheckStarts && ready && botsRead) {
+    for (const lane of lanes) {
+      for (const card of lane.cards) {
+        if (checkItems.length >= MAX_CHECK_CARDS) break;
+        if (runs.get(card.ref)?.run.state === "live") continue;
+        const target = startTarget(card, bots, workspaceId);
+        if (target?.kind !== "start") continue;
+        const project = card.project === undefined ? undefined : projects.get(card.project);
+        checkItems.push({
+          ref: card.ref,
+          bot_id: target.botId,
+          auto: card.status === "todo" && project !== undefined && autoIds?.has(project) === true,
+        });
+      }
+    }
+  }
+  checkAsk.current = { items: checkItems, call: onCheckStarts };
+  // One dry run per read, once the Bots list is read, asking about what the latest render shows.
+  // A read that lands while a call is in flight waits for it: the server answers one check at a
+  // time, and the answer of the older read is dropped.
+  const readListing = ready?.listing;
+  useEffect(() => {
+    if (!readListing || !botsRead || !checkAsk.current.call) return;
+    const flight = checkFlight.current;
+    if (flight.busy) {
+      flight.again = true;
+      return;
+    }
+    flight.busy = true;
+    void (async () => {
+      try {
+        for (;;) {
+          flight.again = false;
+          const { items, call } = checkAsk.current;
+          let answer: (string | null)[] | null = null;
+          if (call && items.length > 0) {
+            try {
+              answer = await call(items);
+            } catch {
+              answer = null;
+            }
+          }
+          if (!mountedRef.current) return;
+          if (flight.again) continue;
+          const words = new Map<string, string>();
+          if (answer?.length === items.length) {
+            for (const [slot, item] of items.entries()) {
+              const code = answer[slot];
+              if (code) words.set(item.ref, cardLineWords({ code }));
+            }
+          }
+          setStartNotes(words);
+          return;
+        }
+      } finally {
+        flight.busy = false;
+      }
+    })();
+  }, [readListing, botsRead]);
 
   /** A review card's own cached review key (`reviewKey`, hashed from its `handoffKeyText`),
    * or null while unread or not yet hashed — `checkNote` already treats that as "no note yet"
@@ -640,6 +723,8 @@ export function KanbanView({
     const publishable = publishAvailable(checkEntry(card));
     const asking = publishAsk?.card.ref === card.ref ? publishAsk : null;
     const lineNote = lineNotes.get(card.ref);
+    // The server's dry run, under Start; a click's own refusal replaces it.
+    const startWords = target?.kind === "start" && !lineNote ? startNotes.get(card.ref) : undefined;
     const hasControl = target?.kind === "start" || publishable;
     return (
       <>
@@ -678,6 +763,7 @@ export function KanbanView({
             ) : null}
           </p>
         ) : null}
+        {startWords ? <p className="kanban-card-note">{startWords}</p> : null}
         {setup ? (
           <>
             <p className="kanban-card-note">{startNote(card, setup)}</p>

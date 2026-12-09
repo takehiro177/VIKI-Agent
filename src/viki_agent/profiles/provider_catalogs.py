@@ -209,7 +209,7 @@ class ProviderCatalogService:
             ).fetchone()
         return self.get(row[0]) if row else None
 
-    def observe(
+    def preview(
         self,
         provider: str,
         adapter_version: str,
@@ -217,6 +217,7 @@ class ProviderCatalogService:
         capabilities: object,
         models: object,
     ) -> dict[str, Any]:
+        """What `observe` would return for these values, with nothing encrypted or stored."""
         value = _document(
             {
                 "provider": provider,
@@ -229,9 +230,24 @@ class ProviderCatalogService:
                 "models": models,
             }
         )
+        return {
+            "catalog_key": _content_key(value),
+            "body_sha256": hashlib.sha256(_canonical(value)).hexdigest(),
+            **value,
+        }
+
+    def observe(
+        self,
+        provider: str,
+        adapter_version: str,
+        native_version: str,
+        capabilities: object,
+        models: object,
+    ) -> dict[str, Any]:
+        preview = self.preview(provider, adapter_version, native_version, capabilities, models)
+        key, body_sha256 = preview["catalog_key"], preview["body_sha256"]
+        value = {name: preview[name] for name in _DOCUMENT_KEYS}
         plain = _canonical(value)
-        key = _content_key(value)
-        body_sha256 = hashlib.sha256(plain).hexdigest()
         try:
             cipher = protection.protect(plain, context=_context(key))
         except protection.ProtectionError:

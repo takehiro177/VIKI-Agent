@@ -1035,17 +1035,28 @@ window says:
 
 - **What it checks:** the card is a `todo` card with one project tag, the Bot works in the card's
   vault, the project is registered, switched on, trusted and persistent, the card was
-  never started (no card worktree link, and no card run but a Bot-thread turn that named the card),
-  and VIKI is not holding automatic starts.
+  never started (no card worktree link, and no card run but a Bot-thread turn that named the card;
+  a link to a worktree bound to a session that never prepared and has no run does not count),
+  and VIKI is not holding automatic starts. The Bot's profile check is part of it, right after the
+  Bot (for your own Start too): a profile that can't start a chat now is refused before any claim,
+  worktree or write.
 - **At most 2 cards:** no more than two automatic cards have a live run at once, counted in the
   same write that claims the card, so concurrent starts cannot pass the limit. Your own Starts are
   not counted.
 - **Refusals:** `auto_off` (project not switched on or not trusted, or settings unreadable or
   read-only), `auto_held`, `auto_full` and `card_started`. A card that is no longer `todo` gets
-  `card_changed`.
+  `card_changed`. The profile check adds `provider_unavailable`, `models_unread`, `model_unlisted`
+  and `launch_blocked`; they carry codes only, never a path or id.
+- **The dry run:** `POST /api/v2/kanban/{vault_id}/check` takes the window token only, 1 to 16
+  cards, and answers each card's first refusal or none. It writes nothing: no claim, worktree, link
+  or memory.
+- **Giving back:** `POST /api/v2/kanban/{vault_id}/unclaim` takes the window token only. When a
+  claimed chat doesn't start, the window takes the claim back at once, but only while its session
+  never prepared. The worktree stays, so the card counts as never started. A prepared session's
+  run is kept and still counts, so your **Stop** stays sticky.
 - **What the window asks again:** it asks again, with the same session id, after `auto_held`,
   `auto_full`, `card_held`, `card_busy`, `tasks_full`, `overloaded` (other card requests in
-  flight), `card_cleaning` (the card's earlier worktree is still being cleaned up), `limit` (VIKI
+  flight), the four profile-check codes above (so a fixed Bot's card starts by itself), `card_cleaning` (the card's earlier worktree is still being cleaned up), `limit` (VIKI
   Agent keeps at most 32 worktrees, until you remove one), `folder_busy` (VIKI Agent is busy
   with the project for another task), a Bot with no room for another task chat or blocked sessions, and an
   answer that did not arrive. It tries those cards again on each new Kanban read, and about a

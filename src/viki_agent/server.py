@@ -1328,6 +1328,8 @@ def create_app(
             ),
         )
         launch_service = profile_launch
+        if bots is not None:  # each Bots-list row says whether its Bot can start a chat now
+            bots.bind_launch_check(profile_launch.launch_check)
 
         async def guard_profile(session_id: str, prefs: Prefs) -> None:
             try:
@@ -3500,6 +3502,16 @@ def create_app(
                     settings=settings,
                     interrupt=interrupt_card,
                 )
+                if profile_launch is not None:
+                    # Start and its dry run refuse a Bot whose profile can't start a chat, by
+                    # the code the Bots list shows.
+                    card_launches = profile_launch
+
+                    def launch_code(bot_id: str) -> str | None:
+                        refusal = card_launches.launch_check(bot_id)
+                        return None if refusal is None else refusal["code"]
+
+                    card_line.bind_launch(launch_code)
                 card_publisher = CardPublish(
                     manager.app_state.store,
                     code_git,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, replace
 from dataclasses import fields as dataclass_fields
 from datetime import UTC, datetime
@@ -114,6 +114,19 @@ def _require_replay(
         raise ProfileError("command_conflict")
 
 
+# The window's `botsApi.ts` refuses a launch string past 256 code points, which fails the whole
+# Bots list.
+MAX_LAUNCH_TEXT = 256
+
+
+def closest_model(pinned: str, observed: Sequence[str]) -> str | None:
+    """The listed model `pinned` most likely means, or None. A trailing `[...]` suffix (a context
+    window such as `[1m]`) is dropped; then the value itself, else its first `-`-separated part
+    that is listed (`claude-opus-4-1-20250805` reads as `opus`)."""
+    base = re.sub(r"\[[^\]]*\]$", "", pinned)
+    return next((part for part in (base, *base.split("-")) if part in observed), None)
+
+
 _PROVEN_EVIDENCE = frozenset(proven_evidence(version) for version in PROVEN_VERSIONS)
 
 
@@ -173,7 +186,9 @@ class ProfileLaunchService:
             raise ProfileError("workspace_unavailable")
         return replace(workspace, root=root)
 
-    def _catalog(self, *, connection_route: bool = False) -> dict[str, Any]:
+    def _catalog(self, *, connection_route: bool = False, observe: bool = True) -> dict[str, Any]:
+        """The catalog a launch is judged against. `observe=False` previews a missing or stale one
+        instead of storing it, so a read-only caller writes nothing."""
         readiness = self.readiness()
         if connection_route:
             if not self._route_ready(readiness):
@@ -193,7 +208,8 @@ class ProfileLaunchService:
             # of another label, then the oldest bound one of this label, whose sessions answer
             # `capability_changed` at their next start. So `capacity` remains only for an
             # observation over its size bound, and the stored rows are still no fallback.
-            catalog = self.catalogs.observe("claude", ADAPTER_VERSION, label, rows, models)
+            write = self.catalogs.observe if observe else self.catalogs.preview
+            catalog = write("claude", ADAPTER_VERSION, label, rows, models)
         return catalog
 
     def _route_ready(self, readiness: ProviderReadiness) -> bool:
@@ -557,6 +573,86 @@ class ProfileLaunchService:
                         (self.scope, session_id, cipher, turn.text_bytes, now),
                     )
         return self.inspect_session(session_id)
+
+    def launch_check(self, bot_id: str) -> dict[str, str | None] | None:
+        """None when `prepare` of a fresh interactive task session of this Bot (on its profile's
+        current revision) would launch; else why not: `{code, field, reason, model, closest}`.
+
+        `code` is `provider_unavailable`, `model_unlisted` (the profile pins a model the observed
+        menu lacks; `model` is the pin, `closest` the listed model it most likely means, or None),
+        `models_unread` (no menu stored for this Claude Code yet) or `launch_blocked` (`field` is
+        the first blocking profile field, or None with `reason` the refusal code). It reads the
+        stores, the settings and the Claude Code state the server already holds, and spawns
+        nothing, makes no network call and writes nothing, a missing or stale catalog being
+        previewed rather than stored. A failure that is not a refusal propagates."""
+        try:
+            return self._launch_check(bot_id)
+        except (ProfileError, SettingsError) as error:
+            return {
+                "code": "provider_unavailable"
+                if error.code == "provider_unavailable"
+                else "launch_blocked",
+                "field": None,
+                "reason": error.code,
+                "model": None,
+                "closest": None,
+            }
+
+    def _launch_check(self, bot_id: str) -> dict[str, str | None] | None:
+        bot_id = _id(bot_id)
+        with self.store._connection() as connection:
+            owner = connection.execute(
+                "SELECT profile_id,workspace_id FROM bots WHERE bot_id=?", (bot_id,)
+            ).fetchone()
+        if owner is None:
+            raise ProfileError("not_found")
+        profile = self.profiles.get(owner[0])
+        if profile["archived"]:
+            raise ProfileError("profile_archived")
+        if self.settings.read().document.read_only:
+            raise ProfileError("settings_unavailable")
+        document, workspace = profile["document"], self._workspace(owner[1])
+        model = document["runtime"]["model"]
+        connection_ref = isinstance(model, str) and model.startswith(PREFIX)
+        resolved = False
+        if connection_ref:
+            try:
+                self.connections.resolve(model)
+            except ConnectionError:
+                pass  # _evaluation returns the specific, path-free refusal.
+            else:
+                resolved = True
+        catalog = (
+            None
+            if connection_ref and not resolved and not self.readiness().can_start
+            else self._catalog(connection_route=resolved, observe=False)
+        )
+        evaluation = self._evaluation(document, catalog, workspace, Prefs(), bot_id)
+        if evaluation["launchable"]:
+            return None
+        blocker = next(field for field in evaluation["fields"] if field["status"] != "supported")
+        answer: dict[str, str | None] = {
+            "code": "launch_blocked",
+            "field": blocker["field"],
+            "reason": blocker["reason"],
+            "model": None,
+            "closest": None,
+        }
+        if blocker["field"] != "runtime.model":
+            return answer
+        observed = [item["value"] for item in catalog["models"]] if catalog else []
+        if blocker["reason"] == "model_unobserved":
+            return {
+                **answer,
+                "code": "model_unlisted",
+                "model": model[:MAX_LAUNCH_TEXT],
+                "closest": closest[:MAX_LAUNCH_TEXT]
+                if (closest := closest_model(model, observed))
+                else None,
+            }
+        if blocker["reason"] == "evidence_unavailable" and not observed:
+            return {**answer, "code": "models_unread"}
+        return answer
 
     def _card_project(self, session_id: str) -> str | None:
         """The code folder of the Kanban card copy `session_id` reaches

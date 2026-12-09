@@ -105,6 +105,20 @@ export interface BotRow {
   latest_delivery: BotDeliveryReceipt | null;
   /** Absent from an older server's rows; this Bot's newest run per card, at most 16. */
   card_runs?: BotCardRun[];
+  /** Absent from an older server's rows; null when the Bot's profile can start a chat. */
+  launch?: BotLaunch | null;
+}
+export type BotLaunchCode =
+  | "provider_unavailable"
+  | "models_unread"
+  | "model_unlisted"
+  | "launch_blocked";
+export interface BotLaunch {
+  code: BotLaunchCode;
+  field: string | null;
+  reason: string | null;
+  model: string | null;
+  closest: string | null;
 }
 export interface BotSchedulerStatus {
   state: "running" | "stopped" | "unavailable";
@@ -332,6 +346,12 @@ const DELIVERY_REASONS: readonly BotDeliveryReason[] = [
   "unsupported_outcome",
   "capacity",
 ];
+const LAUNCH_CODES: readonly BotLaunchCode[] = [
+  "provider_unavailable",
+  "models_unread",
+  "model_unlisted",
+  "launch_blocked",
+];
 const CARD_RUN_KINDS: readonly string[] = ["thread", "task", "routine", "check", "fix"];
 const CARD_BIND_KINDS: readonly string[] = ["thread", "task", "check", "fix"];
 const ERRORS = new Set<BotsErrorCode>([
@@ -496,6 +516,20 @@ function cardRunEntry(value: unknown): value is BotCardRun {
 function cardRuns(value: unknown): value is BotCardRun[] {
   return Array.isArray(value) && value.length <= 16 && value.every(cardRunEntry);
 }
+function launchText(value: unknown): boolean {
+  return (
+    value === null ||
+    (typeof value === "string" && value.isWellFormed() && [...value].length <= 256)
+  );
+}
+function launch(value: unknown): value is BotLaunch {
+  return (
+    value === null ||
+    (exact(value, ["code", "field", "reason", "model", "closest"]) &&
+      member(value.code, LAUNCH_CODES) &&
+      [value.field, value.reason, value.model, value.closest].every(launchText))
+  );
+}
 function projects(value: unknown): value is BotProject[] {
   return (
     Array.isArray(value) &&
@@ -531,10 +565,12 @@ function row(value: unknown): value is BotRow {
       ...(object(value) && "code_folder" in value ? ["code_folder"] : []),
       // Additive: rows from before this slice carry no card_runs key at all.
       ...(object(value) && "card_runs" in value ? ["card_runs"] : []),
+      ...(object(value) && "launch" in value ? ["launch"] : []),
     ])
   )
     return false;
   if ("card_runs" in value && !cardRuns(value.card_runs)) return false;
+  if ("launch" in value && !launch(value.launch)) return false;
   if (
     ![value.bot_id, value.profile_id, value.workspace_id, value.chat_session_id].every(uuid) ||
     !revision(value.state_revision) ||

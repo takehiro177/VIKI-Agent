@@ -54,7 +54,7 @@ In a Bot's chat or task thread, a message that is one list of two or more items 
 
 ## When a card starts by itself
 A To do code card starts without you only when all three hold: its project is switched on under **Bots work on their own** (in **Projects**, the project's **Settings**); the card carries exactly one `project/<slug>` tag naming a registered project; and a Bot works the card's owner seat. The card starts in its project's own Bot worktree, with that seat's Bot.
-When a card can't start because of its tag or its Bot, its Kanban note says what is missing: the tag note for an Engineer card with no `project/<slug>` tag, and **Open Bots** when no Bot works the card's seat. **Settings** › **Bots** lists the three rules and each project switched on, with its **Card tag**: `project/<slug>`.
+When a card can't start because of its tag or its Bot, its Kanban note says what is missing: the tag note for an Engineer card with no `project/<slug>` tag, and **Open Bots** when no Bot works the card's seat. The note comes from the server's own check of the Bot's profile too. **Settings** › **Bots** lists the three rules and each project switched on, with its **Card tag**: `project/<slug>`, and under "Bots that can't start a chat" the Bots whose profile can't start one, with a Switch to button naming the closest listed model when the profile pins a model Claude Code doesn't list now.
 
 ## Skills
 Under **Connectors** in the right sidebar, the **Skills** section lists up to three of your Skills, and shows whether it could read all of them.

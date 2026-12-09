@@ -7865,6 +7865,7 @@ export function App({
         return (
           <BotsPage
             botsApi={botsAvailable ? (botsApi ?? null) : null}
+            profileApi={profileApi ?? null}
             vaultId={activeVault?.kind === "vault" ? activeVault.workspace_id : null}
             folders={shellSnapshot.workspaces?.workspaces ?? []}
             autoIds={autoIds}
@@ -8110,6 +8111,13 @@ export function App({
     );
     // A claimed code card's run is bound already; the old late bind is only for other cards.
     if (claim === null) await bindTaskRuns(bot, ref, result.started);
+    else if (result.started.length === 0) {
+      // The thread never opened, so the claim is given back as `startCardLine` does: no signal,
+      // a lost call leaves it to end on its own.
+      try {
+        await cardLineApi?.unclaim(bot.workspace_id, { ref, session_id: claim });
+      } catch {}
+    }
     return result.started.length > 0 ? "thread" : "failed";
   }
 
@@ -8348,10 +8356,11 @@ export function App({
    * the server for a fresh session id (which makes or reuses the card's worktree), then starts the
    * owner Bot's task thread under exactly that id, as `launchCardCheck` does for a check. The claim
    * is the run's binding, so nothing binds it again. Rejects with the client's refusal for
-   * KanbanView to word; a thread that does not start rejects with `unavailable`, and the claim
-   * then ends on its own. Never selects or shows the thread. With `auto` (the start runner's
-   * automatic first start), the claim carries `auto: true` under the given session id, and a
-   * thread that does not start rejects with `no_thread`. */
+   * KanbanView to word; a thread that does not start gives the claim back (`unclaim`) and rejects
+   * with `launch_blocked` when the Bot's profile preview was not launchable, else `unavailable`.
+   * Never selects or shows the thread. With `auto` (the start runner's automatic first start),
+   * the claim carries `auto: true` under the given session id, and a thread that does not start
+   * rejects with `no_thread`. */
   async function startCardLine(
     vaultId: string,
     card: KanbanCard,
@@ -8397,13 +8406,25 @@ export function App({
       auto?.signal ?? new AbortController().signal,
       [sessionId],
     );
-    if (result.started.length === 0) throw new CardLineApiError(auto ? "no_thread" : "unavailable");
+    if (result.started.length === 0) {
+      // The chat never opened, so the claim is given back at once and the card doesn't count as
+      // started. No signal (a cancelled runner still gives it back); a lost call or a client
+      // without the route leaves the claim to end on its own, as before.
+      try {
+        await cardLineApi.unclaim(vaultId, { ref: card.ref, session_id: sessionId });
+      } catch {}
+      throw new CardLineApiError(
+        auto ? "no_thread" : result.failed === "launch_blocked" ? "launch_blocked" : "unavailable",
+      );
+    }
   }
 
   /** The start runner's one start (`CardStartRunner`): `startCardLine` with `auto: true`
    * under the runner's session id, so a retry after `busy` replays the same claim. `busy` for the
    * refusals that clear by themselves or once the owner frees worktrees (`card_held`,
-   * `card_busy`, `tasks_full`, `overloaded`, `card_cleaning`, `limit`, `folder_busy`), blocked
+   * `card_busy`, `tasks_full`, `overloaded`, `card_cleaning`, `limit`, `folder_busy`), the four
+   * launch codes (`provider_unavailable`, `models_unread`, `model_unlisted`, `launch_blocked`:
+   * the Bot's profile can't start a chat now, and fixing it lets the card start by itself), blocked
    * sessions or no task-thread room (`unavailable` from the shared body) and a lost request (any
    * error that is not the client's own); `held` for `auto_held` and `auto_full`, which every card
    * would get, so the runner stops that pass; `refused` for every other refusal code; `failed`
@@ -8432,6 +8453,10 @@ export function App({
         "card_cleaning",
         "limit",
         "folder_busy",
+        "provider_unavailable",
+        "models_unread",
+        "model_unlisted",
+        "launch_blocked",
       ];
       return waits.includes(error.code) ? "busy" : "refused";
     }
@@ -8588,10 +8613,13 @@ export function App({
    * out fails the typecheck instead of going quietly dead. */
   function cardLineProps(
     vaultId: string,
+    api: CardLineApi,
   ): Required<
     Pick<
       KanbanViewProps,
       | "onStartCard"
+      | "onCheckStarts"
+      | "autoIds"
       | "cardCopy"
       | "readPublish"
       | "onPublishCard"
@@ -8601,6 +8629,9 @@ export function App({
   > {
     return {
       onStartCard: (card, botId) => startCardLine(vaultId, card, botId),
+      // `async`, so a client without `check` rejects (KanbanView shows nothing) instead of throwing.
+      onCheckStarts: async (cards) => api.check(vaultId, cards),
+      autoIds,
       cardCopy: (ref) => {
         const row = cardCopyRow(vaultId, ref);
         if (row === null) return null;
@@ -9081,7 +9112,7 @@ export function App({
               }}
               asking={askingSessions}
               cardChip={(ref: string) => cardExtras(activeVault.workspace_id, ref)}
-              {...(cardLineApi ? cardLineProps(activeVault.workspace_id) : {})}
+              {...(cardLineApi ? cardLineProps(activeVault.workspace_id, cardLineApi) : {})}
             />
           ) : (
             <div className="bots-view">

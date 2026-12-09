@@ -831,6 +831,56 @@ describe("Bots API", () => {
     });
   });
 
+  describe("launch", () => {
+    const launch = {
+      code: "model_unlisted",
+      field: "runtime.model",
+      reason: "model_unobserved",
+      model: "opus[1m]",
+      closest: "opus",
+    };
+    const listed = (row: unknown) =>
+      createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row)))).list();
+
+    it.each([
+      null,
+      launch,
+      { code: "provider_unavailable", field: null, reason: null, model: null, closest: null },
+      { ...launch, code: "launch_blocked", closest: null },
+      { ...launch, code: "models_unread", reason: "evidence_unavailable", closest: null },
+    ])("accepts launch %j and keeps the row untouched", async (value) => {
+      const row = { ...bot, launch: value };
+      expect(await listed(row)).toEqual(listing(row));
+    });
+
+    it("accepts a row with no launch key", async () => {
+      expect(await listed(bot)).toEqual(listing(bot));
+    });
+
+    it.each([
+      "model_unlisted",
+      [],
+      { ...launch, extra: true },
+      { code: launch.code, field: null, reason: null, model: null },
+      { ...launch, code: "busy" },
+      { ...launch, code: 7 },
+      { ...launch, field: 7 },
+      { ...launch, reason: "x".repeat(257) },
+      { ...launch, model: "x".repeat(257) },
+      { ...launch, closest: "\ud800" },
+      { ...launch, closest: undefined },
+    ])("rejects malformed launch %#", async (value) => {
+      await expect(listed({ ...bot, launch: value })).rejects.toMatchObject({
+        code: "invalid_response",
+      });
+    });
+
+    it("accepts strings at 256 characters", async () => {
+      const row = { ...bot, launch: { ...launch, reason: "x".repeat(256) } };
+      expect(await listed(row)).toEqual(listing(row));
+    });
+  });
+
   describe("cardRun", () => {
     const RUN = "00000000-0000-4000-8000-000000000007";
     const THREAD = "00000000-0000-4000-8000-000000000008";

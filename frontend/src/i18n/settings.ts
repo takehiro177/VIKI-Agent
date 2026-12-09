@@ -39,7 +39,7 @@ export const catalog = defineCatalog({
     "settings.page.workspaces.desc":
       "Your vault holds your notes and is where chats start. Switch to another vault here.",
     "settings.page.bots.desc":
-      "See when a Kanban card starts by itself: the projects switched to Bots work on their own, and the tag a card carries to run in each one.",
+      "See when a Kanban card starts by itself: the projects switched to Bots work on their own, and the tag a card carries to run in each one. Bots that can't start a chat are listed with the reason.",
     "settings.page.persona.desc":
       "Read and edit your vault's AGENTS.md and CLAUDE.md, and choose how the assistant responds in its Persona section.",
     "settings.page.privacy.desc":
@@ -72,6 +72,19 @@ export const catalog = defineCatalog({
     "settings.bots.read_failed": "The Bots couldn't be read. Open this page again to try again.",
     "settings.bots.loading": "Reading this vault's Bots…",
     "settings.bots.guide": "How cards start by themselves",
+    "settings.bots.stuck_title": "Bots that can't start a chat",
+    "settings.bots.stuck.provider_unavailable":
+      "Claude Code isn't ready to start chats. Check it in Settings › Providers.",
+    "settings.bots.stuck.models_unread":
+      "VIKI Agent hasn't read Claude Code's model list since it changed. Start any chat once, then try again.",
+    "settings.bots.stuck.model_unlisted":
+      "Its profile pins {model}, which Claude Code doesn't list now.",
+    "settings.bots.stuck.launch_blocked": "Its profile can't start a chat now.",
+    "settings.bots.switch": "Switch to {model}",
+    "settings.bots.switched": "Switched to {model}.",
+    "settings.bots.switch_changed": "This profile changed. Open this page again.",
+    "settings.bots.switch_failed":
+      "Couldn't switch the model. Try again, or edit the profile in Bot settings.",
     "settings.vault.lead":
       "Your vault holds your notes and is where chats start. A project's trust, sharing and Claude account are on its page in Projects.",
     "settings.vault.account_heading": "Claude account per vault",
