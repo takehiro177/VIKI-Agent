@@ -9,6 +9,7 @@
  */
 
 import type { ChangeProposalItem, QuestionProposalItem } from "../../state/decisionsApi";
+import type { LiveNowState } from "../../state/liveNow";
 
 export const CANDIDATES = [
   "approvals",
@@ -527,6 +528,56 @@ export interface LearningView {
   inbox_triage: LearningInboxTriage[];
 }
 
+export const PICTURE_COUNTS = [
+  "chats",
+  "worktrees",
+  "cards",
+  "checks",
+  "approvals",
+  "tasks",
+] as const;
+export type PictureCount = (typeof PICTURE_COUNTS)[number];
+export const PICTURE_FLAGS = {
+  chat: ["waiting", "failed", "stalled", "unopened", "context_full"],
+  card: ["needs_you"],
+  check: ["failed"],
+  task: ["overdue"],
+} as const;
+export type PictureKind = keyof typeof PICTURE_FLAGS;
+export type PictureFlag = (typeof PICTURE_FLAGS)[PictureKind][number];
+export const PICTURE_SOURCES = ["chat watch", "kanban", "saved checks", "vault tasks"] as const;
+export type PictureSource = (typeof PICTURE_SOURCES)[number];
+export const PICTURE_ACTIONS = ["open_chat", "open_note", "open_code"] as const;
+
+/** One thing VIKI sees: a chat, card, check or task that needs the owner. */
+export interface PictureLineView {
+  kind: PictureKind;
+  key: string;
+  flag: PictureFlag;
+  /** A chat line's live state; null on the other kinds. */
+  state: LiveNowState | null;
+  title: string;
+  /** A stamp, or "" when the source has none. */
+  since: string;
+  source: PictureSource;
+  /** A `context_full` line's percent; null otherwise. */
+  percent: number | null;
+  /** A chat line's worktree name when it runs in one; null otherwise. */
+  worktree: string | null;
+  /** Only `open_chat`, `open_note` or `open_code`. */
+  action: ItemAction;
+}
+
+/** What VIKI sees of the owner's chats, cards, checks and tasks. `at` is "" and `lines` empty
+ * unless `state` is "seen". */
+export interface PictureView {
+  state: "off" | "none" | "seen";
+  at: string;
+  chats: boolean;
+  counts: Record<PictureCount, number>;
+  lines: PictureLineView[];
+}
+
 export interface PageView {
   enabled: boolean;
   /** The stored setting: a stamp, or "" when not paused. */
@@ -568,6 +619,8 @@ export interface PageView {
   message_drafts: { today: number; limit: number };
   data: { episodes: number; oldest: string | null; max: number; retention_days: number };
   learning: LearningView;
+  /** Null when an older server sends none, or sends one this client cannot read. */
+  picture: PictureView | null;
 }
 
 /** One model call; the client marks "this chat" when `session_id` is the open chat. */
