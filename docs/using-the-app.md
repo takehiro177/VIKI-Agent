@@ -1831,14 +1831,15 @@ project, so this auto-mode chat can't continue", unless your default mode is Aut
 In that project a card can also start by itself. While a VIKI Agent window is open on the vault, a
 todo code card with exactly one `project/<slug>` tag of that project, starts
 within about a minute. At most 2 such cards run at once; your own **Start** clicks don't count.
-Only a card that has never started does this: a stopped or failed card waits for your **Start**.
-Decision's **Stop all** stops the cards that started by themselves and holds new automatic starts
-for one check interval, and the plan-usage pause holds them too. After an app restart, no card
-starts by itself until a chat has run a turn. **Proactive VIKI** Off or Pause and quiet hours don't
-hold these starts; the project switch does. A card that started by itself shows "Started by
-itself" until the app restarts. A card that can't start because of its tag or its Bot says why on
-the card, with a button when the fix is in a Bot's settings or in Bots, and **Settings › Bots**
-lists the three conditions.
+Only a card that has never started does this: a stopped or failed card waits for your **Start**. A
+Bot-thread turn that names the card is not a start, so a card one Bot hands to another in a Bot
+thread still starts by itself. Decision's **Stop all** stops the cards that started by themselves
+and holds new automatic starts for one check interval, and the plan-usage pause holds them too.
+After an app restart, no card starts by itself until a chat has run a turn. **Proactive VIKI** Off
+or Pause and quiet hours don't hold these starts; the project switch does. A card that started by
+itself shows "Started by itself" until the app restarts. A card that can't start because of its tag
+or its Bot says why on the card, with a button when the fix is in a Bot's settings or in Bots, and
+**Settings › Bots** lists the three conditions.
 
 A card the Checker passed also publishes by itself in that project, within about a minute while a
 window is open: the commit the check started from is pushed and a draft pull request opens, with

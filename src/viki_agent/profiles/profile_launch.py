@@ -27,7 +27,7 @@ from viki_agent.conversations.drafts import (
     draft_scope,
     require_private_store,
 )
-from viki_agent.domain import ProviderReadiness, Workspace
+from viki_agent.domain import CARD_VAULT_POLICIES, ProviderReadiness, Workspace
 from viki_agent.drivers.base import StartFacts
 from viki_agent.llm.connections import PREFIX, ConnectionError, Connections
 from viki_agent.messaging import bot_memory_rule
@@ -736,9 +736,10 @@ class ProfileLaunchService:
     ) -> dict[str, str | None] | None:
         """The code copy bound to this session that a Bot's chat works in: its folder and
         branch. None when there is no such copy (a first send makes none; a card's Start does),
-        the vault is not ordinary, or the copy is not ready or its folder is no longer a
-        trusted, persistent code folder. A copy bound under other provenance or to another Bot
-        raises `launch_changed`: its start refuses (`BotCode.resolve`) rather than fall back."""
+        the vault is neither ordinary nor protected, or the copy is not ready or its folder is no
+        longer a trusted, persistent code folder. A copy bound under other provenance or to
+        another Bot raises `launch_changed`: its start refuses (`BotCode.resolve`) rather than
+        fall back."""
         session_id, bot_id = binding["session_id"], binding["bot_id"]
         with self.store._connection() as connection:
             bound = connection.execute(
@@ -757,8 +758,8 @@ class ProfileLaunchService:
         if not interactive or bot_id is None or bot != bot_id:
             raise ProfileError("launch_changed")
         if (
-            binding["policy"] != "ordinary"
-            or workspace.policy != "ordinary"
+            binding["policy"] not in CARD_VAULT_POLICIES
+            or workspace.policy not in CARD_VAULT_POLICIES
             or worktree_state != "ready"
         ):
             return None

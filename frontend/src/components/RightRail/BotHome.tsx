@@ -24,7 +24,12 @@ import {
   startTarget,
   wakeTarget,
 } from "../Kanban/kanbanCards";
-import { checkerSeated, wakeMessage, wakeThreadMessage } from "../Kanban/kanbanMessage";
+import {
+  cardLineWords,
+  checkerSeated,
+  wakeMessage,
+  wakeThreadMessage,
+} from "../Kanban/kanbanMessage";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "../Kanban/useCardAnswer";
 import { useKanbanRead } from "../Kanban/useKanbanRead";
 import { Loading } from "../Loading/Loading";
@@ -404,7 +409,8 @@ function BotHomeRead({
 
   /** A stopped card's Resume: the run's own Bot (never the card's current wake target), at most
    * one in flight, as KanbanView's `resumeItem`. A code card (`startTarget` answers start)
-   * resumes through Start with its owner Bot instead, so its worktree is reused. */
+   * resumes through Start with its owner Bot instead, so its worktree is reused; a refused Start
+   * carries the refusal's words in the `resume_failed` notice. */
   async function resumeItem(item: NeedsYouItem): Promise<void> {
     if (resumingRef.current) return;
     const view = runs.get(item.card.ref);
@@ -416,11 +422,17 @@ function BotHomeRead({
     setResuming(true);
     let result: WakeResult;
     let runBot = view.bot;
+    let reason: string | undefined;
     try {
       if (starting && onStartCard) {
         runBot = starting.bot;
-        await onStartCard(item.card, starting.botId);
-        result = "thread";
+        try {
+          await onStartCard(item.card, starting.botId);
+          result = "thread";
+        } catch (error) {
+          result = "failed";
+          reason = cardLineWords(error);
+        }
       } else if (onResume) {
         result = await onResume(view.bot, item.card.ref);
       } else {
@@ -437,7 +449,12 @@ function BotHomeRead({
         ? { kind: "resumed", title: item.card.title, bot: runBot }
         : result === "full"
           ? { kind: "resume_full", title: item.card.title, bot: runBot }
-          : { kind: "resume_failed", title: item.card.title, bot: runBot },
+          : {
+              kind: "resume_failed",
+              title: item.card.title,
+              bot: runBot,
+              ...(reason === undefined ? {} : { reason }),
+            },
     );
   }
 

@@ -113,6 +113,7 @@ export const catalog = defineCatalog({
     "kanban.notice.resume_full":
       "{bot} is full (Tasks at once per Bot); Resume again when one of its tasks ends.",
     "kanban.notice.resume_failed": "Couldn't resume {title} with {bot}.",
+    "kanban.notice.resume_refused": "Couldn't resume {title} with {bot}. {reason}",
     "kanban.wake.message":
       "Kanban: I answered one of your cards. Load /kanban, then continue the card whose newest Handoff line is mine. {check}",
     "kanban.wake.thread":
@@ -220,7 +221,7 @@ export const catalog = defineCatalog({
       "VIKI Agent can't read this folder's Git settings safely.",
     "kanban.refusal.baseline_changed":
       "These settings changed in another window. Review them again.",
-    "kanban.refusal.vault_not_ordinary": "Cards start only in a vault VIKI Agent may write to.",
+    "kanban.refusal.vault_not_ordinary": "Cards start only in an ordinary or protected vault.",
     "kanban.refusal.vault_unavailable": "Can't read the vault right now. Try again in a moment.",
     "kanban.refusal.card_not_found": "Can't find this card. Refresh Kanban.",
     "kanban.refusal.invalid_input": "That request wasn't valid. Refresh Kanban and try again.",

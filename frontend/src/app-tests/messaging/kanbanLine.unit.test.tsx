@@ -355,8 +355,10 @@ function cardLineApi() {
   } satisfies CardLineApi;
 }
 
-function shellApi(auto: readonly string[] = []) {
-  const vault = workspaceFixture({ root_physical_id: "1:2" });
+type VaultPolicy = "ordinary" | "protected" | "existing_readonly";
+
+function shellApi(auto: readonly string[] = [], policy: VaultPolicy = "ordinary") {
+  const vault = workspaceFixture({ root_physical_id: "1:2", policy });
   const code = workspaceFixture({
     workspace_id: CODE_ID,
     kind: "code",
@@ -380,7 +382,7 @@ function shellApi(auto: readonly string[] = []) {
           id: FAKE_WORKSPACE_ID,
           name: vault.name,
           kind: "vault",
-          policy: "ordinary",
+          policy,
           source: "created",
           layout: "unknown",
           aliased: false,
@@ -407,6 +409,7 @@ function mount(
     todoStatus?: "todo" | "blocked";
     auto?: readonly string[];
     moreTodo?: readonly string[];
+    policy?: VaultPolicy;
     over?: Partial<AppProps>;
   } = {},
 ) {
@@ -421,7 +424,7 @@ function mount(
       viki={viki}
       rest={fakeRest({ sessions: [] })}
       durable={fakeDurable()}
-      shell={shellApi(options.auto)}
+      shell={shellApi(options.auto, options.policy)}
       codeApi={codeApi}
       rootsApi={rootsApi}
       syncApi={sync}
@@ -682,6 +685,38 @@ test("R1: a claim whose thread does not start is not asked again", async () => {
   expect(retryTimer(timeouts)).toBeUndefined();
   expect(line.start).toHaveBeenCalledTimes(1);
   expect(launch.prepare).toHaveBeenCalledTimes(1);
+}, 30_000);
+
+test("in a protected vault a switched-on project's todo card starts by itself", async () => {
+  const { line } = mount({ auto: [CODE_ID], policy: "protected" });
+  await waitFor(() => expect(line.start).toHaveBeenCalledTimes(1));
+  expect(line.start.mock.calls[0]?.[1]).toEqual({
+    ref: TODO_REF,
+    bot_id: ENGINEER,
+    session_id: expect.any(String),
+    auto: true,
+  });
+}, 30_000);
+
+test("in a protected vault the Checker launcher checks a review card", async () => {
+  const { bots } = mount({ bots: [engineer, checker([])], check: "", policy: "protected" });
+  await waitFor(() => expect(bots.cardRun).toHaveBeenCalled());
+  expect(bots.cardRun.mock.calls[0]?.[1]).toEqual(
+    expect.objectContaining({ ref: REVIEW_REF, kind: "check" }),
+  );
+}, 30_000);
+
+test("a read-only vault starts and checks nothing by itself", async () => {
+  const { line, bots } = mount({
+    bots: [engineer, checker([])],
+    check: "",
+    auto: [CODE_ID],
+    policy: "existing_readonly",
+  });
+  await settled();
+  await settled();
+  expect(line.start).not.toHaveBeenCalled();
+  expect(bots.cardRun).not.toHaveBeenCalled();
 }, 30_000);
 
 test("a project that is not switched on starts nothing by itself", async () => {

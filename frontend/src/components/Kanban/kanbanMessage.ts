@@ -1,5 +1,6 @@
 import type { BotRow } from "../../clients/messaging/botsApi";
-import { tf } from "../../i18n/t";
+import { en, type Key } from "../../i18n";
+import { t, tf } from "../../i18n/t";
 import { teamRoster } from "../Bots/team";
 import { visibleText } from "../Cards/visibleText";
 import { type CardAnswer, ownerLineText } from "./kanbanBody";
@@ -65,6 +66,19 @@ type RefThreadKey =
   | "kanban.wake.start_thread"
   | "kanban.wake.check_thread"
   | "kanban.wake.fix_thread";
+
+/** A card-line refusal in words: the kanban catalog's row for the code, else the projects one,
+ * else the generic line. Own keys only, so a code like "toString" reads as generic. */
+export function cardLineWords(error: unknown): string {
+  const code =
+    typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
+      ? error.code
+      : "";
+  for (const key of [`kanban.refusal.${code}`, `projects.refusal.${code}`]) {
+    if (Object.hasOwn(en, key)) return t(key as Key);
+  }
+  return t("kanban.refusal.other");
+}
 
 /** True when a Bot of this workspace holds the Checker seat. */
 export function checkerSeated(bots: readonly BotRow[], workspaceId: string): boolean {

@@ -13,6 +13,9 @@ from pathlib import Path
 from typing import Literal
 
 PolicyKind = Literal["ordinary", "existing_readonly", "protected"]
+# The vault policies whose Kanban code cards start and whose Bot sessions reach a card's code
+# copy. The copy lives in the work home, so a protected vault gets no app write from it.
+CARD_VAULT_POLICIES: frozenset[str] = frozenset({"ordinary", "protected"})
 WorkspaceKind = Literal["vault", "code", "scratch"]  # "scratch" is in-memory only; never a row
 WorkspaceSource = Literal["created", "opened", "migrated", "environment", "builtin"]
 # "environment" and "builtin" are in-memory only; the CHECK admits the first three

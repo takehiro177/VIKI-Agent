@@ -197,11 +197,16 @@ describe("startActions", () => {
     expect(startActions({ ...input, projects: PROJECTS, autoIds: new Set(["p2"]) })).toEqual([]);
   });
 
-  it("leaves out a card that has any run, live or ended, of any kind or Bot", () => {
+  it("leaves out a card that has a task, check, fix or routine run, live or ended, of any Bot", () => {
     const engineer = bot("engineer", {
       runs: [run("kanban/live.md"), run("kanban/ended.md", { state: "ended", ended_at: "x" })],
     });
-    const checker = bot("checker", { runs: [run("kanban/check.md", { kind: "check" })] });
+    const checker = bot("checker", {
+      runs: [
+        run("kanban/check.md", { kind: "check" }),
+        run("kanban/routine.md", { kind: "routine" }),
+      ],
+    });
     const out = startActions({
       workspaceId: WORKSPACE,
       bots: [engineer, checker],
@@ -210,6 +215,7 @@ describe("startActions", () => {
           card("kanban/live.md"),
           card("kanban/ended.md"),
           card("kanban/check.md"),
+          card("kanban/routine.md"),
           card("kanban/new.md"),
         ]),
       ],
@@ -217,12 +223,31 @@ describe("startActions", () => {
         "kanban/live.md": 1,
         "kanban/ended.md": 2,
         "kanban/check.md": 3,
-        "kanban/new.md": 4,
+        "kanban/routine.md": 4,
+        "kanban/new.md": 5,
       }),
       projects: PROJECTS,
       autoIds: AUTO,
     });
     expect(refs(out)).toEqual(["kanban/new.md"]);
+  });
+
+  it("offers a card whose only runs are Bot-thread runs, live or ended (one Bot handing it to another)", () => {
+    const chief = bot("chief", {
+      runs: [
+        run("kanban/ended.md", { kind: "thread", state: "ended", ended_at: "x" }),
+        run("kanban/live.md", { kind: "thread" }),
+      ],
+    });
+    const out = startActions({
+      workspaceId: WORKSPACE,
+      bots: [bot("engineer"), chief],
+      lanes: [lane("todo", [card("kanban/ended.md"), card("kanban/live.md")])],
+      listing: listingOf({ "kanban/ended.md": 1, "kanban/live.md": 2 }),
+      projects: PROJECTS,
+      autoIds: AUTO,
+    });
+    expect(refs(out)).toEqual(["kanban/ended.md", "kanban/live.md"]);
   });
 
   it("R1: a kept card whose newest run is a live auto task run is let through for its replay", () => {

@@ -858,9 +858,10 @@ A Bot worktree is made by one thing: **Start** on a code card (see [Kanban](#kan
 a project of its own to set. A card names its project with its one `project/<slug>` tag, and any Bot
 of the card's vault that works the card's owner seat can start it there. The card's project must be
 a registered, trusted and persistent project, its folder must be a Git repository's top-level folder
-with at least one commit, and the vault must be an ordinary vault. **Start** refuses anything else
-and says why. A project that isn't a Git repository with a commit yet answers "This card's project
-isn't a Git repository with a commit yet, so its worktree can't be made."
+with at least one commit, and the vault must be an ordinary or protected vault, not a read-only one.
+**Start** refuses anything else and says why. A project that isn't a Git repository with a commit
+yet answers "This card's project isn't a Git repository with a commit yet, so its worktree can't be
+made."
 
 **Start** makes a Git worktree of the project on a new `viki/bot-` branch from the project's last
 commit. The card's Engineer, Checker and fix sessions share it, whichever Bot of the vault runs
@@ -883,7 +884,9 @@ them, and Claude Code gets only that worktree. Claude Code's permissions decide 
 ### When a Bot worktree is released
 
 - **A card's end:** **Approve** or **Cancel card** releases the card's worktree, and cleanup then
-  removes or archives it.
+  removes or archives it. In a protected vault, where Kanban sends your answer to the card's Bot
+  instead of saving it, the worktree of a card that reads Done or Cancelled is released at the next
+  app start; until then it counts toward the 32.
 - **Archiving a chat:** keeps its Bot worktree.
 - **Deleting a chat, a task thread, a Bot thread or the Bot:** releases the Bot worktrees that belonged
   to it, even with **Clean up idle worktrees** off.
@@ -1450,18 +1453,18 @@ In a project switched to **Bots work on their own** (project **Settings**), a ca
 itself. While a VIKI Agent window is open on the vault, a To do code card with exactly one
 `project/<slug>` tag of that project, starts within about a minute. At most 2 such
 cards run at once; **Start** clicks of your own don't count toward the 2. Only a card that has never
-started does this: a stopped or failed card waits for your **Start**. **Stop all** in Decision stops
-the cards that started by themselves and holds new automatic starts, and the Checker's checks and
-fixes, for one check interval, and the pause at Claude plan usage holds them too. After an app
-restart, no card starts by itself and no check or fix starts until a chat has run a turn, because
-Decision has no plan reading
-until then. **Proactive VIKI** being off or
-paused, and quiet hours, don't hold these starts; the project switch does. A card that started by
-itself shows "Started by itself" until the app restarts. A card that can't start because of its
-tag or its Bot says what is missing on the card; when no Bot works the card's seat, **Open Bots**
-opens the Bots page. A card needs three things to start by itself: the project switch, the card's
-one `project/<slug>` tag of a registered, trusted project, and a Bot of the vault that works its
-owner seat.
+started does this: a stopped or failed card waits for your **Start**. A Bot-thread turn that names
+the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself.
+**Stop all** in Decision stops the cards that started by themselves and holds new automatic starts,
+and the Checker's checks and fixes, for one check interval, and the pause at Claude plan usage holds
+them too. After an app restart, no card starts by itself and no check or fix starts until a chat has
+run a turn, because Decision has no plan reading until then. **Proactive VIKI** being off or paused,
+and quiet hours, don't hold these starts; the project switch does. A card that started by itself
+shows "Started by itself" until the app restarts. A card that can't start because of its tag or its
+Bot says what is missing on the card; when no Bot works the card's seat, **Open Bots** opens the
+Bots page. A card needs three things to start by itself: the project switch, the card's one
+`project/<slug>` tag of a registered, trusted project, and a Bot of the vault that works its owner
+seat.
 
 In the same project, a card publishes by itself too. While a VIKI Agent window is open on the vault, a
 review card the Checker passed gets its draft pull request within about a minute, with the commit
@@ -1567,8 +1570,8 @@ the worker hands the card to Checker as a thread participant (see
 [Handoffs and Checker review](#handoffs-and-checker-review)), who writes only the card's
 `## Check` section. Everywhere else in VIKI Agent, a Bot asks for a check by setting the card to
 `review` with an empty `## Check`. VIKI Agent itself runs the check while a VIKI Agent window is
-open on a vault whose Kanban saves to it, that window is online, and a Bot holds the team's
-Checker seat; a vault whose Kanban doesn't save to VIKI Agent gets no check at all.
+open on an ordinary or protected vault, that window is online, and a Bot holds the team's
+Checker seat; a read-only vault gets no check at all.
 
 A card a Bot sets to `review` this way (its newest Handoff line names a seat and says `review`)
 gets one check: VIKI Agent starts the Checker Bot in a new task thread naming the card, and the
@@ -1589,7 +1592,7 @@ does. **Stop all** (for one check interval), the pause at Claude plan usage and,
 restart, the time until a chat has run a turn hold its checks and fixes; each waits and is tried
 again about a minute later. It leaves out a card you answered yourself with **Review as is**, one whose `## Check`
 already holds a verdict from before VIKI Agent started checking it, a Bot thread's own card, and
-a vault whose Kanban doesn't save to VIKI Agent. A few limits: it runs only while a VIKI Agent
+a read-only vault. A few limits: it runs only while a VIKI Agent
 window is open on that vault (a card set to review while none is open is checked once one is); a
 vault with more cards in `kanban/` than Kanban can read at once (see [Kanban](#kanban) above) gets
 no automatic checks; and taking the Checker Bot off its seat turns it off.
