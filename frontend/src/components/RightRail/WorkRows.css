@@ -18,8 +18,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-left: -4px;
-  padding: 3px 4px;
+  padding: 3px 0;
   border: none;
   background: none;
   text-align: left;
@@ -33,6 +32,17 @@
 .work-fold-caret {
   flex: none;
   display: inline-flex;
+}
+
+/* The turn as `.rail-fold`'s chevron (LeftRail.css): 0.12s, motion-safe. */
+@media (prefers-reduced-motion: no-preference) {
+  .work-fold-caret {
+    transition: transform 0.12s ease;
+  }
+}
+
+html[data-motion="reduce"] .work-fold-caret {
+  transition: none;
 }
 
 .work-fold-head[aria-expanded="true"] .work-fold-caret {
@@ -171,13 +181,13 @@ button.work-row:hover {
   white-space: nowrap;
 }
 
-/* Type, colour and hover as `.bot-home-more` (BotHome.css); the left padding puts the text where the
-   rows' own text starts (1px border + 6px padding). */
+/* Type, colour and hover as `.bot-home-more` (BotHome.css); a link with no fill sits on the
+   sidebar's text edge 0, like the fold heads above it. */
 .work-more {
   display: block;
   min-height: 28px;
   margin-top: 2px;
-  padding: 4px 7px;
+  padding: 4px 0;
   border: none;
   background: none;
   font: inherit;
@@ -192,7 +202,7 @@ button.work-row:hover {
 
 .work-note {
   margin: 4px 0 0;
-  padding: 0 6px;
+  padding: 0;
   font-size: 12px;
   color: var(--t3);
   overflow-wrap: anywhere;
@@ -203,6 +213,11 @@ button.work-row:focus-visible,
 .work-more:focus-visible {
   outline: 2px solid var(--or);
   outline-offset: 2px;
+}
+
+/* A row spans the list's width, so its ring sits inside, as `.explorer-row`'s does. */
+button.work-row:focus-visible {
+  outline-offset: -2px;
 }
 
 @media (forced-colors: active) {

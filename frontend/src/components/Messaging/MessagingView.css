@@ -3,6 +3,10 @@
   padding: clamp(16px, 3vw, 40px);
   color: var(--t1);
 }
+/* Back's row sits outside the view, so it takes the view's own inline padding to share its edge. */
+.page-back:has(+ .messaging-view) {
+  padding-inline: clamp(16px, 3vw, 40px);
+}
 .messaging-view h2 {
   margin: 0;
   color: var(--t0);

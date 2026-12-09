@@ -6374,7 +6374,7 @@ export function App({
   function renderBack(onBack: () => void): ReactNode {
     const unavailable = backTarget.context === null;
     return (
-      <div key="page-back">
+      <div key="page-back" className="page-back">
         <button
           type="button"
           className="btn txt sm"
@@ -6388,7 +6388,7 @@ export function App({
           Back
         </button>
         {unavailable ? (
-          <span id={backReasonId}>
+          <span id={backReasonId} className="section-hint">
             {backTarget.reason === "recovery_root"
               ? "Back is unavailable in Recovery mode."
               : "No earlier page in this window."}
@@ -7669,12 +7669,20 @@ export function App({
           <div className="history-note jp" role="status">
             {historyErrorCopy(view.historyError)}
             {view.historyError === "busy" ? (
-              <button type="button" onClick={() => viki.actions.reloadHistory(sid)}>
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => viki.actions.reloadHistory(sid)}
+              >
                 Reload
               </button>
             ) : null}
             {view.historyError !== "transcript_missing" ? (
-              <button type="button" onClick={() => viki.actions.openTranscript(sid)}>
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => viki.actions.openTranscript(sid)}
+              >
                 Open conversation record
               </button>
             ) : null}
@@ -7683,7 +7691,11 @@ export function App({
         {view.truncated ? (
           <div className="history-note jp" role="status">
             This window leaves out some of the older run content.
-            <button type="button" onClick={() => viki.actions.openTranscript(sid)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => viki.actions.openTranscript(sid)}
+            >
               Open conversation record
             </button>
           </div>
@@ -7698,7 +7710,11 @@ export function App({
         view.turns.some((turn) => turn.history && promptCut(turn)) ? (
           <div className="history-note jp" role="status">
             This window cuts off part of a long sent message partway through.
-            <button type="button" onClick={() => viki.actions.openTranscript(sid)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => viki.actions.openTranscript(sid)}
+            >
               Open conversation record
             </button>
           </div>
@@ -9503,7 +9519,7 @@ export function App({
       return (
         <>
           {renderBack(goBack)}
-          <h1 ref={focusOnMount} tabIndex={-1}>
+          <h1 ref={focusOnMount} tabIndex={-1} className="sr-only">
             Capabilities
           </h1>
           <CapabilitiesView
@@ -10738,7 +10754,7 @@ export function App({
           {metadata.error ? (
             <p role="status">
               Session settings could not be loaded or saved.{" "}
-              <button type="button" onClick={() => void metadata.reload()}>
+              <button type="button" className="btn txt sm" onClick={() => void metadata.reload()}>
                 Reload
               </button>
             </p>
@@ -11310,12 +11326,13 @@ export function App({
             <p>{tf("shell.needs_you.notice_footer", {})}</p>
             <button
               type="button"
+              className="btn alt sm"
               disabled={noticePending}
               onClick={() => void requestDesktopNotices()}
             >
               {tf("shell.needs_you.notice_on", {})}
             </button>
-            <button type="button" onClick={() => setNoticeDismissed(true)}>
+            <button type="button" className="btn txt sm" onClick={() => setNoticeDismissed(true)}>
               {tf("shell.needs_you.notice_later", {})}
             </button>
             {noticeError ? <p role="alert">{t(noticeError)}</p> : null}
@@ -12671,6 +12688,7 @@ export function App({
             This conversation is closed.
             <button
               type="button"
+              className="btn txt sm"
               onClick={() => restoreText(editor?.text ?? "", editor?.attachments)}
             >
               Open in a new message box
@@ -12872,22 +12890,38 @@ export function App({
           {editor?.status === "unavailable" &&
           !editor.pendingCommand &&
           editor.conflictRevision === null ? (
-            <button type="button" onClick={() => void editors.flush(editorKey)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => void editors.flush(editorKey)}
+            >
               Retry save
             </button>
           ) : null}
           {editor?.pendingCommand ? (
-            <button type="button" onClick={() => void editors.recoverPending(editorKey)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => void editors.recoverPending(editorKey)}
+            >
               Check send result
             </button>
           ) : null}
           {editor?.pendingCommand && !editor.submitting && !editor.lastReceipt ? (
-            <button type="button" onClick={() => void editors.retryPending(editorKey)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => void editors.retryPending(editorKey)}
+            >
               Recheck the same send's receipt
             </button>
           ) : null}
           {editor?.conflictRevision != null ? (
-            <button type="button" onClick={() => void editors.reviewConflict(editorKey)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => void editors.reviewConflict(editorKey)}
+            >
               Review the saved draft
             </button>
           ) : null}
@@ -12898,7 +12932,11 @@ export function App({
                 Check the send history, then tidy up the message box. The text also remains in the
                 send history.
               </p>
-              <button type="button" onClick={() => editors.releaseAccepted(editorKey)}>
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => editors.releaseAccepted(editorKey)}
+              >
                 Checked the record · Continue editing
               </button>
             </>
@@ -12908,11 +12946,16 @@ export function App({
           <div className="draft-conflict jp">
             <p>Saved draft</p>
             <pre>{editor.conflictDraft.text || "(empty draft)"}</pre>
-            <button type="button" onClick={() => void editors.reconcile(editorKey, "keep-local")}>
+            <button
+              type="button"
+              className="btn alt sm"
+              onClick={() => void editors.reconcile(editorKey, "keep-local")}
+            >
               Save what you typed
             </button>
             <button
               type="button"
+              className="btn txt sm"
               onClick={() => {
                 restoreText(editor.conflictDraft?.text ?? "", editor.conflictDraft?.attachments);
               }}
@@ -12945,6 +12988,7 @@ export function App({
                   <li key={entry.key}>
                     <button
                       type="button"
+                      className="btn txt sm"
                       onClick={() => {
                         setForkArmedFrom(null);
                         if (appSnapshot.sessions[entry.key]) select(entry.key);
@@ -13088,7 +13132,7 @@ export function App({
             {archiveOpen ? (
               <>
                 <ConversationHeader title={archiveOpen.session.title} />
-                <button type="button" onClick={() => setArchiveOpen(null)}>
+                <button type="button" className="btn txt sm" onClick={() => setArchiveOpen(null)}>
                   Back to chat
                 </button>
                 <HeaderTrail {...(toolsToggle ? { tools: toolsToggle } : {})} />

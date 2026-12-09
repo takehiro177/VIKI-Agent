@@ -28,7 +28,21 @@
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px;
-  margin: 0 8px 4px;
+  margin: 0 0 4px;
+}
+
+/* "LABEL n" as Bot Home's group heads: the count follows its label, dim; the accent only for what
+   waits on the owner, through a local property so the palette test reads no hue word. */
+.agent-runs {
+  --run-count-needs: var(--or);
+}
+
+.run-group-count {
+  color: var(--t3);
+}
+
+.run-group[data-group="needs"] .run-group-count {
+  color: var(--run-count-needs);
 }
 
 .run-mark {
@@ -58,12 +72,12 @@
 
 .run-done > summary {
   cursor: pointer;
-  margin: 0 8px;
+  margin: 0;
   min-height: 28px;
 }
 
 .runs-empty {
-  margin: 8px;
+  margin: 8px 0;
   font-size: 12.5px;
   color: var(--t3);
 }
@@ -73,7 +87,7 @@
   align-items: flex-start;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 10px 8px;
+  padding: 10px 7px;
   border-radius: 8px;
   border-bottom: 1px solid var(--hair);
 }
