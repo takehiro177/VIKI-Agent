@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import copy
 import hashlib
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from starlette.testclient import TestClient
 
-from tests.messaging.test_bots import _bind_chat, _bot, _id
+from tests.messaging.test_bots import _bind_chat, _bot, _group_member, _id, _owned_chat
 from tests.messaging.test_bots import service as service
 from tests.messaging.test_bots_api import BEARER, WRITE, Rig
+from viki_agent.automation.routines import stamp
 from viki_agent.conversations.session_metadata import SessionMetadataService
+from viki_agent.messaging.bot_episodes import EpisodeStore
 from viki_agent.messaging.bot_threads import BotThreadService
 from viki_agent.messaging.bots import BotError, BotService
 
 AT = "2026-10-14T00:00:00.000Z"
+NOW = datetime(2026, 11, 23, 9, 0, tzinfo=UTC)
 
 
 def group(bot: dict[str, Any]) -> dict[str, Any]:
@@ -402,3 +406,128 @@ def test_group_routes_require_auth_origin_and_revision(service: BotService) -> N
             ).status_code
             == 200
         )
+
+
+def _own_marks(service: BotService) -> dict[str, tuple[str, str, str]]:
+    with service.store._connection() as connection:
+        rows = connection.execute(
+            "SELECT session_id,bot_id,workspace_id,sources FROM bot_session_taint"
+        ).fetchall()
+    return {row[0]: (row[1], row[2], row[3]) for row in rows}
+
+
+def test_removing_a_thread_keeps_the_mark_its_peers_inherited(service: BotService) -> None:
+    bot = _bot(service)
+    reader, peer = (_owned_chat(service, bot) for _ in range(2))
+    thread_id = _group_member(service, bot, reader)
+    with service.store._connection(write=True) as connection:
+        connection.execute("INSERT INTO bot_thread_sessions VALUES (?,?)", (thread_id, peer))
+    store = EpisodeStore(service.store)
+    info = store.session(reader)
+    assert info is not None
+    store.mark_tainted(reader, info, "web", stamp(NOW))
+    assert store.tainted(peer) and set(_own_marks(service)) == {reader}
+
+    BotThreadService(service.store, service.workspaces).remove(bot["workspace_id"], thread_id, 1)
+
+    # The peer already holds what the reader relayed: it keeps the mark, now its own row, listed
+    # for the owner to clear.
+    assert store.tainted(reader) and store.tainted(peer)
+    assert _own_marks(service)[peer] == (bot["bot_id"], bot["workspace_id"], "web")
+    assert {row["session_id"] for row in store.tainted_sessions(bot["bot_id"])} == {reader, peer}
+    assert store.untaint(peer) and not store.tainted(peer)
+
+
+def test_a_save_that_drops_members_keeps_the_mark_each_inherited(service: BotService) -> None:
+    bot = _bot(service)
+    reader, peer, other, stays = (_owned_chat(service, bot) for _ in range(4))
+    groups = BotThreadService(service.store, service.workspaces)
+    state = group(bot)
+    state["members"] = [
+        {
+            "key": key,
+            "bot_id": bot["bot_id"],
+            "profile_id": bot["profile_id"],
+            "session_id": session_id,
+            "enabled": True,
+        }
+        for key, session_id in (
+            ("checker", reader),
+            ("writer", peer),
+            ("ops", other),
+            ("desk", stays),
+        )
+    ]
+    thread_id = _id()
+    groups.save(bot["workspace_id"], thread_id, 0, state)
+    store = EpisodeStore(service.store)
+    info = store.session(reader)
+    assert info is not None
+    store.mark_tainted(reader, info, "mcp", stamp(NOW))
+    store.mark_tainted(peer, info, "web", stamp(NOW))
+    assert all(store.tainted(session) for session in (other, stays))
+
+    # Dropping `other`: it keeps both sources it inherited; `stays` keeps its derived mark.
+    state["members"] = [state["members"][0], state["members"][1], state["members"][3]]
+    groups.save(bot["workspace_id"], thread_id, 1, state)
+    assert _own_marks(service)[other] == (bot["bot_id"], bot["workspace_id"], "web,mcp")
+    assert stays not in _own_marks(service) and store.tainted(stays)
+
+    # Dropping both marked sources: the member left behind keeps the mark too.
+    state["members"] = [state["members"][2]]
+    groups.save(bot["workspace_id"], thread_id, 2, state)
+    assert _own_marks(service)[stays] == (bot["bot_id"], bot["workspace_id"], "web,mcp")
+    assert all(store.tainted(session) for session in (reader, peer, other, stays))
+
+
+def _marked_group(service: BotService) -> tuple[dict[str, Any], str, str, str]:
+    """A saved group of the Bot's chat, which sent a message and read the web, and a peer:
+    the Bot, the chat's command scope, the chat and the peer."""
+    bot = _bot(service)
+    command_id, scope = source(service, bot, owner=bot["bot_id"])
+    peer = _owned_chat(service, bot)
+    state = group(bot)
+    state["members"][0]["session_id"] = bot["chat_session_id"]
+    state["members"].append({**state["members"][0], "key": "writer", "session_id": peer})
+    state["messages"] = [
+        {
+            "id": _id(),
+            "at": AT,
+            "member_key": "checker",
+            "session_id": bot["chat_session_id"],
+            "command_id": command_id,
+        }
+    ]
+    BotThreadService(service.store, service.workspaces).save(bot["workspace_id"], _id(), 0, state)
+    store = EpisodeStore(service.store)
+    info = store.session(bot["chat_session_id"])
+    assert info is not None
+    store.mark_tainted(bot["chat_session_id"], info, "web", stamp(NOW))
+    assert store.tainted(peer) and peer not in _own_marks(service)
+    return bot, scope, bot["chat_session_id"], peer
+
+
+def test_deleting_a_source_chat_keeps_the_mark_its_group_peers_inherited(
+    service: BotService,
+) -> None:
+    bot, scope, reader, peer = _marked_group(service)
+    SessionMetadataService(service.store, scope).delete(reader, 0)
+    assert BotThreadService(service.store, service.workspaces).list(bot["workspace_id"]) == {
+        "threads": []
+    }
+    store = EpisodeStore(service.store)
+    assert store.tainted(reader) and store.tainted(peer)
+    assert _own_marks(service)[peer] == (bot["bot_id"], bot["workspace_id"], "web")
+
+
+def test_resetting_source_commands_keeps_the_mark_group_peers_inherited(
+    service: BotService,
+) -> None:
+    bot, scope, reader, peer = _marked_group(service)
+    assert service.store.delete_scope_rows("commands", scope, _id()) == (1, 0)
+    assert BotThreadService(service.store, service.workspaces).list(bot["workspace_id"]) == {
+        "threads": []
+    }
+    store = EpisodeStore(service.store)
+    assert store.tainted(reader) and store.tainted(peer)
+    assert _own_marks(service)[peer] == (bot["bot_id"], bot["workspace_id"], "web")

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  type CheckConclusion,
   type PullCheckJson,
   type PullCommentsJson,
   type PullJson,
@@ -10,7 +9,7 @@ import {
 } from "../../clients/code/pullsApi";
 import { t, tf } from "../../i18n/t";
 import { draftFits, trimTrailingNewlines } from "../../state/editors";
-import { FAILED } from "../../state/pullFacts";
+import { FAILED, PENDING } from "../../state/pullFacts";
 import { GH_INSTALL_URL, issueRefusal } from "./Issues";
 import { rootRefusal } from "./rootRefusal";
 
@@ -25,7 +24,6 @@ export interface ReviewPulls {
   onSendToChat(target: PullChatTarget, text: string): Promise<string | null>;
 }
 
-const PENDING: ReadonlySet<CheckConclusion> = new Set(["PENDING", "EXPECTED"]);
 // The mark beside a check's result, so the result does not rest on its colour alone.
 const MARKS = { passed: "✓", failed: "✗", pending: "○", neutral: "–" } as const;
 

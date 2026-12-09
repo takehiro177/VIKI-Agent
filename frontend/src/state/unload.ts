@@ -11,6 +11,7 @@ import { presence } from "./view";
 export const WRITE_TOOLS: readonly string[] = [
   "Bash",
   "Edit",
+  "MultiEdit",
   "NotebookEdit",
   "PowerShell",
   "Write",

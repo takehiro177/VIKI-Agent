@@ -3,7 +3,9 @@ while a learning run builds its prompt, and kept nowhere.
 
 An excerpt holds, in order, the owner's messages (`Owner:`), the Bot's text (`Bot:`) and the names
 of the tools it started (`Tools:`), from the transcript entries stamped within the episode's
-start and end, give or take WINDOW_S. Tool results, thinking and attachments are left out. A
+start and end, give or take WINDOW_S. Tool results, thinking, attachments and user text the
+owner did not type (a compaction summary, an injected notice: `mapper.injected_user_text`) are
+left out. A
 transcript is read through the catalog's bounded reader (`catalog._read_entries`): one whole file
 up to its size limit, else its newest window, open-read-close. `owner_text` is the owner's own
 words in a main chat or task thread, the only place a profile fact may quote; a Bot-thread or
@@ -21,6 +23,7 @@ from typing import Any
 
 from viki_agent.automation.routines import parse_stamp
 from viki_agent.catalog import _read_entries
+from viki_agent.drivers.claude.mapper import injected_user_text
 from viki_agent.messaging.bot_episodes import Episode
 
 log = logging.getLogger(__name__)
@@ -92,9 +95,13 @@ def lines_for(entries: Sequence[dict[str, Any]], start: datetime, end: datetime)
             continue
         content = message.get("content")
         if entry.get("type") == "user":
-            if entry.get("isMeta") or "toolUseResult" in entry:
+            if injected_user_text(entry) or "toolUseResult" in entry:
                 continue
-            lines.extend(f"Owner: {_clip(text)}" for text in _texts(content) if text.strip())
+            lines.extend(
+                f"Owner: {_clip(text)}"
+                for text in _texts(content)
+                if text.strip() and not injected_user_text(text)
+            )
         elif entry.get("type") == "assistant":
             lines.extend(f"Bot: {_clip(text)}" for text in _texts(content) if text.strip())
             names = _tools(content)

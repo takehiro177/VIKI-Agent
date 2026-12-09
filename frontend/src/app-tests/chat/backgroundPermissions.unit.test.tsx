@@ -1354,10 +1354,16 @@ test("a proposal hand-off fills a new editor from the proposal's own text, sendi
 
 const CAP_COMMAND = "77777777-7777-4777-8777-777777777777";
 
+/** True from the start of fillEditors: from then on a draft load never answers. */
+let fillingEditors = false;
+
 /** One send record whose body restores as an empty text. Restoring opens a NEW editor and keeps
- * the current one, so repeating it fills this window's editor table; an empty body keeps every
- * restored editor out of the other-drafts list, which is what keeps the filling cheap. */
+ * the current one, so repeating it fills this window's editor table. The store drops an editor
+ * that holds nothing to make room, so fillEditors holds each restored editor's draft load open:
+ * a load in flight is work the store keeps the record for, and it adds no draft row, no save
+ * timer and no save to the render that every restore costs. */
 function durableWithSubmission(): FakeDurable {
+  fillingEditors = false;
   const durable = fakeDurable();
   const receipt: CommandReceipt = {
     command_id: CAP_COMMAND,
@@ -1372,6 +1378,8 @@ function durableWithSubmission(): FakeDurable {
   };
   durable.listCommands = async () => ({ commands: [receipt], next_after: null });
   durable.getSubmission = async () => ({ ...receipt, text: "" });
+  const load = durable.getDraft;
+  durable.getDraft = (key) => (fillingEditors ? new Promise(() => {}) : load(key));
   return durable;
 }
 
@@ -1379,6 +1387,7 @@ function durableWithSubmission(): FakeDurable {
 async function fillEditors(limit: number): Promise<void> {
   fireEvent.click(screen.getByText("Drafts and send history"));
   const restore = await screen.findByLabelText(`Restore text from send ${CAP_COMMAND}`);
+  fillingEditors = true;
   for (let index = 0; index < limit; index++) {
     if (screen.queryByText(EDITOR_FULL)) return;
     await act(async () => {

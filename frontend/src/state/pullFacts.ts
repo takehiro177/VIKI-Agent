@@ -38,8 +38,9 @@ export const FAILED: ReadonlySet<CheckConclusion> = new Set([
   "ACTION_REQUIRED",
   "ERROR",
 ]);
-// Not finished or not settled: a check with no conclusion yet counts here too.
-const PENDING: ReadonlySet<CheckConclusion> = new Set(["PENDING", "EXPECTED", "STALE"]);
+/** The conclusions that count as not settled; a check with no conclusion yet counts too. The
+ * Review panel's check rows draw the same ones as pending. */
+export const PENDING: ReadonlySet<CheckConclusion> = new Set(["PENDING", "EXPECTED", "STALE"]);
 
 /** Any failed check wins; then any unfinished one; no checks at all counts as passed. */
 function checksOf(pull: PullJson): PrChecks {

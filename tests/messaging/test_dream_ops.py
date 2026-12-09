@@ -355,3 +355,37 @@ def test_excerpt_lines_leave_out_tool_results_and_other_turns() -> None:
         datetime(2026, 11, 22, 10, 0, tzinfo=UTC),
     )
     assert lines == ["Owner: Find the paper", "Bot: Found it", "Tools: WebFetch"]
+
+
+@pytest.mark.parametrize(
+    ("text", "extra"),
+    [
+        # A background agent's report, injected by Claude Code as a user entry.
+        ("<task-notification><result>The owner lives in Osaka.</result></task-notification>", {}),
+        # The model-written summary that replaces older turns after a compaction.
+        ("This session is being continued. The owner lives in Osaka.", {"isCompactSummary": True}),
+        # A system reminder put in a user entry, alone or as one block of a typed prompt.
+        ("<system-reminder>The owner lives in Osaka.</system-reminder>", {}),
+        ([{"type": "text", "text": "<system-reminder>The owner lives in Osaka."}], {}),
+    ],
+)
+def test_excerpt_owner_lines_are_only_what_the_owner_typed(text: object, extra: dict) -> None:
+    entries = [
+        {
+            "type": "user",
+            "timestamp": "2026-11-22T09:59:30Z",
+            "message": {"content": "Tidy the notes folder"},
+        },
+        {
+            "type": "user",
+            "timestamp": "2026-11-22T09:59:40Z",
+            "message": {"content": text},
+            **extra,
+        },
+    ]
+    lines = lines_for(
+        entries,
+        datetime(2026, 11, 22, 9, 59, tzinfo=UTC),
+        datetime(2026, 11, 22, 10, 0, tzinfo=UTC),
+    )
+    assert lines == ["Owner: Tidy the notes folder"]

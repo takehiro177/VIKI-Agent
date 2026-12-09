@@ -99,6 +99,43 @@ describe("Bots API", () => {
       await expect(api.threads?.(BOT)).rejects.toMatchObject({ code: "invalid_response" });
     }
   });
+  it("counts a saved Bot thread's title in code points, as the server does", async () => {
+    const saved = (title: string, threadId = "00000000-0000-4000-8000-0000000000a1") => ({
+      thread_id: threadId,
+      workspace_id: WORKSPACE,
+      revision: 1,
+      created_at: STAMP,
+      updated_at: STAMP,
+      state: {
+        title,
+        phase: "idle",
+        members: [
+          { key: "chief", bot_id: BOT, profile_id: PROFILE, session_id: null, enabled: true },
+        ],
+        messages: [],
+      },
+    });
+    const asked = (threads: unknown[]) =>
+      createBotsApi("t", vi.fn<typeof fetch>().mockResolvedValue(ok({ threads }))).groups?.(
+        WORKSPACE,
+      );
+    // 100 emoji are 100 code points (inside the server's 128) and 200 UTF-16 units.
+    const emoji = "😀".repeat(100);
+    const other = saved("plain", "00000000-0000-4000-8000-0000000000a2");
+    expect((await asked([saved(emoji), other]))?.threads).toHaveLength(2);
+    expect((await asked([saved("😀".repeat(128))]))?.threads).toHaveLength(1);
+    await expect(asked([saved("😀".repeat(129))])).rejects.toMatchObject({
+      code: "invalid_response",
+    });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(ok(saved(emoji)));
+    const echoed = await createBotsApi("t", fetcher).saveGroup?.(
+      WORKSPACE,
+      "00000000-0000-4000-8000-0000000000a1",
+      0,
+      saved(emoji).state as never,
+    );
+    expect(echoed?.revision).toBe(1);
+  });
   describe("files", () => {
     const vault = {
       place: "vault",

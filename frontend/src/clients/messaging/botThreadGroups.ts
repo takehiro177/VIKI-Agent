@@ -53,7 +53,7 @@ export function savedBotThread(value: unknown): value is SavedBotThread {
   const state = value.state;
   if (
     typeof state.title !== "string" ||
-    state.title.length > 128 ||
+    [...state.title].length > 128 ||
     !["idle", "running", "paused", "done"].includes(state.phase as string) ||
     !Array.isArray(state.members) ||
     !state.members.length ||

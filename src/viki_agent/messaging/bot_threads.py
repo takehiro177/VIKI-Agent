@@ -12,7 +12,7 @@ from viki_agent import protection
 from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.conversations.drafts import require_private_store
 from viki_agent.messaging.bots import BotError, _id, _revision
-from viki_agent.storage import SessionStore
+from viki_agent.storage import SessionStore, keep_peer_marks, peer_marks
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 MAX_THREADS = 20
@@ -250,11 +250,13 @@ class BotThreadService:
                 if member["session_id"] is not None
             }
             sources.update(message["session_id"] for message in raw["messages"])
+            marks = peer_marks(connection, [thread_id])
             connection.execute("DELETE FROM bot_thread_sessions WHERE thread_id=?", (thread_id,))
             connection.executemany(
                 "INSERT INTO bot_thread_sessions VALUES (?,?)",
                 [(thread_id, source) for source in sorted(sources)],
             )
+            keep_peer_marks(connection, marks)
             return self._decode(saved)
 
     def remove(
@@ -275,5 +277,7 @@ class BotThreadService:
                 "UPDATE bot_code_copies SET state='released' WHERE thread_id=? AND state='bound'",
                 (thread_id,),
             )
+            marks = peer_marks(connection, [thread_id])
             connection.execute("DELETE FROM bot_thread_sessions WHERE thread_id=?", (thread_id,))
+            keep_peer_marks(connection, marks)
         return {"removed": True}

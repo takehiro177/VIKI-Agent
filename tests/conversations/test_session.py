@@ -50,6 +50,8 @@ from viki_agent.events import (
     OtherSession,
     PermissionRequested,
     SessionStarted,
+    ToolRow,
+    ToolStarted,
     TurnDone,
     Usage,
 )
@@ -435,6 +437,29 @@ async def test_write_capable_tools_mark_the_session(tmp_path: Path) -> None:
     await seen.until("turn.done")
     assert actor.wrote
     assert "hook" in seen.types
+    await actor.close()
+
+
+@pytest.mark.parametrize(
+    ("tool", "writes"),
+    [
+        ("Edit", True),
+        ("MultiEdit", True),
+        ("Write", True),
+        ("NotebookEdit", True),
+        ("Bash", True),
+        ("PowerShell", True),
+        ("Read", False),
+    ],
+)
+async def test_a_tool_start_marks_the_session_only_for_a_write_capable_tool(
+    tmp_path: Path, tool: str, writes: bool
+) -> None:
+    manager, _ = setup(tmp_path, fixture("bash-hook-block"))
+    actor = manager.create(SID)
+    assert not actor.wrote
+    actor._emit(ToolStarted(block_id="toolu_1", tool=tool, row=ToolRow(head=tool, rest="a.md")))
+    assert actor.wrote is writes
     await actor.close()
 
 

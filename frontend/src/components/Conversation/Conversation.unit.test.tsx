@@ -304,6 +304,82 @@ test("a wheel toward the top stops following before the scroll event exists", ()
   expect(host.scrollTop).toBe(600); // not 1000, the new live edge
 });
 
+/** Holds the frames a wheel asks for, so a test decides when the browser's next frame comes. */
+function heldFrames() {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  return () => {
+    for (const callback of frames.splice(0)) callback(0);
+  };
+}
+
+test("a wheel toward the top that moves nothing leaves following on, with no pill", () => {
+  const nextFrame = heldFrames();
+  try {
+    const { container, host, delta } = mounted();
+    delta(" two");
+    expect(host.scrollTop).toBe(600);
+
+    // The column cannot move under the wheel (a chat that fits, a wheel over an inner scroller):
+    // no `scroll` event follows, and scrollTop is where it was.
+    host.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+    nextFrame();
+    expect(container.querySelector(".jump-pill")).toBeNull();
+    Object.defineProperty(host, "scrollHeight", { value: 1400, configurable: true });
+    delta(" three");
+    expect(host.scrollTop).toBe(1000); // still followed to the new live edge
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a wheel toward the top over a column that fits the box leaves the reply followed", () => {
+  const { container, host, delta } = mounted();
+  Object.defineProperty(host, "scrollHeight", { value: 400, configurable: true });
+  host.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 })); // scrollTop 0: nothing to scroll
+  Object.defineProperty(host, "scrollHeight", { value: 1000, configurable: true });
+  delta(" two");
+  expect(host.scrollTop).toBe(600);
+  expect(container.querySelector(".jump-pill")).toBeNull();
+});
+
+test("a wheel toward the top that did not move the column yet still gets the growth pinned", () => {
+  const nextFrame = heldFrames();
+  try {
+    const { host, delta } = mounted();
+    delta(" two");
+    host.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+    // A delta commits before the frame: it skips the follow, and the frame pins what it missed.
+    Object.defineProperty(host, "scrollHeight", { value: 1400, configurable: true });
+    delta(" three");
+    expect(host.scrollTop).toBe(600);
+    nextFrame();
+    expect(host.scrollTop).toBe(1000);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a wheel toward the top that scrolls the column stops following for good", () => {
+  const nextFrame = heldFrames();
+  try {
+    const { container, host, delta } = mounted();
+    delta(" two");
+    host.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+    host.scrollTop = 100; // the wheel moved the column, and its scroll event comes with it
+    act(() => {
+      host.dispatchEvent(new Event("scroll"));
+      nextFrame();
+    });
+    expect(container.querySelector(".jump-pill")).not.toBeNull();
+    delta(" three");
+    expect(host.scrollTop).toBe(100);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 test("content arriving under a followed column still follows it", () => {
   // The guard against the position check over-firing: a whole tool panel landing at the bottom
   // grows scrollHeight by far more than the 80px threshold, but it never moves scrollTop — which

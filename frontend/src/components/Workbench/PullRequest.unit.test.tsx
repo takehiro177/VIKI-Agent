@@ -248,6 +248,20 @@ describe("the pull request", () => {
     expect(onOpenUrl).toHaveBeenCalledWith(RUN);
   });
 
+  test("a STALE check is drawn as pending, as the summary's own pending set counts it", async () => {
+    const withStale = status({
+      pull: pull({ checks: [check({ name: "old-run", conclusion: "STALE", link: null })] }),
+    });
+    const facts = prFacts(withStale);
+    expect(facts.read === "ok" && facts.pull?.checks).toBe("pending");
+    await mount(reviewPulls(pullsApi({ status: vi.fn(async () => withStale) })));
+    const row = block()
+      .getAllByRole("listitem")
+      .find((li) => li.classList.contains("review-pull-check"));
+    expect(row?.className).toContain("is-pending");
+    expect(row?.textContent?.startsWith("○")).toBe(true);
+  });
+
   test("a branch with no pull request says so and offers no Send to chat", async () => {
     const api = pullsApi({ status: vi.fn(async () => status({ pull: null })) });
     await mount(reviewPulls(api));
