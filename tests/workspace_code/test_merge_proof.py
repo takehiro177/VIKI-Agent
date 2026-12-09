@@ -16,6 +16,7 @@ from tests.workspace_code.test_worktrees import (
     needs_git,
 )
 from viki_agent import winproc
+from viki_agent.code import merge_proof
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import GIT_TIMEOUT_S, CodeGit
 from viki_agent.code.merge_proof import (
@@ -298,19 +299,101 @@ def test_prove_starts_no_merge_driver_program(tmp_path: Path, where: str) -> Non
 
 
 @needs_git
+@pytest.mark.parametrize(
+    ("attributes", "kind"),
+    [
+        ("a.txt merge=union\n", None),
+        ("a.txt merge=binary\nb.txt merge=binary\n", "tree"),
+        ("*.txt binary\n", "tree"),
+        ("a.txt merge=text\n", "tree"),
+        ("a.txt -merge\n", "tree"),
+        ("", "tree"),
+    ],
+    ids=["union", "binary", "binary-macro", "text", "unset", "unspecified"],
+)
 def test_a_squash_merged_branch_still_proves_by_tree_with_a_built_in_driver(
-    tmp_path: Path,
+    tmp_path: Path, attributes: str, kind: str | None
 ) -> None:
-    """`merge=union` and `merge=binary` name built-in drivers, which start no program."""
+    """Built-in drivers start no program, so the tree proof runs; but a path the branch
+    changed under `merge=union` never proves by tree (see the deletion test below)."""
     root = _branch(tmp_path)
-    _write(root, ".gitattributes", "a.txt merge=union\nb.txt merge=binary\n")
-    _commit(root, "attributes")
+    if attributes:
+        _write(root, ".gitattributes", attributes)
+        _commit(root, "attributes")
     git = _code_git(tmp_path)
     _git(root, "update-ref", f"refs/remotes/origin/{BRANCH}", _oid(root, BRANCH))  # pushed
     _git(root, "merge", "-q", "--squash", BRANCH)
     _commit(root, "squash")
 
-    assert _proof(git, root).kind == "tree"
+    assert _proof(git, root).kind == kind
+
+
+def _union_in(where: str) -> Callable[[Path], None]:
+    """`merge=union` for `CHANGELOG.md`, from `where` (`merge.default` names it for a path with
+    no `merge` attribute)."""
+    line = "CHANGELOG.md merge=union\n"
+
+    def setup(root: Path) -> None:
+        if where == "gitattributes":
+            _write(root, ".gitattributes", line)
+        elif where == "info":
+            (root / ".git" / "info").mkdir(exist_ok=True)
+            _write(root / ".git" / "info", "attributes", line)
+        elif where == "attributes_file":
+            _write(root.parent, "attributes", line)
+            _git(root, "config", "core.attributesFile", (root.parent / "attributes").as_posix())
+        elif where == "merge_default":
+            _git(root, "config", "merge.default", "union")
+
+    return setup
+
+
+@needs_git
+@pytest.mark.parametrize("where", ["gitattributes", "info", "attributes_file", "merge_default"])
+def test_a_deletion_under_merge_union_is_not_proven_merged(tmp_path: Path, where: str) -> None:
+    """Under `union` merge-tree keeps the base's line where the branch deleted it beside the
+    base's own edit, so it answers the base's tree although the base never took the change."""
+    root = _repo(tmp_path / "repo")
+    _union_in(where)(root)
+    _write(root, "CHANGELOG.md", "- one\n- two\n- three\n")
+    _commit(root, "base")
+    _git(root, "checkout", "-q", "-b", BRANCH)
+    _write(root, "CHANGELOG.md", "- one\n- three\n")  # the branch's only change: drop "two"
+    _commit(root, "drop the wrong entry")
+    _git(root, "update-ref", f"refs/remotes/origin/{BRANCH}", _oid(root, BRANCH))  # pushed
+    _git(root, "checkout", "-q", "main")
+    _write(root, "CHANGELOG.md", "- one\n- two\n- two and a half\n- three\n")
+    _commit(root, "main adds an entry beside it")
+    tree = _git(root, "merge-tree", "--write-tree", "main", BRANCH).split("\n", 1)[0]
+    assert tree == _oid(root, "main^{tree}")  # what the tree proof alone would accept
+
+    assert "- two\n" in _git(root, "show", "main:CHANGELOG.md")
+    assert _proof(_code_git(tmp_path), root) == NOT_PROVEN
+
+
+@needs_git
+def test_a_base_that_renames_the_file_into_a_union_path_is_not_proven(tmp_path: Path) -> None:
+    """merge-tree takes the driver from the path in its result: the branch changed only
+    `notes.txt`, but the base renamed it to `CHANGELOG.md` (union) with an entry beside the
+    line the branch dropped."""
+    lines = "".join(f"- entry {n}\n" for n in range(40))
+    root = _repo(tmp_path / "repo")
+    _write(root, ".gitattributes", "CHANGELOG.md merge=union\n")
+    _write(root, "notes.txt", lines)
+    _commit(root, "base")
+    _git(root, "checkout", "-q", "-b", BRANCH)
+    _write(root, "notes.txt", lines.replace("- entry 20\n", ""))
+    _commit(root, "drop entry 20")
+    _git(root, "update-ref", f"refs/remotes/origin/{BRANCH}", _oid(root, BRANCH))  # pushed
+    _git(root, "checkout", "-q", "main")
+    _git(root, "mv", "notes.txt", "CHANGELOG.md")
+    _write(root, "CHANGELOG.md", lines.replace("- entry 20\n", "- entry 20\n- entry 20.5\n"))
+    _commit(root, "rename with an entry beside it")
+    tree = _git(root, "merge-tree", "--write-tree", "main", BRANCH).split("\n", 1)[0]
+    assert tree == _oid(root, "main^{tree}")  # what the tree proof alone would accept
+
+    assert "- entry 20\n" in _git(root, "show", "main:CHANGELOG.md")
+    assert _proof(_code_git(tmp_path), root) == NOT_PROVEN
 
 
 def _many_refs(tmp_path: Path) -> Path:
@@ -480,8 +563,10 @@ NO_DRIVERS = "viki.asked\n1\0"
 
 
 def _script(monkeypatch: pytest.MonkeyPatch, **answers: Answer) -> list[tuple[str, ...]]:
-    """`config` (the merge-driver question) answers no driver unless given."""
+    """`config` (the merge-driver question) answers no driver, and `diff-tree` (the paths the
+    branch changed) none, unless given."""
     answers.setdefault("config", NO_DRIVERS)
+    answers.setdefault("diff_tree", "")
     calls: list[tuple[str, ...]] = []
 
     def fake(
@@ -522,6 +607,147 @@ def test_the_scripted_tree_proof_holds_with_well_formed_answers(
     assert calls[1][:4] == ("merge-base", "--is-ancestor", C, A)
     assert calls[2][:6] == ("-c", "viki.asked=1", "config", "-z", "--get-regexp", _DRIVERS)
     assert calls[3] == ("merge-tree", "--write-tree", A, C, f"timeout={MERGE_TREE_TIMEOUT_S}")
+    changed = ("diff-tree", "-r", "-z", "--name-only", "--no-renames", "--merge-base")
+    assert calls[4] == (*changed, A, C, f"timeout={GIT_TIMEOUT_S}")  # the branch's side
+    assert calls[5] == (*changed, C, A, f"timeout={GIT_TIMEOUT_S}")  # the base's side
+    assert len(calls) == 6  # no changed path: no attribute to ask
+
+
+@pytest.mark.parametrize(("count", "kind"), [(3, "tree"), (4, None)], ids=["at", "over"])
+def test_a_tree_proof_over_too_many_changed_paths_is_not_proven(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int, kind: str | None
+) -> None:
+    """Each side's changed paths count once; past `MAX_TREE_PATHS` no attribute is asked."""
+    monkeypatch.setattr(merge_proof, "MAX_TREE_PATHS", 3)
+
+    def diff_tree(args: tuple[str, ...]) -> str:
+        if args[-2:] == (A, C):  # the branch's side
+            return "shared\0mine\0"
+        return "shared\0" + "".join(f"theirs-{n}\0" for n in range(count - 2))
+
+    calls = _script(
+        monkeypatch,
+        for_each_ref=HEAD_LINE + "\n",
+        merge_base=RuntimeError("exit 1"),
+        merge_tree=B + "\n",
+        diff_tree=diff_tree,
+        check_attr=_check_attr("unspecified", "unspecified"),
+    )
+
+    assert _scripted(_code_git(tmp_path)).kind == kind
+    assert ("check-attr" in [call[0] for call in calls]) == (kind is not None)
+
+
+def _check_attr(worktree: str, source: str | Exception) -> Callable[[tuple[str, ...]], str]:
+    """`check-attr -z merge` answering `worktree`'s value without `--source`, `source`'s with
+    it, for every asked path."""
+
+    def answer(args: tuple[str, ...]) -> str:
+        paths = args[args.index("--") + 1 :]
+        if any(arg.startswith("--source=") for arg in args):
+            if isinstance(source, Exception):
+                raise source
+            value = source
+        else:
+            value = worktree
+        return "".join(f"{path}\0merge\0{value}\0" for path in paths)
+
+    return answer
+
+
+@pytest.mark.parametrize(
+    ("config", "worktree", "source", "kind"),
+    [
+        (NO_DRIVERS, "union", "unspecified", None),
+        (NO_DRIVERS, "unspecified", "union", None),
+        (NO_DRIVERS, "unspecified", RuntimeError("exit 129: unknown option"), "tree"),
+        (NO_DRIVERS, "union", RuntimeError("exit 129: unknown option"), None),
+        (NO_DRIVERS, "set", "unset", "tree"),
+        (NO_DRIVERS, "binary", "text", "tree"),
+        ("viki.asked\n1\0merge.default\nunion\0", "unspecified", "unspecified", None),
+        ("viki.asked\n1\0merge.default\nunion\0", "text", "unset", "tree"),
+        ("viki.asked\n1\0merge.default\ntext\0", "unspecified", "unspecified", "tree"),
+    ],
+    ids=[
+        "union-here",
+        "union-in-a-commit",
+        "no-source-option",
+        "no-source-option-union-here",
+        "set-and-unset",
+        "named-built-ins",
+        "union-by-default",
+        "attribute-over-default",
+        "text-by-default",
+    ],
+)
+def test_a_changed_path_merged_by_union_is_not_proven_by_tree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    config: str,
+    worktree: str,
+    source: str | Exception,
+    kind: str | None,
+) -> None:
+    calls = _script(
+        monkeypatch,
+        for_each_ref=HEAD_LINE + "\n",
+        merge_base=RuntimeError("exit 1"),
+        config=config,
+        merge_tree=B + "\n",
+        diff_tree="CHANGELOG.md\0docs/a b.md\0",
+        check_attr=_check_attr(worktree, source),
+    )
+
+    assert _scripted(_code_git(tmp_path)).kind == kind
+    asked = [call for call in calls if call[0] == "check-attr"]
+    assert asked[0][:5] == ("check-attr", "-z", "merge", "--", "CHANGELOG.md")
+    assert {call[1] for call in asked[1:]} <= {f"--source={A}", f"--source={C}"}
+
+
+@pytest.mark.parametrize(
+    ("diff_tree", "check_attr"),
+    [
+        (RuntimeError("exit 128: multiple merge bases found"), "x\0merge\0unspecified\0"),
+        (winproc.subprocess.TimeoutExpired(["git"], GIT_TIMEOUT_S), "x\0merge\0unspecified\0"),
+        ("x", "x\0merge\0unspecified\0"),
+        (f"x{chr(0xFFFD)}y\0", f"x{chr(0xFFFD)}y\0merge\0unspecified\0"),
+        ("x\0", RuntimeError("exit 128")),
+        ("x\0", ""),
+        ("x\0", "x\0merge\0unspecified"),
+        ("x\0", "y\0merge\0unspecified\0"),
+        ("x\0", "x\0diff\0unspecified\0"),
+        ("x\0", "x\0merge\0\0"),
+        ("x\0", "x\0merge\0unspecified\0x\0merge\0unspecified\0"),
+    ],
+    ids=[
+        "diff-failed",
+        "diff-timeout",
+        "diff-unterminated",
+        "name-not-utf8",
+        "attr-failed",
+        "attr-empty",
+        "attr-unterminated",
+        "attr-other-path",
+        "attr-other-attribute",
+        "attr-no-value",
+        "attr-twice",
+    ],
+)
+def test_an_unreadable_change_or_attribute_is_not_proven_by_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, diff_tree: Answer, check_attr: Answer
+) -> None:
+    calls = _script(
+        monkeypatch,
+        for_each_ref=HEAD_LINE + "\n",
+        merge_base=RuntimeError("exit 1"),
+        merge_tree=B + "\n",
+        diff_tree=diff_tree,
+        check_attr=check_attr,
+    )
+
+    assert _scripted(_code_git(tmp_path)) == NOT_PROVEN
+    if isinstance(diff_tree, str) and chr(0xFFFD) in diff_tree:  # a well-formed answer waits
+        assert "check-attr" not in [call[0] for call in calls]
 
 
 @pytest.mark.parametrize(
@@ -770,8 +996,8 @@ def test_an_odd_pr_answer_proves_nothing(
 
 @pytest.mark.parametrize(
     "step",
-    ["for_each_ref", "merge_base", "config", "merge_tree"],
-    ids=["refs", "ancestor", "drivers", "tree"],
+    ["for_each_ref", "merge_base", "config", "merge_tree", "diff_tree", "check_attr"],
+    ids=["refs", "ancestor", "drivers", "tree", "changed", "attributes"],
 )
 def test_a_settings_refusal_propagates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
@@ -779,7 +1005,9 @@ def test_a_settings_refusal_propagates(
     answers: dict[str, Answer] = {
         "for_each_ref": HEAD_LINE + "\n",
         "merge_base": RuntimeError("exit 1"),
-        "merge_tree": RuntimeError("exit 1"),
+        "merge_tree": B + "\n" if step in ("diff_tree", "check_attr") else RuntimeError("exit 1"),
+        "diff_tree": "x\0",
+        "check_attr": "x\0merge\0unspecified\0",
     }
     answers[step] = CodeError("git_settings_changed")
     _script(monkeypatch, **answers)

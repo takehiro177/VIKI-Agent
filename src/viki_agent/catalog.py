@@ -1181,7 +1181,14 @@ class Catalog:
             # next read re-parses anyway because size and mtime no longer match.
             partial = fresh.st_size > FULL_READ_BYTES
             typed = [
-                e for e in raw if e.get("type") in _CHAIN_TYPES and isinstance(e.get("uuid"), str)
+                e
+                for e in raw
+                if e.get("type") in _CHAIN_TYPES
+                and isinstance(e.get("uuid"), str)
+                # A link that is neither a string nor null is damage, like a missing uuid.
+                and all(
+                    isinstance(e.get(k), str | None) for k in ("parentUuid", "logicalParentUuid")
+                )
             ]
             chain = _build_chain(typed)
             with self._chain_lock:

@@ -9,8 +9,12 @@ its net diff can be empty while its commits exist nowhere else. Nor does it coun
 the configuration Git reads there defines a merge driver of its own (`merge.<name>.driver`, named
 from any attributes file or `merge.default`): merge-tree would start that program, and a driver
 that keeps one side (`merge=ours`) can drop the branch's work and still give the base's tree;
-built-in drivers start none and stay. The bases are the commits of the
-branches `outside_rules.base_names` names, local and remote-tracking, never the branch's own refs.
+built-in drivers start none and stay. But Git's built-in `union` keeps both sides' lines, so a
+line the branch deleted beside one the base added stays and merge-tree gives the base's tree:
+the tree proof does not count when a path either side changed since their merge base merges by
+`union` (its `merge` attribute, or `merge.default` for a path without one), nor when more than
+`MAX_TREE_PATHS` paths changed. The bases are the commits of the branches
+`outside_rules.base_names` names, local and remote-tracking, never the branch's own refs.
 
 Git runs only at the code root, through `CodeGit`, and every doubt answers `NOT_PROVEN`: a
 conflict, a non-zero exit (Git before 2.38 has no `--write-tree`), a timeout, a missing or
@@ -25,19 +29,25 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Literal, Protocol
 
 from viki_agent.code.code_files import CodeError
-from viki_agent.code.code_git import _ASKED, CodeGit, _asked
+from viki_agent.code.code_git import _ASKED, _LOST, CodeGit, _asked, chunks
 from viki_agent.code.outside_rules import base_names
 
 MAX_BASES = 8
 MERGE_TREE_TIMEOUT_S = 10.0
+# The most changed paths the tree proof reads attributes for; more is not proven by tree.
+MAX_TREE_PATHS = 2000
 
 _LOGGER = logging.getLogger(__name__)
-# The tree proof's question: the repository's own merge drivers, with the query's own setting.
-_DRIVERS = rf"^({re.escape(_ASKED)}|merge\..*\.driver)$"
+# The tree proof's question: the repository's own merge drivers and its default one, with the
+# query's own setting.
+_DEFAULT = "merge.default"
+_DRIVERS = rf"^({re.escape(_ASKED)}|merge\..*\.driver|{re.escape(_DEFAULT)})$"
+_UNION = "union"
 _OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _FORMAT = "--format=%(refname)%00%(objecttype)%00%(objectname)%00%(tree)%00%(symref)"
 _HEADS = "refs/heads/"
@@ -223,6 +233,30 @@ def _holds(check: Callable[[Base], bool], base: Base) -> bool:
         return False
 
 
+def _nul_fields(raw: str) -> list[str]:
+    """The fields of NUL-terminated output; an unterminated tail is `ValueError`."""
+    if not raw:
+        return []
+    if not raw.endswith("\0"):
+        raise ValueError("unterminated output")
+    return raw.split("\0")[:-1]
+
+
+def _merge_values(group: list[str], raw: str) -> list[str]:
+    """One group's `check-attr -z merge` values: each asked path once, nothing else, else
+    `ValueError`."""
+    fields = _nul_fields(raw)
+    asked = set(group)
+    if (
+        len(fields) != 3 * len(asked)
+        or set(fields[0::3]) != asked
+        or any(attribute != "merge" for attribute in fields[1::3])
+        or not all(fields[2::3])
+    ):
+        raise ValueError("malformed check-attr answer")
+    return fields[2::3]
+
+
 def _git_proof(
     git: CodeGit, code_root: Path, head: str, bases: tuple[Base, ...], *, by_tree: bool
 ) -> tuple[ProofKind, Base] | None:
@@ -235,20 +269,73 @@ def _git_proof(
         found = git.answer(code_root, "merge-base", "--is-ancestor", head, base.oid)
         return found is not None
 
-    def no_drivers() -> bool:
-        """Whether the configuration Git reads at `code_root` defines no merge driver of its
-        own (`merge.<name>.driver`). merge-tree would start such a driver's program for a file
-        both sides changed and keep its answer, which can drop the branch's side (the
-        `merge=ours` recipe) and so give the base's tree. `config` starts no program."""
+    def union_default() -> bool | None:
+        """None unless the configuration Git reads at `code_root` defines no merge driver of
+        its own (`merge.<name>.driver`); else whether `merge.default` names the built-in
+        `union`, which then merges every path without a `merge` attribute. merge-tree would
+        start a driver's program for a file both sides changed and keep its answer, which can
+        drop the branch's side (the `merge=ours` recipe) and so give the base's tree. `config`
+        starts no program."""
         try:
             raw = git.git(code_root, "-c", f"{_ASKED}=1", "config", "-z", "--get-regexp", _DRIVERS)
-            return not _asked(raw)
+            settings = _asked(raw)
         except CodeError as exc:
             if exc.code == "git_settings_changed":
                 raise
-            return False
+            return None
         except Exception:  # RuntimeError, ValueError or TimeoutExpired (TID251): unknown
-            return False
+            return None
+        default = settings.pop(_DEFAULT, "")
+        return None if settings else default == _UNION
+
+    def no_union(base: Base, by_default: bool) -> bool:
+        """Whether no path either side changed since the merge base of `base` and the head
+        merges by `union` (merge-tree takes the driver from the path in its result, which a
+        rename on either side names): its `merge` attribute as merge-tree reads it at
+        `code_root` and, where Git has `check-attr --source` (2.40), as the base's and the
+        head's own attributes give it; with `by_default`, an unspecified one too. More than
+        `MAX_TREE_PATHS` paths are not asked about, and answer False. A failed or odd answer
+        raises."""
+        sides = ((base.oid, head), (head, base.oid))
+        changed = list(
+            dict.fromkeys(
+                path
+                for ours, theirs in sides
+                for path in _nul_fields(
+                    git.output(
+                        code_root,
+                        "diff-tree",
+                        "-r",
+                        "-z",
+                        "--name-only",
+                        "--no-renames",
+                        "--merge-base",
+                        ours,
+                        theirs,
+                    )  # fmt: skip
+                )
+            )
+        )
+        if len(changed) > MAX_TREE_PATHS:
+            return False  # each group is three check-attr runs: too slow for a sweep
+        if any(_LOST in path for path in changed):
+            return False  # a name that was not UTF-8: check-attr would be asked another one
+        for group in chunks(changed):
+            values = [
+                _merge_values(
+                    group, git.output(code_root, "check-attr", "-z", "merge", "--", *group)
+                )
+            ]
+            for source in (base.oid, head):
+                answered = git.answer(
+                    code_root, "check-attr", f"--source={source}", "-z", "merge", "--", *group
+                )
+                if answered is not None:  # None: a Git without `--source`
+                    values.append(_merge_values(group, answered))
+            for found in values:
+                if any(v == _UNION or (by_default and v == "unspecified") for v in found):
+                    return False
+        return True
 
     def tree(base: Base) -> bool:
         try:
@@ -273,8 +360,11 @@ def _git_proof(
             for base in bases:
                 if _holds(ancestor, base):
                     return "ancestor", base
-            for base in bases if by_tree and no_drivers() else ():
-                if _holds(tree, base):
+            by_default = union_default() if by_tree else None
+            if by_default is None:
+                return None
+            for base in bases:
+                if _holds(tree, base) and _holds(partial(no_union, by_default=by_default), base):
                     return "tree", base
     except CodeError as exc:  # the operation itself: the code root was not verified
         if exc.code == "git_settings_changed":
@@ -297,9 +387,11 @@ def prove(
     its cache (the caller fetches first; this never does). The tree proof counts only when
     `unpushed`, `branch`'s commits no other branch, tag or remote-tracking ref holds
     (`worktree_probe._unpushed`), is 0: None (unread) or more never proves by tree, nor does a
-    repository with a merge driver of its own, or one whose drivers cannot be read. Every base
-    is checked once per commit, and `branch`'s own refs are skipped whatever `bases` holds. A
-    branch that is itself a base name is never proven, nor is a `head` that is no commit id."""
+    repository with a merge driver of its own, or one whose drivers cannot be read, nor a base
+    where either side changed a path merged by `union` since their merge base, or more than
+    `MAX_TREE_PATHS` paths. Every base is checked once per commit, and `branch`'s own refs are
+    skipped whatever `bases` holds. A branch that is itself a base name is never proven, nor is
+    a `head` that is no commit id."""
     if not _OID.fullmatch(head):
         return NOT_PROVEN
     if branch is not None and branch.casefold() in bases.names:

@@ -391,8 +391,14 @@ def manifest_parts(ref: str) -> tuple[str, ...]:
 
 
 def _fold(ref: str) -> str:
-    """Two refs one case- or normalisation-insensitive filesystem would store as one name."""
-    return unicodedata.normalize("NFC", ref).casefold()
+    """Two refs one case- or normalisation-insensitive filesystem would store as one name. Like
+    NTFS, it folds one character to one: each to its `upper()` when that is one character that
+    casefolds as it does, else to itself, so `Straße.md` and `Strasse.md` stay two names, as do
+    `Kapı.md` and `Kapi.md`. Two refs it folds together, `str.casefold` folds together too."""
+    return "".join(
+        upper if len(upper := char.upper()) == 1 and upper.casefold() == char.casefold() else char
+        for char in unicodedata.normalize("NFC", ref)
+    )
 
 
 def _one_per_fold(refs: Iterable[str], skipped: list[BackupSkip]) -> list[str]:

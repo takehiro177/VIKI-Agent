@@ -167,10 +167,14 @@ def type_words(candidate: str) -> str:
 
 
 def _day(value: date, now: datetime) -> date:
-    """The calendar day of `value` on `now`'s wall clock; a bare date, or a time when either side
-    lacks a zone, is taken as it is."""
+    """The calendar day of `value` on `now`'s wall clock; a bare date, a time when either side
+    lacks a zone, or a time at the calendar's edge that has no day in `now`'s zone, is taken as
+    it is."""
     if not isinstance(value, datetime):
         return value
     if value.tzinfo is not None and now.tzinfo is not None:
-        return value.astimezone(now.tzinfo).date()
+        try:
+            return value.astimezone(now.tzinfo).date()
+        except OverflowError:  # past year 9999 or before year 1 in `now`'s zone
+            pass
     return value.date()

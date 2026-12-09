@@ -445,6 +445,20 @@ async def test_kill_mid_turn_emits_exit_and_refuses_further_input() -> None:
     await control.close()
 
 
+async def test_a_stdout_read_error_ends_the_output_like_a_crash() -> None:
+    frames = Frames()
+    spawner = FakeSpawner([user_in(), out(text_delta("working"))])
+    control, transport = _control(spawner, frames)
+    await control.start()
+    await control.send("hello", SID)
+    # A Proactor pipe reports a broken stdout this way (connection_lost(exc)).
+    spawner.children[0].process.stdout.set_exception(ConnectionResetError("pipe reset"))
+    await frames.until(EXIT)
+    assert spawner.children[0].killed
+    assert not transport.is_ready()
+    await control.close()
+
+
 async def test_close_lets_claude_finish_and_still_delivers_its_last_frames() -> None:
     farewell = [text_delta("…and done"), result_frame()]
     spawner = FakeSpawner([user_in(), out(text_delta("half"))], farewell=farewell)

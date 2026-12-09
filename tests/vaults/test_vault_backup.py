@@ -362,6 +362,21 @@ async def test_names_one_filesystem_would_store_as_one_keep_only_the_first(tmp_p
     assert snapshot(kit.root) == before
 
 
+async def test_names_ntfs_holds_apart_are_both_kept(tmp_path: Path) -> None:
+    """NTFS folds one character to one: `ß` and `ﬁ` have no one-character capital, so
+    `Straße.md` and `Strasse.md`, `ﬁle.md` and `file.md`, are four names, not two; nor is the
+    dotless `ı` the `i` its capital `I` folds back to."""
+    kit = harness(tmp_path)
+    refs = ["Kapi.md", "Kapı.md", "Strasse.md", "Straße.md", "file.md", "ﬁle.md"]
+    for ref in refs:
+        kit.note(ref, f"{ref}\n")
+
+    result, _ = await kit.run()
+    document = manifest_of(kit.dest / result.folder)
+    assert [row["path"] for row in document["files"]] == refs
+    assert document["skipped"] == []
+
+
 async def test_a_note_past_the_note_cap_is_skipped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

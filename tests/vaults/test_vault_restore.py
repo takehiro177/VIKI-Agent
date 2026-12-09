@@ -324,6 +324,10 @@ MIXED_NAMES = (
     "café.md",
     "café.md",
     "A.md/x.md",
+    "Strasse.md",
+    "Straße.md",
+    "Kapi.md",
+    "Kapı.md",
 )
 
 
@@ -356,6 +360,8 @@ async def test_every_manifest_a_backup_writes_passes_the_restore_preview(tmp_pat
     result = await h.apply()
     assert (result.verified, result.files) == (True, len(document["files"]))
     assert "aux.md" in {row["path"] for row in document["skipped"]}  # a refused name was present
+    kept = {row["path"] for row in document["files"]}
+    assert {"Strasse.md", "Straße.md", "Kapi.md", "Kapı.md"} <= kept  # NTFS: four names
 
 
 async def test_an_unprotected_source_opens_read_only_never_ordinary(tmp_path: Path) -> None:

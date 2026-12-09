@@ -24,7 +24,7 @@ MAX_ARCHIVE_BYTES = 8 << 20
 MAX_ARCHIVE_CIPHERTEXT_BYTES = MAX_ARCHIVE_BYTES + (64 << 10)
 MAX_ARCHIVES = 64
 MAX_TURNS = 1000
-MAX_MEDIA = 10
+MAX_EMBEDDED_MEDIA = 100  # media entries that carry bytes; each costs one image inspection
 MAX_TURN_ID_BYTES = 160
 MAX_TITLE_BYTES = 512
 MAX_TEXT_BYTES = 1 << 20
@@ -169,8 +169,13 @@ def _normalise(raw: Any) -> tuple[dict[str, object], dict[str, bytes]]:
                 raise ArchiveError("invalid_archive")
 
     media_values = raw["media"]
-    if not isinstance(media_values, list) or len(media_values) > MAX_MEDIA:
+    if not isinstance(media_values, list) or len(media_values) > len(referenced):
         raise ArchiveError("invalid_archive")
+    if (
+        sum(isinstance(value, Mapping) and "base64" in value for value in media_values)
+        > MAX_EMBEDDED_MEDIA
+    ):
+        raise ArchiveError("invalid_archive")  # before any entry is decoded
     media: list[dict[str, object]] = []
     decoded: dict[str, bytes] = {}
     seen: set[str] = set()
@@ -289,13 +294,16 @@ class ConversationArchiveService:
             for turn in archive["turns"]  # type: ignore[union-attr]
             for item in turn.get("attachments", [])  # type: ignore[union-attr]
         }
+        inspections: dict[str, DecodedImage] = {}
         for asset_id, data in media.items():
-            try:
-                inspected = await self._inspect_image(data)
-            except AssetError as exc:
-                if exc.code == "decode_failed":
-                    raise ArchiveError("invalid_media") from None
-                raise ArchiveError("unavailable") from None
+            digest = hashlib.sha256(data).hexdigest()
+            if (inspected := inspections.get(digest)) is None:
+                try:
+                    inspected = inspections[digest] = await self._inspect_image(data)
+                except AssetError as exc:
+                    if exc.code == "decode_failed":
+                        raise ArchiveError("invalid_media") from None
+                    raise ArchiveError("unavailable") from None
             expected = attachments[asset_id]
             if (
                 inspected.media_type != expected["media_type"]
