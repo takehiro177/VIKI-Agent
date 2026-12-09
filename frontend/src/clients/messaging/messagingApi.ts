@@ -3,7 +3,6 @@ import { boundedJson } from "../boundedResponse";
 export const MESSAGING_PROVIDERS = ["mattermost", "slack", "discord"] as const;
 export type MessagingProvider = (typeof MESSAGING_PROVIDERS)[number];
 export type MessagingState = "not_configured" | "disabled" | "connecting" | "connected" | "stopped";
-export type MattermostState = MessagingState;
 export const MESSAGING_STOP_REASONS = [
   "token_rejected",
   "app_token_rejected",

@@ -39,7 +39,6 @@ const INCOMPATIBLE = 4406;
 const DEFAULT_RETRY_MS = [500, 1000, 2000, 5000];
 /** Mirrors the server's incoming frame limit, including JSON escaping. */
 export const MAX_FRAME_BYTES = 1 << 20;
-const SAMPLE_UUID = "00000000-0000-0000-0000-000000000000";
 
 export class SocketClient {
   private readonly url: string;
@@ -240,17 +239,6 @@ export class SocketClient {
 }
 export function frameByteLength(message: ClientMessage): number {
   return new TextEncoder().encode(JSON.stringify(message)).length;
-}
-export function turnSendFits(text: string): boolean {
-  return (
-    frameByteLength({
-      type: "turn.send",
-      session_id: SAMPLE_UUID,
-      generation: SAMPLE_UUID,
-      command_id: SAMPLE_UUID,
-      text,
-    }) <= MAX_FRAME_BYTES
-  );
 }
 function browserSocket(url: string): WebSocketLike {
   return new WebSocket(url) as WebSocketLike;

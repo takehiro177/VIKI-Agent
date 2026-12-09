@@ -6,7 +6,7 @@ import type { TurnAttachment } from "../../turnInput";
 import {
   AttachmentPicker,
   AttachmentStrip,
-  useAssetPreview,
+  useAssetPreviewState,
   useAttachmentPicker,
 } from "./Attachments";
 
@@ -162,7 +162,7 @@ test("preview creates and revokes an authenticated blob URL", async () => {
     read: vi.fn(async () => new Blob(["x"], { type: "image/png" })),
   };
   function Preview(): ReactElement {
-    const url = useAssetPreview(api, asset);
+    const { url } = useAssetPreviewState(api, asset);
     return <span>{url}</span>;
   }
   const { unmount } = render(<Preview />);

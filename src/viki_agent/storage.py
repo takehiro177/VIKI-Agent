@@ -667,7 +667,6 @@ SCHEMA_VERSION = BOT_LESSON_SCORE_SCHEMA_STEP
 _SETTING_COMMAND_LIMIT = 1024
 _SETTINGS_FIELDS = ("version", "revision", "document", "updated_at")
 _SETTING_COMMAND_FIELDS = ("command_id", "revision", "patch_hash", "applied_at")
-_LEGACY_BINDING_FIELDS = ("result", "workspace_id", "code", "recorded_at")
 _WORKSPACE_COLUMNS = (
     "workspace_id",
     "kind",
@@ -890,15 +889,8 @@ ApprovalRow = dict[str, Any]
 SettingsRow = dict[str, Any]
 CommandReceipt = dict[str, Any]
 WorkspaceRow = dict[str, Any]
-LegacyBindingRow = dict[str, Any]
 SessionRootRow = dict[str, Any]
 WorktreeRow = dict[str, Any]
-
-
-class BotCodeFolderRow(TypedDict):
-    bot_id: str
-    workspace_id: str
-    created_at: str
 
 
 class BotCodeCopyRow(TypedDict):
@@ -918,7 +910,6 @@ class BotCodeBaselineRow(TypedDict):
     created_at: str
 
 
-_BOT_CODE_FOLDER_FIELDS = ("bot_id", "workspace_id", "created_at")
 _BOT_CODE_COPY_FIELDS = (
     "worktree_id",
     "workspace_id",
@@ -3097,37 +3088,6 @@ class SessionStore:
             connection.execute("DELETE FROM setting_commands")
 
     @staticmethod
-    def _get_legacy_binding(connection: sqlite3.Connection) -> LegacyBindingRow | None:
-        row = connection.execute(
-            f"SELECT {','.join(_LEGACY_BINDING_FIELDS)} FROM legacy_binding WHERE id=1"
-        ).fetchone()
-        return dict(zip(_LEGACY_BINDING_FIELDS, row, strict=True)) if row else None
-
-    def get_legacy_binding(self) -> LegacyBindingRow | None:
-        with self._connection() as connection:
-            return self._get_legacy_binding(connection)
-
-    def record_legacy_binding_once(
-        self,
-        result: str,
-        recorded_at: str,
-        *,
-        workspace_id: str | None = None,
-        code: str | None = None,
-    ) -> LegacyBindingRow:
-        """Record the one-time outcome of binding the legacy store; a recorded row wins."""
-        with self._connection(write=True) as connection:
-            connection.execute(
-                "INSERT INTO legacy_binding (id,result,workspace_id,code,recorded_at) "
-                "VALUES (1,?,?,?,?) ON CONFLICT(id) DO NOTHING",
-                (result, workspace_id, code, recorded_at),
-            )
-            row = self._get_legacy_binding(connection)
-            if row is None:  # The insert is unconditional; no row means the store is not sane.
-                raise StateError("corrupt")
-        return row
-
-    @staticmethod
     def _get_workspace(connection: sqlite3.Connection, workspace_id: str) -> WorkspaceRow | None:
         row = connection.execute(
             f"SELECT {','.join(_WORKSPACE_COLUMNS)} FROM workspaces WHERE workspace_id=?",
@@ -3642,18 +3602,6 @@ class SessionStore:
                     matching.append(row["session_id"])
         return matching
 
-    def bot_code_folder(self, bot_id: str) -> BotCodeFolderRow | None:
-        with self._connection() as connection:
-            row = connection.execute(
-                f"SELECT {','.join(_BOT_CODE_FOLDER_FIELDS)} FROM bot_code_folders WHERE bot_id=?",
-                (bot_id,),
-            ).fetchone()
-        return (
-            cast(BotCodeFolderRow, dict(zip(_BOT_CODE_FOLDER_FIELDS, row, strict=True)))
-            if row
-            else None
-        )
-
     def insert_bot_copy(
         self,
         worktree: WorktreeRow,
@@ -3937,19 +3885,6 @@ class SessionStore:
                 f"SELECT {','.join(_BOT_CODE_COPY_FIELDS)} FROM bot_code_copies "
                 "WHERE state='bound' AND session_id=?",
                 (session_id,),
-            ).fetchone()
-        return (
-            cast(BotCodeCopyRow, dict(zip(_BOT_CODE_COPY_FIELDS, row, strict=True)))
-            if row
-            else None
-        )
-
-    def bound_thread_copy(self, thread_id: str, workspace_id: str) -> BotCodeCopyRow | None:
-        with self._connection() as connection:
-            row = connection.execute(
-                f"SELECT {','.join(_BOT_CODE_COPY_FIELDS)} FROM bot_code_copies "
-                "WHERE state='bound' AND thread_id=? AND workspace_id=?",
-                (thread_id, workspace_id),
             ).fetchone()
         return (
             cast(BotCodeCopyRow, dict(zip(_BOT_CODE_COPY_FIELDS, row, strict=True)))

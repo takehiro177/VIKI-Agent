@@ -29,7 +29,6 @@ from viki_agent.messaging.messaging_store import (
 )
 
 MAX_ACTION_REQUESTS = 4
-MAX_DISABLE_REQUESTS = MAX_ACTION_REQUESTS
 MAX_CONFIG_BODY = 16 << 10
 MAX_CONFIG_VALUE = 4096
 INTAKE_TIMEOUT_S = 5

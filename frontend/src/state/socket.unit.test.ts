@@ -16,7 +16,6 @@ import {
   MAX_FRAME_BYTES,
   SocketClient,
   type SocketStatus,
-  turnSendFits,
   type WebSocketLike,
 } from "./socket";
 
@@ -287,30 +286,6 @@ test("the budget is the serialised frame's UTF-8 bytes, not the text's own lengt
     text: "あ".repeat(10),
   };
   expect(frameByteLength(jp)).toBe(JSON.stringify(jp).length + 20);
-});
-
-test("turnSendFits charges the envelope, so what it admits SocketClient.send also sends", () => {
-  const overhead = frameByteLength({
-    type: "turn.send",
-    session_id: "00000000-0000-0000-0000-000000000000",
-    text: "",
-    generation: "00000000-0000-0000-0000-000000000000",
-    command_id: "00000000-0000-0000-0000-000000000000",
-  });
-  const admitted = "x".repeat(MAX_FRAME_BYTES - overhead);
-  expect(turnSendFits(admitted)).toBe(true);
-  expect(turnSendFits(`${admitted}x`)).toBe(false);
-  // The frame actually sent is never larger than the one measured, so nothing App admits is
-  // then dropped by the socket's own check underneath it — which would lose the text silently.
-  expect(
-    frameByteLength({
-      type: "turn.send",
-      session_id: "a",
-      generation: "gen",
-      command_id: "cmd",
-      text: admitted,
-    }),
-  ).toBeLessThanOrEqual(MAX_FRAME_BYTES);
 });
 
 test("MAX_FRAME_BYTES still matches the server's WS_MAX_SIZE", () => {
