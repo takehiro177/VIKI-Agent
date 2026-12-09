@@ -1107,6 +1107,39 @@ def test_malformed_lines_never_become_an_error_state(
     assert _prompts(tail.events) == ["two"]  # the window's own good entry, the junk skipped
 
 
+@pytest.mark.parametrize("field", ["parentUuid", "logicalParentUuid"])
+@pytest.mark.parametrize("bad", [["not", "a", "uuid"], {"a": 1}, 7])
+def test_a_link_field_that_is_not_a_string_costs_one_entry(
+    tmp_path: Path, field: str, bad: object
+) -> None:
+    """An entry whose parentUuid or logicalParentUuid is a list or a dict used to raise TypeError
+    in the chain build (unhashable set and dict lookups), which took the whole history, the
+    conversation chain and the search of that session down. It is damage like any other line: that
+    one entry is skipped and the rest of the chat loads."""
+    home = tmp_path / "home"
+    folder = project_dir(home, VAULT)
+    damaged = _user(_uuid(3), _uuid(2), "damaged", 3)
+    if field == "logicalParentUuid":
+        damaged = _compact(_uuid(3), _uuid(2), 3)  # the only entry type that follows this field
+    damaged[field] = bad
+    _write(
+        folder,
+        SID,
+        [
+            _user(_uuid(1), None, "one", 1),
+            _assistant(_uuid(2), _uuid(1), "ans", 2),
+            damaged,
+            _user(_uuid(4), _uuid(2), "two", 4),
+        ],
+    )
+    reader = Catalog(home, VAULT)
+    page = reader.history(SID)
+    assert (page.status, page.reason) == ("complete", "")
+    assert _prompts(page.events) == ["one", "two"]
+    assert reader.conversation_chain(SID).status == "complete"
+    assert [hit.snippet for hit in reader.run_search("two").hits] == ["two"]
+
+
 def test_a_line_nested_deeper_than_json_can_parse_costs_one_entry(tmp_path: Path) -> None:
     """Past the interpreter's recursion allowance json.loads raises RecursionError, which is not a
     ValueError: a single ~40 KB line of nested brackets — a tool result that echoed one — used to

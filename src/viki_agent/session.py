@@ -122,7 +122,7 @@ CLOSE_TIMEOUT_S = 15.0  # a session stuck in its start handshake must not keep t
 # How long a close lets waiting steers settle: the driver config's default for an early stop.
 STOP_FLUSH_S = DriverConfig.stop_flush_s
 # Tools that can change the vault; a session that used one may have uncommitted work.
-WRITE_TOOLS = frozenset({"Edit", "Write", "NotebookEdit", "Bash", "PowerShell"})
+WRITE_TOOLS = frozenset({"Edit", "MultiEdit", "Write", "NotebookEdit", "Bash", "PowerShell"})
 _COMMAND = re.compile(r"/([\w:.-]+)(?=\s|$)")
 
 
@@ -330,9 +330,6 @@ def vault_sessions(
         if _cwd_key(str(entry.get("cwd", "")), sys.platform) == here
     ]
     return [_other(entry) for entry in _live(matching, own_pids, sys.platform)]
-
-
-# --- one session ----------------------------------------------------------------------------------
 
 
 async def _finish_cleanup(operation: Awaitable[None]) -> None:
@@ -1903,9 +1900,6 @@ class SessionActor:
                 if not waiter.done():
                     waiter.set_result(None)
             self._idle_waiters.clear()
-
-
-# --- all sessions ---------------------------------------------------------------------------------
 
 
 class SessionManager:

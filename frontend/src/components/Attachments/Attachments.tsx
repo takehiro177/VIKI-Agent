@@ -646,6 +646,3 @@ export function useAssetPreviewState(api: AssetsApi, asset: UploadedAttachment |
     retry,
   };
 }
-export function useAssetPreview(api: AssetsApi, asset: UploadedAttachment | null): string | null {
-  return useAssetPreviewState(api, asset).url;
-}

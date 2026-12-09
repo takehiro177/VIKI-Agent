@@ -237,6 +237,9 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
   const storage = options.storage === undefined ? defaultStorage : options.storage;
   const delay = options.saveDelayMs ?? 400;
   const records = new Map<string, RecordState>();
+  /** The stored revision of each record dropped to make room, oldest first and at most
+   * `MAX_EDITORS` of them, until `entry` brings that key back. */
+  const evicted = new Map<string, { revision: number; savedAt: string | null }>();
   const tails = new Map<string, Promise<void>>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const loading = new Map<string, Promise<void>>();
@@ -254,10 +257,72 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
     for (const listener of [...listeners]) listener();
   }
 
+  /** Nothing in the record is unsaved, in flight or waiting on the user: dropping it loses only
+   * what a later `entry` rebuilds from the stored draft. */
+  function quiet(record: RecordState): boolean {
+    const { key } = record;
+    return (
+      record.loaded &&
+      record.status === "saved" &&
+      record.text === "" &&
+      record.attachments.length === 0 &&
+      record.parts.length === 0 &&
+      unchanged(record) &&
+      !record.submitting &&
+      !record.pendingCommand &&
+      !record.acceptedUncleared &&
+      record.conflictRevision === null &&
+      !record.conflictDraft &&
+      !record.backupKey &&
+      !record.error &&
+      !tails.has(key) &&
+      !loading.has(key) &&
+      !flushing.has(key) &&
+      !reviewing.has(key) &&
+      !reconciling.has(key) &&
+      !timers.has(key)
+    );
+  }
+
+  /** The least recently used record that holds nothing, never the selected one. `records` keeps
+   * its least recently used key first: `entry` moves a key to the end each time it is used. */
+  function idleKey(): string | undefined {
+    for (const [key, record] of records) {
+      if (key !== snapshot.selectedKey && !record.lastReceipt && quiet(record)) return key;
+    }
+    return undefined;
+  }
+
+  /** Forgets a record and its snapshot entry; the caller publishes. */
+  function drop(key: string): void {
+    records.delete(key);
+    const editors = { ...snapshot.editors };
+    delete editors[key];
+    snapshot = {
+      selectedKey: snapshot.selectedKey === key ? null : snapshot.selectedKey,
+      editors,
+    };
+  }
+
   function entry(key: string): RecordState {
     const found = records.get(key);
-    if (found) return found;
-    if (records.size >= MAX_EDITORS) throw new Error("editor_capacity");
+    if (found) {
+      records.delete(key);
+      records.set(key, found);
+      return found;
+    }
+    // The memo is read before eviction, which may add to it (and drop its oldest entry).
+    const evictedAt = evicted.get(key);
+    evicted.delete(key);
+    if (records.size >= MAX_EDITORS) {
+      const idle = idleKey();
+      if (idle === undefined) throw new Error("editor_capacity");
+      const gone = records.get(idle) as RecordState;
+      evicted.delete(idle);
+      evicted.set(idle, { revision: gone.revision, savedAt: gone.savedAt });
+      if (evicted.size > MAX_EDITORS) evicted.delete(evicted.keys().next().value as string);
+      drop(idle);
+    }
     const pendingCommand = savedPending(storage, key);
     const made: RecordState = {
       key,
@@ -265,9 +330,11 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
       attachments: [],
       selectionStart: 0,
       selectionEnd: 0,
-      revision: 0,
-      savedAt: null,
-      status: "loading",
+      // An evicted key comes back as the clean loaded record it was, so a pane that still shows
+      // it can type and save: the save's revision check finds another window's change.
+      revision: evictedAt?.revision ?? 0,
+      savedAt: evictedAt?.savedAt ?? null,
+      status: evictedAt ? "saved" : "loading",
       conflictRevision: null,
       conflictDraft: null,
       error: null,
@@ -277,7 +344,7 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
       backupKey: null,
       submitting: false,
       dispatchRefusal: null,
-      loaded: false,
+      loaded: evictedAt !== undefined,
       serial: 0,
       savedText: "",
       savedAttachments: [],
@@ -850,41 +917,14 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
     },
     releaseCompleted(key, expectedCommandId) {
       const record = records.get(key);
-      if (
-        !record?.loaded ||
-        record.lastReceipt?.command_id !== expectedCommandId ||
-        record.status !== "saved" ||
-        record.text !== "" ||
-        record.attachments.length ||
-        record.parts.length ||
-        !unchanged(record) ||
-        record.submitting ||
-        record.pendingCommand ||
-        record.acceptedUncleared ||
-        record.conflictRevision !== null ||
-        record.conflictDraft ||
-        record.backupKey ||
-        record.error ||
-        tails.has(key) ||
-        loading.has(key) ||
-        flushing.has(key) ||
-        reviewing.has(key) ||
-        reconciling.has(key) ||
-        timers.has(key)
-      )
+      if (!record || record.lastReceipt?.command_id !== expectedCommandId || !quiet(record))
         return false;
-      records.delete(key);
-      const editors = { ...snapshot.editors };
-      delete editors[key];
-      snapshot = {
-        selectedKey: snapshot.selectedKey === key ? null : snapshot.selectedKey,
-        editors,
-      };
+      drop(key);
       publish();
       return true;
     },
     capacityAvailable(key) {
-      return records.has(key) || records.size < MAX_EDITORS;
+      return records.has(key) || records.size < MAX_EDITORS || idleKey() !== undefined;
     },
     reviewConflict(key) {
       const record = entry(key);

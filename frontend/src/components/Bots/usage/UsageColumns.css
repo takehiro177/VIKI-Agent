@@ -35,7 +35,7 @@
 }
 
 .bot-usage-columns-chart {
-  /* Reserved for the axis tick text (F2): wide enough for a compact count like "123.4M" at 12px,
+  /* Reserved for the axis tick text: wide enough for a compact count like "123.4M" at 12px,
      with room to spare. The grid and row below are both inset by this same amount, so a tick
      label never sits over a column. */
   --tick-gutter: 42px;
@@ -103,7 +103,7 @@
 
 .bot-usage-columns-peak {
   position: absolute;
-  /* F10: the inline `bottom` (set in UsageColumns.tsx) already lands this label's bottom edge on
+  /* The inline `bottom` (set in UsageColumns.tsx) already lands this label's bottom edge on
      the bar's top, so lifting it a further 100% of its own height (as this used to) stacked a
      second label-height of lift on top, landing the tallest bar's label on the title row. A fixed
      4px gap is the only lift it needs; the pinned line box below keeps "4px + its own height"
@@ -115,7 +115,7 @@
   font-size: 12px;
 }
 
-/* F11: centred by default (the common case); `data-anchor` (set from the peak's position among
+/* Centred by default (the common case); `data-anchor` (set from the peak's position among
    the days, `peakAnchor` in UsageColumns.tsx) pins it to its own slot's near edge instead in the
    first or last third of the row, so a centred label never hangs past the row's own left edge or
    into the tick gutter on the right. */

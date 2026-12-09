@@ -164,6 +164,118 @@ test("releases only the matching clean completed editor", async () => {
   expect(store.getSnapshot().editors[A]).toBeUndefined();
 });
 
+const chat = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+async function openChats(store: ReturnType<typeof createEditorStore>, count: number) {
+  for (let n = 1; n <= count; n += 1) {
+    store.select(chat(n));
+    await store.ensure(chat(n));
+  }
+}
+
+test("at the cap, a record that holds nothing makes room: the least recently used one goes", async () => {
+  const store = createEditorStore(fakeApi(), { storage: null });
+  await openChats(store, 64);
+  store.select(chat(1)); // chat 1 is in use again, so chat 2 is now the oldest
+  store.select(chat(64));
+  expect(store.capacityAvailable(chat(65))).toBe(true);
+  store.select(chat(65));
+  const editors = store.getSnapshot().editors;
+  expect(Object.keys(editors)).toHaveLength(64);
+  expect(editors[chat(2)]).toBeUndefined();
+  expect(editors[chat(1)]).toBeDefined();
+  expect(store.getSnapshot().selectedKey).toBe(chat(65));
+});
+
+test("at the cap, records with work in them are never dropped, and the 65th chat is refused", async () => {
+  vi.useFakeTimers();
+  const store = createEditorStore(fakeApi(), { storage: null });
+  await openChats(store, 64);
+  for (let n = 1; n <= 64; n += 1) store.edit(chat(n), `draft ${n}`);
+  expect(store.capacityAvailable(chat(65))).toBe(false);
+  expect(() => store.select(chat(65))).toThrow("editor_capacity");
+  expect(store.getSnapshot().editors[chat(1)]?.text).toBe("draft 1");
+  expect(store.capacityAvailable(chat(1))).toBe(true); // an open one never needs room
+});
+
+test("at the cap, the selected record is kept even when it is empty", async () => {
+  vi.useFakeTimers();
+  const store = createEditorStore(fakeApi(), { storage: null });
+  await openChats(store, 64);
+  for (let n = 1; n <= 63; n += 1) store.edit(chat(n), `draft ${n}`);
+  // Only chat 64 holds nothing, and it is the selected one.
+  expect(store.getSnapshot().selectedKey).toBe(chat(64));
+  expect(store.capacityAvailable(chat(65))).toBe(false);
+});
+
+/** A service whose every draft sits at revision 3 (a chat sent and cleared before), and whose save
+ * is the compare-and-swap the real one is: another window's write moves `server` on. */
+function casApi() {
+  const server = new Map<string, { revision: number; text: string }>();
+  const at = (key: string) => server.get(key) ?? { revision: 3, text: "" };
+  const saveDraft = vi.fn(async (key: string, revision: number, text: string) => {
+    const current = at(key);
+    if (revision !== current.revision) throw new DurableApiError(409, "conflict", current.revision);
+    server.set(key, { revision: revision + 1, text });
+    return draft(key, revision + 1, text);
+  });
+  const api = fakeApi({
+    getDraft: vi.fn(async (key) => draft(key, at(key).revision, at(key).text)),
+    saveDraft,
+  });
+  return { api, server, saveDraft };
+}
+
+test("typing in an evicted chat a pane still shows saves at its old revision, with no conflict", async () => {
+  vi.useFakeTimers();
+  const { api, saveDraft } = casApi();
+  const store = createEditorStore(api, { storage: null });
+  await openChats(store, 64);
+  store.select(chat(65)); // makes room by dropping chat 1, which another pane shows
+  expect(store.getSnapshot().editors[chat(1)]).toBeUndefined();
+  store.edit(chat(1), "hello");
+  await store.flush(chat(1));
+  expect(saveDraft).toHaveBeenCalledWith(chat(1), 3, "hello");
+  expect(store.getSnapshot().editors[chat(1)]).toMatchObject({
+    text: "hello",
+    status: "saved",
+    conflictRevision: null,
+    revision: 4,
+  });
+});
+
+test("an evicted chat another window changed meanwhile still ends in a conflict", async () => {
+  vi.useFakeTimers();
+  const { api, server, saveDraft } = casApi();
+  const store = createEditorStore(api, { storage: null });
+  await openChats(store, 64);
+  store.select(chat(65));
+  server.set(chat(1), { revision: 5, text: "from the other window" });
+  store.edit(chat(1), "hello");
+  await store.flush(chat(1));
+  expect(saveDraft).toHaveBeenCalledTimes(1);
+  expect(store.getSnapshot().editors[chat(1)]).toMatchObject({
+    text: "hello",
+    status: "conflict",
+    conflictRevision: 5,
+  });
+});
+
+test("the memory of evicted revisions is bounded: the oldest is forgotten", async () => {
+  vi.useFakeTimers();
+  const { api } = casApi();
+  const store = createEditorStore(api, { storage: null });
+  await openChats(store, 130); // 66 evictions, chats 1 to 66; the memory keeps the last 64
+  store.edit(chat(66), "recent");
+  await store.flush(chat(66));
+  expect(store.getSnapshot().editors[chat(66)]).toMatchObject({ status: "saved", revision: 4 });
+  // Chat 1 left the memory: it reloads from the service, and the text typed before that load
+  // meets the stored revision as a conflict (the reload path is unchanged).
+  store.edit(chat(1), "old");
+  await store.flush(chat(1));
+  expect(store.getSnapshot().editors[chat(1)]?.status).toBe("conflict");
+});
+
 test.each(["dirty", "attachment", "backup", "pending", "accepted", "conflict", "queue"])(
   "retains a completed editor with %s work",
   async (kind) => {

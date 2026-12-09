@@ -105,6 +105,118 @@ async def test_archive_roundtrip_is_encrypted_idempotent_and_read_only(
         await archives.get(ARCHIVE_ID)
 
 
+def _many_images(count: int, *, embedded: int = 0) -> dict[str, object]:
+    """One image per turn; the first `embedded` carry the PNG's bytes, the rest are unavailable,
+    as the window's export writes them."""
+    ids = [f"00000000-0000-4000-8000-{n + 100:012x}" for n in range(count)]
+    base = archive()
+    attachment = {
+        "asset_id": "",
+        "media_type": "image/png",
+        "byte_size": len(PNG),
+        "width": 1,
+        "height": 1,
+        "name": "selected.png",
+        "modified_at": None,
+        "source": "picker",
+    }
+    base["turns"] = [
+        {
+            "turn_id": f"turn-{n}",
+            "role": "user",
+            "text": f"image {n}",
+            "attachments": [{**attachment, "asset_id": asset_id}],
+        }
+        for n, asset_id in enumerate(ids)
+    ]
+    base["media"] = [
+        {
+            "asset_id": asset_id,
+            "sha256": hashlib.sha256(PNG).hexdigest(),
+            "base64": base64.b64encode(PNG).decode("ascii"),
+        }
+        if n < embedded
+        else {"asset_id": asset_id, "unavailable": True}
+        for n, asset_id in enumerate(ids)
+    ]
+    return base
+
+
+def test_more_than_100_byte_carrying_media_entries_are_refused_before_any_decode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(*args: object, **kwargs: object) -> bytes:
+        raise AssertionError("decoded")
+
+    monkeypatch.setattr(chat_archives_module.base64, "b64decode", boom)
+    with pytest.raises(ArchiveError, match="invalid_archive"):
+        chat_archives_module._normalise(_many_images(101, embedded=101))
+
+
+def test_100_byte_carrying_entries_plus_unavailable_ones_normalise() -> None:
+    normalised, decoded = chat_archives_module._normalise(_many_images(101, embedded=100))
+    assert len(normalised["media"]) == 101  # type: ignore[arg-type]
+    assert len(decoded) == 100
+
+
+@pytest.mark.asyncio
+async def test_identical_images_across_turns_are_inspected_once(
+    service: tuple[ConversationArchiveService, AppState],
+) -> None:
+    _, state = service
+    calls: list[int] = []
+
+    async def inspect(data: bytes) -> DecodedImage:
+        calls.append(len(data))
+        return DecodedImage(media_type="image/png", width=1, height=1)
+
+    archives = ConversationArchiveService(state.store, SCOPE, inspect)
+    created, is_new = await archives.create(ARCHIVE_ID, _many_images(30, embedded=30))
+    assert is_new and len(created.archive["media"]) == 30  # type: ignore[arg-type]
+    assert calls == [len(PNG)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("media_type", "image/jpeg"), ("width", 2), ("height", 2), ("byte_size", 69)],
+)
+async def test_a_second_id_with_the_same_bytes_cannot_claim_another_type_or_size(
+    service: tuple[ConversationArchiveService, AppState], field: str, value: object
+) -> None:
+    _, state = service
+    calls: list[int] = []
+
+    async def inspect(data: bytes) -> DecodedImage:
+        calls.append(len(data))
+        return DecodedImage(media_type="image/png", width=1, height=1)
+
+    archives = ConversationArchiveService(state.store, SCOPE, inspect)
+    raw = _many_images(2, embedded=2)
+    raw["turns"][1]["attachments"][0][field] = value  # type: ignore[index]
+    with pytest.raises(ArchiveError, match="invalid_media"):
+        await archives.create(ARCHIVE_ID, raw)
+    assert len(calls) == 1
+
+
+def test_an_archive_may_hold_as_many_media_entries_as_it_references_images() -> None:
+    normalised, decoded = chat_archives_module._normalise(_many_images(11))
+    assert len(normalised["media"]) == 11  # type: ignore[arg-type]
+    assert decoded == {}
+
+
+@pytest.mark.parametrize("extra", ["unreferenced", "duplicate"])
+def test_media_beyond_the_referenced_images_is_refused(extra: str) -> None:
+    bad = _many_images(11)
+    media = bad["media"]
+    assert isinstance(media, list)
+    media.append(
+        media[0] if extra == "duplicate" else {"asset_id": OTHER_ASSET_ID, "unavailable": True}
+    )
+    with pytest.raises(ArchiveError, match="invalid_archive"):
+        chat_archives_module._normalise(bad)
+
+
 @pytest.mark.asyncio
 async def test_archive_validates_embedded_media_without_publishing_asset(
     service: tuple[ConversationArchiveService, AppState],

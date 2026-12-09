@@ -122,6 +122,30 @@ def test_taint_reaches_every_member_of_a_bot_thread(service: BotService) -> None
     assert not store.untaint(second) and store.tainted(second)
 
 
+def test_clearing_the_marked_session_frees_its_peers_episodes(service: BotService) -> None:
+    bot = _bot(service)
+    first, second = (_owned_chat(service, bot) for _ in range(2))
+    thread = _group_member(service, bot, first)
+    with service.store._connection(write=True) as connection:
+        connection.execute("INSERT INTO bot_thread_sessions VALUES (?,?)", (thread, second))
+    store = EpisodeStore(service.store)
+    info, peer = store.session(first), store.session(second)
+    assert info is not None and peer is not None
+    store.mark_tainted(first, info, "web", stamp(NOW))
+    # A turn of the peer finishes while the thread carries the first session's mark.
+    store.record(
+        Episode(
+            str(uuid.uuid4()), peer.workspace_id, peer.bot_id, second, peer.kind,
+            stamp(NOW), stamp(NOW), "success", False, 1, (), False,
+        )
+    )  # fmt: skip
+    assert store.episodes(bot["bot_id"], limit=10) == []
+    # The owner clears the only session listed: nothing is marked, so the peer's turn counts.
+    assert [row["session_id"] for row in store.tainted_sessions(bot["bot_id"])] == [first]
+    assert store.untaint(first) and not store.tainted(second)
+    assert [e.session_id for e in store.episodes(bot["bot_id"], limit=10)] == [second]
+
+
 def test_removing_a_bot_drops_what_it_learned_from(service: BotService) -> None:
     bot = _bot(service)
     session = _owned_chat(service, bot)

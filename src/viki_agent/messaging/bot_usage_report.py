@@ -1,4 +1,4 @@
-"""Read-only Bot usage reports over P1's log (`bot_usage_sessions`, `bot_usage_calls`).
+"""Read-only Bot usage reports over the usage log (`bot_usage_sessions`, `bot_usage_calls`).
 
 ``summary`` folds one workspace's calls over a local day window into totals, a daily series,
 bot and route breakdowns and the largest sessions; ``trace`` returns one session's own call

@@ -57,7 +57,7 @@
   font-size: 12px;
 }
 
-/* F13: shared by every wide table in this package (here, UsageColumns.tsx's DailyTable and
+/* Shared by every wide table in this package (here, UsageColumns.tsx's DailyTable and
    UsageTrace.tsx's per-turn call tables) — `.app-view` (Shell.css) hides horizontal overflow, so a
    table that is wider than its box needs its own scroll box or its right-hand columns are
    unreachable. The focus-visible style matches `.bot-usage-columns-plot`'s (UsageColumns.css). */

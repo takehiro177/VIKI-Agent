@@ -140,7 +140,7 @@ function groupBlocks(blocks: readonly Block[]): (PanelItem | PlainItem)[] {
   return items;
 }
 
-/** Parsing itself now runs in a worker under a deadline (Markdown.tsx), never on this thread, so
+/** Parsing itself runs in a worker under a deadline (Markdown.tsx), never on this thread, so
  * this memo is not what keeps a `text.delta` off the frame budget. What it still buys: a resumed
  * transcript arrives as a 20-turn page, ~250 blocks, and without a memo every delta would still
  * reconcile every one of them, not just re-render the block that actually changed.
@@ -702,15 +702,32 @@ export function Conversation({
     // gesture — the frame where a compositor-driven scroll may not have reached the main thread's
     // scrollTop yet, and so the only frame the position check above can still lose. Only the ref
     // is cleared: `handleScroll` follows a moment later and decides the pill from the real
-    // position, so a 3px brush at the live edge never flashes it.
+    // position, so a 3px brush at the live edge never flashes it. A wheel that moves nothing (a
+    // chat that fits the box, a wheel over an inner scroller) fires no `scroll` event at all, so
+    // the next frame checks: a column still where it was when the wheel came was not scrolled by
+    // it, and a column that was being followed goes back to being followed (and is pinned to the
+    // edge, which a delta committed in between did not do). A column already at its top has
+    // nothing above to scroll to, so there the wheel leaves following alone at once.
+    let wheelFrame = 0;
     function handleWheel(event: WheelEvent): void {
-      if (event.deltaY < 0) followingRef.current = false;
+      if (event.deltaY >= 0 || !followingRef.current || host.scrollTop <= 0) return;
+      followingRef.current = false;
+      const before = host.scrollTop;
+      cancelAnimationFrame(wheelFrame);
+      wheelFrame = requestAnimationFrame(() => {
+        if (host.scrollTop !== before) return;
+        followingRef.current = true;
+        setFollowing(true);
+        host.scrollTop = host.scrollHeight - host.clientHeight;
+        followedTopRef.current = host.scrollTop;
+      });
     }
     host.addEventListener("scroll", handleScroll);
     host.addEventListener("wheel", handleWheel, { passive: true });
     return () => {
       host.removeEventListener("scroll", handleScroll);
       host.removeEventListener("wheel", handleWheel);
+      cancelAnimationFrame(wheelFrame);
     };
   }, []);
 

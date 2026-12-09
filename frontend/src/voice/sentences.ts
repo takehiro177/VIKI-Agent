@@ -81,8 +81,6 @@ export function sentenceChunks(text: string, lang: ReadAloudLanguage): string[] 
   return out;
 }
 
-// ---- streaming ----
-
 const TERMINATOR_OR_BREAK = /[.!?。！？\n]/;
 const MAX_PARSE_CHARS = 4096;
 

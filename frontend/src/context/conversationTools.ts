@@ -6,6 +6,9 @@ export const ARCHIVE_FORMAT_VERSION = 1;
 export const ARCHIVE_MAX_BYTES = 8 * 1024 * 1024;
 export const ARCHIVE_MAX_TURNS = 1_000;
 export const ARCHIVE_MAX_TEXT_BYTES = 1 * 1024 * 1024;
+/** Media entries that carry bytes; the server inspects each one, so an export embeds this many
+ * images and writes the rest as `unavailable`. */
+export const ARCHIVE_MAX_EMBEDDED_MEDIA = 100;
 
 export interface ConversationTarget {
   readonly sessionId: string;
@@ -133,7 +136,12 @@ export function parseReadOnlyArchive(input: unknown): ReadOnlyConversationArchiv
   );
   let media: ArchiveMedia[] | undefined;
   if (root.media !== undefined) {
-    if (!Array.isArray(root.media) || root.media.length > 10)
+    if (!Array.isArray(root.media) || root.media.length > references.size)
+      throw new ArchiveParseError("invalid media manifest");
+    if (
+      root.media.filter((raw) => raw && typeof raw === "object" && "base64" in raw).length >
+      ARCHIVE_MAX_EMBEDDED_MEDIA
+    )
       throw new ArchiveParseError("invalid media manifest");
     const seen = new Set<string>();
     media = root.media.map((raw): ArchiveMedia => {
@@ -256,6 +264,10 @@ export async function withArchiveMedia(
   const media: ArchiveMedia[] = [];
   let estimatedBytes = utf8Bytes(exportConversationArchive(archive));
   for (const asset of refs.values()) {
+    if (media.filter((entry) => "base64" in entry).length >= ARCHIVE_MAX_EMBEDDED_MEDIA) {
+      media.push({ asset_id: asset.asset_id, unavailable: true });
+      continue;
+    }
     estimatedBytes += Math.ceil(asset.byte_size / 3) * 4 + 128;
     if (estimatedBytes > ARCHIVE_MAX_BYTES) throw new ArchiveParseError("archive is too large");
     try {

@@ -106,14 +106,6 @@ export function botStatus(
   return bot.chat.started || (chat?.turns.length ?? 0) > 0 ? IDLE : NOT_STARTED;
 }
 
-export function checkerStatus(live: TeamLive): BotStatus {
-  if (!live.online) return STATUS_UNAVAILABLE;
-  if (live.checker === "running") return { state: "working", text: "Checking a card" };
-  if (live.checker === "listed") return { state: "idle", text: "Ready" };
-  if (live.checker === "absent") return unavailable("Not in this vault");
-  return STATUS_UNAVAILABLE;
-}
-
 export function statusCounts(statuses: readonly BotStatus[]): {
   needsYou: number;
   working: number;

@@ -3493,19 +3493,6 @@ def test_delete_settings_clears_setting_commands_so_a_stale_command_id_applies_f
     assert row == _settings(1) and receipt["revision"] == 1
 
 
-def test_record_legacy_binding_once_keeps_the_first_row(tmp_path: Path) -> None:
-    store = AppState(tmp_path / "state.json", Prefs()).store
-    assert store.get_legacy_binding() is None
-    first = store.record_legacy_binding_once("bound", _STAMP, workspace_id=SID)
-    assert first["result"] == "bound" and first["workspace_id"] == SID and first["code"] is None
-    # The caller's stamp is used verbatim; the store keeps no timestamp source of its own.
-    assert first["recorded_at"] == _STAMP
-    again = store.record_legacy_binding_once(
-        "unusable", "2099-01-01T00:00:00.000Z", code="unsafe_path"
-    )
-    assert again == first == store.get_legacy_binding()
-
-
 def test_update_workspace_callback_sees_every_row_and_none_deletes(tmp_path: Path) -> None:
     store = AppState(tmp_path / "state.json", Prefs()).store
     store.update_workspace(SID, lambda current, rows: _workspace(SID))

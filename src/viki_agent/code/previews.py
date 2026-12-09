@@ -121,8 +121,6 @@ class PreviewService:
         self._previews: dict[str, _Preview] = {}
         self._closing = False
 
-    # --- starting ----------------------------------------------------------------------------
-
     async def start(
         self, workspace_id: str, worktree_id: str | None, command: str, port: int
     ) -> PreviewView:
@@ -217,8 +215,6 @@ class PreviewService:
         for old in ended[:-MAX_ENDED_KEPT]:
             del self._previews[old]
 
-    # --- observing ---------------------------------------------------------------------------
-
     def _observe(self, preview: _Preview, shell: ShellRun) -> tuple[str, int | None]:
         """In a thread: the live state and the listener pid the preview's Job holds."""
         pids = (self._listeners or winproc.tcp_listeners)(preview.port)
@@ -258,8 +254,6 @@ class PreviewService:
             preview.started_at,
             preview.ended_at,
         )
-
-    # --- by id -------------------------------------------------------------------------------
 
     def _get(self, preview_id: str) -> _Preview:
         preview = self._previews.get(preview_id)
@@ -320,8 +314,6 @@ class PreviewService:
         return any(
             p.worktree_id == worktree_id and p.ended_at is None for p in self._previews.values()
         )
-
-    # --- shutdown ----------------------------------------------------------------------------
 
     async def close(self) -> None:
         """Kill every live preview's tree and wait, at most `SETTLE_WAIT_S`, for each to end."""

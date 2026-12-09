@@ -106,9 +106,6 @@ def _has_git_scope_override() -> bool:
     )
 
 
-# --- shared file helpers ----------------------------------------------------------------------
-
-
 def _read_text(path: Path) -> str:
     """UTF-8 text of `path` (CRLF is normalised by text-mode read; a leading BOM is stripped
     here, since plain "utf-8" decoding leaves it in). "" when the file can't be read."""

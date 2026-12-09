@@ -455,10 +455,17 @@ const CAP_COMMAND = "77777777-7777-4777-8777-777777777777";
 const EDITOR_FULL =
   "This window has reached its limit of open drafts. Check the save status, then reopen the window.";
 
+/** True from the start of fillEditors: from then on a draft load never answers. */
+let fillingEditors = false;
+
 /** One send record whose body restores as an empty text. Restoring opens a NEW editor and keeps
- * the current one, so repeating it fills this window's editor table cheaply — the same device
- * src/app-tests/chat/backgroundPermissions.unit.test.tsx's own fillEditors uses to reach the real cap. */
+ * the current one, so repeating it fills this window's editor table — the same device
+ * src/app-tests/chat/backgroundPermissions.unit.test.tsx's own fillEditors uses to reach the real cap.
+ * The store drops an editor that holds nothing to make room, so fillEditors holds each restored
+ * editor's draft load open: a load in flight is work the store keeps the record for, and it adds
+ * no draft row, no save timer and no save to the render that every restore costs. */
 function durableWithSubmission(): FakeDurable {
+  fillingEditors = false;
   const durable = fakeDurable();
   const receipt: CommandReceipt = {
     command_id: CAP_COMMAND,
@@ -473,6 +480,8 @@ function durableWithSubmission(): FakeDurable {
   };
   durable.listCommands = async () => ({ commands: [receipt], next_after: null });
   durable.getSubmission = async () => ({ ...receipt, text: "" });
+  const load = durable.getDraft;
+  durable.getDraft = (key) => (fillingEditors ? new Promise(() => {}) : load(key));
   return durable;
 }
 
@@ -481,6 +490,7 @@ function durableWithSubmission(): FakeDurable {
 async function fillEditors(limit: number): Promise<void> {
   fireEvent.click(screen.getByText("Drafts and send history"));
   const restore = await screen.findByLabelText(`Restore text from send ${CAP_COMMAND}`);
+  fillingEditors = true;
   for (let index = 0; index < limit; index++) {
     if (screen.queryByText(EDITOR_FULL)) return;
     await act(async () => {
@@ -525,9 +535,9 @@ test("a Jump the app refuses changes nothing and marks nothing", async () => {
   const runs = () => rightRailOf(container).querySelector(".agent-runs");
   expect(runs()?.textContent).toContain("Ready for review (1)");
 
-  // Select `mine` once, while there is still room, so it already holds an editor record; once
-  // the cap below leaves the blank new-chat editor on screen (see fillEditors), reselecting
-  // `mine` switches back to it for free. That puts a real chat, with a real turn, on screen for
+  // Select `mine` once, while there is still room, and leave a draft in it, so it already holds
+  // an editor record the store keeps; once the cap below leaves the blank new-chat editor on
+  // screen (see fillEditors), reselecting `mine` switches back to it for free. That puts a real chat, with a real turn, on screen for
   // the refused Jump below, so its "nothing is outlined or focused" assertions have something to
   // fail against.
   // `mine`'s turn runs while another chat is on screen, so its rail row is in Live now.
@@ -535,6 +545,10 @@ test("a Jump the app refuses changes nothing and marks nothing", async () => {
     container.querySelector(`[data-live-key="session:${mine}"] .live-now-open`) as Element;
   await act(async () => {
     fireEvent.click(mineRow());
+  });
+  // A draft in it, so the store keeps its record when it makes room at the cap below.
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "keep this chat's editor" },
   });
 
   // Exhaust this window's editor capacity, so the openSession the next Jump attempts is a real

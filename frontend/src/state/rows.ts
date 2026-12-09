@@ -182,7 +182,7 @@ export function rosterRunning(agents: readonly AgentInfo[], running: readonly st
  * imported (Python and TS builds don't share modules) — the same relationship WRITE_TOOLS in
  * unload.ts has to session.py's copy.
  *
- * It now has that relationship's sync check too (rows.unit.test.ts reads driver.py). The
+ * It has that relationship's sync check too (rows.unit.test.ts reads driver.py). The
  * original note here declined one because "a menu that occasionally shows one extra
  * terminal-only command is a cosmetic slip" — true, but only of drift in that direction. The
  * other direction is the one that costs: offering /color from the server and having this stale

@@ -69,7 +69,7 @@ class Launch:
     `hooks` are that Bot session's write-fence hooks (`messaging/bot_fence.py`, ADR-089): no
     flag either; the SDK names them in initialize and calls them over the control channel. They
     need Bot memory settings, or `worker`. Kept out of repr and comparison.
-    `worker` marks a worker chat VIKI started in a worktree it made (E3): its `hooks` are the
+    `worker` marks a worker chat VIKI started in a worktree it made: its `hooks` are the
     worker's own (`WriteFence.worker_hooks()`). `build_argv` refuses a worker launch without
     `hooks` or `cwd`, or with Bot memory settings, `add_dirs`, an `mcp_config`,
     `read_only_tools`, a `code_worktree`, `fork_of`, an `append_system_prompt` or `agent_cli`;

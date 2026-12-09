@@ -972,8 +972,6 @@ class WorkspaceService:
         with self.registration_lock:
             return self._store.update_workspace(workspace_id, changed)
 
-    # --- canonicalisation -----------------------------------------------------------------
-
     def deny(self) -> tuple[CanonicalRoot, ...]:
         return denied_roots(
             self._env,
@@ -1040,8 +1038,6 @@ class WorkspaceService:
             return None
         return root if root.physical_id == workspace.root.physical_id else None
 
-    # --- reads ----------------------------------------------------------------------------
-
     # Vaults by default, so no vault service ever sees a project; `kind=None` is every row.
 
     def list(self, *, kind: WorkspaceKind | None = "vault") -> list[Workspace]:
@@ -1072,8 +1068,6 @@ class WorkspaceService:
             if key == row["canonical_key"] or _under(key, row["canonical_key"]):
                 return _to_workspace(row)
         return None
-
-    # --- registration ---------------------------------------------------------------------
 
     def register_existing(
         self,
@@ -1459,8 +1453,6 @@ class WorkspaceService:
 
         self._update_workspace(workspace_id, changed)
         return result["row"]
-
-    # --- policy ---------------------------------------------------------------------------
 
     def inspect_policy(self, workspace_id: str) -> PolicyInspection:
         workspace = self.get(workspace_id, kind=None)

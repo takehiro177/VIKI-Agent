@@ -96,7 +96,12 @@ that item, whatever its state or work. Just before each start it makes on its ow
 mission, a seat run, a saved check or an inbox run) it reads the settings again (`_gate`), so a
 change the user saves while the cycle waits on reads, the model or an earlier start holds it,
 and reads the clock again for that start's holds; none starts unless Decision is still on, not
-paused and an app window open (`attended`). No mission starts while the plan brake holds
+paused and an app window open (`attended`). Just before that read, so that read stays the last
+await before the start, a mission, a saved check or an inbox run reads its item again (`_waits`)
+and starts only while the item is still open, timed
+now and held by no mission, as the cycle committed it: a Not useful, Mute or Later the user
+pressed since, or an item gone, holds that start, which is not remembered. No mission starts
+while the plan brake holds
 (`plan_brake.plan_hold` over a fresh `plan_reading()` and that read's `decision.plan_brake`; no
 reading yet this launch holds every one), while Never send differs from the cycle's settings or
 cannot be read, while a Stop all holds them (below), or once its work's grant is no longer
@@ -616,8 +621,6 @@ class DecisionLoopEngine:
         """The vault-change proposals each cycle files the vault changes it shows into."""
         return self._changes
 
-    # ---- the clock -----------------------------------------------------------------------------
-
     def start(self) -> None:
         """Start the clock; its first cycle runs at once. A stopped engine stays stopped."""
         if self._task is None and not self._closing:
@@ -819,8 +822,6 @@ class DecisionLoopEngine:
         it."""
         learned = learning.relearn(rows, now=now)
         self._store.set_json(scope, "learned", learning.encode(learned), now)
-
-    # ---- one cycle -----------------------------------------------------------------------------
 
     async def _locked(self, run: _Run) -> None:
         self._runs.add(run)
@@ -1642,6 +1643,23 @@ class DecisionLoopEngine:
             never_send=fresh.never_send != settings.never_send or fresh.never_send_invalid,
         )
 
+    async def _waits(self, scope: str, key: str) -> bool:
+        """Whether the scope's item under `key` still reads, as the store holds it now, open,
+        timed now and held by no mission, as the cycle committed it: a start VIKI makes on its own
+        reads it just before the start's settings read (`_gate`), so a Not useful, Mute or Later
+        the user pressed since holds that start, which is not remembered. An item gone, or a read
+        that fails, reads False."""
+        try:
+            found = await asyncio.to_thread(self._agenda.item, scope, key)
+        except DecisionLoopError:
+            return False
+        return (
+            found is not None
+            and found.state == "open"
+            and found.timing == "now"
+            and found.mission_id is None
+        )
+
     def _stopped(self, stop_alls: int) -> bool:
         """Whether a Stop all holds the missions and seat runs VIKI starts on its own: one pressed
         since the cycle read `stop_alls`, before its first await, or within a cadence of now."""
@@ -1688,7 +1706,10 @@ class DecisionLoopEngine:
             if not look and self._attempts.get(attempt) == tried:
                 continue
             # A held start stores nothing and is not remembered, so it starts at the first cycle
-            # after the hold ends.
+            # after the hold ends. The item is read before the settings, so the settings read is
+            # the last await before the start.
+            if not await self._waits(scope, item.item_key):
+                continue
             gate = await self._gate(settings)
             if run.halt.is_set():
                 break
@@ -1808,6 +1829,9 @@ class DecisionLoopEngine:
                 continue
             if not isinstance(pending, tuple):
                 continue
+            # The item before the settings, so no await lies between those and the start.
+            if not await self._waits(scope, done.item.item_key):
+                continue
             # The plan brake holds no check, as a check spends no plan; a Stop all holds it
             # through `stops`, which the host compares.
             gate = await self._gate(settings)
@@ -1865,6 +1889,9 @@ class DecisionLoopEngine:
         )
         started = False
         for done in waiting:
+            # The item before the settings, so no await lies between those and the start.
+            if not await self._waits(scope, done.item.item_key):
+                continue
             gate = await self._gate(settings)
             if run.halt.is_set():
                 break
@@ -1904,8 +1931,6 @@ class DecisionLoopEngine:
             del self._reports[next(iter(self._reports))]
         if ended:
             self.wake("mission")
-
-    # ---- the model -----------------------------------------------------------------------------
 
     async def _ask(
         self,
@@ -2091,8 +2116,6 @@ class DecisionLoopEngine:
             self._window.popleft()
         return len(self._window) >= MAX_PER_MINUTE
 
-    # ---- status --------------------------------------------------------------------------------
-
     async def status(self) -> EngineStatus:
         """The model's state now (see `EngineStatus`): no_key without a readable key,
         key_rejected while a 401 pauses it, capped while the day's spend, with the estimate the
@@ -2136,9 +2159,6 @@ class DecisionLoopEngine:
             return True
         held = self._capped
         return held is not None and held[0] == day and spent + held[1] >= cap
-
-
-# ---- helpers -----------------------------------------------------------------------------------
 
 
 async def _until_halted[T](run: _Run, work: Awaitable[T]) -> T:

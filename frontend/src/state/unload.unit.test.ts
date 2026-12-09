@@ -3,11 +3,12 @@
  * Views are built through the real reducer, so the rules are pinned against real event shapes.
  */
 import { expect, test } from "vitest";
+import { retryFlags } from "../components/Conversation/RetryReview";
 import type { Envelope } from "../protocol";
 import { applyEnvelope } from "./sessionReducer";
 import type { AppSnapshot } from "./store";
-import { unsavedWork } from "./unload";
-import { emptyView, type SessionView } from "./view";
+import { unsavedWork, WRITE_TOOLS } from "./unload";
+import { emptyView, type SessionView, type Turn } from "./view";
 
 const AT = "2026-09-12T08:00:00.000Z";
 const usage = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0 };
@@ -90,6 +91,21 @@ test("a session closed mid-turn stops blocking the window", () => {
   } as unknown as Envelope);
   expect(closed.turns.at(-1)?.status).toBe("running"); // the reducer leaves it as it was
   expect(unsavedWork(snapshot(closed))).toBe(false);
+});
+
+test("the retry review flags every file-writing tool as a write, MultiEdit included", () => {
+  const view = run([
+    ...turn,
+    tool("b1", "Edit"),
+    tool("b2", "MultiEdit"),
+    tool("b3", "Read"),
+    done,
+  ]);
+  const turnRows = view.turns.at(-1);
+  expect(turnRows).toBeDefined();
+  const flags = retryFlags(turnRows as Turn).map((row) => `${row.tool}:${row.flag}`);
+  expect(flags).toEqual(["Edit:write", "MultiEdit:write", "Read:null"]);
+  expect(WRITE_TOOLS).toContain("MultiEdit");
 });
 
 test("one busy session among idle ones is enough", () => {

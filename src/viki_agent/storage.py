@@ -19,10 +19,12 @@ import tempfile
 import threading
 import uuid
 from collections.abc import Callable, Iterator, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict, cast
 
 from viki_agent import osfs, protection
+from viki_agent.messaging.bot_taint import join_sources
 from viki_agent.persistence.bot_schemas import (
     BOT_CARD_RUN_SCHEMA_STEP,
     BOT_CODE_INDEXES,
@@ -665,7 +667,6 @@ SCHEMA_VERSION = BOT_LESSON_SCORE_SCHEMA_STEP
 _SETTING_COMMAND_LIMIT = 1024
 _SETTINGS_FIELDS = ("version", "revision", "document", "updated_at")
 _SETTING_COMMAND_FIELDS = ("command_id", "revision", "patch_hash", "applied_at")
-_LEGACY_BINDING_FIELDS = ("result", "workspace_id", "code", "recorded_at")
 _WORKSPACE_COLUMNS = (
     "workspace_id",
     "kind",
@@ -888,15 +889,8 @@ ApprovalRow = dict[str, Any]
 SettingsRow = dict[str, Any]
 CommandReceipt = dict[str, Any]
 WorkspaceRow = dict[str, Any]
-LegacyBindingRow = dict[str, Any]
 SessionRootRow = dict[str, Any]
 WorktreeRow = dict[str, Any]
-
-
-class BotCodeFolderRow(TypedDict):
-    bot_id: str
-    workspace_id: str
-    created_at: str
 
 
 class BotCodeCopyRow(TypedDict):
@@ -916,7 +910,6 @@ class BotCodeBaselineRow(TypedDict):
     created_at: str
 
 
-_BOT_CODE_FOLDER_FIELDS = ("bot_id", "workspace_id", "created_at")
 _BOT_CODE_COPY_FIELDS = (
     "worktree_id",
     "workspace_id",
@@ -1098,6 +1091,65 @@ def check_file(path: Path) -> bool:
         elif not stat.S_ISDIR(info.st_mode):
             raise StateError("unsafe_path")
     return exists
+
+
+# A Bot session's owner and kind, by the rule Bot usage applies (`bot_usage._SESSIONS`): a routine
+# run, then a Bot-thread seat, then the Bot's current chat, else a task thread.
+BOT_SESSION = (
+    "SELECT m.bot_id,b.workspace_id,CASE WHEN b.launch_origin='routine' "
+    "OR EXISTS (SELECT 1 FROM task_attempts t WHERE t.session_id=m.session_id) THEN 'routine' "
+    "WHEN EXISTS (SELECT 1 FROM bot_thread_sessions r WHERE r.session_id=m.session_id) "
+    "THEN 'bot_thread' WHEN EXISTS (SELECT 1 FROM bots x WHERE x.chat_session_id=m.session_id "
+    "AND x.bot_id=m.bot_id) THEN 'main' ELSE 'task' END "
+    "FROM session_bot_memory m JOIN session_profile_bindings b ON b.session_id=m.session_id "
+    "WHERE m.session_id=?"
+)
+# A Bot session is tainted when it is itself, or any session of a Bot thread it takes part in is.
+BOT_TAINTED = (
+    "SELECT EXISTS (SELECT 1 FROM bot_session_taint WHERE session_id=?1) OR EXISTS ("
+    "SELECT 1 FROM bot_thread_sessions mine JOIN bot_thread_sessions peer "
+    "ON peer.thread_id=mine.thread_id JOIN bot_session_taint t ON t.session_id=peer.session_id "
+    "WHERE mine.session_id=?1)"
+)
+
+PeerMarks = dict[str, tuple[set[str], str, str]]
+
+
+def peer_marks(connection: sqlite3.Connection, thread_ids: Sequence[str]) -> PeerMarks:
+    """The members of these Bot threads marked only through a peer in one of them, read before
+    their membership changes: each one's peers' sources and the first such peer's Bot and vault."""
+    marks: PeerMarks = {}
+    for thread_id in thread_ids:
+        for session_id, sources, bot_id, workspace_id in connection.execute(
+            "SELECT mine.session_id,t.sources,t.bot_id,t.workspace_id "
+            "FROM bot_thread_sessions mine "
+            "JOIN bot_thread_sessions peer ON peer.thread_id=mine.thread_id "
+            "JOIN bot_session_taint t ON t.session_id=peer.session_id "
+            "WHERE mine.thread_id=? AND NOT EXISTS "
+            "(SELECT 1 FROM bot_session_taint own WHERE own.session_id=mine.session_id) "
+            "ORDER BY mine.session_id,peer.session_id",
+            (thread_id,),
+        ).fetchall():
+            mark = marks.setdefault(session_id, (set(), bot_id, workspace_id))
+            mark[0].update(str(sources).split(","))
+    return marks
+
+
+def keep_peer_marks(connection: sqlite3.Connection, marks: PeerMarks) -> None:
+    """Give each session in `marks` that the membership change left unmarked its own taint row,
+    ids from `BOT_SESSION` or else its first tainting peer's, so it stays marked, and listed for
+    the owner to clear, after its link to the source goes."""
+    now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    for session_id, (sources, bot_id, workspace_id) in marks.items():
+        if connection.execute(BOT_TAINTED, (session_id,)).fetchone()[0]:
+            continue
+        own = connection.execute(BOT_SESSION, (session_id,)).fetchone()
+        if own is not None:
+            bot_id, workspace_id = own[0], own[1]
+        connection.execute(
+            "INSERT INTO bot_session_taint VALUES (?,?,?,?,?)",
+            (session_id, workspace_id, bot_id, join_sources(sources), now),
+        )
 
 
 if sys.platform != "win32":
@@ -2660,11 +2712,13 @@ class SessionStore:
                     )
                 )
             self._release_copies(connection, released)
+            marks = peer_marks(connection, threads)
             for thread_id in threads:
                 connection.execute(
                     "DELETE FROM bot_thread_sessions WHERE thread_id=?", (thread_id,)
                 )
                 connection.execute("DELETE FROM bot_threads WHERE thread_id=?", (thread_id,))
+            keep_peer_marks(connection, marks)
             return (
                 connection.execute(
                     "DELETE FROM session_metadata WHERE scope=? AND session_id=?",
@@ -3034,37 +3088,6 @@ class SessionStore:
             connection.execute("DELETE FROM setting_commands")
 
     @staticmethod
-    def _get_legacy_binding(connection: sqlite3.Connection) -> LegacyBindingRow | None:
-        row = connection.execute(
-            f"SELECT {','.join(_LEGACY_BINDING_FIELDS)} FROM legacy_binding WHERE id=1"
-        ).fetchone()
-        return dict(zip(_LEGACY_BINDING_FIELDS, row, strict=True)) if row else None
-
-    def get_legacy_binding(self) -> LegacyBindingRow | None:
-        with self._connection() as connection:
-            return self._get_legacy_binding(connection)
-
-    def record_legacy_binding_once(
-        self,
-        result: str,
-        recorded_at: str,
-        *,
-        workspace_id: str | None = None,
-        code: str | None = None,
-    ) -> LegacyBindingRow:
-        """Record the one-time outcome of binding the legacy store; a recorded row wins."""
-        with self._connection(write=True) as connection:
-            connection.execute(
-                "INSERT INTO legacy_binding (id,result,workspace_id,code,recorded_at) "
-                "VALUES (1,?,?,?,?) ON CONFLICT(id) DO NOTHING",
-                (result, workspace_id, code, recorded_at),
-            )
-            row = self._get_legacy_binding(connection)
-            if row is None:  # The insert is unconditional; no row means the store is not sane.
-                raise StateError("corrupt")
-        return row
-
-    @staticmethod
     def _get_workspace(connection: sqlite3.Connection, workspace_id: str) -> WorkspaceRow | None:
         row = connection.execute(
             f"SELECT {','.join(_WORKSPACE_COLUMNS)} FROM workspaces WHERE workspace_id=?",
@@ -3335,11 +3358,13 @@ class SessionStore:
             if table == "commands":
                 # A group is only references. Drop groups whose source sends were reset;
                 # leave the provider's histories and any retained in-flight sends alone.
+                marks = peer_marks(connection, affected_groups)
                 for thread_id in affected_groups:
                     connection.execute(
                         "DELETE FROM bot_thread_sessions WHERE thread_id=?", (thread_id,)
                     )
                     connection.execute("DELETE FROM bot_threads WHERE thread_id=?", (thread_id,))
+                keep_peer_marks(connection, marks)
         return deleted, present - deleted
 
     @staticmethod
@@ -3576,18 +3601,6 @@ class SessionStore:
                 ):
                     matching.append(row["session_id"])
         return matching
-
-    def bot_code_folder(self, bot_id: str) -> BotCodeFolderRow | None:
-        with self._connection() as connection:
-            row = connection.execute(
-                f"SELECT {','.join(_BOT_CODE_FOLDER_FIELDS)} FROM bot_code_folders WHERE bot_id=?",
-                (bot_id,),
-            ).fetchone()
-        return (
-            cast(BotCodeFolderRow, dict(zip(_BOT_CODE_FOLDER_FIELDS, row, strict=True)))
-            if row
-            else None
-        )
 
     def insert_bot_copy(
         self,
@@ -3872,19 +3885,6 @@ class SessionStore:
                 f"SELECT {','.join(_BOT_CODE_COPY_FIELDS)} FROM bot_code_copies "
                 "WHERE state='bound' AND session_id=?",
                 (session_id,),
-            ).fetchone()
-        return (
-            cast(BotCodeCopyRow, dict(zip(_BOT_CODE_COPY_FIELDS, row, strict=True)))
-            if row
-            else None
-        )
-
-    def bound_thread_copy(self, thread_id: str, workspace_id: str) -> BotCodeCopyRow | None:
-        with self._connection() as connection:
-            row = connection.execute(
-                f"SELECT {','.join(_BOT_CODE_COPY_FIELDS)} FROM bot_code_copies "
-                "WHERE state='bound' AND thread_id=? AND workspace_id=?",
-                (thread_id, workspace_id),
             ).fetchone()
         return (
             cast(BotCodeCopyRow, dict(zip(_BOT_CODE_COPY_FIELDS, row, strict=True)))

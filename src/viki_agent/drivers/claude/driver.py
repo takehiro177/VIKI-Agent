@@ -1027,8 +1027,6 @@ class ClaudeDriver:
         self._clear_hold()  # no grace timer outlives the process
         self._discard_frames()
 
-    # --- internals ------------------------------------------------------------------------------
-
     def _enqueue_frame(self, frame: dict[str, Any], source_bytes: int) -> None:
         """Admission never awaits capacity, so output cannot hold the SDK control reader."""
         if frame.get("type") == EXIT:
@@ -1579,8 +1577,6 @@ class ClaudeDriver:
         # the process ended on its own; classify_exit reads stderr for what to tell the user.
         code, message = ("forced_stop", MSG_STOP_KILLED) if self._killed else classify_exit(stderr)
         self._emit(Error(code=code, message=message, recoverable=True))
-
-    # --- cards ----------------------------------------------------------------------------------
 
     async def _can_use_tool(
         self, tool: str, tool_input: dict[str, Any], ctx: ToolPermissionContext

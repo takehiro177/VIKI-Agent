@@ -288,8 +288,6 @@ class SkillProposalService:
         row = {**row, **changes}
         return self._item(row, self._state(row, catalog, installed))
 
-    # --- internals ------------------------------------------------------------------------
-
     def _row(self, proposal_id: str) -> SkillRow:
         row = self._store.read_skill_proposal(proposal_id) if isinstance(proposal_id, str) else None
         if row is None:

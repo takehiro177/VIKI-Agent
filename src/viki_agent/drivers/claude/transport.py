@@ -278,6 +278,10 @@ class ClaudeTransport(Transport):
             except TimeoutError:
                 if gone:
                     return b""
+            except OSError:
+                # A broken pipe (on Windows the Proactor transport reports ConnectionResetError)
+                # ends the output like EOF, so the reap and EXIT frame follow as after a crash.
+                return b""
 
     async def end_input(self) -> None:
         async with self._stdin_lock:

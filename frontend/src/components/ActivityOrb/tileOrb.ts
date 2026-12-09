@@ -18,8 +18,6 @@ const SIXTEENTH = BEAT / 4;
 
 export type OrbLook = "idle" | "active" | "waiting" | "offline" | "error";
 
-// ---- deterministic helpers -------------------------------------------------------------------
-
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const easeInOutCubic = (t: number) => {
@@ -162,8 +160,6 @@ const T = {
 };
 export const PERIOD = 8 * BEAT;
 
-// ---- the frame --------------------------------------------------------------------------------
-
 type Tile = {
   x: number;
   y: number;
@@ -273,8 +269,6 @@ const simulate = (time: number) => {
     out.z = z;
   }
 };
-
-// ---- painting ---------------------------------------------------------------------------------
 
 const BUCKETS = 12;
 const bucketOf = new Uint8Array(N);

@@ -118,6 +118,18 @@ def test_age_words_reads_the_day_on_nows_wall_clock() -> None:
     assert age_words(datetime(2026, 10, 21, 15, 0, tzinfo=UTC), NOW) == "today"
 
 
+def test_a_time_at_the_calendars_edge_reads_its_own_day() -> None:
+    """A stamp with no day in `now`'s zone (past year 9999 in Tokyo, before year 1 west of UTC)
+    reads on its own day instead of raising."""
+    last = datetime(9999, 12, 31, 20, 0, tzinfo=UTC)  # 05:00 on 10000-01-01 in Tokyo
+    assert age_words(last, NOW) == "today"
+    assert due_words(last, NOW) == "due later"
+    first = datetime(1, 1, 1, 0, 0, tzinfo=UTC)  # 19:00 on 0000-12-31 in New York
+    west = NOW.astimezone(timezone(timedelta(hours=-5)))
+    assert age_words(first, west) == "older"
+    assert due_words(first, west) == "overdue"
+
+
 # ---- count_words --------------------------------------------------------------------------------
 
 

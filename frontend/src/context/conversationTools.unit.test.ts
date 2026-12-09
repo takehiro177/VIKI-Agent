@@ -139,6 +139,83 @@ test("archive parser rejects duplicate IDs, executable fields are not interprete
     ).readOnly,
   ).toBe(true);
 });
+function imageArchive(images: number): Record<string, unknown> {
+  const ids = Array.from(
+    { length: images },
+    (_, n) => `00000000-0000-4000-8000-${String(n + 1).padStart(12, "0")}`,
+  );
+  return {
+    format_version: 1,
+    kind: "viki-conversation-archive",
+    read_only: true,
+    session: { session_id: archive.session.sessionId, title: "A chat" },
+    turns: ids.map((asset_id, n) => ({
+      turn_id: `turn-${n}`,
+      role: "user",
+      text: `image ${n}`,
+      attachments: [
+        {
+          asset_id,
+          media_type: "image/png",
+          byte_size: 4,
+          width: 1,
+          height: 1,
+          name: `s${n}.png`,
+          modified_at: null,
+          source: "picker",
+        },
+      ],
+    })),
+    media: ids.map((asset_id) => ({ asset_id, unavailable: true })),
+  };
+}
+
+test("an archive may hold one media entry per image it references, past ten", () => {
+  const parsed = parseReadOnlyArchiveJson(JSON.stringify(imageArchive(11)));
+  expect(parsed.media).toHaveLength(11);
+  expect(() => parseReadOnlyArchiveJson(exportConversationArchive(parsed))).not.toThrow();
+});
+
+const PNG_ASSET = (n: number) => `00000000-0000-4000-8000-${String(n + 1).padStart(12, "0")}`;
+
+test("an archive with more than 100 byte-carrying media entries is refused", () => {
+  const wire = imageArchive(101);
+  wire.media = Array.from({ length: 101 }, (_, n) => ({
+    asset_id: PNG_ASSET(n),
+    sha256: "0".repeat(64),
+    base64: "AAAAAA==",
+  }));
+  expect(() => parseReadOnlyArchiveJson(JSON.stringify(wire))).toThrow(/media manifest/);
+});
+
+test("an export of 101 distinct images embeds 100 and still re-imports", async () => {
+  const wire = imageArchive(101);
+  const { media: _unused, ...parsed } = parseReadOnlyArchiveJson(JSON.stringify(wire));
+  const api = {
+    upload: vi.fn(),
+    read: vi.fn(async () => new Blob([new Uint8Array(4)], { type: "image/png" })),
+  };
+  const withMedia = await withArchiveMedia(parsed, api);
+  expect(withMedia.media).toHaveLength(101);
+  expect(withMedia.media?.filter((entry) => "base64" in entry)).toHaveLength(100);
+  expect(withMedia.media?.[100]).toEqual({ asset_id: PNG_ASSET(100), unavailable: true });
+  expect(api.read).toHaveBeenCalledTimes(100);
+  expect(() => parseReadOnlyArchiveJson(exportConversationArchive(withMedia))).not.toThrow();
+});
+
+test("media beyond the referenced images, a duplicate or a missing entry is refused", () => {
+  const extra = { asset_id: "00000000-0000-4000-8000-0000000000ff", unavailable: true };
+  const unreferenced = imageArchive(11);
+  (unreferenced.media as unknown[]).push(extra);
+  expect(() => parseReadOnlyArchiveJson(JSON.stringify(unreferenced))).toThrow(/media/);
+  const duplicate = imageArchive(11);
+  const media = duplicate.media as unknown[];
+  media.push(media[0]);
+  expect(() => parseReadOnlyArchiveJson(JSON.stringify(duplicate))).toThrow(/media/);
+  const missing = imageArchive(11);
+  (missing.media as unknown[]).pop();
+  expect(() => parseReadOnlyArchiveJson(JSON.stringify(missing))).toThrow(/media/);
+});
 test("deriveArchiveId matches an independently computed vector and stays stable across calls", async () => {
   const bytes = new TextEncoder().encode("archive-fixture-bytes").buffer;
   const digest = createHash("sha256").update(new Uint8Array(bytes)).digest();

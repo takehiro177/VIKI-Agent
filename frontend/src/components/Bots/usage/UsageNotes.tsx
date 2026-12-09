@@ -1,5 +1,5 @@
 /**
- * UsageNotes: the measured facts and coverage notes under the Bot usage dashboard (AC-13).
+ * UsageNotes: the measured facts and coverage notes under the Bot usage dashboard.
  * "Measured facts" turns the summary's totals into a few derived sentences, each shown only when
  * its own denominator is non-zero. "About these numbers" explains what the log counts, plus its
  * coverage gaps (log-only sessions, unlogged starts, still-reading conversations), each gap line

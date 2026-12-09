@@ -1,5 +1,5 @@
 /**
- * The daily column chart for Bot usage (AC-12): one bar per date, a single token series. Shows
+ * The daily column chart for Bot usage: one bar per date, a single token series. Shows
  * the same date range as its caller's table view (`DailyTable`, exported alongside it): one tall
  * chart over all Bots, or several at `height={80}` side by side with one shared `max`. Catalog
  * text comes from `i18n/botUsage.ts` through `t`/`tf`, the same pattern `DataParts.tsx` uses for
@@ -29,18 +29,18 @@ export interface DailyTableProps {
 
 const MOVES: Readonly<Record<string, number>> = { ArrowLeft: -1, ArrowRight: 1 };
 
-/** Px reserved above the max gridline for the peak column's floating label (F2): without it, a
+/** Px reserved above the max gridline for the peak column's floating label: without it, a
  * bar near the chart's own top edge pushes its label out past the chart box and into whatever
  * sits above (the title, or in a grid of small charts, the row above). Ticks and bars scale to
  * `height - PEAK_HEADROOM` instead of the full height, so the peak label always has room to float
- * above its bar and still land inside the chart box. F10: the label's own lift (its CSS, a fixed
+ * above its bar and still land inside the chart box. The label's own lift (its CSS, a fixed
  * 4px plus a pinned line-height) is what has to fit this budget, not the label's `bottom` offset
  * itself — `bottom` already lands its bottom edge on the bar's top with no lift of its own. */
 const PEAK_HEADROOM = 20;
 
 export type PeakAnchor = "start" | "center" | "end";
 
-/** Where the peak label anchors horizontally (F11): centred in the middle third of the days, but
+/** Where the peak label anchors horizontally: centred in the middle third of the days, but
  * pinned to its own slot's near edge in the first or last third. A centred label is wider than its
  * slot near either end of the row, so centring it there hangs half of it past the row's own left
  * edge, or past the right edge into the tick gutter; anchoring to the slot's own edge instead never
@@ -157,7 +157,7 @@ export function UsageColumns({ title, dates, values, max, height }: UsageColumns
             ))}
           </div>
           {/* Its own gutter (CSS `padding-right`/`--tick-gutter`), so a tick label never sits over
-              a column (F2): the grid and row above stop short of it, by the same amount. */}
+              a column: the grid and row above stop short of it, by the same amount. */}
           <div className="bot-usage-columns-ticks" aria-hidden="true">
             <span className="bot-usage-columns-tick" style={{ bottom: "0px" }}>
               {compactCount(0)}
@@ -219,7 +219,7 @@ export function DailyTable({ dates, series }: DailyTableProps) {
   const captionId = useId();
   const newestFirst = dates.map((_, index) => index).reverse();
   return (
-    // F13: its own scroll box, so a narrow `.app-view` (which hides horizontal overflow) never
+    // Its own scroll box, so a narrow `.app-view` (which hides horizontal overflow) never
     // cuts off this table's right-hand columns; `aria-labelledby` points at its own (sr-only)
     // caption, since nothing else here names this specific table.
     // biome-ignore lint/a11y/useSemanticElements: a scroll region around a table, not a form group.

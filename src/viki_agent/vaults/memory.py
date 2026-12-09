@@ -447,8 +447,6 @@ class MemoryService:
             return replay, True
         return Proposed(command_id, ref, str(item["id"]), str(item["revision"])), False
 
-    # --- internals ------------------------------------------------------------------------
-
     def _policy(self, workspace_id: str) -> str:
         try:
             return self._workspaces.get(workspace_id).policy

@@ -420,8 +420,6 @@ def diagnostics_document(
     return document
 
 
-# --- redaction ----------------------------------------------------------------------------
-
 _SECRET_MARKERS = ("token=", "Bearer ", "sk-ant-", "ANTHROPIC_", "OAUTH")
 _EXPORT_SECRET_MARKERS = tuple(marker.casefold() for marker in _SECRET_MARKERS)
 _CREDENTIAL_NAME = (
@@ -516,9 +514,6 @@ def redact(text: str, *, roots: Sequence[tuple[str, str]]) -> tuple[str, int]:
         count += replaced
     working, dropped = redact_secrets(working)
     return working, count + dropped
-
-
-# --- provider/git checks ---------------------------------------------------------------------
 
 
 @dataclass(frozen=True)

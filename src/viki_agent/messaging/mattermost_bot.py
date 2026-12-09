@@ -1706,13 +1706,3 @@ class MattermostBot(RemoteBot):
             for found in map(self._mattermost.reaction, items)
             if found is not None
         )
-
-    def _validated(self, post: dict[str, Any]) -> dict[str, Any] | None:
-        binding = self._binding
-        if binding is None:
-            return None
-        return _mattermost_candidate(
-            post,
-            Binding(binding.bot_user_id, binding.owner_user_id, binding.channel_id),
-            self._cutoff,
-        )

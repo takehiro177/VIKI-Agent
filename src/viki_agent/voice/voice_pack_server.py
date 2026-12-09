@@ -146,8 +146,6 @@ class PackServer:
         load), for `VoicePack.note_speed` to key each model's dropped first sample to."""
         return self._run_count
 
-    # --- starting -------------------------------------------------------------------------------
-
     async def address(self) -> tuple[str, int]:
         """The ready server's (host, port), started first if needed. Concurrent callers share one
         start, and a cancelled caller leaves it running."""
@@ -242,8 +240,6 @@ class PackServer:
         except TimeoutError, VoiceboxError:
             raise VoiceboxError("voicebox_pack_failed") from None
 
-    # --- crashes and stops ----------------------------------------------------------------------
-
     async def _watch(self, child: winproc.Child) -> None:
         """Notice an exit of the ready server; stop() cancels this before it kills."""
         await child.process.wait()
@@ -294,8 +290,6 @@ class PackServer:
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
 
-    # --- idle stop ------------------------------------------------------------------------------
-
     def _cancel_idle(self) -> None:
         self._generation += 1
         if self._idle is not None:
@@ -320,8 +314,6 @@ class PackServer:
         if generation == self._generation:  # else an address() came after this was armed
             await self.stop()
             self.reset()  # a clean, quiet run forgives whatever crashed hours ago
-
-    # --- profiles -------------------------------------------------------------------------------
 
     async def profile(self, language: str, voice: str) -> str:
         """The id of VIKI's preset profile for `language` and `voice`, found or created once per

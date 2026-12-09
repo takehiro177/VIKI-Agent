@@ -151,6 +151,10 @@ WIN_DENIED = [
     ("cat mem${x}ory/a.md", WIN),
     ("cat mem$()ory/a.md", WIN),
     (r"type mem%x%ory\a.md", WIN),
+    # cmd's DOS wildcards: a `?` run at a name's end, or a `.` before a wildcard, may match
+    # nothing.
+    (r"del C:\vault\memory?\a.md", WIN),
+    (r"del C:\vault\AGENTS.md.?", WIN),
 ]
 
 # The data folder (`C:/data`, the Bot memory area's parent) against the Windows-style roots.
@@ -261,6 +265,10 @@ WIN_ALLOWED = [
     ("cat https://github.com/o/r/blob/main/memory/x.md", WIN_WT),
     ("cat C:/PROGRA~1/Git/etc/gitconfig", WIN),
     ("cmd /c dir", WIN),
+    # cmd's DOS wildcards that cannot reach a kept place, and `<` or `>` in ordinary text.
+    (r"del notes\x???.txt", WIN),
+    ('echo "a > b"', WIN),
+    ('echo "a>b" > notes/x.txt', WIN),
 ]
 
 POSIX_ALLOWED = [
@@ -551,6 +559,30 @@ SHORT_DENIED = [
     (PLAIN, "", r"type \\localhost\C$\profiles\u\CLAUDE?1.JSO", MSG_CLAUDE_HOME),
     (PLAIN, "", r"type \\?\UNC\localhost\C$\profiles\u\CLAUDE?1.JSO", MSG_CLAUDE_HOME),
     (PLAIN, "", r"type C:profiles\u\CLAUDE?1.JSO", MSG_CLAUDE_HOME),
+    # cmd's DOS wildcards: a `?` run before a dot or at the end may match nothing, and in quotes
+    # `<` and `>` are wildcards (the split cuts the word there).
+    (PLAIN, "", r"del C:\profiles\u\.claude.json???", MSG_CLAUDE_HOME),
+    (PLAIN, "", r"del C:\profiles\u\CLAUDE~1.JSO???", MSG_CLAUDE_HOME),
+    (PLAIN, "", r"del C:\profiles\u\.claude???.json", MSG_CLAUDE_HOME),
+    (PLAIN, "", r"del C:\profiles\u\.claude.json.*", MSG_CLAUDE_HOME),
+    (PLAIN, "", r'del "C:\profiles\u\.claude.j>>>"', MSG_CLAUDE_HOME),
+    (PLAIN, "", r'del "C:\profiles\u\<.json"', MSG_CLAUDE_HOME),
+    (PLAIN, "", r'type "C:\profiles\u\.claude.j>>>">x.txt', MSG_CLAUDE_HOME),
+    # The same in a home or vault whose name holds a space (review round 1).
+    (SPACE, "", r'del "C:\profiles\John Smith\.claude.j>>>"', MSG_CLAUDE_HOME),
+    (SPACE, "", r'del "C:\profiles\John Smith\<.json"', MSG_CLAUDE_HOME),
+    (SPACE, "", r'del "C:\profiles\John Smith\.cl<ude.json"', MSG_CLAUDE_HOME),
+    (PLAIN, f"{PLAIN}/My Vault", r'del "C:\profiles\u\My Vault\A<.MD"', MSG_VAULT),
+    (PLAIN, f"{PLAIN}/My Vault", r'del "C:\profiles\u\My Vault\AGENTS.M>"', MSG_VAULT),
+    # A path cut by more `<` and `>` groups than the check glues back refuses as unchecked.
+    (PLAIN, "", r'del "C:\profiles\u\.<c<l<a<u<d<e.j<s<o<n"', MSG_GUARD_FAILED),
+    (PLAIN, "", r'type "%USERPROFILE%\.<c<l<a<u<d<e.j<s<o<n"', MSG_GUARD_FAILED),
+    (SPACE, "", r'del "C:\profiles\John Smith\.<c<l<a<u<d<e.j<s<o<n"', MSG_GUARD_FAILED),
+    # A quoted segment ending in `\` before the real closing quote is read up to that close too
+    # (review round 2): Windows folds `<\..` before it matches.
+    (PLAIN, "", r'type "C:\profiles\u\<\..\<\..\.claude.json">nul', MSG_CLAUDE_HOME),
+    (PLAIN, "", r'del "C:\profiles\u\vault\x<\..\<\..\AGENTS.md">nul', MSG_VAULT),
+    (PLAIN, "", r"type %USERPROFILE%\.claude.json???", MSG_CLAUDE_HOME),
 ]
 SHORT_ALLOWED = [
     "git show HEAD~1:src/x.py",
@@ -560,6 +592,7 @@ SHORT_ALLOWED = [
     "ls *.txt",
     r"del C:\profiles\u\notes*.txt",
     r"dir C:\PROGRA~1\*",
+    'echo "<ul><li>a</li><li>b</li><li>c</li><li>d</li></ul>"',
 ]
 
 
@@ -592,6 +625,8 @@ def _fill(unit: str) -> str:
         "C:/a/${x}/",
         "$LOCALAPPDATA/viki-agent${x}/",
         "$x ",
+        # Quoted words glued back over cmd's `<` and `>` wildcards.
+        '"$x>',
     ],
 )
 def test_the_longest_expansion_heavy_command_is_read_quickly(unit: str) -> None:

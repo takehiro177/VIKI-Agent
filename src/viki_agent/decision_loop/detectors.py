@@ -430,9 +430,6 @@ def kanban_keep(obs: Observation) -> frozenset[str]:
     return frozenset(key for key in obs.open_cards if key not in read)
 
 
-# ---- one candidate per topic ---------------------------------------------------------------------
-
-
 def _approvals(obs: Observation) -> contracts.Candidate | None:
     """`rules_evidence` counts every workspace's pending proposals, as the inbox lists them;
     `evidence` holds only those whose `origin.workspace_id` is `obs.scope`, since each label
@@ -842,9 +839,6 @@ def seat_candidates(plan: SeatPlan, scope: str, day: str) -> list[contracts.Cand
         for hold in plan.holds
     ]
     return built
-
-
-# ---- small helpers ---------------------------------------------------------------------------
 
 
 def _is_skill_name(name: str) -> bool:

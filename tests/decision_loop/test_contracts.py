@@ -245,7 +245,6 @@ def test_model_ids_price_and_limits_match_the_design() -> None:
     assert (contracts.OBSERVE_S, contracts.HEARTBEAT_S, contracts.COALESCE_S) == (60, 300, 2)
     assert contracts.RECHECK_S == 3.0
     assert (contracts.NUDGE_CAP, contracts.TYPING_HOLD_S, contracts.AWAY_S) == (2, 3, 300)
-    assert contracts.ESCALATE_S == 1800
     assert (contracts.MAX_RUNNING_MISSIONS, contracts.MISSION_MINUTES) == (2, 30)
     assert (contracts.MAX_OPEN_ITEMS, contracts.MAX_CALLS) == (50, 20)
     assert (contracts.MAX_EPISODES, contracts.RETENTION_DAYS) == (10_000, 365)

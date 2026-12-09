@@ -1,7 +1,7 @@
 import { SHA256 } from "../../state/vaultApi";
 
 // Parses a card's body (the markdown under its front matter) and writes an owner's answer back
-// into it. Byte-for-byte on the way out: `answerCard` edits only the lines SN §D names and keeps
+// into it. Byte-for-byte on the way out: `answerCard` edits only the lines an answer changes and keeps
 // every other byte (BOM, CRLF, unrelated sections, unknown front matter) exactly as the source had
 // it. `parseCardBody` is read-only and normalizes BOM/EOL away since its output is plain strings.
 
@@ -43,10 +43,10 @@ export function answerWakes(answer: CardAnswer): boolean {
 const BOM = "\uFEFF";
 const NEEDS_NAMES = ["needs you", "needs decision"];
 const OPTION_RE = /^-\s+([A-Z])\.\s+(.*)$/;
-// F2: a line that is trying to be an option (bullet + letter) but isn't one OPTION_RE accepts
+// A line that is trying to be an option (bullet + letter) but isn't one OPTION_RE accepts
 // (e.g. a bold legacy "- **A. ...**"), used to fall back to free text for the whole section.
 const OPTION_LOOKALIKE_RE = /^-\s+\**[A-Z][.)]/;
-// F1: no leading `\s*` (the label is trimmed right after this is applied either way), so matching
+// No leading `\s*` (the label is trimmed right after this is applied either way), so matching
 // a label with no "(recommended)" suffix can't backtrack quadratically over a long run of spaces.
 const RECOMMENDED_SUFFIX_RE = /\(recommended\)$/i;
 const OWNER_LINE_RE = /^\*\*Owner, \d{4}-\d{2}-\d{2}:\*\*/;
@@ -58,7 +58,7 @@ function withoutBom(text: string): string {
 }
 
 /** Strips `<!-- -->` spans in one linear pass; an unclosed `<!--` stops stripping and keeps the
- * rest verbatim (same output as the old `/<!--[\s\S]*?-->/g` regex, F1: that regex went quadratic
+ * rest verbatim (same output as the old `/<!--[\s\S]*?-->/g` regex: that regex went quadratic
  * on many unclosed openers). */
 function withoutComments(text: string): string {
   let out = "";
@@ -84,7 +84,7 @@ function headingName(line: string): string {
   return line.slice(3).trim();
 }
 
-/** A ``` fence delimiter (open or close). Shared by the reader and the writer, F3: a heading-
+/** A ``` fence delimiter (open or close). Shared by the reader and the writer: a heading-
  * looking line inside a fence (e.g. a yaml `# comment`) must not end a section. */
 function isFenceDelimiter(content: string): boolean {
   return content.trimStart().startsWith("```");
@@ -116,9 +116,9 @@ function firstPrefixed(text: string, prefix: string): string | null {
   return null;
 }
 
-/** F2: true when an option-lookalike line fails OPTION_RE, or a real option is followed by an
+/** True when an option-lookalike line fails OPTION_RE, or a real option is followed by an
  * indented, non-blank continuation line (a sub-item). Either shape means the section's options
- * don't cleanly fit the grammar, so SN §C's fallback applies: all of it is shown as text. */
+ * don't cleanly fit the grammar, so the fallback applies: all of it is shown as text. */
 function hasMalformedOptions(rawLines: readonly string[]): boolean {
   for (let i = 0; i < rawLines.length; i++) {
     const line = (rawLines[i] ?? "").trim();
@@ -181,7 +181,7 @@ export function parseVerdict(text: string): "PASS" | "FAIL" | null {
   return verdict;
 }
 
-/** A named section's own text, comments stripped within it only (F3: never across a heading). */
+/** A named section's own text, comments stripped within it only (never across a heading). */
 function sectionText(
   lines: readonly string[],
   section: { start: number; end: number } | null,
@@ -191,7 +191,7 @@ function sectionText(
     : withoutComments(lines.slice(section.start + 1, section.end).join("\n"));
 }
 
-/** The card's body: BOM and front matter skipped, `<!-- -->` ignored per section (SN §C). Never
+/** The card's body: BOM and front matter skipped, `<!-- -->` ignored per section. Never
  * throws. */
 export function parseCardBody(source: string): CardBody {
   const normalized = withoutBom(source).replace(/\r\n|\r/g, "\n");
@@ -207,7 +207,7 @@ export function parseCardBody(source: string): CardBody {
   };
 }
 
-/** Local `YYYY-MM-DD` for a timestamp, matching the card date SN §D writes. */
+/** Local `YYYY-MM-DD` for a timestamp, matching the card date an answer writes. */
 export function cardDate(ms: number): string {
   const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -234,7 +234,7 @@ function frontMatterEnd(lines: readonly string[]): number | null {
   return null;
 }
 
-/** F2-F2a: the writer's lines still include front matter (unlike the reader's, which
+/** The writer's lines still include front matter (unlike the reader's, which
  * `stripFrontMatter` already removed); a line in there that looks like a fence or a heading must
  * never be mistaken for a real one, so every writer section search starts right after it. */
 function bodyStart(lines: readonly string[]): number {
@@ -323,7 +323,7 @@ function answerText(answer: CardAnswer): string {
   }
 }
 
-// ponytail: the owner's words are written verbatim (SN §G), so a reply or note whose first line
+// ponytail: the owner's words are written verbatim, so a reply or note whose first line
 // starts with "#" becomes a markdown heading once saved and can misread as a new section on the
 // next parse. Upgrade path: warn before save if the draft's first line starts with "#".
 export function ownerLineText(answer: CardAnswer, date: string): string {
@@ -348,9 +348,9 @@ function handoffLineText(answer: CardAnswer, date: string, seat: string | null):
 }
 
 /** First `## <name>` heading (any case) at or after `from`, to the next `#`/`##` line or EOF
- * (SN §C). Fence-aware (F3d): a heading-looking line inside a ``` fence neither starts nor ends a
- * section. Shared, so the reader and the writer always locate the same section (F3); the writer
- * passes `bodyStart(lines)` so a line inside front matter is never mistaken for one (F2-F2a). */
+ * Fence-aware: a heading-looking line inside a ``` fence neither starts nor ends a section.
+ * Shared, so the reader and the writer always locate the same section; the writer passes
+ * `bodyStart(lines)` so a line inside front matter is never mistaken for one. */
 function findSection(
   lines: readonly string[],
   name: string,
@@ -384,7 +384,7 @@ function findSection(
   return null;
 }
 
-/** The Needs section to read or to answer (F3a/b): the first `## Needs you`, else the first
+/** The Needs section to read or to answer: the first `## Needs you`, else the first
  * `## Needs decision`. One shared rule, so the reader shows the exact section the writer answers. */
 function findNeedsSection(
   lines: readonly string[],
@@ -397,16 +397,16 @@ function findNeedsSection(
   return null;
 }
 
-/** F2: true only when this section's own (comment-stripped) text parses with real options, same
+/** True only when this section's own (comment-stripped) text parses with real options, same
  * rule the reader uses. A legacy/malformed section parses to `options: []`, and then the writer
- * must not drop any of its option-lookalike lines either (SN §C: it shows as text + a reply box). */
+ * must not drop any of its option-lookalike lines either (it shows as text + a reply box). */
 function sectionHasOptions(content: readonly string[]): boolean {
   const text = withoutComments(content.map((line) => lineParts(line).content).join("\n"));
   return parseNeeds(text).options.length > 0;
 }
 
-/** Decide/Reply: drop option lines outside comments (only when the section parses with options,
- * F2), insert after the last non-blank line. */
+/** Decide/Reply: drop option lines outside comments (only when the section parses with options),
+ * insert after the last non-blank line. */
 function appendOwnerLineAfterQuestion(
   content: readonly string[],
   ownerLines: readonly string[],
@@ -421,7 +421,7 @@ function appendOwnerLineAfterQuestion(
     if (lineParts(kept[i] ?? "").content.trim() !== "") insertAt = i + 1;
   }
   if (insertAt > 0) {
-    // F4: line `insertAt - 1` may be the source's last line with no EOL; give it one before
+    // Line `insertAt - 1` may be the source's last line with no EOL; give it one before
     // joining the owner line on, or the two join onto one line with nothing between them.
     const last = lineParts(kept[insertAt - 1] ?? "");
     if (last.eol === "") {
@@ -451,7 +451,7 @@ function insertMissingNeedsSection(
     return;
   }
   const last = lineParts(lines[lines.length - 1] ?? "");
-  // F2d: a trailing whitespace-only line with no EOL is blank (trim() === "") but still needs a
+  // A trailing whitespace-only line with no EOL is blank (trim() === "") but still needs a
   // separator pushed, or the pushed heading glues directly onto it with no newline between.
   if (lines.length > 0 && (last.content.trim() !== "" || last.eol === "")) {
     lines.push(eol);
@@ -460,7 +460,7 @@ function insertMissingNeedsSection(
 }
 
 /** `lines.splice(start, deleteCount, ...replacement)` without spreading `replacement` into the
- * call (F2b: a 100k+-line section's replacement array blew the engine's argument-count limit).
+ * call (a 100k+-line section's replacement array blew the engine's argument-count limit).
  * Array-literal spread has no such limit, so slice/concat first, then copy back into `lines` in
  * place (callers keep using the same array reference). */
 function spliceReplace(
@@ -514,7 +514,7 @@ function applyHandoffSection(lines: string[], handoffLine: string): void {
   if (!section) {
     const eol = lineParts(handoffLine).eol || "\n";
     const last = lineParts(lines[lines.length - 1] ?? "");
-    // F2d: a trailing whitespace-only line with no EOL is blank (trim() === "") but still needs a
+    // A trailing whitespace-only line with no EOL is blank (trim() === "") but still needs a
     // separator pushed, or the pushed heading glues directly onto it with no newline between.
     if (lines.length > 0 && (last.content.trim() !== "" || last.eol === "")) {
       lines.push(eol);
@@ -524,7 +524,7 @@ function applyHandoffSection(lines: string[], handoffLine: string): void {
   }
   const insertAt = skipLeadingComment(lines, section.start + 1, section.end);
   if (insertAt > 0) {
-    // F4: the line right before the insertion point may be the source's last line with no EOL
+    // The line right before the insertion point may be the source's last line with no EOL
     // (e.g. a one-line comment right at EOF) - give it one first so it doesn't join onto handoffLine.
     const prev = lineParts(lines[insertAt - 1] ?? "");
     if (prev.eol === "") lines[insertAt - 1] = prev.content + (lineParts(handoffLine).eol || "\n");
@@ -533,7 +533,7 @@ function applyHandoffSection(lines: string[], handoffLine: string): void {
 }
 
 /**
- * SN §D exactly: rewrites `status:`/`modified:`, the Needs you body, and the top of Handoff.
+ * Rewrites exactly `status:`/`modified:`, the Needs you body, and the top of Handoff.
  * Every other byte (BOM, CRLF, other sections, unknown front matter) is kept; new lines take the
  * source's own EOL. Throws when the front matter has no `status:` line.
  */

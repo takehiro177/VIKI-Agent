@@ -132,6 +132,14 @@ def _strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text)
 
 
+def injected_user_text(entry_or_text: dict[str, Any] | str) -> bool:
+    """Whether a transcript user entry, or one text of it, is something the user did not type: a
+    meta entry, a compaction summary, or text that opens with an `_INJECTED` prefix."""
+    if isinstance(entry_or_text, str):
+        return entry_or_text.lstrip().startswith(_INJECTED)
+    return bool(entry_or_text.get("isMeta") or entry_or_text.get("isCompactSummary"))
+
+
 # Command and task-notification tags are found with str.find, not the lazy DOTALL regexes that
 # tests/test_mapper.py keeps as their oracle: those backtracked for seconds over a few tens of KB
 # of tags that never closed, and the subagent transcript route maps model-written prompts and
@@ -447,9 +455,6 @@ def _turn_status(result: dict[str, Any]) -> TurnStatus:
     return "error"
 
 
-# --- the mapper -------------------------------------------------------------------------------
-
-
 class Mapper:
     def __init__(
         self,
@@ -497,8 +502,6 @@ class Mapper:
         closes — this page's own closes must still be free to fire.
         """
         self._subagent_ids |= set(tool_ids)
-
-    # --- live path ------------------------------------------------------------------------
 
     def frame(self, frame: dict[str, Any]) -> list[Event]:
         """One live stdout frame (never a control frame) → zero or more events, in order."""
@@ -811,8 +814,6 @@ class Mapper:
             )
         ]
 
-    # --- history path -----------------------------------------------------------------------
-
     def entry(self, entry: dict[str, Any], *, source_revision: str = "") -> list[Event]:
         """One transcript entry (the history path) → zero or more events, in order."""
         kind = entry.get("type")
@@ -858,7 +859,7 @@ class Mapper:
 
     def _history_user(self, entry: dict[str, Any]) -> list[Event]:
         # A compaction summary stands in for older turns; its boundary already said so.
-        if entry.get("isMeta") or entry.get("isCompactSummary"):
+        if injected_user_text(entry):
             return []
         content = entry.get("message", {}).get("content")
         if isinstance(content, list):
@@ -891,7 +892,7 @@ class Mapper:
         if (
             not isinstance(content, str)
             or (not content and not has_entries)
-            or content.lstrip().startswith(_INJECTED)
+            or injected_user_text(content)
         ):
             return []
         at = str(entry.get("timestamp", ""))

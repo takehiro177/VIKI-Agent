@@ -27,6 +27,8 @@ from anyio.to_thread import run_sync
 
 from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.messaging.bot_taint import SOURCES, join_sources, taint_source
+from viki_agent.storage import BOT_SESSION as _SESSION
+from viki_agent.storage import BOT_TAINTED as _TAINTED
 from viki_agent.storage import SessionStore
 
 log = logging.getLogger(__name__)
@@ -34,25 +36,6 @@ log = logging.getLogger(__name__)
 MAX_EPISODES_PER_BOT = 2000
 MAX_LESSON_IDS = 5
 Kind = Literal["main", "task", "bot_thread", "routine"]
-
-# A session's owner and kind, by the rule Bot usage applies (`bot_usage._SESSIONS`): a routine
-# run, then a Bot-thread seat, then the Bot's current chat, else a task thread.
-_SESSION = (
-    "SELECT m.bot_id,b.workspace_id,CASE WHEN b.launch_origin='routine' "
-    "OR EXISTS (SELECT 1 FROM task_attempts t WHERE t.session_id=m.session_id) THEN 'routine' "
-    "WHEN EXISTS (SELECT 1 FROM bot_thread_sessions r WHERE r.session_id=m.session_id) "
-    "THEN 'bot_thread' WHEN EXISTS (SELECT 1 FROM bots x WHERE x.chat_session_id=m.session_id "
-    "AND x.bot_id=m.bot_id) THEN 'main' ELSE 'task' END "
-    "FROM session_bot_memory m JOIN session_profile_bindings b ON b.session_id=m.session_id "
-    "WHERE m.session_id=?"
-)
-# Tainted: the session itself, or any session of a Bot thread it takes part in.
-_TAINTED = (
-    "SELECT EXISTS (SELECT 1 FROM bot_session_taint WHERE session_id=?1) OR EXISTS ("
-    "SELECT 1 FROM bot_thread_sessions mine JOIN bot_thread_sessions peer "
-    "ON peer.thread_id=mine.thread_id JOIN bot_session_taint t ON t.session_id=peer.session_id "
-    "WHERE mine.session_id=?1)"
-)
 
 
 @dataclass(frozen=True)
@@ -138,16 +121,24 @@ class EpisodeStore:
                 )
 
     def untaint(self, session_id: str) -> bool:
-        """Clear the session's own taint, as only its owner may. Its episodes read untainted
-        again unless a Bot-thread peer is still tainted. Answers whether it was tainted."""
+        """Clear the session's own taint, as only its owner may. Its episodes, and those of each
+        session sharing a Bot thread with it, read untainted again once that session is no longer
+        tainted. Answers whether it was tainted."""
         with self.store._connection(write=True) as connection:
             removed = connection.execute(
                 "DELETE FROM bot_session_taint WHERE session_id=?", (session_id,)
             ).rowcount
-            if not connection.execute(_TAINTED, (session_id,)).fetchone()[0]:
-                connection.execute(
-                    "UPDATE bot_episodes SET tainted=0 WHERE session_id=?", (session_id,)
-                )
+            peers = connection.execute(
+                "SELECT DISTINCT peer.session_id FROM bot_thread_sessions mine "
+                "JOIN bot_thread_sessions peer ON peer.thread_id=mine.thread_id "
+                "WHERE mine.session_id=?",
+                (session_id,),
+            ).fetchall()
+            for cleared in {session_id, *(row[0] for row in peers)}:
+                if not connection.execute(_TAINTED, (cleared,)).fetchone()[0]:
+                    connection.execute(
+                        "UPDATE bot_episodes SET tainted=0 WHERE session_id=?", (cleared,)
+                    )
         return removed == 1
 
     def tainted_sessions(self, bot_id: str, limit: int = 50) -> list[dict[str, str]]:

@@ -78,8 +78,6 @@ class VoiceService:
         self._generation = 0  # an idle close armed before the latest begin or finish is stale
         self._tasks: set[asyncio.Task[None]] = set()
 
-    # --- settings -------------------------------------------------------------------------------
-
     def _settings(self) -> tuple[str | None, str, str, int]:
         """(model id or None, backend, language, pause_frames) from the settings; defaults when
         unreadable."""
@@ -111,8 +109,6 @@ class VoiceService:
         if self._engine is None:
             raise VoiceError("not_running")
         return self._engine
-
-    # --- captures -------------------------------------------------------------------------------
 
     async def begin(self, capture_id: str, *, starting: Callable[[], Awaitable[None]]) -> Capturing:
         self._cancel_idle()
@@ -175,8 +171,6 @@ class VoiceService:
         if self._engine is not None:
             await self._engine.close()
 
-    # --- idle close -----------------------------------------------------------------------------
-
     def _cancel_idle(self) -> None:
         self._generation += 1
         if self._idle is not None:
@@ -205,8 +199,6 @@ class VoiceService:
             if self._engine is not None:
                 self._restart = False
                 await self._engine.close()
-
-    # --- status and fallback --------------------------------------------------------------------
 
     async def status(self) -> dict[str, object]:
         model_id, backend, setting, _pause_frames = await asyncio.to_thread(self._settings)

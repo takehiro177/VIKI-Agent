@@ -372,8 +372,6 @@ export function answerCard(view: SessionView, toolUseId: string): SessionView {
   return { ...view, cards: withoutCard(view.cards, toolUseId) };
 }
 
-// --- turns and blocks ---------------------------------------------------------------------------
-
 function newTurn(id: string, user: UserMessageData | null): Turn {
   return {
     id,

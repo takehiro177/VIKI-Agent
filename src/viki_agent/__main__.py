@@ -1386,7 +1386,7 @@ def _data_services(
 def main(argv: Sequence[str] | None = None) -> int:
     # Dispatched before anything else, including the VIKI_AGENT_* scrub below: a chat's own
     # shell runs `viki-agent <command>` as this same entry point, and the CLI reads those
-    # variables from its own environment (ADR-086, AC-10).
+    # variables from its own environment (ADR-086).
     args = sys.argv[1:] if argv is None else argv
     if args and args[0] in agent_cli.COMMANDS:
         return agent_cli.main(list(args))

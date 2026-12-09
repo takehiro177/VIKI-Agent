@@ -55,9 +55,7 @@ const QUIET_TIMES = Array.from({ length: 48 }, (_, i) => {
   return `${hour}:${i % 2 ? "30" : "00"}`;
 });
 
-// ---------------------------------------------------------------------------
 // What VIKI watches
-// ---------------------------------------------------------------------------
 
 type WatchGroup = "vault" | "app" | "improve";
 
@@ -258,9 +256,7 @@ export function WatchRow({
   );
 }
 
-// ---------------------------------------------------------------------------
 // How VIKI may reach you
-// ---------------------------------------------------------------------------
 
 const NUDGES_OPTIONS = [0, 1, 2] as const;
 type NudgesOption = (typeof NUDGES_OPTIONS)[number];

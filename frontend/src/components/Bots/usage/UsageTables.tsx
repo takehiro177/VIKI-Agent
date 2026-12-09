@@ -1,5 +1,5 @@
 /**
- * The four Bot usage summary tables (AC-13): Bots, Models and routes, Conversation kinds and
+ * The four Bot usage summary tables: Bots, Models and routes, Conversation kinds and
  * Largest conversations. Pure display over an already-parsed `UsageSummary`; number and date
  * formatting, kind labels and the Bot/route name fallbacks come from `usageFormat.ts`, and
  * catalog text from `i18n/botUsage.ts` through `t`/`tf`, the same pattern `UsageColumns.tsx` and
@@ -56,7 +56,7 @@ export function UsageTables({ summary, onTrace, onOpen }: UsageTablesProps) {
         {summary.bots.length === 0 ? (
           <p className="bot-usage-table-empty">{t("botUsage.tables.empty")}</p>
         ) : (
-          // F13: its own scroll box, so a narrow `.app-view` (which hides horizontal overflow)
+          // Its own scroll box, so a narrow `.app-view` (which hides horizontal overflow)
           // never cuts off this table's right-hand columns.
           // biome-ignore lint/a11y/useSemanticElements: a scroll region around a table, not a form group.
           <div

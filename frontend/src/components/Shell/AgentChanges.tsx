@@ -197,7 +197,7 @@ function worktreeChangeDetail(summary: WorktreeChangeSummary): ReactElement {
   );
 }
 
-/** R8: the schedule, profile, workspace and whole prompt below a routine_enable card's
+/** The schedule, profile, workspace and whole prompt below a routine_enable card's
  * sentence, each shown only when the server's summary carries it -- an older server, or a
  * malformed field (`agentChangesApi.ts`'s `parseChange` already dropped it), falls back to no
  * extra line rather than throwing. Null when none of the four parsed. */

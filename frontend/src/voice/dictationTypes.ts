@@ -1,5 +1,4 @@
 export const MICROPHONE_KEY = "viki.voice.microphone";
-export const BATCH_BYTES = 3_200; // 100 ms of 16 kHz s16le mono
 export const PRESTART_AUDIO_BYTES = 320_000; // 10 s before `capturing`
 export const MAX_CAPTURE_BYTES = 3_840_000; // voice_engine.MAX_CAPTURE_BYTES
 export const MAX_AUDIO_FRAME_BYTES = 16_384; // voice_socket.MAX_AUDIO_BYTES

@@ -174,8 +174,6 @@ class VoiceEngine:
         self._closing = False
         self._capture_bytes = 0
 
-    # --- what is installed ----------------------------------------------------------------------
-
     def installed(self) -> tuple[list[str], list[str]]:
         models = [
             model_id
@@ -226,8 +224,6 @@ class VoiceEngine:
 
     def clear_fallback(self) -> None:
         self.fallback = None
-
-    # --- start and stop -------------------------------------------------------------------------
 
     async def start(self) -> None:
         async with self._start_lock:
@@ -392,8 +388,6 @@ class VoiceEngine:
                 await asyncio.wait([reader])
             await self._stop()
 
-    # --- captures -------------------------------------------------------------------------------
-
     def _write(self, kind: bytes, payload: bytes) -> None:
         assert self._stdin is not None
         self._stdin.write(struct.pack(">cI", kind, len(payload)) + payload)
@@ -438,8 +432,6 @@ class VoiceEngine:
         self._require_open(capture_id)
         self._write(b"X", b"")
         self._closing = True
-
-    # --- results --------------------------------------------------------------------------------
 
     def _result(self, line: bytes) -> VoiceResult:
         """The result one worker line carries; ValueError or TypeError for a violation."""

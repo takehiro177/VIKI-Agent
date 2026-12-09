@@ -6,7 +6,6 @@ import { emptyView, type SessionView } from "../../state/view";
 import {
   botStatus,
   CHECKING,
-  checkerStatus,
   countText,
   NOT_STARTED,
   STATUS_UNAVAILABLE,
@@ -262,18 +261,6 @@ describe("botStatus", () => {
   it("not started on the server and an empty live view is still Not started", () => {
     const b = bot({ chat: { profile_revision: 1, started: false, archived: false } });
     expect(status(b, live({ sessions: { s1: view({}) } }))).toBe(NOT_STARTED);
-  });
-});
-
-describe("checkerStatus", () => {
-  it.each([
-    [true, "unknown", STATUS_UNAVAILABLE],
-    [false, "running", STATUS_UNAVAILABLE],
-    [true, "running", { state: "working", text: "Checking a card" }],
-    [true, "listed", { state: "idle", text: "Ready" }],
-    [true, "absent", { state: "unavailable", text: "Not in this vault" }],
-  ] as const)("online %s, %s", (online, checker, expected) => {
-    expect(checkerStatus(live({ online, checker }))).toEqual(expected);
   });
 });
 

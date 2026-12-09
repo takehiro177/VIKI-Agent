@@ -168,6 +168,13 @@ def _command(
         )
 
 
+def _folders(store: storage.SessionStore) -> list[tuple[str, str, str]]:
+    with store._connection() as connection:
+        return connection.execute(
+            "SELECT bot_id,workspace_id,created_at FROM bot_code_folders"
+        ).fetchall()
+
+
 def _states(store: storage.SessionStore) -> dict[str, str]:
     with store._connection() as connection:
         return dict(connection.execute("SELECT worktree_id,state FROM bot_code_copies"))
@@ -298,7 +305,7 @@ def test_registration_removal_releases_exact_copies_and_drops_folder_state(
         _id(202): "released" if workspace == CODE else "bound",
         _id(203): "released" if workspace == CODE else "bound",
     }
-    assert (store.bot_code_folder(BOT) is None) == (workspace == CODE)
+    assert (not _folders(store)) == (workspace == CODE)
     assert (store.bot_code_baseline(CODE) is None) == (workspace == CODE)
     assert store.profile_launch_origin(_id(1)) == "interactive"
 
@@ -395,8 +402,6 @@ def test_copy_queries_union_roots_tasks_and_all_thread_sessions(
     assert store.sessions_using_worktree(_id(201)) == [_id(2), _id(3), _id(4)]
     assert store.session_roots_in_worktree(_id(200)) == [_id(2)]
     assert store.bound_copy(_id(1)) == _copy(200, session=1)
-    assert store.bound_thread_copy(_id(100), CODE) == _copy(201, thread=100)
-    assert store.bound_thread_copy(_id(100), VAULT) is None
     assert store.copy_states([_id(200), _id(201), _id(999)]) == {
         _id(200): _copy(200, session=1),
         _id(201): _copy(201, thread=100),
@@ -423,8 +428,7 @@ def test_copy_queries_union_roots_tasks_and_all_thread_sessions(
     assert store.sessions_using_worktree(_id(200)) == [_id(2)]
     assert store.get_worktree(_id(200)) is not None
     assert store.bot_code_baseline(CODE) == baseline
-    assert store.bot_code_folder(BOT) == {"bot_id": BOT, "workspace_id": CODE, "created_at": STAMP}
-    assert store.bot_code_folder(_id(999)) is None
+    assert _folders(store) == [(BOT, CODE, STAMP)]
 
 
 def test_state_queries_do_not_lose_old_rows_behind_removed_history(
