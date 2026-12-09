@@ -25,7 +25,12 @@ cut from each segment, as Windows stores the name.
 - A relative path that holds a separator is read against the hook's working folder (the
   session's own folder when the hook names none), so `memory/x` refuses there when that folder is
   the vault. A bare word (`memory`, `AGENTS.md`, `*.md`) is not read as a path (D-3).
-- `*` and `?` segments refuse when they can match such a place; an 8.3 short name (`MEMORY~1`,
+- `*` and `?` segments refuse when they can match such a place, read with cmd's DOS forms: a `?`
+  run before a dot, a wildcard or the name's end, and a dot before a wildcard, may match nothing
+  (`.claude.json???`, `.claude.json.*`), and in quotes `<` and `>` are wildcards
+  (`".claude.j>>>"`, the word glued back where the split cuts it; a path cut there more than
+  8 times refuses as unchecked). cmd's `"` wildcard is not
+  read: the split deletes every `"`. An 8.3 short name (`MEMORY~1`,
   `CLAUDE~1.JSO`, `AGENTS~?.MD`) is read as a glob of the long names it can stand for, any run
   before and after each kept character (`*m*e*m*o*r*y*`), `_` and a wildcard as any run, and a
   base ending in 4 hex digits (Windows' hash form) cut to what comes before them; a segment over
@@ -94,6 +99,12 @@ _GIT_BASH = re.compile(r"/(?:proc/cygdrive/|cygdrive/|mnt/)?([a-z*?])(?=/|$)")
 # A short name's `~N`, or a wildcard in its place (`AGENTS~?.MD`).
 _SHORT = re.compile(r"~[\d?*]\d*")
 _WILD = frozenset("*?[")
+# cmd's DOS wildcards (FindFirstFile's): a `?` run before a dot, a wildcard or the name's end and
+# a `.` before a wildcard may match nothing, and in quotes `<` and `>` are wildcards. Each reads
+# as `*`, which only adds matches.
+_DOS = re.compile(r"[<>]|\?+(?=[.*<>]|$)|\.(?=[?*])")
+# In quotes, cmd's `<` and `>` are wildcards where `push_guard`'s split cuts the word.
+_DOS_GLUE = frozenset("<>")
 _VALID_83 = re.compile(r"[\w!#$%&'()@^`{}~-]{1,8}(?:\.[\w!#$%&'()@^`{}~-]{1,3})?", re.ASCII)
 # A short name's pieces: a `[...]` class, a `~N` tail, or one character.
 _SHORT_PIECE = re.compile(r"\[[^\]]*\]|~\d+|.", re.DOTALL)
@@ -168,8 +179,9 @@ def _short_names(name: str) -> tuple[str, ...]:
 
 @functools.lru_cache(maxsize=4096)
 def _fits(name: str, glob: str) -> bool:
-    """Whether a segment's glob matches `name`; a wildcard also matches its short names, as cmd
-    matches them."""
+    """Whether a segment's glob, its DOS forms widened (`_DOS`), matches `name`; a wildcard also
+    matches its short names, as cmd matches them."""
+    glob = _DOS.sub("*", glob)
     return fnmatchcase(name, glob) or (
         not _WILD.isdisjoint(glob) and any(fnmatchcase(s, glob) for s in _short_names(name))
     )
@@ -294,9 +306,14 @@ def _glued_pieces(text: str, tick_splits: bool) -> list[_Piece]:
     return _pieces(glued, tick_splits=tick_splits)
 
 
+def _glue(before: str) -> bool:
+    """Whether only cmd's `<` and `>` part a token from the one before it."""
+    return bool(before) and set(before) <= _DOS_GLUE
+
+
 def _words(
-    pieces: Sequence[_Piece], spaced: Sequence[str], known: frozenset[str] | None
-) -> Iterator[tuple[str, bool, int, bool, bool, bool]]:
+    pieces: Sequence[_Piece], spaced: Sequence[str], known: frozenset[str] | None, dos: bool
+) -> Iterator[tuple[str | None, bool, int, bool, bool, bool]]:
     """Each token, whether its word is odd (expanded or glued; in an expansion variant also a
     token the command itself lacks, `known` being the command's tokens: it lost an expansion),
     its length, whether it is glued right after an expansion's end or a path's separator
@@ -304,8 +321,13 @@ def _words(
     command's first word, or a `$(` or backtick substitution's), and whether the next token is
     glued to it (`x{a,b}`, `x[a]`: the word runs on). After a quoted or escaped token
     whose last segment can start a root's folder name that holds a space (`spaced`), also that
-    token run on over the next few, joined with spaces."""
-    ticks = 0
+    token run on over the next few, each joined by its `<` and `>` or else a space. With `dos`,
+    after a loose token not glued into an earlier one, also that token run on over the next few
+    that only `<` and `>` part from it, joined with them (cmd's wildcards in quotes:
+    `"x.j>>>"`), at its first loose token and at the run's end, each word once. A run longer than
+    that, from a token holding a path separator, yields None: unchecked."""
+    ticks, glued_to = 0, 0
+    seen: set[tuple[str, bool, bool, bool]] = set()
     for k, piece in enumerate(pieces):
         lost = known is not None and piece.text not in known
         ticks += piece.before.count("`")
@@ -325,10 +347,32 @@ def _words(
         cut = k + 1 < len(pieces) and _soft(pieces[k + 1].before)
         yield piece.text, piece.odd or lost, len(piece.text), follows, command, cut
         last = re.split(r"[\\/]", piece.text)[-1].casefold()
-        if piece.loose and not piece.odd and not lost and any(s.startswith(last) for s in spaced):
-            text, odd = piece.text, piece.odd
-            for after in pieces[k + 1 : k + 1 + _RUN_ON]:
-                text, odd = f"{text} {after.text}", odd or after.odd
+        runs = (
+            piece.loose and not piece.odd and not lost and any(s.startswith(last) for s in spaced)
+        )
+        globs = dos and piece.loose and k >= glued_to
+        if not (runs or globs):
+            continue
+        text, odd = piece.text, piece.odd or lost
+        for n in range(k + 1, len(pieces)):
+            after = pieces[n]
+            glue = _glue(after.before)
+            if not (runs or glue):
+                break
+            if n - k > _RUN_ON:
+                if glue and ("/" in piece.text or "\\" in piece.text):
+                    yield None, odd, 0, follows, command, False
+                break
+            text = f"{text}{after.before if glue else ' '}{after.text}"
+            odd = odd or after.odd or (known is not None and after.text not in known)
+            if globs and glue:
+                glued_to = n + 1
+            # A glued word may end where its quote closes, at any loose token, before a
+            # redirection (`"x.j>>>">out`, `"x\<\..\y">out`).
+            ends = n - k == _RUN_ON or n + 1 == len(pieces) or not _glue(pieces[n + 1].before)
+            key = (text, odd, follows, command)
+            if runs or ((after.loose or ends) and key not in seen):
+                seen.add(key)
                 yield text, odd, len(piece.text), follows, command, False
 
 
@@ -411,8 +455,8 @@ def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None
         if variant != command:
             known = frozenset(p.text for p in _glued_pieces(command, tick_splits))
         pieces = _glued_pieces(variant, tick_splits)
-        for word, odd, end, follows, leads, cut in _words(pieces, spaced, known):
-            texts = _candidates(word, end)
+        for word, odd, end, follows, leads, cut in _words(pieces, spaced, known, not tick_splits):
+            texts = None if word is None else _candidates(word, end)
             if texts is None:
                 return MSG_GUARD_FAILED
             for index, text in enumerate(texts):
