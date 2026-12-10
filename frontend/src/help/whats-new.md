@@ -5,6 +5,10 @@
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
 - **A more finished window.** Every fold opens with the same chevron, buttons answer hover and a press, **Back** starts on the page title's edge, the right sidebar's labels and rows share one edge, empty lines and counts read the same way everywhere, and text cut short shows in full when you hover it.
+- **Agents show who they are.** The terminal menu beside **New session**, each agent's terminal
+tab, **Live now** and search show each coding agent's own icon, and a chat's tab leads with VIKI's
+mark; hover the tab, or open its **Home**, to see the model it runs on. README lists the 19
+supported agents.
 - **Why a Bot can't start.** A card says why it won't start, from the server's own check; a Bot whose profile pins a model Claude Code no longer lists is flagged, and **Settings › Bots** switches it to the closest listed model in one click. A start whose chat can't open no longer counts as the card's start.
 - **Bots start cards in a protected vault.** **Start**, **Resume** and a card starting by itself work in a protected vault as in an ordinary one, and a card one Bot hands to another in a Bot thread still starts by itself. A refused **Resume** says why.
 - **Bots work in every project.** A code card starts with its owner seat's Bot in the project its `project/<slug>` tag names, and **Bot settings** no longer has a **Project** control.

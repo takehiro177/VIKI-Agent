@@ -97,6 +97,8 @@ import {
 } from "./clients/profiles/profileLaunchApi";
 import type { CapturesApi } from "./clients/vaults/capturesApi";
 import { type CommandId, commandFor, type Navigation, type View } from "./commands";
+import { AgentIcon, ChatMark } from "./components/AgentMark/AgentMark";
+import { connectionName, isConnectionModel, runsOn } from "./components/AgentMark/chatModel";
 import { createAvatarUrls } from "./components/Avatar/avatarUrls";
 import { type Identity, IdentityContext } from "./components/Avatar/identity";
 import { botErrorText } from "./components/Bots/BotChatActivity";
@@ -416,6 +418,7 @@ import {
   type LiveNowLookups,
   type LiveNowRow,
   type LiveNowState,
+  type LiveNowWho,
   liveNowAttention,
   liveNowOf,
   orderLiveNow,
@@ -3085,6 +3088,30 @@ export function App({
   const selectedId =
     selectedIdState !== null && appSnapshot.sessions[selectedIdState] ? selectedIdState : null;
   const selectedView = selectedId ? appSnapshot.sessions[selectedId] : undefined;
+  // One list of saved connections for the marks and tooltips of every open chat; the Composer
+  // keeps its own call for the chat in front. Read only while some chat runs on a connection.
+  const customChatOpen = Object.values(appSnapshot.sessions).some(
+    (view) => view.info !== null && isConnectionModel(view.info.model),
+  );
+  const connectionLabels = useConnectionLabels(
+    customChatOpen,
+    shellSnapshot.settings?.revision ?? null,
+  );
+  /** What chat `id` runs on: its model, the saved connection's name when it has one, and the
+   * words for a tooltip or Home line (null while its `info` has not arrived). */
+  const chatRunsOn = (id: string) => {
+    const info = appSnapshot.sessions[id]?.info ?? null;
+    const model = info?.model ?? null;
+    return {
+      model,
+      connection: model ? connectionName(model, connectionLabels.labels) : null,
+      runsOn: info ? runsOn(info.model, info.effort, info.models, connectionLabels.labels) : null,
+    };
+  };
+  const chatWho = (id: string): LiveNowWho => {
+    const { model, connection } = chatRunsOn(id);
+    return { kind: "chat", model, connection };
+  };
   const [cardTarget, setCardTarget] = useState<{
     sessionId: string;
     toolUseId: string;
@@ -3826,23 +3853,27 @@ export function App({
       const held = appSnapshot.sessions[id];
       const state = held && !held.closed ? chatState(held, lookups) : null;
       const node = botNodeOf(id);
+      // A file tab shares this branch (it has no chat); it keeps the plain row it always had.
+      if (fileOf(panes.layout.files, id)) {
+        return { ...row, title, ...(state ? { mark: <StateMark state={state} size={14} /> } : {}) };
+      }
+      const chat = chatRunsOn(id);
       return {
         ...row,
         title,
-        ...(node
-          ? {
-              lead: (
-                <BotFace
-                  profileId={node.bot.profile_id}
-                  identity={node.bot.profile?.identity ?? null}
-                  name={node.name}
-                  size={18}
-                  frontDoor={node.seat === "chief"}
-                  decorative
-                />
-              ),
-            }
-          : {}),
+        lead: node ? (
+          <BotFace
+            profileId={node.bot.profile_id}
+            identity={node.bot.profile?.identity ?? null}
+            name={node.name}
+            size={18}
+            frontDoor={node.seat === "chief"}
+            decorative
+          />
+        ) : (
+          <ChatMark model={chat.model} connection={chat.connection} size={14} />
+        ),
+        ...(chat.runsOn ? { hint: `${node?.name ?? "VIKI"} · ${chat.runsOn}` } : {}),
         ...(state ? { mark: <StateMark state={state} size={14} /> } : {}),
       };
     }
@@ -3856,7 +3887,11 @@ export function App({
       pinnable: false as const,
       lead: (
         <span className="terminal-tab-lead">
-          <Icon name="terminal" size={14} />
+          <AgentIcon
+            agent={terminal?.agent ?? "shell"}
+            {...(terminal ? { label: terminal.label } : {})}
+            size={14}
+          />
         </span>
       ),
       ...(mark ? { mark: <StateMark state={mark.state} word={mark.word} /> } : {}),
@@ -5009,6 +5044,7 @@ export function App({
       title: session.title,
       caption: session.caption,
       line: session.line,
+      ...(session.kind === "chat" ? { who: chatWho(session.sessionId) } : {}),
       ...(session.since ? { since: session.since } : {}),
       color: organization ? colorOf(session.sessionId) : null,
       selected: session.sessionId === selectedId,
@@ -5887,6 +5923,7 @@ export function App({
           title: row.title,
           caption: row.caption,
           line: row.line,
+          who: { kind: "agent", agent: row.agent, label: row.label },
           color: null,
           selected: row.terminalId === shownTerminal,
           onOpen: () => openTerminalInChat(row.terminalId),
@@ -10180,6 +10217,7 @@ export function App({
               id: row.terminal_id,
               title: row.title,
               program: row.label,
+              agent: row.agent,
               caption: terminalWhere(row),
             })),
             onOpenTerminal: (terminalId: string) => openTerminalInChat(terminalId, true),
@@ -11708,6 +11746,7 @@ export function App({
                   chat: (
                     <ChatHome
                       view={selectedView}
+                      runsOn={selectedId ? chatRunsOn(selectedId).runsOn : null}
                       nowMs={now}
                       outlineOpen={foldOpen(folds, OUTLINE_FOLD, true)}
                       onToggleOutline={() =>

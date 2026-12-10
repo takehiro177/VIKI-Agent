@@ -1,0 +1,92 @@
+/* The mark that leads a row or tab (AgentMark.tsx). Size comes from the image's own width and
+   height, or from data-size on a tile, a pair or VIKI's sphere. */
+.agent-icon {
+  flex: none;
+  display: block;
+  object-fit: contain;
+}
+
+.agent-icon-pair {
+  flex: none;
+  display: inline-flex;
+}
+
+/* The app is dark unless the root says light (Settings/appearance.ts), so the dark file is the
+   default and the light file shows only under a light root. */
+.agent-icon-pair > .agent-icon-light {
+  display: none;
+}
+
+[data-theme="light"] .agent-icon-pair > .agent-icon-light {
+  display: block;
+}
+
+[data-theme="light"] .agent-icon-pair > .agent-icon-dark {
+  display: none;
+}
+
+.mark-tile,
+.viki-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+}
+
+.mark-tile[data-size="14"],
+.viki-mark[data-size="14"] {
+  width: 14px;
+  height: 14px;
+}
+
+.mark-tile[data-size="20"],
+.viki-mark[data-size="20"] {
+  width: 20px;
+  height: 20px;
+}
+
+/* A solid tile in the text colour, inverted, so a letter carries the same weight as the vendor
+   icons beside it in both themes. */
+.mark-tile {
+  border-radius: 3px;
+  background: var(--t2);
+  color: var(--g0);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.mark-tile[data-size="14"] {
+  font-size: 9px;
+}
+
+.mark-tile[data-size="20"] {
+  font-size: 12px;
+}
+
+/* Cut like the launcher's (Launcher.css, .dloop-launcher-mark): the image is drawn 12% larger
+   and the circle keeps its middle, so the sphere fills the disc. */
+.viki-mark {
+  position: relative;
+  overflow: hidden;
+  border-radius: 50%;
+}
+
+.viki-mark > img {
+  position: absolute;
+  top: -6%;
+  left: -6%;
+  width: 112%;
+  height: 112%;
+  max-width: none;
+}
+
+@media (forced-colors: active) {
+  .mark-tile {
+    border: 1px solid CanvasText;
+  }
+}
