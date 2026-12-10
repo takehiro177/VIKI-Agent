@@ -315,7 +315,6 @@ async def test_a_card_of_a_project_with_no_repository_or_commit_answers_not_repo
         "invalid_body",
         "vault_not_ordinary",
         "card_not_found",
-        "not_code_card",
         "several_projects",
         "unknown_project",
         "card_changed",
@@ -341,8 +340,6 @@ async def test_each_refusal_leaves_no_claim_copy_or_link(
         )
     elif case == "card_not_found":
         kwargs["ref"] = "kanban/Missing.md"
-    elif case == "not_code_card":
-        line.card(tags="owner/engineer")
     elif case == "several_projects":
         line.card(tags="project/demo, project/other")
     elif case == "unknown_project":

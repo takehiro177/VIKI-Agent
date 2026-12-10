@@ -216,6 +216,7 @@ import {
   checkThreadMessage,
   fixThreadMessage,
   resumeThreadMessage,
+  startPlainThreadMessage,
   startThreadMessage,
 } from "./components/Kanban/kanbanMessage";
 import type { WakeResult } from "./components/Kanban/useCardAnswer";
@@ -7903,6 +7904,8 @@ export function App({
             vaultId={activeVault?.kind === "vault" ? activeVault.workspace_id : null}
             folders={shellSnapshot.workspaces?.workspaces ?? []}
             autoIds={autoIds}
+            vaultAuto={activeVault?.kind === "vault" && autoVaultIds.has(activeVault.workspace_id)}
+            onOpenVault={() => navigate({ view: "settings", page: "workspaces" })}
             onOpenProject={openProjectSettings}
           />
         );
@@ -8112,8 +8115,8 @@ export function App({
    * (`bindTaskRuns`) and answers `thread` once it is sent, else `failed`; with no room, answers
    * `full`. Every Bot first asks the card line's Start for that thread
    * (`claimCodeCard`): a code card's task run is then claimed before the thread starts, under the
-   * thread's own id, so it runs in the card's worktree and is never bound late; a card the server
-   * says is not a code card of this Bot goes the old way. Never selects or shows the thread. */
+   * thread's own id, so it runs in the card's worktree and is never bound late; a card with a Bot
+   * worktree link, or in another status, goes the old way. Never selects or shows the thread. */
   async function wakeBusy(
     bot: BotRow,
     threadText: string | null,
@@ -8155,10 +8158,11 @@ export function App({
     return result.started.length > 0 ? "thread" : "failed";
   }
 
-  /** A busy wake's code card: claims its task run through the card line's Start for a fresh
-   * session id, which makes or reuses the card's worktree, and answers that id. Null when the
+  /** A busy wake's or a Resume's card, plain cards too: claims its task run through the card
+   * line's Start for a fresh session id, which makes or reuses the card's worktree (a plain card
+   * has none), and answers that id. Null when the
    * wake goes the old way: no card-line client, or a Start the server refuses with
-   * `not_code_card`, `several_projects`, `unknown_project`, `untrusted`, `not_found`,
+   * `several_projects`, `unknown_project`, `untrusted`, `not_found`,
    * `card_changed` or `vault_not_ordinary` (it refuses those before any write). `held` while another Bot works the card; `failed` for any other
    * refusal or a lost request. */
   async function claimCodeCard(
@@ -8249,7 +8253,9 @@ export function App({
    * resolved that), carrying `resumeThreadMessage(ref)` unread and bound to `ref` the same
    * way `wakeBusy` binds a busy wake's task thread. Never `sent` or `busy`: with no task-thread
    * room it answers `full`; anything else that stops it short of a started thread answers
-   * `failed`. Never selects or shows the thread. */
+   * `failed`. Claims the card first (`claimCodeCard`) as `wakeBusy` does: a claimed run is
+   * bound already and gets no late bind; `held` and `failed` answer `failed`, and a claim whose
+   * thread never opened is given back. Never selects or shows the thread. */
   async function resumeCard(bot: BotRow, ref: string): Promise<WakeResult> {
     if (bot.workspace_id !== shellStore.getSnapshot().workspaces?.active_id) return "failed";
     const text = resumeThreadMessage(ref, checksHere(bot.workspace_id));
@@ -8258,6 +8264,8 @@ export function App({
     if (room === null) return "failed";
     if (room === 0) return "full";
     if (!profileLaunchApi) return "failed";
+    const claim = await claimCodeCard(bot, ref);
+    if (claim === "held" || claim === "failed") return "failed";
     const result = await startTaskThreads(
       {
         launch: profileLaunchApi,
@@ -8271,8 +8279,15 @@ export function App({
       bot,
       [text],
       new AbortController().signal,
+      claim === null ? undefined : [claim],
     );
-    await bindTaskRuns(bot, ref, result.started);
+    if (claim === null) await bindTaskRuns(bot, ref, result.started);
+    else if (result.started.length === 0) {
+      // The thread never opened: give the claim back, as `wakeBusy` does.
+      try {
+        await cardLineApi?.unclaim(bot.workspace_id, { ref, session_id: claim });
+      } catch {}
+    }
     return result.started.length > 0 ? "thread" : "failed";
   }
 
@@ -8413,7 +8428,10 @@ export function App({
     const seated = checksHere(vaultId);
     const text =
       card.status === "todo"
-        ? startThreadMessage(card.ref, seated)
+        ? (card.project === undefined ? startPlainThreadMessage : startThreadMessage)(
+            card.ref,
+            seated,
+          )
         : resumeThreadMessage(card.ref, seated);
     const room = botTaskRoom(bot);
     if (text === null || sessionsBlocked || room === null)
@@ -8654,6 +8672,7 @@ export function App({
       | "onStartCard"
       | "onCheckStarts"
       | "autoIds"
+      | "autoVault"
       | "cardCopy"
       | "readPublish"
       | "onPublishCard"
@@ -8666,6 +8685,7 @@ export function App({
       // `async`, so a client without `check` rejects (KanbanView shows nothing) instead of throwing.
       onCheckStarts: async (cards) => api.check(vaultId, cards),
       autoIds,
+      autoVault: autoVaultIds.has(vaultId),
       cardCopy: (ref) => {
         const row = cardCopyRow(vaultId, ref);
         if (row === null) return null;
@@ -12028,6 +12048,10 @@ export function App({
   const autoSetting = shellSnapshot.settings?.effective["bots.auto_projects"];
   // Stable while the setting is, so the runners' props do not change on every render.
   const autoIds = useMemo(() => new Set(sharedIds(autoSetting)), [autoSetting]);
+  const autoVaultSetting = shellSnapshot.settings?.effective["bots.auto_vaults"];
+  const autoVaultIds = useMemo(() => new Set(sharedIds(autoVaultSetting)), [autoVaultSetting]);
+  // This vault is switched to Bots work on their own (Settings › Vault).
+  const autoVault = lineScope !== null && autoVaultIds.has(lineScope.workspaceId);
   // The store reads pull requests only on Projects start or refresh and after a window pull request
   // action, so a switched-on project's card copy could stay unread, and its card unpublished, for
   // good: while one is unread, ask for that project's pull requests, once a minute at most.
@@ -12073,9 +12097,9 @@ export function App({
     ) : null;
 
   // The window-side card starter, mounted like the Checker launcher without the seat, and
-  // only while some project is switched to Bots work on their own.
+  // only while some project, or this vault, is switched to Bots work on their own.
   const cardStartRunner =
-    autoIds.size > 0 &&
+    (autoIds.size > 0 || autoVault) &&
     lineScope &&
     vaultApi &&
     activeVault?.kind === "vault" &&
@@ -12093,6 +12117,7 @@ export function App({
         changes={appSnapshot.kanban?.[lineScope.workspaceId] ?? 0}
         online={online}
         autoIds={autoIds}
+        autoVault={autoVault}
         launch={launchCardStart}
       />
     ) : null;

@@ -88,6 +88,7 @@ export const CARD_LINE_REFUSALS = [
   "auto_held",
   "auto_full",
   "card_started",
+  "auto_vault_off",
   "provider_unavailable",
   "models_unread",
   "model_unlisted",
@@ -125,8 +126,10 @@ export interface CardReleaseBody {
 }
 export interface CardStartJson {
   run_id: string;
-  worktree_id: string;
-  branch: string;
+  /** `worktree_id` and `branch` are both null, with `made` false, for a card with no project,
+   * worked in the vault. */
+  worktree_id: string | null;
+  branch: string | null;
   /** False when the card's existing worktree was reused. */
   made: boolean;
 }
@@ -191,18 +194,14 @@ function parseStart(answer: Record<string, unknown>): CardStartJson {
   if (
     !exact(answer, ["run_id", "worktree_id", "branch", "made"]) ||
     !uuid(answer.run_id) ||
-    !uuid(answer.worktree_id) ||
-    !str(answer.branch) ||
-    !BOT_BRANCH.test(answer.branch) ||
     typeof answer.made !== "boolean"
   )
     throw unavailable();
-  return {
-    run_id: answer.run_id,
-    worktree_id: answer.worktree_id,
-    branch: answer.branch,
-    made: answer.made,
-  };
+  const { run_id, worktree_id, branch, made } = answer;
+  if (worktree_id === null && branch === null && made === false)
+    return { run_id, worktree_id, branch, made };
+  if (!uuid(worktree_id) || !str(branch) || !BOT_BRANCH.test(branch)) throw unavailable();
+  return { run_id, worktree_id, branch, made };
 }
 
 function parsePublish(answer: Record<string, unknown>): CardPublishJson {

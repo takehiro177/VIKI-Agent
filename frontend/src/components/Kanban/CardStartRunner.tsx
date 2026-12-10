@@ -2,8 +2,8 @@
  * CardStartRunner: the window-side card starter. Renders nothing. It
  * reads the vault's Kanban with its own `useKanbanRead` and acts only on a ready read that is
  * neither `reading` nor `stale` and whose listing is complete (not `partial`, nothing `omitted`):
- * it asks `startActions` which never-started todo code cards to start (the card's project tag maps to a project
- * in `autoIds`, at most `MAX_AUTO_CARDS` at once) and hands one at a time to `launch` (App's
+ * it asks `startActions` which never-started todo cards to start (the card's project tag maps to a project
+ * in `autoIds`, or it has no project tag and `autoVault` is on, at most `MAX_AUTO_CARDS` at once) and hands one at a time to `launch` (App's
  * claim, then task thread). Nothing starts while the window is offline.
  *
  * Each tried card is remembered for the window's life in a module-level map keyed by the
@@ -51,6 +51,8 @@ export interface CardStartRunnerProps {
   online: boolean;
   /** Workspace ids of the projects switched to Bots work on their own; empty starts nothing. */
   autoIds: ReadonlySet<string>;
+  /** Whether this vault is switched to Bots work on their own: plain cards start only then. */
+  autoVault?: boolean;
   /** Claims `action`'s run for `sessionId` (with `auto: true`), then starts its task thread under
    * that id; `signal` aborts once this unmounts. `sessionId` is fresh for a card's first try and
    * the same one again for a retry after `busy`. */
@@ -94,6 +96,7 @@ export function CardStartRunner({
   changes,
   online,
   autoIds,
+  autoVault,
   launch,
 }: CardStartRunnerProps): null {
   const { state, bots, projects } = useKanbanRead({ api, workspaceId, botsApi, changes, online });
@@ -174,6 +177,7 @@ export function CardStartRunner({
       lanes,
       listing,
       autoIds,
+      autoVault,
       skip,
       kept,
     }).find((candidate) => !memory.tried.has(attemptId(workspaceId, candidate)));

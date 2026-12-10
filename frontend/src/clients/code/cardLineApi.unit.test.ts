@@ -57,6 +57,19 @@ test("start posts the exact body to the vault's route and parses the claimed run
   expect(await createCardLineApi("tok", reply(reused, 201)).start(V, start)).toEqual(reused);
 });
 
+test("start accepts the null worktree pair of a card with no project", async () => {
+  const plain = { run_id: RUN, worktree_id: null, branch: null, made: false };
+  expect(await createCardLineApi("tok", reply(plain, 201)).start(V, start)).toEqual(plain);
+  for (const body of [
+    { ...plain, branch: BRANCH },
+    { ...plain, worktree_id: TREE },
+    { ...plain, made: true },
+  ])
+    expect(await code(createCardLineApi("tok", reply(body, 201)).start(V, start))).toBe(
+      "unavailable",
+    );
+});
+
 test("start sends auto only when it is true, never auto: false", async () => {
   const send = async (body: CardStartBody) => {
     const fetchImpl = reply(started, 201);
@@ -71,7 +84,7 @@ test("start sends auto only when it is true, never auto: false", async () => {
 });
 
 test("the auto refusal codes map as refusals", async () => {
-  for (const refusal of ["auto_off", "auto_held", "auto_full", "card_started"]) {
+  for (const refusal of ["auto_off", "auto_held", "auto_full", "card_started", "auto_vault_off"]) {
     expect(CARD_LINE_REFUSALS).toContain(refusal);
     const api = createCardLineApi("tok", reply({ error: { code: refusal, message: "m" } }, 409));
     expect(await code(api.start(V, start))).toBe(refusal);

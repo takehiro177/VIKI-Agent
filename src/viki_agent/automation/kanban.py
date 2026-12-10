@@ -191,6 +191,37 @@ class CodeCard:
     slug: str
 
 
+@dataclass(frozen=True)
+class PlainCard:
+    """A card with no status or no `project/` tag, worked in the vault."""
+
+    ref: str
+    status: str | None
+
+
+def work_card(
+    reader: VaultService, vault_id: str, ref: str, slugs: Collection[str]
+) -> CodeCard | PlainCard | str:
+    """The card at `ref` as a code card, a plain card or a refusal. `slugs` are the recorded
+    `projects.slug` values. It reads as `card_refusal` does and returns that function's read
+    refusals unchanged (`card_not_found`, `vault_unavailable`). A card with no status or no
+    `project/` tag is a `PlainCard`; the others are `several_projects` (more than one distinct
+    `project/` tag) and `unknown_project` (the one tag names no slug of `slugs`, spelled
+    exactly)."""
+    display = _card_display(reader, vault_id, ref)
+    if isinstance(display, str):
+        return display
+    if display.status is None:
+        return PlainCard(ref, None)
+    named = {tag[len("project/") :] for tag in display.tags or () if tag.startswith("project/")}
+    if not named:
+        return PlainCard(ref, display.status)
+    if len(named) > 1:
+        return "several_projects"
+    (slug,) = named
+    return CodeCard(ref, display.status, slug) if slug in slugs else "unknown_project"
+
+
 def code_card(
     reader: VaultService, vault_id: str, ref: str, slugs: Collection[str]
 ) -> CodeCard | str:
@@ -200,18 +231,8 @@ def code_card(
     `not_code_card` (no frontmatter, no status or no `project/` tag), `several_projects` (more
     than one distinct `project/` tag) and `unknown_project` (the one tag names no slug of
     `slugs`, spelled exactly)."""
-    display = _card_display(reader, vault_id, ref)
-    if isinstance(display, str):
-        return display
-    if display.status is None:
-        return "not_code_card"
-    named = {tag[len("project/") :] for tag in display.tags or () if tag.startswith("project/")}
-    if not named:
-        return "not_code_card"
-    if len(named) > 1:
-        return "several_projects"
-    (slug,) = named
-    return CodeCard(ref, display.status, slug) if slug in slugs else "unknown_project"
+    found = work_card(reader, vault_id, ref, slugs)
+    return "not_code_card" if isinstance(found, PlainCard) else found
 
 
 def read_kanban(reader: VaultService, workspace_id: str, scan: ScanResult) -> KanbanRead:

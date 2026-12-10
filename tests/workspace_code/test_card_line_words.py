@@ -71,7 +71,7 @@ def test_the_allowlist_holds_only_unworded_codes_the_routes_still_name() -> None
 
 
 def test_an_automatic_starts_codes_answer_409() -> None:
-    for code in ("auto_off", "auto_held", "auto_full", "card_started"):
+    for code in ("auto_off", "auto_vault_off", "auto_held", "auto_full", "card_started"):
         assert STATUS[code] == 409, code
 
 

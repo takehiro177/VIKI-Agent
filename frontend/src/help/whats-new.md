@@ -4,6 +4,7 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **Every seat's card starts.** A Kanban card with no `project/<slug>` tag gets **Start** and **Resume** like a code card and is worked in the vault, with no worktree. With **Settings › Vault › Bots work on their own** on (off by default), such a card starts by itself, at most 2 automatic cards at once, and its chats run in auto mode.
 - **Finished cards let go of their worktree in a protected vault.** A card its Bot sets to Done or Cancelled releases its worktree about 15 seconds later instead of at the next app start, and a Bot's Home offers **Resume** for a stopped card there too.
 - **Quieter in the background.** VIKI Agent does less work between replies, and while its window is hidden its panels stop refreshing until you come back.
 - **Smoother with many chats.** Several chats writing at once use less of your computer, so the window stays responsive while their answers stream in.

@@ -24,6 +24,10 @@ export interface BotsPageProps {
   folders: readonly WorkspaceJson[];
   autoIds: ReadonlySet<string>;
   onOpenProject(workspaceId: string): void;
+  /** Whether the open vault is switched to Bots work on their own. */
+  vaultAuto?: boolean;
+  /** Without it there is no Open Vault settings button. */
+  onOpenVault?(): void;
 }
 
 export function BotsPage({
@@ -33,6 +37,8 @@ export function BotsPage({
   folders,
   autoIds,
   onOpenProject,
+  vaultAuto = false,
+  onOpenVault,
 }: BotsPageProps) {
   const helpAvailable = useHelpAvailable();
   const rows = useBotRows(vaultId === null ? null : botsApi);
@@ -138,6 +144,23 @@ export function BotsPage({
             })}
           </div>
         )}
+        <div className="settings-card">
+          <div className="settings-card-head">
+            <h3 className="settings-card-title">{t("settings.bots.vault_title")}</h3>
+          </div>
+          <div className="settings-row">
+            <div className="settings-row-label">
+              <span>{t(vaultAuto ? "settings.bots.vault_on" : "settings.bots.vault_off")}</span>
+            </div>
+            {onOpenVault ? (
+              <div className="settings-row-control">
+                <button type="button" className="btn alt sm" onClick={onOpenVault}>
+                  {t("settings.bots.open_vault")}
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
         <div className="settings-card">
           <div className="settings-card-head">
             <h3 className="settings-card-title">{t("settings.bots.projects_title")}</h3>

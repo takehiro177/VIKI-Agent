@@ -56,7 +56,7 @@ function source(): string {
   return "---\ntype: card\nstatus: todo\nmodified: 2026-11-20\n---\n\n## Summary\nWhat: Do it.\n";
 }
 
-function metadataItem(ref: string): VaultMetadataItem {
+function metadataItem(ref: string, plain = false): VaultMetadataItem {
   return {
     ref,
     state: "ready",
@@ -68,7 +68,7 @@ function metadataItem(ref: string): VaultMetadataItem {
       heading_state: "absent",
       display_title: null,
       title_source: null,
-      tags: ["owner/engineer", `project/${SLUG}`],
+      tags: plain ? ["owner/engineer"] : ["owner/engineer", `project/${SLUG}`],
       type: "card",
       status: "todo",
     },
@@ -76,7 +76,10 @@ function metadataItem(ref: string): VaultMetadataItem {
 }
 
 /** A vault whose kanban/ holds todo cards; each later ref is listed one second newer. */
-function vault(refs: readonly string[], over: { partial?: boolean; omitted?: number } = {}) {
+function vault(
+  refs: readonly string[],
+  over: { partial?: boolean; omitted?: number; plain?: boolean } = {},
+) {
   return {
     entries: vi.fn(async () => ({
       entries: refs.map((ref, index) => ({ ref, modified: MODIFIED_S + index })),
@@ -85,7 +88,7 @@ function vault(refs: readonly string[], over: { partial?: boolean; omitted?: num
       omitted: over.omitted ?? 0,
     })),
     metadata: vi.fn(async (_id: string, wanted: readonly string[]) => ({
-      items: wanted.map(metadataItem),
+      items: wanted.map((ref) => metadataItem(ref, over.plain)),
       partial: false,
       partial_reasons: [],
       read_bytes: wanted.length,
@@ -230,6 +233,23 @@ describe("CardStartRunner", () => {
 
     view.rerender(<CardStartRunner {...props({ api, botsApi, launch })} />);
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+  });
+
+  it("launches a plain card (no project tag) only with autoVault, even with no project switched on", async () => {
+    const api = vault([A], { plain: true });
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const botsApi = botsOf([engineer()]);
+    const none = new Set<string>();
+    const view = render(<CardStartRunner {...props({ api, botsApi, launch, autoIds: none })} />);
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(launch).not.toHaveBeenCalled();
+
+    view.rerender(
+      <CardStartRunner {...props({ api, botsApi, launch, autoIds: none, autoVault: true })} />,
+    );
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(refsOf(launch)).toEqual([A]);
   });
 
   it("AC-10: the card's project tag picks the project, not its owner Bot", async () => {

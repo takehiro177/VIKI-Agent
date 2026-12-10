@@ -664,12 +664,15 @@ describe("startTarget", () => {
     }
   });
 
-  it("refuses no_project and several_projects before looking at an owner", () => {
+  it("starts a card with no project tag with its owner Bot, any seat", () => {
     const { project: _drop, ...bare } = todo();
-    expect(startTarget(bare, [], "w1")).toEqual({
-      kind: "refused",
-      reason: "no_project",
-    });
+    const owner = engineer(undefined);
+    expect(startTarget(bare, [owner], "w1")).toEqual({ kind: "start", botId: "e1", bot: owner });
+    expect(startTarget(bare, [], "w1")).toEqual({ kind: "refused", reason: "no_owner" });
+  });
+
+  it("refuses several_projects before looking at an owner", () => {
+    const { project: _drop, ...bare } = todo();
     expect(startTarget({ ...bare, severalProjects: true }, [], "w1")).toEqual({
       kind: "refused",
       reason: "several_projects",

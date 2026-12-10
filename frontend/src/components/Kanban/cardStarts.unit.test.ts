@@ -390,4 +390,47 @@ describe("startActions", () => {
     });
     expect(refs(out)).toEqual(["kanban/b.md", "kanban/c.md"]);
   });
+
+  describe("plain cards (no project tag)", () => {
+    const plain = (name: string) => card(`kanban/${name}.md`, { project: null });
+    const base = (cards: KanbanCard[], modified: Record<string, number>) => ({
+      workspaceId: WORKSPACE,
+      bots: [bot("engineer")],
+      lanes: [lane("todo", cards)],
+      listing: listingOf(modified),
+      projects: PROJECTS,
+    });
+
+    it("starts a plain todo card only with autoVault", () => {
+      const input = base([plain("p")], { "kanban/p.md": 1 });
+      expect(startActions({ ...input, autoIds: AUTO })).toEqual([]);
+      expect(startActions({ ...input, autoIds: AUTO, autoVault: false })).toEqual([]);
+      expect(refs(startActions({ ...input, autoIds: AUTO, autoVault: true }))).toEqual([
+        "kanban/p.md",
+      ]);
+    });
+
+    it("with empty autoIds and autoVault, starts the plain card only", () => {
+      const input = base([card("kanban/c.md"), plain("p")], { "kanban/c.md": 1, "kanban/p.md": 2 });
+      expect(refs(startActions({ ...input, autoIds: new Set(), autoVault: true }))).toEqual([
+        "kanban/p.md",
+      ]);
+    });
+
+    it("code and plain cards share MAX_AUTO_CARDS", () => {
+      const input = base([card("kanban/c.md"), plain("p"), plain("q")], {
+        "kanban/c.md": 1,
+        "kanban/p.md": 2,
+        "kanban/q.md": 3,
+      });
+      expect(refs(startActions({ ...input, autoIds: AUTO, autoVault: true }))).toEqual([
+        "kanban/c.md",
+        "kanban/p.md",
+      ]);
+      const one = bot("engineer", { runs: [run("kanban/z.md", { auto: true })] });
+      expect(refs(startActions({ ...input, bots: [one], autoIds: AUTO, autoVault: true }))).toEqual(
+        ["kanban/c.md"],
+      );
+    });
+  });
 });

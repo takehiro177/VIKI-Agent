@@ -6,9 +6,9 @@ a fresh session and makes or reuses the card's one Bot copy, which the
 Engineer's task thread then runs in. Every refusal comes before the claim, in this order: the
 body (`invalid_body`); the vault is registered, persistent, and ordinary or protected
 (`vault_not_ordinary`);
-the card is a code card of one recorded project (`kanban.code_card`'s codes) in `todo` or
-`working` (`card_changed`); the Bot is one of this vault's, any one (`invalid_input`); the Bot's
-profile can start a chat now (`bind_launch`'s code, such as `model_unlisted`; unbound: not
+the card is a code card of one recorded project or a plain card (`kanban.work_card`'s codes) in
+`todo` or `working` (`card_changed`); the Bot is one of this vault's, any one (`invalid_input`);
+the Bot's profile can start a chat now (`bind_launch`'s code, such as `model_unlisted`; unbound: not
 asked); that project's folder is a registered, trusted (`ordinary`) and persistent code folder
 (`untrusted`); a copy the card already has is not released (`card_cleaning`: its earlier
 worktree is still being cleaned up), is of that folder (`card_changed`), is not `kept`
@@ -59,6 +59,14 @@ session, not the remembered one); `observe` interrupts the first turn of a card
 started by itself when a Stop all ran since its Start was admitted (a Stop all that came before
 that turn had begun found nothing to interrupt).
 
+A plain card, one with a status and no `project/` tag, is started the same way in the vault with
+no copy: the admission reads it as `kanban.work_card` does, and its Start answers a null
+`worktree_id` and `branch` with `made` false. A `worktree_cards` link of the card, in any copy
+state, refuses `card_changed`, after the automatic rules. An automatic Start of a plain card needs
+the vault in `bots.auto_vaults` instead of the project switch, read from settings that read and are
+not read-only (`auto_vault_off`); the hold, the first-start rule, the cap of `MAX_AUTO_CARDS` shared
+with code cards and the claim's give-back are the code card's.
+
 The dry run (`check`) answers Start's first refusal before the claim, owner's or automatic, by the
 same admission with no write: a bound copy whose worktree row is `removed` or missing reads as no
 copy rather than being released, no replay passes, then an automatic one is `auto_full` at the
@@ -101,8 +109,13 @@ from collections.abc import Awaitable, Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any
 
-from viki_agent.app.settings import SettingsError, SettingsService, auto_project_ids
-from viki_agent.automation.kanban import card_key, code_card
+from viki_agent.app.settings import (
+    SettingsError,
+    SettingsService,
+    auto_project_ids,
+    auto_vault_ids,
+)
+from viki_agent.automation.kanban import PlainCard, card_key, code_card, work_card
 from viki_agent.code import bot_code
 from viki_agent.code.bot_code import BotCode
 from viki_agent.code.code_files import CodeError
@@ -135,7 +148,8 @@ class CardLine:
     run; `live(session_id)` says whether a session's process is live, asked by Release in a
     worker thread inside the store's write transaction, so it reads only memory, never the
     store; `copies_released` nudges the release sweep, on the loop; `now` stamps the claim.
-    `settings` reads `bots.auto_projects` for an automatic Start (unwired: `auto_off`);
+    `settings` reads `bots.auto_projects` (a plain card: `bots.auto_vaults`) for an automatic
+    Start (unwired: `auto_off`, a plain card's `auto_vault_off`);
     `interrupt(session_id)` stops a session's turn for `stop_auto` (unwired: none)."""
 
     def __init__(
@@ -254,8 +268,10 @@ class CardLine:
         self, vault_id: str, ref: str, bot_id: str, session_id: str, *, auto: bool = False
     ) -> dict[str, Any]:
         """Claim `session_id` for the card's task run and give it the card's copy:
-        `{run_id, worktree_id, branch, made}`, `made` false when the copy was reused. `auto`:
-        the window's automatic first start, admitted by its own rules (module docstring)."""
+        `{run_id, worktree_id, branch, made}`, `made` false when the copy was reused; a plain
+        card (no `project/` tag) gets no copy: `worktree_id` and `branch` are None and `made` is
+        false. `auto`: the window's automatic first start, admitted by its own rules (module
+        docstring)."""
         _require_body(vault_id, ref, bot_id, session_id)
         key = card_key(vault_id, ref)
         admitted = self._stop_count() if auto else None  # read before the hold is
@@ -275,10 +291,13 @@ class CardLine:
                 lambda: self._claim(bot_id, session_id, ref, (vault_id, key, rebind), auto=auto),
                 held.append,
             )
-            row, made = await self._copy(
-                bot_id, session_id, WorktreeCardRow(vault_id=vault_id, card_ref=ref, card_key=key),
-                folder_id,
-            )  # fmt: skip
+            row: Mapping[str, str | None] = {"worktree_id": None, "branch": None}
+            made = False
+            if folder_id is not None:  # a plain card has no copy
+                row, made = await self._copy(
+                    bot_id, session_id,
+                    WorktreeCardRow(vault_id=vault_id, card_ref=ref, card_key=key), folder_id,
+                )  # fmt: skip
             # A Stop all or the plan pause that landed since the admission holds it still.
             if auto and not await asyncio.to_thread(self._still_admitted, admitted):
                 raise CodeError("auto_held")
@@ -620,11 +639,12 @@ class CardLine:
         auto: str | None = None,
         *,
         dry: bool = False,
-    ) -> tuple[str, str | None]:
-        """Every refusal before the claim; the card's project folder, and the released copy the
-        claim binds again (`_kept_open`), if any. `auto`: the session of an automatic Start (""
-        for none, so no replay passes). `dry`: no write, so a bound copy with no folder left
-        reads as no copy instead of being released (`_gone`)."""
+    ) -> tuple[str | None, str | None]:
+        """Every refusal before the claim; the card's project folder (None for a plain card,
+        which has no copy), and the released copy the claim binds again (`_kept_open`), if any.
+        `auto`: the session of an automatic Start ("" for none, so no replay passes). `dry`: no
+        write, so a bound copy with no folder left reads as no copy instead of being released
+        (`_gone`)."""
         try:
             vault = self._workspaces.get(vault_id)
         except WorkspaceError:
@@ -634,12 +654,11 @@ class CardLine:
         projects = {
             project["slug"]: project["workspace_id"] for project in self._store.list_projects()
         }
-        found = code_card(self._reader, vault_id, ref, projects)
+        found = work_card(self._reader, vault_id, ref, projects)
         if isinstance(found, str):
             raise CodeError(found)
         if found.status not in _STARTABLE:
             raise CodeError("card_changed")
-        folder_id = projects[found.slug]
         with self._store._connection() as connection:
             bot = connection.execute(
                 "SELECT workspace_id FROM bots WHERE bot_id=?", (bot_id,)
@@ -648,6 +667,22 @@ class CardLine:
             raise CodeError("invalid_input")
         if self._launch is not None and (code := self._launch(bot_id)) is not None:
             raise CodeError(code)
+        if isinstance(found, PlainCard):
+            if auto is not None:
+                if found.status != "todo":
+                    raise CodeError("card_changed")
+                self.require_auto_vault(vault_id)
+                with self._store._connection() as connection:
+                    self._require_first_start(connection, vault_id, key, auto)
+            with self._store._connection() as connection:
+                linked = connection.execute(
+                    "SELECT 1 FROM worktree_cards WHERE vault_id=? AND card_key=? LIMIT 1",
+                    (vault_id, key),
+                ).fetchone()
+            if linked is not None:
+                raise CodeError("card_changed")
+            return None, None
+        folder_id = projects[found.slug]
         try:
             folder = self._workspaces.get(folder_id, kind="code")
         except WorkspaceError:
@@ -739,6 +774,26 @@ class CardLine:
             raise CodeError("auto_off") from None
         if folder.policy != "ordinary" or not folder.persistent:
             raise CodeError("auto_off")
+        self._require_unheld()
+
+    def require_auto_vault(self, vault_id: str) -> None:
+        """A plain card's automatic Start's switch and hold: `auto_vault_off` unless the vault
+        is in `bots.auto_vaults` of settings that read and are not read-only (unwired settings
+        too); then `auto_held` as for a code card."""
+        if self._settings is None:
+            raise CodeError("auto_vault_off")
+        try:
+            settings = self._settings.read()
+        except SettingsError:
+            raise CodeError("auto_vault_off") from None
+        if settings.document.read_only or vault_id not in auto_vault_ids(
+            settings.effective["bots.auto_vaults"]
+        ):
+            raise CodeError("auto_vault_off")
+        self._require_unheld()
+
+    def _require_unheld(self) -> None:
+        """`auto_held` while the bound hold holds starts, or when it is unbound or fails."""
         try:
             held = self._held is None or self._held()
         except Exception as exc:

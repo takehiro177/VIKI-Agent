@@ -18,11 +18,13 @@ from viki_agent.automation import kanban
 from viki_agent.automation.kanban import (
     MAX_KANBAN_NOTES,
     CodeCard,
+    PlainCard,
     card_key,
     card_refusal,
     code_card,
     read_kanban,
     waiting_cards,
+    work_card,
 )
 from viki_agent.vaults.vault import MetadataBatch, ScanResult, VaultError, VaultService
 
@@ -681,3 +683,27 @@ def test_a_project_tag_naming_no_project_is_refused(tmp_path: Path, tag: str) ->
 def test_code_card_passes_the_read_refusals_through(tmp_path: Path) -> None:
     assert code(tmp_path, "kanban/none.md") == "card_not_found"
     assert code(tmp_path, "notes/a.md") == "card_not_found"
+
+
+def work(tmp_path: Path, ref: str = REF) -> CodeCard | PlainCard | str:
+    return work_card(service(tmp_path), WID, ref, SLUGS)
+
+
+def test_work_card_reads_a_plain_card(tmp_path: Path) -> None:
+    write(tmp_path / REF, card("todo", "[owner/research]"))
+    assert work(tmp_path) == PlainCard(ref=REF, status="todo")
+
+
+def test_work_card_without_status_is_plain(tmp_path: Path) -> None:
+    write(tmp_path / REF, "---\ntags: [project/viki-agent]\n---\n")
+    assert work(tmp_path) == PlainCard(ref=REF, status=None)
+
+
+def test_work_card_keeps_project_refusals(tmp_path: Path) -> None:
+    write(tmp_path / REF, card(tags="[project/viki-agent, project/other]"))
+    assert work(tmp_path) == "several_projects"
+    write(tmp_path / REF, card(tags="[project/missing]"))
+    assert work(tmp_path) == "unknown_project"
+    write(tmp_path / REF, card("working", "[project/viki-agent]"))
+    assert work(tmp_path) == CodeCard(ref=REF, status="working", slug="viki-agent")
+    assert work(tmp_path, "kanban/none.md") == "card_not_found"

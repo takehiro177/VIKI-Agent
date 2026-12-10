@@ -1274,12 +1274,19 @@ that Engineer and Checker share (see <a href="#bot-worktrees">Bot worktrees</a>)
 passed, <strong>Publish</strong> asks first, then pushes the branch and opens a draft pull request. <strong>Approve</strong> or <strong>Cancel
 card</strong> releases the worktree, and cleanup then removes or archives it. A stopped code card&#x27;s <strong>Resume</strong> goes
 through <strong>Start</strong>. A card also shows one chip per worktree, as &quot;name · stage&quot;, that opens its page in Projects.</p>
+<p>A card with no <code>project/&lt;slug&gt;</code> tag is a vault card, worked in the vault itself. A vault card in To do
+or Working, with a Bot of the vault that works its owner seat, shows <strong>Start</strong> too: <strong>Start</strong> opens
+that Bot&#x27;s task chat in the vault, with no worktree, and a stopped vault card&#x27;s <strong>Resume</strong> goes
+through <strong>Start</strong>. A card that has had a Bot worktree can&#x27;t start as a vault card.</p>
 <p>In a project switched to <strong>Bots work on their own</strong> (project <strong>Settings</strong>), a card can also start by
 itself. While a VIKI Agent window is open on the vault, a To do code card with exactly one
 <code>project/&lt;slug&gt;</code> tag of that project, starts within about a minute. At most 2 such
 cards run at once; <strong>Start</strong> clicks of your own don&#x27;t count toward the 2. Only a card that has never
 started does this: a stopped or failed card waits for your <strong>Start</strong>. A Bot-thread turn that names
-the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself.
+the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself. In a vault switched to <strong>Bots
+work on their own</strong> (<strong>Settings › Vault</strong>, off by default), a To do vault card starts by itself the
+same way, and its task, check and fix chats run in auto mode. Code and vault cards share the limit
+of 2.
 <strong>Stop all</strong> in Decision stops the cards that started by themselves and holds new automatic starts,
 and the Checker&#x27;s checks and fixes, for one check interval, and the pause at Claude plan usage holds
 them too. After an app restart, no card starts by itself and no check or fix starts until a chat has
@@ -1287,9 +1294,9 @@ run a turn, because Decision has no plan reading until then. <strong>Proactive V
 and quiet hours, don&#x27;t hold these starts; the project switch does. A card that started by itself
 shows &quot;Started by itself&quot; until the app restarts. A card that can&#x27;t start because of its tag or its
 Bot says what is missing on the card; when no Bot works the card&#x27;s seat, <strong>Open Bots</strong> opens the
-Bots page. A card needs three things to start by itself: the project switch, the card&#x27;s one
-<code>project/&lt;slug&gt;</code> tag of a registered, trusted project, and a Bot of the vault that works its owner
-seat.</p>
+Bots page. A code card needs the project switch, its one <code>project/&lt;slug&gt;</code> tag of a registered,
+trusted project, and a Bot of the vault that works its owner seat; a vault card needs the vault
+switch and that Bot.</p>
 <p>A card with <strong>Start</strong> also shows the first reason the server&#x27;s own check gives, from the same
 rules <strong>Start</strong> uses: the vault, the card, the Bot and its profile, the project, holds, and the
 limit of 2. The check changes nothing. A Bot whose profile can&#x27;t start a chat reads &quot;Can&#x27;t start

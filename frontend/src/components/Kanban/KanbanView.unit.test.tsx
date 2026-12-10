@@ -1865,35 +1865,41 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       expect((await within(tile).findByRole("alert")).textContent).toBe(t("kanban.refusal.other"));
     });
 
-    it("says only that an untagged card has no project, with no Bot settings button", async () => {
-      const plain = botNamed("Engineer", seatProfileId("engineer"));
-      const onStartCard = vi.fn();
-      setup(todoApi(["owner/engineer"]), { botsApi: botsOf([plain]), onStartCard });
-      const tile = await waitFor(() => cardOf("kanban/c.md"));
-      await within(tile).findByText(t("kanban.start.no_project"));
-      expect(within(tile).queryByRole("button", { name: "Start" })).toBeNull();
-      expect(within(tile).queryByRole("button", { name: /settings/ })).toBeNull();
-    });
+    it.each([
+      ["Engineer", "engineer", "owner/engineer"],
+      ["Scout", "research", "owner/research"],
+    ] as const)(
+      "offers Start on a card with no project for a %s with a Bot",
+      async (name, seat, tag) => {
+        const plain = botNamed(name, seatProfileId(seat));
+        const onStartCard = vi.fn().mockResolvedValue(undefined);
+        setup(todoApi([tag]), { botsApi: botsOf([plain]), onStartCard });
+        const tile = await waitFor(() => cardOf("kanban/c.md"));
+        fireEvent.click(await within(tile).findByRole("button", { name: "Start" }));
+        await waitFor(() => expect(onStartCard).toHaveBeenCalledTimes(1));
+        expect(onStartCard).toHaveBeenCalledWith(
+          expect.objectContaining({ ref: "kanban/c.md" }),
+          `bot-${name}`,
+        );
+        expect(within(tile).queryByRole("button", { name: /settings/ })).toBeNull();
+      },
+    );
 
     it("shows no start note while the Bots list is pending, then the note once it resolves", async () => {
       let release!: () => void;
       const gate = new Promise<void>((ok) => {
         release = ok;
       });
-      const plain = botNamed("Engineer", seatProfileId("engineer"));
       const botsApi: Bots = {
         list: async () => {
           await gate;
-          return { bots: [plain], scheduler };
+          return { bots: [], scheduler };
         },
       };
       setup(todoApi(["owner/engineer"]), { botsApi, onStartCard: vi.fn() });
       const tile = await waitFor(() => cardOf("kanban/c.md"));
-      const note = t("kanban.start.no_project");
+      const note = t("kanban.start.no_owner");
       expect(within(tile).queryByText(note)).toBeNull();
-      expect(
-        within(tile).queryByText(tf("kanban.start.no_project_no_seat_bot", { seat: "Engineer" })),
-      ).toBeNull();
       await act(async () => release());
       await within(tile).findByText(note);
     });
@@ -1902,9 +1908,7 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       const onOpenSeat = vi.fn();
       setup(todoApi(["owner/engineer"]), { botsApi: botsOf([]), onStartCard: vi.fn(), onOpenSeat });
       const tile = await waitFor(() => cardOf("kanban/c.md"));
-      await within(tile).findByText(
-        tf("kanban.start.no_project_no_seat_bot", { seat: "Engineer" }),
-      );
+      await within(tile).findByText(t("kanban.start.no_owner"));
       fireEvent.click(within(tile).getByRole("button", { name: "Open Bots" }));
       expect(onOpenSeat).toHaveBeenCalledWith("engineer");
     });
@@ -1918,17 +1922,9 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       expect(tile.textContent).not.toContain("can't start");
     });
 
-    it("stays silent on a vault-only card whose owner is not the Engineer", async () => {
-      const scout = botNamed("Scout", seatProfileId("research"));
-      setup(todoApi(["owner/research"]), { botsApi: botsOf([scout]), onStartCard: vi.fn() });
-      const tile = await waitFor(() => cardOf("kanban/c.md"));
-      await waitFor(() => expect(tagName(tile)).toBe("Scout"));
-      expect(tile.textContent).not.toContain("can't start");
-    });
-
     it("shows the refusal note, not the button, when the card cannot start", async () => {
       const cases: [string[], BotRow, string][] = [
-        [["owner/engineer"], codeBot("Engineer", "engineer", "viki"), t("kanban.start.no_project")],
+        [["owner/research"], codeBot("Engineer", "engineer", "viki"), t("kanban.start.no_owner")],
         [
           ["owner/engineer", "project/a", "project/b"],
           codeBot("Engineer", "engineer", "a"),
@@ -1999,7 +1995,7 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
         "kanban/a.md": ["todo", TAGS],
         "kanban/w.md": ["working", TAGS],
         "kanban/live.md": ["todo", TAGS],
-        "kanban/none.md": ["todo", ["owner/engineer"]],
+        "kanban/none.md": ["todo", ["owner/engineer", "project/a", "project/b"]],
         "kanban/r.md": ["review", TAGS],
       });
       const { rerender, props } = setup(api, {
@@ -2022,6 +2018,32 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       expect(onCheckStarts).toHaveBeenCalledTimes(1);
       rerender(<KanbanView {...props} changes={1} />);
       await waitFor(() => expect(onCheckStarts).toHaveBeenCalledTimes(2));
+    });
+
+    it("asks a plain todo card as automatic only with autoVault", async () => {
+      const plain = ["todo", ["owner/engineer"]] as [string, string[]];
+      const asked = async (autoVault: boolean | undefined) => {
+        const onCheckStarts = vi.fn().mockResolvedValue([null]);
+        const { unmount } = setup(cardsApi({ "kanban/p.md": plain }), {
+          botsApi: withProjects([engineer()]),
+          onStartCard: vi.fn(),
+          onCheckStarts,
+          autoIds: new Set([PROJECT]),
+          ...(autoVault === undefined ? {} : { autoVault }),
+        });
+        await waitFor(() => expect(onCheckStarts).toHaveBeenCalledTimes(1));
+        unmount();
+        return onCheckStarts.mock.calls[0]?.[0];
+      };
+      expect(await asked(true)).toEqual([
+        { ref: "kanban/p.md", bot_id: "bot-Engineer", auto: true },
+      ]);
+      expect(await asked(false)).toEqual([
+        { ref: "kanban/p.md", bot_id: "bot-Engineer", auto: false },
+      ]);
+      expect(await asked(undefined)).toEqual([
+        { ref: "kanban/p.md", bot_id: "bot-Engineer", auto: false },
+      ]);
     });
 
     it("is not automatic for a project that is not switched on, and asks nothing before the Bots list is read", async () => {
@@ -2226,11 +2248,31 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       );
     });
 
-    it("keeps today's onResume for a card that is not a startable code card", async () => {
+    it("resumes a stopped card with no project through Start too", async () => {
+      const engineer = codeBot("Engineer", "engineer", "viki", [stoppedRun("kanban/w.md")]);
+      const onResume = vi.fn();
+      const onStartCard = vi.fn().mockResolvedValue(undefined);
+      setup(stoppedApi(["owner/engineer"]), {
+        botsApi: botsOf([engineer]),
+        write: writeOf(vi.fn<VaultApi["saveNote"]>()),
+        onResume,
+        onStartCard,
+        nowMs: at(10, 1),
+      });
+      fireEvent.click(await resumeButton());
+      await waitFor(() => expect(onStartCard).toHaveBeenCalledTimes(1));
+      expect(onStartCard).toHaveBeenCalledWith(
+        expect.objectContaining({ ref: "kanban/w.md" }),
+        "bot-Engineer",
+      );
+      expect(onResume).not.toHaveBeenCalled();
+    });
+
+    it("keeps today's onResume for a card that is not a startable card", async () => {
       const engineer = codeBot("Engineer", "engineer", "viki", [stoppedRun("kanban/w.md")]);
       const onResume = vi.fn().mockResolvedValue("thread");
       const onStartCard = vi.fn();
-      setup(stoppedApi(["owner/engineer"]), {
+      setup(stoppedApi(["owner/engineer", "project/a", "project/b"]), {
         botsApi: botsOf([engineer]),
         write: writeOf(vi.fn<VaultApi["saveNote"]>()),
         onResume,

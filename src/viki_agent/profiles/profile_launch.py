@@ -18,6 +18,7 @@ from viki_agent.app.settings import (
     SettingsError,
     SettingsService,
     auto_project_ids,
+    auto_vault_ids,
 )
 from viki_agent.conversations.drafts import (
     MAX_DRAFT_KEYS,
@@ -669,16 +670,49 @@ class ProfileLaunchService:
             return False
         return folder.policy == "ordinary" and folder.persistent
 
+    def _vault_run(self, session_id: str) -> tuple[str, str] | None:
+        """(Bot id, vault id) of the task, check or fix run of `session_id` on a card worked in
+        its vault, or None: no Bot worktree link the session reaches, bound to it or linked at or
+        before its run started, in any copy state. Raises the store's StateError."""
+        with self.store._connection() as connection:
+            row = connection.execute(
+                "SELECT r.bot_id,r.workspace_id FROM card_runs r WHERE r.session_id=? "
+                "AND r.kind IN ('task','check','fix') AND NOT EXISTS "
+                "(SELECT 1 FROM worktree_cards l "
+                "JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
+                "WHERE l.vault_id=r.workspace_id AND l.card_key=r.card_key "
+                "AND (c.session_id=r.session_id OR r.started_at>=l.linked_at))",
+                (session_id,),
+            ).fetchone()
+        return (row[0], row[1]) if row is not None else None
+
+    def _card_vault(self, vault_id: str) -> bool:
+        """Whether `vault_id` is still a persistent vault whose policy runs card sessions: a
+        policy change outside Settings leaves its id in `bots.auto_vaults`."""
+        try:
+            vault = self.workspaces.get(vault_id)
+        except WorkspaceError:
+            return False
+        return vault.policy in CARD_VAULT_POLICIES and vault.persistent
+
     def _auto_card(self, session_id: str, bot_id: str, settings: EffectiveSettings) -> bool:
         """Whether `session_id` is `bot_id`'s own and reaches a card copy whose trusted project
-        `settings` lets its Bots work on their own (`bots.auto_projects`). Its own: the
-        session's card run (task, check or fix) is `bot_id`'s, and so is the copy when it is
-        bound to this session. A Checker's check run reaches the Engineer's copy, so the copy's
-        Bot alone does not decide. A copy or run that cannot be read is not auto."""
+        `settings` lets its Bots work on their own (`bots.auto_projects`), or, with no copy, is
+        `bot_id`'s own run on a card worked in its vault, a card vault that `bots.auto_vaults`
+        lets its Bots work on their own. Its own: the session's card run (task, check or fix)
+        is `bot_id`'s, and so is the copy when it is bound to this session. A Checker's check
+        run reaches the Engineer's copy, so the copy's Bot alone does not decide. A copy or
+        run that cannot be read is not auto."""
         try:
             copy = self.store.card_copy_for_session(session_id)
             if copy is None:
-                return False
+                run = self._vault_run(session_id)
+                return (
+                    run is not None
+                    and run[0] == bot_id
+                    and run[1] in auto_vault_ids(settings.effective["bots.auto_vaults"])
+                    and self._card_vault(run[1])
+                )
             with self.store._connection() as connection:
                 run = connection.execute(
                     "SELECT bot_id FROM card_runs WHERE session_id=?", (session_id,)
@@ -699,9 +733,11 @@ class ProfileLaunchService:
         self, binding: dict[str, Any], document: dict[str, Any], prefs: Prefs
     ) -> None:
         """Raise `auto_off` when an unpinned Bot session bound in auto mode reaches a card copy
-        whose project no longer lets its Bots work on their own or is no longer trusted, unless
-        the default mode is auto now, or when the settings cannot be read; `launch_changed`
-        when the copy cannot."""
+        whose project, or a card worked in its vault whose vault, no longer lets its Bots work
+        on their own or is no longer trusted, unless the default mode is auto now, or when the
+        settings cannot be read; `launch_changed` when the copy or run cannot. A vault card session
+        whose card run is no longer on record (pruned) is not rechecked; it keeps the mode it was
+        prepared with."""
         if (
             prefs.mode != "auto"
             or binding["bot_id"] is None
@@ -710,18 +746,27 @@ class ProfileLaunchService:
             return
         try:
             project = self._card_project(binding["session_id"])
+            run = self._vault_run(binding["session_id"]) if project is None else None
+            if project is None and run is None:
+                return
         except StateError:
             raise ProfileError("launch_changed") from None
-        if project is None:
-            return
         try:
             settings = self.settings.read()
         except SettingsError:
             raise ProfileError("auto_off") from None
-        switched = project in auto_project_ids(settings.effective["bots.auto_projects"])
+        if project is not None:
+            switched = project in auto_project_ids(
+                settings.effective["bots.auto_projects"]
+            ) and self._trusted(project)
+        else:
+            switched = (
+                run is not None
+                and run[1] in auto_vault_ids(settings.effective["bots.auto_vaults"])
+                and self._card_vault(run[1])
+            )
         if settings.document.read_only or (
-            not (switched and self._trusted(project))
-            and settings.effective["chat.default_mode"] != "auto"
+            not switched and settings.effective["chat.default_mode"] != "auto"
         ):
             raise ProfileError("auto_off")
 

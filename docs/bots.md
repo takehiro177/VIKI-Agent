@@ -1452,12 +1452,20 @@ passed, **Publish** asks first, then pushes the branch and opens a draft pull re
 card** releases the worktree, and cleanup then removes or archives it. A stopped code card's **Resume** goes
 through **Start**. A card also shows one chip per worktree, as "name · stage", that opens its page in Projects.
 
+A card with no `project/<slug>` tag is a vault card, worked in the vault itself. A vault card in To do
+or Working, with a Bot of the vault that works its owner seat, shows **Start** too: **Start** opens
+that Bot's task chat in the vault, with no worktree, and a stopped vault card's **Resume** goes
+through **Start**. A card that has had a Bot worktree can't start as a vault card.
+
 In a project switched to **Bots work on their own** (project **Settings**), a card can also start by
 itself. While a VIKI Agent window is open on the vault, a To do code card with exactly one
 `project/<slug>` tag of that project, starts within about a minute. At most 2 such
 cards run at once; **Start** clicks of your own don't count toward the 2. Only a card that has never
 started does this: a stopped or failed card waits for your **Start**. A Bot-thread turn that names
-the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself.
+the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself. In a vault switched to **Bots
+work on their own** (**Settings › Vault**, off by default), a To do vault card starts by itself the
+same way, and its task, check and fix chats run in auto mode. Code and vault cards share the limit
+of 2.
 **Stop all** in Decision stops the cards that started by themselves and holds new automatic starts,
 and the Checker's checks and fixes, for one check interval, and the pause at Claude plan usage holds
 them too. After an app restart, no card starts by itself and no check or fix starts until a chat has
@@ -1465,9 +1473,9 @@ run a turn, because Decision has no plan reading until then. **Proactive VIKI** 
 and quiet hours, don't hold these starts; the project switch does. A card that started by itself
 shows "Started by itself" until the app restarts. A card that can't start because of its tag or its
 Bot says what is missing on the card; when no Bot works the card's seat, **Open Bots** opens the
-Bots page. A card needs three things to start by itself: the project switch, the card's one
-`project/<slug>` tag of a registered, trusted project, and a Bot of the vault that works its owner
-seat.
+Bots page. A code card needs the project switch, its one `project/<slug>` tag of a registered,
+trusted project, and a Bot of the vault that works its owner seat; a vault card needs the vault
+switch and that Bot.
 
 A card with **Start** also shows the first reason the server's own check gives, from the same
 rules **Start** uses: the vault, the card, the Bot and its profile, the project, holds, and the
