@@ -343,6 +343,24 @@ async def test_card_seat_comes_before_a_released_copy_is_rebound(
     assert found is not None and (found["state"], found["session_id"]) == ("bound", own(line))
 
 
+async def test_a_copy_another_bot_made_after_admission_is_card_seat(
+    copies: Copies, line: Line
+) -> None:
+    """The other Bot's Start made the card's copy and ended its run between this automatic Start's
+    admission and its claim: `_copy` refuses it, the claim goes back and the copy stays bound as
+    it was."""
+    await ran_before(line, "code")
+    line.line._admit = lambda *args: (copies.folder, None)  # type: ignore[method-assign]
+    other = copies.other_bot(copies.folder)[0]
+    copies.sql("UPDATE bot_code_copies SET bot_id=?", other)  # the copy is the other Bot's
+    before = (copies.rows(), copies.bindings(), line.links())
+    assert [binding["bot_id"] for binding in before[1]] == [other]
+    assert await keyed_refused(line) == "card_seat"
+    assert not [run for run in line.runs() if run[3] == "live"]
+    assert (copies.rows(), copies.bindings(), line.links()) == before
+    assert line.line.auto_cards() == frozenset()
+
+
 @pytest.mark.parametrize("kind", KINDS)
 async def test_two_keys_at_once_start_the_card_once(copies: Copies, line: Line, kind: str) -> None:
     """The claim's one write holds the card: two keyed Starts of one card at once, one claims and

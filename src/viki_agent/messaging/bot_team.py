@@ -11,6 +11,7 @@ import sqlite3
 from collections.abc import Sequence
 
 from viki_agent.profiles.service import ProfileError, ProfileService
+from viki_agent.protection import ProtectionError
 from viki_agent.storage import SessionStore, StateError
 
 log = logging.getLogger(__name__)
@@ -88,7 +89,7 @@ def team_text(
         for bot_id, profile_id in rows:
             identity = profiles.get(profile_id)["document"]["identity"]
             bots.append((bot_id, profile_id, identity["name"], identity["purpose"]))
-    except (ProfileError, StateError, sqlite3.Error) as error:
+    except (ProfileError, ProtectionError, StateError, sqlite3.Error) as error:
         log.warning("Bot team block skipped: %s", type(error).__name__)
         return ""
     return block(bots, own_bot_id)

@@ -3,7 +3,7 @@ import { folderListing } from "../../state/folderListing";
 import { metadataRef, type VaultMetadataItem } from "../../state/vaultApi";
 import { fallbackTitle } from "../../state/vaultOverviewStats";
 import { botName, teamRoster } from "../Bots/team";
-import { type CardRead, cardWaits, handOffSeat } from "./kanbanBody";
+import { type CardRead, handOffSeat, waitsLine } from "./kanbanBody";
 
 export const KANBAN_FOLDER = "kanban";
 export const KANBAN_BATCH = 32;
@@ -252,7 +252,8 @@ export function runStopped(
   if (
     card.status === "todo" &&
     read &&
-    (handOffSeat(read.source) !== null || cardWaits(read.source).length > 0)
+    (handOffSeat(read.source) !== null ||
+      ((waits) => waits.names.length > 0 || waits.unreadable)(waitsLine(read.source)))
   ) {
     return false;
   }

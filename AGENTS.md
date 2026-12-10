@@ -339,13 +339,16 @@ route or control only once it is implemented and tested. The read and wire contr
    `receive_messages()`; never import `claude_agent_sdk._internal`. Outbound, the transport adds
    to the SDK's `initialize` request only `perTaskStopAffordance` and, for a Bot-bound session,
    `appendSystemPrompt`: that Bot's pinned profile instructions, the memory rule and the Bot
-   rules (`messaging/bot_memory_rule.py`), then the approved memory records it recalls
-   (`messaging/bot_recall.py`, ADR-087), resolved before every spawn, resume included
+   rules (`messaging/bot_memory_rule.py`), then the team block (`messaging/bot_team.py`), then
+   the approved memory records it recalls (`messaging/bot_recall.py`, ADR-087), resolved before every spawn, resume included
    (`ProfileLaunchService.bot_system_prompt`, ADR-084, ADR-085). No other session gets a system
    prompt, and no argv element or file carries one. The SDK's own `initialize` names hook
    callbacks only for a Bot-bound session (routine runs included) and a worker chat (hard rule 4).
    A Bot-bound session's are the `PreToolUse` matchers of its
-   write fence, MCP gate and push guard (`messaging/bot_fence.py`, ADR-089, ADR-094). A worker's
+   write fence, MCP gate and push guard (`messaging/bot_fence.py`, ADR-089, ADR-094). The write
+   fence also refuses the tainted places to a session with a card run the app started (a task,
+   check, fix or routine row of `card_runs`, bound at any time) without marking it
+   (`card_runs.app_card_run`, `MSG_CARD_RUN`), for file-tool writes only. A worker's
    are three, from `WriteFence.for_worker(...).worker_hooks()`, rebuilt at every spawn: the write
    fence, which besides its every-session rules lets a Write, Edit, MultiEdit or NotebookEdit land
    only inside the worker's worktree or `<data>/session-tmp/`; the MCP gate with every server off,

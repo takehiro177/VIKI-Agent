@@ -791,6 +791,11 @@ describe("runStopped", () => {
       expect(runStopped(bareCard("todo"), endedView(), ENDED_S - 60, read(WAITING))).toBe(false);
     });
 
+    it("is false for a todo card whose waits line can't be read", () => {
+      const UNREADABLE = "---\nwaits: Part A and Part B\n---\n";
+      expect(runStopped(bareCard("todo"), endedView(), ENDED_S - 60, read(UNREADABLE))).toBe(false);
+    });
+
     it("stays true for a todo card with neither, or with no read", () => {
       expect(runStopped(bareCard("todo"), endedView(), ENDED_S - 60, read(PLAIN))).toBe(true);
       expect(runStopped(bareCard("todo"), endedView(), ENDED_S - 60, null)).toBe(true);

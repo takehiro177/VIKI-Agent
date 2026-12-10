@@ -320,7 +320,7 @@ class CardLine:
             if folder_id is not None:  # a plain card has no copy
                 row, made = await self._copy(
                     bot_id, session_id,
-                    WorktreeCardRow(vault_id=vault_id, card_ref=ref, card_key=key), folder_id,
+                    WorktreeCardRow(vault_id=vault_id, card_ref=ref, card_key=key), folder_id, auto,
                 )  # fmt: skip
             # A Stop all or the plan pause that landed since the admission holds it still.
             if auto and not await asyncio.to_thread(self._still_admitted, admitted):
@@ -959,9 +959,15 @@ class CardLine:
         return run_id, replayed
 
     async def _copy(
-        self, bot_id: str, session_id: str, card: WorktreeCardRow, folder_id: str
+        self,
+        bot_id: str,
+        session_id: str,
+        card: WorktreeCardRow,
+        folder_id: str,
+        auto: bool = False,
     ) -> tuple[dict[str, str], bool]:
-        """The card's copy for the claimed session, and whether this call made it."""
+        """The card's copy for the claimed session, and whether this call made it. `auto`: a copy
+        of another Bot, made since the admission, is `card_seat` (as `_admit` refuses it)."""
         copy = await _off_loop(self._store.card_copy, card["vault_id"], card["card_key"])
         if copy is None:
             try:
@@ -974,6 +980,8 @@ class CardLine:
             copy = await _off_loop(self._store.card_copy, card["vault_id"], card["card_key"])
             if copy is None:
                 raise CodeError("failed")
+        if auto and copy["bot_id"] != bot_id:
+            raise CodeError("card_seat")
         return await _off_loop(self._usable, copy, folder_id), False
 
     async def _end(self, run_id: str) -> None:

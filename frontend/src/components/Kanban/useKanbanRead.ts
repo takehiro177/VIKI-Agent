@@ -439,7 +439,8 @@ export function useKanbanRead({
           }
           archive = read;
         } catch {
-          // keep the previous map
+          // keep the previous map, and retry like a failed body read
+          threw = true;
         }
         if (signal.aborted) return;
       } else {

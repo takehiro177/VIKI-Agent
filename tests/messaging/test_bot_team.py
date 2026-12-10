@@ -20,6 +20,7 @@ from viki_agent.messaging.bot_team import (
     team_text,
 )
 from viki_agent.profiles.service import ProfileError
+from viki_agent.protection import ProtectionError
 
 TEAM_TS = Path(__file__).parents[2] / "frontend/src/components/Bots/team.ts"
 IDS = {seat: profile_id for seat, _name, profile_id in SEATS}
@@ -128,11 +129,38 @@ def test_team_text_reads_the_workspace_bots_in_creation_order() -> None:
     ]
 
 
+def test_the_first_created_bot_claims_a_seat_by_name() -> None:
+    store = Store(
+        [
+            ("b2", "p2", "w", "1"),
+            ("b3", "p3", "w", "2"),
+            ("b1", "p1", "w", "3"),
+        ]
+    )
+    profiles = Profiles(
+        {"p2": ("Research", "Finds."), "p3": ("research", "Second."), "p1": ("RESEARCH", "Third.")}
+    )
+    text = team_text(store, profiles, "w", "none")  # type: ignore[arg-type]
+    assert text.split("\n")[2:-1] == ["- owner/research: Research. Finds."]
+
+
 def test_an_unreadable_profile_leaves_the_block_out(caplog: Any) -> None:
     store = Store([("b1", IDS["chief"], "w", "1")])
     with caplog.at_level(logging.WARNING, logger=bot_team.__name__):
         assert team_text(store, Profiles({}, broken=True), "w", "b1") == ""  # type: ignore[arg-type]
     assert "Bot team block skipped: ProfileError" in caplog.text
+
+
+class GuardedProfiles:
+    def get(self, profile_id: str) -> dict[str, Any]:
+        raise ProtectionError()
+
+
+def test_a_protection_error_leaves_the_block_out(caplog: Any) -> None:
+    store = Store([("b1", IDS["chief"], "w", "1")])
+    with caplog.at_level(logging.WARNING, logger=bot_team.__name__):
+        assert team_text(store, GuardedProfiles(), "w", "b1") == ""  # type: ignore[arg-type]
+    assert "Bot team block skipped: ProtectionError" in caplog.text
 
 
 def test_a_full_team_stays_under_max_team_chars() -> None:

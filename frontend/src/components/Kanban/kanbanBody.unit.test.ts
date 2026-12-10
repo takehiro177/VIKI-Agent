@@ -13,6 +13,7 @@ import {
   parseDone,
   parseVerdict,
   readCard,
+  waitsLine,
 } from "./kanbanBody";
 
 const SHA = "a".repeat(64);
@@ -1397,6 +1398,49 @@ describe("cardWaits", () => {
   it("ignores a waits line that is indented or a longer key", () => {
     expect(cardWaits(card('  waits: "[[A]]"'))).toEqual([]);
     expect(cardWaits(card('waits_for: "[[A]]"'))).toEqual([]);
+  });
+
+  it("reads a block list: quoted, unquoted, alias and heading items", () => {
+    const list = 'waits:\n  - "[[Part A]]"\n  - [[Part B|b]]\n  - "[[Part C#Top]]"\n\t- \'[[D]]\'';
+    expect(cardWaits(card(list))).toEqual(["Part A", "Part B", "Part C", "D"]);
+  });
+
+  it("reads a block list in CRLF and BOM+CRLF", () => {
+    const lf = card('waits:\n  - "[[A]]"\n  - "[[B]]"');
+    expect(cardWaits(lf.replace(/\n/g, "\r\n"))).toEqual(["A", "B"]);
+    expect(cardWaits(toCrlf(lf))).toEqual(["A", "B"]);
+  });
+
+  it("ends a block list at the next key and the last waits wins", () => {
+    expect(cardWaits(card('waits:\n  - "[[A]]"\ntags: [a]\n  - "[[X]]"'))).toEqual(["A"]);
+    expect(cardWaits(card('waits:\n  - "[[A]]"\nwaits: "[[B]]"'))).toEqual(["B"]);
+    expect(cardWaits(card('waits: "[[A]]"\nwaits:\n  - "[[B]]"'))).toEqual(["B"]);
+  });
+
+  it("gives no waits for an empty value, and none of them is unreadable", () => {
+    for (const front of ["waits:", 'waits: ""', "waits: ''", "waits: []", "waits:\ntags: [a]"]) {
+      expect(waitsLine(card(front))).toEqual({
+        names: [],
+        raw: expect.any(String),
+        unreadable: false,
+      });
+    }
+  });
+
+  it("calls a non-empty value without a link unreadable and keeps it as written", () => {
+    expect(waitsLine(card("waits: A and B"))).toEqual({
+      names: [],
+      raw: "A and B",
+      unreadable: true,
+    });
+    expect(waitsLine(card('waits: "Part A"')).unreadable).toBe(true);
+    expect(waitsLine(card("waits:\n  - Part A\n  - Part B"))).toEqual({
+      names: [],
+      raw: "Part A Part B",
+      unreadable: true,
+    });
+    expect(waitsLine(card('waits:\n  - "[[ ]]"')).unreadable).toBe(true);
+    expect(waitsLine(card('waits: "[[A]] and more"')).unreadable).toBe(false);
   });
 });
 

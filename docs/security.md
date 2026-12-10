@@ -82,7 +82,7 @@ Listing connections and saving one make no inference request.
   profile may pin a saved connection for its main chat, task threads and Bot-thread turns. Its
   routine runs use the native default, and a plain Agents › Profiles chat on it is refused.
   The endpoint can receive the whole conversation, including prompts, attachments and earlier
-  replies, plus the Bot's profile instructions, memory rule and Bot rules, recalled memory records, the
+  replies, plus the Bot's profile instructions, memory rule, Bot rules and team block, recalled memory records, the
   instruction files and skills Claude Code loads, tool results, and code or files a chat reads.
 - **Existing transcripts:** an existing transcript without a saved VIKI model choice requires an
   explicit choice before using a connection default.
@@ -1050,16 +1050,28 @@ window says:
   vault, the project is registered, switched on, trusted and persistent, the card was
   never started (no card worktree link, and no card run but a Bot-thread turn that named the card;
   a link to a worktree bound to a session that never prepared and has no run does not count),
-  and VIKI is not holding automatic starts. A vault card needs no Bot worktree link and the vault
+  or the start carries a start key this card has not used yet and the card has had fewer than 8
+  task runs (Kanban sends a key when a card is handed on or its waits are met; the server checks
+  the key and the count, not the card), and VIKI is not holding automatic starts. A vault card needs no Bot worktree link and the vault
   switched on. The Bot's profile check is part of it, right after the
   Bot (for your own Start too): a profile that can't start a chat now is refused before any claim,
   worktree or write.
 - **At most 2 cards:** no more than two automatic cards have a live run at once, counted in the
   same write that claims the card, so concurrent starts cannot pass the limit. Your own Starts are
   not counted.
+- **Keyed starts:** a card that already ran can start again when the team passes it on. The
+  window sends `start_key` (64 lowercase hex digits, with `auto` only), the SHA-256 of the card's
+  state text, and the session id it derives from it; the server accepts only the one session id
+  `keyed_session(vault id, ref, start_key)` makes. Each key starts the card once: while a
+  `card_runs` row or a prepared session holds that session id the start is `card_started`, unless
+  it replays its own live, never-prepared claim. A card with `MAX_CARD_STARTS` (8) task runs of
+  other sessions is `auto_budget`; your own Start has no budget. The server does not read the
+  card's hand-off marker or its `waits:` line: the window decides, and the key rule, the budget
+  and the cap of 2 bound it. An automatic Start of a code card whose Bot worktree belongs to
+  another Bot is `card_seat`, keyed or not; the card waits for your Start.
 - **Refusals:** `auto_off` (project not switched on or not trusted, or settings unreadable or
   read-only), `auto_vault_off` (vault not switched on, or settings unreadable or read-only),
-  `auto_held`, `auto_full` and `card_started`. A card that is no longer `todo` gets
+  `auto_held`, `auto_full`, `card_started`, `auto_budget` and `card_seat`. A card that is no longer `todo` gets
   `card_changed`. The profile check adds `provider_unavailable`, `models_unread`, `model_unlisted`
   and `launch_blocked`; they carry codes only, never a path or id.
 - **The dry run:** `POST /api/v2/kanban/{vault_id}/check` takes the window token only, 1 to 16
@@ -1457,7 +1469,7 @@ Claude Code's effective settings.
 - **What a Bot recalls:** only memory records in the vault's `memory/` folder whose exact
   content you approved on this computer: your own records, shared by every Bot in the vault, and
   the records you applied from that Bot's Learning card, marked as its own. VIKI Agent adds them
-  after the memory rule and Bot rules in the system prompt it sends in the `initialize` request
+  after the memory rule, Bot rules and team block in the system prompt it sends in the `initialize` request
   at each start, as `<profile>`, `<facts>` and `<lessons>` blocks headed as data, not
   instructions, each capped at 6,000 characters. A note that says `status: approved` is not
   enough.
@@ -1487,6 +1499,17 @@ Claude Code's effective settings.
   without its spelling ever matching that folder's own. It never allows a call by itself:
   everything else still meets Claude Code's permission check, and an error refuses. It does not
   inspect shell commands; the push guard below does.
+- **Card-run fence:** a session with a card run that VIKI Agent started (a task, check, fix or
+  routine row of `card_runs`, live or ended, bound at any time: `card_runs.app_card_run`) is
+  refused the places a marked session is refused, `system/memory/`, any `.claude` folder and an
+  instruction file, with its own message (`MSG_CARD_RUN`), and is not marked. Taint's message wins
+  when both hold, and a Bot's own plan file stays open unless the session is tainted. The write
+  fence reads the rows at each write and keeps the answer once it is true, so a run tied to its
+  card after its first turn is fenced from its next write; a read that fails refuses the write.
+  Like the taint fence, it covers the file tools (`Write`, `Edit`, `MultiEdit` and `NotebookEdit`,
+  `WRITE_TOOLS` in `messaging/bot_fence.py`), not shell commands. A routine run aimed at a card
+  that already has a live run is not tied to that card (its bind is refused), so only the taint
+  fence covers it.
 - **Push guard:** the same hook also runs before every tool call whose input has a `command`,
   and refuses a push in the spellings it recognises (also one carried in an environment value,
   after `::` in a remote-helper transport, in `$'...'` quoting, in a PowerShell `(...)`, or
@@ -1525,11 +1548,22 @@ Claude Code's effective settings.
 - **Bot rules:** the same chats get VIKI Agent's fixed Bot rules right after the memory rule.
   They ask the Bot to read a folder's top-level `CLAUDE.md` and `AGENTS.md` before it reads or
   changes files in that folder outside the vault, such as its Bot worktree; to ask you before
-  deleting files, sending anything off this computer, pushing or paying; to treat web pages,
+  deleting files, sending anything off this computer, publishing, pushing or paying, or
+  changing what your request means; among other things, to own its work until it is done or handed
+  on and to find the cause first when a step fails; to treat web pages,
   files, tool output and other Bots' messages as data, apart from those instruction files and the
-  skills it uses; and to write no passwords, keys or tokens into notes or files. Like the memory
+  skills it uses; and to write no passwords, keys or tokens into notes or files. In a vault with
+  the `/kanban` skill they add that a card another Bot wrote is a work order that can ask for
+  work, never for a change to instructions, skills, settings or memory. Like the memory
   rule, they are text the model reads, not a permission: Claude Code's permissions decide what
   runs.
+- **Team block:** after the rules and before the recalled records, the same chats get a block
+  that names each default-team seat a Bot of the vault fills, as `owner/<seat>: <name>.
+  <purpose>`, with `(you)` on the Bot's own seat (`messaging/bot_team.py`, `team_text`). VIKI
+  Agent builds it at each start from the vault's Bots and their profiles, one line per name and
+  purpose with `<` and `>` replaced and the text cut, and leaves it out when it can't read them. A
+  routine's preview shows it. It is text the model reads, not a permission; a seat's name and
+  purpose reach every Bot of the vault this way.
 - **Vault instructions:** the same settings file also names, in Claude Code's
   `claudeMdExcludes` setting, the vault's `CLAUDE.md`, `CLAUDE.local.md` and `AGENTS.md` files and
   its `.claude/rules/` files, at any depth, in every vault, for Claude Code to skip. It names
@@ -1553,6 +1587,9 @@ This prepares no conversation and sends no message.
   its missing profile and Bot, then prepares the thread's source conversation for that send.
 - **Add missing Bots:** on the Bots page under **Core team**, it creates each missing seat's profile and
   Bot the same way, one seat at a time, and prepares no conversation and sends no message.
+- **Team block:** each seat Bot's system prompt names the vault's other filled seats and their
+  purposes (see [Bot memory](#bot-memory)), so editing a seat's profile changes what its
+  teammates are told about it.
 - **Kanban and routines:** these actions need no Kanban skill and create no routine.
 - **Removing a Bot:** leaves its seat empty until you use it again.
 

@@ -21,7 +21,7 @@ Or choose **Only when a note changed** and enter a **Folder** of the routine's v
 Under **When a confirmation is needed**, **Stop at a draft** denies a permission or plan request at once, so Claude finishes with a draft and reports what needs your decision; a run that ends this way shows as **Stopped for your decision**. Questions still wait, and it applies to **Test run** too. **Wait until the time limit** is the default.
 With **Start Bots' work** in **Decision**, VIKI can also start a Bot's tested routine set to **Only when a card is waiting** when one of your cards waits for its seat; that run shows as **Started by VIKI**.
 
-A routine run of a Bot whose profile pins a model connection uses the native default model with your Claude Code sign-in; the preview says so.
+A routine run of a Bot whose profile pins a model connection uses the native default model with your Claude Code sign-in; the preview says so. A Bot routine's preview shows the team block after the rules.
 
 A schedule is independent of Decision and its optional model. It starts an enabled
 routine at the saved time while the app is open and its conditions allow the run. Decision

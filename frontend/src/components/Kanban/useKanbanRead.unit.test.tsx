@@ -999,3 +999,22 @@ it("a failed archive call keeps the previous archive map", async () => {
   expect(now.reading).toBe(false);
   expect([...now.archive.keys()]).toEqual(["Old card"]);
 });
+
+it("a failed archive call is retried and then holds the waited archived card", async () => {
+  let calls = 0;
+  const api = waitsApi(async () => {
+    calls += 1;
+    if (calls === 1) throw new Error("down");
+    return batchOf([item(ARCHIVED, { status: "done" })]);
+  });
+  const { result } = setup({ api });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(KANBAN_RETRY_MS);
+  });
+  const now = result.current.state;
+  if (now.phase !== "ready") throw new Error("expected ready");
+  expect([...now.archive.keys()]).toEqual(["Old card"]);
+});

@@ -623,30 +623,45 @@ export function handOffSeat(source: string): string | null {
 
 const WAIT_LINK_RE = /\[\[([^[\]|#\n]+)(?:#[^[\]|\n]+)?(?:\|[^[\]]+)?\]\]/g;
 
-/** The card names its front matter's last `waits:` line links, in order, trimmed, each once. Only
- * the front matter is read (first line `---` to the next `---`, none gives []); BOM and CRLF are
- * removed; one pair of surrounding quotes is stripped; `#heading` and `|alias` parts are dropped. */
-export function cardWaits(source: string): string[] {
+const WAIT_ITEM_RE = /^[ \t]+-(?:[ \t]|$)/;
+const WAIT_EMPTY_RE = /^(?:""|''|\[\]|\s)*$/;
+
+/** What a card's front matter says in its last `waits:` line: the link names in order, trimmed,
+ * each once; `raw`, the value as written (a block list's items joined by a space), trimmed; and
+ * `unreadable`, true when `raw` is not empty (nothing, `""`, `''` or `[]`) yet gives no name. Only
+ * the front matter is read (first line `---` to the next `---`, none gives no waits); BOM and CRLF
+ * are removed; `#heading` and `|alias` parts are dropped. An empty value is followed by a block
+ * list: the indented `- item` lines up to the first line that is not one. */
+export function waitsLine(source: string): { names: string[]; raw: string; unreadable: boolean } {
+  const none = { names: [], raw: "", unreadable: false };
   const lines = withoutBom(source)
     .replace(/\r\n|\r/g, "\n")
     .split("\n");
   const end = frontMatterEnd(lines);
-  if (end === null) return [];
-  let value: string | null = null;
+  if (end === null) return none;
+  let at = -1;
   for (let i = 1; i < end; i++) {
-    const line = lines[i] ?? "";
-    if (line.startsWith("waits:")) value = line.slice("waits:".length);
+    if ((lines[i] ?? "").startsWith("waits:")) at = i;
   }
-  if (value === null) return [];
+  if (at < 0) return none;
+  const parts = [(lines[at] ?? "").slice("waits:".length).trim()];
+  if (parts[0] === "") {
+    for (let i = at + 1; i < end && WAIT_ITEM_RE.test(lines[i] ?? ""); i++) {
+      parts.push((lines[i] ?? "").replace(WAIT_ITEM_RE, "").trim());
+    }
+  }
+  const raw = parts.join(" ").trim();
   const names = new Set<string>();
-  for (const m of value
-    .trim()
-    .replace(/^(["'])(.*)\1$/, "$2")
-    .matchAll(WAIT_LINK_RE)) {
+  for (const m of raw.matchAll(WAIT_LINK_RE)) {
     const name = (m[1] ?? "").trim();
     if (name !== "") names.add(name);
   }
-  return [...names];
+  return { names: [...names], raw, unreadable: names.size === 0 && !WAIT_EMPTY_RE.test(raw) };
+}
+
+/** The names a card's `waits:` line links (see `waitsLine`). */
+export function cardWaits(source: string): string[] {
+  return waitsLine(source).names;
 }
 
 /**
