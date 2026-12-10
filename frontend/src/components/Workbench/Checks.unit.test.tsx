@@ -11,6 +11,7 @@ import {
 import { runLine } from "../../clients/code/checkWords";
 import type { WorktreeJson } from "../../clients/code/rootsApi";
 import { noteWorktree, resetRoots } from "../../state/sessionRoots";
+import { restoreDocumentVisibility, setDocumentHidden } from "../../testing/visibility";
 import { Checks } from "./Checks";
 
 const W = "00000000-0000-4000-8000-0000000000a1";
@@ -22,6 +23,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  restoreDocumentVisibility();
   resetRoots();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -388,6 +390,18 @@ describe("a live run", () => {
     await tick(5000);
     expect(list).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
+  test("the live list is not re-read while the window is hidden; it is re-read when it shows", async () => {
+    const list = vi.fn().mockResolvedValue([check({ last_run: live() })]);
+    await show(stub({ list }));
+    act(() => setDocumentHidden(true));
+    await tick(3000);
+    expect(list).toHaveBeenCalledTimes(1);
+    await act(async () => setDocumentHidden(false));
+    expect(list).toHaveBeenCalledTimes(2);
+    await tick(1000);
+    expect(list).toHaveBeenCalledTimes(3);
   });
 
   test("a failed read does not stop the re-listing", async () => {

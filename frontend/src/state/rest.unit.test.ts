@@ -330,3 +330,94 @@ test("a body that is not a SessionsResult is malformed, not an empty vault", asy
   expect(store.getSnapshot().sessionsReason).toBe("malformed");
   expect(store.getSnapshot().sessionsOmitted).toBe(0);
 });
+
+/** A visibility source the test drives: flip `hidden`, then fire the listeners. */
+function fakeProbe() {
+  const listeners = new Set<() => void>();
+  const probe = {
+    isHidden: false,
+    hidden: () => probe.isHidden,
+    onChange(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    fire() {
+      for (const listener of [...listeners]) listener();
+    },
+    listenerCount: () => listeners.size,
+  };
+  return probe;
+}
+
+test("a tick while the window is hidden reads nothing, and showing it again reads both once", () => {
+  vi.useFakeTimers();
+  const rest = new ImmediateRest();
+  const probe = fakeProbe();
+  const store = createRestStore(rest, new AppStore(), { intervalMs: 1000, visibility: probe });
+  store.start();
+  expect(rest.sessionCalls).toBe(1);
+  probe.isHidden = true;
+  probe.fire();
+  vi.advanceTimersByTime(3000);
+  expect(rest.sessionCalls).toBe(1);
+  expect(rest.railCalls).toBe(1);
+  probe.isHidden = false;
+  probe.fire();
+  expect(rest.sessionCalls).toBe(2);
+  expect(rest.railCalls).toBe(2);
+  store.stop();
+});
+
+test("showing the window with no skipped tick reads nothing", () => {
+  vi.useFakeTimers();
+  const rest = new ImmediateRest();
+  const probe = fakeProbe();
+  const store = createRestStore(rest, new AppStore(), { intervalMs: 1000, visibility: probe });
+  store.start();
+  probe.isHidden = true;
+  probe.fire();
+  probe.isHidden = false;
+  probe.fire();
+  expect(rest.sessionCalls).toBe(1);
+  expect(rest.railCalls).toBe(1);
+  store.stop();
+});
+
+test("a turn end and an others change still refresh while hidden", () => {
+  vi.useFakeTimers();
+  const rest = new ImmediateRest();
+  const probe = fakeProbe();
+  const app = new AppStore();
+  const store = createRestStore(rest, app, { intervalMs: 1000, visibility: probe });
+  store.start();
+  probe.isHidden = true;
+  app.dispatch(userMessage("a", 1));
+  app.dispatch(turnDone("a", 2));
+  expect(rest.sessionCalls).toBe(2);
+  expect(rest.railCalls).toBe(2);
+  app.dispatch({
+    v: 2,
+    generation: "11111111-1111-4111-8111-111111111111",
+    request_id: "",
+    type: "vault.sessions",
+    session_id: "",
+    seq: 0,
+    data: { others: [{ session_id: "z", entrypoint: "cli", pid: 1, title: "" }], live: [] },
+  });
+  expect(rest.sessionCalls).toBe(3);
+  expect(rest.railCalls).toBe(2);
+  store.stop();
+});
+
+test("stop() removes the visibility listener", () => {
+  vi.useFakeTimers();
+  const probe = fakeProbe();
+  const store = createRestStore(new ImmediateRest(), new AppStore(), {
+    intervalMs: 1000,
+    visibility: probe,
+  });
+  store.start();
+  expect(probe.listenerCount()).toBe(1);
+  store.stop();
+  expect(probe.listenerCount()).toBe(0);
+});

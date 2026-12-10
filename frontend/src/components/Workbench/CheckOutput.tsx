@@ -75,6 +75,16 @@ const copy = {
   failed: "The output could not be loaded.",
 };
 
+export interface Shown {
+  text: string;
+  dropped: boolean;
+}
+
+/** `prev` itself when nothing changed, so React skips the redraw. */
+export function nextShown(prev: Shown, text: string, dropped: boolean): Shown {
+  return prev.text === text && prev.dropped === dropped ? prev : { text, dropped };
+}
+
 export function CheckOutput({
   api,
   runId,
@@ -86,7 +96,7 @@ export function CheckOutput({
   name: string;
   onSettled: (run: CheckRunJson) => void;
 }) {
-  const [shown, setShown] = useState({ text: "", dropped: false });
+  const [shown, setShown] = useState<Shown>({ text: "", dropped: false });
   const [run, setRun] = useState<CheckRunJson | null>(null);
   const [failed, setFailed] = useState(false);
   const settled = useRef(onSettled);
@@ -111,7 +121,9 @@ export function CheckOutput({
           next = answer.next;
           pending = append(pending, answer.text, answer.done);
           dropped ||= answer.dropped || pending.trimmed;
-          setShown({ text: pending.lines + pending.line, dropped });
+          const text = pending.lines + pending.line;
+          const isDropped = dropped;
+          setShown((prev) => nextShown(prev, text, isDropped));
           if (answer.done) {
             setRun(answer.run);
             settled.current(answer.run);
