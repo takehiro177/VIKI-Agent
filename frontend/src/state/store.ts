@@ -1,6 +1,8 @@
 /** External React store for generation-scoped session projections and global live reports.
  * History applies only to its exact pending request. Snapshot reconstruction is separate from
  * retained history and installs current native liveness atomically with the recovered view.
+ * The snapshot always updates at once; with a notifier, commits of streamed text may reach
+ * listeners together up to 16 ms later.
  */
 import type { OtherSession, ServerMessage } from "../protocol";
 import { applyEnvelope, applyHistoryPage, applySnapshot } from "./sessionReducer";
@@ -29,9 +31,23 @@ export interface AppSnapshot {
   kanban?: Readonly<Record<string, number>>;
 }
 
+/**
+ * Decides when a commit reaches the listeners. `delta` is true for a streamed text or thinking
+ * delta; the notifier may hold such a call back, but must call `notify` for every other commit.
+ */
+export interface StoreNotifier {
+  schedule(notify: () => void, delta: boolean): void;
+}
+
 export class AppStore {
   private snapshot: AppSnapshot = { sessions: {}, others: [], status: "connecting" };
   private readonly listeners = new Set<() => void>();
+  private readonly notifier: StoreNotifier | undefined;
+
+  constructor(notifier?: StoreNotifier) {
+    this.notifier = notifier;
+  }
+
   private globalGeneration: string | null = null;
   private globalSeq = -1;
   private kanbanGeneration: string | null = null;
@@ -135,7 +151,7 @@ export class AppStore {
       const startedSince = new Set(report.startedSince).add(message.session_id);
       next.live = { ids: report.ids, startedSince };
     }
-    this.commit(next);
+    this.commit(next, message.type === "text.delta" || message.type === "thinking.delta");
   }
 
   setStatus(status: SocketStatus): void {
@@ -166,8 +182,13 @@ export class AppStore {
     this.commit({ ...this.snapshot, sessions: { ...this.snapshot.sessions, [sessionId]: view } });
   }
 
-  private commit(snapshot: AppSnapshot): void {
-    this.snapshot = snapshot;
+  private readonly notifyAll = (): void => {
     for (const listener of [...this.listeners]) listener();
+  };
+
+  private commit(snapshot: AppSnapshot, delta = false): void {
+    this.snapshot = snapshot;
+    if (this.notifier) this.notifier.schedule(this.notifyAll, delta);
+    else this.notifyAll();
   }
 }

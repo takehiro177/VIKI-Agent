@@ -10,7 +10,7 @@
 import { useSyncExternalStore } from "react";
 import type { ClientMessage, ControlReceipt, ServerMessage } from "../protocol";
 import { SocketClient, type WebSocketLike } from "./socket";
-import { AppStore } from "./store";
+import { AppStore, type StoreNotifier } from "./store";
 
 export type ControlOutcome = ControlReceipt["data"]["status"];
 export interface Actions {
@@ -65,6 +65,8 @@ export interface VikiOptions {
   createSocket?: (url: string) => WebSocketLike;
   /** Bounds waits for a synchronized target and local control receipts. Tests inject timers. */
   controlTimeoutMs?: number;
+  /** Passed to the store: production gives the frame notifier, tests none. */
+  notifier?: StoreNotifier;
 }
 type Mutation = Extract<ClientMessage, { command_id: string }>;
 interface PendingControl {
@@ -77,7 +79,7 @@ const TOKEN_KEY = "viki.token";
 const MAX_PENDING_CONTROLS = 64;
 
 export function createViki(options: VikiOptions): Viki {
-  const store = new AppStore();
+  const store = new AppStore(options.notifier);
   const client = new SocketClient(options);
   const tracked = new Set<string>();
   const explicit = new Set<string>();
