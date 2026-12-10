@@ -140,6 +140,14 @@ test("a text button in a card's meta line keeps its inline padding and may wrap"
   expect(rule).toMatch(/max-width:\s*100%/);
 });
 
+test("a full-width card button with an icon gets a 14px inset, and Back's row takes the page's padding", () => {
+  expect(ruleIn(css, ".kanban-card .btn:has(> .ico)")).toMatch(/padding-inline:\s*14px/);
+  // ruleIn does not escape `+`, so match this selector by its text.
+  expect(css).toMatch(
+    /\.page-back:has\(\+ \.kanban-page\)\s*\{[^}]*padding-inline:\s*clamp\(16px, 3vw, 32px\)/,
+  );
+});
+
 test("the meta-line button rule reaches only the alt fix buttons, never a txt button like Open chat", () => {
   expect(css).not.toMatch(/\.kanban-card-meta \.btn:not\(/);
   expect(css).not.toMatch(/\.kanban-card-meta \.btn\.txt/);

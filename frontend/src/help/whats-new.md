@@ -4,6 +4,7 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **A more finished window.** Every fold opens with the same chevron, buttons answer hover and a press, **Back** starts on the page title's edge, the right sidebar's labels and rows share one edge, empty lines and counts read the same way everywhere, and text cut short shows in full when you hover it.
 - **Agents show who they are.** The terminal menu beside **New session**, each agent's terminal
 tab, **Live now** and search show each coding agent's own icon, and a chat's tab leads with VIKI's
 mark; hover the tab, or open its **Home**, to see the model it runs on. README lists the 19

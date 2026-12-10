@@ -43,7 +43,7 @@ function ChangeRow({ row, onOpen }: { row: BranchRow; onOpen: () => void }): Rea
         >
           {row.letter}
         </span>
-        <span className="work-row-name">
+        <span className="work-row-name" title={row.dir ? `${row.dir}/${row.name}` : row.name}>
           {row.name}
           {row.dir ? (
             <>

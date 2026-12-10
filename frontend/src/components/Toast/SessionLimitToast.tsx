@@ -42,7 +42,13 @@ export function SessionLimitToast({
 
   return (
     <div className="toast" role="alert">
-      <button type="button" className="toast-dismiss" aria-label="Dismiss" onClick={onDismiss}>
+      <button
+        type="button"
+        className="toast-dismiss"
+        aria-label="Dismiss"
+        title="Dismiss"
+        onClick={onDismiss}
+      >
         <svg className="ico" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M3 3l10 10M13 3 3 13" />
         </svg>

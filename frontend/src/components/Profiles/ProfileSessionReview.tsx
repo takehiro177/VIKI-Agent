@@ -7,6 +7,7 @@ import {
 } from "../../clients/profiles/profileLaunchApi";
 import { tf } from "../../i18n/t";
 import { modelLabel, useConnectionLabels } from "./modelLabel";
+import "./ProfileSessionReview.css";
 
 /** A bound profile session's launch never repairs itself: each blocker code from
  * `/api/v2/profile-sessions/{id}` names why. A session that is already sending keeps
@@ -144,7 +145,7 @@ export function ProfileSessionReview({
   if (!preview) return null;
   const name = preview.fields.find((field) => field.field === "identity.name")?.effective_value;
   return (
-    <details open={preview.launchable ? undefined : true}>
+    <details className="profile-session-review" open={preview.launchable ? undefined : true}>
       <summary>
         Profile instructions · {typeof name === "string" ? name : "Profile"} · revision{" "}
         {preview.profile_revision} · {preview.runtime}
