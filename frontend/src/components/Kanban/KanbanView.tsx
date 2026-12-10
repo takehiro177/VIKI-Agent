@@ -18,8 +18,16 @@ import { Icon, type IconName } from "../Icon/Icon";
 import { Loading } from "../Loading/Loading";
 import "./Kanban.css";
 import { type CardCheckEntry, checkNote, checkPassed, reviewKey } from "./cardChecks";
+import { handOffNote, stateText, waitContext, waitState } from "./cardStarts";
 import { KanbanNeedsYou, type NeedsYouItem, updatedText } from "./KanbanNeedsYou";
-import { type CardRead, cardDate, handoffKeyText, readCard } from "./kanbanBody";
+import {
+  type CardRead,
+  cardDate,
+  handOffSeat,
+  handoffKeyText,
+  readCard,
+  waitsLine,
+} from "./kanbanBody";
 import {
   type CardRunView,
   cardRuns,
@@ -187,22 +195,25 @@ function cardNote(card: KanbanCard, laneId: KanbanLaneId): string | null {
     : null;
 }
 
-/** The tile's own run-based note: a live run names the Bot working or checking it;
- * else, a run that ended while the card was still todo/working (`runStopped`) names the Bot that
- * stopped, in place of the age-only `kanban.card.stale` the caller falls back to when this is
- * null. */
+/** The tile's own run-based note, in this order: a live run names the Bot working or checking it;
+ * else the card's hand-off note (`handNote`: waiting or handed); else, a run that ended while the
+ * card was still todo/working (`runStopped`, given the card's body) names the Bot that stopped, in
+ * place of the age-only `kanban.card.stale` the caller falls back to when this is null. */
 function runNote(
   card: KanbanCard,
   view: CardRunView | undefined,
   modifiedS: number | undefined,
+  read: CardRead | null,
+  handNote: string | null,
 ): string | null {
-  if (!view) return null;
-  if (view.run.state === "live") {
+  if (view?.run.state === "live") {
     return tf(view.run.kind === "check" ? "kanban.card.run_checking" : "kanban.card.run_live", {
       bot: botName(view.bot),
     });
   }
-  return runStopped(card, view, modifiedS)
+  if (handNote !== null) return handNote;
+  if (!view) return null;
+  return runStopped(card, view, modifiedS, read)
     ? tf("kanban.card.run_stopped", { bot: botName(view.bot) })
     : null;
 }
@@ -417,14 +428,24 @@ export function KanbanView({
         const target = startTarget(card, bots, workspaceId);
         if (target?.kind !== "start") continue;
         const project = card.project === undefined ? undefined : projects.get(card.project);
+        const auto =
+          card.status === "todo" &&
+          (card.project === undefined
+            ? autoVault === true
+            : project !== undefined && autoIds?.has(project) === true);
+        // An automatic start of a handed card carries its start key, hashed from its state text;
+        // until that is hashed the card is left out (its first answer would be `card_started`).
+        const source = ready.bodies.get(card.ref)?.source;
+        let startKey: string | undefined;
+        if (auto && source !== undefined && handOffSeat(source) !== null) {
+          startKey = reviewKeys.get(stateText(card, source));
+          if (startKey === undefined) continue;
+        }
         checkItems.push({
           ref: card.ref,
           bot_id: target.botId,
-          auto:
-            card.status === "todo" &&
-            (card.project === undefined
-              ? autoVault === true
-              : project !== undefined && autoIds?.has(project) === true),
+          auto,
+          ...(startKey === undefined ? {} : { start_key: startKey }),
         });
       }
     }
@@ -432,8 +453,10 @@ export function KanbanView({
   checkAsk.current = { items: checkItems, call: onCheckStarts };
   // One dry run per read, once the Bots list is read, asking about what the latest render shows.
   // A read that lands while a call is in flight waits for it: the server answers one check at a
-  // time, and the answer of the older read is dropped.
+  // time, and the answer of the older read is dropped. A start key hashed after the read asks
+  // again, as the cards waiting for their key were left out of the first ask.
   const readListing = ready?.listing;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `reviewKeys` only triggers the re-ask
   useEffect(() => {
     if (!readListing || !botsRead || !checkAsk.current.call) return;
     const flight = checkFlight.current;
@@ -471,7 +494,7 @@ export function KanbanView({
         flight.busy = false;
       }
     })();
-  }, [readListing, botsRead]);
+  }, [readListing, botsRead, reviewKeys]);
 
   /** A review card's own cached review key (`reviewKey`, hashed from its `handoffKeyText`),
    * or null while unread or not yet hashed — `checkNote` already treats that as "no note yet"
@@ -607,7 +630,7 @@ export function KanbanView({
   // `needsYouSet` leaves a review card whose newest run is a live check or fix out of
   // Needs you (the Checker's or its worker's to finish) until it needs the owner again.
   const set: NeedsYouSet = ready
-    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince, asking)
+    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince, asking, ready.bodies)
     : { cards: [], held: [], stopped: [], asking: [] };
   const needsYouBase = set.cards;
   const stoppedCards = set.stopped;
@@ -636,12 +659,18 @@ export function KanbanView({
 
   // The review key is async (SHA-256 through crypto.subtle.digest) and cached by its text
   // (`reviewKeys`); this dispatches exactly one hash per not-yet-cached, not-yet-pending text,
-  // guarded by a ref so a render before that hash settles never dispatches it twice.
+  // guarded by a ref so a render before that hash settles never dispatches it twice. The cache
+  // also holds the state text of each todo card with a hand-off marker (its start key).
   const reviewTexts = new Set<string>();
   for (const card of needsYouBase) {
     if (card.status !== "review") continue;
     const text = handoffKeyText(ready?.bodies.get(card.ref)?.source ?? "");
     if (text !== null) reviewTexts.add(text);
+  }
+  for (const card of lanes.find((lane) => lane.id === "todo")?.cards ?? []) {
+    const source = ready?.bodies.get(card.ref)?.source;
+    if (source !== undefined && handOffSeat(source) !== null)
+      reviewTexts.add(stateText(card, source));
   }
   useEffect(() => {
     for (const text of reviewTexts) {
@@ -713,6 +742,32 @@ export function KanbanView({
               ...(reason === undefined ? {} : { reason }),
             },
     );
+  }
+
+  /** A todo card's hand-off note: waiting for the card its `waits:` line names (the first one
+   * when the line names too many to ever start), or handed to its owner Bot; null for any other
+   * card or none. */
+  function handNoteOf(card: KanbanCard, read: CardRead | null): string | null {
+    if (!ready || card.status !== "todo" || read === null) return null;
+    const wait = waitState(
+      read.source,
+      waitContext({
+        workspaceId,
+        bots,
+        lanes,
+        listing: ready.listing,
+        bodies: ready.bodies,
+        archive: ready.archive,
+        hashes: reviewKeys,
+      }),
+    );
+    const note = handOffNote(card, read.source, wait, bots, workspaceId);
+    if (note === null) return null;
+    if (note.kind !== "waiting") return tf("kanban.card.handed", { bot: note.bot });
+    const { names, raw } = waitsLine(read.source);
+    return tf("kanban.card.waiting", {
+      card: note.card ?? names[0] ?? (raw.length > 60 ? `${raw.slice(0, 59)}…` : raw),
+    });
   }
 
   /** A lane card's Start and Publish controls: Start where `startTarget` answers start (the
@@ -1050,6 +1105,8 @@ export function KanbanView({
                           card,
                           runView,
                           ready.listing.modified.get(card.ref),
+                          body,
+                          handNoteOf(card, body),
                         );
                         const chatId = runView?.run.session_id;
                         return (

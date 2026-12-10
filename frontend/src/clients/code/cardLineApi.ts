@@ -7,6 +7,7 @@ import { boundedJson } from "../boundedResponse";
 // opened. Every field is checked before it is shown.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const OID = /^[0-9a-f]{40}$/;
+const START_KEY = /^[0-9a-f]{64}$/;
 const BOT_BRANCH = /^viki\/bot-\d{8}-[0-9a-f]{6}$/;
 const PULL_URL =
   /^https:\/\/github\.com\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}\/pull\/([1-9][0-9]*)$/;
@@ -89,6 +90,8 @@ export const CARD_LINE_REFUSALS = [
   "auto_full",
   "card_started",
   "auto_vault_off",
+  "card_seat",
+  "auto_budget",
   "provider_unavailable",
   "models_unread",
   "model_unlisted",
@@ -106,6 +109,8 @@ export interface CardStartBody {
   session_id: string;
   /** Sent only when true; the body never carries `auto: false`. */
   auto?: true;
+  /** SHA-256 hex of the card's state text; sent only with `auto`, and `session_id` is derived from it. */
+  start_key?: string;
 }
 /** Every value the confirm showed, plus the policy revision and root the window saw. The server
  * pins each one. */
@@ -149,6 +154,8 @@ export interface CardCheckItem {
   ref: string;
   bot_id: string;
   auto: boolean;
+  /** As on `CardStartBody`; sent only when present. */
+  start_key?: string;
 }
 export interface CardUnclaimBody {
   ref: string;
@@ -185,6 +192,8 @@ const text = (value: unknown): value is string => str(value) && value.length > 0
 const uuid = (value: unknown): value is string => str(value) && UUID.test(value);
 const unavailable = () => new CardLineApiError("unavailable");
 const invalidBody = () => new CardLineApiError("invalid_body");
+const startKey = (value: unknown): boolean =>
+  value === undefined || (str(value) && START_KEY.test(value));
 const wholeNumber = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= MAX_NUMBER;
 const exact = (value: Record<string, unknown>, keys: readonly string[]) =>
@@ -289,13 +298,19 @@ export function createCardLineApi(token: string, fetchImpl: typeof fetch = fetch
   }
   return {
     async start(vaultId, body, signal) {
-      if (!text(body.ref) || !uuid(body.bot_id) || !uuid(body.session_id)) throw invalidBody();
-      const { auto, ...rest } = body;
+      if (
+        !text(body.ref) ||
+        !uuid(body.bot_id) ||
+        !uuid(body.session_id) ||
+        !startKey(body.start_key)
+      )
+        throw invalidBody();
+      const { auto, start_key, ...rest } = body;
       return parseStart(
         await post(
           vaultId,
           "start",
-          auto === true ? { ...rest, auto } : rest,
+          { ...rest, ...(auto === true ? { auto } : {}), ...(start_key ? { start_key } : {}) },
           START_TIMEOUT,
           signal,
         ),
@@ -330,13 +345,19 @@ export function createCardLineApi(token: string, fetchImpl: typeof fetch = fetch
         cards.length < 1 ||
         cards.length > MAX_CHECK_CARDS ||
         !cards.every(
-          (card) => text(card.ref) && uuid(card.bot_id) && typeof card.auto === "boolean",
+          (card) =>
+            text(card.ref) &&
+            uuid(card.bot_id) &&
+            typeof card.auto === "boolean" &&
+            startKey(card.start_key),
         )
       )
         throw invalidBody();
       // Rebuilt key by key, so a caller's extra field never reaches the server's exact-keys body.
       const body = {
-        cards: cards.map(({ ref, bot_id, auto }) => ({ ref, bot_id, auto })),
+        cards: cards.map(({ ref, bot_id, auto, start_key }) =>
+          start_key ? { ref, bot_id, auto, start_key } : { ref, bot_id, auto },
+        ),
       };
       return parseCheck(await post(vaultId, "check", body, CHECK_TIMEOUT, signal), cards.length);
     },

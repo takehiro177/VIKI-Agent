@@ -40,11 +40,13 @@ import {
   ProfileLaunchApiError,
 } from "../../clients/profiles/profileLaunchApi";
 import { TEAM } from "../../components/Bots/team";
+import { keyedSession } from "../../components/Kanban/cardStarts";
+import { handoffThreadMessage, waitOverThreadMessage } from "../../components/Kanban/kanbanMessage";
 import { UNDO_MS } from "../../components/Kanban/useCardAnswer";
-import { t } from "../../i18n/t";
+import { t, tf } from "../../i18n/t";
 import { resetRoots } from "../../state/sessionRoots";
 import type { VaultApi } from "../../state/vaultApi";
-import { fakeDurable } from "../../testDurable";
+import { FAKE_GENERATION, fakeDurable } from "../../testDurable";
 import {
   capabilitiesFixture,
   FAKE_WORKSPACE_ID,
@@ -204,6 +206,7 @@ function vaultApi(
   todoStatus: "todo" | "blocked" | "working" = "todo",
   moreTodo: readonly string[] = [],
   tags: readonly string[] = ["owner/engineer", "project/app"],
+  source?: string,
 ) {
   const saveNote = vi.fn(async () => ({
     operation_id: "op-1",
@@ -254,9 +257,10 @@ function vaultApi(
         source:
           ref === REVIEW_REF
             ? reviewSource(check)
-            : todoStatus === "blocked"
-              ? blockedSource
-              : todoSource.replace("status: todo", `status: ${todoStatus}`),
+            : (source ??
+              (todoStatus === "blocked"
+                ? blockedSource
+                : todoSource.replace("status: todo", `status: ${todoStatus}`))),
         sha256: "a".repeat(64),
       },
     })),
@@ -419,6 +423,8 @@ function mount(
     autoVaults?: readonly string[];
     tags?: readonly string[];
     moreTodo?: readonly string[];
+    /** The todo card's body, instead of the plain one. */
+    source?: string;
     policy?: VaultPolicy;
     over?: Partial<AppProps>;
   } = {},
@@ -426,14 +432,21 @@ function mount(
   const { viki, socket } = fakeViki();
   const bots = botsApi(options.bots ?? [engineer, checker()]);
   const launch = launchApi();
-  const vault = vaultApi(options.check, options.todoStatus, options.moreTodo, options.tags);
+  const vault = vaultApi(
+    options.check,
+    options.todoStatus,
+    options.moreTodo,
+    options.tags,
+    options.source,
+  );
   const sync = syncApi();
   const line = cardLineApi();
+  const durable = fakeDurable();
   render(
     <App
       viki={viki}
       rest={fakeRest({ sessions: [] })}
-      durable={fakeDurable()}
+      durable={durable}
       shell={shellApi(options.auto, options.policy, options.autoVaults)}
       codeApi={codeApi}
       rootsApi={rootsApi}
@@ -448,8 +461,59 @@ function mount(
     />,
   );
   act(() => socket.open());
-  return { bots, launch, vault, sync, line, socket };
+  return { bots, launch, vault, sync, line, socket, viki, durable };
 }
+
+/** Lets the claimed thread open for real: `prepare` answers a launchable preview for the asked
+ * session, its target is ready, and `order` records the card run's bind (`cardRun`) and the first
+ * message (the durable submit) in the order they happen. */
+function openThreads({ launch, bots, viki, durable }: ReturnType<typeof mount>): string[] {
+  const order: string[] = [];
+  launch.prepare.mockImplementation((async (
+    profileId: string,
+    _request: string,
+    sessionId: string,
+    revision: number,
+    workspaceId: string,
+  ) => ({
+    launchable: true,
+    fields: [],
+    blockers: [],
+    warnings: [],
+    prefs: { mode: "default", effort: "high", model: null },
+    session_id: sessionId,
+    profile_id: profileId,
+    profile_revision: revision,
+    generation: FAKE_GENERATION,
+    workspace_id: workspaceId,
+    workspace_revision: 1,
+    policy: "ordinary",
+    policy_revision: 1,
+    settings_revision: 0,
+    runtime: "claude",
+    capability_key: "a".repeat(64),
+    draft: { key: sessionId, revision: 0, text: "", saved_at: null, attachments: [] },
+    started: false,
+  })) as never);
+  vi.spyOn(viki.actions, "openExistingSession").mockImplementation(() => {});
+  vi.spyOn(viki.actions, "prepareTarget").mockImplementation(async (sessionId) => ({
+    session_id: sessionId,
+    generation: FAKE_GENERATION,
+  }));
+  bots.cardRun.mockImplementation(async () => {
+    order.push("cardRun");
+  });
+  const submit = durable.submitCommand.bind(durable);
+  vi.spyOn(durable, "submitCommand").mockImplementation(async (input) => {
+    order.push("submit");
+    return submit(input);
+  });
+  return order;
+}
+
+/** The texts of the messages the opened threads sent. */
+const sentText = (durable: ReturnType<typeof mount>["durable"]) =>
+  [...durable.commands.values()].map((command) => command.text);
 
 async function settled(): Promise<void> {
   await act(async () => {
@@ -1069,6 +1133,132 @@ test("a Resume that goes through resumeCard (a card with two project tags) claim
   expect(bots.cardRun).not.toHaveBeenCalled();
   // The fake launch API's prepare refuses, so the claimed thread never starts: the claim goes back.
   await waitFor(() => expect(line.unclaim).toHaveBeenCalledTimes(1));
+}, 30_000);
+
+test("a busy wake whose claim answers card_changed binds the run with cardRun before the message is submitted", async () => {
+  const mounted = mount({ todoStatus: "blocked" });
+  const order = openThreads(mounted);
+  mounted.line.start.mockRejectedValueOnce(new CardLineApiError("card_changed"));
+  await engineerBusy(mounted.socket);
+  await openKanban();
+  const timeouts = vi.spyOn(globalThis, "setTimeout");
+  await click(await screen.findByRole("button", { name: "A · Ship now" }));
+  const undo = await waitFor(() => {
+    const call = timeouts.mock.calls.find((args) => args[1] === UNDO_MS);
+    expect(call).toBeTruthy();
+    return call?.[0] as () => void;
+  });
+  await act(async () => undo());
+  await waitFor(() => expect(sentText(mounted.durable)).toHaveLength(1));
+
+  // Not claimed: the thread is bound to the card by its own cardRun, before its first message.
+  expect(mounted.bots.cardRun).toHaveBeenCalledTimes(1);
+  expect(mounted.bots.cardRun.mock.calls[0]?.[1]).toEqual({
+    session_id: mounted.launch.prepare.mock.calls[0]?.[2],
+    ref: TODO_REF,
+    kind: "task",
+    thread_id: null,
+    review_key: null,
+  });
+  expect(order).toEqual(["cardRun", "submit"]);
+  expect(mounted.line.unclaim).not.toHaveBeenCalled();
+}, 30_000);
+
+test("a Resume whose claim answers card_changed binds the run with cardRun before the message is submitted", async () => {
+  const stopped = seatBot(ENGINEER, "engineer", "Engineer", {
+    card_runs: [
+      {
+        ref: TODO_REF,
+        kind: "task",
+        fixes: 0,
+        state: "ended",
+        started_at: "2026-12-05T10:01:00.000Z",
+        ended_at: "2026-12-05T10:05:00.000Z",
+      },
+    ],
+  } as Partial<BotRow>);
+  const mounted = mount({
+    bots: [stopped, checker()],
+    todoStatus: "working",
+    tags: ["owner/engineer", "project/app", "project/other"],
+  });
+  const order = openThreads(mounted);
+  mounted.line.start.mockRejectedValueOnce(new CardLineApiError("card_changed"));
+  await openKanban();
+  await click(await screen.findByRole("button", { name: /Resume/ }));
+  await waitFor(() => expect(sentText(mounted.durable)).toHaveLength(1));
+
+  expect(mounted.bots.cardRun).toHaveBeenCalledTimes(1);
+  expect(mounted.bots.cardRun.mock.calls[0]?.[1]).toEqual(
+    expect.objectContaining({ ref: TODO_REF, kind: "task" }),
+  );
+  expect(order).toEqual(["cardRun", "submit"]);
+}, 30_000);
+
+const HANDOFF = "- 2026-12-05 · engineer · todo · next part · ready · none";
+const handedSource = (front = "") =>
+  `---\ntype: card\nstatus: todo\nmodified: 2026-12-05\n${front}---\n\n## Summary\nWhat: Next part.\n\n## Handoff\n${HANDOFF}\n`;
+/** The Engineer has ended a run of the card already, so the card's next start is a hand-off. */
+const endedEngineer = seatBot(ENGINEER, "engineer", "Engineer", {
+  card_runs: [
+    {
+      ref: TODO_REF,
+      kind: "task",
+      fixes: 0,
+      state: "ended",
+      started_at: "2026-12-05T10:01:00.000Z",
+      ended_at: "2026-12-05T10:05:00.000Z",
+    },
+  ],
+} as Partial<BotRow>);
+
+test("an automatic hand-off start sends its start key under the keyed session id, with the hand-off text", async () => {
+  const mounted = mount({
+    auto: [CODE_ID],
+    bots: [endedEngineer, checker()],
+    source: handedSource(),
+  });
+  openThreads(mounted);
+  await waitFor(() => expect(sentText(mounted.durable)).toHaveLength(1));
+
+  const key = sha(`${HANDOFF}\nengineer\n`);
+  const session = await keyedSession(FAKE_WORKSPACE_ID, TODO_REF, key);
+  expect(mounted.line.start).toHaveBeenCalledTimes(1);
+  expect(mounted.line.start.mock.calls[0]?.[1]).toEqual({
+    ref: TODO_REF,
+    bot_id: ENGINEER,
+    session_id: session,
+    auto: true,
+    start_key: key,
+  });
+  expect(mounted.launch.prepare.mock.calls[0]?.[2]).toBe(session);
+  expect(sentText(mounted.durable)).toEqual([handoffThreadMessage(TODO_REF, true, false)]);
+}, 30_000);
+
+test("an automatic start of a card whose waits are over sends the wait-over text under its key", async () => {
+  const mounted = mount({
+    auto: [CODE_ID],
+    bots: [endedEngineer, checker()],
+    source: handedSource(`waits: "[[fix-login]]"\n`),
+  });
+  openThreads(mounted);
+  await waitFor(() => expect(sentText(mounted.durable)).toHaveLength(1));
+
+  const key = sha(`${HANDOFF}\nengineer\nfix-login`);
+  expect(mounted.line.start.mock.calls[0]?.[1]).toEqual({
+    ref: TODO_REF,
+    bot_id: ENGINEER,
+    session_id: await keyedSession(FAKE_WORKSPACE_ID, TODO_REF, key),
+    auto: true,
+    start_key: key,
+  });
+  expect(sentText(mounted.durable)).toEqual([waitOverThreadMessage(TODO_REF, true, false)]);
+
+  // The waited card's check passed, so its tile says handed, not waiting.
+  await openKanban();
+  const tile = await waitFor(() => tileOf(TODO_REF));
+  await tile.findByText(tf("kanban.card.handed", { bot: "Engineer" }));
+  expect(tile.queryByText(tf("kanban.card.waiting", { card: "fix-login" }))).toBeNull();
 }, 30_000);
 
 const publishedBody = {

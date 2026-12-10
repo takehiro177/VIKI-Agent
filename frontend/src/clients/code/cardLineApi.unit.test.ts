@@ -91,6 +91,44 @@ test("the auto refusal codes map as refusals", async () => {
   }
 });
 
+const KEY = "ab".repeat(32);
+
+test("start sends start_key only when present and refuses one that is not 64 lowercase hex", async () => {
+  const fetchImpl = reply(started, 201);
+  const api = createCardLineApi("tok", fetchImpl);
+  await api.start(V, { ...start, auto: true, start_key: KEY });
+  expect(JSON.parse(String(call(fetchImpl)[1].body))).toEqual({
+    ...start,
+    auto: true,
+    start_key: KEY,
+  });
+  for (const bad of ["", "AB".repeat(32), "ab".repeat(31), `${"ab".repeat(32)}0`, "g".repeat(64)]) {
+    expect(await code(api.start(V, { ...start, auto: true, start_key: bad }))).toBe("invalid_body");
+  }
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
+test("check sends start_key only when present and refuses one that is not 64 lowercase hex", async () => {
+  const fetchImpl = reply({ codes: [null, null] });
+  const api = createCardLineApi("tok", fetchImpl);
+  await api.check(V, [checked, { ...checked, ref: "kanban/b.md", auto: true, start_key: KEY }]);
+  const sent = JSON.parse(String(call(fetchImpl)[1].body)).cards;
+  expect(Object.keys(sent[0]).sort()).toEqual(["auto", "bot_id", "ref"]);
+  expect(Object.keys(sent[1]).sort()).toEqual(["auto", "bot_id", "ref", "start_key"]);
+  expect(await code(api.check(V, [{ ...checked, start_key: "AB".repeat(32) }]))).toBe(
+    "invalid_body",
+  );
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
+test("the seat and budget refusal codes map as refusals", async () => {
+  for (const refusal of ["card_seat", "auto_budget"]) {
+    expect(CARD_LINE_REFUSALS).toContain(refusal);
+    const api = createCardLineApi("tok", reply({ error: { code: refusal, message: "m" } }, 409));
+    expect(await code(api.start(V, start))).toBe(refusal);
+  }
+});
+
 test("publish sends auto only when it is true, never auto: false", async () => {
   const send = async (body: CardPublishBody) => {
     const fetchImpl = reply(published, 201);

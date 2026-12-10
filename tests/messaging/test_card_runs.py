@@ -1472,6 +1472,42 @@ def test_rows_for_bot_fix_count_searches_the_review_index(store: SessionStore) -
     assert not any("SCAN card_runs" in step for step in plan), plan
 
 
+# --- app_card_run ---
+
+
+def test_app_card_run_counts_task_check_fix_and_routine_rows(store: SessionStore) -> None:
+    assert card_runs.GUARDED_KINDS == ("task", "check", "fix", "routine")
+    thread = _id()
+    with store._connection(write=True) as connection:
+        sessions = {}
+        for n, kind in enumerate(("task", "check", "fix", "routine", "thread")):
+            extra: dict[str, Any] = {"card_key": f"{n:064x}"}
+            if kind in ("check", "fix"):
+                extra["review_key"] = f"{n + 9:064x}"
+            if kind == "thread":
+                extra["thread_id"] = thread
+            row = _seed(connection, kind=kind, **extra)
+            sessions[kind] = row["session_id"]
+        ended = _seed(connection, kind="task", state="ended", ended_at=_LATER, card_key="e" * 64)
+        connection.row_factory = sqlite3.Row
+        for kind in ("task", "check", "fix", "routine"):
+            assert card_runs.app_card_run(connection, sessions[kind]), kind
+        assert not card_runs.app_card_run(connection, sessions["thread"])
+        assert card_runs.app_card_run(connection, ended["session_id"])  # ended still counts
+        assert not card_runs.app_card_run(connection, _id())  # no row at all
+
+
+def test_app_card_run_reads_with_one_indexed_lookup(store: SessionStore) -> None:
+    with store._connection(write=True) as connection:
+        row = _seed(connection, kind="task")
+        spy = _Spy(connection)
+        assert card_runs.app_card_run(cast(sqlite3.Connection, spy), row["session_id"])
+        (sql, params) = spy.calls[0]
+        assert len(spy.calls) == 1 and "LIMIT 1" in sql
+        plan = _plan(connection, sql, params)
+    assert not any("SCAN card_runs" in step for step in plan), plan
+
+
 # --- CardRunError ---
 
 

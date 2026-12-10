@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { BotLaunch, BotRow } from "../../clients/messaging/botsApi";
+import { TEAM } from "../Bots/team";
 import { resetHelp, useHelpHost, useHelpTarget } from "../Help/helpStore";
 import { BotsPage } from "./BotsPage";
 import { searchSettings } from "./SettingsSearch";
@@ -143,6 +144,31 @@ test("the page makes no write call", async () => {
   setup({ botsApi });
   await screen.findByText("Card tag: project/alpha");
   expect(Object.keys(botsApi)).toEqual(["list"]);
+});
+
+test("a seat Bot whose profile differs from its starter shows the Team text card; Compare opens it", async () => {
+  const seat = TEAM.find((s) => s.starter && s.profileId) as (typeof TEAM)[number];
+  const bot = {
+    bot_id: "seat-bot",
+    profile_id: seat.profileId,
+    profile: { revision: 1, archived: false, identity: { name: seat.name } },
+    launch: null,
+  } as BotRow;
+  const read = {
+    profile_id: seat.profileId,
+    revision: 1,
+    archived: false,
+    document: {
+      identity: { name: seat.name, purpose: `${seat.starter?.purpose} old` },
+      instructions: seat.starter?.instructions,
+    },
+  };
+  const profileApi = { get: vi.fn().mockResolvedValue(read), revise: vi.fn() };
+  const onOpenProfile = vi.fn();
+  setup({ botsApi: api([bot]), profileApi, onOpenProfile });
+  expect(await screen.findByText("Team text")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+  expect(onOpenProfile).toHaveBeenCalledWith(seat.profileId);
 });
 
 const PROFILE = "11111111-1111-4111-8111-111111111111";

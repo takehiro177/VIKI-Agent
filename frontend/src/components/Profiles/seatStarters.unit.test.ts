@@ -36,9 +36,8 @@ describe("seat starters", () => {
   it("fit the profile limits and stay short, since every routine run sends them again", () => {
     for (const starter of SEAT_STARTERS) {
       expect(bytes(starter.name)).toBeLessThanOrEqual(128);
-      expect(bytes(starter.purpose)).toBeLessThanOrEqual(2048);
-      // the longest seat (Desk) fits 2048 bytes
-      expect(bytes(starter.instructions)).toBeLessThanOrEqual(2048);
+      expect(starter.purpose.length).toBeLessThanOrEqual(200);
+      expect(bytes(starter.instructions)).toBeLessThanOrEqual(3072);
     }
   });
 
@@ -83,6 +82,8 @@ describe("seat starters", () => {
       );
       expect(instructions).toContain("- Stop and ask me for one decision");
       expect(instructions).toContain("the card this chat names, else the oldest todo");
+      expect(instructions).toContain("- Team: hand the card to another seat");
+      expect(instructions).toContain("never reword or drop it");
     }
     for (const name of ["Chief", "Ops", "Checker"]) {
       const starter = SEAT_STARTERS.find((s) => s.name === name);
@@ -108,7 +109,7 @@ describe("seat starters", () => {
   it("send Ops no card, since Ops picks up none and changes none", () => {
     const [chief, ops, , , , , checker] = SEAT_STARTERS;
     expect(chief?.instructions).toMatch(/\n- ops: [^\n]*Ops takes no card/);
-    expect(ops?.instructions).toContain("- Change no card:");
+    expect(ops?.instructions).toContain("- Change nothing else on a card:");
     expect(ops?.instructions).not.toMatch(/(^|\s)\/kanban\b/);
     expect(checker?.instructions).not.toMatch(/(^|\s)\/kanban\b/);
   });
@@ -133,6 +134,8 @@ describe("seat starters", () => {
 
   it("give Checker one decision rule and Chief one outcome per card", () => {
     const find = (name: string) => SEAT_STARTERS.find((s) => s.name === name)?.instructions;
+    expect(find("Chief")).toContain("Shape each request before you write cards:");
+    expect(find("Ops")).toContain("Moves on a troubled card");
     expect(find("Checker")).toContain(
       "- Each review starts fresh: check every item, not only the ones that failed before.",
     );

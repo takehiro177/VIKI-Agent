@@ -31,7 +31,7 @@ from viki_agent.conversations.drafts import (
 from viki_agent.domain import CARD_VAULT_POLICIES, ProviderReadiness, Workspace
 from viki_agent.drivers.base import StartFacts
 from viki_agent.llm.connections import PREFIX, ConnectionError, Connections
-from viki_agent.messaging import bot_memory_rule
+from viki_agent.messaging import bot_memory_rule, bot_team
 from viki_agent.messaging.bot_memory import app_memory_directory, memory_ref, write_settings
 from viki_agent.profiles.mcp_config import (
     McpConfigError,
@@ -1069,8 +1069,9 @@ class ProfileLaunchService:
 
     def bot_system_prompt(self, session_id: str) -> str | None:
         """The text every spawn of this Bot session, resume included, appends to Claude Code's
-        system prompt (ADR-084): the pinned revision's instructions, then the memory rule and the
-        Bot rules, as every Bot-bound session gets its Bot's memory folder and skips the vault's
+        system prompt (ADR-084): the pinned revision's instructions, rules, team, recall: the
+        memory rule and the Bot rules, then the team block, then recall, as every Bot-bound
+        session gets its Bot's memory folder and skips the vault's
         instruction files (bot_memory_settings_path). None without a Bot. Sent on resume too:
         Claude Code reuses a session's recorded system prompt only until compaction. A Bot
         session binds only a proven-version or start-checked catalog, as its required
@@ -1082,6 +1083,12 @@ class ProfileLaunchService:
             document["instructions"],
             kanban=bot_memory_rule.kanban_skill_present(
                 Path(self._bot_workspace(binding).root.display)
+            ),
+        )
+        text = bot_team.append_team(
+            text,
+            bot_team.team_text(
+                self.store, self.profiles, binding["workspace_id"], binding["bot_id"]
             ),
         )
         # The approved memory this Bot recalls (ADR-087), as data after the rules; none until

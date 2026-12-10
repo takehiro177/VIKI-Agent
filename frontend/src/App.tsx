@@ -203,7 +203,7 @@ import {
 import { CardStartRunner, type StartLaunchResult } from "./components/Kanban/CardStartRunner";
 import type { CheckAction } from "./components/Kanban/cardChecks";
 import type { CardCopyState, PublishAction } from "./components/Kanban/cardPublishes";
-import type { StartAction } from "./components/Kanban/cardStarts";
+import type { StartAction, StartMessage } from "./components/Kanban/cardStarts";
 import { KanbanNeedsCount } from "./components/Kanban/KanbanNeedsCount";
 import {
   type CardPublishValues,
@@ -215,9 +215,11 @@ import type { KanbanCard } from "./components/Kanban/kanbanCards";
 import {
   checkThreadMessage,
   fixThreadMessage,
+  handoffThreadMessage,
   resumeThreadMessage,
   startPlainThreadMessage,
   startThreadMessage,
+  waitOverThreadMessage,
 } from "./components/Kanban/kanbanMessage";
 import type { WakeResult } from "./components/Kanban/useCardAnswer";
 import { AgentsSection } from "./components/LeftRail/AgentsSection";
@@ -7907,6 +7909,7 @@ export function App({
             vaultAuto={activeVault?.kind === "vault" && autoVaultIds.has(activeVault.workspace_id)}
             onOpenVault={() => navigate({ view: "settings", page: "workspaces" })}
             onOpenProject={openProjectSettings}
+            onOpenProfile={openBotSettings}
           />
         );
       case "persona":
@@ -8090,21 +8093,17 @@ export function App({
     );
   }
 
-  /** Binds each session `startTaskThreads` started to `ref` as a task run (the
-   * `card-run` action, `kind: "task"`): best effort, so a failure (including the server route
-   * not existing yet) is ignored either way. */
-  async function bindTaskRuns(bot: BotRow, ref: string, started: readonly string[]): Promise<void> {
-    for (const sessionId of started) {
-      try {
-        await botsApi?.cardRun?.(bot.bot_id, {
-          session_id: sessionId,
-          ref,
-          kind: "task",
-          thread_id: null,
-          review_key: null,
-        });
-      } catch {}
-    }
+  /** Binds a task thread's session to `ref` as a task run (the `card-run` action,
+   * `kind: "task"`) before its first message: a failure throws, so `startTaskThreads` sends
+   * nothing. */
+  async function bindTaskRun(bot: BotRow, ref: string, sessionId: string): Promise<void> {
+    await botsApi?.cardRun?.(bot.bot_id, {
+      session_id: sessionId,
+      ref,
+      kind: "task",
+      thread_id: null,
+      review_key: null,
+    });
   }
 
   /** `wakeBot`'s busy branch: answers `failed` for a Bot outside the active workspace, read
@@ -8112,7 +8111,7 @@ export function App({
    * Kanban view a workspace switch unmounted. With no thread text, or while `botTaskRoom` cannot
    * read `bots.max_tasks`, answers `busy` exactly as before task threads existed. With room,
    * starts one task thread carrying `threadText` (`startTaskThreads`), binds it to `ref`
-   * (`bindTaskRuns`) and answers `thread` once it is sent, else `failed`; with no room, answers
+   * (`bindTaskRun`, before the message) and answers `thread` once it is sent, else `failed`; with no room, answers
    * `full`. Every Bot first asks the card line's Start for that thread
    * (`claimCodeCard`): a code card's task run is then claimed before the thread starts, under the
    * thread's own id, so it runs in the card's worktree and is never bound late; a card with a Bot
@@ -8140,15 +8139,15 @@ export function App({
           handleProfileSession(preview.session_id, preview.identity ?? null);
           markBotSession(preview.session_id, preview.profile_id);
         },
+        ...(claim === null ? { beforeSend: (id: string) => bindTaskRun(bot, ref, id) } : {}),
       },
       bot,
       [threadText],
       new AbortController().signal,
       claim === null ? undefined : [claim],
     );
-    // A claimed code card's run is bound already; the old late bind is only for other cards.
-    if (claim === null) await bindTaskRuns(bot, ref, result.started);
-    else if (result.started.length === 0) {
+    // A claimed code card's run is bound already; other cards bind before their first message.
+    if (claim !== null && result.started.length === 0) {
       // The thread never opened, so the claim is given back as `startCardLine` does: no signal,
       // a lost call leaves it to end on its own.
       try {
@@ -8275,14 +8274,14 @@ export function App({
           handleProfileSession(preview.session_id, preview.identity ?? null);
           markBotSession(preview.session_id, preview.profile_id);
         },
+        ...(claim === null ? { beforeSend: (id: string) => bindTaskRun(bot, ref, id) } : {}),
       },
       bot,
       [text],
       new AbortController().signal,
       claim === null ? undefined : [claim],
     );
-    if (claim === null) await bindTaskRuns(bot, ref, result.started);
-    else if (result.started.length === 0) {
+    if (claim !== null && result.started.length === 0) {
       // The thread never opened: give the claim back, as `wakeBusy` does.
       try {
         await cardLineApi?.unclaim(bot.workspace_id, { ref, session_id: claim });
@@ -8407,14 +8406,21 @@ export function App({
    * is the run's binding, so nothing binds it again. Rejects with the client's refusal for
    * KanbanView to word; a thread that does not start gives the claim back (`unclaim`) and rejects
    * with `launch_blocked` when the Bot's profile preview was not launchable, else `unavailable`.
-   * Never selects or shows the thread. With `auto` (the start runner's automatic first start),
-   * the claim carries `auto: true` under the given session id, and a thread that does not start
-   * rejects with `no_thread`. */
+   * Never selects or shows the thread. With `auto` (the start runner's automatic start), the
+   * claim carries `auto: true` under the given session id, plus `start_key` when the action has
+   * one (a hand-off, where the session id is the keyed one); a todo card's first message follows
+   * `auto.message` (`first`, `handoff` or `wait_over`). A thread that does not start rejects
+   * with `no_thread`. */
   async function startCardLine(
     vaultId: string,
     card: KanbanCard,
     botId: string,
-    auto?: { sessionId: string; signal: AbortSignal },
+    auto?: {
+      sessionId: string;
+      signal: AbortSignal;
+      startKey: string | null;
+      message: StartMessage;
+    },
   ): Promise<void> {
     if (!cardLineApi || !botsApi || !profileLaunchApi) throw new CardLineApiError("unavailable");
     const { bot } = await botsApi.get(botId);
@@ -8426,12 +8432,14 @@ export function App({
       throw new CardLineApiError("unavailable");
     // A todo card is picked up fresh; a working one was stopped mid-run and continues.
     const seated = checksHere(vaultId);
+    const plain = card.project === undefined;
     const text =
       card.status === "todo"
-        ? (card.project === undefined ? startPlainThreadMessage : startThreadMessage)(
-            card.ref,
-            seated,
-          )
+        ? auto?.message === "handoff"
+          ? handoffThreadMessage(card.ref, seated, plain)
+          : auto?.message === "wait_over"
+            ? waitOverThreadMessage(card.ref, seated, plain)
+            : (plain ? startPlainThreadMessage : startThreadMessage)(card.ref, seated)
         : resumeThreadMessage(card.ref, seated);
     const room = botTaskRoom(bot);
     if (text === null || sessionsBlocked || room === null)
@@ -8440,7 +8448,13 @@ export function App({
     const sessionId = auto?.sessionId ?? crypto.randomUUID();
     await cardLineApi.start(
       vaultId,
-      { ref: card.ref, bot_id: botId, session_id: sessionId, ...(auto ? { auto: true } : {}) },
+      {
+        ref: card.ref,
+        bot_id: botId,
+        session_id: sessionId,
+        ...(auto ? { auto: true } : {}),
+        ...(auto?.startKey ? { start_key: auto.startKey } : {}),
+      },
       auto?.signal,
     );
     const result = await startTaskThreads(
@@ -8479,8 +8493,10 @@ export function App({
    * the Bot's profile can't start a chat now, and fixing it lets the card start by itself), blocked
    * sessions or no task-thread room (`unavailable` from the shared body) and a lost request (any
    * error that is not the client's own); `held` for `auto_held` and `auto_full`, which every card
-   * would get, so the runner stops that pass; `refused` for every other refusal code; `failed`
-   * when the claim landed but no thread started; else `started`. */
+   * would get, so the runner stops that pass; `refused` for every other refusal code (`card_seat`
+   * and `auto_budget` among them: the card then waits for the owner's Start); `failed` when the
+   * claim landed but no thread started; else `started`. The action's `startKey` and `message` go
+   * to `startCardLine`, so a hand-off start is sent under its start key and its hand-off text. */
   async function launchCardStart(
     action: StartAction,
     signal: AbortSignal,
@@ -8490,6 +8506,8 @@ export function App({
       await startCardLine(action.bot.workspace_id, action.card, action.bot.bot_id, {
         sessionId,
         signal,
+        startKey: action.startKey,
+        message: action.message,
       });
       return "started";
     } catch (error) {

@@ -16,6 +16,7 @@ import { openHelp, useHelpAvailable } from "../Help/helpStore";
 import { Loading } from "../Loading/Loading";
 import { problemText } from "../Profiles/profileCopy";
 import "./Settings.css";
+import { TeamTextCard } from "./TeamTextCard";
 
 export interface BotsPageProps {
   botsApi: Pick<BotsApi, "list"> | null;
@@ -28,6 +29,8 @@ export interface BotsPageProps {
   vaultAuto?: boolean;
   /** Without it there is no Open Vault settings button. */
   onOpenVault?(): void;
+  /** Without it the Team text card has no Compare button. */
+  onOpenProfile?(profileId: string): void;
 }
 
 export function BotsPage({
@@ -39,6 +42,7 @@ export function BotsPage({
   onOpenProject,
   vaultAuto = false,
   onOpenVault,
+  onOpenProfile,
 }: BotsPageProps) {
   const helpAvailable = useHelpAvailable();
   const rows = useBotRows(vaultId === null ? null : botsApi);
@@ -144,6 +148,13 @@ export function BotsPage({
             })}
           </div>
         )}
+        {profileApi ? (
+          <TeamTextCard
+            bots={rows.bots}
+            profileApi={profileApi}
+            {...(onOpenProfile ? { onOpenProfile } : {})}
+          />
+        ) : null}
         <div className="settings-card">
           <div className="settings-card-head">
             <h3 className="settings-card-title">{t("settings.bots.vault_title")}</h3>

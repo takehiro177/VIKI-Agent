@@ -34,6 +34,12 @@ const batchOf = (items: VaultMetadataItem[]): VaultMetadataBatch => ({
   omitted: 0,
 });
 
+const SHA = "a".repeat(64);
+const rawNote = (source: string) => ({ note: { source, sha256: SHA } });
+const PLAIN_BODY = "---\ntype: card\n---\n";
+const HANDED_BODY =
+  "---\ntype: card\n---\n## Handoff\n- 2026-12-10 · writer · todo · this card · next part · none\n";
+
 const WS = "w1";
 const STATUS: Record<string, string> = {
   "kanban/blocked.md": "blocked",
@@ -84,9 +90,7 @@ function fixtureApi() {
       asked.map((ref) => item(ref, { status: STATUS[ref] ?? "todo", tags: ["owner/engineer"] })),
     ),
   );
-  const note = vi.fn(async () => {
-    throw new Error("the count must not read a body");
-  });
+  const note = vi.fn(async (_id: string, _ref: string) => rawNote(PLAIN_BODY));
   return { entries, metadata, note };
 }
 
@@ -168,21 +172,28 @@ describe("KanbanNeedsCount", () => {
     counted.unmount();
   });
 
-  it("never calls api.note, even when the api has one", async () => {
+  it("reads card bodies, so a handed todo card is not counted stopped", async () => {
     const api = fixtureApi();
-    const onCount = vi.fn();
-    render(
-      <KanbanNeedsCount
-        api={api}
-        workspaceId={WS}
-        bots={bots}
-        changes={0}
-        online
-        onCount={onCount}
-      />,
+    api.entries.mockResolvedValue({
+      entries: [{ ref: "kanban/stopped.md", modified: MODIFIED_S }],
+      partial: false,
+      partial_reasons: [],
+    });
+    api.metadata.mockImplementation(async (_id: string, asked: readonly string[]) =>
+      batchOf(asked.map((ref) => item(ref, { status: "todo", tags: ["owner/engineer"] }))),
     );
-    await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(3));
-    expect(api.note).not.toHaveBeenCalled();
+    const props = { workspaceId: WS, bots, changes: 0, online: true };
+
+    const plain = vi.fn();
+    const first = render(<KanbanNeedsCount api={api} {...props} onCount={plain} />);
+    await waitFor(() => expect(plain).toHaveBeenLastCalledWith(1));
+    expect(api.note).toHaveBeenCalledWith(WS, "kanban/stopped.md", expect.anything());
+    first.unmount();
+
+    api.note.mockImplementation(async () => rawNote(HANDED_BODY));
+    const handed = vi.fn();
+    render(<KanbanNeedsCount api={api} {...props} onCount={handed} />);
+    await waitFor(() => expect(handed).toHaveBeenLastCalledWith(0));
   });
 
   it("reports null before the read is ready, and null again on unmount", async () => {

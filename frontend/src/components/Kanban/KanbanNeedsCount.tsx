@@ -5,7 +5,7 @@ import { cardRuns, kanbanLanes, needsYouSet } from "./kanbanCards";
 import { type UseKanbanReadOptions, useKanbanRead } from "./useKanbanRead";
 
 export interface KanbanNeedsCountProps {
-  api: Pick<VaultApi, "entries" | "metadata">;
+  api: Pick<VaultApi, "entries" | "metadata"> & Partial<Pick<VaultApi, "note">>;
   workspaceId: string;
   /** The rail's Bots: their `card_runs` stand in for the Bots list `KanbanView` reads itself. */
   bots: readonly BotRow[];
@@ -18,8 +18,9 @@ export interface KanbanNeedsCountProps {
 }
 
 /** Renders nothing: counts what needs the owner in a workspace's Kanban (the same `needsYouSet`
- * rule `KanbanView` lists) for a badge outside the Kanban view. It reads listing and metadata
- * only, no card body, so a window with Bots pays little for it. */
+ * rule `KanbanView` lists) for a badge outside the Kanban view. It reads the listing, metadata
+ * and the card bodies `useKanbanRead` holds, so a hand-off or wait keeps a todo card from
+ * counting as stopped here too. */
 export function KanbanNeedsCount({
   api,
   workspaceId,
@@ -29,17 +30,17 @@ export function KanbanNeedsCount({
   online,
   onCount,
 }: KanbanNeedsCountProps): null {
-  const { entries, metadata } = api;
+  const { entries, metadata, note } = api;
   // `useKanbanRead` restarts its runner whenever the api identity changes, so this stays stable
-  // while the two calls do, even when the caller passes a fresh `api` literal each render.
-  // Wrapping only these two keeps `note` out of the read's reach: with no `note` it reads no body.
+  // while the three calls do, even when the caller passes a fresh `api` literal each render.
   const readApi = useMemo(() => {
-    const wrapped: Pick<VaultApi, "entries" | "metadata"> = {
+    const wrapped: NonNullable<UseKanbanReadOptions["api"]> = {
       entries: (id, q, signal) => entries(id, q, signal),
     };
     if (metadata) wrapped.metadata = (id, refs, signal) => metadata(id, refs, signal);
+    if (note) wrapped.note = (id, ref, signal) => note(id, ref, signal);
     return wrapped;
-  }, [entries, metadata]);
+  }, [entries, metadata, note]);
   const { state } = useKanbanRead({ api: readApi, workspaceId, changes, online });
 
   const count = useMemo(() => {
@@ -51,6 +52,7 @@ export function KanbanNeedsCount({
       cardRuns(bots, workspaceId),
       state.waitingSince,
       asking,
+      state.bodies,
     );
     return set.cards.length + set.stopped.length + set.asking.length;
   }, [state, bots, workspaceId, asking]);

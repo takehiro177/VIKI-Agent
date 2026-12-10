@@ -19,7 +19,7 @@ from viki_agent.app.settings import McpOff
 from viki_agent.automation.routines import stamp
 from viki_agent.messaging import bot_episodes, bot_learning
 from viki_agent.messaging.bot_episodes import Episode, EpisodeRecorder, EpisodeStore, SessionInfo
-from viki_agent.messaging.bot_fence import MSG_MCP_ALL
+from viki_agent.messaging.bot_fence import MSG_CARD_RUN, MSG_MCP_ALL
 from viki_agent.messaging.bot_learning import (
     MAX_IMPORT_FILES,
     BotLearning,
@@ -453,6 +453,51 @@ async def test_the_fence_gates_mcp_by_the_sessions_bot_and_its_own_servers(
     denied = cast(dict[str, Any], await fence.gate(_hook_input("mcp__notes__x"), "t2", context))
     assert denied["hookSpecificOutput"]["permissionDecisionReason"] == MSG_MCP_ALL
     assert asked == [BOT]  # by the Bot's id, at the call
+
+
+async def test_a_session_with_a_task_row_gets_the_card_run_fence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    learning = _learning(harness, tmp_path)
+    info = SessionInfo(BOT, harness.wid, "main")
+    monkeypatch.setattr(learning.episodes, "session", lambda _sid: info)
+    fence = learning.fence(
+        SESSION, mcp_off=lambda _b: McpOff(all=False, names=frozenset()), own=lambda _s: frozenset()
+    )
+    assert fence is not None
+    context = cast(HookContext, {"signal": None})
+    call = cast(
+        HookInput,
+        {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Write",
+            "tool_input": {"file_path": str(harness.root / "AGENTS.md"), "content": "x"},
+            "session_id": SESSION,
+        },
+    )
+    assert await fence.fence(call, "t1", context) == {}  # no card run yet
+    with harness.store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                str(uuid.uuid4()),
+                harness.wid,
+                BOT,
+                SESSION,
+                None,
+                "a" * 64,
+                "kanban/card.md",
+                "task",
+                None,
+                "live",
+                stamp(NOW),
+                None,
+            ),
+        )
+    denied = cast(dict[str, Any], await fence.fence(call, "t2", context))
+    assert denied["hookSpecificOutput"]["permissionDecisionReason"] == MSG_CARD_RUN
+    assert not learning.episodes.tainted(SESSION)  # the fence marked nothing
 
 
 def test_a_session_whose_own_servers_cannot_be_read_gets_no_fence(

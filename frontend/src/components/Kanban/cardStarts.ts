@@ -1,27 +1,196 @@
 /**
  * Decides, from a Kanban read, which todo cards the window-side start runner
  * (`CardStartRunner.tsx`) may start by itself. Pure and read-only:
- * takes one snapshot of the lanes and the Bots list, answers what to start; the caller claims
- * the run and starts the task thread. The server's first-start rule, cap and holds are what bind;
- * this only keeps the window from asking for what it can already see is refused.
+ * takes one snapshot of the lanes, the held bodies and the Bots list, answers what to start; the
+ * caller claims the run and starts the task thread. The server's first-start rule, key rule, cap
+ * and holds are what bind; this only keeps the window from asking for what it can already see is
+ * refused.
+ *
+ * A card that carries the hand-off marker (`handOffSeat`) starts under a keyed session id: the start
+ * key is the SHA-256 of its state text (`stateText`), and `keyedSession` derives the session id the
+ * server expects for that key (the same vector as `card_line.keyed_session`). A card with a
+ * `waits:` line starts only once every card it names is done or has passed its check (`waitState`).
+ *
+ * `startActions` walks the todo lane and the first row that matches decides, the rows in order:
+ *  1. `startTarget` is not `start`: skip.
+ *  2. A code card whose project is not in `autoIds`, or a plain card without `autoVault`: skip.
+ *  3. No body read: skip.
+ *  4. The newest non-thread run is live: replay when the card is `kept` and the run is a live
+ *     automatic claim, else skip.
+ *  5. `waitState` is not met: skip (the card shows a waiting note).
+ *  6. The card has the marker and its start key (or its keyed session) is not derived yet: skip.
+ *  7. No non-thread run is visible: start, with the key when the marker is present; message `first`.
+ *  8. An ended run and no marker: skip.
+ *  9. An ended run, the marker, and no visible run holds the key's session: start with the key;
+ *     message `wait_over` when the card waits, else `handoff`.
+ * A row 4, 7 or 9 start whose attempt id (`attemptId`: workspace, ref and key) is in `skip` is
+ * dropped before the cap, so a refused key never blocks a new key and holds no slot.
  */
 import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
+import { checkPassed } from "./cardChecks";
+import { type CardRead, cardWaits, handOffSeat, handoffKeyText, waitsLine } from "./kanbanBody";
 import {
   cardRuns,
   type KanbanCard,
   type KanbanLane,
   type KanbanListing,
   startTarget,
+  wakeTarget,
 } from "./kanbanCards";
+import type { ArchivedCard } from "./useKanbanRead";
 
 /** How many cards may run from an automatic start at once (the server's `MAX_AUTO_CARDS`). */
 export const MAX_AUTO_CARDS = 2;
+
+/** How many cards a `waits:` line may name; more is a dead wait that never starts by itself. */
+export const MAX_WAITS = 8;
+
+/** Which text the start's first message uses (`App` picks the wording). */
+export type StartMessage = "first" | "handoff" | "wait_over";
 
 export interface StartAction {
   ref: string;
   card: KanbanCard;
   /** The card's owner Bot. */
   bot: BotRow;
+  /** The start key this start is keyed by (a hand-off), or null for an unkeyed first start. */
+  startKey: string | null;
+  message: StartMessage;
+}
+
+/** What the runner remembers about a start whose answer was lost or came back busy. */
+export interface KeptStart {
+  startKey: string | null;
+  message: StartMessage;
+}
+
+/** One attempt: a card's start under one key (null for an unkeyed first start). */
+export function attemptId(workspaceId: string, ref: string, key: string | null): string {
+  return JSON.stringify([workspaceId, ref, key]);
+}
+
+/** The text a card's start key hashes: its newest worker Handoff entries, its owners and its waits. */
+export function stateText(card: KanbanCard, source: string): string {
+  return `${handoffKeyText(source) ?? ""}\n${card.owners.join(",")}\n${cardWaits(source).join(",")}`;
+}
+
+/** The session id the server expects for `key`: a version 4 UUID from the first 16 bytes of the
+ * SHA-256 of `vaultId`, `ref` and `key`, NUL-separated (`card_line.keyed_session`). */
+export async function keyedSession(vaultId: string, ref: string, key: string): Promise<string> {
+  const bytes = new TextEncoder().encode(`${vaultId}\0${ref}\0${key}`);
+  const head = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).slice(0, 16);
+  head[6] = ((head[6] ?? 0) & 0x0f) | 0x40;
+  head[8] = ((head[8] ?? 0) & 0x3f) | 0x80;
+  const hex = [...head].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-");
+}
+
+/** What `waitState` reads: the vault's cards by name (file name without `.md`), the archived cards
+ * some body waits on, the held bodies, the SHA-256 of each text hashed so far and the Bots. */
+export interface WaitContext {
+  workspaceId: string;
+  bots: readonly BotRow[];
+  cards: ReadonlyMap<string, KanbanCard>;
+  archive: ReadonlyMap<string, ArchivedCard>;
+  bodies: ReadonlyMap<string, CardRead>;
+  hashes: ReadonlyMap<string, string>;
+  modified: ReadonlyMap<string, number>;
+}
+
+export interface WaitState {
+  state: "met" | "waiting" | "dead";
+  /** The first dead card's name, else the first waiting one; null when met or past `MAX_WAITS`. */
+  card: string | null;
+}
+
+/** A card's name: its file name without the folder and `.md`. */
+export function nameOf(ref: string): string {
+  return ref.slice(ref.lastIndexOf("/") + 1).replace(/\.md$/, "");
+}
+
+export function waitContext(
+  input: Pick<
+    StartActionsInput,
+    "workspaceId" | "bots" | "lanes" | "listing" | "bodies" | "archive" | "hashes"
+  >,
+): WaitContext {
+  const cards = new Map<string, KanbanCard>();
+  for (const lane of input.lanes) for (const card of lane.cards) cards.set(nameOf(card.ref), card);
+  return {
+    workspaceId: input.workspaceId,
+    bots: input.bots,
+    cards,
+    archive: input.archive,
+    bodies: input.bodies,
+    hashes: input.hashes,
+    modified: input.listing.modified,
+  };
+}
+
+function reviewPassed(card: KanbanCard, ctx: WaitContext): boolean {
+  const read = ctx.bodies.get(card.ref) ?? null;
+  const text = read === null ? null : handoffKeyText(read.source);
+  const key = text === null ? null : (ctx.hashes.get(text) ?? null);
+  const modifiedS = ctx.modified.get(card.ref);
+  return checkPassed({ card, read, modifiedS, key }, ctx.bots, ctx.workspaceId);
+}
+
+function nameState(name: string, ctx: WaitContext): WaitState["state"] {
+  const card = ctx.cards.get(name);
+  if (card) {
+    if (card.status === "done") return "met";
+    if (card.status === "cancelled") return "dead";
+    return card.status === "review" && reviewPassed(card, ctx) ? "met" : "waiting";
+  }
+  const archived = ctx.archive.get(name);
+  if (archived === undefined) return "dead";
+  if (archived.status === "done") return "met";
+  return archived.status === "cancelled" ? "dead" : "waiting";
+}
+
+/** Whether the cards `source` waits on are ready: a card is met when it is done, or in review with a
+ * current passed check; waiting while it is anything else; dead when it is cancelled or missing. A
+ * card in the archive counts only by its status (done is met, cancelled is dead). More than
+ * `MAX_WAITS` names is dead. */
+export function waitState(source: string, ctx: WaitContext): WaitState {
+  const { names, unreadable } = waitsLine(source);
+  if (unreadable || names.length > MAX_WAITS) return { state: "dead", card: null };
+  let dead: string | null = null;
+  let waiting: string | null = null;
+  for (const name of names) {
+    const state = nameState(name, ctx);
+    if (state === "dead") dead ??= name;
+    else if (state === "waiting") waiting ??= name;
+  }
+  if (dead !== null) return { state: "dead", card: dead };
+  if (waiting !== null) return { state: "waiting", card: waiting };
+  return { state: "met", card: null };
+}
+
+export type HandOffNote =
+  | { kind: "waiting"; card: string | null }
+  | { kind: "handed"; bot: string };
+
+/** The note a todo card shows: waiting while its waits are not met, else handed (to its owner Bot's
+ * name, else the owner seat) when it carries the hand-off marker, else none. */
+export function handOffNote(
+  card: KanbanCard,
+  source: string,
+  wait: WaitState,
+  bots: readonly BotRow[],
+  workspaceId: string,
+): HandOffNote | null {
+  if (wait.state !== "met") return { kind: "waiting", card: wait.card };
+  if (card.status !== "todo" || handOffSeat(source) === null) return null;
+  const owner = wakeTarget(card.owners, bots, workspaceId);
+  if (owner === null) return null;
+  return { kind: "handed", bot: "bot" in owner ? owner.name : owner.seat };
 }
 
 export interface StartActionsInput {
@@ -31,18 +200,27 @@ export interface StartActionsInput {
   projects: ReadonlyMap<string, string>;
   lanes: readonly KanbanLane[];
   listing: KanbanListing;
+  /** The held card bodies by ref; a todo card with none is not started. */
+  bodies: ReadonlyMap<string, CardRead>;
+  /** Archived cards some body waits on, by name. */
+  archive: ReadonlyMap<string, ArchivedCard>;
+  /** SHA-256 hex of each text hashed so far (state texts and waited review texts). */
+  hashes: ReadonlyMap<string, string>;
+  /** The keyed session of each attempt id derived so far. */
+  sessions: ReadonlyMap<string, string>;
   /** Workspace ids of the projects switched to Bots work on their own. */
   autoIds: ReadonlySet<string>;
   /** Whether this vault is switched to Bots work on their own: a plain card (no project tag) starts
    * only then. */
   autoVault?: boolean | undefined;
-  /** Refs to pass over before the cap is applied (cards this window has seen refused or fail, and
-   * cards that answered busy on this read), so they do not hold one of its slots. */
+  /** Attempt ids to pass over before the cap is applied (starts this window has seen refused or
+   * fail, and attempts that answered busy on this read), so they do not hold one of its slots. */
   skip?: ReadonlySet<string> | undefined;
-  /** Refs the runner holds a kept session id for (a start whose answer was lost or came back busy).
-   * Such a card is let through while its newest run is the live automatic claim that session made,
-   * so the server can replay it, and that run does not take the slot it replays into. */
-  kept?: ReadonlySet<string> | undefined;
+  /** Per ref, the start the runner holds a kept session id for (a start whose answer was lost or
+   * came back busy). Such a card is let through while its newest run is the live automatic claim
+   * that session made, so the server can replay it, and that run does not take the slot it replays
+   * into. */
+  kept?: ReadonlyMap<string, KeptStart> | undefined;
 }
 
 /** Whether `run` is a live task run from an automatic start: the claim a kept session made. */
@@ -66,24 +244,27 @@ function liveAutoCards(
   return refs.size;
 }
 
-/** The todo cards to start now: first the `kept` cards that pass, whose own live automatic claim
- * the server replays, then fresh ones, each group oldest change first (a card with no modified time
- * last, ties in listing order). A card passes `startTarget`, its project tag maps to a registered project
- * in `autoIds` (a card with no project tag needs `autoVault`), no Bot has a run for it other than a Bot-thread run (a Bot thread's turn that named
- * it, as when one Bot hands it to another; a `kept` card may have its own live automatic claim) and it
- * is not in `skip`. A replayed card holds a server slot already, so it counts against
- * `MAX_AUTO_CARDS` with the other live automatic runs, and fresh cards get what is left. */
-export function startActions({
-  workspaceId,
-  bots,
-  projects,
-  lanes,
-  listing,
-  autoIds,
-  autoVault,
-  skip,
-  kept,
-}: StartActionsInput): StartAction[] {
+/** Whether any Bot of this workspace shows a run of `ref` in `sessionId`. */
+function holdsSession(
+  bots: readonly BotRow[],
+  workspaceId: string,
+  ref: string,
+  sessionId: string,
+): boolean {
+  return bots.some(
+    (bot) =>
+      bot.workspace_id === workspaceId &&
+      (bot.card_runs ?? []).some((run) => run.ref === ref && run.session_id === sessionId),
+  );
+}
+
+/** The todo cards to start now (the rows above): first the `kept` cards that replay, then fresh
+ * ones, each group oldest change first (a card with no modified time last, ties in listing order).
+ * A replayed card holds a server slot already, so it counts against `MAX_AUTO_CARDS` with the other
+ * live automatic runs, and fresh cards get what is left. */
+export function startActions(input: StartActionsInput): StartAction[] {
+  const { workspaceId, bots, projects, lanes, listing, bodies, hashes, sessions, autoIds } = input;
+  const { autoVault, skip, kept } = input;
   if (autoIds.size === 0 && autoVault !== true) return [];
   // A Bot-thread run is no start: a card one Bot handed to another still starts by itself.
   const runs = cardRuns(
@@ -93,14 +274,10 @@ export function startActions({
     })),
     workspaceId,
   );
+  const wait = waitContext(input);
   const replays: Found[] = [];
   const fresh: Found[] = [];
   for (const card of lanes.find((lane) => lane.id === "todo")?.cards ?? []) {
-    if (skip?.has(card.ref)) continue;
-    const newest = runs.get(card.ref);
-    const replay =
-      newest !== undefined && kept?.has(card.ref) === true && isLiveAutoClaim(newest.run);
-    if (newest && !replay) continue;
     const target = startTarget(card, bots, workspaceId);
     if (target?.kind !== "start") continue;
     if (card.project === undefined) {
@@ -109,8 +286,38 @@ export function startActions({
       const project = projects.get(card.project);
       if (project === undefined || !autoIds.has(project)) continue;
     }
+    const read = bodies.get(card.ref);
+    if (read === undefined) continue;
+    const newest = runs.get(card.ref);
+    let start: KeptStart;
+    let replay = false;
+    if (newest?.run.state === "live") {
+      const held = kept?.get(card.ref);
+      if (held === undefined || !isLiveAutoClaim(newest.run)) continue;
+      start = held;
+      replay = true;
+    } else {
+      if (waitState(read.source, wait).state !== "met") continue;
+      const marker = handOffSeat(read.source) !== null;
+      let key: string | null = null;
+      if (marker) {
+        key = hashes.get(stateText(card, read.source)) ?? null;
+        const session =
+          key === null ? undefined : sessions.get(attemptId(workspaceId, card.ref, key));
+        if (key === null || session === undefined) continue;
+        if (newest !== undefined && holdsSession(bots, workspaceId, card.ref, session)) continue;
+      }
+      if (newest === undefined) start = { startKey: key, message: "first" };
+      else if (!marker) continue;
+      else
+        start = {
+          startKey: key,
+          message: cardWaits(read.source).length > 0 ? "wait_over" : "handoff",
+        };
+    }
+    if (skip?.has(attemptId(workspaceId, card.ref, start.startKey))) continue;
     (replay ? replays : fresh).push({
-      action: { ref: card.ref, card, bot: target.bot },
+      action: { ref: card.ref, card, bot: target.bot, ...start },
       modified: listing.modified.get(card.ref),
     });
   }

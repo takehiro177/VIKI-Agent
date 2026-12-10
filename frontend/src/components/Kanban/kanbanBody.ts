@@ -42,7 +42,9 @@ export function answerWakes(answer: CardAnswer): boolean {
 
 const BOM = "\uFEFF";
 const NEEDS_NAMES = ["needs you", "needs decision"];
-const OPTION_RE = /^-\s+([A-Z])\.\s+(.*)$/;
+// The text starts with a non-space (or is empty) so the separator never gives spaces back to it:
+// `\s+(.*)$` backtracked quadratically on a long run of spaces before a line terminator.
+export const OPTION_RE = /^-\s+([A-Z])\.\s+(\S.*|)$/;
 // A line that is trying to be an option (bullet + letter) but isn't one OPTION_RE accepts
 // (e.g. a bold legacy "- **A. ...**"), used to fall back to free text for the whole section.
 const OPTION_LOOKALIKE_RE = /^-\s+\**[A-Z][.)]/;
@@ -611,6 +613,57 @@ export function newestHandoff(
   const status = fields[2];
   if (seat === undefined || status === undefined) return null;
   return { line, seat: seat.trim(), status: status.trim() };
+}
+
+/** The seat the card's newest Handoff line hands it to: that line's seat when its status is `todo`
+ * and the seat is not `owner` or `checker`, else null. */
+export function handOffSeat(source: string): string | null {
+  const newest = newestHandoff(source);
+  if (newest === null || newest.status !== "todo") return null;
+  return newest.seat === "owner" || newest.seat === "checker" ? null : newest.seat;
+}
+
+const WAIT_LINK_RE = /\[\[([^[\]|#\n]+)(?:#[^[\]|\n]+)?(?:\|[^[\]]+)?\]\]/g;
+
+const WAIT_ITEM_RE = /^[ \t]+-(?:[ \t]|$)/;
+const WAIT_EMPTY_RE = /^(?:""|''|\[\]|\s)*$/;
+
+/** What a card's front matter says in its last `waits:` line: the link names in order, trimmed,
+ * each once; `raw`, the value as written (a block list's items joined by a space), trimmed; and
+ * `unreadable`, true when `raw` is not empty (nothing, `""`, `''` or `[]`) yet gives no name. Only
+ * the front matter is read (first line `---` to the next `---`, none gives no waits); BOM and CRLF
+ * are removed; `#heading` and `|alias` parts are dropped. An empty value is followed by a block
+ * list: the indented `- item` lines up to the first line that is not one. */
+export function waitsLine(source: string): { names: string[]; raw: string; unreadable: boolean } {
+  const none = { names: [], raw: "", unreadable: false };
+  const lines = withoutBom(source)
+    .replace(/\r\n|\r/g, "\n")
+    .split("\n");
+  const end = frontMatterEnd(lines);
+  if (end === null) return none;
+  let at = -1;
+  for (let i = 1; i < end; i++) {
+    if ((lines[i] ?? "").startsWith("waits:")) at = i;
+  }
+  if (at < 0) return none;
+  const parts = [(lines[at] ?? "").slice("waits:".length).trim()];
+  if (parts[0] === "") {
+    for (let i = at + 1; i < end && WAIT_ITEM_RE.test(lines[i] ?? ""); i++) {
+      parts.push((lines[i] ?? "").replace(WAIT_ITEM_RE, "").trim());
+    }
+  }
+  const raw = parts.join(" ").trim();
+  const names = new Set<string>();
+  for (const m of raw.matchAll(WAIT_LINK_RE)) {
+    const name = (m[1] ?? "").trim();
+    if (name !== "") names.add(name);
+  }
+  return { names: [...names], raw, unreadable: names.size === 0 && !WAIT_EMPTY_RE.test(raw) };
+}
+
+/** The names a card's `waits:` line links (see `waitsLine`). */
+export function cardWaits(source: string): string[] {
+  return waitsLine(source).names;
 }
 
 /**

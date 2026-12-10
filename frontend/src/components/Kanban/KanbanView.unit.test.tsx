@@ -2180,6 +2180,162 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
     });
   });
 
+  describe("hand-off notes and the dry run's start key", () => {
+    const PROJECT = "11111111-1111-4111-8111-111111111111";
+    const TAGS = ["owner/engineer", "project/viki"];
+    const HAND = "- 2026-11-01 · engineer · todo · next part · ready · none";
+    const todoSource = (front: string, handoff: boolean) =>
+      `---\ntype: card\nstatus: todo\nmodified: 2026-11-01\n${front}---\n\n## Summary\nNow: x\n` +
+      (handoff ? `\n## Handoff\n${HAND}\n` : "");
+    const withProjects = (bots: BotRow[]): Bots => ({
+      list: async () => ({
+        bots,
+        scheduler,
+        projects: [{ workspace_id: PROJECT, slug: "viki" }],
+      }),
+    });
+    const engineer = (runs: BotCardRun[] = []) => codeBot("Engineer", "engineer", "viki", runs);
+    /** Cards by ref: status and body source; every card has the engineer tags. */
+    const cardsOf = (cards: Record<string, [string, string]>): Api => ({
+      entries: async () => ({
+        entries: Object.keys(cards).map((ref) => ({ ref, modified: at(1, 0) / 1000 })),
+        partial: false,
+        partial_reasons: [],
+      }),
+      metadata: async (_id, asked) =>
+        batchOf(asked.map((ref) => item(ref, { status: cards[ref]?.[0] ?? "todo", tags: TAGS }))),
+      note: async (_id, ref) => rawNote(cards[ref]?.[1] ?? ""),
+    });
+    const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+
+    it("says a handed todo card was handed to its owner Bot", async () => {
+      setup(cardsOf({ "kanban/h.md": ["todo", todoSource("", true)] }), {
+        botsApi: botsOf([engineer()]),
+      });
+      const tile = await waitFor(() => cardOf("kanban/h.md"));
+      expect(
+        await within(tile).findByText(tf("kanban.card.handed", { bot: "Engineer" })),
+      ).toBeTruthy();
+    });
+
+    it("says a card waits for the first card its waits line names that is not done", async () => {
+      setup(
+        cardsOf({
+          "kanban/w.md": ["todo", todoSource('waits: "[[part]]"\n', false)],
+          "kanban/part.md": ["working", todoSource("", false)],
+        }),
+        { botsApi: botsOf([engineer()]) },
+      );
+      const tile = await waitFor(() => cardOf("kanban/w.md"));
+      expect(
+        await within(tile).findByText(tf("kanban.card.waiting", { card: "part" })),
+      ).toBeTruthy();
+    });
+
+    it("names the first card of a waits line too long to ever start", async () => {
+      const names = Array.from({ length: 9 }, (_, i) => `[[p${i}]]`).join(" ");
+      setup(cardsOf({ "kanban/w.md": ["todo", todoSource(`waits: "${names}"\n`, false)] }), {
+        botsApi: botsOf([engineer()]),
+      });
+      const tile = await waitFor(() => cardOf("kanban/w.md"));
+      expect(await within(tile).findByText(tf("kanban.card.waiting", { card: "p0" }))).toBeTruthy();
+    });
+
+    it("shows an unreadable waits line as written, cut at 60 characters", async () => {
+      const long = `${"x".repeat(70)} and more`;
+      setup(
+        cardsOf({
+          "kanban/a.md": ["todo", todoSource("waits: A and B\n", false)],
+          "kanban/b.md": ["todo", todoSource(`waits: ${long}\n`, false)],
+        }),
+        { botsApi: botsOf([engineer()]) },
+      );
+      const a = await waitFor(() => cardOf("kanban/a.md"));
+      expect(
+        await within(a).findByText(tf("kanban.card.waiting", { card: "A and B" })),
+      ).toBeTruthy();
+      const b = await waitFor(() => cardOf("kanban/b.md"));
+      const cut = `${"x".repeat(59)}…`;
+      expect(await within(b).findByText(tf("kanban.card.waiting", { card: cut }))).toBeTruthy();
+    });
+
+    it("shows a live run before the hand-off note, and the hand-off note on a handed card that ended a run", async () => {
+      const run = (state: "live" | "ended") =>
+        runOf({
+          ref: "kanban/h.md",
+          state,
+          started_at: "2026-11-01T00:00:00.000Z",
+          ended_at: state === "live" ? null : "2026-11-01T00:05:00.000Z",
+        });
+      const cards = { "kanban/h.md": ["todo", todoSource("", true)] } as Record<
+        string,
+        [string, string]
+      >;
+      const live = setup(cardsOf(cards), { botsApi: botsOf([engineer([run("live")])]) });
+      const tile = await waitFor(() => cardOf("kanban/h.md"));
+      await within(tile).findByText(tf("kanban.card.run_live", { bot: "Engineer" }));
+      expect(within(tile).queryByText(tf("kanban.card.handed", { bot: "Engineer" }))).toBeNull();
+      live.unmount();
+      setup(cardsOf(cards), {
+        botsApi: botsOf([engineer([run("ended")])]),
+        write: writeOf(vi.fn<VaultApi["saveNote"]>()),
+        onResume: vi.fn(),
+      });
+      const ended = await waitFor(() => cardOf("kanban/h.md"));
+      await within(ended).findByText(tf("kanban.card.handed", { bot: "Engineer" }));
+      expect(
+        within(ended).queryByText(tf("kanban.card.run_stopped", { bot: "Engineer" })),
+      ).toBeNull();
+      // A handed card is not a stopped one, so Needs you holds no Resume for it.
+      expect(screen.queryByRole("button", { name: /Resume/ })).toBeNull();
+    });
+
+    it("asks the dry run for a handed automatic card with its start key, once hashed, and never without it", async () => {
+      const onCheckStarts = vi.fn(async (cards: { ref: string }[]) => cards.map(() => null));
+      setup(
+        cardsOf({
+          "kanban/p.md": ["todo", todoSource("", false)],
+          "kanban/h.md": ["todo", todoSource("", true)],
+        }),
+        {
+          botsApi: withProjects([engineer()]),
+          onStartCard: vi.fn(),
+          onCheckStarts,
+          autoIds: new Set([PROJECT]),
+        },
+      );
+      const key = sha(`${HAND}\nengineer\n`);
+      const handed = { ref: "kanban/h.md", bot_id: "bot-Engineer", auto: true, start_key: key };
+      // The key lands after the first read's ask, which left the card out: the cache growing asks again.
+      await waitFor(() =>
+        expect(onCheckStarts.mock.lastCall?.[0]).toEqual(
+          expect.arrayContaining([
+            handed,
+            { ref: "kanban/p.md", bot_id: "bot-Engineer", auto: true },
+          ]),
+        ),
+      );
+      const asked = onCheckStarts.mock.calls.flatMap((call) => call[0]);
+      expect(
+        asked.filter((card) => card.ref === "kanban/h.md").every((card) => "start_key" in card),
+      ).toBe(true);
+      expect(asked.find((card) => card.ref === "kanban/p.md")).not.toHaveProperty("start_key");
+    });
+
+    it("sends no start key for a handed card that is not an automatic start", async () => {
+      const onCheckStarts = vi.fn(async (cards: { ref: string }[]) => cards.map(() => null));
+      setup(cardsOf({ "kanban/h.md": ["todo", todoSource("", true)] }), {
+        botsApi: withProjects([engineer()]),
+        onStartCard: vi.fn(),
+        onCheckStarts,
+      });
+      await waitFor(() => expect(onCheckStarts).toHaveBeenCalled());
+      expect(onCheckStarts.mock.calls[0]?.[0]).toEqual([
+        { ref: "kanban/h.md", bot_id: "bot-Engineer", auto: false },
+      ]);
+    });
+  });
+
   describe("Resume of a stopped code card goes through Start", () => {
     const stoppedRun = (ref: string) =>
       runOf({

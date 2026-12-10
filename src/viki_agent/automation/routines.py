@@ -24,6 +24,7 @@ from viki_agent import protection
 from viki_agent.app.settings import SettingsError, SettingsService
 from viki_agent.conversations.drafts import require_private_store
 from viki_agent.llm.connections import PREFIX
+from viki_agent.messaging import bot_team
 from viki_agent.messaging.bot_memory_rule import bot_system_prompt, kanban_skill_present
 from viki_agent.profiles.service import ProfileError, ProfileService
 from viki_agent.storage import SessionStore, StateError
@@ -533,7 +534,7 @@ class RoutineService:
         as `ProfileLaunchService.prepare` takes it; the workspace; and the first turn
         `TaskRunner._run` composes from the profile's instructions and the prompt. For a profile
         with a Bot in the workspace, as `server.prepare_routine` binds it, the instructions, the
-        Bot memory rule and the Bot rules are the system prompt instead
+        Bot memory rule, the Bot rules and the team block are the system prompt instead
         (`ProfileLaunchService.bot_system_prompt`) and the first turn is the prompt alone.
         """
         try:
@@ -573,9 +574,14 @@ class RoutineService:
                 "connection_pinned": connection_pinned,
             }
             instructions, prompt = profile["document"]["instructions"], document["prompt"]
-            if self._bot_bound(document["profile_id"], document["workspace_id"]):
+            bot_id = self._bot_id(document["profile_id"], document["workspace_id"])
+            if bot_id is not None:
                 kanban = self._kanban(document["workspace_id"])
-                system_prompt, instructions = bot_system_prompt(instructions, kanban=kanban), ""
+                system_prompt = bot_team.append_team(
+                    bot_system_prompt(instructions, kanban=kanban),
+                    bot_team.team_text(self.store, self.profiles, document["workspace_id"], bot_id),
+                )
+                instructions = ""
             first_turn = f"{instructions}\n\n{prompt}" if instructions else prompt
         return {
             "profile": resolved,
@@ -585,16 +591,14 @@ class RoutineService:
             "deadline_minutes": document["deadline_minutes"],
         }
 
-    def _bot_bound(self, profile_id: str, workspace_id: str) -> bool:
+    def _bot_id(self, profile_id: str, workspace_id: str) -> str | None:
         require_private_store(self.store)
         with self.store._connection() as connection:
-            return (
-                connection.execute(
-                    "SELECT 1 FROM bots WHERE profile_id=? AND workspace_id=?",
-                    (profile_id, workspace_id),
-                ).fetchone()
-                is not None
-            )
+            row = connection.execute(
+                "SELECT bot_id FROM bots WHERE profile_id=? AND workspace_id=?",
+                (profile_id, workspace_id),
+            ).fetchone()
+            return None if row is None else row[0]
 
     def _kanban(self, workspace_id: str) -> bool:
         """Whether `workspace_id`'s current root has the /kanban skill now, read-only; False
