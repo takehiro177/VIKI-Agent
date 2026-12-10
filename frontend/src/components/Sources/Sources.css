@@ -255,6 +255,7 @@
    (`.digest-agents`) are plain `<details>` — this file only styles their rows and text. */
 .chat-sources {
   color: var(--t1);
+  font-size: 13px;
 }
 
 /* Scrolls instead of growing the rail without bound once several groups are open. */
@@ -270,6 +271,11 @@
 .digest-group summary,
 .digest-agents summary {
   cursor: pointer;
+}
+
+.digest-agents > summary {
+  font-size: 12px;
+  color: var(--t2);
 }
 
 .digest-count {

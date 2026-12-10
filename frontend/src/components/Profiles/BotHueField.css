@@ -61,7 +61,7 @@
 }
 
 .bot-hue-choice:has(input:checked) .bot-hue-choice-name {
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .bot-hue-selected-check {

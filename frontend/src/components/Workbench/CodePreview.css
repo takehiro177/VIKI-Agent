@@ -41,12 +41,6 @@
   margin-bottom: 8px;
 }
 
-.code-preview-edit {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .code-preview-edit[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;

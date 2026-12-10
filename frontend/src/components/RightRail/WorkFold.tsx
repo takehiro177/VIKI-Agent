@@ -31,7 +31,9 @@ export function WorkFold({
           <span className="work-fold-caret" aria-hidden="true">
             <Icon name="chevron" size={12} />
           </span>
-          <span className="work-fold-title">{title}</span>
+          <span className="work-fold-title" title={title}>
+            {title}
+          </span>
         </button>
         <span className="work-fold-total">{total}</span>
       </div>

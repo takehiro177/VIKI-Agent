@@ -255,7 +255,12 @@ export function RecoveryPanel({
                   {formatBytes(entry.byte_size)} · Expires {entry.expires_at.slice(0, 10)}
                 </span>
                 {validWriteRef(entry.ref) ? (
-                  <button type="button" disabled={busy} onClick={() => void restore(entry)}>
+                  <button
+                    type="button"
+                    className="btn alt sm"
+                    disabled={busy}
+                    onClick={() => void restore(entry)}
+                  >
                     Restore
                   </button>
                 ) : (
@@ -283,12 +288,18 @@ export function RecoveryPanel({
                   <span>{CHOICE_CONFIRM[choice]}</span>
                   <button
                     type="button"
+                    className="btn alt sm"
                     disabled={busy}
                     onClick={() => void resolve(row.operation_id, choice)}
                   >
                     Apply
                   </button>
-                  <button type="button" disabled={busy} onClick={() => setConfirming(null)}>
+                  <button
+                    type="button"
+                    className="btn txt sm"
+                    disabled={busy}
+                    onClick={() => setConfirming(null)}
+                  >
                     Cancel
                   </button>
                 </span>
@@ -296,6 +307,7 @@ export function RecoveryPanel({
                 <button
                   key={choice}
                   type="button"
+                  className="btn alt sm"
                   disabled={busy}
                   onClick={() => setConfirming({ id: row.operation_id, choice })}
                 >
@@ -318,18 +330,25 @@ export function RecoveryPanel({
                 <span>{FORGET_STUCK_CONFIRM}</span>
                 <button
                   type="button"
+                  className="btn alt sm"
                   disabled={busy}
                   onClick={() => void forgetStuck(op.operation_id)}
                 >
                   Apply
                 </button>
-                <button type="button" disabled={busy} onClick={() => setConfirmingStuck(null)}>
+                <button
+                  type="button"
+                  className="btn txt sm"
+                  disabled={busy}
+                  onClick={() => setConfirmingStuck(null)}
+                >
                   Cancel
                 </button>
               </span>
             ) : (
               <button
                 type="button"
+                className="btn alt sm"
                 disabled={busy}
                 onClick={() => setConfirmingStuck(op.operation_id)}
               >

@@ -1,14 +1,20 @@
 .capabilities-view {
   min-width: 0;
   color: var(--t1);
+  font-size: 13px;
+  line-height: 1.6;
   padding: clamp(16px, 3vw, 40px);
 }
 .capabilities-eyebrow {
   display: block;
   margin: 0 0 8px;
-  color: var(--orhi);
+  color: var(--t3);
   font: 11px var(--font-mono);
-  letter-spacing: 0.12em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.page-back:has(~ .capabilities-view) {
+  padding-inline: clamp(16px, 3vw, 40px);
 }
 .capabilities-tabs {
   display: flex;

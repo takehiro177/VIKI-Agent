@@ -47,6 +47,7 @@ function bodiesNaming(css: string, selector: string): string[] {
 const RAIL_RINGS: [string, string, string][] = [
   ["../components/LeftRail/BotsSection.css", ".rail-bot-open:focus-visible", "Bot row"],
   ["../components/RightRail/NeedsYou.css", ".need-open:focus-visible", "needs you"],
+  ["../components/RightRail/RightRail.css", ".tile:focus-visible", "vault note tile"],
   ["../components/RightRail/RunStop.css", ".run-stop:focus-visible", "run stop"],
   ["../components/RightRail/RunStop.css", ".run-stop-send:focus-visible", "run stop send"],
   ["../components/RightRail/RunStop.css", ".run-stop-keep:focus-visible", "run stop keep"],
