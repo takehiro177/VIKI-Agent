@@ -2,9 +2,9 @@
 import type { Browser } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, TEST_TOKEN, waitForText } from "../../harness";
-import { PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 
-let server: Server | undefined;
+let server: Server;
 let browser: Browser | undefined;
 beforeAll(async () => {
   server = await startServer({ fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
@@ -18,7 +18,7 @@ afterAll(async () => {
 test("a saved unsent draft survives reload and is restored only by an explicit choice", async () => {
   if (!browser) throw new Error("missing browser");
   const page = await browser.newPage();
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(server.port));
   const saved = page.waitForResponse(
     (response) =>
       response.request().method() === "PUT" && response.url().includes("/api/v2/drafts/"),
@@ -36,7 +36,7 @@ test("a saved unsent draft survives reload and is restored only by an explicit c
   await page.waitForFunction(
     () => document.querySelector<HTMLTextAreaElement>("textarea")?.value === "Unsent note 🥚",
   );
-  const commands = await page.request.get(`http://127.0.0.1:${PORT}/api/v2/commands`, {
+  const commands = await page.request.get(`${server.origin}/api/v2/commands`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` },
   });
   expect((await commands.json()).commands).toHaveLength(0);
@@ -51,7 +51,7 @@ test("submission saves its exact revision and survives reload without another PO
     if (request.method() === "POST" && request.url().endsWith("/api/v2/commands"))
       posts.push(request.postData() ?? "");
   });
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(server.port));
   const accepted = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" && response.url().endsWith("/api/v2/commands"),
@@ -67,7 +67,7 @@ test("submission saves its exact revision and survives reload without another PO
     () => document.querySelector<HTMLTextAreaElement>("textarea")?.value === "",
   );
   const submission = await page.request.get(
-    `http://127.0.0.1:${PORT}/api/v2/commands/${receipt.command_id}/submission`,
+    `${server.origin}/api/v2/commands/${receipt.command_id}/submission`,
     { headers: { authorization: `Bearer ${TEST_TOKEN}` } },
   );
   expect((await submission.json()).text).toBe("durable synthetic prompt");

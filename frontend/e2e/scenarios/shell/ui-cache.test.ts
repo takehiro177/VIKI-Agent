@@ -10,7 +10,7 @@ import {
 import type { Browser } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, waitForText } from "../../harness";
-import { PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 
 let browser: Browser | undefined;
@@ -52,27 +52,29 @@ test("a native launch bypasses cached old HTML and ordinary reload fetches the c
   });
   await new Promise<void>((resolve, reject) => {
     legacy.once("error", reject);
-    legacy.listen(PORT, "127.0.0.1", resolve);
+    legacy.listen(0, "127.0.0.1", resolve);
   });
+  // The real server must start on this same port, so the cached origin survives the upgrade.
+  const port = (legacy.address() as { port: number }).port;
 
   // Keep the same browser context, with its HTTP cache enabled, across the server upgrade.
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const oldPage = await context.newPage();
-  await oldPage.goto(appUrl(PORT, "synthetic-old-token"));
+  await oldPage.goto(appUrl(port, "synthetic-old-token"));
   expect(await oldPage.locator("#old-shell").textContent()).toBe("Synthetic old UI");
   await oldPage.close();
   const page = await context.newPage();
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(port));
   expect(await page.locator("#old-shell").textContent()).toBe("Synthetic old UI");
   expect(oldRequests).toBe(1);
 
   await closeLegacy(legacy);
   legacy = undefined;
-  server = await startServer({});
+  server = await startServer({ port });
 
   // A changed fragment does not change the cache key: this old shell still survives the upgrade.
   await page.goto("about:blank");
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(port));
   expect(await page.locator("#old-shell").textContent()).toBe("Synthetic old UI");
 
   const assetPolicies: Promise<string | null>[] = [];
@@ -81,7 +83,7 @@ test("a native launch bypasses cached old HTML and ordinary reload fetches the c
       assetPolicies.push(asset.headerValue("cache-control"));
     }
   });
-  const launched = new URL(appUrl(PORT));
+  const launched = new URL(appUrl(port));
   launched.searchParams.set("ui", crypto.randomUUID().replaceAll("-", ""));
   const response = await page.goto(launched.href);
   expect(response?.status()).toBe(200);

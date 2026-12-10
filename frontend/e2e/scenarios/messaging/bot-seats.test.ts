@@ -2,11 +2,15 @@
 import type { Browser } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, TEST_TOKEN } from "../../harness";
-import { ORIGIN, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 
 let server: Server | undefined;
 let browser: Browser | undefined;
+function running(): Server {
+  if (!server) throw new Error("Server did not start");
+  return server;
+}
 const CHIEF_PROFILE_ID = "6a0d02f9-f8dc-4034-941d-03cedde6c839";
 
 beforeAll(async () => {
@@ -23,7 +27,7 @@ afterAll(async () => {
 });
 
 async function privateJson(path: string): Promise<Record<string, unknown>> {
-  const response = await fetch(`${ORIGIN}${path}`, {
+  const response = await fetch(`${running().origin}${path}`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` },
   });
   if (!response.ok) throw new Error(`GET ${path} answered ${response.status}.`);
@@ -44,7 +48,7 @@ test("opening the Chief seat makes one profile and one Bot, and a reopen reuses 
   if (!browser) throw new Error("Edge did not launch");
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   try {
-    await page.goto(appUrl());
+    await page.goto(appUrl(running().port));
     await page.locator('[data-region="shell"]').waitFor();
     await navigateSidebar(page, "Bots");
     const roster = page.getByRole("group", { name: "Bot roster", exact: true });

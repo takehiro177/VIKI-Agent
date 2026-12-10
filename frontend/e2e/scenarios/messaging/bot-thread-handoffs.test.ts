@@ -1,11 +1,15 @@
 import type { Browser } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, TEST_TOKEN } from "../../harness";
-import { ORIGIN, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 import { newSharedThread, threadTab } from "../../sidebar-navigation";
 
 let server: Server | undefined;
 let browser: Browser | undefined;
+function running(): Server {
+  if (!server) throw new Error("Server did not start");
+  return server;
+}
 beforeAll(async () => {
   server = await startServer({
     bots: true,
@@ -45,7 +49,7 @@ test("a worker hands completion to a fresh Checker through the native replay pat
     }
   });
   try {
-    await page.goto(appUrl());
+    await page.goto(appUrl(running().port));
     // The Bots section's + menu creates the thread of the default members and opens its tab.
     await newSharedThread(page);
     const tab = threadTab(page);
@@ -81,7 +85,7 @@ test("a worker hands completion to a fresh Checker through the native replay pat
     ]);
     expect(submittedSessions).toHaveLength(2);
     expect(new Set(submittedSessions).size).toBe(2);
-    const botsResponse = await fetch(`${ORIGIN}/api/v2/bots`, {
+    const botsResponse = await fetch(`${running().origin}/api/v2/bots`, {
       headers: { authorization: `Bearer ${TEST_TOKEN}` },
     });
     expect(botsResponse.ok).toBe(true);
@@ -101,7 +105,7 @@ test("a worker hands completion to a fresh Checker through the native replay pat
       expect(participant?.profile.identity.name).toBe(name);
       expect(source?.bot_id).toBe(participant?.bot_id);
     }
-    const response = await fetch(`${ORIGIN}/api/v2/commands?limit=10`, {
+    const response = await fetch(`${running().origin}/api/v2/commands?limit=10`, {
       headers: { authorization: `Bearer ${TEST_TOKEN}` },
     });
     expect(response.ok).toBe(true);

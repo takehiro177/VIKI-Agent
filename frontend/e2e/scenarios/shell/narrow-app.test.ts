@@ -13,14 +13,14 @@
  * the interrupt control frame before sending a result), unlike text-two-turns.jsonl, which the
  * real server finishes so fast that the running-state assertions below never catch the pill up.
  *
- * Binds 8765, so it is part of the serialized end-to-end run, never of a parallel one:
+ * Starts its own server on a free port:
  *   npx vitest run --config vitest.e2e.config.ts e2e/scenarios/shell/narrow-app.test.ts
  */
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { SettingsView } from "../../../src/clients/app/shellApi";
 import { appUrl, launchEdge, send, waitForCount } from "../../harness";
-import { ORIGIN, PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 import { newSidebarSession } from "../../sidebar-navigation";
 
 let server: Server | undefined;
@@ -45,6 +45,7 @@ interface Size {
 
 async function open(size: Size): Promise<Page> {
   if (!browser) throw new Error("Edge did not launch");
+  if (!server) throw new Error("the server did not start");
   const { width, height, deviceScaleFactor, fontScale = 1 } = size;
   const page = await browser.newPage({
     viewport: { width, height },
@@ -54,7 +55,7 @@ async function open(size: Size): Promise<Page> {
   // the response, so a scale written onto the root by hand gets written back. The
   // read answers with the wanted scale instead, and the wait below holds only once it is applied.
   if (fontScale !== 1) {
-    await page.route(`${ORIGIN}/api/v2/settings`, async (route) => {
+    await page.route(`${server.origin}/api/v2/settings`, async (route) => {
       if (route.request().method() !== "GET") {
         await route.continue();
         return;
@@ -73,7 +74,7 @@ async function open(size: Size): Promise<Page> {
   const settings = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/v2/settings",
   );
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(server.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   await settings;
   await page.waitForFunction(

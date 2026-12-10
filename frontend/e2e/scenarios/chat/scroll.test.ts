@@ -16,11 +16,11 @@
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, send, waitForCount, waitForText } from "../../harness";
-import { PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 
 const WIDE = { width: 1280, height: 800 };
 
-let server: Server | undefined;
+let server: Server;
 let browser: Browser | undefined;
 let page: Page | undefined;
 
@@ -28,7 +28,7 @@ beforeAll(async () => {
   server = await startServer({ fixture: "tests/fixtures/claude/scroll-long-replies.jsonl" });
   browser = await launchEdge();
   page = await browser.newPage({ viewport: WIDE });
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(server.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   await send(page, "write a long answer");
   await waitForText(page, ".reply .md", "Paragraph 160.", 20_000);

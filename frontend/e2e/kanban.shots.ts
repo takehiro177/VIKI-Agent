@@ -4,7 +4,7 @@
  *
  *   npx vitest run --config vitest.shots.config.ts e2e/kanban.shots.ts
  *
- * Run from frontend/. It binds 8765 (check it is free first) and needs a fresh build.
+ * Run from frontend/. It takes a free port and needs a fresh build.
  *
  * Two sizes (1440×1000 and 400×700) in light and dark, for the empty view and the lanes view:
  * PNGs land in `frontend/test-results/kanban/` as `kanban-<empty|lanes>-<1440|400>-<theme>.png`.
@@ -13,8 +13,6 @@
 // this file's own business (e2e/scenarios/vaults/browser.test.ts does the same).
 // @ts-expect-error see above
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
-// @ts-expect-error see above
-import { homedir, tmpdir } from "node:os";
 // @ts-expect-error see above
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
@@ -25,10 +23,11 @@ import { navigateSidebar } from "./sidebar-navigation";
 
 const OUT = "test-results/kanban";
 
-/** `scripts/e2e_server.py`'s own SCRATCH root, mirrored as `e2e/scenarios/vaults/browser.test.ts` does. */
-const SCRATCH =
-  process.platform === "win32" ? join(tmpdir(), "viki-e2e") : join(homedir(), ".cache", "viki-e2e");
-const VAULT = join(SCRATCH, "workspaces", "vault");
+/** The Bot vault inside this run's own scratch folder, which `startServer` returns. */
+function vaultFolder(): string {
+  if (!server) throw new Error("the server did not start");
+  return join(server.scratch, "workspaces", "vault");
+}
 
 interface Size {
   width: number;
@@ -66,7 +65,8 @@ async function open(size: Size, theme: Theme): Promise<Page> {
     viewport: { width: size.width, height: size.height },
     colorScheme: theme,
   });
-  await page.goto(appUrl());
+  if (!server) throw new Error("the server did not start");
+  await page.goto(appUrl(server.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
   await navigateSidebar(page, "Kanban");
@@ -111,7 +111,7 @@ const CARDS: readonly Card[] = [
 function writeCard(card: Card): void {
   const seats = card.owner.split(" and ").map((seat) => `owner/${seat}`);
   const title = card.name.replaceAll("-", " ");
-  const path = join(VAULT, "kanban", `${card.name}.md`);
+  const path = join(vaultFolder(), "kanban", `${card.name}.md`);
   writeFileSync(
     path,
     `---\ntype: card\nstatus: ${card.status}\ntags: [${seats.join(", ")}]\n---\n\n# ${title}\n\nDone when: ${title} is finished.\n`,
@@ -128,7 +128,7 @@ test("the empty Kanban", async () => {
 }, 300_000);
 
 test("the Kanban with cards in every lane", async () => {
-  mkdirSync(join(VAULT, "kanban"), { recursive: true });
+  mkdirSync(join(vaultFolder(), "kanban"), { recursive: true });
   for (const card of CARDS) writeCard(card);
   await capture("lanes", async (page) => {
     await page.getByText("1 ready for review, 1 blocked").waitFor({ timeout: 15_000 });

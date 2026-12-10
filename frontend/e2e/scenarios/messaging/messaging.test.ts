@@ -10,11 +10,15 @@ import {
   type MessagingStatus,
 } from "../../../src/clients/messaging/messagingApi";
 import { appUrl, launchEdge, TEST_TOKEN } from "../../harness";
-import { ORIGIN, PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 
 let server: Server | undefined;
 let browser: Browser | undefined;
+function running(): Server {
+  if (!server) throw new Error("Server did not start");
+  return server;
+}
 
 beforeAll(async () => {
   server = await startServer({ fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
@@ -78,14 +82,14 @@ async function forbidRemote(page: Page) {
   const escaped: string[] = [];
   const sends: string[] = [];
   await page.route("**/*", async (route) => {
-    if (new URL(route.request().url()).origin === ORIGIN) await route.continue();
+    if (new URL(route.request().url()).origin === running().origin) await route.continue();
     else {
       escaped.push("http");
       await route.abort();
     }
   });
   page.on("websocket", (socket) => {
-    if (new URL(socket.url()).host !== new URL(ORIGIN).host) escaped.push("websocket");
+    if (new URL(socket.url()).host !== new URL(running().origin).host) escaped.push("websocket");
     socket.on("framesent", ({ payload }) => {
       const frame = JSON.parse(String(payload)) as { type?: string };
       if (frame.type === "turn.send") sends.push(frame.type);
@@ -113,7 +117,7 @@ async function fixture(page: Page) {
   const calls: string[] = [];
   const answers = new Map<string, { started: () => void; answer: Promise<Reply> }>();
   const current = status();
-  await page.route(`${ORIGIN}/api/v2/messaging{,/**}`, async (route) => {
+  await page.route(`${running().origin}/api/v2/messaging{,/**}`, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     expect(request.headers().authorization).toBe(`Bearer ${TEST_TOKEN}`);
@@ -138,7 +142,7 @@ async function fixture(page: Page) {
     if (key !== "get") {
       expect(MESSAGING_PROVIDERS).toContain(provider);
       expect(["enable", "disable"]).toContain(action);
-      expect(request.headers().origin).toBe(ORIGIN);
+      expect(request.headers().origin).toBe(running().origin);
     }
     calls.push(key);
     const planned = answers.get(key);
@@ -191,7 +195,7 @@ test("Messaging shows real unconfigured status, safe setup and existing Capabili
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
     const privacy = await forbidRemote(page);
-    await page.goto(appUrl(PORT));
+    await page.goto(appUrl(running().port));
     await page.locator('[data-region="shell"]').waitFor();
     const statusRead = page.waitForEvent(
       "requestfinished",
@@ -242,7 +246,7 @@ test("independent toggles retain newer actions across crossed replies and stale 
   try {
     const privacy = await forbidRemote(page);
     const wire = await fixture(page);
-    await page.goto(appUrl(PORT));
+    await page.goto(appUrl(running().port));
     await navigateSidebar(page, "Messaging");
     const messaging = page.getByRole("region", { name: "Messaging", exact: true });
     const slack = messaging.getByRole("region", { name: "Slack bot", exact: true });
@@ -326,7 +330,7 @@ test("stopped bots connect explicitly and failures or cooldown do not affect sib
     const privacy = await forbidRemote(page);
     const wire = await fixture(page);
     wire.set("discord", "stopped");
-    await page.goto(appUrl(PORT));
+    await page.goto(appUrl(running().port));
     await navigateSidebar(page, "Messaging");
     const messaging = page.getByRole("region", { name: "Messaging", exact: true });
     const slack = messaging.getByRole("region", { name: "Slack bot", exact: true });

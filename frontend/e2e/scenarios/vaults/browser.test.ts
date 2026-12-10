@@ -8,16 +8,14 @@
  * up (the launch wipes the scratch root, so earlier would be lost). The vault is not a git
  * repository, so the history section answers `unknown`.
  *
- * Run from frontend/ (binds 8765; check it is free first):
+ * Run from frontend/ (the server starts on a free port):
  *   npm run e2e -- e2e/scenarios/vaults/browser.test.ts
  */
-// The harness owns `e2e/node.d.ts`, which declares only what `server.ts` needs; these three
+// The harness owns `e2e/node.d.ts`, which declares only what `server.ts` needs; these two
 // modules are this file's own business, so they are suppressed here rather than added to it
 // (`e2e/scenarios/shell/onboarding.test.ts` does the same).
 // @ts-expect-error see above
 import { mkdirSync, writeFileSync } from "node:fs";
-// @ts-expect-error see above
-import { homedir, tmpdir } from "node:os";
 // @ts-expect-error see above
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
@@ -25,10 +23,6 @@ import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge } from "../../harness";
 import { type Server, startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
-
-/** `scripts/e2e_server.py`'s own SCRATCH root, mirrored as `e2e/scenarios/shell/onboarding.test.ts` does. */
-const SCRATCH =
-  process.platform === "win32" ? join(tmpdir(), "viki-e2e") : join(homedir(), ".cache", "viki-e2e");
 
 let browser: Browser | undefined;
 let server: Server | undefined;
@@ -47,7 +41,8 @@ afterEach(async () => {
 });
 
 function writeNote(ref: string, text: string): void {
-  const path = join(SCRATCH, "vault", ...ref.split("/"));
+  if (!server) throw new Error("the server did not start");
+  const path = join(server.scratch, "vault", ...ref.split("/"));
   mkdirSync(join(path, ".."), { recursive: true });
   writeFileSync(path, text, "utf-8");
 }
@@ -66,7 +61,7 @@ async function openVault(width = 1440): Promise<Page> {
   writeNote("beta/kana.md", "# Kana\n\nﾃｽﾄﾉｰﾄ\n");
   if (!browser) throw new Error("Edge did not launch");
   const page = await browser.newPage({ viewport: { width, height: 900 } });
-  await page.goto(appUrl());
+  await page.goto(appUrl(server.port));
   await page.waitForSelector('[data-region="shell"]');
   await showView(page, "Vault");
   await page.getByRole("navigation", { name: "Notes" }).waitFor();

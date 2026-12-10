@@ -16,7 +16,7 @@
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, test } from "vitest";
 import { appUrl, launchEdge, send } from "./harness";
-import { PORT, type Server, startServer } from "./server";
+import { type Server, startServer } from "./server";
 
 const OUT = "C:\\tmp\\viki-shots";
 
@@ -36,6 +36,9 @@ interface OpenOptions {
   deviceScaleFactor?: number;
 }
 
+/** The server `withServer` is running now; its port is free and chosen per start. */
+let current: Server | undefined;
+
 async function open(width: number, options: OpenOptions = {}): Promise<Page> {
   if (!browser) throw new Error("Edge did not launch");
   const { height = 900, deviceScaleFactor } = options;
@@ -43,7 +46,8 @@ async function open(width: number, options: OpenOptions = {}): Promise<Page> {
     viewport: { width, height },
     ...(deviceScaleFactor === undefined ? {} : { deviceScaleFactor }),
   });
-  await page.goto(appUrl(PORT));
+  if (!current) throw new Error("no server is running");
+  await page.goto(appUrl(current.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   await page.evaluate(() => document.fonts.ready);
   return page;
@@ -64,7 +68,8 @@ let bundleChecked = false;
  * here is served from the same on-disk `dist`.
  */
 async function assertServedBundleIsCurrent(): Promise<void> {
-  const origin = `http://127.0.0.1:${PORT}`;
+  if (!current) throw new Error("no server is running");
+  const origin = current.origin;
   const index = await (await fetch(`${origin}/`)).text();
   const src = /src="([^"]+\.js)"/.exec(index)?.[1];
   const bundle = src ? await (await fetch(`${origin}${src}`)).text() : "";
@@ -84,6 +89,7 @@ async function withServer(
   options: { dirty?: boolean } = {},
 ): Promise<void> {
   const server: Server = await startServer({ fixture, ...options });
+  current = server;
   try {
     if (!bundleChecked) {
       bundleChecked = true;
