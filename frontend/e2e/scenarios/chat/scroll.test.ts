@@ -8,9 +8,10 @@
  *
  * `Conversation.unit.test.tsx` pins the decisions, but jsdom has no frame timing, no smooth
  * scrolling and no scroll anchoring, so only a real browser shows any of the three. Each check
- * reads where the scroll box ends up once it settles, never frame timing, so a busy machine cannot
- * flip it. `scroll-long-replies.jsonl` gives a long first answer and a second one that streams a
- * paragraph every 80 ms; its text is plain paragraphs, so no block inside the reply takes a wheel.
+ * reads where the scroll box ends up once it settles, never frame timing, with margins of hundreds
+ * of pixels, so a slow machine is unlikely to flip it. `scroll-long-replies.jsonl` gives a long
+ * first answer and a second one that streams a paragraph every 80 ms; its text is plain
+ * paragraphs, so no block inside the reply takes a wheel.
  */
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -96,13 +97,17 @@ test("a wheel up at the end of a chat stays where it scrolled", async () => {
 test("narrowing the window at the end of a chat keeps it on its end", async () => {
   const target = chat();
   await toEnd(target);
-  await target.setViewportSize({ width: 760, height: WIDE.height });
-  await settle(700);
-  const after = await column(target);
-  await target.setViewportSize(WIDE);
-  await settle(700);
-  expect(after.pill).toBe(false);
-  expect(after.distance).toBeLessThanOrEqual(2);
+  try {
+    await target.setViewportSize({ width: 760, height: WIDE.height });
+    await settle(700);
+    const after = await column(target);
+    expect(after.pill).toBe(false);
+    expect(after.distance).toBeLessThanOrEqual(2);
+  } finally {
+    // The next check starts from the wide window, also when this one fails.
+    await target.setViewportSize(WIDE);
+    await settle(700);
+  }
 });
 
 test("small touchpad steps up while a reply streams leave the end and stay", async () => {
