@@ -1726,6 +1726,7 @@ _DECISION_BOOL_KEYS = {
     "decision.watch.kanban": True,
     "decision.watch.vault_health": True,
     "decision.watch.messaging": True,
+    "decision.watch.pulls": False,
     "decision.alerts": False,
     "decision.in_context": True,
     "decision.learning": True,

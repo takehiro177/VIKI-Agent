@@ -849,17 +849,26 @@ function pictureLine(value: unknown): value is PictureLineView {
   const kind = value.kind;
   if (!oneOf(kind, Object.keys(PICTURE_FLAGS) as PictureKind[])) return false;
   const chat = kind === "chat";
+  const numbered = kind === "pull" || kind === "worktree";
   return (
     oneOf(value.flag, PICTURE_FLAGS[kind]) &&
     text(value.key, MAX_REF) &&
     (chat ? nullableOneOf(value.state, LIVE_NOW_STATES) : value.state === null) &&
     text(value.title, MAX_TEXT) &&
+    (kind === "card" ? text(value.detail, MAX_TEXT) : value.detail === "") &&
     stampOrBlank(value.since) &&
+    (kind === "limit" ? stampOrBlank(value.until) : value.until === "") &&
     oneOf(value.source, PICTURE_SOURCES) &&
-    (value.percent === null || (value.flag === "context_full" && cost(value.percent))) &&
-    (value.worktree === null || (chat && text(value.worktree, MAX_LABEL))) &&
-    itemAction(value.action) &&
-    oneOf(value.action.type, PICTURE_ACTIONS)
+    (value.percent === null ||
+      ((value.flag === "context_full" || value.flag === "nearly_full") && cost(value.percent))) &&
+    (value.count === null || count(value.count)) &&
+    (value.total === null || count(value.total)) &&
+    (value.number === null || (numbered && count(value.number))) &&
+    (value.worktree === null ||
+      ((chat || kind === "terminal" || kind === "pull") && text(value.worktree, MAX_LABEL))) &&
+    (value.action === null
+      ? kind === "limit"
+      : itemAction(value.action) && oneOf(value.action.type, PICTURE_ACTIONS))
   );
 }
 const PICTURE_LINE_KEYS = [
@@ -868,9 +877,14 @@ const PICTURE_LINE_KEYS = [
   "flag",
   "state",
   "title",
+  "detail",
   "since",
+  "until",
   "source",
   "percent",
+  "count",
+  "total",
+  "number",
   "worktree",
   "action",
 ] as const;

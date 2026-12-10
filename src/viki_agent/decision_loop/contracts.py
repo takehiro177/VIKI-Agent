@@ -479,6 +479,7 @@ class DecisionSettings:
     watch_kanban: bool = True
     watch_vault_health: bool = True
     watch_messaging: bool = True
+    watch_pulls: bool = False
     cadence: str = "change"
     daily_cap_usd: float = 0.5
     nudges_per_hour: int = 2
@@ -1257,6 +1258,7 @@ def parse_settings(effective: Mapping[str, object]) -> DecisionSettings:
             effective, "decision.watch.vault_health", default.watch_vault_health
         ),
         watch_messaging=_flag(effective, "decision.watch.messaging", default.watch_messaging),
+        watch_pulls=_flag(effective, "decision.watch.pulls", default.watch_pulls),
         cadence=_option(effective, "decision.cadence", _CADENCES, default.cadence),
         daily_cap_usd=float(
             _number(effective, "decision.daily_cap_usd", _DAILY_CAPS_USD, default.daily_cap_usd)

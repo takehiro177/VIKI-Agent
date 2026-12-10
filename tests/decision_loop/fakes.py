@@ -65,6 +65,7 @@ _DEFAULT_VALUES: Mapping[str, object] = {
     "decision.watch.kanban": True,
     "decision.watch.vault_health": True,
     "decision.watch.messaging": True,
+    "decision.watch.pulls": False,
     "decision.cadence": "change",
     "decision.daily_cap_usd": 0.5,
     "decision.nudges_per_hour": 2,

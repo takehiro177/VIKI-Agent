@@ -330,6 +330,7 @@ KEYS: Mapping[str, SettingSpec] = {
         "decision.watch.vault_health", "bool", None, True, "now", False
     ),
     "decision.watch.messaging": _spec("decision.watch.messaging", "bool", None, True, "now", False),
+    "decision.watch.pulls": _spec("decision.watch.pulls", "bool", None, False, "now", False),
     "decision.cadence": _spec(
         "decision.cadence", "enum", ("change", "5m", "15m"), "change", "now", False
     ),

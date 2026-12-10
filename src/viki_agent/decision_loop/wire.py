@@ -788,9 +788,12 @@ def learning_view(
 
 
 def _picture_line(line: PictureLine) -> dict[str, Any] | None:
-    """One picture line in the client's shape, or None when its action is dropped (`_action`)."""
-    action = _action(line.action)
-    if action is None:
+    """One picture line in the client's shape, or None when its action is dropped (`_action`).
+    Only a `limit` line has no action to drop: it shows with `action` null. `title` and `detail`
+    (a card's question, untrusted text) are cut to `MAX_TEXT` (`_client_safe`); `until` is a stamp
+    or ""."""
+    action = None if line.action is None else _action(line.action)
+    if action is None and line.kind != "limit":
         return None
     return {
         "kind": line.kind,
@@ -798,9 +801,14 @@ def _picture_line(line: PictureLine) -> dict[str, Any] | None:
         "flag": line.flag,
         "state": line.state,
         "title": _client_safe(line.title, MAX_TEXT),
+        "detail": _client_safe(line.detail, MAX_TEXT),
         "since": "" if line.since is None else stamp(line.since),
+        "until": "" if line.until is None else stamp(line.until),
         "source": line.source,
         "percent": line.percent,
+        "count": line.count,
+        "total": line.total,
+        "number": line.number,
         "worktree": None if line.worktree is None else _client_safe(line.worktree, MAX_LABEL),
         "action": action,
     }
@@ -813,7 +821,7 @@ def picture_view(picture: Picture | None, settings: DecisionSettings, scope: str
     scope than `scope`, else "seen". Every state has the same keys: `at` is "" and `lines` empty
     unless seen, `counts` has each of `picture.COUNTS` (0 unless seen), and `chats` is the picture's
     own, or the watch_chats setting when there is none to show. A line keeps the page's cut on its
-    title and drops with its action when `_action` does."""
+    title and detail and drops with its action when `_action` does (`_picture_line`)."""
     if not settings.enabled:
         state = "off"
     elif picture is None or picture.scope != scope:
@@ -2836,11 +2844,21 @@ def example_views() -> dict[str, dict[str, Any]]:
     )
     chat_id = "23a50b40-2561-439f-bb6f-ff20189487ba"
     card_ref = "kanban/Book the trip.md"
+    question_ref = "kanban/Plan the garden.md"
     picture = Picture(
         _EXAMPLE_SCOPE,
         datetime(2026, 12, 9, 12, 0, tzinfo=UTC),
         True,
-        {"chats": 4, "worktrees": 2, "cards": 7, "checks": 1, "approvals": 2, "tasks": 9},
+        {
+            "chats": 4,
+            "terminals": 1,
+            "worktrees": 2,
+            "pulls": 1,
+            "cards": 7,
+            "checks": 1,
+            "approvals": 2,
+            "tasks": 9,
+        },
         (
             PictureLine(
                 "chat",
@@ -2863,6 +2881,54 @@ def example_views() -> dict[str, dict[str, Any]]:
                 ActionSpec(
                     "open_note", "Open note", False, workspace_id=_EXAMPLE_SCOPE, ref=card_ref
                 ),
+            ),
+            PictureLine(
+                "card",
+                question_ref,
+                "question",
+                "Plan the garden",
+                datetime(2026, 12, 9, 8, 15, tzinfo=UTC),
+                "kanban",
+                ActionSpec(
+                    "open_note", "Open note", False, workspace_id=_EXAMPLE_SCOPE, ref=question_ref
+                ),
+                detail="Which bed gets the tomatoes?",
+                count=2,
+                total=5,
+            ),
+            PictureLine(
+                "pull",
+                "6f1d2c3b-4a59-4e87-8d0c-1b2a3c4d5e6f",
+                "checks_failed",
+                "Water the beds on a timer",
+                datetime(2026, 12, 9, 10, 5, tzinfo=UTC),
+                "github",
+                ActionSpec("open_code", "Open in Code", False, workspace_id=_EXAMPLE_SCOPE),
+                worktree="garden-plan",
+                count=1,
+                total=4,
+                number=12,
+            ),
+            PictureLine(
+                "worktree",
+                "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+                "uncommitted",
+                "seed-order",
+                datetime(2026, 12, 9, 7, 0, tzinfo=UTC),
+                "git",
+                ActionSpec("open_code", "Open in Code", False, workspace_id=_EXAMPLE_SCOPE),
+                count=3,
+            ),
+            PictureLine(
+                "limit",
+                "five_hour",
+                "nearly_full",
+                "",
+                None,
+                "plan limits",
+                None,
+                percent=85,
+                until=datetime(2026, 12, 9, 15, 0, tzinfo=UTC),
             ),
         ),
     )

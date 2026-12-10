@@ -52,13 +52,13 @@ function openRow(name: string): void {
 // --- WatchRow ---
 
 describe("WatchRow", () => {
-  test("the status chip counts how many of the ten are on, visible before opening", () => {
+  test("the status chip counts how many of the eleven are on, visible before opening", () => {
     const h = harness({ values: { "decision.watch.inbox": false } });
     render(<WatchRow {...h} />);
-    expect(screen.getByText("9 of 10 on")).toBeTruthy();
+    expect(screen.getByText("9 of 11 on")).toBeTruthy();
   });
 
-  test("renders all ten watches, on by default when a key is missing from values", () => {
+  test("renders ten on-by-default watches, on when a key is missing from values", () => {
     const h = harness();
     render(<WatchRow {...h} />);
     openRow("What VIKI watches");
@@ -76,6 +76,24 @@ describe("WatchRow", () => {
     ]) {
       expect(screen.getByRole("switch", { name: label }).getAttribute("aria-checked")).toBe("true");
     }
+  });
+
+  test("a missing pull-request value reads off, the chip says 10 of 11 on, and the switch patches true", async () => {
+    const h = harness();
+    render(<WatchRow {...h} />);
+    expect(screen.getByText("10 of 11 on")).toBeTruthy();
+    openRow("What VIKI watches");
+    expect(screen.getByRole("switch", { name: "Pull requests" }).getAttribute("aria-checked")).toBe(
+      "false",
+    );
+    await click(screen.getByRole("switch", { name: "Pull requests" }));
+    expect(h.patch).toHaveBeenCalledWith({ "decision.watch.pulls": true });
+  });
+
+  test("an explicit true reads the pull-request switch on", () => {
+    const h = harness({ values: { "decision.watch.pulls": true } });
+    render(<WatchRow {...h} />);
+    expect(screen.getByText("11 of 11 on")).toBeTruthy();
   });
 
   test("the Self-improvement switch is on by default and toggling it patches decision.watch.improve", async () => {
@@ -223,7 +241,13 @@ describe("WatchRow", () => {
       },
       {
         title: "In the app",
-        switches: ["watch-approvals", "watch-chats", "watch-routines", "watch-messaging"],
+        switches: [
+          "watch-approvals",
+          "watch-chats",
+          "watch-routines",
+          "watch-messaging",
+          "watch-pulls",
+        ],
       },
       { title: "Improvements", switches: ["watch-improve"] },
     ]);
