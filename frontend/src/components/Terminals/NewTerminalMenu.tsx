@@ -7,7 +7,7 @@ import { isMac } from "../../platform";
 import type { AgentRow } from "../../state/terminalProtocol";
 import type { Terminals } from "../../state/terminals";
 import { runInDefault } from "../../state/terminalTabs";
-import { Icon } from "../Icon/Icon";
+import { AgentIcon } from "../AgentMark/AgentMark";
 import { RunInMenu, type RunInPlace } from "./RunInMenu";
 import "./NewTerminalMenu.css";
 
@@ -110,7 +110,7 @@ export function NewTerminalMenu({
         aria-keyshortcuts="Alt+Shift+N"
         title={`${t("terminals.new")} (${shortcut})`}
       >
-        <Icon name="terminal" size={16} />
+        <AgentIcon agent={initial.program ?? SHELL} size={16} />
         <span className="new-terminal-caret" aria-hidden="true">
           ▾
         </span>
@@ -140,7 +140,8 @@ export function NewTerminalMenu({
                 className="mi"
                 onSelect={() => onStart(SHELL, place)}
               >
-                {t("terminals.shell")}
+                <AgentIcon agent={SHELL} size={16} />
+                <span className="new-terminal-label">{t("terminals.shell")}</span>
               </Dropdown.Item>
               {installed.map((agent) => (
                 <Dropdown.Item
@@ -149,7 +150,8 @@ export function NewTerminalMenu({
                   className="mi"
                   onSelect={() => onStart(agent.id, place)}
                 >
-                  {agent.label}
+                  <AgentIcon agent={agent.id} label={agent.label} size={16} />
+                  <span className="new-terminal-label">{agent.label}</span>
                 </Dropdown.Item>
               ))}
               {agents === null && (
@@ -175,7 +177,10 @@ export function NewTerminalMenu({
                           className="mi"
                           onSelect={() => onOpenUrl(agent.url)}
                         >
-                          {tf("terminals.get", { label: agent.label })}
+                          <AgentIcon agent={agent.id} label={agent.label} size={16} />
+                          <span className="new-terminal-label">
+                            {tf("terminals.get", { label: agent.label })}
+                          </span>
                         </Dropdown.Item>
                       ))}
                     </Dropdown.SubContent>

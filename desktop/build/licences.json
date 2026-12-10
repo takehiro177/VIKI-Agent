@@ -192,6 +192,9 @@
     },
     "extra:messaging-logos": {
       "note": "Mattermost and Discord logos (docs/messaging-logos.md) are trademarks of their respective owners, not open-source code; artwork, colors, backgrounds and proportions are unchanged, used under each provider's brand guidelines."
+    },
+    "extra:agent-logos": {
+      "note": "Coding agent icons (docs/agent-logos.md) are each agent maker's own site icon and trademarks of their respective owners, not open-source code; shown only to identify each agent, with artwork, colors, backgrounds and proportions unchanged."
     }
   }
 }

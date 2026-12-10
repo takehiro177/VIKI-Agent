@@ -200,6 +200,8 @@ describe("terminalLiveRows", () => {
     expect(out).toEqual({
       key: "terminal:T1",
       terminalId: "T1",
+      agent: "shell",
+      label: "Shell",
       state: "failed",
       title: "pwsh",
       caption: "Alpha · feat",
@@ -253,5 +255,17 @@ describe("refusalWords", () => {
     expect(refusalWords("overloaded")).toBe(t("terminals.refusal.overloaded"));
     expect(refusalWords("trust_required")).toBe("Terminals start only in a trusted folder.");
     expect(refusalWords("nonsense")).toBe(t("terminals.refusal.unavailable"));
+  });
+});
+
+describe("terminalLiveRows who", () => {
+  test("a row carries its agent and label for the mark", () => {
+    const [first] = terminalLiveRows(
+      [row({ agent: "codex", label: "Codex" })],
+      [folder("A", "Alpha")],
+      [],
+    );
+    expect(first?.agent).toBe("codex");
+    expect(first?.label).toBe("Codex");
   });
 });

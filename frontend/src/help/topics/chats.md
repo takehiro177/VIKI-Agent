@@ -16,7 +16,7 @@ VIKI's reply streams into the conversation as it is written; **Stop** or `Esc` i
 
 ## Tabs and panes
 
-Tabs sit in the conversation header. A tab shows a state mark after its title while its chat needs you, is working, has failed, or finished since you last opened it; a Bot's chat also shows the Bot's icon before the title. Its menu (⋯) offers **Split right**, **Split down**, **Move to pane**, **Close pane**, and **New window**. Drag a tab or session onto a pane's edge to split it, or onto its middle to move it. VIKI Agent supports up to four panes side by side. Below 1280 px wide, one pane shows every tab; your layout returns after a restart.
+Tabs sit in the conversation header. A tab shows a state mark after its title while its chat needs you, is working, has failed, or finished since you last opened it; a Bot's chat also shows the Bot's icon before the title. A chat's tab leads with VIKI's mark, or with the first letter of its saved model connection's name when it runs on one; a Bot's chat leads with the Bot's face and a terminal with its agent's icon. Hover a chat's tab, or open its **Home** in the right sidebar, to see the model it runs on. Its menu (⋯) offers **Split right**, **Split down**, **Move to pane**, **Close pane**, and **New window**. Drag a tab or session onto a pane's edge to split it, or onto its middle to move it. VIKI Agent supports up to four panes side by side. Below 1280 px wide, one pane shows every tab; your layout returns after a restart.
 
 A terminal opens as a tab beside your chats, from the terminal button next to **New session** or with `Alt`+`Shift`+`N`. Its tab has no pin, and it splits and moves like a chat tab. Closing the tab keeps the terminal running; **End terminal** in the tab's menu stops it. **Open in terminal** on a chat's menu starts a shell in that chat's folder.
 
@@ -24,7 +24,7 @@ A file opens as a tab in the same strip, and it splits and moves like any tab. O
 
 ## Terminals
 
-The terminal button beside **New session** opens a menu with **Shell**, each coding agent VIKI Agent finds installed, **More agents** (agents it did not find, with a link to get each) and **Run in**, which picks the main checkout or a worktree of a trusted project. Without a trusted project the menu says to add one in Projects. A terminal tab shows a state mark: **Working**, **Needs input**, **Ready** or **Ended**. VIKI Agent keeps at most 16 terminals, ended ones included; at the limit, end or close one first. **End terminal** in a tab's menu, or in the row's menu in **Live now**, stops it. **Open terminal** in a worktree's **⋯ More** menu on its page starts a **Shell** tab there.
+The terminal button beside **New session** opens a menu with **Shell**, each coding agent VIKI Agent finds installed, **More agents** (agents it did not find, with a link to get each) and **Run in**, which picks the main checkout or a worktree of a trusted project. Without a trusted project the menu says to add one in Projects. Each agent shows its own icon, from its maker's site. A terminal tab shows a state mark: **Working**, **Needs input**, **Ready** or **Ended**. VIKI Agent keeps at most 16 terminals, ended ones included; at the limit, end or close one first. **End terminal** in a tab's menu, or in the row's menu in **Live now**, stops it. **Open terminal** in a worktree's **⋯ More** menu on its page starts a **Shell** tab there.
 
 ## Find a past chat
 
@@ -32,7 +32,7 @@ Press **Search sessions** (`Ctrl`+`K`, or `⌘`+`K` on macOS) to search session 
 
 ## Live now
 
-**Live now** sits at the top of the left list, under the row of icons. It shows only while it has rows. It holds your chats, Bots' chats (also listed under their Bot in the **Bots** section), task threads, Bot-thread turns, routine runs and open terminals that need you, are working (background agents included), have failed, or finished since you last opened them. A chat another program holds is left out. Its header counts the rows that need you or failed.
+**Live now** sits at the top of the left list, under the row of icons. It shows only while it has rows. It holds your chats, Bots' chats (also listed under their Bot in the **Bots** section), task threads, Bot-thread turns, routine runs and open terminals that need you, are working (background agents included), have failed, or finished since you last opened them. A chat another program holds is left out. Its header counts the rows that need you or failed. A chat's row leads with VIKI's mark, or with its saved connection's letter, and a terminal's row with its agent's icon; Bot and routine rows keep their own icons.
 
 While a chat is in **Live now**, it is not in the list below. It goes back to its place there, with its pin, date group and color label, once it has settled and you have seen it. The chat on screen keeps its place until you open another chat or leave Chat.
 

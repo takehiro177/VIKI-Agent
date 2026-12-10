@@ -16,6 +16,7 @@ GENERATED = {
     MANUAL / name
     for name in (
         "docs/README.html",
+        "docs/agent-logos.html",
         "docs/assets/videos/chat-launcher-demo-transcript.html",
         "docs/assets/videos/viki-agent-cinematic-launch-paced-transcript.html",
         "docs/bots.html",
