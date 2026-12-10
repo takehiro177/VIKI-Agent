@@ -7,9 +7,9 @@
  * Needs-you body is always read fresh. `bodies` and the runner-local `bodyAt` (each body's last
  * read-succeeded modified time) are trimmed at commit to exactly `kanbanBodyRefs`, so a card that
  * leaves the body set (e.g. to done) loses its cached body. `waitingSince` tracks, per Needs-you
- * card, the first modified time Kanban saw it waiting at â€” kept through later edits, dropped once
- * the card stops waiting (or, if it is only transiently unread this pass â€” see `lastReadable`
- * below â€” kept through the unread lane too, so it does not lose its place before `kanbanLanes`
+ * card, the first modified time Kanban saw it waiting at — kept through later edits, dropped once
+ * the card stops waiting (or, if it is only transiently unread this pass — see `lastReadable`
+ * below — kept through the unread lane too, so it does not lose its place before `kanbanLanes`
  * even sees it return).
  *
  * After the body loop, the names a held body waits on (`cardWaits`) that have no card in `kanban/`
@@ -18,7 +18,7 @@
  * `reading` stays true until that call settles; a failed call keeps the previous map.
  *
  * On a later pass, a ref whose fresh metadata item reports a transient mid-write hiccup (`state`
- * `changed`/`unknown`, or `unreadable` with `reason` `missing_note`/`target_busy`/`read_failed` â€”
+ * `changed`/`unknown`, or `unreadable` with `reason` `missing_note`/`target_busy`/`read_failed` —
  * a note moving, locked, or failing mid-read) and that read readable in the last committed pass
  * keeps that previous item for this one pass, via the runner-local `lastReadable` map (the items
  * the last commit read readable, like `bodies`/`bodyAt`): the card stays in its lane and in
@@ -29,7 +29,7 @@
  * earlier always uses the latest values without needing the effect to restart. `request` keeps one
  * identity across renders, the same technique `useCardAnswer` uses for `answer`/`undo`. The Bots
  * list is requested at the top of the pass, same as everything else, but its own success/failure
- * handler is attached right there too â€” not deferred to a later await â€” so it applies `bots` the
+ * handler is attached right there too — not deferred to a later await — so it applies `bots` the
  * moment it resolves (not only once the body loop, which can run up to 48 reads, finishes) and so
  * its rejection on an abort mid-flight is always handled, never left to surface as an unhandled
  * rejection just because the rest of the pass returned early.
@@ -148,7 +148,7 @@ function isReadableItem(item: VaultMetadataItem | undefined): boolean {
   return front === "ready" || front === "absent";
 }
 
-/** `unreadable` reasons a retry alone can clear: the note moved, is locked, or failed mid-read â€”
+/** `unreadable` reasons a retry alone can clear: the note moved, is locked, or failed mid-read —
  * as opposed to a shape the vault refuses outright (`private_path`, `note_too_large`, ...). */
 const TRANSIENT_UNREADABLE_REASONS: ReadonlySet<string> = new Set([
   "missing_note",
@@ -186,7 +186,7 @@ export function useKanbanRead({
   nowMsRef.current = nowMs;
   // Read once, at setup, only to decide whether a new (api, workspaceId) runner keeps the last
   // one's lanes (an api-identity change with the same workspace) or starts at loading (a
-  // different workspace) â€” a ref so the effect below does not need `state` as a dependency.
+  // different workspace) — a ref so the effect below does not need `state` as a dependency.
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -252,7 +252,7 @@ export function useKanbanRead({
       let threw = false;
       let stoppedEarly = false;
 
-      // The handlers are attached here, at pass start, not deferred to a later await â€” so the
+      // The handlers are attached here, at pass start, not deferred to a later await — so the
       // list applies the moment it resolves (not only once the body loop ends) and its rejection
       // on an abort mid-flight is always handled, even if the rest of this pass returns early and
       // never reaches the `await botsPending` below.
@@ -305,7 +305,7 @@ export function useKanbanRead({
       if (signal.aborted) return;
 
       // First load always commits (even a partial batch, as today's read did); a later pass
-      // commits only on a clean listing+metadata fetch â€” a throw there is a hard failure instead.
+      // commits only on a clean listing+metadata fetch — a throw there is a hard failure instead.
       if (!(listing && (firstLoad || !threw))) {
         if (firstLoad) setState({ phase: "error" });
         await botsPending;
@@ -339,7 +339,7 @@ export function useKanbanRead({
 
       const bodyRefs = kanbanBodyRefs(lanes, listing);
       const bodyRefSet = new Set(bodyRefs);
-      // Drop a held body (and its remembered time) once its card leaves the body set entirely â€”
+      // Drop a held body (and its remembered time) once its card leaves the body set entirely —
       // moved to done/cancelled/other, or past the listing/body caps.
       for (const ref of [...bodies.keys()]) if (!bodyRefSet.has(ref)) bodies.delete(ref);
       for (const ref of [...bodyAt.keys()]) if (!bodyRefSet.has(ref)) bodyAt.delete(ref);
@@ -350,7 +350,7 @@ export function useKanbanRead({
         if (needsYouRefs.has(ref) || !bodies.has(ref)) return true;
         const modifiedAt = listing.modified.get(ref);
         // ponytail: a todo/working card whose text changes with an unchanged file time keeps
-        // its old text until the next visit â€” the listed modified time is the only "did it
+        // its old text until the next visit — the listed modified time is the only "did it
         // change" signal available here; upgrade path, if that ever matters, is a real content
         // hash from the vault instead of relying on mtime.
         return !(typeof modifiedAt === "number" && modifiedAt === bodyAt.get(ref));
@@ -462,7 +462,7 @@ export function useKanbanRead({
         await attemptPass();
       } catch {
         // A bug in a pure helper (kanbanLanes, kanbanBodyRefs, ...) must not leave `running` true
-        // forever â€” that would make every later request() just queue, with nothing to ever run it.
+        // forever — that would make every later request() just queue, with nothing to ever run it.
         if (signal.aborted) return;
         finishPass(false, false);
       }
@@ -486,7 +486,7 @@ export function useKanbanRead({
   }, [api, workspaceId]);
 
   // `changes` differs from the last value seen (updated below on every difference, not pinned to
-  // the mount value) â†’ one more pass.
+  // the mount value) → one more pass.
   const lastChangesRef = useRef(changes);
   useEffect(() => {
     if (changes !== lastChangesRef.current) {

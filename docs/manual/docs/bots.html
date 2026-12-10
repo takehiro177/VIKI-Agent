@@ -1218,7 +1218,7 @@ ago&quot; from the note&#x27;s file time, counted by the calendar day on this co
 unchanged for 24 hours or a <code>todo</code> card unchanged for 72 hours shows <strong>Stopped moving</strong>, the
 thresholds Decision uses. A card a Bot is working names that on the tile instead: &quot;{bot} is
 working on it&quot;; a card whose run ended while it was still To do or Working shows &quot;{bot} stopped
-before finishing&quot; there in place of <strong>Stopped moving</strong>. A tile with either of those lines, or with
+before finishing&quot; there in place of <strong>Stopped moving</strong>. A To do card whose newest Handoff line passes it to a seat, or that has a <code>waits:</code> line, is not counted as stopped: its tile shows <strong>Handed to</strong> the Bot or <strong>Waiting for</strong> the card instead, and the card is not counted in <strong>Needs you</strong> or in a Bot&#x27;s <strong>Home</strong>. A tile with either of those lines, or with
 &quot;{bot} is checking it&quot; while the Checker reads the card, also shows <strong>Open chat</strong>, which opens the
 chat that run works in; a card a Bot works in its own main chat has no run, so no button. Once
 Kanban has read a <code>todo</code>, <code>working</code>, <code>blocked</code> or <code>review</code> card&#x27;s own
@@ -1234,7 +1234,7 @@ one that VIKI Agent&#x27;s Checker launcher is currently checking or sending a f
 which stays off this list until it needs you again (see
 <a href="#a-team-using-kanban">A team using Kanban</a>) — oldest changed first, as Kanban first saw it
 waiting, so a card that changes while Kanban is open keeps its place, then every stopped card
-(below), oldest stopped first. Its heading adds a count across all of them, &quot;Needs you · N&quot;, and a
+(below), oldest stopped first; a To do card with a <strong>Handed to</strong> or <strong>Waiting for</strong> note is not a stopped card. Its heading adds a count across all of them, &quot;Needs you · N&quot;, and a
 one-line summary — naming any stopped cards too — once Kanban has read the whole folder without
 gaps, in place of the count Kanban showed there before. Each item
 shows its title, lane, owners and update time at once, from the listing already read; its done

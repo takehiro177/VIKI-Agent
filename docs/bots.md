@@ -1390,7 +1390,7 @@ ago" from the note's file time, counted by the calendar day on this computer. A 
 unchanged for 24 hours or a `todo` card unchanged for 72 hours shows **Stopped moving**, the
 thresholds Decision uses. A card a Bot is working names that on the tile instead: "{bot} is
 working on it"; a card whose run ended while it was still To do or Working shows "{bot} stopped
-before finishing" there in place of **Stopped moving**. A tile with either of those lines, or with
+before finishing" there in place of **Stopped moving**. A To do card whose newest Handoff line passes it to a seat, or that has a `waits:` line, is not counted as stopped: its tile shows **Handed to** the Bot or **Waiting for** the card instead, and the card is not counted in **Needs you** or in a Bot's **Home**. A tile with either of those lines, or with
 "{bot} is checking it" while the Checker reads the card, also shows **Open chat**, which opens the
 chat that run works in; a card a Bot works in its own main chat has no run, so no button. Once
 Kanban has read a `todo`, `working`, `blocked` or `review` card's own
@@ -1407,7 +1407,7 @@ one that VIKI Agent's Checker launcher is currently checking or sending a failed
 which stays off this list until it needs you again (see
 [A team using Kanban](#a-team-using-kanban)) — oldest changed first, as Kanban first saw it
 waiting, so a card that changes while Kanban is open keeps its place, then every stopped card
-(below), oldest stopped first. Its heading adds a count across all of them, "Needs you · N", and a
+(below), oldest stopped first; a To do card with a **Handed to** or **Waiting for** note is not a stopped card. Its heading adds a count across all of them, "Needs you · N", and a
 one-line summary — naming any stopped cards too — once Kanban has read the whole folder without
 gaps, in place of the count Kanban showed there before. Each item
 shows its title, lane, owners and update time at once, from the listing already read; its done

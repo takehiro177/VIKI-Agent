@@ -442,8 +442,9 @@ def test_the_kanban_skill_holds_the_card_format_and_every_seats_rules(
         "When the prompt asks you to check that card, do only what the check line above says and "
         "skip the rest of these steps.",
         "Never end your turn while a helper you started still runs",
-        "A card left working when a run the app started ends, or left todo with no new handoff "
-        "line, shows on Kanban as stopped",
+        "A card left working when a run the app started ends shows on Kanban as stopped, and so "
+        "does a card left todo, unless its newest handoff line passes it to a seat or it has a "
+        "`waits:` line.",
         # T2: hand-offs and waits
         "**Pass the card on.**",
         "**Ask a seat for a part.**",

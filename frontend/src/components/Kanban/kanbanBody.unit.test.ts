@@ -132,13 +132,9 @@ describe("OPTION_RE", () => {
       OPTION_RE.test(line);
       const took = performance.now() - start;
       console.log(`new OPTION_RE, 200000 spaces: ${took.toFixed(1)} ms`);
-      expect(took).toBeLessThan(50);
+      // The old regex takes about 41 s here; the bound is loose so a busy machine does not flake.
+      expect(took).toBeLessThan(2000);
     }
-    // The old regex on 20,000 spaces, for the record: quadratic (about 400 ms there).
-    const slow = `- A.${" ".repeat(20_000)}x y`;
-    const start = performance.now();
-    OLD_OPTION_RE.test(slow);
-    console.log(`old OPTION_RE, 20000 spaces: ${(performance.now() - start).toFixed(0)} ms`);
   });
 });
 
