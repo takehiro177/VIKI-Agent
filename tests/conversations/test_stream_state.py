@@ -30,6 +30,7 @@ from viki_agent.events import (
     SubagentStarted,
     TextDelta,
     TextDone,
+    ThinkingDelta,
     TurnDone,
     TurnStarted,
     Usage,
@@ -831,3 +832,34 @@ def test_eight_full_steers_fit_the_snapshot_budget_with_content_cards_and_state_
     assert len(state.steers) == stream_state.MAX_STEERS
 
     assert encoded_size(state.snapshot()) < stream_state.MAX_SNAPSHOT_BYTES
+
+
+def test_a_delta_never_measures_the_session_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    state = StreamState()
+    measured: list[bool] = []
+
+    def spy(value: Any) -> int:
+        measured.append(value is state.state)
+        return encoded_size(value)
+
+    _append(state, UserMessage(text="synthetic"), 1)
+    monkeypatch.setattr(stream_state, "encoded_size", spy)
+    _append(state, TextDelta(block_id="t", text="a"), 2)
+    _append(state, ThinkingDelta(block_id="k", text="b"), 3)
+    assert measured
+    assert True not in measured
+    _append(state, Status(mode="auto"), 4)
+    assert True in measured
+
+
+def test_deltas_leave_an_oversized_state_as_the_last_check_left_it() -> None:
+    state = StreamState()
+    _append(state, UserMessage(text="synthetic"), 1)
+    state.state.update({f"pad{i}": "x" * 600 for i in range(600)})
+    _append(state, Status(mode="auto"), 2)
+    before = copy.deepcopy(state.snapshot()["state"])
+    _append(state, TextDelta(block_id="t", text="a"), 3)
+    _append(state, ThinkingDelta(block_id="k", text="b"), 4)
+    snapshot = state.snapshot()
+    assert snapshot["state"] == before
+    assert snapshot["truncated"] is True

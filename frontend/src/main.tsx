@@ -57,6 +57,7 @@ import { MediaContext } from "./context/mediaContext";
 import { readSessionHandoff } from "./sessionHandoff";
 import { createDecisionsApi } from "./state/decisionsApi";
 import { createExcerptApi } from "./state/excerptApi";
+import { browserFrameEnv, createFrameNotifier } from "./state/frameNotifier";
 import { createSkillProposalsApi } from "./state/skillProposalsApi";
 import { createTerminalStreams } from "./state/terminalStreams";
 import { createTerminals } from "./state/terminals";
@@ -79,7 +80,11 @@ if (!root) throw new Error("missing #root");
 const sessionHandoff = readSessionHandoff();
 const token = readToken(window.location, window.sessionStorage, window.history) ?? "";
 const scheme = window.location.protocol === "https:" ? "wss" : "ws";
-const viki = createViki({ url: `${scheme}://${window.location.host}/ws`, token });
+const viki = createViki({
+  url: `${scheme}://${window.location.host}/ws`,
+  token,
+  notifier: createFrameNotifier(browserFrameEnv()),
+});
 viki.client.connect();
 // Terminals ride this same authenticated socket, not a REST client.
 const terminals = createTerminals(viki.client);

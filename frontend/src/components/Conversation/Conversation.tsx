@@ -627,9 +627,10 @@ export function Conversation({
     if (followingRef.current) {
       // The user's scroll moves scrollTop the instant the input is processed, but the `scroll`
       // event that would clear `followingRef` is only dispatched at the next rendering step —
-      // and a delta commits in between (one per `text.delta`, nothing coalesces them), so
-      // without this check the effect wins the race, yanks the column back under their eyes, and
-      // the queued handler then measures the position WE just wrote and re-affirms following.
+      // and a delta can commit in between (the app batches deltas into one commit every 16 ms,
+      // and one is enough), so without this check the effect wins the race, yanks the column back
+      // under their eyes, and the queued handler then measures the position WE just wrote and
+      // re-affirms following.
       // Position is the honest signal and the only one every input device produces: content
       // arriving below never moves scrollTop, so a scrollTop that has gone UP the page since the
       // last agreed value is the user and nothing else. The edge test is the same one

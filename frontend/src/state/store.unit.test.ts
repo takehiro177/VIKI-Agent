@@ -5,11 +5,37 @@
  * live.ts to read.
  */
 import { expect, test, vi } from "vitest";
-import { snapshotData } from "../accept/m3b/fakes";
+import { FakeSocket, snapshotData } from "../accept/m3b/fakes";
 import type { Envelope, SessionSnapshot } from "../protocol";
-import { AppStore } from "./store";
+import { AppStore, type StoreNotifier } from "./store";
+import { createViki } from "./viki";
 
 const AT = "2026-09-11T08:00:00.000Z";
+const GEN = "11111111-1111-4111-8111-111111111111";
+const USAGE = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0 };
+
+function delta(
+  type: "text.delta" | "thinking.delta",
+  sessionId: string,
+  seq: number,
+  text: string,
+): Envelope {
+  return {
+    v: 2,
+    generation: GEN,
+    request_id: "",
+    type,
+    session_id: sessionId,
+    seq,
+    data: { block_id: type === "text.delta" ? "t1" : "k1", text },
+  };
+}
+
+/** A notifier that only records each commit's `delta` flag; it never calls `notify`. */
+function recordingNotifier(): { notifier: StoreNotifier; calls: boolean[] } {
+  const calls: boolean[] = [];
+  return { notifier: { schedule: (_notify, isDelta) => void calls.push(isDelta) }, calls };
+}
 
 function userMessage(sessionId: string, seq: number): Envelope {
   return {
@@ -285,4 +311,93 @@ test("kanban's generation/seq tracking stays apart from vault.sessions's", () =>
   store.dispatch(vaultSessions(["a"], 6));
   store.dispatch(kanbanChanged("w1", 2));
   expect(store.getSnapshot().kanban).toEqual({ w1: 2 });
+});
+
+test("without a notifier a text.delta calls listeners at once", () => {
+  const store = new AppStore();
+  store.dispatch(userMessage("a", 1));
+  const listener = vi.fn();
+  store.subscribe(listener);
+  store.dispatch(delta("text.delta", "a", 2, "hel"));
+  expect(listener).toHaveBeenCalledTimes(1);
+  store.dispatch(delta("text.delta", "a", 3, "lo"));
+  expect(listener).toHaveBeenCalledTimes(2);
+});
+
+test("with a notifier a text.delta updates the snapshot at once and leaves the call to the notifier", () => {
+  const { notifier, calls } = recordingNotifier();
+  const store = new AppStore(notifier);
+  store.dispatch(userMessage("a", 1));
+  const listener = vi.fn();
+  store.subscribe(listener);
+  calls.length = 0;
+  store.dispatch(delta("text.delta", "a", 2, "hel"));
+  expect(store.getSnapshot().sessions.a?.seq).toBe(2);
+  expect(calls).toEqual([true]);
+  expect(listener).not.toHaveBeenCalled();
+});
+
+test("the notify function a notifier receives calls every listener", () => {
+  const received: (() => void)[] = [];
+  const store = new AppStore({ schedule: (n) => void received.push(n) });
+  const a = vi.fn();
+  const b = vi.fn();
+  store.subscribe(a);
+  store.subscribe(b);
+  store.setStatus("open");
+  expect(a).not.toHaveBeenCalled();
+  received[0]?.();
+  expect(a).toHaveBeenCalledTimes(1);
+  expect(b).toHaveBeenCalledTimes(1);
+});
+
+test("thinking.delta is a delta; turn.done, setStatus, update and remove are not", () => {
+  const { notifier, calls } = recordingNotifier();
+  const store = new AppStore(notifier);
+  store.dispatch(userMessage("a", 1));
+  calls.length = 0;
+  store.dispatch(delta("thinking.delta", "a", 2, "hm"));
+  expect(calls).toEqual([true]);
+  calls.length = 0;
+  store.dispatch({
+    v: 2,
+    generation: GEN,
+    request_id: "",
+    type: "turn.done",
+    session_id: "a",
+    seq: 3,
+    data: { status: "success", usage: USAGE, context_percent: null, duration_ms: 0 },
+  });
+  store.setStatus("open");
+  store.update("a", (view) => ({ ...view, historyLoading: true }));
+  store.remove("a");
+  expect(calls).toEqual([false, false, false, false]);
+});
+
+test("a duplicate delta reaches neither the notifier nor a listener", () => {
+  const { notifier, calls } = recordingNotifier();
+  const store = new AppStore(notifier);
+  store.dispatch(userMessage("a", 1));
+  store.dispatch(delta("text.delta", "a", 2, "hel"));
+  const listener = vi.fn();
+  store.subscribe(listener);
+  calls.length = 0;
+  const before = store.getSnapshot();
+  store.dispatch(delta("text.delta", "a", 2, "hel"));
+  expect(store.getSnapshot()).toBe(before);
+  expect(calls).toEqual([]);
+  expect(listener).not.toHaveBeenCalled();
+});
+
+test("createViki hands options.notifier to its store", () => {
+  const { notifier, calls } = recordingNotifier();
+  const viki = createViki({
+    url: "ws://127.0.0.1:8765/ws",
+    token: "tok",
+    createSocket: () => new FakeSocket(false),
+    notifier,
+  });
+  viki.store.dispatch(userMessage("a", 1));
+  viki.store.dispatch(delta("text.delta", "a", 2, "hel"));
+  expect(calls).toEqual([false, true]);
 });
