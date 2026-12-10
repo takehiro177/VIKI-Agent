@@ -2,6 +2,10 @@
 
     uv run --directory <repo> python scripts/linux_check.py
         [--suite check|e2e|desktop|package|compile|oldgit]... [--head REV] [--base REF] [--fresh]
+        [--only frontend/e2e/<file>]
+
+`--only` (with `--suite e2e` alone) runs that one browser file on the head only and compares
+nothing with the base: no base run, and the base cache is neither read nor written.
 
 `snapshot_tree` packs what `git add -A` would commit and `snapshot_commit` a commit's tree, each
 as a tar. `ensure_image` reuses the local image of a `scripts/linux/Dockerfile` target tagged with
@@ -33,6 +37,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import signal
 import stat
 import subprocess
@@ -179,12 +184,13 @@ def ensure_image(target: str, run_dir: Path) -> Image:
     return Image(tag, built=True)
 
 
-def run_argv(name: str, image: str, suite: str) -> list[str]:
+def run_argv(name: str, image: str, suite: str, only: str | None = None) -> list[str]:
     """`docker run` for one suite: stdin kept open for the tree, an init process, 2 GB of
     /dev/shm, anonymous volumes as /tmp and /home/ubuntu (Docker's disk, not a tmpfs, so the
     e2e scratch under ~/.cache lands on ext4 too) and the named caches; no ports, host network,
-    bind mounts, environment or privileges. Only desktop gets `seccomp=unconfined`; compile, the
-    compile image's one suite, has caches of its own."""
+    bind mounts or privileges, and no environment except `VIKI_E2E_ONLY` when `only` is given.
+    Only desktop gets `seccomp=unconfined`; compile, the compile image's one suite, has caches of
+    its own."""
     compiled = SUITE_TARGET[suite] == "compile"
     prefix = "viki-agent-compile-" if compiled else "viki-agent-"
     argv = ["docker", "run", "-i", "--init", "--shm-size=2g", "--pull=never", "--name", name]
@@ -194,6 +200,8 @@ def run_argv(name: str, image: str, suite: str) -> list[str]:
         argv += ["--mount", f"type=volume,src={prefix}{cache}-cache,dst=/cache/{cache}"]
     if suite == "desktop":
         argv += ["--security-opt", "seccomp=unconfined"]
+    if only is not None:
+        argv += ["--env", f"VIKI_E2E_ONLY={only}"]
     return [*argv, image, "sh", "/runner/run.sh", suite]
 
 
@@ -225,7 +233,9 @@ def _remove_container(name: str) -> None:
     print(f"could not remove container {name}; remove it by hand", flush=True)
 
 
-def run_suite(side: str, suite: str, tree: bytes, image: str, run_dir: Path) -> Path | None:
+def run_suite(
+    side: str, suite: str, tree: bytes, image: str, run_dir: Path, only: str | None = None
+) -> Path | None:
     """Run `suite` in a fresh container of `image` fed `tree` on stdin, with its output in
     `run_dir/<side>-<suite>.log`, and copy the container's /out to `run_dir/<side>-<suite>`,
     which is returned. None when the suite ran past SUITE_LIMIT_S: the docker client is killed
@@ -237,7 +247,7 @@ def run_suite(side: str, suite: str, tree: bytes, image: str, run_dir: Path) -> 
     with _open_log(log) as out:
         try:
             done = _run(
-                run_argv(name, image, suite),
+                run_argv(name, image, suite, only),
                 input=tree,
                 stdout=out,
                 stderr=subprocess.STDOUT,
@@ -285,6 +295,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="compared against the head (default: origin/main)",
     )
     parser.add_argument("--fresh", action="store_true", help="ignore a cached base result")
+    parser.add_argument(
+        "--only",
+        metavar="FILE",
+        help="with --suite e2e alone: run one browser file, a repo path under frontend/e2e/",
+    )
     args = parser.parse_args(argv)
     args.suites = list(dict.fromkeys(args.suites or DEFAULT_SUITES))
     return args
@@ -307,13 +322,35 @@ def _another_run_is_active() -> bool:
     return done.returncode == 0 and bool(done.stdout.strip())
 
 
+_ONLY_PATH = re.compile(r"[A-Za-z0-9_./-]+")
+
+
+def _only_filter(args: argparse.Namespace) -> str | None:
+    """``args.only`` as the filter the e2e step gets (relative to ``frontend/``), or ``None``
+    without ``--only``. RunnerError unless it comes with ``--suite e2e`` alone and names an
+    existing file under ``frontend/e2e/`` spelled with plain path characters."""
+    only = args.only
+    if only is None:
+        return None
+    if args.suites != ["e2e"]:
+        raise RunnerError("--only needs --suite e2e and no other suite")
+    if (
+        not only.startswith("frontend/e2e/")
+        or not _ONLY_PATH.fullmatch(only)
+        or ".." in only
+        or not (REPO / only).is_file()
+    ):
+        raise RunnerError(f"--only must name an existing file under frontend/e2e/: {only!r}")
+    return only.removeprefix("frontend/")
+
+
 def _side_result(
-    side: str, suite: str, tree: bytes, image: str, run_dir: Path
+    side: str, suite: str, tree: bytes, image: str, run_dir: Path, only: str | None = None
 ) -> linux_results.Failures:
     """``suite``'s Failures for one side (``"head"`` or ``"base"``): run it in one container and
     read its copied ``/out``, or, when it runs past SUITE_LIMIT_S, a marker id standing in for the
     report a timed-out suite never produced."""
-    out = run_suite(side, suite, tree, image, run_dir)
+    out = run_suite(side, suite, tree, image, run_dir, only)
     if out is None:
         marker = linux_results.timeout_id(suite, SUITE_LIMIT_MIN)
         return linux_results.Failures(first=frozenset({marker}), still=frozenset({marker}))
@@ -364,6 +401,7 @@ def _run_check(args: argparse.Namespace) -> int:
     """Run every ``args.suites`` entry per the module docstring and return the process's exit
     code. Raises RunnerError or linux_results.ResultsError when the check itself cannot run;
     ``main`` turns either into exit code 2."""
+    only = _only_filter(args)
     docker_ready()
     rev = args.head if args.head is not None else "HEAD"
     head_sha = git("rev-parse", "--verify", f"{rev}^{{commit}}").decode().strip()
@@ -415,12 +453,12 @@ def _run_check(args: argparse.Namespace) -> int:
                 emit(f"image {target}: reused")
 
         started = perf_counter()
-        head_failures = _side_result("head", suite, head_tree, image.tag, run_dir)
+        head_failures = _side_result("head", suite, head_tree, image.tag, run_dir, only)
         elapsed = perf_counter() - started
         emit(f"head {suite}: {_passfail(head_failures.confirmed)} ({elapsed:.0f}s)")
 
         base_failures: linux_results.Failures | None = None
-        if _needs_base(head_failures.confirmed):
+        if only is None and _needs_base(head_failures.confirmed):
             cache_path = OUT / "base" / f"{base_sha}-{suite}-{fp}.json"
             loaded = _load_base(cache_path) if not args.fresh and cache_path.exists() else None
             if loaded is not None:
@@ -450,7 +488,8 @@ def _run_check(args: argparse.Namespace) -> int:
         known |= verdict.known
         flaky |= verdict.flaky
 
-    emit("new failures: " + (", ".join(sorted(new)) if new else "none"))
+    label = "new failures" if only is None else "failures, not compared with main"
+    emit(f"{label}: " + (", ".join(sorted(new)) if new else "none"))
     if known:
         emit("also failing on main, not counted: " + ", ".join(sorted(known)))
     if flaky:

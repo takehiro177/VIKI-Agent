@@ -549,6 +549,36 @@ def test_run_sh_pins_one_electron_cache_root_for_install_and_builder() -> None:
     assert "XDG_CACHE_HOME=/cache/electron/xdg" in dist_body.group(1)
 
 
+def test_run_sh_check_suite_runs_docs_after_lint_and_keeps_its_own_rerun() -> None:
+    text = RUN_SH.read_text(encoding="utf-8")
+
+    def body(name: str) -> str:
+        match = re.search(rf"(?ms)^{name}\(\) \{{$(.*?)^\}}$", text)
+        assert match is not None
+        return match.group(1)
+
+    assert "npm run test:docs" in body("check_docs")
+    python = body("check_python")
+    assert "grep -q -- '--no-rerun' \"$WORK/scripts/check.py\"" in python
+    assert "scripts/check.py --py --no-rerun\n  else\n" in python
+    assert "scripts/check.py --py\n  fi" in python
+    assert text.index("run_step lint check_lint") < text.index("run_step docs check_docs")
+    assert text.index("run_step docs check_docs") < text.index("run_step typecheck check_typecheck")
+    # the JUnit file is copied after the python step, read as the user
+    assert 'keep_report_file "$WORK/.check/pytest.xml" pytest.xml' in text
+    assert 'as_user cat "$1" > "$OUT/$2" || rm -f "$OUT/$2"' in body("keep_report_file")
+
+
+def test_run_sh_e2e_step_appends_the_only_filter_only_when_set() -> None:
+    text = RUN_SH.read_text(encoding="utf-8")
+    match = re.search(r"(?ms)^e2e_e2e\(\) \{$(.*?)^\}$", text)
+    assert match is not None
+    assert 'npm run e2e -- ${VIKI_E2E_ONLY:+"$VIKI_E2E_ONLY"} --reporter=dot' in match.group(1)
+    rerun = re.search(r"(?ms)^e2e_e2e_rerun\(\) \{$(.*?)^\}$", text)
+    assert rerun is not None
+    assert "VIKI_E2E_ONLY" not in rerun.group(1)
+
+
 def test_linux_package_and_compile_prepare_the_snapshots_pinned_sidecar() -> None:
     text = RUN_SH.read_text(encoding="utf-8")
 

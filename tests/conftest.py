@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import itertools
 import json
 import os
+import re
 import secrets
+import shutil
+import stat
 import sys
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -18,6 +23,12 @@ from replay import Entry
 
 TESTS = Path(__file__).parent
 FAKE_CLAUDE = TESTS / "fake_claude.py"
+
+# Per phase ("setup", "call", "teardown"): did it fail?
+_OUTCOME = pytest.StashKey[dict[str, bool]]()
+# The private parent of the test's `tmp_path`, set by the fixture, removed by the teardown hook.
+_HOME = pytest.StashKey[Path]()
+_COUNTER = itertools.count()
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -30,6 +41,68 @@ def pytest_configure(config: pytest.Config) -> None:
         # tempfile.mkdtemp() directly (test_history_media_app) do not get that. On macOS $TMPDIR
         # lies under /var, a link to /private/var, so resolve tempfile's own directory too.
         tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_makereport(
+    item: pytest.Item, call: pytest.CallInfo[None]
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    report = yield
+    item.stash.setdefault(_OUTCOME, {})[report.when or ""] = report.failed
+    return report
+
+
+def _clear_readonly_and_retry(
+    function: Callable[..., object], path: str, exc: BaseException
+) -> None:
+    """shutil.rmtree's `onexc`: make one read-only file or folder writable and remove it again.
+
+    Removal is best effort and must never fail a test that passed, so every other error, and a
+    second failure, is dropped. A link or junction is left alone: the rule is never to act on
+    what it points to.
+    """
+    if function not in (os.unlink, os.rmdir) or not isinstance(exc, PermissionError):
+        return
+    try:
+        if os.path.islink(path) or os.path.isjunction(path):
+            return
+        os.chmod(path, stat.S_IWRITE)
+        function(path)
+    except OSError:
+        pass
+
+
+@pytest.fixture
+def tmp_path(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """pytest's `tmp_path`, in a short private parent that is removed unless the test failed.
+
+    pytest's own policy is not enough: it removes the folder with `rmtree(..., ignore_errors=True)`,
+    which on Windows silently leaves a folder holding git's read-only object files, and it removes
+    nothing at all at session end when `--basetemp` is given. Many tests also build folders and
+    files beside `tmp_path` (in `tmp_path.parent`); with a private parent those go too. A failed
+    test, or one that errored before it ran, keeps its folders. The fixture removes nothing itself:
+    `pytest_runtest_teardown` does, once every fixture of the test is finalized.
+    """
+    # A per-process counter, not pytest's numbering, which hands a removed folder's name out again:
+    # a late write from a finished test must never land in the next test's folder.
+    home = tmp_path_factory.mktemp(f"p{next(_COUNTER)}", numbered=False)
+    path = home / re.sub(r"\W", "_", request.node.name)[:30]
+    path.mkdir()
+    request.node.stash[_HOME] = home
+    return path
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> Generator[None]:
+    # After the yield every fixture is finalized, `monkeypatch` too: a test's patch of an `os`
+    # function (a fake `lstat`) must not be active while files are removed. A teardown that
+    # raised never gets here, so its folders stay.
+    yield
+    home = item.stash.get(_HOME, None)
+    failed = item.stash.get(_OUTCOME, {})
+    if home is not None and "setup" in failed and "call" in failed and not any(failed.values()):
+        with contextlib.suppress(OSError):  # best effort: a folder left behind never fails a test
+            shutil.rmtree(home, onexc=_clear_readonly_and_retry)
 
 
 @pytest.fixture
