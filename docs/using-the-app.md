@@ -1831,7 +1831,7 @@ of the vault that works its owner seat, shows **Start**.
 
 **Vault cards.** A todo or working card with no `project/<slug>` tag, and a Bot of the vault that
 works its owner seat, shows **Start**. It opens that Bot's task chat in the vault, with no
-worktree. In a vault with **Bots work on their own** on (**Settings › Vault**), a vault card
+worktree. In a vault with **Bots work on their own** on (**Settings › Vault**, on by default), a vault card
 starts by itself under the same rules, and its chats run in auto mode.
 
 In a project with **Bots work on their own** on (project **Settings**), the card's Engineer,

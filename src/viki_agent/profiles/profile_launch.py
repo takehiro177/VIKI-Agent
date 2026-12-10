@@ -18,7 +18,7 @@ from viki_agent.app.settings import (
     SettingsError,
     SettingsService,
     auto_project_ids,
-    auto_vault_ids,
+    vault_switched_off,
 )
 from viki_agent.conversations.drafts import (
     MAX_DRAFT_KEYS,
@@ -688,7 +688,7 @@ class ProfileLaunchService:
 
     def _card_vault(self, vault_id: str) -> bool:
         """Whether `vault_id` is still a persistent vault whose policy runs card sessions: a
-        policy change outside Settings leaves its id in `bots.auto_vaults`."""
+        policy change outside Settings leaves a vault that no longer runs them."""
         try:
             vault = self.workspaces.get(vault_id)
         except WorkspaceError:
@@ -698,10 +698,12 @@ class ProfileLaunchService:
     def _auto_card(self, session_id: str, bot_id: str, settings: EffectiveSettings) -> bool:
         """Whether `session_id` is `bot_id`'s own and reaches a card copy whose trusted project
         `settings` lets its Bots work on their own (`bots.auto_projects`), or, with no copy, is
-        `bot_id`'s own run on a card worked in its vault, a card vault that `bots.auto_vaults`
-        lets its Bots work on their own. Its own: the session's card run (task, check or fix)
-        is `bot_id`'s, and so is the copy when it is bound to this session. A Checker's check
-        run reaches the Engineer's copy, so the copy's Bot alone does not decide. A copy or
+        `bot_id`'s own run on a card worked in its vault, a card vault that is not in
+        `bots.manual_vaults` (its Bots work on their own; an unreadable list keeps every vault
+        off). Its own: the session's card run (task,
+        check or fix) is `bot_id`'s, and so is the copy when it is bound to this session. A
+        Checker's check run reaches the Engineer's copy, so the copy's Bot alone does not
+        decide. A copy or
         run that cannot be read is not auto."""
         try:
             copy = self.store.card_copy_for_session(session_id)
@@ -710,7 +712,7 @@ class ProfileLaunchService:
                 return (
                     run is not None
                     and run[0] == bot_id
-                    and run[1] in auto_vault_ids(settings.effective["bots.auto_vaults"])
+                    and not vault_switched_off(settings.effective["bots.manual_vaults"], run[1])
                     and self._card_vault(run[1])
                 )
             with self.store._connection() as connection:
@@ -762,7 +764,7 @@ class ProfileLaunchService:
         else:
             switched = (
                 run is not None
-                and run[1] in auto_vault_ids(settings.effective["bots.auto_vaults"])
+                and not vault_switched_off(settings.effective["bots.manual_vaults"], run[1])
                 and self._card_vault(run[1])
             )
         if settings.document.read_only or (
