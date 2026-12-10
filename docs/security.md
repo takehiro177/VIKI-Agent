@@ -657,11 +657,22 @@ the card through Claude Code's permissions, as in their other chats.
   Claude Code's own auto-mode classifier decides most calls instead of permission cards. A call
   still asks you when an explicit ask rule covers it, when it targets a protected path, when the
   Bot asks a question, or after repeated blocks, when auto mode falls back to asking; Kanban shows
-  that card as Needs you. Only a trusted project's card sessions get auto mode. Every start and
+  that card as Needs you. Only a trusted project's card sessions, and the card sessions of a vault
+  you switched on in **Settings › Vault**, get auto mode. Every start and
   resume rechecks the switch and the project's trust: switching the project off, or a project no
   longer trusted, refuses the next start or resume of such a session (`auto_off`), unless your
   default mode is Auto. A copy that has gone `former` leaves that recheck, but a spawn on it is refused
-  (`unavailable`). A process that is already running continues until its turn ends or you stop it.
+  (`unavailable`). A card session that reaches no Bot worktree, on a card that never had one, gets
+  auto mode the same way when its own task, check or fix run belongs to that Bot and its vault is
+  switched on in **Settings › Vault** (`bots.auto_vaults`) and is registered, persistent, and
+  ordinary or protected; every start and resume rechecks that switch (`auto_off`) unless your
+  default mode is Auto. A vault card has no Bot worktree, so its auto-mode chat works in the vault
+  itself, among your notes; what auto mode still asks shows in Needs you, and a guard refuses the
+  Bots' pushes and GitHub changes. When a vault passes 256 card runs, VIKI Agent deletes ended
+  ones beyond that number, thread, task and routine runs before check and fix runs, oldest first; a
+  vault card's chat whose run was deleted is not rechecked, so an old chat of that kind that you
+  reopen yourself continues in the mode it started with. A process that is already running
+  continues until its turn ends or you stop it.
   Auto mode can fall back to Manual for a model it does not support, and then every call asks. The
   push guard above applies in auto mode as in any Bot session; it is the one VIKI Agent check on
   a command the classifier approves, so its gaps count there. An auto card session reaches as far
@@ -1027,7 +1038,9 @@ what it leaves out.
 #### The card starter
 
 While a VIKI Agent window is open on an ordinary or protected vault, the window can start a
-code card by itself, in a project whose **Bots work on their own** switch is on. It sends the same
+code card by itself, in a project whose **Bots work on their own** switch is on, or a vault card (no
+project tag) in a vault whose **Bots work on their own** switch is on (**Settings › Vault**;
+`bots.auto_vaults`, off by default; a chat's change to it waits for Apply). It sends the same
 Start the Start button sends, with `auto: true`, so it is a third automatic start path beside
 Decision's routine and the Checker launcher. Like Start, it takes the window token only: no
 Bot, routine or other client can send it. The server decides every time and trusts nothing the
@@ -1037,14 +1050,16 @@ window says:
   vault, the project is registered, switched on, trusted and persistent, the card was
   never started (no card worktree link, and no card run but a Bot-thread turn that named the card;
   a link to a worktree bound to a session that never prepared and has no run does not count),
-  and VIKI is not holding automatic starts. The Bot's profile check is part of it, right after the
+  and VIKI is not holding automatic starts. A vault card needs no Bot worktree link and the vault
+  switched on. The Bot's profile check is part of it, right after the
   Bot (for your own Start too): a profile that can't start a chat now is refused before any claim,
   worktree or write.
 - **At most 2 cards:** no more than two automatic cards have a live run at once, counted in the
   same write that claims the card, so concurrent starts cannot pass the limit. Your own Starts are
   not counted.
 - **Refusals:** `auto_off` (project not switched on or not trusted, or settings unreadable or
-  read-only), `auto_held`, `auto_full` and `card_started`. A card that is no longer `todo` gets
+  read-only), `auto_vault_off` (vault not switched on, or settings unreadable or read-only),
+  `auto_held`, `auto_full` and `card_started`. A card that is no longer `todo` gets
   `card_changed`. The profile check adds `provider_unavailable`, `models_unread`, `model_unlisted`
   and `launch_blocked`; they carry codes only, never a path or id.
 - **The dry run:** `POST /api/v2/kanban/{vault_id}/check` takes the window token only, 1 to 16
@@ -1083,7 +1098,7 @@ window says:
   begun its first turn, is interrupted when that turn begins. The plan-usage pause holds them. After a restart there is no plan
   reading, so none start until a chat has run a turn.
 - **Not held by Proactive VIKI:** **Off**, **Pause** and quiet hours do not hold it; the project
-  switch does.
+  or vault switch does.
 - **Label:** "Started by itself" on the card comes from server memory only, so it ends with an app
   restart.
 

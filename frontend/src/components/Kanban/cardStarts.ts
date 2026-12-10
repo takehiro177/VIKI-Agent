@@ -1,5 +1,5 @@
 /**
- * Decides, from a Kanban read, which todo code cards the window-side start runner
+ * Decides, from a Kanban read, which todo cards the window-side start runner
  * (`CardStartRunner.tsx`) may start by itself. Pure and read-only:
  * takes one snapshot of the lanes and the Bots list, answers what to start; the caller claims
  * the run and starts the task thread. The server's first-start rule, cap and holds are what bind;
@@ -33,6 +33,9 @@ export interface StartActionsInput {
   listing: KanbanListing;
   /** Workspace ids of the projects switched to Bots work on their own. */
   autoIds: ReadonlySet<string>;
+  /** Whether this vault is switched to Bots work on their own: a plain card (no project tag) starts
+   * only then. */
+  autoVault?: boolean | undefined;
   /** Refs to pass over before the cap is applied (cards this window has seen refused or fail, and
    * cards that answered busy on this read), so they do not hold one of its slots. */
   skip?: ReadonlySet<string> | undefined;
@@ -66,7 +69,7 @@ function liveAutoCards(
 /** The todo cards to start now: first the `kept` cards that pass, whose own live automatic claim
  * the server replays, then fresh ones, each group oldest change first (a card with no modified time
  * last, ties in listing order). A card passes `startTarget`, its project tag maps to a registered project
- * in `autoIds`, no Bot has a run for it other than a Bot-thread run (a Bot thread's turn that named
+ * in `autoIds` (a card with no project tag needs `autoVault`), no Bot has a run for it other than a Bot-thread run (a Bot thread's turn that named
  * it, as when one Bot hands it to another; a `kept` card may have its own live automatic claim) and it
  * is not in `skip`. A replayed card holds a server slot already, so it counts against
  * `MAX_AUTO_CARDS` with the other live automatic runs, and fresh cards get what is left. */
@@ -77,10 +80,11 @@ export function startActions({
   lanes,
   listing,
   autoIds,
+  autoVault,
   skip,
   kept,
 }: StartActionsInput): StartAction[] {
-  if (autoIds.size === 0) return [];
+  if (autoIds.size === 0 && autoVault !== true) return [];
   // A Bot-thread run is no start: a card one Bot handed to another still starts by itself.
   const runs = cardRuns(
     bots.map((bot) => ({
@@ -99,8 +103,12 @@ export function startActions({
     if (newest && !replay) continue;
     const target = startTarget(card, bots, workspaceId);
     if (target?.kind !== "start") continue;
-    const project = card.project === undefined ? undefined : projects.get(card.project);
-    if (project === undefined || !autoIds.has(project)) continue;
+    if (card.project === undefined) {
+      if (autoVault !== true) continue;
+    } else {
+      const project = projects.get(card.project);
+      if (project === undefined || !autoIds.has(project)) continue;
+    }
     (replay ? replays : fresh).push({
       action: { ref: card.ref, card, bot: target.bot },
       modified: listing.modified.get(card.ref),

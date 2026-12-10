@@ -379,6 +379,7 @@ def test_start_takes_auto_only_as_exactly_true(
     ("code", "message"),
     [
         ("auto_off", "This project doesn't let its Bots work on their own."),
+        ("auto_vault_off", "This vault doesn't let its Bots work on their own."),
         ("auto_held", "Cards don't start by themselves right now. Try again later."),
         ("auto_full", "Enough cards started by themselves are running. This one waits."),
         ("card_started", "This card has started before, so it waits for your Start."),
@@ -453,7 +454,10 @@ def test_an_automatic_publishs_refusals_answer_409_with_fixed_words(
     assert json.loads(bytes(reply.body)) == {"error": {"code": code, "message": message}}
 
 
-def test_start_on_a_card_naming_no_project_is_refused_not_code_card(tmp_path: Path) -> None:
+def test_start_on_a_card_naming_no_project_reaches_the_bot_check(tmp_path: Path) -> None:
+    """A card with no project tag is a plain card: it is no longer refused `not_code_card`, and
+    the body's random Bot is `invalid_input` (the null-worktree 201 is proven in
+    `test_card_line_plain.py`)."""
     folders = _folders(tmp_path)
     built = _build(folders)
     vault_id = _vault_id(built)
@@ -467,7 +471,7 @@ def test_start_on_a_card_naming_no_project_is_refused_not_code_card(tmp_path: Pa
     card.write_text("---\nstatus: todo\ntags: [owner/engineer]\n---\n\n# Fix login\n", "utf-8")
     with running(built) as client:
         reply = client.post(_url(vault_id, "start"), headers=WINDOW, json=_bodies()["start"])
-    _refused(reply, 409, "not_code_card")
+    _refused(reply, 400, "invalid_input")
 
 
 def test_a_stuck_card_worktree_answers_409_with_words_pointing_to_projects() -> None:

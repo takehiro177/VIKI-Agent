@@ -201,8 +201,9 @@ const blockedSource =
  * `app`. */
 function vaultApi(
   check = "Verdict: PASS\n",
-  todoStatus: "todo" | "blocked" = "todo",
+  todoStatus: "todo" | "blocked" | "working" = "todo",
   moreTodo: readonly string[] = [],
+  tags: readonly string[] = ["owner/engineer", "project/app"],
 ) {
   const saveNote = vi.fn(async () => ({
     operation_id: "op-1",
@@ -238,7 +239,7 @@ function vaultApi(
           heading_state: "absent",
           display_title: titles[ref]?.[0] ?? ref,
           title_source: "title",
-          tags: ["owner/engineer", "project/app"],
+          tags,
           type: "card",
           status: titles[ref]?.[1] ?? "todo",
         },
@@ -255,7 +256,7 @@ function vaultApi(
             ? reviewSource(check)
             : todoStatus === "blocked"
               ? blockedSource
-              : todoSource,
+              : todoSource.replace("status: todo", `status: ${todoStatus}`),
         sha256: "a".repeat(64),
       },
     })),
@@ -359,7 +360,11 @@ function cardLineApi() {
 
 type VaultPolicy = "ordinary" | "protected" | "existing_readonly";
 
-function shellApi(auto: readonly string[] = [], policy: VaultPolicy = "ordinary") {
+function shellApi(
+  auto: readonly string[] = [],
+  policy: VaultPolicy = "ordinary",
+  autoVaults: readonly string[] = [],
+) {
   const vault = workspaceFixture({ root_physical_id: "1:2", policy });
   const code = workspaceFixture({
     workspace_id: CODE_ID,
@@ -376,6 +381,7 @@ function shellApi(auto: readonly string[] = [], policy: VaultPolicy = "ordinary"
         ...fixture.effective,
         "bots.max_tasks": 3,
         ...(auto.length > 0 ? { "bots.auto_projects": JSON.stringify(auto) } : {}),
+        ...(autoVaults.length > 0 ? { "bots.auto_vaults": JSON.stringify(autoVaults) } : {}),
       },
     },
     capabilities: capabilitiesFixture({
@@ -408,8 +414,10 @@ function mount(
   options: {
     bots?: BotRow[];
     check?: string;
-    todoStatus?: "todo" | "blocked";
+    todoStatus?: "todo" | "blocked" | "working";
     auto?: readonly string[];
+    autoVaults?: readonly string[];
+    tags?: readonly string[];
     moreTodo?: readonly string[];
     policy?: VaultPolicy;
     over?: Partial<AppProps>;
@@ -418,7 +426,7 @@ function mount(
   const { viki, socket } = fakeViki();
   const bots = botsApi(options.bots ?? [engineer, checker()]);
   const launch = launchApi();
-  const vault = vaultApi(options.check, options.todoStatus, options.moreTodo);
+  const vault = vaultApi(options.check, options.todoStatus, options.moreTodo, options.tags);
   const sync = syncApi();
   const line = cardLineApi();
   render(
@@ -426,7 +434,7 @@ function mount(
       viki={viki}
       rest={fakeRest({ sessions: [] })}
       durable={fakeDurable()}
-      shell={shellApi(options.auto, options.policy)}
+      shell={shellApi(options.auto, options.policy, options.autoVaults)}
       codeApi={codeApi}
       rootsApi={rootsApi}
       syncApi={sync}
@@ -947,6 +955,121 @@ test.each(["card_changed", "vault_not_ordinary", "untrusted"])(
   },
   30_000,
 );
+
+const PLAIN = ["owner/engineer"];
+
+test("a plain card's Start claims the run, then opens the thread under that id", async () => {
+  const { line, launch } = mount({ tags: PLAIN });
+  await openKanban();
+  await click(await waitFor(() => tileOf(TODO_REF).getByRole("button", { name: "Start" })));
+  await waitFor(() => expect(launch.prepare).toHaveBeenCalledTimes(1));
+
+  const body = line.start.mock.calls[0]?.[1];
+  expect(body).toEqual({ ref: TODO_REF, bot_id: ENGINEER, session_id: expect.any(String) });
+  const prepared = launch.prepare.mock.calls[0] ?? [];
+  expect(prepared[2]).toBe(body?.session_id);
+  expect(line.start.mock.invocationCallOrder[0]).toBeLessThan(
+    launch.prepare.mock.invocationCallOrder[0] ?? 0,
+  );
+}, 30_000);
+
+test("a vault switched to Bots work on their own starts its plain todo card by itself, and no project switch is needed", async () => {
+  const { line } = mount({ tags: PLAIN, autoVaults: [FAKE_WORKSPACE_ID] });
+  await waitFor(() => expect(line.start).toHaveBeenCalledTimes(1));
+  expect(line.start.mock.calls[0]?.[1]).toEqual({
+    ref: TODO_REF,
+    bot_id: ENGINEER,
+    session_id: expect.any(String),
+    auto: true,
+  });
+}, 30_000);
+
+test("a plain todo card starts nothing by itself while the vault is not switched on", async () => {
+  const { line } = mount({ tags: PLAIN, auto: [CODE_ID] });
+  await openKanban();
+  await tileOf(TODO_REF).findByRole("button", { name: "Start" });
+  expect(line.start).not.toHaveBeenCalled();
+});
+
+/** The Engineer's main chat is mid-turn, so a wake of its card goes to a task thread. */
+async function engineerBusy(socket: ReturnType<typeof mount>["socket"]): Promise<void> {
+  await settled();
+  for (const seq of [1, 2]) {
+    await act(async () =>
+      socket.receive({
+        v: 2,
+        type: "vault.sessions",
+        session_id: "",
+        generation: "",
+        request_id: "",
+        seq,
+        data: { live: [engineer.chat_session_id], others: [] },
+      }),
+    );
+  }
+  await act(async () =>
+    socket.receive({
+      v: 2,
+      type: "user.message",
+      session_id: engineer.chat_session_id,
+      generation: GENERATION,
+      request_id: "",
+      seq: 1,
+      data: { text: "Working", command: "", at: AT },
+    }),
+  );
+}
+
+test("a busy wake of a plain card claims its run through Start first, with no late bind", async () => {
+  const { line, launch, bots, socket } = mount({ todoStatus: "blocked", tags: PLAIN });
+  await engineerBusy(socket);
+  await openKanban();
+  const timeouts = vi.spyOn(globalThis, "setTimeout");
+  await click(await screen.findByRole("button", { name: "A · Ship now" }));
+  const undo = await waitFor(() => {
+    const call = timeouts.mock.calls.find((args) => args[1] === UNDO_MS);
+    expect(call).toBeTruthy();
+    return call?.[0] as () => void;
+  });
+  await act(async () => undo());
+  await waitFor(() => expect(launch.prepare).toHaveBeenCalledTimes(1));
+
+  const body = line.start.mock.calls[0]?.[1];
+  expect(body).toEqual({ ref: TODO_REF, bot_id: ENGINEER, session_id: expect.any(String) });
+  expect(launch.prepare.mock.calls[0]?.[2]).toBe(body?.session_id);
+  expect(bots.cardRun).not.toHaveBeenCalled();
+}, 30_000);
+
+test("a Resume that goes through resumeCard (a card with two project tags) claims the run first, with no late bind", async () => {
+  const stopped = seatBot(ENGINEER, "engineer", "Engineer", {
+    card_runs: [
+      {
+        ref: TODO_REF,
+        kind: "task",
+        fixes: 0,
+        state: "ended",
+        started_at: "2026-12-05T10:01:00.000Z",
+        ended_at: "2026-12-05T10:05:00.000Z",
+      },
+    ],
+  } as Partial<BotRow>);
+  const { line, launch, bots } = mount({
+    bots: [stopped, checker()],
+    todoStatus: "working",
+    tags: ["owner/engineer", "project/app", "project/other"],
+  });
+  await openKanban();
+  await click(await screen.findByRole("button", { name: /Resume/ }));
+  await waitFor(() => expect(launch.prepare).toHaveBeenCalledTimes(1));
+
+  expect(line.start).toHaveBeenCalledTimes(1);
+  const body = line.start.mock.calls[0]?.[1];
+  expect(body).toEqual({ ref: TODO_REF, bot_id: ENGINEER, session_id: expect.any(String) });
+  expect(launch.prepare.mock.calls[0]?.[2]).toBe(body?.session_id);
+  expect(bots.cardRun).not.toHaveBeenCalled();
+  // The fake launch API's prepare refuses, so the claimed thread never starts: the claim goes back.
+  await waitFor(() => expect(line.unclaim).toHaveBeenCalledTimes(1));
+}, 30_000);
 
 const publishedBody = {
   ref: REVIEW_REF,

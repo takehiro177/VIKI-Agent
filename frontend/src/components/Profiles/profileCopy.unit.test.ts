@@ -122,9 +122,9 @@ describe("problemText", () => {
     }
   });
 
-  it("says why an auto-mode card chat stopped once its project's switch is off", () => {
+  it("says why an auto-mode card chat stopped once its project's or vault's switch is off", () => {
     expect(problemText("auto_off")).toBe(
-      "Bots work on their own is off for this card's project, so this auto-mode chat can't continue. Turn it back on in the project's Settings, or start the card again.",
+      "Bots work on their own is off for this card's project or vault, so this auto-mode chat can't continue. Turn it back on in the project's Settings or in Settings › Vault, or start the card again.",
     );
   });
 

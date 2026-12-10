@@ -48,23 +48,9 @@ describe("cardStartGaps", () => {
     const r = cardStartGaps(card({ severalProjects: true }), [bot("e", "Engineer")], "w1");
     expect(r?.gaps).toEqual(["one_tag"]);
   });
-  it("asks for a tag when the owner Bot has a folder", () => {
-    const e = bot("e", "Engineer", "w1", "viki");
-    expect(cardStartGaps(card(), [e], "w1")).toEqual({
-      gaps: ["tag"],
-      bot: e,
-      seat: "engineer",
-      seatName: "Engineer",
-    });
-  });
-  it("asks for a tag only when the Engineer has no folder", () => {
-    const e = bot("e", "Engineer");
-    expect(cardStartGaps(card(), [e], "w1")).toEqual({
-      gaps: ["tag"],
-      bot: e,
-      seat: "engineer",
-      seatName: "Engineer",
-    });
+  it("is null for a card with no tag whose owner has a Bot, with or without a folder", () => {
+    expect(cardStartGaps(card(), [bot("e", "Engineer", "w1", "viki")], "w1")).toBeNull();
+    expect(cardStartGaps(card(), [bot("e", "Engineer")], "w1")).toBeNull();
   });
   it("is null for a tagged card whose Bot has no folder or another folder", () => {
     expect(cardStartGaps(card({ project: "viki" }), [bot("e", "Engineer")], "w1")).toBeNull();
@@ -72,9 +58,9 @@ describe("cardStartGaps", () => {
       cardStartGaps(card({ project: "viki" }), [bot("e", "Engineer", "w1", "other")], "w1"),
     ).toBeNull();
   });
-  it("asks for tag and Bot when Engineer owns but has no Bot, taking the seat from the slug", () => {
+  it("asks for a Bot when Engineer owns a card with no tag but has no Bot, taking the seat from the slug", () => {
     expect(cardStartGaps(card(), [], "w1")).toEqual({
-      gaps: ["tag", "bot"],
+      gaps: ["bot"],
       bot: null,
       seat: "engineer",
       seatName: "Engineer",
@@ -82,13 +68,13 @@ describe("cardStartGaps", () => {
   });
   it("ignores an Engineer Bot of another vault", () => {
     const r = cardStartGaps(card(), [bot("e", "Engineer", "w2", "viki")], "w1");
-    expect(r?.gaps).toEqual(["tag", "bot"]);
+    expect(r?.gaps).toEqual(["bot"]);
     expect(r?.bot).toBeNull();
   });
-  it("stays silent for a vault-only Writer card with no tag and no folder", () => {
+  it("asks for a Bot for a card with no tag whose Writer or owner seat has no Bot", () => {
     expect(cardStartGaps(card({ owners: ["writer"] }), [bot("w", "Writer")], "w1")).toBeNull();
-    expect(cardStartGaps(card({ owners: ["writer"] }), [], "w1")).toBeNull();
-    expect(cardStartGaps(card({ owners: [] }), [], "w1")).toBeNull();
+    expect(cardStartGaps(card({ owners: ["writer"] }), [], "w1")?.gaps).toEqual(["bot"]);
+    expect(cardStartGaps(card({ owners: [] }), [], "w1")?.gaps).toEqual(["bot"]);
   });
   it("asks for a Bot when a tagged card has no owner Bot", () => {
     const r = cardStartGaps(card({ project: "viki" }), [], "w1");

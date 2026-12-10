@@ -32,6 +32,7 @@ from viki_agent.voice.voicebox_http import DEFAULT_URL, MODEL_SIZES, loopback
 MAX_DOCUMENT_BYTES = 65536  # matches storage._SETTINGS_SCHEMA's `document` CHECK upper bound
 MAX_CHAT_WORKSPACES = 3  # chat.workspace_ids: ADR-050's cap on projects shared with vault chats
 MAX_AUTO_PROJECTS = 32  # bots.auto_projects: code folders whose Bots may work on their own
+MAX_AUTO_VAULTS = 32  # bots.auto_vaults: vaults whose Bots may work on their own
 MAX_CLAUDE_ACCOUNTS = 8  # chat.claude_accounts: the Claude homes the user adds besides the default
 MAX_ACCOUNT_PICKS = 128  # chat.claude_account_picks: folder and Bot picks kept at once
 MAX_ACCOUNT_LABEL = 40
@@ -446,6 +447,11 @@ KEYS: Mapping[str, SettingSpec] = {
     "bots.auto_projects": _spec(
         "bots.auto_projects", "string", None, "[]", "next_session", True, max_len=2048
     ),
+    # Vault workspace ids whose Bots work on their own; read with `auto_vault_ids`. Outside
+    # agent_api.CHANGE_SETTINGS, so a chat's change waits for the owner's Apply.
+    "bots.auto_vaults": _spec(
+        "bots.auto_vaults", "string", None, "[]", "next_session", True, max_len=2048
+    ),
 }
 
 # Keys an earlier version stored and this one no longer has: `locale.language` chose the UI
@@ -691,6 +697,16 @@ def auto_project_ids(value: object) -> frozenset[str]:
         return frozenset()
     try:
         return frozenset(json.loads(_workspace_id_list(value, MAX_AUTO_PROJECTS)))
+    except _FieldError:
+        return frozenset()
+
+
+def auto_vault_ids(value: object) -> frozenset[str]:
+    """The workspace ids in a `bots.auto_vaults` value; anything unparsable reads as empty."""
+    if not isinstance(value, str):
+        return frozenset()
+    try:
+        return frozenset(json.loads(_workspace_id_list(value, MAX_AUTO_VAULTS)))
     except _FieldError:
         return frozenset()
 
@@ -967,6 +983,8 @@ def _validate_change(key: str, value: object) -> object | None:
             return _workspace_id_list(normalized)
         if key == "bots.auto_projects":
             return _workspace_id_list(normalized, MAX_AUTO_PROJECTS)
+        if key == "bots.auto_vaults":
+            return _workspace_id_list(normalized, MAX_AUTO_VAULTS)
         if key == "chat.claude_accounts":
             return _claude_accounts(normalized)
         if key == "chat.claude_account_picks":

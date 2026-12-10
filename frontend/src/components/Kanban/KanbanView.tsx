@@ -81,7 +81,7 @@ export interface KanbanViewProps {
   nowMs?: number;
   /** Extra chip under a card's meta line, keyed by the card ref; null or no prop adds nothing. */
   cardChip?: (ref: string) => ReactNode;
-  /** Start on a todo or working card whose `startTarget` answers start, and a stopped code
+  /** Start on a todo or working card whose `startTarget` answers start, and a stopped
    * card's Resume. App claims the run on the server, then opens the thread with the claimed
    * session. Resolves once the thread is open; rejects with the refusal (an error carrying a
    * string `code`). The button is busy meanwhile; without the prop a card shows neither the
@@ -94,6 +94,9 @@ export interface KanbanViewProps {
   /** Workspace ids of the projects switched to Bots work on their own: a todo card of one is
    * checked as the automatic start, the others as the owner's. */
   autoIds?: ReadonlySet<string>;
+  /** This vault is switched to Bots work on their own: a todo card with no project is checked as
+   * the automatic start, as a project card is with its project in `autoIds`. */
+  autoVault?: boolean;
   /** The card's card-copy row in the Projects facts, by card ref: null with none, `openPr` true
    * once its branch has an open pull request. App computes it. */
   cardCopy?: (ref: string) => { openPr: boolean; merged?: boolean } | null;
@@ -279,14 +282,12 @@ function noLink(published: unknown): boolean {
 }
 
 const START_NOTE: Record<string, Key | undefined> = {
-  tag: "kanban.start.no_project",
   one_tag: "kanban.start.several_projects",
   bot: "kanban.start.no_owner",
-  "tag,bot": "kanban.start.no_project_no_seat_bot",
 };
 
 function startNote(card: KanbanCard, setup: CardStartGaps): string {
-  return tf(START_NOTE[setup.gaps.join(",")] ?? "kanban.start.no_project", {
+  return tf(START_NOTE[setup.gaps.join(",")] ?? "kanban.start.no_owner", {
     bot: setup.bot ? botName(setup.bot) : "",
     project: card.project ?? "",
     seat: setup.seatName ?? "",
@@ -316,6 +317,7 @@ export function KanbanView({
   onStartCard,
   onCheckStarts,
   autoIds,
+  autoVault,
   cardCopy,
   readPublish,
   onPublishCard,
@@ -418,7 +420,11 @@ export function KanbanView({
         checkItems.push({
           ref: card.ref,
           bot_id: target.botId,
-          auto: card.status === "todo" && project !== undefined && autoIds?.has(project) === true,
+          auto:
+            card.status === "todo" &&
+            (card.project === undefined
+              ? autoVault === true
+              : project !== undefined && autoIds?.has(project) === true),
         });
       }
     }
@@ -664,7 +670,7 @@ export function KanbanView({
     if (resumingRef.current) return;
     const view = runs.get(item.card.ref);
     if (!view) return;
-    // A code card (the Start target) resumes through Start, so its worktree is reused;
+    // A card that is a Start target resumes through Start, so its worktree is reused;
     // any other card keeps `onResume`, with the run's own Bot.
     const target = onStartCard ? startTarget(item.card, bots, workspaceId) : null;
     const starting = target?.kind === "start" ? target : null;

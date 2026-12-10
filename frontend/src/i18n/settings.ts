@@ -57,12 +57,16 @@ export const catalog = defineCatalog({
     "settings.tab.bots": "Bots",
     "settings.bots.rules_title": "When a card starts by itself",
     "settings.bots.rule_switch":
-      "Its project is switched to Bots work on their own, in Projects › the project › Settings.",
+      "A code card's project is switched to Bots work on their own, in Projects › the project › Settings; a vault card's vault is switched on, in Settings › Vault.",
     "settings.bots.rule_tag":
-      "The card is in To do with exactly one project/<slug> tag naming a registered project.",
+      "The card is in To do. A code card has exactly one project/<slug> tag naming a registered project; a card with no project tag is worked in the vault.",
     "settings.bots.rule_bot": "Its owner seat has a Bot.",
     "settings.bots.rules_note":
       "A VIKI Agent window has to be open on the vault, and at most 2 such cards run at once. This page only shows these settings; change each one where it lives.",
+    "settings.bots.vault_title": "This vault",
+    "settings.bots.vault_on": "Bots work on their own: on",
+    "settings.bots.vault_off": "Bots work on their own: off",
+    "settings.bots.open_vault": "Open Vault settings",
     "settings.bots.projects_title": "Projects switched on",
     "settings.bots.projects_empty": "No project is switched to Bots work on their own.",
     "settings.bots.open_project": "Open {project} settings",
@@ -87,6 +91,10 @@ export const catalog = defineCatalog({
       "Couldn't switch the model. Try again, or edit the profile in Bot settings.",
     "settings.vault.lead":
       "Your vault holds your notes and is where chats start. A project's trust, sharing and Claude account are on its page in Projects.",
+    "settings.vault.auto": "Bots work on their own",
+    "settings.vault.auto_desc":
+      "While a VIKI Agent window is open on this vault, a To do card with no project tag whose owner seat has a Bot starts by itself, at most 2 cards at once with the code cards; a stopped card waits for your Start. Its chats work in the vault itself, among your notes. Claude Code's auto mode decides most of their steps instead of asking you; what it still asks shows in Needs you on Kanban. A guard refuses the Bots' pushes and GitHub changes, and their rules tell them to ask you before deleting, sending or paying.",
+    "settings.vault.auto_why": "Only the open, saved vault can switch this on.",
     "settings.vault.account_heading": "Claude account per vault",
     "settings.vault.account_hint":
       "New chats in a vault run on the account chosen here, unless the chat or its Bot chooses another.",

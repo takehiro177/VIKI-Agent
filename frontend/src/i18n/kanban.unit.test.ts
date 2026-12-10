@@ -37,16 +37,12 @@ describe("kanban card-line words", () => {
   });
 
   it("word every reason Start can be refused", () => {
-    for (const reason of [
-      "no_project",
-      "several_projects",
-      "no_owner",
-      "no_project_no_seat_bot",
-      "open_bots",
-    ]) {
+    for (const reason of ["several_projects", "no_owner", "open_bots"]) {
       expect(words[`kanban.start.${reason}`], reason).toBeTruthy();
     }
     for (const gone of [
+      "kanban.start.no_project",
+      "kanban.start.no_project_no_seat_bot",
       "kanban.start.not_granted",
       "kanban.start.no_project_no_bot_project",
       "kanban.start.open_bot_settings",
@@ -100,6 +96,13 @@ describe("kanban card-line words", () => {
     );
     expect(en["kanban.refusal.card_cleaning"]).toBe(
       "This card's earlier worktree is still being cleaned up.",
+    );
+  });
+
+  it("word the vault switch refusal", () => {
+    expect(CARD_LINE_REFUSALS).toContain("auto_vault_off");
+    expect(en["kanban.refusal.auto_vault_off"]).toBe(
+      "This vault doesn't let its Bots work on their own.",
     );
   });
 

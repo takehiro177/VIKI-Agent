@@ -1,4 +1,4 @@
-"""The window's Kanban code-card writes, window token only: the owner's click, or the window's
+"""The window's Kanban card writes, window token only: the owner's click, or the window's
 automatic first start: `POST /api/v2/kanban/{vault_id}/start` (`CardLine.start`, 201),
 `.../publish` (`CardPublish.publish`, 201) and `.../release` (`CardLine.release`, 200). Start's
 body takes an optional `auto`, exactly `true` when sent (else `invalid_body`): sent only for the
@@ -99,6 +99,7 @@ STATUS = {
             "nothing_to_publish",
             "baseline_changed",
             "auto_off",
+            "auto_vault_off",
             "auto_held",
             "auto_full",
             "card_started",
@@ -153,6 +154,7 @@ MESSAGES = {
     "vault_unavailable": "Can't read the vault right now. Try again in a moment.",
     "push_unknown": "The push didn't finish in time. Refresh to see whether it went through.",
     "auto_off": "This project doesn't let its Bots work on their own.",
+    "auto_vault_off": "This vault doesn't let its Bots work on their own.",
     "auto_held": "Cards don't start by themselves right now. Try again later.",
     "auto_full": "Enough cards started by themselves are running. This one waits.",
     "card_started": "This card has started before, so it waits for your Start.",

@@ -352,26 +352,22 @@ export function wakeTarget(
   return first === undefined ? null : { seat: first };
 }
 
-export type StartRefusal = "no_project" | "several_projects" | "no_owner";
+export type StartRefusal = "several_projects" | "no_owner";
 
 export type StartTarget =
   | { kind: "start"; botId: string; bot: BotRow }
   | { kind: "refused"; reason: StartRefusal };
 
-/** Where Start on a todo or working card goes: the card's owner Bot (`wakeTarget`'s pick) when the
- * card has one project tag, else why not. Null for a card in any other status: it has no Start. */
+/** Where Start on a todo or working card goes: the card's owner Bot (`wakeTarget`'s pick) unless
+ * the card has several project tags, else why not. A card with no project tag is worked in the
+ * vault. Null for a card in any other status: it has no Start. */
 export function startTarget(
   card: KanbanCard,
   bots: readonly BotRow[],
   workspaceId: string,
 ): StartTarget | null {
   if (card.status !== "todo" && card.status !== "working") return null;
-  if (card.project === undefined) {
-    return {
-      kind: "refused",
-      reason: card.severalProjects ? "several_projects" : "no_project",
-    };
-  }
+  if (card.severalProjects) return { kind: "refused", reason: "several_projects" };
   const owner = wakeTarget(card.owners, bots, workspaceId);
   if (owner === null || !("bot" in owner)) return { kind: "refused", reason: "no_owner" };
   const { bot } = owner;

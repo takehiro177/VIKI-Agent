@@ -18,10 +18,12 @@ from viki_agent.app import settings as settings_module
 from viki_agent.app.settings import (
     KEYS,
     MAX_AUTO_PROJECTS,
+    MAX_AUTO_VAULTS,
     SettingsConflict,
     SettingsError,
     SettingsService,
     auto_project_ids,
+    auto_vault_ids,
 )
 from viki_agent.state import AppState, Prefs, user_defaults
 from viki_agent.storage import SessionStore, StateError
@@ -2067,7 +2069,7 @@ def test_decision_keys_sit_together_after_voice_speak_while_writing() -> None:
     keys = list(KEYS)
     start = keys.index("voice.speak_while_writing") + 1
     assert keys[start] == "decision.enabled"
-    assert keys[-10:] == [
+    assert keys[-11:] == [
         "decision.launcher_session",
         "layout.launcher",
         "layout.launcher_panel",
@@ -2078,6 +2080,7 @@ def test_decision_keys_sit_together_after_voice_speak_while_writing() -> None:
         "bots.auto_dream",
         "bots.max_tasks",
         "bots.auto_projects",
+        "bots.auto_vaults",
     ]
 
 
@@ -2509,7 +2512,7 @@ def test_bot_icons_stored_bad_value_reads_as_default(tmp_path: Path) -> None:
 def test_bots_max_tasks_key_sits_after_auto_dream_with_its_bounds() -> None:
     keys = list(KEYS)
     assert keys.index("bots.max_tasks") == keys.index("bots.auto_dream") + 1
-    assert keys[-2] == "bots.max_tasks"
+    assert keys[-3] == "bots.max_tasks"
     spec = KEYS["bots.max_tasks"]
     assert (spec.kind, spec.allowed, spec.default) == ("number", None, 5)
     assert (spec.applies, spec.personal, spec.bounds) == ("now", False, (1, 10))
@@ -2517,7 +2520,7 @@ def test_bots_max_tasks_key_sits_after_auto_dream_with_its_bounds() -> None:
 
 def test_bots_auto_projects_key_sits_after_max_tasks() -> None:
     keys = list(KEYS)
-    assert keys[-1] == "bots.auto_projects"
+    assert keys[-2] == "bots.auto_projects"
     assert keys.index("bots.auto_projects") == keys.index("bots.max_tasks") + 1
     spec = KEYS["bots.auto_projects"]
     assert (spec.kind, spec.allowed, spec.default) == ("string", None, "[]")
@@ -2575,6 +2578,72 @@ def test_auto_project_ids_reads_junk_as_empty(value: object) -> None:
 
 def test_auto_project_ids_reads_canonical_ids() -> None:
     assert auto_project_ids(json.dumps([CID_B, CID_A])) == frozenset({CID_A, CID_B})
+
+
+def test_bots_auto_vaults_key_sits_last() -> None:
+    from viki_agent.app import agent_api
+
+    keys = list(KEYS)
+    assert keys[-1] == "bots.auto_vaults"
+    assert keys.index("bots.auto_vaults") == keys.index("bots.auto_projects") + 1
+    spec = KEYS["bots.auto_vaults"]
+    assert (spec.kind, spec.allowed, spec.default) == ("string", None, "[]")
+    assert (spec.applies, spec.personal, spec.max_len) == ("next_session", True, 2048)
+    assert "bots.auto_vaults" in agent_api.SAFETY_SETTINGS
+    assert "bots.auto_vaults" not in agent_api.CHANGE_SETTINGS
+
+
+def test_bots_auto_vaults_saves_sorted_canonical_and_reads_back(tmp_path: Path) -> None:
+    service = _service(_store(tmp_path))
+    ids = [str(uuid.UUID(int=i)) for i in (3, 1, 2)]
+    saved, _replayed = service.patch(CID_A, 0, {"bots.auto_vaults": json.dumps(ids)})
+    ordered = sorted(ids)
+    assert saved.effective["bots.auto_vaults"] == json.dumps(ordered, separators=(",", ":"))
+    assert auto_vault_ids(saved.effective["bots.auto_vaults"]) == frozenset(ids)
+    reset, _replayed = service.patch(CID_B, saved.document.revision, {"bots.auto_vaults": None})
+    assert reset.effective["bots.auto_vaults"] == "[]"
+    assert auto_vault_ids(reset.effective["bots.auto_vaults"]) == frozenset()
+
+
+def test_bots_auto_vaults_takes_the_cap_and_no_more(tmp_path: Path) -> None:
+    service = _service(_store(tmp_path))
+    ids = [str(uuid.UUID(int=i)) for i in range(MAX_AUTO_VAULTS)]
+    saved, _replayed = service.patch(CID_A, 0, {"bots.auto_vaults": json.dumps(ids)})
+    assert len(auto_vault_ids(saved.effective["bots.auto_vaults"])) == MAX_AUTO_VAULTS == 32
+    over = [str(uuid.UUID(int=i)) for i in range(MAX_AUTO_VAULTS + 1)]
+    with pytest.raises(SettingsError) as failure:
+        service.patch(ident(), saved.document.revision, {"bots.auto_vaults": json.dumps(over)})
+    assert failure.value.fields == {"bots.auto_vaults": "not_allowed"}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "not json",
+        "{}",
+        json.dumps([CID_A, CID_A]),
+        json.dumps([CID_A.upper()]),
+        json.dumps(["not-a-uuid"]),
+        json.dumps([1]),
+    ],
+)
+def test_bots_auto_vaults_refusals(tmp_path: Path, value: str) -> None:
+    service = _service(_store(tmp_path))
+    with pytest.raises(SettingsError) as failure:
+        service.patch(ident(), 0, {"bots.auto_vaults": value})
+    assert failure.value.fields == {"bots.auto_vaults": "not_allowed"}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, 7, "", "not json", "{}", '["x"]', json.dumps([CID_A.upper()]), json.dumps([CID_A, 3])],
+)
+def test_auto_vault_ids_reads_junk_as_empty(value: object) -> None:
+    assert auto_vault_ids(value) == frozenset()
+
+
+def test_auto_vault_ids_reads_canonical_ids() -> None:
+    assert auto_vault_ids(json.dumps([CID_B, CID_A])) == frozenset({CID_A, CID_B})
 
 
 def test_bots_max_tasks_saves_whole_numbers_in_bounds_and_resets(tmp_path: Path) -> None:

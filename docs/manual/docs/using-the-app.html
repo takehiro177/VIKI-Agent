@@ -1673,13 +1673,17 @@ otherwise archives it with its branch kept. After a release, while the worktree 
 (for example kept for its open pull request), a reopened card&#x27;s <strong>Start</strong> continues on the same
 worktree and branch.</li>
 </ol>
+<p><strong>Vault cards.</strong> A todo or working card with no <code>project/&lt;slug&gt;</code> tag, and a Bot of the vault that
+works its owner seat, shows <strong>Start</strong>. It opens that Bot&#x27;s task chat in the vault, with no
+worktree. In a vault with <strong>Bots work on their own</strong> on (<strong>Settings › Vault</strong>), a vault card
+starts by itself under the same rules, and its chats run in auto mode.</p>
 <p>In a project with <strong>Bots work on their own</strong> on (project <strong>Settings</strong>), the card&#x27;s Engineer,
 Checker and fix sessions run in auto mode: Claude Code&#x27;s auto mode decides most of their commands
 instead of you, unless the Bot&#x27;s profile pins a mode. What it still asks shows in Kanban&#x27;s
 <strong>Needs you</strong> as
 &quot; is waiting for you in its chat.&quot; with <strong>Open chat</strong>. Switching the project off stops a
 card&#x27;s auto chat at its next start or resume, with &quot;Bots work on their own is off for this card&#x27;s
-project, so this auto-mode chat can&#x27;t continue&quot;, unless your default mode is Auto.</p>
+project or vault, so this auto-mode chat can&#x27;t continue&quot;, unless your default mode is Auto.</p>
 <p>In that project a card can also start by itself. While a VIKI Agent window is open on the vault, a
 todo code card with exactly one <code>project/&lt;slug&gt;</code> tag of that project, starts
 within about a minute. At most 2 such cards run at once; your own <strong>Start</strong> clicks don&#x27;t count.

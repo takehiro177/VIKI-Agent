@@ -686,7 +686,7 @@ none of its own while one is open, so one stays free for yours.
 **Under Decision, VIKI starts a Bot only through its own tested routine, under Start Bots' work.
 Outside Decision, the Checker launcher starts the Checker on a card set to review and the card's
 Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)), and the card starter
-starts a never-started `todo` card in a project you switched on, two at a time
+starts a never-started `todo` card in a project or vault you switched on, two at a time
 ([The card starter](security.md#the-card-starter)). In the same projects the card publisher
 pushes a card's checked commit and opens its draft pull request after the Checker passes it
 ([Automatic Card Publish](security.md#pull-request-writes-from-the-window)). Stop all holds the card starter for one

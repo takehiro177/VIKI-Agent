@@ -380,9 +380,13 @@ route or control only once it is implemented and tested. The read and wire contr
    profile chat. A Bot's card session gets `auto` another way: `ProfileLaunchService.prepare`
    chooses it when the card's trusted project is switched on in `bots.auto_projects`, the Bot's
    profile pins no mode, and the session's own card run (or the copy bound to this session)
-   belongs to that Bot; it is neither a header pick nor a permission update. Every start and
-   resume rechecks the switch and the project's trust (`auto_off`) unless the default mode is
-   Auto. A worker chat's mode comes only from the owner's **Worker chats** setting
+   belongs to that Bot; a card run that reaches no copy, on a card with no `worktree_cards` link, gets
+   `auto` when its vault is in `bots.auto_vaults` and is a registered, persistent ordinary or
+   protected vault and the run belongs to that Bot; it is neither a header pick nor a permission
+   update. Every start and
+   resume rechecks the switch and the project's trust, or the vault's switch (`auto_off`) unless the default mode is
+   Auto; a vault card session whose card run is no longer on record (pruned) is not rechecked.
+   A worker chat's mode comes only from the owner's **Worker chats** setting
    (`chat.worker_mode`, outside `CHANGE_SETTINGS`): when `WorkerChats.start` admits the worker it
    stores Ask as `manual` and Auto as `auto`, and Off (the default) starts none; the calling chat
    names no mode. Every spawn of a worker, resume included, refuses `auto` unless Worker chats or
