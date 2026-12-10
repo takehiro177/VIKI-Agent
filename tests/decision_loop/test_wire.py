@@ -339,13 +339,27 @@ LINE_KEYS = [
     "flag",
     "state",
     "title",
+    "detail",
     "since",
+    "until",
     "source",
     "percent",
+    "count",
+    "total",
+    "number",
     "worktree",
     "action",
 ]
-PICTURE_COUNTS = {"chats": 4, "worktrees": 2, "cards": 7, "checks": 1, "approvals": 2, "tasks": 9}
+PICTURE_COUNTS = {
+    "chats": 4,
+    "terminals": 1,
+    "worktrees": 2,
+    "pulls": 1,
+    "cards": 7,
+    "checks": 1,
+    "approvals": 2,
+    "tasks": 9,
+}
 
 
 def _picture_line(**changes: Any) -> PictureLine:
@@ -394,9 +408,14 @@ def test_a_seen_picture_is_the_pages_picture() -> None:
         "flag": "waiting",
         "state": "needs",
         "title": "",
+        "detail": "",
         "since": "2026-12-09T11:40:00.000Z",
+        "until": "",
         "source": "chat watch",
         "percent": None,
+        "count": None,
+        "total": None,
+        "number": None,
         "worktree": "d2-picture",
         "action": {
             "type": "open_chat",
@@ -449,12 +468,73 @@ def test_lines_keep_the_order_the_picture_built() -> None:
     assert [line["key"] for line in _page_picture(picture)["lines"]] == ["c", "a", "b"]
 
 
-def test_counts_are_the_six_names_whatever_the_picture_holds() -> None:
+def test_new_fields_ride_on_their_lines_and_a_limit_has_no_action() -> None:
+    pull = _picture_line(
+        kind="pull",
+        key="tree",
+        flag="checks_failed",
+        state=None,
+        title="Fix the garden gate",
+        source="github",
+        action=ActionSpec("open_code", "Open in Code", False, workspace_id=SCOPE),
+        count=1,
+        total=4,
+        number=12,
+    )
+    limit = _picture_line(
+        kind="limit",
+        key="five_hour",
+        flag="nearly_full",
+        state=None,
+        worktree=None,
+        since=None,
+        source="plan limits",
+        action=None,
+        percent=85,
+        until=PICTURE_AT + timedelta(hours=3),
+    )
+    shown_pull, shown_limit = _page_picture(_picture(pull, limit))["lines"]
+    assert (shown_pull["count"], shown_pull["total"], shown_pull["number"]) == (1, 4, 12)
+    assert (shown_pull["until"], shown_pull["detail"]) == ("", "")
+    assert (shown_limit["percent"], shown_limit["until"]) == (85, "2026-12-09T15:00:00.000Z")
+    assert (shown_limit["since"], shown_limit["action"]) == ("", None)
+
+
+def test_a_line_with_no_action_is_dropped_unless_it_is_a_limit() -> None:
+    lines = _page_picture(_picture(_picture_line(action=None)))["lines"]
+    assert lines == []
+
+
+def test_a_card_question_is_cleaned_and_cut() -> None:
+    question = "Which bed " + CONTROL[0] + "gets the tomatoes? " + "x" * wire.MAX_TEXT
+    card = _picture_line(
+        kind="card",
+        key="kanban/Trip.md",
+        flag="question",
+        state=None,
+        worktree=None,
+        detail=question,
+        source="kanban",
+        action=ActionSpec(
+            "open_note", "Open note", False, workspace_id=SCOPE, ref="kanban/Trip.md"
+        ),
+    )
+    (view,) = _page_picture(_picture(card))["lines"]
+    assert wire._utf16_len(view["detail"]) == wire.MAX_TEXT  # pyright: ignore[reportPrivateUsage]
+    assert view["detail"].startswith("Which bed gets the tomatoes? x") and view["detail"].endswith(
+        "…"
+    )
+    assert CONTROL[0] not in view["detail"]
+
+
+def test_counts_are_the_eight_names_whatever_the_picture_holds() -> None:
     picture = Picture(SCOPE, PICTURE_AT, True, {"chats": 3, "bot_runs": 5}, ())
     counts = _page_picture(picture)["counts"]
     assert counts == {
         "chats": 3,
+        "terminals": 0,
         "worktrees": 0,
+        "pulls": 0,
         "cards": 0,
         "checks": 0,
         "approvals": 0,
@@ -1025,15 +1105,22 @@ def test_example_views_are_fresh_each_call() -> None:
     assert len(wire.example_views()["launcher"]["items"]) == 35
 
 
-def _client_vocabularies() -> dict[str, tuple[str, ...]]:
-    """Every `export const NAME = [...] as const;` list in types.ts, spreads expanded."""
+def _client_vocabularies() -> dict[str, Any]:
+    """Every `export const NAME = [...] as const;` list in types.ts, spreads expanded, and
+    `PICTURE_FLAGS`, the `{ kind: [...] } as const` object, as a dict of tuples."""
     source = (CLIENT / "types.ts").read_text(encoding="utf-8")
-    found: dict[str, tuple[str, ...]] = {}
+    found: dict[str, Any] = {}
     for name, members in re.findall(r"export const (\w+) = \[(.*?)\] as const;", source, re.S):
         spread = tuple(
             value for other in re.findall(r"\.\.\.(\w+)", members) for value in found[other]
         )
         found[name] = (*spread, *re.findall(r'"([^"]*)"', members))
+    flags = re.search(r"export const PICTURE_FLAGS = \{(.*?)\} as const;", source, re.S)
+    assert flags is not None
+    found["PICTURE_FLAGS"] = {
+        kind: tuple(re.findall(r'"([^"]*)"', members))
+        for kind, members in re.findall(r"(\w+): \[(.*?)\]", flags.group(1), re.S)
+    }
     return found
 
 
@@ -1065,8 +1152,8 @@ def test_vocabularies_match_the_client_types() -> None:
         "GIT_STATES": wire.GIT_STATES,
         "FINDING_KINDS": contracts.FINDING_KINDS,
         "PICTURE_COUNTS": picture.COUNTS,
-        # the source strings are private constants in picture.py, so they are spelled out here
-        "PICTURE_SOURCES": ("chat watch", "kanban", "saved checks", "vault tasks"),
+        "PICTURE_SOURCES": picture.SOURCES,
+        "PICTURE_FLAGS": dict(picture.FLAGS),
         "PICTURE_ACTIONS": ("open_chat", "open_note", "open_code"),
     }
 

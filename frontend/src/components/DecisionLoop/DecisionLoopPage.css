@@ -8,6 +8,11 @@
    `.messaging-config-field`/`.messaging-config-actions`; the confirm line ports
    VaultBrowser/RecoveryPanel.css's `.recovery-confirm`. */
 
+/* Back starts at the same inset as the page's title. */
+.page-back:has(+ .dloop-page) {
+  padding-inline: clamp(16px, 3vw, 40px);
+}
+
 .dloop-page {
   display: flex;
   flex-direction: column;

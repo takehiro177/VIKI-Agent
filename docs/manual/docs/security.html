@@ -369,10 +369,16 @@ repository, at most 2 repositories. It runs when Projects opens, on <strong>Refr
 window pull request action, push or sync, never on a timer, on returning to the window or when
 a turn ends. A chat can read the same answer with <code>viki-agent project pulls &lt;project-id&gt;</code>
 (Bot worktrees left out).</div></li>
+<li><strong class="label-term">Decision&#x27;s pull request read</strong><div class="label-body">Decision reads on its own checks, about every minute by
+default and soon after you switch chats or return to the window, only while <strong>Pull requests</strong>
+is on in <a href="decision-engine.html#what-viki-watches">What VIKI watches</a>. It reads one folder at each
+check, at most once per folder every 10 minutes, and never waits for a <code>gh</code> slot: when both are
+busy the read is skipped.</div></li>
 <li><strong class="label-term">Sign-in</strong><div class="label-body"><code>gh</code> contacts GitHub with its own sign-in. VIKI Agent reads no GitHub token and
 never runs <code>gh auth</code>; sign <code>gh</code> in or out yourself in a terminal.</div></li>
-<li><strong class="label-term">What it keeps</strong><div class="label-body">nothing. Issues are read when you open the tab or search, and a pull request
-when the <strong>Pull request</strong> tab shows it or you choose <strong>Refresh</strong>; none is stored. <code>gh</code>&#x27;s own error output is never
+<li><strong class="label-term">What it keeps</strong><div class="label-body">Decision keeps its last reading of each folder in memory until VIKI Agent
+restarts. Nothing else is stored: issues are read when you open the tab or search, and a pull
+request when the <strong>Pull request</strong> tab shows it or you choose <strong>Refresh</strong>. <code>gh</code>&#x27;s own error output is never
 shown or logged; VIKI Agent&#x27;s log keeps only its exit code.</div></li>
 <li><strong class="label-term">Issue text is external text</strong><div class="label-body">anyone who can open an issue on that repository can write its
 title and text. VIKI Agent removes control, format and other invisible characters — zero-width,

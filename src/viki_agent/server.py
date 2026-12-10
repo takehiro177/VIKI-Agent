@@ -161,6 +161,7 @@ from viki_agent.decision_loop import detectors
 from viki_agent.decision_loop.agenda import DecisionAgenda
 from viki_agent.decision_loop.api import decision_loop_routes
 from viki_agent.decision_loop.app_look import AppLookReader
+from viki_agent.decision_loop.card_reads import CardReads
 from viki_agent.decision_loop.chat_watch import ChatWatch
 from viki_agent.decision_loop.check_host import SavedCheckHost
 from viki_agent.decision_loop.code_look import CodeLookReader
@@ -179,6 +180,7 @@ from viki_agent.decision_loop.model import DecisionModel, TypeSafeHttp
 from viki_agent.decision_loop.picture import links_of
 from viki_agent.decision_loop.presence import PresenceTracker
 from viki_agent.decision_loop.service import DecisionLoopService
+from viki_agent.decision_loop.sight import Sight
 from viki_agent.decision_loop.stats import DecisionLoopStats
 from viki_agent.decision_loop.store import DecisionLoopStore
 from viki_agent.decision_loop.vault_look import VaultLookReader
@@ -3606,6 +3608,16 @@ def create_app(
         )
         # On the presence tracker's clock, so "opened since it finished" compares one clock.
         decision_watch = ChatWatch(monotonic=loop_clock.monotonic)
+        # The picture's other reads: git health, a folder's pull requests through a `gh` slot it
+        # never waits for (a busy `gh` is tried again on a later pass), the waiting cards' bodies
+        # in the vault and the open terminals.
+        pulls_now = pull_reader
+        decision_sight = Sight(
+            health=code_health.read if code_health is not None else None,
+            pulls=(lambda ws: pulls_now.project(ws, wait=0.0)) if pulls_now is not None else None,
+            cards=CardReads(lambda ws, ref: reader.read(ws, ref).source),
+            terminals=terminals.rows,
+        )
         decision_engine = DecisionLoopEngine(
             decision_store,
             decision_agenda,
@@ -3642,6 +3654,7 @@ def create_app(
             )
             if worktree_service is not None
             else None,
+            sight=decision_sight,
         )
         decision_watch.bind_wake(lambda: decision_engine.wake("change"))
         tasks.bind_cards(lambda: decision_engine.wake("change"))
