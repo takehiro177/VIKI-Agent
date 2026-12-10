@@ -65,7 +65,7 @@ The row **What VIKI sees** shows counts and only the lines that need you, each w
 - Message drafts: Draft a handoff when your chat's context is 70% full or more, and Draft literature notes after a reply fetched web pages. VIKI puts a draft in the message box only when you select it, and sends nothing.
 - Saved checks: a trusted project at a new commit your saved checks have not run on, with **Run checks**.
 - Inbox suggestions: captures waiting for a destination, with **Triage inbox** and **Suggest destinations**. Nothing in your vault changes until you send the filing draft.
-- Chats left unopened: a chat that finished two hours ago or more and that you have not opened, as **Ready for you** with **Open the chat**. VIKI knows only the chats that finished since the app started.
+- Chats that need a push: a chat that finished two hours ago or more and that you have not opened (**Ready for you**), a turn with no activity for an hour (**Report**), a turn that failed an hour ago or more in a chat you have not opened (**Report**, with a button that drafts a message asking the chat to carry on), and a chat 80 % full or more and quiet for an hour (**Suggestion**, with a button that drafts a handoff). Each has **Open the chat**. VIKI knows only the chats it has seen since the app started.
 - Worker chats: under **Running chats**, each worker chat VIKI started reads "Worker in {worktree} — running {time}", with **Open** and **Stop**. **Stop all** ends them too, along with the Bot runs VIKI started.
 
 The start action, such as **Take a look**, shows while the grant is **Ask first**; under **Allowed** VIKI starts the work itself. Most items close once what they report clears or their work has started.
