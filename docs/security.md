@@ -669,9 +669,11 @@ the card through Claude Code's permissions, as in their other chats.
   default mode is Auto. A vault card has no Bot worktree, so its auto-mode chat works in the vault
   itself, among your notes; what auto mode still asks shows in Needs you, and a guard refuses the
   Bots' pushes and GitHub changes. When a vault passes 256 card runs, VIKI Agent deletes ended
-  ones beyond that number, thread, task and routine runs before check and fix runs, oldest first; a
-  vault card's chat whose run was deleted is not rechecked, so an old chat of that kind that you
-  reopen yourself continues in the mode it started with. A process that is already running
+  ones beyond that number, thread, task and routine runs before check and fix runs, oldest first,
+  but it keeps each vault card's newest task run, so a stopped vault card still counts as started
+  and waits for your Start; the card's other runs can be deleted, and a vault card's chat whose
+  run was deleted is not rechecked, so an old chat of that kind that you reopen yourself
+  continues in the mode it started with. A process that is already running
   continues until its turn ends or you stop it.
   Auto mode can fall back to Manual for a model it does not support, and then every call asks. The
   push guard above applies in auto mode as in any Bot session; it is the one VIKI Agent check on

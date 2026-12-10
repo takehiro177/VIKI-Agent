@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import uuid
 from typing import Any
 
 import pytest
@@ -27,11 +28,13 @@ from tests.workspace_code.test_worktrees import (
 from viki_agent.app.settings import SettingsError
 from viki_agent.automation.kanban import card_key
 from viki_agent.code.card_line import MAX_AUTO_CARDS
+from viki_agent.messaging import card_runs
 from viki_agent.session import now_iso
 
 pytestmark = needs_git
 
 PLAIN = "owner/research"
+NEWER = "2099-01-01T00:00:00.000Z"  # later than any run the test starts itself
 
 
 def vault(line: Line, on: bool = True) -> None:
@@ -188,6 +191,36 @@ async def test_a_plain_card_that_started_before_is_card_started(line: Line) -> N
     assert await line.refused(auto=True) == "card_started"
     assert line.state() == before
     assert (await line.start())["worktree_id"] is None  # the owner's Resume is not behind it
+
+
+async def test_a_stopped_plain_card_stays_started_after_its_runs_are_pruned(
+    copies: Copies, line: Line
+) -> None:
+    """A vault card has no link, so its newest task run is its only record that it started: prune
+    past the cap keeps it, and after a restart the card still waits for the owner's Start."""
+    plain(line)
+    vault(line)
+    await line.start(auto=True)
+    line.end_runs()
+    with copies.store._connection(write=True) as connection:
+        (bot_id,) = connection.execute("SELECT bot_id FROM card_runs").fetchone()
+        for n in range(card_runs.MAX_CARD_RUNS):
+            ref = f"kanban/Other {n}.md"
+            connection.execute(
+                "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    str(uuid.uuid4()), copies.wid, bot_id, str(uuid.uuid4()), str(uuid.uuid4()),
+                    card_key(copies.wid, ref), ref, "thread", None, "ended", NEWER, NEWER,
+                ),
+            )  # fmt: skip
+        card_runs.prune(connection, copies.wid)
+    assert [run[2:] for run in line.runs() if run[2] == "task"] == [("task", "ended")]
+    line.line._auto.clear()  # an app restart: the server's memory of its automatic starts is gone
+    assert await line.checked(auto=True) == "card_started"
+    before = line.state()
+    assert await line.refused(auto=True) == "card_started"
+    assert line.state() == before
+    assert (await line.start())["worktree_id"] is None  # the owner's Start is not behind it
 
 
 async def test_two_automatic_plain_starts_fill_the_cap(copies: Copies, line: Line) -> None:

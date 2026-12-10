@@ -194,7 +194,7 @@ def prune(connection: sqlite3.Connection, workspace_id: str) -> None:
     """Delete `workspace_id`'s oldest ended rows until it holds at most `MAX_CARD_RUNS`: its
     ended thread, task and routine rows before its ended check and fix rows, oldest first within
     each; a live row is never deleted, nor a task, check or fix row of a card that has a Bot copy
-    not yet `former`."""
+    not yet `former`, nor the newest task row of a card with no `worktree_cards` link at all."""
     connection.row_factory = sqlite3.Row
     (count,) = connection.execute(
         "SELECT count(*) FROM card_runs WHERE workspace_id=?", (workspace_id,)
@@ -208,12 +208,21 @@ def prune(connection: sqlite3.Connection, workspace_id: str) -> None:
     # a copy not yet `former` (one per card, its worktree counted against the worktree cap until
     # removed), so besides live rows only the rows of cards with such a copy can hold the
     # workspace past the cap, and they become prunable once that copy settles `former`.
+    # A vault card has no `worktree_cards` link, so its newest task row is the only record that it
+    # ever started (`CardLine._require_first_start`): deleting it would let a stopped card start by
+    # itself again. Newest is the later `started_at`, then the larger `run_id`; older task rows
+    # and the card's other kinds stay prunable.
     doomed = connection.execute(
-        "SELECT run_id FROM card_runs WHERE workspace_id=? AND state='ended' "
-        "AND NOT (kind IN ('task','check','fix') AND card_key IN (SELECT l.card_key "
+        "SELECT r.run_id FROM card_runs r WHERE r.workspace_id=? AND r.state='ended' "
+        "AND NOT (r.kind IN ('task','check','fix') AND r.card_key IN (SELECT l.card_key "
         "FROM worktree_cards l JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
         "WHERE l.vault_id=? AND c.state<>'former')) "
-        "ORDER BY kind IN ('check','fix'),ended_at,run_id LIMIT ?",
+        "AND NOT (r.kind='task' AND NOT EXISTS (SELECT 1 FROM worktree_cards k "
+        "WHERE k.vault_id=r.workspace_id AND k.card_key=r.card_key) "
+        "AND NOT EXISTS (SELECT 1 FROM card_runs n WHERE n.workspace_id=r.workspace_id "
+        "AND n.card_key=r.card_key AND n.kind='task' AND (n.started_at>r.started_at "
+        "OR (n.started_at=r.started_at AND n.run_id>r.run_id)))) "
+        "ORDER BY r.kind IN ('check','fix'),r.ended_at,r.run_id LIMIT ?",
         (workspace_id, workspace_id, excess),
     ).fetchall()
     connection.executemany(
