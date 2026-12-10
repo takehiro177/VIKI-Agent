@@ -45,6 +45,18 @@ def vault(line: Line, on: bool = True) -> None:
     settings.patch(ident(), revision, {"bots.manual_vaults": value})
 
 
+def unreadable_list(line: Line) -> None:
+    """A stored `bots.manual_vaults` value the schema refuses (a hand edit, or a newer build's
+    list after a rollback), planted past `patch`'s own check."""
+    vault(line)
+    settings = line.copies.launch.settings
+    with settings._store._connection(write=True) as connection:
+        connection.execute(
+            "UPDATE settings SET document=? WHERE scope='app'",
+            (json.dumps({"bots.manual_vaults": "not json"}),),
+        )
+
+
 def plain(line: Line, status: str = "todo", ref: str = REF) -> None:
     line.card(status, PLAIN, ref)
 
@@ -104,7 +116,15 @@ async def test_an_owners_plain_start_is_given_back_by_unclaim(line: Line) -> Non
 
 
 @pytest.mark.parametrize(
-    "case", ["off", "project_switch_only", "read_only", "settings_unreadable", "settings_unwired"]
+    "case",
+    [
+        "off",
+        "project_switch_only",
+        "list_unreadable",
+        "read_only",
+        "settings_unreadable",
+        "settings_unwired",
+    ],
 )
 async def test_an_automatic_plain_start_needs_the_vault_switch(
     copies: Copies, line: Line, monkeypatch: pytest.MonkeyPatch, case: str
@@ -115,6 +135,8 @@ async def test_an_automatic_plain_start_needs_the_vault_switch(
     elif case == "project_switch_only":
         vault(line, False)
         line.switch()  # the card's project switch does not count for a plain card
+    elif case == "list_unreadable":
+        unreadable_list(line)
     elif case == "read_only":
         vault(line)
         real = copies.launch.settings.read

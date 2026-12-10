@@ -1,17 +1,56 @@
 /** The Bots work on their own switch of Settings › Vault: on by default for the open vault; the
  * list `bots.manual_vaults` names the vaults switched off. The switch needs the open vault to be
  * registered, persistent, not mid-setup and ordinary or protected; any other vault shows it off
- * and disabled. */
+ * and disabled. It shows on only when `vaultAutoOn` says so, as App's card line and Settings ›
+ * Bots do. */
 import { type ReactElement, useId, useState } from "react";
-import { ShellApiError } from "../../clients/app/shellApi";
+import { ShellApiError, type WorkspaceJson } from "../../clients/app/shellApi";
 import type { CommandState } from "../../commands";
 import { errorText, t } from "../../i18n/t";
-import { sharedIds } from "../../state/sharedProjects";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { describedBy, ReasonHint, reasonTitle } from "./ReasonHint";
 import "./Settings.css";
 
 const MANUAL_KEY = "bots.manual_vaults";
+
+type VaultAutoSnapshot = Pick<ShellSnapshot, "settings" | "workspaces">;
+
+/** Whether `row` is a vault the switch applies to: registered, persistent, ordinary or protected
+ * and not mid-setup, in a window that is not chat-only. */
+function eligibleVault(snapshot: VaultAutoSnapshot, row: WorkspaceJson): boolean {
+  return (
+    snapshot.workspaces?.chat_only === false &&
+    row.kind === "vault" &&
+    row.persistent &&
+    (row.policy === "ordinary" || row.policy === "protected") &&
+    row.bootstrap !== "pending"
+  );
+}
+
+/** The ids in the effective `bots.manual_vaults`, or null when it can't be read: the server's
+ * `"!unreadable"` for a stored list it refused, or anything but a JSON array of strings. A value
+ * not sent at all is the default, none. */
+function manualIds(effective: unknown): string[] | null {
+  if (effective === undefined) return [];
+  if (typeof effective !== "string") return null;
+  try {
+    const parsed: unknown = JSON.parse(effective);
+    return Array.isArray(parsed) && parsed.every((id) => typeof id === "string") ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether vault `vaultId`'s Bots work on their own, as the server would answer: the vault is
+ * eligible, the settings are loaded and writable, `bots.manual_vaults` reads as a list and doesn't
+ * name it. Anything unknown is off. */
+export function vaultAutoOn(snapshot: VaultAutoSnapshot, vaultId: string | undefined): boolean {
+  const row = snapshot.workspaces?.workspaces.find((item) => item.workspace_id === vaultId);
+  if (row === undefined || !eligibleVault(snapshot, row)) return false;
+  if (snapshot.settings === null || snapshot.settings.read_only) return false;
+  const listed = manualIds(snapshot.settings.effective[MANUAL_KEY]);
+  return listed !== null && !listed.includes(row.workspace_id);
+}
 
 export function VaultAutoSwitch({
   store,
@@ -30,13 +69,10 @@ export function VaultAutoSwitch({
   );
   if (row === undefined) return null;
 
-  const eligible =
-    snapshot.workspaces?.chat_only === false &&
-    row.persistent &&
-    (row.policy === "ordinary" || row.policy === "protected") &&
-    row.bootstrap !== "pending";
-  const stored = sharedIds(snapshot.settings?.effective[MANUAL_KEY]);
-  const checked = eligible && !stored.includes(row.workspace_id);
+  const eligible = eligibleVault(snapshot, row);
+  // An unreadable list shows the switch off; switching on replaces it with a readable one.
+  const stored = manualIds(snapshot.settings?.effective[MANUAL_KEY]) ?? [];
+  const checked = vaultAutoOn(snapshot, row.workspace_id);
   const reason =
     writing || snapshot.settings === null || snapshot.settings.read_only
       ? "error.read_only"

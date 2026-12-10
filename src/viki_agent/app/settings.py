@@ -85,6 +85,10 @@ _NEVER_SEND_CHARS = 128
 # `contracts.parse_settings` reports `never_send_invalid` and the engine sends nothing (fails
 # closed, never open); checked in `_stored_value`.
 _NEVER_SEND_UNREADABLE = "!unreadable"
+# bots.manual_vaults likewise: an unusable stored off-list reads as this sentinel, never the
+# default "[]" (no vault off), so `manual_vault_ids` reads it as unreadable and every vault's
+# Bots stay off; checked in `_stored_value`.
+_MANUAL_VAULTS_UNREADABLE = "!unreadable"
 # bots.hues: the closed set of selectable Bot colours (`_bot_hues`); checked in `_validate_change`.
 _BOT_HUES = frozenset({"blue", "green", "orange", "purple", "red", "teal", "amber", "pink"})
 # bots.icons: the closed set of Bot emblems in botIconDesign.ts (`_bot_icons`).
@@ -703,14 +707,22 @@ def auto_project_ids(value: object) -> frozenset[str]:
         return frozenset()
 
 
-def manual_vault_ids(value: object) -> frozenset[str]:
-    """The workspace ids in a `bots.manual_vaults` value; anything unparsable reads as empty."""
+def manual_vault_ids(value: object) -> frozenset[str] | None:
+    """The workspace ids in a `bots.manual_vaults` value, or None when it cannot be read (the
+    unreadable sentinel, or anything unparsable): every vault switched off."""
     if not isinstance(value, str):
-        return frozenset()
+        return None
     try:
         return frozenset(json.loads(_workspace_id_list(value, MAX_MANUAL_VAULTS)))
     except _FieldError:
-        return frozenset()
+        return None
+
+
+def vault_switched_off(value: object, vault_id: str) -> bool:
+    """Whether a `bots.manual_vaults` value keeps `vault_id`'s Bots from working on their own:
+    the vault is listed, or the value cannot be read."""
+    off = manual_vault_ids(value)
+    return off is None or vault_id in off
 
 
 def _canonical_id(value: object) -> bool:
@@ -1018,6 +1030,8 @@ def _stored_value(key: str, raw: object) -> object | None:
     except _FieldError:
         if key == "decision.never_send":
             return _NEVER_SEND_UNREADABLE
+        if key == "bots.manual_vaults":
+            return _MANUAL_VAULTS_UNREADABLE
         return None  # a value the current schema cannot use is treated as not set, never a crash
 
 

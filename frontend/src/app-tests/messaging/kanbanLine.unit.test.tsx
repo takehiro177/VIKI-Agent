@@ -367,8 +367,11 @@ type VaultPolicy = "ordinary" | "protected" | "existing_readonly";
 function shellApi(
   auto: readonly string[] = [],
   policy: VaultPolicy = "ordinary",
-  manualVaults: readonly string[] = [],
+  manualVaults: readonly string[] | string = [],
+  readOnly = false,
 ) {
+  // A string is the effective value as sent, such as the server's unreadable sentinel.
+  const manual = typeof manualVaults === "string" ? manualVaults : JSON.stringify(manualVaults);
   const vault = workspaceFixture({ root_physical_id: "1:2", policy });
   const code = workspaceFixture({
     workspace_id: CODE_ID,
@@ -381,11 +384,12 @@ function shellApi(
   return fakeShellApi({
     settings: {
       ...fixture,
+      read_only: readOnly,
       effective: {
         ...fixture.effective,
         "bots.max_tasks": 3,
         ...(auto.length > 0 ? { "bots.auto_projects": JSON.stringify(auto) } : {}),
-        ...(manualVaults.length > 0 ? { "bots.manual_vaults": JSON.stringify(manualVaults) } : {}),
+        ...(manual !== "[]" ? { "bots.manual_vaults": manual } : {}),
       },
     },
     capabilities: capabilitiesFixture({
@@ -420,7 +424,8 @@ function mount(
     check?: string;
     todoStatus?: "todo" | "blocked" | "working";
     auto?: readonly string[];
-    manualVaults?: readonly string[];
+    manualVaults?: readonly string[] | string;
+    readOnly?: boolean;
     tags?: readonly string[];
     moreTodo?: readonly string[];
     /** The todo card's body, instead of the plain one. */
@@ -447,7 +452,7 @@ function mount(
       viki={viki}
       rest={fakeRest({ sessions: [] })}
       durable={durable}
-      shell={shellApi(options.auto, options.policy, options.manualVaults)}
+      shell={shellApi(options.auto, options.policy, options.manualVaults, options.readOnly)}
       codeApi={codeApi}
       rootsApi={rootsApi}
       syncApi={sync}
@@ -1047,6 +1052,63 @@ test("a vault with no manual list starts its plain todo card by itself, and no p
     auto: true,
   });
 }, 30_000);
+
+/** The cases where this vault's Bots don't work on their own, as App reads them. */
+const VAULT_OFF: [string, Parameters<typeof mount>[0]][] = [
+  ["the vault switched off", { manualVaults: [FAKE_WORKSPACE_ID] }],
+  ["read-only settings", { readOnly: true }],
+  ["an unreadable list", { manualVaults: "!unreadable" }],
+  ["a read-only vault", { policy: "existing_readonly" }],
+];
+
+test("the dry run checks a plain todo card as the automatic start with no manual list", async () => {
+  const { line } = mount({ tags: PLAIN });
+  await openKanban();
+  await waitFor(() =>
+    expect(line.check.mock.calls.flatMap((call) => call[1])).toContainEqual({
+      ref: TODO_REF,
+      bot_id: ENGINEER,
+      auto: true,
+    }),
+  );
+}, 30_000);
+
+test.each(VAULT_OFF.slice(0, 3))(
+  "with %s the dry run checks a plain todo card as the owner's Start",
+  async (_case, options) => {
+    const { line } = mount({ tags: PLAIN, ...options });
+    await openKanban();
+    await waitFor(() => expect(line.check).toHaveBeenCalled());
+    const asked = line.check.mock.calls.flatMap((call) => call[1]);
+    expect(asked).toContainEqual({ ref: TODO_REF, bot_id: ENGINEER, auto: false });
+    expect(asked).not.toContainEqual(expect.objectContaining({ auto: true }));
+  },
+  30_000,
+);
+
+async function openSettingsBots(): Promise<void> {
+  await settled();
+  await click(screen.getByRole("button", { name: "App menu" }));
+  await click(screen.getByRole("menuitem", { name: /^Settings/ }));
+  await click(screen.getByRole("tab", { name: "Bots" }));
+}
+
+test("Settings › Bots says this vault's Bots work on their own with no manual list", async () => {
+  mount({ tags: PLAIN });
+  await openSettingsBots();
+  expect(await screen.findByText(t("settings.bots.vault_on"))).toBeTruthy();
+}, 30_000);
+
+test.each(VAULT_OFF)(
+  "with %s Settings › Bots says off",
+  async (_case, options) => {
+    mount({ tags: PLAIN, ...options });
+    await openSettingsBots();
+    expect(await screen.findByText(t("settings.bots.vault_off"))).toBeTruthy();
+    expect(screen.queryByText(t("settings.bots.vault_on"))).toBeNull();
+  },
+  30_000,
+);
 
 test("a plain todo card starts nothing by itself while the vault is switched off", async () => {
   const { line } = mount({ tags: PLAIN, auto: [CODE_ID], manualVaults: [FAKE_WORKSPACE_ID] });

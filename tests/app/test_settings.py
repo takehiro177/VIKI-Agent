@@ -24,6 +24,7 @@ from viki_agent.app.settings import (
     SettingsService,
     auto_project_ids,
     manual_vault_ids,
+    vault_switched_off,
 )
 from viki_agent.state import AppState, Prefs, user_defaults
 from viki_agent.storage import SessionStore, StateError
@@ -2610,7 +2611,8 @@ def test_bots_manual_vaults_takes_the_cap_and_no_more(tmp_path: Path) -> None:
     service = _service(_store(tmp_path))
     ids = [str(uuid.UUID(int=i)) for i in range(MAX_MANUAL_VAULTS)]
     saved, _replayed = service.patch(CID_A, 0, {"bots.manual_vaults": json.dumps(ids)})
-    assert len(manual_vault_ids(saved.effective["bots.manual_vaults"])) == MAX_MANUAL_VAULTS == 32
+    assert manual_vault_ids(saved.effective["bots.manual_vaults"]) == frozenset(ids)
+    assert len(ids) == MAX_MANUAL_VAULTS == 32
     over = [str(uuid.UUID(int=i)) for i in range(MAX_MANUAL_VAULTS + 1)]
     with pytest.raises(SettingsError) as failure:
         service.patch(ident(), saved.document.revision, {"bots.manual_vaults": json.dumps(over)})
@@ -2637,14 +2639,58 @@ def test_bots_manual_vaults_refusals(tmp_path: Path, value: str) -> None:
 
 @pytest.mark.parametrize(
     "value",
-    [None, 7, "", "not json", "{}", '["x"]', json.dumps([CID_A.upper()]), json.dumps([CID_A, 3])],
+    [
+        None,
+        7,
+        "",
+        "not json",
+        "!unreadable",
+        "{}",
+        '["x"]',
+        json.dumps([CID_A.upper()]),
+        json.dumps([CID_A, 3]),
+    ],
 )
-def test_manual_vault_ids_reads_junk_as_empty(value: object) -> None:
-    assert manual_vault_ids(value) == frozenset()
+def test_manual_vault_ids_reads_junk_as_unreadable_so_every_vault_is_off(value: object) -> None:
+    assert manual_vault_ids(value) is None
+    assert vault_switched_off(value, CID_A) and vault_switched_off(value, CID_B)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "not json",
+        json.dumps([CID_A.upper()]),
+        json.dumps([str(uuid.UUID(int=i)) for i in range(MAX_MANUAL_VAULTS + 1)]),
+    ],
+)
+def test_a_stored_manual_vaults_value_the_schema_refuses_reads_as_unreadable(
+    tmp_path: Path, raw: str
+) -> None:
+    store = _store(tmp_path)
+    with sqlite_connection(store) as connection:
+        connection.execute(
+            "INSERT INTO settings (scope,version,revision,document,updated_at) "
+            "VALUES ('app',?,?,?,?)",
+            (
+                settings_module.SETTINGS_VERSION,
+                1,
+                json.dumps({"bots.manual_vaults": raw}),
+                "2026-01-01T00:00:00.000Z",
+            ),
+        )
+        connection.commit()
+    effective = _service(store).read().effective["bots.manual_vaults"]
+    assert effective == "!unreadable"
+    assert manual_vault_ids(effective) is None
+    assert vault_switched_off(effective, CID_B)
 
 
 def test_manual_vault_ids_reads_canonical_ids() -> None:
     assert manual_vault_ids(json.dumps([CID_B, CID_A])) == frozenset({CID_A, CID_B})
+    assert vault_switched_off(json.dumps([CID_B]), CID_B)
+    assert not vault_switched_off(json.dumps([CID_B]), CID_A)
+    assert not vault_switched_off("[]", CID_A)
 
 
 def test_bots_max_tasks_saves_whole_numbers_in_bounds_and_resets(tmp_path: Path) -> None:

@@ -321,6 +321,7 @@ import { PolicyPanel } from "./components/Settings/PolicyPanel";
 import { ProvidersPage } from "./components/Settings/ProvidersPage";
 import { ReviewPanel } from "./components/Settings/ReviewPanel";
 import { SettingsView } from "./components/Settings/SettingsView";
+import { vaultAutoOn } from "./components/Settings/VaultAutoSwitch";
 import { VaultPage } from "./components/Settings/VaultPage";
 import { AgentChanges } from "./components/Shell/AgentChanges";
 import { ChatOnlyBanner } from "./components/Shell/ChatOnlyBanner";
@@ -7907,9 +7908,7 @@ export function App({
             vaultId={activeVault?.kind === "vault" ? activeVault.workspace_id : null}
             folders={shellSnapshot.workspaces?.workspaces ?? []}
             autoIds={autoIds}
-            vaultAuto={
-              activeVault?.kind === "vault" && !manualVaultIds.has(activeVault.workspace_id)
-            }
+            vaultAuto={autoVault}
             onOpenVault={() => navigate({ view: "settings", page: "workspaces" })}
             onOpenProject={openProjectSettings}
             onOpenProfile={openBotSettings}
@@ -8706,7 +8705,7 @@ export function App({
       // `async`, so a client without `check` rejects (KanbanView shows nothing) instead of throwing.
       onCheckStarts: async (cards) => api.check(vaultId, cards),
       autoIds,
-      autoVault: !manualVaultIds.has(vaultId),
+      autoVault: vaultAutoOn(shellSnapshot, vaultId),
       cardCopy: (ref) => {
         const row = cardCopyRow(vaultId, ref);
         if (row === null) return null;
@@ -12069,13 +12068,9 @@ export function App({
   const autoSetting = shellSnapshot.settings?.effective["bots.auto_projects"];
   // Stable while the setting is, so the runners' props do not change on every render.
   const autoIds = useMemo(() => new Set(sharedIds(autoSetting)), [autoSetting]);
-  const manualVaultSetting = shellSnapshot.settings?.effective["bots.manual_vaults"];
-  const manualVaultIds = useMemo(
-    () => new Set(sharedIds(manualVaultSetting)),
-    [manualVaultSetting],
-  );
-  // This vault's Bots work on their own: on unless Settings › Vault switched it off.
-  const autoVault = lineScope !== null && !manualVaultIds.has(lineScope.workspaceId);
+  // This vault's Bots work on their own: on unless Settings › Vault switched it off, and off
+  // while the vault, the settings or the list can't say (`vaultAutoOn`, as the switch shows it).
+  const autoVault = vaultAutoOn(shellSnapshot, activeVault?.workspace_id);
   // The store reads pull requests only on Projects start or refresh and after a window pull request
   // action, so a switched-on project's card copy could stay unread, and its card unpublished, for
   // good: while one is unread, ask for that project's pull requests, once a minute at most.

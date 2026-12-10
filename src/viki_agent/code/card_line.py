@@ -125,7 +125,7 @@ from viki_agent.app.settings import (
     SettingsError,
     SettingsService,
     auto_project_ids,
-    manual_vault_ids,
+    vault_switched_off,
 )
 from viki_agent.automation.kanban import PlainCard, card_key, code_card, work_card
 from viki_agent.code import bot_code
@@ -820,16 +820,16 @@ class CardLine:
 
     def require_auto_vault(self, vault_id: str) -> None:
         """A plain card's automatic Start's switch and hold: `auto_vault_off` when the vault is
-        in `bots.manual_vaults`, or the settings cannot be read or are read-only (unwired
-        settings too); then `auto_held` as for a code card."""
+        in `bots.manual_vaults` or that list cannot be read, or the settings cannot be read or
+        are read-only (unwired settings too); then `auto_held` as for a code card."""
         if self._settings is None:
             raise CodeError("auto_vault_off")
         try:
             settings = self._settings.read()
         except SettingsError:
             raise CodeError("auto_vault_off") from None
-        if settings.document.read_only or vault_id in manual_vault_ids(
-            settings.effective["bots.manual_vaults"]
+        if settings.document.read_only or vault_switched_off(
+            settings.effective["bots.manual_vaults"], vault_id
         ):
             raise CodeError("auto_vault_off")
         self._require_unheld()

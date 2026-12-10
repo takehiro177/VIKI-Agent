@@ -174,6 +174,27 @@ def test_switching_off_keeps_starting_while_the_default_mode_is_auto(granted: Bo
     assert refusal(granted, session_id) == "auto_off"
 
 
+def test_an_unreadable_stored_list_turns_the_vault_off_unless_the_default_mode_is_auto(
+    granted: Bot,
+) -> None:
+    """A stored `bots.manual_vaults` value the schema refuses reads as every vault off: a new
+    session is not auto and an auto one is refused, as for a listed vault."""
+    vault(granted, True)
+    session_id = granted.prepare(claim_plain(granted, "task"))
+    assert mode(granted, session_id) == "auto"
+
+    def plant(**values: object) -> None:
+        document = json.dumps({"bots.manual_vaults": "not json", **values})
+        granted.sql("UPDATE settings SET document=? WHERE scope='app'", document)
+
+    plant(**{"chat.default_mode": "auto"})
+    start(granted, session_id)
+    plant()
+    assert refusal(granted, session_id) == "auto_off"
+    end_run(granted, session_id)
+    assert mode(granted, granted.prepare(claim_plain(granted, "task"))) == "default"
+
+
 def test_read_only_settings_refuse_the_start(granted: Bot, monkeypatch: pytest.MonkeyPatch) -> None:
     vault(granted, True)
     session_id = granted.prepare(claim_plain(granted, "task"))

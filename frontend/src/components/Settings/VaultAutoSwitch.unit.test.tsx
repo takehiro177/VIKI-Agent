@@ -93,15 +93,32 @@ test("switching on drops only this vault", () => {
   expect(store.patch).toHaveBeenCalledWith({ [KEY]: JSON.stringify([OTHER]) });
 });
 
-test("read-only or missing settings disable it with the read-only reason", () => {
-  for (const settings of [settingsOf([], { read_only: true }), null]) {
+test("read-only or missing settings show it off and disable it with the read-only reason", () => {
+  for (const settings of [
+    settingsOf([], { read_only: true }),
+    settingsOf(undefined, { read_only: true }),
+    null,
+  ]) {
     const store = setup({}, settings);
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
     expect(toggle().getAttribute("aria-disabled")).toBe("true");
     expect(toggle().getAttribute("title")).toBe(
       "Settings are read-only; see the recovery guidance.",
     );
     fireEvent.click(toggle());
     expect(store.patch).not.toHaveBeenCalled();
+    cleanup();
+  }
+});
+
+test("an unreadable stored list shows it off, and switching on replaces the list", () => {
+  const base = settingsFixture();
+  for (const raw of ["!unreadable", "{}", "not json"]) {
+    const store = setup({}, { ...base, effective: { ...base.effective, [KEY]: raw } });
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(toggle().getAttribute("aria-disabled")).toBe("false");
+    fireEvent.click(toggle());
+    expect(store.patch).toHaveBeenCalledWith({ [KEY]: "[]" });
     cleanup();
   }
 });
