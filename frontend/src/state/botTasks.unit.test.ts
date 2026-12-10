@@ -251,6 +251,41 @@ describe("startTaskThreads", () => {
     expect(sessions[1]).not.toBe(claimed[0]);
   });
 
+  it("runs beforeSend for the session after the draft is set and before it is submitted", async () => {
+    const b = bot();
+    const { deps, edit, submit } = setup(b);
+    const beforeSend = vi.fn(async (_sessionId: string) => {});
+    const result = await startTaskThreads(
+      { ...deps, beforeSend },
+      b,
+      ["one"],
+      new AbortController().signal,
+    );
+    expect(result.failed).toBeNull();
+    expect(beforeSend).toHaveBeenCalledWith(result.started[0]);
+    const order = (fn: { mock: { invocationCallOrder: number[] } }) =>
+      fn.mock.invocationCallOrder[0] ?? 0;
+    expect(order(edit)).toBeLessThan(order(beforeSend));
+    expect(order(beforeSend)).toBeLessThan(order(submit));
+  });
+
+  it("sends nothing and fails unavailable when beforeSend throws", async () => {
+    const b = bot();
+    const { deps, submit } = setup(b);
+    const beforeSend = vi.fn(async (_sessionId: string) => {
+      throw new Error("bind refused");
+    });
+    const result = await startTaskThreads(
+      { ...deps, beforeSend },
+      b,
+      ["one", "two"],
+      new AbortController().signal,
+    );
+    expect(result).toEqual({ started: [], failed: "unavailable" });
+    expect(beforeSend).toHaveBeenCalledTimes(1);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it("keeps generating random session ids when sessionIds is not given at all", async () => {
     const b = bot();
     const { deps, sessions } = setup(b);

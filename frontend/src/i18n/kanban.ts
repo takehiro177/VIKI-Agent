@@ -47,6 +47,8 @@ export const catalog = defineCatalog({
     "kanban.card.done_of": "{done} of {total} done",
     "kanban.card.checker_pass": "Checker passed",
     "kanban.card.checker_fail": "Checker failed",
+    "kanban.card.waiting": "Waiting for {card}",
+    "kanban.card.handed": "Handed to {bot}",
     "kanban.unread.unsupported": "The front matter uses a form Kanban cannot read.",
     "kanban.unread.truncated": "The front matter is longer than Kanban reads.",
     "kanban.unread.changed": "The note changed while it was read.",
@@ -124,6 +126,14 @@ export const catalog = defineCatalog({
       "Kanban: you start a card. Load /kanban, then work the card named on the next line, a JSON string. Work only in the worktree this chat names; commit on its branch. Never push or open a pull request; VIKI Agent publishes from the card. {check}\n{card}",
     "kanban.wake.start_plain_thread":
       "Kanban: you start a card. Load /kanban, then work the card named on the next line, a JSON string. It has no project: work in this vault. {check}\n{card}",
+    "kanban.wake.handoff_thread":
+      "Kanban: another seat handed you a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line. Work only in the worktree this chat names; commit on its branch. Never push or open a pull request; VIKI Agent publishes from the card. {check}\n{card}",
+    "kanban.wake.handoff_plain_thread":
+      "Kanban: another seat handed you a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line. It has no project: work in this vault. {check}\n{card}",
+    "kanban.wake.wait_over_thread":
+      "Kanban: the cards your card waited for are ready. Load /kanban, read each card its waits line names, then continue the card named on the next line, a JSON string. Work only in the worktree this chat names; commit on its branch. Never push or open a pull request; VIKI Agent publishes from the card. {check}\n{card}",
+    "kanban.wake.wait_over_plain_thread":
+      "Kanban: the cards your card waited for are ready. Load /kanban, read each card its waits line names, then continue the card named on the next line, a JSON string. It has no project: work in this vault. {check}\n{card}",
     "kanban.wake.check_seated":
       "A Checker Bot is seated here: ask for the check as /kanban says when one is seated.",
     "kanban.wake.check_unseated":
@@ -195,6 +205,9 @@ export const catalog = defineCatalog({
       "Starting cards by themselves is on hold (Stop all, the plan-usage pause, or no plan reading yet after a restart).",
     "kanban.refusal.auto_full": "Two cards have already started by themselves.",
     "kanban.refusal.card_started": "This card has already started, so it waits for your Start.",
+    "kanban.refusal.card_seat":
+      "This card's code stays with the Bot whose worktree it uses, so it waits for your Start.",
+    "kanban.refusal.auto_budget": "This card has started 8 times, so it waits for your Start.",
     "kanban.refusal.provider_unavailable":
       "Claude Code isn't ready to start chats. Check it in Settings › Providers.",
     "kanban.refusal.models_unread":

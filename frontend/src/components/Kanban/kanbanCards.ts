@@ -3,6 +3,7 @@ import { folderListing } from "../../state/folderListing";
 import { metadataRef, type VaultMetadataItem } from "../../state/vaultApi";
 import { fallbackTitle } from "../../state/vaultOverviewStats";
 import { botName, teamRoster } from "../Bots/team";
+import { type CardRead, cardWaits, handOffSeat } from "./kanbanBody";
 
 export const KANBAN_FOLDER = "kanban";
 export const KANBAN_BATCH = 32;
@@ -239,13 +240,22 @@ export function cardRuns(bots: readonly BotRow[], workspaceId: string): Map<stri
  * read of the card (`modifiedS`, seconds) is no newer than that end — so the read that found
  * "todo"/"working" is not stale against the run's own end, and the Bot really did stop before
  * moving the card on. A card with no known modified time (`modifiedS === undefined`) never
- * qualifies: there is nothing to show it wasn't touched after the run ended. */
+ * qualifies: there is nothing to show it wasn't touched after the run ended. A todo card whose
+ * `read` carries a hand-off marker or a `waits:` line is passed on or waiting, not stopped. */
 export function runStopped(
   card: KanbanCard,
   view: CardRunView,
   modifiedS: number | undefined,
+  read?: CardRead | null,
 ): boolean {
   const { run } = view;
+  if (
+    card.status === "todo" &&
+    read &&
+    (handOffSeat(read.source) !== null || cardWaits(read.source).length > 0)
+  ) {
+    return false;
+  }
   return (
     run.state === "ended" &&
     run.ended_at !== null &&
@@ -265,12 +275,13 @@ export function kanbanStopped(
   lanes: readonly KanbanLane[],
   listing: KanbanListing,
   runs: ReadonlyMap<string, CardRunView>,
+  bodies?: ReadonlyMap<string, CardRead>,
 ): KanbanCard[] {
   const laneCards = (id: KanbanLaneId) => lanes.find((lane) => lane.id === id)?.cards ?? [];
   const stopped: { card: KanbanCard; view: CardRunView }[] = [];
   for (const card of [...laneCards("todo"), ...laneCards("working")]) {
     const view = runs.get(card.ref);
-    if (view && runStopped(card, view, listing.modified.get(card.ref)))
+    if (view && runStopped(card, view, listing.modified.get(card.ref), bodies?.get(card.ref)))
       stopped.push({ card, view });
   }
   return stopped.sort((a, b) => endedAtMs(a.view) - endedAtMs(b.view)).map((entry) => entry.card);
@@ -298,6 +309,7 @@ export function needsYouSet(
   runs: ReadonlyMap<string, CardRunView>,
   waitingSince?: ReadonlyMap<string, number>,
   asking?: ReadonlySet<string>,
+  bodies?: ReadonlyMap<string, CardRead>,
 ): NeedsYouSet {
   const waiting = kanbanNeedsYou(lanes, {
     ...listing,
@@ -330,7 +342,7 @@ export function needsYouSet(
   return {
     cards,
     held,
-    stopped: kanbanStopped(lanes, listing, runs),
+    stopped: kanbanStopped(lanes, listing, runs, bodies),
     asking: askingCards,
   };
 }

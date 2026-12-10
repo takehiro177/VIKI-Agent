@@ -29,6 +29,8 @@ from viki_agent.profiles.service import _id as profile_id
 # this many distinct cards in one Bot's `rows_for_bot` (its newest run per card, newest first).
 MAX_CARD_RUNS = 256
 MAX_BOT_ROWS = 16
+# The kinds of run the app itself starts on a card; `thread` rows are an owner's own chat.
+GUARDED_KINDS = ("task", "check", "fix", "routine")
 
 
 class CardRunError(Exception):
@@ -276,6 +278,20 @@ def bind_routine(
     )
     prune(connection, workspace_id)
     return run_id
+
+
+def app_card_run(connection: sqlite3.Connection, session_id: str) -> bool:
+    """Whether `session_id` has a card run of a `GUARDED_KINDS` kind, live or ended. A read only:
+    the write fence asks it at every write, so a run bound after its first turn counts from then
+    on."""
+    marks = ",".join("?" * len(GUARDED_KINDS))
+    return (
+        connection.execute(
+            f"SELECT 1 FROM card_runs WHERE session_id=? AND kind IN ({marks}) LIMIT 1",
+            (session_id, *GUARDED_KINDS),
+        ).fetchone()
+        is not None
+    )
 
 
 def set_live(connection: sqlite3.Connection, run_id: str, live: bool, now: str) -> bool:

@@ -413,9 +413,9 @@ def test_the_kanban_skill_holds_the_card_format_and_every_seats_rules(
         "`## Handoff`",
         "`## Check`",
         # the seats
-        "**Chief** is the front door",
-        "**Ops** runs the standup and the weekly sweep",
-        "**Specialists** each own one domain",
+        "**Chief** is the lead",
+        "**Ops** keeps cards moving",
+        "**Specialists** each own one craft",
         "checks work in its own context and edits nothing",
         # the rules a seat no longer finds in AGENTS.md
         "Card work starts from a card. Work that goes to another seat, or that needs "
@@ -442,7 +442,12 @@ def test_the_kanban_skill_holds_the_card_format_and_every_seats_rules(
         "When the prompt asks you to check that card, do only what the check line above says and "
         "skip the rest of these steps.",
         "Never end your turn while a helper you started still runs",
-        "A card left todo or working when a run the app started ends shows on Kanban as stopped",
+        "A card left working when a run the app started ends, or left todo with no new handoff "
+        "line, shows on Kanban as stopped",
+        # T2: hand-offs and waits
+        "**Pass the card on.**",
+        "**Ask a seat for a part.**",
+        '`waits: "[[<card>]] [[<card>]]"`',
         "write the whole verdict under `## Check` in place of any earlier one, ending with "
         "`Verdict: PASS` or `Verdict: FAIL`",
         # A-12e: the checker subagent also runs past the kanban/ 128-card read cap

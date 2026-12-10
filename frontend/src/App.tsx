@@ -7873,6 +7873,7 @@ export function App({
             vaultAuto={activeVault?.kind === "vault" && autoVaultIds.has(activeVault.workspace_id)}
             onOpenVault={() => navigate({ view: "settings", page: "workspaces" })}
             onOpenProject={openProjectSettings}
+            onOpenProfile={openBotSettings}
           />
         );
       case "persona":
@@ -8056,21 +8057,17 @@ export function App({
     );
   }
 
-  /** Binds each session `startTaskThreads` started to `ref` as a task run (the
-   * `card-run` action, `kind: "task"`): best effort, so a failure (including the server route
-   * not existing yet) is ignored either way. */
-  async function bindTaskRuns(bot: BotRow, ref: string, started: readonly string[]): Promise<void> {
-    for (const sessionId of started) {
-      try {
-        await botsApi?.cardRun?.(bot.bot_id, {
-          session_id: sessionId,
-          ref,
-          kind: "task",
-          thread_id: null,
-          review_key: null,
-        });
-      } catch {}
-    }
+  /** Binds a task thread's session to `ref` as a task run (the `card-run` action,
+   * `kind: "task"`) before its first message: a failure throws, so `startTaskThreads` sends
+   * nothing. */
+  async function bindTaskRun(bot: BotRow, ref: string, sessionId: string): Promise<void> {
+    await botsApi?.cardRun?.(bot.bot_id, {
+      session_id: sessionId,
+      ref,
+      kind: "task",
+      thread_id: null,
+      review_key: null,
+    });
   }
 
   /** `wakeBot`'s busy branch: answers `failed` for a Bot outside the active workspace, read
@@ -8078,7 +8075,7 @@ export function App({
    * Kanban view a workspace switch unmounted. With no thread text, or while `botTaskRoom` cannot
    * read `bots.max_tasks`, answers `busy` exactly as before task threads existed. With room,
    * starts one task thread carrying `threadText` (`startTaskThreads`), binds it to `ref`
-   * (`bindTaskRuns`) and answers `thread` once it is sent, else `failed`; with no room, answers
+   * (`bindTaskRun`, before the message) and answers `thread` once it is sent, else `failed`; with no room, answers
    * `full`. Every Bot first asks the card line's Start for that thread
    * (`claimCodeCard`): a code card's task run is then claimed before the thread starts, under the
    * thread's own id, so it runs in the card's worktree and is never bound late; a card with a Bot
@@ -8106,15 +8103,15 @@ export function App({
           handleProfileSession(preview.session_id, preview.identity ?? null);
           markBotSession(preview.session_id, preview.profile_id);
         },
+        ...(claim === null ? { beforeSend: (id: string) => bindTaskRun(bot, ref, id) } : {}),
       },
       bot,
       [threadText],
       new AbortController().signal,
       claim === null ? undefined : [claim],
     );
-    // A claimed code card's run is bound already; the old late bind is only for other cards.
-    if (claim === null) await bindTaskRuns(bot, ref, result.started);
-    else if (result.started.length === 0) {
+    // A claimed code card's run is bound already; other cards bind before their first message.
+    if (claim !== null && result.started.length === 0) {
       // The thread never opened, so the claim is given back as `startCardLine` does: no signal,
       // a lost call leaves it to end on its own.
       try {
@@ -8241,14 +8238,14 @@ export function App({
           handleProfileSession(preview.session_id, preview.identity ?? null);
           markBotSession(preview.session_id, preview.profile_id);
         },
+        ...(claim === null ? { beforeSend: (id: string) => bindTaskRun(bot, ref, id) } : {}),
       },
       bot,
       [text],
       new AbortController().signal,
       claim === null ? undefined : [claim],
     );
-    if (claim === null) await bindTaskRuns(bot, ref, result.started);
-    else if (result.started.length === 0) {
+    if (claim !== null && result.started.length === 0) {
       // The thread never opened: give the claim back, as `wakeBusy` does.
       try {
         await cardLineApi?.unclaim(bot.workspace_id, { ref, session_id: claim });

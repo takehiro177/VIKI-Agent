@@ -27,6 +27,7 @@ from viki_agent.messaging.bot_memory import (
     write_settings,
 )
 from viki_agent.messaging.bot_memory_rule import bot_system_prompt
+from viki_agent.messaging.bot_team import TEAM_HEADER
 from viki_agent.profiles.profile_launch import ProfileLaunchService
 from viki_agent.profiles.service import ProfileError
 
@@ -174,6 +175,21 @@ def test_bot_system_prompt_ends_with_what_the_bot_recalls(rig: Any) -> None:
     assert service.bot_system_prompt(sid) == f"{rules}\n\n<facts>\n- x\n</facts>"
     assert service.bot_system_prompt(sid) == rules
     assert asked == [(wid, owner, sid)] * 2
+
+
+def test_bot_system_prompt_puts_the_team_between_rules_and_recall(rig: Any) -> None:
+    service, _state, _vault, pid, wid = rig
+    owner, sid = bot(service, pid, wid), ident()
+    other = ident()
+    research = document()
+    research["identity"] = {**research["identity"], "name": "Research", "purpose": "Finds facts."}
+    service.profiles.create(other, ident(), research)
+    bot(service, other, wid)
+    service.prepare(pid, ident(), sid, 1, wid, owner)
+    service.bind_recall(lambda *_: "<facts>\n- x\n</facts>")
+    rules = bot_system_prompt(document()["instructions"])
+    team = "\n".join([TEAM_HEADER, "<team>", "- owner/research: Research. Finds facts.", "</team>"])
+    assert service.bot_system_prompt(sid) == f"{rules}\n\n{team}\n\n<facts>\n- x\n</facts>"
 
 
 def test_a_profile_session_without_a_bot_keeps_its_instructions_in_the_draft(rig: Any) -> None:

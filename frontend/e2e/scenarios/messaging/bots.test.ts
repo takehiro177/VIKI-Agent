@@ -12,7 +12,7 @@ let browser: Browser | undefined;
 const INSTRUCTIONS = "You are the synthetic Bot.";
 /** First line of the memory rule that follows a Bot's instructions in its system prompt, before
  * the Bot rules; both texts are pinned in tests/messaging/test_bot_memory_rule.py. */
-const MEMORY_RULE_HEAD = "Memory rule from VIKI Agent (skip it if this chat has no auto memory):";
+const MEMORY_RULE_HEAD = "Memory rule from VIKI Agent:";
 
 beforeAll(async () => {
   server = await startServer({ bots: true, fixture: "tests/fixtures/claude/text-two-turns.jsonl" });

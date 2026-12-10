@@ -17,6 +17,11 @@ initialize request, so they hold in every permission mode a Bot runs in:
   chat has no such exception), and, in a tainted one, also the vault's learned memory
   (`system/memory/`), anything under a `.claude` folder and an instruction file (`CLAUDE.md`,
   `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`) at any depth.
+- A session with a card run the app started (`card_runs.GUARDED_KINDS`: a task, check, fix or
+  routine row, bound at any time) is refused those same tainted places without being marked
+  (`MSG_CARD_RUN`), a read the fence makes at each write and keeps once it is true; taint's own
+  message wins when both hold, and the plan-file exception depends on taint only. A read that
+  fails refuses the write (`MSG_FAILED`).
 - The MCP gate (`MCP_MATCHER`) refuses a call to an MCP server the owner turned off for this Bot
   (`bots.mcp_off`, read at every call), or to any server from the owner's Claude Code while the
   Bot's group switch is off. The session's own app servers (`viki_<name>`) are never gated. A
@@ -125,6 +130,10 @@ MSG_CLAUDE_HOME_WRITE = (
 MSG_TAINTED = (
     "This session read web or MCP content, so it can't change instruction, skill or memory "
     "files. Ask the owner to make this change."
+)
+MSG_CARD_RUN = (
+    "This session works a Kanban card VIKI Agent started, so it can't change instruction, skill, "
+    "settings or memory files. Say in your reply what should change; the owner makes it."
 )
 MSG_SPELLING = (
     "VIKI Agent refuses this path spelling: a stream name, a trailing dot or space, or a "
@@ -255,12 +264,16 @@ def fence_reason(
     tainted: bool,
     worker: bool = False,
     session_id: str | None = None,
+    card_run: bool = False,
 ) -> str | None:
     """Why the fence refuses this call, or None to let it go on to its permission card. For a
     `worker`, a write lands only in `roots.cwd` (its worktree, never on a `.git` file or folder
     there) or `<data>/session-tmp`, and
     `tainted` is not read. `session_id` is the calling session's id, as the hook was given it:
-    an untainted Bot may write its own session's plan file in a Claude home (`_own_plan`)."""
+    an untainted Bot may write its own session's plan file in a Claude home (`_own_plan`).
+    `card_run` (the session works a card run the app started) refuses the places a tainted
+    session is refused, with `MSG_CARD_RUN` unless `tainted` holds too; it opens no plan file
+    and does not close the plan-file exception, which `tainted` alone decides."""
     if tool not in WRITE_TOOLS:
         return None
     raw = _target(tool_input)
@@ -301,7 +314,7 @@ def fence_reason(
         if _within(resolved, data / SESSION_TMP):
             return None
         return MSG_WORKER_WRITE
-    if not tainted:
+    if not (tainted or card_run):
         return None
     parts = Path(resolved).parts
     if (
@@ -309,7 +322,7 @@ def fence_reason(
         or ".claude" in parts
         or (parts and parts[-1] in INSTRUCTION_NAMES)
     ):
-        return MSG_TAINTED
+        return MSG_TAINTED if tainted else MSG_CARD_RUN
     return None
 
 
@@ -419,8 +432,9 @@ class WriteFence:
     """One Bot session's hooks. `tainted` reads the session's taint as stored (its Bot thread's
     included); `mark` stores a new source; `mcp_off` reads what the Bot has switched off. All
     three block, so the hooks call them in a thread. `own` holds the session's own app server
-    names. A worker chat's fence comes from `for_worker` instead, and gives `worker_hooks()`
-    only; a Bot's gives `hooks()` only."""
+    names. `card_run` reads whether the session works a card run the app started; it blocks
+    too, is read at each write and kept once true, and never marks. A worker chat's fence comes
+    from `for_worker` instead, and gives `worker_hooks()` only; a Bot's gives `hooks()` only."""
 
     def __init__(
         self,
@@ -430,13 +444,16 @@ class WriteFence:
         mark: Callable[[str], None],
         mcp_off: Callable[[], McpOff],
         own: frozenset[str],
+        card_run: Callable[[], bool] = lambda: False,
     ) -> None:
         self.roots = roots
         self._tainted = tainted
         self._mark = mark
         self._mcp_off = mcp_off
         self._own = own
+        self._card_run = card_run
         self._seen: set[str] = set()
+        self._card_run_seen = False
         self._worker = False
 
     @classmethod
@@ -482,6 +499,11 @@ class WriteFence:
     def is_tainted(self) -> bool:
         return bool(self._seen) or self._tainted()
 
+    def _card_run_now(self) -> bool:
+        if not self._card_run_seen:
+            self._card_run_seen = bool(self._card_run())
+        return self._card_run_seen
+
     async def _read_mcp_off(self) -> McpOff:
         for _ in range(MCP_READS - 1):
             with contextlib.suppress(Exception):
@@ -514,6 +536,7 @@ class WriteFence:
         session_id = data.get("session_id")
         try:
             tainted = await run_sync(self.is_tainted)
+            card_run = await run_sync(self._card_run_now)
             reason = fence_reason(
                 data.get("tool_name"),
                 cast(Mapping[str, Any], tool_input),
@@ -521,6 +544,7 @@ class WriteFence:
                 tainted=tainted,
                 worker=self._worker,
                 session_id=session_id if isinstance(session_id, str) else None,
+                card_run=card_run,
             )
         except Exception as error:
             log.warning("Bot write fence failed: %s", type(error).__name__)

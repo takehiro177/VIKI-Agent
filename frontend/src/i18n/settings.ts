@@ -89,6 +89,15 @@ export const catalog = defineCatalog({
     "settings.bots.switch_changed": "This profile changed. Open this page again.",
     "settings.bots.switch_failed":
       "Couldn't switch the model. Try again, or edit the profile in Bot settings.",
+    "settings.bots.team_text_title": "Team text",
+    "settings.bots.team_text_ready": "New team text is ready for {count} Bots.",
+    "settings.bots.team_text_help":
+      "Update all saves each ticked Bot's purpose and instructions as a new revision. Model, effort and everything else stay, and earlier text stays in the profile's revisions.",
+    "settings.bots.team_text_update": "Update all",
+    "settings.bots.team_text_compare": "Compare",
+    "settings.bots.team_text_changed": "{bot} changed since this page read it. Open it to compare.",
+    "settings.bots.team_text_failed": "Couldn't update {bot}.",
+    "settings.bots.team_text_done": "Updated {count} Bots.",
     "settings.vault.lead":
       "Your vault holds your notes and is where chats start. A project's trust, sharing and Claude account are on its page in Projects.",
     "settings.vault.auto": "Bots work on their own",

@@ -375,6 +375,60 @@ def test_start_takes_auto_only_as_exactly_true(
         _refused(reply, 400, "invalid_body")
 
 
+def test_start_and_check_take_an_optional_start_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `start_key` string reaches the service as sent, with `auto` as sent (the service refuses a
+    key without `auto`); a body or card without one reaches it as before; a key that is not a
+    string is `invalid_body`, and a check card still needs exactly its keys."""
+    starts: list[tuple[bool, str | None]] = []
+    checks: list[dict[str, Any]] = []
+
+    class Recorded(CardLine):
+        async def start(self, *args: Any, auto: bool = False, **kwargs: Any) -> dict[str, Any]:
+            starts.append((auto, kwargs.get("start_key")))
+            return {"run_id": "r", "worktree_id": "w", "branch": BRANCH, "made": True}
+
+        async def check(self, vault_id: str, ref: str, bot_id: str, **kwargs: Any) -> None:
+            checks.append(kwargs)
+
+    monkeypatch.setattr(server, "CardLine", Recorded)
+    built = _build(_folders(tmp_path))
+    body = _bodies()["start"]
+    key = "a" * 64
+    card = {"ref": REF, "bot_id": str(uuid.uuid4()), "auto": True}
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        url = _url(vault_id, "start")
+        keyed = client.post(url, headers=WINDOW, json={**body, "auto": True, "start_key": key})
+        bare = client.post(url, headers=WINDOW, json={**body, "start_key": key})
+        plain = client.post(url, headers=WINDOW, json={**body, "auto": True})
+        bad_start = [
+            client.post(url, headers=WINDOW, json={**body, "auto": True, "start_key": value})
+            for value in (7, None, ["a"])
+        ]
+        check = _url(vault_id, "check")
+        both = client.post(
+            check, headers=WINDOW, json={"cards": [{**card, "start_key": key}, card]}
+        )
+        bad_check = [
+            client.post(check, headers=WINDOW, json={"cards": [{**card, "start_key": value}]})
+            for value in (7, None)
+        ] + [
+            client.post(
+                check,
+                headers=WINDOW,
+                json={"cards": [{"ref": REF, "bot_id": card["bot_id"], "start_key": key}]},
+            )
+        ]
+    assert (keyed.status_code, bare.status_code, plain.status_code) == (201, 201, 201)
+    assert starts == [(True, key), (False, key), (True, None)]
+    assert both.status_code == 200, both.text
+    assert checks == [{"auto": True, "start_key": key}, {"auto": True}]
+    for reply in [*bad_start, *bad_check]:
+        _refused(reply, 400, "invalid_body")
+
+
 @pytest.mark.parametrize(
     ("code", "message"),
     [
@@ -383,6 +437,12 @@ def test_start_takes_auto_only_as_exactly_true(
         ("auto_held", "Cards don't start by themselves right now. Try again later."),
         ("auto_full", "Enough cards started by themselves are running. This one waits."),
         ("card_started", "This card has started before, so it waits for your Start."),
+        (
+            "card_seat",
+            "This card's code stays with the Bot whose worktree it uses, so it waits for your "
+            "Start.",
+        ),
+        ("auto_budget", "This card has started 8 times, so it waits for your Start."),
     ],
 )
 def test_an_automatic_starts_refusals_answer_409_with_fixed_words(code: str, message: str) -> None:

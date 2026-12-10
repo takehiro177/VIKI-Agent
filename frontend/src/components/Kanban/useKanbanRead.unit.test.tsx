@@ -932,3 +932,70 @@ it(
     expect(metadata).toHaveBeenCalledTimes(3); // an unreadable card is not retried
   },
 );
+
+const ARCHIVED = "90-archive/kanban/Old card.md";
+/** One todo card waiting on an archived card and a live one; the archive also holds a card of the
+ * live name, which must not be read. */
+const waitsApi = (archiveMeta: NonNullable<VaultApi["metadata"]>) => {
+  const entries = vi
+    .fn<VaultApi["entries"]>()
+    .mockResolvedValue(
+      listingOf(["kanban/a.md", "kanban/b.md", ARCHIVED, "90-archive/kanban/b.md"]),
+    );
+  const note = vi.fn<NonNullable<VaultApi["note"]>>().mockResolvedValue({
+    note: { source: '---\nwaits: "[[Old card]] [[b]]"\n---\n', sha256: SHA },
+  });
+  const metadata = vi.fn<NonNullable<VaultApi["metadata"]>>(async (id, asked, signal) =>
+    asked.some((ref) => ref.startsWith("90-archive/"))
+      ? archiveMeta(id, asked, signal)
+      : batchOf(asked.map((ref) => item(ref))),
+  );
+  return { entries, note, metadata };
+};
+
+it("reads the archived cards a body waits on with one metadata call and holds reading until it settles", async () => {
+  const archived = deferred<VaultMetadataBatch>();
+  const api = waitsApi(() => archived.promise);
+  const { result } = setup({ api });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const mid = result.current.state;
+  if (mid.phase !== "ready") throw new Error("expected ready");
+  expect(mid.reading).toBe(true);
+  expect(mid.archive.size).toBe(0);
+
+  await act(async () => {
+    archived.resolve(batchOf([item(ARCHIVED, { status: "done" })]));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const done = result.current.state;
+  if (done.phase !== "ready") throw new Error("expected ready");
+  expect(done.reading).toBe(false);
+  expect([...done.archive]).toEqual([["Old card", { ref: ARCHIVED, status: "done" }]]);
+  const archiveCalls = api.metadata.mock.calls.filter(([, asked]) =>
+    asked.some((ref) => ref.startsWith("90-archive/")),
+  );
+  expect(archiveCalls.map(([, asked]) => asked)).toEqual([[ARCHIVED]]);
+});
+
+it("a failed archive call keeps the previous archive map", async () => {
+  let fail = false;
+  const api = waitsApi(async () => {
+    if (fail) throw new Error("down");
+    return batchOf([item(ARCHIVED, { status: "done" })]);
+  });
+  const { result } = setup({ api });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fail = true;
+  act(() => result.current.request());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const now = result.current.state;
+  if (now.phase !== "ready") throw new Error("expected ready");
+  expect(now.reading).toBe(false);
+  expect([...now.archive.keys()]).toEqual(["Old card"]);
+});

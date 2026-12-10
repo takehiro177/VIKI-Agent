@@ -613,6 +613,42 @@ export function newestHandoff(
   return { line, seat: seat.trim(), status: status.trim() };
 }
 
+/** The seat the card's newest Handoff line hands it to: that line's seat when its status is `todo`
+ * and the seat is not `owner` or `checker`, else null. */
+export function handOffSeat(source: string): string | null {
+  const newest = newestHandoff(source);
+  if (newest === null || newest.status !== "todo") return null;
+  return newest.seat === "owner" || newest.seat === "checker" ? null : newest.seat;
+}
+
+const WAIT_LINK_RE = /\[\[([^[\]|#\n]+)(?:#[^[\]|\n]+)?(?:\|[^[\]]+)?\]\]/g;
+
+/** The card names its front matter's last `waits:` line links, in order, trimmed, each once. Only
+ * the front matter is read (first line `---` to the next `---`, none gives []); BOM and CRLF are
+ * removed; one pair of surrounding quotes is stripped; `#heading` and `|alias` parts are dropped. */
+export function cardWaits(source: string): string[] {
+  const lines = withoutBom(source)
+    .replace(/\r\n|\r/g, "\n")
+    .split("\n");
+  const end = frontMatterEnd(lines);
+  if (end === null) return [];
+  let value: string | null = null;
+  for (let i = 1; i < end; i++) {
+    const line = lines[i] ?? "";
+    if (line.startsWith("waits:")) value = line.slice("waits:".length);
+  }
+  if (value === null) return [];
+  const names = new Set<string>();
+  for (const m of value
+    .trim()
+    .replace(/^(["'])(.*)\1$/, "$2")
+    .matchAll(WAIT_LINK_RE)) {
+    const name = (m[1] ?? "").trim();
+    if (name !== "") names.add(name);
+  }
+  return [...names];
+}
+
 /**
  * The text a card's review key hashes: the card's Handoff entries that
  * split on " · " into at least three fields (the way `newestHandoff` reads seat and status) and

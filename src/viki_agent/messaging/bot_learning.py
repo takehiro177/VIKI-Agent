@@ -34,6 +34,7 @@ from viki_agent.app.settings import McpOff
 from viki_agent.automation.routines import stamp
 from viki_agent.decision_loop.improve import match_tokens
 from viki_agent.domain import CanonicalRoot
+from viki_agent.messaging import card_runs
 from viki_agent.messaging.bot_episodes import EpisodeRecorder, EpisodeStore, SessionInfo
 from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
 from viki_agent.messaging.bot_proposals import (
@@ -161,7 +162,14 @@ class BotLearning:
             mark=lambda source: self._mark(session_id, info, source),
             mcp_off=lambda: mcp_off(info.bot_id),
             own=names,
+            card_run=lambda: self._card_run(session_id),
         )
+
+    def _card_run(self, session_id: str) -> bool:
+        """Blocks. Whether the session has a card run the app started; a read error propagates,
+        so the fence refuses the write."""
+        with self.store._connection() as connection:
+            return card_runs.app_card_run(connection, session_id)
 
     def _mark(self, session_id: str, info: SessionInfo, source: str) -> None:
         self.episodes.mark_tainted(session_id, info, source, self._stamp())

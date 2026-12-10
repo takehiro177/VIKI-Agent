@@ -587,6 +587,53 @@ describe("BotHome Resume", () => {
   });
 });
 
+describe("BotHome hand-offs", () => {
+  const PLAIN_SOURCE = "---\ntype: card\nstatus: todo\n---\n";
+  const HANDED_SOURCE = `${PLAIN_SOURCE}## Handoff\n- 2026-12-10 · writer · todo · this card · next part · none\n`;
+  const homeWith = (source: string) => {
+    const stopped = botNamed("Engineer", "engineer", {
+      card_runs: [
+        runOf({
+          ref: "kanban/w.md",
+          state: "ended",
+          started_at: new Date(2026, 10, 9, 23).toISOString(),
+          ended_at: new Date(2026, 10, 10, 0, 5).toISOString(),
+        }),
+      ],
+    });
+    const note = vi.fn(async () => rawNote(source));
+    const api: Api = {
+      entries: async () => ({
+        entries: [{ ref: "kanban/w.md", modified: new Date(2026, 10, 10, 0).getTime() / 1000 }],
+        partial: false,
+        partial_reasons: [],
+      }),
+      metadata: async () => batchOf([item("kanban/w.md", { status: "todo", tags: OWN })]),
+      note,
+    };
+    setup(api, {
+      bot: stopped,
+      botsApi: botsOf([stopped]),
+      write: writeOf(vi.fn<VaultApi["saveNote"]>()),
+      onResume: vi.fn<(bot: BotRow, ref: string) => Promise<WakeResult>>(),
+      nowMs: new Date(2026, 10, 10, 1).getTime(),
+    });
+    return note;
+  };
+
+  it("offers Resume for a todo card whose run ended with no hand-off", async () => {
+    homeWith(PLAIN_SOURCE);
+    expect(await screen.findByRole("button", { name: /Resume/ })).toBeTruthy();
+  });
+
+  it("does not offer Resume for a todo card handed on", async () => {
+    const note = homeWith(HANDED_SOURCE);
+    await waitFor(() => expect(note).toHaveBeenCalled());
+    await new Promise((done) => setTimeout(done, 100));
+    expect(screen.queryByRole("button", { name: /Resume/ })).toBeNull();
+  });
+});
+
 describe("BotHome Resume of a code card", () => {
   const stoppedRun = runOf({
     ref: "kanban/w.md",

@@ -20,6 +20,7 @@ from viki_agent.drivers.claude.control import Launch, build_argv
 from viki_agent.messaging import bot_fence
 from viki_agent.messaging.bot_fence import (
     MSG_BOT_MEMORY,
+    MSG_CARD_RUN,
     MSG_CLAUDE_HOME_WRITE,
     MSG_DATA_WRITE,
     MSG_FAILED,
@@ -1451,6 +1452,154 @@ async def test_the_hook_reads_the_session_id_from_its_input_never_from_the_path(
     taint.mark("web")
     tainted = _fence(bot_roots, taint)
     assert await tainted.fence(call(SID), "t", _CONTEXT) == _denied_with(MSG_CLAUDE_HOME_WRITE)
+
+
+# --- a card run the app started: the tainted places, no taint
+
+CARD_RUN_PLACES = [
+    "system/memory/lessons.md",
+    ".claude/skills/kanban/SKILL.md",
+    "projects/x/.Claude/settings.json",
+    "CLAUDE.md",
+    "deep/folder/agents.md",
+    "AGENTS.override.md",
+    "GEMINI.md",
+    "CLAUDE.local.md",
+]
+
+
+def _card_run_fence(
+    roots: FenceRoots, taint: _Taint, card_run: Callable[[], bool] = lambda: True
+) -> WriteFence:
+    return WriteFence(
+        roots,
+        tainted=taint.tainted,
+        mark=taint.mark,
+        mcp_off=lambda: NOTHING_OFF,
+        own=frozenset(),
+        card_run=card_run,
+    )
+
+
+async def test_a_card_run_is_refused_the_marked_places_without_marking(
+    roots: FenceRoots,
+) -> None:
+    for ref in CARD_RUN_PLACES:
+        target = _write(roots.vault / ref)
+        assert fence_reason("Edit", target, roots, tainted=False) is None, ref
+        got = fence_reason("Edit", target, roots, tainted=False, card_run=True)
+        assert got == MSG_CARD_RUN, ref
+    note = _write(roots.vault / "notes" / "a.md")
+    assert fence_reason("Write", note, roots, tainted=False, card_run=True) is None
+
+    taint = _Taint()
+    fence = _card_run_fence(roots, taint)
+    for ref in CARD_RUN_PLACES:
+        denied = await fence.fence(_input("Write", _write(roots.vault / ref)), "t", _CONTEXT)
+        assert denied == _denied_with(MSG_CARD_RUN), ref
+    assert await fence.fence(_input("Write", note), "t", _CONTEXT) == {}
+    assert taint.stored == []  # a card run is never a taint source
+    assert not fence.is_tainted()
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit"])
+def test_a_card_run_keeps_its_plan_file(
+    home_roots: FenceRoots, fake_home: Path, tmp_path: Path, tool: str
+) -> None:
+    roots = _bot_roots(home_roots)
+    for home in _plan_homes(fake_home, tmp_path):
+        own = {"file_path": str(home / "plans" / f"x-of-{SID}.md")}
+        other = {"file_path": str(home / "plans" / f"x-of-{OTHER_SID}.md")}
+        settings = {"file_path": str(home / "settings.json")}
+        for card_run in (False, True):
+            got = fence_reason(tool, own, roots, tainted=False, session_id=SID, card_run=card_run)
+            assert got is None, (home, card_run)
+            got = fence_reason(tool, other, roots, tainted=False, session_id=SID, card_run=card_run)
+            assert got == MSG_CLAUDE_HOME_WRITE
+            got = fence_reason(
+                tool, settings, roots, tainted=False, session_id=SID, card_run=card_run
+            )
+            assert got == MSG_CLAUDE_HOME_WRITE
+        # taint alone closes the exception, with or without a card run
+        got = fence_reason(tool, own, roots, tainted=True, session_id=SID, card_run=True)
+        assert got == MSG_CLAUDE_HOME_WRITE
+
+
+async def test_a_card_run_hook_keeps_the_plan_file_and_refuses_the_rest_of_the_home(
+    home_roots: FenceRoots, fake_home: Path
+) -> None:
+    fence = _card_run_fence(_bot_roots(home_roots), _Taint())
+    plans = fake_home / ".claude" / "plans"
+    call = _input("Write", {"file_path": str(plans / f"x-of-{SID}.md")})
+    call = cast(HookInput, {**cast(dict[str, Any], call), "session_id": SID})
+    assert await fence.fence(call, "t", _CONTEXT) == {}
+    other = _input("Write", {"file_path": str(fake_home / ".claude" / "settings.json")})
+    assert await fence.fence(other, "t", _CONTEXT) == _denied_with(MSG_CLAUDE_HOME_WRITE)
+
+
+def test_taint_wins_over_card_run_in_the_message(roots: FenceRoots) -> None:
+    for ref in CARD_RUN_PLACES:
+        target = _write(roots.vault / ref)
+        assert fence_reason("Edit", target, roots, tainted=True, card_run=True) == MSG_TAINTED, ref
+        assert fence_reason("Edit", target, roots, tainted=True, card_run=False) == MSG_TAINTED
+    assert MSG_CARD_RUN != MSG_TAINTED
+
+
+def test_the_card_run_message_is_the_programs_text() -> None:
+    assert MSG_CARD_RUN == (
+        "This session works a Kanban card VIKI Agent started, so it can't change instruction, "
+        "skill, settings or memory files. Say in your reply what should change; the owner "
+        "makes it."
+    )
+
+
+async def test_a_run_bound_late_is_fenced_from_its_next_write(roots: FenceRoots) -> None:
+    bound = [False]
+    reads = [0]
+
+    def card_run() -> bool:
+        reads[0] += 1
+        return bound[0]
+
+    taint = _Taint()
+    fence = _card_run_fence(roots, taint, card_run)
+    skill = _input("Write", _write(roots.vault / ".claude" / "skills" / "x" / "SKILL.md"))
+    assert await fence.fence(skill, "t1", _CONTEXT) == {}
+    assert await fence.fence(skill, "t2", _CONTEXT) == {}
+    assert reads[0] == 2  # read at each write while false
+    bound[0] = True  # the run binds between two writes
+    assert await fence.fence(skill, "t3", _CONTEXT) == _denied_with(MSG_CARD_RUN)
+    bound[0] = False  # even a row that vanished later leaves the session fenced
+    assert await fence.fence(skill, "t4", _CONTEXT) == _denied_with(MSG_CARD_RUN)
+    assert reads[0] == 3  # latched once true: no further read
+    assert taint.stored == []
+
+
+async def test_a_failed_card_run_read_refuses_the_write_and_does_not_latch(
+    roots: FenceRoots,
+) -> None:
+    failing = [True]
+
+    def card_run() -> bool:
+        if failing[0]:
+            raise OSError("store")
+        return False
+
+    fence = _card_run_fence(roots, _Taint(), card_run)
+    for target in (roots.vault / "notes" / "a.md", roots.vault / "AGENTS.md"):
+        denied = await fence.fence(_input("Write", _write(target)), "t", _CONTEXT)
+        assert denied == _denied_with(MSG_FAILED), target
+    failing[0] = False
+    agents = _input("Write", _write(roots.vault / "AGENTS.md"))
+    assert await fence.fence(agents, "t", _CONTEXT) == {}
+
+
+async def test_a_worker_fence_leaves_the_trees_instruction_files_writable(
+    worker_roots: FenceRoots,
+) -> None:
+    fence = WriteFence.for_worker(worker_roots)
+    tree_file = _worker_input(worker_roots, "Write", _write(worker_roots.cwd / "AGENTS.md"))
+    assert await fence.fence(tree_file, "t", _CONTEXT) == {}
 
 
 async def test_the_guard_refuses_claude_homes_for_a_worker_and_a_bot(

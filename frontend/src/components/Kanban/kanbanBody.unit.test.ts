@@ -4,6 +4,8 @@ import {
   answerWakes,
   type CardAnswer,
   cardDate,
+  cardWaits,
+  handOffSeat,
   handoffKeyText,
   mergedCard,
   newestHandoff,
@@ -1313,6 +1315,88 @@ Verdict: PASS
 
   it("parses the same whether the source is LF or BOM+CRLF", () => {
     expect(newestHandoff(toCrlf(FILLED_CARD))).toEqual(newestHandoff(FILLED_CARD));
+  });
+});
+
+describe("handOffSeat", () => {
+  const entry = (seat: string, status: string) =>
+    `## Handoff\n- 2026-12-10 · ${seat} · ${status} · this card · note · none\n`;
+
+  it("is the newest line's seat when its status is todo", () => {
+    expect(handOffSeat(entry("writer", "todo"))).toBe("writer");
+  });
+
+  it("is null for owner and checker, another status, or no entry", () => {
+    expect(handOffSeat(entry("owner", "todo"))).toBeNull();
+    expect(handOffSeat(entry("checker", "todo"))).toBeNull();
+    expect(handOffSeat(entry("writer", "review"))).toBeNull();
+    expect(handOffSeat("## Summary\nWhat: x\n")).toBeNull();
+  });
+
+  it("reads only the newest line", () => {
+    const card = `${entry("writer", "review")}- 2026-12-09 · writer · todo · this card · old · none\n`;
+    expect(handOffSeat(card)).toBeNull();
+  });
+});
+
+describe("cardWaits", () => {
+  const card = (front: string) => `---\ntype: card\n${front}\n---\n\n## Summary\nWhat: x\n`;
+
+  it("reads the names a waits line links", () => {
+    expect(cardWaits(card('waits: "[[Write the brief]] [[Draft the plan]]"'))).toEqual([
+      "Write the brief",
+      "Draft the plan",
+    ]);
+  });
+
+  it("strips one pair of single or double quotes, or none", () => {
+    expect(cardWaits(card("waits: '[[A]]'"))).toEqual(["A"]);
+    expect(cardWaits(card("waits: [[A]]"))).toEqual(["A"]);
+    expect(cardWaits(card('waits: "[[A]]'))).toEqual(["A"]);
+  });
+
+  it("drops aliases and headings, keeping the target name", () => {
+    expect(cardWaits(card('waits: "[[Brief|the brief]] [[Plan#Steps]] [[Doc#Top|doc]]"'))).toEqual([
+      "Brief",
+      "Plan",
+      "Doc",
+    ]);
+  });
+
+  it("trims names and drops empty ones", () => {
+    expect(cardWaits(card('waits: "[[ A ]] [[   ]]"'))).toEqual(["A"]);
+  });
+
+  it("keeps the first of a duplicate", () => {
+    expect(cardWaits(card('waits: "[[A]] [[B]] [[A]]"'))).toEqual(["A", "B"]);
+  });
+
+  it("takes the last waits line", () => {
+    expect(cardWaits(card('waits: "[[A]]"\nwaits: "[[B]]"'))).toEqual(["B"]);
+  });
+
+  it("reads LF, CRLF and BOM+CRLF alike", () => {
+    const lf = card('waits: "[[A]] [[B]]"');
+    expect(cardWaits(toCrlf(lf))).toEqual(["A", "B"]);
+    expect(cardWaits(lf.replace(/\n/g, "\r\n"))).toEqual(["A", "B"]);
+    expect(cardWaits(lf.replace(/\n/g, "\r"))).toEqual(["A", "B"]);
+  });
+
+  it("is empty with no front matter, an unclosed one, or no waits line", () => {
+    expect(cardWaits('waits: "[[A]]"\n\n## Summary\n')).toEqual([]);
+    expect(cardWaits('---\nwaits: "[[A]]"\n\n## Summary\n')).toEqual([]);
+    expect(cardWaits(card("tags: [a]"))).toEqual([]);
+    expect(cardWaits(card("waits:"))).toEqual([]);
+  });
+
+  it("ignores a waits line in the body or inside a fence", () => {
+    const body = `${card("tags: [a]")}waits: "[[A]]"\n\`\`\`yaml\n---\nwaits: "[[B]]"\n---\n\`\`\`\n`;
+    expect(cardWaits(body)).toEqual([]);
+  });
+
+  it("ignores a waits line that is indented or a longer key", () => {
+    expect(cardWaits(card('  waits: "[[A]]"'))).toEqual([]);
+    expect(cardWaits(card('waits_for: "[[A]]"'))).toEqual([]);
   });
 });
 
