@@ -890,8 +890,8 @@ describe("KanbanNeedsYou embedded", () => {
     expect(within(wrapper).getByRole("button", { name: t("kanban.notice.undo") })).toBeTruthy();
   });
 
-  it("with no write, a stopped item draws no Resume and no control beyond Open card", () => {
-    const { container } = setup({
+  it("with no write, a stopped item keeps Resume and offers neither Review as is nor Cancel card", () => {
+    setup({
       embedded: true,
       canWrite: false,
       items: [
@@ -901,12 +901,9 @@ describe("KanbanNeedsYou embedded", () => {
         }),
       ],
     });
-    expect(screen.queryByRole("button", { name: /Resume/ })).toBeNull();
-    expect(container.querySelector(".kanban-needs-option")).toBeNull();
-    const buttons = within(container.querySelector("article") as HTMLElement).getAllByRole(
-      "button",
-    );
-    expect(buttons.map((b) => b.textContent)).toEqual([t("kanban.needs.open")]);
+    expect(screen.getByRole("button", { name: /Resume/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: t("kanban.needs.review_as_is") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("kanban.needs.cancel_card") })).toBeNull();
   });
 
   it("with write, a stopped item keeps Resume", () => {
