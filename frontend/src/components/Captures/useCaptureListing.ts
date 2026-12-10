@@ -7,7 +7,8 @@
  * schedules another one. Two effects carry this out and nothing more:
  *  - the list effect (keyed on `workspaceId`, plus a reload generation) fetches the listing,
  *    aborting whatever list call came before it — mount, an id change and reload() all land here;
- *  - the poll effect is keyed on `listing` itself: a single setTimeout re-reads the run, and the
+ *  - the poll effect is keyed on `listing` itself: a single visibleTimeout (it waits while the
+ *    window is hidden and fires once it shows) re-reads the run, and the
  *    state update it makes (or doesn't) decides whether the next effect run schedules another
  *    one — the same self-scheduling shape runStats.ts uses for its own per-row polling.
  * A poll that finds the run no longer running reads the list once more, then schedules nothing
@@ -28,6 +29,7 @@ import {
   type CapturesApi,
   CapturesApiError,
 } from "../../clients/vaults/capturesApi";
+import { visibleTimeout } from "../../state/visibility";
 
 export const DEFAULT_POLL_MS = 2000;
 
@@ -118,7 +120,7 @@ export function useCaptureListing(
     if (listing?.run?.state !== "running") return;
     let cancelled = false;
     const controller = new AbortController();
-    const timer = setTimeout(() => {
+    const cancel = visibleTimeout(() => {
       api.run(workspaceId, controller.signal).then(
         (run) => {
           if (cancelled) return;
@@ -146,7 +148,7 @@ export function useCaptureListing(
     return () => {
       cancelled = true;
       controller.abort();
-      clearTimeout(timer);
+      cancel();
     };
   }, [api, workspaceId, listing, pollMs]);
 

@@ -39,6 +39,7 @@ import type {
 import type { PermissionRequestedData } from "../../protocol";
 import { timeLabel } from "../../state/rows";
 import { type RunRow, runCounts } from "../../state/runGroups";
+import { visibleTimeout } from "../../state/visibility";
 import { AgentFace } from "../Face/AgentFace";
 import { Loading } from "../Loading/Loading";
 import { type AnswerOutcome, RequestActions } from "./RequestActions";
@@ -177,7 +178,7 @@ export function RunPeek({
   useEffect(() => {
     let stopped = false;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelTimer: (() => void) | undefined;
 
     function run(): void {
       if (stopped) return;
@@ -191,14 +192,14 @@ export function RunPeek({
           setTranscript(result);
           setLastError(null);
           if (issuedRunning || liveRunning(rowRef.current)) {
-            timer = setTimeout(run, pollMs);
+            cancelTimer = visibleTimeout(run, pollMs);
           }
         },
         (error: unknown) => {
           if (stopped) return;
           setLastError(errorCode(error));
           if (issuedRunning || liveRunning(rowRef.current)) {
-            timer = setTimeout(run, pollMs);
+            cancelTimer = visibleTimeout(run, pollMs);
           }
         },
       );
@@ -209,7 +210,7 @@ export function RunPeek({
     return () => {
       stopped = true;
       controller.abort();
-      if (timer !== undefined) clearTimeout(timer);
+      cancelTimer?.();
     };
     // row is read through rowRef on purpose (see the module doc): only a new api or poll
     // interval should restart this loop, never a row update by itself.

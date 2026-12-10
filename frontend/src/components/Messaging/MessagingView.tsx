@@ -12,6 +12,7 @@ import {
   type MessagingState,
   type MessagingStopReason,
 } from "../../clients/messaging/messagingApi";
+import { visibleInterval } from "../../state/visibility";
 import { Loading, Spinner } from "../Loading/Loading";
 import { MessagingConfigForm } from "./MessagingConfigForm";
 import "./MessagingView.css";
@@ -424,8 +425,7 @@ export function MessagingView({
   );
   useEffect(() => {
     if (!watching) return;
-    const timer = setInterval(() => void poll(), STATUS_POLL_MS);
-    return () => clearInterval(timer);
+    return visibleInterval(() => void poll(), STATUS_POLL_MS);
   }, [watching, poll]);
 
   const run = async (

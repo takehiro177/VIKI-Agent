@@ -2,9 +2,9 @@
  * BetweenChats: the right rail's closed-by-default fold listing the newest messages your recent
  * chats received from other Claude Code sessions (src/viki_agent/conversations/between_chats.py,
  * GET /api/v2/between-chats). No request while the fold is closed; opening it reads at once and
- * again every `BETWEEN_CHATS_POLL_MS`, closing or unmounting aborts the in-flight read and stops
- * the loop (the same `stopped` + `AbortController` + chained `setTimeout` technique RunPeek.tsx
- * uses for its own polling).
+ * again every `BETWEEN_CHATS_POLL_MS` (a hidden window skips the read and makes one when it
+ * shows), closing or unmounting aborts the in-flight read and stops the loop (the same `stopped`
+ * + `AbortController` + chained `visibleTimeout` technique RunPeek.tsx uses for its own polling).
  *
  * Untrusted text: `from_name` and `text` come from another process's own transcript. Both render
  * as plain text nodes only — no Markdown, link detection or raw HTML — so nothing a message
@@ -13,6 +13,7 @@
 import { type ReactElement, useEffect, useState } from "react";
 import type { BetweenChatsApi, ChatMessage } from "../../clients/conversations/betweenChatsApi";
 import { whenLabel } from "../../state/routines";
+import { visibleTimeout } from "../../state/visibility";
 import { Loading } from "../Loading/Loading";
 import "./BetweenChats.css";
 
@@ -56,7 +57,7 @@ export function BetweenChats({ api, labelOf, onOpen, nowMs }: BetweenChatsProps)
     if (!open) return;
     let stopped = false;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelTimer: (() => void) | undefined;
 
     function run(): void {
       if (stopped) return;
@@ -66,12 +67,12 @@ export function BetweenChats({ api, labelOf, onOpen, nowMs }: BetweenChatsProps)
           setStatus("ready");
           setMessages(result.messages);
           setPartial(result.partial);
-          timer = setTimeout(run, BETWEEN_CHATS_POLL_MS);
+          cancelTimer = visibleTimeout(run, BETWEEN_CHATS_POLL_MS);
         },
         () => {
           if (stopped) return;
           setStatus("unavailable");
-          timer = setTimeout(run, BETWEEN_CHATS_POLL_MS);
+          cancelTimer = visibleTimeout(run, BETWEEN_CHATS_POLL_MS);
         },
       );
     }
@@ -82,7 +83,7 @@ export function BetweenChats({ api, labelOf, onOpen, nowMs }: BetweenChatsProps)
     return () => {
       stopped = true;
       controller.abort();
-      if (timer !== undefined) clearTimeout(timer);
+      cancelTimer?.();
     };
   }, [api, open]);
 

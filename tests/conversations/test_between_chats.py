@@ -312,6 +312,64 @@ def test_reads_only_newest_sessions_and_tail(
     assert [m["text"] for m in _messages(tailed)] == ["within the tail"]
 
 
+def test_between_chats_resolves_paths_from_one_roots_snapshot(tmp_path: Path) -> None:
+    class Roots:
+        def __init__(self) -> None:
+            self.asked: list[str] = []
+
+        def root_of(self, session_id: str) -> Path | None:
+            self.asked.append(session_id)
+            return None
+
+        def roots_for(self, session_ids: list[str]) -> dict[str, Path]:
+            return {}
+
+        def transcript_roots(self) -> dict[str, Path]:
+            return {}
+
+    home, folder = _home(tmp_path)
+    for n, sid in enumerate((R, R1, R2)):
+        _write(folder, sid, [_listed_entry(), _enqueue(_tag(body=f"to chat {n}"))])
+    catalog = Catalog(home, VAULT)
+    roots = Roots()
+    catalog.bind_roots(roots)
+
+    result = between_chats(catalog)
+
+    assert roots.asked == []
+    assert len(_messages(result)) == 3
+
+
+def test_an_unchanged_transcript_tail_is_not_read_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, folder = _home(tmp_path)
+    path = _write(folder, R, [_listed_entry(), _enqueue(_tag(body="first"))])
+    catalog = Catalog(home, VAULT)
+    reads: list[Path] = []
+    real_tail_window = between_chats_module._tail_window
+
+    def spy(path: Path, size: int, *, window: int | None = None) -> bytes:
+        reads.append(path)
+        return real_tail_window(path, size, window=window)
+
+    monkeypatch.setattr(between_chats_module, "_tail_window", spy)
+
+    first = between_chats(catalog)
+    second = between_chats(catalog)
+
+    assert len(reads) == 1
+    assert first == second
+
+    newer = _enqueue(_tag(body="second", ts="2026-10-20T11:00:00.000Z"))
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(newer) + "\n")
+    third = between_chats(catalog)
+
+    assert len(reads) == 2
+    assert [m["text"] for m in _messages(third)] == ["second", "first"]
+
+
 def test_broadcast_is_one_row_per_receiver(tmp_path: Path) -> None:
     home, folder = _home(tmp_path)
     tag = _tag(body="broadcast to everyone")

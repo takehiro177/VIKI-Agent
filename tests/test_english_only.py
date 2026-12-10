@@ -39,6 +39,9 @@ DATA: dict[str, dict[str, str]] = {
             "drops ♪ and bracketed sound tags from transcripts"
         ),
     },
+    "automation/card_body.py": {
+        "　": "the ideographic space, which the window's trim and \\s read as white space in cards",
+    },
     "drivers/claude/mapper.py": {
         r"▸ routing: (?P<agent>[^→]+) → \[?(?P<model>[^(（]*?[^(（\s])\]?\s*"
         r"[\(（](?P<reason>.*)[\)）]": (

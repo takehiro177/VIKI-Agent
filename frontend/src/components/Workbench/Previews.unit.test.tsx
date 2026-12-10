@@ -10,6 +10,7 @@ import {
 } from "../../clients/code/previewsApi";
 import type { WorktreeJson } from "../../clients/code/rootsApi";
 import { noteWorktree, resetRoots } from "../../state/sessionRoots";
+import { restoreDocumentVisibility, setDocumentHidden } from "../../testing/visibility";
 import { POLL_MS } from "./CheckOutput";
 import { Previews } from "./Previews";
 
@@ -23,6 +24,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  restoreDocumentVisibility();
   resetRoots();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -512,6 +514,18 @@ describe("the list while a preview is live", () => {
     await show(api);
     expect(api.list).toHaveBeenCalledTimes(1);
     await tick(LIST_MS);
+    expect(api.list).toHaveBeenCalledTimes(2);
+    await tick(LIST_MS);
+    expect(api.list).toHaveBeenCalledTimes(3);
+  });
+
+  test("the live list is not re-read while the window is hidden; it is re-read when it shows", async () => {
+    const api = stub({ list: reads(preview("listening")) });
+    await show(api);
+    act(() => setDocumentHidden(true));
+    await tick(LIST_MS * 3);
+    expect(api.list).toHaveBeenCalledTimes(1);
+    await act(async () => setDocumentHidden(false));
     expect(api.list).toHaveBeenCalledTimes(2);
     await tick(LIST_MS);
     expect(api.list).toHaveBeenCalledTimes(3);

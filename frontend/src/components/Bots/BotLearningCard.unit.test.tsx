@@ -8,9 +8,13 @@ import {
 } from "../../clients/messaging/botLearningApi";
 import type { BotRow } from "../../clients/messaging/botsApi";
 import { t, tf } from "../../i18n/t";
+import { restoreDocumentVisibility, setDocumentHidden } from "../../testing/visibility";
 import { BotLearningCard } from "./BotLearningCard";
 
-afterEach(cleanup);
+afterEach(() => {
+  restoreDocumentVisibility();
+  cleanup();
+});
 
 const bot = {
   bot_id: "22222222-2222-4222-8222-222222222222",
@@ -167,6 +171,29 @@ it("holds the run buttons while a run is going and looks again until it ends", a
       (screen.getByRole("button", { name: t("bots.learning.reflect") }) as HTMLButtonElement)
         .disabled,
     ).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("a running learning pass is not re-read while the window is hidden; it is re-read when it shows", async () => {
+  vi.useFakeTimers();
+  try {
+    const api = learningApi(overview({ running: "66666666-6666-4666-8666-666666666666" }));
+    render(<BotLearningCard api={api} bot={bot} disabled={false} pollMs={50} />);
+    await act(async () => {});
+    expect(api.overview).toHaveBeenCalledTimes(1);
+
+    act(() => setDocumentHidden(true));
+    await act(async () => {
+      vi.advanceTimersByTime(50 * 3);
+    });
+    await act(async () => {});
+    expect(api.overview).toHaveBeenCalledTimes(1);
+
+    act(() => setDocumentHidden(false));
+    await act(async () => {});
+    expect(api.overview).toHaveBeenCalledTimes(2);
   } finally {
     vi.useRealTimers();
   }

@@ -220,20 +220,30 @@ function ThreadLog({
               ref={log}
               onScroll={(event) => {
                 const node = event.currentTarget;
-                const away =
-                  node.scrollHeight - node.clientHeight - node.scrollTop >= FOLLOW_EDGE_PX;
+                const top = node.scrollTop;
+                const distance = node.scrollHeight - node.clientHeight - top;
+                const up = top < followedTop.current - 1;
                 // Followed and not scrolled up: the box changed size under a reader at the bottom
                 // (a notice below the log took height), so go back to the bottom.
-                if (following.current && away && node.scrollTop >= followedTop.current - 1) {
+                if (following.current && !up && distance >= FOLLOW_EDGE_PX) {
                   followedTop.current = pinToBottom(node);
                   return;
                 }
-                // Followed and still inside the edge, the position the last pin wrote stays the
-                // reference: taking each event's own, a slow drag that crosses the edge by 1 px or
-                // less would pass the check above and be pinned back down.
-                if (!(following.current && !away)) followedTop.current = node.scrollTop;
-                following.current = !away;
-                setBehind(away);
+                // Direction decides, as in Conversation: a touchpad or a smooth wheel moves the
+                // log a few pixels a frame, and reading a scroll-up's first frames as "still at
+                // the bottom" let the next update pin the reader back. Up the page leaves the
+                // bottom, unless the browser only clamped a shorter log to its new bottom; down
+                // into the edge, or resting on the bottom, follows again.
+                let next = following.current;
+                if (up && distance > 1) next = false;
+                else if (
+                  distance < FOLLOW_EDGE_PX &&
+                  (top > followedTop.current + 1 || distance <= 1)
+                )
+                  next = true;
+                following.current = next;
+                followedTop.current = top;
+                setBehind(!next);
               }}
             >
               {thread.messages.map((message) => {

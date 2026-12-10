@@ -1,8 +1,10 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
+import { Profiler } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { CheckOutputJson, CheckRunJson, ChecksApi } from "../../clients/code/checksApi";
 import { runLine } from "../../clients/code/checkWords";
-import { CheckOutput, cleanOutput, POLL_MS } from "./CheckOutput";
+import { restoreDocumentVisibility, setDocumentHidden } from "../../testing/visibility";
+import { CheckOutput, cleanOutput, nextShown, POLL_MS } from "./CheckOutput";
 
 const RUN = "00000000-0000-4000-8000-0000000000b1";
 const OTHER = "00000000-0000-4000-8000-0000000000b2";
@@ -13,6 +15,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  restoreDocumentVisibility();
   vi.useRealTimers();
 });
 
@@ -103,6 +106,46 @@ test("the next poll waits for the interval", async () => {
   expect(output).toHaveBeenCalledTimes(1);
   await tick(1);
   expect(output).toHaveBeenCalledTimes(2);
+});
+
+test("nextShown keeps the same object when text and dropped are unchanged", () => {
+  const prev = { text: "a", dropped: false };
+  expect(nextShown(prev, "a", false)).toBe(prev);
+  expect(nextShown(prev, "ab", false)).not.toBe(prev);
+  expect(nextShown(prev, "a", true)).toEqual({ text: "a", dropped: true });
+});
+
+test("three unchanged polls commit at most once", async () => {
+  const output = vi
+    .fn()
+    .mockResolvedValueOnce(answer({ next: 1, text: "a" }))
+    .mockResolvedValue(answer({ start: 1, next: 1 }));
+  let commits = 0;
+  render(
+    <Profiler id="out" onRender={() => commits++}>
+      <CheckOutput
+        api={{ output } as unknown as ChecksApi}
+        runId={RUN}
+        name="build"
+        onSettled={vi.fn()}
+      />
+    </Profiler>,
+  );
+  await settle();
+  const before = commits;
+  await tick();
+  await tick();
+  await tick();
+  expect(output).toHaveBeenCalledTimes(4);
+  expect(commits - before).toBeLessThanOrEqual(1);
+});
+
+test("the output keeps polling while the window is hidden", async () => {
+  const output = vi.fn().mockResolvedValue(answer());
+  await show({ output } as unknown as ChecksApi);
+  act(() => setDocumentHidden(true));
+  await tick(POLL_MS * 3);
+  expect(output).toHaveBeenCalledTimes(4);
 });
 
 test("waiting words show before the first text", async () => {
