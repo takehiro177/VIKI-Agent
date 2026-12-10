@@ -97,6 +97,8 @@ import {
 } from "./clients/profiles/profileLaunchApi";
 import type { CapturesApi } from "./clients/vaults/capturesApi";
 import { type CommandId, commandFor, type Navigation, type View } from "./commands";
+import { AgentIcon, ChatMark } from "./components/AgentMark/AgentMark";
+import { connectionName, isConnectionModel, runsOn } from "./components/AgentMark/chatModel";
 import { createAvatarUrls } from "./components/Avatar/avatarUrls";
 import { type Identity, IdentityContext } from "./components/Avatar/identity";
 import { botErrorText } from "./components/Bots/BotChatActivity";
@@ -416,6 +418,7 @@ import {
   type LiveNowLookups,
   type LiveNowRow,
   type LiveNowState,
+  type LiveNowWho,
   liveNowAttention,
   liveNowOf,
   orderLiveNow,
@@ -3085,6 +3088,30 @@ export function App({
   const selectedId =
     selectedIdState !== null && appSnapshot.sessions[selectedIdState] ? selectedIdState : null;
   const selectedView = selectedId ? appSnapshot.sessions[selectedId] : undefined;
+  // One list of saved connections for the marks and tooltips of every open chat; the Composer
+  // keeps its own call for the chat in front. Read only while some chat runs on a connection.
+  const customChatOpen = Object.values(appSnapshot.sessions).some(
+    (view) => view.info !== null && isConnectionModel(view.info.model),
+  );
+  const connectionLabels = useConnectionLabels(
+    customChatOpen,
+    shellSnapshot.settings?.revision ?? null,
+  );
+  /** What chat `id` runs on: its model, the saved connection's name when it has one, and the
+   * words for a tooltip or Home line (null while its `info` has not arrived). */
+  const chatRunsOn = (id: string) => {
+    const info = appSnapshot.sessions[id]?.info ?? null;
+    const model = info?.model ?? null;
+    return {
+      model,
+      connection: model ? connectionName(model, connectionLabels.labels) : null,
+      runsOn: info ? runsOn(info.model, info.effort, info.models, connectionLabels.labels) : null,
+    };
+  };
+  const chatWho = (id: string): LiveNowWho => {
+    const { model, connection } = chatRunsOn(id);
+    return { kind: "chat", model, connection };
+  };
   const [cardTarget, setCardTarget] = useState<{
     sessionId: string;
     toolUseId: string;
@@ -3826,23 +3853,27 @@ export function App({
       const held = appSnapshot.sessions[id];
       const state = held && !held.closed ? chatState(held, lookups) : null;
       const node = botNodeOf(id);
+      // A file tab shares this branch (it has no chat); it keeps the plain row it always had.
+      if (fileOf(panes.layout.files, id)) {
+        return { ...row, title, ...(state ? { mark: <StateMark state={state} size={14} /> } : {}) };
+      }
+      const chat = chatRunsOn(id);
       return {
         ...row,
         title,
-        ...(node
-          ? {
-              lead: (
-                <BotFace
-                  profileId={node.bot.profile_id}
-                  identity={node.bot.profile?.identity ?? null}
-                  name={node.name}
-                  size={18}
-                  frontDoor={node.seat === "chief"}
-                  decorative
-                />
-              ),
-            }
-          : {}),
+        lead: node ? (
+          <BotFace
+            profileId={node.bot.profile_id}
+            identity={node.bot.profile?.identity ?? null}
+            name={node.name}
+            size={18}
+            frontDoor={node.seat === "chief"}
+            decorative
+          />
+        ) : (
+          <ChatMark model={chat.model} connection={chat.connection} size={14} />
+        ),
+        ...(chat.runsOn ? { hint: `${node?.name ?? "VIKI"} · ${chat.runsOn}` } : {}),
         ...(state ? { mark: <StateMark state={state} size={14} /> } : {}),
       };
     }
@@ -3856,7 +3887,11 @@ export function App({
       pinnable: false as const,
       lead: (
         <span className="terminal-tab-lead">
-          <Icon name="terminal" size={14} />
+          <AgentIcon
+            agent={terminal?.agent ?? "shell"}
+            {...(terminal ? { label: terminal.label } : {})}
+            size={14}
+          />
         </span>
       ),
       ...(mark ? { mark: <StateMark state={mark.state} word={mark.word} /> } : {}),
@@ -5009,6 +5044,7 @@ export function App({
       title: session.title,
       caption: session.caption,
       line: session.line,
+      ...(session.kind === "chat" ? { who: chatWho(session.sessionId) } : {}),
       ...(session.since ? { since: session.since } : {}),
       color: organization ? colorOf(session.sessionId) : null,
       selected: session.sessionId === selectedId,
@@ -5887,6 +5923,7 @@ export function App({
           title: row.title,
           caption: row.caption,
           line: row.line,
+          who: { kind: "agent", agent: row.agent, label: row.label },
           color: null,
           selected: row.terminalId === shownTerminal,
           onOpen: () => openTerminalInChat(row.terminalId),
@@ -6374,7 +6411,7 @@ export function App({
   function renderBack(onBack: () => void): ReactNode {
     const unavailable = backTarget.context === null;
     return (
-      <div key="page-back">
+      <div key="page-back" className="page-back">
         <button
           type="button"
           className="btn txt sm"
@@ -6388,7 +6425,7 @@ export function App({
           Back
         </button>
         {unavailable ? (
-          <span id={backReasonId}>
+          <span id={backReasonId} className="section-hint">
             {backTarget.reason === "recovery_root"
               ? "Back is unavailable in Recovery mode."
               : "No earlier page in this window."}
@@ -7669,12 +7706,20 @@ export function App({
           <div className="history-note jp" role="status">
             {historyErrorCopy(view.historyError)}
             {view.historyError === "busy" ? (
-              <button type="button" onClick={() => viki.actions.reloadHistory(sid)}>
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => viki.actions.reloadHistory(sid)}
+              >
                 Reload
               </button>
             ) : null}
             {view.historyError !== "transcript_missing" ? (
-              <button type="button" onClick={() => viki.actions.openTranscript(sid)}>
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => viki.actions.openTranscript(sid)}
+              >
                 Open conversation record
               </button>
             ) : null}
@@ -7683,7 +7728,11 @@ export function App({
         {view.truncated ? (
           <div className="history-note jp" role="status">
             This window leaves out some of the older run content.
-            <button type="button" onClick={() => viki.actions.openTranscript(sid)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => viki.actions.openTranscript(sid)}
+            >
               Open conversation record
             </button>
           </div>
@@ -7698,7 +7747,11 @@ export function App({
         view.turns.some((turn) => turn.history && promptCut(turn)) ? (
           <div className="history-note jp" role="status">
             This window cuts off part of a long sent message partway through.
-            <button type="button" onClick={() => viki.actions.openTranscript(sid)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => viki.actions.openTranscript(sid)}
+            >
               Open conversation record
             </button>
           </div>
@@ -9495,6 +9548,8 @@ export function App({
               if (navigate({ view: "chat" })) openSession(sessionId, true);
             }}
             {...(decisionRow ? { openRow: decisionRow } : {})}
+            chatTitle={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
+            onOpenAction={openFromLauncher}
           />
         </>
       );
@@ -9503,7 +9558,7 @@ export function App({
       return (
         <>
           {renderBack(goBack)}
-          <h1 ref={focusOnMount} tabIndex={-1}>
+          <h1 ref={focusOnMount} tabIndex={-1} className="sr-only">
             Capabilities
           </h1>
           <CapabilitiesView
@@ -10164,6 +10219,7 @@ export function App({
               id: row.terminal_id,
               title: row.title,
               program: row.label,
+              agent: row.agent,
               caption: terminalWhere(row),
             })),
             onOpenTerminal: (terminalId: string) => openTerminalInChat(terminalId, true),
@@ -10738,7 +10794,7 @@ export function App({
           {metadata.error ? (
             <p role="status">
               Session settings could not be loaded or saved.{" "}
-              <button type="button" onClick={() => void metadata.reload()}>
+              <button type="button" className="btn txt sm" onClick={() => void metadata.reload()}>
                 Reload
               </button>
             </p>
@@ -11310,12 +11366,13 @@ export function App({
             <p>{tf("shell.needs_you.notice_footer", {})}</p>
             <button
               type="button"
+              className="btn alt sm"
               disabled={noticePending}
               onClick={() => void requestDesktopNotices()}
             >
               {tf("shell.needs_you.notice_on", {})}
             </button>
-            <button type="button" onClick={() => setNoticeDismissed(true)}>
+            <button type="button" className="btn txt sm" onClick={() => setNoticeDismissed(true)}>
               {tf("shell.needs_you.notice_later", {})}
             </button>
             {noticeError ? <p role="alert">{t(noticeError)}</p> : null}
@@ -11691,6 +11748,7 @@ export function App({
                   chat: (
                     <ChatHome
                       view={selectedView}
+                      runsOn={selectedId ? chatRunsOn(selectedId).runsOn : null}
                       nowMs={now}
                       outlineOpen={foldOpen(folds, OUTLINE_FOLD, true)}
                       onToggleOutline={() =>
@@ -12671,6 +12729,7 @@ export function App({
             This conversation is closed.
             <button
               type="button"
+              className="btn txt sm"
               onClick={() => restoreText(editor?.text ?? "", editor?.attachments)}
             >
               Open in a new message box
@@ -12872,22 +12931,38 @@ export function App({
           {editor?.status === "unavailable" &&
           !editor.pendingCommand &&
           editor.conflictRevision === null ? (
-            <button type="button" onClick={() => void editors.flush(editorKey)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => void editors.flush(editorKey)}
+            >
               Retry save
             </button>
           ) : null}
           {editor?.pendingCommand ? (
-            <button type="button" onClick={() => void editors.recoverPending(editorKey)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => void editors.recoverPending(editorKey)}
+            >
               Check send result
             </button>
           ) : null}
           {editor?.pendingCommand && !editor.submitting && !editor.lastReceipt ? (
-            <button type="button" onClick={() => void editors.retryPending(editorKey)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => void editors.retryPending(editorKey)}
+            >
               Recheck the same send's receipt
             </button>
           ) : null}
           {editor?.conflictRevision != null ? (
-            <button type="button" onClick={() => void editors.reviewConflict(editorKey)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => void editors.reviewConflict(editorKey)}
+            >
               Review the saved draft
             </button>
           ) : null}
@@ -12898,7 +12973,11 @@ export function App({
                 Check the send history, then tidy up the message box. The text also remains in the
                 send history.
               </p>
-              <button type="button" onClick={() => editors.releaseAccepted(editorKey)}>
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => editors.releaseAccepted(editorKey)}
+              >
                 Checked the record · Continue editing
               </button>
             </>
@@ -12908,11 +12987,16 @@ export function App({
           <div className="draft-conflict jp">
             <p>Saved draft</p>
             <pre>{editor.conflictDraft.text || "(empty draft)"}</pre>
-            <button type="button" onClick={() => void editors.reconcile(editorKey, "keep-local")}>
+            <button
+              type="button"
+              className="btn alt sm"
+              onClick={() => void editors.reconcile(editorKey, "keep-local")}
+            >
               Save what you typed
             </button>
             <button
               type="button"
+              className="btn txt sm"
               onClick={() => {
                 restoreText(editor.conflictDraft?.text ?? "", editor.conflictDraft?.attachments);
               }}
@@ -12945,6 +13029,7 @@ export function App({
                   <li key={entry.key}>
                     <button
                       type="button"
+                      className="btn txt sm"
                       onClick={() => {
                         setForkArmedFrom(null);
                         if (appSnapshot.sessions[entry.key]) select(entry.key);
@@ -13088,7 +13173,7 @@ export function App({
             {archiveOpen ? (
               <>
                 <ConversationHeader title={archiveOpen.session.title} />
-                <button type="button" onClick={() => setArchiveOpen(null)}>
+                <button type="button" className="btn txt sm" onClick={() => setArchiveOpen(null)}>
                   Back to chat
                 </button>
                 <HeaderTrail {...(toolsToggle ? { tools: toolsToggle } : {})} />

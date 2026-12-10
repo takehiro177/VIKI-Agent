@@ -38,10 +38,18 @@ export function ChatPlaceChip({ place }: ChatPlaceChipProps): ReactElement | nul
   const [open, setOpen] = useState(false);
   if (place === null) return null;
   if (place.kind === "main") {
-    return <span className="chip">{tf("shell.place.main", { project: place.project })}</span>;
+    return (
+      <span className="chip chat-place-chip">
+        {tf("shell.place.main", { project: place.project })}
+      </span>
+    );
   }
   if (place.kind === "bot") {
-    return <span className="chip">{tf("shell.place.bot", { project: place.project })}</span>;
+    return (
+      <span className="chip chat-place-chip">
+        {tf("shell.place.bot", { project: place.project })}
+      </span>
+    );
   }
   if (place.kind === "vault" && place.count <= 0) return null;
 
@@ -60,7 +68,7 @@ export function ChatPlaceChip({ place }: ChatPlaceChipProps): ReactElement | nul
   return (
     <Dropdown.Root open={open} onOpenChange={setOpen}>
       <Dropdown.Trigger
-        className="chip"
+        className="chip chat-place-chip chat-place-trigger"
         onClick={() => {
           if (!open) setOpen(true);
         }}

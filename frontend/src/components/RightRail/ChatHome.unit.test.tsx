@@ -219,3 +219,41 @@ test("markup in a prompt renders literally", () => {
     document.querySelector(".chat-home-outline-text b, .chat-home-outline-text img"),
   ).toBeNull();
 });
+
+test("the status card ends with one runs-on line once it is known, in every state", () => {
+  const { rerender } = render(
+    <ChatHome
+      view={view([turn("a")])}
+      nowMs={NOW}
+      outlineOpen
+      onToggleOutline={vi.fn()}
+      onJump={vi.fn()}
+      runsOn="Powered by Claude · Sonnet · low"
+    />,
+  );
+  expect(document.querySelector(".chat-home-runs")?.textContent).toBe(
+    "Powered by Claude · Sonnet · low",
+  );
+  rerender(
+    <ChatHome
+      view={view([turn("a", { status: "running" })])}
+      nowMs={NOW}
+      outlineOpen
+      onToggleOutline={vi.fn()}
+      onJump={vi.fn()}
+      runsOn="x"
+    />,
+  );
+  expect(document.querySelector(".chat-home-runs")?.textContent).toBe("x");
+  rerender(
+    <ChatHome
+      view={view([turn("a")])}
+      nowMs={NOW}
+      outlineOpen
+      onToggleOutline={vi.fn()}
+      onJump={vi.fn()}
+      runsOn=""
+    />,
+  );
+  expect(document.querySelector(".chat-home-runs")).toBeNull();
+});

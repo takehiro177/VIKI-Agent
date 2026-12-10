@@ -12,3 +12,32 @@
 .chip .stage-mark {
   margin-left: 6px;
 }
+
+/* The header's pills' height and rounding; the trigger is a <button>, so it takes the app font. */
+.chip.chat-place-chip {
+  height: 22px;
+  border-radius: 11px;
+  padding: 0 10px;
+}
+
+.chip.chat-place-trigger {
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chip.chat-place-trigger:hover,
+.chip.chat-place-trigger[data-state="open"] {
+  background: rgb(var(--or-rgb) / 0.16);
+}
+
+.chip.chat-place-trigger:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .chip.chat-place-trigger:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}

@@ -8,17 +8,17 @@
 
 .between-chats > summary {
   cursor: pointer;
-  margin: 0 8px 4px;
+  margin: 0 0 4px;
 }
 
 .between-chats-caption {
-  margin: 0 8px 6px;
+  margin: 0 0 6px;
   font-size: 11.5px;
   color: var(--t3);
 }
 
 .between-chats-note {
-  margin: 0 8px;
+  margin: 0;
   font-size: 12.5px;
   color: var(--t3);
 }
@@ -32,7 +32,7 @@
 .between-chats-row {
   display: block;
   width: 100%;
-  padding: 6px 8px;
+  padding: 6px 0;
   border: none;
   border-bottom: 1px solid var(--hair-header);
   background: none;

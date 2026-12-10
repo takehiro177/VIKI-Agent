@@ -11,6 +11,7 @@ from tests.decision_loop.fakes import FakeClock
 from viki_agent.decision_loop.contracts import AWAY_S, PageFacts, Presence
 from viki_agent.decision_loop.presence import (
     MAX_OPENED,
+    MAX_SEEN,
     MAX_WINDOWS,
     PRESENCE_HEARTBEAT_S,
     TYPING_WINDOW_HOLD_S,
@@ -290,3 +291,89 @@ def test_opened_since_caps_at_max_opened() -> None:
     _, opened = rig.opened_since(0)
     assert opened == [f"chat-{i}" for i in range(4, MAX_OPENED + 4)]
     assert len(opened) == MAX_OPENED
+
+
+def test_seen_at_is_the_last_focused_report_of_the_chat_on_the_injected_clock() -> None:
+    clock = FakeClock()
+    rig = make_tracker(clock)
+    assert rig.seen_at("chat-a") is None
+    assert rig.report("w1", presence(focused=True, chat_id="chat-a")) is True  # answer unchanged
+    assert rig.seen_at("chat-a") == clock.monotonic()
+    clock.advance(5.0)
+    rig.report("w1", presence(focused=True, chat_id="chat-a"))
+    assert rig.seen_at("chat-a") == clock.monotonic()  # every focused report moves it on
+    clock.advance(5.0)
+    rig.report("w1", presence(focused=False, chat_id="chat-a"))  # in view until this report
+    assert rig.seen_at("chat-a") == clock.monotonic()
+    clock.advance(5.0)
+    rig.report("w1", presence(focused=False, chat_id="chat-a"))
+    rig.report("w2", presence(chat_id="chat-b"))
+    assert rig.seen_at("chat-a") == clock.monotonic() - 5.0  # an unfocused window leaves it
+    assert rig.seen_at("chat-b") is None
+
+
+def test_switching_from_one_chat_to_another_stamps_the_first_at_the_switch() -> None:
+    clock = FakeClock()
+    rig = make_tracker(clock)
+    rig.report("w1", presence(focused=True, chat_id="chat-a"))
+    clock.advance(10.0)
+    rig.report("w1", presence(focused=True, chat_id="chat-b"))
+    assert rig.seen_at("chat-a") == clock.monotonic()  # in view until the report that left it
+    assert rig.seen_at("chat-b") == clock.monotonic()
+
+
+def test_losing_focus_on_a_chat_stamps_it_at_that_report() -> None:
+    clock = FakeClock()
+    rig = make_tracker(clock)
+    rig.report("w1", presence(focused=True, chat_id="chat-a"))
+    clock.advance(10.0)
+    rig.report("w1", presence(focused=False, chat_id="chat-a"))
+    assert rig.seen_at("chat-a") == clock.monotonic()
+    clock.advance(10.0)
+    rig.report("w1", presence(focused=True))  # still no chat: nothing new to stamp
+    assert rig.seen_at("chat-a") == clock.monotonic() - 10.0
+
+
+def test_a_report_of_another_window_does_not_stamp_this_windows_chat() -> None:
+    clock = FakeClock()
+    rig = make_tracker(clock)
+    rig.report("w1", presence(focused=True, chat_id="chat-a"))
+    clock.advance(10.0)
+    rig.report("w2", presence(focused=True, chat_id="chat-b"))
+    assert rig.seen_at("chat-a") == clock.monotonic() - 10.0
+    assert rig.seen_at("chat-b") == clock.monotonic()
+
+
+def test_a_report_that_stamps_two_chats_keeps_the_cap() -> None:
+    clock = FakeClock()
+    rig = make_tracker(clock)
+    rig.report("w1", presence(focused=True, chat_id="chat-x"))
+    for i in range(MAX_SEEN):  # w2 pushes chat-x out of the kept chats; w1 stays inside its timeout
+        clock.advance(0.5)
+        rig.report("w2", presence(focused=True, chat_id=f"chat-{i}"))
+    assert rig.seen_at("chat-x") is None
+    clock.advance(0.5)
+    rig.report("w1", presence(focused=True, chat_id="chat-y"))  # stamps chat-x and chat-y at once
+    assert rig.seen_at("chat-x") == rig.seen_at("chat-y") == clock.monotonic()
+    ids = ["chat-x", "chat-y", *(f"chat-{i}" for i in range(MAX_SEEN))]
+    assert [i for i in ids if rig.seen_at(i) is not None] == [
+        "chat-x",
+        "chat-y",
+        *(f"chat-{i}" for i in range(2, MAX_SEEN)),
+    ]
+
+
+def test_seen_is_bounded() -> None:
+    assert MAX_SEEN == 64
+    clock = FakeClock()
+    rig = make_tracker(clock)
+    for i in range(MAX_SEEN):
+        rig.report("w1", presence(focused=True, chat_id=f"chat-{i}"))
+        clock.advance(1.0)
+    rig.report("w1", presence(focused=True, chat_id="chat-0"))  # seen again: now the newest
+    rig.report("w1", presence(focused=True, chat_id="chat-new"))  # one over: the oldest leaves
+    assert rig.seen_at("chat-1") is None
+    assert rig.seen_at("chat-0") == clock.monotonic()
+    assert rig.seen_at("chat-new") == clock.monotonic()
+    assert rig.seen_at("chat-2") is not None
+    assert sum(rig.seen_at(f"chat-{i}") is not None for i in range(MAX_SEEN)) == MAX_SEEN - 1

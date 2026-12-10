@@ -26,6 +26,11 @@
   min-width: 0;
 }
 
+/* The worktree name is a text button that starts the line, so its text sits on the sidebar's edge 0. */
+.rail-worktree-head > .btn:first-child {
+  padding-inline-start: 0;
+}
+
 .rail-worktree-branch {
   margin: 0;
   font-size: 11.5px;

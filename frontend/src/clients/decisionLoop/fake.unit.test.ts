@@ -18,6 +18,9 @@ import {
   MODEL_ERROR_CODES,
   MODEL_STATES,
   OUTCOMES,
+  PICTURE_ACTIONS,
+  PICTURE_FLAGS,
+  PICTURE_SOURCES,
   POLICIES,
   type PresenceBody,
   TOPICS,
@@ -366,6 +369,38 @@ const VIEWS: Record<string, Shape> = {
         paused: "boolean",
       }),
     },
+    picture: {
+      state: oneOf(["off", "none", "seen"]),
+      at: "stamp_or_empty",
+      chats: "boolean",
+      counts: {
+        chats: "count",
+        worktrees: "count",
+        cards: "count",
+        checks: "count",
+        approvals: "count",
+        tasks: "count",
+      },
+      lines: arrayOf({
+        kind: oneOf(Object.keys(PICTURE_FLAGS)),
+        key: "string",
+        flag: oneOf(Object.values(PICTURE_FLAGS).flat()),
+        state: orNull(oneOf(["needs", "working", "failed", "done", "ready"])),
+        title: "string",
+        since: "stamp_or_empty",
+        source: oneOf(PICTURE_SOURCES),
+        percent: orNull("number"),
+        worktree: orNull("string"),
+        action: {
+          type: oneOf(PICTURE_ACTIONS),
+          label: "string",
+          primary: "boolean",
+          "session_id?": "uuid",
+          "workspace_id?": "uuid",
+          "ref?": "string",
+        },
+      }),
+    },
   },
   calls: {
     enabled: "boolean",
@@ -591,6 +626,7 @@ const NULL_IN_EXAMPLES: Record<string, string> = {
   "page.missions.hold": "the example holds nothing",
   "page.missions.hold.until": "the example holds nothing",
   "page.missions.running[].finished_at": "a running mission has not finished",
+  "page.picture.lines[].percent": "the example has no context_full line",
   "call_detail.failure": "the call was answered",
   "test_result.error": "the test passed",
   "question_proposal.proposal.origin.session_id": "a question proposal is never chat-scoped",
@@ -958,6 +994,18 @@ describe("createFakeDecisionLoopApi", () => {
     });
   });
 
+  it("serves the example picture, and a seed's picture replaces it", async () => {
+    expect((await createFakeDecisionLoopApi().page()).picture).toEqual(EXAMPLES.page.picture);
+    const picture = {
+      state: "none" as const,
+      at: "",
+      chats: false,
+      counts: { chats: 0, worktrees: 0, cards: 0, checks: 0, approvals: 0, tasks: 0 },
+      lines: [],
+    };
+    const api = createFakeDecisionLoopApi({ page: { ...EXAMPLES.page, picture } });
+    expect((await api.page()).picture).toEqual(picture);
+  });
   it("has no workers by default, and stopWorker removes one and answers the missions block", async () => {
     const api = createFakeDecisionLoopApi();
     expect((await api.missions()).workers).toEqual([]);

@@ -312,12 +312,12 @@ test("a finished run marked reviewed stays Done after leaving the chat view and 
 
   const runs = () => container.querySelector(".agent-runs");
   const doneSummary = () => container.querySelector(".run-done > summary")?.textContent;
-  expect(runs()?.textContent).toContain("Ready for review (1)");
+  expect(runs()?.textContent).toContain("Ready for review 1");
   expect(doneSummary()).toBeUndefined();
 
   fireEvent.click(within(rightRailOf(container)).getByRole("button", { name: "Mark reviewed" }));
   expect(runs()?.textContent).not.toContain("Ready for review");
-  expect(doneSummary()).toBe("Done (1)");
+  expect(doneSummary()).toBe("Done 1");
 
   // Another view unmounts the whole right rail, the run list with it.
   fireEvent.click(
@@ -335,7 +335,7 @@ test("a finished run marked reviewed stays Done after leaving the chat view and 
     ),
   );
   expect(runs()?.textContent).not.toContain("Ready for review");
-  expect(doneSummary()).toBe("Done (1)");
+  expect(doneSummary()).toBe("Done 1");
 });
 
 test.each([
@@ -381,7 +381,7 @@ test.each([
       for (const item of initial) socket.receive(item);
     });
     fireEvent.click(within(rightRailOf(container)).getByRole("button", { name: "Mark reviewed" }));
-    fireEvent.click(within(rightRailOf(container)).getByText("Done (2)"));
+    fireEvent.click(rightRailOf(container).querySelector(".run-done > summary") as HTMLElement);
     fireEvent.click(
       within(rightRailOf(container)).getByRole("button", {
         name: "Jump to researcher in this chat",
@@ -420,11 +420,11 @@ test.each([
       fireEvent.click(within(navigation()).getByRole("button", { name: "Chat" }));
     } else {
       act(() => socket.receive(resumed));
-      expect(rightRailOf(container).textContent).toContain("Working (1)");
+      expect(rightRailOf(container).textContent).toContain("Working 1");
       act(() => socket.receive(completion));
     }
-    expect(rightRailOf(container).textContent).toContain("Ready for review (1)");
-    expect(container.querySelector(".run-done > summary")?.textContent).toBe("Done (1)");
+    expect(rightRailOf(container).textContent).toContain("Ready for review 1");
+    expect(container.querySelector(".run-done > summary")?.textContent).toBe("Done 1");
     expect(container.querySelectorAll(`[data-run-key="${sessionId}:a1"]`)).toHaveLength(1);
     expect(container.querySelectorAll(`[data-run-key="${sessionId}:sibling"]`)).toHaveLength(1);
     fireEvent.click(within(rightRailOf(container)).getByRole("button", { name: "Mark reviewed" }));
@@ -432,7 +432,7 @@ test.each([
     act(() => socket.receive(snapshot));
     act(() => socket.receive(snapshot));
     expect(rightRailOf(container).textContent).not.toContain("Ready for review");
-    expect(container.querySelector(".run-done > summary")?.textContent).toBe("Done (2)");
+    expect(container.querySelector(".run-done > summary")?.textContent).toBe("Done 2");
     if (delivery === "snapshot") {
       const unknown = runSnapshot(sessionId, events);
       for (const item of unknown.data.events) {
@@ -440,13 +440,13 @@ test.each([
           delete item.source_seq;
       }
       act(() => socket.receive(unknown));
-      expect(rightRailOf(container).textContent).toContain("Ready for review (1)");
-      expect(container.querySelector(".run-done > summary")?.textContent).toBe("Done (1)");
+      expect(rightRailOf(container).textContent).toContain("Ready for review 1");
+      expect(container.querySelector(".run-done > summary")?.textContent).toBe("Done 1");
       fireEvent.click(
         within(rightRailOf(container)).getByRole("button", { name: "Mark reviewed" }),
       );
       expect(rightRailOf(container).textContent).not.toContain("Ready for review");
-      expect(container.querySelector(".run-done > summary")?.textContent).toBe("Done (2)");
+      expect(container.querySelector(".run-done > summary")?.textContent).toBe("Done 2");
     }
   },
 );
@@ -533,7 +533,7 @@ test("a Jump the app refuses changes nothing and marks nothing", async () => {
     socket.receive(frame(other, 4, "subagent.done", { block_id: "a1", status: "completed" })),
   );
   const runs = () => rightRailOf(container).querySelector(".agent-runs");
-  expect(runs()?.textContent).toContain("Ready for review (1)");
+  expect(runs()?.textContent).toContain("Ready for review 1");
 
   // Select `mine` once, while there is still room, and leave a draft in it, so it already holds
   // an editor record the store keeps; once the cap below leaves the blank new-chat editor on
@@ -572,7 +572,7 @@ test("a Jump the app refuses changes nothing and marks nothing", async () => {
   expect(conversationTitle(container)).toBe("My chat");
   expect(container.querySelector(".routing-target")).toBeNull();
   expect(container.querySelector(".turn-search-target")).toBeNull();
-  expect(runs()?.textContent).toContain("Ready for review (1)");
+  expect(runs()?.textContent).toContain("Ready for review 1");
 }, 30_000);
 
 test("the run list reads a running run's transcript through the app's subagentsApi", async () => {

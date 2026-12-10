@@ -38,7 +38,9 @@ export function ConversationHeader({
         tabs
       ) : (
         <>
-          <div className="conversation-title jp">{title}</div>
+          <div className="conversation-title jp" title={title}>
+            {title}
+          </div>
           {folder ? <RootLabel text={folder} /> : null}
         </>
       )}
