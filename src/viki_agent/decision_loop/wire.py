@@ -37,7 +37,7 @@ from typing import Any, NoReturn, Protocol, cast
 
 from viki_agent.api_json import failure
 from viki_agent.automation.routines import parse_stamp, stamp
-from viki_agent.decision_loop import arbiter, playbook
+from viki_agent.decision_loop import action_registry, arbiter, playbook
 from viki_agent.decision_loop.contracts import (
     AUDIT_SIZE,
     CALL_OUTCOMES,
@@ -890,17 +890,18 @@ def page_view(
     `today.cost_usd` is `spent_micro_usd` in dollars, `today.shadow_calls` is
     `shadow_calls_today`, and `today.capped` is true exactly when `model_state` is "capped".
     `last_call` is the newest call, with `_tokens`'s count. `muted` is listed in `CANDIDATES`
-    order; `held_back` and `recent` rows keep only the page's members, the first `MAX_HELD_BACK`
-    and `MAX_RECENT` of them; a count `counts` lacks is 0. `learning` is `learning_view`'s own
-    output, embedded as given. `changes` is the vault-change proposals' own daily count
-    (`changes_today`) and the setting's own limit (`settings.limit_changes`). `missions.hold` and
-    `missions.team`, `missions.look`, `missions.second_look`, `missions.project_plan` and
-    `missions.inbox` are `hold`, `team`, `look_today`, `second_look_today`, `project_plan_today`
-    and `inbox_today`, as `missions_view` shows them. `message_drafts` is `message_draft_today`
-    against `settings.limit_message_draft`. `missions.checks` is `check_today` and
-    `check_running`, as `missions_view` shows them: null without a `check_today`.
-    `missions.workers` is `workers`, as `missions_view` shows them. `picture` is `picture_view`'s
-    `picture` for the scope `picture_scope`.
+    order, then its registered action names (retired included) in registry order, and leaves
+    out any other name; `held_back` and `recent` rows keep only the page's members, the first
+    `MAX_HELD_BACK` and `MAX_RECENT` of them; a count `counts` lacks is 0. `learning` is
+    `learning_view`'s own output, embedded as given. `changes` is the vault-change proposals'
+    own daily count (`changes_today`) and the setting's own limit (`settings.limit_changes`).
+    `missions.hold` and `missions.team`, `missions.look`, `missions.second_look`,
+    `missions.project_plan` and `missions.inbox` are `hold`, `team`, `look_today`,
+    `second_look_today`, `project_plan_today` and `inbox_today`, as `missions_view` shows them.
+    `message_drafts` is `message_draft_today` against `settings.limit_message_draft`.
+    `missions.checks` is `check_today` and `check_running`, as `missions_view` shows them:
+    null without a `check_today`. `missions.workers` is `workers`, as `missions_view` shows
+    them. `picture` is `picture_view`'s `picture` for the scope `picture_scope`.
     """
     return {
         "enabled": settings.enabled,
@@ -938,7 +939,7 @@ def page_view(
             },
             "held_back_today": held_back_today,
         },
-        "muted": [candidate for candidate in CANDIDATES if candidate in muted],
+        "muted": [name for name in (*CANDIDATES, *action_registry.REGISTRY) if name in muted],
         "held_back": [_held_back_row(row) for row in held_back[:MAX_HELD_BACK]],
         "recent": [_recent_row(row) for row in recent[:MAX_RECENT]],
         "counts": {name: counts.get(name, 0) for name in _COUNTS},
@@ -998,14 +999,15 @@ def calls_view(
 def data_summary_view(
     parts: Mapping[str, Any], *, now: datetime, key_saved: bool, key_changed_at: str | None
 ) -> dict[str, Any]:
-    """Stored data counts and bounded activity, with the key's saved state from settings."""
+    """Stored data counts and bounded activity, with the key's saved state from settings. The
+    topic rows are cut to `TOPICS` plus `action_registry.MAX_NAMES`, the window's own bound."""
     return {
         **parts,
         "as_of": stamp(now),
         "today": now.date().isoformat(),
         "key": {"saved": key_saved, "updated": key_changed_at},
         "days": list(parts["days"][:MAX_DATA_DAYS]),
-        "topics": list(parts["topics"][: len(TOPICS)]),
+        "topics": list(parts["topics"][: len(TOPICS) + action_registry.MAX_NAMES]),
     }
 
 
@@ -1222,6 +1224,13 @@ def _choice(value: object, allowed: tuple[str, ...]) -> str:
     return value
 
 
+def _known_choice(value: object, allowed: tuple[str, ...]) -> str:
+    """`value` as one of `allowed` or a registered action name, retired included."""
+    if isinstance(value, str) and action_registry.record(value) is not None:
+        return value
+    return _choice(value, allowed)
+
+
 def _uuid(value: object) -> str:
     """`value` as a canonical UUID: lower-case hex in the hyphenated 8-4-4-4-12 form."""
     if isinstance(value, str) and len(value) == 36:
@@ -1276,7 +1285,8 @@ _DATA_KEYS = frozenset(
 
 
 def parse_data_query(raw: object, *, delete: bool) -> DataQuery:
-    """Parse an exact data list or delete body before it reaches any store query."""
+    """Parse an exact data list or delete body before it reaches any store query. A `topic` is
+    one of `TOPICS` (decisions) or `CANDIDATES` (suggestions), or a registered action name."""
     body = _object(raw, _DATA_KEYS)
     kind = _choice(body["kind"], DATA_KINDS)
     allowed = {
@@ -1292,7 +1302,7 @@ def parse_data_query(raw: object, *, delete: bool) -> DataQuery:
         _refuse()
 
     topic_vocab = TOPICS if kind == "decisions" else CANDIDATES
-    topic = None if body["topic"] is None else _choice(body["topic"], topic_vocab)
+    topic = None if body["topic"] is None else _known_choice(body["topic"], topic_vocab)
     shown = None if body["shown"] is None else _choice(body["shown"], DATA_SHOWN)
     answer = None if body["answer"] is None else _choice(body["answer"], DATA_ANSWERS)
     state = None if body["state"] is None else _choice(body["state"], ITEM_STATES)
@@ -1526,13 +1536,14 @@ _NAME_ONLY_PREFERENCES = ("review_seen", "reset_learning")
 
 def parse_preference(raw: object) -> tuple[str, str | None]:
     """A preference body: ("unmute", candidate) from `{name: "unmute", candidate}` with one of
-    `CANDIDATES`; ("try_again", candidate) from `{name: "try_again", candidate}` with one of
-    `SECOND_LOOKS`, `PROJECT_PLANS`, `MESSAGE_DRAFTS`, `SAVED_CHECKS` or `INBOX_TRIAGE`;
+    `CANDIDATES` or a registered action name; ("try_again", candidate) from
+    `{name: "try_again", candidate}` with one of `SECOND_LOOKS`, `PROJECT_PLANS`,
+    `MESSAGE_DRAFTS`, `SAVED_CHECKS` or `INBOX_TRIAGE`;
     ("raise_again", kind) from `{name: "raise_again", kind}` with one of `FINDING_KINDS`;
     or (name, None) from `{name}` alone, name being "review_seen" or "reset_learning"."""
     if isinstance(raw, dict) and raw.get("name") == "unmute":
         body = _object(raw, _UNMUTE_KEYS)
-        return "unmute", _choice(body["candidate"], CANDIDATES)
+        return "unmute", _known_choice(body["candidate"], CANDIDATES)
     if isinstance(raw, dict) and raw.get("name") == "try_again":
         body = _object(raw, _UNMUTE_KEYS)
         return "try_again", _choice(

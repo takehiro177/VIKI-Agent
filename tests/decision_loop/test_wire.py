@@ -742,15 +742,23 @@ def test_data_views_fit_client_json_limit_at_worst_case() -> None:
         )
         < 256 * 1024
     )
+    from viki_agent.decision_loop import action_registry
+
+    cut = len(contracts.TOPICS) + action_registry.MAX_NAMES
     parts = examples["data_summary"]
     many = {
         **parts,
         "days": [{**parts["days"][0], "day": "2026-10-21"} for _ in range(367)],
-        "topics": [{**parts["topics"][0]} for _ in range(38)],
+        # 32 characters each: `act_`, 25 letters, `_`, then a distinct two-letter tail
+        "topics": [
+            {**parts["topics"][0], "topic": f"act_{'x' * 25}_{chr(97 + i // 26)}{chr(97 + i % 26)}"}
+            for i in range(cut + 1)
+        ],
     }
+    assert all(len(row["topic"]) == 32 for row in many["topics"])
     summary = wire.data_summary_view(many, now=NOW, key_saved=True, key_changed_at=None)
     assert len(summary["days"]) == 366
-    assert len(summary["topics"]) == 37
+    assert len(summary["topics"]) == cut
     assert len(bytes(json_response(summary).body)) < 256 * 1024
 
 
