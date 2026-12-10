@@ -173,7 +173,15 @@ def test_check_answers_each_cards_first_refusal_in_order(
     codes = {"a.md": None, "b.md": "model_unlisted", "c.md": "not_a_status", "d.md": "auto_full"}
 
     class Recorded(CardLine):
-        async def check(self, vault_id: str, ref: str, bot_id: str, *, auto: bool = False) -> None:
+        async def check(
+            self,
+            vault_id: str,
+            ref: str,
+            bot_id: str,
+            *,
+            auto: bool = False,
+            start_key: str | None = None,
+        ) -> None:
             calls.append((vault_id, ref, bot_id, auto))
             if (code := codes[ref]) is not None:
                 raise CodeError(code)
@@ -228,7 +236,15 @@ def test_check_has_a_limiter_of_its_own_with_room_for_one(
     release = threading.Event()
 
     class Blocking(CardLine):
-        async def check(self, vault_id: str, ref: str, bot_id: str, *, auto: bool = False) -> None:
+        async def check(
+            self,
+            vault_id: str,
+            ref: str,
+            bot_id: str,
+            *,
+            auto: bool = False,
+            start_key: str | None = None,
+        ) -> None:
             entered.set()
             await asyncio.to_thread(release.wait, HANG_GUARD_S)
 
@@ -349,7 +365,14 @@ def test_start_takes_auto_only_as_exactly_true(
 
     class Recorded(CardLine):
         async def start(
-            self, vault_id: str, ref: str, bot_id: str, session_id: str, *, auto: bool = False
+            self,
+            vault_id: str,
+            ref: str,
+            bot_id: str,
+            session_id: str,
+            *,
+            auto: bool = False,
+            start_key: str | None = None,
         ) -> dict[str, Any]:
             calls.append((vault_id, ref, bot_id, session_id, auto))
             return {"run_id": "r", "worktree_id": "w", "branch": BRANCH, "made": True}
