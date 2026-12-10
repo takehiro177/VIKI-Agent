@@ -9548,6 +9548,8 @@ export function App({
               if (navigate({ view: "chat" })) openSession(sessionId, true);
             }}
             {...(decisionRow ? { openRow: decisionRow } : {})}
+            chatTitle={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
+            onOpenAction={openFromLauncher}
           />
         </>
       );

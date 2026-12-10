@@ -99,6 +99,8 @@ from viki_agent.decision_loop.contracts import (
     canonical_json,
     item_key,
 )
+from viki_agent.decision_loop.picture import COUNTS as PICTURE_COUNTS
+from viki_agent.decision_loop.picture import Picture, PictureLine
 from viki_agent.decision_loop.plan_brake import Hold
 from viki_agent.profiles.native_assets import SKILL_NAME
 
@@ -785,6 +787,52 @@ def learning_view(
     }
 
 
+def _picture_line(line: PictureLine) -> dict[str, Any] | None:
+    """One picture line in the client's shape, or None when its action is dropped (`_action`)."""
+    action = _action(line.action)
+    if action is None:
+        return None
+    return {
+        "kind": line.kind,
+        "key": line.key,
+        "flag": line.flag,
+        "state": line.state,
+        "title": _client_safe(line.title, MAX_TEXT),
+        "since": "" if line.since is None else stamp(line.since),
+        "source": line.source,
+        "percent": line.percent,
+        "worktree": None if line.worktree is None else _client_safe(line.worktree, MAX_LABEL),
+        "action": action,
+    }
+
+
+def picture_view(picture: Picture | None, settings: DecisionSettings, scope: str) -> dict[str, Any]:
+    """What VIKI sees of the owner's chats, cards, checks and tasks, as the page shows it.
+
+    `state` is "off" while Decision is off, "none" with no picture or one built for another
+    scope than `scope`, else "seen". Every state has the same keys: `at` is "" and `lines` empty
+    unless seen, `counts` has each of `picture.COUNTS` (0 unless seen), and `chats` is the picture's
+    own, or the watch_chats setting when there is none to show. A line keeps the page's cut on its
+    title and drops with its action when `_action` does."""
+    if not settings.enabled:
+        state = "off"
+    elif picture is None or picture.scope != scope:
+        state = "none"
+    else:
+        state = "seen"
+    seen = picture if state == "seen" else None
+    views = () if seen is None else (_picture_line(line) for line in seen.lines)
+    return {
+        "state": state,
+        "at": "" if seen is None else stamp(seen.at),
+        "chats": settings.watch_chats if seen is None else seen.chats,
+        "counts": {
+            name: 0 if seen is None else seen.counts.get(name, 0) for name in PICTURE_COUNTS
+        },
+        "lines": [view for view in views if view is not None],
+    }
+
+
 def page_view(
     settings: DecisionSettings,
     *,
@@ -823,6 +871,8 @@ def page_view(
     check_today: int | None = None,
     check_running: int = 0,
     workers: Sequence[WorkerChat] = (),
+    picture: Picture | None = None,
+    picture_scope: str = "",
 ) -> dict[str, Any]:
     """The Decision page at `now`.
 
@@ -841,7 +891,8 @@ def page_view(
     and `inbox_today`, as `missions_view` shows them. `message_drafts` is `message_draft_today`
     against `settings.limit_message_draft`. `missions.checks` is `check_today` and
     `check_running`, as `missions_view` shows them: null without a `check_today`.
-    `missions.workers` is `workers`, as `missions_view` shows them.
+    `missions.workers` is `workers`, as `missions_view` shows them. `picture` is `picture_view`'s
+    `picture` for the scope `picture_scope`.
     """
     return {
         "enabled": settings.enabled,
@@ -907,6 +958,7 @@ def page_view(
             "retention_days": RETENTION_DAYS,
         },
         "learning": dict(learning),
+        "picture": picture_view(picture, settings, picture_scope),
     }
 
 
@@ -2782,6 +2834,38 @@ def example_views() -> dict[str, dict[str, Any]]:
         EvidenceLabel("A linked note", _EXAMPLE_SCOPE, "30-knowledge/seedlings.md"),
         EvidenceLabel("A chat", session_id=running.session_id),
     )
+    chat_id = "23a50b40-2561-439f-bb6f-ff20189487ba"
+    card_ref = "kanban/Book the trip.md"
+    picture = Picture(
+        _EXAMPLE_SCOPE,
+        datetime(2026, 12, 9, 12, 0, tzinfo=UTC),
+        True,
+        {"chats": 4, "worktrees": 2, "cards": 7, "checks": 1, "approvals": 2, "tasks": 9},
+        (
+            PictureLine(
+                "chat",
+                chat_id,
+                "waiting",
+                "",
+                datetime(2026, 12, 9, 11, 40, tzinfo=UTC),
+                "chat watch",
+                ActionSpec("open_chat", "Open chat", True, session_id=chat_id),
+                state="needs",
+                worktree="garden-plan",
+            ),
+            PictureLine(
+                "card",
+                card_ref,
+                "needs_you",
+                "Book the trip",
+                datetime(2026, 12, 8, 9, 30, tzinfo=UTC),
+                "kanban",
+                ActionSpec(
+                    "open_note", "Open note", False, workspace_id=_EXAMPLE_SCOPE, ref=card_ref
+                ),
+            ),
+        ),
+    )
     return {
         "launcher": launcher_view(
             settings,
@@ -2842,6 +2926,8 @@ def example_views() -> dict[str, dict[str, Any]]:
             message_draft_today=1,
             check_today=1,
             check_running=0,
+            picture=picture,
+            picture_scope=_EXAMPLE_SCOPE,
         ),
         "calls": calls_view(settings, calls, latest="model"),
         "call_detail": call_detail_view(calls[0], questions=questions, largest_question=2870),

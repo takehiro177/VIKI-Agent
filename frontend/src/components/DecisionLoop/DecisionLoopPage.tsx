@@ -28,7 +28,7 @@
  * optional-chained call `DataView.tsx` and `FileView.tsx` already use).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DecisionLoopApi, PageView } from "../../clients/decisionLoop/types";
+import type { DecisionLoopApi, ItemAction, PageView } from "../../clients/decisionLoop/types";
 import { t } from "../../i18n/t";
 import { Loading } from "../Loading/Loading";
 import "./DecisionLoopPage.css";
@@ -38,6 +38,7 @@ import { DoRow, HowRow } from "./rows/DoingRows";
 import { LearningRow } from "./rows/LearningRows";
 import { ProactiveCard } from "./rows/ProactiveCard";
 import { ReachRow, WatchRow } from "./rows/ReachRows";
+import { SeesRow } from "./rows/SeesRow";
 import { ModelRow, PrivacyRow } from "./rows/SetupRows";
 
 export interface DecisionLoopPageProps {
@@ -50,11 +51,25 @@ export interface DecisionLoopPageProps {
   onOpenChat: (sessionId: string) => void;
   /** Opens and scrolls to one row on arrival — the launcher's "Open Decision" and deep links. */
   openRow?: string;
+  /** A chat line's title in What VIKI sees; the line's own title when left out. */
+  chatTitle?: (id: string) => string;
+  /** Opens what a What VIKI sees line points at, other than a chat. */
+  onOpenAction?: (action: ItemAction) => void;
 }
 
 /** Every row in page order (Learning sits between How VIKI is doing and Data); also this page's
  * `open` record's keys. */
-const ROW_IDS = ["watch", "model", "privacy", "reach", "do", "how", "learning", "data"] as const;
+const ROW_IDS = [
+  "watch",
+  "sees",
+  "model",
+  "privacy",
+  "reach",
+  "do",
+  "how",
+  "learning",
+  "data",
+] as const;
 type RowId = (typeof ROW_IDS)[number];
 
 function isRowId(value: string): value is RowId {
@@ -65,6 +80,7 @@ function isRowId(value: string): value is RowId {
 function defaultOpen(): Record<RowId, boolean> {
   return {
     watch: false,
+    sees: false,
     model: false,
     privacy: false,
     reach: false,
@@ -108,6 +124,8 @@ export function DecisionLoopPage({
   onOpenContext,
   onOpenChat,
   openRow,
+  chatTitle,
+  onOpenAction,
 }: DecisionLoopPageProps) {
   const [page, setPage] = useState<PageView | null>(null);
   const [failed, setFailed] = useState(false);
@@ -211,6 +229,14 @@ export function DecisionLoopPage({
           {t("decision_page.group.notices")}
         </GroupTitle>
         <WatchRow {...rowProps} open={open.watch} onToggle={() => toggleRow("watch")} />
+        <SeesRow
+          page={page}
+          open={open.sees}
+          onToggle={() => toggleRow("sees")}
+          onOpenChat={onOpenChat}
+          {...(chatTitle ? { chatTitle } : {})}
+          {...(onOpenAction ? { onOpenAction } : {})}
+        />
       </section>
       <section className="dloop-group" aria-labelledby="decision-decides">
         <GroupTitle id="decision-decides" step={2}>

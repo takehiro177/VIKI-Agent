@@ -135,6 +135,80 @@ describe("parses every example", () => {
       expect(parsePage({ ...EXAMPLES.page, missions: { ...base, workers } })).toBeNull();
     }
   });
+  describe("page.picture", () => {
+    const picture = EXAMPLES.page.picture;
+    const chat = some(picture?.lines[0]);
+    const card = some(picture?.lines[1]);
+    const withPicture = (value: unknown) => parsePage({ ...EXAMPLES.page, picture: value });
+    const withLines = (lines: unknown[]) => withPicture({ ...picture, lines })?.picture?.lines;
+    it("parses the example, and off and none with no lines", () => {
+      expect(parsePage(EXAMPLES.page)?.picture).toEqual(picture);
+      const counts = { chats: 0, worktrees: 0, cards: 0, checks: 0, approvals: 0, tasks: 0 };
+      for (const state of ["off", "none"]) {
+        const quiet = { state, at: "", chats: false, counts, lines: [] };
+        expect(withPicture(quiet)?.picture).toEqual(quiet);
+      }
+    });
+    it("reads a missing picture as null and keeps the page", () => {
+      const { picture: _gone, ...older } = EXAMPLES.page;
+      const parsed = parsePage(older);
+      expect(parsed).not.toBeNull();
+      expect(parsed?.picture).toBeNull();
+    });
+    it("reads a damaged picture as null and keeps the page", () => {
+      const bad: unknown[] = [
+        null,
+        "x",
+        { ...picture, state: "gone" },
+        { ...picture, at: "noon" },
+        { ...picture, chats: "yes" },
+        { ...picture, extra: 1 },
+        { ...picture, counts: { ...picture?.counts, bot_runs: 1 } },
+        { ...picture, counts: { chats: 1 } },
+        { ...picture, lines: "x" },
+      ];
+      for (const value of bad) {
+        const parsed = withPicture(value);
+        expect(parsed).not.toBeNull();
+        expect(parsed?.picture).toBeNull();
+      }
+    });
+    it("keeps a chat line that is not primary and a context_full line with its percent", () => {
+      const full = {
+        ...chat,
+        flag: "context_full",
+        percent: 91,
+        action: { ...chat.action, primary: false },
+      };
+      expect(withLines([full])).toEqual([full]);
+    });
+    it("drops a bad line and keeps the good ones", () => {
+      const badLines: unknown[] = [
+        { ...chat, flag: "snoozed" },
+        { ...chat, flag: "needs_you" },
+        { ...card, flag: "waiting" },
+        { ...chat, kind: "bot_run" },
+        { ...chat, source: "email" },
+        { ...chat, state: "asleep" },
+        { ...card, state: "needs" },
+        { ...chat, percent: 50 },
+        { ...chat, flag: "context_full", percent: -1 },
+        { ...card, worktree: "garden-plan" },
+        { ...chat, since: "yesterday" },
+        { ...chat, title: "a\u0000b" },
+        { ...chat, extra: 1 },
+        { ...chat, action: { type: "open_inbox", label: "Inbox", primary: true } },
+        { ...chat, action: { type: "open_chat", label: "Open", primary: true } },
+        null,
+        "x",
+      ];
+      expect(withLines([...badLines, chat, card])).toEqual([chat, card]);
+      expect(withLines(badLines)).toEqual([]);
+    });
+    it("keeps at most 20 lines", () => {
+      expect(withLines(Array.from({ length: 21 }, () => chat))).toHaveLength(20);
+    });
+  });
   it("missions.hold is null or an exact {until: stamp | null}", () => {
     const base = EXAMPLES.page.missions;
     for (const hold of [{ until: "2026-10-21T14:00:00.000Z" }, { until: null }, null]) {
@@ -361,11 +435,13 @@ function mutations(
  *   accepts negative (bounds [-3, 1] and [-1.5, 1.5]), so the
  *   sweep's generic "becomes -1" mutation on them is still in range and the page stays valid;
  * - a missions block without `workers` parses as no workers (a new window on an older server
- *   until the restart), so dropping that key still parses.
+ *   until the restart), so dropping that key still parses;
+ * - a page's `picture` that is missing or damaged reads as null and a damaged line is dropped,
+ *   so every mutation at or under it still parses (the picture tests below pin what it becomes).
  * Every other generated mutation is expected to fail the whole parse.
  */
 const EXPECTED_TO_STILL_PARSE =
-  /evidence\.\d+\.session_id is dropped|learning\.bias\.(start|now) is negative|learning\.topics\.\d+\.(start|now) is negative|missions\.workers is dropped|root\.workers is dropped/;
+  /evidence\.\d+\.session_id is dropped|learning\.bias\.(start|now) is negative|learning\.topics\.\d+\.(start|now) is negative|missions\.workers is dropped|root\.workers is dropped|^picture[ .]|root\.picture is dropped/;
 
 /** Runs every one-field mutation of `example` through `parse` and asserts each is refused,
  * except the one documented case above, which this asserts still parses. */
