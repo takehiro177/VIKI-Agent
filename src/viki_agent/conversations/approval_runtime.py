@@ -34,7 +34,8 @@ from viki_agent.session import CommandDispatchRejected, SessionActor, SessionMan
 
 MAX_APPROVAL_RUNS = 64
 # What one lock collision at step 5 is worth waiting out. Each attempt already waits the store's
-# own busy budget (storage.BUSY_TIMEOUT_S), so three of them finish inside half a second.
+# own busy budget (storage.BUSY_WAIT_S, off the event loop), so three of them give up a little
+# over three seconds into a lock held that long.
 INTENT_BACKOFF_S = (0.05, 0.1)
 
 logger = logging.getLogger(__name__)

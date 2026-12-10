@@ -71,6 +71,7 @@ from viki_agent.profiles.provider_catalogs import ProviderCatalogService
 from viki_agent.profiles.service import ProfileService
 from viki_agent.session import now_iso
 from viki_agent.state import AppState, Prefs
+from viki_agent.storage import StateError
 
 HANG_GUARD_S = 15.0
 REF = "kanban/Fix login loop.md"
@@ -312,9 +313,16 @@ class AutoStack:
         return state
 
     async def ended(self, session_id: str) -> None:
-        """Wait for the card-run watch to write the end of `session_id`'s run."""
+        """Wait for the card-run watch to write the end of `session_id`'s run. A busy store is
+        not ended yet."""
         async with asyncio.timeout(HANG_GUARD_S):
-            while self.state(session_id) != "ended":
+            while True:
+                try:
+                    if self.state(session_id) == "ended":
+                        return
+                except StateError as error:
+                    if error.code != "busy":
+                        raise
                 await asyncio.sleep(0.01)
 
     async def reviewed(self, bot: dict[str, Any]) -> dict[str, str]:
@@ -324,7 +332,7 @@ class AutoStack:
         response = await self.start(bot, session_id, auto=False)
         assert response.status_code == 201, response.text
         copy = response.json()
-        row = self.stack.store.get_worktree(copy["worktree_id"])
+        row = await asyncio.to_thread(self.stack.store.get_worktree, copy["worktree_id"])
         assert row is not None
         path = Path(row["path"])
         (path / "fix.txt").write_text("fixed\n", encoding="utf-8")
@@ -348,7 +356,7 @@ class AutoStack:
         body: dict[str, Any] = {
             "ref": AUTO_REF,
             **copy,
-            **self.stack.folder_body(),
+            **await self.stack.folder_body(),
             "base": "main",
             "title": "Fix login",
         }

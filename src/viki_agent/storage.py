@@ -8,6 +8,7 @@ that replaces filesystem entries concurrently.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -17,6 +18,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
@@ -76,6 +78,11 @@ APPLICATION_ID = 0x56494B49  # VIKI
 # really waits 50 to 86 ms; POSIX honours the budget exactly while its commits, which fsync,
 # are slower, so it gets a budget that waits about as long.
 BUSY_TIMEOUT_S = 0.025 if sys.platform == "win32" else 0.075
+# How long a caller off the event loop keeps opening the store again after a busy answer, read
+# from the clock: write holds of up to about half a second were measured under load. A clock,
+# not a count of BUSY_TIMEOUT_S attempts, because one Windows attempt was measured at 80 to
+# 270 ms. On the event loop, or at 0, the opening is tried once.
+BUSY_WAIT_S = 1.0
 MAX_SESSION_METADATA = 4096  # Labels per scope: the insert cap and the listing bound.
 _SESSION_SCHEMA_V6 = """CREATE TABLE sessions (
     session_id TEXT PRIMARY KEY NOT NULL,
@@ -1222,12 +1229,22 @@ class SessionStore:
     def _validate(
         self, connection: sqlite3.Connection, versions: tuple[int, ...] = (SCHEMA_VERSION,)
     ) -> None:
+        # One read snapshot: a migration step committing between these reads would otherwise
+        # pair one version's number with another's schema and answer `incompatible`. Inside a
+        # caller's transaction the reads already share one. `END`, SQLite's alias of COMMIT,
+        # closes it, so a `COMMIT` in a statement trace still marks a published write.
+        snapshot = not connection.in_transaction
+        if snapshot:
+            connection.execute("BEGIN")
         identity = connection.execute("PRAGMA application_id").fetchone()[0]
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         schema = connection.execute(
             "SELECT type, name, tbl_name, sql FROM sqlite_schema "
             "WHERE name NOT GLOB 'sqlite_*' ORDER BY name"
         ).fetchall()
+        journal_mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
+        if snapshot:
+            connection.execute("END")
         session_schema = _SCHEMA if version >= 7 else _SESSION_SCHEMA_V6
         # The three tables that carry a format token were rebuilt twice: at step 6, which added
         # the column, and at step 10, which widened its CHECK to format 3.
@@ -1410,61 +1427,93 @@ class SessionStore:
             identity != APPLICATION_ID
             or version not in versions
             or schema != expected
-            or connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete"
+            or journal_mode != "delete"
         ):
             raise StateError("incompatible")
+
+    def _open(
+        self, held: contextlib.ExitStack, *, write: bool, versions: tuple[int, ...]
+    ) -> sqlite3.Connection:
+        """One validated connection, reserved for `write`. Everything it opens closes with
+        `held`, each connection before the POSIX header descriptor it was opened under."""
+        if not self._check_paths():
+            raise StateError("unavailable")
+        if sys.platform == "win32":
+            with self.path.open("rb") as source:
+                header = source.read(100)
+        else:
+            fd = held.enter_context(_header_descriptor(self.path))
+            if not os.path.samestat(os.fstat(fd), os.lstat(self.path)):
+                raise StateError("unavailable")  # The path now names another file.
+            header = os.pread(fd, 100, 0)
+        if len(header) != 100 or header[:16] != b"SQLite format 3\x00":
+            raise StateError("corrupt")
+        if (
+            int.from_bytes(header[68:72], "big") != APPLICATION_ID
+            or int.from_bytes(header[60:64], "big") not in versions
+            or header[18:20] != b"\x01\x01"
+        ):
+            # A read-only SQLite connection can still create WAL shared-memory files.
+            # Reject foreign/versioned/WAL headers before SQLite sees the path at all.
+            raise StateError("incompatible")
+        # Validate read-only first. Even an automatic hot-journal recovery must not write
+        # an unvalidated store; a store needing that recovery fails safely for repair.
+        connection = sqlite3.connect(
+            f"{self.path.as_uri()}?mode=ro",
+            uri=True,
+            timeout=BUSY_TIMEOUT_S,
+            isolation_level=None,
+        )
+        held.callback(connection.close)
+        self._validate(connection, versions)
+        if write:
+            connection.close()
+            self._check_paths()
+            connection = sqlite3.connect(
+                f"{self.path.as_uri()}?mode=rw",
+                uri=True,
+                timeout=BUSY_TIMEOUT_S,
+                isolation_level=None,
+            )
+            # Closing rolls back an unfinished transaction, including failure at COMMIT.
+            held.callback(connection.close)
+            connection.execute("PRAGMA synchronous=FULL")
+            self._validate(connection, versions)
+            connection.execute("BEGIN IMMEDIATE")
+            self._validate(connection, versions)
+        return connection
 
     @contextlib.contextmanager
     def _connection(
         self, *, write: bool = False, versions: tuple[int, ...] = (SCHEMA_VERSION,)
     ) -> Iterator[sqlite3.Connection]:
-        # Holds the POSIX header descriptor until the `finally` below has closed the connection.
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            wait_s = BUSY_WAIT_S
+        else:
+            wait_s = 0.0  # Waiting here would stall every task on the loop.
+        deadline = time.monotonic() + wait_s
+        # Holds the successful attempt's connection and header descriptor until the body is done.
         with contextlib.ExitStack() as held:
-            connection: sqlite3.Connection | None = None
             try:
-                if not self._check_paths():
-                    raise StateError("unavailable")
-                if sys.platform == "win32":
-                    with self.path.open("rb") as source:
-                        header = source.read(100)
-                else:
-                    fd = held.enter_context(_header_descriptor(self.path))
-                    if not os.path.samestat(os.fstat(fd), os.lstat(self.path)):
-                        raise StateError("unavailable")  # The path now names another file.
-                    header = os.pread(fd, 100, 0)
-                if len(header) != 100 or header[:16] != b"SQLite format 3\x00":
-                    raise StateError("corrupt")
-                if (
-                    int.from_bytes(header[68:72], "big") != APPLICATION_ID
-                    or int.from_bytes(header[60:64], "big") not in versions
-                    or header[18:20] != b"\x01\x01"
-                ):
-                    # A read-only SQLite connection can still create WAL shared-memory files.
-                    # Reject foreign/versioned/WAL headers before SQLite sees the path at all.
-                    raise StateError("incompatible")
-                # Validate read-only first. Even an automatic hot-journal recovery must not write
-                # an unvalidated store; a store needing that recovery fails safely for repair.
-                connection = sqlite3.connect(
-                    f"{self.path.as_uri()}?mode=ro",
-                    uri=True,
-                    timeout=BUSY_TIMEOUT_S,
-                    isolation_level=None,
-                )
-                self._validate(connection, versions)
-                if write:
-                    connection.close()
-                    connection = None
-                    self._check_paths()
-                    connection = sqlite3.connect(
-                        f"{self.path.as_uri()}?mode=rw",
-                        uri=True,
-                        timeout=BUSY_TIMEOUT_S,
-                        isolation_level=None,
-                    )
-                    connection.execute("PRAGMA synchronous=FULL")
-                    self._validate(connection, versions)
-                    connection.execute("BEGIN IMMEDIATE")
-                    self._validate(connection, versions)
+                while True:
+                    with contextlib.ExitStack() as attempt:
+                        try:
+                            connection = self._open(attempt, write=write, versions=versions)
+                        except sqlite3.Error as exc:
+                            # SQLite's busy handler already waited BUSY_TIMEOUT_S on this one;
+                            # leaving the block closes all it opened before the next attempt.
+                            code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+                            if (
+                                code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+                                and time.monotonic() < deadline
+                            ):
+                                continue
+                            raise
+                        held.push(attempt.pop_all())
+                        break
+                # Nothing below is retried: the body runs once.
                 yield connection
                 if write:
                     connection.execute("COMMIT")
@@ -1475,10 +1524,6 @@ class SessionStore:
                 ):
                     raise StateError("recovery_required") from None
                 raise _error(exc) from None
-            finally:
-                if connection is not None:
-                    # Closing rolls back an unfinished transaction, including failure at COMMIT.
-                    connection.close()
 
     def _create(self, records: dict[str, SessionRecord]) -> None:
         descriptor, name = tempfile.mkstemp(
