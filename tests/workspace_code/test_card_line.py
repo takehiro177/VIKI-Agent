@@ -1380,3 +1380,52 @@ async def test_at_launch_a_finished_cards_copy_is_released_and_any_other_stays_b
         assert code in caplog.text
         for private in (REF, "Fix login", copies.wid, started["worktree_id"]):
             assert private not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("status", "released"),
+    [("done", True), ("cancelled", True), ("todo", False), ("working", False)],
+)
+async def test_after_a_kanban_change_a_finished_cards_copy_is_released(
+    copies: Copies, line: Line, status: str, released: bool
+) -> None:
+    await line.start()
+    line.end_runs()
+    line.card(status)
+    await line.line.release_finished(copies.wid)
+    assert [b["state"] for b in copies.bindings()] == ["released" if released else "bound"]
+    assert line.nudges == ([None] if released else [])
+
+
+async def test_a_kanban_change_in_another_vault_leaves_the_copy_bound(
+    copies: Copies, line: Line
+) -> None:
+    await line.start()
+    line.end_runs()
+    line.card("done")
+    await line.line.release_finished(ident())
+    assert [b["state"] for b in copies.bindings()] == ["bound"] and line.nudges == []
+
+
+async def test_a_kanban_change_holds_a_live_cards_release_until_its_run_ends(
+    copies: Copies, line: Line
+) -> None:
+    started = await line.start()
+    line.card("done")  # Approved while the Engineer's run is still live
+    await line.line.release_finished(copies.wid)
+    assert [b["state"] for b in copies.bindings()] == ["bound"] and line.nudges == []
+    line.end_runs()
+    await line.line.run_ended(started["run_id"])
+    assert [b["state"] for b in copies.bindings()] == ["released"]
+    assert line.nudges == [None]
+
+
+async def test_a_kanban_change_logs_nothing_for_a_card_it_cannot_read(
+    copies: Copies, line: Line, caplog: pytest.LogCaptureFixture
+) -> None:
+    await line.start()
+    line.end_runs()
+    (copies.tmp_path / "vault" / REF).unlink()
+    await line.line.release_finished(copies.wid)
+    assert [b["state"] for b in copies.bindings()] == ["bound"] and line.nudges == []
+    assert "card copy kept" not in caplog.text

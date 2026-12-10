@@ -687,7 +687,8 @@ start open; <strong>Planned</strong> and <strong>Closed</strong> start folded, a
 the window is open. A group with no cards is not drawn. Each group shows five rows, then <strong>Show N
 more</strong>; a group of six shows all six. You answer a <strong>Needs you</strong> card in place with the same
 choices Kanban offers; in a vault without write access the card shows read-only with &quot;Answer this
-card in Kanban.&quot; An <strong>In progress</strong> card&#x27;s <strong>Open chat</strong> opens the chat its run works in. A Bot
+card in Kanban.&quot;, and a stopped card still offers <strong>Resume</strong>.
+An <strong>In progress</strong> card&#x27;s <strong>Open chat</strong> opens the chat its run works in. A Bot
 with no cards shows one line and <strong>Open Kanban</strong>.</p>
 <p>Under the header and above the cards, <strong>Usage</strong> shows how much of the Claude plan&#x27;s 5-hour limit is
 used (for example &quot;38% of the 5-hour limit&quot;), which every chat on the account shares, or <strong>Paused
@@ -762,8 +763,10 @@ the next start forgets it, and the card&#x27;s next <strong>Start</strong> makes
 <ul class="label-list">
 <li><strong class="label-term">A card&#x27;s end</strong><div class="label-body"><strong>Approve</strong> or <strong>Cancel card</strong> releases the card&#x27;s worktree, and cleanup then
 removes or archives it. In a protected vault, where Kanban sends your answer to the card&#x27;s Bot
-instead of saving it, the worktree of a card that reads Done or Cancelled is released at the next
-app start; until then it counts toward the 32.</div></li>
+instead of saving it, the worktree is released about 15 seconds after the Bot saves Done or
+Cancelled, once the vault&#x27;s <code>kanban/</code> folder has been quiet that long. In the vault VIKI Agent has
+open, a card a Bot or you set to Done or Cancelled outside Kanban lets go of its worktree the same
+way; a card whose run is still working keeps it until that run ends.</div></li>
 <li><strong class="label-term">Archiving a chat</strong><div class="label-body">keeps its Bot worktree.</div></li>
 <li><strong class="label-term">Deleting a chat, a task thread, a Bot thread or the Bot</strong><div class="label-body">releases the Bot worktrees that belonged
 to it, even with <strong>Clean up idle worktrees</strong> off.</div></li>
