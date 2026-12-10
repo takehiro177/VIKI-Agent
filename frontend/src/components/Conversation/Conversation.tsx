@@ -271,6 +271,11 @@ export const Reply = memo(function Reply({
 /** Auto-follow keeps the live edge in view until the user deliberately scrolls away from it. */
 const FOLLOW_THRESHOLD_PX = 80;
 
+/** How long a column must sit still after a wheel toward the top before the wheel counts as having
+ * moved nothing. A smooth wheel or a touchpad reaches the main thread's scrollTop a frame or more
+ * after the wheel event, so the next frame alone is too soon to tell. */
+const WHEEL_SETTLE_MS = 150;
+
 /** The element that actually scrolls: Shell wraps this column in `.conversation-scroll`
  * (`.conversation-list` itself is a `flex:1` child of the auto-height `.message-column`,
  * which never becomes a scroll box). Falls back to the column when no such ancestor exists,
@@ -278,6 +283,11 @@ const FOLLOW_THRESHOLD_PX = 80;
  * own scroll metrics directly. */
 /** Within this of the top, the user is asking for what came before. */
 const OLDER_THRESHOLD_PX = 120;
+
+/** The scroll box's own size, to tell its re-layout from the user's scroll. */
+function boxOf(host: HTMLElement): string {
+  return `${host.clientWidth}x${host.clientHeight}`;
+}
 
 function scrollHostOf(list: HTMLDivElement): HTMLElement {
   // `[data-scroll-host]` is the launcher panel's own marker (LauncherChat.tsx's
@@ -574,6 +584,12 @@ export function Conversation({
   // the column apart — content arriving under a followed column leaves scrollTop exactly where it
   // was, while the user's own gesture does not. See the effect for why that matters.
   const followedTopRef = useRef(0);
+  // The scroll box's own size when the follow effect or the resize observer below last looked. A
+  // position change while the box has a new size is the re-layout's, not the user's: narrowing
+  // the window lays the column out once with the rails still docked (a pane a hundred pixels
+  // wide, the column three times taller), and the browser's scroll anchoring then keeps whatever
+  // line sat at the old position in view — a third of the way up the transcript.
+  const boxRef = useRef<string | undefined>(undefined);
   const firstTurnId = view.turns[0]?.id;
   const previousFirstRef = useRef(firstTurnId);
 
@@ -615,6 +631,9 @@ export function Conversation({
     const host = scrollHostOf(list);
     const prepended = firstTurnId !== previousFirstRef.current;
     previousFirstRef.current = firstTurnId;
+    const box = boxOf(host);
+    const relaid = boxRef.current !== undefined && box !== boxRef.current;
+    boxRef.current = box;
     // A page (the first one included) that does not fill the box leaves nothing to scroll, so
     // the scroll listener below would never ask for what came before it. viki.ts refuses a
     // second in-flight request, so this only has to hold off while one is known to be out.
@@ -639,7 +658,7 @@ export function Conversation({
       const scrolledUp = host.scrollTop < followedTopRef.current - 1;
       const awayFromEdge =
         host.scrollHeight - host.scrollTop - host.clientHeight > FOLLOW_THRESHOLD_PX;
-      if (scrolledUp && awayFromEdge) {
+      if (!relaid && scrolledUp && awayFromEdge) {
         followingRef.current = false;
         setFollowing(false);
         return;
@@ -662,22 +681,37 @@ export function Conversation({
   // Markdown formats late (a worker answer lands after its own commit) and says so with a bubbling
   // `markdownformat` event: the block re-lays out with no delta and no scroll event to re-anchor
   // it, exactly like the streamed content the layout effect above re-measures after every commit.
-  // Only that event re-pins, never a plain size change: a Thought row, a tool preview or
-  // `+N more` the user opens at the live edge must stay where they pressed it. Growth above a
-  // reader who scrolled away is left to the browser's own scroll anchoring.
+  // The scroll box changing its own size (the window, a rail, the message box) re-lays the whole
+  // column out with no commit either, and the browser's scroll anchoring then leaves a followed
+  // column wherever its anchor landed: thousands of pixels up after the window narrows. Only those
+  // two re-pin, never the content's own size: a Thought row, a tool preview or `+N more` the user
+  // opens at the live edge must stay where they pressed it. Growth above a reader who scrolled
+  // away is left to the browser's own scroll anchoring.
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
     const host = scrollHostOf(list);
-    function handleFormat(): void {
+    function pinIfFollowing(): void {
       if (followingRef.current) {
         host.scrollTop = host.scrollHeight - host.clientHeight;
         followedTopRef.current = host.scrollTop;
       }
       anchorRef.current = host.scrollHeight - host.scrollTop;
     }
-    list.addEventListener("markdownformat", handleFormat);
-    return () => list.removeEventListener("markdownformat", handleFormat);
+    const resized =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(() => {
+            const box = boxOf(host);
+            if (boxRef.current !== undefined && box !== boxRef.current) pinIfFollowing();
+            boxRef.current = box;
+          });
+    resized?.observe(host);
+    list.addEventListener("markdownformat", pinIfFollowing);
+    return () => {
+      list.removeEventListener("markdownformat", pinIfFollowing);
+      resized?.disconnect();
+    };
   }, []);
 
   // `scroll` does not bubble, and the scrolling element is an ancestor outside this component's
@@ -690,38 +724,67 @@ export function Conversation({
     const host = scrollHostOf(list);
     // An arrow, not a declaration: a hoisted function would lose the narrowing of `list`.
     const handleScroll = (): void => {
-      const atEdge = host.scrollHeight - host.scrollTop - host.clientHeight <= FOLLOW_THRESHOLD_PX;
-      followingRef.current = atEdge;
-      followedTopRef.current = host.scrollTop;
-      anchorRef.current = host.scrollHeight - host.scrollTop;
-      setFollowing(atEdge);
-      rememberScrollRef.current?.(savedScroll(list, host, atEdge));
-      if (host.scrollTop <= OLDER_THRESHOLD_PX) askForOlder.current?.();
+      const box = boxOf(host);
+      // A box with a new size moved with its re-layout (see `boxRef`), not with the user: a
+      // followed column goes back to its end, and nothing is decided from where it was put.
+      const relaid = boxRef.current !== undefined && box !== boxRef.current;
+      boxRef.current = box;
+      if (relaid && followingRef.current) host.scrollTop = host.scrollHeight - host.clientHeight;
+      const top = host.scrollTop;
+      const distance = host.scrollHeight - top - host.clientHeight;
+      // Direction decides, not the distance alone. A touchpad or a smooth wheel moves the column a
+      // few pixels a frame, so a scroll-up spends its first frames inside the edge zone; reading
+      // those as "still at the edge" let the next streamed delta pin the column back, and the
+      // reader could not leave the bottom while a reply streamed. Up the page leaves the edge,
+      // unless the browser only clamped a shrinking column to its new bottom; down into the zone,
+      // or resting on the very bottom, follows it again; anything else keeps what was decided.
+      let next = followingRef.current;
+      if (!relaid && top < followedTopRef.current - 1 && distance > 1) next = false;
+      else if (
+        !relaid &&
+        distance <= FOLLOW_THRESHOLD_PX &&
+        (top > followedTopRef.current + 1 || distance <= 1)
+      )
+        next = true;
+      followingRef.current = next;
+      followedTopRef.current = top;
+      anchorRef.current = host.scrollHeight - top;
+      setFollowing(next);
+      rememberScrollRef.current?.(savedScroll(list, host, next));
+      if (top <= OLDER_THRESHOLD_PX) askForOlder.current?.();
     };
     // A wheel toward the top is dispatched BEFORE the scroll it causes, which makes it the one
     // signal that beats a delta's layout effect to the punch even on the first frame of a
     // gesture — the frame where a compositor-driven scroll may not have reached the main thread's
     // scrollTop yet, and so the only frame the position check above can still lose. Only the ref
-    // is cleared: `handleScroll` follows a moment later and decides the pill from the real
-    // position, so a 3px brush at the live edge never flashes it. A wheel that moves nothing (a
-    // chat that fits the box, a wheel over an inner scroller) fires no `scroll` event at all, so
-    // the next frame checks: a column still where it was when the wheel came was not scrolled by
-    // it, and a column that was being followed goes back to being followed (and is pinned to the
-    // edge, which a delta committed in between did not do). A column already at its top has
-    // nothing above to scroll to, so there the wheel leaves following alone at once.
+    // is cleared: `handleScroll` decides the pill from the real position once the column moves.
+    // A wheel that moves nothing (a chat that fits the box, a wheel over an inner scroller) fires
+    // no `scroll` event at all, so following comes back once the column has sat still for
+    // WHEEL_SETTLE_MS of frames (and is pinned to the edge, which a delta committed in between did
+    // not do). Still is measured from the last position everyone agreed on, not from where the
+    // column is when the wheel event arrives: a touchpad's scroll can land before its own event.
+    // A column already at its top has nothing above to scroll to, so there the wheel leaves
+    // following alone at once.
     let wheelFrame = 0;
     function handleWheel(event: WheelEvent): void {
       if (event.deltaY >= 0 || !followingRef.current || host.scrollTop <= 0) return;
       followingRef.current = false;
-      const before = host.scrollTop;
-      cancelAnimationFrame(wheelFrame);
-      wheelFrame = requestAnimationFrame(() => {
-        if (host.scrollTop !== before) return;
+      const before = followedTopRef.current;
+      let since: number | undefined;
+      const settle = (now: number): void => {
+        if (followingRef.current || Math.abs(host.scrollTop - before) > 1) return;
+        since ??= now;
+        if (now - since < WHEEL_SETTLE_MS) {
+          wheelFrame = requestAnimationFrame(settle);
+          return;
+        }
         followingRef.current = true;
         setFollowing(true);
         host.scrollTop = host.scrollHeight - host.clientHeight;
         followedTopRef.current = host.scrollTop;
-      });
+      };
+      cancelAnimationFrame(wheelFrame);
+      wheelFrame = requestAnimationFrame(settle);
     }
     host.addEventListener("scroll", handleScroll);
     host.addEventListener("wheel", handleWheel, { passive: true });
