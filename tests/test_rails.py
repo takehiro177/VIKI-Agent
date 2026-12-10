@@ -617,6 +617,53 @@ def test_a_failed_lookup_is_never_reused(tmp_path: Path, monkeypatch: pytest.Mon
     assert asked == ["branch", "rev-parse", "status"]
 
 
+def _shown_branch(vault: Path) -> str:
+    done = winproc.run(["git", "branch", "--show-current"], cwd=vault)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
+
+
+def test_vault_git_asks_the_branch_every_time_when_head_names_a_symbolic_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A branch can itself be a symbolic ref, which `--show-current` follows: retargeting it
+    changes git's answer while HEAD's text stays the same, so that text decides nothing here."""
+    vault = tmp_path / "vault"
+    _init_repo_with_one_commit(vault)
+    _git(vault, "branch", "dev")
+    _git(vault, "symbolic-ref", "refs/heads/alias", "refs/heads/main")
+    _git(vault, "symbolic-ref", "HEAD", "refs/heads/alias")
+    asked = _record_git(monkeypatch)
+    assert rails.git_chip(vault).branch == _shown_branch(vault)
+
+    _git(vault, "symbolic-ref", "refs/heads/alias", "refs/heads/dev")
+    asked.clear()
+    assert rails.git_chip(vault).branch == _shown_branch(vault)
+    assert asked[0] == "branch"
+
+
+def test_a_cached_branch_is_not_shown_when_the_head_lookup_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When git answers nothing else, the chip is what every lookup failing gives, as before
+    the cache: no remembered branch beside an empty head."""
+    vault = tmp_path / "vault"
+    _init_repo_with_one_commit(vault)
+    _record_git(monkeypatch)
+    assert rails.git_chip(vault).branch == "main"
+
+    asked: list[str] = []
+
+    def failing(cwd: Path, *args: str, timeout: float = 15.0) -> str:
+        asked.append(args[0])
+        raise OSError("boom")
+
+    monkeypatch.setattr(rails.winproc, "git", failing)
+    chip = rails.git_chip(vault)
+    assert chip.branch == "" and chip.head == "" and chip.ref_state == "unknown"
+    assert "branch" in asked
+
+
 def test_vault_git_lists_each_changed_path_with_its_kind(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     _init_repo_with_one_commit(vault)

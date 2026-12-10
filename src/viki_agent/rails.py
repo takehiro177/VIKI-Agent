@@ -339,6 +339,16 @@ def _head_text(vault: Path) -> str | None:
     return text
 
 
+def _names_branch(head_text: str, branch: str) -> bool:
+    """Whether HEAD's text alone gives `branch --show-current`'s answer: `ref: refs/heads/<b>`
+    for a branch <b>, no `ref:` at all for a detached HEAD's empty answer. Git follows a branch
+    that is itself a symbolic ref, so for one of those the text decides nothing."""
+    text = head_text.rstrip("\r\n")
+    if branch:
+        return text == f"ref: refs/heads/{branch}"
+    return not text.startswith("ref:")
+
+
 # The last good answers per vault: (HEAD text, branch) and (short head, commit time). Each
 # entry is replaced by one assignment, no lock: a lost race only repeats a command.
 _BRANCH_SEEN: dict[Path, tuple[str, str]] = {}
@@ -370,15 +380,25 @@ def vault_git(vault: Path) -> tuple[GitChip, VaultChanges | None]:
         # --show-current succeeds with an empty value on detached HEAD and still names an
         # unborn branch. A failed branch lookup remains distinct from that successful empty one.
         head_text = _head_text(vault)
-        seen_branch = _BRANCH_SEEN.get(vault)
-        if head_text is not None and seen_branch is not None and seen_branch[0] == head_text:
-            branch_read = seen_branch[1]
-        else:
-            branch_read = try_git("branch", "--show-current")
-            # Stored only when HEAD kept its text across the lookup, so the pair is one state.
-            if branch_read is not None and head_text is not None and _head_text(vault) == head_text:
-                _BRANCH_SEEN[vault] = (head_text, branch_read)
+        seen = _BRANCH_SEEN.get(vault)
+        cached = (
+            seen[1] if seen is not None and head_text is not None and seen[0] == head_text else None
+        )
+        branch_read = None if cached is not None else try_git("branch", "--show-current")
+        # Stored only when HEAD's text spells the answer and kept that text across the lookup,
+        # so the pair is one state that only a new HEAD text can change.
+        if (
+            branch_read is not None
+            and head_text is not None
+            and _names_branch(head_text, branch_read)
+            and _head_text(vault) == head_text
+        ):
+            _BRANCH_SEEN[vault] = (head_text, branch_read)
         head_read = try_git("rev-parse", "--short", "HEAD")
+        if cached is not None:
+            # A remembered branch stands only beside a head git still answers; a repository that
+            # answers nothing else is asked again, as without the cache.
+            branch_read = cached if head_read is not None else try_git("branch", "--show-current")
         seen_date = _DATE_SEEN.get(vault)
         if (
             head_text is not None
