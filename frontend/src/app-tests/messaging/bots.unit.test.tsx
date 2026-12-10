@@ -3117,10 +3117,12 @@ test("a claim lost to a network failure is asked again on the next read", async 
 });
 
 test("with no Bot in the Checker seat, the launcher reads no Kanban and claims nothing", async () => {
-  const vaultApi = reviewKanbanVault();
   const cardRun = vi.fn();
   const app = setup(
-    { vaultApi, shell: writableKanbanShell(true, { "bots.max_tasks": 5, ...PROACTIVE_ON }) },
+    {
+      vaultApi: reviewKanbanVault(),
+      shell: writableKanbanShell(true, { "bots.max_tasks": 5, ...PROACTIVE_ON }),
+    },
     (bots) => {
       bots.list = researchBotsList();
       bots.cardRun = cardRun;
@@ -3130,26 +3132,33 @@ test("with no Bot in the Checker seat, the launcher reads no Kanban and claims n
   await settled();
   await waitFor(() => expect(app.bots.list).toHaveBeenCalled());
   await settled();
-  // The rail's Kanban count lists the vault in any window with Bots but never opens a card;
-  // the launcher reads the card text, so `note` is what shows it never ran.
-  expect(vaultApi.note).not.toHaveBeenCalled();
+  // The rail's Kanban count reads the bodies of the vault's needs-you, working and todo cards
+  // through `note`, so `note` no longer shows the launcher stayed away. Only the launcher claims
+  // a check and prepares the Checker's task thread: neither happened.
   expect(cardRun).not.toHaveBeenCalled();
+  expect(app.launch.prepare).not.toHaveBeenCalled();
 });
 
 test("a vault Kanban doesn't save to gets no Checker run, even with a Bot in the Checker seat", async () => {
-  const vaultApi = reviewKanbanVault();
   const cardRun = vi.fn();
-  const app = setup({ vaultApi, shell: protectedKanbanShell(PROACTIVE_ON) }, (bots) => {
-    bots.list = checkerTeamList();
-    bots.cardRun = cardRun;
-  });
+  const app = setup(
+    {
+      vaultApi: reviewKanbanVault(),
+      shell: protectedKanbanShell({ "bots.max_tasks": 5, ...PROACTIVE_ON }),
+    },
+    (bots) => {
+      bots.list = checkerTeamList();
+      bots.cardRun = cardRun;
+    },
+  );
   launchableForAnyProfile(app);
   await settled();
   await waitFor(() => expect(app.bots.list).toHaveBeenCalled());
   await settled();
-  // Same as the test above: the count lists the vault, only the launcher opens a card.
-  expect(vaultApi.note).not.toHaveBeenCalled();
+  // Same as the test above: the count may read card bodies through `note`, but only the
+  // launcher claims a check or prepares a Checker thread.
   expect(cardRun).not.toHaveBeenCalled();
+  expect(app.launch.prepare).not.toHaveBeenCalled();
 });
 
 // D-4 (A-13 withdraws A-12 (d)'s gate): the launcher's own starts run outside Proactive VIKI, a
