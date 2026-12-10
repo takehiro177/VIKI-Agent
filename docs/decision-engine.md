@@ -266,9 +266,9 @@ In that case it stays open so you or VIKI can still start it, and its button the
 Whichever you pick, VIKI also checks soon after you switch chats or notes, open the launcher or come
 back to the window.
 
-Under it, ten switches, each on by default, sit in three groups: **In your vault**, **In the app**
-and **Improvements**. These switches also work with simple rules. Each one turns a group of items on
-or off:
+Under it, eleven switches, ten of them on by default, sit in three groups: **In your vault**,
+**In the app** and **Improvements**. These switches also work with simple rules. Each one turns a
+group of items on or off:
 
 | Switch | What VIKI lists while it is on |
 |---|---|
@@ -282,6 +282,7 @@ or off:
 | **Kanban** | [Kanban cards](#kanban-cards) that need you or stopped moving |
 | **Vault health** | [Stopped saves, deleted notes about to expire, a nearly full store for deleted notes and memories to review](#vault-chats-and-bridges) |
 | **Messaging** | [Messaging bridges](#vault-chats-and-bridges) that stopped |
+| **Pull requests** | Pull requests and checks of your worktrees' branches, read with your `gh`; off by default |
 
 A switch also gates the work VIKI may start from what it lists. The text beside the switch says so,
 and so does the matching line in [What VIKI may do](#what-viki-may-do):
@@ -305,9 +306,9 @@ the sections below describe.
 
 ### What VIKI sees
 
-The row **What VIKI sees** on the **Decision** page shows counts (chats, worktrees, cards, checks,
-approvals and tasks) and only the lines that need you, each with an **Open** link. A chat gets a
-line when it:
+The row **What VIKI sees** on the **Decision** page shows counts (chats, terminals, worktrees,
+pull requests, cards, checks, approvals and tasks) and only the lines that need you, each with an
+**Open** link. A chat gets a line when it:
 
 - has waited on you for 10 minutes,
 - finished 15 minutes ago and you have not opened it since,
@@ -315,13 +316,46 @@ line when it:
 - shows no activity for 30 minutes during a turn, or
 - has its context 80% full.
 
-Cards that are blocked or in review, saved checks that failed and overdue dated tasks are listed
-too. Approvals are counted, not listed. The row lists at most 5 lines of a kind and 20 in all.
+The other lines, in the order the row lists them:
+
+- **Terminals:** one that has asked for input for 10 minutes, or one that failed. A failed terminal
+  stays listed until you close it.
+- **Plan windows:** a Claude plan window at 80 % or more, with its reset time.
+- **Cards:** blocked and review cards. A blocked card shows the first line of its question ("Asks
+  you"); a card in review shows the checker's last verdict ("Checker: PASS" or "Checker: FAIL"),
+  or "Needs you" when it has none, even if the card still holds an answered question. Both show
+  the card's Done when progress ("Done 4 of 6"). VIKI reads a card's text again only when the
+  card changes, at most 4 cards at each check.
+- **Pull requests:** a worktree's pull request with failed checks or with changes requested. This
+  needs **Pull requests** in [What VIKI watches](#what-viki-watches).
+- **Worktrees:** one with a merge conflict, one whose pull request is merged (this needs
+  **Pull requests**), one with changes left uncommitted for 2 hours, and one 10 or more commits
+  behind its base.
+- **Saved checks and tasks:** saved checks that failed and overdue dated tasks.
+
+Approvals are counted, not listed. The row lists at most 5 lines of a kind and 20 in all.
+
+With **Pull requests** off, a check starts no git process unless there is a reason. A worktree is
+read when a chat linked to it finished a turn since its last reading, or when a linked chat is
+open and the worktree has no reading from the last 30 minutes. Each check reads one worktree, the
+one never read first and then the oldest reading, and a reading older than 30 minutes is not
+shown.
+
+With **Pull requests** on, the pull request read also runs git (to list the branches and find
+the remote) and your own `gh`, for one folder at most at each check and once per folder every 10
+minutes. It skips the read while both of VIKI Agent's `gh` slots are busy. Switch it off and the
+readings are dropped, so no pull request line stays and **Pull requests** counts 0.
+
+**Chats and runs** also turns the terminals and the git part off: with it off, no terminal is
+shown and no worktree is read, so no git line shows. The plan windows have no switch.
 
 The row says when VIKI last looked ("As of" a time), and its durations are as of that look. While
 **Proactive VIKI** is paused, the row keeps the last picture. A part Decision does not read (its
 switch in [What VIKI watches](#what-viki-watches) is off, or its read failed) counts 0 and lists
 nothing.
+
+Card questions and pull request titles are text other people can write. The row shows them as
+text only, and they are not sent to the Decision model.
 
 VIKI's read-only runs (the inbox suggestion run and Bots' reflect and dream runs), Decision's own
 chats and VIKI's chat in the launcher are left out. Bot chats are listed like yours. **Chats and runs** in

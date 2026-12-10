@@ -34,6 +34,7 @@ from viki_agent import server
 from viki_agent.app.settings import SettingsService
 from viki_agent.automation.routines import stamp
 from viki_agent.catalog import Catalog, HistoryPage
+from viki_agent.code.pulls import PullReader
 from viki_agent.config import Config
 from viki_agent.conversations.limits_api import PlanLimits
 from viki_agent.decision_loop import templates
@@ -55,6 +56,7 @@ from viki_agent.decision_loop.key_store import DecisionKeyStore
 from viki_agent.decision_loop.missions import MissionService
 from viki_agent.decision_loop.picture import UNOPENED_LIMIT_S
 from viki_agent.decision_loop.proposals import QuestionProposals
+from viki_agent.decision_loop.sight import Sight
 from viki_agent.domain import PolicyKind
 from viki_agent.drivers.claude.driver import DriverConfig
 from viki_agent.events import TurnDone, TurnStarted, Usage
@@ -1574,3 +1576,38 @@ async def test_shutdown_closes_the_suggestion_host_after_the_engine_stops(
     with pytest.raises(DecisionLoopError) as refused:
         await host.start(active_scope(tmp_path, rig.state), KEY)
     assert refused.value.code == "unavailable"
+
+
+# ---- the sight ---------------------------------------------------------------------------
+
+
+async def test_the_sight_reaches_the_engine_and_never_waits_for_a_gh_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one sight create_app builds is the engine's. Its pull reader is the app's
+    `PullReader.project` asked with `wait=0.0`, so a busy `gh` is skipped and never waited for;
+    it also has the health reader, the terminal rows and a card reader over the active vault."""
+    sights: list[Sight] = []
+    asked: list[tuple[str, float | None]] = []
+
+    class Recording(Sight):
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(**kwargs)
+            sights.append(self)
+
+    def project(_self: PullReader, workspace_id: str, *, wait: float | None = None) -> tuple[()]:
+        asked.append((workspace_id, wait))
+        return ()
+
+    monkeypatch.setattr(server, "Sight", Recording)
+    monkeypatch.setattr(PullReader, "project", project)
+    rig = Rig(tmp_path, monkeypatch)
+    (sight,) = sights
+    assert rig.engine is not None and rig.engine._sight is sight
+    folder = str(uuid.uuid4())
+    assert sight._read_pulls is not None and sight._read_pulls(folder) == ()
+    assert asked == [(folder, 0.0)]
+    assert sight._read_health is not None and sight._terminals is not None
+    assert sight._cards is not None
+    tasks = sight._cards._note_source(active_scope(tmp_path, rig.state), PLAN_TASKS)
+    assert tasks == (tmp_path / "notes" / PLAN_TASKS).read_bytes().decode("utf-8")

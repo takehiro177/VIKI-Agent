@@ -530,7 +530,9 @@ export interface LearningView {
 
 export const PICTURE_COUNTS = [
   "chats",
+  "terminals",
   "worktrees",
+  "pulls",
   "cards",
   "checks",
   "approvals",
@@ -539,17 +541,31 @@ export const PICTURE_COUNTS = [
 export type PictureCount = (typeof PICTURE_COUNTS)[number];
 export const PICTURE_FLAGS = {
   chat: ["waiting", "failed", "stalled", "unopened", "context_full"],
-  card: ["needs_you"],
+  terminal: ["waiting", "failed"],
+  limit: ["nearly_full"],
+  card: ["question", "verdict_fail", "verdict_pass", "needs_you"],
+  pull: ["checks_failed", "changes_requested"],
+  worktree: ["conflict", "merged", "uncommitted", "behind"],
   check: ["failed"],
   task: ["overdue"],
 } as const;
 export type PictureKind = keyof typeof PICTURE_FLAGS;
 export type PictureFlag = (typeof PICTURE_FLAGS)[PictureKind][number];
-export const PICTURE_SOURCES = ["chat watch", "kanban", "saved checks", "vault tasks"] as const;
+export const PICTURE_SOURCES = [
+  "chat watch",
+  "terminals",
+  "plan limits",
+  "kanban",
+  "github",
+  "git",
+  "saved checks",
+  "vault tasks",
+] as const;
 export type PictureSource = (typeof PICTURE_SOURCES)[number];
 export const PICTURE_ACTIONS = ["open_chat", "open_note", "open_code"] as const;
 
-/** One thing VIKI sees: a chat, card, check or task that needs the owner. */
+/** One thing VIKI sees: a chat, terminal, plan limit, card, pull request, worktree, check or task
+ * that needs the owner. */
 export interface PictureLineView {
   kind: PictureKind;
   key: string;
@@ -557,18 +573,29 @@ export interface PictureLineView {
   /** A chat line's live state; null on the other kinds. */
   state: LiveNowState | null;
   title: string;
+  /** A card question line's first line; "" on the other kinds. */
+  detail: string;
   /** A stamp, or "" when the source has none. */
   since: string;
+  /** A limit line's reset time, or "" when unknown and on the other kinds. */
+  until: string;
   source: PictureSource;
-  /** A `context_full` line's percent; null otherwise. */
+  /** A `context_full` or `nearly_full` line's percent; null otherwise. */
   percent: number | null;
-  /** A chat line's worktree name when it runs in one; null otherwise. */
+  /** The flag's own numbers when it has them (ticked and all items, conflicts, commits behind,
+   * failed and all checks); null otherwise. */
+  count: number | null;
+  total: number | null;
+  /** A pull request's number on a pull line, and on a merged worktree line; null otherwise. */
+  number: number | null;
+  /** A chat, terminal or pull line's worktree name when it runs in one; null otherwise. */
   worktree: string | null;
-  /** Only `open_chat`, `open_note` or `open_code`. */
-  action: ItemAction;
+  /** Only `open_chat`, `open_note` or `open_code`; null only on a limit line. */
+  action: ItemAction | null;
 }
 
-/** What VIKI sees of the owner's chats, cards, checks and tasks. `at` is "" and `lines` empty
+/** What VIKI sees of the owner's chats, terminals, limits, cards, pulls, worktrees, checks and
+ * tasks. `at` is "" and `lines` empty
  * unless `state` is "seen". */
 export interface PictureView {
   state: "off" | "none" | "seen";
@@ -617,7 +644,12 @@ export interface PageView {
   changes: { today: number; limit: number };
   /** New message drafts raised today across workspaces against `decision.limit.message_draft`. */
   message_drafts: { today: number; limit: number };
-  data: { episodes: number; oldest: string | null; max: number; retention_days: number };
+  data: {
+    episodes: number;
+    oldest: string | null;
+    max: number;
+    retention_days: number;
+  };
   learning: LearningView;
   /** Null when an older server sends none, or sends one this client cannot read. */
   picture: PictureView | null;
@@ -692,7 +724,13 @@ export interface QuestionProposalView {
   label: string;
   current_text: string;
   proposed_text: string;
-  tried: { decisions: number; agree: number; labels: number; live: TrialRate; trial: TrialRate };
+  tried: {
+    decisions: number;
+    agree: number;
+    labels: number;
+    live: TrialRate;
+    trial: TrialRate;
+  };
 }
 
 /** POST changes/{id}: the result of approving, rejecting or redrafting a vault-change proposal
@@ -798,7 +836,12 @@ export interface DataSummaryView {
     newest: string | null;
     max: number;
   };
-  chats: { count: number; running: number; oldest: string | null; newest: string | null };
+  chats: {
+    count: number;
+    running: number;
+    oldest: string | null;
+    newest: string | null;
+  };
   proposals: {
     wordings: number;
     changes: number;
@@ -860,7 +903,13 @@ export type DataRecordsView =
       next: DataCursor | null;
       rows: DataSuggestionRow[];
     }
-  | { kind: "calls"; total: number; deletable: number; next: null; rows: DataCallRow[] };
+  | {
+      kind: "calls";
+      total: number;
+      deletable: number;
+      next: null;
+      rows: DataCallRow[];
+    };
 
 export interface DataDecisionView {
   kind: "decisions";

@@ -20,7 +20,9 @@ from viki_agent.decision_loop.picture import ChatFacts, Picture
 
 CHAT = "00000000-0000-4000-8000-0000000000c1"
 DAY = timedelta(days=1)
-ZEROS = {"chats": 0, "worktrees": 0, "cards": 0, "checks": 0, "approvals": 0, "tasks": 0}
+ZEROS = dict.fromkeys(
+    ("chats", "terminals", "worktrees", "pulls", "cards", "checks", "approvals", "tasks"), 0
+)
 
 Rigged = Callable[..., Rig]
 
