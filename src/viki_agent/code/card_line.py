@@ -64,9 +64,9 @@ A plain card, one with a status and no `project/` tag, is started the same way i
 no copy: the admission reads it as `kanban.work_card` does, and its Start answers a null
 `worktree_id` and `branch` with `made` false. A `worktree_cards` link of the card, in any copy
 state, refuses `card_changed`, after the automatic rules. An automatic Start of a plain card needs
-the vault in `bots.auto_vaults` instead of the project switch, read from settings that read and are
-not read-only (`auto_vault_off`); the hold, the first-start rule, the cap of `MAX_AUTO_CARDS` shared
-with code cards and the claim's give-back are the code card's.
+the vault not in `bots.manual_vaults` instead of the project switch, read from settings that read
+and are not read-only (`auto_vault_off`); the hold, the first-start rule, the cap of
+`MAX_AUTO_CARDS` shared with code cards and the claim's give-back are the code card's.
 
 The dry run (`check`) answers Start's first refusal before the claim, owner's or automatic, by the
 same admission with no write: a bound copy whose worktree row is `removed` or missing reads as no
@@ -125,7 +125,7 @@ from viki_agent.app.settings import (
     SettingsError,
     SettingsService,
     auto_project_ids,
-    auto_vault_ids,
+    vault_switched_off,
 )
 from viki_agent.automation.kanban import PlainCard, card_key, code_card, work_card
 from viki_agent.code import bot_code
@@ -162,7 +162,7 @@ class CardLine:
     run; `live(session_id)` says whether a session's process is live, asked by Release in a
     worker thread inside the store's write transaction, so it reads only memory, never the
     store; `copies_released` nudges the release sweep, on the loop; `now` stamps the claim.
-    `settings` reads `bots.auto_projects` (a plain card: `bots.auto_vaults`) for an automatic
+    `settings` reads `bots.auto_projects` (a plain card: `bots.manual_vaults`) for an automatic
     Start (unwired: `auto_off`, a plain card's `auto_vault_off`);
     `interrupt(session_id)` stops a session's turn for `stop_auto` (unwired: none)."""
 
@@ -819,17 +819,17 @@ class CardLine:
         self._require_unheld()
 
     def require_auto_vault(self, vault_id: str) -> None:
-        """A plain card's automatic Start's switch and hold: `auto_vault_off` unless the vault
-        is in `bots.auto_vaults` of settings that read and are not read-only (unwired settings
-        too); then `auto_held` as for a code card."""
+        """A plain card's automatic Start's switch and hold: `auto_vault_off` when the vault is
+        in `bots.manual_vaults` or that list cannot be read, or the settings cannot be read or
+        are read-only (unwired settings too); then `auto_held` as for a code card."""
         if self._settings is None:
             raise CodeError("auto_vault_off")
         try:
             settings = self._settings.read()
         except SettingsError:
             raise CodeError("auto_vault_off") from None
-        if settings.document.read_only or vault_id not in auto_vault_ids(
-            settings.effective["bots.auto_vaults"]
+        if settings.document.read_only or vault_switched_off(
+            settings.effective["bots.manual_vaults"], vault_id
         ):
             raise CodeError("auto_vault_off")
         self._require_unheld()

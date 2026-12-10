@@ -4,9 +4,10 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **Vaults you opened work on their own too.** A vault you opened from an existing folder now gets cards that start by themselves, the Checker's automatic runs and draft pull requests after a passed check, as a vault VIKI Agent created does.
 - **Chats you left unopened.** Decision lists a chat that finished two hours ago or more and that you haven't opened, with a button that opens it.
 - **Bots pass cards on.** A Bot hands a card to the seat that fits, or opens a card for one part and lets its own card wait; Kanban starts the next Bot by itself. Every Bot now knows its team, the seat texts are new (**Settings › Bots › Update all**), and a card run started by VIKI Agent gets the same write fence as a marked chat: its file edits to instruction, skill, settings and memory files are refused.
-- **Every seat's card starts.** A Kanban card with no `project/<slug>` tag gets **Start** and **Resume** like a code card and is worked in the vault, with no worktree. With **Settings › Vault › Bots work on their own** on (off by default), such a card starts by itself, at most 2 automatic cards at once, and its chats run in auto mode.
+- **Every seat's card starts.** A Kanban card with no `project/<slug>` tag gets **Start** and **Resume** like a code card and is worked in the vault, with no worktree. With **Settings › Vault › Bots work on their own**, on by default, such a card starts by itself, at most 2 automatic cards at once, and its chats run in auto mode.
 - **Finished cards let go of their worktree in a protected vault.** A card its Bot sets to Done or Cancelled releases its worktree about 15 seconds later instead of at the next app start, and a Bot's Home offers **Resume** for a stopped card there too.
 - **Quieter in the background.** VIKI Agent does less work between replies, and while its window is hidden its panels stop refreshing until you come back.
 - **Smoother with many chats.** Several chats writing at once use less of your computer, so the window stays responsive while their answers stream in.

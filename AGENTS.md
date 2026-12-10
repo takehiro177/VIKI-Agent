@@ -384,7 +384,7 @@ route or control only once it is implemented and tested. The read and wire contr
    chooses it when the card's trusted project is switched on in `bots.auto_projects`, the Bot's
    profile pins no mode, and the session's own card run (or the copy bound to this session)
    belongs to that Bot; a card run that reaches no copy, on a card with no `worktree_cards` link, gets
-   `auto` when its vault is in `bots.auto_vaults` and is a registered, persistent ordinary or
+   `auto` when its vault is not in `bots.manual_vaults` (Bots work on their own, on by default) and is a registered, persistent ordinary or
    protected vault and the run belongs to that Bot; it is neither a header pick nor a permission
    update. Every start and
    resume rechecks the switch and the project's trust, or the vault's switch (`auto_off`) unless the default mode is

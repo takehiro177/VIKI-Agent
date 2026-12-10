@@ -590,6 +590,63 @@ describe("Bots API", () => {
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
+  it("sends a request the server refused as busy once more, a second later, unchanged", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(ok({ error: { code: "overloaded", message: "private" } }, 429))
+      .mockResolvedValueOnce(ok({ bot, replayed: false }, 201));
+    const api = createBotsApi("secret", fetcher);
+    const created = api.create(BOT, PROFILE, 2, WORKSPACE);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(await created).toEqual({ bot, replayed: false });
+    const [first, second] = fetcher.mock.calls;
+    expect(second?.[0]).toBe(first?.[0]);
+    expect(second?.[1]?.method).toBe("POST");
+    expect(second?.[1]?.body).toBe(first?.[1]?.body);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("sends a busy request only once more and keeps every other refusal", async () => {
+    vi.useFakeTimers();
+    const busy = () => ok({ error: { code: "overloaded", message: "private" } }, 429);
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(busy())
+      .mockResolvedValueOnce(busy())
+      .mockResolvedValueOnce(ok({ error: { code: "capacity", message: "private" } }, 429));
+    const api = createBotsApi("secret", fetcher);
+    const listed = expect(api.list()).rejects.toMatchObject({ status: 429, code: "overloaded" });
+    await vi.advanceTimersByTimeAsync(1000);
+    await listed;
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    await expect(api.setDelivery(BOT, 1, true)).rejects.toMatchObject({
+      status: 429,
+      code: "capacity",
+    });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("stops waiting to resend a busy request when its caller aborts", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(ok({ error: { code: "overloaded", message: "private" } }, 429));
+    const api = createBotsApi("secret", fetcher);
+    const controller = new AbortController();
+    const listed = expect(api.list(controller.signal)).rejects.toMatchObject({ code: "cancelled" });
+    await vi.advanceTimersByTimeAsync(500);
+    controller.abort();
+    await listed;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("distinguishes caller abort from deadline and cleans its timers", async () => {
     vi.useFakeTimers();
     const fetcher = vi.fn<typeof fetch>().mockImplementation(

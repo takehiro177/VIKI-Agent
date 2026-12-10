@@ -126,12 +126,12 @@ describe("keysOnPage", () => {
     }
   });
 
-  it("keeps bots.auto_vaults hidden from every settings page and out of Other", () => {
-    const keys: Record<string, KeySpec> = { "bots.auto_vaults": {} as KeySpec };
-    expect(HIDDEN_KEYS.has("bots.auto_vaults")).toBe(true);
+  it("keeps bots.manual_vaults hidden from every settings page and out of Other", () => {
+    const keys: Record<string, KeySpec> = { "bots.manual_vaults": {} as KeySpec };
+    expect(HIDDEN_KEYS.has("bots.manual_vaults")).toBe(true);
     for (const page of SETTINGS_PAGES) {
       const { known, other } = keysOnPage(page, keys);
-      expect([...known, ...other]).not.toContain("bots.auto_vaults");
+      expect([...known, ...other]).not.toContain("bots.manual_vaults");
     }
   });
 
