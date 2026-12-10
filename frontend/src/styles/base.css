@@ -33,6 +33,18 @@ body {
   font-family: var(--font-sans);
 }
 
+/* Native checkboxes and radios take the accent; the forced-colors block below hands them Highlight. */
+:root {
+  accent-color: var(--or);
+}
+
+/* Selected text reads accent on page. CodeMirror's own `.cm-editor ::selection` rule is more
+   specific, so code views keep theirs. */
+::selection {
+  background: var(--or);
+  color: var(--on-or);
+}
+
 @media (forced-colors: none) {
   @supports not selector(::-webkit-scrollbar) {
     * {
@@ -149,8 +161,59 @@ body {
   border-radius: 5px;
 }
 
-.btn > .ico:first-child:not(:only-child) {
-  margin-inline-end: 6px;
+/* Hover and press states. `:where` keeps these at (0,2,0), so a later component rule such as
+   `.rail-tab[aria-selected="true"]` still wins. A disabled or aria-disabled button stays put. */
+:where(.btn:not(:disabled, [aria-disabled="true"])).go:hover {
+  background: color-mix(in srgb, var(--or) 86%, var(--g0));
+}
+
+:where(.btn:not(:disabled, [aria-disabled="true"])).go:active {
+  background: color-mix(in srgb, var(--or) 74%, var(--g0));
+}
+
+:where(.btn:not(:disabled, [aria-disabled="true"])).alt:hover {
+  background: var(--fill-hi);
+}
+
+:where(.btn:not(:disabled, [aria-disabled="true"])).alt:active {
+  background: rgb(var(--or-rgb) / 0.12);
+}
+
+:where(.btn:not(:disabled, [aria-disabled="true"])).txt:hover {
+  color: var(--t0);
+}
+
+:where(.btn:not(:disabled, [aria-disabled="true"])).txt:active {
+  color: var(--t1);
+}
+
+/* The Back row of a page (App's renderBack). It follows `.btn.sm` and `.btn.txt`, at the same
+   specificity, so its inline-start padding of 0 wins and Back's text starts on the page's edge. */
+.page-back {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.page-back > .btn {
+  padding-inline-start: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .btn {
+    transition:
+      background-color var(--motion-fast) var(--motion-ease),
+      color var(--motion-fast) var(--motion-ease);
+  }
+}
+
+html[data-motion="reduce"] .btn {
+  transition: none;
+}
+
+.btn:has(> .ico) {
+  gap: 6px;
 }
 
 .btn[aria-disabled="true"] {
@@ -161,6 +224,51 @@ body {
 .btn:focus-visible {
   outline: 2px solid var(--or);
   outline-offset: 2px;
+}
+
+/* Every <summary> wears the brand fold: the 12px chevron (Icon's own path, drawn as a mask so it
+   takes the text colour) that turns 90deg when open, like `.rail-fold` in LeftRail.css. A site
+   that draws its own marker adds `no-caret`. */
+summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+summary:not(.no-caret)::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-inline-end: 6px;
+  vertical-align: -1px;
+  background-color: currentColor;
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6 3.5 10.5 8 6 12.5' fill='none' stroke='currentColor' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 12px 12px no-repeat;
+}
+
+details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+summary:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  summary::before {
+    transition: transform 0.12s ease;
+  }
+}
+
+html[data-motion="reduce"] summary::before {
+  transition: none;
 }
 
 /* The title column keeps at least 10rem, so wide actions wrap inside their own column instead of squeezing the title. */
@@ -178,6 +286,7 @@ body {
   font-weight: 600;
   line-height: 1.25;
   color: var(--t0);
+  text-wrap: balance;
 }
 
 .page-intro {
@@ -186,6 +295,7 @@ body {
   font-size: 14px;
   line-height: 1.5;
   color: var(--t2);
+  text-wrap: pretty;
 }
 
 .page-actions {
@@ -376,6 +486,19 @@ body {
 
   .btn:focus-visible {
     outline: 2px solid Highlight;
+  }
+
+  summary:not(.no-caret)::before {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
+
+  summary:focus-visible {
+    outline: 2px solid Highlight;
+  }
+
+  :root {
+    accent-color: Highlight;
   }
 
   .attention-count {

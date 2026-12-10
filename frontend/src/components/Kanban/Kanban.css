@@ -4,6 +4,10 @@
   border: 0;
   color: var(--t1);
 }
+/* Back's row sits outside the page, so it takes the page's own inline padding to share its edge. */
+.page-back:has(+ .kanban-page) {
+  padding-inline: clamp(16px, 3vw, 32px);
+}
 .kanban-lanes {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -92,6 +96,9 @@
   min-height: 32px;
   white-space: normal;
   text-align: start;
+}
+.kanban-card .btn:has(> .ico) {
+  padding-inline: 14px;
 }
 .kanban-card-meta .btn.alt:not(:has(> .ico)) {
   width: auto;

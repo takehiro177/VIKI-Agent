@@ -49,6 +49,16 @@
   overflow-wrap: anywhere;
 }
 
+.chat-home-runs {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--t3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .chat-home-outline {
   margin-top: 4px;
   margin-bottom: 8px;

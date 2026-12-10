@@ -32,14 +32,6 @@
   margin-bottom: 0;
 }
 
-/* The back row (App.tsx's renderBack): a button and, when back is unavailable, the reason why. */
-.settings-header > div:first-child {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
 .settings-back {
   align-self: flex-start;
 }
@@ -282,13 +274,6 @@
   font-size: 13px;
   font-weight: 500;
   color: var(--t0);
-}
-
-/* The back row's reason (lower in the cascade than the rule above only because it is more
-   specific than it, which biome's descending-specificity check wants kept in this order). */
-.settings-header > div:first-child > span {
-  font-size: 12px;
-  color: var(--t3);
 }
 
 .settings-row-desc {

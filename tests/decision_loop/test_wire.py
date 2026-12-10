@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from viki_agent.api_json import json_response
-from viki_agent.decision_loop import arbiter, calibration, contracts, playbook, wire
+from viki_agent.decision_loop import arbiter, calibration, contracts, picture, playbook, wire
 from viki_agent.decision_loop.changes import change_draft
 from viki_agent.decision_loop.contracts import (
     MODEL_IDS,
@@ -50,6 +50,7 @@ from viki_agent.decision_loop.contracts import (
     TrialStats,
     TriggerYield,
 )
+from viki_agent.decision_loop.picture import Picture, PictureLine
 from viki_agent.decision_loop.plan_brake import Hold
 
 CLIENT = Path(__file__).parents[2] / "frontend" / "src" / "clients" / "decisionLoop"
@@ -319,6 +320,168 @@ def _all_misfits(built: dict[str, Any]) -> list[str]:
 
 def test_views_match_the_shared_examples() -> None:
     assert _all_misfits(_built()) == []
+
+
+def test_the_shared_examples_hold_the_picture() -> None:
+    assert "picture" in _examples()["page"]
+    built = _built()
+    del built["page"]["picture"]
+    assert _all_misfits(built) == ["page.picture is missing"]
+
+
+# ---- the picture --------------------------------------------------------------------------------
+
+PICTURE_AT = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+PICTURE_KEYS = ["state", "at", "chats", "counts", "lines"]
+LINE_KEYS = [
+    "kind",
+    "key",
+    "flag",
+    "state",
+    "title",
+    "since",
+    "source",
+    "percent",
+    "worktree",
+    "action",
+]
+PICTURE_COUNTS = {"chats": 4, "worktrees": 2, "cards": 7, "checks": 1, "approvals": 2, "tasks": 9}
+
+
+def _picture_line(**changes: Any) -> PictureLine:
+    line = PictureLine(
+        "chat",
+        SESSION,
+        "waiting",
+        "",
+        PICTURE_AT - timedelta(minutes=20),
+        "chat watch",
+        ActionSpec("open_chat", "Open chat", False, session_id=SESSION),
+        state="needs",
+        worktree="d2-picture",
+    )
+    return replace(line, **changes)
+
+
+def _picture(*lines: PictureLine, scope: str = SCOPE, chats: bool = True) -> Picture:
+    return Picture(scope, PICTURE_AT, chats, PICTURE_COUNTS, lines)
+
+
+def _page_picture(picture: Picture | None, settings: DecisionSettings = ON) -> dict[str, Any]:
+    return _page(settings, picture=picture, picture_scope=SCOPE)["picture"]
+
+
+def _emptied(state: str, *, chats: bool = True) -> dict[str, Any]:
+    return {
+        "state": state,
+        "at": "",
+        "chats": chats,
+        "counts": dict.fromkeys(PICTURE_COUNTS, 0),
+        "lines": [],
+    }
+
+
+def test_a_seen_picture_is_the_pages_picture() -> None:
+    view = _page_picture(_picture(_picture_line()))
+    assert list(view) == PICTURE_KEYS
+    assert (view["state"], view["at"], view["chats"]) == ("seen", "2026-12-09T12:00:00.000Z", True)
+    assert list(view["counts"]) == list(PICTURE_COUNTS) and view["counts"] == PICTURE_COUNTS
+    (line,) = view["lines"]
+    assert list(line) == LINE_KEYS
+    assert line == {
+        "kind": "chat",
+        "key": SESSION,
+        "flag": "waiting",
+        "state": "needs",
+        "title": "",
+        "since": "2026-12-09T11:40:00.000Z",
+        "source": "chat watch",
+        "percent": None,
+        "worktree": "d2-picture",
+        "action": {
+            "type": "open_chat",
+            "label": "Open chat",
+            "primary": False,
+            "session_id": SESSION,
+        },
+    }
+
+
+def test_a_line_without_a_time_has_an_empty_since_and_keeps_its_percent() -> None:
+    line = _picture_line(since=None, flag="context_full", percent=85)
+    (view,) = _page_picture(_picture(line))["lines"]
+    assert (view["since"], view["flag"], view["percent"]) == ("", "context_full", 85)
+
+
+def test_a_card_line_has_null_chat_members_and_its_title_is_cut() -> None:
+    card = _picture_line(
+        kind="card",
+        key="kanban/Trip.md",
+        flag="needs_you",
+        state=None,
+        worktree=None,
+        title="Trip " + "x" * wire.MAX_TEXT + CONTROL[0],
+        source="kanban",
+        action=ActionSpec(
+            "open_note", "Open note", False, workspace_id=SCOPE, ref="kanban/Trip.md"
+        ),
+    )
+    (view,) = _page_picture(_picture(card))["lines"]
+    assert (view["state"], view["percent"], view["worktree"]) == (None, None, None)
+    assert wire._utf16_len(view["title"]) == wire.MAX_TEXT  # pyright: ignore[reportPrivateUsage]
+    assert view["title"].startswith("Trip x") and view["title"].endswith("…")
+
+
+def test_a_line_whose_action_is_dropped_is_dropped() -> None:
+    long_ref = "n" * (wire.MAX_REF + 1)
+    unfit = _picture_line(
+        kind="task",
+        key=f"{long_ref}:3",
+        action=ActionSpec("open_note", "Open note", False, workspace_id=SCOPE, ref=long_ref),
+    )
+    kept = _picture_line(key="kept")
+    lines = _page_picture(_picture(unfit, kept))["lines"]
+    assert [line["key"] for line in lines] == ["kept"]
+
+
+def test_lines_keep_the_order_the_picture_built() -> None:
+    picture = _picture(*(_picture_line(key=name) for name in ("c", "a", "b")))
+    assert [line["key"] for line in _page_picture(picture)["lines"]] == ["c", "a", "b"]
+
+
+def test_counts_are_the_six_names_whatever_the_picture_holds() -> None:
+    picture = Picture(SCOPE, PICTURE_AT, True, {"chats": 3, "bot_runs": 5}, ())
+    counts = _page_picture(picture)["counts"]
+    assert counts == {
+        "chats": 3,
+        "worktrees": 0,
+        "cards": 0,
+        "checks": 0,
+        "approvals": 0,
+        "tasks": 0,
+    }
+
+
+def test_the_picture_is_none_without_one_or_for_another_scope() -> None:
+    assert _page_picture(None) == _emptied("none")
+    other = _picture(_picture_line(), scope=SESSION)
+    assert _page_picture(other) == _emptied("none")
+    assert _page(ON, picture=other)["picture"] == _emptied(
+        "none"
+    )  # no scope given: "" matches none
+
+
+def test_none_shows_the_watch_chats_setting() -> None:
+    off = DecisionSettings(enabled=True, watch_chats=False)
+    assert _page_picture(None, off) == _emptied("none", chats=False)
+
+
+@pytest.mark.parametrize("watch_chats", [True, False])
+def test_the_picture_is_off_while_decision_is_off(watch_chats: bool) -> None:
+    settings = DecisionSettings(enabled=False, watch_chats=watch_chats)
+    seen = _picture(_picture_line())
+    assert _page_picture(seen, settings) == _emptied("off", chats=watch_chats)
+    assert _page_picture(None, settings) == _emptied("off", chats=watch_chats)
 
 
 def _data_body(kind: object = "decisions", **changes: object) -> dict[str, object]:
@@ -901,6 +1064,10 @@ def test_vocabularies_match_the_client_types() -> None:
         "MISSION_STATES": contracts.MISSION_STATES,
         "GIT_STATES": wire.GIT_STATES,
         "FINDING_KINDS": contracts.FINDING_KINDS,
+        "PICTURE_COUNTS": picture.COUNTS,
+        # the source strings are private constants in picture.py, so they are spelled out here
+        "PICTURE_SOURCES": ("chat watch", "kanban", "saved checks", "vault tasks"),
+        "PICTURE_ACTIONS": ("open_chat", "open_note", "open_code"),
     }
 
 

@@ -5,8 +5,14 @@ import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { type ReactElement, useId, useRef, useState } from "react";
 import { t, tf } from "../../i18n/t";
 import { SESSION_COLOR_LABELS } from "../../state/accentLabels";
-import { type LiveNowKind, type LiveNowRow, liveNowAttention } from "../../state/liveNow";
+import {
+  type LiveNowKind,
+  type LiveNowRow,
+  type LiveNowWho,
+  liveNowAttention,
+} from "../../state/liveNow";
 import { timeLabel } from "../../state/rows";
+import { AgentIcon, ChatMark } from "../AgentMark/AgentMark";
 import { Icon, type IconName } from "../Icon/Icon";
 import { StateMark } from "./StateMark";
 import "./LiveNow.css";
@@ -53,6 +59,18 @@ export function LiveNow({ rows, nowMs }: LiveNowProps): ReactElement | null {
   );
 }
 
+function WhoMark({ who }: { who: LiveNowWho }): ReactElement {
+  return who.kind === "agent" ? (
+    <AgentIcon agent={who.agent} size={14} {...(who.label ? { label: who.label } : {})} />
+  ) : (
+    <ChatMark
+      model={who.model}
+      size={14}
+      {...(who.connection ? { connection: who.connection } : {})}
+    />
+  );
+}
+
 interface LiveNowItemProps {
   row: LiveNowRow;
   nowMs: number;
@@ -95,10 +113,14 @@ function LiveNowItem({ row, nowMs }: LiveNowItemProps): ReactElement {
       >
         <span className="live-now-top">
           <StateMark state={row.state} />
-          {mark.icon ? (
+          {mark.icon || row.who ? (
             <span className="live-now-kind">
-              <Icon name={mark.icon} size={14} />
-              <span className="sr-only">{mark.word}</span>
+              {row.who ? (
+                <WhoMark who={row.who} />
+              ) : mark.icon ? (
+                <Icon name={mark.icon} size={14} />
+              ) : null}
+              {mark.word ? <span className="sr-only">{mark.word}</span> : null}
             </span>
           ) : null}
           <span className="live-now-title">{row.title}</span>

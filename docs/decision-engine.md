@@ -303,6 +303,34 @@ The items for [projects](#projects), [second looks](#second-looks),
 [saved checks](#saved-checks) come with their grants in [What VIKI may do](#what-viki-may-do), as
 the sections below describe.
 
+### What VIKI sees
+
+The row **What VIKI sees** on the **Decision** page shows counts (chats, worktrees, cards, checks,
+approvals and tasks) and only the lines that need you, each with an **Open** link. A chat gets a
+line when it:
+
+- has waited on you for 10 minutes,
+- finished 15 minutes ago and you have not opened it since,
+- failed and you have not opened it since,
+- shows no activity for 30 minutes during a turn, or
+- has its context 80% full.
+
+Cards that are blocked or in review, saved checks that failed and overdue dated tasks are listed
+too. Approvals are counted, not listed. The row lists at most 5 lines of a kind and 20 in all.
+
+The row says when VIKI last looked ("As of" a time), and its durations are as of that look. While
+**Proactive VIKI** is paused, the row keeps the last picture. A part Decision does not read (its
+switch in [What VIKI watches](#what-viki-watches) is off, or its read failed) counts 0 and lists
+nothing.
+
+VIKI's read-only runs (the inbox suggestion run and Bots' reflect and dream runs), Decision's own
+chats and VIKI's chat in the launcher are left out. Bot chats are listed like yours. **Chats and runs** in
+[What VIKI watches](#what-viki-watches) also turns the chat part off. A chat whose turn fails or
+fills its context starts a check at most once every 30 seconds; the rest wait for the regular
+check.
+
+The picture stays on this computer. It is not part of what is sent to the Decision model.
+
 ### Kanban cards
 
 While **Kanban** is on in **What VIKI watches** (on by default):

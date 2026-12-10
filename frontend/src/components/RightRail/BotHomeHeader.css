@@ -4,7 +4,7 @@
   display: grid;
   gap: 8px;
   min-width: 0;
-  padding: 0 8px 10px;
+  padding: 0 0 10px;
   border-bottom: 1px solid var(--hair);
 }
 
@@ -56,8 +56,18 @@
 .bot-home-header-btn {
   flex: 0 1 auto;
   min-width: 0;
-  padding-inline: 8px;
   white-space: nowrap;
+}
+
+/* `.btn.sm` (base.css) sets 14px and is more specific than a lone class, so the 8px that lets the three
+   controls share one line at 240px needs this selector; the first control starts the line, so its text
+   sits on the sidebar's edge 0. */
+.bot-home-header-actions > .btn.bot-home-header-btn {
+  padding-inline: 8px;
+}
+
+.bot-home-header-actions > .btn.bot-home-header-btn:first-child {
+  padding-inline-start: 0;
 }
 
 .bot-home-header-more {

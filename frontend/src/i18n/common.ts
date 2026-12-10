@@ -17,6 +17,9 @@ export const catalog = defineCatalog({
     "common.applies.next_session": "From the next conversation",
     "common.applies.next_launch": "On next launch",
 
+    // What a VIKI chat runs on, in a chat tab's tooltip and its Home (components/AgentMark).
+    "common.model.powered_by_claude": "Powered by Claude",
+
     "common.button.refresh": "Refresh",
     "common.button.copy": "Copy",
     "common.button.apply": "Apply",

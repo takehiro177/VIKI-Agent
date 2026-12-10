@@ -487,7 +487,7 @@ def test_listing_distinguishes_no_transcripts_from_an_unreadable_project(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No project folder is a known zero — the vault has never been opened in claude — and the
-    list can say "no sessions yet". A folder that will not list is not a zero at all."""
+    list can say "No sessions yet.". A folder that will not list is not a zero at all."""
     home, _ = _home(tmp_path)
 
     empty = Catalog(home, VAULT).list_sessions()
@@ -540,7 +540,7 @@ def test_row_cache_is_bounded_and_drops_pruned_files(
 def test_a_listing_is_partial_exactly_when_it_omitted_something(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The rail's only sentence for a partial listing names a number — "incomplete list · N not
+    """The rail's only sentence for a partial listing names a number — "Incomplete list · N not
     read yet" — so `partial` with nothing omitted has no honest wording, and `ready` with
     something omitted would show a short list as though it were the whole one. The browser reads
     a body that breaks either direction as malformed. Only `error`, which shows no count, is free

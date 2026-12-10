@@ -58,7 +58,11 @@ const openMenu = async () => {
   await settle();
 };
 
-const names = () => screen.getAllByRole("menuitem").map((el) => el.textContent);
+// The label span only: a letter tile (an id with no icon) is decorative text beside it.
+const names = () =>
+  screen
+    .getAllByRole("menuitem")
+    .map((el) => el.querySelector(".new-terminal-label")?.textContent ?? el.textContent);
 
 describe("NewTerminalMenu", () => {
   test("the trigger is a button named New terminal that names the shortcut", () => {
@@ -68,6 +72,41 @@ describe("NewTerminalMenu", () => {
     expect(button.firstElementChild?.tagName.toLowerCase()).toBe("svg");
     expect(button.textContent).toBe("▾");
     expect(button.getAttribute("title")).toMatch(/^New terminal \((Alt\+Shift\+N|⌥⇧N)\)$/);
+  });
+
+  test("the trigger shows the mark of the program started last, the terminal glyph otherwise", () => {
+    const trigger = () => screen.getByRole("button", { name: "New terminal" });
+    show({ initial: { place: null, program: "codex" } });
+    expect(trigger().querySelector('img[src="/logos/agents/codex.svg"]')).not.toBeNull();
+    expect(trigger().querySelector("svg.ico")).toBeNull();
+    cleanup();
+    for (const program of [null, "shell"]) {
+      show({ initial: { place: null, program } });
+      expect(trigger().querySelector("svg.ico")).not.toBeNull();
+      expect(trigger().querySelector("img")).toBeNull();
+      expect(trigger().getAttribute("aria-label")).toBe("New terminal");
+      cleanup();
+    }
+  });
+
+  test("each item leads with its icon and keeps its name", async () => {
+    const rows = [
+      agent({ id: "codex", label: "Codex" }),
+      agent({ id: "gemini", label: "Gemini", installed: false }),
+    ];
+    show({}, rows);
+    await openMenu();
+    const shell = screen.getByRole("menuitem", { name: "Shell" });
+    expect(shell.querySelector("svg.ico")).not.toBeNull();
+    expect(shell.querySelector(".new-terminal-label")?.textContent).toBe("Shell");
+    const codex = screen.getByRole("menuitem", { name: "Codex" });
+    expect(codex.querySelector('img[src="/logos/agents/codex.svg"]')).not.toBeNull();
+    expect(codex.querySelector(".new-terminal-label")?.textContent).toBe("Codex");
+    fireEvent.click(screen.getByRole("menuitem", { name: "More agents" }));
+    const get = screen.getByRole("menuitem", { name: "Get Gemini" });
+    expect(get.querySelector('img[src="/logos/agents/gemini.png"]')).not.toBeNull();
+    expect(get.querySelector(".new-terminal-label")?.textContent).toBe("Get Gemini");
+    expect(screen.getByRole("menuitem", { name: "More agents" }).querySelector("img")).toBeNull();
   });
 
   test("no trusted project shows the note and one item that opens Projects", async () => {

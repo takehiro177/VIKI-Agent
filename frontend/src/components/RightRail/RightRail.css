@@ -17,6 +17,10 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* A 4px gutter inside the scroll box, so a focus ring on text at the sidebar's edge 0 is not
+     clipped; the margin takes the width back and the content stays where it was. */
+  margin-inline: -4px;
+  padding-inline: 4px;
 }
 
 .right-rail-pinned {
@@ -24,6 +28,8 @@
   min-height: 0;
   max-height: 40%;
   overflow-y: auto;
+  margin-inline: -4px;
+  padding-inline: 4px;
 }
 
 .rail-drawer .right-rail-pinned {
@@ -76,6 +82,8 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  margin-inline: -4px;
+  padding-inline: 4px;
 }
 
 .right-rail-panel[hidden] {
@@ -151,6 +159,16 @@
   cursor: pointer;
 }
 
+/* A disabled tile keeps its look: it still shows real counts. */
+.tile:enabled:hover {
+  background: var(--fill-hi);
+}
+
+.tile:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
 .tile-n {
   font-size: 18px;
   color: var(--t0);
@@ -186,6 +204,16 @@
   background: rgb(var(--or-rgb) / 0.06);
 }
 
+.tile-hot:enabled:hover {
+  background: rgb(var(--or-rgb) / 0.1);
+}
+
 .tile-hot .tile-n {
   color: var(--or-hi);
+}
+
+@media (forced-colors: active) {
+  .tile:focus-visible {
+    outline: 2px solid Highlight;
+  }
 }

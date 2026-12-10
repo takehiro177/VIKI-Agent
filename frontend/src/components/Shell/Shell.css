@@ -104,6 +104,11 @@
   border-bottom: 1px solid var(--hair-header);
 }
 
+/* The chat's Back row (main.conversation holds the banner), on the header title's inline edge. */
+.conversation > .page-back {
+  padding: 6px 28px 0;
+}
+
 /* The focused pane's header, in a multi-pane layout; single mode has only one pane. */
 .pane[data-focused] > .conversation-header {
   box-shadow: inset 0 2px 0 var(--or);
@@ -210,6 +215,10 @@ html[data-density="compact"] .conversation-messages {
 @media not all and (min-width: 800px) {
   .conversation-header {
     padding: 0 16px;
+  }
+
+  .conversation > .page-back {
+    padding: 6px 16px 0;
   }
 
   .conversation-messages {

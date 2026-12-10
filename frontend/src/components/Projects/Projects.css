@@ -16,6 +16,12 @@
   grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
 }
 
+/* Back's row sits outside the view (a note may come between), so it takes the view's own inline
+   padding to share its edge. */
+.page-back:has(~ .projects-view) {
+  padding-inline: 24px;
+}
+
 .projects-tree-pane {
   min-width: 0;
   max-width: 720px;

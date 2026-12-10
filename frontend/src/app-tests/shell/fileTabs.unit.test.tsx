@@ -336,6 +336,14 @@ async function chatWithFiles(options: { stored?: PaneLayout } = {}) {
   return mounted;
 }
 
+test("a kept file tab leads with nothing: no chat mark and no model tooltip", async () => {
+  await mount({ stored: chatAlone() });
+  await openFilesTab();
+  await doubleClick(treeFile("a.ts"));
+  expect(tabOf("f1").querySelector(".session-tab-lead")).toBeNull();
+  expect(tabOf("f1").getAttribute("title")).toBeNull();
+});
+
 test("an Explorer file opens as a kept tab at the end of the chat's own strip, in the chat's one pane", async () => {
   await mount({ stored: chatAlone() });
   await openFilesTab();

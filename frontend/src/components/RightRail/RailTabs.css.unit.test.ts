@@ -51,3 +51,51 @@ test("wrapping stays the fallback for large font scales, and no colour literal i
   expect(ruleIn(tabsCss, ".rail-tabs")).toMatch(/flex-wrap:\s*wrap/);
   expect(tabsCss).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
 });
+
+/** Class, attribute and pseudo-class count of one selector; `:where(...)` weighs nothing. */
+function weight(selector: string): number {
+  const bare = selector.replace(/:where\((?:[^()]|\([^()]*\))*\)/g, "");
+  return (bare.match(/\.[\w-]+|\[[^\]]*\]|:(?!:)[\w-]+/g) ?? []).length;
+}
+
+test("the selected tab's accent outranks the text button's hover and press colours whatever the load order", () => {
+  const baseCss = readCss(import.meta.url, "../../styles/base.css");
+  const selected = '.rail-tab.btn[aria-selected="true"]';
+  expect(ruleIn(tabsCss, selected)).toMatch(/color:\s*var\(--or\)/);
+  const states = [":hover", ":active"].map(
+    (state) => `:where(.btn:not(:disabled, [aria-disabled="true"])).txt${state}`,
+  );
+  for (const state of states) {
+    expect(ruleIn(baseCss, state)).toMatch(/color:/);
+    expect(weight(selected)).toBeGreaterThan(weight(state));
+  }
+});
+
+test("the scroll boxes keep a 4px gutter, taken back by a negative margin, so a ring on edge-0 text is not clipped", () => {
+  for (const selector of [".right-rail-details", ".right-rail-pinned", ".right-rail-panel"]) {
+    const rule = ruleIn(railCss, selector);
+    expect(rule).toMatch(/margin-inline:\s*-4px/);
+    expect(rule).toMatch(/padding-inline:\s*4px/);
+  }
+});
+
+test("an enabled tile answers hover, a hot one in the accent tint; a disabled tile keeps its look", () => {
+  expect(ruleIn(railCss, ".tile:enabled:hover")).toMatch(/background:\s*var\(--fill-hi\)/);
+  expect(ruleIn(railCss, ".tile-hot:enabled:hover")).toMatch(
+    /background:\s*rgb\(var\(--or-rgb\) \/ 0\.1\)/,
+  );
+  expect(railCss).not.toMatch(/\.tile:disabled/);
+});
+
+test("the Work and Bot Home fold carets turn as the left rail's chevron: 0.12s, motion-safe, with the reduce twin", () => {
+  for (const [file, selector] of [
+    ["WorkRows.css", ".work-fold-caret"],
+    ["BotHome.css", ".bot-home-group-caret"],
+  ] as const) {
+    const css = readCss(import.meta.url, file);
+    expect(css).toContain(
+      `@media (prefers-reduced-motion: no-preference) {\n  ${selector} {\n    transition: transform 0.12s ease;`,
+    );
+    expect(css).toContain(`html[data-motion="reduce"] ${selector} {\n  transition: none;`);
+  }
+});

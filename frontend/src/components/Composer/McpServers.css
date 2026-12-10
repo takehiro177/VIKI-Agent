@@ -2,9 +2,9 @@
    RetryReview.css's fixed panel (same top/width/max-height/border/radius/padding/z-index); the
    filter box and Refresh button stay put while the server list scrolls beneath them, the split
    SearchPalette.css keeps between its own input and its hit list. Buttons reuse base.css's .btn;
-   the switch reuses Settings.css's own tiny recipe (a native checkbox, role="switch",
-   accent-color) under a file-local class, since that file's class is not loaded wherever this
-   dialog mounts. */
+   the switch reuses Settings.css's own tiny recipe (a native checkbox, role="switch", the accent
+   from base.css's :root) under a file-local class, since that file's class is not loaded wherever
+   this dialog mounts. */
 
 .mcp-servers-dialog {
   position: fixed;
@@ -136,7 +136,6 @@
   flex: none;
   width: 18px;
   height: 18px;
-  accent-color: var(--or);
 }
 
 .mcp-server-managed {

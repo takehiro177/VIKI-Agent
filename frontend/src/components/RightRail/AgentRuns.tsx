@@ -354,9 +354,11 @@ export function AgentRuns({
       ) : (
         <>
           {needCount > 0 && !hideNeeds ? (
-            <div className="run-group">
+            <div className="run-group" data-group="needs">
               <div className="run-group-head">
-                <span className="lbl">{`Needs you (${needCount})`}</span>
+                <span className="lbl">
+                  Needs you <span className="run-group-count">{needCount}</span>
+                </span>
               </div>
               {groups.needs.map(renderRun)}
               {groups.unattributed.map(renderNeed)}
@@ -365,7 +367,10 @@ export function AgentRuns({
           {groups.working.length + shells.length > 0 ? (
             <div className="run-group">
               <div className="run-group-head">
-                <span className="lbl">{`Working (${groups.working.length + shells.length})`}</span>
+                <span className="lbl">
+                  Working{" "}
+                  <span className="run-group-count">{groups.working.length + shells.length}</span>
+                </span>
               </div>
               {groups.working.map(renderRun)}
               {shells.map(renderShell)}
@@ -374,7 +379,9 @@ export function AgentRuns({
           {groups.review.length > 0 ? (
             <div className="run-group">
               <div className="run-group-head">
-                <span className="lbl">{`Ready for review (${groups.review.length})`}</span>
+                <span className="lbl">
+                  Ready for review <span className="run-group-count">{groups.review.length}</span>
+                </span>
                 <button
                   type="button"
                   className="run-mark"
@@ -392,7 +399,9 @@ export function AgentRuns({
               open={doneOpen}
               onToggle={(event) => setDoneOpen(event.currentTarget.open)}
             >
-              <summary className="lbl">{`Done (${groups.done.length})`}</summary>
+              <summary className="lbl">
+                Done <span className="run-group-count">{groups.done.length}</span>
+              </summary>
               {groups.done.map(renderRun)}
             </details>
           ) : null}

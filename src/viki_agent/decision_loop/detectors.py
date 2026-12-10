@@ -56,6 +56,7 @@ from viki_agent.workspaces import WorkspaceService
 if TYPE_CHECKING:
     # Only for the type hint, as `vault_watch` holds it.
     from viki_agent.decision_loop.changes import Held
+    from viki_agent.decision_loop.picture import Picture
 
 _ROUTINE_SOON_WORD = "soon"
 _ROUTINE_LATER_WORD = "later"
@@ -119,7 +120,9 @@ class Observation:
     it None. `inbox_listed` is the vault's `00-inbox` captures as (ref, modified stamp) pairs, the
     population and stamps `CaptureService.list` shows: `gather` takes them from the shared scan
     (no further read) once it succeeded, and leaves them empty otherwise. `inbox` is the engine's
-    inbox-host read (`InboxHost.read`); `gather` leaves it None."""
+    inbox-host read (`InboxHost.read`); `gather` leaves it None. `picture` is the engine's picture
+    of the pass (`picture.build_picture`), set just before `detect`; `gather` leaves it None, and so
+    does a picture that failed."""
 
     scope: str
     kind: str
@@ -144,6 +147,7 @@ class Observation:
     checks: contracts.CheckLook | None = None
     inbox_listed: tuple[tuple[str, str], ...] = ()
     inbox: contracts.InboxLook | None = None
+    picture: Picture | None = None
 
 
 def gather(

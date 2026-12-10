@@ -182,6 +182,7 @@ export function BotsSection({
             ref={triggerRef}
             className="rail-bots-add"
             aria-label="Add or manage Bots"
+            title="Add or manage Bots"
           >
             <Icon name="plus" size={14} />
           </Dropdown.Trigger>
@@ -275,6 +276,7 @@ function BotItem({
           type="button"
           className="rail-bot-chevron"
           aria-label={`${name} chats`}
+          title={`${name} chats`}
           aria-expanded={node.open}
           onClick={() => onFold(botFoldKey(bot.bot_id))}
         >

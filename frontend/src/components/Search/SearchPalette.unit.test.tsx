@@ -819,3 +819,27 @@ test("a query only a terminal matches shows no 'no matches' note above that term
   expect(terminalIds(container)).toEqual([]);
   expect(container.querySelector(".palette-note")?.textContent).toBe("no matches");
 });
+
+test("a terminal hit with an agent shows its icon before the program chip", () => {
+  const { search } = scriptedSearch();
+  const { container } = render(
+    <SearchPalette
+      open
+      search={search}
+      onOpen={vi.fn()}
+      onClose={vi.fn()}
+      nowMs={NOW}
+      terminals={[
+        { id: "t1", title: "Codex", program: "codex", caption: "viki-agent", agent: "codex" },
+        { id: "t2", title: "Plain", program: "pwsh", caption: "viki-agent" },
+      ]}
+      onOpenTerminal={vi.fn()}
+    />,
+  );
+  type(container.querySelector("input") as HTMLInputElement, "viki-agent");
+  const [first, second] = [...container.querySelectorAll(".hit-terminal")];
+  const heading = first?.querySelector(".hit-heading") as HTMLElement;
+  expect(heading.querySelector('img[src="/logos/agents/codex.svg"]')).not.toBeNull();
+  expect(heading.querySelector(".chip.dim")?.textContent).toBe("codex");
+  expect(second?.querySelector("img, .mark-tile")).toBeNull();
+});

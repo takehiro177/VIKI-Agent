@@ -612,6 +612,11 @@ class SessionActor:
         return bool(self._launch.resume or self._launch.fork_of is not None)
 
     @property
+    def read_only_tools(self) -> bool:
+        """The session runs with read-only tools (`Launch.read_only_tools`)."""
+        return self._launch.read_only_tools
+
+    @property
     def pids(self) -> set[int]:
         """This session's claude processes: the current one and any still exiting."""
         pid = self._driver.pid if self._driver else None
