@@ -162,6 +162,7 @@ from viki_agent.decision_loop import detectors
 from viki_agent.decision_loop.agenda import DecisionAgenda
 from viki_agent.decision_loop.api import decision_loop_routes
 from viki_agent.decision_loop.app_look import AppLookReader
+from viki_agent.decision_loop.chat_watch import ChatWatch
 from viki_agent.decision_loop.check_host import SavedCheckHost
 from viki_agent.decision_loop.code_look import CodeLookReader
 from viki_agent.decision_loop.contracts import (
@@ -176,6 +177,7 @@ from viki_agent.decision_loop.inbox_host import SuggestionHost
 from viki_agent.decision_loop.key_store import DecisionKeyStore
 from viki_agent.decision_loop.missions import MissionService
 from viki_agent.decision_loop.model import DecisionModel, TypeSafeHttp
+from viki_agent.decision_loop.picture import links_of
 from viki_agent.decision_loop.presence import PresenceTracker
 from viki_agent.decision_loop.service import DecisionLoopService
 from viki_agent.decision_loop.stats import DecisionLoopStats
@@ -1075,6 +1077,7 @@ def create_app(
     decision_client: ModelPort | None = None
     decision_missions: MissionService | None = None
     decision_engine: DecisionLoopEngine | None = None
+    decision_watch: ChatWatch | None = None
     inbox_host: SuggestionHost | None = None
     kanban_watch: tuple[VaultService, str] | None = None  # the reader and the vault it watches
     scope = draft_scope(vault)
@@ -3640,6 +3643,8 @@ def create_app(
             if recovery is not None
             else None
         )
+        # On the presence tracker's clock, so "opened since it finished" compares one clock.
+        decision_watch = ChatWatch(monotonic=loop_clock.monotonic)
         decision_engine = DecisionLoopEngine(
             decision_store,
             decision_agenda,
@@ -3667,7 +3672,17 @@ def create_app(
             code=CodeLookReader(workspaces, code_git),
             checks=check_host,
             inbox=inbox_host,
+            chats=decision_watch,
+            worktrees=(
+                lambda: links_of(
+                    worktree_service.views()[0],
+                    manager.app_state.store.list_session_roots(256)[0],
+                )
+            )
+            if worktree_service is not None
+            else None,
         )
+        decision_watch.bind_wake(lambda: decision_engine.wake("change"))
         tasks.bind_cards(lambda: decision_engine.wake("change"))
         if card_line is not None:
             # A card's automatic Start waits out Stop all and the plan pause, and one admitted
@@ -4086,13 +4101,24 @@ def create_app(
     if not root_available:
         invalidate_messaging_root()
 
+    decision_watch_failed = False  # its one log line per launch is written
+
     def observe(actor: SessionActor, envelope: Envelope) -> None:
         """The manager's one observer: every envelope goes to the messaging runtime first, then
-        to Bot learning, the card-run watch, the card line and the card publisher, and a turn's
-        end schedules a Bot usage capture of its chat, even when the runtime raised."""
+        to Decision's chat watch, Bot learning, the card-run watch, the card line and the card
+        publisher, and a turn's end schedules a Bot usage capture of its chat, even when the
+        runtime or the chat watch raised."""
+        nonlocal decision_watch_failed
         try:
             messaging_runtime.observe(actor, envelope)
         finally:
+            if decision_watch is not None:
+                try:
+                    decision_watch.observe(actor.session_id, actor.read_only_tools, envelope)
+                except Exception:
+                    if not decision_watch_failed:  # the code only: no envelope content
+                        decision_watch_failed = True
+                        logger.warning("decision chat watch failed")
             if bot_learning is not None:
                 bot_learning.observe(actor.session_id, envelope)
             if card_watch is not None:

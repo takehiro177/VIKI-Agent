@@ -114,22 +114,22 @@ function restView(over: Partial<SessionsView>): SessionsView {
 
 test("the listing note says loading, incomplete, stale or unavailable and never no-sessions on failure", () => {
   const cases: [SessionsView, string][] = [
-    [restView({ sessions: [], sessionsStatus: "loading" }), "loading sessions…"],
+    [restView({ sessions: [], sessionsStatus: "loading" }), "Loading sessions…"],
     [
       restView({ sessionsStatus: "partial", sessionsReason: "time_budget", sessionsOmitted: 12 }),
-      "incomplete list · 12 not read yet",
+      "Incomplete list · 12 not read yet",
     ],
     [
       restView({ sessionsStatus: "partial", sessionsReason: "read_failed", sessionsOmitted: 2 }),
-      "incomplete list · 2 unreadable",
+      "Incomplete list · 2 unreadable",
     ],
     [
       restView({ sessionsStatus: "error", sessionsReason: "transport" }),
-      "sessions may be out of date · last read failed",
+      "Sessions may be out of date · last read failed",
     ],
     [
       restView({ sessions: [], sessionsStatus: "error", sessionsReason: "transport" }),
-      "sessions unavailable",
+      "Sessions unavailable.",
     ],
   ];
   for (const [rest, copy] of cases) {
@@ -137,7 +137,7 @@ test("the listing note says loading, incomplete, stale or unavailable and never 
     const notes = [...container.querySelectorAll(".sess-note")];
     expect(notes.map((note) => note.textContent)).toEqual([copy]);
     // A failed read must never be told as an empty vault, in any of these states.
-    expect(container.textContent).not.toContain("no sessions yet");
+    expect(container.textContent).not.toContain("No sessions yet.");
     // The note is neither a group label nor a row: "Other (N)" and every row count still
     // describe rows the server really listed.
     for (const note of notes) {

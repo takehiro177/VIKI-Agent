@@ -103,7 +103,7 @@ test("observeSessions rejects malformed bodies", () => {
     { ...good, sessions: [{ session_id: "a" }] }, // a row missing its declared fields
     { ...good, sessions: [{ ...rows[0], other: "no" }] },
     { ...good, sessions: [{ ...rows[0], bot: "yes" }] },
-    // The count is what makes a partial listing describable: "incomplete list · 0 not read
+    // The count is what makes a partial listing describable: "Incomplete list · 0 not read
     // yet" would claim the list is both incomplete and missing nothing.
     { ...good, state: "partial", reason: "time_budget", omitted: 0 },
     { ...good, omitted: 4 }, // ready, yet claiming omissions
@@ -127,27 +127,27 @@ test("sessionsFreshness tells a first read from a refresh, and stale rows from n
 });
 
 test("listingNote says what was read and never turns a failed read into an empty vault", () => {
-  expect(listingNote(view({ sessionsStatus: "loading", sessions: [] }))).toBe("loading sessions…");
+  expect(listingNote(view({ sessionsStatus: "loading", sessions: [] }))).toBe("Loading sessions…");
   // A refresh over rows already on screen is silent: the rows are still true.
   expect(listingNote(view({ sessionsStatus: "loading" }))).toBeNull();
   expect(listingNote(view())).toBeNull();
-  expect(listingNote(view({ sessions: [] }))).toBe("no sessions yet");
+  expect(listingNote(view({ sessions: [] }))).toBe("No sessions yet.");
   expect(
     listingNote(
       view({ sessionsStatus: "partial", sessionsReason: "time_budget", sessionsOmitted: 12 }),
     ),
-  ).toBe("incomplete list · 12 not read yet");
+  ).toBe("Incomplete list · 12 not read yet");
   expect(
     listingNote(
       view({ sessionsStatus: "partial", sessionsReason: "read_failed", sessionsOmitted: 2 }),
     ),
-  ).toBe("incomplete list · 2 unreadable");
+  ).toBe("Incomplete list · 2 unreadable");
   expect(listingNote(view({ sessionsStatus: "error", sessionsReason: "transport" }))).toBe(
-    "sessions may be out of date · last read failed",
+    "Sessions may be out of date · last read failed",
   );
   expect(
     listingNote(view({ sessionsStatus: "error", sessionsReason: "malformed", sessions: [] })),
-  ).toBe("sessions unavailable");
+  ).toBe("Sessions unavailable.");
 });
 
 test("observeSearch passes a well-formed result through and answers a bad body with an error", () => {

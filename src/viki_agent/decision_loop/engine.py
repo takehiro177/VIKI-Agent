@@ -48,7 +48,8 @@ is read. When the gather read Kanban
 are read next, in a worker thread (`DecisionAgenda.open_items`; a failed read fails the cycle),
 as `Observation.open_cards`, so the card selection keeps their places and `cycle.run_cycle`
 keeps the items `detectors.kanban_keep` names open as they are; with Kanban off it keeps
-none. The cycle then detects its candidates (card items only while Kanban is on), adds its
+none. It then builds the picture (below) into `Observation.picture`. The cycle then detects its
+candidates (card items only while Kanban is on), adds its
 second looks and project-plan findings (below) and, when any is a Look mission
 (`contracts.LOOK_MISSIONS`), a second look (`contracts.SECOND_LOOKS`) or a project plan
 (`contracts.PROJECT_PLANS`), drops each such one whose key a stored mission of any scope holds
@@ -300,6 +301,17 @@ running and runs `work` in a worker thread under the cycle lock, so no cycle wri
 runs: the service's Delete all, Reset and proposal acts go through it, and Delete all and Reset
 drop the scope's self-improvement candidates there (`forget_improve`).
 
+The picture. Just before it detects, a cycle sets the chat watch's `waking` (`chats`) to Chats
+and runs (`decision.watch.chats`) and reads its snapshot on the event loop; a cycle that does not
+run, Decision off, paused, unattended or its settings unread, sets `waking` false. One worker
+thread then reads which of those chats a stored mission names (`MissionService.missions_among`)
+and the worktree links (`worktrees`); `picture.build_picture` builds the picture on the loop at
+one clock read, leaving out those mission chats and VIKI's own chat (`decision.launcher_session`),
+with `PresenceTracker.seen_at` as when each chat was last opened and the focused window's chat
+as the one open now. The engine keeps it (`picture`), and the observation the cycle detects over
+carries it (`Observation.picture`). A failed picture logs one fixed line with the error's code
+and leaves None; the cycle goes on. A halt there halts the cycle.
+
 Logs hold fixed text and codes only: never the key, a request or an answer. A failed cycle's
 line names the step it was at (`_Run.step`, a fixed name) and the error's code, with the store's
 or sealing's own code in brackets when the loop's error replaced one (`_code`).
@@ -399,6 +411,7 @@ from viki_agent.decision_loop.detectors import (
 )
 from viki_agent.decision_loop.key_store import DecisionKeyStore, KeyStatus
 from viki_agent.decision_loop.missions import MissionError, MissionService
+from viki_agent.decision_loop.picture import ChatSource, Picture, WorktreeLinks, build_picture
 from viki_agent.decision_loop.plan_brake import PlanReading, no_reading, plan_hold
 from viki_agent.decision_loop.presence import PresenceTracker
 from viki_agent.decision_loop.proposals import QuestionProposals
@@ -508,7 +521,9 @@ class DecisionLoopEngine:
     `looks` reads the live app's Look (None: no app Look is read). `code` reads the trusted code
     folders for Look missions (None: no folder is read). `checks` reads and starts the saved
     checks (None: no saved check is read or started). `inbox` reads and starts the inbox
-    suggestion run (None: no inbox suggestion is read or started).
+    suggestion run (None: no inbox suggestion is read or started). `chats` is the chat watch the
+    picture reads (None: a picture with no chats). `worktrees()` reads the worktree rows and the
+    sessions tied to them, in a worker thread (None: no worktree).
     """
 
     def __init__(
@@ -537,6 +552,8 @@ class DecisionLoopEngine:
         code: CodeHost | None = None,
         checks: CheckHost | None = None,
         inbox: InboxHost | None = None,
+        chats: ChatSource | None = None,
+        worktrees: Callable[[], WorktreeLinks] | None = None,
     ) -> None:
         self._store = store
         self._stats = DecisionLoopStats(store.store)
@@ -561,6 +578,9 @@ class DecisionLoopEngine:
         self._code = code
         self._checks = checks
         self._inbox = inbox
+        self._chats = chats
+        self._worktrees = worktrees
+        self._picture: Picture | None = None
         # an inbox host that forgets its started keys on a relaunch pre-runs only a state raised
         # since this instant, so a stored one is not sent again on every launch
         self._since = None if inbox is not None and inbox.persistent else clock.wall()
@@ -610,6 +630,12 @@ class DecisionLoopEngine:
     def glow(self) -> int:
         """How many items cycles have newly listed (list or badge) since the engine was made."""
         return self._glow
+
+    @property
+    def picture(self) -> Picture | None:
+        """The picture the last pass that reached it built; None before one did, or when it
+        failed."""
+        return self._picture
 
     @property
     def proposals(self) -> QuestionProposals:
@@ -846,6 +872,8 @@ class DecisionLoopEngine:
             settings = await self._settings()
             if settings is not None and self._on(settings, wall):
                 await self._decide(run, settings, wall, now, stops, stop_alls)
+            elif self._chats is not None:  # off: no chat wakes a cycle
+                self._chats.waking = False
         except _Halted:
             return
         except Exception as exc:  # one failed cycle leaves the clock running
@@ -866,6 +894,52 @@ class DecisionLoopEngine:
     def _on(self, settings: DecisionSettings, wall: datetime) -> bool:
         paused = settings.paused_until is not None and settings.paused_until > wall
         return settings.enabled and not paused and self._attended()
+
+    async def _take_picture(
+        self, run: _Run, obs: Observation, settings: DecisionSettings, today: date
+    ) -> Picture | None:
+        """Build and keep the pass's picture: the chat watch read on the loop, VIKI's own chats
+        and the worktree links in one worker thread, the build on the loop at one clock read. A
+        failure is logged by its code and keeps None; a halt propagates."""
+        try:
+            chats = ()
+            if self._chats is not None:
+                self._chats.waking = settings.watch_chats
+                chats = self._chats.snapshot()
+            ids = [chat.session_id for chat in chats]
+            missions, links = await _until_halted(run, asyncio.to_thread(self._picture_reads, ids))
+            own = missions | {settings.launcher_session} if settings.launcher_session else missions
+            presence = self._presence.current()
+            picture = build_picture(
+                scope=obs.scope,
+                wall=self._clock.wall(),
+                mono=self._clock.monotonic(),
+                today=today,
+                chats=chats,
+                opened_at=self._presence.seen_at,
+                focused_chat=presence.chat_id if presence.focused else None,
+                own=own,
+                watch_chats=settings.watch_chats,
+                watch_kanban=settings.watch_kanban,
+                watch_tasks=settings.watch_tasks,
+                watch_approvals=settings.watch_approvals,
+                obs=obs,
+                links=links,
+            )
+        except _Halted:
+            raise
+        except Exception as exc:  # the picture never fails the cycle
+            log.warning("decision picture failed: %s", _code(exc))
+            picture = None
+        self._picture = picture
+        return picture
+
+    def _picture_reads(self, ids: Sequence[str]) -> tuple[frozenset[str], WorktreeLinks]:
+        """The picture's reads, in its worker thread: which of the chats are missions, and the
+        worktree links."""
+        missions = self._missions.missions_among(ids)
+        links = self._worktrees() if self._worktrees is not None else WorktreeLinks(0, {})
+        return missions, links
 
     async def _decide(
         self,
@@ -908,6 +982,8 @@ class DecisionLoopEngine:
         if settings.watch_kanban and obs.kanban is not None:
             run.step = "open_cards"
             obs = replace(obs, open_cards=await asyncio.to_thread(self._open_cards, scope))
+        run.step = "picture"
+        obs = replace(obs, picture=await self._take_picture(run, obs, settings, today))
         run.step = "detect"
         reports = [mission for mission in self._reports.values() if mission.scope == scope]
         detected = list(self._detect(obs, settings, reports, now))

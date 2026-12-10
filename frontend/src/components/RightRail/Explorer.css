@@ -14,7 +14,7 @@
   grid-template-columns: repeat(4, minmax(0, auto));
   gap: 2px;
   margin-top: 14px;
-  padding: 2px;
+  padding: 1px;
   border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--g1);
@@ -29,11 +29,11 @@
   display: block;
   width: 100%;
   min-width: 0;
-  min-height: 26px;
+  min-height: 24px;
   padding: 0 4px;
   overflow: hidden;
   border: none;
-  border-radius: 5px;
+  border-radius: 6px;
   background: none;
   font: inherit;
   font-size: 12px;
@@ -124,7 +124,7 @@
 
 .explorer-caption {
   margin-top: 10px;
-  padding: 0 6px;
+  padding: 0;
   overflow: hidden;
   font-family: var(--font-mono);
   font-size: 11.5px;
@@ -251,7 +251,7 @@ button.explorer-row:disabled {
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 8px;
-  padding: 3px 6px 3px calc(6px + 14px * var(--explorer-depth, 0));
+  padding: 3px 6px 3px calc(7px + 14px * var(--explorer-depth, 0));
   font-size: 12px;
   color: var(--t3);
   overflow-wrap: anywhere;
@@ -261,7 +261,7 @@ button.explorer-row:disabled {
 .explorer-sub,
 .explorer-hint {
   margin: 4px 0 0;
-  padding: 0 6px;
+  padding: 0;
   font-size: 11.5px;
   color: var(--t3);
   overflow-wrap: anywhere;
@@ -275,7 +275,7 @@ button.explorer-row:disabled {
 .explorer-link {
   display: inline-block;
   min-height: 28px;
-  padding: 4px 7px;
+  padding: 4px 0;
   border: none;
   background: none;
   font: inherit;
@@ -294,7 +294,7 @@ button.explorer-row:disabled {
   align-items: center;
   gap: 4px 12px;
   margin-top: 8px;
-  padding: 6px 6px 0;
+  padding: 6px 0 0;
   border-top: 1px solid var(--hair);
   font-size: 11.5px;
   color: var(--t3);

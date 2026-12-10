@@ -51,6 +51,8 @@ Every item keeps the same feedback controls: **Not now** sets it aside, **Useful
 
 A switch also stops the work VIKI may start from what it lists, and the text beside it says which.
 
+The row **What VIKI sees** shows counts and only the lines that need you, each with an **Open** link: chats that wait on you, failed, stalled, finished unopened or are nearly full, and blocked or review cards, failed checks and overdue tasks. It says when VIKI last looked ("As of" a time), and keeps the last picture while Proactive VIKI is paused. A part Decision does not read counts 0 and lists nothing. VIKI's read-only runs, Decision's own chats and VIKI's chat in the launcher are left out; Bot chats are listed like yours. The picture stays on this computer and is not part of what is sent to the Decision model.
+
 ### What else VIKI lists
 
 - Kanban cards: a `blocked` card as a **Question**, a `review` card as **Ready for you**, and a card left `working` for a day or `todo` for three days as a **Report**.

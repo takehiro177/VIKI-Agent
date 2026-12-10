@@ -115,6 +115,13 @@ test("the heading is a fold button with a chevron, the label, and the count when
   expect(props.onFold).toHaveBeenCalledWith("bots");
 });
 
+test("the plus trigger and a Bot's chevron carry their accessible name as a hover title", () => {
+  setup({ tree: tree([node("b1", "Alpha")]) });
+  for (const name of ["Add or manage Bots", "Alpha chats"]) {
+    expect(screen.getByRole("button", { name }).getAttribute("title")).toBe(name);
+  }
+});
+
 test("an unknown count draws no count, and the heading keeps its label", () => {
   const { container } = setup({ tree: tree([], { count: null }), read: "loading" });
   expect(container.querySelector(".rail-fold-count")).toBeNull();

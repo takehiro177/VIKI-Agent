@@ -1,0 +1,6 @@
+/* The bound chat's profile review is a quiet disclosure: its summary takes the size and tone of the
+   composer's draft recovery fold (Composer/DraftRecovery.css) instead of inheriting the page's 16px. */
+.profile-session-review > summary {
+  color: var(--t2);
+  font-size: 12px;
+}
