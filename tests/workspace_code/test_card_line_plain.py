@@ -1,8 +1,8 @@
 """A plain card's Start (`CardLine`): a card with a status and no `project/` tag is worked in the
 vault, so the owner's Start and the window's automatic Start claim its task run and make no copy
-or link. The automatic one needs the vault in `bots.auto_vaults` (`auto_vault_off`), holds, the
-first-start rule and the cap of 2 shared with code cards; a card with any `worktree_cards` link is
-`card_changed` (AC-3, AC-4)."""
+or link. The automatic one needs the vault not in `bots.manual_vaults` (`auto_vault_off`), holds,
+the first-start rule and the cap of 2 shared with code cards; a card with any `worktree_cards`
+link is `card_changed` (AC-3, AC-4)."""
 
 from __future__ import annotations
 
@@ -38,11 +38,11 @@ NEWER = "2099-01-01T00:00:00.000Z"  # later than any run the test starts itself
 
 
 def vault(line: Line, on: bool = True) -> None:
-    """The vault lets its Bots work on their own (`bots.auto_vaults`), or no vault does."""
+    """The vault lets its Bots work on their own, or is in `bots.manual_vaults` and does not."""
     settings = line.copies.launch.settings
     revision = settings.read().document.revision
-    value = json.dumps([line.copies.wid] if on else [])
-    settings.patch(ident(), revision, {"bots.auto_vaults": value})
+    value = json.dumps([] if on else [line.copies.wid])
+    settings.patch(ident(), revision, {"bots.manual_vaults": value})
 
 
 def plain(line: Line, status: str = "todo", ref: str = REF) -> None:
@@ -113,6 +113,7 @@ async def test_an_automatic_plain_start_needs_the_vault_switch(
     if case == "off":
         vault(line, False)
     elif case == "project_switch_only":
+        vault(line, False)
         line.switch()  # the card's project switch does not count for a plain card
     elif case == "read_only":
         vault(line)
@@ -141,6 +142,17 @@ async def test_an_automatic_plain_start_needs_the_vault_switch(
     assert line.line.auto_cards() == frozenset()
     assert line.notified == []
     assert await line.checked() is None  # the owner's Start is not behind the switch
+
+
+async def test_an_automatic_plain_start_needs_no_setting_by_default(
+    copies: Copies, line: Line
+) -> None:
+    plain(line)  # no `bots.manual_vaults` stored: the vault's Bots work on their own
+    assert await line.checked(auto=True) is None
+    session_id = ident()
+    started = await line.start(session_id, auto=True)
+    assert line.runs() == [(started["run_id"], session_id, "task", "live")]
+    assert line.line.auto_cards() == frozenset({(copies.wid, line.key)})
 
 
 async def test_an_automatic_plain_start_with_the_vault_on_starts_and_is_remembered(

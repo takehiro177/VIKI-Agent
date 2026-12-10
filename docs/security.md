@@ -670,7 +670,7 @@ the card through Claude Code's permissions, as in their other chats.
   default mode is Auto. A copy that has gone `former` leaves that recheck, but a spawn on it is refused
   (`unavailable`). A card session that reaches no Bot worktree, on a card that never had one, gets
   auto mode the same way when its own task, check or fix run belongs to that Bot and its vault is
-  switched on in **Settings › Vault** (`bots.auto_vaults`) and is registered, persistent, and
+  not switched off in **Settings › Vault** (`bots.manual_vaults` lists the vaults switched off) and is registered, persistent, and
   ordinary or protected; every start and resume rechecks that switch (`auto_off`) unless your
   default mode is Auto. A vault card has no Bot worktree, so its auto-mode chat works in the vault
   itself, among your notes; what auto mode still asks shows in Needs you, and a guard refuses the
@@ -1048,7 +1048,7 @@ what it leaves out.
 While a VIKI Agent window is open on an ordinary or protected vault, the window can start a
 code card by itself, in a project whose **Bots work on their own** switch is on, or a vault card (no
 project tag) in a vault whose **Bots work on their own** switch is on (**Settings › Vault**;
-`bots.auto_vaults`, off by default; a chat's change to it waits for Apply). It sends the same
+on by default, `bots.manual_vaults` lists the vaults switched off; a chat's change to it waits for Apply). It sends the same
 Start the Start button sends, with `auto: true`, so it is a third automatic start path beside
 Decision's routine and the Checker launcher. Like Start, it takes the window token only: no
 Bot, routine or other client can send it. The server decides every time and trusts nothing the

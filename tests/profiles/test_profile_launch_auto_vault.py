@@ -1,7 +1,8 @@
 """A Bot's task, check and fix sessions on a card worked in its vault (no `worktree_cards` link, no
 copy) are prepared in auto mode while the vault lets its Bots work on their own
-(`bots.auto_vaults`), and every later start rechecks that switch (`validate_launch`), refusing
-`auto_off` once it is off unless the default mode is auto itself (AC-6)."""
+(on unless it is in `bots.manual_vaults`), and every later start rechecks that switch
+(`validate_launch`), refusing `auto_off` once it is off unless the default mode is auto itself
+(AC-6)."""
 
 from __future__ import annotations
 
@@ -37,7 +38,7 @@ from viki_agent.storage import StateError
 
 
 def vault(bot: Bot, on: bool) -> None:
-    settings(bot, **{"bots.auto_vaults": json.dumps([bot.wid] if on else [])})
+    settings(bot, **{"bots.manual_vaults": json.dumps([] if on else [bot.wid])})
 
 
 def claim_plain(bot: Bot, kind: str) -> str:
@@ -87,7 +88,10 @@ def test_a_plain_card_session_in_a_switched_off_vault_keeps_the_default_mode(
     start(granted, session_id)
 
 
-def test_the_project_switch_alone_does_not_make_a_plain_card_session_auto(granted: Bot) -> None:
+def test_the_project_switch_does_not_make_a_switched_off_vaults_plain_card_session_auto(
+    granted: Bot,
+) -> None:
+    vault(granted, False)
     switch(granted, True)
     assert mode(granted, granted.prepare(claim_plain(granted, "task"))) == "default"
 
@@ -99,9 +103,15 @@ def test_the_vault_switch_alone_does_not_make_a_code_card_session_auto(granted: 
     assert mode(granted, granted.prepare(session_id)) == "default"
 
 
-def test_another_vaults_switch_does_not_reach_this_card(granted: Bot) -> None:
-    settings(granted, **{"bots.auto_vaults": json.dumps([ident()])})
-    assert mode(granted, granted.prepare(claim_plain(granted, "task"))) == "default"
+def test_a_plain_card_session_is_auto_with_no_setting_stored(granted: Bot) -> None:
+    session_id = granted.prepare(claim_plain(granted, "task"))
+    assert mode(granted, session_id) == "auto"
+    start(granted, session_id)
+
+
+def test_another_vaults_off_switch_does_not_reach_this_card(granted: Bot) -> None:
+    settings(granted, **{"bots.manual_vaults": json.dumps([ident()])})
+    assert mode(granted, granted.prepare(claim_plain(granted, "task"))) == "auto"
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -156,7 +166,9 @@ def test_switching_the_vault_off_refuses_the_next_start_and_the_review_lists_it(
 def test_switching_off_keeps_starting_while_the_default_mode_is_auto(granted: Bot) -> None:
     vault(granted, True)
     session_id = granted.prepare(claim_plain(granted, "task"))
-    settings(granted, **{"bots.auto_vaults": "[]", "chat.default_mode": "auto"})
+    settings(
+        granted, **{"bots.manual_vaults": json.dumps([granted.wid]), "chat.default_mode": "auto"}
+    )
     start(granted, session_id)
     settings(granted, **{"chat.default_mode": "default"})
     assert refusal(granted, session_id) == "auto_off"

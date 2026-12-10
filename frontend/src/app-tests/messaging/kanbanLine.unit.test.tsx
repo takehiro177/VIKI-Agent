@@ -367,7 +367,7 @@ type VaultPolicy = "ordinary" | "protected" | "existing_readonly";
 function shellApi(
   auto: readonly string[] = [],
   policy: VaultPolicy = "ordinary",
-  autoVaults: readonly string[] = [],
+  manualVaults: readonly string[] = [],
 ) {
   const vault = workspaceFixture({ root_physical_id: "1:2", policy });
   const code = workspaceFixture({
@@ -385,7 +385,7 @@ function shellApi(
         ...fixture.effective,
         "bots.max_tasks": 3,
         ...(auto.length > 0 ? { "bots.auto_projects": JSON.stringify(auto) } : {}),
-        ...(autoVaults.length > 0 ? { "bots.auto_vaults": JSON.stringify(autoVaults) } : {}),
+        ...(manualVaults.length > 0 ? { "bots.manual_vaults": JSON.stringify(manualVaults) } : {}),
       },
     },
     capabilities: capabilitiesFixture({
@@ -420,7 +420,7 @@ function mount(
     check?: string;
     todoStatus?: "todo" | "blocked" | "working";
     auto?: readonly string[];
-    autoVaults?: readonly string[];
+    manualVaults?: readonly string[];
     tags?: readonly string[];
     moreTodo?: readonly string[];
     /** The todo card's body, instead of the plain one. */
@@ -447,7 +447,7 @@ function mount(
       viki={viki}
       rest={fakeRest({ sessions: [] })}
       durable={durable}
-      shell={shellApi(options.auto, options.policy, options.autoVaults)}
+      shell={shellApi(options.auto, options.policy, options.manualVaults)}
       codeApi={codeApi}
       rootsApi={rootsApi}
       syncApi={sync}
@@ -1023,7 +1023,7 @@ test.each(["card_changed", "vault_not_ordinary", "untrusted"])(
 const PLAIN = ["owner/engineer"];
 
 test("a plain card's Start claims the run, then opens the thread under that id", async () => {
-  const { line, launch } = mount({ tags: PLAIN });
+  const { line, launch } = mount({ tags: PLAIN, manualVaults: [FAKE_WORKSPACE_ID] });
   await openKanban();
   await click(await waitFor(() => tileOf(TODO_REF).getByRole("button", { name: "Start" })));
   await waitFor(() => expect(launch.prepare).toHaveBeenCalledTimes(1));
@@ -1037,8 +1037,8 @@ test("a plain card's Start claims the run, then opens the thread under that id",
   );
 }, 30_000);
 
-test("a vault switched to Bots work on their own starts its plain todo card by itself, and no project switch is needed", async () => {
-  const { line } = mount({ tags: PLAIN, autoVaults: [FAKE_WORKSPACE_ID] });
+test("a vault with no manual list starts its plain todo card by itself, and no project switch is needed", async () => {
+  const { line } = mount({ tags: PLAIN });
   await waitFor(() => expect(line.start).toHaveBeenCalledTimes(1));
   expect(line.start.mock.calls[0]?.[1]).toEqual({
     ref: TODO_REF,
@@ -1048,8 +1048,8 @@ test("a vault switched to Bots work on their own starts its plain todo card by i
   });
 }, 30_000);
 
-test("a plain todo card starts nothing by itself while the vault is not switched on", async () => {
-  const { line } = mount({ tags: PLAIN, auto: [CODE_ID] });
+test("a plain todo card starts nothing by itself while the vault is switched off", async () => {
+  const { line } = mount({ tags: PLAIN, auto: [CODE_ID], manualVaults: [FAKE_WORKSPACE_ID] });
   await openKanban();
   await tileOf(TODO_REF).findByRole("button", { name: "Start" });
   expect(line.start).not.toHaveBeenCalled();

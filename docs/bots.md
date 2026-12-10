@@ -1492,7 +1492,7 @@ itself. While a VIKI Agent window is open on the vault, a To do code card with e
 cards run at once; **Start** clicks of your own don't count toward the 2. Only a card that has never
 started does this: a stopped or failed card waits for your **Start**, except that a card another seat hands on, or whose waits are met, can start by itself again once per hand-off, up to 8 task runs. A Bot-thread turn that names
 the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself. In a vault switched to **Bots
-work on their own** (**Settings › Vault**, off by default), a To do vault card starts by itself the
+work on their own** (**Settings › Vault**, on by default), a To do vault card starts by itself the
 same way, and its task, check and fix chats run in auto mode. Code and vault cards share the limit
 of 2.
 **Stop all** in Decision stops the cards that started by themselves and holds new automatic starts,

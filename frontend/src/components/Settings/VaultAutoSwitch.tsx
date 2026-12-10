@@ -1,6 +1,7 @@
-/** The Bots work on their own switch of Settings › Vault: it writes the open vault's id into
- * `bots.auto_vaults`. Switching on needs the open vault to be registered, persistent, bootstrapped
- * and ordinary or protected; switching off is always allowed, so a stale "on" can be cleared. */
+/** The Bots work on their own switch of Settings › Vault: on by default for the open vault; the
+ * list `bots.manual_vaults` names the vaults switched off. The switch needs the open vault to be
+ * registered, persistent, not mid-setup and ordinary or protected; any other vault shows it off
+ * and disabled. */
 import { type ReactElement, useId, useState } from "react";
 import { ShellApiError } from "../../clients/app/shellApi";
 import type { CommandState } from "../../commands";
@@ -10,7 +11,7 @@ import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { describedBy, ReasonHint, reasonTitle } from "./ReasonHint";
 import "./Settings.css";
 
-const AUTO_KEY = "bots.auto_vaults";
+const MANUAL_KEY = "bots.manual_vaults";
 
 export function VaultAutoSwitch({
   store,
@@ -33,13 +34,13 @@ export function VaultAutoSwitch({
     snapshot.workspaces?.chat_only === false &&
     row.persistent &&
     (row.policy === "ordinary" || row.policy === "protected") &&
-    row.bootstrap === "complete";
-  const stored = sharedIds(snapshot.settings?.effective[AUTO_KEY]);
-  const checked = stored.includes(row.workspace_id);
+    row.bootstrap !== "pending";
+  const stored = sharedIds(snapshot.settings?.effective[MANUAL_KEY]);
+  const checked = eligible && !stored.includes(row.workspace_id);
   const reason =
     writing || snapshot.settings === null || snapshot.settings.read_only
       ? "error.read_only"
-      : !eligible && !checked
+      : !eligible
         ? "settings.vault.auto_why"
         : null;
   const state: CommandState = { enabled: reason === null, reason };
@@ -50,11 +51,11 @@ export function VaultAutoSwitch({
   async function toggle(): Promise<void> {
     if (!state.enabled) return;
     const rest = stored.filter((other) => other !== row?.workspace_id);
-    const next = checked ? rest : [...rest, row?.workspace_id ?? ""];
+    const next = checked ? [...rest, row?.workspace_id ?? ""] : rest;
     setWriting(true);
     setError(null);
     try {
-      await store.patch({ [AUTO_KEY]: JSON.stringify(next.sort()) });
+      await store.patch({ [MANUAL_KEY]: JSON.stringify(next.sort()) });
     } catch (caught) {
       setError(caught instanceof ShellApiError ? caught : new ShellApiError(0, "unavailable"));
     } finally {
