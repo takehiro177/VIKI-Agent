@@ -9,6 +9,7 @@
  */
 
 import { type ReactElement, useCallback, useEffect, useState } from "react";
+import { visibleInterval } from "../../state/visibility";
 import {
   effectiveVoice,
   KOKORO_LANGUAGES,
@@ -59,7 +60,7 @@ export function usePackStatus(services: VoicePackServices | null): UsePackStatus
   useEffect(() => {
     if (!services) return;
     let live = true;
-    const id = setInterval(
+    const cancel = visibleInterval(
       () => {
         services.api.status().then(
           (next) => {
@@ -72,7 +73,7 @@ export function usePackStatus(services: VoicePackServices | null): UsePackStatus
     );
     return () => {
       live = false;
-      clearInterval(id);
+      cancel();
     };
   }, [services, installing]);
 

@@ -198,6 +198,87 @@ def test_last_runs_skips_a_meta_file_nested_too_deep(tmp_path: Path) -> None:
     assert rails.last_runs(project) == {"curator": "2026-09-05T12:00:00Z"}
 
 
+def _spy_meta_reads(monkeypatch: pytest.MonkeyPatch, *, miss: Path | None = None) -> list[Path]:
+    """Record every `_read_text_or_none` call; `miss` gives None once, as a locked file would."""
+    reads: list[Path] = []
+    real = rails._read_text_or_none
+    pending = [miss] if miss is not None else []
+
+    def spy(path: Path) -> str | None:
+        reads.append(path)
+        if path in pending:
+            pending.remove(path)
+            return None
+        return real(path)
+
+    monkeypatch.setattr(rails, "_read_text_or_none", spy)
+    return reads
+
+
+def test_last_runs_reads_only_new_or_changed_meta_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    first = project / SID / "subagents" / "a.meta.json"
+    second = project / SID / "subagents" / "b.meta.json"
+    _write(first, json.dumps({"agentType": "curator"}))
+    _touch_at(first, "2026-09-01T00:00:00+00:00")
+    _write(second, json.dumps({"agentType": "librarian"}))
+    _touch_at(second, "2026-09-02T00:00:00+00:00")
+    reads = _spy_meta_reads(monkeypatch)
+
+    result = rails.last_runs(project)
+    assert sorted(reads) == sorted([first, second])
+    assert result == {"curator": "2026-09-01T00:00:00Z", "librarian": "2026-09-02T00:00:00Z"}
+
+    reads.clear()
+    assert rails.last_runs(project) == result
+    assert reads == []
+
+    _write(second, json.dumps({"agentType": "reviewer"}))  # another size than "librarian"
+    os.utime(second, (1_788_000_000, 1_788_000_000))
+    reads.clear()
+    changed = rails.last_runs(project)
+    assert reads == [second]
+    assert changed == {
+        "curator": "2026-09-01T00:00:00Z",
+        "reviewer": rails._iso_seconds(1_788_000_000),
+    }
+
+
+def test_last_runs_tries_an_unreadable_meta_file_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    first = project / SID / "subagents" / "a.meta.json"
+    locked = project / SID / "subagents" / "b.meta.json"
+    _write(first, json.dumps({"agentType": "curator"}))
+    _touch_at(first, "2026-09-01T00:00:00+00:00")
+    _write(locked, json.dumps({"agentType": "librarian"}))
+    _touch_at(locked, "2026-09-02T00:00:00+00:00")
+    _spy_meta_reads(monkeypatch, miss=locked)
+
+    assert rails.last_runs(project) == {"curator": "2026-09-01T00:00:00Z"}
+    assert rails.last_runs(project) == {
+        "curator": "2026-09-01T00:00:00Z",
+        "librarian": "2026-09-02T00:00:00Z",
+    }
+
+
+def test_last_runs_forgets_a_deleted_meta_file(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    first = project / SID / "subagents" / "a.meta.json"
+    gone = project / SID / "subagents" / "b.meta.json"
+    _write(first, json.dumps({"agentType": "curator"}))
+    _touch_at(first, "2026-09-01T00:00:00+00:00")
+    _write(gone, json.dumps({"agentType": "librarian"}))
+    _touch_at(gone, "2026-09-02T00:00:00+00:00")
+    assert set(rails.last_runs(project)) == {"curator", "librarian"}
+
+    gone.unlink()
+    assert rails.last_runs(project) == {"curator": "2026-09-01T00:00:00Z"}
+
+
 # --- counts -----------------------------------------------------------------------------------
 
 
@@ -381,6 +462,159 @@ def _fake_git(monkeypatch: pytest.MonkeyPatch, status: str | Exception) -> list[
 
     monkeypatch.setattr(rails.winproc, "git", fake)
     return asked
+
+
+def _record_git(monkeypatch: pytest.MonkeyPatch, *, fail_branch_once: bool = False) -> list[str]:
+    """winproc.git calling through, recording each subcommand; `branch` raises on its first call
+    when asked."""
+    asked: list[str] = []
+    real = winproc.git
+    failures = [True] if fail_branch_once else []
+
+    def record(cwd: Path, *args: str, timeout: float = 15.0) -> str:
+        asked.append(args[0])
+        if args[0] == "branch" and failures:
+            failures.pop()
+            raise OSError("boom")
+        return real(cwd, *args, timeout=timeout)
+
+    monkeypatch.setattr(rails.winproc, "git", record)
+    return asked
+
+
+def test_vault_git_reuses_branch_and_time_while_head_stays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = tmp_path / "vault"
+    _init_repo_with_one_commit(vault)
+    asked = _record_git(monkeypatch)
+
+    first = rails.git_chip(vault)
+    assert asked == ["branch", "rev-parse", "log", "status"]
+    assert first.branch == "main" and first.committed_at != ""
+
+    asked.clear()
+    assert rails.git_chip(vault) == first
+    assert asked == ["rev-parse", "status"]
+
+    _write(vault / "More.md", "more")
+    _commit(vault, "second")
+    asked.clear()
+    after_commit = rails.git_chip(vault)
+    assert asked == ["rev-parse", "log", "status"]
+    assert after_commit.head != first.head
+    assert after_commit.committed_at == winproc.git(vault, "log", "-1", "--format=%cI").strip()
+
+    _git(vault, "switch", "-q", "-c", "other")
+    asked.clear()
+    switched = rails.git_chip(vault)
+    assert asked == ["branch", "rev-parse", "status"]
+    assert switched.branch == "other"
+
+
+def test_vault_git_asks_everything_when_head_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _fake_git(monkeypatch, "")
+    file_vault = tmp_path / "file"
+    file_vault.mkdir()
+    (file_vault / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    bare_vault = tmp_path / "bare"
+    (bare_vault / ".git").mkdir(parents=True)
+    for vault in (file_vault, bare_vault):
+        for _ in range(2):
+            asked.clear()
+            rails.vault_git(vault)
+            assert asked == ["branch", "rev-parse", "log", "status"]
+
+
+@pytest.mark.parametrize("head", ["ref: refs/heads/.invalid\n", "ref: refs/heads/main\n"])
+def test_vault_git_asks_the_branch_every_time_in_a_reftable_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, head: str
+) -> None:
+    """Under reftable `.git/HEAD` is a fixed stub, so its text says nothing about the branch."""
+    vault = tmp_path / "vault"
+    _write(vault / ".git" / "HEAD", head)
+    (vault / ".git" / "reftable").mkdir()
+    asked = _fake_git(monkeypatch, "")
+    for _ in range(3):
+        asked.clear()
+        rails.vault_git(vault)
+        assert asked[0] == "branch"
+
+
+def test_vault_git_stores_no_branch_when_head_moved_during_the_lookup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = tmp_path / "vault"
+    _write(vault / ".git" / "HEAD", "ref: refs/heads/main\n")
+    asked = _fake_git(monkeypatch, "")
+    inner = rails.winproc.git
+
+    def moving(cwd: Path, *args: str, timeout: float = 15.0) -> str:
+        if args[0] == "branch":
+            _write(vault / ".git" / "HEAD", "ref: refs/heads/other\n")
+            asked.append("branch")
+            return "other\n"
+        return inner(cwd, *args, timeout=timeout)
+
+    monkeypatch.setattr(rails.winproc, "git", moving)
+    rails.vault_git(vault)
+    _write(vault / ".git" / "HEAD", "ref: refs/heads/main\n")  # moved back before the next refresh
+    asked.clear()
+    rails.vault_git(vault)
+    assert asked[0] == "branch"
+
+
+def _fake_git_with_log(monkeypatch: pytest.MonkeyPatch, log_answer: str) -> list[str]:
+    asked = _fake_git(monkeypatch, "")
+    inner = rails.winproc.git
+
+    def fake(cwd: Path, *args: str, timeout: float = 15.0) -> str:
+        if args[0] == "log":
+            asked.append("log")
+            return log_answer
+        return inner(cwd, *args, timeout=timeout)
+
+    monkeypatch.setattr(rails.winproc, "git", fake)
+    return asked
+
+
+def test_vault_git_stores_no_time_when_the_log_head_differs_from_rev_parse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = tmp_path / "vault"
+    _write(vault / ".git" / "HEAD", "ref: refs/heads/main\n")
+    asked = _fake_git_with_log(monkeypatch, "def5678 2026-06-06T06:06:06+00:00\n")
+    chip, _ = rails.vault_git(vault)
+    assert chip.committed_at == "2026-06-06T06:06:06+00:00"
+    asked.clear()
+    rails.vault_git(vault)
+    assert "log" in asked
+
+
+def test_vault_git_reuses_a_time_whose_log_head_matches_rev_parse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = tmp_path / "vault"
+    _write(vault / ".git" / "HEAD", "ref: refs/heads/main\n")
+    asked = _fake_git_with_log(monkeypatch, "abc1234 2026-06-06T06:06:06+00:00\n")
+    chip, _ = rails.vault_git(vault)
+    assert chip.committed_at == "2026-06-06T06:06:06+00:00"
+    asked.clear()
+    assert rails.vault_git(vault)[0].committed_at == chip.committed_at
+    assert "log" not in asked
+
+
+def test_a_failed_lookup_is_never_reused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    vault = tmp_path / "vault"
+    _init_repo_with_one_commit(vault)
+    asked = _record_git(monkeypatch, fail_branch_once=True)
+
+    assert rails.git_chip(vault).branch == ""
+    asked.clear()
+    assert rails.git_chip(vault).branch == "main"
+    assert asked == ["branch", "rev-parse", "status"]
 
 
 def test_vault_git_lists_each_changed_path_with_its_kind(tmp_path: Path) -> None:

@@ -17,6 +17,7 @@ Rules (tests/acceptance/test_rails_accept.py pins them):
 - last_runs(project_dir): {agentType: ISO 8601 UTC, second precision, "Z" suffix} of the newest
   file per agentType over every `<project_dir>/*/subagents/**/*.meta.json` whose JSON object
   has a string `agentType`; unreadable or malformed files are skipped; a missing folder gives {}.
+  A meta file is read again only when its size or modification time changed.
 - routines(): the three planned rows, in this order, all planned=True until a schedule exists:
   ("07:30", "/daily · morning brief"), ("22:00", "curator · nightly"),
   ("Sun 18:00", "/weekly + /retro").
@@ -40,7 +41,9 @@ Rules (tests/acceptance/test_rails_accept.py pins them):
   status read fail (dirty None, changes None). The list is offered only when the vault folder
   holds its own `.git` (a file in a linked worktree counts): below a bigger repository's top the
   paths would be relative to that top, so changes is None and the chip is unchanged.
-  git_chip(vault) is its first item.
+  git_chip(vault) is its first item. While `<vault>/.git/HEAD` (a plain file in a real `.git`
+  folder) keeps its text the branch answer is reused, and while the short HEAD stays the same
+  the commit time is reused; a failed lookup is never kept.
 - read(vault, project_dir): a Rails from the four parts, each computed on its own; a part that
   raises is logged at WARNING (the exception type, never a path) and replaced by its empty
   value ([], routines(), VaultCounts(0, 0, 0), the empty chip), so one bad file never blanks
@@ -56,6 +59,7 @@ import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
+from stat import S_ISDIR
 from typing import Literal
 
 from viki_agent import winproc
@@ -106,14 +110,20 @@ def _has_git_scope_override() -> bool:
     )
 
 
-def _read_text(path: Path) -> str:
+def _read_text_or_none(path: Path) -> str | None:
     """UTF-8 text of `path` (CRLF is normalised by text-mode read; a leading BOM is stripped
-    here, since plain "utf-8" decoding leaves it in). "" when the file can't be read."""
+    here, since plain "utf-8" decoding leaves it in). None when the file can't be read."""
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return ""
+        return None
     return text.removeprefix("﻿")
+
+
+def _read_text(path: Path) -> str:
+    """UTF-8 text of `path` (CRLF is normalised by text-mode read; a leading BOM is stripped
+    here, since plain "utf-8" decoding leaves it in). "" when the file can't be read."""
+    return _read_text_or_none(path) or ""
 
 
 def _strip_quotes(value: str) -> str:
@@ -196,28 +206,47 @@ def _iso_seconds(epoch: float) -> str:
     return stamp.replace("+00:00", "Z")
 
 
+def _agent_type(text: str) -> str | None:
+    try:
+        data = json.loads(text)
+    except ValueError, RecursionError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    agent_type = data.get("agentType")
+    return agent_type if isinstance(agent_type, str) else None
+
+
+# The last scan of one project folder: path -> (mtime_ns, size, agentType) of each meta file.
+_META_CACHE: tuple[Path, dict[Path, tuple[int, int, str | None]]] | None = None
+
+
 def last_runs(project_dir: Path) -> dict[str, str]:
+    global _META_CACHE
     try:
         paths = list(project_dir.glob("*/subagents/**/*.meta.json"))
     except FileNotFoundError:
         return {}
+    cached = _META_CACHE[1] if _META_CACHE is not None and _META_CACHE[0] == project_dir else {}
+    fresh: dict[Path, tuple[int, int, str | None]] = {}
     newest: dict[str, float] = {}
     for path in paths:
         try:
-            data = json.loads(_read_text(path))
-        except ValueError, RecursionError:
-            continue
-        if not isinstance(data, dict):
-            continue
-        agent_type = data.get("agentType")
-        if not isinstance(agent_type, str):
-            continue
-        try:
-            mtime = path.stat().st_mtime
+            stat = path.stat()
         except OSError:
             continue
-        if mtime > newest.get(agent_type, float("-inf")):
-            newest[agent_type] = mtime
+        known = cached.get(path)
+        if known is not None and known[:2] == (stat.st_mtime_ns, stat.st_size):
+            agent_type = known[2]
+        else:
+            text = _read_text_or_none(path)
+            if text is None:
+                continue
+            agent_type = _agent_type(text)
+        fresh[path] = (stat.st_mtime_ns, stat.st_size, agent_type)
+        if agent_type is not None and stat.st_mtime > newest.get(agent_type, float("-inf")):
+            newest[agent_type] = stat.st_mtime
+    _META_CACHE = (project_dir, fresh)
     return {agent_type: _iso_seconds(mtime) for agent_type, mtime in newest.items()}
 
 
@@ -289,6 +318,33 @@ def _change_kind(xy: str) -> Literal["added", "modified", "deleted", "untracked"
     return "added" if "A" in xy else "modified"
 
 
+def _head_text(vault: Path) -> str | None:
+    """The text of `<vault>/.git/HEAD` when `.git` is a real folder and HEAD a plain file, else
+    None (a `.git` file, a link, a junction, a missing or refused HEAD)."""
+    git_dir = vault / ".git"
+    try:
+        if not S_ISDIR(git_dir.lstat().st_mode) or git_dir.is_junction():
+            return None
+        try:
+            (git_dir / "reftable").lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            return None  # reftable keeps a fixed stub in HEAD; the real one is in that folder
+        text = winproc._metadata_text(git_dir / "HEAD")
+    except RuntimeError, OSError:
+        return None
+    if text is not None and text.rstrip("\r\n") == "ref: refs/heads/.invalid":
+        return None
+    return text
+
+
+# The last good answers per vault: (HEAD text, branch) and (short head, commit time). Each
+# entry is replaced by one assignment, no lock: a lost race only repeats a command.
+_BRANCH_SEEN: dict[Path, tuple[str, str]] = {}
+_DATE_SEEN: dict[Path, tuple[str, str]] = {}
+
+
 def vault_git(vault: Path) -> tuple[GitChip, VaultChanges | None]:
     """The git chip and the vault's changed paths from the same four lookups. The changes are
     None whenever the status read failed or its answer was malformed (the chip's dirty count is
@@ -313,9 +369,31 @@ def vault_git(vault: Path) -> tuple[GitChip, VaultChanges | None]:
     with winproc.untrusted_git():
         # --show-current succeeds with an empty value on detached HEAD and still names an
         # unborn branch. A failed branch lookup remains distinct from that successful empty one.
-        branch_read = try_git("branch", "--show-current")
+        head_text = _head_text(vault)
+        seen_branch = _BRANCH_SEEN.get(vault)
+        if head_text is not None and seen_branch is not None and seen_branch[0] == head_text:
+            branch_read = seen_branch[1]
+        else:
+            branch_read = try_git("branch", "--show-current")
+            # Stored only when HEAD kept its text across the lookup, so the pair is one state.
+            if branch_read is not None and head_text is not None and _head_text(vault) == head_text:
+                _BRANCH_SEEN[vault] = (head_text, branch_read)
         head_read = try_git("rev-parse", "--short", "HEAD")
-        date_read = try_git("log", "-1", "--format=%cI")
+        seen_date = _DATE_SEEN.get(vault)
+        if (
+            head_text is not None
+            and head_read is not None
+            and seen_date is not None
+            and seen_date[0] == head_read
+        ):
+            date_read = seen_date[1]
+        else:
+            # The short head comes back with the time, so the stored pair is one commit.
+            log_read = try_git("log", "-1", "--format=%h %cI")
+            short, space, date = (log_read or "").partition(" ")
+            date_read = date if space else log_read
+            if space and short == head_read and head_text is not None and head_read is not None:
+                _DATE_SEEN[vault] = (head_read, date)
         # Unstripped: the first record of an unstaged change starts with a space.
         status = try_git(
             "status", "--porcelain", "-z", "--no-renames", "--ignore-submodules=all", strip=False

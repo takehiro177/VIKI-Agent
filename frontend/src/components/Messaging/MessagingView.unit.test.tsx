@@ -13,6 +13,7 @@ import {
   type MessagingStopReason,
 } from "../../clients/messaging/messagingApi";
 import { readCss } from "../../testing/css";
+import { restoreDocumentVisibility, setDocumentHidden } from "../../testing/visibility";
 import { MessagingView } from "./MessagingView";
 
 const status = (state: MessagingStatus["mattermost"]["state"]) => ({
@@ -89,6 +90,7 @@ function deferred<T>() {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  restoreDocumentVisibility();
 });
 
 test("the head is a page-head: title, intro, actions, then the about details", async () => {
@@ -948,6 +950,32 @@ test("the status poll runs once and stops under StrictMode", async () => {
     await vi.advanceTimersByTimeAsync(10_000);
   });
   expect(service.get).toHaveBeenCalledTimes(callsOnceStopped);
+});
+
+test("no status poll runs while the window is hidden; one runs as soon as it shows", async () => {
+  vi.useFakeTimers();
+  const service = api("disabled");
+  vi.mocked(service.enable).mockResolvedValue(reading("connecting"));
+  render(<MessagingView api={service} />);
+  await settled();
+  await act(async () => void fireEvent.click(toggle()));
+  expect(card().getByText("Connecting")).toBeTruthy();
+  vi.mocked(service.get).mockResolvedValue(reading("connecting"));
+  act(() => setDocumentHidden(true));
+  const hiddenCalls = vi.mocked(service.get).mock.calls.length;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(6000);
+  });
+  expect(service.get).toHaveBeenCalledTimes(hiddenCalls);
+  await act(async () => {
+    setDocumentHidden(false);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(service.get).toHaveBeenCalledTimes(hiddenCalls + 1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(service.get).toHaveBeenCalledTimes(hiddenCalls + 2);
 });
 
 // A poll that was already in flight when a newer action (Disable) landed must not revive
