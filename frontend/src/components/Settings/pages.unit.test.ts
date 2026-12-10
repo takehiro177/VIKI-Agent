@@ -35,6 +35,7 @@ const DECISION_KEYS = [
   "decision.watch.kanban",
   "decision.watch.vault_health",
   "decision.watch.messaging",
+  "decision.watch.pulls",
   "decision.cadence",
   "decision.daily_cap_usd",
   "decision.nudges_per_hour",

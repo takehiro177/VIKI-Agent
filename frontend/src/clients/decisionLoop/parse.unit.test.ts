@@ -19,7 +19,7 @@ import {
   parseQuestionProposal,
   parseTestResult,
 } from "./parse";
-import { TOPICS } from "./types";
+import { PICTURE_COUNTS, TOPICS } from "./types";
 
 const EXAMPLES = decisionLoopExamples();
 function some<T>(found: T | undefined): T {
@@ -143,7 +143,7 @@ describe("parses every example", () => {
     const withLines = (lines: unknown[]) => withPicture({ ...picture, lines })?.picture?.lines;
     it("parses the example, and off and none with no lines", () => {
       expect(parsePage(EXAMPLES.page)?.picture).toEqual(picture);
-      const counts = { chats: 0, worktrees: 0, cards: 0, checks: 0, approvals: 0, tasks: 0 };
+      const counts = Object.fromEntries(PICTURE_COUNTS.map((name) => [name, 0]));
       for (const state of ["off", "none"]) {
         const quiet = { state, at: "", chats: false, counts, lines: [] };
         expect(withPicture(quiet)?.picture).toEqual(quiet);
@@ -182,8 +182,81 @@ describe("parses every example", () => {
       };
       expect(withLines([full])).toEqual([full]);
     });
+    it("keeps each new kind and flag as the wire sends it", () => {
+      const open = (type: string, extra: object) => ({
+        type,
+        label: "Open",
+        primary: false,
+        ...extra,
+      });
+      const scope = { workspace_id: card.action?.workspace_id };
+      const base = { ...card, flag: "question", detail: "", worktree: null };
+      const lines = [
+        {
+          ...base,
+          kind: "terminal",
+          flag: "failed",
+          source: "terminals",
+          worktree: "t",
+        },
+        { ...base, kind: "limit", flag: "nearly_full", source: "plan limits" },
+        { ...base, flag: "question", detail: "Which bed?", count: 2, total: 5 },
+        { ...base, flag: "verdict_fail", count: 1, total: 4 },
+        {
+          ...base,
+          kind: "pull",
+          flag: "changes_requested",
+          number: 7,
+          worktree: "w",
+        },
+        { ...base, kind: "worktree", flag: "merged", number: 7, source: "git" },
+        { ...base, kind: "worktree", flag: "behind", count: 3, source: "git" },
+      ].map((line) => ({ ...line, action: open("open_code", scope) }));
+      const limit = {
+        ...base,
+        kind: "limit",
+        flag: "nearly_full",
+        source: "plan limits",
+        percent: 85,
+        until: "2026-12-09T15:00:00.000Z",
+        action: null,
+      };
+      expect(withLines([...lines, limit])).toEqual([...lines, limit]);
+      expect(withLines([{ ...limit, until: "" }])).toEqual([{ ...limit, until: "" }]);
+    });
     it("drops a bad line and keeps the good ones", () => {
+      const limit = {
+        ...card,
+        kind: "limit",
+        flag: "nearly_full",
+        source: "plan limits",
+        percent: 85,
+        action: null,
+      };
       const badLines: unknown[] = [
+        { ...card, action: null },
+        { ...chat, action: null },
+        { ...limit, until: "soon" },
+        { ...limit, percent: -1 },
+        { ...limit, flag: "needs_you" },
+        { ...card, flag: "nearly_full" },
+        { ...chat, detail: "text" },
+        { ...card, detail: "a\u0000b" },
+        { ...card, until: "2026-12-09T15:00:00.000Z" },
+        { ...card, count: -1 },
+        { ...card, total: 1.5 },
+        { ...card, number: 3 },
+        { ...card, percent: 85 },
+        { ...card, worktree: "w" },
+        { ...chat, flag: "question" },
+        { ...chat, kind: "worktree", flag: "dirty" },
+        {
+          ...chat,
+          kind: "worktree",
+          flag: "conflict",
+          state: null,
+          worktree: "w",
+        },
         { ...chat, flag: "snoozed" },
         { ...chat, flag: "needs_you" },
         { ...card, flag: "waiting" },

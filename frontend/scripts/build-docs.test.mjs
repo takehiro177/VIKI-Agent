@@ -148,6 +148,7 @@ test("the published site contains only canonical operator guides and current vid
   );
   assert.deepEqual(pages.sort(), [
     "docs/README.html",
+    "docs/agent-logos.html",
     "docs/assets/videos/chat-launcher-demo-transcript.html",
     "docs/assets/videos/viki-agent-cinematic-launch-paced-transcript.html",
     "docs/bots.html",

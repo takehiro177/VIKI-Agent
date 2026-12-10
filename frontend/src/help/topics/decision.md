@@ -34,7 +34,7 @@ Every item keeps the same feedback controls: **Not now** sets it aside, **Useful
 
 ### What VIKI watches
 
-**What VIKI watches** starts with **How often VIKI checks**: **About every minute** (the default), **Every 5 minutes** or **Every 15 minutes**. VIKI also checks soon after you switch chats or notes, open the launcher or come back to the window. Ten switches, each on by default, sit in three groups: **In your vault**, **In the app** and **Improvements**.
+**What VIKI watches** starts with **How often VIKI checks**: **About every minute** (the default), **Every 5 minutes** or **Every 15 minutes**. VIKI also checks soon after you switch chats or notes, open the launcher or come back to the window. Eleven switches, ten on by default, sit in three groups: **In your vault**, **In the app** and **Improvements**.
 
 | Switch | What VIKI lists while it is on |
 |---|---|
@@ -48,10 +48,11 @@ Every item keeps the same feedback controls: **Not now** sets it aside, **Useful
 | **Kanban** | Kanban cards that need you or stopped moving |
 | **Vault health** | Stopped saves, deleted notes about to expire, a nearly full store for deleted notes and memories to review |
 | **Messaging** | Messaging bridges that stopped |
+| **Pull requests** | Pull requests and checks of your worktrees' branches, read with your `gh`; off by default |
 
 A switch also stops the work VIKI may start from what it lists, and the text beside it says which.
 
-The row **What VIKI sees** shows counts and only the lines that need you, each with an **Open** link: chats that wait on you, failed, stalled, finished unopened or are nearly full, and blocked or review cards, failed checks and overdue tasks. It says when VIKI last looked ("As of" a time), and keeps the last picture while Proactive VIKI is paused. A part Decision does not read counts 0 and lists nothing. VIKI's read-only runs, Decision's own chats and VIKI's chat in the launcher are left out; Bot chats are listed like yours. The picture stays on this computer and is not part of what is sent to the Decision model.
+The row **What VIKI sees** shows counts and only the lines that need you, each with an **Open** link: chats that wait on you, failed, stalled, finished unopened or are nearly full, terminals that wait for input or failed, plan windows at 80 % or more, blocked or review cards (with the card's question and the checker's verdict), failed checks and overdue tasks, and worktrees with a conflict, changes left uncommitted for 2 hours or 10 or more commits behind. With **Pull requests** on, it also lists failed checks and changes requested, and a worktree whose pull request is merged. **Chats and runs** also turns off the terminals and the git reads of worktrees; a worktree whose pull request is merged still shows while **Pull requests** is on. Card and pull request text shows as text only. It says when VIKI last looked ("As of" a time), and keeps the last picture while Proactive VIKI is paused. A part Decision does not read counts 0 and lists nothing. VIKI's read-only runs, Decision's own chats and VIKI's chat in the launcher are left out; Bot chats are listed like yours. The picture stays on this computer and is not part of what is sent to the Decision model.
 
 ### What else VIKI lists
 

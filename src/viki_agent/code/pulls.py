@@ -261,15 +261,17 @@ class PullReader:
             comments=read,
         )
 
-    def project(self, workspace_id: str) -> tuple[ProjectRow, ...]:
+    def project(self, workspace_id: str, *, wait: float | None = None) -> tuple[ProjectRow, ...]:
         """The pull request of every ready worktree of a trusted code folder, its newest
         `MAX_ROWS` rows (`code_health.CodeHealth`'s choice), each chosen as `pull` chooses.
         Trust comes before any Git or `gh` call; no ready row runs nothing more. Branch heads
         come from one `for-each-ref`, and each GitHub repository the rows push to (at most
         `PROJECT_REPOS`, in row order) from one `gh pr list` of `PROJECT_LIMIT`, all under one
-        `gh` slot that waits up to `GH_TIMEOUT_S`. A row's own failure is its `error`; the rows
-        of a repository past the limit are `not_listed`, and so are unmatched rows when a listing
-        came back full. A `gh` failure refuses the whole read."""
+        `gh` slot that waits up to `wait` seconds (None: `GH_TIMEOUT_S`); none free in time is
+        `overloaded` before any `gh` run, at once with `wait=0.0` (Decision's sight). A row's own
+        failure is its `error`; the rows of a repository past the limit are `not_listed`, and so
+        are unmatched rows when a listing came back full. A `gh` failure refuses the whole
+        read."""
         git = self._gh.git
         with git.scope():
             folder = git.repository(workspace_id)
@@ -293,7 +295,7 @@ class PullReader:
                     repos.setdefault((source[0].lower(), source[1].lower()), source)
             listed: dict[tuple[str, str], tuple[list[tuple[Pull, bool]], bool]] = {}
             if repos:
-                with self._gh.slot(wait=GH_TIMEOUT_S):
+                with self._gh.slot(wait=GH_TIMEOUT_S if wait is None else wait):
                     for key, repo in list(repos.items())[:PROJECT_REPOS]:
                         listed[key] = self._listing(folder, repo)
         return tuple(_row(row, sources[row["worktree_id"]], heads, listed) for row in rows)

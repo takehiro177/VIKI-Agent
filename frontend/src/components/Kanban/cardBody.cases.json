@@ -1,0 +1,214 @@
+{
+  "cases": [
+    {
+      "name": "plain question with options",
+      "source": "---\nstatus: review\n---\n\n# Release card\n\n## Needs you\n\nShould we ship the release today?\n- A. Ship now: go today (recommended)\n- B. Wait: one more week\n\n## Done when\n- [ ] Notes written\n",
+      "expect": {
+        "asks": true,
+        "question": "Should we ship the release today?",
+        "done": [0, 1],
+        "verdict": null
+      }
+    },
+    {
+      "name": "options only",
+      "source": "## Needs you\n- A. Yes: do it\n- B. No: skip it\n",
+      "expect": { "asks": true, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "malformed option set falls back to text",
+      "source": "## Needs you\n- A. Plain option\n- **B. Bold option**\nWhat now?\n",
+      "expect": { "asks": true, "question": "- A. Plain option", "done": null, "verdict": null }
+    },
+    {
+      "name": "option with an indented sub-item falls back to text",
+      "source": "## Needs you\n- A. First: yes\n  - detail under it\nWhich?\n",
+      "expect": { "asks": true, "question": "- A. First: yes", "done": null, "verdict": null }
+    },
+    {
+      "name": "owner lines are skipped",
+      "source": "## Needs you\n**Owner, 2026-01-02:** Go ahead.\nReal question?\n**Owner, soon:** not a dated line\n",
+      "expect": { "asks": true, "question": "Real question?", "done": null, "verdict": null }
+    },
+    {
+      "name": "needs decision is the fallback",
+      "source": "## Needs decision\nWhich database?\n",
+      "expect": { "asks": true, "question": "Which database?", "done": null, "verdict": null }
+    },
+    {
+      "name": "needs you wins over needs decision",
+      "source": "## Needs decision\nOld one?\n\n## Needs you\nNew one?\n",
+      "expect": { "asks": true, "question": "New one?", "done": null, "verdict": null }
+    },
+    {
+      "name": "leading BOM",
+      "source": "﻿---\nstatus: review\n---\n## Needs you\nBOM question?\n## Check\nVerdict: FAIL\n",
+      "expect": { "asks": true, "question": "BOM question?", "done": null, "verdict": "FAIL" }
+    },
+    {
+      "name": "CRLF line ends",
+      "source": "---\r\nstatus: review\r\n---\r\n## Needs you\r\nCRLF question?\r\n\r\n## Done when\r\n- [x] a\r\n- [ ] b\r\n",
+      "expect": { "asks": true, "question": "CRLF question?", "done": [1, 2], "verdict": null }
+    },
+    {
+      "name": "CR only line ends",
+      "source": "## Needs you\rCR question?\r## Check\rVerdict: PASS\r",
+      "expect": { "asks": true, "question": "CR question?", "done": null, "verdict": "PASS" }
+    },
+    {
+      "name": "front matter holding a Needs you heading",
+      "source": "---\nnotes: x\n## Needs you\nhidden?\n---\n## Summary\nWhat: nothing\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "unclosed front matter is not skipped",
+      "source": "---\nstatus: review\n## Needs you\nStill read?\n",
+      "expect": { "asks": true, "question": "Still read?", "done": null, "verdict": null }
+    },
+    {
+      "name": "heading inside a fence does not end a section",
+      "source": "## Needs you\nReal question?\n```yaml\n# comment\n## Done when\n- [x] fake\n```\nAfter fence.\n",
+      "expect": { "asks": true, "question": "Real question?", "done": null, "verdict": null }
+    },
+    {
+      "name": "Needs you heading inside a fence is not a section",
+      "source": "```\n## Needs you\nfake?\n```\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "comment hides text",
+      "source": "## Needs you\n<!-- hidden?\nmore -->Visible?\n",
+      "expect": { "asks": true, "question": "Visible?", "done": null, "verdict": null }
+    },
+    {
+      "name": "unclosed comment keeps the rest",
+      "source": "## Needs you\nBefore <!-- never closed\nAfter?\n",
+      "expect": {
+        "asks": true,
+        "question": "Before <!-- never closed",
+        "done": null,
+        "verdict": null
+      }
+    },
+    {
+      "name": "heading inside a comment still ends the section",
+      "source": "## Needs you\n<!--\n## Done when\n- [x] a\n-->\n",
+      "expect": { "asks": true, "question": "<!--", "done": [1, 1], "verdict": null }
+    },
+    {
+      "name": "done items: nested skipped, X and tight counted",
+      "source": "## Done when\n- [x] one\n  - [ ] nested\n- [X] two\n- [ ] three\n-[x] tight\n",
+      "expect": { "asks": false, "question": "", "done": [3, 4], "verdict": null }
+    },
+    {
+      "name": "no done items",
+      "source": "## Done when\nJust prose.\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "two verdict lines, last wins",
+      "source": "## Check\nVerdict: FAIL\nnotes\n  Verdict: PASS  \n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": "PASS" }
+    },
+    {
+      "name": "Verdict PASSED is no verdict",
+      "source": "## Check\nVerdict: PASSED\nverdict: PASS\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "verdict outside Check",
+      "source": "## Summary\nVerdict: FAIL\n## Check\nNothing yet.\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "level three heading stays inside a section, level one ends it",
+      "source": "## Done when\n- [x] a\n### Sub heading\n- [ ] b\n# Top heading\n- [x] c\n",
+      "expect": { "asks": false, "question": "", "done": [1, 2], "verdict": null }
+    },
+    {
+      "name": "leading no-break space makes a line no heading",
+      "source": " ## Needs you\nNot a heading?\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "trailing no-break space and BOM character trim off a heading name",
+      "source": "## Needs you ﻿\nTrimmed?\n",
+      "expect": { "asks": true, "question": "Trimmed?", "done": null, "verdict": null }
+    },
+    {
+      "name": "next-line and unit-separator characters are not trimmed",
+      "source": "## Needs you\u0085\nA?\n## Needs decision\u001f\nB?\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "ideographic space counts as option whitespace",
+      "source": "## Needs you\n- A.　Wide space\nWhich?\n",
+      "expect": { "asks": true, "question": "Which?", "done": null, "verdict": null }
+    },
+    {
+      "name": "unit separator is not option whitespace",
+      "source": "## Needs you\n- A.\u001fNot an option\nWhich?\n",
+      "expect": {
+        "asks": true,
+        "question": "- A.\u001fNot an option",
+        "done": null,
+        "verdict": null
+      }
+    },
+    {
+      "name": "line separator ends an option line's text",
+      "source": "## Needs you\n- A. Label tail\nWhich?\n",
+      "expect": { "asks": true, "question": "- A. Label tail", "done": null, "verdict": null }
+    },
+    {
+      "name": "only a level two heading names a section",
+      "source": "# Needs you\nTop?\n### Needs you\nDeep?\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "section names ignore case and extra spaces",
+      "source": "##   NEEDS YOU\nShout?\n",
+      "expect": { "asks": true, "question": "Shout?", "done": null, "verdict": null }
+    },
+    {
+      "name": "Kelvin sign lowercases to k",
+      "source": "## ChecK\nVerdict: PASS\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": "PASS" }
+    },
+    {
+      "name": "word boundary is ASCII only",
+      "source": "## Check\nVerdict: PASSé\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": "PASS" }
+    },
+    {
+      "name": "indented fence still opens",
+      "source": "## Done when\n- [x] a\n  ```\n# not a heading\n- [ ] b\n  ```\n- [x] c\n",
+      "expect": { "asks": false, "question": "", "done": [2, 3], "verdict": null }
+    },
+    {
+      "name": "unclosed fence swallows the rest",
+      "source": "## Done when\n- [x] a\n```\n# heading\n## Check\nVerdict: PASS\n",
+      "expect": { "asks": false, "question": "", "done": [1, 1], "verdict": null }
+    },
+    {
+      "name": "tilde fence is not a fence",
+      "source": "## Done when\n- [x] a\n~~~\n# heading\n~~~\n- [x] b\n",
+      "expect": { "asks": false, "question": "", "done": [1, 1], "verdict": null }
+    },
+    {
+      "name": "empty needs section",
+      "source": "## Needs you",
+      "expect": { "asks": true, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "done when and check names ignore case",
+      "source": "## DONE WHEN\n- [x] a\n## check\nVerdict: FAIL\n",
+      "expect": { "asks": false, "question": "", "done": [1, 1], "verdict": "FAIL" }
+    },
+    {
+      "name": "empty source",
+      "source": "",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
+    }
+  ]
+}

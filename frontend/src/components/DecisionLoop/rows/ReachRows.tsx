@@ -68,6 +68,8 @@ interface WatchItem {
   description: string | { key: Key };
   /** The catalog key of a note on what else turning this off stops. */
   dep?: Key;
+  /** `false`: off until turned on, so only an explicit `true` reads as on. */
+  defaultOn?: false;
 }
 
 const WATCH_ITEMS: readonly WatchItem[] = [
@@ -138,6 +140,15 @@ const WATCH_ITEMS: readonly WatchItem[] = [
     description: "Messaging bridges that have stopped.",
   },
   {
+    key: "decision.watch.pulls",
+    id: "watch-pulls",
+    label: "Pull requests",
+    group: "app",
+    description:
+      "Pull requests and their checks for your worktrees, read with your gh. Off until you turn it on.",
+    defaultOn: false,
+  },
+  {
     key: "decision.watch.improve",
     id: "watch-improve",
     label: "Self-improvement",
@@ -154,8 +165,8 @@ const WATCH_GROUPS: ReadonlyArray<{ group: WatchGroup; title: Key }> = [
 
 type CadenceValue = "change" | "5m" | "15m";
 
-/** "What VIKI watches": ten switches, each `decision.watch.*` defaulting to on, so a
- * missing or non-boolean value in `values` reads as on. None of these keys are mirrored in
+/** "What VIKI watches": eleven switches, ten on by default (Pull requests is off by default), so a
+ * missing or non-boolean value in `values` reads as the default. None of these keys are mirrored in
  * `page`, so a successful change needs no `onRefresh`. */
 export function WatchRow({
   values,
@@ -181,7 +192,9 @@ export function WatchRow({
     }
   }
 
-  const onCount = WATCH_ITEMS.filter((item) => values[item.key] !== false).length;
+  const on = (item: WatchItem): boolean =>
+    item.defaultOn === false ? values[item.key] === true : values[item.key] !== false;
+  const onCount = WATCH_ITEMS.filter(on).length;
   const cadenceRaw = values["decision.cadence"];
   const cadence: CadenceValue = cadenceRaw === "5m" || cadenceRaw === "15m" ? cadenceRaw : "change";
   const cadenceOptions: readonly ChoiceOption<CadenceValue>[] = [
@@ -237,7 +250,7 @@ export function WatchRow({
                 ) : null}
               </div>
               <Switch
-                checked={values[item.key] !== false}
+                checked={on(item)}
                 labelledBy={item.id}
                 describedBy={item.dep ? `${item.id}-hint ${item.id}-dep` : `${item.id}-hint`}
                 disabled={disabled}
