@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -32,6 +33,7 @@ from tests.workspace_code.test_worktrees import (
 from viki_agent import winproc
 from viki_agent.decision_loop import detectors
 from viki_agent.decision_loop.contracts import (
+    RECHECK_S,
     Candidate,
     DecisionSettings,
     MissionRecord,
@@ -238,6 +240,31 @@ async def test_a_raising_worktree_read_leaves_the_cycles_items_as_before(
         "decision picture failed: RuntimeError"
     ]
     assert stored_items(rig) == stored_items(base) != []
+
+
+async def test_a_halt_during_the_pictures_worker_read_stops_the_cycle(rig: PictureRig) -> None:
+    """A recheck past `RECHECK_S` abandons the picture's worker read, which a worker thread still
+    holds: the cycle reaches no `detect` and writes no item, and the picture is not kept."""
+    started, release = threading.Event(), threading.Event()
+
+    def blocked() -> WorktreeLinks:
+        started.set()
+        release.wait(HANG_GUARD_S)
+        return WorktreeLinks(0, {})
+
+    rig.rebuild(FakeChats(chat(USER)), blocked)
+    recheck = asyncio.ensure_future(rig.engine.recheck())
+    try:
+        async with asyncio.timeout(HANG_GUARD_S):  # a worker thread sets no `rig.changed`
+            while not (started.is_set() and rig.clock.pending == 1):
+                await asyncio.sleep(0)
+        rig.clock.advance(RECHECK_S)
+        await asyncio.wait_for(recheck, HANG_GUARD_S)
+    finally:
+        release.set()
+
+    assert rig.seen == [] and rig.engine.picture is None
+    assert rig.rows("decision_items") == []
 
 
 @needs_git

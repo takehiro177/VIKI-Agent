@@ -12,7 +12,7 @@ monotonic `t` is `wall - (mono - t)`.
 Counts are of entities, not of lines: `chats` counts every chat the watch holds except the ones
 left out (read-only and VIKI's own), `cards` every Kanban card, `checks` every saved-check folder,
 `tasks` every open dated task, `approvals` the inbox items that need the owner, `worktrees` the
-worktree rows. A part the pass could not read counts 0.
+worktree rows. A part the pass could not read, or whose watch switch is off, counts 0.
 """
 
 from __future__ import annotations
@@ -151,23 +151,31 @@ def build_picture(
     focused_chat: str | None,
     own: frozenset[str],
     watch_chats: bool,
+    watch_kanban: bool,
+    watch_tasks: bool,
+    watch_approvals: bool,
     obs: Observation,
     links: WorktreeLinks,
 ) -> Picture:
     """The picture at `wall` (`mono` on the monotonic clock). `opened_at(id)` is when the owner
     last had that chat in focus; `focused_chat` the one in focus now; `own` the ids of VIKI's own
-    chats. Never raises on a missing part."""
+    chats. A `watch_*` switch off leaves that part out (chats, cards, tasks, approvals): it counts
+    0 and lists nothing, whatever `obs` holds. Never raises on a missing part."""
     kept = [c for c in chats if not c.read_only and c.session_id not in own] if watch_chats else []
     chat_lines = _chat_lines(kept, wall, mono, opened_at, focused_chat, links)
-    card_lines, card_count = _card_lines(obs, scope)
+    card_lines, card_count = _card_lines(obs, scope) if watch_kanban else ([], 0)
     check_lines, check_count = _check_lines(obs)
-    task_lines, task_count = _task_lines(obs, scope, today)
+    task_lines, task_count = _task_lines(obs, scope, today) if watch_tasks else ([], 0)
     counts = {
         "chats": len(kept),
         "worktrees": links.count,
         "cards": card_count,
         "checks": check_count,
-        "approvals": sum(1 for item in obs.approvals if item.get("attention") is True),
+        "approvals": (
+            sum(1 for item in obs.approvals if item.get("attention") is True)
+            if watch_approvals
+            else 0
+        ),
         "tasks": task_count,
     }
     kinds = (chat_lines, card_lines, check_lines, task_lines)

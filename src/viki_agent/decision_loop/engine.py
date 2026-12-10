@@ -920,6 +920,9 @@ class DecisionLoopEngine:
                 focused_chat=presence.chat_id if presence.focused else None,
                 own=own,
                 watch_chats=settings.watch_chats,
+                watch_kanban=settings.watch_kanban,
+                watch_tasks=settings.watch_tasks,
+                watch_approvals=settings.watch_approvals,
                 obs=obs,
                 links=links,
             )

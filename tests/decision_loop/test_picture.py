@@ -78,6 +78,9 @@ def pic(
     focused: str | None = None,
     own: frozenset[str] = frozenset(),
     watch_chats: bool = True,
+    watch_kanban: bool = True,
+    watch_tasks: bool = True,
+    watch_approvals: bool = True,
     obs: Observation | None = None,
     links: WorktreeLinks = NO_LINKS,
 ) -> Picture:
@@ -92,6 +95,9 @@ def pic(
         focused_chat=focused,
         own=own,
         watch_chats=watch_chats,
+        watch_kanban=watch_kanban,
+        watch_tasks=watch_tasks,
+        watch_approvals=watch_approvals,
         obs=obs or observation(),
         links=links,
     )
@@ -401,6 +407,49 @@ def test_approvals_are_counted_and_make_no_line() -> None:
     )
     result = pic(obs=observation(approvals=approvals))
     assert result.counts["approvals"] == 2
+    assert result.lines == ()
+
+
+@pytest.mark.parametrize(
+    ("off", "part", "kind"),
+    [
+        pytest.param("watch_kanban", "cards", "card", id="kanban"),
+        pytest.param("watch_tasks", "tasks", "task", id="tasks"),
+        pytest.param("watch_approvals", "approvals", None, id="approvals"),
+    ],
+)
+def test_a_switch_off_leaves_its_part_out_and_the_others_stay(
+    off: str, part: str, kind: str | None
+) -> None:
+    approvals: tuple[Mapping[str, Any], ...] = ({"kind": "native", "id": "1", "attention": True},)
+    late = TaskItem("10-projects/p/tasks.md", 4, "Renew passport", TODAY - timedelta(days=1))
+    folders = (contracts.CheckFolder("code-a", "alpha", "h1", "failed"),)
+    obs = observation(
+        kanban=_cards(),
+        checks=contracts.CheckLook(folders),
+        vault=vault_with(late),
+        approvals=approvals,
+    )
+    on = pic((waiting(700),), obs=obs)
+    assert on.counts[part] > 0
+    switches: dict[str, Any] = {off: False}
+    result = pic((waiting(700),), obs=obs, **switches)
+    assert result.counts[part] == 0
+    assert kind is None or kind not in {line.kind for line in result.lines}
+    for name in ("chats", "cards", "checks", "tasks", "approvals"):
+        if name != part:
+            assert result.counts[name] == on.counts[name] > 0
+    assert [line for line in on.lines if line.kind != kind] == [
+        line for line in result.lines if line.kind != kind
+    ]
+
+
+def test_tasks_and_approvals_off_leave_an_overdue_task_unseen() -> None:
+    late = TaskItem("10-projects/p/tasks.md", 4, "Renew passport", TODAY - timedelta(days=1))
+    approvals: tuple[Mapping[str, Any], ...] = ({"kind": "native", "id": "1", "attention": True},)
+    obs = observation(vault=vault_with(late), approvals=approvals)
+    result = pic(obs=obs, watch_tasks=False, watch_approvals=False)
+    assert (result.counts["tasks"], result.counts["approvals"]) == (0, 0)
     assert result.lines == ()
 
 
