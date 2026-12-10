@@ -42,7 +42,9 @@ export function answerWakes(answer: CardAnswer): boolean {
 
 const BOM = "\uFEFF";
 const NEEDS_NAMES = ["needs you", "needs decision"];
-const OPTION_RE = /^-\s+([A-Z])\.\s+(.*)$/;
+// The text starts with a non-space (or is empty) so the separator never gives spaces back to it:
+// `\s+(.*)$` backtracked quadratically on a long run of spaces before a line terminator.
+export const OPTION_RE = /^-\s+([A-Z])\.\s+(\S.*|)$/;
 // A line that is trying to be an option (bullet + letter) but isn't one OPTION_RE accepts
 // (e.g. a bold legacy "- **A. ...**"), used to fall back to free text for the whole section.
 const OPTION_LOOKALIKE_RE = /^-\s+\**[A-Z][.)]/;

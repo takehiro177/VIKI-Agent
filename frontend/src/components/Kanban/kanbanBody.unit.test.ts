@@ -9,6 +9,7 @@ import {
   handoffKeyText,
   mergedCard,
   newestHandoff,
+  OPTION_RE,
   parseCardBody,
   parseDone,
   parseVerdict,
@@ -92,6 +93,54 @@ Verdict: FAIL
 Ran again after a fix.
 Verdict: PASS
 `;
+
+describe("OPTION_RE", () => {
+  const OLD_OPTION_RE = /^-\s+([A-Z])\.\s+(.*)$/;
+  const PIECES = ["-", " ", "\t", " ", " ", " ", "\r", "\n", "A", "Z", "a", ".", ")", "x", "**"];
+  const HEADS = ["", "- ", "-\t", "- A.", "- A. ", "- Z. ", "-  b. ", "- **A.", "- A) "];
+
+  it("accepts exactly the lines the old quadratic regex accepted, with the same captures", () => {
+    let seed = 20261210;
+    const next = (n: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed % n;
+    };
+    const pick = (xs: string[]) => xs[next(xs.length)] ?? "";
+    let matched = 0;
+    const lines: string[] = [];
+    for (const a of PIECES) for (const b of PIECES) lines.push(`${a}${b}`);
+    for (let i = 0; i < 6000; i++) {
+      let line = pick(HEADS);
+      for (let n = next(9); n > 0; n--) line += pick(PIECES);
+      lines.push(line);
+    }
+    for (const line of lines) {
+      const old = OLD_OPTION_RE.exec(line);
+      const now = OPTION_RE.exec(line);
+      expect(now ? [...now] : null, JSON.stringify(line)).toEqual(old ? [...old] : null);
+      if (old) matched++;
+    }
+    expect(lines.length).toBeGreaterThan(6000);
+    expect(matched).toBeGreaterThan(300);
+  });
+
+  it("judges a 200,000-space line before a line terminator in well under a second", () => {
+    // Text after the spaces ends at a line terminator `.` refuses, so the old regex retried per space.
+    const lines = [`- A.${" ".repeat(200_000)}x y`, `- Z.${" ".repeat(200_000)}x `];
+    for (const line of lines) {
+      const start = performance.now();
+      OPTION_RE.test(line);
+      const took = performance.now() - start;
+      console.log(`new OPTION_RE, 200000 spaces: ${took.toFixed(1)} ms`);
+      expect(took).toBeLessThan(50);
+    }
+    // The old regex on 20,000 spaces, for the record: quadratic (about 400 ms there).
+    const slow = `- A.${" ".repeat(20_000)}x y`;
+    const start = performance.now();
+    OLD_OPTION_RE.test(slow);
+    console.log(`old OPTION_RE, 20000 spaces: ${(performance.now() - start).toFixed(0)} ms`);
+  });
+});
 
 describe("parseCardBody", () => {
   it("parses the blank template: comment-only Needs you is empty, not missing", () => {
