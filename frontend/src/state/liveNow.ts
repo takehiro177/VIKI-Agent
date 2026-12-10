@@ -36,6 +36,13 @@ import { type Card, presence, type SessionView, type ToolRowView, type Turn } fr
 export type LiveNowKind = "chat" | "bot" | "routine" | "terminal";
 export type LiveNowState = "needs" | "working" | "failed" | "done" | "ready";
 
+/** Who does the work, for the mark in a row's kind slot: a terminal's agent (a roster id or
+ * "shell"; `label` names a letter tile) or a chat's model (`connection` is the saved connection's
+ * name when the caller has it). Data only: it changes neither order nor attention. */
+export type LiveNowWho =
+  | { kind: "agent"; agent: string; label?: string }
+  | { kind: "chat"; model: string | null; connection?: string | null };
+
 /** What the row component draws; App builds one per session and one per open terminal. */
 export interface LiveNowRow {
   /** `${source}:${id}`, unique across kinds. */
@@ -47,6 +54,7 @@ export interface LiveNowRow {
   line: string;
   since?: string;
   color?: SessionColor | null;
+  who?: LiveNowWho;
   selected: boolean;
   onOpen(): void;
   onStop?(): void;

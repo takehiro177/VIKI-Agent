@@ -246,12 +246,16 @@ test("a refused control is scoped to the whole page and never dims a pill, which
 });
 
 test("the back row (App.tsx's renderBack div) wraps with a centred 8px gap, its reason at 12px", () => {
-  const row = ruleIn(css, ".settings-header > div:first-child");
+  // The row and its reason are shared by every page, so they live in base.css (.page-back and
+  // .section-hint), not here; Settings.css keeps no copy.
+  expect(css).not.toContain(".settings-header > div:first-child");
+  const base = readCss(import.meta.url, "../../styles/base.css");
+  const row = ruleIn(base, ".page-back");
   expect(row).toMatch(/display:\s*flex/);
   expect(row).toMatch(/flex-wrap:\s*wrap/);
   expect(row).toMatch(/align-items:\s*center/);
   expect(row).toMatch(/gap:\s*8px/);
-  const reason = ruleIn(css, ".settings-header > div:first-child > span");
+  const reason = ruleIn(base, ".section-hint");
   expect(reason).toMatch(/font-size:\s*12px/);
   expect(reason).toMatch(/color:\s*var\(--t3\)/);
 });

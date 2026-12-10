@@ -34,7 +34,7 @@ function NoteRow({
       >
         {row.letter}
       </span>
-      <span className="work-row-name">
+      <span className="work-row-name" title={row.path}>
         {row.folder ? `${row.name}/` : row.name}
         {row.dir ? (
           <>

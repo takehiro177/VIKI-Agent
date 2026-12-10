@@ -51,7 +51,7 @@ function hungFetch() {
 
 test("a hung GET rejects after the 30 s timeout instead of pending for the session", async () => {
   // Without this a server that accepts the request and never answers leaves the rail reading
-  // "loading sessions…" until the window is closed: no note can recover a promise that never
+  // "Loading sessions…" until the window is closed: no note can recover a promise that never
   // settles, and the store has nothing to report.
   vi.useFakeTimers();
   const { impl, signals } = hungFetch();

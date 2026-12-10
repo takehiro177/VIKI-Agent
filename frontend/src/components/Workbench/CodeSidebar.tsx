@@ -106,7 +106,7 @@ export function CodeSidebar({
   return (
     <section className="code-sidebar" aria-label="Code sidebar">
       {!folder ? (
-        <p>No projects yet. Add one in Projects.</p>
+        <p className="rail-empty">No projects yet. Add one in Projects.</p>
       ) : (
         <>
           <div className="code-sidebar-folder">

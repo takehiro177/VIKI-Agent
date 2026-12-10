@@ -39,14 +39,16 @@
 .draft-conflict,
 .local-drafts,
 .closed-editor {
+  max-width: 760px;
+  margin-inline: auto;
+  padding: 4px 0;
   font-size: 12px;
-  padding: 4px 12px;
   overflow-wrap: anywhere;
 }
 .draft-status button,
 .draft-conflict button,
 .closed-editor button {
-  margin: 4px;
+  margin: 2px 8px 2px 0;
 }
 .draft-conflict pre {
   max-height: 160px;

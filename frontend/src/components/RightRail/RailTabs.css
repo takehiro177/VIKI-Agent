@@ -42,7 +42,9 @@
   }
 }
 
-.rail-tab[aria-selected="true"] {
+/* Three classes outrank base.css's `.btn.txt:hover` (0,2,0), so a hovered selected tab keeps the accent
+   whatever the load order. */
+.rail-tab.btn[aria-selected="true"] {
   color: var(--or);
 }
 

@@ -754,6 +754,21 @@ class MissionService:
             ).fetchall()
         return frozenset(key for (key,) in rows)
 
+    def missions_among(self, session_ids: Iterable[str]) -> frozenset[str]:
+        """The ids among `session_ids` that a stored mission of any scope, work or state names as
+        its chat, in one read; an id that is not one is skipped."""
+        ids: list[str] = []
+        for session_id in session_ids:
+            with contextlib.suppress(DecisionLoopError):
+                ids.append(_id(session_id))
+        with self._transaction(write=False) as connection:
+            rows = connection.execute(
+                "SELECT session_id FROM decision_missions "
+                "WHERE session_id IN (SELECT value FROM json_each(?))",
+                (json.dumps(ids),),
+            ).fetchall()
+        return frozenset(session_id for (session_id,) in rows)
+
     def is_mission(self, session_id: str) -> bool:
         """Whether the chat is one VIKI started; False for anything that is not an id."""
         try:

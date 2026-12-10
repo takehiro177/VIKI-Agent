@@ -105,6 +105,22 @@
   color: var(--t3);
 }
 
+/* The desktop-notice footer: its sentence takes a line, its two buttons share the next. */
+.needs-you-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--t2);
+}
+
+.needs-you-footer > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .needs-you-pulse {
     display: none;

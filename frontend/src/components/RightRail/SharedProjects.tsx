@@ -77,7 +77,7 @@ export function SharedProjects({
                     title={t("work_tab.shared.open")}
                     onClick={() => onOpen(row.workspaceId)}
                   >
-                    <span className="work-row-name">
+                    <span className="work-row-name" title={text ? `${row.name} ${text}` : row.name}>
                       {row.name}
                       {text ? (
                         <>

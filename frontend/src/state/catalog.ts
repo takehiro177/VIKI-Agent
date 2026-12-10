@@ -14,7 +14,7 @@
  * - sessionsFreshness turns the store's status plus the rows it is holding into what the rail
  *   may honestly claim; listingNote and searchNote are the only place any of this copy lives,
  *   so rewording the notes is an edit to this file alone.
- * - Counts are printed only when they are known: `incomplete list · N …` is reachable only for
+ * - Counts are printed only when they are known: `Incomplete list · N …` is reachable only for
  *   a body whose `omitted` is a positive integer, and a partial body without one is malformed.
  */
 import type {
@@ -125,7 +125,7 @@ export function observeSessions(body: unknown): SessionsObservation {
   if (!Array.isArray(result.sessions) || !result.sessions.every(isSessionRow))
     return malformedSessions();
   // A listing is partial exactly when it left rows out. A partial body carrying no
-  // count would make the note print "incomplete list · 0 not read yet" — a list that is both
+  // count would make the note print "Incomplete list · 0 not read yet" — a list that is both
   // incomplete and missing nothing. There is no honest sentence for that, so it is malformed.
   if ((result.state === "partial") !== result.omitted > 0) return malformedSessions();
   return {
@@ -176,20 +176,20 @@ export function sessionsFreshness(rest: SessionsView): SessionsFreshness {
 export function listingNote(rest: SessionsView): string | null {
   switch (sessionsFreshness(rest)) {
     case "loading":
-      return "loading sessions…";
+      return "Loading sessions…";
     case "refreshing":
       return null;
     case "ready":
       // A known zero: the project folder was listed and holds no transcript.
-      return rest.sessions.length === 0 ? "no sessions yet" : null;
+      return rest.sessions.length === 0 ? "No sessions yet." : null;
     case "partial":
       return rest.sessionsReason === "read_failed"
-        ? `incomplete list · ${rest.sessionsOmitted} unreadable`
-        : `incomplete list · ${rest.sessionsOmitted} not read yet`;
+        ? `Incomplete list · ${rest.sessionsOmitted} unreadable`
+        : `Incomplete list · ${rest.sessionsOmitted} not read yet`;
     case "stale":
-      return "sessions may be out of date · last read failed";
+      return "Sessions may be out of date · last read failed";
     case "unavailable":
-      return "sessions unavailable";
+      return "Sessions unavailable.";
   }
 }
 
