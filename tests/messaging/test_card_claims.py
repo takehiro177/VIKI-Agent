@@ -946,7 +946,7 @@ def test_claim_run_prunes_the_workspace_after_claiming(store: SessionStore) -> N
                 connection,
                 workspace_id=bot["workspace_id"],
                 card_key=f"{i:064x}",
-                kind="task",
+                kind="routine",
                 state="ended",
                 ended_at=_at(i),
             )
