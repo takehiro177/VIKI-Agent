@@ -9,13 +9,15 @@
  * panel and the reach/doing rows draw `statusLine`/`CANDIDATE_LABELS`/
  * `candidateLabel` from here too — this is the one place that owns the candidate→label lookup.
  */
-import type {
-  ActionType,
-  DecisionKind,
-  FeedbackReason,
-  LauncherView,
-  ModelState,
-  ShadowSetting,
+import {
+  type ActionName,
+  type ActionType,
+  type DecisionKind,
+  type FeedbackReason,
+  isActionName,
+  type LauncherView,
+  type ModelState,
+  type ShadowSetting,
 } from "../../clients/decisionLoop/types";
 import type { ChoiceOption } from "./DecisionRow";
 
@@ -106,11 +108,19 @@ export const CANDIDATE_LABELS: Readonly<Record<string, string>> & Readonly<{ unk
   unknown: "Other",
 };
 
-/** Display label for a candidate id; any id outside the known set (e.g. the wire's
- * `"unwatched"`, or a future candidate this build does not list yet) reads as
- * `CANDIDATE_LABELS.unknown` ("Other"). */
+/** An action's label from its name alone: `act_` dropped, underscores as spaces, first letter in
+ * upper case ("act_chat_left_unopened" reads "Chat left unopened"). */
+export function actionLabel(name: ActionName): string {
+  const words = name.slice("act_".length).replaceAll("_", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** Display label for a candidate id: the known ones from `CANDIDATE_LABELS`, an action name by
+ * `actionLabel`; any other id (e.g. the wire's `"unwatched"`, or a name of the wrong shape) reads
+ * as `CANDIDATE_LABELS.unknown` ("Other"). */
 export function candidateLabel(candidate: string): string {
-  return CANDIDATE_LABELS[candidate] ?? CANDIDATE_LABELS.unknown;
+  if (CANDIDATE_LABELS[candidate] !== undefined) return CANDIDATE_LABELS[candidate];
+  return isActionName(candidate) ? actionLabel(candidate) : CANDIDATE_LABELS.unknown;
 }
 
 const MINUTE_MS = 60_000;

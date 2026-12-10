@@ -91,13 +91,13 @@ def _v49_store(tmp_path: Path) -> Path:
 
 
 def test_fresh_store_is_50(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == storage.BOT_LESSON_SCORE_SCHEMA_STEP == 50
+    assert storage.SCHEMA_VERSION == 51 and storage.BOT_LESSON_SCORE_SCHEMA_STEP == 50
     assert storage.WORKER_SCHEMA_STEP == 49
     assert storage.BOT_LESSON_SCORE_SCHEMAS == {"bot_lesson_scores": _DDL}
     assert storage.LEARNING_TABLES[-1] == "bot_lesson_scores"
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (51,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema WHERE tbl_name='bot_lesson_scores' "
             "ORDER BY type,name"
@@ -119,7 +119,7 @@ def test_v49_store_upgrades_with_backup(tmp_path: Path) -> None:
 
     store = AppState(tmp_path / "state.json", Prefs()).store
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (51,)
         assert _every_row(connection) == _after_step_50(before)
     (backup,) = tmp_path.glob("app.sqlite3.v49-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:

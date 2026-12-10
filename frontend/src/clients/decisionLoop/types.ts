@@ -49,9 +49,20 @@ export const CANDIDATES = [
   "note_superseded",
   "tasks_ticked",
 ] as const;
-export type DecisionCandidate = (typeof CANDIDATES)[number];
+/** A registered action's name: letters and single underscores after `act_`, 4 to 32 characters
+ * (the server's own shape and bounds). `MAX_ACTION_NAMES` bounds how many such names a list the
+ * server sends may carry. */
+export const ACTION_NAME_SHAPE = "act_[a-z]+(?:_[a-z]+)*";
+export const MAX_ACTION_NAME = 32;
+export const MAX_ACTION_NAMES = 64;
+export type ActionName = `act_${string}`;
+const ACTION_NAME = new RegExp(`^${ACTION_NAME_SHAPE}$`);
+export function isActionName(value: unknown): value is ActionName {
+  return typeof value === "string" && value.length <= MAX_ACTION_NAME && ACTION_NAME.test(value);
+}
+export type DecisionCandidate = (typeof CANDIDATES)[number] | ActionName;
 export const TOPICS = [...CANDIDATES, "unwatched"] as const;
-export type DecisionTopic = (typeof TOPICS)[number];
+export type DecisionTopic = DecisionCandidate | "unwatched";
 export const KINDS = ["inform", "ask", "suggest", "ready", "report"] as const;
 export type DecisionKind = (typeof KINDS)[number];
 export const LEVELS = ["silent", "list", "badge", "nudge", "alert"] as const;

@@ -8,6 +8,11 @@ and T and C from `measures.reach` and `measures.costs`. `encode` writes a snapsh
 exact, bounded snapshot, and `inputs` hands the arbiter its numbers: a snapshot's, or the start
 values without one.
 
+Actions (`action_registry`) learn offsets too: besides the fixed keys, a snapshot may hold up to
+`action_registry.MAX_ACTION_TOPICS` action topics, "topic.<action name>", each in both "weights"
+(inside `ACTION_BOUNDS`) and "support". A snapshot without them is the exact shape stored before
+actions existed, and reads and writes back as it did.
+
 Every number stays inside its bounds (`BOUNDS`, `measures.REACH_BOUNDS`, `measures.COST_BOUNDS`),
 and `relearn` answers each in its stored form (rounded to 6 places inside those bounds,
 `fitted_at` to the millisecond), so `parse(encode(learned))` gives a relearned snapshot back
@@ -25,7 +30,7 @@ from types import MappingProxyType
 from typing import TypeGuard
 
 from viki_agent.automation.routines import parse_stamp, stamp
-from viki_agent.decision_loop import measures
+from viki_agent.decision_loop import action_registry, measures
 from viki_agent.decision_loop.arbiter import (
     FEATURES,
     START_COSTS,
@@ -54,6 +59,7 @@ BOUNDS: Mapping[str, tuple[float, float]] = MappingProxyType(
     | {name: (0.0, 2.0) for name in FEATURES}
     | {f"topic.{candidate}": (-1.5, 1.5) for candidate in CANDIDATES}
 )
+ACTION_BOUNDS = (-1.5, 1.5)  # an action topic's weight, as a candidate topic's
 
 _VERSION = 1
 _PLACES = 6
@@ -61,7 +67,6 @@ _PLACES = 6
 _START: Mapping[str, float] = MappingProxyType(
     dict(START_WEIGHTS) | {f"topic.{candidate}": 0.0 for candidate in CANDIDATES}
 )
-_PRECISIONS: Mapping[str, float] = MappingProxyType(dict.fromkeys(_START, PRECISION))
 _SUPPORT = (
     *(f"topic.{candidate}" for candidate in CANDIDATES),
     *(f"reach.{level}" for level in REACH_BOUNDS),
@@ -96,27 +101,36 @@ def relearn(rows: Sequence[LearningRow], *, now: datetime) -> Learned:
     or not ("topic.<candidate>"), and the measures' own counts ("reach.<level>",
     "costs.<level>"). Every number comes back in its stored form, rounded to 6 places inside
     its bounds, and `fitted_at` is *now* to the millisecond.
+
+    Registered actions (`action_registry.record`, retired included) with `labelled` rows add
+    their "topic.<name>" to the weights (a prior of 0, `PRECISION`, `ACTION_BOUNDS`, fitted as
+    a candidate topic is) and to `support`, after the fixed names: the actions with the most rows
+    first, then by name, at most `action_registry.MAX_ACTION_TOPICS`.
     """
     fitted = _fit_rows(rows)
     ones = sum(label for _, _, label in fitted)
-    weights: Mapping[str, float] = _START
+    topics = Counter(row.candidate for row, _, _ in fitted)
+    actions = _fitted_actions(topics)
+    bounds = _bounds(actions)
+    prior: Mapping[str, float] = dict(_START) | dict.fromkeys(actions, 0.0)
+    weights = prior
     if len(fitted) >= MIN_LABELS and min(ones, len(fitted) - ones) >= MIN_EACH:
         weights = fit(
             [(_terms(row, answers), label) for row, answers, label in fitted],
-            prior=_START,
-            precision=_PRECISIONS,
-            bounds=BOUNDS,
+            prior=prior,
+            precision=dict.fromkeys(prior, PRECISION),
+            bounds=bounds,
         )
     reach, reach_support = measures.reach(rows, now)
     costs, cost_support = measures.costs(rows)
-    topics = Counter(row.candidate for row, _, _ in fitted)
     support = {f"topic.{candidate}": topics[candidate] for candidate in CANDIDATES}
     support |= {f"reach.{level}": reach_support[level] for level in REACH_BOUNDS}
     support |= {f"costs.{level}": cost_support[level] for level in COST_BOUNDS}
+    support |= {name: topics[name.removeprefix("topic.")] for name in actions}
     return Learned(
         fitted_at=parse_stamp(stamp(now)),
         labels=len(fitted),
-        weights=_rounded(weights, BOUNDS),
+        weights=_rounded(weights, bounds),
         reach=_rounded(reach, REACH_BOUNDS),
         costs=_rounded(costs, COST_BOUNDS),
         support=support,
@@ -128,15 +142,19 @@ def encode(learned: Learned) -> dict[str, object]:
     "labels", "weights", "reach", "costs", "support"}, with every number rounded to 6 places
     and kept inside its bounds (a bound such as 1.5 x 0.3 is no 6-place number, so rounding
     alone could carry a number at it past it). Reads exactly the snapshot's names from
-    *learned*: a missing one raises KeyError, another one is left out."""
+    *learned*: a missing one raises KeyError, another one is left out. The snapshot's names are
+    the fixed ones plus the action topics in its weights, in their order, at most
+    `action_registry.MAX_ACTION_TOPICS`, each written to "weights" and "support"."""
+    actions = [name for name in learned.weights if _action_topic(name)]
+    actions = actions[: action_registry.MAX_ACTION_TOPICS]
     return {
         "v": _VERSION,
         "fitted_at": stamp(learned.fitted_at),
         "labels": learned.labels,
-        "weights": _rounded(learned.weights, BOUNDS),
+        "weights": _rounded(learned.weights, _bounds(actions)),
         "reach": _rounded(learned.reach, REACH_BOUNDS),
         "costs": _rounded(learned.costs, COST_BOUNDS),
-        "support": {name: learned.support[name] for name in _SUPPORT},
+        "support": {name: learned.support[name] for name in (*_SUPPORT, *actions)},
     }
 
 
@@ -147,7 +165,13 @@ def parse(value: object) -> Learned | None:
     `COST_BOUNDS`, and "labels" and every support count a non-negative int. A flag is no
     number. A snapshot from an earlier version may also hold `_RETIRED_KEYS` and, in its
     "support", `_RETIRED_SUPPORT`: they are skipped whatever they hold, and the rest must be
-    exact. Never raises."""
+    exact.
+
+    Beyond `BOUNDS`, "weights" may hold up to `action_registry.MAX_ACTION_TOPICS` action topics
+    ("topic." and an `action_registry.is_name`, registered or not, so a newer build's names
+    read), each inside `ACTION_BOUNDS`, and "support" must count exactly the same set besides
+    its fixed names. Any other extra, one more, or one on one side only reads None. Never
+    raises."""
     if not isinstance(value, dict) or value.keys() - _RETIRED_KEYS != _KEYS:
         return None
     version, labels = value["v"], value["labels"]
@@ -157,10 +181,13 @@ def parse(value: object) -> Learned | None:
         fitted_at = parse_stamp(value["fitted_at"])
     except ValueError:
         return None
-    weights = _numbers(value["weights"], BOUNDS)
+    actions = _stored_actions(value["weights"])
+    if actions is None:
+        return None
+    weights = _numbers(value["weights"], _bounds(actions))
     reach = _numbers(value["reach"], REACH_BOUNDS)
     costs = _numbers(value["costs"], COST_BOUNDS)
-    support = _counts(value["support"])
+    support = _counts(value["support"], (*_SUPPORT, *actions))
     if weights is None or reach is None or costs is None or support is None:
         return None
     return Learned(
@@ -201,8 +228,8 @@ def _fit_rows(rows: Sequence[LearningRow]) -> list[tuple[LearningRow, dict[str, 
 
 def _terms(row: LearningRow, answers: Mapping[str, Answer]) -> dict[str, float]:
     """A fit row's x: "bias" 1, each `FEATURES` answer's `logit_feature` (0 when missing or not
-    a yes/no answer) and "topic.<candidate>" 1 -- `fit` reads no topic outside `CANDIDATES`,
-    as `p_of` adds none for it."""
+    a yes/no answer) and "topic.<candidate>" 1 -- `fit` reads no topic outside its prior, so
+    a type neither in `CANDIDATES` nor among the fitted actions adds nothing."""
     terms = {"bias": 1.0}
     for name in FEATURES:
         answer = answers.get(name)
@@ -237,13 +264,49 @@ def _numbers(value: object, bounds: Mapping[str, tuple[float, float]]) -> dict[s
     return numbers
 
 
-def _counts(value: object) -> dict[str, int] | None:
-    """*value* as the support counts when it is an object naming exactly the snapshot's
-    support names, besides any of `_RETIRED_SUPPORT`, each a non-negative int; else None."""
-    if not isinstance(value, dict) or value.keys() - _RETIRED_SUPPORT != set(_SUPPORT):
+def _action_topic(name: object) -> bool:
+    """Whether *name* is "topic." and an action name, outside `BOUNDS`."""
+    return (
+        isinstance(name, str)
+        and name not in BOUNDS
+        and name.startswith("topic.")
+        and action_registry.is_name(name.removeprefix("topic."))
+    )
+
+
+def _bounds(actions: Sequence[str]) -> dict[str, tuple[float, float]]:
+    """`BOUNDS`, then `ACTION_BOUNDS` for each of *actions*."""
+    return dict(BOUNDS) | dict.fromkeys(actions, ACTION_BOUNDS)
+
+
+def _fitted_actions(topics: Mapping[str, int]) -> list[str]:
+    """The registered actions among *topics* (rows by type) as "topic.<name>", the most rows
+    first, then by name, at most `action_registry.MAX_ACTION_TOPICS`."""
+    names = [name for name in topics if action_registry.record(name) is not None]
+    names.sort(key=lambda name: (-topics[name], name))
+    return [f"topic.{name}" for name in names[: action_registry.MAX_ACTION_TOPICS]]
+
+
+def _stored_actions(weights: object) -> list[str] | None:
+    """The names a stored "weights" holds beyond `BOUNDS`, in its order, when each is an action
+    topic and there are at most `action_registry.MAX_ACTION_TOPICS`; else None."""
+    if not isinstance(weights, dict):
+        return None
+    extras = [name for name in weights if name not in BOUNDS]
+    if len(extras) > action_registry.MAX_ACTION_TOPICS:
+        return None
+    if not all(_action_topic(name) for name in extras):
+        return None
+    return extras
+
+
+def _counts(value: object, names: Sequence[str]) -> dict[str, int] | None:
+    """*value* as the support counts when it is an object naming exactly *names*, besides any
+    of `_RETIRED_SUPPORT`, each a non-negative int; else None."""
+    if not isinstance(value, dict) or value.keys() - _RETIRED_SUPPORT != set(names):
         return None
     counts: dict[str, int] = {}
-    for name in _SUPPORT:
+    for name in names:
         count = value[name]
         if not _count(count):
             return None

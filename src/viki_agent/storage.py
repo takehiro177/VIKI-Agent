@@ -662,8 +662,11 @@ WORKER_SCHEMAS = {
 WORKER_INDEXES = {
     "worker_chats_parent": "CREATE INDEX worker_chats_parent ON worker_chats(parent_session)",
 }
+# Step 51: a fence only, no table change. A store at 51 may hold Decision items named for an
+# action (`act_...`), which a build through 50 reads as corrupt and so refuses the whole launcher.
+DECISION_ACTIONS_SCHEMA_STEP = 51
 # Qualified model refs must be fenced from subscription-only readers through version 37.
-SCHEMA_VERSION = BOT_LESSON_SCORE_SCHEMA_STEP
+SCHEMA_VERSION = DECISION_ACTIONS_SCHEMA_STEP
 _SETTING_COMMAND_LIMIT = 1024
 _SETTINGS_FIELDS = ("version", "revision", "document", "updated_at")
 _SETTING_COMMAND_FIELDS = ("command_id", "revision", "patch_hash", "applied_at")
@@ -738,6 +741,7 @@ _RECOGNISED_VERSIONS = (
     SETUP_SCHEMA_STEP,
     CARD_LINK_SCHEMA_STEP,
     WORKER_SCHEMA_STEP,
+    BOT_LESSON_SCORE_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -2062,6 +2066,14 @@ class SessionStore:
             for sql in BOT_LESSON_SCORE_SCHEMAS.values():
                 connection.execute(sql)
             target, added = BOT_LESSON_SCORE_SCHEMA_STEP, tuple(BOT_LESSON_SCORE_SCHEMAS)
+        elif version == BOT_LESSON_SCORE_SCHEMA_STEP:
+            # A fence only, no table change: a step-51 store may hold Decision items named for an
+            # action (`act_...`), which a build through 50 reads as corrupt and refuses the whole
+            # launcher for. This step makes that build refuse the store by its header instead:
+            # rollback means reverting to that build and restoring this step's verified backup
+            # (app.sqlite3.v50-backup-<id>.sqlite3), which loses every change made since the
+            # upgrade.
+            target, added = DECISION_ACTIONS_SCHEMA_STEP, ()
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN

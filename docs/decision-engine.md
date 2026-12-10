@@ -365,6 +365,30 @@ check.
 
 The picture stays on this computer. It is not part of what is sent to the Decision model.
 
+### Actions
+
+An action is a kind of item built from [What VIKI sees](#what-viki-sees). Each action has its own
+name, starting with `act_`, and its own steps, wording, level limit and cooldown. Like any kind of
+item it has its own **Stop these**, **Not now** and learned offset, so muting one action mutes only
+that action. The window shows an action by its name without `act_`, so `act_chat_left_unopened`
+reads **Chat left unopened**.
+
+The first action is **Chat left unopened**: a chat that finished and that you have not opened for
+2 hours. It shows as **Ready for you** with **Open the chat**, adds nothing louder than a badge, and
+makes one item per chat for the UTC day that chat finished, so an item you dismiss does not come
+back for the same finish. The chat rail marks a finished chat unopened after 15
+minutes and says nothing more; this item says the chat has waited a long time. VIKI knows only the
+chats that finished since the app started, because it keeps chats in memory and not in storage. It
+reads the first five flagged chats at each check. The item does not name the chat yet; **Open the
+chat** opens it.
+
+To the Decision model, an action sends its name in words, its fixed title and roughly how long the
+chat has waited ("hours"), and no chat title or text.
+
+A retired action is no longer raised, but its stored items, its mute and what VIKI learned about it
+still read. A name stays known once it is registered. The window drops a row whose name it cannot
+place and keeps the rest of the panel.
+
 ### Kanban cards
 
 While **Kanban** is on in **What VIKI watches** (on by default):
@@ -610,6 +634,8 @@ These kinds of item follow their own rules for what reaches the Decision model.
 - **Vault, chats and bridges:** the items VIKI notices elsewhere in the app send only their kind to
   the Decision model. For a waiting chat, the item also sends the kind of card and roughly how long
   it has waited. The notes, memories, chats, messages, servers and bridges stay on this computer.
+  An action (see [Actions](#actions)) also sends its name in words, its fixed title and roughly how
+  long the chat has waited.
 - **Projects:** a project's item sends only its kind to the Decision model, never the project's
   folder or its changes. A chat VIKI starts in the project sends what it reads to Anthropic, as your chats
   do.

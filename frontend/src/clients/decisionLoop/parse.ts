@@ -5,6 +5,11 @@
  * malformed response. A value that parses is returned exactly as the server sent it: nothing
  * here rewrites, trims or escapes a string.
  *
+ * A type name is one of the 36 in `CANDIDATES` or an action name by shape (`isActionName`). One
+ * the window cannot place drops only its own row: `parseLauncher` drops it from `items` and
+ * `parsePage` from `held_back`, `recent` and `muted`, then checks the rest as above; every other
+ * view refuses a name it cannot place.
+ *
  * `examples.json` (via `fake.ts`) holds one complete, valid example of every shape below;
  * `parse.unit.test.ts` proves each one parses and that a single damaged field anywhere in it
  * fails the whole parse.
@@ -36,7 +41,9 @@ import {
   type DataSuggestionView,
   type DataSummaryView,
   type DataTopic,
+  type DecisionCandidate,
   type DecisionLevel,
+  type DecisionTopic,
   type ErrorBody,
   FEEDBACK_HELD,
   FEEDBACK_REASONS,
@@ -47,6 +54,7 @@ import {
   type ItemAction,
   type ItemEvidence,
   type ItemView,
+  isActionName,
   KEY_STATES,
   KINDS,
   LAUNCHER_LEVELS,
@@ -62,6 +70,7 @@ import {
   type LearningTopic,
   type LearningView,
   type LearningWeight,
+  MAX_ACTION_NAMES,
   MISSION_STATES,
   MISSION_WORK,
   type MissionView,
@@ -243,6 +252,35 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[]): value i
 function nullableOneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T | null {
   return value === null || oneOf(value, allowed);
 }
+/** One of the 36 types, or a registered action's name by its shape. */
+function candidateName(value: unknown): value is DecisionCandidate {
+  return oneOf(value, CANDIDATES) || isActionName(value);
+}
+function nullableCandidateName(value: unknown): value is DecisionCandidate | null {
+  return value === null || candidateName(value);
+}
+/** A candidate name, or "unwatched". */
+function topicName(value: unknown): value is DecisionTopic {
+  return oneOf(value, TOPICS) || isActionName(value);
+}
+/** `value` with the entries of its array member `key` that name a type this window cannot place
+ * removed: an entry whose `nameOf` is a string `candidateName` refuses. Any other damage stays
+ * for the shape check to refuse, so only a name this build does not know drops its row. */
+function withoutUnplaced(value: unknown, key: string, nameOf: (row: unknown) => unknown): unknown {
+  if (!object(value) || !Array.isArray(value[key])) return value;
+  const placed = value[key].filter((row) => {
+    const name = nameOf(row);
+    return typeof name !== "string" || candidateName(name);
+  });
+  return { ...value, [key]: placed };
+}
+function candidateOf(row: unknown): unknown {
+  return object(row) ? row.candidate : undefined;
+}
+function itself(row: unknown): unknown {
+  return row;
+}
+
 /** Kept as data: no HTML handling, no trimming that would change meaning, bounded, and no
  * control character (every string but `state_text` refuses `\n`/`\t` too). */
 function text(value: unknown, max: number): value is string {
@@ -379,7 +417,7 @@ function itemView(value: unknown): value is ItemView {
     ]) &&
     itemKey(value.item_key) &&
     uuid(value.episode_id) &&
-    oneOf(value.candidate, CANDIDATES) &&
+    candidateName(value.candidate) &&
     oneOf(value.kind, KINDS) &&
     oneOf(value.level, LEVELS) &&
     text(value.what, MAX_WHAT) &&
@@ -437,7 +475,8 @@ function launcherView(value: unknown): value is LauncherView {
 }
 /** GET `launcher`, POST `launcher/open`, POST `feedback`. */
 export function parseLauncher(value: unknown): LauncherView | null {
-  return launcherView(value) ? value : null;
+  const read = withoutUnplaced(value, "items", candidateOf);
+  return launcherView(read) ? read : null;
 }
 
 function heldBackRow(value: unknown): value is HeldBackRow {
@@ -445,7 +484,7 @@ function heldBackRow(value: unknown): value is HeldBackRow {
     exact(value, ["episode_id", "created_at", "candidate", "level", "reason", "why", "feedback"]) &&
     uuid(value.episode_id) &&
     stamp(value.created_at) &&
-    oneOf(value.candidate, CANDIDATES) &&
+    candidateName(value.candidate) &&
     oneOf(value.level, LEVELS) &&
     text(value.reason, MAX_TEXT) &&
     text(value.why, MAX_WHY) &&
@@ -466,7 +505,7 @@ function recentRow(value: unknown): value is RecentRow {
     ]) &&
     uuid(value.episode_id) &&
     stamp(value.created_at) &&
-    oneOf(value.candidate, CANDIDATES) &&
+    candidateName(value.candidate) &&
     oneOf(value.level, LEVELS) &&
     oneOf(value.policy, POLICIES) &&
     text(value.reason, MAX_TEXT) &&
@@ -941,8 +980,8 @@ function pageView(value: unknown): value is PageWire {
     pageModel(value.model) &&
     pageToday(value.today) &&
     pagePrivacy(value.privacy) &&
-    boundedArray(value.muted, CANDIDATES.length) &&
-    value.muted.every((candidate) => oneOf(candidate, CANDIDATES)) &&
+    boundedArray(value.muted, CANDIDATES.length + MAX_ACTION_NAMES) &&
+    value.muted.every(candidateName) &&
     boundedArray(value.held_back, MAX_HELD) &&
     value.held_back.every(heldBackRow) &&
     boundedArray(value.recent, MAX_RECENT) &&
@@ -956,7 +995,10 @@ function pageView(value: unknown): value is PageWire {
   );
 }
 /** POST `report`, POST `preferences`, POST `key`, DELETE `key`. */
-export function parsePage(value: unknown): PageView | null {
+export function parsePage(wire: unknown): PageView | null {
+  const heldBack = withoutUnplaced(wire, "held_back", candidateOf);
+  const recent = withoutUnplaced(heldBack, "recent", candidateOf);
+  const value = withoutUnplaced(recent, "muted", itself);
   if (!pageView(value)) return null;
   const page = { ...value, picture: parsePicture(value.picture) };
   const missions = value.missions as MissionsWire;
@@ -969,7 +1011,7 @@ function callSummary(value: unknown): value is CallSummary {
     uuid(value.call_id) &&
     stamp(value.at) &&
     text(value.title, MAX_TEXT) &&
-    oneOf(value.candidate, CANDIDATES) &&
+    candidateName(value.candidate) &&
     count(value.tokens) &&
     nullableUuid(value.session_id)
   );
@@ -1029,7 +1071,7 @@ function callDetailView(value: unknown): value is CallDetailView {
     uuid(value.call_id) &&
     stamp(value.at) &&
     text(value.title, MAX_TEXT) &&
-    oneOf(value.candidate, CANDIDATES) &&
+    candidateName(value.candidate) &&
     nullableUuid(value.session_id) &&
     displayVersion(value.version) &&
     oneOf(value.version_setting, VERSION_SETTINGS) &&
@@ -1225,7 +1267,7 @@ function dataDay(value: unknown): value is DataDay {
 function dataTopic(value: unknown): value is DataTopic {
   return (
     exact(value, ["topic", "held", "shown", "reports", "useful", "wrong"]) &&
-    oneOf(value.topic, TOPICS) &&
+    topicName(value.topic) &&
     count(value.held) &&
     count(value.shown) &&
     count(value.reports) &&
@@ -1299,7 +1341,7 @@ function dataSummaryView(value: unknown): value is DataSummaryView {
     nullableStamp(value.key.updated) &&
     boundedArray(value.days, 366) &&
     value.days.every(dataDay) &&
-    boundedArray(value.topics, TOPICS.length) &&
+    boundedArray(value.topics, TOPICS.length + MAX_ACTION_NAMES) &&
     value.topics.every(dataTopic)
   );
 }
@@ -1321,7 +1363,7 @@ function dataDecisionRow(value: unknown): value is DataDecisionRow {
     uuid(value.id) &&
     stamp(value.at) &&
     oneOf(value.entry, ["decision", "report"]) &&
-    oneOf(value.topic, TOPICS) &&
+    topicName(value.topic) &&
     nullableOneOf(value.level, LEVELS) &&
     oneOf(value.policy, POLICIES) &&
     nullableOneOf(value.answer, [...FEEDBACK_SHOWN, ...FEEDBACK_HELD]) &&
@@ -1336,7 +1378,7 @@ function dataSuggestionRow(value: unknown): value is DataSuggestionRow {
     stamp(value.at) &&
     stamp(value.created_at) &&
     text(value.title, MAX_TEXT) &&
-    oneOf(value.topic, CANDIDATES) &&
+    candidateName(value.topic) &&
     oneOf(value.state, ITEM_STATES) &&
     oneOf(value.level, LEVELS) &&
     nullableOneOf(value.kept, ["open", "chat"])
@@ -1349,7 +1391,7 @@ function dataCallRow(value: unknown): value is DataCallRow {
     uuid(value.id) &&
     stamp(value.at) &&
     text(value.title, MAX_TEXT) &&
-    nullableOneOf(value.topic, CANDIDATES) &&
+    nullableCandidateName(value.topic) &&
     oneOf(value.outcome, OUTCOMES) &&
     count(value.tokens) &&
     cost(value.cost_usd)
@@ -1404,7 +1446,7 @@ function dataDecisionView(value: unknown): value is DataDecisionView {
     uuid(value.id) &&
     stamp(value.at) &&
     oneOf(value.entry, ["decision", "report"]) &&
-    oneOf(value.topic, TOPICS) &&
+    topicName(value.topic) &&
     nullableOneOf(value.level, LEVELS) &&
     oneOf(value.policy, POLICIES) &&
     text(value.why, MAX_WHY) &&
@@ -1443,7 +1485,7 @@ function dataSuggestionView(value: unknown): value is DataSuggestionView {
     value.kind === "suggestions" &&
     itemKey(value.id) &&
     text(value.title, MAX_TEXT) &&
-    oneOf(value.topic, CANDIDATES) &&
+    candidateName(value.topic) &&
     oneOf(value.state, ITEM_STATES) &&
     oneOf(value.level, LEVELS) &&
     stamp(value.created_at) &&
