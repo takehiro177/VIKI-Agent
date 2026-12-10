@@ -506,3 +506,67 @@ html[data-motion="reduce"] .dloop-switch-track::after {
     overflow-wrap: anywhere;
   }
 }
+
+/* What VIKI sees: the counts as one mono line in the status chip, and one flagged line per thing
+   that needs you: kind label, title with its flag line, Open. One column under about 520px. */
+.dloop-sees-counts {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.dloop-sees-lines {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dloop-sees-line {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.dloop-sees-line:first-child {
+  border-top: none;
+}
+
+.dloop-sees-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--t2);
+}
+
+.dloop-sees-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dloop-sees-title {
+  color: var(--t0);
+}
+
+.dloop-sees-meta {
+  color: var(--t2);
+  font-size: 12px;
+}
+
+@container (max-width: 520px) {
+  .dloop-sees-line {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dloop-sees-line .btn {
+    justify-self: start;
+  }
+}

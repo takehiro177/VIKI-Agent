@@ -299,7 +299,7 @@ test("Stop, then Stop run, calls stop(sid, blockId) and shows Stopping…; a sto
   act(() => socket.receive(subagentDone(sessionId, 3, "a1", "stopped")));
 
   await waitFor(() => {
-    expect(container.querySelector(".run-done > summary")?.textContent).toBe("Done (1)");
+    expect(container.querySelector(".run-done > summary")?.textContent).toBe("Done 1");
   });
 });
 

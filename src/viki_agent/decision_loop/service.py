@@ -232,6 +232,7 @@ class _LauncherReads:
 class _PageReads:
     """What the page reads in a worker thread, its learning block built there too."""
 
+    scope: str
     settings: DecisionSettings
     items: list[ItemRecord]
     key_saved: bool
@@ -718,6 +719,8 @@ class DecisionLoopService:
             hold=reads.hold,
             team=reads.team,
             workers=reads.workers,
+            picture=self._engine.picture,  # read on the loop, where the engine sets it
+            picture_scope=reads.scope,
         )
 
     def _visible(self, items: Sequence[ItemRecord], now: datetime) -> list[ItemRecord]:
@@ -820,6 +823,7 @@ class DecisionLoopService:
         settings = self._read_settings()
         check_today, check_running = self._check_counts(scope, day)
         return _PageReads(
+            scope=scope,
             settings=settings,
             items=self._open_items(scope, chat_only),
             key_saved=self._keys.saved(),

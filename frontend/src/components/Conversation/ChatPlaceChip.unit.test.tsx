@@ -82,6 +82,21 @@ test("a vault chat with shared projects reads the count, and Manage in Projects 
   expect(onManage).toHaveBeenCalledTimes(1);
 });
 
+test("every variant wears the place chip class; only the menu triggers wear the trigger class", () => {
+  const classes = (place: ChatPlace): string => {
+    const { container, unmount } = render(<ChatPlaceChip place={place} />);
+    const value = (container.firstElementChild as HTMLElement).className;
+    unmount();
+    return value;
+  };
+  expect(classes({ kind: "main", project: "p" })).toBe("chip chat-place-chip");
+  expect(classes({ kind: "bot", project: "p" })).toBe("chip chat-place-chip");
+  expect(classes(worktree())).toBe("chip chat-place-chip chat-place-trigger");
+  expect(classes({ kind: "vault", count: 2, onManage: vi.fn() })).toBe(
+    "chip chat-place-chip chat-place-trigger",
+  );
+});
+
 test("one shared project reads singular, and hostile names stay text", () => {
   const { unmount } = render(
     <ChatPlaceChip place={{ kind: "vault", count: 1, onManage: vi.fn() }} />,

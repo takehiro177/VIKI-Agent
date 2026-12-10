@@ -73,7 +73,6 @@
   flex: none;
   width: 18px;
   height: 18px;
-  accent-color: var(--or);
 }
 
 /* Only aria-disabled is dimmed here: the browser already dims a really disabled checkbox, and a
@@ -126,9 +125,5 @@
   .bot-mcp-switch:focus-visible,
   .bot-mcp-signin > summary:focus-visible {
     outline: 2px solid Highlight;
-  }
-
-  .bot-mcp-switch {
-    accent-color: Highlight;
   }
 }

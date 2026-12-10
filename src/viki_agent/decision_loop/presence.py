@@ -16,7 +16,10 @@ because the client only posts `typing=True` once per keystroke burst and then ag
 heartbeat, not on every keystroke. `away` is not window-scoped: a report's `focused` holds off
 `away` for `AWAY_S`, counting from the report itself and surviving every window's drop, since the
 hold is unrelated to how long a quiet window takes to be dropped. `page` is a single latest-known
-value for the same reason: it describes the app, not a particular window.
+value for the same reason: it describes the app, not a particular window. `seen_at` answers when
+a focused window last reported a chat, or last reported it before that window's next report
+named another chat or lost focus (the chat was in view until then), on the same `monotonic`
+clock, for at most `MAX_SEEN` chats, the least recently seen dropped first.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from viki_agent.decision_loop.contracts import AWAY_S, TYPING_HOLD_S, PageFacts,
 WINDOW_TIMEOUT_S = 60  # a window with no report for this long is dropped
 MAX_WINDOWS = 16  # the most windows tracked at once; a new one evicts the stalest over this
 MAX_OPENED = 16  # opened_since() never keeps or answers more than this many entries
+MAX_SEEN = 64  # seen_at() keeps at most this many chats, the least recently seen dropped first
 PRESENCE_HEARTBEAT_S = 15  # the client's presence heartbeat cadence (usePresence.ts HEARTBEAT_MS)
 TYPING_WINDOW_HOLD_S = PRESENCE_HEARTBEAT_S + TYPING_HOLD_S  # one missed heartbeat plus the hold
 
@@ -67,6 +71,7 @@ class PresenceTracker:
         self._focused_note_ref: tuple[str, str] | None = None
         self._open_seq = 0
         self._open_log: deque[tuple[int, Opened]] = deque(maxlen=MAX_OPENED)
+        self._seen: dict[str, float] = {}  # chat id -> last focused report, oldest first
 
     def report(self, window: str, presence: Presence) -> bool:
         """Merge one window's report; answer whether `current()` changed in a way the engine
@@ -82,6 +87,16 @@ class PresenceTracker:
             self._last_focused_at = now
         if presence.page is not None:
             self._page = presence.page
+        old = self._windows.get(window)
+        if (
+            old is not None
+            and old.focused
+            and old.chat_id
+            and not (presence.focused and presence.chat_id == old.chat_id)
+        ):
+            self._stamp_seen(old.chat_id, now)  # it was in view until this report
+        if presence.focused and presence.chat_id:
+            self._stamp_seen(presence.chat_id, now)
         if window not in self._windows and len(self._windows) >= MAX_WINDOWS:
             stalest, _ = min(self._windows.items(), key=lambda pair: pair[1].seq)
             del self._windows[stalest]
@@ -122,6 +137,18 @@ class PresenceTracker:
         0 for every one still kept."""
         opened = [value for seq, value in self._open_log if seq > token]
         return self._open_seq, opened
+
+    def seen_at(self, chat_id: str) -> float | None:
+        """When a focused window last reported `chat_id` as its chat, or last had it in view (the
+        report that moved the window off it), on the `monotonic` clock; None when none did among
+        the `MAX_SEEN` chats kept."""
+        return self._seen.get(chat_id)
+
+    def _stamp_seen(self, chat_id: str, now: float) -> None:
+        self._seen.pop(chat_id, None)  # re-insert: the dict stays oldest first
+        self._seen[chat_id] = now
+        while len(self._seen) > MAX_SEEN:
+            del self._seen[next(iter(self._seen))]
 
     def _prune(self, now: float) -> None:
         stale = [

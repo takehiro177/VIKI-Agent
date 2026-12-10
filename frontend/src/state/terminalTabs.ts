@@ -152,6 +152,9 @@ export type TerminalLiveState = "needs" | "working" | "failed" | "done" | "ready
 export interface TerminalLiveRow {
   key: string;
   terminalId: string;
+  /** The roster id and label of the program, for the row's agent mark. */
+  agent: string;
+  label: string;
   state: TerminalLiveState;
   title: string;
   /** "folder · branch". */
@@ -202,6 +205,8 @@ export function terminalLiveRows(
     return {
       key: `terminal:${row.terminal_id}`,
       terminalId: row.terminal_id,
+      agent: row.agent,
+      label: row.label,
       state,
       title: row.title,
       caption: folderCaption(row, folders, worktrees),

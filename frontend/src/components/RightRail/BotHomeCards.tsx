@@ -121,6 +121,7 @@ function CardRow({
         type="button"
         id={titleId}
         className="bot-home-row-title"
+        title={card.title}
         onClick={() => onOpenNote(card.ref)}
       >
         {card.title}

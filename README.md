@@ -91,9 +91,9 @@ reads their results back. Turn it on in **Settings › Chat › Worker chats**.
 ### Your shell and any coding agent
 
 Start your shell, or any of 19 known coding agents you have installed, such as Codex, Gemini CLI or
-OpenCode, as a tab in the project or worktree you choose. Each tab, and its row in **Live now**,
-shows whether the program is working, waiting for you or ready; for an agent that reports no
-status of its own, that mark is a guess from its output.
+OpenCode ([all 19](#supported-agents)), as a tab in the project or worktree you choose. Each tab,
+and its row in **Live now**, shows whether the program is working, waiting for you or ready; for an
+agent that reports no status of its own, that mark is a guess from its output.
 
 [Terminals →](docs/using-the-app.md#terminals)
 
@@ -247,6 +247,35 @@ a local or cloud endpoint you connect directly.
   notes, retrospectives and better Decision questions that VIKI proposes.
 - **[Messaging](docs/messaging.md)**: optional Slack, Discord and Mattermost bridges.
 
+## Supported agents
+
+VIKI's chats, Decision and Bots run on Claude Code. In a terminal tab, start your shell or any of
+these 19 coding agents you have installed:
+
+<p>
+  <a href="https://claude.com/claude-code"><kbd><img src="frontend/public/logos/agents/claude.svg" alt="" width="16" height="16" valign="middle" /> Claude Code</kbd></a> &nbsp;
+  <a href="https://github.com/openai/codex"><kbd><img src="frontend/public/logos/agents/codex.svg" alt="" width="16" height="16" valign="middle" /> Codex</kbd></a> &nbsp;
+  <a href="https://github.com/google-gemini/gemini-cli"><kbd><img src="frontend/public/logos/agents/gemini.png" alt="" width="16" height="16" valign="middle" /> Gemini CLI</kbd></a> &nbsp;
+  <a href="https://opencode.ai"><kbd><img src="frontend/public/logos/agents/opencode.png" alt="" width="16" height="16" valign="middle" /> OpenCode</kbd></a> &nbsp;
+  <a href="https://github.com/github/copilot-cli"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="frontend/public/logos/agents/copilot-dark.svg"><img src="frontend/public/logos/agents/copilot.svg" alt="" width="16" height="16" valign="middle" /></picture> GitHub Copilot CLI</kbd></a> &nbsp;
+  <a href="https://cursor.com/cli"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="frontend/public/logos/agents/cursor-dark.svg"><img src="frontend/public/logos/agents/cursor.svg" alt="" width="16" height="16" valign="middle" /></picture> Cursor CLI</kbd></a> &nbsp;
+  <a href="https://aider.chat"><kbd><img src="frontend/public/logos/agents/aider.png" alt="" width="16" height="16" valign="middle" /> Aider</kbd></a> &nbsp;
+  <a href="https://github.com/block/goose"><kbd><img src="frontend/public/logos/agents/goose.png" alt="" width="16" height="16" valign="middle" /> Goose</kbd></a> &nbsp;
+  <a href="https://ampcode.com"><kbd><img src="frontend/public/logos/agents/amp.svg" alt="" width="16" height="16" valign="middle" /> Amp</kbd></a> &nbsp;
+  <a href="https://github.com/QwenLM/qwen-code"><kbd><img src="frontend/public/logos/agents/qwen.png" alt="" width="16" height="16" valign="middle" /> Qwen Code</kbd></a> &nbsp;
+  <a href="https://github.com/MoonshotAI/kimi-cli"><kbd><img src="frontend/public/logos/agents/kimi.png" alt="" width="16" height="16" valign="middle" /> Kimi Code</kbd></a> &nbsp;
+  <a href="https://github.com/charmbracelet/crush"><kbd><img src="frontend/public/logos/agents/crush.png" alt="" width="16" height="16" valign="middle" /> Crush</kbd></a> &nbsp;
+  <a href="https://cline.bot"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="frontend/public/logos/agents/cline-dark.svg"><img src="frontend/public/logos/agents/cline.svg" alt="" width="16" height="16" valign="middle" /></picture> Cline</kbd></a> &nbsp;
+  <a href="https://www.augmentcode.com"><kbd><img src="frontend/public/logos/agents/auggie.svg" alt="" width="16" height="16" valign="middle" /> Auggie</kbd></a> &nbsp;
+  <a href="https://factory.ai"><kbd><img src="frontend/public/logos/agents/droid.svg" alt="" width="16" height="16" valign="middle" /> Droid</kbd></a> &nbsp;
+  <a href="https://github.com/NousResearch/hermes-agent"><kbd><img src="frontend/public/logos/agents/hermes.png" alt="" width="16" height="16" valign="middle" /> Hermes Agent</kbd></a> &nbsp;
+  <a href="https://github.com/mistralai/mistral-vibe"><kbd><img src="frontend/public/logos/agents/vibe.png" alt="" width="16" height="16" valign="middle" /> Mistral Vibe</kbd></a> &nbsp;
+  <a href="https://kilocode.ai"><kbd><img src="frontend/public/logos/agents/kilo.svg" alt="" width="16" height="16" valign="middle" /> Kilo Code</kbd></a> &nbsp;
+  <a href="https://www.codebuff.com"><kbd><img src="frontend/public/logos/agents/codebuff.png" alt="" width="16" height="16" valign="middle" /> Codebuff</kbd></a>
+</p>
+
+Each icon comes from the agent maker's own site: [where each one comes from](docs/agent-logos.md).
+
 ## Bring your own model
 
 VIKI Agent runs Claude Code, Anthropic's unmodified `claude` executable, with the instructions,
@@ -341,7 +370,11 @@ Claude Agent SDK installs, and other builds run the Claude Code you install. You
 providers' terms govern your model usage, including Anthropic's terms for using a Claude plan
 with other applications, and the providers can change those terms. VIKI Agent is an independent
 project and is not affiliated with, endorsed by or sponsored by Anthropic. Claude and
-Claude Code are trademarks of Anthropic, PBC.
+Claude Code are trademarks of Anthropic, PBC. The other agent names, logos and icons under
+[Supported agents](#supported-agents) are trademarks of their respective owners. VIKI Agent shows
+them only to identify those agents and starts an agent only when you have installed it; it is not
+affiliated with, endorsed by or sponsored by their owners. [Where each icon comes
+from](docs/agent-logos.md).
 
 ## Contributing
 

@@ -138,9 +138,12 @@ test("renders only the non-empty groups, in order, each counted; an empty one is
   const { container } = render(<AgentRuns {...baseProps({ sessions })} />);
 
   const headings = [...container.querySelectorAll(".run-group .lbl")].map((el) => el.textContent);
-  expect(headings).toEqual(["Needs you (1)", "Ready for review (1)"]);
+  expect(headings).toEqual(["Needs you 1", "Ready for review 1"]);
   expect(screen.queryByText(/^Working/)).toBeNull();
-  expect(container.querySelector(".run-done summary")?.textContent).toBe("Done (1)");
+  expect(container.querySelector(".run-done summary")?.textContent).toBe("Done 1");
+  // The count is its own span so CSS can colour it, as "LABEL n" in Bot Home's group heads.
+  expect(container.querySelector(".run-group .lbl .run-group-count")?.textContent).toBe("1");
+  expect(container.querySelector(".run-done summary .run-group-count")?.textContent).toBe("1");
   expect(container.querySelector('[data-run-key="s1:r1"]')).toBeTruthy();
   expect(container.querySelector('[data-run-key="s1:r2"]')).toBeTruthy();
   expect(container.querySelector('[data-run-key="s2:r3"]')).toBeTruthy();
@@ -514,7 +517,7 @@ test("a Done fold the user opened stays open after Peek, then Back, on a done ro
     }),
   };
   const { container } = render(<AgentRuns {...baseProps({ sessions, api })} />);
-  fireEvent.click(screen.getByText("Done (1)"));
+  fireEvent.click(container.querySelector(".run-done summary") as HTMLElement);
   expect((container.querySelector(".run-done") as HTMLDetailsElement).open).toBe(true);
 
   fireEvent.click(container.querySelector('[data-run-key="s1:r1"] .run-open') as HTMLElement);
@@ -536,7 +539,7 @@ test("a Done fold the user opened stays open after Peek on a row outside Done, t
     }),
   };
   const { container } = render(<AgentRuns {...baseProps({ sessions, api })} />);
-  fireEvent.click(screen.getByText("Done (1)"));
+  fireEvent.click(container.querySelector(".run-done summary") as HTMLElement);
   expect((container.querySelector(".run-done") as HTMLDetailsElement).open).toBe(true);
   // Let jsdom's queued "toggle" task run, as a browser would long before the user's next
   // click: only then has onToggle's state update landed, before Peek unmounts this details
@@ -621,7 +624,7 @@ test("an ended row (session closed, block still running) shows no Stop even with
   const sessions = { s1: view("s1", { closed: true, turns: [turn("t0", [routing("r1")])] }) };
   const { container } = render(<AgentRuns {...baseProps({ sessions, runs: fakeRunsApi() })} />);
   expect(container.querySelector('[data-run-key="s1:r1"] .run-stop')).toBeNull();
-  expect(container.querySelector(".run-done summary")?.textContent).toBe("Done (1)");
+  expect(container.querySelector(".run-done summary")?.textContent).toBe("Done 1");
 });
 
 test.each(["idle", "sending"] as const)(
@@ -786,7 +789,7 @@ test("a shell row shows its command and chat with an age, counted in Working, wi
         })}
       />,
     );
-    expect(container.querySelector(".run-group .lbl")?.textContent).toBe("Working (2)");
+    expect(container.querySelector(".run-group .lbl")?.textContent).toBe("Working 2");
     expect(screen.queryByText("No agent runs in open chats.")).toBeNull();
     const rows = container.querySelectorAll(".run.chat-home-shell");
     expect(rows).toHaveLength(2);
@@ -807,7 +810,7 @@ test("shell rows come after the running runs and add to their Working count", ()
   const { container } = render(
     <AgentRuns {...baseProps({ sessions, shells: [shellRow({ sessionId: "s1" })] })} />,
   );
-  expect(container.querySelector(".run-group .lbl")?.textContent).toBe("Working (2)");
+  expect(container.querySelector(".run-group .lbl")?.textContent).toBe("Working 2");
   const keys = [...container.querySelectorAll(".run-group .run")].map(
     (el) => el.getAttribute("data-run-key") ?? "shell",
   );
@@ -904,4 +907,16 @@ test("CSS: the shell icon box is 18px, as wide as the subagent face, glyph centr
   const icon = ruleIn(readCss(import.meta.url, "AgentRuns.css"), ".chat-home-shell-icon");
   expect(icon).toMatch(/width:\s*18px/);
   expect(icon).toMatch(/justify-content:\s*center/);
+});
+
+test("CSS: a group's count is dim, the Needs you count takes the accent, rows sit on the 7px text edge", () => {
+  const css = readCss(import.meta.url, "AgentRuns.css");
+  expect(ruleIn(css, ".run-group-count")).toMatch(/color:\s*var\(--t3\)/);
+  expect(ruleIn(css, '.run-group[data-group="needs"] .run-group-count')).toMatch(
+    /color:\s*var\(--run-count-needs\)/,
+  );
+  expect(css).toMatch(/--run-count-needs:\s*var\(--or\)/);
+  // Heads and the fold sit on edge 0; a row paints a hover fill, so its text keeps edge 7.
+  expect(ruleIn(css, ".run-group-head")).toMatch(/margin:\s*0 0 4px/);
+  expect(ruleIn(css, ".run")).toMatch(/padding:\s*10px 7px/);
 });

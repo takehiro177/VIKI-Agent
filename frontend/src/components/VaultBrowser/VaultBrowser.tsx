@@ -729,6 +729,7 @@ function ExcerptDialog({
         <p>{EXCERPT_COPY.notice}</p>
         <button
           type="button"
+          className="btn go sm"
           disabled={!preview}
           onClick={() => {
             if (!preview) return;
@@ -2039,7 +2040,7 @@ export function VaultBrowser({
       {recoveryCount > 0 ? (
         <p role="status" className="vault-notice">
           A save or note operation didn't finish.{" "}
-          <button type="button" onClick={openRecovery}>
+          <button type="button" className="btn txt sm" onClick={openRecovery}>
             Review recovery
           </button>
         </p>
@@ -2049,6 +2050,7 @@ export function VaultBrowser({
           The overview couldn't be read.{" "}
           <button
             type="button"
+            className="btn txt sm"
             onClick={() => {
               reloadOverview();
               // The line, and this button with it, leaves while the overview is read again.
@@ -2136,6 +2138,7 @@ export function VaultBrowser({
                     This overview may be out of date: it couldn't be read again.{" "}
                     <button
                       type="button"
+                      className="btn txt sm"
                       onClick={() => {
                         reloadOverview();
                         // The line, and this button with it, leaves while the overview is read again.
@@ -2254,7 +2257,12 @@ export function VaultBrowser({
                 {tag ? (
                   <p className="vault-tag-filter">
                     {`Tagged #${tag}`}{" "}
-                    <button type="button" aria-label="Clear tag filter" onClick={clearTag}>
+                    <button
+                      type="button"
+                      aria-label="Clear tag filter"
+                      title="Clear tag filter"
+                      onClick={clearTag}
+                    >
                       ×
                     </button>
                   </p>

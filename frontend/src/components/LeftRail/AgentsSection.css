@@ -15,7 +15,7 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin: 0 8px 4px;
+  margin: 0 0 4px;
 }
 
 .rail-agents-count {
@@ -28,7 +28,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 8px;
+  padding: 0;
   font-size: 13px;
   color: var(--t1);
 }
@@ -60,9 +60,9 @@ button.agent:focus-visible {
 }
 
 /* A roster row's expanded profile: its description, then Model/Tools/Last run. Padding lines
-   the text under the name, not the face (8px row padding + 24px face + 10px gap). */
+   the text under the name, not the face (24px face + 10px gap). */
 .agent-details {
-  padding: 2px 8px 8px 42px;
+  padding: 2px 0 8px 34px;
   font-size: 12px;
   color: var(--t3);
 }
@@ -75,5 +75,5 @@ button.agent:focus-visible {
    itself, as AgentRuns' Done summary does, so this places it and adds no copy of that look. */
 .agents-library > summary {
   cursor: pointer;
-  margin: 14px 8px 4px;
+  margin: 14px 0 4px;
 }

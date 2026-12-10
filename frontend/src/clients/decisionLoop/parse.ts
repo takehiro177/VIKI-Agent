@@ -16,6 +16,7 @@ import {
   isQuestionProposalItem,
   type QuestionProposalItem,
 } from "../../state/decisionsApi";
+import type { LiveNowState } from "../../state/liveNow";
 import {
   ACTION_TYPES,
   type ActionType,
@@ -69,6 +70,13 @@ import {
   OUTCOMES,
   type PageMissions,
   type PageView,
+  PICTURE_ACTIONS,
+  PICTURE_COUNTS,
+  PICTURE_FLAGS,
+  PICTURE_SOURCES,
+  type PictureKind,
+  type PictureLineView,
+  type PictureView,
   type PlanHold,
   POLICIES,
   type QuestionProposalView,
@@ -130,6 +138,10 @@ const MAX_LEARNING_BINS = 5;
 const LEARNING_BIN_KEYS = ["0:0.2", "0.2:0.4", "0.4:0.6", "0.6:0.8", "0.8:1"] as const;
 const MAX_LEARNING_QUESTIONS = 7;
 const SHADOW_SETTINGS: readonly ShadowSetting[] = ["off", ...VERSION_SETTINGS];
+/** Not set by the wire contract: the picture's lines, kept finite. */
+const MAX_PICTURE_LINES = 20;
+const LIVE_NOW_STATES: readonly LiveNowState[] = ["needs", "working", "failed", "done", "ready"];
+const PICTURE_STATES = ["off", "none", "seen"] as const;
 
 const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -830,26 +842,84 @@ function learningView(value: unknown): value is LearningView {
 
 const COUNT_KEYS = ["shown", ...FEEDBACK] as const;
 
-function pageView(value: unknown): value is PageView {
+// ---- the picture: one that cannot be read is null and a line that cannot be read is dropped,
+// so the rest of the page stays usable ----
+function pictureLine(value: unknown): value is PictureLineView {
+  if (!exact(value, PICTURE_LINE_KEYS)) return false;
+  const kind = value.kind;
+  if (!oneOf(kind, Object.keys(PICTURE_FLAGS) as PictureKind[])) return false;
+  const chat = kind === "chat";
   return (
-    exact(value, [
-      "enabled",
-      "paused_until",
-      "focus_until",
-      "status",
-      "model",
-      "today",
-      "privacy",
-      "muted",
-      "held_back",
-      "recent",
-      "counts",
-      "missions",
-      "changes",
-      "message_drafts",
-      "data",
-      "learning",
-    ]) &&
+    oneOf(value.flag, PICTURE_FLAGS[kind]) &&
+    text(value.key, MAX_REF) &&
+    (chat ? nullableOneOf(value.state, LIVE_NOW_STATES) : value.state === null) &&
+    text(value.title, MAX_TEXT) &&
+    stampOrBlank(value.since) &&
+    oneOf(value.source, PICTURE_SOURCES) &&
+    (value.percent === null || (value.flag === "context_full" && cost(value.percent))) &&
+    (value.worktree === null || (chat && text(value.worktree, MAX_LABEL))) &&
+    itemAction(value.action) &&
+    oneOf(value.action.type, PICTURE_ACTIONS)
+  );
+}
+const PICTURE_LINE_KEYS = [
+  "kind",
+  "key",
+  "flag",
+  "state",
+  "title",
+  "since",
+  "source",
+  "percent",
+  "worktree",
+  "action",
+] as const;
+function parsePicture(value: unknown): PictureView | null {
+  if (
+    !exact(value, ["state", "at", "chats", "counts", "lines"]) ||
+    !oneOf(value.state, PICTURE_STATES) ||
+    !stampOrBlank(value.at) ||
+    !flag(value.chats) ||
+    !countMap(value.counts, PICTURE_COUNTS) ||
+    !Array.isArray(value.lines)
+  )
+    return null;
+  return {
+    state: value.state,
+    at: value.at,
+    chats: value.chats,
+    counts: value.counts as PictureView["counts"],
+    lines: value.lines.filter(pictureLine).slice(0, MAX_PICTURE_LINES),
+  };
+}
+
+/** A page as sent: `picture` is absent from an older server's. */
+type PageWire = Omit<PageView, "picture"> & { picture?: unknown };
+
+function pageView(value: unknown): value is PageWire {
+  return (
+    exactBesides(
+      value,
+      [
+        "enabled",
+        "paused_until",
+        "focus_until",
+        "status",
+        "model",
+        "today",
+        "privacy",
+        "muted",
+        "held_back",
+        "recent",
+        "counts",
+        "missions",
+        "changes",
+        "message_drafts",
+        "data",
+        "learning",
+      ],
+      ["picture"],
+    ) &&
     flag(value.enabled) &&
     stampOrBlank(value.paused_until) &&
     stampOrBlank(value.focus_until) &&
@@ -874,8 +944,9 @@ function pageView(value: unknown): value is PageView {
 /** POST `report`, POST `preferences`, POST `key`, DELETE `key`. */
 export function parsePage(value: unknown): PageView | null {
   if (!pageView(value)) return null;
+  const page = { ...value, picture: parsePicture(value.picture) };
   const missions = value.missions as MissionsWire;
-  return missions.workers === undefined ? { ...value, missions: withWorkers(missions) } : value;
+  return missions.workers === undefined ? { ...page, missions: withWorkers(missions) } : page;
 }
 
 function callSummary(value: unknown): value is CallSummary {
