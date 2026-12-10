@@ -6,7 +6,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { Markdown } from "./Markdown";
+import { MAX_MARKDOWN_BYTES, Markdown, overMarkdownBytes } from "./Markdown";
 import {
   type MarkdownParser,
   MarkdownParserContext,
@@ -296,4 +296,42 @@ test("a parse answer that formats the text after its commit announces itself, on
   rerender(wrap(<Markdown text="**a** b c" streaming onOpenUrl={onOpenUrl} />));
   expect(container.querySelector("strong")?.textContent).toBe("a");
   expect(formats).toHaveBeenCalledTimes(1);
+});
+
+test("overMarkdownBytes agrees with the UTF-8 byte count on both sides of the cap", () => {
+  const cases: Array<[string, number, boolean]> = [
+    ["a", 262_144, false],
+    ["a", 262_145, true],
+    ["é", 131_072, false],
+    ["é", 131_073, true],
+    ["あ", 87_381, false],
+    ["あ", 87_382, true],
+    ["\u{1F600}", 65_536, false],
+    ["\u{1F600}", 65_537, true],
+    ["\uD800", 87_381, false],
+    ["\uD800", 87_382, true],
+  ];
+  for (const [unit, count, over] of cases) {
+    const s = unit.repeat(count);
+    const expected = new TextEncoder().encode(s).byteLength > MAX_MARKDOWN_BYTES;
+    expect(expected).toBe(over);
+    expect(overMarkdownBytes(s)).toBe(over);
+  }
+  const mixed = "a".repeat(262_141) + "あ";
+  expect(overMarkdownBytes(mixed)).toBe(false);
+  expect(overMarkdownBytes(`${mixed}a`)).toBe(true);
+});
+
+test("a text its length decides is never encoded", () => {
+  const encode = vi.spyOn(TextEncoder.prototype, "encode");
+  try {
+    expect(overMarkdownBytes("x".repeat(1000))).toBe(false);
+    expect(encode).toHaveBeenCalledTimes(0);
+    expect(overMarkdownBytes("x".repeat(262_145))).toBe(true);
+    expect(encode).toHaveBeenCalledTimes(0);
+    expect(overMarkdownBytes("あ".repeat(87_382))).toBe(true);
+    expect(encode).toHaveBeenCalledTimes(1);
+  } finally {
+    encode.mockRestore();
+  }
 });

@@ -15,6 +15,7 @@ import type { PermissionRequestedData } from "../../protocol";
 import type { RunRow } from "../../state/runGroups";
 import type { RoutingBlock } from "../../state/view";
 import { narrowBlock, readCss, ruleIn } from "../../testing/css";
+import { restoreDocumentVisibility, setDocumentHidden } from "../../testing/visibility";
 import { PEEK_POLL_MS, RunPeek } from "./RunPeek";
 import { ANSWER_SETTLE_MS } from "./useAnswerHold";
 
@@ -111,6 +112,7 @@ beforeEach(() => {
   vi.useFakeTimers();
 });
 afterEach(() => {
+  restoreDocumentVisibility();
   cleanup();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -158,6 +160,37 @@ test("polls again after pollMs while the run is still running", async () => {
   await advance(PEEK_POLL_MS);
   expect(calls).toHaveLength(2);
   expect(calls[1]).toMatchObject({ sessionId: SESSION_ID, blockId: "b1" });
+});
+
+test("a running run is not re-read while the window is hidden; it is re-read as soon as it shows", async () => {
+  const { api, calls, pending } = fakeApi();
+  render(
+    <RunPeek
+      row={makeRow({ status: "running" })}
+      chat="Research session"
+      api={api}
+      nowMs={0}
+      onBack={vi.fn()}
+      onJump={vi.fn()}
+    />,
+  );
+  await settle();
+  pending[0]?.resolve(transcript());
+  await settle();
+  expect(calls).toHaveLength(1);
+
+  act(() => setDocumentHidden(true));
+  await advance(PEEK_POLL_MS * 3);
+  expect(calls).toHaveLength(1);
+
+  act(() => setDocumentHidden(false));
+  await settle();
+  expect(calls).toHaveLength(2);
+
+  pending[1]?.resolve(transcript());
+  await settle();
+  await advance(PEEK_POLL_MS);
+  expect(calls).toHaveLength(3);
 });
 
 test("a rerender to a completed block issues exactly one more read, then stops", async () => {

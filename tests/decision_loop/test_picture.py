@@ -1,7 +1,7 @@
 """Tests for the pure picture model: each chat flag at its limit minus one second and at the
-limit, which chats are left out, the entity flags, the caps, the chat switch and the worktree
-links. Every time is a parameter, so nothing reads a clock. The limits are written as numbers
-here on purpose: a changed constant must break a test."""
+limit, which chats are left out, the entity flags, the terminal, limit and card flags, the caps,
+the chat switch and the worktree links. Every time is a parameter, so nothing reads a clock. The
+limits are written as numbers here on purpose: a changed constant must break a test."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from viki_agent.automation.brief import InboxFacts, TaskFacts, TaskItem, VaultFacts
+from viki_agent.automation.card_body import CardFacts
 from viki_agent.automation.kanban import Card, KanbanRead
 from viki_agent.code.worktrees import WorktreeView
 from viki_agent.decision_loop import contracts, picture
@@ -21,6 +22,9 @@ from viki_agent.decision_loop.picture import (
     COUNTS,
     ChatFacts,
     Picture,
+    Readings,
+    TerminalFacts,
+    Tree,
     WorktreeLinks,
     build_picture,
     links_of,
@@ -83,6 +87,8 @@ def pic(
     watch_approvals: bool = True,
     obs: Observation | None = None,
     links: WorktreeLinks = NO_LINKS,
+    readings: Readings | None = None,
+    plan: Mapping[str, object] | None = None,
 ) -> Picture:
     seen = opened or {}
     return build_picture(
@@ -100,6 +106,8 @@ def pic(
         watch_approvals=watch_approvals,
         obs=obs or observation(),
         links=links,
+        readings=readings,
+        plan=plan,
     )
 
 
@@ -500,8 +508,26 @@ def test_the_total_cap_cuts_from_the_end_of_the_line_order(monkeypatch: pytest.M
 
 def test_the_default_caps() -> None:
     assert (picture.MAX_LINES_PER_KIND, picture.MAX_LINES) == (5, 20)
-    assert picture.KINDS == ("chat", "card", "check", "task")
-    assert picture.COUNTS == ("chats", "worktrees", "cards", "checks", "approvals", "tasks")
+    assert picture.KINDS == (
+        "chat",
+        "terminal",
+        "limit",
+        "card",
+        "pull",
+        "worktree",
+        "check",
+        "task",
+    )
+    assert picture.COUNTS == (
+        "chats",
+        "terminals",
+        "worktrees",
+        "pulls",
+        "cards",
+        "checks",
+        "approvals",
+        "tasks",
+    )
     assert picture.CHAT_FLAGS == ("waiting", "failed", "stalled", "unopened", "context_full")
     assert picture.CONTEXT_FULL_PERCENT > contracts.CONTEXT_NEARLY_FULL
 
@@ -545,3 +571,250 @@ def test_links_map_owner_sessions_and_session_roots_to_worktree_names() -> None:
 def test_links_of_nothing_is_empty() -> None:
     links = links_of((), ())
     assert (links.count, dict(links.by_session)) == (0, {})
+
+
+def test_links_carry_each_worktree_row_and_each_sessions_worktree_id() -> None:
+    views = (view("w1", "feat-a", owner="s-owner"), view("w2", "feat-b"), view("w3", "feat-c"))
+    roots = (
+        {"session_id": "s-root", "worktree_id": "w2"},
+        {"session_id": "s-gone", "worktree_id": "w-missing"},
+        {"session_id": "s-owner", "worktree_id": "w3"},
+    )
+    links = links_of(views, roots)
+    assert links.trees == (
+        Tree("w1", "code-a", "feat-a", "ready"),
+        Tree("w2", "code-a", "feat-b", "ready"),
+        Tree("w3", "code-a", "feat-c", "ready"),
+    )
+    assert dict(links.tree_of) == {"s-owner": "w1", "s-root": "w2"}
+    assert (WorktreeLinks(0, {}).trees, dict(WorktreeLinks(0, {}).tree_of)) == ((), {})
+
+
+# ---- terminal and limit flags -----------------------------------------------------------------
+
+
+def terminal(
+    terminal_id: str = "t1", flag: str = "waiting", ago: float = 700, **changes: Any
+) -> TerminalFacts:
+    base = TerminalFacts(terminal_id, "code-a", "w1", "Shell", flag, MONO - ago)
+    return replace(base, **changes)
+
+
+def with_terminals(*found: TerminalFacts, total: int | None = None) -> Readings:
+    return Readings(terminals=found, terminal_count=len(found) if total is None else total)
+
+
+RESET = int(WALL.timestamp()) + 3600
+
+
+def plan_of(**use: float) -> dict[str, object]:
+    windows = {name: {"utilization": value, "resets_at": RESET} for name, value in use.items()}
+    return {"windows": windows}
+
+
+def test_terminal_and_limit_flags_at_their_limits() -> None:
+    assert pic(readings=with_terminals(terminal(ago=599))).lines == ()
+    assert flags(pic(readings=with_terminals(terminal(ago=600)))) == [("t1", "waiting")]
+    assert pic(plan=plan_of(five_hour=0.79)).lines == ()
+    assert flags(pic(plan=plan_of(five_hour=0.8))) == [("five_hour", "nearly_full")]
+    assert flags(pic(plan=plan_of(seven_day=0.8))) == [("seven_day", "nearly_full")]
+
+
+def test_a_failed_terminal_is_flagged_at_once_and_a_waiting_one_only_after_its_limit() -> None:
+    result = pic(readings=with_terminals(terminal("t1", "failed", ago=1)))
+    assert flags(result) == [("t1", "failed")]
+
+
+def test_a_terminal_line_carries_its_label_worktree_action_and_time() -> None:
+    links = WorktreeLinks(1, {}, (Tree("w1", "code-a", "feat-a", "ready"),))
+    (line,) = pic(readings=with_terminals(terminal(ago=700)), links=links).lines
+    assert line == picture.PictureLine(
+        "terminal",
+        "t1",
+        "waiting",
+        "Shell",
+        WALL - timedelta(seconds=700),
+        "terminals",
+        contracts.ActionSpec("open_code", "Open in Code", False, workspace_id="code-a"),
+        worktree="feat-a",
+    )
+    (loose,) = pic(readings=with_terminals(terminal(worktree_id=None))).lines
+    assert loose.worktree is None
+    (unknown,) = pic(readings=with_terminals(terminal(worktree_id="w9")), links=links).lines
+    assert unknown.worktree is None
+
+
+def test_terminal_lines_are_oldest_first_and_counted_apart_from_the_lines() -> None:
+    found = (
+        terminal("t-new", "failed", ago=10),
+        terminal("t-old", "waiting", ago=900),
+        terminal("t-quiet", "waiting", ago=5),
+    )
+    result = pic(readings=with_terminals(*found, total=7))
+    assert [line.key for line in result.lines] == ["t-old", "t-new"]
+    assert result.counts["terminals"] == 7
+
+
+def test_terminals_follow_the_chat_switch() -> None:
+    readings = with_terminals(terminal("t1", "failed"))
+    result = pic(readings=readings, watch_chats=False)
+    assert result.lines == ()
+    assert result.counts["terminals"] == 0
+    assert pic(readings=readings).counts["terminals"] == 1
+
+
+def test_a_limit_line_has_no_action_and_names_the_window_percent_and_reset() -> None:
+    (line,) = pic(plan=plan_of(seven_day=0.8)).lines
+    assert line == picture.PictureLine(
+        "limit",
+        "seven_day",
+        "nearly_full",
+        "",
+        None,
+        "plan limits",
+        None,
+        percent=80,
+        until=datetime.fromtimestamp(RESET, UTC),
+    )
+
+
+def test_limit_lines_cap_their_percent_and_follow_the_window_order() -> None:
+    result = pic(plan=plan_of(seven_day=0.95, five_hour=1.4))
+    assert [(line.key, line.percent) for line in result.lines] == [
+        ("five_hour", 100),
+        ("seven_day", 95),
+    ]
+
+
+def test_a_limit_whose_reset_is_not_ahead_or_past_the_calendar() -> None:
+    stale = {"windows": {"five_hour": {"utilization": 0.9, "resets_at": int(WALL.timestamp())}}}
+    assert pic(plan=stale).lines == ()
+    ahead = {"windows": {"five_hour": {"utilization": 0.9, "resets_at": int(WALL.timestamp()) + 1}}}
+    assert flags(pic(plan=ahead)) == [("five_hour", "nearly_full")]
+    far = {"windows": {"five_hour": {"utilization": 0.9, "resets_at": 10**18}}}
+    (line,) = pic(plan=far).lines
+    assert line.until is None
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        pytest.param(None, id="no-reading"),
+        pytest.param({}, id="no-windows"),
+        pytest.param({"windows": "full"}, id="windows-not-a-mapping"),
+        pytest.param({"windows": {"five_hour": "full", "seven_day": None}}, id="parts-not-maps"),
+        pytest.param({"utilization": 0.99, "resets_at": RESET}, id="only-top-level"),
+    ],
+)
+def test_a_plan_reading_without_windows_makes_no_limit_line(
+    plan: Mapping[str, object] | None,
+) -> None:
+    assert pic(plan=plan).lines == ()
+
+
+# ---- card flags -------------------------------------------------------------------------------
+
+
+def body(**changes: Any) -> CardFacts:
+    return replace(CardFacts(False, "", None, None, None), **changes)
+
+
+def card_lines(
+    status: str, facts: CardFacts | None, ref: str = "kanban/a.md"
+) -> tuple[picture.PictureLine, ...]:
+    obs = observation(kanban=KanbanRead((card(ref, status, WALL, "Alpha"),), (), True))
+    readings = Readings(cards={} if facts is None else {ref: facts})
+    return pic(obs=obs, readings=readings).lines
+
+
+@pytest.mark.parametrize(
+    ("status", "facts", "flag"),
+    [
+        pytest.param("blocked", None, "needs_you", id="no-body"),
+        pytest.param("blocked", body(), "needs_you", id="empty-body"),
+        pytest.param("blocked", body(asks=True, question="Which one?"), "question", id="asks"),
+        pytest.param(
+            "review",
+            body(asks=True, question="Which one?", verdict="PASS"),
+            "verdict_pass",
+            id="review-verdict-over-answered-question",
+        ),
+        pytest.param("review", body(asks=True, verdict="FAIL"), "verdict_fail", id="review-fail"),
+        pytest.param(
+            "review",
+            body(asks=True, question="Which one?"),
+            "needs_you",
+            id="review-question-without-verdict",
+        ),
+        pytest.param("review", body(verdict="FAIL"), "verdict_fail", id="fail"),
+        pytest.param("review", body(verdict="PASS"), "verdict_pass", id="pass"),
+        pytest.param("review", body(), "needs_you", id="review-without-verdict"),
+        pytest.param("blocked", body(verdict="FAIL"), "needs_you", id="verdict-needs-review"),
+    ],
+)
+def test_card_flags_follow_the_body(status: str, facts: CardFacts | None, flag: str) -> None:
+    (line,) = card_lines(status, facts)
+    assert (line.key, line.flag, line.title) == ("kanban/a.md", flag, "Alpha")
+
+
+def test_a_card_line_carries_the_question_and_its_done_items() -> None:
+    (asking,) = card_lines("blocked", body(asks=True, question="Which one?", done=2, total=5))
+    assert (asking.detail, asking.count, asking.total) == ("Which one?", 2, 5)
+    (verdict,) = card_lines("review", body(question="Left over", verdict="PASS", done=5, total=5))
+    assert (verdict.detail, verdict.count, verdict.total) == ("", 5, 5)
+    (plain,) = card_lines("blocked", None)
+    assert (plain.detail, plain.count, plain.total) == ("", None, None)
+    (no_items,) = card_lines("blocked", body(asks=True, question="Which one?"))
+    assert (no_items.count, no_items.total) == (None, None)
+
+
+def test_a_body_of_a_card_that_does_not_wait_makes_no_line() -> None:
+    assert card_lines("working", body(asks=True, question="Which one?")) == ()
+
+
+def test_card_bodies_do_not_change_the_card_count_or_the_kanban_switch() -> None:
+    obs = observation(kanban=_cards())
+    asks = Readings(cards={"kanban/a.md": body(asks=True, question="Which one?")})
+    result = pic(obs=obs, readings=asks)
+    assert result.counts["cards"] == 6
+    assert [(line.key, line.flag) for line in result.lines] == [
+        ("kanban/b.md", "needs_you"),
+        ("kanban/a.md", "question"),
+    ]
+    assert pic(obs=obs, readings=asks, watch_kanban=False).lines == ()
+
+
+# ---- the new vocabulary -----------------------------------------------------------------------
+
+
+def test_the_vocabulary_names_every_kind_with_its_flags_and_sources() -> None:
+    assert tuple(picture.FLAGS) == picture.KINDS
+    assert dict(picture.FLAGS) == {
+        "chat": ("waiting", "failed", "stalled", "unopened", "context_full"),
+        "terminal": ("waiting", "failed"),
+        "limit": ("nearly_full",),
+        "card": ("question", "verdict_fail", "verdict_pass", "needs_you"),
+        "pull": ("checks_failed", "changes_requested"),
+        "worktree": ("conflict", "merged", "uncommitted", "behind"),
+        "check": ("failed",),
+        "task": ("overdue",),
+    }
+    assert picture.SOURCES == (
+        "chat watch",
+        "terminals",
+        "plan limits",
+        "kanban",
+        "github",
+        "git",
+        "saved checks",
+        "vault tasks",
+    )
+
+
+def test_the_new_limits_have_their_starting_values() -> None:
+    assert (
+        picture.TERMINAL_WAIT_LIMIT_S,
+        picture.LIMIT_FULL_PERCENT,
+        picture.UNCOMMITTED_LIMIT_S,
+        picture.BEHIND_LIMIT,
+    ) == (600, 80, 7200, 10)

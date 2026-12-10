@@ -303,14 +303,22 @@ drop the scope's self-improvement candidates there (`forget_improve`).
 
 The picture. Just before it detects, a cycle sets the chat watch's `waking` (`chats`) to Chats
 and runs (`decision.watch.chats`) and reads its snapshot on the event loop; a cycle that does not
-run, Decision off, paused, unattended or its settings unread, sets `waking` false. One worker
-thread then reads which of those chats a stored mission names (`MissionService.missions_among`)
-and the worktree links (`worktrees`); `picture.build_picture` builds the picture on the loop at
-one clock read, leaving out those mission chats and VIKI's own chat (`decision.launcher_session`),
-with `PresenceTracker.seen_at` as when each chat was last opened and the focused window's chat
-as the one open now. The engine keeps it (`picture`), and the observation the cycle detects over
-carries it (`Observation.picture`). A failed picture logs one fixed line with the error's code
-and leaves None; the cycle goes on. A halt there halts the cycle.
+run, Decision off, paused, unattended or its settings unread, sets `waking` false. The sight
+(`sight.Sight`) then picks, on the loop, the waiting cards whose bodies to read (none while
+Kanban is off). One worker thread reads which of those chats a stored mission names
+(`MissionService.missions_among`), the worktree links (`worktrees`) and those card bodies. Back
+on the loop, at one clock read, the sight's `step` keeps the card reads, takes the git health and
+pull-request reads that finished and starts the due ones as jobs of their own (a pass never
+waits on them), given the chats the picture keeps (none while Chats and runs is off), the
+pull-request switch (`decision.watch.pulls`) and, for the terminals, Chats and runs. While Chats
+and runs is off the picture is given no git health, so no git line shows while git is not read.
+`picture.build_picture` builds the picture from those readings and the newest plan reading,
+leaving out those mission chats and VIKI's own chat (`decision.launcher_session`), with
+`PresenceTracker.seen_at` as when each chat was last opened and the focused window's chat as the
+one open now. The engine keeps it (`picture`), and the observation the cycle detects over carries
+it (`Observation.picture`). A failed picture logs one fixed line with the error's code and leaves
+None; the cycle goes on. A halt there halts the cycle. `stop` closes the sight first, so no read
+starts after it.
 
 Logs hold fixed text and codes only: never the key, a request or an answer. A failed cycle's
 line names the step it was at (`_Run.step`, a fixed name) and the error's code, with the store's
@@ -331,6 +339,7 @@ from datetime import date, datetime, timedelta, tzinfo
 from pathlib import PurePosixPath
 
 from viki_agent import protection
+from viki_agent.automation.card_body import CardFacts
 from viki_agent.automation.kanban import KanbanRead
 from viki_agent.automation.routines import parse_stamp
 from viki_agent.automation.scheduler import Clock
@@ -415,6 +424,7 @@ from viki_agent.decision_loop.picture import ChatSource, Picture, WorktreeLinks,
 from viki_agent.decision_loop.plan_brake import PlanReading, no_reading, plan_hold
 from viki_agent.decision_loop.presence import PresenceTracker
 from viki_agent.decision_loop.proposals import QuestionProposals
+from viki_agent.decision_loop.sight import Sight
 from viki_agent.decision_loop.state import History, Mention, Owner
 from viki_agent.decision_loop.stats import DecisionLoopStats, LearningRow
 from viki_agent.decision_loop.store import DecisionLoopStore
@@ -523,7 +533,9 @@ class DecisionLoopEngine:
     checks (None: no saved check is read or started). `inbox` reads and starts the inbox
     suggestion run (None: no inbox suggestion is read or started). `chats` is the chat watch the
     picture reads (None: a picture with no chats). `worktrees()` reads the worktree rows and the
-    sessions tied to them, in a worker thread (None: no worktree).
+    sessions tied to them, in a worker thread (None: no worktree). `sight` reads the cards'
+    bodies, the worktrees' git health, their pull requests and the terminals for the picture
+    (None: a sight with no reader, which reads nothing).
     """
 
     def __init__(
@@ -554,6 +566,7 @@ class DecisionLoopEngine:
         inbox: InboxHost | None = None,
         chats: ChatSource | None = None,
         worktrees: Callable[[], WorktreeLinks] | None = None,
+        sight: Sight | None = None,
     ) -> None:
         self._store = store
         self._stats = DecisionLoopStats(store.store)
@@ -580,6 +593,7 @@ class DecisionLoopEngine:
         self._inbox = inbox
         self._chats = chats
         self._worktrees = worktrees
+        self._sight = Sight() if sight is None else sight
         self._picture: Picture | None = None
         # an inbox host that forgets its started keys on a relaunch pre-runs only a state raised
         # since this instant, so a stored one is not sent again on every launch
@@ -653,8 +667,9 @@ class DecisionLoopEngine:
             self._task = asyncio.create_task(self._loop())
 
     async def stop(self) -> None:
-        """Halt every cycle and key test at its next safe point, cancelling a request in
-        flight, and wait for the clock to end."""
+        """Close the sight, so no read starts after this, halt every cycle and key test at its
+        next safe point, cancelling a request in flight, and wait for the clock to end."""
+        self._sight.close()
         self._closing = True
         for run in list(self._runs):
             self._halt(run)
@@ -898,22 +913,44 @@ class DecisionLoopEngine:
     async def _take_picture(
         self, run: _Run, obs: Observation, settings: DecisionSettings, today: date
     ) -> Picture | None:
-        """Build and keep the pass's picture: the chat watch read on the loop, VIKI's own chats
-        and the worktree links in one worker thread, the build on the loop at one clock read. A
-        failure is logged by its code and keeps None; a halt propagates."""
+        """Build and keep the pass's picture: the chat watch read and the cards due on the loop,
+        VIKI's own chats, the worktree links and the card bodies in one worker thread, then the
+        sight's step and the build on the loop at one clock read. A failure is logged by its
+        code and keeps None; a halt propagates."""
         try:
             chats = ()
             if self._chats is not None:
                 self._chats.waking = settings.watch_chats
                 chats = self._chats.snapshot()
             ids = [chat.session_id for chat in chats]
-            missions, links = await _until_halted(run, asyncio.to_thread(self._picture_reads, ids))
+            cards = obs.kanban.cards if settings.watch_kanban and obs.kanban is not None else ()
+            due = self._sight.cards_due(obs.scope, cards)
+            missions, links, read = await _until_halted(
+                run, asyncio.to_thread(self._picture_reads, ids, obs.scope, due)
+            )
             own = missions | {settings.launcher_session} if settings.launcher_session else missions
+            # the chats `build_picture` keeps: the sight reads a tree only for one of them
+            kept = (
+                [c for c in chats if not c.read_only and c.session_id not in own]
+                if settings.watch_chats
+                else []
+            )
+            mono = self._clock.monotonic()
+            readings = self._sight.step(
+                mono=mono,
+                chats=kept,
+                links=links,
+                pulls_on=settings.watch_pulls,
+                terminals_on=settings.watch_chats,
+                cards=read,
+            )
+            if not settings.watch_chats:  # git is not read now: a kept reading shows nothing
+                readings = replace(readings, health={})
             presence = self._presence.current()
             picture = build_picture(
                 scope=obs.scope,
                 wall=self._clock.wall(),
-                mono=self._clock.monotonic(),
+                mono=mono,
                 today=today,
                 chats=chats,
                 opened_at=self._presence.seen_at,
@@ -925,6 +962,8 @@ class DecisionLoopEngine:
                 watch_approvals=settings.watch_approvals,
                 obs=obs,
                 links=links,
+                readings=readings,
+                plan=self._plan_reading(),
             )
         except _Halted:
             raise
@@ -934,12 +973,14 @@ class DecisionLoopEngine:
         self._picture = picture
         return picture
 
-    def _picture_reads(self, ids: Sequence[str]) -> tuple[frozenset[str], WorktreeLinks]:
-        """The picture's reads, in its worker thread: which of the chats are missions, and the
-        worktree links."""
+    def _picture_reads(
+        self, ids: Sequence[str], scope: str, due: Sequence[tuple[str, datetime]]
+    ) -> tuple[frozenset[str], WorktreeLinks, dict[str, tuple[datetime, CardFacts | None]]]:
+        """The picture's reads, in its worker thread: which of the chats are missions, the
+        worktree links, and the bodies of the `due` cards."""
         missions = self._missions.missions_among(ids)
         links = self._worktrees() if self._worktrees is not None else WorktreeLinks(0, {})
-        return missions, links
+        return missions, links, self._sight.read_cards(scope, due)
 
     async def _decide(
         self,

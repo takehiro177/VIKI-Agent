@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { restoreDocumentVisibility, setDocumentHidden } from "../../testing/visibility";
 import {
   PACK_LANGUAGES,
   type PackAction,
@@ -11,6 +12,7 @@ import { PackVoiceNotes, usePackStatus } from "./PackVoiceNotes";
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  restoreDocumentVisibility();
 });
 
 function status(
@@ -373,6 +375,39 @@ test("usePackStatus polls every 5s, and every 1s once it sees 'installing'", asy
     await vi.advanceTimersByTimeAsync(1);
   });
   expect(statusFn).toHaveBeenCalledTimes(3); // 1s cadence while installing
+});
+
+test("usePackStatus skips its polls while the window is hidden and reads once when it shows", async () => {
+  vi.useFakeTimers();
+  const statusFn = vi.fn(async () => status({ state: "stopped" }));
+  const api: VoicePackApi = {
+    status: statusFn,
+    act: vi.fn(),
+    openSpeechSettings: vi.fn(async () => {}),
+  };
+  const services = { api, openUrl: vi.fn() };
+  renderHook(() => usePackStatus(services));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(statusFn).toHaveBeenCalledTimes(1);
+
+  act(() => setDocumentHidden(true));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(15_000);
+  });
+  expect(statusFn).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    setDocumentHidden(false);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(statusFn).toHaveBeenCalledTimes(2);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(statusFn).toHaveBeenCalledTimes(3);
 });
 
 test("act() always re-reads status, discarding its own resolved answer", async () => {

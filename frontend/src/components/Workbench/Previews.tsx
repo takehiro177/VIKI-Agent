@@ -7,7 +7,8 @@ import {
 } from "../../clients/code/previewsApi";
 import { previewRefusal, previewStateWords } from "../../clients/code/previewWords";
 import { useRoots } from "../../state/sessionRoots";
-import { append, EMPTY, POLL_MS } from "./CheckOutput";
+import { visibleTimeout } from "../../state/visibility";
+import { append, EMPTY, nextShown, POLL_MS, type Shown } from "./CheckOutput";
 import { rootRefusal } from "./rootRefusal";
 import "./Previews.css";
 
@@ -167,8 +168,7 @@ function PreviewsPanel({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `load` is the current render's.
   useEffect(() => {
     if (view !== null || live === 0) return;
-    const timer = setTimeout(load, LIST_POLL_MS);
-    return () => clearTimeout(timer);
+    return visibleTimeout(load, LIST_POLL_MS);
   }, [settledReads, view, live]);
 
   const viewOpen = view !== null;
@@ -450,7 +450,7 @@ function PreviewOutput({
   previewId: string;
   port: number;
 }) {
-  const [shown, setShown] = useState({ text: "", dropped: false });
+  const [shown, setShown] = useState<Shown>({ text: "", dropped: false });
   const [ended, setEnded] = useState<PreviewJson | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -471,7 +471,9 @@ function PreviewOutput({
           next = answer.next;
           pending = append(pending, answer.text, answer.done);
           dropped ||= answer.dropped || pending.trimmed;
-          setShown({ text: pending.lines + pending.line, dropped });
+          const text = pending.lines + pending.line;
+          const isDropped = dropped;
+          setShown((prev) => nextShown(prev, text, isDropped));
           if (answer.done) setEnded(answer.preview);
           else timer = setTimeout(poll, POLL_MS);
         },

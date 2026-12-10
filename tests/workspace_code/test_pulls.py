@@ -1443,6 +1443,26 @@ def test_a_project_read_that_finds_no_slot_in_time_is_overloaded(
     assert setup.run.calls == []
 
 
+def test_a_project_read_with_no_wait_is_overloaded_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Decision's sight reads with `wait=0.0`: while the window's and the Bots' reads hold both
+    slots it asks for one without waiting, is `overloaded` and runs no `gh`."""
+    setup = Setup(tmp_path)
+    setup.add_worktree("feat/a")
+    slot = setup.cli.slot
+    waits: list[float] = []
+
+    def recorded_slot(wait: float = 0.0) -> Any:
+        waits.append(wait)
+        return slot(wait)
+
+    monkeypatch.setattr(setup.cli, "slot", recorded_slot)
+    with slot(), slot():
+        _refuses("overloaded", setup.reader.project, setup.rig.workspace_id, wait=0.0)
+    assert (waits, setup.run.calls) == ([0.0], [])
+
+
 def test_a_project_read_checks_trust_before_any_git_or_gh_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -802,7 +802,8 @@ start open; **Planned** and **Closed** start folded, and each group stays as you
 the window is open. A group with no cards is not drawn. Each group shows five rows, then **Show N
 more**; a group of six shows all six. You answer a **Needs you** card in place with the same
 choices Kanban offers; in a vault without write access the card shows read-only with "Answer this
-card in Kanban." An **In progress** card's **Open chat** opens the chat its run works in. A Bot
+card in Kanban.", and a stopped card still offers **Resume**.
+An **In progress** card's **Open chat** opens the chat its run works in. A Bot
 with no cards shows one line and **Open Kanban**.
 
 Under the header and above the cards, **Usage** shows how much of the Claude plan's 5-hour limit is
@@ -885,8 +886,10 @@ them, and Claude Code gets only that worktree. Claude Code's permissions decide 
 
 - **A card's end:** **Approve** or **Cancel card** releases the card's worktree, and cleanup then
   removes or archives it. In a protected vault, where Kanban sends your answer to the card's Bot
-  instead of saving it, the worktree of a card that reads Done or Cancelled is released at the next
-  app start; until then it counts toward the 32.
+  instead of saving it, the worktree is released about 15 seconds after the Bot saves Done or
+  Cancelled, once the vault's `kanban/` folder has been quiet that long. In the vault VIKI Agent has
+  open, a card a Bot or you set to Done or Cancelled outside Kanban lets go of its worktree the same
+  way; a card whose run is still working keeps it until that run ends.
 - **Archiving a chat:** keeps its Bot worktree.
 - **Deleting a chat, a task thread, a Bot thread or the Bot:** releases the Bot worktrees that belonged
   to it, even with **Clean up idle worktrees** off.

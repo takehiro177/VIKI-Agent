@@ -89,6 +89,17 @@ function byteLength(text: string): number {
   return new TextEncoder().encode(text).byteLength;
 }
 
+/** Whether `text` is over the byte cap, as `byteLength(text) > MAX_MARKDOWN_BYTES` would say, but
+ * without encoding it when the length decides. A UTF-16 code unit is 1 to 3 UTF-8 bytes, a
+ * surrogate pair is 4 bytes for its 2 units, and a lone surrogate encodes as U+FFFD (3 bytes). So
+ * more units than the cap is always over, and at most 3 bytes per unit means a text this short
+ * fits; only the band between the two needs the real count. */
+export function overMarkdownBytes(text: string): boolean {
+  if (text.length > MAX_MARKDOWN_BYTES) return true;
+  if (text.length * 3 <= MAX_MARKDOWN_BYTES) return false;
+  return byteLength(text) > MAX_MARKDOWN_BYTES;
+}
+
 function PlainText({
   text,
   streaming,
@@ -318,7 +329,7 @@ export function Markdown({
     () => markdownComponents(onOpenUrl, onOpenNoteLink),
     [onOpenUrl, onOpenNoteLink],
   );
-  const oversize = byteLength(text) > MAX_MARKDOWN_BYTES;
+  const oversize = overMarkdownBytes(text);
   const direct = useMemo(
     () => (parser || oversize ? null : parseMarkdown(text)),
     [parser, oversize, text],

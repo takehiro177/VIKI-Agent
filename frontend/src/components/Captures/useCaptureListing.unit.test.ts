@@ -11,6 +11,7 @@ import {
   CapturesApiError,
   type SuggestionRun,
 } from "../../clients/vaults/capturesApi";
+import { restoreDocumentVisibility, setDocumentHidden } from "../../testing/visibility";
 import { useCaptureListing } from "./useCaptureListing";
 
 const POLL_MS = 20; // done-when: pollMs <= 50
@@ -87,6 +88,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  restoreDocumentVisibility();
 });
 
 test("mounts: calls list once and resolves into listing, clearing loading", async () => {
@@ -161,6 +163,23 @@ test("polls run every pollMs while running, one request at a time", async () => 
   await advance(POLL_MS);
   expect(calls).toHaveLength(3);
   expect(calls[2]?.method).toBe("run");
+});
+
+test("a running suggestion is not polled while the window is hidden; the poll runs when it shows", async () => {
+  const { api, calls, listCalls } = fakeApi();
+  renderHook(() => useCaptureListing(api, "w1", { pollMs: POLL_MS }));
+  listCalls[0]?.resolve(listing({ run: run({ state: "running" }) }));
+  await settle();
+  act(() => setDocumentHidden(true));
+  await advance(POLL_MS * 5);
+  expect(calls).toHaveLength(1);
+
+  await act(async () => {
+    setDocumentHidden(false);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(calls).toHaveLength(2);
+  expect(calls[1]).toMatchObject({ method: "run", id: "w1" });
 });
 
 test("once the run ends, lists once more and stops polling for good", async () => {

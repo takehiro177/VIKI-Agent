@@ -41,9 +41,10 @@ import logging
 import re
 import secrets
 import sys
+import time
 import unicodedata
 import uuid
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
 from typing import Any, Literal
@@ -161,6 +162,7 @@ from viki_agent.decision_loop import detectors
 from viki_agent.decision_loop.agenda import DecisionAgenda
 from viki_agent.decision_loop.api import decision_loop_routes
 from viki_agent.decision_loop.app_look import AppLookReader
+from viki_agent.decision_loop.card_reads import CardReads
 from viki_agent.decision_loop.chat_watch import ChatWatch
 from viki_agent.decision_loop.check_host import SavedCheckHost
 from viki_agent.decision_loop.code_look import CodeLookReader
@@ -179,6 +181,7 @@ from viki_agent.decision_loop.model import DecisionModel, TypeSafeHttp
 from viki_agent.decision_loop.picture import links_of
 from viki_agent.decision_loop.presence import PresenceTracker
 from viki_agent.decision_loop.service import DecisionLoopService
+from viki_agent.decision_loop.sight import Sight
 from viki_agent.decision_loop.stats import DecisionLoopStats
 from viki_agent.decision_loop.store import DecisionLoopStore
 from viki_agent.decision_loop.vault_look import VaultLookReader
@@ -317,6 +320,11 @@ POLICY_VIOLATION = 1008  # WebSocket close code for a foreign Host/Origin, refus
 AUTH_TIMEOUT_S = 5.0
 VAULT_POLL_S = 5.0
 KANBAN_POLL_S = 1.0
+# How long a vault's kanban/ folder stays quiet after a change before the card line releases
+# the copies of cards that read done or cancelled: longer than Kanban's 10 s Undo
+# (frontend useCardAnswer.ts UNDO_MS), so an Approve or Cancel the owner undoes keeps its
+# worktree, and an Undo, itself a change, starts the wait again.
+KANBAN_SETTLE_S = 15.0
 ASSET_POLL_S = 3600.0
 WS_MAX_SIZE = 1 << 20  # bytes; given to uvicorn as ws_max_size
 PROTOCOL_MISMATCH = 4406
@@ -748,13 +756,22 @@ async def _poll_vault_loop(hub: _VaultHub, manager: SessionManager, poll_s: floa
 
 
 async def _watch_kanban_loop(
-    hub: _VaultHub, reader: VaultService, workspace_id: str, poll_s: float
+    hub: _VaultHub,
+    reader: VaultService,
+    workspace_id: str,
+    poll_s: float,
+    on_settled: Callable[[str], Awaitable[None]] | None = None,
+    settle_s: float = KANBAN_SETTLE_S,
+    clock: Callable[[], float] = time.monotonic,
 ) -> None:
     """Stamp the vault's `kanban/` folder, passes `poll_s` apart, and send kanban.changed when the
-    stamp differs from the last pass's; the first pass only records it. A folder the reader refuses
-    (missing, linked or unreadable) or a vault it cannot resolve has no stamp, so its coming or
-    going is one change. Any other failure keeps the last stamp and logs one warning a streak."""
-    last, seen, failing = None, False, False
+    stamp differs from the last pass's; the first pass only records it. Once the folder has been
+    quiet for `settle_s` after a change it awaits `on_settled` (the card line's release of finished
+    cards' copies); a later change moves that moment on. A folder the reader refuses (missing,
+    linked or unreadable) or a vault it cannot resolve has no stamp, so its coming or going is one
+    change. Any other failure keeps the last stamp and logs one warning a streak."""
+    last, seen, failing, hook_failing = None, False, False, False
+    due: float | None = None
     while True:
         try:
             try:
@@ -763,11 +780,22 @@ async def _watch_kanban_loop(
                 current = None
             if seen and current != last:
                 hub.kanban_changed(workspace_id)
+                if on_settled is not None:
+                    due = clock() + settle_s
             last, seen, failing = current, True, False
         except Exception:  # an unexpected failure must not end the watch
             if not failing:
                 logger.warning("kanban watch failed")
             failing = True
+        if on_settled is not None and due is not None and clock() >= due:
+            due = None
+            try:
+                await on_settled(workspace_id)
+                hook_failing = False
+            except Exception:  # a failed hook must not end the watch
+                if not hook_failing:
+                    logger.warning("kanban change hook failed")
+                hook_failing = True
         await asyncio.sleep(poll_s)
 
 
@@ -918,6 +946,7 @@ def create_app(
     auth_timeout_s: float = AUTH_TIMEOUT_S,
     vault_poll_s: float = VAULT_POLL_S,
     kanban_poll_s: float = KANBAN_POLL_S,
+    kanban_settle_s: float = KANBAN_SETTLE_S,
     asset_poll_s: float = ASSET_POLL_S,
     worktree_sweep_s: float = SWEEP_INTERVAL_S,
     windows: WindowManager | None = None,
@@ -1175,6 +1204,10 @@ def create_app(
     async def card_run_ended(run_id: str) -> None:
         if card_line is not None:
             await card_line.run_ended(run_id)
+
+    async def card_kanban_changed(workspace_id: str) -> None:
+        if card_line is not None:
+            await card_line.release_finished(workspace_id)
 
     card_watch = (
         CardRunWatch(
@@ -2662,7 +2695,15 @@ def create_app(
             logger.warning("vault session poll failed")
         poll_task = asyncio.create_task(_poll_vault_loop(hub, manager, vault_poll_s))
         kanban_task = (
-            asyncio.create_task(_watch_kanban_loop(hub, *kanban_watch, kanban_poll_s))
+            asyncio.create_task(
+                _watch_kanban_loop(
+                    hub,
+                    *kanban_watch,
+                    kanban_poll_s,
+                    on_settled=card_kanban_changed,
+                    settle_s=kanban_settle_s,
+                )
+            )
             if kanban_watch is not None
             else None
         )
@@ -3606,6 +3647,16 @@ def create_app(
         )
         # On the presence tracker's clock, so "opened since it finished" compares one clock.
         decision_watch = ChatWatch(monotonic=loop_clock.monotonic)
+        # The picture's other reads: git health, a folder's pull requests through a `gh` slot it
+        # never waits for (a busy `gh` is tried again on a later pass), the waiting cards' bodies
+        # in the vault and the open terminals.
+        pulls_now = pull_reader
+        decision_sight = Sight(
+            health=code_health.read if code_health is not None else None,
+            pulls=(lambda ws: pulls_now.project(ws, wait=0.0)) if pulls_now is not None else None,
+            cards=CardReads(lambda ws, ref: reader.read(ws, ref).source),
+            terminals=terminals.rows,
+        )
         decision_engine = DecisionLoopEngine(
             decision_store,
             decision_agenda,
@@ -3642,6 +3693,7 @@ def create_app(
             )
             if worktree_service is not None
             else None,
+            sight=decision_sight,
         )
         decision_watch.bind_wake(lambda: decision_engine.wake("change"))
         tasks.bind_cards(lambda: decision_engine.wake("change"))

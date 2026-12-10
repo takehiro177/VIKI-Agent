@@ -304,15 +304,19 @@ test("a wheel toward the top stops following before the scroll event exists", ()
   expect(host.scrollTop).toBe(600); // not 1000, the new live edge
 });
 
-/** Holds the frames a wheel asks for, so a test decides when the browser's next frame comes. */
+/** Holds the frames a wheel asks for, so a test decides when the browser's next frame comes and
+ * what time it says it is. */
 function heldFrames() {
   const frames: FrameRequestCallback[] = [];
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
   vi.stubGlobal("cancelAnimationFrame", () => {});
-  return () => {
-    for (const callback of frames.splice(0)) callback(0);
+  return (time = 0) => {
+    for (const callback of frames.splice(0)) callback(time);
   };
 }
+
+/** Past the time a wheel-up gets to move the column before it counts as having moved nothing. */
+const SETTLED_MS = 200;
 
 test("a wheel toward the top that moves nothing leaves following on, with no pill", () => {
   const nextFrame = heldFrames();
@@ -324,7 +328,8 @@ test("a wheel toward the top that moves nothing leaves following on, with no pil
     // The column cannot move under the wheel (a chat that fits, a wheel over an inner scroller):
     // no `scroll` event follows, and scrollTop is where it was.
     host.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
-    nextFrame();
+    nextFrame(0);
+    nextFrame(SETTLED_MS);
     expect(container.querySelector(".jump-pill")).toBeNull();
     Object.defineProperty(host, "scrollHeight", { value: 1400, configurable: true });
     delta(" three");
@@ -350,15 +355,152 @@ test("a wheel toward the top that did not move the column yet still gets the gro
     const { host, delta } = mounted();
     delta(" two");
     host.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
-    // A delta commits before the frame: it skips the follow, and the frame pins what it missed.
+    // A delta commits before the column settles: it skips the follow, and the settled frame pins
+    // what it missed.
     Object.defineProperty(host, "scrollHeight", { value: 1400, configurable: true });
     delta(" three");
     expect(host.scrollTop).toBe(600);
-    nextFrame();
+    nextFrame(0);
+    nextFrame(SETTLED_MS);
     expect(host.scrollTop).toBe(1000);
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test("a wheel toward the top is not pinned back the frame after it, before the browser moves the column", () => {
+  // A smooth wheel or a touchpad reaches the main thread's scrollTop a frame or more after the
+  // wheel event. Pinning the column on the very next frame wrote over that scroll and cancelled
+  // it: every scroll-up at the live edge snapped back to the bottom.
+  const nextFrame = heldFrames();
+  try {
+    const { container, host, delta } = mounted();
+    delta(" two");
+    host.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+    Object.defineProperty(host, "scrollHeight", { value: 1400, configurable: true });
+    delta(" three");
+    nextFrame(0);
+    nextFrame(16);
+    expect(host.scrollTop).toBe(600); // not 1000: nothing was written over the scroll on its way
+
+    // The browser's scroll lands a frame later and stays.
+    host.scrollTop = 560;
+    act(() => {
+      host.dispatchEvent(new Event("scroll"));
+      nextFrame(32);
+    });
+    nextFrame(SETTLED_MS);
+    expect(host.scrollTop).toBe(560);
+    expect(container.querySelector(".jump-pill")).not.toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a wheel toward the top whose scroll landed before the event still leaves the live edge", () => {
+  // A touchpad's scroll is applied off the main thread, so its `wheel` event can arrive with the
+  // column already moved. The column did move: following must not come back and pin it.
+  const nextFrame = heldFrames();
+  try {
+    const { container, host, delta } = mounted();
+    delta(" two");
+    host.scrollTop = 500;
+    act(() => {
+      host.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+      host.dispatchEvent(new Event("scroll"));
+    });
+    nextFrame(0);
+    nextFrame(SETTLED_MS);
+    expect(host.scrollTop).toBe(500);
+    expect(container.querySelector(".jump-pill")).not.toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a scroll a few pixels up the page leaves the live edge, so streaming does not pull it back", () => {
+  // A touchpad or a smooth wheel moves the column a few pixels a frame, so a scroll-up spends its
+  // first frames inside the 80px edge zone. Reading that as "still at the edge" let the next
+  // streamed word pin the column back, and the reader could never leave the bottom mid-reply.
+  const { container, host, delta } = mounted();
+  delta(" two");
+  host.scrollTop = 588;
+  act(() => {
+    host.dispatchEvent(new Event("scroll"));
+  });
+  expect(container.querySelector(".jump-pill")).not.toBeNull();
+  Object.defineProperty(host, "scrollHeight", { value: 1400, configurable: true });
+  delta(" three");
+  expect(host.scrollTop).toBe(588);
+});
+
+/** The scroll box takes a new size, and the browser moves scrollTop with the re-layout. */
+function relayOut(host: HTMLElement, box: { width: number; height: number }, top: number): void {
+  Object.defineProperty(host, "clientWidth", { value: box.width, configurable: true });
+  Object.defineProperty(host, "clientHeight", { value: box.height, configurable: true });
+  host.scrollTop = top;
+}
+
+test("narrowing the window keeps a followed column on its end, whichever comes first", () => {
+  // Measured in Edge: narrowing the window lays the column out once with the rails still docked,
+  // and the browser's scroll anchoring then keeps a line a third of the way up the transcript in
+  // view (7,000 to 11,000 px from the end). The move is the re-layout's, not the user's.
+  const first = mounted();
+  first.delta(" two"); // following at 600 of 1000, in a 400 px box
+  relayOut(first.host, { width: 720, height: 343 }, 200);
+  first.delta(" three"); // the app's own re-render lands before any scroll event
+  expect(first.host.scrollTop).toBe(1000 - 343);
+  expect(first.container.querySelector(".jump-pill")).toBeNull();
+  cleanup();
+
+  const second = mounted();
+  second.delta(" two");
+  relayOut(second.host, { width: 529, height: 400 }, 200);
+  act(() => {
+    second.host.dispatchEvent(new Event("scroll")); // the scroll event lands first
+  });
+  expect(second.container.querySelector(".jump-pill")).toBeNull();
+  second.delta(" three");
+  expect(second.host.scrollTop).toBe(1000 - 400);
+});
+
+test("scrolling back down into the edge zone follows again; a column that only shrank keeps following", () => {
+  const { container, host, delta } = mounted();
+  delta(" two");
+  host.scrollTop = 300;
+  act(() => {
+    host.dispatchEvent(new Event("scroll"));
+  });
+  expect(container.querySelector(".jump-pill")).not.toBeNull();
+
+  // Down the page but still far from the edge: still reading.
+  host.scrollTop = 400;
+  act(() => {
+    host.dispatchEvent(new Event("scroll"));
+  });
+  expect(container.querySelector(".jump-pill")).not.toBeNull();
+
+  // Down into the 80px zone: following again, and the next delta is pinned.
+  host.scrollTop = 540;
+  act(() => {
+    host.dispatchEvent(new Event("scroll"));
+  });
+  expect(container.querySelector(".jump-pill")).toBeNull();
+  Object.defineProperty(host, "scrollHeight", { value: 1400, configurable: true });
+  delta(" three");
+  expect(host.scrollTop).toBe(1000);
+
+  // The column shrinks (a disclosure closes) and the browser clamps scrollTop to the new bottom:
+  // up the page, but the reader is still on the edge.
+  Object.defineProperty(host, "scrollHeight", { value: 1200, configurable: true });
+  host.scrollTop = 800;
+  act(() => {
+    host.dispatchEvent(new Event("scroll"));
+  });
+  expect(container.querySelector(".jump-pill")).toBeNull();
+  Object.defineProperty(host, "scrollHeight", { value: 1500, configurable: true });
+  delta(" four");
+  expect(host.scrollTop).toBe(1100);
 });
 
 test("a wheel toward the top that scrolls the column stops following for good", () => {

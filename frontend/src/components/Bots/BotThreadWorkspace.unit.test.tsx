@@ -1103,6 +1103,31 @@ test("a slow drag out of the bottom edge is not pulled back, and the way back do
   expect(list.scrollTop).toBe(600);
 });
 
+test("a scroll a few pixels up leaves the bottom, so the next update does not pull it back", async () => {
+  // A touchpad or a smooth wheel moves the log a few pixels a frame, so a scroll-up spends its
+  // first frames inside the edge; while a Bot works, every streamed word renders the log, and
+  // reading those frames as "still at the bottom" pinned the reader back down.
+  const { list, box, rerender, props } = await pinnedLog();
+  list.scrollTop = 588;
+  fireEvent.scroll(list);
+  expect(screen.getByRole("button", { name: t("bots.thread.latest") })).toBeTruthy();
+  box.scrollHeight = 1300;
+  rerender(<BotThreadPane {...props} sessions={{}} />);
+  expect(list.scrollTop).toBe(588);
+});
+
+test("a log that shrinks and is clamped to its new bottom keeps following", async () => {
+  // Up the page, but only because the browser clamped a shorter log: the reader is still there.
+  const { list, box, rerender, props } = await pinnedLog();
+  box.scrollHeight = 900;
+  list.scrollTop = 500;
+  fireEvent.scroll(list);
+  expect(screen.queryByRole("button", { name: t("bots.thread.latest") })).toBeNull();
+  box.scrollHeight = 1300;
+  rerender(<BotThreadPane {...props} sessions={{}} />);
+  expect(list.scrollTop).toBe(900);
+});
+
 test("a list drawn anew starts at its latest message, not at the top with Jump to latest", async () => {
   const { rerender, props, mine } = await pinnedLog();
   // The new list must be laid out at its first commit, so the box is stubbed on the element
