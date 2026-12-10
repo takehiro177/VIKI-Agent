@@ -391,10 +391,16 @@ CLI (`gh`), found on VIKI Agent's own PATH.
   window pull request action, push or sync, never on a timer, on returning to the window or when
   a turn ends. A chat can read the same answer with `viki-agent project pulls <project-id>`
   (Bot worktrees left out).
+- **Decision's pull request read:** Decision reads on its own checks, about every minute by
+  default and soon after you switch chats or return to the window, only while **Pull requests**
+  is on in [What VIKI watches](decision-engine.md#what-viki-watches). It reads one folder at each
+  check, at most once per folder every 10 minutes, and never waits for a `gh` slot: when both are
+  busy the read is skipped.
 - **Sign-in:** `gh` contacts GitHub with its own sign-in. VIKI Agent reads no GitHub token and
   never runs `gh auth`; sign `gh` in or out yourself in a terminal.
-- **What it keeps:** nothing. Issues are read when you open the tab or search, and a pull request
-  when the **Pull request** tab shows it or you choose **Refresh**; none is stored. `gh`'s own error output is never
+- **What it keeps:** Decision keeps its last reading of each folder in memory until VIKI Agent
+  restarts. Nothing else is stored: issues are read when you open the tab or search, and a pull
+  request when the **Pull request** tab shows it or you choose **Refresh**. `gh`'s own error output is never
   shown or logged; VIKI Agent's log keeps only its exit code.
 - **Issue text is external text:** anyone who can open an issue on that repository can write its
   title and text. VIKI Agent removes control, format and other invisible characters — zero-width,

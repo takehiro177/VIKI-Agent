@@ -91,7 +91,9 @@ time the card-run watch writes the end of a task, check or fix run of that card 
 while the card still reads `done` or `cancelled` (else it is forgotten and the copy stays bound):
 a success forgets it, another `card_busy` keeps it. At launch, after the card runs are
 reconciled, `release_finished` releases the bound copy of every card that reads `done` or
-`cancelled` (read as `kanban.code_card` reads it); a card it cannot read stays bound.
+`cancelled` (read as `kanban.code_card` reads it); a card it cannot read stays bound. Once the
+Kanban watch sees a vault's `kanban/` folder settle after a change (a pause longer than Kanban's
+Undo) it does the same for that vault, holding a card whose run is still live for `run_ended`.
 
 A keyed automatic Start (`start_key`, `auto` only) hands a card that already ran to the next Bot:
 its session id is `keyed_session(vault id, ref, start_key)`, so each key starts the card once. In
@@ -454,18 +456,27 @@ class CardLine:
             if exc.code != "card_busy":  # busy: it stays pending for the next end
                 _LOGGER.warning("card release not retried: %s", exc.code)
 
-    async def release_finished(self) -> None:
-        """At launch, before any session runs: release the bound copy of every card that reads
-        `done` or `cancelled`, then nudge the release sweep. A card that cannot be read, or
-        reads otherwise, stays bound. Logs codes, never raises."""
+    async def release_finished(self, vault_id: str | None = None) -> None:
+        """Release the bound copy of every card that reads `done` or `cancelled`, then nudge the
+        release sweep: at launch (`vault_id` None), before any session runs, for every vault; and
+        once the Kanban watch sees a vault's `kanban/` folder settle after a change (a pause longer
+        than Kanban's Undo), for that vault only, so a card its Bot finished (as in a protected
+        vault, where Kanban sends the owner's Approve or Cancel to the Bot) lets go of its copy
+        without a restart. A card whose run or
+        session is still live (`card_busy`) is held as a refused Release is, so `run_ended`
+        retries it; a card that cannot be read, or reads otherwise, stays bound. At launch each
+        refusal is logged by its code; after a change only a store failure is. Never raises."""
+        where = " at launch" if vault_id is None else ""
         try:
-            released = await asyncio.to_thread(self._release_finished)
+            released, busy = await asyncio.to_thread(self._release_finished, vault_id)
         except StateError as exc:
-            _LOGGER.warning("card copies not released at launch: %s", exc.code)
+            _LOGGER.warning("card copies not released%s: %s", where, exc.code)
             return
         except Exception as exc:
-            _LOGGER.warning("card copies not released at launch: %s", type(exc).__name__)
+            _LOGGER.warning("card copies not released%s: %s", where, type(exc).__name__)
             return
+        for vault, key, ref in busy:
+            self._hold(vault, key, ref)
         if released:
             self._copies_released()
 
@@ -603,32 +614,43 @@ class CardLine:
         if found.status not in _FINISHED:
             raise CodeError("card_changed")
 
-    def _release_finished(self) -> bool:
-        """`release_finished`'s reads and releases, in a worker thread: whether any released."""
+    def _release_finished(self, vault_id: str | None) -> tuple[bool, list[tuple[str, str, str]]]:
+        """`release_finished`'s reads and releases, in a worker thread (it leaves `_pending` to
+        the loop): whether any released, and the (vault id, card key, ref) of each card refused
+        `card_busy`."""
+        where, args = ("", ()) if vault_id is None else ("AND l.vault_id=? ", (vault_id,))
         with self._store._connection() as connection:
             bound = connection.execute(
                 "SELECT l.vault_id,l.card_ref,l.card_key FROM worktree_cards l "
                 "JOIN bot_code_copies c ON c.worktree_id=l.worktree_id WHERE c.state='bound' "
-                "ORDER BY l.vault_id,l.card_ref"
+                f"{where}ORDER BY l.vault_id,l.card_ref",
+                args,
             ).fetchall()
         if not bound:
-            return False
+            return False, []
         slugs = {project["slug"] for project in self._store.list_projects()}
         released = False
-        for vault_id, ref, key in bound:
-            found = code_card(self._reader, vault_id, ref, slugs)
+        busy: list[tuple[str, str, str]] = []
+        for row_vault, ref, key in bound:
+            found = code_card(self._reader, row_vault, ref, slugs)
             if isinstance(found, str):
-                _LOGGER.warning("card copy kept at launch: %s", found)
+                if vault_id is None:
+                    _LOGGER.warning("card copy kept at launch: %s", found)
                 continue
             if found.status not in _FINISHED:
                 continue
             try:
                 released = (
-                    bool(self._store.release_card(vault_id, key, live=self._live)) or released
+                    bool(self._store.release_card(row_vault, key, live=self._live)) or released
                 )
             except StateError as exc:
-                _LOGGER.warning("card copy kept at launch: %s", exc.code)
-        return released
+                if exc.code == "card_busy":
+                    busy.append((row_vault, key, ref))
+                elif vault_id is None:
+                    _LOGGER.warning("card copy kept at launch: %s", exc.code)
+                else:
+                    _LOGGER.warning("card copy kept: %s", exc.code)
+        return released, busy
 
     def _check(
         self, vault_id: str, ref: str, bot_id: str, auto: bool, start_key: str | None

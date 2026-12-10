@@ -22,6 +22,7 @@
  *   never rejects). A rejection keeps the previous data and sets `error` to the RestError's
  *   status (0 for any other failure); the next success of either kind clears it.
  * - start() refreshes both at once and again every `intervalMs` (default 60_000) until stop().
+ *   The interval skips its read while the window is hidden and reads once when it shows again.
  *   It also subscribes to appStore: when the number of views whose last turn is running drops
  *   (a turn ended) both are refreshed; when `others` changes identity (a vault.sessions frame
  *   arrived) sessions are refreshed. stop() clears the interval and the subscription; start()
@@ -50,6 +51,7 @@ import { RestError } from "../api";
 import type { Rails, SessionRow } from "../protocol";
 import { observeSessions, type SessionsObservationReason } from "./catalog";
 import type { AppSnapshot, AppStore } from "./store";
+import { documentVisibility, type VisibilityProbe, visibleInterval } from "./visibility";
 
 export interface RestSnapshot {
   sessions: SessionRow[];
@@ -76,6 +78,8 @@ export interface RestStore {
 
 export interface RestStoreOptions {
   intervalMs?: number;
+  /** When the window counts as hidden; the default is the document. */
+  visibility?: VisibilityProbe;
 }
 
 function errorStatus(error: unknown): number {
@@ -124,6 +128,7 @@ export function createRestStore(
   options: RestStoreOptions = {},
 ): RestStore {
   const intervalMs = options.intervalMs ?? 60_000;
+  const visibility = options.visibility ?? documentVisibility;
   let snapshot: RestSnapshot = {
     sessions: [],
     rails: null,
@@ -203,7 +208,7 @@ export function createRestStore(
   }
 
   let started = false;
-  let intervalId: ReturnType<typeof setInterval> | undefined;
+  let stopTicking: (() => void) | undefined;
   let unsubscribeApp: (() => void) | undefined;
 
   return {
@@ -218,7 +223,7 @@ export function createRestStore(
       if (started) return;
       started = true;
       pollBoth();
-      intervalId = setInterval(pollBoth, intervalMs);
+      stopTicking = visibleInterval(pollBoth, intervalMs, { visibility });
       let lastRunning = runningTurnCount(appStore.getSnapshot());
       let lastOthers = appStore.getSnapshot().others;
       unsubscribeApp = appStore.subscribe(() => {
@@ -233,8 +238,8 @@ export function createRestStore(
     stop() {
       if (!started) return;
       started = false;
-      clearInterval(intervalId);
-      intervalId = undefined;
+      stopTicking?.();
+      stopTicking = undefined;
       unsubscribeApp?.();
       unsubscribeApp = undefined;
     },

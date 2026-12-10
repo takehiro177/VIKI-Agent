@@ -550,6 +550,42 @@ describe("BotHome Resume", () => {
     ).toBeTruthy();
   });
 
+  it("offers Resume for a stopped card without write and resumes through the run's own Bot", async () => {
+    const stopped = botNamed("Engineer", "engineer", {
+      card_runs: [
+        runOf({
+          ref: "kanban/w.md",
+          state: "ended",
+          started_at: new Date(2026, 10, 9, 23).toISOString(),
+          ended_at: new Date(2026, 10, 10, 0, 5).toISOString(),
+        }),
+      ],
+    });
+    const api: Api = {
+      entries: async () => ({
+        entries: [{ ref: "kanban/w.md", modified: new Date(2026, 10, 10, 0).getTime() / 1000 }],
+        partial: false,
+        partial_reasons: [],
+      }),
+      metadata: async () => batchOf([item("kanban/w.md", { status: "working", tags: OWN })]),
+      note: async () => rawNote(cardSource("working")),
+    };
+    const onResume = vi
+      .fn<(bot: BotRow, ref: string) => Promise<WakeResult>>()
+      .mockResolvedValue("thread");
+    setup(api, {
+      bot: stopped,
+      botsApi: botsOf([stopped]),
+      write: null,
+      onResume,
+      nowMs: new Date(2026, 10, 10, 1).getTime(),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /Resume/ }));
+    await waitFor(() => expect(onResume).toHaveBeenCalledTimes(1));
+    expect(onResume).toHaveBeenCalledWith(stopped, "kanban/w.md");
+    expect(screen.getByText(t("bots.home.answerInKanban"))).toBeTruthy();
+  });
+
   it("keeps the plain resume_failed line, with no reason, when the plain Resume fails", async () => {
     const stopped = botNamed("Engineer", "engineer", {
       card_runs: [

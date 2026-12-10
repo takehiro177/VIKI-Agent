@@ -8,6 +8,7 @@ import {
 } from "../../clients/code/checksApi";
 import { checksRefusal, outcomeWords, runLine } from "../../clients/code/checkWords";
 import { useRoots } from "../../state/sessionRoots";
+import { visibleTimeout } from "../../state/visibility";
 import { CheckOutput } from "./CheckOutput";
 import { rootRefusal } from "./rootRefusal";
 import "./Checks.css";
@@ -163,8 +164,7 @@ function ChecksPanel({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `load` is the current render's.
   useEffect(() => {
     if (view !== null || live === 0) return;
-    const timer = setTimeout(load, LIST_POLL_MS);
-    return () => clearTimeout(timer);
+    return visibleTimeout(load, LIST_POLL_MS);
   }, [settledReads, view, live]);
 
   useEffect(() => {

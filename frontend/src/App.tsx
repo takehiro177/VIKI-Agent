@@ -100,6 +100,7 @@ import { type CommandId, commandFor, type Navigation, type View } from "./comman
 import { AgentIcon, ChatMark } from "./components/AgentMark/AgentMark";
 import { connectionName, isConnectionModel, runsOn } from "./components/AgentMark/chatModel";
 import { createAvatarUrls } from "./components/Avatar/avatarUrls";
+import { boundIdentity, createBoundIdentityCache } from "./components/Avatar/boundIdentity";
 import { type Identity, IdentityContext } from "./components/Avatar/identity";
 import { botErrorText } from "./components/Bots/BotChatActivity";
 import { BotChatBar } from "./components/Bots/BotChatBar";
@@ -740,28 +741,6 @@ function storedBot(): string | null {
   } catch {
     return null;
   }
-}
-
-/** `identity` as a profile session shows it: the profile's name for the assistant, and its chip.
- * `botProfileId`, when given, is a Bot's chat: `profile.botProfileId` then carries the Bot's
- * assigned or drawn hue (botHues.ts) to Face/BotAvatar. */
-function boundIdentity(
-  identity: Identity,
-  binding: ProfileSessionIdentity,
-  botProfileId?: string,
-): Identity {
-  return {
-    ...identity,
-    assistantName: binding.name,
-    profile: {
-      name: binding.name,
-      avatarId: binding.avatar_asset_id,
-      accent: binding.accent,
-      shape: binding.shape,
-      revision: binding.profile_revision,
-      ...(botProfileId !== undefined ? { botProfileId } : {}),
-    },
-  };
 }
 
 export interface AppProps {
@@ -5316,12 +5295,14 @@ export function App({
         (botChat?.sessionId === chatKey ? botChat.bot.profile_id : undefined),
     );
   }, [identity, profileLaunchApi, chatKey, chatBinding, botSessions, botChat]);
+  const [boundIdentities] = useState(createBoundIdentityCache);
   /** A chat's identity in a pane other than the focused one: its profile once this window knows
    * the chat is bound, else the app's, since a binding is inspected only for the selected chat. */
   function identityFor(id: string): Identity {
     const binding = bindings.get(id);
     return typeof binding === "object" && binding !== null
-      ? boundIdentity(
+      ? boundIdentities.get(
+          id,
           identity,
           binding,
           botSessions.get(id) ?? (botChat?.sessionId === id ? botChat.bot.profile_id : undefined),

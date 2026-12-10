@@ -1,7 +1,10 @@
 /**
  * The Decision page's "What VIKI sees" row: the counts of what Proactive VIKI looked at on its
- * last pass (chats, worktrees, cards, checks, approvals, tasks) and, when opened, the flagged
- * lines that need the owner, each with an Open button. Built from the row kit (`DecisionRow`).
+ * last pass (chats, terminals, worktrees, pull requests, cards, checks, approvals, tasks) and,
+ * when opened, the flagged lines that need the owner (chat, terminal, plan limit, card, pull
+ * request, worktree, check, task), each with an Open button unless its action is null (a plan
+ * limit). A card question's first line shows as its own text span. Every line's words, titles
+ * and details are React text nodes, never markup. Built from the row kit (`DecisionRow`).
  *
  * The collapsed row shows the counts as one line, leaving out every kind at zero. A chat line
  * draws its live state with `StateMark`; its title comes from `chatTitle` (the app's own session
@@ -49,11 +52,25 @@ function duration(since: string, nowMs: number): string {
   return days === 1 ? "1 day" : `${days} days`;
 }
 
+/** The catalog's plural form for a number: "one" for 1, else "other". */
+const form = (n: number | null): "one" | "other" => (n === 1 ? "one" : "other");
+
 /** The flag line's words for one line, with its duration or percent when it has one. */
 function flagText(line: PictureLineView, nowMs: number): string {
   const lasted = duration(line.since, nowMs);
+  const numbers = { for: lasted, number: line.number, count: line.count, total: line.total };
+  // A card's Done when progress ends its line; a pull request's count and total are its checks.
+  const doneOf =
+    line.kind === "card" && line.count !== null && line.total !== null
+      ? ` · ${tf("decision_page.sees.flag.done_of", numbers)}`
+      : "";
   switch (line.flag) {
     case "waiting":
+      if (line.kind === "terminal") {
+        return lasted
+          ? tf("decision_page.sees.flag.terminal_waiting", numbers)
+          : t("decision_page.sees.flag.terminal_waiting_now");
+      }
       return lasted
         ? tf("decision_page.sees.flag.waiting", { for: lasted })
         : t("decision_page.sees.flag.waiting_now");
@@ -72,15 +89,46 @@ function flagText(line: PictureLineView, nowMs: number): string {
         ? tf("decision_page.sees.flag.context_full", { percent: line.percent })
         : t("decision_page.sees.flag.context_full_now");
     case "needs_you":
-      return t("decision_page.sees.flag.needs_you");
+      return t("decision_page.sees.flag.needs_you") + doneOf;
     case "overdue":
       return t("decision_page.sees.flag.overdue");
     case "failed":
       if (line.kind === "check") return t("decision_page.sees.flag.check_failed");
+      if (line.kind === "terminal") return t("decision_page.sees.flag.terminal_failed");
       return lasted
         ? tf("decision_page.sees.flag.failed_ago", { for: lasted })
         : t("decision_page.sees.flag.failed");
+    case "nearly_full": {
+      const time = line.until ? timeLabel(line.until, nowMs) : "";
+      return tf(
+        time ? "decision_page.sees.flag.nearly_full" : "decision_page.sees.flag.nearly_full_now",
+        { percent: line.percent, time },
+      );
+    }
+    case "question":
+      return t("decision_page.sees.flag.question") + doneOf;
+    case "verdict_fail":
+    case "verdict_pass":
+      return t(`decision_page.sees.flag.${line.flag}` as Key) + doneOf;
+    case "checks_failed":
+      return tf(`decision_page.sees.flag.checks_failed.${form(line.total)}` as Key, numbers);
+    case "conflict":
+    case "uncommitted":
+    case "behind":
+      return tf(`decision_page.sees.flag.${line.flag}.${form(line.count)}` as Key, numbers);
+    case "changes_requested":
+    case "merged":
+      return tf(`decision_page.sees.flag.${line.flag}` as Key, numbers);
   }
+}
+
+/** A limit line's own title is "", so it reads from its window key; every other line's is its own. */
+function lineTitle(line: PictureLineView, chatTitle?: (id: string) => string): string {
+  if (line.kind === "chat" && chatTitle) return chatTitle(line.key);
+  if (line.kind === "limit" && line.title === "") {
+    return t(`decision_page.sees.limit.${line.key}` as Key);
+  }
+  return line.title;
 }
 
 /** "4 chats · 2 worktrees · …", zero kinds left out, "1 chat" singular. */
@@ -124,9 +172,9 @@ export function SeesRow({
     if (picture.lines.length === 0) message = t("decision_page.sees.empty");
   }
 
-  function openLine(line: PictureLineView): void {
-    if (line.action.type === "open_chat") onOpenChat(line.action.session_id ?? line.key);
-    else onOpenAction?.(line.action);
+  function openLine(line: PictureLineView, action: ItemAction): void {
+    if (action.type === "open_chat") onOpenChat(action.session_id ?? line.key);
+    else onOpenAction?.(action);
   }
 
   return (
@@ -144,7 +192,9 @@ export function SeesRow({
       {seen && picture.lines.length > 0 ? (
         <ul className="dloop-sees-lines" aria-label={t("decision_page.sees.lines")}>
           {picture.lines.map((line) => {
-            const canOpen = line.action.type === "open_chat" || onOpenAction !== undefined;
+            const action = line.action;
+            const canOpen =
+              action !== null && (action.type === "open_chat" || onOpenAction !== undefined);
             const clock = line.since ? timeLabel(line.since, now) : "";
             return (
               <li key={`${line.kind}:${line.key}`} className="dloop-sees-line">
@@ -155,9 +205,7 @@ export function SeesRow({
                   {t(`decision_page.sees.kind.${line.kind}` as Key)}
                 </span>
                 <span className="dloop-sees-text">
-                  <span className="dloop-sees-title">
-                    {line.kind === "chat" && chatTitle ? chatTitle(line.key) : line.title}
-                  </span>
+                  <span className="dloop-sees-title">{lineTitle(line, chatTitle)}</span>
                   <span className="dloop-sees-meta">
                     {flagText(line, asOfMs)}
                     {line.worktree
@@ -165,10 +213,15 @@ export function SeesRow({
                       : ""}
                     {clock ? ` · ${clock}` : ""}
                   </span>
+                  {line.detail ? <span className="dloop-sees-meta">{line.detail}</span> : null}
                 </span>
                 {canOpen ? (
-                  <button type="button" className="btn alt sm" onClick={() => openLine(line)}>
-                    {line.action.label || ACTION_LABELS[line.action.type]}
+                  <button
+                    type="button"
+                    className="btn alt sm"
+                    onClick={() => openLine(line, action)}
+                  >
+                    {action.label || ACTION_LABELS[action.type]}
                   </button>
                 ) : null}
               </li>

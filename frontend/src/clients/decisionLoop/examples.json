@@ -26,7 +26,11 @@
     "page.learning.shadow.live_brier",
     "page.picture.lines[].state",
     "page.picture.lines[].percent",
+    "page.picture.lines[].count",
+    "page.picture.lines[].total",
+    "page.picture.lines[].number",
     "page.picture.lines[].worktree",
+    "page.picture.lines[].action",
     "calls.latest",
     "calls.calls[].session_id",
     "call_detail.session_id",
@@ -1278,7 +1282,16 @@
       "state": "seen",
       "at": "2026-12-09T12:00:00.000Z",
       "chats": true,
-      "counts": { "chats": 4, "worktrees": 2, "cards": 7, "checks": 1, "approvals": 2, "tasks": 9 },
+      "counts": {
+        "chats": 4,
+        "terminals": 1,
+        "worktrees": 2,
+        "pulls": 1,
+        "cards": 7,
+        "checks": 1,
+        "approvals": 2,
+        "tasks": 9
+      },
       "lines": [
         {
           "kind": "chat",
@@ -1286,9 +1299,14 @@
           "flag": "waiting",
           "state": "needs",
           "title": "",
+          "detail": "",
           "since": "2026-12-09T11:40:00.000Z",
+          "until": "",
           "source": "chat watch",
           "percent": null,
+          "count": null,
+          "total": null,
+          "number": null,
           "worktree": "garden-plan",
           "action": {
             "type": "open_chat",
@@ -1303,9 +1321,14 @@
           "flag": "needs_you",
           "state": null,
           "title": "Book the trip",
+          "detail": "",
           "since": "2026-12-08T09:30:00.000Z",
+          "until": "",
           "source": "kanban",
           "percent": null,
+          "count": null,
+          "total": null,
+          "number": null,
           "worktree": null,
           "action": {
             "type": "open_note",
@@ -1314,6 +1337,90 @@
             "workspace_id": "315d31aa-25ed-45a7-a4b8-5c582ce841fb",
             "ref": "kanban/Book the trip.md"
           }
+        },
+        {
+          "kind": "card",
+          "key": "kanban/Plan the garden.md",
+          "flag": "question",
+          "state": null,
+          "title": "Plan the garden",
+          "detail": "Which bed gets the tomatoes?",
+          "since": "2026-12-09T08:15:00.000Z",
+          "until": "",
+          "source": "kanban",
+          "percent": null,
+          "count": 2,
+          "total": 5,
+          "number": null,
+          "worktree": null,
+          "action": {
+            "type": "open_note",
+            "label": "Open note",
+            "primary": false,
+            "workspace_id": "315d31aa-25ed-45a7-a4b8-5c582ce841fb",
+            "ref": "kanban/Plan the garden.md"
+          }
+        },
+        {
+          "kind": "pull",
+          "key": "6f1d2c3b-4a59-4e87-8d0c-1b2a3c4d5e6f",
+          "flag": "checks_failed",
+          "state": null,
+          "title": "Water the beds on a timer",
+          "detail": "",
+          "since": "2026-12-09T10:05:00.000Z",
+          "until": "",
+          "source": "github",
+          "percent": null,
+          "count": 1,
+          "total": 4,
+          "number": 12,
+          "worktree": "garden-plan",
+          "action": {
+            "type": "open_code",
+            "label": "Open in Code",
+            "primary": false,
+            "workspace_id": "315d31aa-25ed-45a7-a4b8-5c582ce841fb"
+          }
+        },
+        {
+          "kind": "worktree",
+          "key": "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+          "flag": "uncommitted",
+          "state": null,
+          "title": "seed-order",
+          "detail": "",
+          "since": "2026-12-09T07:00:00.000Z",
+          "until": "",
+          "source": "git",
+          "percent": null,
+          "count": 3,
+          "total": null,
+          "number": null,
+          "worktree": null,
+          "action": {
+            "type": "open_code",
+            "label": "Open in Code",
+            "primary": false,
+            "workspace_id": "315d31aa-25ed-45a7-a4b8-5c582ce841fb"
+          }
+        },
+        {
+          "kind": "limit",
+          "key": "five_hour",
+          "flag": "nearly_full",
+          "state": null,
+          "title": "",
+          "detail": "",
+          "since": "",
+          "until": "2026-12-09T15:00:00.000Z",
+          "source": "plan limits",
+          "percent": 85,
+          "count": null,
+          "total": null,
+          "number": null,
+          "worktree": null,
+          "action": null
         }
       ]
     }

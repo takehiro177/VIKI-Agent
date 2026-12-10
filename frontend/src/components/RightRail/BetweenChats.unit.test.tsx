@@ -10,6 +10,7 @@ import type {
   BetweenChatsResult,
   ChatMessage,
 } from "../../clients/conversations/betweenChatsApi";
+import { restoreDocumentVisibility, setDocumentHidden } from "../../testing/visibility";
 import { BETWEEN_CHATS_POLL_MS, BetweenChats } from "./BetweenChats";
 
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"; // the receiving chat, "Alpha"
@@ -75,6 +76,7 @@ beforeEach(() => {
   vi.useFakeTimers();
 });
 afterEach(() => {
+  restoreDocumentVisibility();
   cleanup();
   vi.useRealTimers();
 });
@@ -210,6 +212,29 @@ test("re-reads every BETWEEN_CHATS_POLL_MS while open", async () => {
   expect(calls).toHaveLength(1);
 
   await advance(BETWEEN_CHATS_POLL_MS);
+  expect(calls).toHaveLength(2);
+
+  pending[1]?.resolve({ messages: [], partial: false });
+  await settle();
+  await advance(BETWEEN_CHATS_POLL_MS);
+  expect(calls).toHaveLength(3);
+});
+
+test("an open fold does not re-read while the window is hidden, and reads once when it shows", async () => {
+  const { api, calls, pending } = fakeApi();
+  render(<BetweenChats api={api} labelOf={labelOf} onOpen={vi.fn()} nowMs={0} />);
+  open();
+  await settle();
+  pending[0]?.resolve({ messages: [], partial: false });
+  await settle();
+  expect(calls).toHaveLength(1);
+
+  act(() => setDocumentHidden(true));
+  await advance(BETWEEN_CHATS_POLL_MS * 3);
+  expect(calls).toHaveLength(1);
+
+  act(() => setDocumentHidden(false));
+  await settle();
   expect(calls).toHaveLength(2);
 
   pending[1]?.resolve({ messages: [], partial: false });

@@ -18,6 +18,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from tests.test_server import BASE, ORIGIN
+from tests.vaults.test_kanban_watch import put
 from tests.workspace_code.test_roots_server import _folders
 from tests.workspace_code.test_storage_server import (
     HANG_GUARD_S,
@@ -28,12 +29,15 @@ from tests.workspace_code.test_storage_server import (
     running,
 )
 from viki_agent import server
+from viki_agent.automation.kanban import KANBAN_FOLDER
 from viki_agent.code import card_line_api
 from viki_agent.code.card_line import CardLine
 from viki_agent.code.card_publish import Published
 from viki_agent.code.code_files import CodeError
 from viki_agent.messaging.card_run_watch import CardRunWatch
 from viki_agent.session import SessionManager
+from viki_agent.state import AppState, Prefs
+from viki_agent.vaults.vault import VaultService
 
 REF = "kanban/Fix login.md"
 OID = "a" * 40
@@ -648,19 +652,46 @@ def test_the_watch_hands_card_run_ends_to_the_card_line_and_launch_releases_fini
 
     ended: list[str] = []
     launched: list[bool] = []
+    asked: list[str | None] = []
     released = threading.Event()
+    changed = threading.Event()
+    baseline = threading.Event()
 
     class Recorded(CardLine):
         async def run_ended(self, run_id: str) -> None:
             ended.append(run_id)
 
-        async def release_finished(self) -> None:
+        async def release_finished(self, vault_id: str | None = None) -> None:
             launched.append(reconciled.is_set())  # after the launch's card runs are ended
+            asked.append(vault_id)
             released.set()
+            if len(asked) > 1:
+                changed.set()
 
+    # The watch polls fast and settles at once; the watched folder's baseline is its first stamp.
+    real_create_app = server.create_app
+    monkeypatch.setattr(
+        server,
+        "create_app",
+        lambda **kwargs: real_create_app(**kwargs, kanban_poll_s=0.05, kanban_settle_s=0),
+    )
+    real_stamp = VaultService.folder_stamp
+
+    def observed(self: VaultService, workspace_id: str, name: str) -> Any:
+        try:
+            return real_stamp(self, workspace_id, name)
+        finally:
+            baseline.set()
+
+    monkeypatch.setattr(VaultService, "folder_stamp", observed)
     monkeypatch.setattr(server, "CardRunWatch", Seen)
     monkeypatch.setattr(server, "CardLine", Recorded)
-    built = _build(_folders(tmp_path))
+    folders = _folders(tmp_path)
+    (folders.vault / KANBAN_FOLDER).mkdir()
+    spaces = folders.spaces(AppState(tmp_path / "data" / "state.json", Prefs()))
+    vault, _ = spaces.register_existing(str(uuid.uuid4()), str(folders.vault))  # the launch's own
+    spaces.select(str(uuid.uuid4()), vault.workspace_id)  # the active vault is the one watched
+    built = _build(folders)
     run_id = str(uuid.uuid4())
     with running(built) as client:
         assert released.wait(HANG_GUARD_S), "launch never released finished cards"
@@ -668,7 +699,13 @@ def test_the_watch_hands_card_run_ends_to_the_card_line_and_launch_releases_fini
         hook = watch._after_end
         assert hook is not None
         client.portal.call(hook, run_id)  # type: ignore[union-attr]
-    assert launched == [True]
+        # A card written into the watched vault's kanban/ folder reaches the card line once the
+        # folder has settled, for that vault only.
+        assert baseline.wait(HANG_GUARD_S)
+        put(folders.vault / KANBAN_FOLDER / "a.md", "---\nstatus: done\n---\n")
+        assert changed.wait(HANG_GUARD_S), "the watch never reached the card line"
+    assert launched == [True, True]
+    assert asked == [None, _vault_id(built)]
     assert ended == [run_id]
 
 
