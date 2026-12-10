@@ -509,6 +509,7 @@ def test_version_one_migrates_once_and_preserves_a_valid_metadata_backup(tmp_pat
         "v48",
         "v49",
         "v5",
+        "v50",
         "v6",
         "v7",
         "v8",
@@ -1655,7 +1656,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
     store in the wild means exactly these objects and their autoindexes, so a later change takes
     its own schema step. The version literal is pinned here, so the refusals elsewhere really
     describe a store one version newer than this build's."""
-    assert SCHEMA_VERSION == 50
+    assert SCHEMA_VERSION == 51
     # What the rebuild changes is read off the shipped text rather than retyped: one CHECK each.
     for current, before, widened, narrow in (
         (
@@ -1675,7 +1676,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
         assert current.replace(widened, narrow) == before
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (51,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema "
             f"WHERE tbl_name IN ({_SCHEMA_THIRTEEN_TABLES}) ORDER BY type,name"

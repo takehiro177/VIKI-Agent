@@ -19,7 +19,7 @@ import {
   parseQuestionProposal,
   parseTestResult,
 } from "./parse";
-import { PICTURE_COUNTS, TOPICS } from "./types";
+import { CANDIDATES, MAX_ACTION_NAMES, PICTURE_COUNTS, TOPICS } from "./types";
 
 const EXAMPLES = decisionLoopExamples();
 function some<T>(found: T | undefined): T {
@@ -507,6 +507,8 @@ function mutations(
  * - `learning.bias` and a topic's own fitted offset are the only learning numbers this client
  *   accepts negative (bounds [-3, 1] and [-1.5, 1.5]), so the
  *   sweep's generic "becomes -1" mutation on them is still in range and the page stays valid;
+ * - a launcher item, or a page's held-back, recent or muted entry, whose name is a string this
+ *   window cannot place is dropped on its own, so the junk-string mutation there still parses;
  * - a missions block without `workers` parses as no workers (a new window on an older server
  *   until the restart), so dropping that key still parses;
  * - a page's `picture` that is missing or damaged reads as null and a damaged line is dropped,
@@ -514,7 +516,7 @@ function mutations(
  * Every other generated mutation is expected to fail the whole parse.
  */
 const EXPECTED_TO_STILL_PARSE =
-  /evidence\.\d+\.session_id is dropped|learning\.bias\.(start|now) is negative|learning\.topics\.\d+\.(start|now) is negative|missions\.workers is dropped|root\.workers is dropped|^picture[ .]|root\.picture is dropped/;
+  /evidence\.\d+\.session_id is dropped|learning\.bias\.(start|now) is negative|learning\.topics\.\d+\.(start|now) is negative|missions\.workers is dropped|root\.workers is dropped|^picture[ .]|root\.picture is dropped|^items\.\d+\.candidate is too long|^(held_back|recent)\.\d+\.candidate is too long|^muted\.\d+ is too long/;
 
 /** Runs every one-field mutation of `example` through `parse` and asserts each is refused,
  * except the one documented case above, which this asserts still parses. */
@@ -587,7 +589,7 @@ describe("named array bounds are enforced", () => {
   });
   it("data summary days and topics stop at their vocabularies", () => {
     const days = Array.from({ length: 367 }, () => structuredClone(EXAMPLES.data_summary.days[0]));
-    const topics = Array.from({ length: TOPICS.length + 1 }, () =>
+    const topics = Array.from({ length: TOPICS.length + MAX_ACTION_NAMES + 1 }, () =>
       structuredClone(EXAMPLES.data_summary.topics[0]),
     );
     expect(parseDataSummary({ ...EXAMPLES.data_summary, days })).toBeNull();
@@ -622,6 +624,105 @@ describe("named array bounds are enforced", () => {
         days: [{ ...EXAMPLES.data_summary.days[0], day: "2026-1-21" }],
       }),
     ).toBeNull();
+  });
+});
+
+// ---- action names: a registered action's name is a candidate and a topic of its own ----
+
+describe("action names", () => {
+  const NAME = "act_chat_left_unopened";
+  const item = some(EXAMPLES.launcher.items[0]);
+  const held = some(EXAMPLES.page.held_back[0]);
+  const recent = some(EXAMPLES.page.recent[0]);
+  const call = some(EXAMPLES.calls.calls[0]);
+  const withItems = (items: unknown[]) => parseLauncher({ ...EXAMPLES.launcher, items });
+  const withPage = (patch: object) => parsePage({ ...EXAMPLES.page, ...patch });
+  /** Names this window cannot place: wrong case, a digit, no body, doubled or trailing
+   * underscores, no prefix, and one character over the 32-character bound. */
+  const STRANGE = [
+    "act_Chat",
+    "act_x1",
+    "act_",
+    "act__x",
+    "act_a_",
+    "chat_left_unopened",
+    "something_new",
+    `act_${"a".repeat(29)}`,
+  ];
+
+  it("parses a name wherever a candidate or topic is named", () => {
+    const longest = `act_${"a".repeat(28)}`;
+    for (const candidate of [NAME, longest]) {
+      expect(withItems([{ ...item, candidate }])?.items[0]?.candidate).toBe(candidate);
+    }
+    expect(withPage({ held_back: [{ ...held, candidate: NAME }] })).not.toBeNull();
+    expect(withPage({ recent: [{ ...recent, candidate: NAME }] })).not.toBeNull();
+    expect(withPage({ muted: [NAME] })?.muted).toEqual([NAME]);
+    expect(parseCalls({ ...EXAMPLES.calls, calls: [{ ...call, candidate: NAME }] })).not.toBeNull();
+    expect(parseCallDetail({ ...EXAMPLES.call_detail, candidate: NAME })).not.toBeNull();
+    const dataSummary = EXAMPLES.data_summary;
+    const topic = { ...some(dataSummary.topics[0]), topic: NAME };
+    expect(parseDataSummary({ ...dataSummary, topics: [topic] })).not.toBeNull();
+    const decisions = EXAMPLES.data_decisions;
+    const decision = { ...some(decisions.rows[0]), topic: NAME };
+    expect(parseDataRecords({ ...decisions, rows: [decision] })).not.toBeNull();
+    const suggestions = EXAMPLES.data_suggestions;
+    const suggestion = { ...some(suggestions.rows[0]), topic: NAME };
+    expect(parseDataRecords({ ...suggestions, rows: [suggestion] })).not.toBeNull();
+    const calls = EXAMPLES.data_calls;
+    const callRow = { ...some(calls.rows[0]), topic: NAME };
+    expect(parseDataRecords({ ...calls, rows: [callRow] })).not.toBeNull();
+    expect(parseDataRecord({ ...EXAMPLES.data_decision, topic: NAME })).not.toBeNull();
+    expect(parseDataRecord({ ...EXAMPLES.data_suggestion, topic: NAME })).not.toBeNull();
+  });
+
+  it("drops only the row whose name it cannot place", () => {
+    for (const candidate of STRANGE) {
+      expect(withItems([{ ...item, candidate }, item])?.items).toEqual([item]);
+      expect(withItems([{ ...item, candidate }])?.items).toEqual([]);
+      const heldRows = [{ ...held, candidate }, held];
+      expect(withPage({ held_back: heldRows })?.held_back).toEqual([held]);
+      const recentRows = [{ ...recent, candidate }, recent];
+      expect(withPage({ recent: recentRows })?.recent).toEqual([recent]);
+      expect(withPage({ muted: [candidate, "uncommitted"] })?.muted).toEqual(["uncommitted"]);
+    }
+  });
+
+  it("still refuses the whole value for a row that is damaged any other way", () => {
+    expect(withItems([{ ...item, candidate: 7 }])).toBeNull();
+    expect(withItems([{ ...item, candidate: null }])).toBeNull();
+    expect(withItems([{ ...item, what: 1, candidate: NAME }])).toBeNull();
+    expect(withItems([{ ...item, candidate: "something_new", what: 1 }, item])?.items).toEqual([
+      item,
+    ]);
+    expect(withPage({ held_back: [{ ...held, candidate: NAME, level: "loud" }] })).toBeNull();
+    expect(withPage({ muted: [7] })).toBeNull();
+    expect(withPage({ muted: "act_a" })).toBeNull();
+  });
+
+  it("refuses an unplaceable name in the views that do not drop rows", () => {
+    for (const candidate of STRANGE) {
+      expect(parseCalls({ ...EXAMPLES.calls, calls: [{ ...call, candidate }] })).toBeNull();
+      expect(parseCallDetail({ ...EXAMPLES.call_detail, candidate })).toBeNull();
+      expect(parseDataRecord({ ...EXAMPLES.data_decision, topic: candidate })).toBeNull();
+    }
+  });
+
+  it("holds the muted list and the summary's topics to the known names plus 64 actions", () => {
+    const names = (count: number) =>
+      Array.from(
+        { length: count },
+        (_, i) =>
+          `act_${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}`,
+      );
+    const muted = (count: number) => [...CANDIDATES, ...names(count)];
+    expect(withPage({ muted: muted(MAX_ACTION_NAMES) })).not.toBeNull();
+    expect(withPage({ muted: muted(MAX_ACTION_NAMES + 1) })).toBeNull();
+    const topic = some(EXAMPLES.data_summary.topics[0]);
+    const topics = (count: number) => Array.from({ length: count }, () => structuredClone(topic));
+    const atMost = TOPICS.length + MAX_ACTION_NAMES;
+    expect(parseDataSummary({ ...EXAMPLES.data_summary, topics: topics(atMost) })).not.toBeNull();
+    expect(parseDataSummary({ ...EXAMPLES.data_summary, topics: topics(atMost + 1) })).toBeNull();
   });
 });
 

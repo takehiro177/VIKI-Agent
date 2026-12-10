@@ -505,8 +505,8 @@ def _worst_topic_feature(pool: Sequence[LearningRow]) -> str | None:
     reaches `_TUNE_WRONG_LABELS` wrong labels, the `arbiter.FEATURES` question with the highest
     mean `p` (`_highest_mean_p`) on that topic's own wrong-labelled rows -- the question Decision
     was most confident about on the calls that turned out wrong. The topic with the most wrong
-    labels wins; `contracts.CANDIDATES` order breaks a tie there. None with no topic that
-    qualifies."""
+    labels wins; `contracts.CANDIDATES` order breaks a tie there, then any other topic (an
+    action's) by name. None with no topic that qualifies."""
     by_topic: dict[str, list[LearningRow]] = {}
     for row in pool:
         if row.feedback == "wrong":
@@ -515,7 +515,13 @@ def _worst_topic_feature(pool: Sequence[LearningRow]) -> str | None:
     if not topics:
         return None
     topic_order = {name: index for index, name in enumerate(contracts.CANDIDATES)}
-    topics.sort(key=lambda topic: (-len(by_topic[topic]), topic_order[topic]))
+    topics.sort(
+        key=lambda topic: (
+            -len(by_topic[topic]),
+            topic_order.get(topic, len(topic_order)),
+            topic,
+        )
+    )
     return _highest_mean_p(by_topic[topics[0]])
 
 

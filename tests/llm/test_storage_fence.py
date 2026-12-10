@@ -50,9 +50,9 @@ def test_upgrade_from_36_keeps_all_rows_and_a_verified_backup(tmp_path: Path) ->
     with contextlib.closing(sqlite3.connect(path)) as sql:
         before = _every_row(sql)
     migrated = AppState(tmp_path / "state.json", Prefs())
-    assert storage.SCHEMA_VERSION == 50
+    assert storage.SCHEMA_VERSION == 51
     with migrated.store._connection() as sql:
-        assert sql.execute("PRAGMA user_version").fetchone() == (50,)
+        assert sql.execute("PRAGMA user_version").fetchone() == (51,)
         assert _every_row(sql) == _after_step_50(
             _after_step_49(_after_step_48(_after_step_46(before)))
         )
@@ -88,7 +88,7 @@ def test_upgrade_from_37_keeps_bot_memory_binding_and_verified_backup(rig) -> No
         sql.commit()
     migrated = AppState(state.database_path.parent / "state.json", Prefs())
     with migrated.store._connection() as sql:
-        assert sql.execute("PRAGMA user_version").fetchone() == (50,)
+        assert sql.execute("PRAGMA user_version").fetchone() == (51,)
         assert _every_row(sql) == _after_step_50(
             _after_step_49(_after_step_48(_after_step_46(before)))
         )

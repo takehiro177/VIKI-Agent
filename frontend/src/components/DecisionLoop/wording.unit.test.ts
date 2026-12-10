@@ -130,6 +130,14 @@ test("candidateLabel reads every known candidate from CANDIDATE_LABELS and falls
   expect(candidateLabel("something_new")).toBe("Other");
 });
 
+test("candidateLabel words an action from its name and keeps Other for a name of the wrong shape", () => {
+  expect(candidateLabel("act_chat_left_unopened")).toBe("Chat left unopened");
+  expect(candidateLabel("act_a")).toBe("A");
+  expect(candidateLabel("act_Bad")).toBe("Other");
+  expect(candidateLabel("act_x1")).toBe("Other");
+  expect(candidateLabel("act_")).toBe("Other");
+});
+
 // --- relativeTime ---
 
 test("relativeTime reads just under a minute as just now", () => {

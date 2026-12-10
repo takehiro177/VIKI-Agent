@@ -133,11 +133,10 @@ from datetime import datetime, timedelta
 from typing import Protocol
 
 from viki_agent.automation.routines import parse_stamp
-from viki_agent.decision_loop import arbiter, playbook, rules, templates
+from viki_agent.decision_loop import action_registry, arbiter, playbook, rules, templates
 from viki_agent.decision_loop.agenda import CallWrite, DecisionAgenda, ItemWrite
 from viki_agent.decision_loop.contracts import (
     ALPHA,
-    CANDIDATES,
     CARD_QUIET,
     CARDS,
     CHANGES,
@@ -381,14 +380,15 @@ async def run_cycle(
 ) -> CycleResult:
     """Decide and commit `candidates`, the scope's complete set now; see the module docstring.
 
-    `trigger` is one of `TRIGGERS`. A candidate whose type is not one of `CANDIDATES` or whose
-    item key is not 64 lower-case hex digits is `invalid_request`, refused before any request.
+    `trigger` is one of `TRIGGERS`. A candidate whose type is not one of `CANDIDATES` or a
+    registered action name (`action_registry.known`) or whose item key is not 64 lower-case hex
+    digits is `invalid_request`, refused before any request.
     """
     if trigger not in TRIGGERS:
         raise DecisionLoopError("invalid_request")
     usable: dict[str, Candidate] = {}
     for candidate in candidates:
-        if candidate.type not in CANDIDATES or not _is_key(candidate.item_key):
+        if not action_registry.known(candidate.type) or not _is_key(candidate.item_key):
             raise DecisionLoopError("invalid_request")
         usable.setdefault(candidate.item_key, candidate)
     run = _Run(ctx, trigger)
@@ -555,6 +555,12 @@ class _Run:
             outcome = _check_outcome(candidate, outcome, own["run"])
         elif triage:
             outcome = _triage_outcome(candidate, outcome, own["prepare"])
+        elif (action := action_registry.record(candidate.type)) is not None:
+            # A registered action takes its record's kind, offers no work and never rises past
+            # the record's level cap.
+            outcome = replace(outcome, kind=action.kind, work="none")
+            if _RANK[outcome.level] > _RANK[action.level_cap]:
+                outcome = replace(outcome, level=action.level_cap)
         rules_level = arbiter.decide(replace(inp, answers={})).level
         await self._commit(
             candidate,
