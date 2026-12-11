@@ -329,11 +329,12 @@ time, so at most one of the five applies to it: a finished chat you have not ope
 <strong>Chat left unopened</strong>, not as <strong>Chat context nearly full</strong>. VIKI knows only the chats it has seen
 since the app started, because it keeps chats in memory and not in storage. It reads the first five
 flagged chats at each check. An item does not name the chat yet; <strong>Open the chat</strong> opens it.</p>
-<p>A vault chat you keep open and quiet for an hour can show both <strong>Draft a handoff</strong> items, and a Bot
-run VIKI started for a seat that failed can show as both <strong>Chat failed</strong> and a report on that run.
-A seat VIKI started whose run has had no activity for an hour shows both as
-<strong>For your information</strong> and as <strong>Chat stalled</strong>. An older build that does not have an action keeps
-its items and its mute but cannot unmute it.</p>
+<p>When another item already names the same chat for the same fact, VIKI shows that item and not the
+action. When you have muted that item&#x27;s kind, VIKI shows the action instead. For example, the
+handoff offer for the chat in view takes the place of <strong>Chat context nearly full</strong>, and the report
+on a seat&#x27;s failed run takes the place of <strong>Chat failed</strong>. A seat&#x27;s quiet run still shows both its
+own working item and <strong>Chat stalled</strong>, since they say different things. An older build that does
+not have an action keeps its items and its mute but cannot unmute it.</p>
 <p>To the Decision model, an action sends its name in words, its fixed title and roughly how long the
 chat has waited (&quot;hours&quot;), and no chat title or text.</p>
 <p>A retired action is no longer raised, but its stored items, its mute and what VIKI learned about it

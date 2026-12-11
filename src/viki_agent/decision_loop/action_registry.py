@@ -5,7 +5,10 @@ steps (each one of `STEP_TYPES`, with parameters from the picture line), its wor
 fills them from the line's facts), its button labels, a level cap and a cooldown. No code runs per
 action: `candidates` matches every active record against the picture's chat lines. Five are built
 in: a chat left unopened, a stalled chat, a failed chat, a chat nearly out of context and a chat
-that keeps rerunning a failing command.
+that keeps rerunning a failing command. One more record has the origin "look": `act_idea`, the name
+of an idea that VIKI's idea run suggests. It has no `when` and no steps, so `candidates` never
+raises it: the idea run makes its items, and `templates` words each from the item's own facts.
+`DRAFTS` is the fixed catalog of messages an idea may offer to put in a chat's box.
 
 Names are kept for good. A record is never removed: a retired one keeps its place with status
 "retired", so a stored item, mute, Later mark, learning key or statistic that names it still
@@ -45,6 +48,8 @@ MAX_ACTION_TOPICS = 32
 SLOTS = ("wait",)
 # The steps an action may take; any other `contracts.ACTIONS` type fails closed.
 STEP_TYPES = ("open_chat", "draft_chat")
+# Where a record comes from: "built_in" has a `when` and steps; "look" (an idea) has neither.
+ORIGINS = ("built_in", "look")
 # Copy of `picture.CHAT_FLAGS`.
 CHAT_FLAGS = ("waiting", "failed", "stalled", "looping", "unopened", "context_full")
 # The chat rail marks a finished chat unopened after `picture.UNOPENED_LIMIT_S` (15 minutes) and
@@ -90,6 +95,11 @@ _STEP_BACK = (
     "in between. Stop retrying it. Tell me in a few lines what you tried, what the error says and "
     "what you think the cause is, then wait for my reply."
 )
+_STATUS = "Tell me in a few lines where this stands and what is left. Do not change any file."
+# The messages an idea may offer to put in a chat's box, chosen by id; its run never writes one.
+DRAFTS: Mapping[str, str] = MappingProxyType(
+    {"carry_on": _CARRY_ON, "handoff": _HANDOFF, "step_back": _STEP_BACK, "status": _STATUS}
+)
 
 
 @dataclass(frozen=True)
@@ -117,10 +127,11 @@ class ActionRecord:
     """One action. `title`, `what` and `why` are fixed English sentences: `what` and `why` may hold
     the slots in `SLOTS`, and none holds a digit. `kind` is a `contracts.KINDS` member, `level_cap`
     the highest level the action may reach, `cooldown` the span in which one chat's facts share one
-    item, `origin` is "built_in" and `status` "active" or "retired"."""
+    item, `origin` is one of `ORIGINS` and `status` "active" or "retired". A "look" record has
+    `when` None and no steps."""
 
     name: str
-    when: When
+    when: When | None
     steps: tuple[Step, ...]
     title: str
     what: str
@@ -163,19 +174,11 @@ def _problem(one: ActionRecord, seen: Mapping[str, ActionRecord]) -> str | None:
         return "the name is a built-in type"
     if one.name in seen:
         return "the name is repeated"
-    when = one.when
-    if when.kind != "chat":
-        return "when.kind is not chat"
-    if when.flag not in CHAT_FLAGS:
-        return "when.flag is not a chat flag"
-    if when.min_age < timedelta(0):
-        return "when.min_age is negative"
-    if not 1 <= len(one.steps) <= _MAX_STEPS:
-        return f"steps are not 1 to {_MAX_STEPS}"
-    for step in one.steps:
-        problem = _step_problem(step)
-        if problem is not None:
-            return problem
+    if one.origin not in ORIGINS:
+        return "origin is not built_in or look"
+    problem = _origin_problem(one)
+    if problem is not None:
+        return problem
     for field_name, value in (("title", one.title), ("what", one.what), ("why", one.why)):
         if not 1 <= len(value) <= _MAX_TEXT:
             return f"{field_name} is not 1 to {_MAX_TEXT} characters"
@@ -193,10 +196,32 @@ def _problem(one: ActionRecord, seen: Mapping[str, ActionRecord]) -> str | None:
         return "level_cap is not a level above silent"
     if one.cooldown <= timedelta(0):
         return "cooldown is not positive"
-    if one.origin != "built_in":
-        return "origin is not built_in"
     if one.status not in ("active", "retired"):
         return "status is not active or retired"
+    return None
+
+
+def _origin_problem(one: ActionRecord) -> str | None:
+    """What is wrong with `one`'s `when` and steps for its origin, or None."""
+    if one.origin == "look":
+        if one.when is not None:
+            return "a look record has a when"
+        return "a look record has steps" if one.steps else None
+    when = one.when
+    if when is None:
+        return "a built_in record has no when"
+    if when.kind != "chat":
+        return "when.kind is not chat"
+    if when.flag not in CHAT_FLAGS:
+        return "when.flag is not a chat flag"
+    if when.min_age < timedelta(0):
+        return "when.min_age is negative"
+    if not 1 <= len(one.steps) <= _MAX_STEPS:
+        return f"steps are not 1 to {_MAX_STEPS}"
+    for step in one.steps:
+        problem = _step_problem(step)
+        if problem is not None:
+            return problem
     return None
 
 
@@ -299,7 +324,23 @@ BUILT_IN: tuple[ActionRecord, ...] = (
         cooldown=timedelta(days=1),
     ),
 )
-REGISTRY: Mapping[str, ActionRecord] = registry(BUILT_IN)
+# Look-origin records: no `when` and no steps, so `candidates` never raises them. `templates` words
+# an idea's item from its own facts (`_idea_item`); this record holds the fixed sentences.
+LOOK_ORIGIN: tuple[ActionRecord, ...] = (
+    ActionRecord(
+        name="act_idea",
+        when=None,
+        steps=(),
+        title="idea from VIKI's idea run",
+        what="VIKI saw something flagged that nothing else covers.",
+        why="VIKI's idea run suggested this; nothing happens until you press a button.",
+        kind="suggest",
+        level_cap="badge",
+        cooldown=timedelta(days=1),
+        origin="look",
+    ),
+)
+REGISTRY: Mapping[str, ActionRecord] = registry((*BUILT_IN, *LOOK_ORIGIN))
 
 
 def record(name: str) -> ActionRecord | None:
@@ -328,11 +369,14 @@ def candidates(picture: Picture | None, scope: str, now: datetime) -> list[Candi
     for one in REGISTRY.values():
         if one.status != "active":
             continue
+        when = one.when
+        if when is None:
+            continue
         for line in picture.lines:
             since = line.since
-            if line.kind != one.when.kind or line.flag != one.when.flag or since is None:
+            if line.kind != when.kind or line.flag != when.flag or since is None:
                 continue
-            if now - since < one.when.min_age:
+            if now - since < when.min_age:
                 continue
             window = str(int(since.timestamp() // one.cooldown.total_seconds()))
             found.append(

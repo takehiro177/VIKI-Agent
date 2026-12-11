@@ -134,6 +134,10 @@ its title, its `what` and `why` with `{wait}` filled from `words["wait"]` ("a wh
 missing), no evidence, and one button per step (`open_chat` or `draft_chat` for the chat in
 `facts["session"]`) in the step's own label, then "See why" when `call_id` is set. It has no
 work, so `grants`, `mission` and `hold` do not touch it.
+
+An idea (a record whose origin is "look", `act_idea`) is worded by `_idea_item` from the item's own
+facts instead: code words for the title and `what`, its note only inside the quotation marks of
+`why`, and one button per validated step.
 """
 
 from __future__ import annotations
@@ -295,6 +299,8 @@ def render(
     """
     action = action_registry.record(candidate.type)
     if action is not None:
+        if action.origin == "look":
+            return _idea_item(candidate, action, call_id)
         return _action_item(candidate, action, call_id)
     why = _why(candidate, outcome, answers)
     if hold is not None:
@@ -328,6 +334,91 @@ def _action_item(
         evidence=(),
         actions=tuple(built),
     )
+
+
+_IDEA_NOTE_LIMIT = 200
+_IDEA_EVIDENCE_LIMIT = 5
+_IDEA_WHAT_FALLBACK = "VIKI saw something flagged."
+_IDEA_QUOTES = str.maketrans({"“": '"', "”": '"'})
+
+
+def _idea_item(
+    candidate: contracts.Candidate, action: action_registry.ActionRecord, call_id: str | None
+) -> contracts.ItemBody:
+    """An idea's body. Everything but the note is code: the title is "Idea: " and the code words
+    `words["kind"]` and `words["flag"]`; `what` is `facts["sentence"]`; the evidence is the cited
+    sentences in `facts["cited"]`; the buttons follow `facts["steps"]` in order (a name outside
+    open, draft and plan, a repeat, or a step whose parts are missing is skipped): open is the
+    picture line's own action in `facts["open"]`, draft is `draft_chat` in the chat
+    `facts["session"]` with the `action_registry.DRAFTS` text named by `facts["draft"]`, plan is
+    `start_prepare`. The note in `facts["note"]` is untrusted: it is shown only inside the
+    quotation marks of `why`, flattened to one line and cut at 200 characters, and nothing else
+    reads it."""
+    facts = candidate.facts
+    title = " ".join(
+        part for part in ("Idea:", candidate.words.get("kind"), candidate.words.get("flag")) if part
+    )
+    note = facts.get("note")
+    why = action.why
+    if isinstance(note, str) and note.strip():
+        quoted = _field(note.translate(_IDEA_QUOTES), _IDEA_NOTE_LIMIT)
+        why = f"{why} Its note: “{quoted}”"
+    built = _idea_actions(facts)
+    if call_id is not None:
+        built.append(_action("open_context", call_id=call_id))
+    if built:
+        built[0] = replace(built[0], primary=True)
+    sentence = facts.get("sentence")
+    cited = facts.get("cited")
+    sentences = (
+        [one for one in cited if isinstance(one, str) and one]
+        if isinstance(cited, list | tuple)
+        else []
+    )
+    return contracts.ItemBody(
+        title=_field(title),
+        what=_field(sentence if isinstance(sentence, str) and sentence else _IDEA_WHAT_FALLBACK),
+        why=_field(why),
+        evidence=tuple(
+            contracts.EvidenceLabel(label=_field(one, _EVIDENCE_LABEL_LIMIT))
+            for one in sentences[:_IDEA_EVIDENCE_LIMIT]
+        ),
+        actions=tuple(built),
+    )
+
+
+def _idea_actions(facts: Mapping[str, object]) -> list[contracts.ActionSpec]:
+    """The buttons of `_idea_item`, one per distinct known step in `facts["steps"]`."""
+    steps = facts.get("steps")
+    session_id = _str_or_none(facts.get("session"))
+    draft_id = facts.get("draft")
+    text = action_registry.DRAFTS.get(draft_id) if isinstance(draft_id, str) else None
+    built: list[contracts.ActionSpec] = []
+    for step in dict.fromkeys(steps if isinstance(steps, list | tuple) else ()):
+        if step == "open":
+            opened = _idea_open(facts.get("open"))
+            if opened is not None:
+                built.append(opened)
+        elif step == "draft" and session_id is not None and text is not None:
+            built.append(_action("draft_chat", session_id=session_id, text=text))
+        elif step == "plan":
+            built.append(_action("start_prepare"))
+    return built
+
+
+def _idea_open(value: object) -> contracts.ActionSpec | None:
+    """The picture line's own open action, kept as the mapping `{"type": ..., <ids>}`; None when
+    its type is not an `open_` type that needs no model call or an id is not text."""
+    if not isinstance(value, Mapping):
+        return None
+    kind = value.get("type")
+    if not isinstance(kind, str) or kind == "open_context" or not kind.startswith("open_"):
+        return None
+    if kind not in contracts.ACTIONS:
+        return None
+    ids = {key: _str_or_none(value.get(key)) for key in ("session_id", "workspace_id", "ref")}
+    ids["routine_id"] = _str_or_none(value.get("routine_id"))
+    return _action(kind, **ids)
 
 
 # ---- what ---------------------------------------------------------------------------------------
