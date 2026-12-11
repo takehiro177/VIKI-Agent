@@ -7,10 +7,12 @@ import sqlite3
 import uuid
 from pathlib import Path
 
+import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from tests.test_server import BASE, BEARER, _p1_app
+from viki_agent import storage
 from viki_agent.workspaces import WorkspaceService
 
 
@@ -44,9 +46,13 @@ def test_the_capture_routes_answer_through_the_app(tmp_path: Path) -> None:
         assert suggest.json() == {"run": None}
 
 
-def test_probe_the_poll_answers_while_a_writer_holds_the_store(tmp_path: Path) -> None:
+def test_probe_the_poll_answers_while_a_writer_holds_the_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The poll is what the dialog calls every 2 s during a run; one failure ends its polling
     (useCaptureListing sets `error` and schedules nothing more)."""
+    # The lock is held on purpose and a busy store is the expected case: do not wait for it.
+    monkeypatch.setattr(storage, "BUSY_WAIT_S", 0)
     app, workspace_id = _vault_app(tmp_path)
     url = f"/api/v2/vaults/{workspace_id}/captures/suggest"
     with TestClient(app, base_url=BASE) as client:

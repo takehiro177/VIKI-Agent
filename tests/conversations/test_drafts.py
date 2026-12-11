@@ -397,7 +397,10 @@ def test_save_refuses_metadata_that_disagrees_with_its_asset_row(
 def test_busy_writer_returns_safe_failure_and_keeps_last_committed_draft(
     service: DraftService,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # The lock is held on purpose and `busy` is the expected answer: do not wait for it.
+    monkeypatch.setattr(storage, "BUSY_WAIT_S", 0)
     before = service.save(SID, 0, "original")
     with contextlib.closing(
         sqlite3.connect(tmp_path / "app.sqlite3", isolation_level=None)
