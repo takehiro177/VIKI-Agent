@@ -171,6 +171,15 @@ export function Review({
     if (reloadKey !== 0) refresh();
   }, [reloadKey]);
 
+  // The tab stays mounted while hidden, so a file changed meanwhile shows only by reading again.
+  const wasShown = useRef(shown);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the tab being shown again reads; the rest is its state then.
+  useEffect(() => {
+    const back = shown && !wasShown.current;
+    wasShown.current = shown;
+    if (back && selected.size === 0 && view === null && !committing) load();
+  }, [shown]);
+
   const viewPath = view?.path ?? null;
   useEffect(() => {
     if (viewPath !== null) {

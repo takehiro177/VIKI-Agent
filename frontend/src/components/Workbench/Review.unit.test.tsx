@@ -207,6 +207,59 @@ describe("check evidence", () => {
   });
 });
 
+describe("shown again", () => {
+  const view = (api: ReviewApi, shown: boolean) => (
+    <Review api={api} folder={folder()} initialWorktree={null} onOpenUrl={vi.fn()} shown={shown} />
+  );
+
+  test("hidden and shown again with nothing ticked reads once more and lists the new entry", async () => {
+    const api = stub({
+      review: vi
+        .fn()
+        .mockResolvedValueOnce(review({ entries: [] }))
+        .mockResolvedValueOnce(review({ entries: [text("a.txt")] })),
+    });
+    const { rerender } = render(view(api, true));
+    await settle();
+    expect(screen.getByText("No changes to review.")).toBeTruthy();
+    rerender(view(api, false));
+    await settle();
+    expect(reviewCalls(api)).toHaveLength(1);
+    rerender(view(api, true));
+    await settle();
+    expect(reviewCalls(api)).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "a.txt" })).toBeTruthy();
+  });
+
+  test("hidden and shown again with a box ticked reads nothing", async () => {
+    const api = stub({ review: vi.fn().mockResolvedValue(review({ entries: [text("a.txt")] })) });
+    const { rerender } = render(view(api, true));
+    await settle();
+    tick("a.txt");
+    rerender(view(api, false));
+    rerender(view(api, true));
+    await settle();
+    expect(reviewCalls(api)).toHaveLength(1);
+    expect(
+      (screen.getByRole("checkbox", { name: "Include a.txt" }) as HTMLInputElement).checked,
+    ).toBe(true);
+  });
+
+  test("hidden and shown again with a file open reads nothing", async () => {
+    const api = stub({
+      review: vi.fn().mockResolvedValue(review({ entries: [text("a.txt")] })),
+      view: vi.fn().mockResolvedValue({ path: "a.txt", diff: "d", content: null, reason: null }),
+    });
+    const { rerender } = render(view(api, true));
+    await settle();
+    await click("a.txt");
+    rerender(view(api, false));
+    rerender(view(api, true));
+    await settle();
+    expect(reviewCalls(api)).toHaveLength(1);
+  });
+});
+
 describe("the checkout", () => {
   test("the picker lists this folder and the folder's ready worktrees only", async () => {
     noteWorktree(worktree({ branch: "viki/one" }));
