@@ -4,7 +4,6 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
-- **Changes shows what changed while you were away.** The Changes tab on a worktree's page reads the worktree again when you open it, so a file changed while you were on another tab is listed. It leaves the list alone while a file is ticked or open.
 - **Chats that need a push.** Decision lists a chat left unopened for two hours, a turn with no activity for an hour, a failed chat you haven't opened for an hour, a nearly full chat left quiet for an hour, and a chat that keeps rerunning a command that fails, with a button that opens it or drafts the next message.
 - **Vaults you opened work on their own too.** A vault you opened from an existing folder now gets cards that start by themselves, the Checker's automatic runs and draft pull requests after a passed check, as a vault VIKI Agent created does.
 - **Bots pass cards on.** A Bot hands a card to the seat that fits, or opens a card for one part and lets its own card wait; Kanban starts the next Bot by itself. Every Bot now knows its team, the seat texts are new (**Settings › Bots › Update all**), and a card run started by VIKI Agent gets the same write fence as a marked chat: its file edits to instruction, skill, settings and memory files are refused.
@@ -12,6 +11,7 @@ Bots that learn only what you approve, a Vault and Kanban that are easier to rea
 - **Finished cards let go of their worktree in a protected vault.** A card its Bot sets to Done or Cancelled releases its worktree about 15 seconds later instead of at the next app start, and a Bot's Home offers **Resume** for a stopped card there too.
 - **Quieter in the background.** VIKI Agent does less work between replies, and while its window is hidden its panels stop refreshing until you come back.
 - **Smoother with many chats.** Several chats writing at once use less of your computer, so the window stays responsive while their answers stream in.
+- **Changes shows what changed while you were away.** The Changes tab on a worktree's page reads the worktree again when you open it, so a file changed while you were on another tab is listed. It leaves the list alone while a file is ticked or open.
 - **VIKI sees your code work.** What VIKI sees adds worktrees left uncommitted or behind, cards that ask you something, terminals waiting for input and nearly full plan windows; turn on **Pull requests** to add failed checks and changes requested.
 - **What VIKI sees.** The Decision page lists the chats that wait on you, failed, stalled, finished unopened or are nearly full, with the cards, checks and tasks that need you, each with an Open link.
 - **A more finished window.** Every fold opens with the same chevron, buttons answer hover and a press, **Back** starts on the page title's edge, the right sidebar's labels and rows share one edge, empty lines and counts read the same way everywhere, and text cut short shows in full when you hover it.
