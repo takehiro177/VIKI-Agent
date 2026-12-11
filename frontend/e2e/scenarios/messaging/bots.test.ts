@@ -28,16 +28,25 @@ afterAll(async () => {
 });
 
 async function privateJson(path: string, payload?: object): Promise<Record<string, unknown>> {
-  const response = await fetch(`${running().origin}${path}`, {
-    method: payload === undefined ? "GET" : "POST",
-    headers: {
-      authorization: `Bearer ${TEST_TOKEN}`,
-      ...(payload === undefined
-        ? {}
-        : { origin: running().origin, "content-type": "application/json" }),
-    },
-    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
-  });
+  // The Bot routes admit bots_api.MAX_REQUESTS (4) requests at once and answer the rest
+  // `429 overloaded` without running them; while a page loads, its own Bot reads can hold all
+  // four. A 429 therefore did nothing, so it is sent again every 250 ms for up to 30 s.
+  const deadline = Date.now() + 30_000;
+  let response: Response;
+  for (;;) {
+    response = await fetch(`${running().origin}${path}`, {
+      method: payload === undefined ? "GET" : "POST",
+      headers: {
+        authorization: `Bearer ${TEST_TOKEN}`,
+        ...(payload === undefined
+          ? {}
+          : { origin: running().origin, "content-type": "application/json" }),
+      },
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    });
+    if (response.status !== 429 || Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
   if (!response.ok) throw new Error(`Synthetic Bot request answered ${response.status}.`);
   return (await response.json()) as Record<string, unknown>;
 }
