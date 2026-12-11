@@ -34,8 +34,9 @@ from viki_agent.session import CommandDispatchRejected, SessionActor, SessionMan
 
 MAX_APPROVAL_RUNS = 64
 # What one lock collision at step 5 is worth waiting out. Each attempt already waits the store's
-# own busy budget (storage.BUSY_WAIT_S, off the event loop), so three of them give up a little
-# over three seconds into a lock held that long.
+# own busy budget (storage.BUSY_WAIT_S, off the event loop) to open and again at COMMIT, so three
+# of them give up about three seconds into a writer's lock held that long, and after at most
+# about six (about eight on Windows) when readers also hold up each COMMIT.
 INTENT_BACKOFF_S = (0.05, 0.1)
 
 logger = logging.getLogger(__name__)

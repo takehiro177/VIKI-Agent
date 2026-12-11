@@ -1,7 +1,10 @@
-"""Opening the store waits out another connection's lock off the event loop, and only there.
+"""Opening the store, and each statement after it, waits out another connection's lock off the
+event loop, and only there.
 
-Every test is single-threaded and deterministic: the blocking connection is released from inside
-the recording connection's `execute`, at a counted statement, so no test sleeps or waits.
+T1 to T8 and T11 are single-threaded and deterministic: the blocking connection is released from
+inside the recording connection's `execute`, at a counted statement, so they never sleep. T9 and
+T10 cannot: SQLite's own busy handler does the waiting, so a real lock is held for a short real
+time while the store waits in another thread.
 """
 
 from __future__ import annotations
@@ -9,7 +12,10 @@ from __future__ import annotations
 import contextlib
 import itertools
 import sqlite3
+import threading
+import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -23,6 +29,9 @@ from viki_agent.storage import StateError
 SID = "00000000-0000-4000-8000-000000000001"
 # On the fake clock below a 3.5 s budget allows 4 attempts: the 4th failure reads 4.0.
 WAIT_S, ATTEMPTS = 3.5, 4
+# T9 and T10: the store's own wait is cut to 1 ms; a held lock outlasts it many times over and
+# stays far inside the waiter's budget, HANG_GUARD_S, so a loaded machine cannot fail them.
+HOLD_S, HANG_GUARD_S = 0.25, 30
 
 
 @pytest.fixture
@@ -229,3 +238,120 @@ def test_t7_an_error_other_than_busy_is_not_retried(
         state.remember(SID, effort="max")
     assert failure.value.code == "unavailable"
     assert tries == [1]
+
+
+def test_t9_a_read_in_a_thread_waits_out_a_commit_in_its_body(
+    state: AppState, blocker: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(storage, "BUSY_TIMEOUT_S", 0.001)
+    monkeypatch.setattr(storage, "BUSY_WAIT_S", HANG_GUARD_S)
+    body = "SELECT mode FROM sessions WHERE session_id=?"
+    reached, locked = threading.Event(), threading.Event()
+
+    def before(_: sqlite3.Connection, sql: str) -> None:
+        if sql == body:  # The opening is done: lock the store before its first body statement.
+            reached.set()
+            assert locked.wait(HANG_GUARD_S)
+
+    record(monkeypatch, before)
+
+    def read() -> Any:
+        with state.store._connection() as connection:
+            return connection.execute(body, (SID,)).fetchone()
+
+    with ThreadPoolExecutor(1) as pool:
+        result = pool.submit(read)
+        assert reached.wait(HANG_GUARD_S)
+        blocker.execute("BEGIN EXCLUSIVE")  # what a commit holds for its fsyncs
+        locked.set()
+        # The hold is real OS state, a file lock the read meets, not a sleep for timing: the read
+        # passes only if SQLite's busy handler waits on its connection longer than BUSY_TIMEOUT_S.
+        time.sleep(HOLD_S)
+        blocker.execute("ROLLBACK")
+        assert result.result(HANG_GUARD_S) == ("plan",)
+
+
+def test_t10_a_commit_in_a_thread_waits_out_a_reader_that_keeps_its_read_open(
+    state: AppState, blocker: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(storage, "BUSY_TIMEOUT_S", 0.001)
+    monkeypatch.setattr(storage, "BUSY_WAIT_S", HANG_GUARD_S)
+    blocker.execute("BEGIN")
+    blocker.execute("SELECT count(*) FROM sessions").fetchone()  # a shared lock until ROLLBACK
+    committing = threading.Event()
+
+    def before(_: sqlite3.Connection, sql: str) -> None:
+        if sql == "COMMIT":
+            committing.set()
+
+    record(monkeypatch, before)
+    with ThreadPoolExecutor(1) as pool:
+        result = pool.submit(state.remember, SID, effort="max")
+        assert committing.wait(HANG_GUARD_S)
+        # The hold is real OS state, a shared lock the commit meets, not a sleep for timing: the
+        # write passes only if SQLite's busy handler waits at COMMIT longer than BUSY_TIMEOUT_S.
+        time.sleep(HOLD_S)
+        blocker.execute("ROLLBACK")
+        result.result(HANG_GUARD_S)
+    assert state.prefs(SID) == Prefs(mode="plan", effort="max")
+
+
+def body_gives_up_after_the_connection_timeout(
+    state: AppState, blocker: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(storage, "BUSY_TIMEOUT_S", 0.001)
+    body = "SELECT mode FROM sessions WHERE session_id=?"
+    sent: list[str] = []
+
+    def before(_: sqlite3.Connection, sql: str) -> None:
+        sent.append(sql)
+        if sql == body:
+            blocker.execute("BEGIN EXCLUSIVE")
+
+    record(monkeypatch, before)
+    with pytest.raises(StateError) as failure, state.store._connection() as connection:
+        connection.execute(body, (SID,))
+    assert failure.value.code == "busy"
+    assert [sql for sql in sent if "busy_timeout" in sql] == []
+    blocker.execute("ROLLBACK")
+
+
+async def test_t11_on_the_event_loop_a_body_statement_keeps_the_short_wait(
+    state: AppState, blocker: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body_gives_up_after_the_connection_timeout(state, blocker, monkeypatch)  # on the loop's thread
+
+
+def test_t11_no_wait_budget_keeps_the_short_wait_in_the_body(
+    state: AppState, blocker: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(storage, "BUSY_WAIT_S", 0)
+    body_gives_up_after_the_connection_timeout(state, blocker, monkeypatch)
+
+
+def test_t12_the_budget_lengthens_a_statements_wait_and_never_shortens_it(
+    state: AppState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = "SELECT mode FROM sessions WHERE session_id=?"
+    sent: list[str] = []
+
+    def before(_: sqlite3.Connection, sql: str) -> None:
+        sent.append(sql)
+
+    record(monkeypatch, before)
+
+    def read() -> None:
+        with state.store._connection() as connection:
+            connection.execute(body, (SID,)).fetchone()
+
+    monkeypatch.setattr(storage, "BUSY_WAIT_S", 1.0)
+    monkeypatch.setattr(storage, "BUSY_TIMEOUT_S", 0.001)
+    read()
+    assert [sql for sql in sent if "busy_timeout" in sql] == ["PRAGMA busy_timeout=1000"]
+    assert sent.index("PRAGMA busy_timeout=1000") < sent.index(body)
+    # Some tests raise the connect timeout far above the budget to ride out a slow disk; the
+    # budget must not cut that back to a second.
+    sent.clear()
+    monkeypatch.setattr(storage, "BUSY_TIMEOUT_S", 30)
+    read()
+    assert [sql for sql in sent if "busy_timeout" in sql] == []

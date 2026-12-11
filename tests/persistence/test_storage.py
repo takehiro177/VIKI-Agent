@@ -4304,7 +4304,9 @@ def test_every_store_connection_uses_the_platform_busy_timeout(
 ) -> None:
     """The pin above checks the constant; this checks every store connect actually passes it,
     over one create, one read and one write. The migration backup stage keeps SQLite's default
-    and is not a store connection, so it is never exercised here."""
+    and is not a store connection, so it is never exercised here. Off the event loop the opened
+    connection then raises its statements' wait to BUSY_WAIT_S with `PRAGMA busy_timeout`
+    (test_storage_busy T9 to T12); this test pins only the connect argument."""
     real_connect = sqlite3.connect
     timeouts: list[object] = []
 

@@ -78,10 +78,16 @@ APPLICATION_ID = 0x56494B49  # VIKI
 # really waits 50 to 86 ms; POSIX honours the budget exactly while its commits, which fsync,
 # are slower, so it gets a budget that waits about as long.
 BUSY_TIMEOUT_S = 0.025 if sys.platform == "win32" else 0.075
-# How long a caller off the event loop keeps opening the store again after a busy answer, read
-# from the clock: write holds of up to about half a second were measured under load. A clock,
-# not a count of BUSY_TIMEOUT_S attempts, because one Windows attempt was measured at 80 to
-# 270 ms. On the event loop, or at 0, the opening is tried once.
+# Off the event loop this bounds two waits. The opening is tried again after a busy answer until
+# this much time has passed on the clock: a clock, not a count of BUSY_TIMEOUT_S attempts,
+# because one Windows attempt was measured at 80 to 270 ms. Then each statement on the opened
+# connection, COMMIT too, waits this long for a lock in SQLite's busy handler
+# (`PRAGMA busy_timeout`); on Windows about 1.6 to 1.8 times as long, because its sleeps round
+# up to the timer tick. On Linux under load commits of 75 ms or more are common (212 in one
+# loaded round, the longest 641 ms). The wait is per statement: a write waits at most twice
+# (opening, COMMIT), a read once for each statement that meets a commit. On the event loop, or
+# at 0, the opening is tried once and statements keep BUSY_TIMEOUT_S; they also keep it when it
+# is already longer than this budget.
 BUSY_WAIT_S = 1.0
 MAX_SESSION_METADATA = 4096  # Labels per scope: the insert cap and the listing bound.
 _SESSION_SCHEMA_V6 = """CREATE TABLE sessions (
@@ -1513,6 +1519,10 @@ class SessionStore:
                             raise
                         held.push(attempt.pop_all())
                         break
+                if wait_s > BUSY_TIMEOUT_S:
+                    # Each later statement, COMMIT too, waits for a lock in SQLite's busy handler.
+                    # It only ever lengthens the connection's own wait, never shortens it.
+                    connection.execute(f"PRAGMA busy_timeout={int(wait_s * 1000)}")
                 # Nothing below is retried: the body runs once.
                 yield connection
                 if write:
