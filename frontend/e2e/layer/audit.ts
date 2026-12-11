@@ -1,5 +1,5 @@
 /**
- * The layout audit: five geometry rules run over the page as it stands, in one `page.evaluate`.
+ * The layout audit: six geometry rules run over the page as it stands, in one `page.evaluate`.
  *
  *  1. page-overflow: the document (or body) can still scroll after being pushed past its end.
  *  2. zero-size: content whose box is under 1 px wide or high.
@@ -20,6 +20,15 @@
  *     to reach it, or across the sideways edges of its nearest scroller. A control that is also
  *     wholly clipped is reported by rule 3 as well.
  *  5. second-scrollbar: a scroller inside another scroller on the same axis.
+ *  6. sideways-scroll: an element that scrolls on x (its `overflow-x` is `auto` or `scroll` and its
+ *     content is wider than it) although no rule asked for that. The browser computes `overflow-x`
+ *     to `auto` as soon as `overflow-y` is not `visible`, so a pane meant to scroll up and down
+ *     starts to scroll sideways when one wide child or one unbreakable word sticks out. The
+ *     computed style cannot tell that from a strip meant to scroll sideways, so the rule reads the
+ *     authored ones: the inline style and the style rules of the readable stylesheets, where
+ *     `overflow-x` or the `overflow` shorthand gives `auto` or `scroll` on x. A cross-origin sheet
+ *     cannot be read, so a strip that only it asks for is flagged. The detail names the child that
+ *     sticks out furthest. The document's own scroll is rule 1's.
  *
  * Terms. Rendered: the browser's `checkVisibility({ visibilityProperty: true })` is true, so the
  * element has a box, is not `visibility: hidden` and has no `content-visibility: hidden` ancestor.
@@ -27,7 +36,7 @@
  * hidden` on `::details-content`, so a test for a box alone would count it. Skipped: itself or an
  * ancestor is `[inert]` or an absolutely positioned box clipped to nothing (`.sr-only`). Control:
  * something a user can press or focus. Content: rendered, not skipped, with its own text or a
- * control. Rules 2 to 5 look only at rendered, non-skipped elements.
+ * control. Rules 2 to 6 look only at rendered, non-skipped elements.
  *
  * Units. Rectangles, `innerWidth` and the root's `clientWidth` are in viewport pixels;
  * `clientLeft`, `clientWidth`, `offsetWidth` and the scroll sizes are in an element's own pixels.
@@ -45,7 +54,8 @@ export type CheckId =
   | "zero-size"
   | "clipped"
   | "control-outside"
-  | "second-scrollbar";
+  | "second-scrollbar"
+  | "sideways-scroll";
 
 export interface Offender {
   check: CheckId;
@@ -268,6 +278,80 @@ export function auditLayout(page: Page): Promise<Offender[]> {
           break;
         }
       }
+    }
+
+    // 6. sideways-scroll: a scroller on x that no rule asked to scroll on x. CSS computes
+    // `overflow-x: visible` to `auto` once `overflow-y` is not `visible`, so the computed style
+    // cannot tell a pane meant to scroll up and down from a strip meant to scroll sideways. The
+    // authored rules can: the inline style, and every style rule of every readable sheet whose
+    // `overflowX` (the x half of the `overflow` shorthand too) is `auto` or `scroll`. Rules are
+    // read through `@media` (only when it matches), `@layer`, `@supports`, `@import` and nested
+    // rules. Costs: a sheet that throws on `cssRules` (cross-origin) is skipped, so an x scroller
+    // it asks for is flagged; `@supports` and `@container` conditions are not tried and a nested
+    // selector that `matches` cannot take counts as no match; a later rule that takes the ask back
+    // is not seen. Styles inside shadow roots are not read.
+    let askers: CSSStyleRule[] | null = null;
+    const collectAskers = (rules: CSSRuleList, into: CSSStyleRule[]): void => {
+      for (const rule of rules) {
+        if (rule instanceof CSSMediaRule && !matchMedia(rule.media.mediaText).matches) continue;
+        if (rule instanceof CSSImportRule) {
+          try {
+            if (rule.styleSheet) collectAskers(rule.styleSheet.cssRules, into);
+          } catch {
+            // unreadable sheet
+          }
+          continue;
+        }
+        if (rule instanceof CSSStyleRule && scrolls(rule.style.overflowX)) into.push(rule);
+        const inner = (rule as CSSGroupingRule).cssRules;
+        if (inner) collectAskers(inner, into);
+      }
+    };
+    const asked = (el: Element): boolean => {
+      if (scrolls((el as HTMLElement).style.overflowX)) return true;
+      if (askers === null) {
+        const into: CSSStyleRule[] = [];
+        for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) {
+          if (sheet.disabled) continue;
+          try {
+            collectAskers(sheet.cssRules, into);
+          } catch {
+            // cross-origin sheet
+          }
+        }
+        askers = into;
+      }
+      return askers.some((rule) => {
+        try {
+          return el.matches(rule.selectorText);
+        } catch {
+          return false;
+        }
+      });
+    };
+    for (const el of live) {
+      if (el === root || el === document.body || !scrollsOn(el, AXES[0]) || asked(el)) continue;
+      const box = paddingBox(el);
+      // The box that sticks out furthest on the right (the deepest on a tie), below any box that
+      // cuts its own content.
+      let widest: Element | null = null;
+      let over = 0;
+      const furthest = (parent: Element): void => {
+        for (const child of parent.children) {
+          const past = child.getBoundingClientRect().right - box.right;
+          if (past > 0 && past >= over) {
+            over = past;
+            widest = child;
+          }
+          if (style(child).overflowX === "visible") furthest(child);
+        }
+      };
+      furthest(el);
+      add(
+        "sideways-scroll",
+        el,
+        `scrolls ${el.scrollWidth - el.clientWidth} px sideways with no rule asking for it${widest ? `; ${nameOf(widest)} sticks out ${Math.round(over)} px` : ""}`,
+      );
     }
 
     return found;

@@ -153,6 +153,32 @@ const FIXTURES: Record<CheckId, Fixtures> = {
       '<div style="height:100px;overflow-y:auto"><div id="strip" style="width:100px;overflow-x:auto"><div style="width:300px;height:20px"></div></div><div style="height:200px"></div></div>',
     ],
   },
+  "sideways-scroll": {
+    failing: [
+      // Only `overflow-y: auto` is authored, so the browser computes x to auto and the wide child
+      // scrolls the pane sideways.
+      {
+        html: '<div data-region="pane" style="width:100px;height:60px;overflow-y:auto"><div class="wide" style="width:200px;height:20px"></div></div>',
+        element: "[data-region=pane] div",
+      },
+      // A rule that asks for x only inside a media query that does not match asks for nothing.
+      {
+        html: '<style>.pane{width:100px;height:60px;overflow-y:auto}@media (max-width:1px){.pane{overflow-x:auto}}</style><div class="pane"><div style="width:200px;height:20px"></div></div>',
+        element: "div.pane",
+      },
+    ],
+    fixed: [
+      // Scrolling on x is authored: inline `overflow-x`, inline `overflow`, a style rule, the same
+      // rule inside a matching media query, and `overflow: scroll hidden` on x.
+      '<div style="width:100px;height:60px;overflow-x:auto"><div style="width:200px;height:20px"></div></div>',
+      '<div style="width:100px;height:60px;overflow:auto"><div style="width:200px;height:20px"></div></div>',
+      '<style>.pane{width:100px;height:60px;overflow-x:auto}</style><div class="pane"><div style="width:200px;height:20px"></div></div>',
+      '<style>.pane{width:100px;height:60px;overflow-y:auto}@media (min-width:1px){.pane{overflow-x:auto}}</style><div class="pane"><div style="width:200px;height:20px"></div></div>',
+      '<style>.pane{width:100px;height:60px;overflow:scroll hidden}</style><div class="pane"><div style="width:200px;height:20px"></div></div>',
+      // Only `overflow-y: auto`, and the content fits.
+      '<div style="width:100px;height:60px;overflow-y:auto"><div style="width:50px;height:20px"></div></div>',
+    ],
+  },
 };
 
 let browser: Browser | undefined;
@@ -208,6 +234,42 @@ test("fixed fixtures stay clean at root zoom 1.5", () =>
         expect(await auditLayout(page), check).toEqual([]);
       }
     }
+  }));
+
+test("sideways-scroll names the deepest box that sticks out", () =>
+  withPage(async (page) => {
+    await page.setContent(
+      doc(
+        '<div style="width:100px;height:60px;overflow-y:auto"><div class="wrap" style="width:50px"><div class="wide" style="width:200px;height:20px"></div></div></div>',
+      ),
+    );
+    const found = await auditLayout(page);
+    expect(found.map((o) => o.check)).toEqual(["sideways-scroll"]);
+    expect(found[0]?.detail).toMatch(/^scrolls \d+ px sideways.*; div\.wide sticks out \d+ px$/);
+  }));
+
+// The audit reads `rule.style.overflowX` to see whether a rule asks for scrolling on x: empty when
+// only `overflow-y` is set, the x half of the `overflow` shorthand otherwise.
+test("rule.style.overflowX reads empty unless the rule sets overflow on x", () =>
+  withPage(async (page) => {
+    await page.setContent(
+      doc(
+        "<style>.a{overflow-y:auto}.b{overflow:auto}.c{overflow:hidden auto}.d{overflow-x:auto}</style>",
+      ),
+    );
+    const read = await page.evaluate(() =>
+      [...document.styleSheets]
+        .flatMap((sheet) => [...sheet.cssRules])
+        .filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule)
+        .filter((rule) => /^\.[abcd]$/.test(rule.selectorText))
+        .map((rule) => [rule.selectorText, rule.style.overflowX, rule.style.overflowY]),
+    );
+    expect(read).toEqual([
+      [".a", "", "auto"],
+      [".b", "auto", "auto"],
+      [".c", "hidden", "auto"],
+      [".d", "auto", ""],
+    ]);
   }));
 
 // The audit takes `offsetParent` as the containing block of an absolute box and none for a fixed one.
