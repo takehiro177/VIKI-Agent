@@ -32,6 +32,10 @@ test("a tool row clips what it cannot fit instead of widening the whole column",
 
 test("a wide table scrolls inside its own box", () => {
   expect(ruleIn(css, ".md-table")).toMatch(/overflow-x:\s*auto/);
+  // The margin sits on the box, so it still merges with its neighbours' margins and
+  // `.md > :first-child` zeroes it.
+  expect(ruleIn(css, ".md-table")).toMatch(/margin:\s*10px 0;/);
+  expect(ruleIn(css, ".md table")).not.toMatch(/margin/);
 });
 
 test("a block-level jump outlines the row and flashes it once, but not under reduced motion", () => {
