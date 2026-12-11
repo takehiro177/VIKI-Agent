@@ -564,6 +564,12 @@ html[data-motion="reduce"] .routing-target {
   font-size: 14px;
 }
 
+/* A 12-column table at a 400 px window cannot shrink below the column's width; it scrolls here
+   instead of widening the whole conversation pane. */
+.md-table {
+  overflow-x: auto;
+}
+
 .md th,
 .md td {
   padding: 6px 10px;

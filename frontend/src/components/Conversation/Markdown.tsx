@@ -279,6 +279,14 @@ function markdownComponents(
       return <>{`[${alt ?? ""}]`}</>;
     },
     pre: CodeBlock,
+    // A wide table scrolls inside its own box, not the whole conversation pane.
+    table({ children }) {
+      return (
+        <div className="md-table">
+          <table>{children}</table>
+        </div>
+      );
+    },
     code({ className, children }) {
       const fenced = typeof className === "string" && className.startsWith("language-");
       return <code className={fenced ? undefined : "md-inline-code"}>{children}</code>;
