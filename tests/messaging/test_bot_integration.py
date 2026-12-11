@@ -229,7 +229,7 @@ class Integration:
         runner = self.app.state.routine_tasks
         attempt, _ = await runner.run_now(routine_id, ident(), 1)
         await asyncio.wait_for(asyncio.gather(*list(runner._runs)), HANG_GUARD_S)
-        return runner.store.runs(routine_id, 1, None)[0]["attempt"]
+        return (await asyncio.to_thread(runner.store.runs, routine_id, 1, None))[0]["attempt"]
 
     def preference(self, name: str, value: str, *, scope: str | None = None) -> None:
         with self.rig.state.store._connection(write=True) as connection:
@@ -303,7 +303,7 @@ async def test_session_listing_marks_bot_history_without_opening_it(
     assert [row["title"] for row in body["sessions"]] == ["Bot history", "Regular chat"]
     assert (body["state"], body["reason"], body["omitted"]) == ("partial", "read_failed", 1)
     assert stack.manager.get(bot["chat_session_id"]) is None
-    assert stack.rig.state.store.get(bot["chat_session_id"]) is None
+    assert await asyncio.to_thread(stack.rig.state.store.get, bot["chat_session_id"]) is None
     assert not stack.rig.drivers
 
 
@@ -331,7 +331,8 @@ async def test_bot_chat_and_routine_run_get_instructions_and_memory_rule_as_syst
     bot = await stack.enable(await stack.create())
     instructions = document()["instructions"]
     preview = (await stack.action(bot, "chat")).json()["preview"]
-    draft = DraftService(stack.rig.state, stack.rig.vault).get(preview["session_id"])
+    drafts = DraftService(stack.rig.state, stack.rig.vault)
+    draft = await asyncio.to_thread(drafts.get, preview["session_id"])
     assert (draft.text, draft.revision) == ("", 0)
     prompt = _document_raw()["prompt"]
     run = await stack.run(stack.routine())
@@ -355,8 +356,9 @@ async def test_routine_run_without_a_bot_sends_no_memory_rule(integration: Integ
 
 async def test_schedule_uses_bot_hooks_without_opening_its_chat(integration: Integration) -> None:
     stack = integration
-    workspace = stack.rig.workspaces.get(stack.rig.workspace_id)
-    required = stack.rig.workspaces.inspect_policy(workspace.workspace_id).acknowledgements_required
+    workspace = await asyncio.to_thread(stack.rig.workspaces.get, stack.rig.workspace_id)
+    inspected = await asyncio.to_thread(stack.rig.workspaces.inspect_policy, workspace.workspace_id)
+    required = inspected.acknowledgements_required
     stack.rig.workspaces.set_policy(
         ident(), workspace.workspace_id, workspace.policy_revision, "ordinary", required
     )
@@ -373,7 +375,7 @@ async def test_schedule_uses_bot_hooks_without_opening_its_chat(integration: Int
         }
     )
     assert (await stack.run(routine_id))["outcome"] == "succeeded"
-    row = stack.app.state.routines.get(routine_id)
+    row = await asyncio.to_thread(stack.app.state.routines.get, routine_id)
     stack.app.state.routines.enable(routine_id, ident(), row["state_revision"])
     bot = await stack.enable(bot)
     entered = asyncio.Event()
@@ -388,7 +390,7 @@ async def test_schedule_uses_bot_hooks_without_opening_its_chat(integration: Int
     await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
     runner = stack.app.state.routine_tasks
     await asyncio.wait_for(asyncio.gather(*list(runner._runs)), HANG_GUARD_S)
-    [row] = runner.store.runs(routine_id, 1, None)
+    [row] = await asyncio.to_thread(runner.store.runs, routine_id, 1, None)
     assert row["kind"] == "schedule" and row["attempt"]["outcome"] == "succeeded"
     assert "Useful proactive result" in (await take(stack.http.sent))[0]
     assert stack.manager.get(bot["chat_session_id"]) is None
@@ -411,7 +413,7 @@ async def test_started_canonical_reopens_native_history_and_keeps_pinned_revisio
     )
     await stack.manager.close(sid)
     profiles = ProfileService(stack.rig.state.store)
-    current = profiles.get(stack.rig.profile_id)
+    current = await asyncio.to_thread(profiles.get, stack.rig.profile_id)
     changed = copy.deepcopy(current["document"])
     changed["identity"]["name"] = "Current identity"
     changed["instructions"] = "New instructions for future conversations."
@@ -527,7 +529,7 @@ async def test_off_delivery_keeps_local_execution_outcome(
         stack.script = (RateLimit(status="rejected"), TurnDone(status="success", usage=Usage()))
     run = await stack.run(stack.routine())
     assert run["outcome"] == outcome and stack.http.sent.empty()
-    latest = stack.app.state.bots.get(bot["bot_id"])["latest_delivery"]
+    latest = (await asyncio.to_thread(stack.app.state.bots.get, bot["bot_id"]))["latest_delivery"]
     assert latest["outcome"] == outcome and latest["state"] == "off"
 
 
@@ -547,7 +549,8 @@ async def test_failure_notice_is_generic_and_preserves_local_outcome(
     assert run["outcome"] == outcome
     message = (await take(stack.http.sent))[0]
     assert f"Routine {outcome}" in message and "Synthetic private failure details" not in message
-    assert stack.app.state.bots.get(bot["bot_id"])["latest_delivery"]["state"] == "sent"
+    latest = (await asyncio.to_thread(stack.app.state.bots.get, bot["bot_id"]))["latest_delivery"]
+    assert latest["state"] == "sent"
 
 
 async def test_rules_use_exact_workspace_and_never_change_execution(
@@ -565,7 +568,7 @@ async def test_rules_use_exact_workspace_and_never_change_execution(
     stack.clock.advance(1)
     run = await stack.run(stack.routine())
     assert run["outcome"] == "succeeded" and stack.http.sent.empty()
-    latest = stack.app.state.bots.get(bot["bot_id"])["latest_delivery"]
+    latest = (await asyncio.to_thread(stack.app.state.bots.get, bot["bot_id"]))["latest_delivery"]
     assert latest["state"] == "held" and latest["attention"] == "silent"
 
 
@@ -591,7 +594,9 @@ async def test_moved_routine_keeps_frozen_delivery_owner_and_prepared_identity(
     runs = list(runner._runs)
     try:
         await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
-        changed = copy.deepcopy(profiles.get(stack.rig.profile_id)["document"])
+        changed = copy.deepcopy(
+            (await asyncio.to_thread(profiles.get, stack.rig.profile_id))["document"]
+        )
         pinned_name = changed["identity"]["name"]
         changed["identity"]["name"] = "Identity saved after preparation"
         profiles.revise(stack.rig.profile_id, ident(), 1, changed)
@@ -610,10 +615,13 @@ async def test_moved_routine_keeps_frozen_delivery_owner_and_prepared_identity(
         await asyncio.wait_for(asyncio.gather(*runs), HANG_GUARD_S)
     message = (await take(stack.http.sent))[0]
     assert pinned_name in message and "Identity saved after preparation" not in message
-    assert routine_id not in stack.app.state.bots.get(first["bot_id"])["routine_ids"]
-    assert routine_id in stack.app.state.bots.get(second["bot_id"])["routine_ids"]
-    assert stack.app.state.bots.delivery(attempt.attempt_id)["bot_id"] == first["bot_id"]
-    assert stack.app.state.bots.get(second["bot_id"])["latest_delivery"] is None
+    bots = stack.app.state.bots
+    first_now = await asyncio.to_thread(bots.get, first["bot_id"])
+    second_now = await asyncio.to_thread(bots.get, second["bot_id"])
+    assert routine_id not in first_now["routine_ids"]
+    assert routine_id in second_now["routine_ids"]
+    assert (await asyncio.to_thread(bots.delivery, attempt.attempt_id))["bot_id"] == first["bot_id"]
+    assert second_now["latest_delivery"] is None
 
 
 @pytest.mark.parametrize("question", [False, True])
@@ -656,8 +664,10 @@ async def test_foreign_routine_permission_has_no_mattermost_nonce(
     message = (await take(stack.http.sent))[0]
     assert "Routine expired" in message and "Synthetic private argument" not in message
     assert "!viki allow" not in message and not stack.bridge._cards
-    assert runner.store.runs(routine_id, 1, None)[0]["attempt"]["outcome"] == "expired"
-    assert stack.app.state.bots.delivery(attempt.attempt_id)["bot_id"] == bot["bot_id"]
+    [expired] = await asyncio.to_thread(runner.store.runs, routine_id, 1, None)
+    assert expired["attempt"]["outcome"] == "expired"
+    delivery = await asyncio.to_thread(stack.app.state.bots.delivery, attempt.attempt_id)
+    assert delivery["bot_id"] == bot["bot_id"]
 
 
 async def test_archived_chat_and_new_chat_preserve_old_native_source(
@@ -670,7 +680,9 @@ async def test_archived_chat_and_new_chat_preserve_old_native_source(
     assert actor is not None and await actor.send("Synthetic owner message")
     history = stack.rig.catalog.history(sid)
     metadata = SessionMetadataService(stack.rig.state.store, draft_scope(stack.rig.vault))
-    current = next(row for row in metadata.list() if row["session_id"] == sid)
+    current = next(
+        row for row in await asyncio.to_thread(metadata.list) if row["session_id"] == sid
+    )
     metadata.patch(sid, current["revision"], {"archived": True})
     detail = (await stack.client.get(f"/api/v2/bots/{bot['bot_id']}", headers=AUTH)).json()
     assert detail["chat_status"]["state"] == "archived"
@@ -692,7 +704,8 @@ async def test_new_chat_refuses_busy_current_actor(integration: Integration) -> 
     stack.rig.drivers[-1].busy = True
     response = await stack.action(bot, "new-chat")
     assert response.status_code == 409 and response.json()["error"]["code"] == "busy"
-    assert stack.app.state.bots.get(bot["bot_id"])["chat_session_id"] == actor.session_id
+    current = await asyncio.to_thread(stack.app.state.bots.get, bot["bot_id"])
+    assert current["chat_session_id"] == actor.session_id
     stack.rig.drivers[-1].busy = False
 
 
@@ -728,7 +741,7 @@ async def test_missing_or_archived_profile_is_explicit_without_attachment(
         code, state = "profile_missing", "unavailable"
     else:
         profiles = ProfileService(stack.rig.state.store)
-        row = profiles.get(bot["profile_id"])
+        row = await asyncio.to_thread(profiles.get, bot["profile_id"])
         profiles.archive(bot["profile_id"], ident(), row["state_revision"], True)
         code, state = "profile_archived", "blocked"
     detail = (await stack.client.get(f"/api/v2/bots/{bot['bot_id']}", headers=AUTH)).json()
@@ -768,8 +781,10 @@ async def test_opt_out_revokes_queued_notice_before_actual_http(
         stack.http.gate.set()
         await asyncio.wait_for(asyncio.gather(*runs), HANG_GUARD_S)
     assert stack.http.sent.empty()
-    assert stack.app.state.bots.delivery(attempt.attempt_id)["state"] == "off"
-    assert runner.store.runs(routine_id, 1, None)[0]["attempt"]["outcome"] == "succeeded"
+    receipt = await asyncio.to_thread(stack.app.state.bots.delivery, attempt.attempt_id)
+    assert receipt["state"] == "off"
+    [finished] = await asyncio.to_thread(runner.store.runs, routine_id, 1, None)
+    assert finished["attempt"]["outcome"] == "succeeded"
 
 
 async def test_messaging_disable_revokes_consent_and_settles_delivery(
@@ -788,7 +803,8 @@ async def test_messaging_disable_revokes_consent_and_settles_delivery(
     await asyncio.wait_for(asyncio.gather(*runs), HANG_GUARD_S)
     detail = (await stack.client.get(f"/api/v2/bots/{bot['bot_id']}", headers=AUTH)).json()
     assert not detail["bot"]["delivery"]["enabled"] and not stack.bridge._armed
-    assert stack.app.state.bots.delivery(attempt.attempt_id)["state"] == "unknown"
+    receipt = await asyncio.to_thread(stack.app.state.bots.delivery, attempt.attempt_id)
+    assert receipt["state"] == "unknown"
     assert not stack.app.state.bot_runtime._contexts
 
 
@@ -821,8 +837,8 @@ async def test_shutdown_disarms_before_task_receipt_drain(
     try:
         await asyncio.wait_for(context.__aexit__(None, None, None), HANG_GUARD_S)
         assert checked and not runner._runs and not stack.app.state.bot_runtime._contexts
-        assert stack.app.state.bots.delivery(attempt.attempt_id)["state"] == "unknown"
-        assert stack.app.state.bots.delivery(attempt.attempt_id)["bot_id"] == bot["bot_id"]
+        receipt = await asyncio.to_thread(stack.app.state.bots.delivery, attempt.attempt_id)
+        assert receipt["state"] == "unknown" and receipt["bot_id"] == bot["bot_id"]
     finally:
         stack.http.gate.set()
         await stack.client.aclose()
@@ -892,7 +908,8 @@ async def test_shutdown_drains_cancelled_open_worker_without_late_actor_attachme
             assert response.status_code == 503 and response.json()["error"]["code"] == "app_closing"
         await asyncio.wait_for(exiting, HANG_GUARD_S)
         assert stack.manager.get(bot["chat_session_id"]) is None and not stack.rig.drivers
-        assert stack.app.state.bots.get(bot["bot_id"])["chat"]["profile_revision"] == 1
+        current = await asyncio.to_thread(stack.app.state.bots.get, bot["bot_id"])
+        assert current["chat"]["profile_revision"] == 1
     finally:
         release.set()
         await asyncio.gather(exiting, return_exceptions=True)
@@ -920,7 +937,7 @@ async def test_startup_marks_sending_unknown_without_replay(
     async with stack.app.router.lifespan_context(stack.app):
         await stack.connect()
         await take(stack.http.sent)
-        receipt = stack.app.state.bots.delivery(attempt.attempt_id)
+        receipt = await asyncio.to_thread(stack.app.state.bots.delivery, attempt.attempt_id)
         assert receipt["state"] == "unknown" and receipt["delivery_reason"] == "send_unknown"
         assert stack.http.sent.empty() and not stack.rig.drivers
     await stack.client.aclose()

@@ -408,11 +408,12 @@ time, so at most one of the five applies to it: a finished chat you have not ope
 since the app started, because it keeps chats in memory and not in storage. It reads the first five
 flagged chats at each check. An item does not name the chat yet; **Open the chat** opens it.
 
-A vault chat you keep open and quiet for an hour can show both **Draft a handoff** items, and a Bot
-run VIKI started for a seat that failed can show as both **Chat failed** and a report on that run.
-A seat VIKI started whose run has had no activity for an hour shows both as
-**For your information** and as **Chat stalled**. An older build that does not have an action keeps
-its items and its mute but cannot unmute it.
+When another item already names the same chat for the same fact, VIKI shows that item and not the
+action. When you have muted that item's kind, VIKI shows the action instead. For example, the
+handoff offer for the chat in view takes the place of **Chat context nearly full**, and the report
+on a seat's failed run takes the place of **Chat failed**. A seat's quiet run still shows both its
+own working item and **Chat stalled**, since they say different things. An older build that does
+not have an action keeps its items and its mute but cannot unmute it.
 
 To the Decision model, an action sends its name in words, its fixed title and roughly how long the
 chat has waited ("hours"), and no chat title or text.

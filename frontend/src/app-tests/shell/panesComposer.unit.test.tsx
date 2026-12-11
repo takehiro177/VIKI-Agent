@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type ComponentProps, useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
@@ -1062,7 +1062,9 @@ test.each([
       expect(sessionStorage.getItem("viki.selected")).toBe(admitted ? A : selected);
       expect(pane(0).querySelector(".voice-mic")).toBe(microphone);
       expect(api.startCapture).toHaveBeenCalledTimes(admitted ? 1 : 0);
-      expect(microphone.getAttribute("aria-pressed")).toBe(String(admitted));
+      // The pressed state follows the started capture; on a loaded machine that takes more than
+      // the microtasks `settled()` flushes.
+      await waitFor(() => expect(microphone.getAttribute("aria-pressed")).toBe(String(admitted)));
       expect(pane(1).querySelector(".voice-mic")?.getAttribute("aria-pressed")).toBe("false");
     } finally {
       if (closeFrame)

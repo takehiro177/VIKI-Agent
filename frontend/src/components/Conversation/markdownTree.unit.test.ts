@@ -103,7 +103,7 @@ describe("parseMarkdown", () => {
     const onCap = parseMarkdown("---\n\n".repeat(20000));
     expect(onCap.kind === "tree" ? onCap.nodes : onCap.reason).toBe(40000);
     expect(parseMarkdown("---\n\n".repeat(20001))).toEqual({ kind: "plain", reason: "error" });
-  }, 30_000);
+  });
 
   it("bounds nesting depth inside a table cell", () => {
     const deep = `| ${"*".repeat(1150)}a${"*".repeat(1150)} |\n|---|\n`;
@@ -142,7 +142,7 @@ describe("parseMarkdown", () => {
     // handling multiplies this past its raw mdast count, which is already well over the cap.
     const flood = "[^a] ".repeat(16384) + "[^a]: x\n".repeat(10240);
     expect(parseMarkdown(flood)).toEqual({ kind: "plain", reason: "error" });
-  }, 30_000);
+  });
 
   it("still returns a tree for a legitimately large table or a long reply", () => {
     const table = (rows: number) =>
@@ -164,7 +164,7 @@ describe("parseMarkdown", () => {
     expect(parseMarkdown(prose).kind).toBe("tree");
 
     expect(parseMarkdown("[a](https://example.com) ".repeat(5000)).kind).toBe("tree");
-  }, 30_000);
+  });
 
   it("turns a RangeError inside the parse into plain error", async () => {
     vi.resetModules();

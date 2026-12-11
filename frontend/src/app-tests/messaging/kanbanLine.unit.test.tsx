@@ -569,7 +569,7 @@ test("AC-14: Start claims the run on the server, then opens the thread with the 
   expect(line.start.mock.invocationCallOrder[0]).toBeLessThan(
     launch.prepare.mock.invocationCallOrder[0] ?? 0,
   );
-}, 30_000);
+});
 
 test("AC-14: Publish reads the copy's health once, confirms, and sends exactly the read values", async () => {
   const { line, sync } = mount();
@@ -601,7 +601,7 @@ test("AC-14: Publish reads the copy's health once, confirms, and sends exactly t
     title: "Fix login",
   });
   expect(worktreeReads()).toBe(1);
-}, 30_000);
+});
 
 test("AC-14: Approve, after the undo window, releases the card's worktree", async () => {
   const { line, vault } = mount();
@@ -622,7 +622,7 @@ test("AC-14: Approve, after the undo window, releases the card's worktree", asyn
 
   expect(line.release).toHaveBeenCalledTimes(1);
   expect(line.release).toHaveBeenCalledWith(FAKE_WORKSPACE_ID, { ref: REVIEW_REF });
-}, 30_000);
+});
 
 test("AC-14: a card copy's Open card on the Projects tree opens Kanban with that card", async () => {
   mount();
@@ -641,7 +641,7 @@ test("AC-14: a card copy's Open card on the Projects tree opens Kanban with that
   expect(await waitFor(() => tileOf(REVIEW_REF).getByRole("button", { name: "Publish" }))).toBe(
     tileOf(REVIEW_REF).getByRole("button", { name: "Publish" }),
   );
-}, 30_000);
+});
 
 test("the check launcher words an ungranted refusal under the card", async () => {
   const { bots } = mount({ bots: [engineer, checker([])], check: "" });
@@ -654,7 +654,7 @@ test("the check launcher words an ungranted refusal under the card", async () =>
   expect(
     await waitFor(() => tileOf(REVIEW_REF).getByText(t("kanban.check.ungranted"))),
   ).toBeTruthy();
-}, 30_000);
+});
 
 test("a project switched to Bots work on their own starts its todo card once, with auto and a kept session id on busy", async () => {
   const timeouts = vi.spyOn(globalThis, "setTimeout");
@@ -681,7 +681,7 @@ test("a project switched to Bots work on their own starts its todo card once, wi
   expect(second?.session_id).toBe(first?.session_id);
   expect(second?.auto).toBe(true);
   expect(launch.prepare.mock.calls[0]?.[2]).toBe(first?.session_id);
-}, 30_000);
+});
 
 const retryTimer = (timeouts: { mock: { calls: unknown[][] } }) =>
   timeouts.mock.calls.find((args) => args[1] === 60_000);
@@ -696,7 +696,7 @@ test("R1: card_started is one call and the card is not asked again", async () =>
   // A refusal that is not a wait arms no retry, so nothing asks again.
   expect(retryTimer(timeouts)).toBeUndefined();
   expect(line.start).toHaveBeenCalledTimes(1);
-}, 30_000);
+});
 
 test("R1: a lost answer (not the client's own error) is asked again later with the same session id", async () => {
   const timeouts = vi.spyOn(globalThis, "setTimeout");
@@ -713,7 +713,7 @@ test("R1: a lost answer (not the client's own error) is asked again later with t
   expect(line.start).toHaveBeenCalledTimes(2);
   const [first, second] = line.start.mock.calls.map((call) => call[1]);
   expect(second?.session_id).toBe(first?.session_id);
-}, 30_000);
+});
 
 test.each(["auto_held", "auto_full"])(
   "N1: %s stops the pass, so one call on that read although other todo cards wait",
@@ -773,7 +773,7 @@ test("R1: a claim whose thread does not start is not asked again", async () => {
   expect(retryTimer(timeouts)).toBeUndefined();
   expect(line.start).toHaveBeenCalledTimes(1);
   expect(launch.prepare).toHaveBeenCalledTimes(1);
-}, 30_000);
+});
 
 /** A prepare answer the thread cannot start from: the right session, not launchable. */
 const notLaunchable = async (_profile: string, _request: string, sessionId: string) =>
@@ -792,7 +792,7 @@ test("R1: a claim whose thread does not start is given back at once, with the cl
   expect(launch.prepare.mock.invocationCallOrder[0]).toBeLessThan(
     line.unclaim.mock.invocationCallOrder[0] ?? 0,
   );
-}, 30_000);
+});
 
 test("R1: a lost give-back changes nothing: the card is still not asked again", async () => {
   const timeouts = vi.spyOn(globalThis, "setTimeout");
@@ -803,7 +803,7 @@ test("R1: a lost give-back changes nothing: the card is still not asked again", 
   await settled();
   expect(retryTimer(timeouts)).toBeUndefined();
   expect(line.start).toHaveBeenCalledTimes(1);
-}, 30_000);
+});
 
 test("an automatic start whose preview is not launchable gives the claim back and is not asked again", async () => {
   const timeouts = vi.spyOn(globalThis, "setTimeout");
@@ -815,7 +815,7 @@ test("an automatic start whose preview is not launchable gives the claim back an
   expect(line.unclaim.mock.calls[0]?.[1].session_id).toBe(line.start.mock.calls[0]?.[1].session_id);
   expect(retryTimer(timeouts)).toBeUndefined();
   expect(line.start).toHaveBeenCalledTimes(1);
-}, 30_000);
+});
 
 test("the owner's Start whose thread does not start gives the claim back and says it couldn't complete", async () => {
   const { line, launch } = mount();
@@ -831,7 +831,7 @@ test("the owner's Start whose thread does not start gives the claim back and say
     launch.prepare.mock.invocationCallOrder[0] ?? 0,
   );
   expect(await tileOf(TODO_REF).findByText(t("kanban.refusal.unavailable"))).toBeTruthy();
-}, 30_000);
+});
 
 test("the owner's Start whose preview is not launchable says the Bot's profile can't start a chat", async () => {
   const { line, launch } = mount();
@@ -840,7 +840,7 @@ test("the owner's Start whose preview is not launchable says the Bot's profile c
   await click(await waitFor(() => tileOf(TODO_REF).getByRole("button", { name: "Start" })));
   expect(await tileOf(TODO_REF).findByText(t("kanban.refusal.launch_blocked"))).toBeTruthy();
   expect(line.unclaim).toHaveBeenCalledTimes(1);
-}, 30_000);
+});
 
 test("a Start with a card line client that has no unclaim still ends in the refusal's words", async () => {
   const { start } = cardLineApi();
@@ -849,7 +849,7 @@ test("a Start with a card line client that has no unclaim still ends in the refu
   await openKanban();
   await click(await waitFor(() => tileOf(TODO_REF).getByRole("button", { name: "Start" })));
   expect(await tileOf(TODO_REF).findByText(t("kanban.refusal.unavailable"))).toBeTruthy();
-}, 30_000);
+});
 
 test("in a protected vault the card shows the dry run's words, asked for the owner's Start", async () => {
   const { line } = mount({ policy: "protected" });
@@ -861,7 +861,7 @@ test("in a protected vault the card shows the dry run's words, asked for the own
   expect(asked?.[1]).toContainEqual({ ref: TODO_REF, bot_id: ENGINEER, auto: false });
   // The Start button stays: the note says why it would be refused.
   expect(tileOf(TODO_REF).getByRole("button", { name: "Start" })).toBeTruthy();
-}, 30_000);
+});
 
 test("a switched-on project's todo card is checked as the automatic start", async () => {
   const { line } = mount({ auto: [CODE_ID] });
@@ -870,7 +870,7 @@ test("a switched-on project's todo card is checked as the automatic start", asyn
   await waitFor(() => expect(line.check).toHaveBeenCalled());
   const asked = line.check.mock.calls.flatMap((call) => call[1]);
   expect(asked).toContainEqual({ ref: TODO_REF, bot_id: ENGINEER, auto: true });
-}, 30_000);
+});
 
 test("a card line client with no check shows no dry run note and does not crash", async () => {
   const { start, publish, release } = cardLineApi();
@@ -880,7 +880,7 @@ test("a card line client with no check shows no dry run note and does not crash"
   const tile = await waitFor(() => tileOf(TODO_REF));
   await tile.findByRole("button", { name: "Start" });
   expect(tile.queryByRole("alert")).toBeNull();
-}, 30_000);
+});
 
 test("in a protected vault a switched-on project's todo card starts by itself", async () => {
   const { line } = mount({ auto: [CODE_ID], policy: "protected" });
@@ -891,7 +891,7 @@ test("in a protected vault a switched-on project's todo card starts by itself", 
     session_id: expect.any(String),
     auto: true,
   });
-}, 30_000);
+});
 
 test("in a protected vault the Checker launcher checks a review card", async () => {
   const { bots } = mount({ bots: [engineer, checker([])], check: "", policy: "protected" });
@@ -899,7 +899,7 @@ test("in a protected vault the Checker launcher checks a review card", async () 
   expect(bots.cardRun.mock.calls[0]?.[1]).toEqual(
     expect.objectContaining({ ref: REVIEW_REF, kind: "check" }),
   );
-}, 30_000);
+});
 
 test("a read-only vault starts and checks nothing by itself", async () => {
   const { line, bots } = mount({
@@ -912,14 +912,14 @@ test("a read-only vault starts and checks nothing by itself", async () => {
   await settled();
   expect(line.start).not.toHaveBeenCalled();
   expect(bots.cardRun).not.toHaveBeenCalled();
-}, 30_000);
+});
 
 test("a project that is not switched on starts nothing by itself", async () => {
   const { line } = mount();
   await openKanban();
   await tileOf(TODO_REF).findByRole("button", { name: "Start" });
   expect(line.start).not.toHaveBeenCalled();
-}, 30_000);
+});
 
 test("R1: a busy wake of a code card claims its run through Start, then opens the thread under that id, with no late bind", async () => {
   const { line, launch, bots, socket } = mount({ todoStatus: "blocked" });
@@ -974,7 +974,7 @@ test("R1: a busy wake of a code card claims its run through Start, then opens th
     ref: TODO_REF,
     session_id: body?.session_id,
   });
-}, 30_000);
+});
 
 test.each(["card_changed", "vault_not_ordinary", "untrusted"])(
   "a busy wake whose Start answers %s goes the old way: a thread, then the late bind",
@@ -1040,7 +1040,7 @@ test("a plain card's Start claims the run, then opens the thread under that id",
   expect(line.start.mock.invocationCallOrder[0]).toBeLessThan(
     launch.prepare.mock.invocationCallOrder[0] ?? 0,
   );
-}, 30_000);
+});
 
 test("a vault with no manual list starts its plain todo card by itself, and no project switch is needed", async () => {
   const { line } = mount({ tags: PLAIN });
@@ -1051,7 +1051,7 @@ test("a vault with no manual list starts its plain todo card by itself, and no p
     session_id: expect.any(String),
     auto: true,
   });
-}, 30_000);
+});
 
 /** The cases where this vault's Bots don't work on their own, as App reads them. */
 const VAULT_OFF: [string, Parameters<typeof mount>[0]][] = [
@@ -1071,7 +1071,7 @@ test("the dry run checks a plain todo card as the automatic start with no manual
       auto: true,
     }),
   );
-}, 30_000);
+});
 
 test.each(VAULT_OFF.slice(0, 3))(
   "with %s the dry run checks a plain todo card as the owner's Start",
@@ -1097,7 +1097,7 @@ test("Settings › Bots says this vault's Bots work on their own with no manual 
   mount({ tags: PLAIN });
   await openSettingsBots();
   expect(await screen.findByText(t("settings.bots.vault_on"))).toBeTruthy();
-}, 30_000);
+});
 
 test.each(VAULT_OFF)(
   "with %s Settings › Bots says off",
@@ -1164,7 +1164,7 @@ test("a busy wake of a plain card claims its run through Start first, with no la
   expect(body).toEqual({ ref: TODO_REF, bot_id: ENGINEER, session_id: expect.any(String) });
   expect(launch.prepare.mock.calls[0]?.[2]).toBe(body?.session_id);
   expect(bots.cardRun).not.toHaveBeenCalled();
-}, 30_000);
+});
 
 test("a Resume that goes through resumeCard (a card with two project tags) claims the run first, with no late bind", async () => {
   const stopped = seatBot(ENGINEER, "engineer", "Engineer", {
@@ -1195,7 +1195,7 @@ test("a Resume that goes through resumeCard (a card with two project tags) claim
   expect(bots.cardRun).not.toHaveBeenCalled();
   // The fake launch API's prepare refuses, so the claimed thread never starts: the claim goes back.
   await waitFor(() => expect(line.unclaim).toHaveBeenCalledTimes(1));
-}, 30_000);
+});
 
 test("a busy wake whose claim answers card_changed binds the run with cardRun before the message is submitted", async () => {
   const mounted = mount({ todoStatus: "blocked" });
@@ -1224,7 +1224,7 @@ test("a busy wake whose claim answers card_changed binds the run with cardRun be
   });
   expect(order).toEqual(["cardRun", "submit"]);
   expect(mounted.line.unclaim).not.toHaveBeenCalled();
-}, 30_000);
+});
 
 test("a Resume whose claim answers card_changed binds the run with cardRun before the message is submitted", async () => {
   const stopped = seatBot(ENGINEER, "engineer", "Engineer", {
@@ -1255,7 +1255,7 @@ test("a Resume whose claim answers card_changed binds the run with cardRun befor
     expect.objectContaining({ ref: TODO_REF, kind: "task" }),
   );
   expect(order).toEqual(["cardRun", "submit"]);
-}, 30_000);
+});
 
 const HANDOFF = "- 2026-12-05 · engineer · todo · next part · ready · none";
 const handedSource = (front = "") =>
@@ -1295,7 +1295,7 @@ test("an automatic hand-off start sends its start key under the keyed session id
   });
   expect(mounted.launch.prepare.mock.calls[0]?.[2]).toBe(session);
   expect(sentText(mounted.durable)).toEqual([handoffThreadMessage(TODO_REF, true, false)]);
-}, 30_000);
+});
 
 test("an automatic start of a card whose waits are over sends the wait-over text under its key", async () => {
   const mounted = mount({
@@ -1321,7 +1321,7 @@ test("an automatic start of a card whose waits are over sends the wait-over text
   const tile = await waitFor(() => tileOf(TODO_REF));
   await tile.findByText(tf("kanban.card.handed", { bot: "Engineer" }));
   expect(tile.queryByText(tf("kanban.card.waiting", { card: "fix-login" }))).toBeNull();
-}, 30_000);
+});
 
 const publishedBody = {
   ref: REVIEW_REF,
@@ -1345,7 +1345,7 @@ test("a switched-on project's passed card is published once by itself, with auto
   await openKanban();
   await settled();
   expect(line.publish).toHaveBeenCalledTimes(1);
-}, 30_000);
+});
 
 test("the base is fetched with the folder's revision and root right before the automatic publish", async () => {
   const sync = syncApi();
@@ -1358,7 +1358,7 @@ test("the base is fetched with the folder's revision and root right before the a
     line.publish.mock.invocationCallOrder[0] ?? 0,
   );
   expect(line.publish.mock.calls[0]?.[1]).toEqual(publishedBody);
-}, 30_000);
+});
 
 test.each([
   [
@@ -1390,7 +1390,7 @@ test("the owner's Publish fetches nothing", async () => {
   await click(within(confirm).getByRole("button", { name: "Publish" }));
   expect(line.publish).toHaveBeenCalledTimes(1);
   expect(sync.fetch).not.toHaveBeenCalled();
-}, 30_000);
+});
 
 test("a project that is not switched on publishes nothing by itself", async () => {
   const { line, bots } = mount();
@@ -1399,7 +1399,7 @@ test("a project that is not switched on publishes nothing by itself", async () =
   await settled();
   expect(bots.cardRun).not.toHaveBeenCalled();
   expect(line.publish).not.toHaveBeenCalled();
-}, 30_000);
+});
 
 test("a card copy whose pull request read is unread publishes nothing, and the project's pull requests are asked for, once a minute at most", async () => {
   const pulls = fakePullsApi(WORKTREE_ID, null);
@@ -1412,7 +1412,7 @@ test("a card copy whose pull request read is unread publishes nothing, and the p
   await settled();
   expect(pulls.api.project).toHaveBeenCalledTimes(1);
   expect(line.publish).not.toHaveBeenCalled();
-}, 30_000);
+});
 
 test("a card copy whose pull request was closed is not published again by itself", async () => {
   const pulls = fakePullsApi(WORKTREE_ID, pullJson(HEAD, { state: "CLOSED" }));
@@ -1422,7 +1422,7 @@ test("a card copy whose pull request was closed is not published again by itself
   await openKanban();
   await settled();
   expect(line.publish).not.toHaveBeenCalled();
-}, 30_000);
+});
 
 test("an open pull request is not published again by itself", async () => {
   const pulls = fakePullsApi(WORKTREE_ID, pullJson(HEAD));
@@ -1432,7 +1432,7 @@ test("an open pull request is not published again by itself", async () => {
   await openKanban();
   await settled();
   expect(line.publish).not.toHaveBeenCalled();
-}, 30_000);
+});
 
 test.each([
   ["auto_held", true],
@@ -1574,7 +1574,7 @@ test("a merged card copy writes its card done with the Handoff line, then lets t
     expect(line.release).toHaveBeenCalledWith(FAKE_WORKSPACE_ID, { ref: REVIEW_REF }),
   );
   expect(await screen.findByText(/The card is done\./)).toBeTruthy();
-}, 30_000);
+});
 
 test("a queued merge writes nothing to the card", async () => {
   const { vault, line, prActions } = await openMergeConfirm(undefined, "queued");
@@ -1582,7 +1582,7 @@ test("a queued merge writes nothing to the card", async () => {
   await settled();
   expect(vault.saveNote).not.toHaveBeenCalled();
   expect(line.release).not.toHaveBeenCalled();
-}, 30_000);
+});
 
 test("a merged card that is not in review is left alone, with no card sentence at all", async () => {
   const { vault, line, prActions } = await openMergeConfirm((text) =>
@@ -1594,7 +1594,7 @@ test("a merged card that is not in review is left alone, with no card sentence a
   expect(screen.queryByText(/The card is done\./)).toBeNull();
   expect(vault.saveNote).not.toHaveBeenCalled();
   expect(line.release).not.toHaveBeenCalled();
-}, 30_000);
+});
 
 test("a merged card whose save hits a conflict says to approve on Kanban and keeps the worktree", async () => {
   const { vault, line } = await openMergeConfirm(undefined, "merged", {
@@ -1611,7 +1611,7 @@ test("a merged card whose save hits a conflict says to approve on Kanban and kee
   expect(vault.saveNote).toHaveBeenCalledTimes(1);
   await settled();
   expect(line.release).not.toHaveBeenCalled();
-}, 30_000);
+});
 
 test("a merge that removes the worktree still tells the owner, on the Projects note, to approve a card that was not written", async () => {
   const { vault, line } = await openMergeConfirm(undefined, "merged", {
@@ -1629,14 +1629,14 @@ test("a merge that removes the worktree still tells the owner, on the Projects n
   expect(note.className).toContain("projects-note");
   expect(vault.saveNote).toHaveBeenCalledTimes(1);
   expect(line.release).not.toHaveBeenCalled();
-}, 30_000);
+});
 
 test("a merge that removes the worktree says the card is done once it was written", async () => {
   const { vault } = await openMergeConfirm(undefined, "merged", { cleanup: "remove" });
   const note = await screen.findByText(/The worktree is removed\./);
   expect(note.textContent).toBe("The worktree is removed. The card is done.");
   expect(vault.saveNote).toHaveBeenCalledTimes(1);
-}, 30_000);
+});
 
 test("a merge of a worktree a chat linked to the card, not its Bot copy, writes and releases nothing", async () => {
   const { vault, line, prActions } = await openMergeConfirm(undefined, "merged", {
@@ -1647,7 +1647,7 @@ test("a merge of a worktree a chat linked to the card, not its Bot copy, writes 
   expect(vault.saveNote).not.toHaveBeenCalled();
   expect(line.release).not.toHaveBeenCalled();
   expect(screen.queryByText(/The card is done\./)).toBeNull();
-}, 30_000);
+});
 
 test("a merged card of another vault is not written, and the page says to approve on Kanban", async () => {
   const { vault, line } = await openMergeConfirm(undefined, "merged", {
@@ -1656,4 +1656,4 @@ test("a merged card of another vault is not written, and the page says to approv
   expect(await screen.findByText(/Approve the card on Kanban to finish\./)).toBeTruthy();
   expect(vault.saveNote).not.toHaveBeenCalled();
   expect(line.release).not.toHaveBeenCalled();
-}, 30_000);
+});

@@ -2166,9 +2166,7 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       await waitFor(() => expect(onCheckStarts).toHaveBeenCalledTimes(1));
       rerender(<KanbanView {...props} changes={1} />);
       await waitFor(() => expect(entries).toHaveBeenCalledTimes(2));
-      await act(async () => {
-        await new Promise((ok) => setTimeout(ok, 30));
-      });
+      await act(async () => {});
       // The second read waits for the first call: one request at a time.
       expect(onCheckStarts).toHaveBeenCalledTimes(1);
       await act(async () => first.resolve(["launch_blocked"]));

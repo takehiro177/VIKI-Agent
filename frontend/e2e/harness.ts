@@ -1,4 +1,6 @@
 import { type Browser, chromium, type Locator, type Page } from "playwright-core";
+import { HANG_GUARD_MS } from "../src/testing/hangGuard";
+import { watchBrowser } from "./evidence";
 
 /**
  * The fixed token end-to-end runs use. The server accepts it only when started with
@@ -10,14 +12,15 @@ export const TEST_TOKEN = "e2e-test-token-not-a-secret";
 /**
  * The installed Chromium browser through playwright-core: no bundled browsers are downloaded.
  * Tries the `msedge` channel first, then falls back to `chrome` for hosts with no Edge (Linux,
- * some macOS images).
+ * some macOS images). The browser is watched (`watchBrowser`): under `vitest.e2e.config.ts`, a
+ * failed test leaves a screenshot and the page logs of its open pages.
  */
 export async function launchEdge(args: string[] = []): Promise<Browser> {
   try {
-    return await chromium.launch({ channel: "msedge", headless: true, args });
+    return watchBrowser(await chromium.launch({ channel: "msedge", headless: true, args }));
   } catch (edgeError) {
     try {
-      return await chromium.launch({ channel: "chrome", headless: true, args });
+      return watchBrowser(await chromium.launch({ channel: "chrome", headless: true, args }));
     } catch (chromeError) {
       throw new Error(
         `neither the msedge nor the chrome channel could be launched: ${String(edgeError)}; ${String(chromeError)}`,
@@ -55,7 +58,7 @@ export function waitForText(
   page: Page,
   selector: string,
   needle: string,
-  timeout = 15_000,
+  timeout = HANG_GUARD_MS,
 ): Promise<unknown> {
   return page.waitForFunction(
     ([sel, want]: [string, string]) =>
@@ -70,13 +73,108 @@ export function waitForCount(
   page: Page,
   selector: string,
   count: number,
-  timeout = 15_000,
+  timeout = HANG_GUARD_MS,
 ): Promise<unknown> {
   return page.waitForFunction(
     ([sel, want]: [string, number]) => document.querySelectorAll(sel).length === want,
     [selector, count] as [string, number],
     { timeout },
   );
+}
+
+export interface OpenAppOptions {
+  url: string;
+  /** Default 1440x900. */
+  viewport?: { width: number; height: number };
+  /** Passed to the page only when given. */
+  locale?: string;
+  /** Passed to the page only when given. */
+  deviceScaleFactor?: number;
+  /** How long to wait for the app's ready signal; default `HANG_GUARD_MS`. */
+  timeout?: number;
+}
+
+/**
+ * Open `options.url` in a new page and return it once the first load has settled.
+ *
+ * The signal is `data-app-ready="true"` on `<html>`, which the app sets when its first reads have
+ * finished (a failed read and recovery mode count as finished). After it, this waits for web
+ * fonts and two animation frames, so a screenshot or a measurement taken next sees a painted app.
+ * If the signal never comes, the error names it and the page stays open, so the failure's
+ * evidence still holds the page.
+ */
+export async function openApp(browser: Browser, options: OpenAppOptions): Promise<Page> {
+  const { url, viewport = { width: 1440, height: 900 }, timeout = HANG_GUARD_MS } = options;
+  const page = await browser.newPage({
+    viewport,
+    ...(options.locale === undefined ? {} : { locale: options.locale }),
+    ...(options.deviceScaleFactor === undefined
+      ? {}
+      : { deviceScaleFactor: options.deviceScaleFactor }),
+  });
+  await page.goto(url);
+  try {
+    await page.waitForFunction(() => document.documentElement.dataset.appReady === "true", null, {
+      timeout,
+    });
+  } catch (error) {
+    throw new Error(`the app at ${url} never set data-app-ready within ${timeout} ms`, {
+      cause: error,
+    });
+  }
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    for (let frame = 0; frame < 2; frame++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  });
+  return page;
+}
+
+/**
+ * Wait until the layout holds still: the first animation frame whose rectangles (every match of
+ * every selector) equal the previous frame's. Each selector must match at least once, or the
+ * frame does not count. Use it before a measurement or a screenshot of something that animates
+ * in. On timeout the error names the selectors.
+ */
+export async function stableLayout(
+  page: Page,
+  selectors: readonly string[],
+  timeout = HANG_GUARD_MS,
+): Promise<void> {
+  const key = "__e2eStableLayout";
+  await page.evaluate((name) => {
+    delete (window as unknown as Record<string, unknown>)[name];
+  }, key);
+  try {
+    await page.waitForFunction(
+      ([name, list]: [string, string[]]) => {
+        const holder = window as unknown as Record<string, string | undefined>;
+        const rects: number[][] = [];
+        for (const selector of list) {
+          const found = [...document.querySelectorAll(selector)];
+          if (found.length === 0) {
+            holder[name] = undefined;
+            return false;
+          }
+          for (const node of found) {
+            const box = node.getBoundingClientRect();
+            rects.push([box.x, box.y, box.width, box.height]);
+          }
+        }
+        const reading = JSON.stringify(rects);
+        const same = holder[name] === reading;
+        holder[name] = reading;
+        return same;
+      },
+      [key, [...selectors]] as [string, string[]],
+      { polling: "raf", timeout },
+    );
+  } catch (error) {
+    throw new Error(`the layout of ${selectors.join(", ")} never held still within ${timeout} ms`, {
+      cause: error,
+    });
+  }
 }
 
 /** The text of the first match, "" when there is none. */

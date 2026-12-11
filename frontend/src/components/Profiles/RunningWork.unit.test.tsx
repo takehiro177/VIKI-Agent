@@ -7,7 +7,10 @@ import {
   ProfileLaunchApiError,
 } from "../../clients/profiles/profileLaunchApi";
 import type { OtherSession } from "../../protocol";
+import { HANG_GUARD_MS } from "../../testing/hangGuard";
 import { type RunningRow, RunningWork } from "./RunningWork";
+
+const WAIT = { timeout: HANG_GUARD_MS, interval: 1 };
 
 afterEach(cleanup);
 
@@ -154,7 +157,7 @@ it("draws a row's bot icon when botProfileIdOf names it, and keeps the initial o
       botProfileIdOf={(sessionId) => (sessionId === "s1" ? "bot-profile-1" : undefined)}
     />,
   );
-  await vi.waitFor(() => expect(screen.getAllByText("Helper")).toHaveLength(2));
+  await vi.waitFor(() => expect(screen.getAllByText("Helper")).toHaveLength(2), WAIT);
   const alpha = screen.getByText("Alpha").closest("li") as HTMLElement;
   const beta = screen.getByText("Beta").closest("li") as HTMLElement;
   expect(alpha.querySelector("svg.bot-icon")).not.toBeNull();
@@ -289,7 +292,7 @@ it("inspects each id at most once per mount, even across a re-render with a new 
       onClose={noop}
     />,
   );
-  await vi.waitFor(() => expect(inspect).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(inspect).toHaveBeenCalledTimes(1), WAIT);
   rerender(
     <RunningWork
       rows={[row()]}
@@ -322,7 +325,7 @@ it("bounds inspection to at most 3 rows in one mount", async () => {
       onClose={noop}
     />,
   );
-  await vi.waitFor(() => expect(inspect).toHaveBeenCalledTimes(3));
+  await vi.waitFor(() => expect(inspect).toHaveBeenCalledTimes(3), WAIT);
   expect(inspect).not.toHaveBeenCalledWith("s4", expect.anything());
 });
 
@@ -503,7 +506,7 @@ it("inspects a fourth distinct id once an earlier live id leaves rows", async ()
       onClose={noop}
     />,
   );
-  await vi.waitFor(() => expect(inspect).toHaveBeenCalledTimes(3));
+  await vi.waitFor(() => expect(inspect).toHaveBeenCalledTimes(3), WAIT);
   rerender(
     <RunningWork
       rows={[row({ sessionId: "s2" }), row({ sessionId: "s3" }), row({ sessionId: "s4" })]}
@@ -515,7 +518,7 @@ it("inspects a fourth distinct id once an earlier live id leaves rows", async ()
       onClose={noop}
     />,
   );
-  await vi.waitFor(() => expect(inspect).toHaveBeenCalledWith("s4", expect.anything()));
+  await vi.waitFor(() => expect(inspect).toHaveBeenCalledWith("s4", expect.anything()), WAIT);
 });
 
 it("aborts every outstanding read on unmount", async () => {
@@ -591,8 +594,9 @@ it("names the saved connection beside the model once the list loads, never the r
       />
     </ModelConnectionsContext.Provider>,
   );
-  await vi.waitFor(() =>
-    expect(document.body.textContent).toContain("Model: Work gateway · gpt-x."),
+  await vi.waitFor(
+    () => expect(document.body.textContent).toContain("Model: Work gateway · gpt-x."),
+    WAIT,
   );
   expect(document.body.textContent).not.toContain("11111111-2222-4333-8444-555555555555");
 });

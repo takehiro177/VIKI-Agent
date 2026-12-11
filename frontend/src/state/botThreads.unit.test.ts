@@ -10,6 +10,7 @@ import type {
 } from "../clients/profiles/profileLaunchApi";
 import type { Envelope, HistoryItem } from "../protocol";
 import { FAKE_GENERATION, fakeDurable } from "../testDurable";
+import { HANG_GUARD_MS } from "../testing/hangGuard";
 import type { Attachment } from "../turnInput";
 import {
   boundCard,
@@ -318,7 +319,7 @@ async function shownAndPicked() {
   return { f, shown, picked };
 }
 
-const WAIT = { timeout: 50, interval: 1 };
+const WAIT = { timeout: HANG_GUARD_MS, interval: 1 };
 const USAGE = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0 };
 
 /** One native event, through the real reducer. */
@@ -1469,10 +1470,7 @@ describe("shared Bot threads", () => {
     const initial = savedThread(original);
     initial.revision = 1;
     const second = restore(f, [structuredClone(initial)]);
-    await vi.waitFor(() => expect(second.getSnapshot().loading).toBe(false), {
-      timeout: 50,
-      interval: 1,
-    });
+    await vi.waitFor(() => expect(second.getSnapshot().loading).toBe(false), WAIT);
     const windowsReady = deferred<void>();
     let waiting = 0;
     let saved = initial;
@@ -1858,10 +1856,7 @@ describe("shared Bot threads", () => {
       f.store.getSnapshot().threads.find((row) => row.id === threadId) as TeamThread,
     );
     const restored = restore(f, [saved]);
-    await vi.waitFor(() => expect(restored.getSnapshot().loading).toBe(false), {
-      timeout: 50,
-      interval: 1,
-    });
+    await vi.waitFor(() => expect(restored.getSnapshot().loading).toBe(false), WAIT);
     expect(restored.getSnapshot().threads[0]?.members[0]).toMatchObject({
       key: "chief",
       bot: { bot_id: id(1) },
@@ -1993,7 +1988,7 @@ describe("shared Bot threads", () => {
     const restored = restore(f, [saved]);
     await vi.waitFor(
       () => expect(restored.getSnapshot().threads[0]?.sourceStatus).toBe("unavailable"),
-      { timeout: 50, interval: 1 },
+      WAIT,
     );
     expect(f.viki.actions.observeHistorySession).not.toHaveBeenCalled();
     expect(f.send).toHaveBeenCalledTimes(1);
@@ -2013,10 +2008,7 @@ describe("shared Bot threads", () => {
         session_id: referenced ? id(n + 500) : null,
       }));
       const restored = restore(f, [source]);
-      await vi.waitFor(() => expect(restored.getSnapshot().loading).toBe(false), {
-        timeout: 50,
-        interval: 1,
-      });
+      await vi.waitFor(() => expect(restored.getSnapshot().loading).toBe(false), WAIT);
       restored.edit(f.threadId, "keep this draft");
       restored.toggle(f.threadId, f.members[0] as ThreadMember);
       const thread = restored.getSnapshot().threads[0];
@@ -2097,10 +2089,7 @@ describe("shared Bot threads", () => {
     const current = savedThread(f.store.getSnapshot().threads[0] as TeamThread);
     current.state.title = "newest";
     third.resolve({ threads: [current] });
-    await vi.waitFor(() => expect(restored.getSnapshot().threads[0]?.title).toBe("newest"), {
-      timeout: 50,
-      interval: 1,
-    });
+    await vi.waitFor(() => expect(restored.getSnapshot().threads[0]?.title).toBe("newest"), WAIT);
     first.resolve({ threads: [{ ...current, state: { ...current.state, title: "stale" } }] });
     second.reject(new Error("old workspace error"));
     await Promise.allSettled([first.promise, second.promise]);
@@ -2123,10 +2112,7 @@ describe("shared Bot threads", () => {
       restored.reload();
       expect(groups).toHaveBeenCalledTimes(2);
       second.resolve({ threads: [] });
-      await vi.waitFor(() => expect(restored.getSnapshot().loading).toBe(false), {
-        timeout: 50,
-        interval: 1,
-      });
+      await vi.waitFor(() => expect(restored.getSnapshot().loading).toBe(false), WAIT);
     } else restored.dispose();
     first.reject(new Error("stale failure"));
     await Promise.allSettled([first.promise]);
@@ -2148,10 +2134,10 @@ describe("shared Bot threads", () => {
       return release;
     });
     const restored = restore(f, [saved]);
-    await vi.waitFor(() => expect(f.viki.actions.observeHistorySession).toHaveBeenCalledTimes(1), {
-      timeout: 50,
-      interval: 1,
-    });
+    await vi.waitFor(
+      () => expect(f.viki.actions.observeHistorySession).toHaveBeenCalledTimes(1),
+      WAIT,
+    );
     expect(restored.getSnapshot().threads[0]?.sourceStatus).toBe("loading");
     restored.edit(f.threadId, "keep unsent");
     await restored.send(f.threadId, "do not post yet");
@@ -2163,10 +2149,10 @@ describe("shared Bot threads", () => {
       historyCursor: null,
       turns: [{ ...(source?.turn as Turn), history: true }],
     }));
-    await vi.waitFor(() => expect(restored.getSnapshot().threads[0]?.sourceStatus).toBe("ready"), {
-      timeout: 50,
-      interval: 1,
-    });
+    await vi.waitFor(
+      () => expect(restored.getSnapshot().threads[0]?.sourceStatus).toBe("ready"),
+      WAIT,
+    );
     expect(release).toHaveBeenCalledTimes(1);
     expect(restored.getSnapshot().threads[0]?.messages[1]?.turn?.history).toBe(true);
     expect(restored.getSnapshot().threads[0]?.draft).toBe("keep unsent");
@@ -2186,10 +2172,7 @@ describe("shared Bot threads", () => {
       const release = vi.fn();
       f.viki.actions.observeHistorySession = vi.fn(() => release);
       const restored = restore(f, [empty, saved]);
-      await vi.waitFor(() => expect(f.viki.actions.observeHistorySession).toHaveBeenCalled(), {
-        timeout: 50,
-        interval: 1,
-      });
+      await vi.waitFor(() => expect(f.viki.actions.observeHistorySession).toHaveBeenCalled(), WAIT);
       if (action === "show another thread") restored.show(id(75));
       else if (action === "remove") await restored.remove(saved.thread_id);
       else if (action === "reload") {
@@ -2197,10 +2180,7 @@ describe("shared Bot threads", () => {
         restored.reload();
       } else if (action === "hide") restored.show(null);
       else restored.dispose();
-      await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(1), {
-        timeout: 50,
-        interval: 1,
-      });
+      await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(1), WAIT);
       expect(f.viki.actions.closeSession).toHaveBeenCalledTimes(1);
     },
   );
@@ -2218,7 +2198,7 @@ describe("shared Bot threads", () => {
     const restored = restore(f, [saved]);
     await vi.waitFor(
       () => expect(restored.getSnapshot().threads[0]?.sourceStatus).toBe("unavailable"),
-      { timeout: 50, interval: 1 },
+      WAIT,
     );
     await restored.send(f.threadId, "must wait");
     expect(f.send).toHaveBeenCalledTimes(1);
@@ -2232,10 +2212,10 @@ describe("shared Bot threads", () => {
       return () => {};
     });
     restored.reload();
-    await vi.waitFor(() => expect(restored.getSnapshot().threads[0]?.sourceStatus).toBe("ready"), {
-      timeout: 50,
-      interval: 1,
-    });
+    await vi.waitFor(
+      () => expect(restored.getSnapshot().threads[0]?.sourceStatus).toBe("ready"),
+      WAIT,
+    );
     expect(f.send).toHaveBeenCalledTimes(1);
   });
 
@@ -2600,7 +2580,7 @@ describe("shared Bot threads", () => {
         expect(restored.getSnapshot().threads[0]?.messages[0]?.text).toBe(
           "Keep the original request",
         ),
-      { timeout: 50, interval: 1 },
+      WAIT,
     );
     const thread = restored.getSnapshot().threads[0];
     expect(thread?.phase).toBe("paused");
@@ -3264,13 +3244,17 @@ describe("shared Bot threads", () => {
   });
 
   it("repairs a held member only once its background count drops to 0", async () => {
+    // Injected time from the start, so the start timer the send sets is on it too.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const f = setup();
     const held = holdFirst(f);
     const sending = f.store.send(f.threadId, "find it");
     await vi.waitFor(() => expect(f.store.steerable(f.threadId)).toBe(true), WAIT);
     event(f.app, held.sessionId, { type: "background.changed", data: { agents: 1 } });
     answer(f.app, held.sessionId, "Looking into it in the background.");
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Past the setup's startTimeoutMs (50 ms), on injected time, so any timer the store set has fired.
+    await vi.advanceTimersByTimeAsync(60);
+    vi.useRealTimers();
     // Held: the helper may still bring the result, so no repair goes out yet.
     expect(held.repair).toBe("");
     expect(f.send).toHaveBeenCalledTimes(1);
@@ -3293,6 +3277,8 @@ describe("shared Bot threads", () => {
   });
 
   it("a held member outlasting startTimeoutMs is still repaired, not paused steerUnread (R1-PA)", async () => {
+    // Injected time from the start, so the start timer the send sets is on it too.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const f = setup();
     const held = holdFirst(f);
     const sending = f.store.send(f.threadId, "find it");
@@ -3300,7 +3286,8 @@ describe("shared Bot threads", () => {
     event(f.app, held.sessionId, { type: "background.changed", data: { agents: 1 } });
     answer(f.app, held.sessionId, "Looking into it in the background.");
     // Longer than the setup's startTimeoutMs (50 ms): a background agent may run for minutes.
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await vi.advanceTimersByTimeAsync(120);
+    vi.useRealTimers();
     expect(f.store.getSnapshot().threads[0]?.note).not.toBe("bots.thread.steerUnread");
     event(f.app, held.sessionId, { type: "background.changed", data: { agents: 0 } });
     await vi.waitFor(() => expect(held.repair).not.toBe(""), WAIT);

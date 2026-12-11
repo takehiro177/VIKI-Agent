@@ -3559,7 +3559,7 @@ describe("VaultBrowser note navigation admission", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to notes" }));
     expect(api.note).toHaveBeenCalledTimes(82);
     expect(screen.queryByRole("article", { name: "Selected note" })).toBeNull();
-  }, 30_000);
+  });
 });
 
 it("a different accepted ref discards delayed Back focus and scroll ownership", async () => {

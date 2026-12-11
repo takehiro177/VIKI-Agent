@@ -65,6 +65,7 @@ from viki_agent.profiles.profile_capabilities import FIXTURE_VERSION
 from viki_agent.profiles.service import ProfileService
 from viki_agent.session import SessionActor, SessionManager, now_iso
 from viki_agent.state import AppState, Prefs
+from viki_agent.storage import StateError
 
 pytestmark = needs_git
 
@@ -295,8 +296,8 @@ class Stack:
         assert response.status_code == 200, response.text
         return {row["worktree_id"]: row for row in response.json()["worktrees"]}
 
-    def folder_body(self) -> dict[str, Any]:
-        folder = self.workspaces.get(self.folder, kind="code")
+    async def folder_body(self) -> dict[str, Any]:
+        folder = await asyncio.to_thread(self.workspaces.get, self.folder, kind="code")
         return {
             "policy_revision": folder.policy_revision,
             "root_physical_id": folder.root.physical_id,
@@ -324,9 +325,16 @@ def errors(actor: SessionActor) -> list[str]:
 
 
 async def until(flag: Callable[[], bool]) -> None:
-    """Poll real background work (a release runs Git in worker threads) up to the guard."""
+    """Poll real background work (a release runs Git in worker threads) up to the guard. A busy
+    store, which `flag` may read, is not settled yet."""
     deadline = time.monotonic() + HANG_GUARD_S
-    while not flag():
+    while True:
+        try:
+            if flag():
+                return
+        except StateError as error:
+            if error.code != "busy":
+                raise
         assert time.monotonic() < deadline, "the background release never settled"
         await asyncio.sleep(0.01)
 
@@ -377,12 +385,13 @@ async def test_main_chat_and_task_thread_each_run_in_their_own_hooks_off_copy_na
     task = prepared.json()["session_id"]
     bare = await stack.task(bot)
     assert bare.status_code == 200, bare.text
-    assert (stack.origin(main), stack.origin(task)) == ("interactive", "interactive")
+    origins = [await asyncio.to_thread(stack.origin, sid) for sid in (main, task)]
+    assert origins == ["interactive", "interactive"]
     # A send makes no copy: a chat without one runs in no worktree.
     ok, actor = await stack.send(bare.json()["session_id"])
     assert ok, errors(actor)
     assert stack.drivers[-1].launch.code_worktree is None and "code_copy" not in started(actor)
-    assert stack.bindings() == {}
+    assert await asyncio.to_thread(stack.bindings) == {}
     copies = {}
     for session_id in (main, task):
         await stack.seed(bot, session_id)
@@ -411,7 +420,7 @@ async def test_main_chat_and_task_thread_each_run_in_their_own_hooks_off_copy_na
     saved = (await stack.client.get(url, headers=AUTH)).json()["fingerprint"]
     assert re.fullmatch("[0-9a-f]{64}", saved)
     stale = await stack.client.post(
-        url, headers=WRITE, json={**stack.folder_body(), "expected_fingerprint": "f" * 64}
+        url, headers=WRITE, json={**await stack.folder_body(), "expected_fingerprint": "f" * 64}
     )
     assert (stale.status_code, stale.json()["error"]["code"]) == (409, "baseline_changed")
     root = await stack.client.post(
@@ -424,11 +433,11 @@ async def test_main_chat_and_task_thread_each_run_in_their_own_hooks_off_copy_na
     action = await stack.client.post(
         f"/api/v2/code/{stack.folder}/worktrees",
         headers=WRITE,
-        json={**stack.folder_body(), "name": "guard-1", "branch": "viki/20261112-c0de"},
+        json={**await stack.folder_body(), "name": "guard-1", "branch": "viki/20261112-c0de"},
     )
     assert (action.status_code, action.json()["error"]["code"]) == (409, "git_settings_changed")
     confirmed = await stack.client.post(
-        url, headers=WRITE, json={**stack.folder_body(), "expected_fingerprint": saved}
+        url, headers=WRITE, json={**await stack.folder_body(), "expected_fingerprint": saved}
     )
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["fingerprint"] not in {saved, None}
@@ -469,7 +478,7 @@ async def test_bot_thread_members_run_together_without_a_copy(stack: Stack) -> N
     assert ok, errors(checker)
     assert chief.live and checker.live
     assert [driver.launch.code_worktree for driver in stack.drivers] == [None, None]
-    assert stack.bindings() == {} and await stack.worktrees() == {}
+    assert await asyncio.to_thread(stack.bindings) == {} and await stack.worktrees() == {}
 
 
 async def test_a_bound_copy_whose_folder_lost_trust_refuses_the_turn_visibly(
@@ -481,7 +490,8 @@ async def test_a_bound_copy_whose_folder_lost_trust_refuses_the_turn_visibly(
     stack.sql("UPDATE workspaces SET policy='existing_readonly' WHERE workspace_id=?", stack.folder)
     refused, actor = await stack.send(session_id)
     assert not refused and errors(actor) == [MSG_UNTRUSTED]
-    assert not actor.live and stack.drivers == [] and stack.bindings() == {worktree_id: "bound"}
+    bindings = await asyncio.to_thread(stack.bindings)
+    assert not actor.live and stack.drivers == [] and bindings == {worktree_id: "bound"}
 
 
 async def test_a_routine_of_a_bot_gets_no_copy_before_or_after_prune(
@@ -497,22 +507,26 @@ async def test_a_routine_of_a_bot_gets_no_copy_before_or_after_prune(
     stack.refuse_open = True  # the run ends before Claude Code ever initialized
     await runner.run_now(routine_id, ident(), 1)
     await asyncio.wait_for(asyncio.gather(*list(runner._runs)), HANG_GUARD_S)
-    [run] = runner.store.runs(routine_id, 1, None)
+    [run] = await asyncio.to_thread(runner.store.runs, routine_id, 1, None)
     session_id = run["attempt"]["session_id"]
     assert run["attempt"]["outcome"] != "succeeded"
-    assert stack.origin(session_id) == "routine"
-    with stack.store._connection() as connection:
-        started_row = connection.execute(
-            "SELECT native_started FROM session_profile_bindings WHERE session_id=?", (session_id,)
-        ).fetchone()
-    assert started_row == (0,)
+    assert await asyncio.to_thread(stack.origin, session_id) == "routine"
+
+    def native_started() -> Any:
+        with stack.store._connection() as connection:
+            return connection.execute(
+                "SELECT native_started FROM session_profile_bindings WHERE session_id=?",
+                (session_id,),
+            ).fetchone()
+
+    assert await asyncio.to_thread(native_started) == (0,)
     monkeypatch.setattr(task_module, "MAX_OCCURRENCES", 0)
     with stack.store._connection(write=True) as connection:
         runner.store.prune(connection, routine_id)
         assert not connection.execute(
             "SELECT 1 FROM task_attempts WHERE session_id=?", (session_id,)
         ).fetchall()
-    assert stack.origin(session_id) == "routine"
+    assert await asyncio.to_thread(stack.origin, session_id) == "routine"
     review = await stack.client.get(f"/api/v2/profile-sessions/{session_id}", headers=AUTH)
     assert review.status_code == 200 and "code_copy" not in review.json()
     stack.refuse_open = False
@@ -521,7 +535,8 @@ async def test_a_routine_of_a_bot_gets_no_copy_before_or_after_prune(
     ok, actor = await stack.send(session_id)
     assert ok, errors(actor)
     assert stack.drivers[-1].launch.code_worktree is None and "code_copy" not in started(actor)
-    assert stack.bindings() == {} and stack.store.worktrees_in_states(("ready",)) == []
+    ready = await asyncio.to_thread(stack.store.worktrees_in_states, ("ready",))
+    assert await asyncio.to_thread(stack.bindings) == {} and ready == []
 
 
 # --- release after commit --------------------------------------------------------------------
@@ -548,7 +563,7 @@ async def test_a_deleted_bots_running_copy_is_kept_until_its_close_completes(
     assert removed.status_code == 200, removed.text
     # Membership is gone, the driver still runs: the scheduled release keeps the copy.
     await until(lambda: kept_logs(caplog) >= 1)
-    assert stack.bindings() == {worktree_id: "released"} and path.is_dir()
+    assert await asyncio.to_thread(stack.bindings) == {worktree_id: "released"} and path.is_dir()
     driver.close_gate.clear()
     closing = asyncio.create_task(stack.manager.close(session_id))
     await asyncio.wait_for(driver.closing.wait(), HANG_GUARD_S)
@@ -562,7 +577,7 @@ async def test_a_deleted_bots_running_copy_is_kept_until_its_close_completes(
     )
     assert unrelated.status_code == 404
     await until(lambda: kept_logs(caplog) >= 2)
-    assert stack.bindings() == {worktree_id: "released"} and path.is_dir()
+    assert await asyncio.to_thread(stack.bindings) == {worktree_id: "released"} and path.is_dir()
     driver.close_gate.set()
     await closing
     again = await stack.client.request(
@@ -573,7 +588,7 @@ async def test_a_deleted_bots_running_copy_is_kept_until_its_close_completes(
     )
     assert again.status_code == 404
     await until(lambda: stack.bindings() == {worktree_id: "former"})
-    row = stack.store.get_worktree(worktree_id)
+    row = await asyncio.to_thread(stack.store.get_worktree, worktree_id)
     assert row is not None and row["state"] == "removed" and not path.exists()
     assert_code_only_logs(caplog, worktree_id, row["branch"], str(path))
 
@@ -589,7 +604,8 @@ async def test_a_deleted_chat_label_releases_its_copy_after_commit(stack: Stack)
     url = f"/api/v2/session-metadata/{session_id}"
     stale = await stack.client.request("DELETE", url, headers=WRITE, json={"expected_revision": 0})
     # A refused delete committed nothing, so it released nothing.
-    assert stale.status_code == 409 and stack.bindings() == {worktree_id: "bound"}
+    bindings = await asyncio.to_thread(stack.bindings)
+    assert stale.status_code == 409 and bindings == {worktree_id: "bound"}
     revision = stale.json()["error"]["current_revision"]
     deleted = await stack.client.request(
         "DELETE", url, headers=WRITE, json={"expected_revision": revision}
@@ -622,7 +638,8 @@ async def test_a_data_reset_settles_released_copies_with_cleanup_off(stack: Stac
     ledger = CommandService(stack.state, stack.vault, owner=OWNER)
     drafts = DraftService(stack.state, stack.vault)
     for index, session_id in enumerate(sessions):
-        revision = drafts.save(session_id, drafts.get(session_id).revision, "synthetic turn")
+        current = await asyncio.to_thread(drafts.get, session_id)
+        revision = drafts.save(session_id, current.revision, "synthetic turn")
         command_id = ident()
         ledger.accept(CommandInput(command_id, session_id, GENERATION, revision.revision))
         if index < 2:
@@ -649,12 +666,13 @@ async def test_a_data_reset_settles_released_copies_with_cleanup_off(stack: Stac
     assert [a["worktree_id"] for a in archives.json()["archives"]] == [ids[1]]
     # The restored archive is the user's tree now: no Bot's copy, and never rebound.
     restored = await stack.client.post(
-        f"/api/v2/worktrees/{ids[1]}/restore", headers=WRITE, json=stack.folder_body()
+        f"/api/v2/worktrees/{ids[1]}/restore", headers=WRITE, json=await stack.folder_body()
     )
     assert restored.status_code == 200, restored.text
-    assert (copies[1] / "dirty.txt").is_file() and stack.bindings()[ids[1]] == "former"
+    bindings = await asyncio.to_thread(stack.bindings)
+    assert (copies[1] / "dirty.txt").is_file() and bindings[ids[1]] == "former"
     assert "bot_copy" not in (await stack.worktrees())[ids[1]]
-    assert stack.bindings()[ids[2]] == "bound"
+    assert (await asyncio.to_thread(stack.bindings))[ids[2]] == "bound"
 
 
 async def test_a_label_delete_notifies_only_after_its_transaction_committed(
@@ -700,11 +718,12 @@ async def test_a_routine_chat_reopens_and_continues_without_a_copy_or_promotion(
     await runner.run_now(routine_id, ident(), 1)
     await asyncio.wait_for(asyncio.gather(*list(runner._runs)), HANG_GUARD_S)
     stack.script = ()
-    [run] = runner.store.runs(routine_id, 1, None)
+    [run] = await asyncio.to_thread(runner.store.runs, routine_id, 1, None)
     attempt = run["attempt"]
     assert attempt["outcome"] == "succeeded"
     session_id = attempt["session_id"]
-    assert stack.origin(session_id) == "routine" and stack.drivers[-1].launch.code_worktree is None
+    origin = await asyncio.to_thread(stack.origin, session_id)
+    assert origin == "routine" and stack.drivers[-1].launch.code_worktree is None
     replay = await stack.client.post(
         f"/api/v2/profiles/{bot['profile_id']}/start-preview",
         headers=WRITE,
@@ -717,10 +736,11 @@ async def test_a_routine_chat_reopens_and_continues_without_a_copy_or_promotion(
         },
     )
     assert replay.status_code == 409 and replay.json()["error"]["code"] == "command_conflict"
-    assert stack.origin(session_id) == "routine"
+    assert await asyncio.to_thread(stack.origin, session_id) == "routine"
     if stack.manager.get(session_id) is None:
         stack.manager.open(session_id, profile=True)
     ok, actor = await stack.send(session_id)
     assert ok, errors(actor)
     assert stack.drivers[-1].launch.code_worktree is None and "code_copy" not in started(actor)
-    assert stack.origin(session_id) == "routine" and stack.bindings() == {}
+    origin = await asyncio.to_thread(stack.origin, session_id)
+    assert origin == "routine" and await asyncio.to_thread(stack.bindings) == {}

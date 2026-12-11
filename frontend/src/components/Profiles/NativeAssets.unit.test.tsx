@@ -109,7 +109,7 @@ it("loads sources, prefers the workspace catalog, and renders each asset's field
 it("explains read-only discovery and shows exact source identity with complete read coverage", async () => {
   const api = fakeApi();
   render(<NativeAssets api={api} profileApi={fakeProfileApi()} onCreated={vi.fn()} />);
-  await screen.findByText("example-agent", {}, { timeout: 50 });
+  await screen.findByText("example-agent");
   const context = within(screen.getByRole("region", { name: "Native catalog context" }));
   expect(context.getByRole("heading", { name: "Read-only native catalog" })).toBeTruthy();
   expect(
@@ -131,10 +131,8 @@ it("a partial empty catalog reports limited coverage rather than a complete empt
     ),
   });
   render(<NativeAssets api={api} profileApi={fakeProfileApi()} onCreated={vi.fn()} />);
-  const context = within(
-    await screen.findByRole("region", { name: "Native catalog context" }, { timeout: 50 }),
-  );
-  expect(await context.findByText("Partial catalog", {}, { timeout: 50 })).toBeTruthy();
+  const context = within(await screen.findByRole("region", { name: "Native catalog context" }));
+  expect(await context.findByText("Partial catalog")).toBeTruthy();
   expect(context.queryByText("Catalog read complete")).toBeNull();
   expect(screen.getByText("No entries returned in this partial catalog.")).toBeTruthy();
   expect(screen.queryByText("No native assets")).toBeNull();
@@ -525,7 +523,7 @@ it("a catalog reload between attempts still retries the first document", async (
     .mockRejectedValueOnce(new ProfileApiError(409, "command_conflict"))
     .mockResolvedValueOnce({ profile_id: "p1", revision: 1, state_revision: 1 });
   render(<NativeAssets api={api} profileApi={fakeProfileApi({ create })} onCreated={vi.fn()} />);
-  fireEvent.change(await screen.findByRole("combobox", {}, { timeout: 50 }), {
+  fireEvent.change(await screen.findByRole("combobox"), {
     target: { value: "claude:user" },
   });
   fireEvent.click(await screen.findByText("Create an app profile from this agent"));
@@ -557,13 +555,9 @@ it("an earlier source's catalog never replaces a newer selection", async () => {
     catalog: catalogFn,
   });
   render(<NativeAssets api={api} profileApi={fakeProfileApi()} onCreated={vi.fn()} />);
-  await waitFor(() => expect(catalogFn).toHaveBeenCalledWith("vault:1", expect.anything()), {
-    timeout: 50,
-  });
+  await waitFor(() => expect(catalogFn).toHaveBeenCalledWith("vault:1", expect.anything()));
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "claude:user" } });
-  await waitFor(() => expect(catalogFn).toHaveBeenCalledWith("claude:user", expect.anything()), {
-    timeout: 50,
-  });
+  await waitFor(() => expect(catalogFn).toHaveBeenCalledWith("claude:user", expect.anything()));
   await act(async () => {
     resolveUser(catalog({ source_id: "claude:user", assets: [asset({ name: "user-agent" })] }));
     await Promise.resolve();

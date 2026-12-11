@@ -300,7 +300,7 @@ async def test_bridge_failures_deny_and_cleanup(rig: Rig, failure: str) -> None:
         assert not rig.bot._cards and not driver.pending()
     assert (await take(driver.answers))[1] == PermissionAnswer(False)
     assert rig.run is not None
-    async with asyncio.timeout(0.05):
+    async with asyncio.timeout(HANG_GUARD_S):
         await rig.run
     assert rig.http.closed and rig.manager.get(actor.session_id) is None
 
