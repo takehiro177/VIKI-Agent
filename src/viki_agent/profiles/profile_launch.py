@@ -115,6 +115,13 @@ def _require_replay(
         raise ProfileError("command_conflict")
 
 
+class _SettingsMoved(ProfileError):
+    """`prepare`'s write found that only the settings revision moved since its read."""
+
+    def __init__(self) -> None:
+        super().__init__("conflict")
+
+
 # The window's `botsApi.ts` refuses a launch string past 256 code points, which fails the whole
 # Bots list.
 MAX_LAUNCH_TEXT = 256
@@ -330,7 +337,30 @@ class ProfileLaunchService:
         `interactive` for a chat the user prepares, `routine` for a routine run. It is stamped
         in the transaction that creates the binding, and no method here changes it after; a
         code copy needs `interactive` (`_code_copy`).
+
+        Any settings save, the window's tab layout (`layout.panes`) included, moves the one
+        settings revision. When only that revision moved between the read and the write, the
+        prepare runs once more on a fresh read; a second miss, or a profile, workspace, catalog
+        or session change, refuses `conflict`.
         """
+        args = (profile_id, command_id, session_id, expected_profile_revision, workspace_id, bot_id)
+        try:
+            return self._prepare(*args, launch_origin=launch_origin)
+        except _SettingsMoved:
+            # ponytail: one re-run; settings rewritten faster than a prepare still answer conflict.
+            return self._prepare(*args, launch_origin=launch_origin)
+
+    def _prepare(
+        self,
+        profile_id: str,
+        command_id: str,
+        session_id: str,
+        expected_profile_revision: int,
+        workspace_id: str,
+        bot_id: str | None = None,
+        *,
+        launch_origin: Literal["unknown", "interactive", "routine"] = "unknown",
+    ) -> dict[str, Any]:
         profile_id, command_id, session_id, workspace_id = map(
             _id, (profile_id, command_id, session_id, workspace_id)
         )
@@ -487,8 +517,6 @@ class ProfileLaunchService:
                     current != (revision, 0)
                     or saved is None
                     or _decode(saved) != document
-                    or (effective_revision[0] if effective_revision else 0)
-                    != settings.document.revision
                     or current_workspace is None
                     or any(
                         current_workspace[key] != value
@@ -502,6 +530,11 @@ class ProfileLaunchService:
                     or saved_catalog is None
                 ):
                     raise ProfileError("conflict")
+                # Raised before any write: closing the connection rolls back, nothing commits.
+                if (
+                    effective_revision[0] if effective_revision else 0
+                ) != settings.document.revision:
+                    raise _SettingsMoved()
                 if (
                     connection.execute("SELECT count(*) FROM session_profile_bindings").fetchone()[
                         0
