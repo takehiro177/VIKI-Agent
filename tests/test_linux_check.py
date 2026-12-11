@@ -647,9 +647,10 @@ def _patch_flow(
         raise AssertionError(f"unexpected git call: {args}")
 
     def fake_run_suite(
-        side: str, suite: str, tree: bytes, image: str, run_dir: Path
+        side: str, suite: str, tree: bytes, image: str, run_dir: Path, only: str | None = None
     ) -> Path | None:
         recorded["run_suite"].append((side, suite, image))
+        recorded.setdefault("only", []).append(only)
         return run_dir / f"{side}-{suite}"
 
     def fake_suite_failures(suite: str, out: Path) -> linux_results.Failures:
@@ -884,7 +885,9 @@ def test_a_base_that_timed_out_exits_two_and_is_not_cached(
     head = linux_results.Failures(frozenset({"check nodeX"}), frozenset({"check nodeX"}))
     _patch_flow(monkeypatch, tmp_path, {("head", "check"): head})
 
-    def run_suite(side: str, suite: str, tree: bytes, image: str, run_dir: Path) -> Path | None:
+    def run_suite(
+        side: str, suite: str, tree: bytes, image: str, run_dir: Path, only: str | None = None
+    ) -> Path | None:
         return None if side == "base" else run_dir / f"{side}-{suite}"
 
     monkeypatch.setattr(linux_check, "run_suite", run_suite)
@@ -926,7 +929,7 @@ NO_TEST_REPORTS = [
 def _no_test_report(tmp_path: Path, step: str, leave: Any) -> Path:
     report = tmp_path / "report"
     report.mkdir()
-    steps = ("setup", "python", "lint", "typecheck", "unit", "build")
+    steps = ("setup", "python", "lint", "docs", "typecheck", "unit", "build")
     (report / "steps.jsonl").write_text(
         "".join(json.dumps({"step": name, "exit": int(name == step)}) + "\n" for name in steps),
         encoding="utf-8",
@@ -1062,6 +1065,98 @@ def test_fresh_ignores_a_cached_base_and_overwrites_it(
     ]
     saved = linux_results.from_json(json.loads(cache_path.read_text(encoding="utf-8")))
     assert saved == fresh
+
+
+def test_run_argv_passes_only_as_one_env_flag_before_the_image() -> None:
+    argv = linux_check.run_argv(NAME, IMAGE, "e2e", "e2e/a.spec.ts")
+    assert argv[argv.index("--env") : argv.index(IMAGE)] == ["--env", "VIKI_E2E_ONLY=e2e/a.spec.ts"]
+    assert argv.count("--env") == 1
+    assert "--env" not in linux_check.run_argv(NAME, IMAGE, "e2e")
+
+
+def test_only_is_read_by_the_parser() -> None:
+    assert linux_check._parse_args([]).only is None
+    assert linux_check._parse_args(["--only", "frontend/e2e/a.spec.ts"]).only == (
+        "frontend/e2e/a.spec.ts"
+    )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--only", "frontend/e2e/a.spec.ts"],
+        ["--suite", "check", "--only", "frontend/e2e/a.spec.ts"],
+        ["--suite", "e2e", "--suite", "check", "--only", "frontend/e2e/a.spec.ts"],
+        ["--suite", "e2e", "--only", "frontend/src/a.spec.ts"],
+        ["--suite", "e2e", "--only", "e2e/a.spec.ts"],
+        ["--suite", "e2e", "--only", "frontend/e2e/../a.spec.ts"],
+        ["--suite", "e2e", "--only", "frontend/e2e/a b.spec.ts"],
+        ["--suite", "e2e", "--only", "frontend/e2e/a;rm.spec.ts"],
+        ["--suite", "e2e", "--only", "frontend/e2e/missing.spec.ts"],
+        ["--suite", "e2e", "--only", "frontend/e2e"],
+    ],
+)
+def test_a_bad_only_exits_two_in_one_line_before_docker(
+    argv: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    recorded = _patch_flow(monkeypatch, tmp_path, {})
+    (tmp_path / "frontend" / "e2e").mkdir(parents=True)
+    (tmp_path / "frontend" / "e2e" / "a.spec.ts").write_text("", encoding="utf-8")
+    (tmp_path / "frontend" / "e2e" / "a b.spec.ts").write_text("", encoding="utf-8")
+
+    def refuse() -> str:
+        raise AssertionError("docker was reached")
+
+    monkeypatch.setattr(linux_check, "docker_ready", refuse)
+
+    assert linux_check.main(argv) == 2
+    out = capsys.readouterr().out
+    assert out.startswith("linux check could not run: --only ")
+    assert len(out.splitlines()) == 1
+    assert recorded["run_suite"] == []
+
+
+def test_an_accepted_only_runs_the_head_alone_and_never_touches_the_base_or_its_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "frontend" / "e2e").mkdir(parents=True)
+    (tmp_path / "frontend" / "e2e" / "a.spec.ts").write_text("", encoding="utf-8")
+    failing = linux_results.Failures(frozenset({"e2e nodeX"}), frozenset({"e2e nodeX"}))
+    recorded = _patch_flow(monkeypatch, tmp_path, {("head", "e2e"): failing})
+    # A cached whole-suite base must be neither read (nodeX would turn "known") nor rewritten.
+    stale = linux_results.Failures(frozenset({"e2e nodeX"}), frozenset({"e2e nodeX"}))
+    cache_path = tmp_path / ".linux-check" / "base" / f"{BASE_SHA}-e2e-{FP}.json"
+    cache_path.parent.mkdir(parents=True)
+    cache_text = json.dumps(linux_results.to_json(stale))
+    cache_path.write_text(cache_text, encoding="utf-8")
+
+    exit_code = linux_check.main(["--suite", "e2e", "--only", "frontend/e2e/a.spec.ts"])
+
+    assert exit_code == 1
+    assert recorded["only"] == ["e2e/a.spec.ts"]
+    assert [call[0] for call in recorded["run_suite"]] == ["head"]
+    assert recorded["snapshot_commit"] == []
+    assert cache_path.read_text(encoding="utf-8") == cache_text
+    out = capsys.readouterr().out
+    assert "failures, not compared with main: e2e nodeX" in out
+    assert "new failures" not in out
+    assert "base e2e" not in out
+
+
+def test_only_with_a_green_head_exits_zero_and_writes_no_base_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "frontend" / "e2e").mkdir(parents=True)
+    (tmp_path / "frontend" / "e2e" / "a.spec.ts").write_text("", encoding="utf-8")
+    _patch_flow(monkeypatch, tmp_path, {("head", "e2e"): PASSED})
+
+    assert linux_check.main(["--suite", "e2e", "--only", "frontend/e2e/a.spec.ts"]) == 0
+
+    assert "failures, not compared with main: none" in capsys.readouterr().out
+    assert not (tmp_path / ".linux-check" / "base").exists()
 
 
 @pytest.mark.parametrize("version", [1, 2, 3, 4])

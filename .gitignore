@@ -58,6 +58,9 @@ docs/internal/
 # scripts/linux_check.py's run logs and cached base results; nothing here is ever committed
 /.linux-check/
 
+# scripts/check.py's per-stage logs and pytest.xml; emptied at the start of every run
+/.check/
+
 # Maintainer tooling, design records and the sources of the documentation media: kept on disk,
 # not published
 /.agents/
