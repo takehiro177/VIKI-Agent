@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import sys
 import tempfile
 import uuid
@@ -15,13 +16,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.workspace_code.test_code_git import _git
-from tests.workspace_code.test_worktree_removal import HANG_GUARD_S, Rig, _rig, needs_git
+from tests.workspace_code.test_code_git import _commit, _git, _repo
+from tests.workspace_code.test_worktree_removal import Rig, _rig, needs_git
 from viki_agent import winproc
 from viki_agent.code import worktrees
-from viki_agent.code.worktrees import WorktreeService
+from viki_agent.code.worktrees import WorktreeError, WorktreeService
+from viki_agent.workspaces import root_key
 
 BRANCH = "viki/20261004-e05a"
+HANG_GUARD_S = 30.0
 
 
 @pytest.fixture(autouse=True)
@@ -46,6 +49,17 @@ def _worktree(rig: Rig) -> tuple[str, Path]:
     path = rig.insert(worktree_id, "ready", folder=False)
     _git(rig.repo, "worktree", "add", "-b", BRANCH, str(path), "HEAD")
     return worktree_id, path
+
+
+def _admin(tree: Path) -> Path:
+    return Path(_git(tree, "rev-parse", "--absolute-git-dir").strip())
+
+
+def _rewrite(path: Path, text: str) -> None:
+    """In place: Git for Windows marks `.git` hidden, and mode `w` cannot open a hidden file."""
+    with path.open("r+", encoding="utf-8", newline="") as opened:
+        opened.write(text)
+        opened.truncate()
 
 
 def _with_in_use(rig: Rig, in_use: Callable[[str], bool]) -> None:
@@ -195,3 +209,199 @@ async def test_a_real_posix_process_keeps_its_worktree_until_it_exits(tmp_path: 
         await asyncio.wait_for(child.process.wait(), HANG_GUARD_S)
         child.release()
     assert (await rig.remove(worktree_id)).outcome == "removed"
+
+
+@needs_git
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows refuses to rename an open folder")
+async def test_a_real_windows_process_keeps_its_worktree_until_it_exits(tmp_path: Path) -> None:
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    child = await winproc.spawn(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        cwd=path,
+        env=winproc.scrub_env(os.environ),
+    )
+    try:
+        assert await rig.refusal(worktree_id) == "worktree_in_use"
+        assert rig.state(worktree_id) == "ready"
+        assert (path / "a.txt").read_text(encoding="utf-8") == "alpha\n"
+        assert root_key(path) in rig.listed()
+    finally:
+        child.kill_tree()
+        await asyncio.wait_for(child.process.wait(), HANG_GUARD_S)
+        child.release()
+    # The folder's handle can outlive the exit by about 0.1 s: poll for the removal.
+    deadline = asyncio.get_running_loop().time() + HANG_GUARD_S
+    while True:
+        try:
+            removal = await rig.remove(worktree_id)
+            break
+        except WorktreeError as refused:
+            assert refused.code == "worktree_in_use"
+            assert asyncio.get_running_loop().time() < deadline
+            await asyncio.sleep(0.02)
+    assert (removal.outcome, removal.reason) == ("removed", None)
+    assert not path.exists() and not (path.parent / f".trash-{worktree_id}").exists()
+    assert root_key(path) not in rig.listed()
+
+
+@needs_git
+async def test_a_refused_rename_changes_nothing_and_runs_no_git_remove(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    before = rig.store.get_worktree(worktree_id)
+    real_rename = os.rename
+
+    def rename(source: str, target: str) -> None:
+        if Path(source) == path:
+            raise PermissionError(32, "in use by another process")
+        real_rename(source, target)
+
+    monkeypatch.setattr(os, "rename", rename)
+    real_git = rig.git.git
+    removes: list[tuple[str, ...]] = []
+
+    def git(cwd: Path, *args: str, timeout: float = 5.0, index: Path | None = None) -> str:
+        if ("worktree", "remove") in zip(args, args[1:], strict=False):
+            removes.append(args)
+        return real_git(cwd, *args, timeout=timeout, index=index)
+
+    monkeypatch.setattr(rig.git, "git", git)
+
+    assert await rig.refusal(worktree_id) == "worktree_in_use"
+    after = rig.store.get_worktree(worktree_id)
+    assert removes == []
+    assert before is not None and after is not None
+    assert {**after, "updated_at": ""} == {**before, "updated_at": ""}
+    assert (path / "a.txt").read_text(encoding="utf-8") == "alpha\n"
+    assert root_key(path) in rig.listed() and not rig.roots.blocked(worktree_id)
+
+
+# Git's own checks before `worktree remove` deletes a tree, which it skips for a tree renamed
+# aside: the removal keeps such a tree, as Git did.
+
+
+@needs_git
+async def test_a_checked_out_submodule_keeps_the_worktree(tmp_path: Path) -> None:
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    sub = _repo(tmp_path / "sub")
+    (sub / "s.txt").write_text("sub\n", encoding="utf-8")
+    _commit(sub, "sub")
+    _git(path, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "s")
+    _commit(path, "submodule")
+
+    removal = await rig.remove(worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("kept", "git_refused")
+    assert (path / "s" / "s.txt").exists() and root_key(path) in rig.listed()
+
+
+@needs_git
+async def test_a_repository_of_its_own_in_the_folder_keeps_the_worktree(tmp_path: Path) -> None:
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    shutil.rmtree(path)
+    _git(tmp_path, "clone", "-q", str(rig.repo), str(path))  # `.git` is a folder, no pointer
+
+    removal = await rig.remove(worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("kept", "git_refused")
+    assert (path / ".git").is_dir() and (path / "a.txt").exists()
+
+
+@needs_git
+async def test_a_pointer_to_a_sibling_worktree_keeps_the_worktree(tmp_path: Path) -> None:
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    sibling = path.parent / "sibling"
+    _git(rig.repo, "worktree", "add", "-b", "viki/sibling", str(sibling), "HEAD")
+    _rewrite(path / ".git", f"gitdir: {_admin(sibling).as_posix()}\n")
+
+    removal = await rig.remove(worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("kept", "git_refused")
+    assert (path / "a.txt").exists() and root_key(path) in rig.listed()
+
+
+@needs_git
+async def test_a_pointer_to_another_repositorys_worktree_keeps_the_worktree(
+    tmp_path: Path,
+) -> None:
+    """That admin folder names this tree back, but it is not in this repository's `worktrees`."""
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", str(rig.repo), str(clone))
+    _git(clone, "config", "core.autocrlf", "false")
+    other = tmp_path / "other"
+    _git(clone, "worktree", "add", "-b", "other", str(other), "HEAD")
+    admin = _admin(other)
+    _rewrite(admin / "gitdir", f"{(path / '.git').as_posix()}\n")
+    _rewrite(path / ".git", f"gitdir: {admin.as_posix()}\n")
+
+    removal = await rig.remove(worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("kept", "git_refused")
+    assert (path / "a.txt").exists() and root_key(path) in rig.listed()
+
+
+@needs_git
+async def test_a_locked_worktree_is_kept_and_never_renamed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    _git(rig.repo, "worktree", "lock", "--reason", "mine", str(path))
+    real_rename = os.rename
+    renamed: list[str] = []
+
+    def rename(source: str, target: str) -> None:
+        renamed.append(str(source))
+        real_rename(source, target)
+
+    monkeypatch.setattr(os, "rename", rename)
+
+    removal = await rig.remove(worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("kept", "git_refused")
+    assert renamed == []
+    assert (path / "a.txt").read_text(encoding="utf-8") == "alpha\n"
+    assert root_key(path) in rig.listed()
+    assert "\0locked mine\0" in _git(rig.repo, "worktree", "list", "--porcelain", "-z")
+
+
+@needs_git
+async def test_a_leftover_trash_beside_the_tree_goes_with_the_removal(tmp_path: Path) -> None:
+    """A reclaim whose delete failed leaves `.trash-<id>` beside a present tree."""
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    leftover = path.parent / f".trash-{worktree_id}"
+    (leftover / "pkg").mkdir(parents=True)
+    (leftover / "pkg" / "index.js").write_text("built\n", encoding="utf-8")
+
+    removal = await rig.remove(worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("removed", None)
+    assert not path.exists() and not leftover.exists()
+    assert root_key(path) not in rig.listed()
+
+
+@needs_git
+async def test_a_leftover_trash_beside_an_unmanaged_tree_stays(tmp_path: Path) -> None:
+    """Outside the private area and a managed work-home folder the purge keeps such a folder."""
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    rig.service = WorktreeService(
+        rig.store, rig.workspaces, rig.git, rig.coordinator, rig.resolver, rig.roots,
+        area=rig.area.parent / "another-area",
+    )  # fmt: skip
+    leftover = path.parent / f".trash-{worktree_id}"
+    leftover.mkdir()
+    (leftover / "kept.txt").write_text("kept\n", encoding="utf-8")
+
+    assert await rig.refusal(worktree_id) == "worktree_in_use"
+    assert (leftover / "kept.txt").read_text(encoding="utf-8") == "kept\n"
+    assert (path / "a.txt").exists() and rig.state(worktree_id) == "ready"
