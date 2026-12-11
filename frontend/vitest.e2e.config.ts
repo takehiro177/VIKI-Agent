@@ -7,11 +7,17 @@ import { defineConfig } from "vitest/config";
 // (TEST_HANG_GUARD_MS). Both are written as literals because the config cannot import source
 // without tripping Vite's native config loader; e2e/harness.test.ts pins them to
 // src/testing/hangGuard.ts.
+//
+// Four files run at a time. Every file has its own worker process and its own Edge; a file that
+// needs the app starts its own scratch server on a free port, and the page-mocked files share the
+// run's one Vite server. Measured on Windows beside the open app (2026-12-11, 59 files): one file
+// at a time 1,227 s, two 643 s, four 382 s, six 303 s, eight 287 s. Six and eight added failures
+// of their own load (voice, terminals); four added none.
 export default defineConfig({
   test: {
     environment: "node",
     include: ["e2e/**/*.test.ts"],
-    fileParallelism: false,
+    maxWorkers: 4,
     testTimeout: 120_000,
     hookTimeout: 120_000,
     expect: { poll: { timeout: 30_000 } },
