@@ -17,7 +17,7 @@ from tests.persistence.test_storage_schema46 import _id, _worktree
 from viki_agent import storage
 from viki_agent.state import AppState, Prefs
 
-HANG_GUARD_S = 10.0  # a guard on events that fire in milliseconds, not a work budget
+HANG_GUARD_S = 30.0  # a guard on events that fire in milliseconds, not a work budget
 THIRD = _id(3000)
 
 

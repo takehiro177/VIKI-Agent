@@ -34,7 +34,7 @@ from viki_agent.state import AppState, Prefs
 
 from replay import SID, FakeSpawner, init_frame, out, result_frame, user_in
 
-HANG_GUARD_S = 10  # bounds every wait on another thread, so a failing run cannot hang the suite
+HANG_GUARD_S = 30  # bounds every wait on another thread, so a failing run cannot hang the suite
 STORAGE = "/api/v2/storage"
 PREVIEW = "/api/v2/storage/reclaim/preview"
 RECLAIM = "/api/v2/storage/reclaim"

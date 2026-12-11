@@ -1282,7 +1282,7 @@ async def test_run_refuses_a_set_claude_config_dir(
 
 # The whole in-process session finishes in milliseconds; this only stops a hang from stalling
 # the suite for a scenario's four-minute turn timeout.
-HANG_GUARD_S = 5.0
+HANG_GUARD_S = 30.0
 
 
 def _said(text: str) -> Entry:

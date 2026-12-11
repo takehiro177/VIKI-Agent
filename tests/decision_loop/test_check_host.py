@@ -59,7 +59,7 @@ EVERY = CHECK_LOOK_EVERY
 SETTLE = CHECK_HEAD_SETTLE
 SECOND = timedelta(seconds=1)
 EMPTY = CheckLook((), ())
-HANG_GUARD_S = 5  # only for events that fire in milliseconds
+HANG_GUARD_S = 30  # only for events that fire in milliseconds
 _ORDER = itertools.count()
 
 

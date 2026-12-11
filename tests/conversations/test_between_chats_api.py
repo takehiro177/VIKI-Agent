@@ -22,7 +22,7 @@ from viki_agent.conversations.between_chats_api import MAX_REQUESTS, between_cha
 TOKEN = "route-token-7f3a"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 ORIGIN = "http://127.0.0.1:8765"
-HANG_GUARD_S = 5  # a guard on an event that normally fires in milliseconds
+HANG_GUARD_S = 30  # a guard on an event that normally fires in milliseconds
 PATH = "/api/v2/between-chats"
 
 

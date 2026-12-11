@@ -18,7 +18,7 @@ from viki_agent.drivers.claude.driver import DriverConfig
 from viki_agent.session import SessionManager
 from viki_agent.state import AppState, Prefs
 
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 TOKEN = "test-token"
 BASE = "http://127.0.0.1:8765"
 

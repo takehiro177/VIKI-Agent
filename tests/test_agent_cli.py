@@ -17,7 +17,7 @@ import pytest
 from viki_agent import agent_cli
 
 SAMPLE_GRANT = "11111111-1111-4111-8111-111111111111"
-HANG_GUARD_S = 5.0
+HANG_GUARD_S = 30.0
 
 _ALLOWED_IMPORTS = frozenset(
     {

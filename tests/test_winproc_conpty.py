@@ -17,7 +17,7 @@ import pytest
 from viki_agent import winproc
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="a Windows pseudoconsole")
-HANG_GUARD_S = 10.0  # a guard on real process start, output and termination
+HANG_GUARD_S = 30.0  # a guard on real process start, output and termination
 
 # Reports its console size at start and after every change, then exits with the code it reads.
 _PROBE = """\

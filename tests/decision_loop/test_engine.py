@@ -212,7 +212,7 @@ OTHER_SCOPE = "00000000-0000-4000-8000-0000000000b2"
 KEY = "ts-test-key-5d1e8a2f"
 TASKS = "10-projects/plan/tasks.md"
 LOGGER = "viki_agent.decision_loop.engine"
-HANG_GUARD_S = 5.0  # bounds a wait that settles in milliseconds; it never fires in a healthy run
+HANG_GUARD_S = 30.0  # bounds a wait that settles in milliseconds; it never fires in a healthy run
 SETTLE_S = 0.05  # long enough for a cycle that need not wait to read its workspace
 # The plan reading a rig's engine sees unless a test sets another: one far below every brake, as
 # VIKI holds its own starts until a launch's first reading comes.

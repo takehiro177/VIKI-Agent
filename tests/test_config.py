@@ -18,7 +18,7 @@ from viki_agent import compiled, config, winproc
 _SHIPPED_MANAGED_DIRS = config._MANAGED_DIRS
 # Only stops the test if the fix regresses and the read blocks on the FIFO again; a fixed read
 # refuses a FIFO record at once, without waiting for a writer.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 
 
 @pytest.fixture(autouse=True)

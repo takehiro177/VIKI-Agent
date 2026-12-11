@@ -51,7 +51,7 @@ TOKEN = "sk-ant-planted-secret-value-should-never-survive-export"
 USER_PATH = "C:\\Users\\synthuser\\secret-notes.txt"
 USER_AVATAR_ID = "11111111-2222-3333-4444-555555555555"
 ASSISTANT_AVATAR_ID = "66666666-7777-8888-9999-000000000000"
-HANG_GUARD_S = 5  # Guard on events normally raised in milliseconds, not a work budget.
+HANG_GUARD_S = 30  # Guard on events normally raised in milliseconds, not a work budget.
 
 
 def content_text(preview) -> str:

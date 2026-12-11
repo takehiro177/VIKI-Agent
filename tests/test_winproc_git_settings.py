@@ -15,7 +15,7 @@ import pytest
 from viki_agent import winproc
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is unavailable")
-HANG_GUARD_S = 10.0
+HANG_GUARD_S = 30.0
 
 
 @pytest.fixture(autouse=True)

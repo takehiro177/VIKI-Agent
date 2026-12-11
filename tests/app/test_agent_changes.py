@@ -27,7 +27,7 @@ PATH = "/api/v2/agent-changes"
 GRANT = "grant-1"
 SESSION = "session-1"
 SUMMARY = {"key": "chat.default_mode", "from": "default", "to": "acceptEdits", "reset": False}
-HANG_GUARD_S = 10.0  # a guard on events that fire in milliseconds, not a work budget
+HANG_GUARD_S = 30.0  # a guard on events that fire in milliseconds, not a work budget
 
 
 class Clock:

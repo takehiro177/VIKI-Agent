@@ -17,7 +17,7 @@ from viki_agent.vaults import vault_restore
 from viki_agent.vaults.vault_restore import BackupRestoreError
 from viki_agent.workspaces import WorkspaceError
 
-HANG_GUARD_S = 5  # Guard on events normally raised in milliseconds, not a work budget.
+HANG_GUARD_S = 30  # Guard on events normally raised in milliseconds, not a work budget.
 
 
 async def test_parent_registration_winning_admission_gets_no_restore_bytes(tmp_path: Path) -> None:

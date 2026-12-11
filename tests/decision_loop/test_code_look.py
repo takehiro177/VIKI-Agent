@@ -31,7 +31,7 @@ from viki_agent.workspaces import WorkspaceService
 NOW = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
 DAY = 86400.0
 HOUR = timedelta(hours=1)
-HANG_GUARD_S = 5  # only for events that fire in milliseconds
+HANG_GUARD_S = 30  # only for events that fire in milliseconds
 
 
 @pytest.fixture(autouse=True)

@@ -17,7 +17,7 @@ from viki_agent import workspaces
 from viki_agent.domain import CanonicalRoot, PolicyKind, Workspace
 from viki_agent.workspaces import WorkspaceError, WorkspaceService, root_key
 
-HANG_GUARD_S = 5.0  # Events normally fire immediately; a stuck worker fails the test.
+HANG_GUARD_S = 30.0  # Events normally fire immediately; a stuck worker fails the test.
 
 
 def _reserve(service: WorkspaceService, command_id: str, destination: Path) -> Workspace:

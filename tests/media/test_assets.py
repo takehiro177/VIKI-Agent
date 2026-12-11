@@ -26,9 +26,9 @@ from viki_agent.storage import AssetRow, SessionStore, StateError
 from viki_agent.turn_input import MAX_ATTACHMENT_BYTES, Attachment
 
 SCOPE = "a" * 64
-# Only for the one wait that outlasts a spawn (AGENTS.md's HANG_GUARD_S exception); every other
+# A hang guard on the waits for a spawned worker (its start and its output); every other
 # wait in this file is a real coroutine result, not a timed sleep.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 )

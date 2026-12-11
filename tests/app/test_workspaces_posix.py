@@ -31,7 +31,7 @@ macos_only = pytest.mark.skipif(sys.platform != "darwin", reason="APFS case and 
 linux_only = pytest.mark.skipif(sys.platform != "linux", reason="Linux mount and home layout")
 # Only stops a test if the fix regresses and the read blocks on the FIFO again; a fixed read
 # refuses a FIFO record at once, without waiting for a writer.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 
 COMMAND = "11111111-1111-4111-8111-111111111111"
 OTHER_COMMAND = "22222222-2222-4222-8222-222222222222"

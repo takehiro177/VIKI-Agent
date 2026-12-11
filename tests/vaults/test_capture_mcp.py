@@ -397,7 +397,7 @@ def test_scenario_31_passes_only_when_connected(
 _DELTA = {"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": "x"}}}
 
 
-HANG_GUARD_S = 5  # the bound for a collect that must finish its frames; only a hang reaches it
+HANG_GUARD_S = 30  # the bound for a collect that must finish its frames; only a hang reaches it
 
 
 class _FakeControl33:

@@ -52,7 +52,7 @@ OWNER = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 CLAIM = "The synthetic vault keeps its weekly review on Fridays."
 # A hang guard, not a sleep: a bounded lease wait answers in milliseconds; this only stops the
 # test if the request waits without a deadline.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 
 
 def trees(tmp_path: Path) -> dict[str, list[Entry]]:

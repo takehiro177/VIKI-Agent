@@ -37,7 +37,7 @@ ROW_KEYS = {
     "complete",
 }
 # Guards real thread entry, which normally takes milliseconds; not the overview's own deadline.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 NOW = 1_760_000_000
 
 

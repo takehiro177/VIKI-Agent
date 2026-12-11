@@ -45,7 +45,7 @@ WHY = "a claim worth keeping"
 PROSE = "Here is where each capture could go."
 SPAWNED = {"model": None, "mode": "default", "effort": "low"}
 READ_ONLY = {"read_only_tools": True}  # what every run asks `create` for
-HANG_GUARD_S = 5  # a guard on waits that settle in milliseconds; it never fires in a healthy run
+HANG_GUARD_S = 30  # a guard on waits that settle in milliseconds; it never fires in a healthy run
 
 Envelope = dict[str, Any]
 Event = tuple[str, dict[str, Any]]

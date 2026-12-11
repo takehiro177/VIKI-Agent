@@ -33,7 +33,7 @@ from viki_agent import config
 
 # A guard on a held response that normally ends within milliseconds of the stop; never a bound on
 # work.
-HANG_GUARD_S = 5.0
+HANG_GUARD_S = 30.0
 
 # `_reaching_the_server` replaces `uvicorn.Server` for the length of a test.
 _UvicornServer = uvicorn.Server

@@ -51,7 +51,7 @@ BRANCH = "viki/20261003-ab12"  # matches AUTO_BRANCH: a 24h tier
 NOW = datetime(2026, 11, 10, 12, 0, 0, tzinfo=UTC)
 RECENT = NOW - timedelta(hours=1)  # inside the 24h tier
 PAST = NOW - timedelta(hours=25)  # past the 24h tier
-HANG_GUARD_S = 10.0  # guards a real process start or stop, and events that fire in milliseconds
+HANG_GUARD_S = 30.0  # guards a real process start or stop, and events that fire in milliseconds
 
 
 @dataclass

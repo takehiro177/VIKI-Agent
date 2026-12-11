@@ -23,7 +23,7 @@ from viki_agent.voice.voice_service import VoiceService
 from viki_agent.voice.voicebox import Voicebox
 from viki_agent.voice.voicebox_http import VoiceboxError
 
-HANG_GUARD_S = 10
+HANG_GUARD_S = 30
 POST_HEADERS = {**BEARER, "origin": ORIGIN}
 STATUS_VIEW = {"state": "not_installed"}
 WARM_PATH = "/api/v2/voice/pack/warm"

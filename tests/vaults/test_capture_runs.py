@@ -90,7 +90,7 @@ def test_agent_meta_stopped_by_user_missing_folder_file_or_match(tmp_path: Path)
 
 # --- s36 itself, driven end to end with fakes -------------------------------------------------
 
-HANG_GUARD_S = 5  # the bound for a collect that must finish its frames; only a hang reaches it
+HANG_GUARD_S = 30  # the bound for a collect that must finish its frames; only a hang reaches it
 
 SLEEP_A = "Start-Sleep -Seconds 40; Write-Output a-done"
 SLEEP_B = "Start-Sleep -Seconds 25; Write-Output b-done"

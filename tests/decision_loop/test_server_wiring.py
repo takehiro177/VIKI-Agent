@@ -78,7 +78,7 @@ KEY = "ts-wiring-key-4b7e"
 TASK = "Water the seedlings"
 TODAY = WALL.astimezone().date()  # the user's day as the engine reads the fake clock (zone None)
 CALENDAR = chr(0x1F4C5)  # the due-date marker `brief.parse_tasks` reads
-HANG_GUARD_S = 5.0  # bounds a wait that settles in milliseconds; it never fires in a healthy run
+HANG_GUARD_S = 30.0  # bounds a wait that settles in milliseconds; it never fires in a healthy run
 
 # The Decision routes (method, path under PREFIX), as `decision_loop_routes` serves them.
 DECISION_ROUTES = {

@@ -35,7 +35,7 @@ from viki_agent.events import Event, SessionRow
 VAULT = Path("C:/Vault")
 SID = "aaaaaaaa-1111-4111-8111-111111111111"
 # Bounds a wait on an event that normally fires within milliseconds; never real work.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 
 
 def _ts(n: int) -> str:

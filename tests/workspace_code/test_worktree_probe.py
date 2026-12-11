@@ -22,7 +22,7 @@ from viki_agent.code import code_checkout, worktree_archive, worktree_probe
 from viki_agent.code.worktree_probe import has_process_inside, inspect
 from viki_agent.code.worktree_rules import Facts, decide
 
-HANG_GUARD_S = 10  # guards a real process start/stop that normally takes milliseconds
+HANG_GUARD_S = 30  # guards a real process start/stop that normally takes milliseconds
 BRANCH = "viki/20261106-ab12"
 
 

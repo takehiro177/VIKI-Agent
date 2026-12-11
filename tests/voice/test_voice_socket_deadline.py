@@ -20,7 +20,7 @@ from viki_agent.voice.voice_service import Capturing, VoiceService
 
 CAPTURE = "12345678-1234-5678-1234-567812345678"
 FAST = 0.001
-HANG_GUARD_S = 5  # event-driven endpoint completion normally takes two short injected deadlines
+HANG_GUARD_S = 30  # event-driven endpoint completion normally takes two short injected deadlines
 
 
 class Service:

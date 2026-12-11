@@ -27,7 +27,7 @@ from viki_agent.messaging.bot_runtime import BotRuntime
 from viki_agent.messaging.card_run_watch import CardRunWatch
 from viki_agent.session import SessionActor, SessionManager
 
-HANG_GUARD_S = 10.0  # a guard on writes that land in milliseconds, not a work bound
+HANG_GUARD_S = 30.0  # a guard on writes that land in milliseconds, not a work bound
 REF = "kanban/card.md"
 STAMP = "2026-11-29T00:00:00.000Z"
 

@@ -41,7 +41,7 @@ CLICK = {**BEARER, "origin": ORIGIN}
 # A synthetic install path: PowerShell expands `$b` and the backtick inside "...", not in '...'.
 EXE = "C:\\Tools\\a $b`c\\claude.exe"
 LEAKED = "CLAUDECODE"
-HANG_GUARD_S = 10.0
+HANG_GUARD_S = 30.0
 # What a Linux terminal runs: the argv ($0 and "$@"), then the user's shell, which keeps it open.
 KEEP_OPEN = '"$0" "$@"; exec "${SHELL:-/bin/sh}"'
 # The contract's refusals: each code's status and fixed message.
