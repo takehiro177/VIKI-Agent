@@ -1,7 +1,6 @@
 /** Held synthetic App states: no provider, vault, screenshot or timing sleep. */
 import type { Browser, Page } from "playwright-core";
-import { createServer, type ViteDevServer } from "vite";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, inject, test } from "vitest";
 import * as events from "../../../src/accept/m2b/fakes";
 import { GENERATION, sessionRow, snapshotData } from "../../../src/accept/m3b/fakes";
 import type { ContextReport } from "../../../src/clients/conversations/contextApi";
@@ -41,19 +40,13 @@ const CONTEXT: ContextReport = {
 };
 type ContextState = Partial<SessionSnapshot["data"]["state"]>;
 let browser: Browser | undefined;
-let server: ViteDevServer | undefined;
+const ORIGIN = inject("viteOrigin");
 
 beforeAll(async () => {
-  server = await createServer({
-    server: { host: "127.0.0.1", port: 0 },
-    logLevel: "silent",
-  });
-  await server.listen();
   browser = await launchEdge();
 });
 afterAll(async () => {
   await browser?.close();
-  await server?.close();
 });
 
 async function open(
@@ -61,8 +54,8 @@ async function open(
   searchHits: SearchHit[] = [],
   routineCount = 0,
 ) {
-  const url = server?.resolvedUrls?.local[0];
-  if (!browser || !url) throw new Error("Synthetic App did not start");
+  const url = `${ORIGIN}/`;
+  if (!browser) throw new Error("Synthetic App did not start");
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
     reducedMotion: "no-preference",

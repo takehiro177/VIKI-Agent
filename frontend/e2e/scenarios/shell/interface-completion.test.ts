@@ -1,7 +1,6 @@
 /** Actual App over synthetic REST/socket fixtures; no provider, vault or screenshots. */
 import type { Browser, Locator, Page } from "playwright-core";
-import { createServer, type ViteDevServer } from "vite";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, inject, test } from "vitest";
 import { GENERATION, sessionRow, snapshotData } from "../../../src/accept/m3b/fakes";
 import type { ToolInventory } from "../../../src/clients/conversations/inventoryApi";
 import type { SessionMetadata } from "../../../src/clients/conversations/sessionMetadataApi";
@@ -23,25 +22,18 @@ import {
 import { launchEdge, waitForCount } from "../../harness";
 import { navigateSidebar } from "../../sidebar-navigation";
 
-const PORT = 5424;
+const ORIGIN = inject("viteOrigin");
 const ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const OTHER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const PROFILE = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const NOW = "2026-10-12T00:00:00.000Z";
 let browser: Browser | undefined;
-let server: ViteDevServer | undefined;
 
 beforeAll(async () => {
-  server = await createServer({
-    server: { host: "127.0.0.1", port: PORT, strictPort: true },
-    logLevel: "silent",
-  });
-  await server.listen();
   browser = await launchEdge();
 });
 afterAll(async () => {
   await browser?.close();
-  await server?.close();
 });
 
 function profile(): ProfileDefinition {
@@ -329,7 +321,7 @@ async function open(options: Options = {}) {
     });
   });
   const target = options.target ? `&session=${options.target === "invalid" ? "invalid" : ID}` : "";
-  await page.goto(`http://127.0.0.1:${PORT}/#token=interface-completion-synthetic${target}`);
+  await page.goto(`${ORIGIN}/#token=interface-completion-synthetic${target}`);
   await page.locator("[data-region=topbar]").waitFor();
   await page.waitForFunction(
     (wanted) =>

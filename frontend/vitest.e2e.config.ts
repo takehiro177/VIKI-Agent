@@ -17,6 +17,7 @@ export default defineConfig({
     expect: { poll: { timeout: 30_000 } },
     allowOnly: false,
     runner: "./e2e/evidence.ts",
-    globalSetup: ["./e2e/evidenceDir.ts"],
+    // The evidence folder is emptied, then the run's shared Vite server starts (e2e/layer/vite.ts).
+    globalSetup: ["./e2e/evidenceDir.ts", "./e2e/layer/vite.ts"],
   },
 });

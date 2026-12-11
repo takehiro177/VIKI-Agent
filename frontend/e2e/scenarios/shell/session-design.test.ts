@@ -1,7 +1,6 @@
 /** Actual App with synthetic REST/socket data. No provider, vault or screenshots. */
 import type { Browser, Page } from "playwright-core";
-import { createServer, type ViteDevServer } from "vite";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, inject, test } from "vitest";
 import * as events from "../../../src/accept/m2b/fakes";
 import { GENERATION, sessionRow, snapshotData } from "../../../src/accept/m3b/fakes";
 import type { SessionMetadata } from "../../../src/clients/conversations/sessionMetadataApi";
@@ -16,22 +15,15 @@ import {
 import { launchEdge } from "../../harness";
 import { sidebarNavigation } from "../../sidebar-navigation";
 
-const PORT = 5423;
+const ORIGIN = inject("viteOrigin");
 const ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 let browser: Browser | undefined;
-let server: ViteDevServer | undefined;
 
 beforeAll(async () => {
-  server = await createServer({
-    server: { host: "127.0.0.1", port: PORT, strictPort: true },
-    logLevel: "silent",
-  });
-  await server.listen();
   browser = await launchEdge();
 });
 afterAll(async () => {
   await browser?.close();
-  await server?.close();
 });
 
 async function open(width: number, height: number, scale = 1, dirty = false) {
@@ -132,7 +124,7 @@ async function open(width: number, height: number, scale = 1, dirty = false) {
     const body = key ? { key, revision: 0, text: "", saved_at: null } : bodies[path];
     return route.fulfill({ status: body === undefined ? 404 : 200, json: body ?? {} });
   });
-  await page.goto(`http://127.0.0.1:${PORT}/#token=session-design-synthetic`);
+  await page.goto(`${ORIGIN}/#token=session-design-synthetic`);
   await page.locator(".empty-brand").waitFor();
   await page.waitForFunction(
     (wanted) =>
@@ -371,8 +363,8 @@ test("held session Close remains pointer-accessible in a short scaled drawer", a
     await page.mouse.click(probe.box.x + probe.box.width / 2, probe.box.y + probe.box.height / 2);
     // Close asks nothing (App.tsx requestClose): the real click's own proof is the close request
     // it sends, the same signal closeChat.unit.test.tsx's closeSends helper reads. The poll gets
-    // this file's 15 s budget, not Vitest's 1 s default, which a slow runner can miss.
-    await expect.poll(() => closeRequests, { timeout: 15_000 }).toEqual([ID]);
+    // the e2e config's 30 s poll budget, not Vitest's 1 s default, which a slow runner can miss.
+    await expect.poll(() => closeRequests).toEqual([ID]);
   } finally {
     await page.close();
   }
