@@ -1000,7 +1000,8 @@ idea is a suggestion that asks first and stops at a badge, so it adds no alert a
 VIKI starts no work for it. It closes when its item clears or changes, and another card that names
 the same chat and fact wins over it.
 
-VIKI keeps at most 10 ideas in memory and forgets them at a restart. **Last idea run**,
+VIKI keeps at most 10 ideas in memory and forgets them at a restart; Claude Code's own transcript
+of each idea run stays, as for any session. **Last idea run**,
 under **Context & loadout** › **Decision**, shows the start time of the last run, how many ideas it
 kept, how many it dropped by reason and the exact digest, with a **Copy** button; before any run it
 reads "No idea run since VIKI Agent started".

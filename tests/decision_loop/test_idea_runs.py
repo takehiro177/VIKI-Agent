@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import re
+import threading
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -146,6 +147,7 @@ class FakeManager:
         self.cwd: Path | None = None
         self.listed: list[str] | None = None
         self.leave_file = False
+        self.during_close: Callable[[], None] | None = None
         self.made = asyncio.Event()
 
     def native_model(self) -> str | None:
@@ -164,6 +166,8 @@ class FakeManager:
 
     async def close(self, session_id: str) -> None:
         self.closed.append((session_id, self.cwd is not None and self.cwd.is_dir()))
+        if self.during_close is not None:
+            self.during_close()
 
     @property
     def session(self) -> FakeSession:
@@ -372,6 +376,49 @@ async def test_stop_before_the_launch_creates_no_session(tmp_path: Path) -> None
     assert rig.manager.created == []
     assert not (rig.data / "idea-runs").exists()
     assert rig.store.get_json(SCOPE, "ideas") is None  # no count spent
+    assert rig.woken == 1  # every end but "unavailable" wakes the engine
+
+
+async def test_stop_during_the_close_grace_keeps_no_idea(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, [text(good_reply()), DONE])
+    rig.manager.during_close = rig.runs.stop  # Stop all after the reply was read
+    outcome = await run_once(rig)
+    assert (outcome.reason, outcome.kept, outcome.dropped) == ("stopped", 0, {})
+    assert rig.runs.kept(SCOPE, inputs().picture, NOW) == ()
+    assert rig.manager.cwd is not None and not rig.manager.cwd.exists()
+    assert rig.woken == 1
+
+
+async def test_a_cancel_while_the_folder_is_made_leaves_no_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path, [text(good_reply()), DONE])
+    made, gate, prepared = threading.Event(), threading.Event(), threading.Event()
+    make, remember = idea_runs._make_folder, rig.manager.app_state.remember
+
+    def slow_make(root: Path, folder: Path) -> None:
+        make(root, folder)
+        made.set()
+        gate.wait(GUARD_S)  # the shutdown cancels the run while its thread is here
+
+    def noted(session_id: str, **changes: Any) -> None:
+        remember(session_id, **changes)
+        prepared.set()
+
+    monkeypatch.setattr(idea_runs, "_make_folder", slow_make)
+    monkeypatch.setattr(rig.manager.app_state, "remember", noted)
+    rig.runs.consider(SCOPE, inputs(), NOW, day=DAY)
+    async with asyncio.timeout(GUARD_S):
+        await asyncio.to_thread(made.wait, GUARD_S)
+        closing = asyncio.create_task(rig.runs.close())
+        await asyncio.sleep(0)  # one turn of the loop: close cancels the run's task
+        asyncio.get_running_loop().call_soon(gate.set)  # after the cancel reaches the run
+        await closing
+        await asyncio.to_thread(prepared.wait, GUARD_S)
+    assert prepared.is_set()
+    assert rig.outcome().reason == "stopped"
+    assert rig.manager.created == []
+    assert list((rig.data / "idea-runs").iterdir()) == []
 
 
 async def test_close_cancels_a_run_in_flight(tmp_path: Path) -> None:
@@ -487,6 +534,36 @@ async def test_a_store_that_fails_starts_no_session(
     assert outcome.reason == "unavailable"
     assert rig.manager.created == []
     assert list((rig.data / "idea-runs").iterdir()) == []
+
+
+async def test_an_unavailable_run_wakes_nothing_and_holds_starts_for_a_while(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path, [text(good_reply()), DONE])
+    set_json = rig.store.set_json
+
+    def broken(*_: object) -> None:
+        raise OSError("store gone")
+
+    monkeypatch.setattr(rig.store, "set_json", broken)
+    first = await run_once(rig)
+    assert first.reason == "unavailable"
+    assert rig.woken == 0
+    hold = idea_runs.UNAVAILABLE_HOLD
+    rig.runs.consider(SCOPE, inputs(), NOW + hold - timedelta(seconds=1), day=DAY)
+    rig.runs.consider(OTHER, inputs(scope=OTHER), NOW + hold - timedelta(seconds=1), day=DAY)
+    assert rig.runs.running is None
+    assert rig.runs.last(SCOPE) is first
+    monkeypatch.setattr(rig.store, "set_json", set_json)
+    rig.runs.consider(SCOPE, inputs(), NOW + hold, day=DAY)
+    assert rig.runs.running == SCOPE
+    await rig.finished()
+    assert (rig.outcome().reason, rig.outcome().kept) == ("", 1)
+    assert rig.woken == 1
+
+
+def test_the_unavailable_hold_is_fifteen_minutes() -> None:
+    assert timedelta(minutes=15) == idea_runs.UNAVAILABLE_HOLD
 
 
 def test_read_record_counts_only_its_day_and_refuses_misshapen_values() -> None:

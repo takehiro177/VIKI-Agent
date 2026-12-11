@@ -227,7 +227,7 @@ export const catalog = defineCatalog({
       "On: a card one Bot writes for another counts like your own card. Off: that card gets Start instead.",
     "decision_page.ideas.label": "Ideas for things nothing else covers",
     "decision_page.ideas.hint":
-      "When something in the picture waits unserved, a run with no tools reads a short digest of it and may suggest next steps as idea cards. Nothing starts until you press a button. The digest goes to Anthropic.",
+      "When something flagged waits and nothing else covers it, a run with no tools reads a short digest of it and may suggest next steps as idea cards. Nothing starts until you press a button. The digest goes to the selected model provider through Claude Code, which keeps its own transcript of the run.",
     "decision_page.ideas.last": "The last idea run is under Context & loadout, in Decision.",
     "decision_page.upkeep.label": "Vault upkeep proposals",
     "decision_page.upkeep.hint":

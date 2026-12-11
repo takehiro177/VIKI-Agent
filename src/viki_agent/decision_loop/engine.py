@@ -288,7 +288,9 @@ an idea, and a type the owner muted (`DecisionLoopStore.preferences`) wins over 
 after the starts and unless halted, the engine hands the host the picture, the candidates the
 cycle ran, the type of each item it left open (`IdeaHost.consider`), the cycle's day and what
 holds each line (`held`); the host answers from memory and the engine awaits no run: a run is a
-task of its own, and its end wakes the engine through the host. Every line is held, so the host
+task of its own, and its end wakes the engine through the host, except a run that could not start
+for want of its folder or record ("unavailable"), which holds further runs for a while instead
+(`idea_runs.UNAVAILABLE_HOLD`). Every line is held, so the host
 starts nothing, unless a line nothing serves has waited `ideas.IDEA_WAIT` (`ideas.build_digest`
 with nothing held) while the cycle's Ideas switch (`decision.ideas`) is on, and then, after the
 scope's "ideas" record is read in a worker thread (`idea_runs.read_record` for the cycle's day; a

@@ -18,12 +18,15 @@ A run, modelled on the Bots' reflect run (`messaging.bot_reflect`):
    ("tool_used"), as do the deadline (`DEADLINE_S`, "deadline") and `stop` ("stopped");
 4. reads the reply with `ideas.parse_reply`; the ideas it keeps join the scope's memory;
 5. closes the session, then removes the folder only while it is empty (`os.rmdir`); a folder that
-   is not is left and logged by error type alone.
+   is not is left and logged by error type alone. A cancel (the shutdown) while step 1 runs in
+   its thread waits for that thread, so the folder it made is removed too.
 
 Each run's outcome (`IdeaOutcome`: its time, the exact digest text, why the reply was dropped
 whole, the ideas kept and the ideas dropped by reason) is kept in memory per scope for "Last idea
-run" (`last`). The holds on a start (the switch, the daily limit, the plan brake, quiet hours,
-Never send, the tried hash, Stop all) are the engine's: this host holds only "one run at a time".
+run" (`last`), and its end wakes the engine, except an "unavailable" run (step 1 failed, nothing
+was spent). The holds on a start (the switch, the daily limit, the plan brake, quiet hours,
+Never send, the tried hash, Stop all) are the engine's: this host holds only "one run at a time"
+and, after an "unavailable" run, every start for `UNAVAILABLE_HOLD` from that run's start.
 """
 
 from __future__ import annotations
@@ -37,7 +40,7 @@ import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -60,6 +63,10 @@ RECORD = "ideas"  # the store's JSON name
 MAX_KEPT = 10  # kept ideas per scope
 MAX_TRIED = 64  # tried hashes the record keeps, the newest
 MAX_RUNS = 1000  # a day's stored runs count stops here
+# After an "unavailable" run (its folder or record could not be made) no run starts for this
+# long, so a refused folder or a failing store is tried at most as often as the engine's
+# longest timed cycle (15m) instead of at every pass; a passing fault heals within it.
+UNAVAILABLE_HOLD = timedelta(minutes=15)
 _HEX = re.compile(r"[0-9a-f]{64}")
 _DRIVER_REASONS = frozenset(
     {"too_many_sessions", "cli_missing", "not_logged_in", "billing", "crashed"}
@@ -272,6 +279,7 @@ class IdeaRuns:
         self._kept: dict[str, list[ideas.Idea]] = {}
         self._last: dict[str, IdeaOutcome] = {}
         self._closed = False
+        self._held_until: datetime | None = None
 
     @property
     def running(self) -> str | None:
@@ -303,9 +311,12 @@ class IdeaRuns:
         day: str | None = None,
     ) -> None:
         """Start a run for the lines of `inputs` nothing serves, unless one is in flight, the
-        host is closed or the digest names no line. `held` leaves a line out of the digest; `day`
+        host is closed, `now` is within `UNAVAILABLE_HOLD` of the start of an "unavailable" run
+        (any scope) or the digest names no line. `held` leaves a line out of the digest; `day`
         is the day the run counts on (`now`'s date when None)."""
         if self._closed or self._run is not None or inputs.picture.scope != scope:
+            return
+        if self._held_until is not None and now < self._held_until:
             return
         digest = ideas.build_digest(
             inputs.picture, inputs.served, inputs.open_types, held or _nothing_held, now
@@ -320,7 +331,9 @@ class IdeaRuns:
         self._task = asyncio.get_running_loop().create_task(self._drive(run))
 
     def stop(self) -> None:
-        """Stop all: the run in flight, if any, interrupts its turn and keeps no idea."""
+        """Stop all: the run in flight, if any, interrupts its turn and keeps no idea, even one
+        already read while its session closes; its outcome is "stopped" unless the reply was
+        already dropped for another reason."""
         run = self._run
         if run is not None:
             run.stopping = True
@@ -357,8 +370,13 @@ class IdeaRuns:
             if run.stopping:
                 reason = "stopped"
                 return
+            prepare = asyncio.ensure_future(asyncio.to_thread(self._prepare, run))
             try:
-                await asyncio.to_thread(self._prepare, run)
+                await asyncio.shield(prepare)
+            except asyncio.CancelledError:
+                # The thread runs on: wait for it, so the folder it made is removed below.
+                await asyncio.wait((prepare,))
+                raise
             except Exception as error:
                 log.warning("Idea run not started: %s", type(error).__name__)
                 reason = "unavailable"
@@ -427,12 +445,18 @@ class IdeaRuns:
     def _finish(
         self, run: _Run, reason: str, found: tuple[ideas.Idea, ...], dropped: Counter[str]
     ) -> None:
+        """Keep the run's ideas and outcome; an "unavailable" run holds starts and wakes no one."""
+        if run.stopping and not reason:  # a stop after the reply was read
+            reason, found, dropped = "stopped", (), Counter()
         if found:
             self._kept[run.scope] = _merged(self._kept.get(run.scope, ()), found)
         self._last[run.scope] = IdeaOutcome(
             run.at, run.digest.text, reason, len(found), dict(dropped)
         )
         self._run = None
+        if reason == "unavailable":  # nothing was spent: a wake would only loop passes
+            self._held_until = run.at + UNAVAILABLE_HOLD
+            return
         if self._wake is not None:
             try:
                 self._wake()

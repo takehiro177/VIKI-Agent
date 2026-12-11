@@ -1006,7 +1006,9 @@ This is the run **Ask VIKI to suggest** starts:
 With **Ideas** switched on, the default, an idea run reads a short digest of what VIKI sees and may
 suggest next steps for a flagged item nothing else covers. It starts no work and changes nothing.
 
-- **What it reads:** only the digest VIKI hands it as one message. The digest holds the counts, up
+- **What it reads:** the digest VIKI hands it as one message, and the context Claude Code adds to
+  any run: your user-level `CLAUDE.md` and the path of the run's working folder, whose name
+  carries the run's session id. The digest holds the counts, up
   to 20 lines of what VIKI sees as words (the kind of item, its flag, a count or percent where it
   has one, and how long it has waited), the types of the items already open, and, for at most 3
   items nothing fits, a few fixed fact sentences. It holds no chat text, title, note name, path,
@@ -1028,8 +1030,12 @@ suggest next steps for a flagged item nothing else covers. It starts no work and
   item itself, puts one of four fixed messages in a chat's box, or starts a chat in plan mode that
   only plans. The idea's note shows only inside quotation marks on its card and nothing reads it as
   an instruction. VIKI starts nothing for an idea; each step waits for you to press its button.
-- **What it keeps:** kept ideas and the record of the last run stay in memory and are gone when VIKI
-  Agent restarts. Only the day's run count and a hash of each item the run was shown are stored.
+- **What it keeps:** kept ideas and the record of the last run stay in VIKI Agent's memory and are
+  gone when it restarts. VIKI Agent stores only the day's run count and a hash of each item the run
+  was shown. Claude Code keeps its own transcript of the run, as it does for any session, in its
+  own `projects` folder under your Claude home: the exact digest, card-question excerpts included,
+  and the reply with every idea's note. A restart does not clear that transcript, and VIKI Agent
+  does not delete it.
 - **Where you see it:** **Last idea run**, under **Context & loadout** › **Decision**, shows when
   the run started, how many ideas it kept, how many it dropped by reason, and the exact digest, with
   a **Copy** button. Before any run it reads "No idea run since VIKI Agent started".
